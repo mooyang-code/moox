@@ -5,9 +5,9 @@
   synthetic    生成合成 OHLCV K 线 CSV（只用标准库）
   rows-to-csv  把 moox-cli data kline get / moox-cli data rows export 输出的 JSON 转成 CSV
   run-python   按旧契约 compute(df, params, context) 运行原 Python 因子，输出结果 CSV（需要 pandas）
-  compare      逐值比较原 Python 结果与 factorexpr eval 的结果，按验收规则给出通过 / 失败（只用标准库）
+  compare      逐值比较原 Python 结果与 factorexpr eval / 生产结果，按验收规则给出通过 / 失败（只用标准库）
 
-CSV 统一格式：data_time（RFC3339 UTC）、subject_id、series_tag、各数值列；空值写空串。
+CSV 统一格式：data_time（RFC3339 UTC）、subject_id、series_tag、各列；空值写空串。
 """
 import argparse
 import csv
@@ -15,6 +15,7 @@ import importlib.util
 import json
 import math
 import random
+import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -23,8 +24,7 @@ IDENTITY = ("data_time", "subject_id", "series_tag")
 # compare 的分类：一致、双空、暖机期新空（允许）、窗口覆盖空洞的新空（允许：这是离线工具 factorexpr 的屏蔽，生产先填充再计算、不屏蔽）、其余新空、原空新有值、离散跳变、超差。
 BUCKETS = ("compared", "match", "both_null", "old_value_new_null_warmup", "old_value_new_null_gap", "old_value_new_null",
            "old_null_new_value", "discrete_flip", "mismatch")
-# 与因子模块支持的频率一致。
-FREQUENCIES = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400}
+MINUTES_PER_DAY = 24 * 60
 
 
 def parse_time(raw):
@@ -42,18 +42,34 @@ def format_time(value):
 
 
 def parse_freq(text):
-    if text not in FREQUENCIES:
-        raise SystemExit(f"频率只支持 {', '.join(FREQUENCIES)}，得到 {text!r}")
-    return timedelta(seconds=FREQUENCIES[text])
+    """解析与因子模块（packages/frequency + domain.ParseFrequency）一致的 1m～1d 规范频率。"""
+    value = (text or "").strip()
+    if value == "1d":
+        return timedelta(days=1)
+    match = re.fullmatch(r"([1-9][0-9]{0,4})([mh])", value)
+    if not match:
+        raise SystemExit(f"频率只支持 1m～1d 内的规范周期（整除一天的 <N>m/<N>h 或 1d），得到 {text!r}")
+    num = int(match.group(1))
+    unit = match.group(2)
+    minutes = num if unit == "m" else num * 60
+    if minutes <= 0 or minutes >= MINUTES_PER_DAY or MINUTES_PER_DAY % minutes != 0:
+        raise SystemExit(f"频率只支持 1m～1d 内的规范周期（整除一天的 <N>m/<N>h 或 1d），得到 {text!r}")
+    if unit == "m" and minutes % 60 == 0:
+        raise SystemExit(f"请使用规范写法 {minutes // 60}h 代替 {text!r}")
+    return timedelta(minutes=minutes)
 
 
 def number(raw):
     if raw is None:
         return math.nan
-    raw = str(raw).strip()
-    if raw == "" or raw.lower() in ("null", "nan", "none"):
+    if isinstance(raw, bool):
+        return float(int(raw))
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    text = str(raw).strip()
+    if text == "" or text.lower() in ("null", "nan", "none"):
         return math.nan
-    return float(raw)
+    return float(text)
 
 
 def write_csv(path, header, rows):
@@ -70,6 +86,8 @@ def write_csv(path, header, rows):
 def cell(value):
     if value is None:
         return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
         return ""
     return repr(float(value)) if isinstance(value, float) else str(value)
@@ -106,19 +124,45 @@ def cmd_synthetic(args):
 
 
 def typed(value):
+    """返回 (kind, val)：区分数值、布尔、字符串与空值，避免对字符串/元信息列强制 float 崩溃。"""
     if not isinstance(value, dict):
-        return value
-    for key in ("double_value", "int_value", "string_value", "bool_value"):
-        if key in value:
-            return value[key]
-    return None
+        if value is None:
+            return ("null", None)
+        if isinstance(value, bool):
+            return ("bool", value)
+        if isinstance(value, (int, float)):
+            return ("number", value)
+        return ("string", str(value))
+    if "double_value" in value:
+        return ("number", value["double_value"])
+    if "int_value" in value:
+        return ("number", value["int_value"])
+    if "bool_value" in value:
+        return ("bool", bool(value["bool_value"]))
+    if "string_value" in value:
+        return ("string", value["string_value"])
+    return ("null", None)
+
+
+def format_typed_cell(entry):
+    if entry is None:
+        return ""
+    kind, val = entry
+    if kind == "null" or val is None:
+        return ""
+    if kind == "number":
+        return cell(number(val))
+    if kind == "bool":
+        return "true" if val else "false"
+    return str(val)
 
 
 def cmd_rows_to_csv(args):
     records = {}
     columns = []
+    explicit = set(args.columns) if args.columns else None
     for path in args.inputs:
-        with open(path) as handle:
+        with open(path, encoding="utf-8") as handle:
             payload = json.load(handle)
         for row in payload.get("rows", []):
             key = row.get("key") or {}
@@ -129,7 +173,11 @@ def cmd_rows_to_csv(args):
             values = records.setdefault(identity, {})
             for field in row.get("fields", []):
                 name = field["field_id"]
-                if args.columns and name not in args.columns:
+                if explicit is not None:
+                    if name not in explicit:
+                        continue
+                elif name == "__params":
+                    # 因子结果表的 __params 是 JSON 诊断列，默认跳过以免污染数值输入 CSV；显式 --columns __params 仍可导出。
                     continue
                 if name not in columns:
                     columns.append(name)
@@ -138,7 +186,7 @@ def cmd_rows_to_csv(args):
         columns = [c for c in args.columns if c in columns]
     ordered = sorted(records, key=lambda k: (k[1], k[2], k[0]))
     write_csv(args.output, list(IDENTITY) + columns,
-              [list(k) + [cell(number(records[k].get(c))) for c in columns] for k in ordered])
+              [list(k) + [format_typed_cell(records[k].get(c)) for c in columns] for k in ordered])
     print(f"{len(ordered)} 行，{len({(k[1], k[2]) for k in ordered})} 条序列，列：{', '.join(columns)}", file=sys.stderr)
 
 
@@ -148,6 +196,7 @@ def cmd_rows_to_csv(args):
 def cmd_run_python(args):
     import pandas as pd
 
+    parse_freq(args.freq)
     spec = importlib.util.spec_from_file_location("legacy_factor", args.factor_file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -192,7 +241,7 @@ def cmd_run_python(args):
     result = result.sort_values(["subject_id", "series_tag", "data_time"])
     rows = []
     for record in result[["data_time", "subject_id", "series_tag", *outputs]].itertuples(index=False):
-        rows.append([format_time(record[0].to_pydatetime()), record[1], record[2]] + [cell(float(v)) for v in record[3:]])
+        rows.append([format_time(record[0].to_pydatetime()), record[1], record[2]] + [cell(number(v)) for v in record[3:]])
     write_csv(args.output, list(IDENTITY) + outputs, rows)
     print(f"{len(rows)} 行，输出列：{', '.join(outputs)}", file=sys.stderr)
 
@@ -201,9 +250,9 @@ def cmd_run_python(args):
 
 
 def read_result(path):
-    with open(path, newline="") as handle:
+    with open(path, newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
-        columns = [c for c in reader.fieldnames if c not in IDENTITY]
+        columns = [c for c in (reader.fieldnames or []) if c not in IDENTITY]
         rows = {}
         for line, record in enumerate(reader, start=2):
             key = (format_time(parse_time(record["data_time"])), record.get("subject_id") or "S", record.get("series_tag") or "")
@@ -224,14 +273,20 @@ def cmd_compare(args):
     step = parse_freq(args.freq)
     lookback, output_lookbacks = args.lookback, {}
     if args.check:
-        with open(args.check) as handle:
+        with open(args.check, encoding="utf-8") as handle:
             for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
                 item = json.loads(line)
                 if item.get("factor_id") == args.factor_id or (not args.factor_id and item.get("ok")):
+                    if not item.get("ok"):
+                        err = (item.get("error") or {}).get("message", "未知编译错误")
+                        raise SystemExit(f"{args.check} 中因子 {item.get('factor_id')} 编译失败，无法用于 compare：{err}")
                     lookback, output_lookbacks = item["lookback"], item.get("output_lookbacks", {})
                     break
             else:
-                raise SystemExit(f"{args.check} 里没有 {args.factor_id} 的编译结果")
+                raise SystemExit(f"{args.check} 里没有 {args.factor_id or '通过编译'} 的结果")
     if lookback is None:
         raise SystemExit("需要 --check（factor-expr.sh check 的输出）或 --lookback")
     start = parse_time(args.start) if args.start else None
@@ -246,15 +301,19 @@ def cmd_compare(args):
     missing_cols = [c for c in exp_cols if rename.get(c, c) not in act_cols]
     extra_cols = [c for c in act_cols if c not in {t for _, t in pairs}]
 
-    # 原结果覆盖输入的每一行：据此得到每条序列的第一根 K 线与存在的时刻。
-    # 暖机期：距第一根不足“该输出的回看 − 1”个周期（严格窗口不满）；
-    # 窗口有空洞：按因子的回看，从第一根起算的窗口里缺了 K 线（离线工具 factorexpr 会屏蔽整个因子的输出；生产先填充再计算、不屏蔽）。
+    # 合并 expected 与 actual 的已出现时刻作为序列存在集合与首根起点：
+    # 生产复核时若 actual 含 --start 之前的预热数据、expected 只含比较区间，首根取两者中更早者，
+    # 防止把比较区间前 lookback-1 根误判为暖机新空而放行假阴性；--strict-start / --no-warmup-null 则彻底禁止暖机豁免。
     present = defaultdict(set)
     for key in expected:
+        present[(key[1], key[2])].add(parse_time(key[0]))
+    for key in actual:
         present[(key[1], key[2])].add(parse_time(key[0]))
     first = {series: min(times) for series, times in present.items()}
 
     def warm(key, window):
+        if args.strict_start or args.no_warmup_null:
+            return False
         return parse_time(key[0]) - first[(key[1], key[2])] < (window - 1) * step
 
     def gapped(key):
@@ -302,9 +361,10 @@ def cmd_compare(args):
                 bucket = "old_null_new_value"
             else:
                 diff = abs(a - b)
+                rel = diff / max(1.0, abs(a))
+                worst = max(worst, rel)
                 if diff <= args.atol + rtol * max(abs(a), abs(b)):
                     stats["match"] += 1
-                    worst = max(worst, diff / max(1.0, abs(a)))
                     continue
                 bucket = "discrete_flip" if new_col in args.discrete else "mismatch"
             stats[bucket] += 1
@@ -326,7 +386,7 @@ def cmd_compare(args):
     report["failures"] = failures
     report["passed"] = not failures
     if args.report:
-        with open(args.report, "w") as handle:
+        with open(args.report, "w", encoding="utf-8") as handle:
             json.dump(report, handle, ensure_ascii=False, indent=2)
     print(f"{'列':<28}{'比较':>8}{'一致':>8}{'双空':>8}{'暖机新空':>9}{'空洞新空':>9}{'其余新空':>9}{'旧空新值':>9}{'跳变':>6}{'超差':>6}  最大相对误差")
     for name, c in report["columns"].items():
@@ -364,7 +424,7 @@ def main():
 
     p = sub.add_parser("rows-to-csv", help="把时序行 JSON 转成 CSV")
     p.add_argument("inputs", nargs="+")
-    p.add_argument("--columns", nargs="*", help="只保留这些列")
+    p.add_argument("--columns", nargs="*", help="只保留这些列（未指定时自动跳过 __params 诊断列）")
     p.add_argument("--output")
     p.set_defaults(func=cmd_rows_to_csv)
 
@@ -372,21 +432,23 @@ def main():
     p.add_argument("--factor-file", required=True)
     p.add_argument("--params", default="{}", help="原目录里的 params，JSON")
     p.add_argument("--type", choices=["timeseries", "cross_section"], default="timeseries")
-    p.add_argument("--freq", required=True, choices=list(FREQUENCIES), help="源数据频率，传给旧接口的 context.frequency")
+    p.add_argument("--freq", required=True, help="源数据频率（1m～1d 规范周期），传给旧接口的 context.frequency")
     p.add_argument("--inputs", help="原目录里的 input_columns，逗号分隔；不写时传入全部数值列")
     p.add_argument("--input", required=True)
     p.add_argument("--output")
     p.set_defaults(func=cmd_run_python)
 
     p = sub.add_parser("compare", help="逐值比较原结果与 DSL 结果")
-    p.add_argument("--expected", required=True, help="run-python 的输出")
-    p.add_argument("--actual", required=True, help="factorexpr eval 的输出")
-    p.add_argument("--freq", required=True, choices=list(FREQUENCIES), help="源数据频率")
+    p.add_argument("--expected", required=True, help="run-python 的输出或生产导出结果")
+    p.add_argument("--actual", required=True, help="factorexpr eval / factor local eval 的输出")
+    p.add_argument("--freq", required=True, help="源数据频率（1m～1d 规范周期）")
     p.add_argument("--check", help="factor-expr.sh check 的输出（JSON Lines），取因子回看与每个输出的回看")
     p.add_argument("--factor-id", help="--check 文件里有多个因子时指定")
     p.add_argument("--lookback", type=int, help="没有 --check 时手填因子回看（所有输出共用）")
     p.add_argument("--start", help="只比较 data_time ≥ start 的行（RFC3339）；提前加载的预热数据用它排除")
     p.add_argument("--end", help="只比较 data_time < end 的行（RFC3339）")
+    p.add_argument("--strict-start", action="store_true", help="严格模式：比较区间内不允许暖机新空豁免（生产复核时启用）")
+    p.add_argument("--no-warmup-null", action="store_true", help="禁用暖机新空豁免（用于 ema_relaxed / ts_mean_relaxed 等宽松算子核对）")
     p.add_argument("--rtol", type=float, default=1e-9)
     p.add_argument("--atol", type=float, default=1e-12)
     p.add_argument("--column-rtol", nargs="*", default=[], help="按列放宽容差，例如 zf_std_20=1e-7")
