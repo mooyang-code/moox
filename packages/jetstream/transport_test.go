@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
@@ -110,7 +111,7 @@ func TestReconnectBufferFlushesPublishAfterServerRestart(t *testing.T) {
 	}
 
 	srv = start()
-	defer srv.Shutdown()
+	t.Cleanup(func() { testkit.ShutdownServer(srv, storeDir) })
 	waitForNATSStatus(t, client.nc, nats.CONNECTED)
 	msg, err := sub.NextMsg(3 * time.Second)
 	if err != nil {
@@ -135,14 +136,15 @@ func TestConnectWaitsUntilServerBecomesReady(t *testing.T) {
 		errCh <- err
 	}()
 	time.Sleep(200 * time.Millisecond)
+	storeDir := t.TempDir()
 	srv, err := natsserver.NewServer(&natsserver.Options{
-		Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
+		Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: storeDir, NoLog: true, NoSigs: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	go srv.Start()
-	defer srv.Shutdown()
+	t.Cleanup(func() { testkit.ShutdownServer(srv, storeDir) })
 	if !srv.ReadyForConnections(5 * time.Second) {
 		t.Fatal("nats server not ready")
 	}
@@ -209,13 +211,14 @@ func fetchOne(t *testing.T, consumer *Consumer) *Delivery {
 func startTestServer(t *testing.T) (*natsserver.Server, string) {
 	t.Helper()
 	port := reserveTestPort(t)
-	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
+	storeDir := t.TempDir()
+	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: storeDir, NoLog: true, NoSigs: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	go srv.Start()
+	t.Cleanup(func() { testkit.ShutdownServer(srv, storeDir) })
 	if !srv.ReadyForConnections(5 * time.Second) {
-		srv.Shutdown()
 		t.Fatal("nats server not ready")
 	}
 	return srv, fmt.Sprintf("nats://127.0.0.1:%d", port)
@@ -282,7 +285,7 @@ func TestConnectionStateHandlerReportsDisconnectAndReconnect(t *testing.T) {
 	}
 
 	srv = start()
-	defer srv.Shutdown()
+	t.Cleanup(func() { testkit.ShutdownServer(srv, storeDir) })
 	select {
 	case state := <-states:
 		if !state {

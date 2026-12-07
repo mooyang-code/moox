@@ -229,6 +229,7 @@ jobs:
             "https://ghfast.top/https://github.com/${GITHUB_REPOSITORY}.git"
             "https://gh-proxy.com/https://github.com/${GITHUB_REPOSITORY}.git"
             "https://ghproxy.net/https://github.com/${GITHUB_REPOSITORY}.git"
+            "https://github.com/${GITHUB_REPOSITORY}.git"
           )
           # macOS 没有 timeout 命令，优先用 coreutils 的 gtimeout，都没有就不限时。
           limit="$(command -v timeout || command -v gtimeout || true)"
