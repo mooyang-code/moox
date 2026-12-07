@@ -1,6 +1,6 @@
 ---
 name: moox
-description: 凡是与 MooX 量化系统（MooX quant system）有关的事都用这个 skill：用发布产物安装和部署（安装, 新安装, 部署, 初始化, 免密登录, moox-cli config init, setup install/validate/deploy/init/status/logs, 检测是否已部署）；对生产主机做升级、保留数据更新、备份、卸载或回滚（发布, 上线, 升级, 覆盖更新, 保留数据, 卸载, 回滚, setup install --keep, setup install --wipe, setup backup, setup wipe, setup deploy, service catalog rollout, 全新部署, 清空重装）；通过 moox-cli 和 gateway call 做日常管理（采集任务, 补采, K线合成, 标的排除, 存储 View 修复, 因子任务与补算, 策略定义与实例, 回放, 归档, 系统暂停与恢复, 空间, 主机登记）。还包括：查询 MooX采集数据（如 BTC-USDT 等加密货币行情查询 crypto market queries、K-line/K线行情查询 K-line queries），因子表达式 DSL（因子表达式, 因子 DSL, Python 因子转换, wasm UDF 自定义算子），策略 DSL（策略 DSL, rank 规则, ValidateStrategy, 策略迁移, 选币策略），首页“需要处理”/监控告警排查（moox-cli doctor alerts, monitor-db-check），Linux Host Agent 监控，EventBus 凭据（EventBus credentials）, EventBus rotate, Authorization Violation, FIN-WAIT-2, certificate signature failure, View 水位追赶（View watermark catch-up）, repair-view, Factor 周期诊断与补算（Recalc），腾讯云防火墙，日志中心与 LogsQL 日志查询（logs query、程序日志、链路号、云函数采集日志），CCN/云联网, SCF 公网, SCF VPC, 内网组网, private-network, MOOX_ENTRY_ADDRESS, 外部入口, external_entry，控制面维护，以及覆盖管理台的 moox-cli 命令集（空间, 元数据, 采集任务, 云函数, 因子, 策略, EventBus, 主机与部署, 交易查询与写操作, host exec, 命令覆盖）。
+description: 凡是与 MooX 量化系统（MooX quant system）有关的事都用这个 skill：用发布产物安装和部署（安装, 新安装, 部署, 初始化, 免密登录, moox-cli config init, setup install/validate/deploy/init/status/logs, 检测是否已部署）；对生产主机做升级、保留数据更新、备份、卸载或回滚（发布, 上线, 升级, 覆盖更新, 保留数据, 卸载, 回滚, setup install --keep, setup install --wipe, setup backup, setup wipe, setup deploy, service catalog rollout, 全新部署, 清空重装）；通过 moox-cli 和 gateway call 做日常管理（采集任务, 补采, K线合成, 标的排除, 存储 View 修复, 因子任务与补算, 策略定义与实例, 回放, 归档, 系统暂停与恢复, 空间, 主机登记）。还包括：查询 MooX采集数据（如 BTC-USDT 等加密货币行情查询 crypto market queries、K-line/K线行情查询 K-line queries），因子表达式 DSL（因子表达式, 因子 DSL, Python 因子转换, wasm UDF 自定义算子），策略 DSL（策略 DSL, rank 规则, ValidateStrategy, 策略迁移, 选币策略），首页“需要处理”/监控告警排查（moox-cli doctor alerts, monitor-db-check），Linux Host Agent 监控，EventBus 凭据（EventBus credentials）, EventBus rotate, Authorization Violation, FIN-WAIT-2, certificate signature failure, View 水位追赶（View watermark catch-up）, repair-view, Factor 周期诊断与补算（Recalc），腾讯云防火墙，日志中心与 LogsQL 日志查询（logs query、程序日志、链路号、云函数采集日志），日志上报规范（接入日志中心、关键事件、字段限制、日志压缩），各模块职责与部署位置，CCN/云联网, SCF 公网, SCF VPC, 内网组网, private-network, MOOX_ENTRY_ADDRESS, 外部入口, external_entry，控制面维护，以及覆盖管理台的 moox-cli 命令集（空间, 元数据, 采集任务, 云函数, 因子, 策略, EventBus, 主机与部署, 交易查询与写操作, host exec, 命令覆盖）。
 ---
 
 # MooX
@@ -32,6 +32,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | 取采集的 K 线等数据 | [`references/data-query.md`](references/data-query.md) |
 | 首页“N 项需要处理”、告警、数据长时间未更新 | [`references/monitor-attention.md`](references/monitor-attention.md) |
 | 查日志：组合条件、按链路号查全链路、统计错误、云函数采集耗时与失败（LogsQL） | [`references/logs-query.md`](references/logs-query.md) |
+| 开发时接入日志中心、按规范写日志与关键事件 | [`references/log-reporting.md`](references/log-reporting.md) |
 | 新增、部署、启停、移除机器；因子引擎与归档 Worker | [`references/host-registry.md`](references/host-registry.md) |
 | 从源码目录部署、升级、回滚（维护者） | [`references/source-deploy.md`](references/source-deploy.md) |
 | 清空生产后按默认配置重装 | [`references/fresh-deploy.md`](references/fresh-deploy.md) |
@@ -101,6 +102,7 @@ SCF 函数运行在各地域的 VPC 里，只经同地域入口主机网关的�
 ## 开发者（在源码仓库里工作时）
 
 - 仓库是单根 `go.mod` 大仓：`modules/*` 是各服务，`packages/*` 是共享包，`web/` 是管理台，`docs/` 是设计文档。模块之间只经 RPC 与事件交互（边界由 `make check-boundaries` 静态检查守住）。
+- 写日志与接入日志中心按 [`references/log-reporting.md`](references/log-reporting.md)。
 - `make build`、`make test`、`make proto`、`make verify`（提交前的完整检查）；构建环境见 [`references/build.md`](references/build.md)。
 - 对外发布：`scripts/release/build-release.sh vX.Y.Z` 生成五个平台的 `moox-cli` 与 linux/amd64 部署产物包。
 - 协议与命名：用 Space、DataSource、Subject、Dataset、DatasetColumn、View（数据集的查询索引）、Factor；时间字段用 `start_time` / `end_time` / `snapshot_time`；`series_tag` 是单个可选标签。细节见 [`references/protocol.md`](references/protocol.md)。
