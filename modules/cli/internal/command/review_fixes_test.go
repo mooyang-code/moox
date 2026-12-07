@@ -61,7 +61,13 @@ func TestCollectorTaskUpdateKeepsNameAndDescriptionWhenOnlyTogglingEnabled(t *te
 		"UpdateTask":    `{"ret_info":{"code":0}}`,
 	}}
 	useRPCGateway(t, gateway)
-	_, _, err := runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--enabled=false")
+	// 停用采集任务时必须先预览，不直接发 UpdateTask。
+	previewOut, _, err := runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--enabled=false")
+	require.NoError(t, err)
+	assert.Equal(t, "UpdateTask", parsePreview(t, previewOut)["method"])
+	assert.NotContains(t, gateway.methods, "UpdateTask")
+
+	_, _, err = runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--enabled=false", "--yes")
 	require.NoError(t, err)
 	var request map[string]any
 	require.NoError(t, json.Unmarshal(gateway.bodies["UpdateTask"], &request))

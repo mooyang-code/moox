@@ -16,10 +16,11 @@ func init() {
 	rpcGroupShort["trade cashflow"] = "组合现金流（出入金与结构变动）"
 	rpcGroupShort["trade tag"] = "组合标签"
 	rpcGroupShort["trade digest"] = "资产日报计划"
+	rpcGroupShort["trade transfer"] = "钱包划转人工处理"
 
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"trade", "account", "list"}, Short: "列出交易账户", Service: tradeConsole, Method: "ListTradingAccounts", Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("exchange", "exchange", "按交易所过滤（binance、okx、ashare、hkex 或 usstock）"), strFlag("market-type", "market_type", "按已开通的市场过滤（spot、swap 或 equity）"), strFlag("execution-mode", "execution_mode", "按执行模式过滤"), strFlag("status", "status", "按状态过滤")}},
+			Flags: []rpcFlag{strFlag("exchange", "exchange", "按交易所过滤（binance、okx、ashare、hkex 或 usstock）"), strFlag("market-type", "market_type", "按已开通的市场过滤（spot、swap 或 equity）"), strFlag("execution-mode", "execution_mode", "按执行模式过滤（EXECUTION_MODE_PAPER 或 EXECUTION_MODE_LIVE）"), strFlag("status", "status", "按状态过滤（ENABLED、DISABLED 或 ERROR）")}},
 		rpcSpec{Path: []string{"trade", "account", "show"}, Short: "查看交易账户", Service: tradeConsole, Method: "GetTradingAccount",
 			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID")}},
 		rpcSpec{Path: []string{"trade", "inspect-credential"}, Short: "检测一把交易所密钥的账户类型和权限（只读，不落库，不下单）", Service: tradeConsole, Method: "InspectExchangeCredential", NoSpace: true,
@@ -34,12 +35,12 @@ func init() {
 			Flags: []rpcFlag{reqFlag("instance-id", "instance_id", "策略实例 ID"), intFlag("limit", "limit", "最多列出的条数（默认 20，最多 200）")}},
 		rpcSpec{Path: []string{"trade", "order", "list"}, Short: "列出订单", Service: tradeConsole, Method: "ListOrders", Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "逻辑账户 ID"), strFlag("account-id", "trading_account_id", "交易账户 ID"), strFlag("instrument-id", "instrument_id", "合约或标的"),
-				strFlag("state", "state", "订单状态"), strFlag("owner-type", "owner_type", "按订单来源过滤：TARGET（策略目标）、OPERATOR（人工操作）、EXTERNAL（外部）、SYSTEM（BNB 补买、稳定币调平）"),
+				strFlag("state", "state", "订单状态（PENDING、SUBMITTING、SUBMIT_UNKNOWN、OPEN、PARTIALLY_FILLED、CANCELING、CANCEL_UNKNOWN、FILLED、CANCELED、PARTIALLY_CANCELED、REJECTED 或 EXPIRED）"), strFlag("owner-type", "owner_type", "按订单来源过滤：TARGET（策略目标）、OPERATOR（人工操作）、EXTERNAL（外部）、SYSTEM（BNB 补买、稳定币调平）"),
 				boolFlag("only-open", "only_open", "只列未完成订单"), instantFlag("start-time", "start_time", "起点（RFC3339）", false), instantFlag("end-time", "end_time", "终点（RFC3339）", false)}},
 		rpcSpec{Path: []string{"trade", "order", "show"}, Short: "查看订单", Service: tradeConsole, Method: "GetOrder",
 			Flags: []rpcFlag{reqFlag("order-id", "order_id", "订单 ID")}},
 		rpcSpec{Path: []string{"trade", "fills"}, Short: "列出成交", Service: tradeConsole, Method: "ListFills", Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("account-id", "trading_account_id", "交易账户 ID"), strFlag("order-id", "order_id", "订单 ID"), strFlag("instrument-id", "instrument_id", "合约或标的"),
+			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "逻辑账户 ID"), strFlag("account-id", "trading_account_id", "交易账户 ID"), strFlag("order-id", "order_id", "订单 ID"), strFlag("instrument-id", "instrument_id", "合约或标的"),
 				instantFlag("start-time", "start_time", "起点（RFC3339）", false), instantFlag("end-time", "end_time", "终点（RFC3339）", false)}},
 		rpcSpec{Path: []string{"trade", "positions"}, Short: "列出持仓（统一含永续合约与现货/股票余额）", Service: tradeConsole, Method: "ListPositions",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "逻辑账户 ID"), strFlag("account-id", "trading_account_id", "交易账户 ID"), strFlag("instrument-id", "instrument_id", "合约或标的")}},
@@ -84,14 +85,14 @@ func init() {
 		rpcSpec{Path: []string{"trade", "pnl-leaders"}, Short: "查询加密货币持仓过去 X 小时估算盈亏贡献榜（盈利前十与亏损前十）", Service: tradeConsole, Method: "QueryPositionPnlLeaders",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID（与 --tag-id、--environment 三选一）"),
 				strFlag("tag-id", "tag_id", "标签 ID（与 --logical-account-id、--environment 三选一）"),
-				strFlag("environment", "environment", "账户环境（三选一）"),
+				strFlag("environment", "environment", "账户环境（ACCOUNT_ENVIRONMENT_PAPER、ACCOUNT_ENVIRONMENT_TESTNET 或 ACCOUNT_ENVIRONMENT_PRODUCTION，三选一）"),
 				strFlag("settlement-asset", "settlement_asset", "按结算币过滤"),
 				intFlag("window-hours", "window_hours", "回看小时数（默认 24，范围 1～720）")}},
 		rpcSpec{Path: []string{"trade", "asset-detail"}, Short: "查询加密货币单标的近 N 天 1 小时公开 K 线、持仓成本线与成交打点", Service: tradeConsole, Method: "GetPositionAssetDetail",
 			Flags: []rpcFlag{reqFlag("asset", "asset", "标的基础资产，如 BTC"),
 				strFlag("logical-account-id", "logical_account_id", "组合 ID（三选一）"),
 				strFlag("tag-id", "tag_id", "标签 ID（三选一）"),
-				strFlag("environment", "environment", "账户环境（三选一）"),
+				strFlag("environment", "environment", "账户环境（ACCOUNT_ENVIRONMENT_PAPER、ACCOUNT_ENVIRONMENT_TESTNET 或 ACCOUNT_ENVIRONMENT_PRODUCTION，三选一）"),
 				strFlag("settlement-asset", "settlement_asset", "按结算币过滤"),
 				intFlag("days", "days", "回看天数（默认 7，范围 1～90）")}},
 		rpcSpec{Path: []string{"trade", "digest", "list"}, Short: "列出当前空间的资产日报计划", Service: tradeConsole, Method: "ListDigestSchedules"},

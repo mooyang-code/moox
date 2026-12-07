@@ -106,9 +106,13 @@ components:
             read_only: true
             operators: [moox-cli]
           - name: CreateSecret
+            operators: [console]
           - name: UpdateSecret
+            operators: [console]
           - name: DeleteSecret
+            operators: [console]
           - name: ToggleSecretStatus
+            operators: [console]
           - name: ExportSecrets
           - name: ImportSecrets
           # Collector 按属性（类别 exchange、提供方相符、状态 active、extra_config 标记 readonly 且生产环境）读只读 Key 的公开标识：
@@ -227,8 +231,11 @@ components:
             idempotent: true
             operators: [moox-cli]
           - name: AddNotificationChannel
+            operators: [console]
           - name: UpdateNotificationChannel
+            operators: [console]
           - name: DeleteNotificationChannel
+            operators: [console]
           # 仅允许 trade 服务发送资产日报到用途为 digest 或 all 的渠道，不写入检查和告警事件表。
           - name: SendDigest
             callers: [trade]
@@ -821,7 +828,7 @@ components:
           - name: CommitTimeSeriesBatch
             idempotent: true
             callers: [collector-stream, scf-collector]
-            operators: [moox-cli]
+            operators: []
           - name: ReadRows
             read_only: true
             callers: [collector]
@@ -840,7 +847,7 @@ components:
             operators: [moox-cli]
           - name: ReportDatasetPeriodCompleted
             callers: [collector, factor-engine]
-            operators: [moox-cli]
+            operators: []
           - name: GetDatasetPeriodCompleted
             read_only: true
             callers: [collector, factor-engine]
@@ -981,10 +988,9 @@ components:
             timeout_ms: 15000
           - name: FlattenTradingAccount
             timeout_ms: 12000
-          # 下架名单与下架记录（全局，不分空间）：解除名单只给管理台（会一并取消进行中的下架处理）。
+          # 下架名单与下架记录（全局，不分空间）：管理台与 moox-cli 均可解除（解除会一并取消进行中的下架处理，CLI 须预览并确认）。
           - name: UnblockInstrument
             space_policy: global
-            operators: [console]
           - name: ListBlockedInstruments
             space_policy: global
             read_only: true

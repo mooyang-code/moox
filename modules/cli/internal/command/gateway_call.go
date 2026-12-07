@@ -166,8 +166,8 @@ func gatewayCallSpaceOptional(service, method string) bool {
 	return known && (policy == servicecatalog.SpacePolicyGlobal || policy == servicecatalog.SpacePolicyOptional)
 }
 
-// gatewayMethodSpacePolicy 查内嵌服务目录：方法的空间策略（方法级优先，其次服务级；带控制台名的服务省略时是 space_required）。
-// 目录只给带控制台名的服务写空间策略，其余服务或查不到的方法 known 为 false。
+// gatewayMethodSpacePolicy 查内嵌服务目录：方法的空间策略（方法级优先，其次服务级；带控制台名的服务省略时是 space_required；
+// 不带控制台名的服务不走控制台空间策略，如 HostAgentMgr、EventBusMgr、EngineControl，允许省略 --space-id）。
 func gatewayMethodSpacePolicy(service, method string) (policy string, known bool) {
 	catalog, err := embeddedCatalog()
 	if err != nil {
@@ -187,8 +187,9 @@ func gatewayMethodSpacePolicy(service, method string) (policy string, known bool
 		return item.SpacePolicy, true
 	case item.ConsoleName != "":
 		return servicecatalog.SpacePolicyRequired, true
+	default:
+		return servicecatalog.SpacePolicyOptional, true
 	}
-	return "", false
 }
 
 func readGatewayCallBody(data string) ([]byte, error) {

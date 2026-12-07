@@ -23,7 +23,7 @@
 | `archive tasks list` | 列出归档任务（--space-id 为空表示全部空间） |
 | `archive tasks prepare` | 查看数据集的频率、保留期、最早回补起点与建议的目录名 |
 | `archive tasks run` | 整段重读线上保留期内的全部数据（之后每分钟的跟随分段读完，数据量大时要几个小时） |
-| `archive tasks update` | 启停归档任务 |
+| `archive tasks update` | 启停归档任务（停用时默认只预览，--yes 才执行） |
 
 ## collector：采集：任务、运行状态、补采与合成、标的、采集方式、云函数与代码包
 
@@ -35,6 +35,7 @@
 | `collector fetch-plan reregister` | Storage 数据被清空后，让采集计划重新登记序列快照并重置补采状态（默认只预览，--yes 才执行） |
 | `collector fetch-plan resume` | 恢复空间的采集：重新启用 SCF 定时器并继续采集计划对账与补采 |
 | `collector fetch-plan show` | 查看空间的采集计划：函数分配与变更进度 |
+| `collector fetch-plan trigger` | 立即触发空间的采集计划对账（不必等待下一轮定时对账） |
 | `collector function attach-vpc` | 为腾讯云函数绑定 VPC 子网（直调腾讯云 SCF；默认只预览，--yes 才绑定） |
 | `collector function delete` | 按名字或前缀删除空间的云函数（计划里的函数删掉后下一轮对账会重建；默认只预览，--yes 才执行） |
 | `collector function inspect` | 检查腾讯云函数网络配置（直调腾讯云 SCF） |
@@ -44,7 +45,7 @@
 | `collector function probe-egress` | 调用已生效计划里的各采集函数，取它们此刻的公网出口 IP |
 | `collector function upload` | 构建（或使用现成的）SCF 代码包并只上传，不创建函数 |
 | `collector history-seed list` | 列出首次接入的历史补齐记录（--space-id 为空表示全部空间） |
-| `collector history-seed skip` | 不等历史补齐了，立即放行下游：取消剩余分块，状态记为已手动放行，已经补进去的数据保留 |
+| `collector history-seed skip` | 不等历史补齐了，立即放行下游：取消剩余分块，状态记为已手动放行，已经补进去的数据保留（默认只预览，--yes 才执行） |
 | `collector ingest-mode get` | 查看各 K 线任务的采集方式、交接中的生效周期与 collector-stream 实例状态 |
 | `collector ingest-mode set` | 切换采集方式（按生效周期交接；不带 --dataset-id 表示空间全部 K 线任务） |
 | `collector kline absences-clear` | 清掉数据集已确认的“行情源缺失”（行情源后来补上数据时），之后的检查与补采重新判断这些 K 线 |
@@ -62,7 +63,7 @@
 | `collector resample preview` | 预览合成的源任务与目标频率是否可行 |
 | `collector resample show` | 查看单个历史合成作业的进度与跳过样例 |
 | `collector status` | 查看空间的采集运行状态：总体健康、各数据集的自动巡检进度与缺口、补采汇总、首次接入的历史补齐进度 |
-| `collector subjects exclude` | 把标的从采集计划里临时去掉（交易所公告下架、数据异常等） |
+| `collector subjects exclude` | 把标的从采集计划里临时去掉（交易所公告下架、数据异常等；默认只预览，--yes 才执行） |
 | `collector subjects exclusions` | 列出空间当前生效的排除（设置人、原因、设置与到期时间） |
 | `collector subjects listers` | 列出可用的标的来源（交易所列表器） |
 | `collector subjects status` | 各标签最近一次标的同步的状态 |
@@ -75,7 +76,7 @@
 | `collector task inventory` | 查看采集结果清单（任务拥有的结果数据集） |
 | `collector task list` | 列出采集任务 |
 | `collector task show` | 查看一个采集任务 |
-| `collector task update` | 修改采集任务的名称、说明或启用状态 |
+| `collector task update` | 修改采集任务的名称、说明、启用状态或采集参数（停用或改输出字段/公告分组时默认只预览，--yes 才执行） |
 
 ## config：管理本机的 moox.toml 与 moox.secrets.toml
 
@@ -206,14 +207,14 @@
 | 命令 | 说明 |
 | --- | --- |
 | `metadata apply` | 导入元数据种子：缺的建上，已有的核对一致（空间、标签以管理台为准不比对），可重复运行 |
-| `metadata dataset add-column` | 给数据集加列（或修改列） |
+| `metadata dataset add-column` | 给数据集加列（或修改已有列；已存在时保留未给出的字段与属性） |
 | `metadata dataset columns` | 列出数据集的列 |
 | `metadata dataset create` | 创建或覆盖数据集（保留期不在这里设：由 Storage 的保留策略文件按空间与频率决定） |
 | `metadata dataset delete` | 删除数据集（服务端先删元数据再删行，查询索引由 storage-view 下一轮维护删掉；默认只预览，--yes 才执行；删除采集结果用 collector task delete-result） |
 | `metadata dataset list` | 列出数据集 |
 | `metadata dataset show` | 查看数据集 |
 | `metadata dataset subjects` | 列出数据集里有数据的标的 |
-| `metadata dataset update` | 修改数据集的名称、说明、状态与维护先后（数据来源、类型、频率创建后不可变；停用即摘掉它的查询索引，索引文件保留） |
+| `metadata dataset update` | 修改数据集的名称、说明、状态与维护先后（数据来源、类型、频率创建后不可变；停用即摘掉它的查询索引，索引文件保留，停用时默认只预览，--yes 才执行） |
 | `metadata source create` | 创建或覆盖数据来源 |
 | `metadata source delete` | 删除数据来源（默认只预览，--yes 才执行） |
 | `metadata source list` | 列出数据来源 |
@@ -223,7 +224,7 @@
 | `metadata subject list` | 列出标的 |
 | `metadata subject resolve` | 把标签展开成标的 |
 | `metadata subject show` | 查看标的 |
-| `metadata subject upsert` | 新建或修改标的 |
+| `metadata subject upsert` | 新建或修改标的（已存在时保留未给出的字段与属性） |
 | `metadata tag clone` | 由已有标签的前 N 个启用成员创建一个手动标签（用于 canary 等小规模验证） |
 | `metadata tag delete` | 删除标签（被数据集引用时会被拒绝；默认只预览，--yes 才执行） |
 | `metadata tag list` | 列出标签 |
@@ -231,7 +232,7 @@
 | `metadata tag member-status` | 启用或停用标签成员（--status active\|inactive） |
 | `metadata tag members` | 给手动标签增删成员（用于验证标的变更对采集计划的影响） |
 | `metadata tag show` | 查看标签 |
-| `metadata tag upsert` | 新建或修改标签 |
+| `metadata tag upsert` | 新建或修改标签（已存在时保留未给出的字段与属性） |
 
 ## monitor：Monitor：健康总览、数据到达历史、主机指标与告警屏蔽
 
@@ -284,7 +285,7 @@
 | `space delete` | 删除空间：会清空该空间全部数据（数据集、查询索引与全部行情、因子数据），不能恢复；采集任务、交易、策略里按该空间存的记录不跟着删（默认只预览，--yes 才执行） |
 | `space list` | 列出空间 |
 | `space show` | 查看一个空间 |
-| `space update` | 修改空间（停用后 Collector 不再采它） |
+| `space update` | 修改空间（停用后 Collector 不再采它；停用时默认只预览，--yes 才执行） |
 
 ## storage：查询索引（View）维护
 
@@ -301,13 +302,13 @@
 | `strategy display get` | 查看实例的展示设置 |
 | `strategy display set` | 设置实例要隐藏的分类、成员与列 |
 | `strategy instance confirm` | 确认试运行中的实例转为实盘：下一期起按目标下单（先用 trade shadow list 看影子目标；策略池预热没完成时被拒；默认只预览，--yes 才执行） |
-| `strategy instance create` | 创建策略实例（默认停用，确认无误再 enable；也可加 --enable 创建即启用） |
+| `strategy instance create` | 创建策略实例（默认停用，确认无误再 enable；带 --enable 创建即启用时默认只预览，--yes 才执行） |
 | `strategy instance delete` | 删除已停用的策略实例，连同绑定到它的因子任务和结果数据集（默认只预览，--yes 才执行） |
 | `strategy instance disable` | 停用策略实例；对已停用的实例再执行一次会重新通知 Trade 关闭最近一次挂账户的会话（默认只预览，--yes 才执行） |
 | `strategy instance enable` | 启用策略实例（挂了账户的实例启用后先试运行：目标只记为影子目标、不下单，确认实盘后才下单；默认只预览，--yes 才执行） |
 | `strategy instance list` | 列出一个空间的策略实例 |
 | `strategy instance show` | 查看一个策略实例 |
-| `strategy instance update` | 修改停用中的策略实例绑定的策略定义与账户（因子任务创建时写定，不能改） |
+| `strategy instance update` | 修改停用中的策略实例绑定的策略定义与账户（保留未给出的绑定，防止误摘实盘账户；因子任务创建时写定，不能改；默认只预览，--yes 才执行） |
 | `strategy list` | 列出策略定义 |
 | `strategy replay bars` | 查看回放逐期明细 |
 | `strategy replay cancel` | 取消回放 |
@@ -338,7 +339,7 @@
 | `trade account flatten` | 平掉交易账户的全部持仓（默认只预览，--yes 才执行） |
 | `trade account leverage` | 设置杠杆（默认只预览，--yes 才执行） |
 | `trade account list` | 列出交易账户 |
-| `trade account reinspect` | 重新检测交易账户的类型与权限（检测出问题时可能连带暂停所在组合） |
+| `trade account reinspect` | 重新检测交易账户的类型与权限（检测出问题时可能连带暂停所在组合；默认只预览，--yes 才执行） |
 | `trade account show` | 查看交易账户 |
 | `trade account sync` | 立即同步交易账户的余额与持仓 |
 | `trade account update` | 修改交易账户：只改给出的字段（默认只预览，--yes 才执行） |
@@ -346,6 +347,7 @@
 | `trade actions` | 列出组合的人工操作记录（人工单、撤单、清仓、减仓、下架清仓） |
 | `trade asset-detail` | 查询加密货币单标的近 N 天 1 小时公开 K 线、持仓成本线与成交打点 |
 | `trade blocked list` | 列出下架名单（全局，名单里的标的只减不增） |
+| `trade blocked unblock` | 解除下架禁止并取消进行中的下架处理（解除后策略会恢复买入，实盘前须用户明确同意；默认只预览，--yes 才执行） |
 | `trade capabilities` | 查看交易账户的执行能力 |
 | `trade cashflow create` | 手工补录一笔组合现金流（正数转入、负数转出；默认只预览，--yes 才执行） |
 | `trade cashflow list` | 列出组合或标签的现金流记录 |
@@ -353,7 +355,7 @@
 | `trade delist list` | 列出下架记录（全局，按创建时间倒序）：状态、已规划轮次、各轮各组合的清仓动作 |
 | `trade digest delete` | 删除资产日报计划（默认只预览，--yes 才执行） |
 | `trade digest list` | 列出当前空间的资产日报计划 |
-| `trade digest trigger` | 立即试发一条资产日报（不修改当日定时发送标记） |
+| `trade digest trigger` | 立即试发一条资产日报（不修改当日定时发送标记；默认只预览，--yes 才执行） |
 | `trade digest upsert` | 新建或整条覆盖更新资产日报计划（需显式指定 --enabled 与 --redact-amount；默认只预览，--yes 才执行） |
 | `trade exposure` | 查询某环境或标签下跨组合的净敞口与集中度占比 |
 | `trade fills` | 列出成交 |
@@ -389,6 +391,7 @@
 | `trade tag list` | 列出当前空间的组合标签及成员列表 |
 | `trade tag set-members` | 整体设置标签的成员组合（同环境且同结算币；默认只预览，--yes 才执行） |
 | `trade tag update` | 更新组合标签信息（默认只预览，--yes 才执行） |
+| `trade transfer resolve` | 人工结束超时未对账的钱包划转记录（须先由用户到交易所核对是否到账；默认只预览，--yes 才执行） |
 
 ## udf：自定义算子（wasm UDF）：new → build → publish → preview → activate
 

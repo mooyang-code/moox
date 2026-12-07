@@ -41,6 +41,7 @@ var gatewayCallDenied = map[string]string{
 	"trpc.moox.ops.SecretMgr/ToggleSecretStatus":              secretWriteDenied,
 	"trpc.moox.ops.SecretMgr/DeleteSecret":                    secretWriteDenied,
 	"trpc.moox.ops.SecretMgr/EnsureInitialSecret":             "请求含初始密钥明文；仅供 setup init 在进程内写入默认云账号密钥，不得经由通用入口传递",
+	"trpc.moox.ops.SysDeploy/SyncTopology":                    "请求含明文 SSH 凭据且会按拓扑整份覆写主机与部署登记；仅供 setup deploy / setup install 内部调用，不得经由通用入口传递",
 }
 
 // rpcBusinessError 是服务返回了业务失败（ret_info.code 非成功）。响应已经打印，这里只负责非 0 退出。
@@ -168,9 +169,11 @@ type rpcSpec struct {
 	SpaceRequiredBy string
 	// SpaceOptional 是服务目录里 space_optional、空间只走请求头的方法：--space-id 可省略，给了就带空间头按空间裁剪。
 	SpaceOptional bool
-	Host          bool     // 加 --host，指定调用哪台主机上的服务
-	HostRequired  bool     // --host 必填：服务部署在多台主机上、不指定会静默落到别的主机时用
-	Destructive   bool     // 默认只预览，--yes 才执行
+	Host          bool // 加 --host，指定调用哪台主机上的服务
+	HostRequired  bool // --host 必填：服务部署在多台主机上、不指定会静默落到别的主机时用
+	Destructive   bool // 默认只预览，--yes 才执行
+	// DestructiveIf 非空时按构造后的请求决定本次调用是否需要 --yes 预览（如停用空间/数据集或创建即启用实例）。
+	DestructiveIf func(request map[string]any) bool
 	AutoIDs       []string // 请求里缺省时自动生成随机 ID 的字段
 	// Fixed 是固定写入请求的字段（如启用/停用命令里的 status）。
 	Fixed map[string]any
@@ -229,6 +232,48 @@ func mergeViaGet(method string, getKeys map[string]string, from, into string, ke
 		}
 		return fetchObject(ctx, inv, method, get, from)
 	})
+}
+
+// mergeViaGetIfExists 在对象已存在时取回并合并，对象不存在（NOT_FOUND）或显式 --create-only 时直接按新建提交。
+func mergeViaGetIfExists(method string, getKeys map[string]string, from, into string, keep ...string) rpcMerge {
+	merge := mergeViaGet(method, getKeys, from, into, keep...)
+	return func(ctx context.Context, inv rpcInvocation, request map[string]any) error {
+		if createOnly, _ := request["create_only"].(bool); createOnly {
+			return nil
+		}
+		err := merge(ctx, inv, request)
+		if err != nil && isRPCNotFound(err) {
+			return nil
+		}
+		return err
+	}
+}
+
+func isRPCNotFound(err error) bool {
+	var business *rpcBusinessError
+	if !errors.As(err, &business) {
+		return false
+	}
+	switch business.Code {
+	case "5", "NOT_FOUND", "6", "DATASET_NOT_FOUND", "7", "SUBJECT_NOT_FOUND", "8", "FIELD_NOT_FOUND", "15", "SPACE_NOT_FOUND":
+		return true
+	}
+	return false
+}
+
+func fieldEquals(path, want string) func(map[string]any) bool {
+	return func(request map[string]any) bool {
+		value, ok := lookupRequestString(request, path)
+		return ok && strings.EqualFold(strings.TrimSpace(value), want)
+	}
+}
+
+func fieldBoolTrue(path string) func(map[string]any) bool {
+	return func(request map[string]any) bool {
+		value, ok := lookupRequest(request, path)
+		flag, _ := value.(bool)
+		return ok && flag
+	}
 }
 
 // fetchObject 调用只读方法，检查 ret_info 后取出响应里 from 路径上的对象。
@@ -594,13 +639,16 @@ func buildRPCCommand(spec rpcSpec) *cobra.Command {
 					return errors.New("缺少 --host：这个服务部署在多台主机上，要指定查哪一台（moox.toml 里的主机名）")
 				}
 			}
+			// 先基于用户本次给出的字段判断是否破坏性操作，再合并现有对象：
+			// 避免只修改已停用对象的名称时，合并回原有 status=disabled 误触发预览。
+			destructive := spec.Destructive || (spec.DestructiveIf != nil && spec.DestructiveIf(request))
 			if spec.Merge != nil {
 				if err := spec.Merge(cmd.Context(), inv, request); err != nil {
 					return err
 				}
 				inv.Request = request
 			}
-			if spec.Destructive {
+			if destructive {
 				if yes, _ := cmd.Flags().GetBool("yes"); !yes {
 					return printRPCPreview(cmd, spec, inv, request)
 				}
@@ -641,7 +689,7 @@ func buildRPCCommand(spec rpcSpec) *cobra.Command {
 		cmd.Flags().Int64("page", 1, "页号，从 1 开始")
 		cmd.Flags().Int64("page-size", 50, "每页条数")
 	}
-	if spec.Destructive {
+	if spec.Destructive || spec.DestructiveIf != nil {
 		cmd.Flags().Bool("yes", false, "确认执行；不加只预览将要发出的请求")
 	}
 	for _, flag := range spec.Flags {
