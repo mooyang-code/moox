@@ -19,7 +19,7 @@
 #   MOOX_CLI_BIN                 显式指定 moox-cli 路径（跳过自动探测）
 #   MOOX_CLI_VERSION             覆盖目标版本号 vX.Y.Z（默认依次读 ./moox-bundle.json、$SKILL_DIR/VERSION）
 #   MOOX_CLI_NO_DOWNLOAD=1       禁止自动联网下载（离线/脚本模式）
-#   MOOX_CLI_DOWNLOAD_SOURCE     强制下载源：github 或 cnb（默认测速自动选快源，失败互为备源）
+#   MOOX_CLI_DOWNLOAD_SOURCE     下载源策略：cnb（默认，优先 CNB 失败回退 GitHub）、github（优先 GitHub 失败回退 CNB）或 auto（测速选快源）
 #   MOOX_CLI_DOWNLOAD_BASE_URL   自定义下载基准 URL（镜像或测试用，末尾无斜杠）
 
 # 判断运行模式：必须被 source，除非显式传入 --print。
@@ -430,7 +430,7 @@ if [ -z "$_moox_found" ]; then
 fi
 
 # ----------------------------------------------------------------------------
-# 6. 未找到时按需自动下载（GitHub / CNB 测速选快源 + SHA256SUMS 强制校验）
+# 6. 未找到时按需自动下载（默认优先 CNB 源失败回退 GitHub + SHA256SUMS 强制校验）
 # ----------------------------------------------------------------------------
 _moox_dir_writable() {
   mkdir -p "$1" 2>/dev/null || return 1
@@ -519,35 +519,39 @@ _moox_download_cli() {
     return 1
   fi
 
-  # 确定下载源顺序（使用显式双变量，彻底免疫 zsh NO_SH_WORD_SPLIT、自定义 IFS 与含空格 URL）
+  # 确定下载源顺序（默认优先 CNB 源、失败回退 GitHub；使用显式双变量，彻底免疫 zsh NO_SH_WORD_SPLIT、自定义 IFS 与含空格 URL）
   _moox_base1=""
   _moox_base2=""
   if [ -n "${MOOX_CLI_DOWNLOAD_BASE_URL:-}" ]; then
     _moox_base1="${MOOX_CLI_DOWNLOAD_BASE_URL%/}"
-  elif [ "${MOOX_CLI_DOWNLOAD_SOURCE:-}" = "cnb" ]; then
+  elif [ -z "${MOOX_CLI_DOWNLOAD_SOURCE:-}" ] || [ "${MOOX_CLI_DOWNLOAD_SOURCE:-}" = "cnb" ]; then
     _moox_base1="$_moox_url_cnb"
     _moox_base2="$_moox_url_github"
   elif [ "${MOOX_CLI_DOWNLOAD_SOURCE:-}" = "github" ]; then
     _moox_base1="$_moox_url_github"
     _moox_base2="$_moox_url_cnb"
-  else
+  elif [ "${MOOX_CLI_DOWNLOAD_SOURCE:-}" = "auto" ]; then
     _moox_g_ms="$(_moox_rtt_ms github.com)"
     _moox_c_ms="$(_moox_rtt_ms cnb.cool)"
-    _moox_src="github"
-    if [ -z "$_moox_g_ms" ] && [ -n "$_moox_c_ms" ]; then
-      _moox_src="cnb"
+    _moox_src="cnb"
+    if [ -z "$_moox_c_ms" ] && [ -n "$_moox_g_ms" ]; then
+      _moox_src="github"
     elif [ -n "$_moox_g_ms" ] && [ -n "$_moox_c_ms" ]; then
-      if LC_ALL=C awk -v c="$_moox_c_ms" -v g="$_moox_g_ms" 'BEGIN{exit !((c+0) < (g+0) * 0.7)}' 2>/dev/null; then
-        _moox_src="cnb"
+      if LC_ALL=C awk -v g="$_moox_g_ms" -v c="$_moox_c_ms" 'BEGIN{exit !((g+0) < (c+0))}' 2>/dev/null; then
+        _moox_src="github"
       fi
     fi
-    if [ "$_moox_src" = "cnb" ]; then
-      _moox_base1="$_moox_url_cnb"
-      _moox_base2="$_moox_url_github"
-    else
+    if [ "$_moox_src" = "github" ]; then
       _moox_base1="$_moox_url_github"
       _moox_base2="$_moox_url_cnb"
+    else
+      _moox_base1="$_moox_url_cnb"
+      _moox_base2="$_moox_url_github"
     fi
+  else
+    rm -rf "$_moox_tmp_dir"
+    echo "❌ MOOX_CLI_DOWNLOAD_SOURCE 取值无效（仅支持 cnb / github / auto）：${MOOX_CLI_DOWNLOAD_SOURCE}" >&2
+    return 1
   fi
 
   echo "ℹ️  未找到适用于 ${_moox_platform}（${_moox_version}）的 moox-cli，正在自动下载 ${_moox_archive_name}..." >&2

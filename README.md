@@ -83,7 +83,7 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
 
 部署完成后通过浏览器访问 `https://<管理台地址>:9527`。首次部署（含配置填写）约需 30 分钟；启动股票空间需等待首次历史回填（最长约 1 小时）；加密货币空间部署完成后即开始实时入库，历史数据在后台回填，回填完成前因子不计算、策略不发单。
 
-组件发布包同时托管在 GitHub Releases 与 CNB（版本号为三段式 `vX.Y.Z`，附 `SHA256SUMS`）。部署时各目标主机按产物包清单测速选源、最多 4 路并行下载并校验 SHA-256；目标机无法直连下载源时自动由操作本机代下后推送。
+组件发布包与轻量独立 Skill 包（`moox-skill_<版本>.tar.gz` / `.zip`）同时托管在 CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`）与 GitHub Releases（版本号为三段式 `vX.Y.Z`，附 `SHA256SUMS`）。部署时各目标主机按产物包清单测速选源、最多 4 路并行下载并校验 SHA-256；目标机无法直连下载源时自动由操作本机代下后推送。若仅需在日常电脑上通过 Agent 管理已有集群、查询行情/日志或编写因子与策略 DSL，可直接从 CNB 下载轻量 `moox-skill_<版本>` 包解压到 `~/.claude/skills/`，首次加载 `find_bin.sh` / `find_bin.ps1` 时会自动优先从 CNB 拉取匹配当前平台的 `moox-cli`（详见 [多平台 CLI 自举](skills/moox/references/cli-bootstrap.md)）。
 
 ### 升级与卸载
 

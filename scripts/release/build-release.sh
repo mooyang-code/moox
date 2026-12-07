@@ -3,6 +3,7 @@
 # 版本号、tag、附件命名规范见 docs/部署与运维.md“发布新版本”，结束前按规范逐个核对附件名。
 #
 #   moox-cli_<版本>_<系统>_<架构>.tar.gz（Windows 为 .zip）  五个平台的命令行
+#   moox-skill_<版本>.tar.gz / .zip                          轻量独立 Skill 包（纯文档与自举脚本，不含二进制，首次运行从 CNB 自动下载对应平台 CLI）
 #   moox-bundle_<版本>_linux_amd64.tar.gz                    部署产物包：该提交的仓库文件快照 + 附件清单，不含服务器程序
 #   moox-<组件>_<版本>_linux_amd64.tar.gz                    每个组件一个包（服务目录里的全部组件），
 #                                                            只有 bin/ 下的二进制与配套命令行，目标机按需下载
@@ -78,19 +79,27 @@ cp "${BINARIES}/moox-collector-scf" "${OUT}/moox-collector-scf_${VERSION}_linux_
 
 # 4. 清单和产物包。bin/ 留空，用户把 moox-cli 解压到这里（或由 skills/moox/find_bin.sh 按当前平台自动下载）。
 printf '%s\n' "${VERSION}" > "${STAGE}/${BUNDLE}/skills/moox/VERSION"
-sed -E "s/^VER=v[0-9]+\.[0-9]+\.[0-9]+$/VER=${VERSION}/" \
-  "${STAGE}/${BUNDLE}/skills/moox/references/install.md" > "${STAGE}/${BUNDLE}/skills/moox/references/install.md.tmp"
-mv -f "${STAGE}/${BUNDLE}/skills/moox/references/install.md.tmp" "${STAGE}/${BUNDLE}/skills/moox/references/install.md"
+for ref_doc in "${STAGE}/${BUNDLE}/skills/moox/references"/*.md; do
+  sed -E \
+    -e "s/^VER=v[0-9]+\.[0-9]+\.[0-9]+$/VER=${VERSION}/" \
+    -e "s/^\\\$Ver = \"v[0-9]+\.[0-9]+\.[0-9]+\"$/\$Ver = \"${VERSION}\"/" \
+    "${ref_doc}" > "${ref_doc}.tmp"
+  mv -f "${ref_doc}.tmp" "${ref_doc}"
+done
 git -C "${ROOT}" ls-files -z | python3 -I "${ROOT}/scripts/release/write-bundle-manifest.py" "${VERSION}" "${COMMIT}" \
   "${STAGE}/components.json" "${OUT}" "${OUT}/moox-collector-scf_${VERSION}_linux_amd64" "${STAGE}/${BUNDLE}/moox-bundle.json"
 mkdir -p "${STAGE}/${BUNDLE}/bin"
 tar "${TAR_OPTS[@]}" -C "${STAGE}" -czf "${OUT}/moox-bundle_${VERSION}_linux_amd64.tar.gz" "${BUNDLE}"
+bash "${ROOT}/scripts/release/pack-skill.sh" "${VERSION}" "${OUT}" "${STAGE}/${BUNDLE}/skills/moox"
 
-# 5. 附件名必须符合命名规范：moox-<产物>_<版本>_<系统>_<架构>.<tar.gz|zip>，云函数程序是唯一的裸可执行文件。
+# 5. 附件名必须符合命名规范：moox-<产物>_<版本>_<系统>_<架构>.<tar.gz|zip>；
+#    例外：云函数程序是唯一的裸可执行文件，独立 Skill 包是跨平台纯脚本/文档压缩包 moox-skill_<版本>.<tar.gz|zip>。
 for path in "${OUT}"/*; do
   name="$(basename "${path}")"
   [[ "${name}" =~ ^moox-[a-z0-9]+(-[a-z0-9]+)*_${VERSION//./\\.}_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)$ ]] ||
     [[ "${name}" == "moox-collector-scf_${VERSION}_linux_amd64" ]] ||
+    [[ "${name}" == "moox-skill_${VERSION}.tar.gz" ]] ||
+    [[ "${name}" == "moox-skill_${VERSION}.zip" ]] ||
     die "附件名不符合命名规范：${name}"
 done
 
