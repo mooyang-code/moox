@@ -15,6 +15,7 @@ import (
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"trpc.group/trpc-go/trpc-go/client"
@@ -101,18 +102,19 @@ func TestSeriesTagPrimaryEventActiveViewAndBackfillFlow(t *testing.T) {
 		eventUsername = "storage-e2e"
 		eventPassword = "storage-e2e-password"
 	)
+	storeDir := t.TempDir()
 	server, err := natsserver.NewServer(&natsserver.Options{
-		Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(),
+		Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: storeDir,
 		Username: eventUsername, Password: eventPassword,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	go server.Start()
+	t.Cleanup(func() { testkit.ShutdownServer(server, storeDir) })
 	if !server.ReadyForConnections(10 * time.Second) {
 		t.Fatal("embedded authenticated NATS did not start")
 	}
-	defer server.Shutdown()
 	if unauthenticated, err := nats.Connect(server.ClientURL(), nats.Timeout(time.Second)); err == nil {
 		unauthenticated.Close()
 		t.Fatal("embedded NATS unexpectedly accepted an unauthenticated client")

@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 	natsserver "github.com/nats-io/nats-server/v2/server"
@@ -139,12 +140,13 @@ func TestHandleTargetClassifiesInvalidBusinessContract(t *testing.T) {
 }
 
 func TestRunTargetReportsBusinessDecisionAfterTransportAction(t *testing.T) {
+	storeDir := t.TempDir()
 	srv, err := natsserver.NewServer(&natsserver.Options{
-		Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
+		Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: storeDir, NoLog: true, NoSigs: true,
 	})
 	require.NoError(t, err)
 	go srv.Start()
-	t.Cleanup(func() { srv.Shutdown(); srv.WaitForShutdown() })
+	t.Cleanup(func() { testkit.ShutdownServer(srv, storeDir) })
 	require.True(t, srv.ReadyForConnections(5*time.Second))
 	nc, err := nats.Connect(srv.ClientURL())
 	require.NoError(t, err)
