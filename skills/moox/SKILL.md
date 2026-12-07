@@ -1,6 +1,6 @@
 ---
 name: moox
-description: 凡是与 MooX 量化系统（MooX quant system）有关的事都用这个 skill：用发布产物安装和部署（安装, 新安装, 部署, 初始化, 免密登录, moox-cli config init, config get/set/unset/encrypt, setup install/validate/deploy/init/status/logs/restore/set-password, 检测是否已部署）；对生产主机做升级、保留数据更新、备份恢复、卸载或回滚（发布, 上线, 升级, 覆盖更新, 保留数据, 卸载, 回滚, setup install --keep, setup install --wipe, setup backup, setup restore, setup wipe, setup deploy, service catalog rollout, 全新部署, 清空重装）；通过 moox-cli 和 gateway call 做日常管理（采集任务, 补采, K线合成, 标的排除, 采集方式切换, 存储 View 修复, 因子任务与补算, 因子离线检查与试算, 策略定义与实例, 回放, 数据归档与分区下载, S3 对象存储, 系统暂停与恢复, lifecycle, 空间, 主机登记, 管理员改密, 出口代理 egress-proxy, 主机网关 host-gateway, 监控告警屏蔽 monitor mute, 通知渠道, 打开管理台 console open）。还包括：交易管理（模拟盘, 实盘, 测试网, 下单设置, 资金风控, 保证金率监控, 人工下单/撤单/清仓, 下架名单与解除下架禁止, 钱包划转人工处理, 绩效净值, 现金流, 资产日报）、查询 MooX 采集与因子数据（BTC-USDT 等加密货币行情查询 crypto market queries、K-line/K线行情查询 K-line queries、View 查询与导出）、因子表达式 DSL（因子表达式, 因子 DSL, factor local, Python 因子转换, wasm UDF 自定义算子）、策略 DSL（策略 DSL, rank 规则, ValidateStrategy, 策略迁移, 选币策略）、首页“需要处理”/监控告警排查（moox-cli doctor alerts, monitor-db-check）、Linux Host Agent 监控、EventBus 凭据（EventBus credentials）, EventBus rotate, Authorization Violation, FIN-WAIT-2, certificate signature failure、View 水位追赶（View watermark catch-up）, repair-view、Factor 周期诊断与补算（Recalc）、腾讯云防火墙、日志中心与 LogsQL 日志查询（logs query、程序日志、链路号、云函数采集日志）、日志上报规范（接入日志中心、关键事件、字段限制、日志压缩）、各模块职责与部署位置、CCN/云联网, SCF 公网, SCF VPC, 内网组网, private-network, MOOX_ENTRY_ADDRESS, 外部入口, external_entry、控制面维护，以及覆盖管理台的 moox-cli 命令集（空间, 元数据, 采集任务, 云函数, 因子, 策略, EventBus, 主机与部署, 交易查询与写操作, host exec/get/put/keys/gateway, 命令覆盖）。
+description: 凡是与 MooX 量化系统（MooX quant system）有关的事都用这个 skill：多平台 CLI 自动选择（find_bin.sh、find_bin.ps1、macOS/Linux/WSL/Windows 架构适配）；用发布产物安装和部署（安装, 新安装, 部署, 初始化, 免密登录, moox-cli config init, config get/set/unset/encrypt, setup install/validate/deploy/init/status/logs/restore/set-password, 检测是否已部署）；对生产主机做升级、保留数据更新、备份恢复、卸载或回滚（发布, 上线, 升级, 覆盖更新, 保留数据, 卸载, 回滚, setup install --keep, setup install --wipe, setup backup, setup restore, setup wipe, setup deploy, service catalog rollout, 全新部署, 清空重装）；通过 moox-cli 和 gateway call 做日常管理（采集任务, 补采, K线合成, 标的排除, 采集方式切换, 存储 View 修复, 因子任务与补算, 因子离线检查与试算, 策略定义与实例, 回放, 数据归档与分区下载, S3 对象存储, 系统暂停与恢复, lifecycle, 空间, 主机登记, 管理员改密, 出口代理 egress-proxy, 主机网关 host-gateway, 监控告警屏蔽 monitor mute, 通知渠道, 打开管理台 console open）。还包括：交易管理（模拟盘, 实盘, 测试网, 下单设置, 资金风控, 保证金率监控, 人工下单/撤单/清仓, 下架名单与解除下架禁止, 钱包划转人工处理, 绩效净值, 现金流, 资产日报）、查询 MooX 采集与因子数据（BTC-USDT 等加密货币行情查询 crypto market queries、K-line/K线行情查询 K-line queries、View 查询与导出）、因子表达式 DSL（因子表达式, 因子 DSL, factor local, Python 因子转换, wasm UDF 自定义算子）、策略 DSL（策略 DSL, rank 规则, ValidateStrategy, 策略迁移, 选币策略）、首页“需要处理”/监控告警排查（moox-cli doctor alerts, monitor-db-check）、Linux Host Agent 监控、EventBus 凭据（EventBus credentials）, EventBus rotate, Authorization Violation, FIN-WAIT-2, certificate signature failure、View 水位追赶（View watermark catch-up）, repair-view、Factor 周期诊断与补算（Recalc）、腾讯云防火墙、日志中心与 LogsQL 日志查询（logs query、程序日志、链路号、云函数采集日志）、日志上报规范（接入日志中心、关键事件、字段限制、日志压缩）、各模块职责与部署位置、CCN/云联网, SCF 公网, SCF VPC, 内网组网, private-network, MOOX_ENTRY_ADDRESS, 外部入口, external_entry、控制面维护，以及覆盖管理台的 moox-cli 命令集（空间, 元数据, 采集任务, 云函数, 因子, 策略, EventBus, 主机与部署, 交易查询与写操作, host exec/get/put/keys/gateway, 命令覆盖）。
 ---
 
 # MooX
@@ -28,6 +28,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 | 用户想做什么 | 读这个 |
 | --- | --- |
+| 多平台自动选择或按需下载当前系统/架构的 `moox-cli`（macOS / Linux / WSL / Windows、`find_bin.sh` / `find_bin.ps1`） | [`references/cli-bootstrap.md`](references/cli-bootstrap.md) |
 | 第一次安装、部署、初始化，覆盖更新或卸载已装好的系统，或者在新电脑上接管已经装好的机器（下载产物，不用编译；一开始先测 GitHub 与 CNB 的网络，选更快的下载源） | [`references/install.md`](references/install.md) |
 | 读取、修改、删除 `moox.toml` 与加密 `moox.secrets.toml`，查配置变更对应重部署主机 | [`references/config-access.md`](references/config-access.md) |
 | 了解各模块职责、日常管理命令速查 | [`references/modules.md`](references/modules.md) |
@@ -59,8 +60,14 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 ## 命令行约定
 
-- 用户解压的产物包目录（`moox-<版本>/`，或源码仓库根目录）就是工作目录：命令写成 `./bin/moox-cli …`，默认读取当前目录的 `moox.toml`。
-- 产物包里有 `moox-bundle.json` 与当前平台的 `moox-cli`：部署时由目标主机按清单按需下载对应 linux/amd64 组件包（包本身不内含全部服务端二进制），全程不需要 git、Go、Docker 或 Node；因子表达式离线校验与试算已内置在 `moox-cli factor local` 中。
+- **多平台自动选 CLI（每次新 Shell 先做）**：本 Skill 支持 macOS（arm64/amd64）、Linux（amd64/arm64，含 WSL）与 Windows（amd64，仅只读命令；部署请在 WSL 运行）。执行命令前先加载与本 `SKILL.md` 同目录的 `find_bin.sh`（Windows PowerShell 用 `. "<SKILL_DIR>\find_bin.ps1"`），自动按当前操作系统与架构定位（并在缺失时按 SHA-256 校验按需下载）对应的 `moox-cli`：
+  ```bash
+  source "<SKILL_DIR>/find_bin.sh"   # 导出 $MOOX_CLI（等价 $BIN）与 $MOOX_PLATFORM
+  "$MOOX_CLI" setup status
+  ```
+  详细查找顺序、跨平台魔数防错、离线模式与封装函数见 [`references/cli-bootstrap.md`](references/cli-bootstrap.md)。
+- 用户解压的产物包目录（`moox-<版本>/`，或源码仓库根目录）就是工作目录：各参考文档中简写的 `./bin/moox-cli …` 在跨平台/共享目录/独立安装的 Skill 环境下统一替换为 `"$MOOX_CLI" …`，默认读取当前目录的 `moox.toml`。
+- 产物包里有 `moox-bundle.json` 与 `skills/moox/VERSION`（部署时由目标主机按清单按需下载对应 linux/amd64 组件包，包本身不内含全部服务端二进制），全程不需要 git、Go、Docker 或 Node；因子表达式离线校验与试算已内置在 `moox-cli factor local` 中。
 - 管理台上的操作和各模块的主要操作都有专用命令（`archive`、`collector`、`config`、`console`、`data`、`doctor`、`eventbus`、`factor`、`host`、`import`、`lifecycle`、`logs`、`metadata`、`monitor`、`secret`、`setup`、`space`、`storage`、`strategy`、`system`、`trade`、`udf`），先用 `./bin/moox-cli <命令> --help` 看参数；命令对照表见 [`references/api-recipes.md`](references/api-recipes.md)。
 - 没有专用命令的底层接口：`./bin/moox-cli gateway methods [关键字]` 查有哪些方法，`./bin/moox-cli gateway call <服务> <方法> --space-id <空间> --data @请求.json` 调用；业务失败时退出码非 0。
 - 命令按 `moox.toml` 里的 SSH 配置连接各台主机，以 `moox-cli` 的身份签名调各模块的 RPC；`lifecycle`、`system`、`import` 与归档数据端口（`archive partitions download` / `archive recent`）也经网关或控制机中转完成，隧道由命令自己建。要在直达主机（或局域网内的只出站主机）执行命令或传文件用 `host exec|get|put`。

@@ -71,7 +71,8 @@ LOCAL_CLI="${STAGE}/cli-$(go env GOOS)-$(go env GOARCH)/moox-cli"
   --version "${VERSION}" --goarch amd64 > "${STAGE}/components.json"
 cp "${BINARIES}/moox-collector-scf" "${OUT}/moox-collector-scf_${VERSION}_linux_amd64"
 
-# 4. 清单和产物包。bin/ 留空，用户把 moox-cli 解压到这里。
+# 4. 清单和产物包。bin/ 留空，用户把 moox-cli 解压到这里（或由 skills/moox/find_bin.sh 按当前平台自动下载）。
+printf '%s\n' "${VERSION}" > "${STAGE}/${BUNDLE}/skills/moox/VERSION"
 git -C "${ROOT}" ls-files -z | python3 -I "${ROOT}/scripts/release/write-bundle-manifest.py" "${VERSION}" "${COMMIT}" \
   "${STAGE}/components.json" "${OUT}" "${OUT}/moox-collector-scf_${VERSION}_linux_amd64" "${STAGE}/${BUNDLE}/moox-bundle.json"
 mkdir -p "${STAGE}/${BUNDLE}/bin"

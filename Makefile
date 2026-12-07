@@ -139,6 +139,7 @@ test-moox-ca:
 	bash scripts/test/contract/test-install-moox-ca.sh
 
 test-skill-contracts:
+	bash skills/moox/scripts/test-find-bin.sh
 	bash skills/moox/scripts/test-private-network-contract.sh
 	bash skills/moox/scripts/test-eventbus-credentials-contract.sh
 	bash skills/moox/scripts/test-factor-convert-contract.sh
