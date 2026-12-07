@@ -80,6 +80,7 @@ echo "下载源: $SRC"
 | `moox-bundle_${VER}_linux_amd64.tar.gz` | 部署产物包：仓库文件快照和附件清单，约 12MB，不含服务器程序 |
 | `moox-<组件>_${VER}_linux_amd64.tar.gz` | 每个组件一个包，目标机自己并行下载，不用手工下载 |
 | `moox-cli_${VER}_darwin_arm64.tar.gz` / `darwin_amd64` / `linux_amd64` / `linux_arm64` / `windows_amd64.zip` | 本机命令行 |
+| `moox-skill_${VER}.tar.gz` / `moox-skill_${VER}.zip` | 轻量独立 Skill 包（纯文档与自举脚本，不含二进制；仅做日常管理/数据查询/写因子策略而无需部署服务器时，直接从 CNB 下载它解压到 Agent 技能目录即可，首次加载 `find_bin` 自动从 CNB 拉取对应平台 `moox-cli`，见 [`cli-bootstrap.md`](cli-bootstrap.md)；首次安装部署服务器仍下上面的 `moox-bundle`） |
 | `SHA256SUMS` | 校验和 |
 
 下载地址由上面测速选出的 `SRC` 决定：
