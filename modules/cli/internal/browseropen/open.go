@@ -1,4 +1,4 @@
-package configinit
+package browseropen
 
 import (
 	"fmt"
@@ -6,9 +6,9 @@ import (
 	"runtime"
 )
 
-// openBrowser 用系统默认浏览器打开 URL。由 CLI 自己调用，而不是让 Agent 的浏览器工具去打开：
+// Open 用系统默认浏览器打开 URL。由 CLI 自己调用，而不是让 Agent 的浏览器工具去打开：
 // 页面里会出现用户输入的秘密，不应被 Agent 能截图或读取的浏览器看到。
-func openBrowser(url string) error {
+func Open(url string) error {
 	var command *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":

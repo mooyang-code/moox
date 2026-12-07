@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/browseropen"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/configcrypt"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 )
@@ -77,7 +78,7 @@ func Run(ctx context.Context, options Options) (Result, error) {
 	}
 	open := options.Open
 	if open == nil {
-		open = openBrowser
+		open = browseropen.Open
 	}
 
 	keys := options.KeyStore

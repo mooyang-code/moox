@@ -1,13 +1,13 @@
 package command
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -84,8 +84,15 @@ func newHostGetCommand() *cobra.Command {
 				return errors.New("--host 必填")
 			}
 			remotePath, localPath := args[0], args[1]
-			if _, err := os.Stat(localPath); err == nil && !yes {
-				return writePreview(cmd, map[string]any{"action": "download_overwrite", "host": hostID, "remote": remotePath, "local": localPath, "local_exists": true})
+			if info, err := os.Stat(localPath); err == nil {
+				if info.IsDir() {
+					return fmt.Errorf("%s 是目录，请指定目标文件路径", localPath)
+				}
+				if !yes {
+					return writePreview(cmd, map[string]any{"action": "download_overwrite", "host": hostID, "remote": remotePath, "local": localPath, "local_exists": true})
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
 			}
 			remote, err := openHostRemoteForCommand(file)
 			if err != nil {
@@ -93,14 +100,29 @@ func newHostGetCommand() *cobra.Command {
 			}
 			defer remote.Close()
 			cmd.SilenceUsage = true
-			var buffer bytes.Buffer
-			size, err := remote.Download(cmd.Context(), hostID, remotePath, &buffer)
+			tmpFile, err := os.CreateTemp(filepath.Dir(localPath), ".moox-get-*.tmp")
 			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(localPath, buffer.Bytes(), 0o600); err != nil {
+			tmpPath := tmpFile.Name()
+			committed := false
+			defer func() {
+				if !committed {
+					_ = tmpFile.Close()
+					_ = os.Remove(tmpPath)
+				}
+			}()
+			size, err := remote.Download(cmd.Context(), hostID, remotePath, tmpFile)
+			if err != nil {
 				return err
 			}
+			if err := tmpFile.Close(); err != nil {
+				return err
+			}
+			if err := os.Rename(tmpPath, localPath); err != nil {
+				return err
+			}
+			committed = true
 			return printJSON(cmd.OutOrStdout(), map[string]any{"status": "downloaded", "host": hostID, "remote": remotePath, "local": localPath, "bytes": size})
 		},
 	}
