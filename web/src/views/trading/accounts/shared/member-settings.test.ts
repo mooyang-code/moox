@@ -1,6 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import ArcoVue from "@arco-design/web-vue";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TradingAccount } from "@/api/trade";
 
 vi.mock("./exchange-secrets", () => ({
@@ -39,8 +39,8 @@ const liveAccount = {
   live: { environment: 1, credential_secret_id: "s1" }
 } as unknown as TradingAccount;
 
-// 文件结束前等弹窗动画的帧回调跑完：否则 jsdom 环境销毁后回调还会触发，报未处理的错误（CI 机器慢时出现）。
-afterEach(() => {
+// 用例开始前清空 body，结束时交由全局 setup-unmount 先完整卸载组件与 Teleport 节点再取消残留帧回调。
+beforeEach(() => {
   document.body.innerHTML = "";
 });
 afterAll(() => new Promise(resolve => setTimeout(resolve, 100)));

@@ -25,6 +25,7 @@ import (
 
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	"github.com/mooyang-code/moox/packages/servicecatalog/hostbundle"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
@@ -296,6 +297,8 @@ func startEventBusE2E(t *testing.T, binary, configDir, root string, port int, ad
 	broker := app["broker"].(map[string]any)
 	broker["host"], broker["port"], broker["client_advertise"] = "0.0.0.0", port, advertise
 	broker["store_dir"] = filepath.Join(work, "jetstream")
+	// 与 waitReady 的 30 秒对齐：高负载自托管 runner 上真实进程初始化 JetStream 可能超过默认的 10 秒。
+	broker["startup_timeout"] = "30s"
 	broker["auth"] = map[string]any{"enabled": true, "users_file": filepath.Join(root, "secrets", "eventbus", hostbundle.UsersFile)}
 	broker["tls"] = map[string]any{"enabled": false}
 	if certificate != nil {
@@ -329,7 +332,12 @@ func startEventBusE2E(t *testing.T, binary, configDir, root string, port int, ad
 		case <-process.done:
 		case <-time.After(10 * time.Second):
 			_ = process.command.Process.Kill()
+			select {
+			case <-process.done:
+			case <-time.After(5 * time.Second):
+			}
 		}
+		testkit.CleanStoreDir(filepath.Join(work, "jetstream"))
 	})
 	return process
 }

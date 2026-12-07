@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/eventbus/internal/registry"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
@@ -28,18 +29,19 @@ func TestRegistryReconcilesStorageFanoutTopologyAndDeduplicatesPublish(t *testin
 			maxStore += stream.MaxBytes
 		}
 	}
+	storeDir := t.TempDir()
 	server, err := natsserver.NewServer(&natsserver.Options{
 		Host: "127.0.0.1", Port: -1, JetStream: true, JetStreamStrict: true,
-		JetStreamMaxStore: maxStore, StoreDir: t.TempDir(),
+		JetStreamMaxStore: maxStore, StoreDir: storeDir,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	go server.Start()
+	t.Cleanup(func() { testkit.ShutdownServer(server, storeDir) })
 	if !server.ReadyForConnections(10 * time.Second) {
 		t.Fatal("embedded NATS did not start")
 	}
-	defer server.Shutdown()
 
 	nc, err := nats.Connect(server.ClientURL())
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
@@ -43,11 +44,12 @@ func TestGeneratedACLLetsTradeConsumeDelistEvents(t *testing.T) {
 			},
 		})
 	}
-	server, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), Users: users})
+	storeDir := t.TempDir()
+	server, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: storeDir, Users: users})
 	require.NoError(t, err)
 	server.Start()
+	t.Cleanup(func() { testkit.ShutdownServer(server, storeDir) })
 	require.True(t, server.ReadyForConnections(5*time.Second))
-	t.Cleanup(server.Shutdown)
 
 	admin, err := nats.Connect(server.ClientURL(), nats.UserInfo("eventbus-internal-admin", tokens["eventbus-internal-admin"]))
 	require.NoError(t, err)

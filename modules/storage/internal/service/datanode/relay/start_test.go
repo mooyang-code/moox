@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/storage/internal/observability"
 	"github.com/mooyang-code/moox/modules/storage/internal/service/datanode/pebble"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
@@ -73,15 +74,16 @@ func TestStartWithEventBusDrainsBacklogAfterEventBusComesUp(t *testing.T) {
 		t.Fatalf("EventBus 起来之前游标 = %d err=%v，期望积压还在", cursor, err)
 	}
 
-	server, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
+	storeDir := t.TempDir()
+	server, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: storeDir, NoLog: true, NoSigs: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	go server.Start()
+	t.Cleanup(func() { testkit.ShutdownServer(server, storeDir) })
 	if !server.ReadyForConnections(10 * time.Second) {
 		t.Fatal("内嵌 NATS 没有启动")
 	}
-	defer server.Shutdown()
 	nc, err := nats.Connect(server.ClientURL())
 	if err != nil {
 		t.Fatal(err)

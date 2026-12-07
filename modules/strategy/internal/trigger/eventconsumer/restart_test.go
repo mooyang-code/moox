@@ -17,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/schema"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"google.golang.org/protobuf/proto"
@@ -77,7 +78,7 @@ func eventually(t *testing.T, timeout time.Duration, message string, condition f
 func TestConsumerRecoversAfterEventBusRestart(t *testing.T) {
 	port, dir := freePort(t), t.TempDir()
 	srv := startNATS(t, port, dir)
-	t.Cleanup(func() { srv.Shutdown(); srv.WaitForShutdown() })
+	t.Cleanup(func() { testkit.ShutdownServer(srv, dir) })
 	admin, err := nats.Connect(srv.ClientURL())
 	if err != nil {
 		t.Fatal(err)
