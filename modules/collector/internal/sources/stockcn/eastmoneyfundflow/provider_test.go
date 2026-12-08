@@ -305,3 +305,60 @@ func TestFetchFieldsStructuralErrors(t *testing.T) {
 		})
 	}
 }
+
+// 补历史时每个批次只有一只股票：取成功后同一实例的后续批次不再请求。
+func TestPrepareBatchReusesCacheAcrossBatches(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(sampleJSON)
+	}))
+	defer server.Close()
+
+	cache := &Cache{}
+	for range 3 {
+		provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client(), Cache: cache})
+		provider.PrepareBatch(context.Background(), shSubjects)
+		got, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
+			SubjectID: "600519.XSHG", Frequency: "1d", Start: utcDay(2026, 11, 27), End: utcDay(2026, 12, 1),
+		})
+		require.NoError(t, err)
+		require.Contains(t, got, utcDay(2026, 11, 27))
+	}
+	require.Equal(t, int32(1), hits.Load())
+
+	// 过期后重新取
+	cache.fetchedAt = time.Now().Add(-cacheTTL - time.Second)
+	New(Config{BaseURL: server.URL, HTTPClient: server.Client(), Cache: cache}).PrepareBatch(context.Background(), shSubjects)
+	require.Equal(t, int32(2), hits.Load())
+}
+
+// 连接被对方直接断开时重试；一直断开就停在上限，失败不进缓存。
+func TestPrepareBatchRetriesDroppedConnection(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		drops    int32
+		wantHits int32
+		wantOK   bool
+	}{
+		{name: "断开两次后成功", drops: 2, wantHits: 3, wantOK: true},
+		{name: "一直断开", drops: 100, wantHits: maxAttempts, wantOK: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if hits.Add(1) <= tc.drops {
+					panic(http.ErrAbortHandler)
+				}
+				_, _ = w.Write(sampleJSON)
+			}))
+			defer server.Close()
+
+			cache := &Cache{}
+			provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client(), Cache: cache, RetryDelay: time.Millisecond})
+			provider.PrepareBatch(context.Background(), shSubjects)
+			require.Equal(t, tc.wantHits, hits.Load())
+			require.Equal(t, tc.wantOK, cache.load() != nil)
+		})
+	}
+}

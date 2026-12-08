@@ -1,12 +1,14 @@
 // Package eastmoneyfundflow 从东方财富接口取沪深两市大盘五档资金流向，作为 A 股日线的市场级附加字段。
 //
 // 接口返回最近约 120 个交易日的沪深合并资金流向（主力、超大单、大单、中单、小单净流入额与净占比）。
-// 接口是全市场一份、与标的无关：管线在每个批次开始时调一次 PrepareBatch 取下来，随后广播到这一批覆盖的全部沪深股票日线行。
+// 接口是全市场一份、与标的无关：管线在每个批次开始时调一次 PrepareBatch，随后广播到这一批覆盖的全部沪深股票日线行。
+// 补历史时一个批次只有一只股票，所以取成功的结果还会在函数实例内保留一段时间供后续批次复用（见 Cache）。
 package eastmoneyfundflow
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -14,6 +16,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -35,6 +38,39 @@ const (
 )
 
 const minColumns = 11
+
+const (
+	// cacheTTL 要短：盘中取到的当日数值还不是终值，不能长期复用。
+	cacheTTL = 10 * time.Minute
+	// maxAttempts 与取数客户端的熔断次数一致，再多也会被熔断拒绝。
+	maxAttempts       = 3
+	defaultRetryDelay = 2 * time.Second
+)
+
+// Cache 在同一进程的多个批次之间复用取成功的大盘资金流；失败不缓存。
+type Cache struct {
+	mu        sync.Mutex
+	data      *snapshot
+	fetchedAt time.Time
+}
+
+// sharedCache 给访问默认地址的实例共用（函数实例热启动期间一直有效）。
+var sharedCache = &Cache{}
+
+func (c *Cache) load() *snapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.data == nil || time.Since(c.fetchedAt) > cacheTTL {
+		return nil
+	}
+	return c.data
+}
+
+func (c *Cache) store(data *snapshot) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.data, c.fetchedAt = data, time.Now()
+}
 
 type columnSpec struct {
 	index int
@@ -58,6 +94,10 @@ type Config struct {
 	BaseURL    string
 	HTTPClient *http.Client
 	RateLimit  marketdata.RateLimitPolicy
+	// Cache 不给时：默认地址共用进程级缓存，自定义地址各用各的。
+	Cache *Cache
+	// RetryDelay 是断连后重试的间隔，不给时用默认值。
+	RetryDelay time.Duration
 }
 
 type snapshot struct {
@@ -66,8 +106,10 @@ type snapshot struct {
 }
 
 type Provider struct {
-	baseURL string
-	http    *commonsrc.FieldHTTP
+	baseURL    string
+	http       *commonsrc.FieldHTTP
+	cache      *Cache
+	retryDelay time.Duration
 
 	// data 是这一批的大盘资金流，由 PrepareBatch 在批次开始时写一次，之后只读（并发的 FetchFields 都在它之后）。
 	// err 是那次取数的错误：留到 FetchFields 判过这只标的本来有没有值之后再报。
@@ -78,10 +120,19 @@ type Provider struct {
 func New(cfg Config) *Provider {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = "https://push2his.eastmoney.com"
+		if cfg.Cache == nil {
+			cfg.Cache = sharedCache
+		}
+	}
+	if cfg.Cache == nil {
+		cfg.Cache = &Cache{}
+	}
+	if cfg.RetryDelay <= 0 {
+		cfg.RetryDelay = defaultRetryDelay
 	}
 	fallback := marketdata.RateLimitPolicy{RequestsPerSecond: 1, Burst: 1, MaxConcurrent: 1, Cooldown: time.Second, RequestTimeout: 10 * time.Second}
 	client := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 2<<20).WithHeaders(commonsrc.EastMoneyHeaders())
-	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: client}
+	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: client, cache: cfg.Cache, retryDelay: cfg.RetryDelay}
 }
 
 // 装配时按这个能力认出全市场一份的来源（见 marketwiring.FieldSources）：接口没实现上，管线就不会在批次开始时取。
@@ -156,12 +207,37 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	return values, nil
 }
 
-// PrepareBatch 取这一批的大盘资金流（见 marketdata.BatchFieldSource）：全市场一份，一个批次只请求一次。
+// PrepareBatch 准备这一批的大盘资金流（见 marketdata.BatchFieldSource）：全市场一份，缓存里有就不请求。
 func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
 	if !commonsrc.AnyFieldSymbol(subjects) {
 		return
 	}
+	if cached := p.cache.load(); cached != nil {
+		p.data, p.err = cached, nil
+		return
+	}
 	p.data, p.err = p.download(ctx)
+	if p.err == nil {
+		p.cache.store(p.data)
+	}
+}
+
+// get 请求接口；连接被断开、超时这类没拿到响应的失败隔一会儿重试，对方明确回了状态码的不重试。
+func (p *Provider) get(ctx context.Context, rawURL string) ([]byte, error) {
+	for attempt := 1; ; attempt++ {
+		body, err := p.http.Get(ctx, rawURL)
+		if err == nil {
+			return body, nil
+		}
+		if _, answered := marketdata.HTTPStatus(err); answered || errors.Is(err, marketdata.ErrRateLimited) || attempt >= maxAttempts {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(p.retryDelay):
+		}
+	}
 }
 
 func (p *Provider) download(ctx context.Context) (*snapshot, error) {
@@ -173,7 +249,7 @@ func (p *Provider) download(ctx context.Context) (*snapshot, error) {
 		"fields1": {"f1,f2,f3,f7"},
 		"fields2": {"f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65"},
 	}
-	body, err := p.http.Get(ctx, p.baseURL+"/api/qt/stock/fflow/daykline/get?"+query.Encode())
+	body, err := p.get(ctx, p.baseURL+"/api/qt/stock/fflow/daykline/get?"+query.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("取东方财富大盘资金流：%w", err)
 	}
