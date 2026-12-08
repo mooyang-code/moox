@@ -1,7 +1,7 @@
 provider:
   id: eastmoney_fund_flow
   market: stockcn
-  # 只提供日线的附加字段（沪深两市大盘五档资金流向），不取 K 线、不进路由配置。一次函数调用仅发 1 次请求并缓存供本批次全部标的复用。
+  # 只提供日线的附加字段（沪深两市大盘五档资金流向），不取 K 线、不进路由配置。取成功的结果在函数实例内缓存 10 分钟供各批次复用；断连时最多尝试 3 次。
   enabled_feeds: []
   hosts: [push2his.eastmoney.com]
   rate_limit:
