@@ -18,6 +18,12 @@ import (
 
 const defaultNakDelay = 10 * time.Second
 
+// 补采完成事件漏掉后没有兜底能补回整段历史：重投间隔拉长、次数放宽，能扛住约 4 小时的存储或元数据故障。
+const (
+	backfilledNakDelay   = time.Minute
+	backfilledMaxDeliver = 240
+)
+
 // PeriodTrigger 是源周期完成事件的领域处理（resample.PeriodTrigger）；返回错误表示需要重试。
 type PeriodTrigger interface {
 	OnPeriod(ctx context.Context, spaceID string, payload *eventpb.DatasetPeriodCompleted) error
@@ -71,7 +77,11 @@ func (h *BackfilledHandler) Handle(ctx context.Context, delivery *jetstream.Deli
 		return jetstream.HandlerResult{Decision: jetstream.TERM, Err: fmt.Errorf("unexpected backfilled event payload %T", value)}
 	}
 	if err := h.Trigger.OnBackfilled(ctx, message.GetSpaceId(), message.GetEventId(), payload); err != nil {
-		return jetstream.HandlerResult{Decision: jetstream.RETRY, Delay: nakDelay(h.NakDelay), Err: err}
+		delay := h.NakDelay
+		if delay <= 0 {
+			delay = backfilledNakDelay
+		}
+		return jetstream.HandlerResult{Decision: jetstream.RETRY, Delay: delay, Err: err}
 	}
 	return jetstream.HandlerResult{Decision: jetstream.ACK}
 }
@@ -117,15 +127,16 @@ func Start(ctx context.Context, client *jetstream.Client, cfg ConsumersConfig, r
 		pending = 16
 	}
 	for _, spec := range []struct {
-		consumer events.DurableConsumer
-		handler  jetstream.DeliveryHandler
+		consumer   events.DurableConsumer
+		handler    jetstream.DeliveryHandler
+		maxDeliver int
 	}{
-		{events.CollectorResamplePeriodConsumer, period},
-		{events.CollectorResampleBackfilledConsumer, backfilled},
+		{events.CollectorResamplePeriodConsumer, period, 10},
+		{events.CollectorResampleBackfilledConsumer, backfilled, backfilledMaxDeliver},
 	} {
 		consumerName := spec.consumer.Name()
 		consumer, err := events.NewConsumer(ctx, client, registry, events.ConsumerConfig{
-			Consumer: spec.consumer, AckWait: ackWait, MaxDeliver: 10, MaxAckPending: pending,
+			Consumer: spec.consumer, AckWait: ackWait, MaxDeliver: spec.maxDeliver, MaxAckPending: pending,
 			FetchMaxWait: fetchWait, DeliverPolicy: nats.DeliverNewPolicy, DeliverDecodeErrors: true,
 		})
 		if err != nil {

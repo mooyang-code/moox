@@ -46,7 +46,7 @@ func TestRunBucketAStockUsesAmountInsteadOfQuoteVolume(t *testing.T) {
 	// 600001 有一根源 K 线没有真实成交额：目标成交额写 NULL，其余字段照常合成。
 	storage.putStockSource("600001", bucket.Start.Add(3*time.Minute), 100, nil)
 	engine := &Engine{Primary: storage}
-	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"600000", "600001"}, "")
+	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"600000", "600001"})
 	require.NoError(t, err)
 	require.Equal(t, 2, result.Written, "没有 quote_volume / trade_num 的 A 股源数据不能被当作缺字段跳过")
 	got, ok := amountOf(storage.target("stockcn", "dataset_task", "600000", "1h", "default", bucket.Key))
