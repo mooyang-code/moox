@@ -19,6 +19,8 @@ import {
   seedPercent,
   seedRows,
   seedStatusText,
+  seedSummary,
+  seedSummaryText,
   statusSummary,
   unplannedDeleteCommand
 } from "./runtime-status-model";
@@ -351,5 +353,35 @@ describe("历史补齐", () => {
     expect(rows[0]).toMatchObject({ progressText: "5/20（25%）", etaText: "约 10 分钟", failedChunks: 2, statusText: "补齐中" });
     expect(rows[1]).toMatchObject({ etaText: "", failedChunks: 0, statusText: "已完成", progressText: "4/4（100%）" });
     expect(seedRows(undefined, names)).toEqual([]);
+  });
+});
+
+describe("seedSummary", () => {
+  it("没有补齐中或后台补齐的数据集时不显示", () => {
+    expect(seedSummary(undefined)).toBeUndefined();
+    expect(seedSummary([{ status: "done", done_chunks: 3, total_chunks: 3 }, { status: "skipped" }])).toBeUndefined();
+  });
+
+  it("有数据集还在等时只汇总它们，进度按放行段", () => {
+    const summary = seedSummary([
+      {
+        status: "running",
+        release_done_chunks: 1,
+        release_total_chunks: 4,
+        done_chunks: 1,
+        total_chunks: 40,
+        eta_seconds: "7200"
+      },
+      { status: "running", release_done_chunks: 3, release_total_chunks: 4, eta_seconds: "60" },
+      { status: "backfilling", done_chunks: 9, total_chunks: 10 }
+    ]);
+    expect(summary?.stage).toBe("waiting");
+    expect(seedSummaryText(summary!)).toBe("2 个数据集 · 近期历史已完成 50% · 预计剩余约 2 小时");
+  });
+
+  it("都已可用时汇总后台补齐进度", () => {
+    const summary = seedSummary([{ status: "backfilling", done_chunks: 1, total_chunks: 4, eta_seconds: "0" }]);
+    expect(summary?.stage).toBe("backfilling");
+    expect(seedSummaryText(summary!)).toBe("1 个数据集 · 已完成 25% · 预计剩余估算中");
   });
 });

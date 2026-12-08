@@ -8,6 +8,8 @@
           <template #action><a-button size="mini" @click="reload">重试</a-button></template>
         </a-alert>
 
+        <HistorySeedNotice />
+
         <EngineStatusStrip ref="engineStatus" />
 
         <div class="result-toolbar">
@@ -153,6 +155,7 @@
 </template>
 
 <script setup lang="ts">
+import HistorySeedNotice from "@/components/history-seed-notice/index.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { useRoute } from "vue-router";

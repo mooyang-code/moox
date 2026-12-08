@@ -24,7 +24,7 @@
             </div>
             <div v-for="line in seedLines" :key="line.spaceId" class="banner-stage banner-seed">
               <span class="stage-dot is-blue" />
-              <b>历史补齐中（不生效）</b>
+              <b>{{ line.title }}</b>
               <small class="stage-issue">{{ line.space ? `${line.space} · ` : "" }}{{ line.text }}</small>
             </div>
             <nav class="banner-links" aria-label="常用入口">
@@ -280,6 +280,7 @@ import { keyEventsLogsQL } from "@/components/key-events/key-events";
 import { serverNow } from "@/api/http";
 import { GetTaskList } from "@/api/collector";
 import { getCollectorStatus, listHistorySeeds, type HistorySeed } from "@/api/collector/runtime-status";
+import { SEED_STAGE_TITLES, seedSummary, seedSummaryText } from "@/views/collector/runtime-status/runtime-status-model";
 import { listAllFactorTasks } from "@/api/factor";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import { monitorApi, type HealthOverview } from "@/api/monitor";
@@ -317,8 +318,6 @@ import {
   kpiCards,
   scopeOverviewToSpace,
   strategyRows,
-  seedSummary,
-  seedSummaryText,
   systemStage,
   type HomeTarget
 } from "./home-model";
@@ -369,7 +368,9 @@ const seedsBySpace = ref<Record<string, HistorySeed[]>>({});
 const seedLines = computed(() =>
   Object.entries(seedsBySpace.value).flatMap(([spaceId, seeds]) => {
     const summary = seedSummary(seeds);
-    return summary ? [{ spaceId, space: spaceLabel(spaceId), text: seedSummaryText(summary) }] : [];
+    return summary
+      ? [{ spaceId, space: spaceLabel(spaceId), title: SEED_STAGE_TITLES[summary.stage], text: seedSummaryText(summary) }]
+      : [];
   })
 );
 
@@ -612,7 +613,7 @@ async function loadActivity(spaceId: string, isCurrent: () => boolean) {
 
 async function loadSeeds(isCurrent: () => boolean) {
   // ListHistorySeeds 在服务目录里是 global：管理台不注入空间头，请求体 space_id 为空即查全部空间。
-  const rsp = await listHistorySeeds({});
+  const rsp = await listHistorySeeds({ only_running: true });
   if (!isCurrent()) return;
   const next: Record<string, HistorySeed[]> = {};
   for (const seed of rsp.seeds || []) {
