@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/gatewayio"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deploy"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/identitybundle"
@@ -42,9 +43,10 @@ func newSetupWipeCommand(deps setupDeps) *cobra.Command {
 				return err
 			}
 			defer clearSetupSecrets(snapshot)
-			if err := source.resolve(); err != nil {
+			if err := source.resolveOperatorDir(); err != nil {
 				return err
 			}
+			cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), source.operatorDir))
 			reports, err := deps.scanDeployment(cmd.Context(), snapshot, deployscan.Options{Sizes: true, Wipe: true})
 			if err != nil {
 				return err

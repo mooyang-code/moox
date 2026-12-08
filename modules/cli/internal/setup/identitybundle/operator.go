@@ -3,15 +3,18 @@ package identitybundle
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/fsutil"
 	"github.com/mooyang-code/moox/packages/gatewayauth"
+	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"github.com/mooyang-code/moox/packages/servicecatalog/hostbundle"
 )
 
@@ -30,9 +33,52 @@ type OperatorPin struct {
 	CA            string `json:"ca_sha256"`
 }
 
+func ensurePhysicalOperatorDir(directory string, create bool) (*os.Root, string, error) {
+	absDir, err := filepath.Abs(directory)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, statErr := os.Lstat(absDir); errors.Is(statErr, fs.ErrNotExist) {
+		if !create {
+			return nil, absDir, fs.ErrNotExist
+		}
+		// 在 MkdirAll 之前校验最近已存在的祖先目录无符号链接/Junction，避免失败前穿透上级软链创建子目录。
+		ancestor := filepath.Dir(absDir)
+		for {
+			if _, err := os.Lstat(ancestor); err == nil {
+				break
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, absDir, err
+			}
+			parent := filepath.Dir(ancestor)
+			if parent == ancestor {
+				break
+			}
+			ancestor = parent
+		}
+		if err := fsutil.VerifyNoSymlinkAncestors(ancestor); err != nil {
+			return nil, absDir, err
+		}
+		if err := os.MkdirAll(absDir, 0o700); err != nil {
+			return nil, absDir, err
+		}
+	} else if statErr != nil {
+		return nil, absDir, statErr
+	}
+	root, err := fsutil.OpenPhysicalRoot(absDir, true)
+	if err != nil {
+		return nil, absDir, err
+	}
+	return root, absDir, nil
+}
+
 func ReadOperatorPin(directory string) (OperatorPin, error) {
 	var pin OperatorPin
-	root, err := fsutil.OpenPhysicalRoot(directory, true)
+	absDir, err := filepath.Abs(directory)
+	if err != nil {
+		return pin, err
+	}
+	root, err := fsutil.OpenPhysicalRoot(absDir, true)
 	if err != nil {
 		return pin, err
 	}
@@ -56,10 +102,7 @@ func InstallOperatorTrust(directory string, source hostbundle.Metadata, ca []byt
 	if _, err := certificate(ca, source.CA.CertificateInfo); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return err
-	}
-	root, err := fsutil.OpenPhysicalRoot(directory, true)
+	root, _, err := ensurePhysicalOperatorDir(directory, true)
 	if err != nil {
 		return err
 	}
@@ -69,6 +112,7 @@ func InstallOperatorTrust(directory string, source hostbundle.Metadata, ca []byt
 		return err
 	}
 	pin = append(pin, '\n')
+	createdPin := false
 	if _, err := root.Lstat(OperatorPinFile); err == nil {
 		old, err := fsutil.ReadPrivate(root, OperatorPinFile, 4096)
 		if err != nil || !bytes.Equal(old, pin) {
@@ -76,11 +120,56 @@ func InstallOperatorTrust(directory string, source hostbundle.Metadata, ca []byt
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
-	} else if err := fsutil.WritePrivate(root, OperatorPinFile, pin, false); err != nil {
-		return err
+	} else {
+		if err := fsutil.WritePrivate(root, OperatorPinFile, pin, false); err != nil {
+			return err
+		}
+		createdPin = true
 	}
 	// 操作端经 control 中转连接只能出站的主机时用这份根证书校验证书。
-	return fsutil.WritePrivate(root, OperatorCAFile, ca, true)
+	if err := fsutil.WritePrivate(root, OperatorCAFile, ca, true); err != nil {
+		if createdPin {
+			_ = root.Remove(OperatorPinFile)
+		}
+		return err
+	}
+	return nil
+}
+
+// InstallOperatorTrustFromCA 校验经控制机 SSH 取回的独立自签名 MooX CA 根证书（{部署根}/secrets/moox-ca.crt），
+// 将其与指纹写入这台电脑的操作员身份目录（供 setup operator --register 在无 moox-bundle 的新电脑上一步完成信任接管）。
+func InstallOperatorTrustFromCA(directory, controlHostID string, ca []byte) (string, error) {
+	if !servicecatalog.ValidHostID(controlHostID) {
+		return "", errors.New("invalid control host id")
+	}
+	der, err := onePEM(ca, "CERTIFICATE")
+	if err != nil {
+		return "", err
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return "", errors.New("invalid control CA certificate")
+	}
+	now := time.Now()
+	if !cert.IsCA || !cert.BasicConstraintsValid || cert.KeyUsage&x509.KeyUsageCertSign == 0 ||
+		now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) || cert.CheckSignatureFrom(cert) != nil {
+		return "", errors.New("control CA is not a valid current self-signed trust root")
+	}
+	sha := digest(der)
+	meta := hostbundle.Metadata{
+		ControlHostID: controlHostID,
+		CA: hostbundle.CAInfo{
+			CertificateInfo: hostbundle.CertificateInfo{
+				SHA256:   sha,
+				Serial:   cert.SerialNumber.Text(16),
+				NotAfter: cert.NotAfter,
+			},
+		},
+	}
+	if err := InstallOperatorTrust(directory, meta, ca); err != nil {
+		return "", err
+	}
+	return sha, nil
 }
 
 // RemoveOperatorTrust 删除这台电脑上记的控制机指纹与根证书。全新的控制机会生成新的 CA，旧的对不上。
@@ -95,8 +184,20 @@ func RemoveOperatorIdentity(directory string) error {
 }
 
 func removeFiles(directory string, names ...string) error {
+	absDir, err := filepath.Abs(directory)
+	if err != nil {
+		return err
+	}
+	if _, statErr := os.Lstat(absDir); errors.Is(statErr, fs.ErrNotExist) {
+		return nil
+	}
+	root, err := fsutil.OpenPhysicalRoot(absDir, false)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, name := range names {
-		if err := os.Remove(filepath.Join(directory, name)); err != nil && !os.IsNotExist(err) {
+		if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -111,29 +212,40 @@ func ReadOperatorKey(directory string) (ed25519.PrivateKey, error) {
 // EnsureSigningKeyFile 读一个签名私钥文件；没有时生成一把写进去（0600，所在目录 0700）。已有的文件原样复用，
 // 所以重跑不会换掉密钥。created 报告这次是不是新生成的。
 func EnsureSigningKeyFile(path string) (key ed25519.PrivateKey, created bool, err error) {
-	if _, statErr := os.Lstat(path); statErr == nil {
-		key, err = gatewayauth.ReadSigningKey(path)
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, false, err
+	}
+	dir, name := filepath.Dir(absPath), filepath.Base(absPath)
+	root, _, err := ensurePhysicalOperatorDir(dir, true)
+	if err != nil {
+		return nil, false, err
+	}
+	defer root.Close()
+	if _, statErr := root.Lstat(name); statErr == nil {
+		key, err = gatewayauth.ReadSigningKey(absPath)
 		if err != nil {
 			return nil, false, fmt.Errorf("已有的签名私钥 %s 读不出来（%w）；确认不再需要它之后删掉再重跑", path, err)
 		}
 		return key, false, nil
-	} else if !os.IsNotExist(statErr) {
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
 		return nil, false, statErr
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, false, err
 	}
 	if key, err = gatewayauth.GenerateSigningKey(); err != nil {
 		return nil, false, err
 	}
 	// O_EXCL：两个命令同时生成时只有一个成功，另一个报错后重跑会读到同一把。
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, false, err
 	}
 	_, writeErr := file.WriteString(gatewayauth.EncodeSigningKey(key) + "\n")
 	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
-		_ = os.Remove(path)
+		_ = root.Remove(name)
+		return nil, false, err
+	}
+	if err := restrictPrivateKeyFile(absPath); err != nil {
+		_ = root.Remove(name)
 		return nil, false, err
 	}
 	return key, true, nil

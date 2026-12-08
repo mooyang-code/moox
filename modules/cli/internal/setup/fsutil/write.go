@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"runtime"
 	"strings"
 )
 
@@ -25,7 +26,7 @@ func WritePrivate(root *os.Root, name string, raw []byte, replace bool) error {
 				return err
 			}
 			info, err := root.Lstat(prefix)
-			if err != nil || !info.IsDir() || !Owned(info) || info.Mode().Perm() != 0o700 {
+			if err != nil || !info.IsDir() || !Owned(info) || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
 				return errors.New("private write parent must be an owned physical 0700 directory")
 			}
 		}
@@ -55,15 +56,12 @@ func WritePrivate(root *os.Root, name string, raw []byte, replace bool) error {
 			return err
 		}
 	} else {
-		parent, err := root.Open(directory)
-		if err != nil {
+		if err := renameExclusiveInRoot(root, directory, path.Base(temporary), path.Base(name)); err != nil {
 			return err
 		}
-		err = RenameExclusive(parent, path.Base(temporary), path.Base(name))
-		parent.Close()
-		if err != nil {
-			return err
-		}
+	}
+	if runtime.GOOS == "windows" {
+		return nil
 	}
 	parent, err := root.Open(directory)
 	if err != nil {

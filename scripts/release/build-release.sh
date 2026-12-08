@@ -63,7 +63,11 @@ for platform in "${platforms[@]}"; do
     bash "${ROOT}/scripts/build/build.sh" cli >&2
   name="moox-cli_${VERSION}_${os}_${arch}"
   if [[ "${os}" == "windows" ]]; then
-    (cd "${dir}" && zip -q "${OUT}/${name}.zip" moox-cli.exe)
+    if command -v zip >/dev/null 2>&1; then
+      (cd "${dir}" && zip -q "${OUT}/${name}.zip" moox-cli.exe)
+    else
+      (cd "${dir}" && python3 -I -m zipfile -c "${OUT}/${name}.zip" moox-cli.exe)
+    fi
   else
     tar "${TAR_OPTS[@]}" -C "${dir}" -czf "${OUT}/${name}.tar.gz" moox-cli
   fi
@@ -103,6 +107,14 @@ for path in "${OUT}"/*; do
     die "附件名不符合命名规范：${name}"
 done
 
-(cd "${OUT}" && shasum -a 256 ./* | sed 's#  \./#  #' > SHA256SUMS)
+(
+  cd "${OUT}"
+  if command -v shasum >/dev/null 2>&1; then
+    LC_ALL=C shasum -a 256 ./*
+  else
+    LC_ALL=C sha256sum ./*
+  fi | sed 's#  \./#  #' > "${STAGE}/SHA256SUMS"
+)
+mv -f "${STAGE}/SHA256SUMS" "${OUT}/SHA256SUMS"
 echo "产物在 ${OUT}："
 ls -lh "${OUT}"

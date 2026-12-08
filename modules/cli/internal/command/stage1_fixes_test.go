@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
@@ -226,14 +228,85 @@ func TestConditionalDestructiveAndStrategyInstanceMerge(t *testing.T) {
 	assert.Equal(t, "", updateReq.Instance["logical_account_id"])
 	assert.Equal(t, "s-1", updateReq.Instance["strategy_id"])
 
-	// collector task update 改 notice-groups 时保留原 frequency 与 output_fields，且默认预览。
-	out, _, err = runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--notice-groups", "sw_industry,financial")
+	// collector task update 改 notice-groups 时保留原 frequency 与 output_fields，序列化为服务端要求的二维数组 [][]string，且默认预览。
+	out, _, err = runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--notice-groups", "分红|派息,回购")
 	require.NoError(t, err)
 	taskPreview := parsePreview(t, out)["request"].(map[string]any)["task"].(map[string]any)
 	paramsPreview := taskPreview["collect_params"].(map[string]any)
 	assert.Equal(t, "1d", paramsPreview["frequency"])
 	assert.Equal(t, []any{"open", "close"}, paramsPreview["output_fields"])
-	assert.Equal(t, []any{"sw_industry", "financial"}, paramsPreview["notice_groups"])
+	assert.Equal(t, []any{[]any{"分红", "派息"}, []any{"回购"}}, paramsPreview["notice_groups"])
+
+	// 同时支持显式二维 JSON 数组输入、--data 原生 JSON 数组输入、'[]' 清空删除键以及 400 字节上限拦截。
+	out, _, err = runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--notice-groups", `[["业绩预告"],["减持"]]`)
+	require.NoError(t, err)
+	jsonParamsPreview := parsePreview(t, out)["request"].(map[string]any)["task"].(map[string]any)["collect_params"].(map[string]any)
+	assert.Equal(t, []any{[]any{"业绩预告"}, []any{"减持"}}, jsonParamsPreview["notice_groups"])
+
+	out, _, err = runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--data", `{"task":{"collect_params":{"notice_groups":[["分红","派息"],["回购"]]}}}`)
+	require.NoError(t, err)
+	dataParamsPreview := parsePreview(t, out)["request"].(map[string]any)["task"].(map[string]any)["collect_params"].(map[string]any)
+	assert.Equal(t, []any{[]any{"分红", "派息"}, []any{"回购"}}, dataParamsPreview["notice_groups"])
+
+	out, _, err = runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--notice-groups", "[]")
+	require.NoError(t, err)
+	clearedParamsPreview := parsePreview(t, out)["request"].(map[string]any)["task"].(map[string]any)["collect_params"].(map[string]any)
+	_, hasClearedKey := clearedParamsPreview["notice_groups"]
+	assert.False(t, hasClearedKey, "传 '[]' 清空后应移除 notice_groups 键而不残留空切片")
+
+	_, _, err = runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--notice-groups", strings.Repeat("超长公告关键词", 30))
+	require.ErrorContains(t, err, "400 字节")
+}
+
+func TestSetupOperatorRegisterSyncsControlCATrustBeforeReplacingRemoteKey(t *testing.T) {
+	physBase, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	opDir := filepath.Join(physBase, "operator")
+	require.NoError(t, os.MkdirAll(opDir, 0o700))
+	snapshot := testSetupSnapshot(t)
+	var callOrder []string
+	registeredID, registeredKey := "", ""
+	syncedDir := ""
+	cmd := newSetupCommand(setupDeps{
+		load: func(string) (*setupSnapshot, error) { return snapshot, nil },
+		registerIdentity: func(_ context.Context, _ *setupSnapshot, identity, publicKey string) error {
+			callOrder = append(callOrder, "register")
+			registeredID, registeredKey = identity, publicKey
+			return nil
+		},
+		syncOperatorTrust: func(_ context.Context, _ *setupSnapshot, operatorDir string) (string, error) {
+			callOrder = append(callOrder, "sync_ca")
+			syncedDir = operatorDir
+			return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil
+		},
+	})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"operator", "--register", "--file", "moox.toml", "--operator-dir", opDir})
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, []string{"sync_ca", "register"}, callOrder, "必须先验证并落盘根证书，再替换远端控制机登记的公钥")
+	assert.Equal(t, "moox-cli", registeredID)
+	assert.NotEmpty(t, registeredKey)
+	assert.Equal(t, opDir, syncedDir)
+	assert.Contains(t, out.String(), `"registered":true`)
+	assert.Contains(t, out.String(), `"ca_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`)
+	assert.NotContains(t, out.String(), "setup deploy --host")
+
+	// 当 syncOperatorTrust 失败（如跨集群 CA 冲突或目录含软链）时，绝不能调用 registerIdentity 踢掉原操作电脑。
+	remoteCalled := false
+	failCmd := newSetupCommand(setupDeps{
+		load: func(string) (*setupSnapshot, error) { return snapshot, nil },
+		registerIdentity: func(_ context.Context, _ *setupSnapshot, _, _ string) error {
+			remoteCalled = true
+			return nil
+		},
+		syncOperatorTrust: func(_ context.Context, _ *setupSnapshot, _ string) (string, error) {
+			return "", fmt.Errorf("operator_trust_failed: installed operator identity belongs to another control CA")
+		},
+	})
+	failCmd.SetArgs([]string{"operator", "--register", "--file", "moox.toml", "--operator-dir", opDir})
+	require.ErrorContains(t, failCmd.Execute(), "operator_trust_failed")
+	assert.False(t, remoteCalled, "根证书同步失败时不得改写控制机上的 moox-cli 公钥")
 }
 
 func TestStrategyInstanceDeleteIncludesSourceFactorTasks(t *testing.T) {

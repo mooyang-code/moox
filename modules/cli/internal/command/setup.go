@@ -52,7 +52,9 @@ type setupDeps struct {
 	// ensureOperatorKey 确保这台电脑的身份目录里有 moox-cli 的签名私钥（已有就复用），返回公钥与是否新生成。
 	ensureOperatorKey func(string) (string, bool, error)
 	// registerIdentity 经 SSH 在控制机上登记（替换）一个不属于主机的身份的公钥。
-	registerIdentity    func(context.Context, *setupSnapshot, string, string) error
+	registerIdentity func(context.Context, *setupSnapshot, string, string) error
+	// syncOperatorTrust 经 SSH 从控制机读取 {部署根}/secrets/moox-ca.crt 并写入操作员身份目录。
+	syncOperatorTrust   func(context.Context, *setupSnapshot, string) (string, error)
 	ensureFirewall      func(context.Context, *setupSnapshot) (setupFirewallSummary, error)
 	ensureRelayFirewall func(context.Context, *setupSnapshot) (setupFirewallSummary, error)
 	// scanDeployment 只读检测目标机器的部署情况；wipeHost 清空一台主机。
@@ -226,6 +228,7 @@ func completeSetupDeps(deps setupDeps) setupDeps {
 	fillSetupDep(&deps.checkNotification, defaults.checkNotification)
 	fillSetupDep(&deps.ensureOperatorKey, defaults.ensureOperatorKey)
 	fillSetupDep(&deps.registerIdentity, defaults.registerIdentity)
+	fillSetupDep(&deps.syncOperatorTrust, defaults.syncOperatorTrust)
 	fillSetupDep(&deps.ensureFirewall, defaults.ensureFirewall)
 	fillSetupDep(&deps.ensureRelayFirewall, defaults.ensureRelayFirewall)
 	fillSetupDep(&deps.scanDeployment, defaults.scanDeployment)
@@ -311,6 +314,7 @@ func defaultSetupDeps() setupDeps {
 		checkNotification:   defaultSetupCheckNotification,
 		ensureOperatorKey:   defaultSetupEnsureOperatorKey,
 		registerIdentity:    defaultSetupRegisterIdentity,
+		syncOperatorTrust:   defaultSetupSyncOperatorTrust,
 		ensureFirewall:      defaultSetupEnsureFirewall,
 		ensureRelayFirewall: setupEnsureRelayFirewall,
 		login: func(ctx context.Context, snapshot *setupSnapshot) (setupclient.LoginResult, error) {
@@ -460,15 +464,10 @@ func ensureSetupBrowserCATrustWithSource(ctx context.Context, snapshot *setupSna
 	return nil
 }
 
-// setupHasTerminal 在测试里替换。
+// setupHasTerminal 在测试里替换。复用 golang.org/x/term.IsTerminal（Unix 走 termios，Windows 走 GetConsoleMode），
+// 避免 Windows 标准库 os.SameFile(os.Stdin.Stat(), os.Stat("NUL")) 恒为 true 导致 Windows 交互终端被误判为无终端。
 var setupHasTerminal = func() bool {
-	stdin, err := os.Stdin.Stat()
-	if err != nil || stdin.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	// /dev/null 也是字符设备，Agent 的标准输入常常指向它。
-	null, err := os.Stat(os.DevNull)
-	return err == nil && !os.SameFile(stdin, null)
+	return isTerminalInput(os.Stdin)
 }
 
 // manualBrowserTrustCommand 是用户在自己终端运行的信任命令。
@@ -477,14 +476,23 @@ func manualBrowserTrustCommand(caPath string) string {
 }
 
 func manualBrowserTrustCommandWithRoot(sourceDir, caPath string) string {
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return "sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain " + caPath
+	case "windows":
+		escaped := strings.ReplaceAll(caPath, "'", "''")
+		return fmt.Sprintf("Import-Certificate -FilePath '%s' -CertStoreLocation Cert:\\CurrentUser\\Root", escaped)
 	}
-	script := "scripts/deploy/install-moox-ca.sh"
 	if strings.TrimSpace(sourceDir) != "" {
-		script = filepath.Join(strings.TrimSpace(sourceDir), "scripts", "deploy", "install-moox-ca.sh")
+		script := filepath.Join(strings.TrimSpace(sourceDir), "scripts", "deploy", "install-moox-ca.sh")
+		if info, err := os.Stat(script); err == nil && info.Mode().IsRegular() {
+			return "sudo bash " + script + " --ca-file " + caPath
+		}
+	} else if info, err := os.Stat(filepath.Join("scripts", "deploy", "install-moox-ca.sh")); err == nil && info.Mode().IsRegular() {
+		return "sudo bash scripts/deploy/install-moox-ca.sh --ca-file " + caPath
 	}
-	return "sudo " + script + " --ca-file " + caPath
+	// 无外部脚本时给出平台原生系统信任命令，避免在 setup trust-browser 自身失败时循环提示用户重跑同一条命令。
+	return "sudo cp " + caPath + " /usr/local/share/ca-certificates/moox-ca.crt && sudo update-ca-certificates（RHEL/Fedora 用 sudo cp " + caPath + " /etc/pki/ca-trust/source/anchors/moox-ca.crt && sudo update-ca-trust）"
 }
 
 // refreshSetupConsoleCA 在测试里替换。

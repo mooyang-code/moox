@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,13 +34,18 @@ func TestDialUsesPrivateIdentityAndStillVerifiesHost(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, client.Check(context.Background()))
 	require.NoError(t, client.Close())
-	// OpenSSH also rejects readable-by-others private identities.
-	require.NoError(t, os.Chmod(identity, 0644))
-	_, err = Dial(context.Background(), fixture.target, "", opts)
-	require.ErrorIs(t, err, ErrAuthFailed)
+	// OpenSSH also rejects readable-by-others private identities on Unix.
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Chmod(identity, 0644))
+		_, err = Dial(context.Background(), fixture.target, "", opts)
+		require.ErrorIs(t, err, ErrAuthFailed)
+	}
 }
 
 func TestDialUsesSSHAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix domain socket SSH agent fixture")
+	}
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	signer, err := xssh.NewSignerFromKey(private)
@@ -57,6 +63,9 @@ func TestDialUsesSSHAgent(t *testing.T) {
 }
 
 func TestDialUsesFileIdentityWithEmptyAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix domain socket SSH agent fixture")
+	}
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	signer, err := xssh.NewSignerFromKey(private)

@@ -267,7 +267,7 @@ source ./skills/moox/find_bin.sh
 **`--space-id` 的预检在动任何主机之前做完**（含 `--wipe` 的备份与清空）：先按本机种子 `config/setup/metadata.yaml` 查这个空间存不存在（拼错的空间名在这里就被拒，错误码 `unknown_space`），
 再查它有没有采集的去处——`[scf_plan]` 里配了它就是走云函数，否则部署了 collector-stream 与出口代理就是走推送；两种都没有才拒。
 预检输出和执行时的第一行都写明推断出的去处（`space_route`）。**已知差别**：带交易机的拓扑上后一个条件与空间无关，所以本该走云函数的股票空间在漏配 `[scf_plan]` 时也会推断成 `stream` 并放行；
-任务实际走哪种由第 12 步 `setup start-space` 按任务记录（`ingest`）逐个核对，对不上就报 `start_prerequisite_missing`，按提示补 `[scf_plan]` 后先 `setup install --keep`（部署会重新渲染 Collector 的采集计划配置）、再重跑 `setup start-space`。
+任务实际走哪种由第 12 步 `setup start-space` 按任务记录（`ingest`）逐个核对，对不上就报 `start_prerequisite_missing`：此时安装尚未完成（`incomplete`），按提示补 `[scf_plan]` 后直接重跑 `setup install --space-id <空间> --keep --yes`（重新渲染 Collector 的采集计划配置并自动继续完成 `setup start-space` 与验收；若系统早已装完 `installed`、之后单独追加启动另一空间碰到该错误，则先 `setup install --keep --yes` 再 `setup start-space --space-id <新空间>`）。
 它按空间里全部 K 线任务判断，包含停用的和种子里 `start: manual` 的任务（内置种子都走市场默认值，不受影响）。
 
 0. （仅 `--wipe`）控制机是装好的状态时先自动备份全部密钥与告警渠道到 `moox.backup`（覆盖已有备份）；控制机没装好时不重新导出，沿用本机已有备份、不覆盖（没有备份才导出线上已有的）。再清空全部主机的部署根与本机操作员身份；
@@ -337,14 +337,21 @@ source ./skills/moox/find_bin.sh
 不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道只读检查（为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
 因子任务和默认策略在 `setup start-space` 里按空间导入。
 
-管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时把下面的命令交给用户在自己的终端运行（也可以直接在用户自己的终端跑 `./bin/moox-cli setup trust-browser`），不要替用户清理钥匙串里的这张证书。
+管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时提醒用户在自己的交互式终端运行 `"$MOOX_CLI" setup trust-browser`（已内嵌 macOS / Linux / Windows 信任安装脚本，无需依赖产物包或源码目录；也可参考下方平台底层命令），不要替用户清理钥匙串里的这张证书。
 
 ```bash
-# macOS
+# 推荐（macOS / Linux / Windows 全平台通用，内置指纹与单证书校验）：
+"$MOOX_CLI" setup trust-browser
+
+# macOS 系统信任库底层命令：
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/.moox/certs/moox-ca-<管理台地址>.crt
-# Linux（Debian/Ubuntu/RHEL 等）
-sudo scripts/deploy/install-moox-ca.sh --ca-file ~/.moox/certs/moox-ca-<管理台地址>.crt
+# Linux（Debian / Ubuntu）系统信任库底层命令：
+sudo cp ~/.moox/certs/moox-ca-<管理台地址>.crt /usr/local/share/ca-certificates/moox-ca.crt && sudo update-ca-certificates
+# Linux（RHEL / Fedora）系统信任库底层命令：
+sudo cp ~/.moox/certs/moox-ca-<管理台地址>.crt /etc/pki/ca-trust/source/anchors/moox-ca.crt && sudo update-ca-trust
 ```
+
+Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certificate -FilePath "$HOME\.moox\certs\moox-ca-<管理台地址>.crt" -CertStoreLocation Cert:\CurrentUser\Root`。
 
 不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。
 
@@ -376,12 +383,11 @@ sudo scripts/deploy/install-moox-ca.sh --ca-file ~/.moox/certs/moox-ca-<管理�
 系统不再把配置备份到管理台；原电脑已经找不回这两份文件时，只能用 `config init` 重新生成，再按“装过时：先跑预检，再问用户保留还是覆盖”处理。如实告诉用户：
 
 - `setup validate`、`setup status`、`setup logs`、`setup firewall` 这类只靠 SSH、云密钥的命令，拷过来就能用（SSH 密钥路径要重新核对）。
-- 经网关调用的命令（`doctor`、`collector`、`factor`、`trade` 等）和其余主机的 `setup deploy` 要这台电脑有操作员身份。新电脑上按顺序做两步（都要先问用户）：
-  1. `./bin/moox-cli setup operator --register`：在这台电脑生成 `moox-cli` 的签名私钥，并经 SSH 把公钥登记到控制机。它**替换**原来登记的公钥，原来那台电脑随即不能再用，两台电脑不能同时用。约 10 秒后各主机网关生效。
-  2. `./bin/moox-cli setup deploy --host control`：取回控制机的根证书（之后部署别的主机、连因子机都要用）；它重新执行 Admin 的初始化（只建不改），没有变化的组件不重启。
-  这两步还没有在真机上验证过，做之前告诉用户。
-- 这两步和 `setup status` 都要先解开 `moox.secrets.toml`：没带解密密钥会报“这台电脑上没有解密秘密文件的密钥”，把原电脑的密钥带过来即可，不要重新生成密钥覆盖。
-- 身份目录（默认 `~/.config/moox`）的路径里不能有符号链接：报 `private material directory must be physical` 时按提示用 `--operator-dir` 指到实际路径。
+- 经网关调用的命令（`doctor`、`collector`、`factor`、`trade` 等）和其余主机的 `setup deploy` 要这台电脑有操作员身份。新电脑上只需执行一步（先问用户）：
+  1. `"$MOOX_CLI" setup operator --register`：在这台电脑生成 `moox-cli` 的签名私钥，经 SSH 把公钥登记到控制机，并同步取回与校验控制机根证书（写入 `~/.config/moox/gateway-bootstrap.json` 与 `moox-ca.crt`，无需下载 `moox-bundle` 重部署控制机即可直接访问直达主机与经控制机中转的只出站因子机/归档机）。它**替换**原来登记的公钥，原来那台电脑随即不能再用，两台电脑不能同时用。约 10 秒后各主机网关生效。
+  2. 仅当新电脑后续还要执行组件重新部署或升级时，再下载对应版本的 `moox-bundle` 运行 `setup deploy` / `setup install --keep`。
+- 这一步和 `setup status` 都要先解开 `moox.secrets.toml`：没带解密密钥会报“这台电脑上没有解密秘密文件的密钥”，把原电脑的密钥带过来即可，不要重新生成密钥覆盖。
+- 身份目录（默认 `~/.config/moox`）的路径里不能有符号链接：报 `private material directory must be physical` 时按提示设置环境变量 `export MOOX_OPERATOR_DIR=<实际物理路径>`（或传 `--operator-dir <实际物理路径>`，所有网关命令与 `setup` 子命令均识别该环境变量与标志）。
 - 不要手动拷贝、读取或删除 `~/.config/moox` 下的身份文件；遇到 `operator_trust_failed` 需要清理旧根证书记录时，由用户自行在终端执行报错给出的命令。
 
 ## 升级到新版本
@@ -412,7 +418,7 @@ sudo scripts/deploy/install-moox-ca.sh --ca-file ~/.moox/certs/moox-ca-<管理�
 | `install_failed` | 目标机上的安装脚本失败，后面是最后一行原因（启动某个服务失败、Storage 元数据库初始化失败等） | 按原因用 `setup logs --host <主机> --component <组件> --journal` 看启动输出；修好后重跑 |
 | `not_ready` | 这次装的组件到时限还没就绪，括号里是原因（`readyz 503`、健康端口连不上、服务状态） | 用 `setup logs` 看日志。多半是它依赖的组件还没装（按安装顺序补上）或配置有误；什么都没变就不要反复重试 |
 | `control_admin_failed` | 控制机上的 `moox-admin-cli` 执行失败（初始化 Admin、导出身份材料） | 看报错的最后一行；控制机还没装过时先 `setup deploy --host <控制机>` |
-| `control_not_ready` | 这台电脑没有记下控制机的根证书指纹 | 先 `setup deploy --host <控制机>`；换了电脑见“保留数据与换电脑” |
+| `control_not_ready` | 这台电脑没有记下控制机的根证书指纹 | 全新部署先 `setup deploy --host <控制机>`；换了电脑接管已有集群运行 `setup operator --register`（见“保留数据与换电脑”） |
 | `operator_key_missing` | 这台电脑没有 `moox-cli` 的签名私钥 | 全新安装：`setup operator`（`setup install` 会自己做）；已经装好的系统换了电脑：`setup operator --register` |
 | `operator_key_mismatch` | 控制机上登记的 `moox-cli` 公钥不是这台电脑的 | 问用户是不是换了电脑；是的话 `setup operator --register`（原电脑随即不能用） |
 | `rotate_unsupported` | 对控制机用了 `--rotate-host-key` | 控制机的签名密钥不单独换，按报错的做法 |
@@ -437,7 +443,7 @@ sudo scripts/deploy/install-moox-ca.sh --ca-file ~/.moox/certs/moox-ca-<管理�
 | `update_core_missing` | 已装好系统出现控制机或存储机缺少 `version.json`，拒绝只做保留更新 | 排查该主机或改走 `--wipe` 全部覆盖 |
 | `keep_not_needed` | 目标机没装过却带了 `--keep` | 去掉 `--keep` 直接运行 `setup install --space-id <空间> --yes` |
 | `start_prerequisite_missing` | 安装预检：这个空间既没配 `[scf_plan]` 也没有 collector-stream 与出口代理；启动空间时：走推送的任务缺 collector-stream 或出口代理，走云函数的任务没配 `[scf_plan]` | 告诉用户缺什么，按 `setup validate` 处理 |
-| `no_collection_tasks` | 这个空间没有任何 K 线任务，`--space-id` 写错或种子没写入（任务都停用时验收跳过，不报错） | 核对空间，看 `collector task list`；不要手工改数据库 |
+| `no_collection_tasks` | 这个空间没有任何 K 线任务，`--space-id` 写错或种子没写入（若空间有任务但全部停用，则会报下面的 `collection_not_started`） | 核对空间，看 `collector task list`；不要手工改数据库 |
 | `verify_read_failed` | 到超时还读不到验收数据，组件没起来或连接不通 | 看错误里的组件，用 `setup logs` 查 |
 | `browser_trust_manual` | 信任要管理员授权，没有终端或安装失败 | 把错误里的命令交给用户在自己的终端运行，不影响继续安装 |
 | `browser_ca_trust_failed` | 从管理台服务器取不回 MooX CA 根证书 | 检查 SSH 和控制机是否已装好（根证书在 `<部署根>/secrets/moox-ca.crt`），用 `setup logs --host <控制机> --component admin` 查 |

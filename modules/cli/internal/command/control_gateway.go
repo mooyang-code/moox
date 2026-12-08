@@ -16,6 +16,16 @@ type commandGateway interface {
 	io.Closer
 }
 
+func resolveCommandOperatorDir(ctx context.Context) string {
+	if dir := gatewayio.OperatorDirFromContext(ctx); dir != "" {
+		return dir
+	}
+	if f := rootCmd.PersistentFlags().Lookup("operator-dir"); f != nil && f.Changed {
+		return f.Value.String()
+	}
+	return ""
+}
+
 // openCommandGateway 经 SSH 隧道连到各主机网关。cfg 为空时读 file 指向的 moox.toml（只读拓扑，不碰秘密文件）。
 var openCommandGateway = func(ctx context.Context, file string, cfg *topology.Config) (commandGateway, error) {
 	if cfg == nil {
@@ -31,5 +41,5 @@ var openCommandGateway = func(ctx context.Context, file string, cfg *topology.Co
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return gatewayio.Open(context.WithoutCancel(ctx), cfg)
+	return gatewayio.OpenWithOperatorDir(context.WithoutCancel(ctx), cfg, resolveCommandOperatorDir(ctx))
 }

@@ -1,0 +1,2 @@
+* text=auto eol=lf
+modules/collector/internal/sources/**/testdata/*.html -text

@@ -21,10 +21,10 @@
 
 ## 迁移到新机器（最短路径）
 
-初始化管理台时（`moox-cli setup init` 或 `setup trust-browser`），初始化那台机器已经自动安装了这张根证书，命令输出里的 `browser_trust` 给出了缓存路径 `ca_path` 和指纹 `fingerprint`。
+初始化管理台时（`moox-cli setup install` 或 `setup init`），初始化那台机器已将这张根证书缓存到 `~/.moox/certs/`（`setup init` 输出里的 `browser_trust` 或在交互终端执行 `moox-cli setup trust-browser` 安装系统信任时的输出均给出了缓存路径 `ca_path` 和指纹 `fingerprint`）。
 换电脑、迁移机器时，**每台新机器各做一次**：
 
-1. **拿到可信指纹**：在已经信任的机器上对初始化时缓存的根证书文件（`ca_path` 指出的那个，位于 `~/.moox/certs/`）运行
+1. **拿到可信指纹**：在已有该缓存证书的机器上对缓存的根证书文件（`ca_path` 指出的那个，位于 `~/.moox/certs/`）运行
    `openssl x509 -in <ca_path> -noout -fingerprint -sha256`，或向运维人员索取。
 2. **下载并安装**：在新机器上从登录页或“秘钥管理”页的“HTTPS 根证书”下载本包，按“直接安装”核对指纹并安装；也可以把本说明交给 Agent，让它按“给 Agent 的规则”操作。
 3. **重启浏览器并验证**：见“验证”一节。
@@ -80,12 +80,12 @@ sudo cp ./moox-ca.crt /etc/pki/ca-trust/source/anchors/moox-ca.crt && sudo updat
 
 ### Windows
 
-在管理员命令提示符中：
+在命令提示符中（写入当前用户根证书库，系统会弹出确认框）：
 
 ```bat
 find /c "-----BEGIN " moox-ca.crt
 certutil -dump moox-ca.crt
-certutil -addstore -f Root moox-ca.crt
+certutil -user -addstore -f Root moox-ca.crt
 ```
 
 `find /c` 的计数必须是 1（文件里只有一个 PEM 块）；`certutil -dump` 输出里的 `Cert Hash(sha256)` 是实际指纹，两者都核对无误后再执行最后一条。
@@ -161,4 +161,4 @@ Firefox 使用自己的证书库，上面的系统命令和脚本对它不生效
 - macOS：`sudo security delete-certificate -Z <指纹去掉冒号> /Library/Keychains/System.keychain`
 - Debian / Ubuntu：删除 `/usr/local/share/ca-certificates/moox-*.crt` 后运行 `sudo update-ca-certificates --fresh`
 - RHEL / Fedora：删除 `/etc/pki/ca-trust/source/anchors/moox-*.crt` 后运行 `sudo update-ca-trust`
-- Windows：在 `certmgr.msc` 的“受信任的根证书颁发机构”里删除 `MooX Private CA` 对应条目。
+- Windows：在 `certmgr.msc`（当前用户证书库；若曾以管理员装入计算机证书库则以管理员打开 `certlm.msc`）的“受信任的根证书颁发机构”里删除 `MooX Private CA` 对应条目。

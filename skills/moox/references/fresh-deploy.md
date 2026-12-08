@@ -323,13 +323,13 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
     - 停掉控制机的 `host-gateway` 五分钟：其他三台各推一条“控制机或 Monitor 不可达”；这三台的上报都到不了 Monitor，它同时推出这三台的“失联”、它们上面组件的“停止上报”和“host-gateway（control）”的停止上报，控制机本身不判失联（已知差别，见 `docs/模块/监控.md` 第 9 节）；恢复后各自恢复。
     - 十分钟内重启 `monitor` 三次（`setup restart`）：其他三台各推一条“Monitor 反复重启”。
 31. **因子引擎重启与本地写入**：`$CLI setup restart --host factor --component factor-engine --yes` 后 `$CLI factor task status`，载入期间显示未通过的检查项，之后自动开始计算；
-    `$CLI import --pack <导入包> --target factor --dry-run` 通过，再实际导入一个小包（经引擎的入站服务）。`$CLI storage repair-view …` 的预览里停启 storage-view 用的是 systemd。
+    `$CLI import --pack <导入包> --target factor --min-rows <预期最少行数> --dry-run` 通过，再实际导入一个小包（经引擎的入站服务）。`$CLI storage repair-view …` 的预览里停启 storage-view 用的是 systemd。
 32. **升级与重跑**：
     - 改一行日志后重新构建，`"$CLI" setup deploy "${SRC[@]}" --host trading --component trade`：只重启 Trade，`version.json` 更新，数据目录没动。
     - 给某个服务加一个方法后只部署该组件：这台主机的 `host-gateway` 被一起升级并重启。
     - 在已装好系统上执行 `"$CLI" setup install "${SRC[@]}" --keep --yes`（不需要 `--space-id`）：不报错，只重启有变化的组件，不重跑初始化和 `setup start-space`，操作电脑的 `~/.config/moox/moox-cli.key` 没有变，控制机完成标记 `install-complete.json` 保留；不带 `--keep` / `--wipe` 直接 `--yes` 应被拒绝（`install_choice_required`）。
     - 在控制机第一次装完、存储机装到一半时中断安装（状态 `incomplete`），带 `--keep --yes` 重跑 `setup install` 能接着装完并写出完成标记。
-33. **换电脑与清空预览**：另一台电脑上放两份配置文件、SSH 私钥、解密密钥（在系统钥匙串里，没有钥匙串的机器在 `~/.config/moox/config.key`），`"$CLI" setup operator --register` 再 `"$CLI" setup deploy "${SRC[@]}" --host control`、`"$CLI" setup status` 成功，原电脑的调用被拒（先问用户，做完要在原电脑上重新登记）。
+33. **换电脑与清空预览**：另一台电脑上放两份配置文件、SSH 私钥、解密密钥（在系统钥匙串里，没有钥匙串的机器在 `~/.config/moox/config.key`），执行 `"$CLI" setup operator --register`（一步完成本机签名私钥生成/复用、控制机根证书同步校验与公钥替换，无需 `setup deploy --host control`），约 10 秒后在新电脑执行 `"$CLI" doctor alerts` 与只出站中转命令 `"$CLI" host agent status --host factor` 均成功，原电脑的网关签名调用随即被拒（先问用户，做完要在原电脑上重新登记）。
     `"$CLI" setup wipe` 的预览单独列出本地归档文件的大小，并列出清空前将自动备份到 `moox.backup` 的密钥与告警渠道条数（同时说明交易账户与组合账户不纳入备份，装有 Trade 时提醒先确认没有持仓和挂单）。
 
 ## 7. 踩坑清单

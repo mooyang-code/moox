@@ -146,7 +146,7 @@ func TestRunRejectsStructuralProblems(t *testing.T) {
 	require.ErrorContains(t, run(writeCSV(t, dir, "b.csv", "data_time,close,volume", nil), Meta{Fields: fields}), "没有数据行")
 	require.ErrorContains(t, run(writeCSV(t, dir, "c.csv", "data_time,close,volume", []string{"2026-10-01 00:00:30,1,1"}), Meta{Fields: fields}), "没有按")
 	require.ErrorContains(t, run(writeCSV(t, dir, "d.csv", "data_time,close,volume", []string{"2026-10-01 00:01:00,1,1", "2026-10-01 00:00:00,1,1"}), Meta{Fields: fields}), "升序")
-	require.ErrorContains(t, run(filepath.Join(dir, "missing.csv"), Meta{Fields: fields}), "no such file")
+	require.ErrorIs(t, run(filepath.Join(dir, "missing.csv"), Meta{Fields: fields}), os.ErrNotExist)
 
 	// 标的不在数据集的标签范围内：拒绝，不自动绑定。
 	scoped := Meta{Fields: fields, SubjectInScope: func(context.Context, string) (bool, error) { return false, nil }}
@@ -516,13 +516,15 @@ func TestBeforeWriteRunsBeforeAnyWrite(t *testing.T) {
 		return errors.New("磁盘不够")
 	}}
 	rec := &recorder{name: "archive"}
-	_, err := Run(context.Background(), baseRequest(file), meta, []Target{rec}, nil)
+	sum, err := Run(context.Background(), baseRequest(file), meta, []Target{rec}, nil)
 	require.ErrorContains(t, err, "磁盘不够")
+	require.Equal(t, "failed", sum.Status, "BeforeWrite 失败时不得误标为 imported")
 	require.Empty(t, rec.chunks)
 	req := baseRequest(file)
 	req.DryRun = true
-	_, err = Run(context.Background(), req, meta, nil, nil)
+	sum, err = Run(context.Background(), req, meta, nil, nil)
 	require.ErrorContains(t, err, "磁盘不够")
+	require.Equal(t, "failed", sum.Status, "DryRun 下 BeforeWrite 失败时状态也必须为 failed")
 	require.Equal(t, 2, calls)
 }
 
@@ -553,4 +555,42 @@ func TestArchiveTargetResumesFromCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, healthy.chunks, 1)
 	require.Equal(t, int64(2), sum.Files[0].Skipped["archive"])
+}
+
+func TestArchiveSubjectColumnModeRejectsSingleSubjectBadExtensionOrEmptyBasename(t *testing.T) {
+	dir := t.TempDir()
+	txtSingle := writeCSV(t, dir, "BTC-USDT.txt", "data_time,close,volume", minuteRows(0, 3))
+	req := baseRequest(txtSingle)
+	req.SubjectColumn = true
+	meta := Meta{
+		Fields:        fields,
+		ScopeWarnOnly: true,
+		SubjectInScope: func(context.Context, string) (bool, error) {
+			return false, nil
+		},
+	}
+	rec := &forwardRecorder{recorder: recorder{name: "archive"}}
+	_, err := Run(context.Background(), req, meta, []Target{rec}, nil)
+	require.ErrorContains(t, err, "不支持的文件扩展名")
+	require.Empty(t, rec.chunks)
+
+	// 多标的 .txt 文件含 subject_id 列时仍可正常按行级 subject_id 导入归档。
+	txtMulti := writeCSV(t, dir, "batch.txt", "data_time,subject_id,close,volume", []string{
+		"2026-10-01 00:00:00,BTC-USDT,100,1",
+		"2026-10-01 00:01:00,BTC-USDT,101,2",
+	})
+	reqMulti := baseRequest(txtMulti)
+	reqMulti.SubjectColumn = true
+	sum, err := Run(context.Background(), reqMulti, meta, []Target{rec}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, sum.Rows)
+
+	// 文件名为 .csv（无前缀且未传 --subject）时拒绝空标的 ID。
+	emptyStem := writeCSV(t, dir, ".csv", "data_time,close,volume", minuteRows(0, 2))
+	reqEmpty := baseRequest(emptyStem)
+	reqEmpty.SubjectColumn = true
+	recEmpty := &forwardRecorder{recorder: recorder{name: "archive"}}
+	_, err = Run(context.Background(), reqEmpty, meta, []Target{recEmpty}, nil)
+	require.ErrorContains(t, err, "无法从文件名推导非空标的 ID")
+	require.Empty(t, recEmpty.chunks)
 }

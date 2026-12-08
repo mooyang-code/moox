@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	posixpath "path"
 	"path/filepath"
 	"strings"
 
@@ -251,16 +252,20 @@ func (c *Config) validate() error {
 }
 
 func validateDeployRoot(paths *Paths) error {
-	paths.DeployRoot = filepath.Clean(strings.TrimSpace(paths.DeployRoot))
-	value := paths.DeployRoot
-	if value == "" || !filepath.IsAbs(value) || value == "/" || strings.ContainsAny(value, "\x00\r\n") {
+	trimmed := strings.TrimSpace(paths.DeployRoot)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "/") || strings.ContainsAny(trimmed, "\x00\r\n") {
 		return errors.New("config_invalid: paths.deploy_root must be a non-root absolute path")
 	}
-	for _, r := range value {
+	for _, r := range trimmed {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("/._-", r) {
 			continue
 		}
 		return errors.New("config_invalid: paths.deploy_root contains an unsupported character")
+	}
+	cleaned := posixpath.Clean(trimmed)
+	paths.DeployRoot = cleaned
+	if !posixpath.IsAbs(cleaned) || cleaned == "/" {
+		return errors.New("config_invalid: paths.deploy_root must be a non-root absolute path")
 	}
 	return nil
 }

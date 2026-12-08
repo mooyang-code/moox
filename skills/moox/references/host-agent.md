@@ -6,7 +6,7 @@ Host Agent 是主机服务：官方发布包当前仅提供 `linux/amd64` 服务
 
 Host Agent 与 Host Gateway 是每台主机都有的主机级组件，不写在 `[deployments]` 里，随 `moox-cli setup deploy --host <主机ID>` 一起装（systemd 用户服务 `moox-host-agent`）。
 部署给它这台主机的身份（主机签名密钥，经本机网关调用 Monitor 用），配置在 `<部署根>/config/host-agent/app.yaml`；没有 EventBus 凭据。
-完整顺序见 `docs/部署与运维.md`。
+完整部署与主机登记顺序见 [`install.md`](install.md) 与 [`host-registry.md`](host-registry.md)。
 
 ## 验收和升级
 
