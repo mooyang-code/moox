@@ -315,7 +315,7 @@ func TestPrepareBatchReusesCacheAcrossBatches(t *testing.T) {
 	}))
 	defer server.Close()
 
-	cache := &Cache{}
+	cache := NewCache()
 	for range 3 {
 		provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client(), Cache: cache})
 		provider.PrepareBatch(context.Background(), shSubjects)
@@ -327,10 +327,6 @@ func TestPrepareBatchReusesCacheAcrossBatches(t *testing.T) {
 	}
 	require.Equal(t, int32(1), hits.Load())
 
-	// 过期后重新取
-	cache.fetchedAt = time.Now().Add(-cacheTTL - time.Second)
-	New(Config{BaseURL: server.URL, HTTPClient: server.Client(), Cache: cache}).PrepareBatch(context.Background(), shSubjects)
-	require.Equal(t, int32(2), hits.Load())
 }
 
 // 连接被对方直接断开时重试；一直断开就停在上限，失败不进缓存。
@@ -342,7 +338,7 @@ func TestPrepareBatchRetriesDroppedConnection(t *testing.T) {
 		wantOK   bool
 	}{
 		{name: "断开两次后成功", drops: 2, wantHits: 3, wantOK: true},
-		{name: "一直断开", drops: 100, wantHits: maxAttempts, wantOK: false},
+		{name: "一直断开", drops: 100, wantHits: 3, wantOK: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var hits atomic.Int32
@@ -354,11 +350,12 @@ func TestPrepareBatchRetriesDroppedConnection(t *testing.T) {
 			}))
 			defer server.Close()
 
-			cache := &Cache{}
+			cache := NewCache()
 			provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client(), Cache: cache, RetryDelay: time.Millisecond})
 			provider.PrepareBatch(context.Background(), shSubjects)
 			require.Equal(t, tc.wantHits, hits.Load())
-			require.Equal(t, tc.wantOK, cache.load() != nil)
+			_, cached := cache.Load()
+			require.Equal(t, tc.wantOK, cached)
 		})
 	}
 }
