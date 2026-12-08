@@ -137,12 +137,15 @@ func periodCauseID(datasetID string, periodTime int64) string {
 }
 
 // RunBucket 合成一个目标桶并补写：写入 subjects 里源窗口完整的标的，记为补写通知，不碰完成标记；源窗口不完整的标的跳过（不写、不等待）。
-// 历史作业与完成标记已经上报之后的补写走这里；jobID 非空表示来自历史作业，会记入补写通知。
-func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string, jobID string) (BucketResult, error) {
-	return e.runBucket(ctx, task, bucket, subjects, jobID, true)
+// 完成标记已经上报之后的单桶补写走这里；历史作业走 runBucket，通知按轮合并后另记。
+func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string) (BucketResult, error) {
+	return e.runBucket(ctx, task, bucket, subjects, true, e.recordNotices)
 }
 
-func (e *Engine) runBucket(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string, jobID string, warnEmpty bool) (BucketResult, error) {
+// noticeRecorder 处理一个桶写成功的结果：立即记补写通知，或先攒着。
+type noticeRecorder func(ctx context.Context, task *Task, bucket barclock.Bucket, results []Result) error
+
+func (e *Engine) runBucket(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string, warnEmpty bool, record noticeRecorder) (BucketResult, error) {
 	if e == nil || e.Primary == nil {
 		return BucketResult{}, errors.New("resample engine Primary storage is required")
 	}
@@ -162,7 +165,7 @@ func (e *Engine) runBucket(ctx context.Context, task *Task, bucket barclock.Buck
 		return result, err
 	}
 	// 通知落库失败时整个桶算失败：事件不确认、作业不推进游标，重试时写入是幂等的，下游不会漏掉这次改写。
-	if err := e.recordNotices(ctx, task, bucket, results, jobID); err != nil {
+	if err := record(ctx, task, bucket, results); err != nil {
 		e.countError()
 		return result, err
 	}
@@ -193,7 +196,7 @@ func (e *Engine) completeBucket(ctx context.Context, task *Task, bucket barclock
 		return BucketResult{}, err
 	}
 	if found {
-		return e.runBucket(ctx, task, bucket, subtract(eligible, succeededSubjects(marker)), "", warnEmpty)
+		return e.runBucket(ctx, task, bucket, subtract(eligible, succeededSubjects(marker)), warnEmpty, e.recordNotices)
 	}
 	results, skipped, err := e.compute(ctx, task, bucket, eligible, warnEmpty)
 	if err != nil {
@@ -216,7 +219,7 @@ func (e *Engine) completeBucket(ctx context.Context, task *Task, bucket barclock
 		return result, nil
 	case errors.Is(reportErr, marketstorage.ErrPeriodMarkerConflict):
 		// 另一路已经上报了这一期：按已上报处理，这次写的行落在它之后，记为补写通知，下游据此重算。
-		if err := e.recordNotices(ctx, task, bucket, results, ""); err != nil {
+		if err := e.recordNotices(ctx, task, bucket, results); err != nil {
 			e.countError()
 			return result, err
 		}
@@ -475,25 +478,59 @@ func (e *Engine) countSkipped(n int) {
 	}
 }
 
-// recordNotices 把补写记为补写通知，通知下游（因子等）这些标的在这个桶上被改写过。
-// 范围从桶的键算起（与完成标记的期、直采补写的 [Key, Key+周期) 同一口径）：交易时段市场的日线桶键是交易日零点，
-// 真实开收盘时刻（bucket.Start/End）不在因子时间轴的格点上，用它会被下游判为非法范围丢掉。
-func (e *Engine) recordNotices(ctx context.Context, task *Task, bucket barclock.Bucket, results []Result, jobID string) error {
+// recordNotices 把一个桶的补写记为补写通知，通知下游（因子等）这些标的在这个桶上被改写过。
+func (e *Engine) recordNotices(ctx context.Context, task *Task, bucket barclock.Bucket, results []Result) error {
 	if e.State == nil || len(results) == 0 {
 		return nil
 	}
-	end := maxTime(bucket.End, bucket.Key.Add(task.Spec.TargetFrequency.Duration))
-	notices := make([]store.BackfillNotice, len(results))
-	for i, result := range results {
-		notices[i] = store.BackfillNotice{
-			SpaceID: task.Spec.SpaceID, DatasetID: task.Spec.TargetDatasetID, Frequency: task.Spec.TargetFrequency.Storage,
-			SubjectID: result.SubjectID, Start: bucket.Key, End: end, Origin: store.NoticeOriginResample, JobID: jobID,
-		}
+	spans := &noticeSpans{}
+	if err := spans.add(ctx, task, bucket, results); err != nil {
+		return err
 	}
-	if err := e.State.AddNotices(ctx, notices); err != nil {
+	if err := e.State.AddNotices(ctx, spans.notices("")); err != nil {
 		return fmt.Errorf("record resample notices: %w", err)
 	}
 	return nil
+}
+
+// noticeSpans 把多个桶的补写按标的合并成一条 [最早, 最晚) 通知。
+type noticeSpans struct {
+	bySubject map[string]store.BackfillNotice
+}
+
+// add 记入一个桶的写入结果。范围从桶的键算起（与完成标记的期、直采补写的 [Key, Key+周期) 同一口径）：
+// 交易时段市场的日线桶键是交易日零点，真实开收盘时刻（bucket.Start/End）不在因子时间轴的格点上，用它会被下游判为非法范围丢掉。
+func (s *noticeSpans) add(_ context.Context, task *Task, bucket barclock.Bucket, results []Result) error {
+	if s.bySubject == nil {
+		s.bySubject = map[string]store.BackfillNotice{}
+	}
+	end := maxTime(bucket.End, bucket.Key.Add(task.Spec.TargetFrequency.Duration))
+	for _, result := range results {
+		notice, ok := s.bySubject[result.SubjectID]
+		if !ok {
+			notice = store.BackfillNotice{
+				SpaceID: task.Spec.SpaceID, DatasetID: task.Spec.TargetDatasetID, Frequency: task.Spec.TargetFrequency.Storage,
+				SubjectID: result.SubjectID, Start: bucket.Key, End: end, Origin: store.NoticeOriginResample,
+			}
+		}
+		if bucket.Key.Before(notice.Start) {
+			notice.Start = bucket.Key
+		}
+		notice.End = maxTime(notice.End, end)
+		s.bySubject[result.SubjectID] = notice
+	}
+	return nil
+}
+
+// notices 按标的顺序返回合并后的通知；jobID 非空表示来自历史作业。
+func (s *noticeSpans) notices(jobID string) []store.BackfillNotice {
+	out := make([]store.BackfillNotice, 0, len(s.bySubject))
+	for _, notice := range s.bySubject {
+		notice.JobID = jobID
+		out = append(out, notice)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SubjectID < out[j].SubjectID })
+	return out
 }
 
 func uniqueSorted(values []string) []string {

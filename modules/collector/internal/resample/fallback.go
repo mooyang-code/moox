@@ -174,7 +174,7 @@ func (f *Fallback) checkTask(ctx context.Context, collection domain.CollectionTa
 				continue
 			}
 			used++
-			result, err = f.Engine.runBucket(ctx, task, bucket, list, "", false)
+			result, err = f.Engine.runBucket(ctx, task, bucket, list, false, f.Engine.recordNotices)
 		case now.Before(bucket.End.Add(lateness)):
 			continue // 还在迟到容忍内：留给事件主路径上报
 		default:

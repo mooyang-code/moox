@@ -235,6 +235,10 @@ func (t *BackfillTrigger) submitTask(ctx context.Context, task *Task, eventID st
 	if notBefore.IsZero() {
 		notBefore = now.Add(t.SettleAfter)
 	}
+	count := func(from, to time.Time) (int, error) {
+		span, err := task.Clock.Between(from, to, MaxJobBuckets+1)
+		return len(span), err
+	}
 	buckets, err := task.Clock.Between(start, end, MaxJobBuckets+1)
 	if err != nil {
 		return err
@@ -245,7 +249,7 @@ func (t *BackfillTrigger) submitTask(ctx context.Context, task *Task, eventID st
 	if len(buckets) <= MaxJobBuckets {
 		_, _, err := t.State.SubmitJob(ctx, store.ResampleJob{
 			JobID: newID(), SpaceID: task.Spec.SpaceID, TaskID: task.Spec.TaskID, RequestID: eventID, Origin: store.ResampleOriginSourceBackfill,
-			Subjects: subjects, Start: buckets[0].Start, End: buckets[len(buckets)-1].End, NotBefore: notBefore.UTC(), TotalBuckets: len(buckets),
+			Subjects: subjects, Start: buckets[0].Start, End: buckets[len(buckets)-1].End, NotBefore: notBefore.UTC(), TotalBuckets: len(buckets), CountBuckets: count,
 		})
 		return err
 	}

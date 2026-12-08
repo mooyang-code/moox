@@ -39,8 +39,8 @@ func (r *resampleRuntime) currentTime() time.Time {
 	return time.Now().UTC()
 }
 
-// jobDrainBudget 是定时器每一轮里连续推进历史作业的预算，必须小于一分钟，让下一轮兜底检查如期开始。
-const jobDrainBudget = 40 * time.Second
+// jobIdleInterval 是没有可推进的历史合成作业时，执行协程多久看一次。
+const jobIdleInterval = 5 * time.Second
 
 // newResampleRuntime 构造合成运行时；元数据或存储客户端不可用时返回错误，调用方按“合成关闭”处理。
 func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source *storagesource.DatasetSource, bus *eventBusRuntime, life *lifecycle.Controller, attn *attention.Attention) (*resampleRuntime, error) {
@@ -123,7 +123,14 @@ func (r *resampleRuntime) prepare(ctx context.Context) {
 	}
 }
 
-// tick 是每分钟第 5 秒的定时器回调内容：准备目标数据集，兜底检查（模块暂停时跳过），封存补写通知，连续推进历史作业。
+// runJobs 连续推进历史合成作业直到进程退出；模块暂停时停下。
+func (r *resampleRuntime) runJobs(ctx context.Context) {
+	if r.jobs != nil {
+		r.jobs.Run(ctx, jobIdleInterval, func() bool { return collectionStopped(r.life) })
+	}
+}
+
+// tick 是每分钟第 5 秒的定时器回调内容：准备目标数据集，兜底检查（模块暂停时跳过），封存补写通知。历史作业由 runJobs 单独推进。
 func (r *resampleRuntime) tick(ctx context.Context) {
 	step := func(name string, run func(context.Context) error) {
 		stepCtx := ctx
@@ -144,11 +151,6 @@ func (r *resampleRuntime) tick(ctx context.Context) {
 	}
 	if r.publisher != nil {
 		step("notice publish", r.publisher.Flush)
-	}
-	if r.jobs != nil {
-		if err := r.jobs.Drain(ctx, jobDrainBudget); err != nil {
-			log.WarnContextf(ctx, "collector kline resample jobs failed: %v", err)
-		}
 	}
 }
 
