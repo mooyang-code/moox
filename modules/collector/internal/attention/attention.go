@@ -17,6 +17,8 @@ const (
 	KindOutboxStuck = "event_outbox_stuck"
 	// KindConsumerFailed 是连上 EventBus 之后的初始化（例如 K 线合成的消费者）连续失败，一直没有成功。
 	KindConsumerFailed = "eventbus_consumer_failed"
+	// KindResampleJobStuck 是历史 K 线合成作业连续失败多轮、仍在退避重试。
+	KindResampleJobStuck = "resample_job_stuck"
 	// KindEastMoneyCooling 是标的列表同步用到的东方财富主机（push2 与 push2test）都被限流、Collector 已主动冷却，同步暂缓；
 	// push2 单独冷却时回退 push2test，同步照常，不上报。任一主机探测成功即恢复；冷却结束后若一直没有新请求，值会保持 1，直到下一次探测成功。
 	KindEastMoneyCooling = "eastmoney_cooling_down"
@@ -38,6 +40,7 @@ var Kinds = []report.AttentionKind{
 	{Kind: KindReadonlyKeyMissing, Name: "下架检测缺少币安只读 Key", Severity: report.AttentionWarning},
 	{Kind: KindOutboxStuck, Name: "Collector 事件发件箱积压", Severity: report.AttentionCritical},
 	{Kind: KindConsumerFailed, Name: "Collector EventBus 消费者启动失败", Severity: report.AttentionCritical},
+	{Kind: KindResampleJobStuck, Name: "K 线历史合成作业连续失败", Severity: report.AttentionCritical},
 	{Kind: KindEastMoneyCooling, Name: "东方财富请求被限流，Collector 已暂停访问", Severity: report.AttentionWarning},
 	{Kind: KindStreamHeartbeatLost, Name: "行情推送 collector-stream 心跳中断", Severity: report.AttentionCritical},
 	{Kind: KindStreamPeriodsMissing, Name: "行情推送连续缺失", Severity: report.AttentionCritical},

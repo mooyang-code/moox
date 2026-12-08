@@ -3,6 +3,7 @@ package resample
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"testing"
 	"time"
@@ -362,4 +363,41 @@ func TestBackfillTriggerZeroOrNegativeConfirmedAtRespectsSettleAfter(t *testing.
 	for _, job := range jobs {
 		require.Equal(t, now.Add(settle), job.NotBefore, "request=%s 不得绕过 SettleAfter 静默期", job.RequestID)
 	}
+}
+
+// 补采事件的任务查询：未就绪的任务也提交作业；源数据集读取临时失败时返回错误等事件重投，不存在时忽略。
+func TestBackfillTargetsKeepsUnreadyTasksAndRetriesTransientErrors(t *testing.T) {
+	mgr := openState(t)
+	params := `{"source_dataset_id":"dataset_src","source_frequency":"5m","source_series_tag":"venue:binance","target_frequency":"15m"}`
+	require.NoError(t, mgr.Tasks().Create(context.Background(), domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "task", DataType: "kline_resample", CollectParams: params, Enabled: true,
+		ResultDatasetID: "dataset_task", PrepareState: domain.PrepareStatePending,
+	}))
+	payload := &eventpb.CollectorKlineBackfilled{
+		DatasetId: "dataset_src", Frequency: "5m", Start: utc("2026-10-21T10:00:00Z").Unix(), End: utc("2026-10-21T10:30:00Z").Unix(), Origin: "auto",
+	}
+	index := &TaskIndex{Tasks: mgr.Tasks(), Source: failingSource{err: errors.New("i/o timeout")}}
+	trigger := &BackfillTrigger{Index: index, State: mgr.Resample()}
+	require.ErrorContains(t, trigger.OnBackfilled(context.Background(), "crypto", "kbf-1", payload), "i/o timeout")
+
+	index.Source = failingSource{err: fmt.Errorf("%w: get dataset", storagesource.ErrNotFound)}
+	require.NoError(t, trigger.OnBackfilled(context.Background(), "crypto", "kbf-1", payload))
+	jobs, err := mgr.Resample().ListJobs(context.Background(), "crypto", "task", "", 10)
+	require.NoError(t, err)
+	require.Empty(t, jobs)
+
+	index.Source = fakeSource{subjects: []string{"BTC"}}
+	require.NoError(t, trigger.OnBackfilled(context.Background(), "crypto", "kbf-1", payload))
+	jobs, err = mgr.Resample().ListJobs(context.Background(), "crypto", "task", "", 10)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1, "任务还没就绪也要建作业")
+}
+
+type failingSource struct {
+	fakeSource
+	err error
+}
+
+func (f failingSource) GetDataset(context.Context, string, string) (storagesource.DatasetInfo, error) {
+	return storagesource.DatasetInfo{}, f.err
 }
