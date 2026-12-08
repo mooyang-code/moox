@@ -59,6 +59,12 @@ python3 <SKILL_DIR>/scripts/cleanup_scan.py local --workdir .
 
 本机文件直接 `rm -rf -- <绝对路径>`；git 工作树用 `git worktree remove <路径>`（有未提交改动且用户确认丢弃时才加 `--force`）。
 
+`rm` 报“权限不够”时，常见原因是目录里有只读的 Go 模块缓存。只对清单上的同一路径加写权限后再删（主机上经 `host exec` 执行同样的命令）；加完仍删不掉说明属主不是当前用户，停下来告诉用户，不用 `sudo`：
+
+```bash
+chmod -R u+w -- <绝对路径>
+```
+
 云函数与代码包只用 CLI，先不带 `--yes` 预览，用户确认预览结果后再加 `--yes`：
 
 ```bash
