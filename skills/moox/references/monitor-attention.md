@@ -55,7 +55,7 @@
 
 ---
 
-## 二、全量 47 个模块关注项（`moox_attention_active` / `attention:<服务>:<kind>`）
+## 二、全量 48 个模块关注项（`moox_attention_active` / `attention:<服务>:<kind>`）
 
 所有模块均通过 `moox_attention_active{kind,name,severity,detail}` 上报关注项，Monitor 生成 `attention:<服务>:<kind>` 检查并自动翻译 detail 里的数据集 ID 为中文名。
 
@@ -84,7 +84,7 @@
 | `view_follow_lagging` | warning | `storage-view` 某数据集 View 距上次追上变更日志头部超过 2 分钟（历史补齐期间及结束后 24h 内自动放宽）。 | 初始导入、大补采/补算期间属预期，写入停止后自愈；平时出现按 [`view-catchup.md`](view-catchup.md) 排查。 |
 | `view_file_over_limit` | warning | 某 View 索引文件体积超过 `[storage_view] max_view_file_bytes`（默认 4 GiB），只告警不动数据。 | 按 [`storage.md`](storage.md) 评估存储机内存，必要时调小 `view_rows_per_series`、收紧 `max_age` 或扩容主机。 |
 
-### 4. Collector（9 项，`attention:collector:*`）
+### 4. Collector（10 项，`attention:collector:*`）
 
 | Kind | 级别 | 触发原因 | 排查与处理 |
 | --- | :---: | --- | --- |
@@ -97,6 +97,7 @@
 | `stream_periods_missing` | warning | `collector-stream` 某数据集连续 3 个周期在截止时仍有失败标的（疑似下架不计）。 | 查 `logs query --component collector-stream --since 1h` 与交易所 WS 连通性，缺口由自动补采修复。 |
 | `fetch_coordination_failing` | critical | 采集计划协调失败（`cloud`/`quota`/`package`/`capacity`/`preflight` 等）或对账成功距今超 15 分钟。 | `collector status --space-id <空间>` 与 `collector fetch-plan show` 看失败原因；配额满删计划外函数，缺包用 `collector function upload`。 |
 | `subject_tag_unhealthy` | warning | 内置自动标的标签刷新失败、无可用采集对象或超过 3 个同步周期未刷新。 | `collector subjects status --space-id <空间>` 查原因，修复后执行 `collector subjects sync --space-id <空间> --tag-id <标签>` 立即刷新。 |
+| `resample_job_stuck` | warning | K 线合成历史作业连续 5 次执行失败（多为 Storage 或元数据故障）；作业不会失败，按 1～15 分钟退避继续重试。 | `logs query --component collector --important --since 1h` 看失败原因，恢复 Storage 后作业自动续跑；任务已删除或参数无效的作业才会置为失败。 |
 
 ### 5. Factor（2 项，`attention:factor-mgr:*`）
 

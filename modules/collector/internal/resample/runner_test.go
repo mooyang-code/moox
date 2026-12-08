@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/attention"
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/taskresult"
@@ -462,7 +463,7 @@ func TestJobRunnerBackfillsRangeWithCursorSyncAndSkips(t *testing.T) {
 	// 历史作业的普通写入都记为补写通知，作业 ID 在通知里。
 	notices, err := mgr.Resample().UnsealedNotices(context.Background(), 100)
 	require.NoError(t, err)
-	require.Len(t, notices, 7)
+	require.Len(t, notices, 4, "两轮 × 两个标的，每轮每标的合并成一条")
 	require.Equal(t, job.JobID, notices[0].JobID)
 	require.Equal(t, "dataset_task", notices[0].DatasetID)
 }
@@ -506,18 +507,28 @@ func TestJobRunnerFailsJobsWithoutTaskAndRetriesTransientErrors(t *testing.T) {
 	runner := &JobRunner{State: mgr.Resample(), Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}, Engine: engine}
 	task := makeTask(t, "crypto", "5m", "15m")
 
+	attn := &fakeAttention{}
+	runner.Attention = attn
 	storage.readErr = fmt.Errorf("storage down")
 	job := submit(t, mgr, task, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:30:00Z"), nil, now)
-	for i := 0; i < maxJobFailures-1; i++ {
-		require.Error(t, runner.Tick(context.Background(), now))
+	at := now
+	for i := 1; i <= attentionAfterFailures+1; i++ {
+		require.Error(t, runner.Tick(context.Background(), at))
+		progress, _ := mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
+		require.Equal(t, store.ResampleJobRunning, progress.Status, "临时错误不让作业失败")
+		require.Contains(t, progress.LastError, "storage down")
+		require.Equal(t, at.Add(jobBackoff(i)), progress.NotBefore, "按次数退避")
+		require.NoError(t, runner.Tick(context.Background(), at), "退避期内不重试")
+		require.Equal(t, i >= attentionAfterFailures, len(attn.details) > 0, "第 %d 次", i)
+		at = progress.NotBefore
 	}
-	progress, _ := mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
-	require.Equal(t, store.ResampleJobRunning, progress.Status, "瞬时错误保留状态等待重试")
-	require.Contains(t, progress.LastError, "storage down")
+	require.Contains(t, attn.details[0], job.JobID)
 	storage.readErr = nil
-	require.NoError(t, runner.Tick(context.Background(), now))
-	progress, _ = mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
+	require.NoError(t, runner.Tick(context.Background(), at))
+	progress, _ := mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
 	require.Equal(t, store.ResampleJobSucceeded, progress.Status)
+	require.Empty(t, progress.LastError)
+	require.Empty(t, attn.details, "恢复后清除关注项")
 
 	orphan := store.ResampleJob{JobID: "orphan", SpaceID: "crypto", TaskID: "gone", RequestID: "o", Start: utc("2026-10-21T10:00:00Z"), End: utc("2026-10-21T10:15:00Z"), NotBefore: now}
 	_, _, err := mgr.Resample().SubmitJob(context.Background(), orphan)
@@ -525,4 +536,96 @@ func TestJobRunnerFailsJobsWithoutTaskAndRetriesTransientErrors(t *testing.T) {
 	require.Error(t, runner.Tick(context.Background(), now))
 	failed, _ := mgr.Resample().GetJob(context.Background(), "crypto", "orphan")
 	require.Equal(t, store.ResampleJobFailed, failed.Status)
+}
+
+type fakeAttention struct{ details []string }
+
+func (f *fakeAttention) Set(_ string, details map[string][]string) {
+	f.details = details[attention.KindResampleJobStuck]
+}
+
+func TestJobBackoffCapsAtLimit(t *testing.T) {
+	for failures, want := range map[int]time.Duration{1: time.Minute, 2: 2 * time.Minute, 4: 8 * time.Minute, 5: maxJobBackoff, 100: maxJobBackoff} {
+		require.Equal(t, want, jobBackoff(failures), "failures=%d", failures)
+	}
+}
+
+// 长作业进行中提交的小作业先跑完，长作业回到原游标继续；一轮里每个标的只记一条合并后的补写通知。
+func TestJobRunnerRunsSmallJobFirstAndMergesNoticesPerRound(t *testing.T) {
+	mgr := openState(t)
+	storage := newFakeStorage()
+	seedTask(t, mgr, storage, []string{"BTC", "ETH"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T11:30:00Z"))
+	now := utc("2026-10-21T12:00:00Z")
+	engine := &Engine{Primary: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	runner := &JobRunner{State: mgr.Resample(), Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC", "ETH"}}, Engine: engine,
+		Config: JobRunnerConfig{BucketsPerRound: 3}}
+	task := makeTask(t, "crypto", "5m", "15m")
+	get := func(id string) store.ResampleJob {
+		job, err := mgr.Resample().GetJob(context.Background(), "crypto", id)
+		require.NoError(t, err)
+		return job
+	}
+
+	long := submit(t, mgr, task, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T11:30:00Z"), nil, now)
+	require.NoError(t, runner.Tick(context.Background(), now))
+	require.Equal(t, utc("2026-10-21T10:45:00Z"), get(long.JobID).NextBucket)
+	notices, err := mgr.Resample().UnsealedNotices(context.Background(), 100)
+	require.NoError(t, err)
+	require.Len(t, notices, 2, "三个桶、两个标的只记两条")
+	for _, notice := range notices {
+		require.Equal(t, long.JobID, notice.JobID)
+		require.True(t, notice.Start.Equal(utc("2026-10-21T10:00:00Z")))
+		require.True(t, notice.End.Equal(utc("2026-10-21T10:45:00Z")))
+	}
+
+	small, _, err := SubmitJob(context.Background(), mgr.Resample(), task, SubmitJobRequest{
+		SpaceID: "crypto", TaskID: "task", RequestID: "small", Start: utc("2026-10-21T11:00:00Z"), End: utc("2026-10-21T11:15:00Z"),
+	}, func() string { return "small" }, now)
+	require.NoError(t, err)
+	require.NoError(t, runner.Tick(context.Background(), now))
+	require.Equal(t, store.ResampleJobSucceeded, get(small.JobID).Status)
+	require.Equal(t, utc("2026-10-21T10:45:00Z"), get(long.JobID).NextBucket, "长作业游标不动")
+	require.NoError(t, runner.Tick(context.Background(), now))
+	require.Equal(t, store.ResampleJobSucceeded, get(long.JobID).Status)
+}
+
+// 一轮中途出错、被取消或进程退出时，已经写下的桶都要有补写通知。
+func TestJobRunnerRecordsNoticesForWrittenBucketsWhenInterrupted(t *testing.T) {
+	for _, mode := range []string{"error", "cancel", "shutdown"} {
+		t.Run(mode, func(t *testing.T) {
+			mgr := openState(t)
+			storage := newFakeStorage()
+			seedTask(t, mgr, storage, []string{"BTC"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:45:00Z"))
+			now := utc("2026-10-21T12:00:00Z")
+			engine := &Engine{Primary: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+			runner := &JobRunner{State: mgr.Resample(), Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}, Engine: engine}
+			job := submit(t, mgr, makeTask(t, "crypto", "5m", "15m"), utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:45:00Z"), nil, now)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// 第一个桶写成功之后制造中断。
+			storage.afterUpsert = func() {
+				switch mode {
+				case "error":
+					storage.readErr = fmt.Errorf("storage down")
+				case "cancel":
+					_, err := mgr.Resample().CancelJob(context.Background(), "crypto", job.JobID)
+					require.NoError(t, err)
+				case "shutdown":
+					cancel()
+				}
+			}
+			_ = runner.Tick(ctx, now)
+			notices, err := mgr.Resample().UnsealedNotices(context.Background(), 100)
+			require.NoError(t, err)
+			require.Len(t, notices, 1)
+			require.True(t, notices[0].Start.Equal(utc("2026-10-21T10:00:00Z")))
+			require.True(t, notices[0].End.Equal(utc("2026-10-21T10:15:00Z")))
+			got, err := mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
+			require.NoError(t, err)
+			if mode != "cancel" {
+				require.Equal(t, utc("2026-10-21T10:15:00Z"), got.NextBucket)
+				require.Equal(t, store.ResampleJobRunning, got.Status)
+			}
+		})
+	}
 }
