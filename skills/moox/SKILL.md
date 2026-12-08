@@ -40,7 +40,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | 数据归档与对象存储：任务管理、分区下载（SHA-256 校验）、暂存近期行、归档导入、外部 S3/COS/R2 配置与冒烟、告警与清库重建 | [`references/archive.md`](references/archive.md) |
 | 基础设施与平台运维：出口代理（egress-proxy）、主机网关（host-gateway）、系统/模块生命周期与全库清空重积、管理员改密/证书续签/公钥/备份恢复、告警屏蔽、因子引擎离线工具、日志中心磁盘满应急 | [`references/infra-ops.md`](references/infra-ops.md) |
 | 查询采集与因子数据（K 线、View 查询、导出、行数统计、记录检索、View 状态） | [`references/data-query.md`](references/data-query.md) |
-| 首页“N 项需要处理”、47 类模块关注项与监控告警排查 | [`references/monitor-attention.md`](references/monitor-attention.md) |
+| 首页“N 项需要处理”、48 类模块关注项与监控告警排查 | [`references/monitor-attention.md`](references/monitor-attention.md) |
 | 查日志：组合条件、按链路号查全链路、统计错误、云函数采集耗时与失败（LogsQL） | [`references/logs-query.md`](references/logs-query.md) |
 | 开发时接入日志中心、按规范写日志与关键事件 | [`references/log-reporting.md`](references/log-reporting.md) |
 | 新增、部署、启停、移除机器；因子引擎与归档 Worker 节点管理 | [`references/host-registry.md`](references/host-registry.md) |
