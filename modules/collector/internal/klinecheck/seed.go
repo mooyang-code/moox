@@ -747,10 +747,9 @@ func (b *Backfiller) dropSamples(key string) {
 	b.mu.Unlock()
 }
 
-// SeedRecords 返回全部补齐记录（含已结束的，不统计分块）与放行时每个标的的根数。
-func (b *Backfiller) SeedRecords(ctx context.Context, spaceID string) ([]store.HistorySeed, int, error) {
-	seeds, err := b.Store.HistorySeeds(ctx, spaceID, false)
-	return seeds, b.Seed.ReleaseBars, err
+// SeedRecords 返回全部补齐记录（含已结束的，不统计分块）。
+func (b *Backfiller) SeedRecords(ctx context.Context, spaceID string) ([]store.HistorySeed, error) {
+	return b.Store.HistorySeeds(ctx, spaceID, false)
 }
 
 // SeedViews 返回补齐记录与分块进度（补齐中的排前）；onlyActive 只返回补齐中的。spaceID 为空返回全部空间。

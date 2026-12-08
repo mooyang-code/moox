@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
-	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/rs/xid"
 )
@@ -16,10 +15,12 @@ import (
 // 合成目标跟随源数据集的历史补齐：补齐进行中忽略它逐块写入产生的补采事件，等源的放行段补完提交一个放行段作业、
 // 全部补完（或放弃、手动放行）再提交一个全量作业。作业靠确定性的请求号幂等（也不参与合并与过期清理）：
 //
-//	seed-release:<补齐数据集>:<补齐开始时刻>        放行段
-//	seed:<补齐数据集>:<补齐开始时刻>:<序号>        全量（超过单作业上限时按桶数切分，序号 0 最后提交，它在即提交齐全）
+//	seed-release:<补齐数据集>:<补齐开始时刻>:<序号>  放行段
+//	seed:<补齐数据集>:<补齐开始时刻>:<序号>          全量
 //
-// 逐级合成（源是另一个合成任务的目标）时，上游的放行段作业结束视为源已放行，上游的全量作业结束视为源已补完。
+// 超过单作业上限时按桶数切分，序号 0 最后提交，它在即提交齐全。
+//
+// 逐级合成（源是另一个合成任务的目标）时，上游的放行段作业成功视为源已放行，上游的全量作业结束视为源已补完。
 
 // TargetState 是合成目标对下游的状态。
 type TargetState int
@@ -44,7 +45,7 @@ type TargetSeed struct {
 	// SourceReleased、SourceComplete 表示直接源的放行段、全量数据是否已经就绪，决定能提交哪个作业。
 	SourceReleased bool
 	SourceComplete bool
-	// ReleasedBars 是 TargetReleased 时每个标的可用的目标根数（按周期比从源折算）。
+	// ReleasedBars 是 TargetReleased 时每个标的可用的目标根数：放行段作业实际处理的桶数减去起点处可能不完整的一桶。
 	ReleasedBars int
 	// 放行段作业与全量作业的桶数进度。
 	ReleaseDone, ReleaseTotal int
@@ -63,8 +64,8 @@ func seedJobKey(root store.HistorySeed) string {
 	return fmt.Sprintf("%s:%d", root.DatasetID, root.StartedAt.UnixMilli())
 }
 
-func releaseRequestID(root store.HistorySeed) string {
-	return store.ResampleSeedReleasePrefix + seedJobKey(root)
+func releaseRequestID(root store.HistorySeed, idx int) string {
+	return fmt.Sprintf("%s%s:%d", store.ResampleSeedReleasePrefix, seedJobKey(root), idx)
 }
 
 func fullRequestID(root store.HistorySeed, idx int) string {
@@ -72,13 +73,13 @@ func fullRequestID(root store.HistorySeed, idx int) string {
 }
 
 // TargetSeeds 按补齐记录与合成作业推导每个合成任务（源链条上有补齐记录的）的状态，上游在前。
-// releasedBars 是源数据集放行时每个标的的根数；jobs 是请求号以 seed 开头的合成作业。
-func TargetSeeds(tasks []domain.CollectionTask, seeds []store.HistorySeed, jobs []store.ResampleJob, releasedBars int) []TargetSeed {
+// jobs 是请求号以 seed 开头的合成作业。
+func TargetSeeds(tasks []domain.CollectionTask, seeds []store.HistorySeed, jobs []store.ResampleJob) []TargetSeed {
 	stages := map[seedNode]seedStage{}
 	for _, seed := range seeds {
 		complete := !seed.Active()
 		stages[seedNode{seed.SpaceID, seed.DatasetID, seed.Frequency}] = seedStage{
-			root: seed, complete: complete, released: complete || (seed.Staged() && seed.ReleasedAt != nil), bars: releasedBars,
+			root: seed, complete: complete, released: complete || (seed.Staged() && seed.ReleasedAt != nil),
 		}
 	}
 	byTask := map[string][]store.ResampleJob{}
@@ -107,7 +108,6 @@ func TargetSeeds(tasks []domain.CollectionTask, seeds []store.HistorySeed, jobs 
 			item := TargetSeed{
 				Task: task, SourceID: params.SourceDatasetID, Frequency: params.TargetFrequency, Root: source.root,
 				SourceReleased: source.released, SourceComplete: source.complete,
-				ReleasedBars: targetBars(source.bars, params.SourceFrequency, params.TargetFrequency),
 			}
 			releaseDone, fullDone := item.collectJobs(byTask[id])
 			// 源没有可补的历史时不会有作业可提交（提交了也是空区间），目标直接算完成，否则下游永远在等。
@@ -118,10 +118,10 @@ func TargetSeeds(tasks []domain.CollectionTask, seeds []store.HistorySeed, jobs 
 			case source.root.Status == store.SeedSkipped || source.root.Status == store.SeedFailed || fullDone:
 				item.State = TargetComplete
 			case releaseDone:
-				item.State = TargetReleased
+				item.State, item.ReleasedBars = TargetReleased, max(item.ReleaseDone-1, 0)
 			}
 			stages[seedNode{task.SpaceID, task.ResultDatasetID, params.TargetFrequency}] = seedStage{
-				root: source.root, released: releaseDone || fullDone, complete: fullDone, bars: item.ReleasedBars,
+				root: source.root, released: releaseDone || fullDone, complete: fullDone,
 			}
 			out = append(out, item)
 		}
@@ -129,33 +129,25 @@ func TargetSeeds(tasks []domain.CollectionTask, seeds []store.HistorySeed, jobs 
 	return out
 }
 
-// collectJobs 汇总任务属于这次补齐的两类作业，返回放行段作业、全量作业是否已经结束（失败、取消也算结束，不一直挡着下游）。
+// collectJobs 汇总任务属于这次补齐的两类作业。放行段作业要全部成功才算放行（失败、取消时目标没有可用的数据，等全量作业）；
+// 全量作业结束即算完成（失败、取消也算，不一直挡着下游）。
 func (t *TargetSeed) collectJobs(jobs []store.ResampleJob) (releaseDone, fullDone bool) {
-	release := releaseRequestID(t.Root)
+	releasePrefix := store.ResampleSeedReleasePrefix + seedJobKey(t.Root) + ":"
 	fullPrefix := store.ResampleSeedPrefix + seedJobKey(t.Root) + ":"
-	first := fullRequestID(t.Root, 0)
-	submitted, unfinished := false, false
+	releaseSubmitted, releaseFailed, fullSubmitted, fullUnfinished := false, false, false, false
 	for _, job := range jobs {
 		switch {
-		case job.RequestID == release:
-			releaseDone = job.Finished()
-			t.ReleaseDone, t.ReleaseTotal = job.DoneBuckets, job.TotalBuckets
+		case strings.HasPrefix(job.RequestID, releasePrefix):
+			releaseSubmitted = releaseSubmitted || job.RequestID == releaseRequestID(t.Root, 0)
+			releaseFailed = releaseFailed || job.Status != store.ResampleJobSucceeded
+			t.ReleaseDone, t.ReleaseTotal = t.ReleaseDone+job.DoneBuckets, t.ReleaseTotal+job.TotalBuckets
 		case strings.HasPrefix(job.RequestID, fullPrefix):
-			submitted = submitted || job.RequestID == first
-			unfinished = unfinished || !job.Finished()
+			fullSubmitted = fullSubmitted || job.RequestID == fullRequestID(t.Root, 0)
+			fullUnfinished = fullUnfinished || !job.Finished()
 			t.Done, t.Total = t.Done+job.DoneBuckets, t.Total+job.TotalBuckets
 		}
 	}
-	return releaseDone, submitted && !unfinished
-}
-
-func targetBars(sourceBars int, sourceFrequency, targetFrequency string) int {
-	source, sourceErr := marketdata.ParseFrequency(sourceFrequency)
-	target, targetErr := marketdata.ParseFrequency(targetFrequency)
-	if sourceErr != nil || targetErr != nil || source.Duration() <= 0 || target.Duration() <= 0 {
-		return 0
-	}
-	return int(int64(sourceBars) * int64(source.Duration()) / int64(target.Duration()))
+	return releaseSubmitted && !releaseFailed, fullSubmitted && !fullUnfinished
 }
 
 // SeedRecords 读历史补齐记录。
@@ -193,7 +185,7 @@ func (s *SeedSubmitter) Tick(ctx context.Context, now time.Time) error {
 		existing[job.SpaceID+"\x00"+job.TaskID+"\x00"+job.RequestID] = true
 	}
 	var errs []error
-	for _, target := range TargetSeeds(tasks, seeds, jobs, 0) {
+	for _, target := range TargetSeeds(tasks, seeds, jobs) {
 		if target.Task.PrepareState != domain.PrepareStateReady {
 			continue
 		}
@@ -210,8 +202,8 @@ func (s *SeedSubmitter) Tick(ctx context.Context, now time.Time) error {
 			}
 		case target.SourceReleased && root.ReleasedAt != nil:
 			// 放行段的分块都已写完，不需要静置。
-			if !submitted(releaseRequestID(root)) {
-				err = s.submit(ctx, target, now, root.ReleaseFrom, now, now, func(int) string { return releaseRequestID(root) })
+			if !submitted(releaseRequestID(root, 0)) {
+				err = s.submit(ctx, target, now, root.ReleaseFrom, now, now, func(idx int) string { return releaseRequestID(root, idx) })
 			}
 		}
 		if err != nil {

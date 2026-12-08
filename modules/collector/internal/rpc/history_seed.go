@@ -82,7 +82,7 @@ func (s *Service) resampleSeeds(ctx context.Context, spaceID string) ([]*pb.Hist
 	if err != nil || len(tasks) == 0 {
 		return nil, err
 	}
-	records, releasedBars, err := s.klineOps.SeedRecords(ctx, spaceID)
+	records, err := s.klineOps.SeedRecords(ctx, spaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (s *Service) resampleSeeds(ctx context.Context, spaceID string) ([]*pb.Hist
 	if err != nil {
 		return nil, err
 	}
-	return resampleSeedsOf(collectorresample.TargetSeeds(tasks, records, jobs, releasedBars)), nil
+	return resampleSeedsOf(collectorresample.TargetSeeds(tasks, records, jobs)), nil
 }
 
 // resampleSeedsOf 把还没完成的合成目标转成对外的补齐条目。
