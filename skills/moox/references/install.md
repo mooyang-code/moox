@@ -103,7 +103,7 @@ source "<SKILL_DIR>/find_bin.sh"   # 自动按当前系统与架构从 CNB/GitHu
 - CNB：`https://cnb.cool/mooyang-code/moox/-/releases/download/${VER}/<文件名>`
 
 ```bash
-VER=v0.0.9
+VER=v0.0.10
 # 自动识别当前平台（也可直接 source "<SKILL_DIR>/find_bin.sh" 自动识别并下载当前平台 CLI，见 cli-bootstrap.md）
 case "$(uname -s | tr '[:upper:]' '[:lower:]')/$(uname -m | tr '[:upper:]' '[:lower:]')" in
   darwin/arm64)          OS=darwin_arm64;  CLI_EXT=tar.gz ;;
