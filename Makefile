@@ -146,6 +146,7 @@ test-skill-contracts:
 	bash skills/moox/scripts/test-strategy-check-contract.sh
 	bash skills/moox/scripts/test-monitor-db-check.sh
 	bash skills/moox/scripts/test-import-verify.sh
+	bash skills/moox/scripts/test-cleanup-scan.sh
 
 proto:
 	$(MAKE) -C packages/commonpb all
