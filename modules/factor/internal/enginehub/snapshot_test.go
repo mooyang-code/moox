@@ -147,6 +147,38 @@ func TestSnapshotMarksSourceSeedingAndHashesIt(t *testing.T) {
 	require.Equal(t, base, released)
 }
 
+// 已放行（更早历史后台补）：按同一源各启用任务的最大回看判断。放行根数装得下就先算；
+// 只要有一个长回看任务装不下，整个源（含短回看任务）继续等；长回看任务停用后短任务恢复计算。
+func TestSnapshotReleasedSourceUsesMaxLookback(t *testing.T) {
+	hub, db, _ := newTestHub(t)
+	ctx := context.Background()
+	short := seedTask(t, db, "task_a", map[string]string{"bias": domain.MemberStatusEnabled})
+	long := short
+	long.TaskID, long.Name, long.ResultDatasetID = "task_long", "长回看任务", "dataset_factor_long"
+	require.NoError(t, db.CreateTask(ctx, long))
+	require.NoError(t, db.CreateFactor(ctx, domain.MustDefinition("slow", "slow", "output: ts_mean(close, 2000)\n")))
+	_, err := db.AddMember(ctx, long.TaskID, "slow", "slow", domain.MemberKindFixed, nil, domain.MemberStatusEnabled)
+	require.NoError(t, err)
+
+	seeding := func(released int) map[string]bool {
+		hub.SetHistorySeeds([]store.SeedKey{{SpaceID: short.SpaceID, DatasetID: short.SourceDatasetID, Freq: short.Freq, ReleasedBars: released}})
+		_, _, sets, _, err := hub.Snapshot(ctx, "")
+		require.NoError(t, err)
+		out := map[string]bool{}
+		for _, set := range sets {
+			out[set.Set.TaskID] = set.SourceSeeding
+		}
+		return out
+	}
+
+	require.Equal(t, map[string]bool{"task_a": true, "task_long": true}, seeding(0), "未放行")
+	require.Equal(t, map[string]bool{"task_a": true, "task_long": true}, seeding(1000), "长回看装不下，整个源等")
+	require.Equal(t, map[string]bool{"task_a": false, "task_long": false}, seeding(2000), "装得下就放行")
+
+	require.NoError(t, db.SetTaskStatus(ctx, long.TaskID, domain.TaskStatusEnabled, domain.TaskStatusDisabled))
+	require.Equal(t, map[string]bool{"task_a": false}, seeding(200), "只剩短回看任务")
+}
+
 // Snapshot 返回全量现存任务 ID（含停用任务），且删除已停用的任务会改变目录指纹，确保引擎感知删除并清理本地状态。
 func TestSnapshotTracksDisabledAndDeletedTasks(t *testing.T) {
 	hub, db, _ := newTestHub(t)

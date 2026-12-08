@@ -16,7 +16,7 @@ import (
 // historySeedPeriod 是向 Collector 取“历史补齐中”集合的间隔：引擎每分钟同步一次目录，补齐状态一分钟内进快照。
 const historySeedPeriod = time.Minute
 
-// seedLister 取 Collector 当前补齐中的（空间、数据集、频率）。
+// seedLister 取 Collector 当前补齐中的（空间、数据集、频率），含已放行、更早历史仍在后台补的。
 type seedLister interface {
 	RunningSeeds(ctx context.Context) ([]store.SeedKey, error)
 }
@@ -50,10 +50,15 @@ func (g gatewayCollector) RunningSeeds(ctx context.Context) ([]store.SeedKey, er
 	}
 	keys := make([]store.SeedKey, 0, len(rsp.GetSeeds()))
 	for _, seed := range rsp.GetSeeds() {
-		if seed.GetStatus() != "" && seed.GetStatus() != "running" {
+		key := store.SeedKey{SpaceID: seed.GetSpaceId(), DatasetID: seed.GetDatasetId(), Freq: seed.GetFrequency()}
+		switch seed.GetStatus() {
+		case "", "running":
+		case "backfilling":
+			key.ReleasedBars = int(seed.GetReleasedBars())
+		default:
 			continue
 		}
-		keys = append(keys, store.SeedKey{SpaceID: seed.GetSpaceId(), DatasetID: seed.GetDatasetId(), Freq: seed.GetFrequency()})
+		keys = append(keys, key)
 	}
 	return keys, nil
 }

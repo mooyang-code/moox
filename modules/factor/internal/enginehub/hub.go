@@ -54,7 +54,7 @@ type Hub struct {
 	mu    sync.Mutex
 	ready map[string]bool
 	// seeding 是正在历史补齐的（空间、数据集、频率）：任务的源数据集在里面，目录快照里该任务的 SourceSeeding 为真。
-	seeding map[seedKey]bool
+	seeding map[seedKey]int
 	engine  *engineState
 	// onHeartbeat 在每次心跳被接受后调用（锁外）：因子管理服务据此立刻刷新因子数据集指标并补报。
 	onHeartbeat func()
@@ -134,20 +134,26 @@ type seedKey struct{ space, dataset, freq string }
 
 // SetHistorySeeds 设置正在历史补齐的（空间、数据集、频率），整体替换；目录快照据此给任务标 SourceSeeding。
 func (h *Hub) SetHistorySeeds(keys []store.SeedKey) {
-	next := make(map[seedKey]bool, len(keys))
+	next := make(map[seedKey]int, len(keys))
 	for _, key := range keys {
-		next[seedKey{key.SpaceID, key.DatasetID, key.Freq}] = true
+		next[seedKey{key.SpaceID, key.DatasetID, key.Freq}] = key.ReleasedBars
 	}
 	h.mu.Lock()
 	h.seeding = next
 	h.mu.Unlock()
 }
 
-// sourceSeeding 报告任务的源数据集是否在历史补齐中。
-func (h *Hub) sourceSeeding(set domain.FactorTask) bool {
+// sourceSeeding 报告任务的源数据集是否还要等历史补齐。lookback 是同一数据源上全部启用任务的最大回看：
+// 引擎按数据源共用本地数据与覆盖检查，只跟进本地区间内的改动，所以已放行的根数装不下时整个源一起等补齐结束。
+func (h *Hub) sourceSeeding(set domain.FactorTask, lookback int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.seeding[seedKey{set.SpaceID, set.SourceDatasetID, set.Freq}]
+	released, seeding := h.seeding[sourceKey(set)]
+	return seeding && lookback > released
+}
+
+func sourceKey(set domain.FactorTask) seedKey {
+	return seedKey{set.SpaceID, set.SourceDatasetID, set.Freq}
 }
 
 // Engine returns the manager's view of the lease holder and its last status.

@@ -20,6 +20,7 @@ func (h *Hub) Snapshot(ctx context.Context, knownHash string) (string, bool, []d
 	}
 	existing := make([]string, 0, len(all))
 	sets := make([]domain.EngineTask, 0, len(all))
+	lookbacks := map[seedKey]int{}
 	for _, set := range all {
 		existing = append(existing, set.TaskID)
 		if set.Status != domain.TaskStatusEnabled {
@@ -34,7 +35,11 @@ func (h *Hub) Snapshot(ctx context.Context, knownHash string) (string, bool, []d
 			defs = append(defs, member.Def())
 		}
 		sort.Slice(defs, func(i, j int) bool { return defs[i].Key < defs[j].Key })
-		sets = append(sets, domain.EngineTask{Set: set, Members: defs, ResultReady: h.isReady(set.TaskID), SourceSeeding: h.sourceSeeding(set)})
+		sets = append(sets, domain.EngineTask{Set: set, Members: defs, ResultReady: h.isReady(set.TaskID)})
+		lookbacks[sourceKey(set)] = max(lookbacks[sourceKey(set)], domain.MaxLookback(defs))
+	}
+	for i := range sets {
+		sets[i].SourceSeeding = h.sourceSeeding(sets[i].Set, lookbacks[sourceKey(sets[i].Set)])
 	}
 	sort.Strings(existing)
 	sort.Slice(sets, func(i, j int) bool { return sets[i].Set.TaskID < sets[j].Set.TaskID })

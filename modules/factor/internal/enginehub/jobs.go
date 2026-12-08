@@ -107,7 +107,35 @@ func (h *Hub) runnableTask(ctx context.Context, job store.RecalcJob) (domain.Eng
 	if err != nil {
 		return domain.EngineTask{}, err
 	}
-	return domain.EngineTask{Set: set, Members: selected, ResultReady: h.isReady(set.TaskID), SourceSeeding: h.sourceSeeding(set)}, nil
+	lookback, err := h.sourceLookback(ctx, set)
+	if err != nil {
+		return domain.EngineTask{}, err
+	}
+	return domain.EngineTask{Set: set, Members: selected, ResultReady: h.isReady(set.TaskID), SourceSeeding: h.sourceSeeding(set, lookback)}, nil
+}
+
+// sourceLookback 返回与 set 同一数据源的全部启用任务的最大回看。
+func (h *Hub) sourceLookback(ctx context.Context, set domain.FactorTask) (int, error) {
+	all, err := h.store.ListTasks(ctx)
+	if err != nil {
+		return 0, err
+	}
+	lookback := 1
+	for _, other := range all {
+		if other.Status != domain.TaskStatusEnabled || sourceKey(other) != sourceKey(set) {
+			continue
+		}
+		members, err := h.store.ListMembers(ctx, other.TaskID, domain.MemberStatusEnabled)
+		if err != nil {
+			return 0, err
+		}
+		defs := make([]domain.MemberDef, 0, len(members))
+		for _, member := range members {
+			defs = append(defs, member.Def())
+		}
+		lookback = max(lookback, domain.MaxLookback(defs))
+	}
+	return lookback, nil
 }
 
 func (h *Hub) unreadyTasks(ctx context.Context) (map[string]bool, error) {
