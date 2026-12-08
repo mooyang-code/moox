@@ -4,6 +4,8 @@
       <!-- 页签样式与因子“计算任务”页一致：页签即页面标题，数量和说明放在下面一行 -->
       <PageTitleTabs :model-value="list" :items="LIST_TABS" aria-label="交易账户" @change="changeList" />
 
+      <HistorySeedNotice v-if="env === 'paper'" />
+
       <dl v-if="list === 'combo' && envGroups.length" class="facts">
         <template v-for="group in envGroups" :key="group.settlementAsset">
           <div>
@@ -195,6 +197,7 @@
 </template>
 
 <script setup lang="ts">
+import HistorySeedNotice from "@/components/history-seed-notice/index.vue";
 import InfoTip from "@/components/info-tip/index.vue";
 import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { useWindowSize } from "@vueuse/core";

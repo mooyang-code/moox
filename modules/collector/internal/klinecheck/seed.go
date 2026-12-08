@@ -20,8 +20,10 @@ import (
 // 历史补齐（首次接入时把历史补到保留期与行情源都允许的深度）。
 //
 // 流程：采集计划的决策表为一个数据集写下第一行时间线（新数据集的“加一份”，或重新登记之后的第一份）→
-// 时间线里有这个数据集、却还没有补齐记录 → 建补齐记录（此刻起下游不生效）→ 按标的分批拼缺口、建补采作业 →
-// 作业全部结束（失败分块自动重试一次）→ 记 done，下游放行。拼作业连续失败 seedMaxPrepareFailures 次记 failed，同样放行。
+// 时间线里有这个数据集、却还没有补齐记录 → 建补齐记录（此刻起下游不生效）→ 按标的分批拼缺口、建放行段（最新 ReleaseBars 根）的补采作业 →
+// 放行段分块全部结束（失败分块重试一次）→ 记放行时间，下游开始工作 → 过 BackgroundDelay 后拼更早部分的作业 →
+// 全部结束（失败分块再重试一次）→ 记 done。深度不超过放行根数时只有一段，补完直接记 done。
+// 拼作业连续失败 seedMaxPrepareFailures 次记 failed，同样放行。
 // “首次接入”只看补齐记录在不在：时间线只由决策表写，重新登记（Reset）把时间线与补齐记录一起清掉；
 // 记录按（空间, 数据集, 频率）唯一，停掉后又加回来的数据集已有记录，不再补。
 
@@ -42,6 +44,10 @@ const (
 // SeedOptions 是历史补齐的参数与回调。
 type SeedOptions struct {
 	Enabled bool
+	// ReleaseBars 是放行段每个标的的 K 线根数（按数据集自己的频率），不大于 0 表示不分段。
+	ReleaseBars int
+	// BackgroundDelay 是放行后过多久才拼更早部分的作业：这段时间留给放行段的合成与因子预载。
+	BackgroundDelay time.Duration
 	// SubjectsPerJob 是一个补齐作业最多放的标的数，不大于 0 用默认值。
 	SubjectsPerJob int
 	// MergeSessions 让日内分块跨休市区间合并（一个标的连续多个交易日一块），默认关闭由调用方打开：
@@ -76,6 +82,11 @@ type SeedView struct {
 	TotalChunks  int
 	DoneChunks   int
 	FailedChunks int
+	// ReleaseTotalChunks、ReleaseDoneChunks 是放行段的分块数与已完成数。
+	ReleaseTotalChunks int
+	ReleaseDoneChunks  int
+	// ReleasedBars 是已放行、仍在后台补齐时每个标的可用的根数，其余情况为 0。
+	ReleasedBars int
 	// ETA 按最近 10 分钟的速率估计剩余时间，不能估计时为 0。
 	ETA time.Duration
 }
@@ -237,6 +248,12 @@ func (b *Backfiller) beginSeed(ctx context.Context, spaceID, datasetID, frequenc
 		seed.Status, seed.Note, seed.TargetFrom = store.SeedDone, "保留期或行情源不允许补更早的历史", effective
 		seed.FinishedAt = &now
 	}
+	seed.ReleaseFrom = seed.TargetFrom
+	if seed.Status == store.SeedPreparing && b.Seed.ReleaseBars > 0 {
+		if seed.ReleaseFrom, err = b.releaseFrom(spaceID, frequency, frequencyName, seed.TargetFrom, effective); err != nil {
+			return err
+		}
+	}
 	created, err := b.Store.CreateHistorySeed(ctx, seed)
 	if err != nil || !created || seed.Status == store.SeedDone {
 		return err
@@ -249,6 +266,31 @@ func (b *Backfiller) beginSeed(ctx context.Context, spaceID, datasetID, frequenc
 	return nil
 }
 
+// releaseFrom 返回放行段的起点：[起点, effective) 里按交易日历恰好有 ReleaseBars 根；整个补齐范围不足这么多时返回 target。
+func (b *Backfiller) releaseFrom(spaceID string, frequency marketdata.Frequency, frequencyName string, target, effective time.Time) (time.Time, error) {
+	step := frequency.Duration()
+	if step <= 0 {
+		step = 31 * 24 * time.Hour
+	}
+	// 成倍往回扩大窗口直到根数够（交易时段市场有休市，实际跨度比根数×周期长得多）。
+	for span := step * time.Duration(b.Seed.ReleaseBars); ; span *= 2 {
+		from := effective.Add(-span)
+		if from.Before(target) {
+			from = target
+		}
+		var starts []time.Time
+		if err := b.Checker.eachTradingBar(spaceID, frequency, frequencyName, from, effective, func(t time.Time) { starts = append(starts, t) }); err != nil {
+			return time.Time{}, err
+		}
+		if len(starts) > b.Seed.ReleaseBars {
+			return starts[len(starts)-b.Seed.ReleaseBars], nil
+		}
+		if from.Equal(target) {
+			return target, nil
+		}
+	}
+}
+
 // seedReadyAt 是可以拼补齐作业的时刻：生效点之前最后一根 K 线过了截止时间（收盘 + 计划段的 lateness）。
 // 补齐范围是 [目标起点, 生效点)，实时采集从生效点起；早于这个时刻拼，检查按截止时间把最后一根当作还没到期排除，
 // 补齐止于它之前，这一根两边都不管、巡检也不看（2026-11-25 港股 lateness 90 秒，06:50 生效、06:50:10 拼作业，06:45 那根全缺）。
@@ -259,7 +301,7 @@ func seedReadyAt(spaceID string, frequency marketdata.Frequency, effective time.
 	return alignUp(spaceID, frequency, effective).Add(time.Duration(first.LatenessS) * time.Second)
 }
 
-// prepareAsync 在后台拼补齐作业；同一个补齐在本进程里只拼一份。
+// prepareAsync 在后台拼补齐作业（preparing 拼放行段，running 拼更早的后台段）；同一个补齐在本进程里只拼一份。
 func (b *Backfiller) prepareAsync(spaceID string, seed store.HistorySeed, first Segment) {
 	key := seedKey(spaceID, seed.DatasetID, seed.Frequency)
 	b.mu.Lock()
@@ -281,7 +323,11 @@ func (b *Backfiller) prepareAsync(spaceID string, seed store.HistorySeed, first 
 			b.mu.Unlock()
 		}()
 		ctx := b.baseContext()
-		err := b.prepareSeed(ctx, spaceID, seed, first)
+		prepare := b.prepareSeed
+		if seed.Status == store.SeedRunning {
+			prepare = b.prepareBackground
+		}
+		err := prepare(ctx, spaceID, seed, first)
 		if err == nil {
 			b.clearPrepareFailures(key)
 			return
@@ -291,7 +337,7 @@ func (b *Backfiller) prepareAsync(spaceID string, seed store.HistorySeed, first 
 	}()
 }
 
-// prepareFailed 记下一次拼作业失败。不到 seedMaxPrepareFailures 次时留在 preparing，下一轮推进时重新来过；
+// prepareFailed 记下一次拼作业失败。不到 seedMaxPrepareFailures 次时状态不变，下一轮推进时重新来过；
 // 连续失败到次数（例如批次总被检查上限拒绝）记 failed、取消已建的作业并放行下游，原因写进说明，不让记录一直挡着下游。
 // 说明写在库里最新的记录上（已建作业的 ID 已记在库里，不能用拼作业前的旧副本覆盖它们）。
 func (b *Backfiller) prepareFailed(ctx context.Context, spaceID string, seed store.HistorySeed, cause error) {
@@ -309,7 +355,7 @@ func (b *Backfiller) prepareFailed(ctx context.Context, spaceID string, seed sto
 	}
 	if failures < seedMaxPrepareFailures {
 		latest.Note = fmt.Sprintf("拼补采作业失败（连续第 %d 次，到 %d 次放弃）：%v", failures, seedMaxPrepareFailures, cause)
-		if _, err := b.Store.UpdateHistorySeed(ctx, latest, store.SeedPreparing); err != nil {
+		if _, err := b.Store.UpdateHistorySeed(ctx, latest, seed.Status); err != nil {
 			log.WarnContextf(ctx, "collector history seed note write failed: %v", err)
 		}
 		return
@@ -318,7 +364,7 @@ func (b *Backfiller) prepareFailed(ctx context.Context, spaceID string, seed sto
 	latest.Status, latest.FinishedAt = store.SeedFailed, &now
 	latest.Note = fmt.Sprintf("拼补采作业连续 %d 次失败，已放弃并放行下游：%v", failures, cause)
 	// 先改状态再取消作业，与手动放行同一顺序：条件写没生效（已被手动放行）时作业已由放行取消。
-	updated, err := b.Store.UpdateHistorySeed(ctx, latest, store.SeedPreparing)
+	updated, err := b.Store.UpdateHistorySeed(ctx, latest, seed.Status)
 	if err != nil {
 		log.WarnContextf(ctx, "collector history seed failure write failed: %v", err)
 		return
@@ -349,57 +395,28 @@ func seedBatchSize(perJob, bars, gaps int) int {
 	return min(batch, max(MaxGaps*3/4/max(gaps, 1), 1))
 }
 
-// prepareSeed 按标的分批检查缺口、建补采作业，每建一个作业就记进补齐记录；全部拼完记 running。
-// 记录被手动放行（不再是 preparing）时，已建的作业全部取消。
+// prepareSeed 拼放行段（只有一段时就是全部）的补采作业，拼完记 running。
 func (b *Backfiller) prepareSeed(ctx context.Context, spaceID string, seed store.HistorySeed, first Segment) error {
-	frequency, err := marketdata.ParseFrequency(seed.Frequency)
-	if err != nil {
-		return err
-	}
 	// 先把上一次没拼完留下的作业取消（拼作业的进程退出后重新来过）。
 	if err := b.cancelJobs(ctx, seed.JobIDs); err != nil {
 		return err
 	}
-	seed.JobIDs, seed.Note = nil, ""
+	seed.JobIDs, seed.ReleaseJobIDs, seed.Note = nil, nil, ""
+	from := seed.TargetFrom
+	if seed.Staged() {
+		from = seed.ReleaseFrom
+	}
 	// 补到生效点为止（含生效点前最后一根）：只在 seedReadyAt 之后拼，这一根已过截止时间，检查不会把它排除。
-	to := seed.EffectiveFrom
-	subjects := uniqueSorted(first.Subjects)
-	// 根数按交易日历数，与检查的预检同一套数法（tradingBars），批次才过得了预检。
-	bars, sessions, err := b.Checker.tradingBars(spaceID, frequency, seed.Frequency, seed.TargetFrom, to)
-	if err != nil {
+	aborted, err := b.buildSeedJobs(ctx, spaceID, &seed, first, from, seed.EffectiveFrom, true)
+	if err != nil || aborted {
 		return err
 	}
-	merge := b.Seed.MergeSessions
-	gapsPerSubject := bars/MaxChunkBars + 2
-	if !merge {
-		gapsPerSubject += sessions
-	}
-	batchSize := seedBatchSize(b.seedSubjectsPerJob(), bars, gapsPerSubject)
-	jobs := 0
-	for from := 0; from < len(subjects); from += batchSize {
-		batch := subjects[from:min(from+batchSize, len(subjects))]
-		id, err := b.submitSeedBatch(ctx, spaceID, seed, batch, to, merge)
-		if err != nil {
-			return err
-		}
-		if id == "" {
-			continue
-		}
-		jobs++
-		seed.JobIDs = append(seed.JobIDs, id)
-		// 条件写：记录已被手动放行就不再往里加，并取消已建的作业（含刚建的这个）。
-		updated, err := b.Store.UpdateHistorySeed(ctx, seed, store.SeedPreparing)
-		if err != nil {
-			return err
-		}
-		if !updated {
-			return b.cancelJobs(ctx, seed.JobIDs)
-		}
-	}
-	if jobs == 0 {
+	seed.BackgroundReady = !seed.Staged()
+	if !seed.Staged() && len(seed.JobIDs) == 0 {
 		now := b.now()
 		seed.Status, seed.Note, seed.FinishedAt = store.SeedDone, "没有缺口需要补", &now
 	} else {
+		// 分两段而放行段没有缺口时，下一轮推进直接放行。
 		seed.Status = store.SeedRunning
 	}
 	updated, err := b.Store.UpdateHistorySeed(ctx, seed, store.SeedPreparing)
@@ -410,6 +427,81 @@ func (b *Backfiller) prepareSeed(ctx context.Context, spaceID string, seed store
 		return b.cancelJobs(ctx, seed.JobIDs)
 	}
 	return nil
+}
+
+// prepareBackground 拼放行段之前更早部分的补采作业，拼完记 BackgroundReady。
+func (b *Backfiller) prepareBackground(ctx context.Context, spaceID string, seed store.HistorySeed, first Segment) error {
+	release := map[string]bool{}
+	for _, id := range seed.ReleaseJobIDs {
+		release[id] = true
+	}
+	var stale []string
+	for _, id := range seed.JobIDs {
+		if !release[id] {
+			stale = append(stale, id)
+		}
+	}
+	if err := b.cancelJobs(ctx, stale); err != nil {
+		return err
+	}
+	seed.JobIDs, seed.Note = append([]string(nil), seed.ReleaseJobIDs...), ""
+	aborted, err := b.buildSeedJobs(ctx, spaceID, &seed, first, seed.TargetFrom, seed.ReleaseFrom, false)
+	if err != nil || aborted {
+		return err
+	}
+	seed.BackgroundReady = true
+	updated, err := b.Store.UpdateHistorySeed(ctx, seed, store.SeedRunning)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return b.cancelJobs(ctx, seed.JobIDs)
+	}
+	return nil
+}
+
+// buildSeedJobs 按标的分批检查 [from, to) 的缺口、建补采作业，每建一个作业就记进补齐记录。
+// 记录的状态变了（手动放行）时取消已建的作业并返回 aborted。
+func (b *Backfiller) buildSeedJobs(ctx context.Context, spaceID string, seed *store.HistorySeed, first Segment, from, to time.Time, release bool) (aborted bool, err error) {
+	frequency, err := marketdata.ParseFrequency(seed.Frequency)
+	if err != nil {
+		return false, err
+	}
+	subjects := uniqueSorted(first.Subjects)
+	// 根数按交易日历数，与检查的预检同一套数法（tradingBars），批次才过得了预检。
+	bars, sessions, err := b.Checker.tradingBars(spaceID, frequency, seed.Frequency, from, to)
+	if err != nil {
+		return false, err
+	}
+	merge := b.Seed.MergeSessions
+	gapsPerSubject := bars/MaxChunkBars + 2
+	if !merge {
+		gapsPerSubject += sessions
+	}
+	batchSize := seedBatchSize(b.seedSubjectsPerJob(), bars, gapsPerSubject)
+	for start := 0; start < len(subjects); start += batchSize {
+		batch := subjects[start:min(start+batchSize, len(subjects))]
+		id, err := b.submitSeedBatch(ctx, spaceID, *seed, batch, from, to, merge)
+		if err != nil {
+			return false, err
+		}
+		if id == "" {
+			continue
+		}
+		seed.JobIDs = append(seed.JobIDs, id)
+		if release {
+			seed.ReleaseJobIDs = append(seed.ReleaseJobIDs, id)
+		}
+		// 条件写：记录已被手动放行就不再往里加，并取消已建的作业（含刚建的这个）。
+		updated, err := b.Store.UpdateHistorySeed(ctx, *seed, seed.Status)
+		if err != nil {
+			return false, err
+		}
+		if !updated {
+			return true, b.cancelJobs(ctx, seed.JobIDs)
+		}
+	}
+	return false, nil
 }
 
 func (b *Backfiller) cancelJobs(ctx context.Context, ids []string) error {
@@ -425,8 +517,8 @@ func (b *Backfiller) cancelJobs(ctx context.Context, ids []string) error {
 // 检查结果被截断（缺口数超过 MaxGaps）时直接返回错误，不拆批重来：advanceSeeds 每分钟重拼同一批、再次截断，
 // 连续 seedMaxPrepareFailures 次后记 failed 放行（见 prepareFailed）。批大小按全新数据集的缺口数估计（seedBatchSize），
 // 只有补齐区间里已有零碎数据、缺口数远超估计时才会截断（已知差别，见采集.md 第 3b 节）。
-func (b *Backfiller) submitSeedBatch(ctx context.Context, spaceID string, seed store.HistorySeed, batch []string, to time.Time, merge bool) (string, error) {
-	request := Request{SpaceID: spaceID, DatasetID: seed.DatasetID, Subjects: batch, From: seed.TargetFrom, To: to, FullHistory: true, MergeSessions: merge, MaxGapBars: MaxChunkBars}
+func (b *Backfiller) submitSeedBatch(ctx context.Context, spaceID string, seed store.HistorySeed, batch []string, from, to time.Time, merge bool) (string, error) {
+	request := Request{SpaceID: spaceID, DatasetID: seed.DatasetID, Subjects: batch, From: from, To: to, FullHistory: true, MergeSessions: merge, MaxGapBars: MaxChunkBars}
 	result, err := b.Checker.Check(ctx, request)
 	if err != nil {
 		return "", err
@@ -447,7 +539,7 @@ func (b *Backfiller) submitSeedBatch(ctx context.Context, spaceID string, seed s
 		return "", nil
 	}
 	// 补历史按正在运行的策略现算避让（Tick 时读 RunningAvoid）：系统初始化时还没有策略在跑，全速补齐。
-	job := store.BackfillJob{SpaceID: spaceID, Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap, DatasetID: seed.DatasetID, Frequency: seed.Frequency, From: seed.TargetFrom, To: to, Avoid: avoidwin.Auto}
+	job := store.BackfillJob{SpaceID: spaceID, Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap, DatasetID: seed.DatasetID, Frequency: seed.Frequency, From: from, To: to, Avoid: avoidwin.Auto}
 	id, _, err := b.createJob(ctx, job, gaps, MaxChunksPerJob)
 	return id, err
 }
@@ -465,7 +557,7 @@ func uniqueSorted(values []string) []string {
 	return out
 }
 
-// advanceSeeds 推进补齐中的记录：作业全部结束后，有失败分块先重试一次，之后记 done。
+// advanceSeeds 推进补齐中的记录：放行段结束即放行，过了延后时间拼后台段；全部结束后有失败分块先重试一次，之后记 done。
 func (b *Backfiller) advanceSeeds(ctx context.Context, spaceID string) error {
 	seeds, err := b.Store.HistorySeeds(ctx, spaceID, true)
 	if err != nil {
@@ -512,27 +604,31 @@ func (b *Backfiller) advanceSeeds(ctx context.Context, spaceID string) error {
 			}
 			total := sumCounts(counts)
 			b.recordSample(key, now, total[store.BackfillSucceeded])
-			if total[store.BackfillQueued] > 0 || total[store.BackfillRunning] > 0 {
-				continue
-			}
-			if total[store.BackfillFailed] > 0 && !seed.Retried {
-				failedJobIDs := make([]string, 0, len(counts))
-				for id, perJob := range counts {
-					if perJob[store.BackfillFailed] > 0 {
-						failedJobIDs = append(failedJobIDs, id)
-					}
-				}
-				sort.Strings(failedJobIDs)
-				// 单事务原子校验并重试全部失败作业且置 retried=true：只要任一失败作业尚未被 Tick 改完状态，
-				// 整个事务回滚不改动任何作业，等下一轮再一起重试，消除多作业部分重试竞态。
-				if _, err := b.Store.RetryHistorySeed(ctx, spaceID, seed.DatasetID, seed.Frequency, failedJobIDs); errors.Is(err, store.ErrJobNotRetryable) {
-					continue
-				} else if err != nil {
+			if seed.Staged() && seed.ReleasedAt == nil {
+				if err := b.advanceRelease(ctx, seed, counts); err != nil {
 					return err
 				}
 				continue
 			}
-			seed.Status, seed.FinishedAt = store.SeedDone, &now
+			if seed.Staged() && !seed.BackgroundReady {
+				if err := b.startBackground(ctx, seed); err != nil {
+					return err
+				}
+				continue
+			}
+			if total[store.BackfillQueued] > 0 || total[store.BackfillRunning] > 0 {
+				continue
+			}
+			if total[store.BackfillFailed] > 0 && !seed.Retried {
+				if err := b.retryFailedSeedJobs(ctx, seed, counts, false); err != nil {
+					return err
+				}
+				continue
+			}
+			// 先封存本次补齐的补写通知再记结束时间：合成侧按“确认时间不晚于结束时间”忽略这些事件，改由全量作业处理。
+			b.flushNotices(ctx, "seed:"+seed.DatasetID)
+			finished := b.now()
+			seed.Status, seed.FinishedAt = store.SeedDone, &finished
 			if failed := total[store.BackfillFailed]; failed > 0 {
 				seed.Note = fmt.Sprintf("%d 个分块失败（已重试），用 collector kline check 查缺口再手动补采", failed)
 			}
@@ -540,10 +636,75 @@ func (b *Backfiller) advanceSeeds(ctx context.Context, spaceID string) error {
 				return err
 			}
 			b.dropSamples(key)
-			b.flushNotices(ctx, "seed:"+seed.DatasetID)
 			log.InfoContextf(ctx, "collector history seed finished space=%s dataset=%s|%s failed=%d", spaceID, seed.DatasetID, seed.Frequency, total[store.BackfillFailed])
 		}
 	}
+	return nil
+}
+
+// advanceRelease 推进放行段：分块全部结束后有失败的先重试一次，之后不论结果都放行。
+func (b *Backfiller) advanceRelease(ctx context.Context, seed store.HistorySeed, counts map[string]map[string]int) error {
+	release := make(map[string]map[string]int, len(seed.ReleaseJobIDs))
+	for _, id := range seed.ReleaseJobIDs {
+		release[id] = counts[id]
+	}
+	total := sumCounts(release)
+	if total[store.BackfillQueued] > 0 || total[store.BackfillRunning] > 0 {
+		return nil
+	}
+	if total[store.BackfillFailed] > 0 && !seed.ReleaseRetried {
+		return b.retryFailedSeedJobs(ctx, seed, release, true)
+	}
+	released, err := b.Store.MarkHistorySeedReleased(ctx, seed.SpaceID, seed.DatasetID, seed.Frequency, b.now())
+	if err != nil || !released {
+		return err
+	}
+	b.dropSamples(seedKey(seed.SpaceID, seed.DatasetID, seed.Frequency))
+	b.flushNotices(ctx, "seed:"+seed.DatasetID)
+	log.InfoContextf(ctx, "collector history seed released space=%s dataset=%s|%s failed=%d", seed.SpaceID, seed.DatasetID, seed.Frequency, total[store.BackfillFailed])
+	return nil
+}
+
+// retryFailedSeedJobs 把有失败分块的作业整批重试一次。单事务原子校验并重试：只要任一失败作业尚未被 Tick 改完状态，
+// 整个事务回滚不改动任何作业，等下一轮再一起重试，消除多作业部分重试竞态。
+func (b *Backfiller) retryFailedSeedJobs(ctx context.Context, seed store.HistorySeed, counts map[string]map[string]int, beforeRelease bool) error {
+	var failedJobIDs []string
+	for id, perJob := range counts {
+		if perJob[store.BackfillFailed] > 0 {
+			failedJobIDs = append(failedJobIDs, id)
+		}
+	}
+	sort.Strings(failedJobIDs)
+	_, err := b.Store.RetryHistorySeed(ctx, seed.SpaceID, seed.DatasetID, seed.Frequency, failedJobIDs, beforeRelease)
+	if errors.Is(err, store.ErrJobNotRetryable) {
+		return nil
+	}
+	return err
+}
+
+// startBackground 在放行过了 BackgroundDelay 之后拼后台段；数据集已停止采集时直接记 done。
+func (b *Backfiller) startBackground(ctx context.Context, seed store.HistorySeed) error {
+	now := b.now()
+	if now.Before(seed.ReleasedAt.Add(b.Seed.BackgroundDelay)) {
+		return nil
+	}
+	key := seedKey(seed.SpaceID, seed.DatasetID, seed.Frequency)
+	b.mu.Lock()
+	busy := b.seedPreparing[key]
+	b.mu.Unlock()
+	if busy {
+		return nil
+	}
+	first, ok, err := b.firstSegment(ctx, seed.SpaceID, seed)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		seed.Status, seed.FinishedAt, seed.Note = store.SeedDone, &now, "已停止采集，更早的历史不补"
+		_, err := b.Store.UpdateHistorySeed(ctx, seed, store.SeedRunning)
+		return err
+	}
+	b.prepareAsync(seed.SpaceID, seed, first)
 	return nil
 }
 
@@ -588,6 +749,11 @@ func (b *Backfiller) dropSamples(key string) {
 	b.mu.Unlock()
 }
 
+// SeedRecords 返回全部补齐记录（含已结束的，不统计分块）。
+func (b *Backfiller) SeedRecords(ctx context.Context, spaceID string) ([]store.HistorySeed, error) {
+	return b.Store.HistorySeeds(ctx, spaceID, false)
+}
+
 // SeedViews 返回补齐记录与分块进度（补齐中的排前）；onlyActive 只返回补齐中的。spaceID 为空返回全部空间。
 func (b *Backfiller) SeedViews(ctx context.Context, spaceID string, onlyActive bool) ([]SeedView, error) {
 	seeds, err := b.Store.HistorySeeds(ctx, spaceID, onlyActive)
@@ -597,6 +763,9 @@ func (b *Backfiller) SeedViews(ctx context.Context, spaceID string, onlyActive b
 	views := make([]SeedView, 0, len(seeds))
 	for _, seed := range seeds {
 		view := SeedView{HistorySeed: seed}
+		if seed.Released() {
+			view.ReleasedBars = b.Seed.ReleaseBars
+		}
 		if len(seed.JobIDs) > 0 {
 			counts, err := b.Store.ChunkStatusCountsOf(ctx, seed.JobIDs)
 			if err != nil {
@@ -607,9 +776,26 @@ func (b *Backfiller) SeedViews(ctx context.Context, spaceID string, onlyActive b
 			for _, n := range total {
 				view.TotalChunks += n
 			}
+			releaseRemaining := 0
+			for _, id := range seed.ReleaseJobIDs {
+				for status, n := range counts[id] {
+					view.ReleaseTotalChunks += n
+					switch status {
+					case store.BackfillSucceeded:
+						view.ReleaseDoneChunks += n
+					case store.BackfillQueued, store.BackfillRunning:
+						releaseRemaining += n
+					}
+				}
+			}
 			if seed.Status == store.SeedRunning {
 				key := seedKey(seed.SpaceID, seed.DatasetID, seed.Frequency)
-				view.ETA = b.seedETA(key, view.TotalChunks-view.DoneChunks-view.FailedChunks)
+				remaining := view.TotalChunks - view.DoneChunks - view.FailedChunks
+				// 放行前下游只等放行段。
+				if seed.Staged() && seed.ReleasedAt == nil {
+					remaining = releaseRemaining
+				}
+				view.ETA = b.seedETA(key, remaining)
 				if note := b.seedPausedNote(key); note != "" {
 					view.Note = note
 				}

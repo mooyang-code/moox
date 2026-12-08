@@ -71,12 +71,14 @@ type Service struct {
 	checkKlineFrequency KlineFrequencyChecker
 	checkFunctionNames  func(spaceID, provider, marketType string) error
 	klineOps            KlineOps
-	fetchPlanControl    FetchPlanControl
-	sourceIDResolver    marketfetch.SourceIDResolver
-	stream              *StreamService
-	delistRegistrar     DelistRegistrar
-	cloud               CloudDeps
-	life                *lifecycle.Controller
+	// resampleEnabled 表示本进程在跑 K 线合成：开启时跟随源补历史的合成目标列进补齐清单。
+	resampleEnabled  bool
+	fetchPlanControl FetchPlanControl
+	sourceIDResolver marketfetch.SourceIDResolver
+	stream           *StreamService
+	delistRegistrar  DelistRegistrar
+	cloud            CloudDeps
+	life             *lifecycle.Controller
 }
 
 // ctxMutex 是可响应 context 取消的互斥锁：等待者超时或被取消后立即返回，而不是一直排队。

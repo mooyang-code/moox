@@ -40,7 +40,7 @@ var Kinds = []report.AttentionKind{
 	{Kind: KindReadonlyKeyMissing, Name: "下架检测缺少币安只读 Key", Severity: report.AttentionWarning},
 	{Kind: KindOutboxStuck, Name: "Collector 事件发件箱积压", Severity: report.AttentionCritical},
 	{Kind: KindConsumerFailed, Name: "Collector EventBus 消费者启动失败", Severity: report.AttentionCritical},
-	{Kind: KindResampleJobStuck, Name: "K 线历史合成作业连续失败", Severity: report.AttentionCritical},
+	{Kind: KindResampleJobStuck, Name: "K 线历史合成作业连续失败", Severity: report.AttentionWarning},
 	{Kind: KindEastMoneyCooling, Name: "东方财富请求被限流，Collector 已暂停访问", Severity: report.AttentionWarning},
 	{Kind: KindStreamHeartbeatLost, Name: "行情推送 collector-stream 心跳中断", Severity: report.AttentionCritical},
 	{Kind: KindStreamPeriodsMissing, Name: "行情推送连续缺失", Severity: report.AttentionCritical},

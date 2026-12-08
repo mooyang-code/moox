@@ -11,7 +11,7 @@ Agent 按下面的步骤逐步执行，每一步的输出都要核对再进入�
 ## 0. 前置
 
 - 数据集与采集任务已建好（K 线数据集由采集任务创建，见 `moox-cli collector task create`），标签成员已就绪，实时采集（WS 或拉取）已在写入。
-- 数据集第一次接入时 Collector 会自动补历史（`moox-cli collector status` 的“历史补齐”，补到保留期与行情源允许的深度，补齐期间因子不计算、策略不下单）。
+- 数据集第一次接入时 Collector 会自动补历史（`moox-cli collector status` 的“历史补齐”，补到保留期与行情源允许的深度。先补最近约 1000 根，补完因子即可计算、策略即可下单，更早部分在后台继续补；回看超过这个根数的因子任务要等后台补完）。
   导入包要覆盖的是保留期以外的长历史，和自动补齐不冲突，但两者写同一段数据没有意义：要导入就先运行 `moox-cli collector history-seed skip --space-id <空间> --dataset-id <数据集>` 预览并经确认后加 `--yes`（取消该数据集剩余分块，已补进去的保留；不传 `--dataset-id` 会跳过该空间全部正在补齐的数据集），或等补齐结束再导入。
 - 该数据源**还没有启用的因子任务与策略实例**（初始导入期间本数据集的 View 会积压，追平之后再启用）。
 - 工具：先加载 `source "<SKILL_DIR>/find_bin.sh"` 导出 `$MOOX_CLI` 与 `$SKILL_DIR`（兼容从 CNB 独立安装的 `moox-skill` 与 `moox-bundle` 产物包目录，与线上部署同一版本，无需现场安装 Go 编译；维护者在源码目录可用 `./scripts/build/build.sh cli` 构建）。

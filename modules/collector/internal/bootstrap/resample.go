@@ -30,6 +30,7 @@ type resampleRuntime struct {
 	fallback  *collectorresample.Fallback
 	jobs      *collectorresample.JobRunner
 	publisher *collectorresample.NoticePublisher
+	seeds     *collectorresample.SeedSubmitter
 }
 
 func (r *resampleRuntime) currentTime() time.Time {
@@ -91,6 +92,7 @@ func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source 
 		Attention: attn,
 	}
 	runtime.jobs = jobs
+	runtime.seeds = &collectorresample.SeedSubmitter{Tasks: dbm.Tasks(), Source: source, State: dbm.Resample(), Seeds: dbm.Backfill(), SettleAfter: 2 * k.ExecTimeout}
 
 	if bus != nil {
 		index := &collectorresample.TaskIndex{Tasks: dbm.Tasks(), Source: source}
@@ -101,7 +103,7 @@ func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source 
 				&eventconsumer.BackfilledHandler{
 					Registry: registry,
 					Trigger: &collectorresample.BackfillTrigger{
-						Index: index, State: dbm.Resample(), SettleAfter: 2 * k.ExecTimeout,
+						Index: index, State: dbm.Resample(), SettleAfter: 2 * k.ExecTimeout, Seeds: dbm.Backfill(),
 						NewID: func() string { return xid.New().String() },
 					},
 				})
@@ -130,7 +132,7 @@ func (r *resampleRuntime) runJobs(ctx context.Context) {
 	}
 }
 
-// tick 是每分钟第 5 秒的定时器回调内容：准备目标数据集，兜底检查（模块暂停时跳过），封存补写通知。历史作业由 runJobs 单独推进。
+// tick 是每分钟第 5 秒的定时器回调内容：准备目标数据集，兜底检查（模块暂停时跳过），封存补写通知，提交跟随历史补齐的作业。历史作业由 runJobs 单独推进。
 func (r *resampleRuntime) tick(ctx context.Context) {
 	step := func(name string, run func(context.Context) error) {
 		stepCtx := ctx
@@ -151,6 +153,9 @@ func (r *resampleRuntime) tick(ctx context.Context) {
 	}
 	if r.publisher != nil {
 		step("notice publish", r.publisher.Flush)
+	}
+	if r.seeds != nil {
+		step("history seed jobs", func(c context.Context) error { return r.seeds.Tick(c, r.currentTime()) })
 	}
 }
 

@@ -305,9 +305,9 @@ func setupStartRetryAfterConfig(spaceID string) string {
 }
 
 // setupStartHistoryNote 是空间有数据集在首次历史补齐时给用户的提示。
-const setupStartHistoryNote = "历史正在自动补，补齐前不算因子、不下单，进度看 moox-cli collector status --space-id %s；不想等可用 moox-cli collector history-seed skip --space-id %s 放行"
+const setupStartHistoryNote = "历史正在自动补，近期部分补完前不算因子、不下单（补完即开始，更早部分在后台继续补），进度看 moox-cli collector status --space-id %s；不想等可用 moox-cli collector history-seed skip --space-id %s 放行"
 
-// historySeedingCounter 是 setup start-space 的线上客户端可选实现的能力：返回空间里补齐中的数据集个数。
+// historySeedingCounter 是 setup start-space 的线上客户端可选实现的能力：返回空间里近期历史还没补完（下游仍在等）的数据集个数。
 // 做成可选接口，取不到只是少一条提示，不影响启动。
 type historySeedingCounter interface {
 	HistorySeeding(ctx context.Context, spaceID string) (int, error)
@@ -996,13 +996,19 @@ func setupStartSubmitRecalc(ctx context.Context, client setupStartClient, spaceI
 	}
 }
 
-// HistorySeeding 返回空间里补齐中的数据集个数。
+// HistorySeeding 返回空间里近期历史还没补完、下游仍在等的数据集个数；backfilling（已放行、后台补更早部分）不算。
 func (c gatewayStartClient) HistorySeeding(ctx context.Context, spaceID string) (int, error) {
 	rsp := &collectorpb.ListHistorySeedsRsp{}
 	if err := c.admin(spaceID).InvokeChecked(ctx, collectMgr, "ListHistorySeeds", &collectorpb.ListHistorySeedsReq{SpaceId: spaceID, OnlyRunning: true}, rsp); err != nil {
 		return 0, fmt.Errorf("list history seeds: %w", err)
 	}
-	return len(rsp.GetSeeds()), nil
+	waiting := 0
+	for _, seed := range rsp.GetSeeds() {
+		if seed.GetStatus() == "running" {
+			waiting++
+		}
+	}
+	return waiting, nil
 }
 
 func (c gatewayStartClient) StreamOnline(ctx context.Context, spaceID string) (bool, error) {
