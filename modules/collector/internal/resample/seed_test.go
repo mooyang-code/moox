@@ -138,3 +138,34 @@ func TestBackfillTriggerIgnoresSeedEventsWhileSeeding(t *testing.T) {
 	require.NoError(t, trigger.OnBackfilled(ctx, "crypto", "kbf-seed-2", payload))
 	require.Equal(t, 1, count())
 }
+
+// 补齐结束很久之后才轮到提交（合成任务后建或后就绪）：全量作业一直合到提交时刻，中间不留空洞。
+func TestSeedSubmitterFullJobReachesSubmitTime(t *testing.T) {
+	mgr, submitter, seed := seedFollowFixture(t)
+	ctx := context.Background()
+	finished := seed.EffectiveFrom.Add(time.Hour)
+	seed.Status, seed.FinishedAt = store.SeedDone, &finished
+	_, err := mgr.Backfill().UpdateHistorySeed(ctx, seed, store.SeedRunning)
+	require.NoError(t, err)
+
+	now := finished.Add(72 * time.Hour)
+	require.NoError(t, submitter.Tick(ctx, now))
+	jobs, err := mgr.Resample().SeedJobs(ctx)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	require.True(t, jobs[0].Start.Equal(seed.TargetFrom))
+	require.False(t, jobs[0].End.Before(now), "终点覆盖到提交时刻")
+}
+
+// 记录建出来就没有可补区间（保留期或行情源不允许）：目标不算补齐中。
+func TestTargetSeedsCompleteWhenSourceHasNoHistory(t *testing.T) {
+	mgr, _, seed := seedFollowFixture(t)
+	tasks, err := mgr.Tasks().ListEnabledResample(context.Background())
+	require.NoError(t, err)
+	finished := seed.EffectiveFrom.Add(-5 * time.Minute)
+	seed.Status, seed.FinishedAt, seed.TargetFrom = store.SeedDone, &finished, seed.EffectiveFrom
+
+	targets := TargetSeeds(tasks, []store.HistorySeed{seed}, nil, 900)
+	require.Len(t, targets, 1)
+	require.Equal(t, TargetComplete, targets[0].State)
+}
