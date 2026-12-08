@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/klinecheck"
+	collectorresample "github.com/mooyang-code/moox/modules/collector/internal/resample"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -25,6 +25,10 @@ func historySeedsToPB(views []klinecheck.SeedView) []*pb.HistorySeed {
 			TargetFrom: view.TargetFrom.Format(time.RFC3339), EffectiveFrom: view.EffectiveFrom.Format(time.RFC3339),
 			TotalChunks: int32(view.TotalChunks), DoneChunks: int32(view.DoneChunks), FailedChunks: int32(view.FailedChunks),
 			EtaSeconds: int64(view.ETA / time.Second), Note: view.Note,
+			ReleaseTotalChunks: int32(view.ReleaseTotalChunks), ReleaseDoneChunks: int32(view.ReleaseDoneChunks), ReleasedBars: int32(view.ReleasedBars),
+		}
+		if view.ReleasedAt != nil {
+			item.ReleasedAt = view.ReleasedAt.UnixMilli()
 		}
 		if !view.StartedAt.IsZero() {
 			item.StartedAt = view.StartedAt.UnixMilli()
@@ -48,47 +52,65 @@ func (s *Service) ListHistorySeeds(ctx context.Context, req *pb.ListHistorySeeds
 		return &pb.ListHistorySeedsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
 	}
 	seeds := historySeedsToPB(views)
-	if req.GetOnlyRunning() && s.taskRepo != nil {
-		resamples, err := s.taskRepo.ListEnabledResample(ctx)
+	if req.GetOnlyRunning() {
+		// 放行段已补完的记录对下游是 backfilling；补齐记录列表（全量）照旧是 running，另带 released_at。
+		for i, view := range views {
+			if view.Released() {
+				seeds[i].Status = seedBackfilling
+			}
+		}
+		targets, err := s.resampleSeeds(ctx, strings.TrimSpace(req.GetSpaceId()))
 		if err != nil {
-			log.ErrorContextf(ctx, "list history seeds: list resample tasks failed: %v", err)
+			log.ErrorContextf(ctx, "list history seeds: resample targets failed: %v", err)
 			return &pb.ListHistorySeedsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
 		}
-		seeds = append(seeds, resampleSeedsOf(seeds, resamples, strings.TrimSpace(req.GetSpaceId()))...)
+		seeds = append(seeds, targets...)
 	}
 	return &pb.ListHistorySeedsRsp{RetInfo: retOK(), Seeds: seeds}, nil
 }
 
-// resampleSeedsOf 把补齐中的数据集合成出来的目标（可逐级）也算作补齐中：补齐把更早的源 K 线写进来，合成跟着补出更早的目标 K 线，
-// 读目标的因子任务、策略和直接读源的一样要等补齐结束（下游只认 only_running 的结果），否则因子引擎边追历史边停算实时期数，
-// Monitor 一路告警（2026-11-30 全新安装：合约 1m 补历史期间合约 5m 因子、模拟盘停算一个多小时）。只在 only_running 时补上，
-// collector status 与补齐记录列表照旧只显示真实的补齐。
-func resampleSeedsOf(running []*pb.HistorySeed, resamples []domain.CollectionTask, spaceID string) []*pb.HistorySeed {
-	type key struct{ space, dataset, freq string }
-	seeding := map[key]bool{}
-	for _, seed := range running {
-		seeding[key{seed.GetSpaceId(), seed.GetDatasetId(), seed.GetFrequency()}] = true
+// seedBackfilling 是放行段已补完、更早历史仍在后台补的对外状态。
+const seedBackfilling = "backfilling"
+
+// resampleSeeds 把跟随源补历史的合成目标也列出来：读目标的因子任务、策略和直接读源的一样要等（或只能先用放行段）。
+// 合成任务关闭时没有人提交合成作业，目标不列出。只在 only_running 时补上，补齐记录列表照旧只显示真实的补齐。
+func (s *Service) resampleSeeds(ctx context.Context, spaceID string) ([]*pb.HistorySeed, error) {
+	if s.taskRepo == nil || s.persistence == nil || !s.resampleEnabled {
+		return nil, nil
 	}
+	tasks, err := s.taskRepo.ListEnabledResample(ctx)
+	if err != nil || len(tasks) == 0 {
+		return nil, err
+	}
+	records, releasedBars, err := s.klineOps.SeedRecords(ctx, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	jobs, err := s.persistence.Resample().SeedJobs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return resampleSeedsOf(collectorresample.TargetSeeds(tasks, records, jobs, releasedBars)), nil
+}
+
+// resampleSeedsOf 把还没完成的合成目标转成对外的补齐条目。
+func resampleSeedsOf(targets []collectorresample.TargetSeed) []*pb.HistorySeed {
 	var out []*pb.HistorySeed
-	for changed := true; changed; {
-		changed = false
-		for _, task := range resamples {
-			if spaceID != "" && task.SpaceID != spaceID {
-				continue
-			}
-			params, err := domain.ParseCollectParams(task.CollectParams, task.DataType)
-			if err != nil || task.ResultDatasetID == "" {
-				continue
-			}
-			source := key{task.SpaceID, params.SourceDatasetID, params.SourceFrequency}
-			target := key{task.SpaceID, task.ResultDatasetID, params.TargetFrequency}
-			if !seeding[source] || seeding[target] {
-				continue
-			}
-			seeding[target], changed = true, true
-			out = append(out, &pb.HistorySeed{SpaceId: target.space, DatasetId: target.dataset, Frequency: target.freq, Status: store.SeedRunning,
-				Note: "源数据集 " + params.SourceDatasetID + " 补历史中，合成结果随之待生效"})
+	for _, target := range targets {
+		if target.State == collectorresample.TargetComplete {
+			continue
 		}
+		item := &pb.HistorySeed{
+			SpaceId: target.Task.SpaceID, DatasetId: target.Task.ResultDatasetID, Frequency: target.Frequency, Status: store.SeedRunning,
+			TotalChunks: int32(target.Total), DoneChunks: int32(target.Done),
+			ReleaseTotalChunks: int32(target.ReleaseTotal), ReleaseDoneChunks: int32(target.ReleaseDone),
+			Note: "源数据集 " + target.SourceID + " 补历史中，合成结果随之待生效",
+		}
+		if target.State == collectorresample.TargetReleased {
+			item.Status, item.ReleasedBars = seedBackfilling, int32(target.ReleasedBars)
+			item.Note = "近期历史已合成可用，更早部分后台补齐中"
+		}
+		out = append(out, item)
 	}
 	return out
 }
