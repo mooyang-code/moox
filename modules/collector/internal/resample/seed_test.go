@@ -72,10 +72,14 @@ func TestSeedSubmitterFollowsReleaseThenCompletion(t *testing.T) {
 	require.True(t, release.NotBefore.Equal(now), "放行段不静置")
 	require.Equal(t, TargetWaiting, targetOf(t, mgr).State, "放行段作业没结束前仍在等")
 
+	_, started, err := mgr.Resample().StartJob(ctx, release.JobID, now)
+	require.NoError(t, err)
+	require.True(t, started)
+	require.NoError(t, mgr.Resample().AdvanceJob(ctx, release.JobID, store.JobProgress{NextBucket: release.End, DoneBuckets: 12}))
 	require.NoError(t, mgr.Resample().SetJobStatus(ctx, release.JobID, store.ResampleJobSucceeded, ""))
 	target := targetOf(t, mgr)
 	require.Equal(t, TargetReleased, target.State)
-	require.Equal(t, max(target.ReleaseDone-1, 0), target.ReleasedBars, "按放行段作业实际处理的桶数")
+	require.Equal(t, 11, target.ReleasedBars, "实际处理的桶数减去起点那一桶")
 
 	finished := now.Add(time.Hour)
 	seed.Status, seed.FinishedAt = store.SeedDone, &finished
@@ -139,6 +143,28 @@ func TestBackfillTriggerIgnoresSeedEventsWhileSeeding(t *testing.T) {
 	require.Equal(t, 1, count())
 }
 
+// 正常结束前确认的补齐事件由全量作业处理；结束之后才确认的（事后重试）照常处理。
+func TestBackfillTriggerIgnoresSeedEventsConfirmedBeforeFinish(t *testing.T) {
+	mgr, _, seed := seedFollowFixture(t)
+	ctx := context.Background()
+	trigger := &BackfillTrigger{Index: &TaskIndex{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}}, State: mgr.Resample(), Seeds: mgr.Backfill()}
+	finished := seed.EffectiveFrom
+	seed.Status, seed.FinishedAt = store.SeedDone, &finished
+	_, err := mgr.Backfill().UpdateHistorySeed(ctx, seed, store.SeedRunning)
+	require.NoError(t, err)
+	deliver := func(id string, confirmedAt time.Time) int {
+		require.NoError(t, trigger.OnBackfilled(ctx, "crypto", id, &eventpb.CollectorKlineBackfilled{
+			DatasetId: "dataset_src", Frequency: "5m", Origin: store.BackfillSourceSeed, ConfirmedAt: confirmedAt.UnixMilli(),
+			Start: utc("2026-10-21T08:00:00Z").Unix(), End: utc("2026-10-21T09:00:00Z").Unix(),
+		}))
+		jobs, err := mgr.Resample().ListJobs(ctx, "crypto", "task", "", 10)
+		require.NoError(t, err)
+		return len(jobs)
+	}
+	require.Zero(t, deliver("kbf-tail", finished.Add(-time.Second)))
+	require.Equal(t, 1, deliver("kbf-retry", finished.Add(time.Hour)))
+}
+
 // 补齐结束很久之后才轮到提交（合成任务后建或后就绪）：全量作业一直合到提交时刻，中间不留空洞。
 func TestSeedSubmitterFullJobReachesSubmitTime(t *testing.T) {
 	mgr, submitter, seed := seedFollowFixture(t)
@@ -170,9 +196,9 @@ func TestTargetSeedsCompleteWhenSourceHasNoHistory(t *testing.T) {
 	require.Equal(t, TargetComplete, targets[0].State)
 }
 
-// 放行段作业失败或被取消时目标没有可用数据：继续等全量作业，全量作业结束后才放开下游。
+// 放行段作业失败、被取消，或成功但没有合成出完整的桶时目标没有可用数据：继续等全量作业。
 func TestSeedTargetWaitsWhenReleaseJobFails(t *testing.T) {
-	for _, status := range []string{store.ResampleJobFailed, store.ResampleJobCancelled} {
+	for _, status := range []string{store.ResampleJobFailed, store.ResampleJobCancelled, store.ResampleJobSucceeded} {
 		mgr, submitter, seed := seedFollowFixture(t)
 		ctx := context.Background()
 		now := seed.EffectiveFrom.Add(10 * time.Minute)

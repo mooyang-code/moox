@@ -625,7 +625,10 @@ func (b *Backfiller) advanceSeeds(ctx context.Context, spaceID string) error {
 				}
 				continue
 			}
-			seed.Status, seed.FinishedAt = store.SeedDone, &now
+			// 先封存本次补齐的补写通知再记结束时间：合成侧按“确认时间不晚于结束时间”忽略这些事件，改由全量作业处理。
+			b.flushNotices(ctx, "seed:"+seed.DatasetID)
+			finished := b.now()
+			seed.Status, seed.FinishedAt = store.SeedDone, &finished
 			if failed := total[store.BackfillFailed]; failed > 0 {
 				seed.Note = fmt.Sprintf("%d 个分块失败（已重试），用 collector kline check 查缺口再手动补采", failed)
 			}
@@ -633,7 +636,6 @@ func (b *Backfiller) advanceSeeds(ctx context.Context, spaceID string) error {
 				return err
 			}
 			b.dropSamples(key)
-			b.flushNotices(ctx, "seed:"+seed.DatasetID)
 			log.InfoContextf(ctx, "collector history seed finished space=%s dataset=%s|%s failed=%d", spaceID, seed.DatasetID, seed.Frequency, total[store.BackfillFailed])
 		}
 	}

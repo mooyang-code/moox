@@ -110,18 +110,18 @@ func TargetSeeds(tasks []domain.CollectionTask, seeds []store.HistorySeed, jobs 
 				SourceReleased: source.released, SourceComplete: source.complete,
 			}
 			releaseDone, fullDone := item.collectJobs(byTask[id])
-			// 源没有可补的历史时不会有作业可提交（提交了也是空区间），目标直接算完成，否则下游永远在等。
+			// 源记录建出来就没有可补区间时没有要等的历史，目标直接算完成。
 			if source.root.Status == store.SeedDone && !source.root.TargetFrom.Before(source.root.EffectiveFrom) {
 				releaseDone, fullDone = true, true
 			}
 			switch {
 			case source.root.Status == store.SeedSkipped || source.root.Status == store.SeedFailed || fullDone:
 				item.State = TargetComplete
-			case releaseDone:
-				item.State, item.ReleasedBars = TargetReleased, max(item.ReleaseDone-1, 0)
+			case releaseDone && item.ReleaseDone > 1:
+				item.State, item.ReleasedBars = TargetReleased, item.ReleaseDone-1
 			}
 			stages[seedNode{task.SpaceID, task.ResultDatasetID, params.TargetFrequency}] = seedStage{
-				root: source.root, released: releaseDone || fullDone, complete: fullDone,
+				root: source.root, released: item.State == TargetReleased || fullDone, complete: fullDone,
 			}
 			out = append(out, item)
 		}
