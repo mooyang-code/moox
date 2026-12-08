@@ -75,18 +75,57 @@ func TestCarriedOverTargetChangeCountsAtTheOpen(t *testing.T) {
 		t.Fatalf("只拿跨夜目标当基准时所需成交额应为 0（误报的原因），得到 %v", required)
 	}
 	start, ok := carriedOverStart(window, since)
-	if !ok || start != history[1].RecordedAt-1 {
-		t.Fatalf("跨夜目标的有效期跨进窗口，起点应前移到它之前：start=%d ok=%v", start, ok)
+	if !ok || start != history[1].RecordedAt-8*60*minute {
+		t.Fatalf("跨夜目标的有效期跨进窗口，起点应前移到上一个交易日开盘之前：start=%d ok=%v", start, ok)
 	}
 	required, err = requiredTurnover(history, start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(required-200) > 1e-9 { // 1→3 股 × 100
-		t.Fatalf("required = %v, want 200", required)
+	if math.Abs(required-300) > 1e-9 { // 当天两次变化：0→1、1→3 股 × 100
+		t.Fatalf("required = %v, want 300", required)
 	}
 	// 基准的有效期在窗口开始前已结束（连续交易的市场）：不前移。
 	if _, ok := carriedOverStart(history[:1], day1+20*minute); ok {
 		t.Fatal("有效期没跨进窗口时不应前移")
+	}
+	// 午休顺延的目标（有效约 100 分钟）跨进窗口：只前移到它之前。
+	noon := []store.TargetHistoryRecord{{RecordedAt: day1, ValidUntil: day1 + 100*minute}}
+	if start, ok := carriedOverStart(noon, day1+36*minute); !ok || start != day1-1 {
+		t.Fatalf("午休顺延目标：start=%d ok=%v", start, ok)
+	}
+}
+
+func TestCarriedOverCountsPreviousTradingDayChanges(t *testing.T) {
+	// A 股 T+1：前一天 13:05 换仓（A→B），之后目标不变；当天卖不掉的部分在次日 09:30 执行。
+	const minute = int64(60_000)
+	const hour = 60 * minute
+	day1 := int64(1_000_000_000) // 前一天 09:35
+	closeAt := day1 + 5*hour + 25*minute
+	nextValid := day1 + 24*hour + 5*minute // 次日 09:40
+	record := func(at, validUntil int64, instrument string) store.TargetHistoryRecord {
+		return store.TargetHistoryRecord{RecordedAt: at, BarEndTime: at, ValidUntil: validUntil,
+			QuantityTargetsJSON: `[{"instrument_id":"` + instrument + `","quantity":"1"}]`,
+			ReferencePricesJSON: `{"` + instrument + `":{"price":"100"}}`}
+	}
+	history := []store.TargetHistoryRecord{
+		// 再前一天的跨夜目标，作查询基准；它在当天第一个目标到达时仍有效。
+		record(day1-18*hour-35*minute, day1+5*minute, "A"),
+		record(day1, day1+10*minute, "A"),
+		record(day1+3*hour+30*minute, day1+3*hour+40*minute, "B"),
+		record(closeAt, nextValid, "B"),
+	}
+	since := nextValid - 9*minute - hour // 次日 09:31 往前 1 小时
+	start, ok := carriedOverStart(history[3:], since)
+	if !ok || start != closeAt-8*hour {
+		t.Fatalf("跨夜目标应前移到上一个交易日开盘之前：start=%d ok=%v", start, ok)
+	}
+	required, err := requiredTurnover(history, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 只计 13:05 的换仓：卖 A 100 + 买 B 100；跨夜基准不能当成“策略停过”而从空仓重算。
+	if math.Abs(required-200) > 1e-9 {
+		t.Fatalf("required = %v, want 200", required)
 	}
 }
