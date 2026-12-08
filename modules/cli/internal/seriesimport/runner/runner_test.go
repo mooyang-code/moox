@@ -146,7 +146,7 @@ func TestRunRejectsStructuralProblems(t *testing.T) {
 	require.ErrorContains(t, run(writeCSV(t, dir, "b.csv", "data_time,close,volume", nil), Meta{Fields: fields}), "没有数据行")
 	require.ErrorContains(t, run(writeCSV(t, dir, "c.csv", "data_time,close,volume", []string{"2026-10-01 00:00:30,1,1"}), Meta{Fields: fields}), "没有按")
 	require.ErrorContains(t, run(writeCSV(t, dir, "d.csv", "data_time,close,volume", []string{"2026-10-01 00:01:00,1,1", "2026-10-01 00:00:00,1,1"}), Meta{Fields: fields}), "升序")
-	require.ErrorContains(t, run(filepath.Join(dir, "missing.csv"), Meta{Fields: fields}), "no such file")
+	require.ErrorIs(t, run(filepath.Join(dir, "missing.csv"), Meta{Fields: fields}), os.ErrNotExist)
 
 	// 标的不在数据集的标签范围内：拒绝，不自动绑定。
 	scoped := Meta{Fields: fields, SubjectInScope: func(context.Context, string) (bool, error) { return false, nil }}
