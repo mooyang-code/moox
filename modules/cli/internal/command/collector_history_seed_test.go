@@ -81,7 +81,7 @@ func TestSetupStartNotesHistorySeeding(t *testing.T) {
 	}
 	summary := run(&seedingStartClient{fakeStartClient: startClient(), running: 2})
 	note := summary.Notes[len(summary.Notes)-1]
-	assert.Contains(t, note, "历史正在自动补，补齐前不算因子、不下单")
+	assert.Contains(t, note, "历史正在自动补，近期部分补完前不算因子、不下单")
 	assert.Contains(t, note, "collector status --space-id crypto")
 	assert.Contains(t, note, "collector history-seed skip --space-id crypto")
 	assert.NotContains(t, note, "%!")
@@ -102,9 +102,9 @@ func (c *seedingStartClient) HistorySeeding(context.Context, string) (int, error
 	return c.running, c.err
 }
 
-// 线上实现按空间只取补齐中的数据集。
+// 线上实现按空间取补齐状态，只数下游仍在等的；已放行（backfilling）的不算。
 func TestGatewayStartClientHistorySeeding(t *testing.T) {
-	gateway := &historySeedGateway{list: &collectorpb.ListHistorySeedsRsp{RetInfo: okRet, Seeds: []*collectorpb.HistorySeed{{DatasetId: "a"}, {DatasetId: "b"}}}}
+	gateway := &historySeedGateway{list: &collectorpb.ListHistorySeedsRsp{RetInfo: okRet, Seeds: []*collectorpb.HistorySeed{{DatasetId: "a", Status: "running"}, {DatasetId: "b", Status: "running"}, {DatasetId: "c", Status: "backfilling"}}}}
 	count, err := gatewayStartClient{gateway}.HistorySeeding(context.Background(), "crypto")
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
