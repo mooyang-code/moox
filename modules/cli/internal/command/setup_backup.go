@@ -70,12 +70,15 @@ func restoreCountsText(created, updated int32, skipped int) string {
 	return fmt.Sprintf("新建 %d、覆盖 %d、保留已有 %d", created, updated, skipped)
 }
 
-// setupBackupPath 返回 moox.toml 同目录的备份文件路径；测试里未经过 topology.Load 时回退到命令行 --file。
+// setupBackupPath 返回 moox.toml 同目录的备份文件路径；测试里未经过 topology.Load 时回退到命令行 --file 解析结果。
 func setupBackupPath(file string, cfg *topology.Config) string {
 	if cfg != nil && strings.TrimSpace(cfg.Path()) != "" {
 		return topology.BackupPathFor(cfg.Path())
 	}
-	return topology.BackupPathFor(defaultFlag(file, defaultSetupFile))
+	if resolved, err := resolveSetupFile(file); err == nil {
+		return topology.BackupPathFor(resolved)
+	}
+	return topology.BackupPathFor(defaultFlag(file, "./"+topology.FileName))
 }
 
 func newSetupBackupCommand(deps setupDeps) *cobra.Command {
@@ -127,7 +130,11 @@ func runSetupRestore(cmd *cobra.Command, file string, overwrite, secretsOnly, ch
 	if secretsOnly && channelsOnly {
 		return fmt.Errorf("--secrets-only 与 --channels-only 不能同时指定")
 	}
-	cfg, err := topology.Load(defaultFlag(file, defaultSetupFile))
+	resolved, err := resolveSetupFile(file)
+	if err != nil {
+		return err
+	}
+	cfg, err := topology.Load(resolved)
 	if err != nil {
 		return err
 	}
@@ -199,7 +206,11 @@ func runSetupRestore(cmd *cobra.Command, file string, overwrite, secretsOnly, ch
 
 func runSetupBackup(cmd *cobra.Command, deps setupDeps, file string, verify bool) error {
 	deps = completeSetupDeps(deps)
-	cfg, err := topology.Load(defaultFlag(file, defaultSetupFile))
+	resolved, err := resolveSetupFile(file)
+	if err != nil {
+		return err
+	}
+	cfg, err := topology.Load(resolved)
 	if err != nil {
 		return err
 	}

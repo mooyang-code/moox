@@ -9,7 +9,7 @@ CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`，GitHub Releases
 - **轻量独立 Skill 包** `moox-skill_<VER>.tar.gz` / `moox-skill_<VER>.zip`：跨平台纯文档与自举脚本包（顶层目录为 `moox/`，**不含任何编译二进制或私密配置**），可直接解压到 `~/.claude/skills/`、`~/.codex/skills/` 等 Agent 技能目录；
 - **多平台命令行二进制包** `moox-cli_<VER>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）：首次加载 `moox/find_bin.sh`（或 `moox\find_bin.ps1`）时，自举脚本会**默认优先从 CNB** 自动下载当前宿主平台匹配的 `moox-cli` 并强制校验 `SHA256SUMS`（CNB 不可达时自动回退 GitHub）。
 
-> **何时只需独立 Skill 包 vs 何时需要 `moox-bundle`**：日常集群管理、行情/因子/日志查询、因子与策略离线编写试算（`factor local`）、在新电脑接管已有集群，只需安装下面的轻量 `moox-skill_<VER>` 包即可；只有在执行 `setup install` / `setup deploy` **向服务器首次安装或升级组件**时，才需要在工作目录下载带组件清单的 `moox-bundle_<VER>_linux_amd64.tar.gz`（见 [`install.md`](install.md)）。
+> **一套独立 Skill 包覆盖全生命周期**：安装轻量 `moox-skill_<VER>` 包后，不仅能直接做日常集群管理、行情/因子/日志查询、因子与策略离线编写试算（`factor local`）和新电脑接管，**首次安装部署与版本升级也无需手动下载解压 `moox-bundle`**：`config init` 默认把配置保存在本机全局 `~/.config/moox/`，所有 CLI 命令在任意目录下自动查找配置；执行 `setup install` / `setup deploy` / `setup init` / `setup start-space` 时，正式版 `moox-cli` 会按版本号自动从 CNB/GitHub 拉取并校验同版本 `moox-bundle_<VER>_linux_amd64.tar.gz` 缓存至系统缓存目录（仅在完全离线环境或维护者从源码部署时才需要显式传 `--source-dir`，见 [`install.md`](install.md)）。
 
 ### macOS / Linux / WSL 一键从 CNB 安装独立 Skill 并完成 CLI 自举
 
@@ -202,7 +202,11 @@ run_moox doctor alerts --format text
 | `MOOX_CLI_VERSION` | 覆盖自动下载版本号（格式 `vX.Y.Z`） |
 | `MOOX_CLI_NO_DOWNLOAD=1` | 禁止自动联网下载（离线环境或仅本地探测时使用） |
 | `MOOX_CLI_DOWNLOAD_SOURCE` | 下载源策略：`cnb`（默认，优先 CNB 失败回退 GitHub）、`github`（优先 GitHub 失败回退 CNB）或 `auto`（测速后选快源） |
-| `MOOX_CLI_DOWNLOAD_BASE_URL` | 指定自定义镜像基准 URL（例如内网静态文件服务，目录内含归档包与 `SHA256SUMS`） |
+| `MOOX_CLI_DOWNLOAD_BASE_URL` | 指定自定义镜像基准 URL（例如内网静态文件服务，目录内含归档包与 `SHA256SUMS`；`setup` 自动拉取 `moox-bundle` 时同样遵循） |
+| `MOOX_CONFIG` | 全局指定 `moox.toml` 路径（优先级高于 `./moox.toml` 与 `~/.config/moox/moox.toml`，低于显式 `--file`） |
+| `MOOX_BUNDLE_CACHE_DIR` | 覆盖 `moox-bundle` 自动缓存目录（默认 macOS `~/Library/Caches/moox/bundles`，Linux `~/.cache/moox/bundles`） |
+| `MOOX_BUNDLE_BASE_URL` | 单独覆盖 `moox-bundle` 下载镜像基准 URL（优先级高于 `MOOX_CLI_DOWNLOAD_BASE_URL`） |
+| `MOOX_BUNDLE_NO_DOWNLOAD=1` | 禁止 `setup` 自动联网拉取 `moox-bundle`（`MOOX_CLI_NO_DOWNLOAD=1` 同样生效） |
 
 ## 5. 与 Skill 辅助脚本的协作
 

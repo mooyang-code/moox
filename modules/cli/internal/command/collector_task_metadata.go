@@ -31,9 +31,6 @@ type collectorStorageMetadataProxy struct {
 }
 
 var newCollectorStorageMetadataClient = func(ctx context.Context, file string) (collectorStorageMetadataClient, io.Closer, error) {
-	if strings.TrimSpace(file) == "" {
-		return nil, nil, fmt.Errorf("删除采集结果要用 --file 指定 moox.toml（经操作员 SSH 网关访问 Storage）")
-	}
 	gateway, err := openCommandGateway(ctx, file, nil)
 	if err != nil {
 		return nil, nil, err

@@ -71,16 +71,30 @@ echo "下载源: $SRC"
 - **启动哪个空间**：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`、港股用 `stockhk`、美股用 `stockus`（股票空间需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
 - **告警渠道**：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（不在配置文件里填，安装完成后直接到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。
 
-## 1. 下载发布产物
+## 1. 准备 `moox-cli`（推荐直接用 Skill 自举，离线时可手工下载产物包）
 
-在一个新目录里下载两样东西：部署产物包（仓库文件快照和附件清单，不含服务器程序，各组件的包由目标机按清单下载）和本机系统对应的 `moox-cli`。版本以发布页的最新版本为准（下面用 `VER`）。
+### 推荐方式：已装 `moox-skill` 时直接自举（无需手动下载 `moox-bundle`）
+
+如果用户已经按 [`cli-bootstrap.md`](cli-bootstrap.md) 安装了轻量独立包 `moox-skill_<VER>`，在**任意目录**加载自举脚本即可直接进入第 2 节：
+
+```bash
+source "<SKILL_DIR>/find_bin.sh"   # 自动按当前系统与架构从 CNB/GitHub 拉取并校验 moox-cli
+"$MOOX_CLI" --version
+```
+
+- `config init` 默认把 `moox.toml` 与加密 `moox.secrets.toml` 写入本机全局目录 **`~/.config/moox/`**，后续在电脑任意目录调用 `"$MOOX_CLI"`（以及以后升级版本）都能自动找到配置，无需搬移文件；
+- 运行 `setup install`、`setup deploy`、`setup init` 或 `setup start-space` 时，若当前目录没有 `moox-bundle.json` 且不是源码仓库，正式版 `moox-cli` 会自动从 CNB/GitHub 下载并按 `SHA256SUMS` 校验同版本的 `moox-bundle_<VER>_linux_amd64.tar.gz`，缓存到系统缓存目录（macOS `~/Library/Caches/moox/bundles/<VER>`、Linux `~/.cache/moox/bundles/<VER>`）；目标云服务器再按清单并行下载各组件包。
+
+### 可选方式：手工下载部署产物包（离线环境或独立工作目录）
+
+在离线环境或希望将产物包与配置放在独立目录时，可手工下载两样东西：部署产物包（仓库文件快照和附件清单，不含服务器程序，各组件的包由目标机按清单下载）和本机系统对应的 `moox-cli`。版本以发布页的最新版本为准（下面用 `VER`）。
 
 | 文件 | 说明 |
 | --- | --- |
-| `moox-bundle_${VER}_linux_amd64.tar.gz` | 部署产物包：仓库文件快照和附件清单，约 12MB，不含服务器程序 |
+| `moox-skill_${VER}.tar.gz` / `moox-skill_${VER}.zip` | 轻量独立 Skill 包（**推荐唯一入口**：纯文档与自举脚本，不含二进制；解压到 Agent 技能目录后，首次加载 `find_bin` 自动拉取对应平台 `moox-cli`，`setup install` 自动按需拉取缓存 `moox-bundle`，见 [`cli-bootstrap.md`](cli-bootstrap.md)） |
+| `moox-bundle_${VER}_linux_amd64.tar.gz` | 部署产物包：仓库文件快照和附件清单，约 12MB，不含服务器程序（正式版 `moox-cli` 会自动按需拉取缓存；离线场景可手工下载后传 `--source-dir`） |
 | `moox-<组件>_${VER}_linux_amd64.tar.gz` | 每个组件一个包，目标机自己并行下载，不用手工下载 |
 | `moox-cli_${VER}_darwin_arm64.tar.gz` / `darwin_amd64` / `linux_amd64` / `linux_arm64` / `windows_amd64.zip` | 本机命令行 |
-| `moox-skill_${VER}.tar.gz` / `moox-skill_${VER}.zip` | 轻量独立 Skill 包（纯文档与自举脚本，不含二进制；仅做日常管理/数据查询/写因子策略而无需部署服务器时，直接从 CNB 下载它解压到 Agent 技能目录即可，首次加载 `find_bin` 自动从 CNB 拉取对应平台 `moox-cli`，见 [`cli-bootstrap.md`](cli-bootstrap.md)；首次安装部署服务器仍下上面的 `moox-bundle`） |
 | `SHA256SUMS` | 校验和 |
 
 下载地址由上面测速选出的 `SRC` 决定：
@@ -127,14 +141,12 @@ source ./skills/moox/find_bin.sh
 ```
 
 - 如果未手动把当前平台的 `moox-cli` 解压到 `moox-${VER}/bin/moox-cli`，或要在多台不同架构的机器/WSL/容器间共用目录，直接执行 `source ./skills/moox/find_bin.sh`（见 [`cli-bootstrap.md`](cli-bootstrap.md)）：它按当前平台下载并保存带后缀的 `moox-cli-<os>-<arch>`，此时将下文所有 `./bin/moox-cli` 统一替换为 `"$MOOX_CLI"`。
-
-之后**所有命令都在 `moox-${VER}` 目录里执行**：`moox.toml` 与 `moox.secrets.toml` 写在这里，目标机按产物包清单自己下载组件包（每个组件一个包），测速选源，每台最多 4 条连接，校验 SHA256；都下载不了时由这台电脑下载再推送。
-产物包里有 `moox-bundle.json`，CLI 据此识别产物包，不需要 git、Go、Docker 或 Node。
+- 无论采用自动拉取还是手工解压，都无需 git、Go、Docker 或 Node；目标机按清单自行并行下载组件包（最多 4 条连接，校验 SHA-256），都下载不了时由本机代下推送。
 
 ## 2. 生成配置（用户在自己的浏览器里填写）
 
 ```bash
-./bin/moox-cli config init
+"$MOOX_CLI" config init
 ```
 
 命令在本机起一个一次性页面并打开系统浏览器。页面先显示欢迎屏，用户点「开始设置」后按页面分步填写：
@@ -144,13 +156,13 @@ source ./skills/moox/find_bin.sh
 3. **免密登录**：页面在本机生成 MooX 专用密钥 `~/.ssh/moox_ed25519`，逐台确认主机指纹，用户输入一次 SSH 密码装上公钥（密码不保存），
    密码或用户名填错时，页面直接让用户重新填写用户名和密码；也可以按页面给出的 `ssh-copy-id` 命令自己在终端执行；因子机在免密开通后自动做环境检测；
 4. 管理员账号（管理台登录用）；
-5. 确认后写出两份文件：明文的 `moox.toml`（主机、部署和部署参数，没有秘密）与加密的 `moox.secrets.toml`（仅含管理员与腾讯云密钥；解密密钥在系统钥匙串）。
+5. 确认后默认在 **`~/.config/moox/`**（权限 `0700`）写出两份文件（权限 `0600`）：明文的 `moox.toml`（主机、部署和部署参数，没有秘密）与加密的 `moox.secrets.toml`（仅含管理员与腾讯云密钥；解密密钥在系统钥匙串）。后续任何目录下运行 `"$MOOX_CLI"` 都会自动找到它们（查看当前生效路径用 `"$MOOX_CLI" config path`；如需写到其他路径可传 `--output <路径>`）。
 
 规则：
 
 - 命令结束后立即告诉用户：配置已保存，页面可以关，之后不用重填。
 - Agent **不打开、不填写、不读取**这个页面和 `moox.secrets.toml`；页面地址没能自动打开时，把命令打印的地址原样转给用户。`moox.toml` 是明文拓扑，可以直接看和改。
-- 之后看配置用 `./bin/moox-cli config get`，改单个值用 `config set`（见 [`config-access.md`](config-access.md)）；`moox.toml` 也可以直接编辑。秘密值由用户自己跑 `config set --file ./moox.secrets.toml <表.键> --yes`（终端提示输入、不回显），Agent 不代填。
+- 之后看配置用 `"$MOOX_CLI" config get`，看秘密用 `"$MOOX_CLI" config get --secrets`，改单个值用 `config set`（见 [`config-access.md`](config-access.md)）；`moox.toml` 也可以直接编辑。秘密值由用户自己跑 `config set --secrets <表.键> --yes`（终端提示输入、不回显），Agent 不代填。
 - 交易所密钥与告警通知渠道都不在配置文件里填写，安装完成后把 `setup install` / `setup init` 输出的 `console` 入口地址交给用户在管理台页面录入：
   - **交易所密钥**（`https://<管理台地址>:9527/#/settings/secrets`）：在「系统设置 › 密钥管理」新增，类别选“交易所”，填交易所（`binance` / `okx`）、环境（生产 / 测试网）、是否只读与 OKX 口令。录入后可在页面点「测试连接」或运行 `moox-cli trade inspect-credential --exchange <交易所> --environment <环境> --credential-secret-id <密钥 ID>` 检测（只读密钥不检测）；输出里有阻断项就告诉用户原因，`检测没有完成` 是交易所接口暂时不可用，稍后重试。
   - **币安只读 Key**（可选）：Collector 的下架检测用它读币安现货下架计划，按属性自动匹配任一把启用的币安生产环境只读密钥（类别“交易所”、厂商 `binance`、环境“生产”、勾选“只读”，不依赖固定 ID）。不配也能装完：Monitor 只报一条 warning“下架检测缺少币安只读 Key”，不挡 `setup verify`；缺 Key 期间现货下架只能手工登记（`moox-cli collector delist register`，默认只预览、`--yes` 才执行，或管理台“交易管理 › 下架名单”页的“手工登记下架”；登记后到下架前 24 小时自动卖出实盘持仓，`--yes` 前先向用户确认标的和下架时间；演练用 `--paper-only`）。之后在管理台「系统设置 › 密钥管理」补建或启用，下一轮轮询即自动恢复。
@@ -234,9 +246,9 @@ source ./skills/moox/find_bin.sh
 
 | 留下的东西 | 位置 | 怎么清 |
 | --- | --- | --- |
-| 安装目录：`moox-cli`、产物包快照、`moox.toml`、`moox.secrets.toml`、`moox.backup` | 第 1 节解压出的 `moox-${VER}` 目录，以及同级下载的 `*.tar.gz`、`SHA256SUMS` | 删掉整个目录和下载的压缩包。`moox.secrets.toml` 与 `moox.backup` 里是加密的云账号、交易所等密钥，删掉后无法再恢复 |
+| 配置文件与备份：`moox.toml`、`moox.secrets.toml`、`moox.backup` | 默认在 `~/.config/moox/`（可用 `"$MOOX_CLI" config path` 查看；如手工放在自定义目录或 `moox-${VER}/` 目录下则在该目录） | 删除对应文件（`moox.secrets.toml` 与 `moox.backup` 里是加密的云账号、交易所等密钥，删掉后无法再恢复）；若曾手工下载解压 `moox-${VER}` 目录与压缩包也一并删除 |
 | 解密上面两个文件的密钥 | macOS 钥匙串里服务名 `MooX`、条目名 `moox.toml 加密密钥`；没有钥匙串时是 `~/.config/moox/config.key` | macOS：`security delete-generic-password -s MooX -a "moox.toml 加密密钥"`；文件形式直接删 `~/.config/moox/config.key`，`~/.config/moox` 空了就一起删 |
-| `moox-cli` 的下载缓存（云函数程序，以及目标机下载不了时由这台电脑代下的组件包，可能有几百 MB） | macOS `~/Library/Caches/moox`；Linux `~/.cache/moox`（或 `$XDG_CACHE_HOME/moox`） | 直接删掉整个目录 |
+| `moox-cli` 的下载与产物包缓存（自动缓存的 `bundles/<VER>`、云函数程序与代下组件包，可能有几百 MB） | macOS `~/Library/Caches/moox`；Linux `~/.cache/moox`（或 `$XDG_CACHE_HOME/moox`） | 直接删掉整个目录 |
 | 管理台根证书缓存目录 | `~/.moox`（卸载已删掉当前控制机的证书文件，目录还在；装过多套时可能还有别的控制机的证书） | 删掉 `~/.moox` |
 | 系统信任的管理台根证书（证书名 `MooX Private CA`；每次重装控制机都会生成新的，可能有好几张） | macOS 系统钥匙串；Debian/Ubuntu `/usr/local/share/ca-certificates/moox-*.crt`；RHEL 系 `/etc/pki/ca-trust/source/anchors/moox-*.crt`；Windows 当前用户的“受信任的根证书” | macOS：`security find-certificate -a -c "MooX Private CA" -Z /Library/Keychains/System.keychain` 列出每张的 `SHA-1 hash`，逐张 `sudo security delete-certificate -Z <SHA-1> /Library/Keychains/System.keychain`；Debian/Ubuntu：`sudo rm /usr/local/share/ca-certificates/moox-*.crt && sudo update-ca-certificates --fresh`；RHEL 系：`sudo rm /etc/pki/ca-trust/source/anchors/moox-*.crt && sudo update-ca-trust`；Windows：在“管理用户证书”的“受信任的根证书颁发机构”里删掉名为 `MooX Private CA` 的证书 |
 | SSH 密钥 | 本机 `~/.ssh/moox_ed25519`（含 `.pub`），各主机 `~/.ssh/authorized_keys` 里它的公钥 | **先**在各主机上删掉 `authorized_keys` 里的这一行（本机密钥删了就登不上去了），再删本机的两个文件 |
@@ -379,27 +391,34 @@ Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certi
 
 要保留线上数据时不卸载，用 `setup install --keep`（先不带 `--yes` 看预检与数据格式比对结果）。
 
-换了电脑时，从原电脑拷过来三样东西：`moox.toml`、`moox.secrets.toml`，以及解密秘密文件的密钥（在原电脑的系统钥匙串里，没有钥匙串的机器在 `~/.config/moox/config.key`）。
+换了电脑时，从原电脑拷过来三样东西：`moox.toml`、`moox.secrets.toml`（默认均在原电脑 `~/.config/moox/`，放到新电脑 `~/.config/moox/` 即可），以及解密秘密文件的密钥（在原电脑的系统钥匙串里，没有钥匙串的机器在 `~/.config/moox/config.key`）。
 系统不再把配置备份到管理台；原电脑已经找不回这两份文件时，只能用 `config init` 重新生成，再按“装过时：先跑预检，再问用户保留还是覆盖”处理。如实告诉用户：
 
 - `setup validate`、`setup status`、`setup logs`、`setup firewall` 这类只靠 SSH、云密钥的命令，拷过来就能用（SSH 密钥路径要重新核对）。
 - 经网关调用的命令（`doctor`、`collector`、`factor`、`trade` 等）和其余主机的 `setup deploy` 要这台电脑有操作员身份。新电脑上只需执行一步（先问用户）：
-  1. `"$MOOX_CLI" setup operator --register`：在这台电脑生成 `moox-cli` 的签名私钥，经 SSH 把公钥登记到控制机，并同步取回与校验控制机根证书（写入 `~/.config/moox/gateway-bootstrap.json` 与 `moox-ca.crt`，无需下载 `moox-bundle` 重部署控制机即可直接访问直达主机与经控制机中转的只出站因子机/归档机）。它**替换**原来登记的公钥，原来那台电脑随即不能再用，两台电脑不能同时用。约 10 秒后各主机网关生效。
-  2. 仅当新电脑后续还要执行组件重新部署或升级时，再下载对应版本的 `moox-bundle` 运行 `setup deploy` / `setup install --keep`。
+  1. `"$MOOX_CLI" setup operator --register`：在这台电脑生成 `moox-cli` 的签名私钥，经 SSH 把公钥登记到控制机，并同步取回与校验控制机根证书（写入 `~/.config/moox/gateway-bootstrap.json` 与 `moox-ca.crt`，无需手工下载 `moox-bundle` 即可直接访问直达主机与经控制机中转的只出站因子机/归档机）。它**替换**原来登记的公钥，原来那台电脑随即不能再用，两台电脑不能同时用。约 10 秒后各主机网关生效。
+  2. 新电脑后续需要组件重新部署或升级时，直接运行 `"$MOOX_CLI" setup deploy` / `setup install --keep`，正式版 CLI 会自动按需拉取并缓存同版本 `moox-bundle`。
 - 这一步和 `setup status` 都要先解开 `moox.secrets.toml`：没带解密密钥会报“这台电脑上没有解密秘密文件的密钥”，把原电脑的密钥带过来即可，不要重新生成密钥覆盖。
 - 身份目录（默认 `~/.config/moox`）的路径里不能有符号链接：报 `private material directory must be physical` 时按提示设置环境变量 `export MOOX_OPERATOR_DIR=<实际物理路径>`（或传 `--operator-dir <实际物理路径>`，所有网关命令与 `setup` 子命令均识别该环境变量与标志）。
 - 不要手动拷贝、读取或删除 `~/.config/moox` 下的身份文件；遇到 `operator_trust_failed` 需要清理旧根证书记录时，由用户自行在终端执行报错给出的命令。
 
 ## 升级到新版本
 
-下载新版本的产物包与 CLI（同一版本），把原来的 `moox.toml` 和 `moox.secrets.toml` 放进新目录，然后运行 `setup install` 预检并按数据格式比对结果决定保留数据（`--keep`）还是全部覆盖（`--wipe`）：
+### 推荐方式（已装 `moox-skill` + 全局 `~/.config/moox/` 配置）
+
+1. 按 [`cli-bootstrap.md`](cli-bootstrap.md) 更新 `moox-skill` 到新版本（或临时设置 `MOOX_CLI_VERSION=v<新版本>` 后 `source "<SKILL_DIR>/find_bin.sh"`），自举脚本自动下载新版本 `moox-cli`；
+2. 配置文件始终保存在 `~/.config/moox/`，**无需搬移或拷贝任何配置文件**；直接运行预检与更新（新版本 `moox-cli` 自动按需拉取并校验同版本 `moox-bundle` 到系统缓存）：
 
 ```bash
-./bin/moox-cli setup validate                     # 看各主机现在的版本、组件与数据格式
-./bin/moox-cli setup install                      # 预检：把数据格式比对、--keep 与 --wipe 两个选项给用户确认
-./bin/moox-cli setup install --keep --yes         # 格式兼容、用户选择保留数据时执行（不要求 --space-id）
-./bin/moox-cli setup verify --space-id <空间>
+"$MOOX_CLI" setup validate                        # 看各主机现在的版本、组件与数据格式
+"$MOOX_CLI" setup install                         # 预检：自动缓存新版 moox-bundle，把数据格式比对、--keep 与 --wipe 给用户确认
+"$MOOX_CLI" setup install --keep --yes            # 格式兼容、用户选择保留数据时执行（不要求 --space-id）
+"$MOOX_CLI" setup verify --space-id <空间>
 ```
+
+### 离线/手工目录方式
+
+若使用独立工作目录管理旧配置，可下载新版本的 `moox-bundle` 与同版本 `moox-cli`，在任意目录传 `--file <旧 moox.toml 路径> --source-dir <新 moox-<VER> 目录>`（或将 `moox.toml` 与 `moox.secrets.toml` 拷入新目录），再按上面步骤预检并执行。
 
 - 数据格式变化或未知时，`--keep` 会被拒绝并列出具体组件；让用户确认后改用 `./bin/moox-cli setup install --space-id <空间> --wipe <预检里的 wipe.digest> --yes`（清空前自动备份密钥与告警渠道，装完自动覆盖导入）。
 - 只想更新一台主机时用 `setup deploy --host <主机>`（控制机先；始终按保留数据预检，格式变化会拒绝并提示走全部覆盖）。

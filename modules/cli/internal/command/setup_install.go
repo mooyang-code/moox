@@ -278,7 +278,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 				return err
 			}
 			defer clearSetupSecrets(snapshot)
-			if err := options.source.resolve(); err != nil {
+			if err := options.source.resolve(cmd.Context(), cmd.ErrOrStderr()); err != nil {
 				return err
 			}
 			cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), options.source.operatorDir))

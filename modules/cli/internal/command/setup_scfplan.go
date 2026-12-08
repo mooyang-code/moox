@@ -150,7 +150,17 @@ func (a adminSCFPlanPackages) Latest(ctx context.Context, name string) (*collect
 }
 
 func (a adminSCFPlanPackages) Upload(ctx context.Context, packageName, version string) (string, error) {
-	result, err := packageCollectorFunction(ctx, collectorPackageOptions{CollectorRoot: a.collectorRoot, Version: version})
+	tmpDir, err := os.MkdirTemp("", "moox-scf-plan-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmpDir)
+	outPath := filepath.Join(tmpDir, fmt.Sprintf("collector-scf-%s.zip", defaultFlag(strings.TrimSpace(version), "dev")))
+	result, err := packageCollectorFunction(ctx, collectorPackageOptions{
+		CollectorRoot: a.collectorRoot,
+		Version:       version,
+		Out:           outPath,
+	})
 	if err != nil {
 		return "", err
 	}

@@ -24,7 +24,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const defaultSetupFile = "./moox.toml"
+// defaultSetupFile 为空表示未显式传 --file，运行时按「$MOOX_CONFIG > ./moox.toml > ~/.config/moox/moox.toml」自动解析。
+const defaultSetupFile = ""
+
+// resolveSetupFile 解析 moox.toml 路径：显式参数 > $MOOX_CONFIG > ./moox.toml > ~/.config/moox/moox.toml。
+func resolveSetupFile(explicit string) (string, error) {
+	return topology.ResolveConfigPath(explicit)
+}
 
 // setupSnapshot 是 setup 命令读到的两份配置：Manifest 是明文的 moox.toml，Secrets 是解开的 moox.secrets.toml。
 type setupSnapshot struct {
@@ -269,7 +275,11 @@ func fillSetupDep[T any](field *T, fallback T) {
 
 // loadSetupSnapshot 读 moox.toml 与同目录的 moox.secrets.toml。
 func loadSetupSnapshot(path string) (*setupSnapshot, error) {
-	cfg, err := topology.Load(path)
+	resolved, err := resolveSetupFile(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := topology.Load(resolved)
 	if err != nil {
 		return nil, err
 	}

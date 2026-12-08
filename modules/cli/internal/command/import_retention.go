@@ -20,7 +20,11 @@ import (
 
 // loadImportRetention 读取 moox.toml 解析目标数据集（空间 × 频率）的保留期；读不到配置时 ok 为 false（不影响导入）。
 var loadImportRetention = func(manifestPath, space, freq string) (storagepolicy.Period, bool) {
-	cfg, err := topology.Load(defaultFlag(manifestPath, defaultSetupFile))
+	resolved, err := resolveSetupFile(manifestPath)
+	if err != nil {
+		return storagepolicy.Period{}, false
+	}
+	cfg, err := topology.Load(resolved)
 	if err != nil {
 		return storagepolicy.Period{}, false
 	}

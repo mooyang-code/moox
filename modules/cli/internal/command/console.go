@@ -54,7 +54,11 @@ func resolveConsolePage(file, page string) (consolePageSpec, string, error) {
 	if !found {
 		return consolePageSpec{}, "", fmt.Errorf("未知管理台页面 %q（可选：%s）", page, consolePageNames())
 	}
-	cfg, err := topology.Load(defaultFlag(file, defaultSetupFile))
+	resolved, err := resolveSetupFile(file)
+	if err != nil {
+		return consolePageSpec{}, "", err
+	}
+	cfg, err := topology.Load(resolved)
 	if err != nil {
 		return consolePageSpec{}, "", err
 	}

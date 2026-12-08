@@ -33,7 +33,7 @@ var rootCmd = &cobra.Command{
 	Short: "moox-cli 是 MooX 量化系统的命令行工具",
 	Long: `moox-cli 是 MooX 量化系统的命令行工具：管理台上的操作和各模块的主要操作都有对应的命令，Agent 通过 moox skill 使用它们。
 
-所有命令默认读取当前目录的 moox.toml（--file 指定），经里面登记的 SSH 配置连接各台主机，不需要手工建隧道或设置环境变量。
+所有命令默认按「--file > $MOOX_CONFIG > 当前目录 ./moox.toml > 全局 ~/.config/moox/moox.toml」自动查找配置文件，经里面登记的 SSH 配置连接各台主机，不需要手工建隧道或切换工作目录。
 写操作里的破坏性命令（删除、重启、改防火墙、切换线上版本等）默认只预览，确认后加 --yes 才执行。
 没有专用命令的接口用 gateway call；gateway methods 列出可调用的方法。`,
 	PersistentPreRun: func(cmd *cobra.Command, _ []string) {

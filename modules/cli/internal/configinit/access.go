@@ -47,7 +47,7 @@ func secretSectionHint(path, target string) string {
 	}
 	switch strings.SplitN(target, ".", 2)[0] {
 	case "admin", "tencent_cloud":
-		return "；它在同目录的 " + topology.SecretsFileName + " 里，加 --file " + topology.SecretsPathFor(path)
+		return "；它在同目录的 " + topology.SecretsFileName + " 里，加 --secrets 或加 --file " + topology.SecretsPathFor(path)
 	}
 	return ""
 }

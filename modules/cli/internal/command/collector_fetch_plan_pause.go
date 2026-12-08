@@ -44,7 +44,7 @@ var collectorFetchPlanPauseCmd = &cobra.Command{
 }
 
 func init() {
-	collectorFetchPlanPauseCmd.Flags().StringVar(&fetchPlanPauseFlags.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	collectorFetchPlanPauseCmd.Flags().StringVar(&fetchPlanPauseFlags.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	collectorFetchPlanPauseCmd.Flags().StringVar(&fetchPlanPauseFlags.SpaceID, "space-id", "", "空间 ID（必填）")
 	collectorFetchPlanPauseCmd.Flags().BoolVar(&fetchPlanPauseYes, "yes", false, "确认暂停；不加只预览")
 	collectorFetchPlanPauseCmd.Flags().DurationVar(&fetchPlanPauseFlags.Wait, "wait", 5*time.Minute, "等待云端确认定时器全部停用的最长时间；0 表示只保存开关不等待")
