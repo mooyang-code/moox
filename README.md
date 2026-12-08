@@ -24,7 +24,7 @@ MooX 是自托管的分布式量化交易系统，专注于分钟级及以上周
 - **高性能**：当期数据收齐即触发下游计算，无需等待截止时间；因子机在本地维护列式滑动窗口，实时周期仅同步增量数据。1 分钟周期下对 522 个标的（回看 400 根 K 线、3 个因子）从 K 线收盘到策略落库端到端耗时 p95 为 1.90 秒；存储引擎同步落盘写入约 3 万行/秒（见[性能基准](#性能基准)）。
 - **零依赖与分布式部署**：存储引擎、事件总线、日志中心与 Web 管理台全部内嵌于独立 Go 可执行文件，无需安装 Docker、外部数据库或 Python / Node.js 环境，裸 Linux 主机直接运行；各模块仅经 RPC 与事件交互，可按网络与算力边界拆机部署（交易机在境外直连交易所、因子机用本地 Linux 仅做出站连接、股票行情由云函数分片拉取）。
 - **自愈与可观测**：服务由 systemd 托管自动拉起，行情缺口自动巡检补采，因子按连续水位从断点自动补算；内置监控告警与自研日志中心，跨主机、跨组件的请求与事件按同一链路号串联检索。
-- **AI 友好**：多机部署、升级、日常运维均由 `moox-cli` 完成，默认输出 JSON，破坏性操作默认仅预览（加 `--yes` 才执行），敏感配置默认脱敏；发布包内置 `skills/moox`，可直接交由 Claude Code、Codex 等 Agent 执行部署、数据与日志查询、因子策略编写及告警排查。
+- **AI 友好**：多机部署、升级与日常运维均由 `moox-cli` 完成，默认输出 JSON，破坏性操作默认仅预览（加 `--yes` 才执行），敏感配置默认脱敏；提供约 300 KB 的独立跨平台 `moox-skill` 安装包（内置多平台 CLI 自举脚本），安装一次即可交由 Claude Code、Codex 等 Agent 在任意目录完成首次部署、数据与日志查询、因子策略编写、告警排查与版本升级。
 
 **模块组成**
 
@@ -67,28 +67,31 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
 
 ### 安装
 
-发布包内置 `skills/moox` 运维技能与预编译组件包。将以下提示词发送给支持命令执行的编码 Agent（如 Claude Code、Codex），可按 [安装与初始化](skills/moox/references/install.md) 完成配置录入、多机部署与初始化：
+只需两步——先安装轻量级独立 `moox-skill`（约 300 KB，纯文档与跨平台自举脚本），再直接让支持命令执行的编码 Agent（如 Claude Code、Codex）通过该 Skill 完成整套系统的配置、多机部署与初始化（详细步骤见 [多平台 CLI 自举](skills/moox/references/cli-bootstrap.md) 与 [安装与初始化](skills/moox/references/install.md)）：
+
+**第一步：安装 `moox-skill`**（发给 Agent 一句话即可）
 
 ```text
-请帮我安装并部署 MooX 量化系统：
-1. 从 https://github.com/mooyang-code/moox/releases （国内网络用 https://cnb.cool/mooyang-code/moox/-/releases ）
-   下载最新版本的 moox-bundle_<版本>_linux_amd64.tar.gz、适合我这台电脑的 moox-cli_<版本>_<系统>_<架构>.tar.gz 和 SHA256SUMS，校验后解压：
-   产物包解压出 moox-<版本>/ 目录，把 moox-cli 放进 moox-<版本>/bin/。之后所有命令都在 moox-<版本>/ 目录里执行。
-2. 把 moox-<版本>/skills/moox 安装成你的 skill（Claude Code：复制或软链到 ~/.claude/skills/moox），然后读取其中的 SKILL.md，按 references/install.md 执行。
-3. 运行 ./bin/moox-cli config init，让我在自己的浏览器里填写云账号密钥、服务器 IP、开通 SSH 免密登录、设置管理员和告警。
-   你不要打开、填写或读取这个页面和生成的 moox.toml。
-4. 我填完后，问我要启动哪个空间，按 skill 运行 setup install 完成部署、初始化、启动和验收，最后告诉我管理台地址和还需要我做的事。
+请从 https://cnb.cool/mooyang-code/moox/-/releases （海外网络用 https://github.com/mooyang-code/moox/releases ）下载最新版本的 moox-skill_<版本>.tar.gz（Windows 为 .zip）与 SHA256SUMS，校验后解压安装为你的 skill（例如 ~/.claude/skills/moox）。
+```
+
+**第二步：通过 `moox` skill 部署 MooX 系统**
+
+```text
+请使用 moox skill 帮我安装并部署 MooX 量化系统：
+1. 加载 skill 的跨平台自举脚本自动下载匹配本机架构的 moox-cli，然后运行 config init 弹出本机页面，让我在自己的浏览器里填写腾讯云密钥、服务器 IP、开通 SSH 免密登录并设置管理员账号（你不要打开、填写或读取页面和加密的 moox.secrets.toml）。
+2. 我填完后问我要启动哪个市场空间，再按 skill 运行 setup install 完成部署、初始化、启动与验收，最后告诉我管理台地址以及需要我到管理台填写交易所密钥和告警通知渠道的入口。
 所有写操作先给我预览，删除、清空、重置等操作必须等我确认。
 ```
 
-部署完成后通过浏览器访问 `https://<管理台地址>:9527`。首次部署（含配置填写）约需 30 分钟；启动股票空间需等待首次历史回填（最长约 1 小时）；加密货币空间部署完成后即开始实时入库，历史数据在后台回填，回填完成前因子不计算、策略不发单。
-
-组件发布包与轻量独立 Skill 包（`moox-skill_<版本>.tar.gz` / `.zip`）同时托管在 CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`）与 GitHub Releases（版本号为三段式 `vX.Y.Z`，附 `SHA256SUMS`）。部署时各目标主机按产物包清单测速选源、最多 4 路并行下载并校验 SHA-256；目标机无法直连下载源时自动由操作本机代下后推送。若仅需在日常电脑上通过 Agent 管理已有集群、查询行情/日志或编写因子与策略 DSL，可直接从 CNB 下载轻量 `moox-skill_<版本>` 包解压到 `~/.claude/skills/`，首次加载 `find_bin.sh` / `find_bin.ps1` 时会自动优先从 CNB 拉取匹配当前平台的 `moox-cli`（详见 [多平台 CLI 自举](skills/moox/references/cli-bootstrap.md)）。
+- **全自动自举与全局配置**：`config init` 默认将明文拓扑 `moox.toml` 与加密 `moox.secrets.toml` 保存在本机全局目录 `~/.config/moox/`，之后在电脑任意目录下唤醒 `moox` skill 均可直接连接服务端（查看路径用 `moox-cli config path`）。执行 `setup install` / `setup deploy` 时，正式版 `moox-cli` 会按版本号自动从 CNB/GitHub 下载、按 `SHA256SUMS` 校验并缓存同版本 `moox-bundle_<版本>_linux_amd64.tar.gz`，各目标云服务器再按清单测速选源、最多 4 路并行下载组件包（目标机不通时由操作本机代下推送），全程无需手工下载解压其他压缩包。
+- **部署耗时与入口**：部署完成后通过浏览器访问 `https://<管理台地址>:9527`（终端执行 `moox-cli setup trust-browser` 让浏览器信任内部根证书）。首次部署（含配置填写）约需 30 分钟；启动股票空间需等待首次历史回填（最长约 1 小时）；加密货币空间部署完成后即开始实时入库，历史数据在后台回填，回填完成前因子不计算、策略不发单。
+- **发布托管**：独立 Skill 包（`moox-skill_<版本>.tar.gz` / `.zip`）、五平台 `moox-cli`、部署产物包 `moox-bundle` 与各组件包同时托管在 CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`）与 GitHub Releases（三段式版本号 `vX.Y.Z`，附 `SHA256SUMS`）。离线环境也可手工下载 `moox-bundle` 后通过 `--source-dir` 执行。
 
 ### 升级与卸载
 
-- **升级**：下载新版本产物包与 CLI，将原有 `moox.toml`、`moox.secrets.toml` 放入新版本目录，运行 `moox-cli setup install` 预检。数据格式兼容时执行 `setup install --keep --yes` 保留数据更新（`setup deploy` 仅重启有变更的组件并等待就绪）；数据格式变更时预检拒绝保留更新，须执行 `setup install --wipe <摘要> --yes`，先自动加密备份全部密钥与告警渠道，再清空重装并导入备份。开了云函数采集时，`--keep` 更新最后会检查云函数代码包，不是这次版本就自动上传，函数随之换成新包；新版本新增的业务空间、数据集与内置采集任务不会随 `--keep` 写入，需要时再运行 `setup init`，它只建不改（详见 [部署与运维](docs/部署与运维.md) 与 [安装与初始化](skills/moox/references/install.md)）。
-- **卸载**：执行 `moox-cli setup wipe`（默认仅预览，确认后执行且不可恢复），自动加密备份密钥与告警渠道后清空 `moox.toml` 所列主机上的全部 MooX 服务与数据；加 `--clean-functions` 同步删除云上采集函数。操作本机上的配置、证书与 SSH 密钥清理步骤见 [安装与初始化](skills/moox/references/install.md)。
+- **升级**：更新 `moox-skill` 到新版本后，直接让 Agent 运行 `moox-cli setup install` 预检即可——配置文件始终保存在 `~/.config/moox/` 无需搬移，自举脚本与 CLI 会自动下载校验新版本的 `moox-cli` 与 `moox-bundle`。数据格式兼容时执行 `setup install --keep --yes` 保留数据更新（`setup deploy` 仅重启有变更的组件并等待就绪）；数据格式变更时预检拒绝保留更新，须执行 `setup install --wipe <摘要> --yes`，先自动加密备份全部密钥与告警渠道，再清空重装并导入备份。开了云函数采集时，`--keep` 更新最后会检查云函数代码包，不是这次版本就自动上传，函数随之换成新包；新版本新增的业务空间、数据集与内置采集任务不会随 `--keep` 写入，需要时再运行 `setup init`，它只建不改（详见 [部署与运维](docs/部署与运维.md) 与 [安装与初始化](skills/moox/references/install.md)）。
+- **卸载**：执行 `moox-cli setup wipe`（默认仅预览，确认后执行且不可恢复），自动加密备份密钥与告警渠道后清空 `moox.toml` 所列主机上的全部 MooX 服务与数据；加 `--clean-functions` 同步删除云上采集函数。操作本机上的配置、缓存、证书与 SSH 密钥清理步骤见 [安装与初始化](skills/moox/references/install.md)。
 
 ---
 
