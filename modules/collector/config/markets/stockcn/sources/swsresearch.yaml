@@ -1,7 +1,7 @@
 provider:
   id: swsresearch
   market: stockcn
-  # 只提供日线的附加字段（申万行业），不取 K 线、不进路由配置。一次函数调用只下载一次行业分类文件（约 1.1MB）。
+  # 只提供日线的附加字段（申万行业），不取 K 线、不进路由配置。行业分类文件（约 1.1MB）下载成功后在函数实例内缓存 1 小时供各批次复用；没拿到响应时最多尝试 3 次。
   enabled_feeds: []
   hosts: [www.swsresearch.com]
   rate_limit:

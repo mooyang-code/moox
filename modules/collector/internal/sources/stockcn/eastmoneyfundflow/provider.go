@@ -8,7 +8,6 @@ package eastmoneyfundflow
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -16,7 +15,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -39,38 +37,17 @@ const (
 
 const minColumns = 11
 
-const (
-	// cacheTTL 要短：盘中取到的当日数值还不是终值，不能长期复用。
-	cacheTTL = 10 * time.Minute
-	// maxAttempts 与取数客户端的熔断次数一致，再多也会被熔断拒绝。
-	maxAttempts       = 3
-	defaultRetryDelay = 2 * time.Second
-)
+// cacheTTL 要短：盘中取到的当日数值还不是终值，不能长期复用。
+const cacheTTL = 10 * time.Minute
 
-// Cache 在同一进程的多个批次之间复用取成功的大盘资金流；失败不缓存。
-type Cache struct {
-	mu        sync.Mutex
-	data      *snapshot
-	fetchedAt time.Time
-}
+// Cache 在多个批次之间复用取成功的大盘资金流。
+type Cache = commonsrc.BatchCache[*snapshot]
+
+// NewCache 构造一份空缓存。
+func NewCache() *Cache { return commonsrc.NewBatchCache[*snapshot](cacheTTL) }
 
 // sharedCache 给访问默认地址的实例共用（函数实例热启动期间一直有效）。
-var sharedCache = &Cache{}
-
-func (c *Cache) load() *snapshot {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.data == nil || time.Since(c.fetchedAt) > cacheTTL {
-		return nil
-	}
-	return c.data
-}
-
-func (c *Cache) store(data *snapshot) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.data, c.fetchedAt = data, time.Now()
-}
+var sharedCache = NewCache()
 
 type columnSpec struct {
 	index int
@@ -125,10 +102,10 @@ func New(cfg Config) *Provider {
 		}
 	}
 	if cfg.Cache == nil {
-		cfg.Cache = &Cache{}
+		cfg.Cache = NewCache()
 	}
 	if cfg.RetryDelay <= 0 {
-		cfg.RetryDelay = defaultRetryDelay
+		cfg.RetryDelay = commonsrc.DefaultRetryDelay
 	}
 	fallback := marketdata.RateLimitPolicy{RequestsPerSecond: 1, Burst: 1, MaxConcurrent: 1, Cooldown: time.Second, RequestTimeout: 10 * time.Second}
 	client := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 2<<20).WithHeaders(commonsrc.EastMoneyHeaders())
@@ -212,31 +189,13 @@ func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
 	if !commonsrc.AnyFieldSymbol(subjects) {
 		return
 	}
-	if cached := p.cache.load(); cached != nil {
+	if cached, ok := p.cache.Load(); ok {
 		p.data, p.err = cached, nil
 		return
 	}
 	p.data, p.err = p.download(ctx)
 	if p.err == nil {
-		p.cache.store(p.data)
-	}
-}
-
-// get 请求接口；连接被断开、超时这类没拿到响应的失败隔一会儿重试，对方明确回了状态码的不重试。
-func (p *Provider) get(ctx context.Context, rawURL string) ([]byte, error) {
-	for attempt := 1; ; attempt++ {
-		body, err := p.http.Get(ctx, rawURL)
-		if err == nil {
-			return body, nil
-		}
-		if _, answered := marketdata.HTTPStatus(err); answered || errors.Is(err, marketdata.ErrRateLimited) || attempt >= maxAttempts {
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, err
-		case <-time.After(p.retryDelay):
-		}
+		p.cache.Store(p.data)
 	}
 }
 
@@ -249,7 +208,7 @@ func (p *Provider) download(ctx context.Context) (*snapshot, error) {
 		"fields1": {"f1,f2,f3,f7"},
 		"fields2": {"f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65"},
 	}
-	body, err := p.get(ctx, p.baseURL+"/api/qt/stock/fflow/daykline/get?"+query.Encode())
+	body, err := p.http.GetRetry(ctx, p.baseURL+"/api/qt/stock/fflow/daykline/get?"+query.Encode(), p.retryDelay)
 	if err != nil {
 		return nil, fmt.Errorf("取东方财富大盘资金流：%w", err)
 	}
