@@ -37,11 +37,29 @@ type Config struct {
 	BaseURL    string
 	HTTPClient *http.Client
 	RateLimit  marketdata.RateLimitPolicy
+	// Cache 不给时：默认地址共用进程级缓存，自定义地址各用各的。
+	Cache *Cache
+	// RetryDelay 是没拿到响应时重试的间隔，不给时用默认值。
+	RetryDelay time.Duration
 }
 
+// cacheTTL：分类文件很少变动。
+const cacheTTL = time.Hour
+
+// Cache 在多个批次之间复用下载并解析好的行业分类表。
+type Cache = commonsrc.BatchCache[map[string][]change]
+
+// NewCache 构造一份空缓存。
+func NewCache() *Cache { return commonsrc.NewBatchCache[map[string][]change](cacheTTL) }
+
+// sharedCache 给访问默认地址的实例共用（函数实例热启动期间一直有效）。
+var sharedCache = NewCache()
+
 type Provider struct {
-	baseURL string
-	http    *commonsrc.FieldHTTP
+	baseURL    string
+	http       *commonsrc.FieldHTTP
+	cache      *Cache
+	retryDelay time.Duration
 
 	// table 是这一批的行业分类表，由 PrepareBatch 在批次开始时写一次，之后只读（并发的 FetchFields 都在它之后）。
 	// err 是那次下载的错误：留到 FetchFields 判过这只标的本来有没有值之后再报。
@@ -52,12 +70,21 @@ type Provider struct {
 func New(cfg Config) *Provider {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = "https://www.swsresearch.com"
+		if cfg.Cache == nil {
+			cfg.Cache = sharedCache
+		}
+	}
+	if cfg.Cache == nil {
+		cfg.Cache = NewCache()
+	}
+	if cfg.RetryDelay <= 0 {
+		cfg.RetryDelay = commonsrc.DefaultRetryDelay
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = newHTTPClient()
 	}
 	fallback := marketdata.RateLimitPolicy{RequestsPerSecond: 1, Burst: 1, MaxConcurrent: 1, Cooldown: time.Second, RequestTimeout: 20 * time.Second}
-	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 16<<20)}
+	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 16<<20), cache: cfg.Cache, retryDelay: cfg.RetryDelay}
 }
 
 // newHTTPClient 返回校验证书链时带上内嵌中间证书的客户端。
@@ -140,9 +167,13 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	return values, nil
 }
 
-// PrepareBatch 下载这一批用的申万行业分类文件（见 marketdata.BatchFieldSource）：全市场一份，一个批次只下载一次。
+// PrepareBatch 准备这一批用的申万行业分类表（见 marketdata.BatchFieldSource）：全市场一份，缓存里有就不下载。
 func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
 	if !commonsrc.AnyFieldSymbol(subjects) {
+		return
+	}
+	if cached, ok := p.cache.Load(); ok {
+		p.table = cached
 		return
 	}
 	table, err := p.download(ctx)
@@ -153,11 +184,12 @@ func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
 	if table == nil {
 		table = map[string][]change{}
 	}
+	p.cache.Store(table)
 	p.table = table
 }
 
 func (p *Provider) download(ctx context.Context) (map[string][]change, error) {
-	body, err := p.http.Get(ctx, p.baseURL+"/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls")
+	body, err := p.http.GetRetry(ctx, p.baseURL+"/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls", p.retryDelay)
 	if err != nil {
 		return nil, fmt.Errorf("下载申万行业分类文件：%w", err)
 	}
