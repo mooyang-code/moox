@@ -215,8 +215,11 @@ func (t *BackfillTrigger) OnBackfilled(ctx context.Context, spaceID, eventID str
 		if err != nil {
 			return err
 		}
-		// 手动放行后仍在途的分块、事后重试的分块（记录已结束）照常处理。
-		if found && seed.Active() {
+		// 补齐进行中、以及正常结束前确认的分块都由整段的合成作业处理；手动放行后仍在途的分块、
+		// 结束之后才确认的分块（事后重试）照常处理。
+		finishedBefore := seed.Status == store.SeedDone && seed.FinishedAt != nil &&
+			payload.GetConfirmedAt() > 0 && payload.GetConfirmedAt() <= seed.FinishedAt.UnixMilli()
+		if found && (seed.Active() || finishedBefore) {
 			return nil
 		}
 	}
