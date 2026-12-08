@@ -217,8 +217,10 @@ CREATE TABLE IF NOT EXISTS t_collector_source_absences (
 CREATE INDEX IF NOT EXISTS idx_t_collector_source_absences_to
 ON t_collector_source_absences (c_space_id, c_dataset_id, c_to);
 
--- 数据集首次接入时的历史补齐：补齐期间读这个数据集的因子不计算、策略不求值。
--- c_status 取 preparing（还在拼作业）、running、done、skipped（用户手动放行）、failed（拼作业连续失败，已放行下游）；c_job_ids 是补齐作业的 ID（JSON 数组）。
+-- 数据集首次接入时的历史补齐：放行前读这个数据集的因子不计算、策略不求值。
+-- c_status 取 preparing（还在拼作业）、running、done、skipped（用户手动放行）、failed（拼作业连续失败，已放行下游）；c_job_ids 是全部补齐作业的 ID（JSON 数组）。
+-- 补齐分两段：[c_release_from, c_effective_from) 是放行段（c_release_job_ids），补完记 c_released_at 放行下游；
+-- 更早的 [c_target_from, c_release_from) 在放行后延后拼作业，拼完记 c_background_ready。c_release_from 不晚于 c_target_from 时只有一段。
 CREATE TABLE IF NOT EXISTS t_collector_history_seeds (
     c_space_id TEXT NOT NULL,
     c_dataset_id TEXT NOT NULL,
@@ -228,6 +230,11 @@ CREATE TABLE IF NOT EXISTS t_collector_history_seeds (
     c_effective_from INTEGER NOT NULL,
     c_job_ids TEXT NOT NULL DEFAULT '[]',
     c_retried INTEGER NOT NULL DEFAULT 0,
+    c_release_from INTEGER NOT NULL DEFAULT 0,
+    c_release_job_ids TEXT NOT NULL DEFAULT '[]',
+    c_release_retried INTEGER NOT NULL DEFAULT 0,
+    c_released_at INTEGER,
+    c_background_ready INTEGER NOT NULL DEFAULT 0,
     c_note TEXT NOT NULL DEFAULT '',
     c_started_at INTEGER NOT NULL,
     c_finished_at INTEGER,

@@ -196,6 +196,10 @@ type BackfillTrigger struct {
 	SettleAfter time.Duration
 	NewID       func() string
 	Now         func() time.Time
+	// Seeds 非空时，数据集还在补历史期间忽略补齐分块的事件：补完后由 SeedSubmitter 整段合成一次。
+	Seeds interface {
+		HistorySeedOf(ctx context.Context, spaceID, datasetID, frequency string) (store.HistorySeed, bool, error)
+	}
 }
 
 // OnBackfilled 处理一个补采完成事件；0 桶区间直接忽略返回 nil，超过 MaxJobBuckets 时按桶数切分为多作业，
@@ -205,6 +209,16 @@ func (t *BackfillTrigger) OnBackfilled(ctx context.Context, spaceID, eventID str
 	end := time.Unix(payload.GetEnd(), 0).UTC()
 	if !end.After(start) {
 		return nil
+	}
+	if t.Seeds != nil && payload.GetOrigin() == store.BackfillSourceSeed {
+		seed, found, err := t.Seeds.HistorySeedOf(ctx, spaceID, payload.GetDatasetId(), payload.GetFrequency())
+		if err != nil {
+			return err
+		}
+		// 手动放行后仍在途的分块、事后重试的分块（记录已结束）照常处理。
+		if found && seed.Active() {
+			return nil
+		}
 	}
 	tasks, matchErr := t.Index.BackfillTargets(ctx, spaceID, payload.GetDatasetId(), payload.GetFrequency())
 	now := time.Now().UTC()

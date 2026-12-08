@@ -109,7 +109,8 @@ type BackfillStore interface {
 	HistorySeedOf(context.Context, string, string, string) (store.HistorySeed, bool, error)
 	CreateHistorySeed(context.Context, store.HistorySeed) (bool, error)
 	UpdateHistorySeed(context.Context, store.HistorySeed, ...string) (bool, error)
-	RetryHistorySeed(context.Context, string, string, string, []string) (bool, error)
+	RetryHistorySeed(context.Context, string, string, string, []string, bool) (bool, error)
+	MarkHistorySeedReleased(context.Context, string, string, string, time.Time) (bool, error)
 	InFlightChunksByJob(context.Context, []string) (map[string]int, error)
 }
 
@@ -644,7 +645,11 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 	if len(seedJobs) > 0 {
 		// 补历史的作业都是 avoid=auto，共用正在运行的策略算出的避让：窗口内只收尾、不认领。
 		claim := !avoiding(b.jobAvoid(seedJobs[0]))
-		if err := b.tickSeedJobs(ctx, spaceID, seedJobs, seedInFlightByJob, seedInFlight, claim); err != nil {
+		tiers, err := b.seedTiers(ctx, spaceID, seedJobs)
+		if err != nil {
+			return err
+		}
+		if err := b.tickSeedJobs(ctx, spaceID, tiers, seedInFlightByJob, seedInFlight, claim); err != nil {
 			return err
 		}
 	}
@@ -742,98 +747,139 @@ type seedDatasetGroup struct {
 	nextJobIdx int
 }
 
-// tickSeedJobs 按数据集均衡分配补齐名额：始终把空闲名额分给当前在途分块最少、仍有待执行分块的数据集，
-// 并发补齐同一空间的多个数据集（例如币安现货 1m 与合约 1m）时不会互相饿死。
-func (b *Backfiller) tickSeedJobs(ctx context.Context, spaceID string, seedJobs []store.BackfillJob, inFlightByJob map[string]int, seedInFlight int, claim bool) error {
-	type pendingLaunch struct {
-		job    store.BackfillJob
-		chunks []store.BackfillChunk
+// seedTiers 把补齐作业分成两层：放行段（下游在等）和后台段。
+func (b *Backfiller) seedTiers(ctx context.Context, spaceID string, seedJobs []store.BackfillJob) ([][]store.BackfillJob, error) {
+	seeds, err := b.Store.HistorySeeds(ctx, spaceID, true)
+	if err != nil {
+		return nil, err
 	}
-	var toLaunch []pendingLaunch
-	free := b.seedSlots(ctx, spaceID) - seedInFlight
-	if free > 0 && claim {
-		byKey := make(map[string]*seedDatasetGroup)
-		groups := make([]*seedDatasetGroup, 0, len(seedJobs))
-		for _, job := range seedJobs {
-			key := DatasetKey(job.DatasetID, job.Frequency)
-			group := byKey[key]
-			if group == nil {
-				group = &seedDatasetGroup{key: key}
-				byKey[key] = group
-				groups = append(groups, group)
-			}
-			group.jobs = append(group.jobs, job)
-			group.inFlight += inFlightByJob[job.JobID]
+	release := map[string]bool{}
+	for _, seed := range seeds {
+		for _, id := range seed.ReleaseJobIDs {
+			release[id] = true
 		}
-		for free > 0 {
-			quotas := make([]int, len(groups))
-			assigned := 0
-			for free > 0 {
-				picked := -1
-				for step := range len(groups) {
-					idx := (b.seedRound + step) % len(groups)
-					group := groups[idx]
-					if group.nextJobIdx >= len(group.jobs) {
-						continue
-					}
-					if picked < 0 || group.inFlight < groups[picked].inFlight {
-						picked = idx
-					}
-				}
-				if picked < 0 {
-					break
-				}
-				quotas[picked]++
-				groups[picked].inFlight++
-				b.seedRound = (picked + 1) % len(groups)
-				free--
-				assigned++
-			}
-			if assigned == 0 {
-				break
-			}
-			for i, quota := range quotas {
-				if quota == 0 {
-					continue
-				}
-				group := groups[i]
-				need := quota
-				for need > 0 && group.nextJobIdx < len(group.jobs) {
-					job := group.jobs[group.nextJobIdx]
-					claimed, err := b.claimChunksFromJob(ctx, job, need)
-					if err != nil {
-						for _, item := range toLaunch {
-							b.launchChunks(spaceID, item.job, item.chunks, true)
-						}
-						return err
-					}
-					if len(claimed) > 0 {
-						toLaunch = append(toLaunch, pendingLaunch{job: job, chunks: claimed})
-					}
-					need -= len(claimed)
-					if need > 0 {
-						group.nextJobIdx++
-					}
-				}
-				if need > 0 {
-					// 该数据集当前已无待认领分块，把未用掉的名额退回给其他还有余量的数据集。
-					group.inFlight -= need
-					free += need
-				}
+	}
+	tiers := make([][]store.BackfillJob, 2)
+	for _, job := range seedJobs {
+		tier := 1
+		if release[job.JobID] {
+			tier = 0
+		}
+		tiers[tier] = append(tiers[tier], job)
+	}
+	return tiers, nil
+}
+
+type pendingLaunch struct {
+	job    store.BackfillJob
+	chunks []store.BackfillChunk
+}
+
+// tickSeedJobs 分配补齐名额：前一层认领完才轮到后一层；层内始终把空闲名额分给当前在途分块最少、仍有待执行分块的数据集，
+// 并发补齐同一空间的多个数据集（例如币安现货 1m 与合约 1m）时不会互相饿死。
+func (b *Backfiller) tickSeedJobs(ctx context.Context, spaceID string, tiers [][]store.BackfillJob, inFlightByJob map[string]int, seedInFlight int, claim bool) error {
+	var toLaunch []pendingLaunch
+	launch := func() {
+		for _, item := range toLaunch {
+			b.launchChunks(spaceID, item.job, item.chunks, true)
+		}
+	}
+	free := b.seedSlots(ctx, spaceID) - seedInFlight
+	if claim {
+		for _, tier := range tiers {
+			var err error
+			free, err = b.claimSeedTier(ctx, tier, inFlightByJob, free, &toLaunch)
+			if err != nil {
+				launch()
+				return err
 			}
 		}
 	}
 	var settleErr error
-	for _, job := range seedJobs {
-		if err := b.settleJob(ctx, job); err != nil {
-			settleErr = err
-			break
+	for _, tier := range tiers {
+		for _, job := range tier {
+			if err := b.settleJob(ctx, job); err != nil && settleErr == nil {
+				settleErr = err
+			}
 		}
 	}
-	for _, item := range toLaunch {
-		b.launchChunks(spaceID, item.job, item.chunks, true)
-	}
+	launch()
 	return settleErr
+}
+
+// claimSeedTier 在一层里按数据集均衡认领至多 free 个分块，返回剩下的名额。
+func (b *Backfiller) claimSeedTier(ctx context.Context, seedJobs []store.BackfillJob, inFlightByJob map[string]int, free int, toLaunch *[]pendingLaunch) (int, error) {
+	if free <= 0 || len(seedJobs) == 0 {
+		return free, nil
+	}
+	byKey := make(map[string]*seedDatasetGroup)
+	groups := make([]*seedDatasetGroup, 0, len(seedJobs))
+	for _, job := range seedJobs {
+		key := DatasetKey(job.DatasetID, job.Frequency)
+		group := byKey[key]
+		if group == nil {
+			group = &seedDatasetGroup{key: key}
+			byKey[key] = group
+			groups = append(groups, group)
+		}
+		group.jobs = append(group.jobs, job)
+		group.inFlight += inFlightByJob[job.JobID]
+	}
+	for free > 0 {
+		quotas := make([]int, len(groups))
+		assigned := 0
+		for free > 0 {
+			picked := -1
+			for step := range len(groups) {
+				idx := (b.seedRound + step) % len(groups)
+				group := groups[idx]
+				if group.nextJobIdx >= len(group.jobs) {
+					continue
+				}
+				if picked < 0 || group.inFlight < groups[picked].inFlight {
+					picked = idx
+				}
+			}
+			if picked < 0 {
+				break
+			}
+			quotas[picked]++
+			groups[picked].inFlight++
+			b.seedRound = (picked + 1) % len(groups)
+			free--
+			assigned++
+		}
+		if assigned == 0 {
+			break
+		}
+		for i, quota := range quotas {
+			if quota == 0 {
+				continue
+			}
+			group := groups[i]
+			need := quota
+			for need > 0 && group.nextJobIdx < len(group.jobs) {
+				job := group.jobs[group.nextJobIdx]
+				claimed, err := b.claimChunksFromJob(ctx, job, need)
+				if err != nil {
+					return free, err
+				}
+				if len(claimed) > 0 {
+					*toLaunch = append(*toLaunch, pendingLaunch{job: job, chunks: claimed})
+				}
+				need -= len(claimed)
+				if need > 0 {
+					group.nextJobIdx++
+				}
+			}
+			if need > 0 {
+				// 该数据集当前已无待认领分块，把未用掉的名额退回给其他还有余量的数据集。
+				group.inFlight -= need
+				free += need
+			}
+		}
+	}
+	return free, nil
 }
 
 func (b *Backfiller) baseContext() context.Context {

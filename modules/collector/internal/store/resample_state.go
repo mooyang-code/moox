@@ -31,6 +31,15 @@ const (
 	NoticeOriginResample = "resample"
 )
 
+// 跟随源数据集历史补齐的合成作业按请求号前缀识别：它们的请求号决定“是否已经提交过”，所以不参与合并，也不按保留期清理。
+const (
+	ResampleSeedPrefix        = "seed:"
+	ResampleSeedReleasePrefix = "seed-release:"
+)
+
+// notSeedRequest 是排除跟随补齐作业的查询条件。
+const notSeedRequest = "c_request_id NOT LIKE '" + ResampleSeedPrefix + "%' AND c_request_id NOT LIKE '" + ResampleSeedReleasePrefix + "%'"
+
 // maxSkippedSamples 是作业保留的跳过样例个数。
 const maxSkippedSamples = 20
 
@@ -223,7 +232,7 @@ func (r *ResampleStateRepository) SubmitJob(ctx context.Context, job ResampleJob
 		if job.Origin == ResampleOriginSourceBackfill && !job.NoMerge && job.CountBuckets != nil {
 			var rows []resampleJobRow
 			if err := tx.Where("c_space_id = ? AND c_task_id = ? AND c_origin = ? AND c_status = ? AND c_start <= ? AND c_end >= ?",
-				job.SpaceID, job.TaskID, ResampleOriginSourceBackfill, ResampleJobQueued, toUnixMilli(job.End), toUnixMilli(job.Start)).Order("c_id").Find(&rows).Error; err != nil {
+				job.SpaceID, job.TaskID, ResampleOriginSourceBackfill, ResampleJobQueued, toUnixMilli(job.End), toUnixMilli(job.Start)).Where(notSeedRequest).Order("c_id").Find(&rows).Error; err != nil {
 				return err
 			}
 			for _, row := range rows {
@@ -509,12 +518,28 @@ func (r *ResampleStateRepository) CancelJob(ctx context.Context, spaceID, jobID 
 	return r.GetJob(ctx, spaceID, jobID)
 }
 
-// CleanupFinishedJobs 删除早于 before 结束的作业。
+// SeedJobs 返回全部跟随历史补齐的作业。
+func (r *ResampleStateRepository) SeedJobs(ctx context.Context) ([]ResampleJob, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	var rows []resampleJobRow
+	if err := r.db.WithContext(ctx).Where("c_request_id LIKE ? OR c_request_id LIKE ?", ResampleSeedPrefix+"%", ResampleSeedReleasePrefix+"%").Order("c_id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]ResampleJob, len(rows))
+	for i, row := range rows {
+		out[i] = row.job()
+	}
+	return out, nil
+}
+
+// CleanupFinishedJobs 删除早于 before 结束的作业（跟随历史补齐的除外）。
 func (r *ResampleStateRepository) CleanupFinishedJobs(ctx context.Context, before time.Time) (int64, error) {
 	if err := r.ready(); err != nil {
 		return 0, err
 	}
-	result := r.db.WithContext(ctx).Where("c_status IN ? AND c_mtime < ?", []string{ResampleJobSucceeded, ResampleJobFailed, ResampleJobCancelled}, toUnixMilli(before)).Delete(&resampleJobRow{})
+	result := r.db.WithContext(ctx).Where("c_status IN ? AND c_mtime < ?", []string{ResampleJobSucceeded, ResampleJobFailed, ResampleJobCancelled}, toUnixMilli(before)).Where(notSeedRequest).Delete(&resampleJobRow{})
 	return result.RowsAffected, result.Error
 }
 

@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/klinecheck"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
@@ -89,25 +88,22 @@ func TestHistorySeedRPCsNeedKlineOps(t *testing.T) {
 	require.Equal(t, pb.ErrorCode_INNER_ERR, skip.GetRetInfo().GetCode())
 }
 
-// 补齐中的源合成出来的目标（逐级）也算补齐中；别的空间、源不在补齐中的合成任务不算。
-func TestResampleSeedsFollowSeedingSource(t *testing.T) {
-	resample := func(space, task, sourceDataset, sourceFreq, targetFreq string) domain.CollectionTask {
-		return domain.CollectionTask{SpaceID: space, TaskID: task, DataType: "kline_resample", ResultDatasetID: "dataset_" + task,
-			CollectParams: `{"source_dataset_id":"` + sourceDataset + `","source_frequency":"` + sourceFreq + `","target_frequency":"` + targetFreq + `"}`}
-	}
-	running := []*pb.HistorySeed{{SpaceId: "crypto", DatasetId: "dataset_swap_1m", Frequency: "1m", Status: "running"}}
-	resamples := []domain.CollectionTask{
-		resample("crypto", "swap_15m", "dataset_swap_5m", "5m", "15m"), // 逐级：源是下面这个任务的结果
-		resample("crypto", "swap_5m", "dataset_swap_1m", "1m", "5m"),
-		resample("crypto", "spot_5m", "dataset_spot_1m", "1m", "5m"),  // 源不在补齐中
-		resample("stockcn", "cn_15m", "dataset_swap_1m", "1m", "15m"), // 别的空间
-	}
-	got := resampleSeedsOf(running, resamples, "crypto")
-	var keys []string
-	for _, seed := range got {
-		require.Equal(t, "running", seed.GetStatus())
-		keys = append(keys, seed.GetDatasetId()+"|"+seed.GetFrequency())
-	}
-	require.ElementsMatch(t, []string{"dataset_swap_5m|5m", "dataset_swap_15m|15m"}, keys)
-	require.Empty(t, resampleSeedsOf(nil, resamples, ""), "没有补齐中的源就没有")
+// 放行段已补完的记录：下游看的 only_running 返回 backfilling 与可用根数，补齐记录列表仍是 running 并带放行时间。
+func TestListHistorySeedsReportsBackfillingAfterRelease(t *testing.T) {
+	now := time.Date(2026, 12, 8, 1, 0, 0, 0, time.UTC)
+	ops := &seedOps{views: []klinecheck.SeedView{{
+		HistorySeed:  store.HistorySeed{SpaceID: "crypto", DatasetID: "ds", Frequency: "1m", Status: store.SeedRunning, ReleasedAt: &now},
+		ReleasedBars: 1000, ReleaseTotalChunks: 8, ReleaseDoneChunks: 7,
+	}}}
+	svc := &Service{klineOps: ops}
+	rsp, err := svc.ListHistorySeeds(context.Background(), &pb.ListHistorySeedsReq{OnlyRunning: true})
+	require.NoError(t, err)
+	require.Equal(t, "backfilling", rsp.GetSeeds()[0].GetStatus())
+	require.Equal(t, int32(1000), rsp.GetSeeds()[0].GetReleasedBars())
+
+	rsp, err = svc.ListHistorySeeds(context.Background(), &pb.ListHistorySeedsReq{})
+	require.NoError(t, err)
+	require.Equal(t, "running", rsp.GetSeeds()[0].GetStatus())
+	require.Equal(t, now.UnixMilli(), rsp.GetSeeds()[0].GetReleasedAt())
+	require.Equal(t, int32(7), rsp.GetSeeds()[0].GetReleaseDoneChunks())
 }

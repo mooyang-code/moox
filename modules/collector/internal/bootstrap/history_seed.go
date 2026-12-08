@@ -34,6 +34,8 @@ func historySeedOptions(cfg *Config, datasets datasetReader, reconcilers *fetchp
 	options := klinecheck.SeedOptions{
 		Enabled:            seed.enabled(),
 		SubjectsPerJob:     seed.SubjectsPerJob,
+		ReleaseBars:        seed.releaseBars(),
+		BackgroundDelay:    seed.backgroundDelay(),
 		MergeSessions:      seed.mergeSessions(),
 		RowsPerSecond:      seed.MaxRowsPerSecond,
 		LocalRowsPerSecond: seed.LocalMaxRowsPerSecond,
