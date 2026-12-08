@@ -60,9 +60,12 @@ type ResampleJob struct {
 	SkippedSamples []string
 	LastError      string
 	// NoMerge 为 true 时禁止与已有排队的 source_backfill 作业合并（仅内存控制，不落库），确保本次 RequestID 独立落库。
-	NoMerge   bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	NoMerge bool
+	// CountBuckets 按市场时钟数一段范围里的目标桶数（超过上限时返回大于上限的值），合并作业时用并集范围与上限比较；
+	// 为空时不合并。仅内存使用，不落库。
+	CountBuckets func(start, end time.Time) (int, error)
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Finished 报告作业是否已经结束。
@@ -217,7 +220,7 @@ func (r *ResampleStateRepository) SubmitJob(ctx context.Context, job ResampleJob
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if job.Origin == ResampleOriginSourceBackfill && !job.NoMerge {
+		if job.Origin == ResampleOriginSourceBackfill && !job.NoMerge && job.CountBuckets != nil {
 			var rows []resampleJobRow
 			if err := tx.Where("c_space_id = ? AND c_task_id = ? AND c_origin = ? AND c_status = ? AND c_start <= ? AND c_end >= ?",
 				job.SpaceID, job.TaskID, ResampleOriginSourceBackfill, ResampleJobQueued, toUnixMilli(job.End), toUnixMilli(job.Start)).Order("c_id").Find(&rows).Error; err != nil {
@@ -228,9 +231,12 @@ func (r *ResampleStateRepository) SubmitJob(ctx context.Context, job ResampleJob
 				if row.NextBucket != row.Start {
 					continue
 				}
-				// 任一方桶数未知（含重叠合并已置 0 的行）或相加超过单作业上限（MaxResampleBackfillBuckets）时不再合并，
-				// 避免绕过上限拼出超限大作业导致启动时永久失败。
-				if row.TotalBuckets <= 0 || job.TotalBuckets <= 0 || row.TotalBuckets+job.TotalBuckets > domain.MaxResampleBackfillBuckets {
+				// 按并集范围的实际桶数判断：两段重叠时不能把桶数直接相加，也不能拼出超过单作业上限的作业。
+				buckets, err := job.CountBuckets(minTime(fromUnixMilli(row.Start), job.Start), maxTime(fromUnixMilli(row.End), job.End))
+				if err != nil {
+					return err
+				}
+				if buckets > domain.MaxResampleBackfillBuckets {
 					continue
 				}
 				merged := row.job()
@@ -239,15 +245,10 @@ func (r *ResampleStateRepository) SubmitJob(ctx context.Context, job ResampleJob
 				merged.NotBefore = maxTime(merged.NotBefore, job.NotBefore)
 				merged.Subjects = unionSubjects(merged.Subjects, job.Subjects)
 				subjects, _ := json.Marshal(merged.Subjects)
-				overlaps := row.Start < toUnixMilli(job.End) && row.End > toUnixMilli(job.Start)
-				mergedBuckets := row.TotalBuckets + job.TotalBuckets
-				if overlaps {
-					mergedBuckets = 0
-				}
-				merged.TotalBuckets = mergedBuckets
+				merged.TotalBuckets = buckets
 				if err := tx.Model(&resampleJobRow{}).Where("c_id = ?", row.ID).Updates(map[string]any{
 					"c_start": toUnixMilli(merged.Start), "c_next_bucket": toUnixMilli(merged.NextBucket), "c_end": toUnixMilli(merged.End), "c_not_before": toUnixMilli(merged.NotBefore),
-					"c_subjects": string(subjects), "c_total_buckets": mergedBuckets, "c_mtime": nowUnixMilli(),
+					"c_subjects": string(subjects), "c_total_buckets": buckets, "c_mtime": nowUnixMilli(),
 				}).Error; err != nil {
 					return err
 				}
@@ -354,31 +355,34 @@ func (r *ResampleStateRepository) ListJobs(ctx context.Context, spaceID, taskID,
 	return out, nil
 }
 
-// RunnableJobs 返回已到最早开始时间的未结束作业，每个任务只取最早的一个（同一任务同一时间只运行一个）。
-func (r *ResampleStateRepository) RunnableJobs(ctx context.Context, now time.Time, limit int) ([]ResampleJob, error) {
+// RunnableJobs 返回可运行的作业，每个任务一个：在已到最早开始时间的未结束作业里取剩余桶数最少的，相同时取先创建的。
+// 近期的小段补写因此不会排在长历史后面；长作业被插队后按游标续跑。
+func (r *ResampleStateRepository) RunnableJobs(ctx context.Context, now time.Time) ([]ResampleJob, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
 	var rows []resampleJobRow
-	if err := r.db.WithContext(ctx).Where("c_status IN ?", []string{ResampleJobQueued, ResampleJobRunning}).Order("c_id").Find(&rows).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("c_status IN ? AND c_not_before <= ?", []string{ResampleJobQueued, ResampleJobRunning}, toUnixMilli(now)).
+		Order("c_id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	nowMs := toUnixMilli(now)
-	seen := map[string]bool{}
-	var out []ResampleJob
+	chosen := map[string]int{}
+	var picked []resampleJobRow
 	for _, row := range rows {
 		key := row.SpaceID + "\x00" + row.TaskID
-		if seen[key] {
+		i, ok := chosen[key]
+		if !ok {
+			chosen[key] = len(picked)
+			picked = append(picked, row)
 			continue
 		}
-		seen[key] = true // 任务里最早的未结束作业还没到开始时间时，后面的也不越过它
-		if row.NotBefore > nowMs {
-			continue
+		if row.TotalBuckets-row.DoneBuckets < picked[i].TotalBuckets-picked[i].DoneBuckets {
+			picked[i] = row
 		}
-		out = append(out, row.job())
-		if limit > 0 && len(out) >= limit {
-			break
-		}
+	}
+	out := make([]ResampleJob, len(picked))
+	for i, row := range picked {
+		out[i] = row.job()
 	}
 	return out, nil
 }

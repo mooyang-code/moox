@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/attention"
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -86,21 +87,28 @@ func (r *JobRunner) Tick(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// Drain 连续推进，直到没有可运行的作业或用完预算：大范围的作业不必每分钟只走一轮。
-func (r *JobRunner) Drain(ctx context.Context, budget time.Duration) error {
-	deadline := time.Now().Add(budget)
-	var firstErr error
-	for ctx.Err() == nil && time.Now().Before(deadline) {
-		advanced, err := r.tick(ctx, time.Now().UTC())
-		if err != nil && firstErr == nil {
-			firstErr = err
+// Run 连续推进历史作业直到 ctx 结束：有作业推进就接着做下一轮，没有可做的事时每隔 idle 看一次；paused 为真时不推进。
+func (r *JobRunner) Run(ctx context.Context, idle time.Duration, paused func() bool) {
+	for ctx.Err() == nil {
+		advanced := 0
+		if paused == nil || !paused() {
+			roundCtx := tracecontext.Start(ctx, "")
+			var err error
+			advanced, err = r.tick(roundCtx, time.Now().UTC())
+			// 单个作业的错误已在 tick 里记过；一个都没推进时再记一次，覆盖读作业清单失败。
+			if err != nil && advanced == 0 && ctx.Err() == nil {
+				log.WarnContextf(roundCtx, "[Collector] resample job round made no progress: %v", err)
+			}
 		}
-		// 一个作业出错不影响其他作业继续；出错的作业已被推后。没有任何作业推进时才停下。
-		if advanced == 0 {
-			break
+		if advanced > 0 {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(idle):
 		}
 	}
-	return firstErr
 }
 
 func (r *JobRunner) tick(ctx context.Context, now time.Time) (int, error) {
@@ -112,7 +120,7 @@ func (r *JobRunner) tick(ctx context.Context, now time.Time) (int, error) {
 	}
 	defer r.mu.Unlock()
 	cfg := r.Config.withDefaults()
-	jobs, err := r.State.RunnableJobs(ctx, now, 0)
+	jobs, err := r.State.RunnableJobs(ctx, now)
 	if err != nil {
 		return 0, err
 	}
@@ -202,26 +210,38 @@ func (r *JobRunner) advanceJob(ctx context.Context, job store.ResampleJob, now t
 		return r.fail(ctx, job, now, err, false)
 	}
 	if len(buckets) == 0 {
-		*moved = true
-		return r.finish(ctx, job, task, now)
+		err := r.finish(ctx, job, task, now)
+		*moved = err == nil
+		return err
 	}
 	subjects, err := r.jobSubjects(ctx, task, sourceInfo.SubjectTags, job)
 	if err != nil {
 		return r.fail(ctx, job, now, err, false)
 	}
 	progress := store.JobProgress{NextBucket: job.NextBucket}
+	spans := &noticeSpans{}
+	// commit 保存本轮结果：先记已写桶的补写通知，再推进游标，中途崩溃时游标没动、这些桶会重做，通知不会丢。
+	// 进程退出时 ctx 已取消，落库用独立的有限时上下文。
+	commit := func() error {
+		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := r.State.AddNotices(persist, spans.notices(job.JobID)); err != nil {
+			return fmt.Errorf("record resample notices: %w", err)
+		}
+		return r.State.AdvanceJob(persist, job.JobID, progress)
+	}
 	for _, bucket := range buckets {
 		if ctx.Err() != nil {
 			break
 		}
 		// 每个桶开始前确认作业还在运行：取消之后不再继续写。
 		if current, getErr := r.State.GetJob(ctx, job.SpaceID, job.JobID); getErr == nil && current.Status != store.ResampleJobRunning {
-			return nil
+			return commit()
 		}
-		result, runErr := r.Engine.RunBucket(ctx, task, bucket, subjects, job.JobID)
+		result, runErr := r.Engine.runBucket(ctx, task, bucket, subjects, true, spans.add)
 		if runErr != nil {
-			if progressErr := r.State.AdvanceJob(ctx, job.JobID, progress); progressErr != nil {
-				log.WarnContextf(ctx, "[Collector] save resample job progress failed job=%s: %v", job.JobID, progressErr)
+			if commitErr := commit(); commitErr != nil {
+				return r.fail(ctx, job, now, errors.Join(runErr, commitErr), false)
 			}
 			if progress.DoneBuckets > 0 {
 				*moved = true
@@ -239,13 +259,13 @@ func (r *JobRunner) advanceJob(ctx context.Context, job store.ResampleJob, now t
 			}
 		}
 	}
-	if err := r.State.AdvanceJob(ctx, job.JobID, progress); err != nil {
+	if err := commit(); err != nil {
 		return r.fail(ctx, job, now, err, false)
 	}
 	if progress.DoneBuckets > 0 {
 		*moved = true
 		r.clearFailures(job.JobID)
-		if err := r.State.SetJobStatus(ctx, job.JobID, store.ResampleJobRunning, ""); err != nil {
+		if err := r.State.SetJobStatus(context.WithoutCancel(ctx), job.JobID, store.ResampleJobRunning, ""); err != nil {
 			return err
 		}
 	}

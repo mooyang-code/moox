@@ -373,6 +373,7 @@ func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Con
 		} else {
 			resample = runtime
 			resample.prepare(process.ctx)
+			process.launch(func() { runtime.runJobs(process.ctx) })
 		}
 	}
 	maintenanceSpaceCursor := 0

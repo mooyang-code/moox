@@ -30,6 +30,8 @@ type fakeStorage struct {
 	reported  []*storagepb.DatasetPeriodCompletedMarker
 	reportErr error
 	readErr   error
+	// afterUpsert 非空时，下一次写入成功后调用一次。
+	afterUpsert func()
 }
 
 func newFakeStorage() *fakeStorage {
@@ -66,6 +68,12 @@ func (f *fakeStorage) UpsertFields(_ context.Context, rows []*storagepb.Row) err
 	f.upserts = append(f.upserts, rows)
 	for _, row := range rows {
 		f.rows[keyText(row.GetKey())] = row
+	}
+	if hook := f.afterUpsert; hook != nil {
+		f.afterUpsert = nil
+		f.mu.Unlock()
+		hook()
+		f.mu.Lock()
 	}
 	return nil
 }
@@ -185,7 +193,7 @@ func TestRunBucketAggregatesFiveMinuteBarsIntoFortyFiveMinutes(t *testing.T) {
 	delete(storage.rows, keyText(rowKey("crypto", "dataset_src", "ETH", "5m", bucket.Start.Add(20*time.Minute), "venue:binance")))
 
 	engine := &Engine{Primary: storage}
-	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"BTC", "ETH"}, "")
+	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"BTC", "ETH"})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Written)
 	require.Len(t, result.Skipped, 1)
@@ -228,7 +236,7 @@ func TestRunBucketIsIdempotentForRepeatedExecution(t *testing.T) {
 	}
 	engine := &Engine{Primary: storage}
 	for i := 0; i < 3; i++ {
-		result, err := engine.RunBucket(context.Background(), task, bucket, []string{"BTC"}, "")
+		result, err := engine.RunBucket(context.Background(), task, bucket, []string{"BTC"})
 		require.NoError(t, err)
 		require.Equal(t, 1, result.Written)
 	}
@@ -248,7 +256,7 @@ func TestRunBucketAStockHourlyUsesTradingSessionBars(t *testing.T) {
 		storage.putSource("stockcn", "dataset_src", "600000", "1m", "venue:binance", bucket.Start.Add(time.Duration(index)*time.Minute), 10, 11, 9, 10+float64(index)/100, 100, 1000, 5)
 	}
 	engine := &Engine{Primary: storage}
-	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"600000"}, "")
+	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"600000"})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Written)
 	row := storage.target("stockcn", "dataset_task", "600000", "1h", "venue:binance", bucket.Key)
@@ -258,7 +266,7 @@ func TestRunBucketAStockHourlyUsesTradingSessionBars(t *testing.T) {
 	// 缺一根就不输出。
 	delete(storage.rows, keyText(rowKey("stockcn", "dataset_src", "600000", "1m", bucket.Start.Add(7*time.Minute), "venue:binance")))
 	delete(storage.rows, keyText(rowKey("stockcn", "dataset_task", "600000", "1h", bucket.Key, "venue:binance")))
-	result, err = engine.RunBucket(context.Background(), task, bucket, []string{"600000"}, "")
+	result, err = engine.RunBucket(context.Background(), task, bucket, []string{"600000"})
 	require.NoError(t, err)
 	require.Equal(t, 0, result.Written)
 	require.Len(t, result.Skipped, 1)
@@ -286,14 +294,14 @@ func TestRunBucketTreatsConfirmedSourceAbsencesAsNotExpected(t *testing.T) {
 	}
 	absence := store.SourceAbsence{SubjectID: "BTC", From: bucket.Start.Add(5 * time.Minute), To: bucket.Start.Add(10 * time.Minute)}
 	engine := &Engine{Primary: storage, Absences: fakeAbsences{absences: []store.SourceAbsence{absence}}}
-	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"BTC"}, "")
+	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"BTC"})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Written, "行情源确认没有的 K 线不计入应有数量")
 
 	// 整个桶都确认没有（例如停牌）：不产出，也不算失败。
 	other, _, _ := task.Clock.BucketAt(utc("2026-10-21T11:01:00Z"))
 	engine.Absences = fakeAbsences{absences: []store.SourceAbsence{{SubjectID: "BTC", From: other.Start, To: other.End}}}
-	result, err = engine.RunBucket(context.Background(), task, other, []string{"BTC"}, "")
+	result, err = engine.RunBucket(context.Background(), task, other, []string{"BTC"})
 	require.NoError(t, err)
 	require.Zero(t, result.Written)
 	require.Len(t, result.Skipped, 1)
@@ -305,7 +313,7 @@ func TestRunBucketPropagatesSourceReadFailure(t *testing.T) {
 	storage.readErr = errors.New("storage down")
 	task := makeTask(t, "crypto", "5m", "15m")
 	bucket, _, _ := task.Clock.BucketAt(utc("2026-10-21T10:01:00Z"))
-	_, err := (&Engine{Primary: storage}).RunBucket(context.Background(), task, bucket, []string{"BTC"}, "")
+	_, err := (&Engine{Primary: storage}).RunBucket(context.Background(), task, bucket, []string{"BTC"})
 	require.ErrorContains(t, err, "storage down")
 }
 
@@ -418,7 +426,7 @@ func TestRunBucketNeverTouchesMarkers(t *testing.T) {
 	now := utc("2026-10-21T10:16:00Z")
 	engine, storage, task, bucket, mgr := completeFixture(t, now)
 	ctx := context.Background()
-	result, err := engine.RunBucket(ctx, task, bucket, []string{"BTC", "ETH"}, "job-1")
+	result, err := engine.RunBucket(ctx, task, bucket, []string{"BTC", "ETH"})
 	require.NoError(t, err)
 	require.Equal(t, 2, result.Written)
 	require.Empty(t, storage.reported)
@@ -426,7 +434,7 @@ func TestRunBucketNeverTouchesMarkers(t *testing.T) {
 	notices, err := mgr.Resample().UnsealedNotices(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, notices, 2)
-	require.Equal(t, "job-1", notices[0].JobID)
+	require.Empty(t, notices[0].JobID, "单桶补写的通知不带作业号")
 }
 
 func TestNewTaskRejectsPeriodsThatDoNotDivideTheSession(t *testing.T) {
@@ -465,7 +473,7 @@ func TestRunBucketResamplesPlainFiveColumnOHLCVInCustomSpace(t *testing.T) {
 		storage.rows[keyText(row.GetKey())] = row
 	}
 	engine := &Engine{Primary: storage}
-	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"EXT1"}, "")
+	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"EXT1"})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Written)
 
@@ -531,7 +539,7 @@ func TestRunBucketSessionDailyNoticeStartsAtBucketKey(t *testing.T) {
 	}
 	engine := &Engine{Primary: storage, State: mgr.Resample()}
 
-	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"600000"}, "")
+	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"600000"})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Written)
 	notices, err := mgr.Resample().UnsealedNotices(context.Background(), 10)
