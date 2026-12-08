@@ -202,37 +202,49 @@ func runImportCommand(ctx context.Context, opts importOptions) error {
 	}
 	retention, retentionKnown := loadImportRetention(opts.Manifest, opts.Space, opts.Freq)
 	limits := importPackLimits{Now: time.Now().UTC(), Retention: retention, RetentionKnown: retentionKnown, MinRows: opts.MinRows}
-	// 用了 --tail-rows 的 Storage 目标只写保留期内的尾部，不会有“写进去又被清掉”的行，不需要保留期警告。
-	if wantStorage && opts.TailRows == 0 && retentionKnown {
-		warnImportRetention(os.Stderr, opts.Paths, opts.TimeColumn, opts.Space, opts.Freq, retention, time.Now())
-	}
-	cps, err := checkpoint.Open(opts.JobDB)
-	if err != nil {
-		return err
-	}
-	defer cps.Close()
 	request := runner.Request{
 		Space: opts.Space, Dataset: opts.Dataset, Freq: opts.Freq, Paths: opts.Paths, Subject: opts.Subject,
-		SubjectColumn: archiveOnly && opts.Subject == "", RequireSeriesTag: wantArchive,
+		SubjectColumn: archiveOnly && opts.Subject == "" && pack == nil, RequireSeriesTag: wantArchive,
 		TimeColumn: opts.TimeColumn, SeriesTag: opts.SeriesTag, BatchRows: opts.BatchRows, AllowMissing: opts.AllowMissing,
 		Recalc: opts.Recalc, DryRun: opts.DryRun, JobID: opts.JobID, Step: step,
 		TailRows: opts.TailRows, TailCutoff: limits.tailCutoff(),
 	}
 	if pack != nil {
-		// 导入包先整体预检（校验全部文件、核对清单与硬约束），通过了才写；--dry-run 到这里为止。
-		preflight := request
-		preflight.DryRun = true
-		checked, err := runner.Run(ctx, preflight, meta, nil, nil)
-		problems := checkImportPackFiles(pack)
-		if err == nil {
-			problems = append(problems, checkImportPack(pack, checked, limits)...)
+		// 导入包先整体预检（先核对清单路径/软链接/扩展名/普通文件/sha256，再仅对唯一合法文件扫描内容与硬约束），通过了才继续；--dry-run 到这里为止。
+		validPaths, validEntries, problems := checkImportPackFiles(pack)
+		var checked runner.Summary
+		var err error
+		if len(validPaths) > 0 {
+			preflight := request
+			preflight.DryRun = true
+			preflight.Paths = validPaths
+			checked, err = runner.Run(ctx, preflight, meta, nil, nil)
+			if err == nil {
+				problems = append(problems, checkImportPack(pack, validEntries, checked, limits)...)
+			}
 		}
 		if err != nil || len(problems) > 0 {
 			return importPackPreflightError(err, problems)
 		}
+		request.Paths = validPaths
+		// 用了 --tail-rows 的 Storage 目标只写保留期内的尾部，不会有“写进去又被清掉”的行，不需要保留期警告。
+		if wantStorage && opts.TailRows == 0 && retentionKnown {
+			warnImportRetention(os.Stderr, validPaths, opts.TimeColumn, opts.Space, opts.Freq, retention, time.Now())
+		}
 		if opts.DryRun {
 			return writeImportSummary(checked)
 		}
+	} else if wantStorage && opts.TailRows == 0 && retentionKnown {
+		warnImportRetention(os.Stderr, opts.Paths, opts.TimeColumn, opts.Space, opts.Freq, retention, time.Now())
+	}
+	var cps runner.Checkpoints
+	if !opts.DryRun {
+		store, err := checkpoint.Open(opts.JobDB)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		cps = store
 	}
 	summary, runErr := runner.Run(ctx, request, meta, targets, cps)
 	if err := writeImportSummary(summary); err != nil && runErr == nil {

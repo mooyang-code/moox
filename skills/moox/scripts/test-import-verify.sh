@@ -73,6 +73,8 @@ echo '{"rows":[{},{}]}'
 SH
 chmod +x "$tmp/moox-cli-check-args"
 python3 -I "$here/import_verify.py" --pack "$tmp/pack2" --preflight "$tmp/preflight2.json" --moox-cli "$tmp/moox-cli-check-args" --column funding_rate >/dev/null
+# 不显式传 --moox-cli 时自动复用环境变量 $MOOX_CLI
+MOOX_CLI="$tmp/moox-cli-check-args" python3 -I "$here/import_verify.py" --pack "$tmp/pack2" --preflight "$tmp/preflight2.json" --column funding_rate >/dev/null
 
 # dry_run 或 failed 汇总 JSON 必须以退出码 2 拒绝，不得静默放行
 cat > "$tmp/dryrun.json" <<JSON
@@ -83,5 +85,15 @@ python3 -I "$here/import_verify.py" --pack "$tmp/pack" --preflight "$tmp/dryrun.
 dry_rc=$?
 set -e
 [[ "$dry_rc" -eq 2 ]] || { echo "dry_run 应返回退出码 2，实际 $dry_rc" >&2; exit 1; }
+
+# 回归：跨平台反斜杠路径（Windows 生成的 manifest.json / storage-import.json）、UTF-8 BOM JSON 与 MSYS /c/... 路径转换
+printf '\xef\xbb\xbf{"space_id":"crypto","dataset_id":"d","frequency":"5m","series_tag":"t","files":[{"subject_id":"AAA-USDT","file":"5m\\\\AAA-USDT.csv","rows":3,"first_utc":"2026-10-01T00:00:00Z","last_utc":"2026-10-01T00:10:00Z","sha256":"x"}]}\n' > "$tmp/pack/manifest.json"
+printf '\xef\xbb\xbf{"status":"imported","files":[{"file":"C:\\\\work\\\\pack\\\\5m\\\\AAA-USDT.csv","tail_from":"2026-10-01T00:05:00Z","tail_rows":2}]}\n' > "$tmp/win-preflight.json"
+FAKE_ROWS=2 python3 -I "$here/import_verify.py" --pack "$tmp/pack" --preflight "$tmp/win-preflight.json" --moox-cli "$tmp/moox-cli" >/dev/null
+PYTHONPATH="$here" python3 -c '
+import import_verify as iv
+assert iv.convert_msys_drive_path("/c/Users/op/.cache/moox-cli.exe") == "C:\\Users\\op\\.cache\\moox-cli.exe"
+assert iv.convert_msys_drive_path("/cygdrive/d/moox/bin/moox-cli.exe") == "D:\\moox\\bin\\moox-cli.exe"
+'
 
 echo "ok"

@@ -223,3 +223,14 @@ func TestCheckerKeysBySubjectAndTag(t *testing.T) {
 	dup := &Batch{Times: []time.Time{at, at}, Tags: []string{"s", "s"}, Subjects: []string{"A", "A"}}
 	require.ErrorContains(t, NewChecker(time.Minute).Check(dup), "标的 A 的序列")
 }
+
+func TestOpenCSVValidatesJSONFields(t *testing.T) {
+	jsonFields := []Field{{Name: "payload", Type: TypeJSON}}
+	batch, err := open(t, "data_time,payload\n2026-10-01T00:00:00Z,\"{\"\"ok\"\":true}\"\n2026-10-01T00:01:00Z,\n", Options{Fields: jsonFields}).Next(10)
+	require.ErrorIs(t, err, io.EOF)
+	require.Equal(t, 2, batch.Len())
+	require.Equal(t, []bool{false, true}, batch.Cols[0].Null)
+
+	_, err = open(t, "data_time,payload\n2026-10-01T00:00:00Z,{broken\n", Options{Fields: jsonFields}).Next(10)
+	require.ErrorContains(t, err, "不是有效的 JSON")
+}

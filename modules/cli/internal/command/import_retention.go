@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +66,7 @@ func warnImportRetention(out io.Writer, paths []string, timeColumn, space, freq 
 		space, freq, retention.String(), cutoff.Format(time.RFC3339), staleRows, staleFiles, space, freq, freq)
 }
 
-// importCSVFiles 展开文件与目录（目录下的 .csv 与 .csv.gz 文件）。
+// importCSVFiles 展开文件与目录（与 runner.expand 一致，仅展开目录顶层的 .csv 与 .csv.gz 文件，不递归子目录）。
 func importCSVFiles(paths []string) ([]string, error) {
 	var files []string
 	for _, path := range paths {
@@ -79,17 +78,14 @@ func importCSVFiles(paths []string) ([]string, error) {
 			files = append(files, path)
 			continue
 		}
-		err = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if _, ok := seriesformat.DataFileName(d.Name()); !d.IsDir() && ok {
-				files = append(files, p)
-			}
-			return nil
-		})
+		entries, err := os.ReadDir(path)
 		if err != nil {
 			return nil, err
+		}
+		for _, entry := range entries {
+			if _, ok := seriesformat.DataFileName(entry.Name()); !entry.IsDir() && ok {
+				files = append(files, filepath.Join(path, entry.Name()))
+			}
 		}
 	}
 	return files, nil

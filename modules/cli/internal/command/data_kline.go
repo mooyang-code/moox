@@ -53,7 +53,7 @@ func defaultDataKlineDeps() dataKlineDeps {
 			if err != nil {
 				return nil, nil, err
 			}
-			gateway, err := gatewayio.Open(ctx, cfg)
+			gateway, err := gatewayio.OpenWithOperatorDir(ctx, cfg, resolveCommandOperatorDir(ctx))
 			if err != nil {
 				return nil, nil, err
 			}

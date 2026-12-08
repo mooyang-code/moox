@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
@@ -179,9 +180,30 @@ func TestUnknownCommandsExpandsPipeShorthand(t *testing.T) {
 }
 
 var (
-	// 匹配代码块或行内命令里的 moox-cli / "$MOOX_CLI" / "$BIN" / "$CLI" 调用起点。
-	skillCLIInvokePattern = regexp.MustCompile(`(?:^|[;&|]\s*|\$\(\s*)(?:env(?:\s+-[a-zA-Z]+(?:\s+\S+)?|\s+[A-Za-z_][A-Za-z0-9_]*=\S+)*\s+)?(?:\./bin/moox-cli|moox-cli|"\$MOOX_CLI"|\$MOOX_CLI|"\$BIN"|\$BIN|"\$CLI"|\$CLI)\s+(.+)$`)
-	longFlagTokenPattern  = regexp.MustCompile(`^--([a-z][a-z0-9-]*)(?:=.*)?$`)
+	// 匹配单段命令里的 moox-cli / "$MOOX_CLI" / "${MOOX_CLI}" / "${moox_cli}" / "$BIN" / "$CLI" / run_moox 调用起点（支持裸 VAR=val 与 env 前缀）。
+	skillCLIInvokePattern = regexp.MustCompile(`^(?:\(\s*)?(?:!\s+)?(?:(?:if|while|elif)\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*(?:env(?:\s+-[a-zA-Z]+(?:\s+\S+)?|\s+[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+))*\s+)?(?:\./bin/moox-cli|moox-cli|"\$\{?MOOX_CLI\}?"|\$\{?MOOX_CLI\}?|"\$\{?moox_cli\}?"|\$\{?moox_cli\}?|"\$\{?BIN\}?"|\$\{?BIN\}?|"\$\{?CLI\}?"|\$\{?CLI\}?|run_moox)\s+(.+)$`)
+	// 匹配 PowerShell 代码块及 .ps1 脚本中的 `& $env:MOOX_CLI ...` / `& $env:BIN ...` 调用。
+	skillPSInvokePattern = regexp.MustCompile(`(?:^|[;|]\s*)&\s+"?\$env:(?:MOOX_CLI|BIN)"?\s+(.+)$`)
+	// 匹配 Python 脚本 subprocess 列表中的 `[args.moox_cli, "subcmd", "--flag", ...]`。
+	pythonCLIListPattern  = regexp.MustCompile(`\[\s*(?:args\.moox_cli|moox_cli)\s*,([^\]]+)\]`)
+	pythonQuotedStringPat = regexp.MustCompile(`"([^"]+)"|'([^']+)'`)
+	numericArgPattern     = regexp.MustCompile(`^-[0-9]+(?:\.[0-9]+)?$`)
+
+	// storage repair-view 启用了 DisableFlagParsing 透传给远端 moox-storage-cli，这里按 storage.go + repair_view.go 真值表显式校验。
+	storageRepairViewFlags = map[string]bool{
+		"file":         false,
+		"host":         false,
+		"operator-dir": false,
+		"space-id":     false,
+		"dataset-id":   false,
+		"storage-conf": false,
+		"view-conf":    false,
+		"timeout":      false,
+		"yes":          true,
+		"dry-run":      true,
+		"restart":      true,
+		"help":         true,
+	}
 )
 
 // stripUnquotedComment 剥离单行 Shell 命令末尾未在引号内的 `# ...` 注释。
@@ -246,6 +268,35 @@ func joinShellContinuations(lines []string, startLine int) []numberedShellLine {
 	return out
 }
 
+// joinPowerShellContinuations 合并 PowerShell 代码块及 .ps1 脚本中的行尾反引号（`）续行。
+func joinPowerShellContinuations(lines []string, startLine int) []numberedShellLine {
+	var out []numberedShellLine
+	var buf strings.Builder
+	bufLine := 0
+	for idx, raw := range lines {
+		cleaned := stripUnquotedComment(strings.TrimRight(raw, "\r"))
+		trimmed := strings.TrimRight(cleaned, " \t")
+		if buf.Len() == 0 {
+			bufLine = startLine + idx
+		}
+		if strings.HasSuffix(trimmed, "`") {
+			buf.WriteString(strings.TrimSuffix(trimmed, "`"))
+			buf.WriteByte(' ')
+			continue
+		}
+		buf.WriteString(trimmed)
+		full := strings.TrimSpace(buf.String())
+		buf.Reset()
+		if full != "" {
+			out = append(out, numberedShellLine{line: bufLine, text: full})
+		}
+	}
+	if full := strings.TrimSpace(buf.String()); full != "" {
+		out = append(out, numberedShellLine{line: bufLine, text: full})
+	}
+	return out
+}
+
 // truncateAtShellControl 截断到当前单条 CLI 调用结束处（遇到未加引号的管道、重定向、分号或命令连接符即停）。
 func truncateAtShellControl(s string) string {
 	inSingle, inDouble, escaped := false, false, false
@@ -285,7 +336,7 @@ func truncateAtShellControl(s string) string {
 		if angleDepth > 0 {
 			continue
 		}
-		if ch == ';' || ch == '>' || ch == '<' {
+		if ch == ';' || ch == '>' || ch == '<' || ch == ')' {
 			return strings.TrimSpace(s[:i])
 		}
 		if ch == '&' && i+1 < len(s) && s[i+1] == '&' {
@@ -301,12 +352,161 @@ func truncateAtShellControl(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// splitUnquotedShellCommands 按未在引号或 <占位符> 内的 `;`、`&&`、`||`、` | `、`$(` 切分单行中的多条子命令，
+// 确保同一行串联的第二条及后续 moox-cli 调用也不会漏检。
+func splitUnquotedShellCommands(line string) []string {
+	var parts []string
+	start := 0
+	inSingle, inDouble, escaped := false, false, false
+	angleDepth := 0
+	flush := func(end int) {
+		if seg := strings.TrimSpace(line[start:end]); seg != "" {
+			parts = append(parts, seg)
+		}
+	}
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' && !inSingle {
+			escaped = true
+			continue
+		}
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			continue
+		}
+		if inSingle || inDouble {
+			continue
+		}
+		if ch == '<' && (i == 0 || line[i-1] == ' ' || line[i-1] == '=') {
+			if closeIdx := strings.IndexByte(line[i:], '>'); closeIdx > 1 && closeIdx < 48 && !strings.ContainsAny(line[i:i+closeIdx], "\n;&") {
+				angleDepth++
+				continue
+			}
+		}
+		if ch == '>' && angleDepth > 0 {
+			angleDepth--
+			continue
+		}
+		if angleDepth > 0 {
+			continue
+		}
+		if ch == ';' {
+			flush(i)
+			start = i + 1
+			continue
+		}
+		if ch == '$' && i+1 < len(line) && line[i+1] == '(' {
+			flush(i)
+			start = i + 2
+			i++
+			continue
+		}
+		if ch == '&' && i+1 < len(line) && line[i+1] == '&' {
+			flush(i)
+			start = i + 2
+			i++
+			continue
+		}
+		if ch == '|' {
+			if i+1 < len(line) && line[i+1] == '|' {
+				flush(i)
+				start = i + 2
+				i++
+				continue
+			}
+			if i > 0 && line[i-1] == ' ' && i+1 < len(line) && line[i+1] == ' ' {
+				flush(i)
+				start = i + 1
+				continue
+			}
+		}
+	}
+	flush(len(line))
+	return parts
+}
+
+// shellFields 按 Shell 引号与 <占位符> 规则拆词，避免把引号内的参数文本（如 LogsQL 表达式）误拆成独立 Flag。
+func shellFields(s string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inToken := false
+	inSingle, inDouble, escaped := false, false, false
+	angleDepth := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			cur.WriteByte(ch)
+			inToken = true
+			escaped = false
+			continue
+		}
+		if ch == '\\' && !inSingle {
+			escaped = true
+			inToken = true
+			continue
+		}
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			inToken = true
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			inToken = true
+			continue
+		}
+		if !inSingle && !inDouble {
+			if ch == '<' && (!inToken || s[i-1] == '=') {
+				if closeIdx := strings.IndexByte(s[i:], '>'); closeIdx > 1 && closeIdx < 48 && !strings.ContainsAny(s[i:i+closeIdx], "\n;&") {
+					angleDepth++
+					cur.WriteByte(ch)
+					inToken = true
+					continue
+				}
+			}
+			if ch == '>' && angleDepth > 0 {
+				angleDepth--
+				cur.WriteByte(ch)
+				inToken = true
+				continue
+			}
+			if angleDepth == 0 && (ch == ' ' || ch == '\t') {
+				if inToken {
+					tokens = append(tokens, cur.String())
+					cur.Reset()
+					inToken = false
+				}
+				continue
+			}
+		}
+		cur.WriteByte(ch)
+		inToken = true
+	}
+	if inToken {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
 func isDocPlaceholderToken(tok string) bool {
-	return tok == "…" || tok == "..." || tok == `"$@"` || tok == "$@" || strings.HasPrefix(tok, "<") || strings.HasPrefix(tok, "[")
+	return tok == "…" || tok == "..." || tok == `"$@"` || tok == "$@" ||
+		strings.HasPrefix(tok, "<") || strings.HasPrefix(tok, "[") || strings.HasPrefix(tok, "$")
+}
+
+func isFlagPlaceholderToken(tok string) bool {
+	return strings.HasPrefix(tok, "--<") || strings.HasPrefix(tok, "-<") || tok == "--..." || tok == "--…"
 }
 
 func lookupCobraFlag(cmd *cobra.Command, name string) (found bool, isBool bool) {
-	if name == "help" {
+	if name == "help" || name == "version" {
 		return true, true
 	}
 	for _, fs := range []*pflag.FlagSet{cmd.Flags(), cmd.PersistentFlags(), cmd.InheritedFlags()} {
@@ -317,8 +517,109 @@ func lookupCobraFlag(cmd *cobra.Command, name string) (found bool, isBool bool) 
 	return false, false
 }
 
-// unknownCommandFlags 解析一条 CLI 调用词序列：既校验子命令存在性（含 "$MOOX_CLI" 调用与前置 PersistentFlag，如 `lifecycle --module trade pause --yes`），
-// 又校验叶子命令之后（`--` 之前）出现的全部 `--flag` 在对应 Cobra 命令参数集中真实存在。
+func lookupCobraShorthand(cmd *cobra.Command, short string) (found bool, isBool bool) {
+	if short == "h" {
+		return true, true
+	}
+	for _, fs := range []*pflag.FlagSet{cmd.Flags(), cmd.PersistentFlags(), cmd.InheritedFlags()} {
+		if f := fs.ShorthandLookup(short); f != nil {
+			return true, f.Value.Type() == "bool"
+		}
+	}
+	return false, false
+}
+
+func parseFlagToken(cmd *cobra.Command, custom map[string]bool, tok string) (isFlag bool, known bool, isBool bool, display string) {
+	// 剥离文档可选参数语法 `[--flag]` / `--flag]` 外层方括号，让可选参数同样参与真值表校验。
+	tok = strings.Trim(tok, "[]")
+	if tok == "-" || tok == "--" || isFlagPlaceholderToken(tok) || numericArgPattern.MatchString(tok) || !strings.HasPrefix(tok, "-") {
+		return false, false, false, ""
+	}
+	if strings.HasPrefix(tok, "--") {
+		rawName := strings.TrimPrefix(tok, "--")
+		name, _, _ := strings.Cut(rawName, "=")
+		display = "--" + name
+		if name == "" {
+			return true, false, false, tok
+		}
+		if custom != nil {
+			b, ok := custom[name]
+			return true, ok, b, display
+		}
+		ok, b := lookupCobraFlag(cmd, name)
+		return true, ok, b, display
+	}
+	rawShort := strings.TrimPrefix(tok, "-")
+	short, _, _ := strings.Cut(rawShort, "=")
+	display = "-" + short
+	if custom != nil {
+		if short == "h" {
+			return true, true, true, display
+		}
+		return true, false, false, display
+	}
+	if len(short) != 1 {
+		return true, false, false, display
+	}
+	ok, b := lookupCobraShorthand(cmd, short)
+	return true, ok, b, display
+}
+
+func validateGatewayCallTarget(rest []string) []string {
+	var pos []string
+	hasSpace := false
+	gatewayCallCmd := findChild(findChild(rootCmd, "gateway"), "call")
+	for i := 0; i < len(rest); i++ {
+		rawTok := rest[i]
+		if rawTok == "--" {
+			break
+		}
+		tok := strings.Trim(rawTok, "[]")
+		if isFlag, _, isBool, _ := parseFlagToken(gatewayCallCmd, nil, tok); isFlag {
+			name, _, hasEq := strings.Cut(strings.TrimPrefix(tok, "--"), "=")
+			if name == "space-id" {
+				hasSpace = true
+			}
+			if !hasEq && !isBool && i+1 < len(rest) {
+				nextIsFlag, _, _, _ := parseFlagToken(gatewayCallCmd, nil, rest[i+1])
+				if !nextIsFlag {
+					i++
+				}
+			}
+			continue
+		}
+		pos = append(pos, rawTok)
+	}
+	if len(pos) < 2 || isDocPlaceholderToken(pos[0]) || isDocPlaceholderToken(pos[1]) ||
+		strings.ContainsAny(pos[0], "<>$") || strings.ContainsAny(pos[1], "<>$") {
+		return nil
+	}
+	svc, method := pos[0], pos[1]
+	catalog, err := embeddedCatalog()
+	if err != nil {
+		return []string{fmt.Sprintf("gateway call: 加载服务目录失败: %v", err)}
+	}
+	svcDef, ok := catalog.Service(svc)
+	if !ok {
+		return []string{fmt.Sprintf("gateway call: 服务不存在 %s", svc)}
+	}
+	if _, ok := svcDef.Method(method); !ok {
+		return []string{fmt.Sprintf("gateway call: 方法不存在 %s %s", svc, method)}
+	}
+	if !catalog.Allowed(servicecatalog.OperatorMooxCLI, svc, method) {
+		return []string{fmt.Sprintf("gateway call: moox-cli 无权调用 %s %s", svc, method)}
+	}
+	if reason, denied := gatewayCallDenied[svc+"/"+method]; denied {
+		return []string{fmt.Sprintf("gateway call: 已被禁用 %s %s（%s）", svc, method, reason)}
+	}
+	if !hasSpace && !gatewayCallSpaceOptional(svc, method) {
+		return []string{fmt.Sprintf("gateway call: %s %s 缺少必填 --space-id", svc, method)}
+	}
+	return nil
+}
+
+// unknownCommandFlags 解析一条 CLI 调用词序列：既校验子命令存在性（含 "$MOOX_CLI" / "${MOOX_CLI}" / run_moox / PowerShell 调用与前置 PersistentFlag），
+// 又校验叶子命令之后（`--` 之前）出现的全部 `-*` Flag（含下划线/大写拼写错误、未知短参数、storage repair-view 透传参数与 gateway call 服务/方法/ACL/空间约束）。
 func unknownCommandFlags(root *cobra.Command, tokens []string) (unknownCmds []string, unknownFlags []string) {
 	var walk func(current *cobra.Command, prefix []string, rest []string)
 	walk = func(current *cobra.Command, prefix []string, rest []string) {
@@ -327,22 +628,24 @@ func unknownCommandFlags(root *cobra.Command, tokens []string) (unknownCmds []st
 			if isDocPlaceholderToken(tok) {
 				return
 			}
-			if m := longFlagTokenPattern.FindStringSubmatch(tok); m != nil {
-				flagName := m[1]
-				found, isBool := lookupCobraFlag(current, flagName)
-				if !found {
-					unknownFlags = append(unknownFlags, fmt.Sprintf("%s: --%s", strings.Join(prefix, " "), flagName))
+			if isFlag, known, isBool, display := parseFlagToken(current, nil, tok); isFlag {
+				if !known {
+					cmdLabel := strings.Join(prefix, " ")
+					if cmdLabel == "" {
+						cmdLabel = "moox-cli"
+					}
+					unknownFlags = append(unknownFlags, fmt.Sprintf("%s: %s", cmdLabel, display))
 					return
 				}
 				if !strings.Contains(tok, "=") && !isBool && len(rest) > 1 {
-					rest = rest[2:]
-				} else {
-					rest = rest[1:]
+					nextIsFlag, _, _, _ := parseFlagToken(current, nil, rest[1])
+					if !nextIsFlag {
+						rest = rest[2:]
+						continue
+					}
 				}
+				rest = rest[1:]
 				continue
-			}
-			if strings.HasPrefix(tok, "-") {
-				break
 			}
 			branches := strings.Split(tok, "|")
 			for _, branch := range branches {
@@ -359,23 +662,41 @@ func unknownCommandFlags(root *cobra.Command, tokens []string) (unknownCmds []st
 			}
 			return
 		}
-		if len(rest) == 0 || current == root || current.DisableFlagParsing {
+		if len(rest) == 0 || current == root {
 			return
 		}
 		cmdPath := strings.Join(prefix, " ")
-		for _, tok := range rest {
+		var customFlags map[string]bool
+		if current.DisableFlagParsing {
+			if cmdPath == "storage repair-view" {
+				customFlags = storageRepairViewFlags
+			} else {
+				return
+			}
+		}
+		for i := 0; i < len(rest); i++ {
+			tok := rest[i]
 			if tok == "--" {
 				// `--` 之后是透传给远端或子进程的参数（如 host exec -- rm -rf），不属于当前 Cobra 命令的 Flag
 				break
 			}
-			m := longFlagTokenPattern.FindStringSubmatch(tok)
-			if m == nil {
+			isFlag, known, isBool, display := parseFlagToken(current, customFlags, tok)
+			if !isFlag {
 				continue
 			}
-			flagName := m[1]
-			if found, _ := lookupCobraFlag(current, flagName); !found {
-				unknownFlags = append(unknownFlags, fmt.Sprintf("%s: --%s", cmdPath, flagName))
+			if !known {
+				unknownFlags = append(unknownFlags, fmt.Sprintf("%s: %s", cmdPath, display))
+				continue
 			}
+			if !strings.Contains(tok, "=") && !isBool && i+1 < len(rest) && rest[i+1] != "--" {
+				nextIsFlag, _, _, _ := parseFlagToken(current, customFlags, rest[i+1])
+				if !nextIsFlag {
+					i++
+				}
+			}
+		}
+		if cmdPath == "gateway call" {
+			unknownFlags = append(unknownFlags, validateGatewayCallTarget(rest)...)
 		}
 	}
 	walk(root, nil, tokens)
@@ -391,13 +712,24 @@ func TestDocumentedSkillCommandFlagsExist(t *testing.T) {
 	skillDir := filepath.Join(repository, "skills", "moox")
 	checkedCalls := 0
 
-	checkInvocation := func(rel string, line int, raw, tail string, allowProseSkip bool) {
-		truncated := truncateAtShellControl(tail)
-		if truncated == "" {
+	checkTokens := func(rel string, line int, raw string, tokens []string, allowProseSkip bool) {
+		if len(tokens) == 0 || isDocPlaceholderToken(tokens[0]) {
 			return
 		}
-		tokens := strings.Fields(truncated)
-		if len(tokens) == 0 || strings.HasPrefix(tokens[0], "-") || isDocPlaceholderToken(tokens[0]) {
+		// 仅调 `--version` / `--help` 的根级调用跳过子命令检查
+		if tokens[0] == "--version" || tokens[0] == "--help" || tokens[0] == "-h" {
+			checkedCalls++
+			return
+		}
+		if strings.HasPrefix(tokens[0], "-") {
+			if allowProseSkip {
+				return
+			}
+			checkedCalls++
+			_, badFlags := unknownCommandFlags(rootCmd, tokens)
+			for _, bad := range badFlags {
+				assert.Failf(t, "Skill 命令参数不存在", "%s:%d: %s（不存在参数 %s）", rel, line, raw, bad)
+			}
 			return
 		}
 		firstBranch := strings.Split(tokens[0], "|")[0]
@@ -418,6 +750,22 @@ func TestDocumentedSkillCommandFlagsExist(t *testing.T) {
 		}
 		for _, bad := range badFlags {
 			assert.Failf(t, "Skill 命令参数不存在", "%s:%d: %s（不存在参数 %s）", rel, line, raw, bad)
+		}
+	}
+
+	checkInvocation := func(rel string, line int, raw, tail string, allowProseSkip bool) {
+		truncated := truncateAtShellControl(tail)
+		if truncated == "" {
+			return
+		}
+		checkTokens(rel, line, raw, shellFields(truncated), allowProseSkip)
+	}
+
+	scanShellTextLine := func(rel string, line int, text string, allowProseSkip bool) {
+		for _, seg := range splitUnquotedShellCommands(text) {
+			if m := skillCLIInvokePattern.FindStringSubmatch(seg); m != nil {
+				checkInvocation(rel, line, text, m[1], allowProseSkip)
+			}
 		}
 	}
 
@@ -450,7 +798,11 @@ func TestDocumentedSkillCommandFlagsExist(t *testing.T) {
 					} else {
 						if fenceLang == "" || fenceLang == "bash" || fenceLang == "sh" || fenceLang == "zsh" || fenceLang == "shell" {
 							for _, joined := range joinShellContinuations(fenceLines, fenceStart) {
-								if m := skillCLIInvokePattern.FindStringSubmatch(joined.text); m != nil {
+								scanShellTextLine(rel, joined.line, joined.text, false)
+							}
+						} else if fenceLang == "powershell" || fenceLang == "pwsh" {
+							for _, joined := range joinPowerShellContinuations(fenceLines, fenceStart) {
+								for _, m := range skillPSInvokePattern.FindAllStringSubmatch(joined.text, -1) {
 									checkInvocation(rel, joined.line, joined.text, m[1], false)
 								}
 							}
@@ -470,8 +822,14 @@ func TestDocumentedSkillCommandFlagsExist(t *testing.T) {
 					if slices.ContainsFunc(quotedLogLines, func(logLine string) bool { return strings.HasPrefix(snippet, logLine) }) {
 						continue
 					}
-					if m := skillCLIInvokePattern.FindStringSubmatch(snippet); m != nil {
-						checkInvocation(rel, idx+1, snippet, m[1], false)
+					matchedExplicit := false
+					for _, seg := range splitUnquotedShellCommands(snippet) {
+						if m := skillCLIInvokePattern.FindStringSubmatch(seg); m != nil {
+							checkInvocation(rel, idx+1, snippet, m[1], false)
+							matchedExplicit = true
+						}
+					}
+					if matchedExplicit {
 						continue
 					}
 					// 省略了 moox-cli 前缀且含 `--` 参数的行内命令（如 `factor task status --task-id <ID>`）
@@ -483,11 +841,36 @@ func TestDocumentedSkillCommandFlagsExist(t *testing.T) {
 			return nil
 		}
 
-		if strings.HasSuffix(path, ".py") || strings.HasSuffix(path, ".sh") {
-			for idx, line := range lines {
-				if m := skillCLIInvokePattern.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-					checkInvocation(rel, idx+1, strings.TrimSpace(line), m[1], true)
+		if strings.HasSuffix(path, ".sh") {
+			for _, joined := range joinShellContinuations(lines, 1) {
+				scanShellTextLine(rel, joined.line, joined.text, true)
+			}
+			return nil
+		}
+
+		if strings.HasSuffix(path, ".ps1") {
+			for _, joined := range joinPowerShellContinuations(lines, 1) {
+				for _, m := range skillPSInvokePattern.FindAllStringSubmatch(joined.text, -1) {
+					checkInvocation(rel, joined.line, joined.text, m[1], true)
 				}
+			}
+			return nil
+		}
+
+		if strings.HasSuffix(path, ".py") {
+			fullPy := string(rawBytes)
+			for _, listMatch := range pythonCLIListPattern.FindAllStringSubmatchIndex(fullPy, -1) {
+				lineNo := 1 + strings.Count(fullPy[:listMatch[0]], "\n")
+				body := fullPy[listMatch[2]:listMatch[3]]
+				var pyTokens []string
+				for _, q := range pythonQuotedStringPat.FindAllStringSubmatch(body, -1) {
+					val := q[1]
+					if val == "" {
+						val = q[2]
+					}
+					pyTokens = append(pyTokens, val)
+				}
+				checkTokens(rel, lineNo, strings.TrimSpace(body), pyTokens, false)
 			}
 		}
 		return nil
@@ -519,4 +902,37 @@ func TestUnknownCommandFlagsDetectsInvalidLeafFlags(t *testing.T) {
 	badCmds, badFlags = unknownCommandFlags(rootCmd, []string{"lifecycle", "--module", "trade", "pause", "--bogus"})
 	assert.Empty(t, badCmds)
 	assert.Equal(t, []string{"lifecycle pause: --bogus"}, badFlags)
+
+	// 含下划线、大写字母或未知短参数（如 --space_id、--Space-Id、-y）必须被拦截，不能静默跳过
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"collector", "status", "--space_id", "crypto"})
+	assert.Equal(t, []string{"collector status: --space_id"}, badFlags)
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"collector", "status", "--Space-Id", "crypto"})
+	assert.Equal(t, []string{"collector status: --Space-Id"}, badFlags)
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"setup", "firewall", "-y"})
+	assert.Equal(t, []string{"setup firewall: -y"}, badFlags)
+
+	// DisableFlagParsing 命令 storage repair-view 应按远端真值表校验 Flag
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"storage", "repair-view", "--space-id", "crypto", "--dataset-id", "ds", "--restart=false", "--yes"})
+	assert.Empty(t, badFlags)
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"storage", "repair-view", "--space-id", "crypto", "--bad-flag"})
+	assert.Equal(t, []string{"storage repair-view: --bad-flag"}, badFlags)
+
+	// gateway call 应校验服务目录方法存在性、CLI ACL 与必填 --space-id
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"gateway", "call", "trpc.moox.storage.PrimaryStore", "ReadRows", "--space-id", "crypto", "--data", "{}"})
+	assert.Empty(t, badFlags)
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"gateway", "call", "trpc.moox.storage.PrimaryStore", "ReadRows", "--data", "{}"})
+	assert.Equal(t, []string{"gateway call: trpc.moox.storage.PrimaryStore ReadRows 缺少必填 --space-id"}, badFlags)
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"gateway", "call", "trpc.moox.storage.PrimaryStore", "NoSuchMethod", "--space-id", "crypto"})
+	assert.Equal(t, []string{"gateway call: 方法不存在 trpc.moox.storage.PrimaryStore NoSuchMethod"}, badFlags)
+
+	// 单行串联命令切分与 $(...) 右括号截断校验
+	segs := splitUnquotedShellCommands(`run_moox setup validate --file ./moox.toml && "${MOOX_CLI}" doctor alerts --format text`)
+	assert.Len(t, segs, 2)
+	assert.Equal(t, "factor local functions --json", truncateAtShellControl("factor local functions --json)"))
+
+	// 非布尔参数漏写值时不应吞掉紧随的非法参数；gateway call 前带 [--yes] 时仍须校验方法名
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"collector", "kline", "backfill", "--space-id", "crypto", "--avoid", "--bogus-flag"})
+	assert.Equal(t, []string{"collector kline backfill: --bogus-flag"}, badFlags)
+	_, badFlags = unknownCommandFlags(rootCmd, []string{"gateway", "call", "[--yes]", "trpc.moox.storage.PrimaryStore", "NoSuchMethod", "--space-id", "crypto"})
+	assert.Equal(t, []string{"gateway call: 方法不存在 trpc.moox.storage.PrimaryStore NoSuchMethod"}, badFlags)
 }

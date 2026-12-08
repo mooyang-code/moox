@@ -20,6 +20,7 @@ import csv
 import datetime as dt
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -119,24 +120,25 @@ def fail(message):
 
 
 def default_remote_db(deploy_root):
-    return os.path.posix.join(deploy_root, 'data/strategy/strategy.sqlite')
+    return posixpath.join(deploy_root, 'data/strategy/strategy.sqlite')
 
 
 def default_engine_log(deploy_root):
-    return os.path.posix.join(deploy_root, 'logs/factor-engine/trpc.log')
+    return posixpath.join(deploy_root, 'logs/factor-engine/trpc.log')
 
 
 def default_strategy_log(deploy_root):
-    return os.path.posix.join(deploy_root, 'logs/strategy/trpc.log')
+    return posixpath.join(deploy_root, 'logs/strategy/trpc.log')
 
 
-def ssh(host, command, stdin=None):
+def ssh(host, command, stdin=None, allow_codes=(0,)):
     if not host:
         fail('没有主机：用 --control（控制机）或 --factor-host（因子机）指定 SSH 目标')
     done = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', host, command],
-                          input=stdin, capture_output=True, text=True)
-    if done.returncode not in (0, 1):  # grep 没有匹配时返回 1
-        fail(f'ssh {host} 失败：{done.stderr.strip()}')
+                          input=stdin, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if done.returncode not in allow_codes:
+        detail = done.stderr.strip() or done.stdout.strip() or f'退出码 {done.returncode}'
+        fail(f'ssh {host} 失败：{detail}')
     return done.stdout
 
 
@@ -156,7 +158,7 @@ def query_db(args, mode, ids):
     session_id = getattr(args, 'session_id', None) or ''
     if args.db:
         done = subprocess.run([sys.executable, '-I', '-', args.db, mode, session_id, *ids],
-                              input=DB_SCRIPT, capture_output=True, text=True)
+                              input=DB_SCRIPT, capture_output=True, text=True, encoding='utf-8', errors='replace')
         if done.returncode:
             fail(f'读取 {args.db} 失败：{done.stderr.strip()}')
         return json.loads(done.stdout)
@@ -300,7 +302,7 @@ def parse_target_entry(raw):
 
 def read_reference(path, trunc):
     out = {}
-    with open(path, newline='', encoding='utf-8') as f:
+    with open(path, newline='', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
         fields = set(reader.fieldnames or [])
         missing = {'bar_end', 'market', 'instrument_id', 'weight'} - fields
@@ -324,7 +326,7 @@ def read_reference(path, trunc):
 
 
 def cmd_compare(args):
-    with open(args.targets, encoding='utf-8') as handle:
+    with open(args.targets, encoding='utf-8-sig') as handle:
         targets = json.load(handle)
     if args.name not in targets:
         fail(f'{args.targets} 里没有 {args.name}')
@@ -440,7 +442,7 @@ def parse_engine_logs_json(path):
     """解析 moox-cli logs query 导出的 JSON 日志（适配无法直接 SSH 的只出站因子机）。
     logs query 默认按时间倒序返回，这里先按 (logged_at, seq) 升序重排，并仅采集实时周期（mode=1），
     过滤历史补算（mode=2）/空洞恢复（mode=0）及失败重试前未闭合的 start。"""
-    with open(path, encoding='utf-8') as handle:
+    with open(path, encoding='utf-8-sig') as handle:
         doc = json.load(handle)
     raw_rows = doc.get('rows', []) if isinstance(doc, dict) else doc
     indexed = [(idx, row) for idx, row in enumerate(raw_rows) if row.get('logged_at') is not None]
@@ -486,11 +488,17 @@ def load_engine_events(args, tasks, tz):
     if args.factor_logs_json:
         return parse_engine_logs_json(args.factor_logs_json)
     if args.engine_log:
-        text = open(args.engine_log, encoding='utf-8', errors='replace').read()
+        text = open(args.engine_log, encoding='utf-8-sig', errors='replace').read()
     else:
         log_path = args.engine_log_path or default_engine_log(args.deploy_root)
         pattern = f"factor_period_(start|done|failed) task_id=({'|'.join(re.escape(t) for t in tasks)}) "
-        text = ssh(args.factor_host, f'grep -a -E {shlex.quote(pattern)} {shlex.quote(log_path)}')
+        q_engine_log = shlex.quote(log_path)
+        engine_cmd = (
+            f"test -f {q_engine_log} && test -r {q_engine_log} "
+            f"|| {{ echo '因子引擎日志不存在或不是可读普通文件:' {q_engine_log} >&2; exit 2; }}; "
+            f"grep -a -E {shlex.quote(pattern)} {q_engine_log}"
+        )
+        text = ssh(args.factor_host, engine_cmd, allow_codes=(0, 1))
     return parse_engine(text, tz)
 
 
@@ -557,12 +565,16 @@ def cmd_latency(args):
     tz = parse_tz(args.log_tz)
     starts, done = load_engine_events(args, [t for _, t in pairs.values()], tz)
     if args.strategy_log:
-        text = open(args.strategy_log, encoding='utf-8', errors='replace').read()
+        text = open(args.strategy_log, encoding='utf-8-sig', errors='replace').read()
     else:
         log_path = args.strategy_log_path or default_strategy_log(args.deploy_root)
         ids_pattern = '|'.join(re.escape(i) for i, _ in pairs.values())
-        text = ssh(args.control,
-                   f"grep -a {shlex.quote('耗时：')} {shlex.quote(log_path)} | grep -a -E {shlex.quote(ids_pattern)}")
+        q_log = shlex.quote(log_path)
+        remote_cmd = (
+            f"test -f {q_log} && test -r {q_log} || {{ echo '策略日志不存在或不是可读普通文件:' {q_log} >&2; exit 2; }}; "
+            f"grep -a {shlex.quote('耗时：')} {q_log} | grep -a -E {shlex.quote(ids_pattern)}"
+        )
+        text = ssh(args.control, remote_cmd, allow_codes=(0, 1))
     timing = {}
     for line in text.splitlines():
         m = STRATEGY_TIMING.match(line)

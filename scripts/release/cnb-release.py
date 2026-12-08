@@ -47,13 +47,41 @@ def asset_matches(asset, path):
 
 
 def find_release(tag):
-    out = subprocess.run(["cnb", "releases", "get-release-by-tag", "--repo", REPO, "--tag", tag, "-v"], capture_output=True, text=True)
-    if out.returncode != 0:
+    try:
+        out = subprocess.run(["cnb", "releases", "get-release-by-tag", "--repo", REPO, "--tag", tag, "-v"], capture_output=True, text=True)
+    except OSError as err:
+        sys.exit(f"执行 cnb CLI 失败：{err}")
+    raw = (out.stdout or "").strip()
+    payload = None
+    if raw:
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = None
+    if payload is not None:
+        status = int(payload.get("status") or 200)
+        if status == 404:
+            return None
+        if status >= 300:
+            sys.exit(f"cnb releases get-release-by-tag ({tag}) 返回 {status}：{json.dumps(payload.get('data'), ensure_ascii=False)[:500]}")
+        if out.returncode == 0:
+            return payload.get("data")
+    # 兼容部分 cnb CLI 版本在 404 时以非 0 退出且 stderr/stdout 明确包含 404 / not found 的情况；其余错误一律中止报错。
+    combined = f"{out.stderr}\n{out.stdout}".lower()
+    if "404" in combined or "not found" in combined:
         return None
-    payload = json.loads(out.stdout)
-    if int(payload.get("status") or 200) >= 300:
-        return None
-    return payload.get("data")
+    sys.exit(f"查询 CNB 发布 {tag} 失败（退出码 {out.returncode}）：{(out.stderr or out.stdout).strip()[:500]}")
+
+
+def ensure_cnb_token():
+    if not os.environ.get("CNB_TOKEN"):
+        if not sys.stdin.isatty():
+            sys.exit("先设置 CNB_TOKEN（需要 repo-release:rw 权限），或在交互终端里运行以便输入")
+        token = getpass.getpass("请输入 CNB_TOKEN（需要 repo-release:rw 权限，输入不回显）：").strip()
+        if not token:
+            sys.exit("未输入 CNB_TOKEN")
+        # 写入环境变量，后续 cnb 子进程会继承
+        os.environ["CNB_TOKEN"] = token
 
 
 def check_version(version):
@@ -66,6 +94,7 @@ def promote(version, old):
     check_version(version)
     if old != "none":
         check_version(old)
+    ensure_cnb_token()
     release = find_release(version)
     if release is None:
         sys.exit(f"CNB 上没有 {version} 的发布")
@@ -88,15 +117,10 @@ def main():
         sys.exit(__doc__)
     version, dist, notes, repo_dir = sys.argv[1:]
     check_version(version)
-    if not os.environ.get("CNB_TOKEN"):
-        if not sys.stdin.isatty():
-            sys.exit("先设置 CNB_TOKEN（需要 repo-release:rw 权限），或在交互终端里运行以便输入")
-        token = getpass.getpass("请输入 CNB_TOKEN（需要 repo-release:rw 权限，输入不回显）：").strip()
-        if not token:
-            sys.exit("未输入 CNB_TOKEN")
-        # 写入环境变量，后续 cnb 子进程会继承
-        os.environ["CNB_TOKEN"] = token
+    ensure_cnb_token()
     files = sorted(f for f in os.listdir(dist) if not f.startswith("."))
+    if not files:
+        sys.exit(f"产物目录为空：{dist}")
 
     print(f"==> 推送 main 与 {version} 到 CNB")
     remote = f"https://cnb.cool/{REPO}.git"
@@ -151,7 +175,9 @@ def main():
 
     print("==> 核对附件")
     release = find_release(version)
-    remote_assets = {a["name"]: a for a in release.get("assets", [])}
+    if release is None:
+        sys.exit(f"附件核对失败：未找到刚发布的 {version}")
+    remote_assets = {a["name"]: a for a in (release.get("assets") or [])}
     bad = False
     for name in files:
         ok = asset_matches(remote_assets.get(name), os.path.join(dist, name))

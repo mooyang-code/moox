@@ -226,4 +226,55 @@ EOF
 python3 -I "${CHECK}" compare --targets "${TMP}/targets_uuid.json" --name U --reference "${TMP}/ref_noise.csv" --trunc 1e-4 >/dev/null 2>&1 \
   || fail "compare --trunc 1e-4 应与引擎 precision.go 对齐容忍 1e-13 浮点表示噪声（0.7-0.3=0.4）"
 
+# 回归 5：远端 SSH 模式（省略本地 --db / --engine-log / --strategy-log）posixpath 拼接正常，且远端 python3 / 日志缺失错误不被吞掉
+REMOTE_DEPLOY="${TMP}/remote_deploy"
+mkdir -p "${REMOTE_DEPLOY}/data/strategy" "${REMOTE_DEPLOY}/logs/factor-engine" "${REMOTE_DEPLOY}/logs/strategy" "${TMP}/mock_ssh_bin"
+cp "${TMP}/strategy.sqlite" "${REMOTE_DEPLOY}/data/strategy/strategy.sqlite"
+cat > "${REMOTE_DEPLOY}/logs/factor-engine/trpc.log" <<'EOF'
+2026-10-27 15:00:01.000	INFO	engine/loop.go:10	factor_period_start task_id=task-cn period_time=2026-10-27T00:00:00Z mode=1
+2026-10-27 15:00:04.000	INFO	engine/loop.go:20	factor_period_done task_id=task-cn period_time=2026-10-27T00:00:00Z status=complete rows=300 duration=3s plan=0s load=100ms compute=2.5s assemble=100ms write=200ms report=100ms
+EOF
+cp "${TMP}/strategy_neg.log" "${REMOTE_DEPLOY}/logs/strategy/trpc.log"
+cat > "${TMP}/mock_ssh_bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 1 ]]; do
+  case "$1" in
+    -o) shift 2 ;;
+    *) host="$1"; shift; break ;;
+  esac
+done
+cmd="$1"
+if [[ "${MOCK_REMOTE_PY_FAIL:-0}" == "1" && "$cmd" == python3* ]]; then
+  echo "sqlite3.OperationalError: unable to open database file" >&2
+  exit 1
+fi
+exec bash -c "$cmd"
+EOF
+chmod +x "${TMP}/mock_ssh_bin/ssh"
+
+PATH="${TMP}/mock_ssh_bin:${PATH}" python3 -I "${CHECK}" targets --control mock@control --deploy-root "${REMOTE_DEPLOY}" \
+  --instance U=inst-uuid --output "${TMP}/remote_targets.json"
+python3 -I -c 'import json,sys; assert "2026-10-26T18:00:00Z" in json.load(open(sys.argv[1]))["U"]' "${TMP}/remote_targets.json" \
+  || fail "远端 SSH targets 模式失败"
+
+remote_lat="$(PATH="${TMP}/mock_ssh_bin:${PATH}" python3 -I "${CHECK}" latency --control mock@control --factor-host mock@factor \
+  --deploy-root "${REMOTE_DEPLOY}" --pair CN=inst-cn:task-cn --bar-minutes 1440 --since 2026-10-27T07:00:00Z --cold 0 --min-steady 1)"
+grep -q "稳态 1 期" <<<"${remote_lat}" || fail "远端 SSH latency 模式失败：${remote_lat}"
+
+err_py="$(PATH="${TMP}/mock_ssh_bin:${PATH}" MOCK_REMOTE_PY_FAIL=1 python3 -I "${CHECK}" targets --control mock@control \
+  --deploy-root "${REMOTE_DEPLOY}" --instance U=inst-uuid 2>&1 || true)"
+[[ "${err_py}" == *"unable to open database file"* && "${err_py}" != *"JSONDecodeError"* ]] \
+  || fail "远端 python3 退出码 1 时应输出远端 stderr 而非触发 JSONDecodeError：${err_py}"
+
+rm -f "${REMOTE_DEPLOY}/logs/strategy/trpc.log"
+if PATH="${TMP}/mock_ssh_bin:${PATH}" python3 -I "${CHECK}" latency --control mock@control --factor-host mock@factor \
+    --deploy-root "${REMOTE_DEPLOY}" --pair CN=inst-cn:task-cn --bar-minutes 1440 --since 2026-10-27T07:00:00Z >/dev/null 2>&1; then
+  fail "远端策略日志文件不存在时 latency 应报错失败，不得被管道吞为 0 期"
+fi
+if PATH="${TMP}/mock_ssh_bin:${PATH}" python3 -I "${CHECK}" latency --control mock@control --factor-host mock@factor \
+    --deploy-root "${REMOTE_DEPLOY}" --strategy-log-path "${REMOTE_DEPLOY}/logs/strategy" \
+    --pair CN=inst-cn:task-cn --bar-minutes 1440 --since 2026-10-27T07:00:00Z >/dev/null 2>&1; then
+  fail "远端策略日志路径误传目录时 latency 应报错失败，不得被管道吞为 0 期"
+fi
+
 echo "strategy check contract passed"

@@ -15,43 +15,106 @@ CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`，GitHub Releases
 
 ```bash
 VER=v0.0.8
-CNB="https://cnb.cool/mooyang-code/moox/-/releases/download/${VER}"
-GITHUB="https://github.com/mooyang-code/moox/releases/download/${VER}"
-TMP_SKILL="$(mktemp -d "${TMPDIR:-/tmp}/moox-skill.XXXXXX")"
-(curl -fsSL -o "${TMP_SKILL}/moox-skill_${VER}.tar.gz" "${CNB}/moox-skill_${VER}.tar.gz" \
-  && curl -fsSL -o "${TMP_SKILL}/SHA256SUMS" "${CNB}/SHA256SUMS") \
-  || (curl -fsSL -o "${TMP_SKILL}/moox-skill_${VER}.tar.gz" "${GITHUB}/moox-skill_${VER}.tar.gz" \
-  && curl -fsSL -o "${TMP_SKILL}/SHA256SUMS" "${GITHUB}/SHA256SUMS")
-(cd "${TMP_SKILL}" && (shasum -a 256 -c SHA256SUMS --ignore-missing 2>/dev/null || sha256sum -c --ignore-missing SHA256SUMS))
-mkdir -p ~/.claude/skills
-rm -rf ~/.claude/skills/moox
-tar -xzf "${TMP_SKILL}/moox-skill_${VER}.tar.gz" -C ~/.claude/skills
-rm -rf "${TMP_SKILL}"
-
-# 首次加载自动从 CNB 下载当前平台对应的 moox-cli 并完成 SHA-256 校验
-source ~/.claude/skills/moox/find_bin.sh
-"$MOOX_CLI" --version
+(
+  set -euo pipefail
+  CNB="https://cnb.cool/mooyang-code/moox/-/releases/download/${VER}"
+  GITHUB="https://github.com/mooyang-code/moox/releases/download/${VER}"
+  ARCHIVE="moox-skill_${VER}.tar.gz"
+  TMP_SKILL="$(mktemp -d "${TMPDIR:-/tmp}/moox-skill.XXXXXX")"
+  trap 'rm -rf "${TMP_SKILL}"' EXIT
+  (curl -fsSL --connect-timeout 10 --retry 2 -o "${TMP_SKILL}/${ARCHIVE}" "${CNB}/${ARCHIVE}" \
+    && curl -fsSL --connect-timeout 10 --retry 2 -o "${TMP_SKILL}/SHA256SUMS" "${CNB}/SHA256SUMS") \
+    || (curl -fsSL --connect-timeout 10 --retry 2 -o "${TMP_SKILL}/${ARCHIVE}" "${GITHUB}/${ARCHIVE}" \
+    && curl -fsSL --connect-timeout 10 --retry 2 -o "${TMP_SKILL}/SHA256SUMS" "${GITHUB}/SHA256SUMS")
+  EXPECTED="$(LC_ALL=C awk -v f="${ARCHIVE}" '{sub(/\r$/, ""); if ($1 ~ /^[0-9a-fA-F]{64}$/ && ($2 == f || $2 == ("*" f))) {print tolower($1); exit}}' "${TMP_SKILL}/SHA256SUMS")"
+  [ -n "${EXPECTED}" ] || { echo "SHA256SUMS 中未找到 ${ARCHIVE}" >&2; exit 1; }
+  if command -v shasum >/dev/null 2>&1; then
+    ACTUAL="$(LC_ALL=C shasum -a 256 "${TMP_SKILL}/${ARCHIVE}" | LC_ALL=C awk '{print tolower($1)}')"
+  else
+    ACTUAL="$(LC_ALL=C sha256sum "${TMP_SKILL}/${ARCHIVE}" | LC_ALL=C awk '{print tolower($1)}')"
+  fi
+  [ "${ACTUAL}" = "${EXPECTED}" ] || { echo "${ARCHIVE} SHA-256 校验失败" >&2; exit 1; }
+  mkdir -p "${TMP_SKILL}/unpack" ~/.claude/skills
+  tar -xzf "${TMP_SKILL}/${ARCHIVE}" -C "${TMP_SKILL}/unpack"
+  [ -f "${TMP_SKILL}/unpack/moox/find_bin.sh" ] || { echo "安装包结构异常" >&2; exit 1; }
+  STAGE_DEST="$HOME/.claude/skills/.moox-stage.$$"
+  rm -rf "${STAGE_DEST}"
+  cp -R "${TMP_SKILL}/unpack/moox" "${STAGE_DEST}"
+  rm -rf ~/.claude/skills/moox
+  mv "${STAGE_DEST}" ~/.claude/skills/moox
+) && source ~/.claude/skills/moox/find_bin.sh && "$MOOX_CLI" --version
 ```
 
 ### Windows PowerShell 从 CNB 安装独立 Skill（仅只读命令）
 
 ```powershell
 $Ver = "v0.0.8"
-$Cnb = "https://cnb.cool/mooyang-code/moox/-/releases/download/$Ver"
-$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("moox-skill-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
-Invoke-WebRequest -UseBasicParsing -Uri "$Cnb/moox-skill_$Ver.zip" -OutFile "$Tmp\moox-skill_$Ver.zip"
-Invoke-WebRequest -UseBasicParsing -Uri "$Cnb/SHA256SUMS" -OutFile "$Tmp\SHA256SUMS"
-$Expected = (Select-String -Path "$Tmp\SHA256SUMS" -Pattern "^([0-9a-fA-F]{64})\s+\*?moox-skill_$([regex]::Escape($Ver))\.zip\s*$").Matches[0].Groups[1].Value.ToLowerInvariant()
-if ((Get-FileHash -Algorithm SHA256 "$Tmp\moox-skill_$Ver.zip").Hash.ToLowerInvariant() -ne $Expected) { throw "SHA-256 校验失败" }
-$SkillsRoot = Join-Path $HOME ".claude\skills"
-New-Item -ItemType Directory -Force -Path $SkillsRoot | Out-Null
-if (Test-Path "$SkillsRoot\moox") { Remove-Item -Recurse -Force "$SkillsRoot\moox" }
-Expand-Archive -LiteralPath "$Tmp\moox-skill_$Ver.zip" -DestinationPath $SkillsRoot -Force
-Remove-Item -Recurse -Force $Tmp
-
-. "$SkillsRoot\moox\find_bin.ps1"
-& $env:MOOX_CLI --version
+& {
+  param([string]$TargetVer)
+  $ErrorActionPreference = "Stop"
+  $ProgressPreference = "SilentlyContinue"
+  try { [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12 } catch {}
+  $Archive = "moox-skill_$TargetVer.zip"
+  $Bases = @(
+    "https://cnb.cool/mooyang-code/moox/-/releases/download/$TargetVer",
+    "https://github.com/mooyang-code/moox/releases/download/$TargetVer"
+  )
+  $Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("moox-skill-" + [guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
+  try {
+    $ZipPath = Join-Path $Tmp $Archive
+    $SumsPath = Join-Path $Tmp "SHA256SUMS"
+    $Downloaded = $false
+    foreach ($Base in $Bases) {
+      try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -Uri "$Base/$Archive" -OutFile $ZipPath
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -Uri "$Base/SHA256SUMS" -OutFile $SumsPath
+        $Downloaded = $true
+        break
+      } catch {}
+    }
+    if (-not $Downloaded) { throw "从 CNB 与 GitHub 下载 $Archive 均失败" }
+    $Expected = ""
+    foreach ($Line in Get-Content -LiteralPath $SumsPath -Encoding UTF8) {
+      if ($Line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -eq $Archive) {
+        $Expected = $Matches[1].ToLowerInvariant()
+        break
+      }
+    }
+    if (-not $Expected) { throw "SHA256SUMS 中未找到 $Archive" }
+    $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $ZipPath).Hash.ToLowerInvariant()
+    if ($Actual -ne $Expected) { throw "$Archive SHA-256 校验失败" }
+    $UnpackDir = Join-Path $Tmp "unpack"
+    Expand-Archive -LiteralPath $ZipPath -DestinationPath $UnpackDir -Force
+    $StagedSkill = Join-Path $UnpackDir "moox"
+    if (-not (Test-Path -LiteralPath (Join-Path $StagedSkill "find_bin.ps1") -PathType Leaf)) { throw "安装包结构异常" }
+    $SkillsRoot = Join-Path $HOME ".claude\skills"
+    New-Item -ItemType Directory -Force -Path $SkillsRoot | Out-Null
+    $DestSkill = Join-Path $SkillsRoot "moox"
+    # 先在目标同盘符目录内暂存拷贝（免疫 %TEMP% 与 $HOME 跨盘符），再安全摘除旧软链/Junction 或旧目录后原子切换
+    $StageDest = Join-Path $SkillsRoot (".moox-stage-" + [guid]::NewGuid().ToString("N"))
+    try {
+      Copy-Item -LiteralPath $StagedSkill -Destination $StageDest -Recurse -Force
+      $Existing = Get-Item -LiteralPath $DestSkill -Force -ErrorAction SilentlyContinue
+      if ($null -ne $Existing) {
+        if ($Existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+          $Existing.Delete()
+        } else {
+          Remove-Item -Recurse -Force -LiteralPath $DestSkill
+        }
+      }
+      Move-Item -LiteralPath $StageDest -Destination $DestSkill -Force
+    } finally {
+      if (Test-Path -LiteralPath $StageDest) {
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $StageDest
+      }
+    }
+    . (Join-Path $DestSkill "find_bin.ps1")
+    & $env:MOOX_CLI --version
+  } finally {
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $Tmp
+  }
+} $Ver
 ```
 
 ## 1. 支持的平台矩阵
@@ -143,4 +206,4 @@ run_moox doctor alerts --format text
 
 ## 5. 与 Skill 辅助脚本的协作
 
-`scripts/monitor-db-check.sh` 与 `scripts/factor-expr.sh` 已内置调用 `MOOX_CLI_NO_DOWNLOAD=1 bash "<SKILL_DIR>/find_bin.sh" --print` 自动定位当前平台的 `moox-cli`；在 `source "<SKILL_DIR>/find_bin.sh"` 之后，它们也会直接复用已导出的 `$MOOX_CLI`。使用 `scripts/import_verify.py` 时直接传入 `--moox-cli "$MOOX_CLI"` 即可。
+`scripts/monitor-db-check.sh`、`scripts/factor-expr.sh` 与 `scripts/import_verify.py` 均已内置读取 `$MOOX_CLI` 并在未设置时调用 `MOOX_CLI_NO_DOWNLOAD=1 bash "<SKILL_DIR>/find_bin.sh" --print` 自动定位当前平台的 `moox-cli`（`import_verify.py` 也可显式传入 `--moox-cli "$MOOX_CLI"`）。

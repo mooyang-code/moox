@@ -65,10 +65,20 @@ _moox_cleanup() {
     _mv _mver_file _mver_target _mver_rec _mver_out _mver_bin \
     _mr_host _mr_ms _mr_raw _mf_url _mf_out _mf_local 2>/dev/null || true
   unset -f \
-    _moox_cleanup _moox_linux_long_bit _moox_linux_cpuinfo_aarch64 \
+    _moox_cleanup _moox_abort _moox_first_line_trimmed _moox_linux_long_bit _moox_linux_cpuinfo_aarch64 \
     _moox_bin_matches_platform _moox_is_valid_semver _moox_read_version \
     _moox_bin_matches_version _moox_dir_writable _moox_sha256_file \
     _moox_rtt_ms _moox_fetch_url _moox_download_cli 2>/dev/null || true
+}
+
+_moox_abort() {
+  unset SKILL_DIR MOOX_SKILL_DIR BIN MOOX_CLI MOOX_PLATFORM MOOX_OS MOOX_ARCH 2>/dev/null || true
+  _moox_cleanup
+}
+
+# 读取文件首行并剥离可选的 UTF-8 BOM（\xEF\xBB\xBF）与全部空白符，兼容 Windows 编辑器保存的 VERSION / .version
+_moox_first_line_trimmed() {
+  LC_ALL=C awk 'NR==1 { sub(/^\357\273\277/, ""); gsub(/[[:space:]]/, ""); print; exit }' "$1" 2>/dev/null || true
 }
 
 # ----------------------------------------------------------------------------
@@ -86,7 +96,7 @@ case "$_moox_self" in
   */find_bin.sh|find_bin.sh) ;;
   *)
     echo "❌ 无法解析 find_bin.sh 自身路径（_moox_self='$_moox_self'）" >&2
-    _moox_cleanup; return 1 2>/dev/null || exit 1
+    _moox_abort; return 1 2>/dev/null || exit 1
     ;;
 esac
 
@@ -94,7 +104,7 @@ SKILL_DIR="$(CDPATH="" cd -P -- "$(dirname -- "$_moox_self")" 2>/dev/null && pwd
 if [ -z "$SKILL_DIR" ] || [ ! -d "$SKILL_DIR" ] || [ ! -f "$SKILL_DIR/find_bin.sh" ]; then
   echo "❌ 解析 SKILL_DIR 失败（推断路径：'$SKILL_DIR'）" >&2
   echo "   请使用绝对路径加载：source \"/abs/path/to/skills/moox/find_bin.sh\"" >&2
-  _moox_cleanup; return 1 2>/dev/null || exit 1
+  _moox_abort; return 1 2>/dev/null || exit 1
 fi
 
 # ----------------------------------------------------------------------------
@@ -169,7 +179,7 @@ esac
 if [ -z "$_moox_os" ] || [ -z "$_moox_arch" ]; then
   echo "❌ 不支持的运行平台：${_moox_uname_s_raw}-${_moox_uname_m_raw}" >&2
   echo "   支持平台：darwin-arm64 / darwin-amd64 / linux-amd64 / linux-arm64 / windows-amd64" >&2
-  _moox_cleanup; return 1 2>/dev/null || exit 1
+  _moox_abort; return 1 2>/dev/null || exit 1
 fi
 
 _moox_platform="${_moox_os}-${_moox_arch}"
@@ -284,7 +294,7 @@ _moox_read_version() {
     fi
   fi
   if [ -f "${SKILL_DIR}/VERSION" ]; then
-    _mv="$(head -n 1 "${SKILL_DIR}/VERSION" 2>/dev/null | tr -d '[:space:]')"
+    _mv="$(_moox_first_line_trimmed "${SKILL_DIR}/VERSION")"
     if [ -n "$_mv" ]; then
       if ! _moox_is_valid_semver "$_mv"; then
         _moox_ver_err="${SKILL_DIR}/VERSION 格式无效（要求 vX.Y.Z）：${_mv}"
@@ -300,13 +310,13 @@ _moox_read_version() {
 _moox_version="$(_moox_read_version || true)"
 if [ -n "${MOOX_CLI_VERSION:-}" ] && [ -z "$_moox_version" ]; then
   echo "❌ MOOX_CLI_VERSION 格式无效（要求 vX.Y.Z）：${MOOX_CLI_VERSION}" >&2
-  _moox_cleanup; return 1 2>/dev/null || exit 1
+  _moox_abort; return 1 2>/dev/null || exit 1
 fi
 if [ -z "$_moox_version" ] && [ -f "${SKILL_DIR}/VERSION" ]; then
-  _mv="$(head -n 1 "${SKILL_DIR}/VERSION" 2>/dev/null | tr -d '[:space:]')"
+  _mv="$(_moox_first_line_trimmed "${SKILL_DIR}/VERSION")"
   if [ -n "$_mv" ] && ! _moox_is_valid_semver "$_mv"; then
     echo "❌ ${SKILL_DIR}/VERSION 格式无效（要求 vX.Y.Z）：${_mv}" >&2
-    _moox_cleanup; return 1 2>/dev/null || exit 1
+    _moox_abort; return 1 2>/dev/null || exit 1
   fi
 fi
 
@@ -323,7 +333,7 @@ _moox_bin_matches_version() {
   [ -n "$_mver_target" ] || return 0
   # 1) 优先检查按需下载落盘时写入的 .version 标记文件（跨平台模拟测试下同样生效）
   if [ -f "${_mver_file}.version" ]; then
-    _mver_rec="$(head -n 1 "${_mver_file}.version" 2>/dev/null | tr -d '[:space:]')"
+    _mver_rec="$(_moox_first_line_trimmed "${_mver_file}.version")"
     if [ -n "$_mver_rec" ] && [ "$_mver_rec" != "$_mver_target" ]; then
       echo "ℹ️  跳过旧版本二进制 ${_mver_file}（当前 ${_mver_rec}，目标 ${_mver_target}）" >&2
       return 1
@@ -360,7 +370,7 @@ _moox_found=""
 if [ -n "${MOOX_CLI_BIN:-}" ]; then
   if [ ! -f "$MOOX_CLI_BIN" ] || [ ! -s "$MOOX_CLI_BIN" ]; then
     echo "❌ MOOX_CLI_BIN 指定的文件不存在或为空：$MOOX_CLI_BIN" >&2
-    _moox_cleanup; return 1 2>/dev/null || exit 1
+    _moox_abort; return 1 2>/dev/null || exit 1
   fi
   _moox_found="$MOOX_CLI_BIN"
 fi
@@ -649,7 +659,7 @@ _moox_download_cli() {
 
 if [ -z "$_moox_found" ]; then
   if ! _moox_download_cli; then
-    _moox_cleanup; return 1 2>/dev/null || exit 1
+    _moox_abort; return 1 2>/dev/null || exit 1
   fi
 fi
 
@@ -657,7 +667,7 @@ fi
 _moox_dir="$(CDPATH="" cd -P -- "$(dirname -- "$_moox_found")" 2>/dev/null && pwd -P)"
 if [ -z "$_moox_dir" ]; then
   echo "❌ 无法解析二进制所在目录：${_moox_found}" >&2
-  _moox_cleanup; return 1 2>/dev/null || exit 1
+  _moox_abort; return 1 2>/dev/null || exit 1
 fi
 BIN="${_moox_dir%/}/$(basename -- "$_moox_found")"
 
@@ -670,7 +680,7 @@ if [ "$_moox_os" != "windows" ]; then
       echo "❌ 无法给 ${BIN} 添加执行权限" >&2
       ls -l "$BIN" 2>&1 | sed 's/^/   /' >&2
       echo "   可能原因：当前用户无写权限，或所在文件系统为只读/noexec 挂载。" >&2
-      _moox_cleanup; return 1 2>/dev/null || exit 1
+      _moox_abort; return 1 2>/dev/null || exit 1
     fi
   fi
 
@@ -683,7 +693,7 @@ if [ "$_moox_os" != "windows" ]; then
   if [ ! -x "$BIN" ]; then
     echo "❌ ${BIN} 仍不可执行" >&2
     ls -l "$BIN" 2>&1 | sed 's/^/   /' >&2
-    _moox_cleanup; return 1 2>/dev/null || exit 1
+    _moox_abort; return 1 2>/dev/null || exit 1
   fi
 
   # 在独立子进程中顺带给同目录下其他平台二进制补 +x，绝对不修改调用方 shell 的 nomatch / nullglob / failglob 选项

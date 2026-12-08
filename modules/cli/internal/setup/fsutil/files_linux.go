@@ -17,3 +17,12 @@ func Owned(info os.FileInfo) bool {
 func RenameExclusive(directory *os.File, old, next string) error {
 	return unix.Renameat2(int(directory.Fd()), old, int(directory.Fd()), next, unix.RENAME_NOREPLACE)
 }
+
+func renameExclusiveInRoot(root *os.Root, directory, old, next string) error {
+	parent, err := root.Open(directory)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return RenameExclusive(parent, old, next)
+}

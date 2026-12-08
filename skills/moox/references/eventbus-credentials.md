@@ -20,7 +20,7 @@ EventBus 没有自己的证书和 CA：服务端证书就是它所在主机的�
 
 ## 权威材料
 
-生成与轮换优先使用 `./bin/moox-cli eventbus rotate --credential <NATS用户名>`（不带 `--yes` 先预览受影响主机与 fan-out 清单，确认后加 `--yes` 执行；底层仍调用控制机上的 `moox-admin-cli`，也可以通过 `skills/moox/scripts/eventbus-credentials.sh` 执行）。
+生成与轮换优先使用 `"$MOOX_CLI" eventbus rotate --credential <NATS用户名>`（不带 `--yes` 先预览受影响主机与 fan-out 清单，确认后加 `--yes` 执行；底层仍调用控制机上的 `moox-admin-cli`，控制机本机或源码仓维护者也可通过 `"$SKILL_DIR/scripts/eventbus-credentials.sh"` 执行）。
 不要把 token 或私钥写进命令行、聊天、git 或任何制品。
 
 `internal-admin.yaml` 是 EventBus 自身的内部管理凭据，只随 `eventbus` 组件装到 EventBus 所在主机，不分发给其他组件。Storage 不消费 JetStream（View 跟随 Primary 的变更日志），没有要代为维护的 consumer。
@@ -68,7 +68,7 @@ Collector 的发布权限也会随版本多一个主题（`moox.event.collector.
 
 ## 轮换时的强制顺序
 
-1. 预览并执行单角色轮换：`./bin/moox-cli eventbus rotate --credential <NATS用户名>`，确认预览的受影响主机后再加 `--yes`（或经 `skills/moox/scripts/eventbus-credentials.sh` 调控制机 `rotate --credential <NATS用户名> --confirm`，数据库 `<部署根>/data/admin/admin.db`，主密钥 `<部署根>/secrets/admin-master.key`）。不要打印 token。
+1. 预览并执行单角色轮换：`"$MOOX_CLI" eventbus rotate --credential <NATS用户名>`，确认预览的受影响主机后再加 `--yes`（或经 `"$SKILL_DIR/scripts/eventbus-credentials.sh"` 调控制机 `rotate --credential <NATS用户名> --confirm`，数据库 `<部署根>/data/admin/admin.db`，主密钥 `<部署根>/secrets/admin-master.key`）。不要打印 token。
 2. 先部署 EventBus 所在主机（`setup deploy --host <主机>`），再部署控制机，确认控制机上的客户端恢复。
 3. 对 **moox.toml 里每一台主机** 执行 `setup deploy --host <主机>`，包括只出站的因子机。这就是 fan-out：每台都做完才算完成。
 4. 验收全部通过后才收工。

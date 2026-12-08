@@ -2,6 +2,7 @@ package seriesformat
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -216,7 +217,12 @@ func appendCell(col *Column, t FieldType, cell string) error {
 			v = at.Format(time.RFC3339Nano)
 		}
 		col.S = append(col.S, v)
-	default: // string、json、bytes 原样保存
+	case TypeJSON:
+		if !null && !json.Valid([]byte(cell)) {
+			return fmt.Errorf("%q 不是有效的 JSON", cell)
+		}
+		col.S = append(col.S, cell)
+	default: // string、bytes 原样保存
 		col.S = append(col.S, cell)
 	}
 	return nil

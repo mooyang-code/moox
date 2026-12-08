@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -193,6 +194,9 @@ func handleFixtureSession(channel xssh.Channel, requests <-chan *xssh.Request) {
 }
 
 func TestRunBoundsBothSSHOutputStreamsAndDrainsRemoteExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("in-process remote Linux sh/python3 SSH server fixture")
+	}
 	fixture := startSSHFixture(t)
 	knownHosts := knownHostsFile(t)
 	require.NoError(t, TrustHost(t.Context(), fixture.target, xssh.FingerprintSHA256(fixture.publicKey), Options{KnownHostsPath: knownHosts}))
@@ -297,6 +301,9 @@ func TestForwardLocalConnectsThroughSSH(t *testing.T) {
 }
 
 func TestUploadInstallsFileAtomically(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("in-process remote Linux sh/mv SSH server fixture")
+	}
 	fixture := startSSHFixture(t)
 	knownHosts := knownHostsFile(t)
 	require.NoError(t, TrustHost(context.Background(), fixture.target, xssh.FingerprintSHA256(fixture.publicKey), Options{KnownHostsPath: knownHosts}))
@@ -314,13 +321,18 @@ func TestUploadInstallsFileAtomically(t *testing.T) {
 	assert.Equal(t, payload, string(contents))
 	info, err := os.Stat(destination)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 	matches, err := filepath.Glob(destination + ".next-*")
 	require.NoError(t, err)
 	assert.Empty(t, matches)
 }
 
 func TestUploadReplacesExistingFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("in-process remote Linux sh/mv SSH server fixture")
+	}
 	fixture := startSSHFixture(t)
 	knownHosts := knownHostsFile(t)
 	require.NoError(t, TrustHost(context.Background(), fixture.target, xssh.FingerprintSHA256(fixture.publicKey), Options{KnownHostsPath: knownHosts}))
@@ -338,7 +350,9 @@ func TestUploadReplacesExistingFile(t *testing.T) {
 	assert.Equal(t, payload, string(contents))
 	info, err := os.Stat(destination)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }
 
 func TestHostKeyFingerprintIsTheBareFingerprintWithoutErrorPrefix(t *testing.T) {
@@ -371,7 +385,9 @@ func TestForgetHostRemovesOnlyThatHostAndRepairsThePermissions(t *testing.T) {
 	assert.Equal(t, "# 备注\n"+other, string(raw))
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 	// 清掉之后又变回“第一次连接”，要重新确认指纹。
 	_, err = Dial(context.Background(), fixture.target, fixture.password, Options{KnownHostsPath: path})
 	assert.ErrorIs(t, err, ErrHostKeyUnknown)
@@ -385,17 +401,21 @@ func TestForgetHostToleratesAMissingFileAndSetsAsideAnInvalidOne(t *testing.T) {
 	target := filepath.Join(dir, "real")
 	require.NoError(t, os.WriteFile(target, []byte("x"), 0o600))
 	link := filepath.Join(dir, "link")
-	require.NoError(t, os.Symlink(target, link))
-	require.NoError(t, ForgetHost(fixture.target, Options{KnownHostsPath: link}))
-	_, err := os.Lstat(link)
-	assert.True(t, errors.Is(err, os.ErrNotExist), "符号链接应被改名留底")
-	backups, _ := filepath.Glob(link + ".bak-*")
-	assert.Len(t, backups, 1)
-	// 留底后，重新确认指纹可以正常创建新的指纹文件。
-	require.NoError(t, TrustHost(context.Background(), fixture.target, xssh.FingerprintSHA256(fixture.publicKey), Options{KnownHostsPath: link}))
+	if err := os.Symlink(target, link); err == nil {
+		require.NoError(t, ForgetHost(fixture.target, Options{KnownHostsPath: link}))
+		_, err = os.Lstat(link)
+		assert.True(t, errors.Is(err, os.ErrNotExist), "符号链接应被改名留底")
+		backups, _ := filepath.Glob(link + ".bak-*")
+		assert.Len(t, backups, 1)
+		// 留底后，重新确认指纹可以正常创建新的指纹文件。
+		require.NoError(t, TrustHost(context.Background(), fixture.target, xssh.FingerprintSHA256(fixture.publicKey), Options{KnownHostsPath: link}))
+	}
 }
 
 func TestUploadLargeFileConcurrentlyAndRejectsOverlongSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("in-process remote Linux sh/mv SSH server fixture")
+	}
 	fixture := startSSHFixture(t)
 	knownHosts := knownHostsFile(t)
 	require.NoError(t, TrustHost(context.Background(), fixture.target, xssh.FingerprintSHA256(fixture.publicKey), Options{KnownHostsPath: knownHosts}))

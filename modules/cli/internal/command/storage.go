@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/gatewayio"
 	"github.com/spf13/cobra"
 )
 
@@ -71,6 +73,11 @@ func (a storageMaintenanceAction) command() *cobra.Command {
 		DisableFlagParsing: true,
 		SilenceUsage:       true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var err error
+			args, err = stripStorageOperatorDir(cmd, args)
+			if err != nil {
+				return err
+			}
 			if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 				return cmd.Help()
 			}
@@ -95,7 +102,36 @@ func storageRemoteArgs(action storageMaintenanceAction, deployRoot string, args 
 // storageRemoteScript 在存储机上执行动作：输出先落到维护日志再回显，SSH 中断时结果（如 repair-view 的进度）不会丢；退出码原样返回。
 const storageRemoteScript = `umask 077; dir="$1"; name="$2"; shift 2; mkdir -p "$dir" || exit 125; log="$dir/$name-$(date -u +%Y%m%dT%H%M%SZ).log"; "$@" >"$log" 2>&1; code=$?; cat "$log"; echo "（输出已保存在存储机 $log）" >&2; exit $code`
 
+func stripStorageOperatorDir(cmd *cobra.Command, args []string) ([]string, error) {
+	var opDir string
+	for {
+		val, rest, found := takeFlag(args, "--operator-dir")
+		if !found {
+			break
+		}
+		opDir = val
+		args = rest
+	}
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--operator-dir" {
+			return nil, errors.New("flag needs an argument: --operator-dir")
+		}
+	}
+	if strings.TrimSpace(opDir) != "" && cmd != nil {
+		cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), opDir))
+	}
+	return args, nil
+}
+
 func runStorageMaintenance(cmd *cobra.Command, action storageMaintenanceAction, args []string) error {
+	var err error
+	args, err = stripStorageOperatorDir(cmd, args)
+	if err != nil {
+		return err
+	}
 	if configured := strings.TrimSpace(os.Getenv("MOOX_STORAGE_CLI")); configured != "" {
 		// 显式指定了本机上的存储程序（例如就在存储机上运行）：按原样本机执行。
 		return runStorageMaintenanceBinaryAction(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr(), action.Action, args)
@@ -149,9 +185,11 @@ func resolveStorageMaintenanceBinary() (string, error) {
 	}
 	if executable, err := os.Executable(); err == nil {
 		dir := filepath.Dir(executable)
-		for _, candidate := range []string{
-			filepath.Join(dir, "moox-storage-cli"),
-		} {
+		candidates := []string{filepath.Join(dir, "moox-storage-cli")}
+		if runtime.GOOS == "windows" {
+			candidates = []string{filepath.Join(dir, "moox-storage-cli.exe"), filepath.Join(dir, "moox-storage-cli")}
+		}
+		for _, candidate := range candidates {
 			if isExecutableFile(candidate) {
 				return candidate, nil
 			}
@@ -165,5 +203,11 @@ func resolveStorageMaintenanceBinary() (string, error) {
 
 func isExecutableFile(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return info.Mode().IsRegular()
+	}
+	return info.Mode()&0o111 != 0
 }

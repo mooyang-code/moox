@@ -27,6 +27,7 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
     if (-not $SkillDir -or -not (Test-Path -LiteralPath (Join-Path $SkillDir "find_bin.ps1") -PathType Leaf)) {
         throw "无法解析 Skill 目录：$SkillDir"
     }
+    $SkillDir = (Resolve-Path -LiteralPath $SkillDir).ProviderPath
 
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne "AMD64") {
@@ -38,6 +39,16 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
     $GenericName = "moox-cli.exe"
 
     Write-Warning "检测到 Windows 原生 PowerShell（$Platform）：仅支持只读命令；安装/部署/SSH 运维请在 WSL（Linux）环境下使用 find_bin.sh。"
+
+    function Get-MooxCwdPath {
+        try {
+            $loc = Get-Location -ErrorAction Stop
+            if ($null -ne $loc -and $loc.Provider.Name -eq "FileSystem" -and -not [string]::IsNullOrWhiteSpace($loc.ProviderPath)) {
+                return $loc.ProviderPath
+            }
+        } catch {}
+        return ""
+    }
 
     function Test-MooxSemver([string]$Ver) {
         return (-not [string]::IsNullOrWhiteSpace($Ver)) -and ($Ver -match '^v[0-9]+\.[0-9]+\.[0-9]+$')
@@ -51,15 +62,18 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
             }
             return $v
         }
-        $bundleFile = Join-Path "." "moox-bundle.json"
-        if (Test-Path -LiteralPath $bundleFile -PathType Leaf) {
-            try {
-                $bundle = Get-Content -LiteralPath $bundleFile -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($null -ne $bundle -and $bundle.PSObject.Properties["release"] -and -not [string]::IsNullOrWhiteSpace([string]$bundle.release)) {
-                    $v = ([string]$bundle.release).Trim()
-                    if (Test-MooxSemver $v) { return $v }
-                }
-            } catch {}
+        $cwdPath = Get-MooxCwdPath
+        if ($cwdPath) {
+            $bundleFile = Join-Path $cwdPath "moox-bundle.json"
+            if (Test-Path -LiteralPath $bundleFile -PathType Leaf) {
+                try {
+                    $bundle = Get-Content -LiteralPath $bundleFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($null -ne $bundle -and $bundle.PSObject.Properties["release"] -and -not [string]::IsNullOrWhiteSpace([string]$bundle.release)) {
+                        $v = ([string]$bundle.release).Trim()
+                        if (Test-MooxSemver $v) { return $v }
+                    }
+                } catch {}
+            }
         }
         $verFile = Join-Path $SkillDir "VERSION"
         if (Test-Path -LiteralPath $verFile -PathType Leaf) {
@@ -79,7 +93,8 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
         if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
         $item = Get-Item -LiteralPath $FilePath -ErrorAction SilentlyContinue
         if ($null -eq $item -or $item.Length -lt 2) { return $false }
-        $fs = [System.IO.File]::Open($FilePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        # 注意：PowerShell 的 Set-Location 只改 $PWD 不改 .NET [Environment]::CurrentDirectory，必须传 $item.FullName 绝对路径
+        $fs = [System.IO.File]::Open($item.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
         try {
             $hdr = New-Object byte[] 64
             $read = $fs.Read($hdr, 0, 64)
@@ -125,9 +140,12 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
                             Write-Warning "跳过版本不匹配的二进制 $FilePath（当前 $($Matches[1])，目标 $TargetVersion）"
                             return $false
                         }
-                    } elseif ((Test-Path -LiteralPath (Join-Path "." "moox-bundle.json") -PathType Leaf) -and ($env:MOOX_CLI_NO_DOWNLOAD -ne "1") -and ($outStr -like "*moox CLI dev*")) {
-                        Write-Warning "产物包目录检测到本地 dev 版 $FilePath，跳过以匹配发布版 $TargetVersion"
-                        return $false
+                    } else {
+                        $cwdForBundle = Get-MooxCwdPath
+                        if ($cwdForBundle -and (Test-Path -LiteralPath (Join-Path $cwdForBundle "moox-bundle.json") -PathType Leaf) -and ($env:MOOX_CLI_NO_DOWNLOAD -ne "1") -and ($outStr -like "*moox CLI dev*")) {
+                            Write-Warning "产物包目录检测到本地 dev 版 $FilePath，跳过以匹配发布版 $TargetVersion"
+                            return $false
+                        }
                     }
                 }
             } catch {}
@@ -180,20 +198,21 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
         if ($binItem.Length -le 0) {
             throw "MOOX_CLI_BIN 指定的文件为空：$($env:MOOX_CLI_BIN)"
         }
-        $Found = (Resolve-Path -LiteralPath $env:MOOX_CLI_BIN).Path
+        $Found = (Resolve-Path -LiteralPath $env:MOOX_CLI_BIN).ProviderPath
     }
 
     if (-not $Found) {
-        $cwdBin = Join-Path "." "bin"
+        $cwdPath = Get-MooxCwdPath
+        $cwdBin = if ($cwdPath) { Join-Path $cwdPath "bin" } else { "" }
         $skillBin = Join-Path $SkillDir "bin"
         # 注意：必须用 @(...) 包裹整个 Where-Object 管道，防止单元素命中时自动解包为 [string] 导致 $candidates[0] 取首字符
         $candidates = @(
             @(
-                (Join-Path $cwdBin $BinName),
+                $(if ($cwdBin) { Join-Path $cwdBin $BinName } else { "" }),
                 (Join-Path $skillBin $BinName),
                 (Join-Path $SkillDir $BinName),
                 $CacheBin,
-                (Join-Path $cwdBin $GenericName),
+                $(if ($cwdBin) { Join-Path $cwdBin $GenericName } else { "" }),
                 (Join-Path $skillBin $GenericName),
                 (Join-Path $SkillDir $GenericName)
             ) | Where-Object {
@@ -205,11 +224,11 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
         )
 
         if ($candidates.Length -gt 0) {
-            $Found = (Resolve-Path -LiteralPath $candidates[0]).Path
+            $Found = (Resolve-Path -LiteralPath $candidates[0]).ProviderPath
         } else {
             $cmd = Get-Command $GenericName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($null -ne $cmd -and $cmd.Source -and (Test-MooxPeAmd64 $cmd.Source) -and (Test-MooxVersionMatch $cmd.Source $Version)) {
-                $Found = (Resolve-Path -LiteralPath $cmd.Source).Path
+                $Found = (Resolve-Path -LiteralPath $cmd.Source).ProviderPath
             }
         }
     }
@@ -308,7 +327,7 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
             Move-Item -Force -LiteralPath $extracted -Destination $tmpDest
             Move-Item -Force -LiteralPath $tmpDest -Destination $destPath
             try { Set-Content -LiteralPath "$destPath.version" -Value $Version -Encoding ASCII -NoNewline } catch {}
-            $Found = (Resolve-Path -LiteralPath $destPath).Path
+            $Found = (Resolve-Path -LiteralPath $destPath).ProviderPath
         } finally {
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $tmpDir
         }
