@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
+	"github.com/mooyang-code/moox/modules/cli/internal/gatewayio"
 	setupdataformat "github.com/mooyang-code/moox/modules/cli/internal/setup/dataformat"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deploy"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
@@ -280,6 +281,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 			if err := options.source.resolve(); err != nil {
 				return err
 			}
+			cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), options.source.operatorDir))
 			return runSetupInstall(cmd, deps, snapshot, options)
 		},
 	}

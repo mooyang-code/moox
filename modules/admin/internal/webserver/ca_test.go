@@ -84,7 +84,13 @@ func TestCABundleContainsCertGuideAndInstallers(t *testing.T) {
 	// 含中文的 PowerShell 脚本必须带 UTF-8 BOM，否则 Windows PowerShell 5.1 按 ANSI 解析会报语法错误。
 	ps1 := readZipFile(t, files["install.ps1"])
 	require.True(t, bytes.HasPrefix(ps1, []byte{0xEF, 0xBB, 0xBF}), "install.ps1 缺少 UTF-8 BOM")
-	require.Contains(t, string(ps1), "moox-ca.crt")
+	ps1Text := string(ps1)
+	for _, want := range []string{"moox-ca.crt", "Resolve-Path", "BEGIN CERTIFICATE", "CertificateAuthority", "SHA256", "RawData", "Import-Certificate -FilePath"} {
+		require.Contains(t, ps1Text, want, "install.ps1 缺少安全校验 %q", want)
+	}
+	for _, forbidden := range []string{".Thumbprint", "Import-Certificate -LiteralPath"} {
+		require.NotContains(t, ps1Text, forbidden, "install.ps1 不应包含 %q", forbidden)
+	}
 }
 
 func TestCABundleIsDeterministicAndRejectsBadHostsAndNonCA(t *testing.T) {

@@ -43,10 +43,14 @@ func TestWarnImportRetention(t *testing.T) {
 	require.Contains(t, text, "早于 2025-08-29T00:00:00Z 的行共 3 行（1 个文件）")
 	require.Contains(t, text, "spaces.crypto.1h")
 
-	// 传目录：展开其中的 .csv。
+	// 传目录：仅展开顶层 .csv（不把不会被 runner.expand 导入的子目录 CSV 算进来）。
+	subDir := filepath.Join(dir, "backup")
+	require.NoError(t, os.MkdirAll(subDir, 0o755))
+	writeCSV(t, subDir, "IGNORED.csv", "2018-01-01T00:00:00Z")
 	out.Reset()
 	warnImportRetention(&out, []string{dir}, "data_time", "crypto", "1h", retention, now)
 	require.Contains(t, out.String(), "BTC-USDT.csv")
+	require.NotContains(t, out.String(), "IGNORED.csv")
 
 	// 没有过期行、永久保留、时间列不存在：都不警告。
 	out.Reset()

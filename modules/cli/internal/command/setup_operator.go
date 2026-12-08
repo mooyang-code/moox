@@ -3,8 +3,11 @@ package command
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/gatewayio"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deploy"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/identitybundle"
 	"github.com/spf13/cobra"
@@ -18,6 +21,7 @@ type setupOperatorOutput struct {
 	// Created 为真表示这次新生成了私钥；Registered 为真表示已经在控制机上登记（替换）了公钥。
 	Created    bool   `json:"created"`
 	Registered bool   `json:"registered"`
+	CASHA256   string `json:"ca_sha256,omitempty"`
 	Note       string `json:"note,omitempty"`
 }
 
@@ -40,6 +44,36 @@ func defaultSetupRegisterIdentity(ctx context.Context, snapshot *setupSnapshot, 
 	return deploy.RegisterIdentity(ctx, control, snapshot.Manifest, identity, publicKey)
 }
 
+// defaultSetupSyncOperatorTrust 经控制机 SSH 读取 {部署根}/secrets/moox-ca.crt 并写入本机操作员身份目录，
+// 使新电脑仅凭独立 moox-skill 与 moox-cli（无需下载 moox-bundle 重部署控制机）即可访问经控制机中转的只出站主机。
+func defaultSetupSyncOperatorTrust(ctx context.Context, snapshot *setupSnapshot, operatorDir string) (string, error) {
+	host := snapshot.Manifest.ControlHost()
+	control, err := dialSetupHost(ctx, host)
+	if err != nil {
+		return "", fmt.Errorf("连接控制机读取根证书: %w", err)
+	}
+	defer control.Close()
+	result, err := control.Run(ctx, []string{"sh", "-c", `cat -- "$1/secrets/moox-ca.crt"`, "moox-read-operator-ca", snapshot.Manifest.Paths.DeployRoot}, nil)
+	if err != nil {
+		return "", fmt.Errorf("读取控制机根证书失败: %w", err)
+	}
+	sha, err := identitybundle.InstallOperatorTrustFromCA(operatorDir, host.Name, []byte(result.Stdout))
+	if err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "another control CA"):
+			return "", fmt.Errorf("operator_trust_failed: 这台电脑已登记另一套集群的控制机根证书（%w）；确认线上确实是重装后的新集群后，先删掉 %s 下的 %s 与 %s 再重跑",
+				err, operatorDir, identitybundle.OperatorPinFile, identitybundle.OperatorCAFile)
+		case strings.Contains(msg, "physical") || strings.Contains(msg, "permissions") || strings.Contains(msg, "ownership"):
+			return "", fmt.Errorf("operator_trust_failed: 操作员身份目录 %s 包含符号链接或权限不满足 0700（%w）；请修正目录权限，或设置环境变量 MOOX_OPERATOR_DIR=<真实物理目录>（或传 --operator-dir）",
+				operatorDir, err)
+		default:
+			return "", fmt.Errorf("operator_trust_failed: 保存控制机根证书失败：%w", err)
+		}
+	}
+	return sha, nil
+}
+
 func newSetupOperatorCommand(deps setupDeps) *cobra.Command {
 	var file string
 	var register bool
@@ -56,6 +90,7 @@ func newSetupOperatorCommand(deps setupDeps) *cobra.Command {
 			if err := source.resolveOperatorDir(); err != nil {
 				return err
 			}
+			cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), source.operatorDir))
 			public, created, err := deps.ensureOperatorKey(source.operatorDir)
 			if err != nil {
 				return err
@@ -67,11 +102,23 @@ func newSetupOperatorCommand(deps setupDeps) *cobra.Command {
 					return err
 				}
 				defer clearSetupSecrets(snapshot)
+				_, pinStatErr := os.Lstat(filepath.Join(source.operatorDir, identitybundle.OperatorPinFile))
+				hadPin := pinStatErr == nil
+				// 先取回并校验控制机根证书与本机身份目录（物理目录/权限/无跨集群 CA 冲突），全部通过后再替换远端控制机登记的公钥，
+				// 避免控制机半部署或本机目录校验失败时误把原操作电脑踢下线；若远端登记失败且信任锚为本次新建，自动回滚以免锁死后续重试。
+				caSHA, err := deps.syncOperatorTrust(cmd.Context(), snapshot, source.operatorDir)
+				if err != nil {
+					return err
+				}
 				if err := deps.registerIdentity(cmd.Context(), snapshot, "moox-cli", public); err != nil {
+					if !hadPin {
+						_ = identitybundle.RemoveOperatorTrust(source.operatorDir)
+					}
 					return err
 				}
 				output.Registered = true
-				output.Note = "已替换控制机上登记的 moox-cli 公钥，各主机网关约 10 秒内生效；原来登记的那台电脑不能再用。这台电脑还没有控制机根证书时，再运行一次 moox-cli setup deploy --host " + snapshot.Manifest.ControlHost().Name
+				output.CASHA256 = caSHA
+				output.Note = "已替换控制机上登记的 moox-cli 公钥并同步保存控制机根证书（直达主机与经控制机中转的只出站主机均可直接访问），各主机网关约 10 秒内生效；原来登记的那台电脑不能再用"
 			}
 			return writeSetupJSON(cmd, output)
 		},

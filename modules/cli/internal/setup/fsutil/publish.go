@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -18,7 +19,7 @@ func PublishPrivate(ctx context.Context, destination string, files map[string][]
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if !filepath.IsAbs(destination) || filepath.Clean(destination) != destination || destination == string(filepath.Separator) || strings.ContainsAny(destination, "\x00\r\n") || len(files) == 0 {
+	if !filepath.IsAbs(destination) || filepath.Clean(destination) != destination || isFilesystemRoot(destination) || strings.ContainsAny(destination, "\x00\r\n") || len(files) == 0 {
 		return false, errors.New("private publication requires a new absolute directory and payloads")
 	}
 	for name := range files {
@@ -48,7 +49,12 @@ func PublishPrivate(ctx context.Context, destination string, files map[string][]
 	if err != nil {
 		return false, err
 	}
-	defer stage.Close()
+	stageClosed := false
+	defer func() {
+		if !stageClosed {
+			_ = stage.Close()
+		}
+	}()
 	directories := map[string]bool{".": true}
 	for name, raw := range files {
 		if err := ctx.Err(); err != nil {
@@ -72,27 +78,36 @@ func PublishPrivate(ctx context.Context, destination string, files map[string][]
 			return false, err
 		}
 	}
-	for name := range directories {
-		directory, err := stage.Open(filepath.FromSlash(name))
-		if err != nil {
-			return false, err
-		}
-		syncErr, closeErr := directory.Sync(), directory.Close()
-		if err := errors.Join(syncErr, closeErr); err != nil {
-			return false, err
+	if runtime.GOOS != "windows" {
+		for name := range directories {
+			directory, err := stage.Open(filepath.FromSlash(name))
+			if err != nil {
+				return false, err
+			}
+			syncErr, closeErr := directory.Sync(), directory.Close()
+			if err := errors.Join(syncErr, closeErr); err != nil {
+				return false, err
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	stageClosed = true
+	if err := stage.Close(); err != nil {
+		return false, err
+	}
+	if err := renameExclusiveInRoot(parent, ".", stageName, name); err != nil {
+		return false, err
+	}
+	if runtime.GOOS == "windows" {
+		return true, nil
+	}
 	directory, err := parent.Open(".")
 	if err != nil {
-		return false, err
+		return true, errors.New("private directory was published but parent sync failed")
 	}
 	defer directory.Close()
-	if err := RenameExclusive(directory, stageName, name); err != nil {
-		return false, err
-	}
 	if err := directory.Sync(); err != nil {
 		return true, errors.New("private directory was published but parent sync failed")
 	}

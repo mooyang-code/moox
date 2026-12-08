@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
@@ -132,7 +133,9 @@ func TestHostPutPreviewsOverwriteAndUploadsWithYes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []byte("hello"), fake.uploaded)
 	assert.Equal(t, "/tmp/a.txt", fake.uploadedTo)
-	assert.Equal(t, fs.FileMode(0o640), fake.uploadMode)
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, fs.FileMode(0o640), fake.uploadMode)
+	}
 
 	fake.remoteFile, fake.uploaded = false, nil
 	_, _, err = runHostCommand(t, "put", "--host", "storage", local, "/tmp/new.txt")

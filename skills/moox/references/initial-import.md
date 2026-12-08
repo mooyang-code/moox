@@ -14,7 +14,7 @@ Agent 按下面的步骤逐步执行，每一步的输出都要核对再进入�
 - 数据集第一次接入时 Collector 会自动补历史（`moox-cli collector status` 的“历史补齐”，补到保留期与行情源允许的深度，补齐期间因子不计算、策略不下单）。
   导入包要覆盖的是保留期以外的长历史，和自动补齐不冲突，但两者写同一段数据没有意义：要导入就先运行 `moox-cli collector history-seed skip --space-id <空间> --dataset-id <数据集>` 预览并经确认后加 `--yes`（取消该数据集剩余分块，已补进去的保留；不传 `--dataset-id` 会跳过该空间全部正在补齐的数据集），或等补齐结束再导入。
 - 该数据源**还没有启用的因子任务与策略实例**（初始导入期间本数据集的 View 会积压，追平之后再启用）。
-- 工具：在产物包根目录直接运行 `./bin/moox-cli`（与线上部署同一版本，无需现场安装 Go 编译；维护者在源码目录可用 `./scripts/build/build.sh cli` 构建）。
+- 工具：先加载 `source "<SKILL_DIR>/find_bin.sh"` 导出 `$MOOX_CLI` 与 `$SKILL_DIR`（兼容从 CNB 独立安装的 `moox-skill` 与 `moox-bundle` 产物包目录，与线上部署同一版本，无需现场安装 Go 编译；维护者在源码目录可用 `./scripts/build/build.sh cli` 构建）。
 - 代理是否保留以当前网络环境为准；下面的示例对 MooX 内网 / SSH 调用移除 HTTP(S) 代理，不代表其他工具只有 git 才能使用代理。
 
 ## 1. 导入包（用户按这个格式整理）
@@ -54,7 +54,7 @@ import-pack/
 ## 2. 预检（操作机，只读）
 
 ```bash
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --pack <包目录> --target storage --dry-run --min-rows <回看数量> \
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" import --pack "<包目录>" --target storage --dry-run --min-rows <回看数量> \
   --tail-rows 6000 --allow-missing --file ./moox.toml > preflight.json
 ```
 
@@ -66,7 +66,7 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --pack <包目录> --target sto
 取目标数据集最近的一条实时行，对比其 `series_tag` 与清单：
 
 ```bash
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli data rows export --file ./moox.toml --space-id <空间> --dataset-id <数据集> --frequency <频率> \
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" data rows export --file ./moox.toml --space-id <空间> --dataset-id <数据集> --frequency <频率> \
   --subject <任一标的> --columns close --from <最近几分钟> --to <现在> --page-size 2
 ```
 
@@ -75,21 +75,21 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli data rows export --file ./moox.toml --
 ## 4. 屏蔽告警推送
 
 ```bash
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli monitor mute --for 3h --reason 初始数据导入 --file ./moox.toml
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" monitor mute --for 3h --reason 初始数据导入 --file ./moox.toml
 ```
 
 屏蔽期间 Monitor 的探测、入库、告警评估与记录照常，只是不推送；到期自动恢复，结束时补发一条汇总。导入预计超过 3 小时就把 `--for` 调大（最长 24h）。
-`moox-cli monitor mute-status` 查看状态。
+`"$MOOX_CLI" monitor mute-status` 查看状态。
 
 ## 5. 补缺口（操作机）
 
-文件最后一根到现在的缺口用 REST 补采。范围从**文件末根的下一期**到**实时写入的起点**（新数据集的实时写入起点就是 `moox-cli collector status --file ./moox.toml --space-id <空间>` 里该数据集的 `effective_from`，即首份采集计划的生效周期；也可以用第一批 WS 数据的时间核对。已经在写入时取最近已收盘的一根）：
+文件最后一根到现在的缺口用 REST 补采。范围从**文件末根的下一期**到**实时写入的起点**（新数据集的实时写入起点就是 `"$MOOX_CLI" collector status --file ./moox.toml --space-id <空间>` 里该数据集的 `effective_from`，即首份采集计划的生效周期；也可以用第一批 WS 数据的时间核对。已经在写入时取最近已收盘的一根）：
 
 ```bash
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline backfill --avoid auto --file ./moox.toml --space-id <空间> --dataset-id <数据集> --force --from <末根+1期> --to <实时起点>
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline backfill-status --file ./moox.toml --space-id <空间> --job-id <作业ID>   # 等到没有 queued/running
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline backfill-retry  --file ./moox.toml --space-id <空间> --job-id <作业ID>   # 有失败分块时重试，直到全部成功
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline check --deep --file ./moox.toml --space-id <空间> --dataset-id <数据集> --from <末根+1期> --to <现在>
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" collector kline backfill --avoid auto --file ./moox.toml --space-id <空间> --dataset-id <数据集> --force --from <末根+1期> --to <实时起点>
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" collector kline backfill-status --file ./moox.toml --space-id <空间> --job-id <作业ID>   # 等到没有 queued/running
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" collector kline backfill-retry  --file ./moox.toml --space-id <空间> --job-id <作业ID>   # 有失败分块时重试，直到全部成功
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" collector kline check --deep --file ./moox.toml --space-id <空间> --dataset-id <数据集> --from <末根+1期> --to <现在>
 ```
 
 `check` 必须是 `missing: 0`，但**新数据集的采集计划生效点是创建当天，补采段在生效点之前时 `expected` 为 0，这时 `missing: 0` 不能说明任何事**，以行数为准：
@@ -111,13 +111,14 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline check --deep --file ./
 一批（`--batch-rows`，默认一万行）编码后不能超过 4 MiB，超了按提示减小 `--batch-rows`。
 
 ```bash
-# 试跑一个标的
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --file ./moox.toml --target factor --space-id <空间> --dataset-id <数据集> --frequency <频率> \
-  --series-tag '<series_tag>' --allow-missing --job-db ./one.db --path <包目录>/<频率>/<标的>.csv
-# 全量：每个文件一个进程、各自独立的断点库；经 control 中转没有限速，从 1 路开始，盯着采集延迟再决定加不加
-ls <包目录>/<频率>/*.csv | xargs -P 1 -I{} sh -c 'env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --file ./moox.toml --target factor --space-id <空间> --dataset-id <数据集> --frequency <频率> \
-  --series-tag "<series_tag>" --allow-missing --job-db "./jobs/$(basename {}).db" --path {} > "./logs/$(basename {}).log" 2>&1 \
-  && echo ok >> ok.txt || echo "{}" >> fail.txt'
+# 试跑一个标的（.csv 或 .csv.gz）
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" import --file ./moox.toml --target factor --space-id <空间> --dataset-id <数据集> --frequency <频率> \
+  --series-tag '<series_tag>' --allow-missing --job-db ./one.db --path "<包目录>/<频率>/<标的>.csv"
+# 全量（同时覆盖大小写 .csv 与 .csv.gz，NUL 分隔免疫含空格路径与 BSD xargs 255 字节替换限制）：
+# 每个文件一个进程、各自独立的断点库；经 control 中转没有限速，从 1 路开始，盯着采集延迟再决定加不加
+find "<包目录>/<频率>" -maxdepth 1 -type f \( -iname '*.csv' -o -iname '*.csv.gz' \) -print0 | sort -z | xargs -0 -n 1 -P 1 sh -c 'env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" import --file ./moox.toml --target factor --space-id <空间> --dataset-id <数据集> --frequency <频率> \
+  --series-tag "<series_tag>" --allow-missing --job-db "./jobs/$(basename "$1").db" --path "$1" > "./logs/$(basename "$1").log" 2>&1 \
+  && echo ok >> ok.txt || echo "$1" >> fail.txt' _
 ```
 
 （`./jobs`、`./logs` 先 `mkdir`。）全部结束后 `wc -l ok.txt fail.txt`；`fail.txt` 里的文件看日志原因后重跑（导入是幂等的，整段替换）。
@@ -125,7 +126,7 @@ ls <包目录>/<频率>/*.csv | xargs -P 1 -I{} sh -c 'env -u HTTP_PROXY -u HTTP
 ## 7. Storage 窗口（操作机，可与第 6 步同时进行）
 
 ```bash
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --pack <包目录> --target storage --tail-rows 6000 --min-rows <回看数量> --allow-missing --wait-view=false \
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" import --pack "<包目录>" --target storage --tail-rows 6000 --min-rows <回看数量> --allow-missing --wait-view=false \
   --file ./moox.toml --job-db ./storage-import.db > storage-import.json
 ```
 
@@ -155,17 +156,17 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --pack <包目录> --target sto
   用脚本逐个核对（`tail_from` 取自第 7 步**实际导入**的输出 `storage-import.json`，已经包含了保留期截止点；不要用第 2 步的预检输出——截止点每次运行都重新计算，两步相隔久了会后移）：
 
   ```bash
-  python3 -I "$SKILL_ROOT/scripts/import_verify.py" --pack <包目录> --preflight storage-import.json --moox-cli ./bin/moox-cli --moox-toml ./moox.toml
+  python3 -I "$SKILL_DIR/scripts/import_verify.py" --pack "<包目录>" --preflight storage-import.json --moox-cli "$MOOX_CLI" --moox-toml ./moox.toml
   ```
 
-  脚本支持 `.csv` 与 `.csv.gz`；若数据集不含 `close` 列可用 `--column <列名>` 指定核对列；当某标的在保留期内无可导入行（`tail_rows == 0`）时脚本自动跳过该标的。退出码非零或有“行数不一致 / 读取失败”的标的就停下汇报（读取失败多半是 Storage 忙，稍后重跑脚本即可）。
+  脚本支持 `.csv` 与 `.csv.gz`（未显式传 `--moox-cli` 时也会自动读取 `$MOOX_CLI` 或经 `find_bin.sh` 定位）；若数据集不含 `close` 列可用 `--column <列名>` 指定核对列；当某标的在保留期内无可导入行（`tail_rows == 0`）时脚本自动跳过该标的。退出码非零或有“行数不一致 / 读取失败”的标的就停下汇报（读取失败多半是 Storage 忙，稍后重跑脚本即可）。
 - **因子机本地**：每个标的本地最早一根等于 `manifest.json` 的 `first_utc`；因子机同步器接上之后本地最晚一根等于 Storage 最晚一根；
-  `[文件末根, 现在]` 内没有填充行（有说明缺口没补全）。本地边界用专用命令查询：`./bin/moox-cli factor engine series-bounds --space-id <空间> --dataset-id <数据集> --frequency <频率> --subject-id <标的>`（也可用 `factor engine series-fields` 核对本地字段列表）。
+  `[文件末根, 现在]` 内没有填充行（有说明缺口没补全）。本地边界用专用命令查询：`"$MOOX_CLI" factor engine series-bounds --space-id <空间> --dataset-id <数据集> --frequency <频率> --subject-id <标的>`（也可用 `factor engine series-fields` 核对本地字段列表）。
 
 ## 10. 解除屏蔽
 
 ```bash
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli monitor unmute --file ./moox.toml
+env -u HTTP_PROXY -u HTTPS_PROXY "$MOOX_CLI" monitor unmute --file ./moox.toml
 ```
 
 到期也会自动解除；解除时若仍有未恢复的告警或期间触发后又恢复的，Monitor 补发一条汇总。

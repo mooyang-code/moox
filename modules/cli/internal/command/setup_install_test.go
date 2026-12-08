@@ -107,10 +107,14 @@ func newInstallHarness(t *testing.T) *installHarness {
 	t.Cleanup(restoreKeys)
 
 	workDir := t.TempDir()
+	physWorkDir, err := filepath.EvalSymlinks(workDir)
+	require.NoError(t, err)
+	operatorDir := filepath.Join(physWorkDir, "operator")
+	require.NoError(t, os.MkdirAll(operatorDir, 0o700))
 	h := &installHarness{
 		t:               t,
 		snapshot:        fourHostSnapshot(t),
-		operator:        t.TempDir(),
+		operator:        operatorDir,
 		file:            filepath.Join(workDir, "moox.toml"),
 		previewSecrets:  3,
 		previewChannels: 2,

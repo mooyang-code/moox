@@ -150,23 +150,23 @@ type ArchiveReporter interface {
 // Run 执行一次导入。有任何文件不合法时，在写入任何内容之前就返回错误（先校验全部文件，再写）。
 func Run(ctx context.Context, req Request, meta Meta, targets []Target, cps Checkpoints) (Summary, error) {
 	if err := req.validate(); err != nil {
-		return Summary{}, err
+		return Summary{Status: "failed"}, err
 	}
 	if len(meta.Fields) == 0 {
-		return Summary{}, errors.New("数据集没有可导入的字段")
+		return Summary{Status: "failed"}, errors.New("数据集没有可导入的字段")
 	}
 	if !req.DryRun && len(targets) == 0 {
-		return Summary{}, errors.New("没有写入目标")
+		return Summary{Status: "failed"}, errors.New("没有写入目标")
 	}
 	files, err := expand(req.Paths)
 	if err != nil {
-		return Summary{}, err
+		return Summary{Status: "failed"}, err
 	}
 	job := req.JobID
 	if job == "" {
 		job = stableJobID(req, files)
 	}
-	summary := Summary{JobID: job, Status: "imported"}
+	summary := Summary{JobID: job, Status: "failed"}
 
 	// 第一遍：只校验，不写。
 	type plan struct {
@@ -199,12 +199,19 @@ func Run(ctx context.Context, req Request, meta Meta, targets []Target, cps Chec
 	}
 	for _, file := range files {
 		subject := req.Subject
+		fromFileOK := true
 		if subject == "" {
-			subject, _ = seriesformat.DataFileName(filepath.Base(file))
+			subject, fromFileOK = seriesformat.DataFileName(filepath.Base(file))
+			if !fromFileOK && !req.SubjectColumn {
+				return summary, fmt.Errorf("%s：不支持的文件扩展名（仅支持 .csv 或 .csv.gz，或用 --subject 指定标的）", file)
+			}
 		}
 		report, times, err := scan(ctx, file, req, meta)
 		if err != nil {
 			return summary, fmt.Errorf("%s：%w", file, err)
+		}
+		if report.Rows == 0 {
+			return summary, fmt.Errorf("%s：文件里没有数据行", file)
 		}
 		if report.Subjects != nil {
 			// 多标的文件：标的取每行的 subject_id 列。
@@ -214,11 +221,16 @@ func Run(ctx context.Context, req Request, meta Meta, targets []Target, cps Chec
 					return summary, err
 				}
 			}
-		} else if err := checkScope(subject); err != nil {
-			return summary, err
-		}
-		if report.Rows == 0 {
-			return summary, fmt.Errorf("%s：文件里没有数据行", file)
+		} else {
+			if req.Subject == "" && !fromFileOK {
+				return summary, fmt.Errorf("%s：不支持的文件扩展名（单标的文件无 subject_id 列时仅支持 .csv 或 .csv.gz，或用 --subject 指定标的）", file)
+			}
+			if strings.TrimSpace(subject) == "" {
+				return summary, fmt.Errorf("%s：无法从文件名推导非空标的 ID，请重命名文件或用 --subject 指定标的", file)
+			}
+			if err := checkScope(subject); err != nil {
+				return summary, err
+			}
 		}
 		if report.MissingCount > 0 && !req.AllowMissing {
 			return summary, fmt.Errorf("%s：序列内部缺 %d 个周期，例如 %s（交易所本身缺数据时加 --allow-missing，缺的周期会写成带标记的填充行）", file, report.MissingCount, formatTimes(report.Missing, 3))
@@ -300,6 +312,7 @@ func Run(ctx context.Context, req Request, meta Meta, targets []Target, cps Chec
 		summary.Status = "failed"
 		return summary, errors.Join(finishErrs...)
 	}
+	summary.Status = "imported"
 	return summary, nil
 }
 

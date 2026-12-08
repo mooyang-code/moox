@@ -74,7 +74,7 @@ def number(raw):
 
 
 def write_csv(path, header, rows):
-    handle = open(path, "w", newline="") if path else sys.stdout
+    handle = open(path, "w", newline="", encoding="utf-8") if path else sys.stdout
     try:
         writer = csv.writer(handle)
         writer.writerow(header)
@@ -170,7 +170,7 @@ def cmd_rows_to_csv(args):
     columns = []
     explicit = set(args.columns) if args.columns else None
     for path in args.inputs:
-        with open(path, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8-sig") as handle:
             payload = json.load(handle)
         for row in payload.get("rows", []):
             key = row.get("key") or {}
@@ -209,7 +209,7 @@ def cmd_run_python(args):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     params = json.loads(args.params)
-    bars = pd.read_csv(args.input, dtype={"subject_id": str, "series_tag": str}, keep_default_na=False, na_values=[""])
+    bars = pd.read_csv(args.input, encoding="utf-8-sig", dtype={"subject_id": str, "series_tag": str}, keep_default_na=False, na_values=[""])
     if "subject_id" not in bars:
         bars["subject_id"] = "S"
     if "series_tag" not in bars:
@@ -260,7 +260,7 @@ def cmd_run_python(args):
 
 
 def read_result(path):
-    with open(path, newline="", encoding="utf-8") as handle:
+    with open(path, newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         columns = [c for c in (reader.fieldnames or []) if c not in IDENTITY]
         rows = {}
@@ -283,7 +283,7 @@ def cmd_compare(args):
     step = parse_freq(args.freq)
     lookback, output_lookbacks = args.lookback, {}
     if args.check:
-        with open(args.check, encoding="utf-8") as handle:
+        with open(args.check, encoding="utf-8-sig") as handle:
             for line in handle:
                 line = line.strip()
                 if not line:

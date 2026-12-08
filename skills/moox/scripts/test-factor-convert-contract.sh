@@ -155,6 +155,16 @@ EOF
 python3 "${CHECK}" rows-to-csv "${TMP}/rows_mixed.json" --output "${TMP}/rows_mixed.csv" 2>/dev/null
 mixed_expected=$'data_time,subject_id,series_tag,close,instrument_name,is_st,close_time\n2026-10-18T07:00:00Z,600519.SH,,1500.5,贵州茅台,false,2026-10-18T07:00:00Z'
 [[ "$(tr -d '\r' < "${TMP}/rows_mixed.csv")" == "${mixed_expected}" ]] || fail "rows-to-csv 混合类型输出不对：$(cat "${TMP}/rows_mixed.csv")"
+# 验证含 UTF-8 BOM、未引用字符串/时间元数据列（instrument_name、close_time）与布尔列（is_st）的 rows_mixed.csv 可直接喂给 factor-expr.sh eval
+printf '\xef\xbb\xbf' | cat - "${TMP}/rows_mixed.csv" > "${TMP}/rows_mixed_bom.csv"
+cat > "${TMP}/mixed_factor.yaml" <<'EOF'
+- factor_id: mixed_bool
+  name: 混合列与布尔列试算
+  spec: |
+    output: where(is_st > 0, 0.0, close)
+EOF
+"${FX}" eval --library "${TMP}/mixed_factor.yaml" --factor-id mixed_bool --input "${TMP}/rows_mixed_bom.csv" --freq 1d --observed-grid --output "${TMP}/mixed_eval.csv"
+grep -Fq '2026-10-18T07:00:00Z,600519.SH,,1500.5' "${TMP}/mixed_eval.csv" || fail "factor-expr.sh eval 混合列/BOM/布尔列试算结果异常：$(cat "${TMP}/mixed_eval.csv")"
 python3 "${CHECK}" rows-to-csv "${TMP}/rows_mixed.json" --columns __params close_time --output "${TMP}/rows_params.csv" 2>/dev/null
 params_expected=$'data_time,subject_id,series_tag,__params,close_time\n2026-10-18T07:00:00Z,600519.SH,,"{""w"":20}",2026-10-18T07:00:00Z'
 [[ "$(tr -d '\r' < "${TMP}/rows_params.csv")" == "${params_expected}" ]] || fail "rows-to-csv 显式导出 json_value/__params 失败：$(cat "${TMP}/rows_params.csv")"
@@ -230,5 +240,21 @@ if python3 "${CHECK}" compare --expected "${TMP}/stock_old.csv" --actual "${TMP}
     --freq 1d --lookback 10 --observed-grid >/dev/null; then
   fail "股票 --observed-grid 下新 DSL 跨周末输出 NaN 不得被误判为空洞新空放行"
 fi
+
+# 验证独立解压到 ~/.claude/skills/moox 后，factor-expr.sh 不会越出 Skill 目录执行上层 ~/bin/moox-cli
+mkdir -p "${TMP}/home/bin" "${TMP}/home/.claude/skills/moox/scripts"
+cat > "${TMP}/home/bin/moox-cli" <<'EOF'
+#!/usr/bin/env bash
+exit 99
+EOF
+chmod +x "${TMP}/home/bin/moox-cli"
+cp "${REPO_ROOT}/skills/moox/find_bin.sh" "${TMP}/home/.claude/skills/moox/find_bin.sh"
+cp "${REPO_ROOT}/skills/moox/scripts/factor-expr.sh" "${TMP}/home/.claude/skills/moox/scripts/factor-expr.sh"
+printf '99.99.99-nonexistent\n' > "${TMP}/home/.claude/skills/moox/VERSION"
+set +e
+HOME="${TMP}/home" MOOX_CLI_NO_DOWNLOAD=1 PATH="/usr/bin:/bin" bash "${TMP}/home/.claude/skills/moox/scripts/factor-expr.sh" functions >/dev/null 2>&1
+isolated_rc=$?
+set -e
+[[ ${isolated_rc} -eq 1 ]] || fail "独立解压的 factor-expr.sh 应干净退出 1（实际退出码 ${isolated_rc}，不得越界触发 ~/bin/moox-cli 的 99）"
 
 echo "factor convert contract passed"

@@ -18,8 +18,10 @@ grep -q -- 'PRIVATE KEY' "${CA_FILE}" && { echo 'private keys are forbidden' >&2
   { echo 'CA file must contain exactly one certificate' >&2; exit 1; }
 openssl x509 -in "${CA_FILE}" -noout -text | grep -Eq 'CA:TRUE' || { echo 'certificate is not a CA' >&2; exit 1; }
 fingerprint=$(openssl x509 -in "${CA_FILE}" -noout -fingerprint -sha256 | cut -d= -f2)
+fingerprint=${fingerprint//$'\r'/}
 fingerprint_hex=${fingerprint//:/}
 platform=$(uname -s)
+platform=${platform//$'\r'/}
 
 run() {
   if [[ "${DRY_RUN}" == 1 ]]; then
@@ -76,9 +78,9 @@ is_trusted() {
         ca_bundle_verifies /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
       ;;
     MINGW*|MSYS*|CYGWIN*)
-      powershell.exe -NoProfile -NonInteractive -Command \
-        '$wanted=$args[0]; Get-ChildItem Cert:\CurrentUser\Root,Cert:\LocalMachine\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $wanted } | Select-Object -First 1 -ExpandProperty Thumbprint' \
-        "${fingerprint_hex}" | grep -Eiq "^${fingerprint_hex}$"
+      MOOX_CA_SHA256="${fingerprint_hex}" powershell.exe -NoProfile -NonInteractive -Command \
+        '$sha=[System.Security.Cryptography.SHA256]::Create(); try { Get-ChildItem Cert:\CurrentUser\Root,Cert:\LocalMachine\Root -ErrorAction SilentlyContinue | Where-Object { $_.RawData } | ForEach-Object { [System.BitConverter]::ToString($sha.ComputeHash($_.RawData)) -replace "-","" } | Where-Object { $_ -eq $env:MOOX_CA_SHA256 } | Select-Object -First 1 } finally { $sha.Dispose() }' |
+        grep -Eiq "^${fingerprint_hex}"$'\r''?$'
       ;;
     *) return 1;;
   esac
@@ -125,9 +127,13 @@ case "${platform}" in
     fi
     ;;
   MINGW*|MSYS*|CYGWIN*)
-    run powershell.exe -NoProfile -NonInteractive -Command \
-      'Import-Certificate -LiteralPath $args[0] -CertStoreLocation Cert:\CurrentUser\Root | Out-Null' \
-      "${CA_FILE}"
+    win_ca_file="${CA_FILE}"
+    if command -v cygpath >/dev/null 2>&1; then
+      win_ca_file=$(cygpath -w -- "${CA_FILE}")
+      win_ca_file=${win_ca_file//$'\r'/}
+    fi
+    run env MOOX_CA_FILE="${win_ca_file}" powershell.exe -NoProfile -NonInteractive -Command \
+      'Import-Certificate -FilePath $env:MOOX_CA_FILE -CertStoreLocation Cert:\CurrentUser\Root -ErrorAction Stop | Out-Null'
     ;;
   *)
     printf 'unsupported platform %q; install %q in the operating system trust store\n' "${platform}" "${CA_FILE}" >&2

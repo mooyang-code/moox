@@ -195,7 +195,7 @@ python3 -I "$SKILL_ROOT/scripts/strategy_check.py" compare --targets out/targets
 ```bash
 SKILL_ROOT='/absolute/path/resolved-from-the-loaded-SKILL.md'
 # 直达因子机（或局域网）传 --factor-host；只出站因子机在异地时先用 logs query 导出 JSON 再传 --factor-logs-json
-# 股票日线或交易时段市场可配合 --match-mode nearest / same-day 与 --close-offset-minutes
+# 股票分时/半日交易时段可配合 --match-mode nearest（日线在默认的 exact 下已自动按同日关联）
 python3 -I "$SKILL_ROOT/scripts/strategy_check.py" latency \
   --control <用户>@<控制机地址> --factor-host <因子机 SSH 目标> \
   --since <首个 ok 的 bar_end> --pair <策略名>=<实例ID>:<因子任务ID> --pair <现有策略>=<现有实例ID>:<现有任务ID> [--table]
@@ -223,6 +223,7 @@ python3 -I "$SKILL_ROOT/scripts/strategy_check.py" latency \
 ```bash
 SKILL_ROOT='/absolute/path/resolved-from-the-loaded-SKILL.md'
 # 1m 任务：收盘落在 5 分钟边界的那一分钟（与新任务同时开算）单独一组；上线前、上线后各跑一次
+# A 股日线等 period_time（00:00Z）到实际收盘（07:00Z）偏移不等于 --bar-minutes 的任务，配合 --close-offset-minutes 420
 python3 -I "$SKILL_ROOT/scripts/strategy_check.py" task-lag --factor-host <因子机> --bar-minutes 1 \
   --task ftask_swap_1m --task ftask_spot_1m --since <开始> --until <结束> [--exclude <开始>,<结束>]
 ```

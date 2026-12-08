@@ -89,11 +89,11 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 - **监控告警**：先判断是真问题还是重启/发布造成的瞬时现象（Monitor 每轮评估按事实生成并自动清理已删对象检查，无孤儿残留）；不要手改 `monitor.db`，不要把重启当修复手段。
 - **采集或计划有问题**：不删任务、不用 `host exec` 改数据库、不用维护者脚本。先看 `collector status --space-id <空间>` 和 `setup verify` 给出的原因，走不通就停下来汇报。
 - **重启单个组件**：用 `setup restart --host <主机> --component <组件> --yes`，不用重新部署整台主机；临时停掉用 `setup stop`，恢复用 `setup start-component`。
-- **初始化后**：提醒用户在自己的终端执行 `moox-cli setup trust-browser`（或按 [`references/install.md`](references/install.md) 第 5 节安装根证书）让浏览器信任管理台 CA，不要替用户清理钥匙串里的这张证书。
+- **初始化后**：提醒用户在自己的终端执行 `"$MOOX_CLI" setup trust-browser`（已内嵌跨平台信任安装脚本，或按 [`references/install.md`](references/install.md) 第 5 节手工安装根证书）让浏览器信任管理台 CA，不要替用户清理钥匙串里的这张证书。
 
 ### EventBus 凭据
 
-生产环境的 EventBus 凭据轮换统一使用 `./bin/moox-cli eventbus rotate --credential <角色名>`（先预览，确认后加 `--yes`）；发布包和仓库里的 YAML 不含凭据。源码仓库维护者也可参考 `skills/moox/scripts/eventbus-credentials.sh`。
+生产环境的 EventBus 凭据轮换统一使用 `"$MOOX_CLI" eventbus rotate --credential <角色名>`（先预览，确认后加 `--yes`）；发布包和仓库里的 YAML 不含凭据。控制机本机或源码仓维护者也可参考 `<SKILL_DIR>/scripts/eventbus-credentials.sh`。
 角色令牌轮换后必须按输出清单依次重新部署 EventBus 所在主机及所有使用 EventBus 的客户端主机（控制面服务、Storage、Trade、因子机等；**SCF 云函数和 Host Agent 不连 EventBus，无需同步**）才算完成，按 [`references/eventbus-credentials.md`](references/eventbus-credentials.md) 执行。
 控制机上的 `export` 不会更新其他主机上的组件。
 

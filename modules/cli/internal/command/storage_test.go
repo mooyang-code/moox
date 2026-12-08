@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	setupssh "github.com/mooyang-code/moox/modules/cli/internal/setup/ssh"
@@ -16,15 +18,22 @@ import (
 func TestRunStorageMaintenanceBinaryDelegatesRepairView(t *testing.T) {
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args")
-	script := filepath.Join(dir, "storage-cli")
-	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+argsFile+"\"\n"), 0o755))
+	var script string
+	if runtime.GOOS == "windows" {
+		script = filepath.Join(dir, "storage-cli.cmd")
+		body := "@echo off\r\n(\r\nfor %%A in (%*) do @echo %%~A\r\n) > \"" + argsFile + "\"\r\n"
+		require.NoError(t, os.WriteFile(script, []byte(body), 0o644))
+	} else {
+		script = filepath.Join(dir, "storage-cli")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+argsFile+"\"\n"), 0o755))
+	}
 	t.Setenv("MOOX_STORAGE_CLI", script)
 
 	var stdout, stderr bytes.Buffer
 	require.NoError(t, runStorageMaintenanceBinaryAction(context.Background(), nil, &stdout, &stderr, "repair-view", []string{"--space-id", "crypto", "--yes"}))
 	raw, err := os.ReadFile(argsFile)
 	require.NoError(t, err)
-	require.Equal(t, "repair-view\n--space-id\ncrypto\n--yes\n", string(raw))
+	require.Equal(t, "repair-view\n--space-id\ncrypto\n--yes\n", strings.ReplaceAll(string(raw), "\r\n", "\n"))
 }
 
 func TestStorageRemoteArgsAddPathDefaultsAndDefaultToPreview(t *testing.T) {
@@ -107,4 +116,25 @@ func TestHasCLIFlag(t *testing.T) {
 	require.True(t, hasCLIFlag([]string{"--storage-conf=/x"}, "--storage-conf"))
 	require.False(t, hasCLIFlag([]string{"--yesterday"}, "--yes"))
 	require.False(t, hasCLIFlag([]string{"--", "--yes"}, "--yes"))
+}
+
+func TestStorageMaintenanceStripsGlobalOperatorDirFlag(t *testing.T) {
+	t.Setenv("MOOX_STORAGE_CLI", "")
+	fake := &hostFakeSSH{result: setupssh.Result{Stdout: "{\"status\":\"dry_run\"}\n"}}
+	useHostFake(t, fake)
+
+	mountCommands(rootCmd)
+	var out, errOut bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&errOut)
+	t.Cleanup(func() {
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+		rootCmd.SetArgs(nil)
+	})
+	rootCmd.SetArgs([]string{"--operator-dir", "/tmp/custom-op", "storage", "repair-view", "--host", "storage", "--space-id", "crypto", "--dataset-id", "dataset_v1"})
+	require.Equal(t, 0, execute(rootCmd, &errOut), errOut.String())
+	require.Len(t, fake.ran, 1)
+	require.NotContains(t, fake.ran[0], "--operator-dir", "--operator-dir 不得泄漏给远端 moox-storage-cli")
+	require.NotContains(t, fake.ran[0], "/tmp/custom-op")
 }

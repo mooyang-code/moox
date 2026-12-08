@@ -51,7 +51,7 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 
 `factor-engine` 与 `archive-worker` 是服务目录里的外部程序组件：和其他组件一样由 `setup deploy` 部署成 systemd **用户服务**（目标机需开启 linger），
 它们是普通调用方：用所在主机的密钥、以自己的组件 ID 签名，从本机网关取目录，再直连存储机与控制机的 `11003`。健康端口（11417 / 11418）只听本机，Monitor 看上报，`moox-cli doctor bootstrap --node <主机ID>` 经 SSH 在目标机上请求。
-归档 Worker 另有只听 127.0.0.1 的数据端口 11428（供管理台 `console` 与 `moox-cli` 下载分区、查看最新归档行及 `import --target archive`，均经 control 中转进入）；只支持装在 control 或只出站主机上，装在其他可直达主机上时该中转入口不可用。
+归档 Worker 另有只听 127.0.0.1 的数据端口 11428：管理台网页（`console`）下载分区与预览近期行仅支持 `archive-worker` 部署在 `control`（本机直连）或只出站主机（经 `control` 中转），装在其他可直达主机上时网页端返回不支持；而 `moox-cli`（`archive partitions download`、`archive recent` 及 `import --target archive`）对只出站主机经 `control` 中转、对任意可直达主机经 SSH 端口转发直连，不受该限制。
 
 ```bash
 ./bin/moox-cli setup deploy --host factor                               # 整台
