@@ -180,8 +180,10 @@ func TestLoadAnyPathAndSecretsBeside(t *testing.T) {
 	secretsPath := filepath.Join(dir, SecretsFileName)
 	require.NoError(t, os.WriteFile(secretsPath, []byte(validSecrets), 0o644))
 	require.NoError(t, os.Chmod(secretsPath, 0o644))
-	_, err = LoadSecrets(configPath)
-	require.ErrorContains(t, err, "0600")
+	if permissionsChecked {
+		_, err = LoadSecrets(configPath)
+		require.ErrorContains(t, err, "0600")
+	}
 
 	require.NoError(t, os.Chmod(secretsPath, 0o600))
 	secrets, err := LoadSecrets(configPath)
@@ -259,6 +261,7 @@ func TestHostAndDeploymentEnablement(t *testing.T) {
 	// Declared 会读 ssh.private_key_file 指向的私钥：用临时的家目录，不依赖本机有没有 ~/.ssh/moox_ed25519。
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "moox_ed25519"), []byte("test-private-key\n"), 0o600))
 	cfg, err := Parse([]byte(strings.Replace(validConfig, `control = ["admin", "eventbus"]`, `control = ["admin", "eventbus", "collector"]`, 1) + `

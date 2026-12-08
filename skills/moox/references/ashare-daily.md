@@ -40,8 +40,8 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 ./bin/moox-cli collector task list --space-id stockcn                                          # 找到任务，看 enabled
 ./bin/moox-cli collector task show --space-id stockcn --task-id dasftksvjhj2jom4vhj0           # 核对 frequency=1d 和 140 个 output_fields
 ./bin/moox-cli collector task update --space-id stockcn --task-id dasftksvjhj2jom4vhj0 --enabled=true
-# 如需同时配置公司公告关键词分组（最多 4 组、逗号分隔；改 notice-groups 默认只预览，确认后加 --yes）：
-./bin/moox-cli collector task update --space-id stockcn --task-id dasftksvjhj2jom4vhj0 --notice-groups "分红,回购,增持,减持" --yes
+# 如需同时配置公司公告关键词分组（最多 4 组，支持简写 "组1词A|词B,组2,..." 或二维 JSON 数组 '[["分红","派息"],["回购"]]'；默认只预览，确认后加 --yes）：
+./bin/moox-cli collector task update --space-id stockcn --task-id dasftksvjhj2jom4vhj0 --notice-groups '[["分红"],["回购"],["增持"],["减持"]]' --yes
 ```
 
 - `collector task update` 先取回现有任务再合并：仅修改名称、说明或启用（`--enabled=true`）时直接生效；停用（`--enabled=false`）或修改 `--output-fields` / `--notice-groups` 时默认只预览，确认预览后再加 `--yes` 执行。执行前先跟用户确认。

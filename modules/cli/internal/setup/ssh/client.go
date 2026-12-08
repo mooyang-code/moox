@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -297,7 +298,7 @@ func secureKnownHostsPath(path string, create bool) (string, error) {
 		_ = f.Close()
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		return "", fmt.Errorf("%w: known_hosts must be a regular 0600 file", ErrHostKeyStoreInvalid)
 	}
 	return path, nil

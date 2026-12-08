@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +23,48 @@ import (
 const (
 	OperatorKeyFile = "moox-cli.key"
 	OperatorCAFile  = "moox-ca.crt"
+	// OperatorDirEnv 允许在默认 ~/.config/moox 路径含符号链接或需隔离操作员身份时全局指定物理目录。
+	OperatorDirEnv = "MOOX_OPERATOR_DIR"
 )
+
+type operatorDirContextKey struct{}
+
+// WithOperatorDir 将操作员身份目录绑定到上下文，供命令生命周期内的全部网关连接复用。
+func WithOperatorDir(ctx context.Context, operatorDir string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmed := strings.TrimSpace(operatorDir)
+	if trimmed == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, operatorDirContextKey{}, trimmed)
+}
+
+// OperatorDirFromContext 读取上下文绑定的操作员身份目录。
+func OperatorDirFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	val, _ := ctx.Value(operatorDirContextKey{}).(string)
+	return strings.TrimSpace(val)
+}
+
+// ResolveOperatorDir 按「显式参数 > $MOOX_OPERATOR_DIR > ~/.config/moox」解析操作员身份目录绝对路径。
+func ResolveOperatorDir(operatorDir string) (string, error) {
+	dir := strings.TrimSpace(operatorDir)
+	if dir == "" {
+		dir = strings.TrimSpace(os.Getenv(OperatorDirEnv))
+	}
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, ".config", "moox")
+	}
+	return filepath.Abs(dir)
+}
 
 // Client owns all connections, including the directory source borrowed by the
 // shared client. Closing it first joins directory refresh, then closes SSH.
@@ -41,9 +83,17 @@ type sshHost struct {
 	identityFiles           []string
 }
 
-// Open 按 moox.toml 的主机经 SSH 隧道连到各主机网关，用本机 ~/.config/moox/moox-cli.key 签名。
+// Open 按 moox.toml 的主机经 SSH 隧道连到各主机网关，默认用本机操作员身份目录（上下文 / $MOOX_OPERATOR_DIR / ~/.config/moox）下的 moox-cli.key 签名。
 func Open(ctx context.Context, cfg *topology.Config) (*Client, error) {
-	home, err := os.UserHomeDir()
+	return OpenWithOperatorDir(ctx, cfg, "")
+}
+
+// OpenWithOperatorDir 按指定操作员身份目录（为空时依次取上下文、$MOOX_OPERATOR_DIR、~/.config/moox）打开网关连接。
+func OpenWithOperatorDir(ctx context.Context, cfg *topology.Config, operatorDir string) (*Client, error) {
+	if strings.TrimSpace(operatorDir) == "" {
+		operatorDir = OperatorDirFromContext(ctx)
+	}
+	identityDir, err := ResolveOperatorDir(operatorDir)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +105,7 @@ func Open(ctx context.Context, cfg *topology.Config) (*Client, error) {
 		hosts = append(hosts, sshHost{name: host.Name, address: host.Address, username: host.Username, port: host.Port, identityFiles: host.IdentityFiles()})
 	}
 	options := setupssh.Options{Timeout: 5 * time.Second}
-	return open(ctx, hosts, cfg.ControlHost().Name, filepath.Join(home, ".config", "moox"), options)
+	return open(ctx, hosts, cfg.ControlHost().Name, identityDir, options)
 }
 
 func open(ctx context.Context, hosts []sshHost, control, identityDirectory string, options setupssh.Options) (*Client, error) {

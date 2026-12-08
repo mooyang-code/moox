@@ -274,13 +274,11 @@ func setupFirewallTargets(manifest *topology.Config) ([]setupFirewallTarget, err
 	if setupconfigHostConfigured(manifest.HostByID(manifest.ComponentHost("storage-view"))) {
 		add(manifest.HostByID(manifest.ComponentHost("storage-view")), []cloudtencent.CreateFirewallRulesOptions{{Protocol: "TCP", Ports: "11003", CidrBlock: "0.0.0.0/0", Action: "ACCEPT", Description: "MooX remote Storage native gateway"}})
 	}
-	tradeNode := strings.TrimSpace(manifest.ComponentHost("trade"))
+	// 每台启用且可直达的主机都运行主机级网关（host-gateway 监听 11003），包括仅部署行情流（egress-proxy / collector-stream）、
+	// 直连云端因子机或新增待排布组件的主机；业务服务端口（如 Trade 的 11200）只听本机，经主机网关 11003 进入，不放行。
 	for _, host := range manifest.Hosts() {
-		if strings.EqualFold(strings.TrimSpace(host.Name), tradeNode) {
-			// Trade 的服务端口 11200 只听本机，经主机网关 11003 进入，不放行。
-			add(host, []cloudtencent.CreateFirewallRulesOptions{
-				{Protocol: "TCP", Ports: "11003", CidrBlock: "0.0.0.0/0", Action: "ACCEPT", Description: "MooX service gateway native"},
-			})
+		if setupconfigHostConfigured(host) {
+			add(host, setupRuntimeFirewallRules())
 		}
 	}
 	// 公网地域的 SCF 函数经公网连 entry_host 的外部入口（11004），自动为这些入口主机放行 11004；

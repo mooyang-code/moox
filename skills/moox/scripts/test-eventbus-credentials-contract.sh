@@ -42,4 +42,20 @@ fi
 grep -Fq 'setup deploy --host' "${HOST_AGENT}" || fail "host-agent.md does not document redeploying every host"
 grep -Fq "没有 EventBus 令牌" "${HOST_AGENT}" || fail "host-agent.md does not say Host Agent has no EventBus token"
 
+# 验证独立解压到 ~/.claude/skills/moox 后，eventbus-credentials.sh 不会越界调用上层 ../../../bin/moox-admin-cli
+TMP_EB="$(mktemp -d "${TMPDIR:-/tmp}/moox-eb-script.XXXXXX")"
+trap 'rm -rf "${TMP_EB}"' EXIT
+mkdir -p "${TMP_EB}/bin" "${TMP_EB}/home/.claude/skills/moox/scripts"
+cat > "${TMP_EB}/home/bin-trap" <<'EOF'
+#!/usr/bin/env bash
+exit 99
+EOF
+mkdir -p "${TMP_EB}/home/bin"
+cp "${TMP_EB}/home/bin-trap" "${TMP_EB}/home/bin/moox-admin-cli"
+chmod +x "${TMP_EB}/home/bin/moox-admin-cli"
+cp "${ROOT}/skills/moox/scripts/eventbus-credentials.sh" "${TMP_EB}/home/.claude/skills/moox/scripts/eventbus-credentials.sh"
+if bash "${TMP_EB}/home/.claude/skills/moox/scripts/eventbus-credentials.sh" ensure >/dev/null 2>&1; then
+  fail "脱离源码仓独立解压的 eventbus-credentials.sh 不应越出 Skill 目录执行上层 bin/moox-admin-cli"
+fi
+
 echo 'PASS: skill eventbus credentials contract'

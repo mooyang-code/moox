@@ -1,6 +1,7 @@
 package command
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/seriesformat"
 	"github.com/mooyang-code/moox/modules/cli/internal/seriesimport/runner"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
 )
@@ -61,11 +63,16 @@ func loadImportPack(dir string) (*importPack, error) {
 	if err != nil {
 		return nil, fmt.Errorf("读取导入包清单：%w", err)
 	}
+	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
 	var pack importPack
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&pack); err != nil {
 		return nil, fmt.Errorf("导入包清单 manifest.json 格式不对：%w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, errors.New("导入包清单 manifest.json 格式不对：JSON 对象后不能有额外内容")
 	}
 	pack.dir = dir
 	if pack.SpaceID == "" || pack.DatasetID == "" || pack.Freq == "" {
@@ -77,33 +84,118 @@ func loadImportPack(dir string) (*importPack, error) {
 	return &pack, nil
 }
 
+func resolvePackBase(dir string) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return filepath.Abs(".")
+	}
+	return filepath.Abs(dir)
+}
+
+func normalizePackEntryRel(raw string) (string, bool) {
+	normalized := filepath.FromSlash(strings.ReplaceAll(raw, "\\", "/"))
+	cleanRel := filepath.Clean(normalized)
+	if cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return cleanRel, true
+}
+
 // paths 返回清单里全部文件的绝对路径（相对清单所在目录）。
 func (p *importPack) paths() []string {
+	base, err := resolvePackBase(p.dir)
+	if err != nil {
+		base = p.dir
+	}
 	out := make([]string, 0, len(p.Files))
 	for _, file := range p.Files {
-		out = append(out, filepath.Join(p.dir, file.File))
+		out = append(out, filepath.Join(base, filepath.FromSlash(strings.ReplaceAll(file.File, "\\", "/"))))
 	}
 	return out
 }
 
-// checkImportPackFiles 核对每个文件存在、标的与文件名一致、sha256 一致；返回全部问题而不是第一个。
-func checkImportPackFiles(pack *importPack) []string {
+// checkImportPackFiles 核对每个文件位于包目录内（含真实路径软链接不越界）、是普通文件（非目录）、扩展名合法、路径不重复、标的与文件名一致、sha256 一致；
+// 返回可送入内容扫描的唯一合法文件路径切片、通过文件级预检的条目下标集合及全部问题（而不是第一个）。
+func checkImportPackFiles(pack *importPack) ([]string, map[int]bool, []string) {
+	var validPaths []string
+	validEntries := map[int]bool{}
 	var problems []string
 	seen := map[string]bool{}
-	for _, file := range pack.Files {
-		path := filepath.Join(pack.dir, file.File)
-		subject := strings.TrimSuffix(filepath.Base(file.File), filepath.Ext(file.File))
-		switch {
-		case file.SubjectID == "" || file.File == "":
+	seenPaths := map[string]bool{}
+	absBase, absBaseErr := resolvePackBase(pack.dir)
+	var realBase string
+	var realBaseErr error
+	if absBaseErr != nil {
+		realBaseErr = absBaseErr
+	} else {
+		realBase, realBaseErr = filepath.EvalSymlinks(absBase)
+	}
+	for idx, file := range pack.Files {
+		if strings.TrimSpace(file.SubjectID) == "" || strings.TrimSpace(file.File) == "" {
 			problems = append(problems, fmt.Sprintf("清单里有条目缺少 subject_id 或 file（%q）", file.File))
 			continue
-		case file.SubjectID != subject:
+		}
+		if filepath.IsAbs(file.File) || filepath.VolumeName(file.File) != "" || strings.HasPrefix(file.File, "/") || strings.HasPrefix(file.File, "\\") {
+			problems = append(problems, fmt.Sprintf("%s：文件路径必须是相对导入包目录的路径", file.File))
+			continue
+		}
+		cleanRel, okRel := normalizePackEntryRel(file.File)
+		if !okRel {
+			problems = append(problems, fmt.Sprintf("%s：文件路径不能越出导入包目录", file.File))
+			continue
+		}
+		if absBaseErr != nil {
+			problems = append(problems, fmt.Sprintf("%s：无法解析导入包目录绝对路径：%v", file.File, absBaseErr))
+			continue
+		}
+		cleanPath := filepath.Join(absBase, cleanRel)
+		subject, okExt := seriesformat.DataFileName(filepath.Base(cleanRel))
+		if !okExt || strings.TrimSpace(subject) == "" {
+			problems = append(problems, fmt.Sprintf("%s：不支持的文件扩展名（仅支持 <标的>.csv 或 <标的>.csv.gz）", file.File))
+			continue
+		}
+		reportedDup := false
+		if file.SubjectID != subject {
 			problems = append(problems, fmt.Sprintf("%s：清单的 subject_id %q 与文件名 %q 不一致", file.File, file.SubjectID, subject))
-		case seen[file.SubjectID]:
+		} else if seen[file.SubjectID] {
 			problems = append(problems, fmt.Sprintf("%s：标的 %s 在清单里重复", file.File, file.SubjectID))
+			reportedDup = true
 		}
 		seen[file.SubjectID] = true
-		sum, err := fileSHA256(path)
+		if seenPaths[cleanPath] {
+			if !reportedDup {
+				problems = append(problems, fmt.Sprintf("%s：文件路径在清单里重复", file.File))
+			}
+			continue
+		}
+		seenPaths[cleanPath] = true
+		info, err := os.Stat(cleanPath)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s：%v", file.File, err))
+			continue
+		}
+		if info.IsDir() {
+			problems = append(problems, fmt.Sprintf("%s：清单条目不能是目录", file.File))
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			problems = append(problems, fmt.Sprintf("%s：清单条目必须是普通文件", file.File))
+			continue
+		}
+		if realBaseErr != nil {
+			problems = append(problems, fmt.Sprintf("%s：无法解析导入包目录真实路径：%v", file.File, realBaseErr))
+			continue
+		}
+		realPath, realErr := filepath.EvalSymlinks(cleanPath)
+		if realErr != nil {
+			problems = append(problems, fmt.Sprintf("%s：%v", file.File, realErr))
+			continue
+		}
+		realRel, realRelErr := filepath.Rel(realBase, realPath)
+		if realRelErr != nil || realRel == "." || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
+			problems = append(problems, fmt.Sprintf("%s：文件软链接不能越出导入包目录", file.File))
+			continue
+		}
+		sum, err := fileSHA256(cleanPath)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s：%v", file.File, err))
 			continue
@@ -111,8 +203,10 @@ func checkImportPackFiles(pack *importPack) []string {
 		if !strings.EqualFold(sum, file.SHA256) {
 			problems = append(problems, fmt.Sprintf("%s：sha256 与清单不一致（文件 %s，清单 %s）", file.File, sum[:12], shortHash(file.SHA256)))
 		}
+		validPaths = append(validPaths, cleanPath)
+		validEntries[idx] = true
 	}
-	return problems
+	return validPaths, validEntries, problems
 }
 
 func shortHash(hash string) string {
@@ -166,15 +260,28 @@ func (l importPackLimits) tailCutoff() time.Time {
 }
 
 // checkImportPack 把校验扫描的结果（summary）与清单和硬约束比对，返回全部问题。
-func checkImportPack(pack *importPack, summary runner.Summary, limits importPackLimits) []string {
+func checkImportPack(pack *importPack, validEntries map[int]bool, summary runner.Summary, limits importPackLimits) []string {
 	var problems []string
+	absBase, err := resolvePackBase(pack.dir)
+	if err != nil {
+		absBase = filepath.Clean(pack.dir)
+	}
 	byFile := map[string]runner.FileSummary{}
 	for _, file := range summary.Files {
 		byFile[filepath.Clean(file.File)] = file
 	}
 	maxGap := limits.maxGap()
-	for _, entry := range pack.Files {
-		got, ok := byFile[filepath.Clean(filepath.Join(pack.dir, entry.File))]
+	for idx, entry := range pack.Files {
+		if !validEntries[idx] {
+			// 在 checkImportPackFiles 阶段已被判定为非法路径/软链接越界/重复路径/扩展名/目录/不存在的条目，不重复核对。
+			continue
+		}
+		cleanRel, okRel := normalizePackEntryRel(entry.File)
+		if !okRel {
+			continue
+		}
+		cleanEntry := filepath.Join(absBase, cleanRel)
+		got, ok := byFile[cleanEntry]
 		if !ok {
 			problems = append(problems, fmt.Sprintf("%s：没有出现在校验结果里", entry.File))
 			continue

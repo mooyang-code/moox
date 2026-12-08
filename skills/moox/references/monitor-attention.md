@@ -17,30 +17,30 @@
 
 ## 排查流程
 
-1. **取清单**（只读，经 `moox.toml` 里的操作员网关）：
+1. **取清单**（只读，先执行 `source "<SKILL_DIR>/find_bin.sh"` 导出 `$MOOX_CLI` 与 `$SKILL_DIR`，经 `moox.toml` 里的操作员网关查询）：
 
    ```bash
-   ./bin/moox-cli doctor alerts --format text      # 给人看
-   ./bin/moox-cli doctor alerts                    # JSON，给 Agent 逐项处理
+   "$MOOX_CLI" doctor alerts --format text      # 给人看
+   "$MOOX_CLI" doctor alerts                    # JSON，给 Agent 逐项处理
    ```
 
    退出码：`0` 没有问题，`1` 只有警告（降级），`2` 有严重问题，`3` 无法判断。`info` 只提示（如因子“积累中”），不算故障。
    只看某个空间用 `--space-id crypto`；各模块 `attention:*` 关注项与空间无关，归在 `mooxsys` 下。
-   安装后或需要交叉核对本机 `/readyz` 与进程事实时，用 `./bin/moox-cli doctor bootstrap --node <主机ID>`。
+   安装后或需要交叉核对本机 `/readyz` 与进程事实时，用 `"$MOOX_CLI" doctor bootstrap --node <主机ID>`。
 
 2. **查日志首选日志中心（`logs query`）**：
-   优先使用 `./bin/moox-cli logs query --component <组件> --important --since 1h` 定位错误、关键事件与链路号（写法见 [`logs-query.md`](logs-query.md)）；仅当日志中心不可用或需看标准错误崩溃输出时，回退用 `./bin/moox-cli setup logs --host <主机> --component <组件>`。
+   优先使用 `"$MOOX_CLI" logs query --component <组件> --important --since 1h` 定位错误、关键事件与链路号（写法见 [`logs-query.md`](logs-query.md)）；仅当日志中心不可用或需看标准错误崩溃输出时，回退用 `"$MOOX_CLI" setup logs --host <主机> --component <组件>`。
 
 3. **深度核对 Monitor 库与通知推送失败（只读）**：
    当需要排查 Monitor 内部检查状态或告警推送失败（`send_failed`）时，运行脚本（优先用 `--file ./moox.toml` 自动复用 `moox-cli host exec` 的 SSH 端口与私钥，也兼容 `--host <user@ip> [-i key] [-p port]`）：
 
    ```bash
-   skills/moox/scripts/monitor-db-check.sh --file ./moox.toml
+   "$SKILL_DIR/scripts/monitor-db-check.sh" --file ./moox.toml
    ```
 
-   它输出：未恢复告警与最近检查结果（含降级恢复期保留的原始失败原因）、各类检查概况、最近 10 条告警事件与 `c_event_type = 'send_failed'` 的推送失败记录、静默超过 2 分钟的视图输出水位序列、以及日志中的告警/静默汇总推送错误（查看主机快照与组件上报新鲜度请结合 `./bin/moox-cli monitor hosts`、`monitor host-metrics --host-id <主机>` 与 `doctor alerts`）。
+   它输出：未恢复告警与最近检查结果（含降级恢复期保留的原始失败原因）、各类检查概况、最近 10 条告警事件与 `c_event_type = 'send_failed'` 的推送失败记录、静默超过 2 分钟的视图输出水位序列、以及日志中的告警/静默汇总推送错误（查看主机快照与组件上报新鲜度请结合 `"$MOOX_CLI" monitor hosts`、`monitor host-metrics --host-id <主机>` 与 `doctor alerts`）。
 
-4. **处理后复核**：重跑 `./bin/moox-cli doctor alerts`，确认退出码为 `0`（或仅剩可解释的预期降级）。
+4. **处理后复核**：重跑 `"$MOOX_CLI" doctor alerts`，确认退出码为 `0`（或仅剩可解释的预期降级）。
 
 ---
 

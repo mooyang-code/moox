@@ -48,7 +48,19 @@ FORBIDDEN_PATTERNS = (
     "*.pfx",
     "*.secret",
     "*.secret.*",
+    "*.secrets",
+    "*.secrets.*",
     "*secret*",
+    "moox.backup",
+    "moox.backup.*",
+    "*.backup",
+    "*.bak",
+    "id_rsa",
+    "id_rsa.*",
+    "id_ed25519",
+    "id_ed25519.*",
+    "moox_ed25519",
+    "moox_ed25519.*",
     "*.token",
     "*.token.*",
     "*.env",
@@ -107,11 +119,13 @@ def should_skip(rel_posix: str, name: str, is_dir: bool) -> bool:
 def check_safe_file(rel_posix: str, name: str, raw: bytes) -> None:
     lower_name = name.lower()
     for pat in FORBIDDEN_PATTERNS:
-        # 允许文档名如 eventbus-credentials.md / secret 相关文档，但拦截非 .md/.sh/.py/.ps1 的敏感文件
+        # 仅允许 .md 参考文档文件名中出现 secret（如讲解密钥管理的文档），绝不豁免 .sh/.py/.ps1 或其他文件
         if fnmatch.fnmatch(lower_name, pat):
-            if pat == "*secret*" and lower_name.endswith((".md", ".sh", ".py", ".ps1")):
+            if pat == "*secret*" and lower_name.endswith(".md"):
                 continue
             sys.exit(f"pack-skill: 检测到禁止打入独立 Skill 包的敏感或二进制文件：{rel_posix}")
+    if b"PRIVATE KEY-----" in raw:
+        sys.exit(f"pack-skill: 检测到疑似私钥内容（PRIVATE KEY）：{rel_posix}")
     for magic in BINARY_MAGICS:
         if raw.startswith(magic):
             sys.exit(f"pack-skill: 检测到原生编译二进制文件（独立 Skill 包必须为纯脚本与文档）：{rel_posix}")
@@ -149,12 +163,24 @@ for cur_root, dirnames, filenames in os.walk(src_root, followlinks=False):
             raw = fh.read()
         check_safe_file(f_rel, f, raw)
 
+        # 统一剥离首部 UTF-8 BOM 并规范化 CRLF -> LF（防止 autocrlf 工作区导致正则失配或产出不可运行的 CRLF .sh 脚本）；
+        # 对 .ps1 文件统一补回 UTF-8 BOM 以确保 Windows PowerShell 5.1 正确按 UTF-8 解析中文提示。
+        body_bytes = raw[3:] if raw.startswith(b"\xef\xbb\xbf") else raw
+        text = body_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
         if f_rel == "VERSION":
             raw = f"{version}\n".encode("utf-8")
         elif f_rel.startswith("references/") and f_rel.endswith(".md"):
-            text = raw.decode("utf-8")
-            text = VER_LINE_RE.sub(f"VER={version}", text)
-            text = PS_VER_LINE_RE.sub(f'$Ver = "{version}"', text)
+            text, n_ver = VER_LINE_RE.subn(f"VER={version}", text)
+            text, n_ps = PS_VER_LINE_RE.subn(f'$Ver = "{version}"', text)
+            if f_rel == "references/install.md" and n_ver < 1:
+                sys.exit("pack-skill: references/install.md 未找到可印章的 VER=vX.Y.Z 行")
+            if f_rel == "references/cli-bootstrap.md" and (n_ver < 1 or n_ps < 1):
+                sys.exit("pack-skill: references/cli-bootstrap.md 未找到可印章的 VER=vX.Y.Z 或 $Ver 行")
+            raw = text.encode("utf-8")
+        elif f_rel.endswith(".ps1"):
+            raw = b"\xef\xbb\xbf" + text.encode("utf-8")
+        else:
             raw = text.encode("utf-8")
 
         is_exec = f_rel.endswith(".sh") or (f_rel.startswith("scripts/") and raw.startswith(b"#!"))
@@ -177,7 +203,7 @@ zip_tmp = f"{zip_final}.tmp.{os.getpid()}"
 try:
     with open(tar_tmp, "wb") as raw_out:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out:
-            with tarfile.open(mode="w", fileobj=gz_out, format=tarfile.USTAR_FORMAT) as tf:
+            with tarfile.open(mode="w", fileobj=gz_out, format=tarfile.PAX_FORMAT) as tf:
                 for d_rel in dirs_sorted:
                     arc_dir = f"moox/{d_rel}".rstrip("/")
                     ti = tarfile.TarInfo(name=arc_dir)
@@ -188,6 +214,7 @@ try:
                     ti.uname = ""
                     ti.gname = ""
                     ti.mtime = 0
+                    ti.pax_headers = {}
                     tf.addfile(ti)
                 for f_rel, mode, data in entries:
                     ti = tarfile.TarInfo(name=f"moox/{f_rel}")
@@ -199,6 +226,7 @@ try:
                     ti.uname = ""
                     ti.gname = ""
                     ti.mtime = 0
+                    ti.pax_headers = {}
                     tf.addfile(ti, io.BytesIO(data))
 
     fixed_dt = (2026, 1, 1, 0, 0, 0)

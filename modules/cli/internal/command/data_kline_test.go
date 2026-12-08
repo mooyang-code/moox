@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -327,7 +328,9 @@ func TestDataKlineWritesAtomic0600Output(t *testing.T) {
 	assert.Empty(t, stdout.String())
 	info, err := os.Stat(output)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 	raw, err := os.ReadFile(output)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "ret_info")

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/gatewayio"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/bundle"
 	setupclient "github.com/mooyang-code/moox/modules/cli/internal/setup/client"
 	setupdataformat "github.com/mooyang-code/moox/modules/cli/internal/setup/dataformat"
@@ -76,17 +77,16 @@ func (s *setupSource) resolve() error {
 	return nil
 }
 
-// resolveOperatorDir 把操作员身份目录补成绝对路径，默认 ~/.config/moox。
+// resolveOperatorDir 把操作员身份目录补成绝对路径（优先级：显式 --operator-dir > 全局 --operator-dir > $MOOX_OPERATOR_DIR > ~/.config/moox）。
 func (s *setupSource) resolveOperatorDir() error {
-	if s.operatorDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
+	raw := strings.TrimSpace(s.operatorDir)
+	if raw == "" {
+		if f := rootCmd.PersistentFlags().Lookup("operator-dir"); f != nil && f.Changed {
+			raw = strings.TrimSpace(f.Value.String())
 		}
-		s.operatorDir = filepath.Join(home, ".config", "moox")
 	}
 	var err error
-	s.operatorDir, err = filepath.Abs(s.operatorDir)
+	s.operatorDir, err = gatewayio.ResolveOperatorDir(raw)
 	return err
 }
 
@@ -97,7 +97,7 @@ func (s setupSource) deployOptions(cmd *cobra.Command, snapshot *setupSnapshot, 
 		RepositoryRoot: s.root, BinaryDirectory: s.binaryDir, Bundle: s.bundle, OperatorDirectory: s.operatorDir,
 		Version: Version, Commit: GitCommit, Dial: dialSetupHost, Log: cmd.ErrOrStderr(),
 		SyncTopology: func(ctx context.Context) error {
-			gateway, err := openCommandGateway(ctx, file, snapshot.Manifest)
+			gateway, err := openCommandGateway(gatewayio.WithOperatorDir(ctx, s.operatorDir), file, snapshot.Manifest)
 			if err != nil {
 				return err
 			}
@@ -105,7 +105,7 @@ func (s setupSource) deployOptions(cmd *cobra.Command, snapshot *setupSnapshot, 
 			return setupclient.New(gateway).SyncTopology(ctx, snapshot.Manifest)
 		},
 		ObjectStoreSecret: func(ctx context.Context, secretID string) ([]byte, error) {
-			gateway, err := openCommandGateway(ctx, file, snapshot.Manifest)
+			gateway, err := openCommandGateway(gatewayio.WithOperatorDir(ctx, s.operatorDir), file, snapshot.Manifest)
 			if err != nil {
 				return nil, err
 			}
@@ -159,6 +159,7 @@ func newSetupDeployCommand(deps setupDeps) *cobra.Command {
 			if err := source.resolve(); err != nil {
 				return err
 			}
+			cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), source.operatorDir))
 			options := source.deployOptions(cmd, snapshot, file, host, components)
 			options.RotateHostKey = rotateHostKey
 			result, err := deps.deployHost(cmd.Context(), options)

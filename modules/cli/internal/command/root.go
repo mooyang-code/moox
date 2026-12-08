@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/gatewayio"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/spf13/cobra"
 )
@@ -19,8 +21,11 @@ var (
 	GitCommit string
 )
 
-// 版本标志
-var versionFlag bool
+// 版本标志与全局操作员身份目录标志
+var (
+	versionFlag       bool
+	globalOperatorDir string
+)
 
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
@@ -31,6 +36,13 @@ var rootCmd = &cobra.Command{
 所有命令默认读取当前目录的 moox.toml（--file 指定），经里面登记的 SSH 配置连接各台主机，不需要手工建隧道或设置环境变量。
 写操作里的破坏性命令（删除、重启、改防火墙、切换线上版本等）默认只预览，确认后加 --yes 才执行。
 没有专用命令的接口用 gateway call；gateway methods 列出可调用的方法。`,
+	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+		if cmd.Flags().Changed("operator-dir") {
+			if val, err := cmd.Flags().GetString("operator-dir"); err == nil && strings.TrimSpace(val) != "" {
+				cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), strings.TrimSpace(val)))
+			}
+		}
+	},
 	Run: func(cmd *cobra.Command, args []string) {
 		// 如果设置了version标志，显示版本信息并退出
 		if versionFlag {
@@ -83,6 +95,10 @@ func Execute() {
 // execute 给这条命令生成一个链路号放进上下文（命令经 cmd.Context() 发出的调用都带着它），返回进程退出码；
 // 出错时先打印错误，再打印“链路号：…”，用 moox-cli logs query --trace 按它查经过的各组件的日志。
 func execute(root *cobra.Command, stderr io.Writer) int {
+	if f := root.PersistentFlags().Lookup("operator-dir"); f != nil {
+		_ = f.Value.Set("")
+		f.Changed = false
+	}
 	ctx := tracecontext.Start(context.Background(), "")
 	err := root.ExecuteContext(ctx)
 	if err == nil {
@@ -98,8 +114,9 @@ func execute(root *cobra.Command, stderr io.Writer) int {
 }
 
 func init() {
-	// 添加版本标志
+	// 添加版本标志与全局操作员身份目录标志
 	rootCmd.Flags().BoolVarP(&versionFlag, "version", "v", false, "显示版本信息")
+	rootCmd.PersistentFlags().StringVar(&globalOperatorDir, "operator-dir", "", "这台电脑的操作员身份目录（默认读 $MOOX_OPERATOR_DIR 或 ~/.config/moox）")
 
 	// 禁用默认的completion命令
 	rootCmd.CompletionOptions.DisableDefaultCmd = true

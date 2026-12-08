@@ -378,8 +378,8 @@ type csvRow struct {
 	values map[string]float64
 }
 
-// readBars 读取 K 线 CSV：data_time 必填（RFC3339），subject_id、series_tag 可选，其余列按数值读取，空值、null、NaN 记为 NaN。
-func readBars(path string) ([]csvRow, []string, error) {
+// readBars 读取 K 线 CSV：data_time 必填（RFC3339），subject_id、series_tag 可选；仅按数值（或布尔 true=1 / false=0）读取因子实际引用的 requiredColumns，忽略未引用的字符串/时间等附加元数据列，空值、null、NaN 记为 NaN。
+func readBars(path string, requiredColumns []string) ([]csvRow, map[string]int, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, nil, err
@@ -391,16 +391,20 @@ func readBars(path string) ([]csvRow, []string, error) {
 		return nil, nil, fmt.Errorf("读取 %s 表头：%w", path, err)
 	}
 	index := map[string]int{}
-	var valueColumns []string
 	for i, name := range header {
-		name = strings.TrimSpace(name)
+		name = strings.TrimSpace(strings.TrimPrefix(name, "\xef\xbb\xbf"))
 		index[name] = i
-		if name != "data_time" && name != "subject_id" && name != "series_tag" {
-			valueColumns = append(valueColumns, name)
-		}
 	}
 	if _, ok := index["data_time"]; !ok {
 		return nil, nil, fmt.Errorf("%s 缺少 data_time 列", path)
+	}
+	var valueColumns []string
+	seenNeed := map[string]bool{}
+	for _, need := range requiredColumns {
+		if _, ok := index[need]; ok && !seenNeed[need] {
+			seenNeed[need] = true
+			valueColumns = append(valueColumns, need)
+		}
 	}
 	var rows []csvRow
 	seen := map[string]bool{}
@@ -434,6 +438,14 @@ func readBars(path string) ([]csvRow, []string, error) {
 				row.values[name] = math.NaN()
 				continue
 			}
+			if strings.EqualFold(raw, "true") {
+				row.values[name] = 1
+				continue
+			}
+			if strings.EqualFold(raw, "false") {
+				row.values[name] = 0
+				continue
+			}
 			v, err := strconv.ParseFloat(raw, 64)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s 第 %d 行列 %s 不是数值：%q", path, line, name, raw)
@@ -442,7 +454,7 @@ func readBars(path string) ([]csvRow, []string, error) {
 		}
 		rows = append(rows, row)
 	}
-	return rows, valueColumns, nil
+	return rows, index, nil
 }
 
 func parseTime(raw string) (time.Time, error) {
@@ -626,7 +638,7 @@ func RunEval(opts EvalOptions, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rows, columns, err := readBars(opts.Input)
+	rows, columns, err := readBars(opts.Input, program.Columns)
 	if err != nil {
 		return err
 	}
@@ -634,11 +646,7 @@ func RunEval(opts EvalOptions, out io.Writer) error {
 		return errors.New("输入没有数据行")
 	}
 	for _, need := range program.Columns {
-		found := false
-		for _, column := range columns {
-			found = found || column == need
-		}
-		if !found {
+		if _, ok := columns[need]; !ok {
 			return fmt.Errorf("输入 CSV 缺少因子需要的列 %s", need)
 		}
 	}

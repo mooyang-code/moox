@@ -2,6 +2,14 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 SCRIPT="${ROOT}/scripts/deploy/install-moox-ca.sh"
+EMBEDDED_SCRIPT="${ROOT}/modules/cli/internal/setup/tlstrust/install-moox-ca.sh"
+ADMIN_BUNDLED_SCRIPT="${ROOT}/modules/admin/internal/webserver/cadoc/install.sh"
+for copy_path in "${EMBEDDED_SCRIPT}" "${ADMIN_BUNDLED_SCRIPT}"; do
+  cmp -s "${SCRIPT}" "${copy_path}" || {
+    echo "FAIL: ${copy_path} drifted from ${SCRIPT}; keep embedded copies synchronized" >&2
+    exit 1
+  }
+done
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/moox-ca-install.XXXXXX")
 trap 'rm -rf "${TMP}"' EXIT
 
@@ -42,8 +50,20 @@ printf 'security' >>"${MOCK_LOG}"; printf ' <%s>' "$@" >>"${MOCK_LOG}"; printf '
 EOF
 cat >"${BIN}/powershell.exe" <<'EOF'
 #!/usr/bin/env bash
-printf 'powershell' >>"${MOCK_LOG}"; printf ' <%s>' "$@" >>"${MOCK_LOG}"; printf '\n' >>"${MOCK_LOG}"
-[[ "${MOCK_TRUSTED:-0}" != 1 ]] || printf '%s\n' "${MOCK_FINGERPRINT_HEX}"
+printf 'powershell argc=%d env_file=<%s> env_sha256=<%s>' "$#" "${MOOX_CA_FILE:-}" "${MOOX_CA_SHA256:-}" >>"${MOCK_LOG}"
+printf ' <%s>' "$@" >>"${MOCK_LOG}"
+printf '\n' >>"${MOCK_LOG}"
+if [[ "$#" -ne 4 || "${1:-}" != "-NoProfile" || "${2:-}" != "-NonInteractive" || "${3:-}" != "-Command" ]]; then
+  echo "FAIL: powershell.exe expected exactly 4 args (-NoProfile -NonInteractive -Command <script>), got $*" >&2
+  exit 2
+fi
+if [[ "${4:-}" == *'$args'* || "${4:-}" == *'-LiteralPath'* || "${4:-}" == *'.Thumbprint'* ]]; then
+  echo "FAIL: forbidden PowerShell construct in script: ${4:-}" >&2
+  exit 3
+fi
+if [[ "${MOCK_TRUSTED:-0}" == 1 && "${MOOX_CA_SHA256:-}" == "${MOCK_FINGERPRINT_HEX}" ]]; then
+  printf '%s\r\n' "${MOCK_FINGERPRINT_HEX}"
+fi
 EOF
 cat >"${BIN}/update-ca-certificates" <<'EOF'
 #!/usr/bin/env bash
@@ -135,11 +155,37 @@ run_mock Linux 0 "${TMP}/dry.log" --dry-run >"${TMP}/dry.out"
 grep -Fq 'DRY-RUN:' "${TMP}/dry.out"
 [[ -z $(find "${TMP}/debian" -type f -print -quit) ]]
 
-# RED: Windows passes the quoted path as one argument instead of embedding it in code.
+# RED: Windows passes CA path and SHA-256 via environment variables with zero trailing -Command args, uses -FilePath and RawData SHA256, and tolerates CRLF stdout.
 : >"${TMP}/windows.log"
 run_mock MINGW64_NT-10.0 0 "${TMP}/windows.log" >/dev/null
-grep -Fq "<${CA_FILE}>" "${TMP}/windows.log"
-! grep -Fq -- "-LiteralPath '${CA_FILE}'" "${TMP}/windows.log"
+grep -Fq "argc=4 env_file=<${CA_FILE}>" "${TMP}/windows.log"
+grep -Fq "argc=4 env_file=<> env_sha256=<${FINGERPRINT_HEX}>" "${TMP}/windows.log"
+grep -Fq -- 'Import-Certificate -FilePath $env:MOOX_CA_FILE' "${TMP}/windows.log"
+grep -Fq -- 'SHA256' "${TMP}/windows.log"
+grep -Fq -- 'RawData' "${TMP}/windows.log"
+! grep -Fq -- "-FilePath '${CA_FILE}'" "${TMP}/windows.log"
+! grep -Fq -- '-LiteralPath' "${TMP}/windows.log"
+! grep -Fq -- '.Thumbprint' "${TMP}/windows.log"
+! grep -Fq -- '$args' "${TMP}/windows.log"
+
+: >"${TMP}/windows-trusted.log"
+run_mock MINGW64_NT-10.0 1 "${TMP}/windows-trusted.log" >"${TMP}/windows-trusted.out"
+grep -Fq 'already trusted' "${TMP}/windows-trusted.out"
+! grep -Fq 'Import-Certificate' "${TMP}/windows-trusted.log"
+
+# Windows Git Bash (MINGW64) native openssl.exe emits CRLF; ensure \r is stripped before MOOX_CA_SHA256 comparison.
+CRLF_OPENSSL_BIN="${TMP}/crlf-openssl-bin"
+mkdir -p "${CRLF_OPENSSL_BIN}"
+REAL_OPENSSL=$(command -v openssl)
+cat >"${CRLF_OPENSSL_BIN}/openssl" <<EOF
+#!/usr/bin/env bash
+"${REAL_OPENSSL}" "\$@" | sed \$'s/\$/\r/'
+EOF
+chmod +x "${CRLF_OPENSSL_BIN}/openssl"
+: >"${TMP}/windows-crlf.log"
+PATH="${CRLF_OPENSSL_BIN}:${BIN}:${PATH}" MOCK_UNAME="MINGW64_NT-10.0"$'\r' MOCK_TRUSTED=1 \
+  MOCK_FINGERPRINT_HEX="${FINGERPRINT_HEX}" MOCK_LOG="${TMP}/windows-crlf.log" \
+  "${SCRIPT}" --ca-file "${CA_FILE}" --check
 
 if "${SCRIPT}" --ca-file "${TMP}/root.key" --dry-run >/dev/null 2>&1; then
   echo 'FAIL: private key accepted' >&2; exit 1

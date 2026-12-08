@@ -2,9 +2,11 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/user"
+	"strings"
 )
 
 // 采集（CollectMgr）规格命令：任务、运行状态、采集计划、K 线检查与补采、K 线合成、标的排除与状态、历史补齐、下架登记、数据类型与代码包。
@@ -93,7 +95,7 @@ func init() {
 			Flags: []rpcFlag{{Name: "task-id", Field: "task_id", AlsoField: "task.task_id", Kind: rpcString, Usage: "任务 ID", Required: true},
 				strFlag("name", "task.task_name", "任务名称"), strFlag("description", "task.description", "说明"), boolFlag("enabled", "task.enabled", "启用状态（--enabled=false 停用）"),
 				listFlag("output-fields", "task.collect_params.output_fields", "输出字段列表（只能减少已有字段，不能新增）"),
-				listFlag("notice-groups", "task.collect_params.notice_groups", "公告或附加数据分组，逗号分隔或可重复")}},
+				strFlag("notice-groups", "task.collect_params.notice_groups", "公告关键词分组（最多 4 组）：支持二维 JSON 数组如 '[[\"分红\",\"派息\"],[\"回购\"]]'（传 '[]' 清空），或简写 \"分红,回购,增持,减持\"（组内多关键词用 | 分隔，如 \"分红|派息,回购\"）")}},
 		rpcSpec{Path: []string{"collector", "task", "disable"}, Destructive: true, Short: "停用采集任务（默认只预览，--yes 才执行）", Service: collectMgr, Method: "DisableTask", SpaceField: "space_id",
 			Flags: []rpcFlag{reqFlag("task-id", "task_id", "任务 ID")}},
 		rpcSpec{Path: []string{"collector", "task", "inventory"}, Short: "查看采集结果清单（任务拥有的结果数据集）", Service: collectMgr, Method: "GetTaskResultInventory", SpaceField: "space_id"},
@@ -153,12 +155,111 @@ func mergeCollectorTaskUpdate(ctx context.Context, inv rpcInvocation, request ma
 			}
 		}
 		for key, value := range givenParams {
+			if key == "notice_groups" {
+				groups, err := parseCollectorNoticeGroups(value)
+				if err != nil {
+					return err
+				}
+				if len(groups) == 0 {
+					delete(mergedParams, "notice_groups")
+				} else {
+					mergedParams[key] = groups
+				}
+				continue
+			}
 			mergedParams[key] = value
 		}
 		merged["collect_params"] = mergedParams
 	}
 	request["task"] = merged
 	return nil
+}
+
+const maxCollectorNoticeGroupsJSONBytes = 400
+
+// parseCollectorNoticeGroups 将 --notice-groups（或 --data 中的 task.collect_params.notice_groups）解析并规范化为
+// 服务端 CollectParams.NoticeGroups 要求的二维数组 [][]string（最多 4 组，规范 JSON 序列化 ≤ 400 字节）。
+// 同时支持：
+// 1) --data JSON 原生二维数组（[]any / [][]string）或 null/[] 清空；
+// 2) 二维 JSON 字符串，如 '[["分红","派息"],["回购"]]'（传 '[]' 或 ” 清空）；
+// 3) 简写文本，逗号分隔各组（最多 4 组），组内多个同义关键词用 '|' 分隔，如 "分红|派息,回购,增持,减持"。
+func parseCollectorNoticeGroups(raw any) ([][]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var groups [][]string
+	switch v := raw.(type) {
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return nil, nil
+		}
+		if strings.HasPrefix(trimmed, "[") {
+			if err := json.Unmarshal([]byte(trimmed), &groups); err != nil {
+				return nil, fmt.Errorf("--notice-groups JSON 格式无效（要求二维字符串数组，如 '[[\"分红\",\"派息\"],[\"回购\"]]'）：%w", err)
+			}
+		} else {
+			for _, part := range strings.Split(trimmed, ",") {
+				part = strings.TrimSpace(part)
+				if part == "" {
+					return nil, fmt.Errorf("--notice-groups 包含空分组：%q", v)
+				}
+				var kwList []string
+				for _, kw := range strings.Split(part, "|") {
+					kw = strings.TrimSpace(kw)
+					if kw == "" {
+						return nil, fmt.Errorf("--notice-groups 分组 %q 包含空关键词", part)
+					}
+					kwList = append(kwList, kw)
+				}
+				groups = append(groups, kwList)
+			}
+		}
+	case [][]string:
+		groups = v
+	default:
+		encodedRaw, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("notice_groups 参数类型无效：%w", err)
+		}
+		if err := json.Unmarshal(encodedRaw, &groups); err != nil {
+			return nil, fmt.Errorf("notice_groups 格式无效（要求二维字符串数组，如 [[\"分红\"],[\"回购\"]]）：%w", err)
+		}
+	}
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	if len(groups) > 4 {
+		return nil, fmt.Errorf("--notice-groups 最多配置 4 组，当前 %d 组", len(groups))
+	}
+	normalized := make([][]string, len(groups))
+	for i, g := range groups {
+		if len(g) == 0 {
+			return nil, fmt.Errorf("--notice-groups 第 %d 组不能为空", i+1)
+		}
+		seen := make(map[string]struct{}, len(g))
+		clean := make([]string, 0, len(g))
+		for _, kw := range g {
+			kw = strings.TrimSpace(kw)
+			if kw == "" {
+				return nil, fmt.Errorf("--notice-groups 第 %d 组包含空关键词", i+1)
+			}
+			if _, dup := seen[kw]; dup {
+				continue
+			}
+			seen[kw] = struct{}{}
+			clean = append(clean, kw)
+		}
+		normalized[i] = clean
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("序列化 notice_groups 失败：%w", err)
+	}
+	if len(encoded) > maxCollectorNoticeGroupsJSONBytes {
+		return nil, fmt.Errorf("--notice-groups 序列化后为 %d 字节，超过上限 %d 字节", len(encoded), maxCollectorNoticeGroupsJSONBytes)
+	}
+	return normalized, nil
 }
 
 // collectorTaskUpdateIsDestructive：停用采集任务或修改 collect_params 时要求 --yes 确认。

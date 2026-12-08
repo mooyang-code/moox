@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -173,6 +174,9 @@ func TestRelocatedCloudOpsCommandsAreRegistered(t *testing.T) {
 }
 
 func TestSetupTrustBrowserInstallsInternalCA(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix bash installer path")
+	}
 	root := t.TempDir()
 	script := filepath.Join(root, "scripts", "deploy", "install-moox-ca.sh")
 	marker := filepath.Join(root, "installed")
@@ -493,4 +497,101 @@ readonly = true
 	snapshot, err := loadSetupSnapshot(cfgPath)
 	require.ErrorContains(t, err, "moox.secrets.toml 里有不认识的键")
 	assert.Nil(t, snapshot)
+}
+
+func TestSetupFirewallTargetsIncludeDirectNonTradeHosts(t *testing.T) {
+	manifest := &topology.Config{
+		HostCatalog: map[string]topology.HostDefinition{
+			"control": {Address: "203.0.113.8"},
+			"stream":  {Address: "203.0.113.11"},
+			"factor":  {Address: "203.0.113.12"},
+		},
+		EventBus: topology.EventBus{Port: 4222},
+		Deployments: map[string][]string{
+			"control": {"admin", "eventbus"},
+			"stream":  {"egress-proxy", "collector-stream"},
+			"factor":  {"factor-engine", "archive-worker"},
+		},
+	}
+	targets := mustFirewallTargets(t, manifest)
+	require.Len(t, targets, 3)
+	byHost := map[string][]string{}
+	for _, target := range targets {
+		for _, rule := range target.Rules {
+			byHost[target.Host.Name] = append(byHost[target.Host.Name], rule.Ports)
+		}
+	}
+	assert.Equal(t, []string{"11003"}, byHost["stream"], "未部署 trade 的直连行情流主机也应放行 11003")
+	assert.Equal(t, []string{"11003"}, byHost["factor"], "直连云端因子机也应放行 11003")
+}
+
+func TestSetupOperatorRegisterSyncsTrustAndRollsBackOnRegisterFailure(t *testing.T) {
+	physBase, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	operatorDir := filepath.Join(physBase, "operator")
+	require.NoError(t, os.MkdirAll(operatorDir, 0o700))
+
+	snapshot := testSetupSnapshot(t)
+	failRegister := true
+	currentSHA := strings.Repeat("a", 64)
+	deps := setupDeps{
+		load: func(string) (*setupSnapshot, error) { return snapshot, nil },
+		syncOperatorTrust: func(_ context.Context, _ *setupSnapshot, dir string) (string, error) {
+			pinPath := filepath.Join(dir, "gateway-bootstrap.json")
+			if raw, err := os.ReadFile(pinPath); err == nil && !strings.Contains(string(raw), currentSHA) {
+				return "", fmt.Errorf("operator_trust_failed: 这台电脑已登记另一套集群的控制机根证书")
+			}
+			require.NoError(t, os.WriteFile(pinPath, []byte(`{"control_host_id":"control","ca_sha256":"`+currentSHA+`"}`+"\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "moox-ca.crt"), []byte("CERT\n"), 0o600))
+			return currentSHA, nil
+		},
+		registerIdentity: func(context.Context, *setupSnapshot, string, string) error {
+			if failRegister {
+				return fmt.Errorf("register rpc failed")
+			}
+			return nil
+		},
+	}
+
+	// 第一次针对错误集群登记失败时，新写入的信任锚应自动回滚，不阻塞后续换成正确集群重试。
+	cmd := newSetupCommand(deps)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"operator", "--register", "--file", "moox.toml", "--operator-dir", operatorDir})
+	require.ErrorContains(t, cmd.Execute(), "register rpc failed")
+	_, pinErr := os.Lstat(filepath.Join(operatorDir, "gateway-bootstrap.json"))
+	require.ErrorIs(t, pinErr, os.ErrNotExist)
+
+	// 切换到另一套集群重试并成功。
+	failRegister = false
+	currentSHA = strings.Repeat("b", 64)
+	cmd2 := newSetupCommand(deps)
+	out.Reset()
+	cmd2.SetOut(&out)
+	cmd2.SetArgs([]string{"operator", "--register", "--file", "moox.toml", "--operator-dir", operatorDir})
+	require.NoError(t, cmd2.Execute())
+	require.Contains(t, out.String(), `"registered":true`)
+	require.Contains(t, out.String(), currentSHA)
+	require.FileExists(t, filepath.Join(operatorDir, "gateway-bootstrap.json"))
+	require.FileExists(t, filepath.Join(operatorDir, "moox-ca.crt"))
+}
+
+func TestSetupWipeIgnoresMismatchedBundleInWorkingDirectory(t *testing.T) {
+	workDir := t.TempDir()
+	// 在当前目录放置一份版本号与当前 CLI 不一致的旧 moox-bundle.json，验证 setup wipe 预览不被 bundle_version_mismatch 误拦。
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "moox-bundle.json"), []byte(`{"format_version":1,"release":"v0.0.1-old","catalog_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}`+"\n"), 0o644))
+	t.Chdir(workDir)
+
+	snapshot := testSetupSnapshot(t)
+	cmd := newSetupCommand(setupDeps{
+		load: func(string) (*setupSnapshot, error) { return snapshot, nil },
+		scanDeployment: func(context.Context, *setupSnapshot, deployscan.Options) ([]deployscan.HostReport, error) {
+			return []deployscan.HostReport{{Host: "control"}}, nil
+		},
+	})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"wipe", "--file", "moox.toml"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), `"action": "wipe"`)
 }

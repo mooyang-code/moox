@@ -369,10 +369,29 @@ chmod +x "${WRONG_ARCH_DIR}/bin/moox-cli"
 mon_err="$(cd "${WRONG_ARCH_DIR}" && env -u MOOX_CLI PATH="/usr/bin:/bin" bash "${SKILL_SRC}/scripts/monitor-db-check.sh" --file ./moox.toml 2>&1 || true)"
 [[ "${mon_err}" == *"找不到适用于当前平台的 moox-cli"* ]] || fail "monitor-db-check.sh 不应绕过 find_bin.sh 执行错误架构的 ./bin/moox-cli：${mon_err}"
 
-# 8. find_bin.ps1 关键防回归静态断言（若本机装有 pwsh 则一并执行动态单命中与会话隔离测试）
+# 8. find_bin.ps1 关键防回归静态断言（含 UTF-8 BOM 以兼容 Windows PowerShell 5.1；若本机装有 pwsh 则一并执行动态测试）
+ps1_bom="$(python3 -I -c 'import sys; print(open(sys.argv[1], "rb").read(3).hex())' "${SKILL_SRC}/find_bin.ps1")"
+[[ "${ps1_bom}" == "efbbbf" ]] || fail "find_bin.ps1 缺少 UTF-8 BOM（Windows PowerShell 5.1 解析中文会触发语法崩溃）：${ps1_bom}"
 grep -Fq '$candidates = @(' "${SKILL_SRC}/find_bin.ps1" || fail "find_bin.ps1 缺少外层 @(...) 数组包裹"
 grep -Fq '$candidates.Length -gt 0' "${SKILL_SRC}/find_bin.ps1" || fail "find_bin.ps1 应使用 .Length 判断数组非空"
 grep -Fq '} $PSCommandPath' "${SKILL_SRC}/find_bin.ps1" || fail "find_bin.ps1 应使用 & { ... } \$PSCommandPath 隔离调用方作用域"
+grep -Fq '[System.IO.File]::Open($item.FullName' "${SKILL_SRC}/find_bin.ps1" || fail "find_bin.ps1 打开 PE 头应传 \$item.FullName 而非相对路径"
+
+# 8a. find_bin.sh 对带 UTF-8 BOM 的 VERSION / .version 兼容及失败退出时彻底清理 SKILL_DIR / BIN
+BOM_SKILL="${WORK}/bom-skill"
+mkdir -p "${BOM_SKILL}/bin"
+cp "${SKILL_SRC}/find_bin.sh" "${BOM_SKILL}/find_bin.sh"
+python3 -I -c 'import sys; open(sys.argv[1],"wb").write(b"\xef\xbb\xbfv9.9.9\r\n")' "${BOM_SKILL}/VERSION"
+write_fake_bin "${BOM_SKILL}/bin/moox-cli-darwin-arm64" darwin-arm64
+python3 -I -c 'import sys; open(sys.argv[1],"wb").write(b"\xef\xbb\xbfv9.9.9\r\n")' "${BOM_SKILL}/bin/moox-cli-darwin-arm64.version"
+bom_got="$(cd "${WORK}" && MOOX_CLI_NO_DOWNLOAD=1 MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 bash "${BOM_SKILL}/find_bin.sh" --print)"
+[[ "${bom_got}" == "$(cd "${BOM_SKILL}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "带 UTF-8 BOM 的 VERSION/.version 解析失败：${bom_got}"
+
+abort_leak="$(cd "${WORK}" && MOOX_CLI_NO_DOWNLOAD=1 MOOX_UNAME_S=FreeBSD MOOX_UNAME_M=riscv64 bash -c '
+  source "$1" 2>/dev/null || true
+  printf "%s|%s|%s" "${SKILL_DIR:-}" "${BIN:-}" "${MOOX_CLI:-}"
+' _ "${BOM_SKILL}/find_bin.sh")"
+[[ "${abort_leak}" == "||" ]] || fail "find_bin.sh 失败返回后残留了导出变量：${abort_leak}"
 
 if command -v pwsh >/dev/null 2>&1; then
   PS_SKILL="${WORK}/ps-skill"
@@ -396,6 +415,20 @@ if command -v pwsh >/dev/null 2>&1; then
   ')"
   [[ "${ps_out}" == "windows-amd64|$(cd "${PS_SKILL}" && pwd -P)/bin/moox-cli-windows-amd64.exe" ]] || fail "pwsh 执行 find_bin.ps1 单命中校验失败：${ps_out}"
 
+  # 验证在 PowerShell 会话内部 Set-Location（$PWD != [Environment]::CurrentDirectory）时，.\bin 相对路径候选不会触发 .NET FileNotFoundException
+  PS_CWD_SUB="${WORK}/ps-cwd-sub"
+  PS_EMPTY_SKILL="${WORK}/ps-empty-skill"
+  mkdir -p "${PS_CWD_SUB}/bin" "${PS_EMPTY_SKILL}"
+  cp "${SKILL_SRC}/find_bin.ps1" "${PS_EMPTY_SKILL}/find_bin.ps1"
+  printf 'v9.9.9\n' > "${PS_EMPTY_SKILL}/VERSION"
+  write_fake_bin "${PS_CWD_SUB}/bin/moox-cli.exe" windows-amd64
+  ps_cwd_out="$(cd "${WORK}" && PROCESSOR_ARCHITECTURE=AMD64 MOOX_CLI_NO_DOWNLOAD=1 pwsh -NoProfile -Command '
+    Set-Location -LiteralPath "'"${PS_CWD_SUB}"'"
+    . "'"${PS_EMPTY_SKILL}"'/find_bin.ps1" 3>$null
+    Write-Output "$env:MOOX_CLI"
+  ')"
+  [[ "${ps_cwd_out}" == "$(cd "${PS_CWD_SUB}" && pwd -P)/bin/moox-cli.exe" ]] || fail "pwsh Set-Location 后 .\bin 相对路径解析失败：${ps_cwd_out}"
+
   # 验证 find_bin.ps1 对非法 MOOX_CLI_DOWNLOAD_SOURCE 抛错拦截
   PS_DL_SKILL="${WORK}/ps-dl-skill"
   mkdir -p "${PS_DL_SKILL}"
@@ -414,6 +447,15 @@ write_fake_bin "${DIRTY_SKILL_SRC}/bin/moox-cli-darwin-arm64" darwin-arm64
 write_fake_bin "${DIRTY_SKILL_SRC}/moox-cli" linux-amd64
 printf 'junk' > "${DIRTY_SKILL_SRC}/.DS_Store"
 printf 'pyc' > "${DIRTY_SKILL_SRC}/scripts/__pycache__/factor_py_check.cpython-312.pyc"
+# 故意把源文档和 find_bin.sh 改成 CRLF 换行，验证 pack-skill.sh 自动转 LF 并成功完成 VER / $Ver 印章
+python3 -I - "${DIRTY_SKILL_SRC}" <<'PY'
+import os, sys
+root = sys.argv[1]
+for rel in ("find_bin.sh", "references/install.md", "references/cli-bootstrap.md"):
+    p = os.path.join(root, rel)
+    raw = open(p, "rb").read().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    open(p, "wb").write(raw)
+PY
 
 PACK_OUT="${WORK}/packed-skill-out"
 bash "${ROOT}/scripts/release/pack-skill.sh" v9.9.9 "${PACK_OUT}" "${DIRTY_SKILL_SRC}"
@@ -451,6 +493,10 @@ with tarfile.open(tar_path, "r:gz") as tf:
     assert "\nVER=v9.9.9\n" in inst_txt, "tar.gz install.md VER 未更新为 v9.9.9"
     assert "\nVER=v9.9.9\n" in boot_txt, "tar.gz cli-bootstrap.md VER 未更新为 v9.9.9"
     assert '\n$Ver = "v9.9.9"\n' in boot_txt, "tar.gz cli-bootstrap.md $Ver 未更新为 v9.9.9"
+    sh_bytes = tf.extractfile("moox/find_bin.sh").read()
+    assert b"\r" not in sh_bytes, "tar.gz find_bin.sh 残留了 CR 换行符"
+    ps1_bytes = tf.extractfile("moox/find_bin.ps1").read()
+    assert ps1_bytes.startswith(b"\xef\xbb\xbf"), "tar.gz find_bin.ps1 缺少 UTF-8 BOM"
 
 with zipfile.ZipFile(zip_path, "r") as zf:
     infos = zf.infolist()
@@ -459,22 +505,24 @@ with zipfile.ZipFile(zip_path, "r") as zf:
     find_mode = (zby["moox/find_bin.sh"].external_attr >> 16) & 0o777
     assert (find_mode & 0o111) == 0o111, f"zip 中 find_bin.sh Unix 权限位缺失：{oct(find_mode)}"
     assert zf.read("moox/VERSION").decode("utf-8").strip() == "v9.9.9", "zip VERSION 未印章为 v9.9.9"
+    assert zf.read("moox/find_bin.ps1").startswith(b"\xef\xbb\xbf"), "zip find_bin.ps1 缺少 UTF-8 BOM"
 PY
 
-# 反向安全门禁：若混入敏感 .toml、config/ 或伪装成脚本的 ELF 二进制，pack-skill.sh 必须拒绝打包
-LEAK_TOML_SRC="${WORK}/leak-toml-src"
-cp -R "${SKILL_SRC}" "${LEAK_TOML_SRC}"
-printf 'secret = "x"\n' > "${LEAK_TOML_SRC}/moox.secrets.toml"
-if bash "${ROOT}/scripts/release/pack-skill.sh" v9.9.9 "${WORK}/leak-out-1" "${LEAK_TOML_SRC}" >/dev/null 2>&1; then
-  fail "pack-skill.sh 应拒绝包含 .toml 配置文件的目录"
-fi
-
-LEAK_BIN_SRC="${WORK}/leak-bin-src"
-cp -R "${SKILL_SRC}" "${LEAK_BIN_SRC}"
-write_fake_bin "${LEAK_BIN_SRC}/scripts/sneaky_helper" linux-amd64
-if bash "${ROOT}/scripts/release/pack-skill.sh" v9.9.9 "${WORK}/leak-out-2" "${LEAK_BIN_SRC}" >/dev/null 2>&1; then
-  fail "pack-skill.sh 应拒绝伪装在 scripts/ 下的原生 ELF 二进制"
-fi
+# 反向安全门禁：若混入敏感 .toml、moox.secrets.sh、moox.backup、无后缀私钥或伪装成脚本的 ELF 二进制，pack-skill.sh 必须拒绝打包
+for bad_case in toml secret_sh backup privkey elf; do
+  BAD_PACK_SRC="${WORK}/leak-${bad_case}-src"
+  cp -R "${SKILL_SRC}" "${BAD_PACK_SRC}"
+  case "${bad_case}" in
+    toml)      printf 'secret = "x"\n' > "${BAD_PACK_SRC}/moox.secrets.toml" ;;
+    secret_sh) printf '#!/bin/sh\nexport SECRET=1\n' > "${BAD_PACK_SRC}/scripts/moox.secrets.sh" ;;
+    backup)    printf 'encrypted-backup' > "${BAD_PACK_SRC}/moox.backup" ;;
+    privkey)   printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n-----END OPENSSH PRIVATE KEY-----\n' > "${BAD_PACK_SRC}/moox_ed25519_copy" ;;
+    elf)       write_fake_bin "${BAD_PACK_SRC}/scripts/sneaky_helper" linux-amd64 ;;
+  esac
+  if bash "${ROOT}/scripts/release/pack-skill.sh" v9.9.9 "${WORK}/leak-out-${bad_case}" "${BAD_PACK_SRC}" >/dev/null 2>&1; then
+    fail "pack-skill.sh 应拒绝危险输入场景：${bad_case}"
+  fi
+done
 
 # 端到端验证：将打包出的 moox-skill_v9.9.9.tar.gz 解压到全新 Agent 技能目录，在空工作目录下首次 source 自动从 CNB 拉取 v9.9.9 CLI
 # 先恢复上面 6e 测试改坏的 MIRROR/SHA256SUMS

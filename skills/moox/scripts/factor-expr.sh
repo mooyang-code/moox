@@ -4,19 +4,27 @@
 #   factor-expr.sh check --library lib.yaml [--factor-id ID]
 #   factor-expr.sh eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m [--observed-grid] --output dsl.csv
 #
-# 优先调用内嵌离线引擎的 moox-cli factor local（零 Go 工具链、零源码依赖，产物包环境开箱即用）：
+# 优先调用内嵌离线引擎的 moox-cli factor local（零 Go 工具链、零源码依赖，独立 Skill 包与产物包环境开箱即用）：
 #   1. 环境变量 MOOX_CLI 指定的二进制；
-#   2. 当前工作目录 ./bin/moox-cli 或相对脚本位置的 ../../../bin/moox-cli（需支持 factor local）；
-#   3. PATH 中的 moox-cli（需支持 factor local）；
+#   2. find_bin.sh --print 解析到的版本匹配 moox-cli；
+#   3. 仅当脚本位于真实的 MooX 源码仓库或 moox-bundle 产物包内时，才检查该根目录下的 bin/moox-cli（严禁在独立解压目录如 ~/.claude/skills/moox 下越界执行上层 ~/bin/moox-cli）；
 #   4. 仅在源码仓库且未找到支持 factor local 的 moox-cli 时回退 go build ./packages/factorexpr/cmd/factorexpr。
 set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH="" cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_ROOT="$(CDPATH="" cd -P -- "${SCRIPT_DIR}/../../.." && pwd -P)"
 
 if [[ -n "${MOOX_CLI:-}" ]]; then
   [[ -x "${MOOX_CLI}" ]] || { echo "MOOX_CLI 指向的文件不可执行：${MOOX_CLI}" >&2; exit 1; }
   exec "${MOOX_CLI}" factor local "$@"
+fi
+
+CANDIDATE_ROOT="$(CDPATH="" cd -P -- "${SCRIPT_DIR}/../../.." 2>/dev/null && pwd -P || true)"
+REPO_ROOT=""
+if [[ -n "${CANDIDATE_ROOT}" ]] && {
+  { [[ -f "${CANDIDATE_ROOT}/go.mod" ]] && [[ -d "${CANDIDATE_ROOT}/modules/cli" ]]; } ||
+  [[ -f "${CANDIDATE_ROOT}/moox-bundle.json" ]]
+}; then
+  REPO_ROOT="${CANDIDATE_ROOT}"
 fi
 
 supports_factor_local() {
@@ -30,21 +38,22 @@ if [[ -f "${SCRIPT_DIR}/../find_bin.sh" ]]; then
   if [[ -n "${resolved_cli}" && -x "${resolved_cli}" ]] && supports_factor_local "${resolved_cli}"; then
     exec "${resolved_cli}" factor local "$@"
   fi
-  if [[ -x "${REPO_ROOT}/bin/moox-cli" ]] && supports_factor_local "${REPO_ROOT}/bin/moox-cli"; then
+  if [[ -n "${REPO_ROOT}" && -x "${REPO_ROOT}/bin/moox-cli" ]] && supports_factor_local "${REPO_ROOT}/bin/moox-cli"; then
     exec "${REPO_ROOT}/bin/moox-cli" factor local "$@"
   fi
 else
-  for candidate in "./bin/moox-cli" "${REPO_ROOT}/bin/moox-cli"; do
-    if [[ -x "${candidate}" ]] && supports_factor_local "${candidate}"; then
-      exec "${candidate}" factor local "$@"
-    fi
-  done
+  if { { [[ -f "./go.mod" ]] && [[ -d "./modules/cli" ]]; } || [[ -f "./moox-bundle.json" ]]; } && [[ -x "./bin/moox-cli" ]] && supports_factor_local "./bin/moox-cli"; then
+    exec "./bin/moox-cli" factor local "$@"
+  fi
+  if [[ -n "${REPO_ROOT}" && -x "${REPO_ROOT}/bin/moox-cli" ]] && supports_factor_local "${REPO_ROOT}/bin/moox-cli"; then
+    exec "${REPO_ROOT}/bin/moox-cli" factor local "$@"
+  fi
   if command -v moox-cli >/dev/null 2>&1 && supports_factor_local moox-cli; then
     exec moox-cli factor local "$@"
   fi
 fi
 
-if [[ ! -f "${REPO_ROOT}/packages/factorexpr/cmd/factorexpr/main.go" ]]; then
+if [[ -z "${REPO_ROOT}" || ! -f "${REPO_ROOT}/packages/factorexpr/cmd/factorexpr/main.go" ]]; then
   echo "找不到支持 factor local 的 moox-cli（可先 source ${SCRIPT_DIR}/../find_bin.sh 或设置 MOOX_CLI）" >&2
   exit 1
 fi
