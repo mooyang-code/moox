@@ -157,7 +157,7 @@ func TestKlineResample45mHistoryJobE2E(t *testing.T) {
 		func() string { n++; return fmt.Sprintf("job-%d", n) }, time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.Equal(t, 96, job.TotalBuckets, "3 天 × 每天 32 个 45m 桶")
-	require.NoError(t, runner.Drain(ctx, 10*time.Second))
+	drainResampleJob(t, runner, db, "crypto", job.JobID)
 	done, err := db.Resample().GetJob(ctx, "crypto", job.JobID)
 	require.NoError(t, err)
 	require.Equal(t, store.ResampleJobSucceeded, done.Status)
@@ -191,7 +191,7 @@ func TestKlineResample45mHistoryJobE2E(t *testing.T) {
 	_, _, err = resample.SubmitJob(ctx, db.Resample(), rt, resample.SubmitJobRequest{SpaceID: "crypto", TaskID: task.TaskID, RequestID: "r2", Start: from, End: from.Add(24 * time.Hour), Subjects: []string{"BTC", "ETH"}},
 		func() string { n++; return fmt.Sprintf("job-%d", n) }, time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	require.NoError(t, runner.Drain(ctx, 10*time.Second))
+	drainResampleJob(t, runner, db, "crypto", "job-2")
 	row = primary.rows[e2eKeyText(e2eRow("crypto", "dataset_e2e", "BTC", "45m", from, 0).Key)]
 	require.Equal(t, 777.0, e2eField(row, "close"), "重算覆盖旧结果")
 
@@ -201,6 +201,18 @@ func TestKlineResample45mHistoryJobE2E(t *testing.T) {
 	require.NotEmpty(t, notices)
 	require.Equal(t, "dataset_e2e", notices[0].DatasetID)
 	require.Equal(t, store.NoticeOriginResample, notices[0].Origin)
+}
+
+// drainResampleJob 一轮轮推进历史作业，直到指定作业结束。
+func drainResampleJob(t *testing.T, runner *resample.JobRunner, db *store.Store, spaceID, jobID string) {
+	t.Helper()
+	ctx := context.Background()
+	require.Eventually(t, func() bool {
+		require.NoError(t, runner.Tick(ctx, time.Now().UTC()))
+		job, err := db.Resample().GetJob(ctx, spaceID, jobID)
+		require.NoError(t, err)
+		return job.Status != store.ResampleJobQueued && job.Status != store.ResampleJobRunning
+	}, 10*time.Second, time.Millisecond, "历史合成作业 %s 没有结束", jobID)
 }
 
 // TestKlineResampleAStockHourlyE2E 覆盖 A 股 1m → 1h：桶从各交易时段开盘起切分（09:30、10:30、13:00、14:00），午休和非交易日没有桶；
@@ -224,7 +236,7 @@ func TestKlineResampleAStockHourlyE2E(t *testing.T) {
 	_, _, err = resample.SubmitJob(ctx, db.Resample(), rt, resample.SubmitJobRequest{SpaceID: "stockcn", TaskID: task.TaskID, RequestID: "r1", Start: day, End: day.Add(24 * time.Hour)},
 		func() string { return "job-a" }, time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	require.NoError(t, runner.Drain(ctx, 10*time.Second))
+	drainResampleJob(t, runner, db, "stockcn", "job-a")
 	for _, open := range []time.Duration{90 * time.Minute, 150 * time.Minute, 300 * time.Minute, 360 * time.Minute} {
 		require.NotNil(t, primary.rows[e2eKeyText(e2eRow("stockcn", "dataset_e2e", "600000", "1h", day.Add(open), 0).Key)], "开盘 %s 的桶", open)
 	}
