@@ -24,7 +24,7 @@ MooX 是自托管的分布式量化交易系统，专注于分钟级及以上周
 - **高性能**：当期数据收齐即触发下游计算，无需等待截止时间；因子机在本地维护列式滑动窗口，实时周期仅同步增量数据。1 分钟周期下对 522 个标的（回看 400 根 K 线、3 个因子）从 K 线收盘到策略落库端到端耗时 p95 为 1.90 秒；存储引擎同步落盘写入约 3 万行/秒（见[性能基准](#性能基准)）。
 - **零依赖与分布式部署**：存储引擎、事件总线、日志中心与 Web 管理台全部内嵌于独立 Go 可执行文件，无需安装 Docker、外部数据库或 Python / Node.js 环境，裸 Linux 主机直接运行；各模块仅经 RPC 与事件交互，可按网络与算力边界拆机部署（交易机在境外直连交易所、因子机用本地 Linux 仅做出站连接、股票行情由云函数分片拉取）。
 - **自愈与可观测**：服务由 systemd 托管自动拉起，行情缺口自动巡检补采，因子按连续水位从断点自动补算；内置监控告警与自研日志中心，跨主机、跨组件的请求与事件按同一链路号串联检索。
-- **AI 友好**：多机部署、升级与日常运维均由 `moox-cli` 完成，默认输出 JSON，破坏性操作默认仅预览（加 `--yes` 才执行），敏感配置默认脱敏；提供约 300 KB 的独立跨平台 `moox-skill` 安装包（内置多平台 CLI 自举脚本），安装一次即可交由 Claude Code、Codex 等 Agent 在任意目录完成首次部署、数据与日志查询、因子策略编写、告警排查与版本升级。
+- **AI 友好**：多机部署、升级与日常运维均由 `moox-cli` 完成，默认输出 JSON，破坏性操作默认仅预览（加 `--yes` 才执行），敏感配置默认脱敏；提供约 300 KB 的独立跨平台 `moox-skill` 安装包（内置多平台 CLI 自举脚本），安装一次即可交由 Claude Code、Codex、WorkBuddy 等 Agent 在任意目录完成首次部署、数据与日志查询、因子策略编写、告警排查与版本升级。
 
 **模块组成**
 
@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
 
 ### 安装
 
-只需两步——先安装轻量级独立 `moox-skill`（约 300 KB，纯文档与跨平台自举脚本），再直接让支持命令执行的编码 Agent（如 Claude Code、Codex）通过该 Skill 完成整套系统的配置、多机部署与初始化（详细步骤见 [多平台 CLI 自举](skills/moox/references/cli-bootstrap.md) 与 [安装与初始化](skills/moox/references/install.md)）：
+只需两步——先安装轻量级独立 `moox-skill`（约 300 KB，纯文档与跨平台自举脚本），再直接让支持命令执行的编码 Agent（如 Claude Code、Codex、WorkBuddy）通过该 Skill 完成整套系统的配置、多机部署与初始化（详细步骤见 [多平台 CLI 自举](skills/moox/references/cli-bootstrap.md) 与 [安装与初始化](skills/moox/references/install.md)）：
 
 **第一步：安装 `moox-skill`**（发给 Agent 一句话即可）
 
