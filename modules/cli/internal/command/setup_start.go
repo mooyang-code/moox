@@ -239,7 +239,7 @@ func newSetupStartSpaceCommand(deps setupDeps) *cobra.Command {
 				return err
 			}
 			defer clearSetupSecrets(snapshot)
-			if err := source.resolve(); err != nil {
+			if err := source.resolve(cmd.Context(), cmd.ErrOrStderr()); err != nil {
 				return err
 			}
 			client, closeClient, err := deps.openStart(cmd.Context(), file, snapshot)
@@ -256,7 +256,7 @@ func newSetupStartSpaceCommand(deps setupDeps) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "初始化配置文件")
 	cmd.Flags().StringVar(&spaceID, "space-id", "", "要启动的空间，比如 crypto")
-	cmd.Flags().StringVar(&source.sourceDir, "source-dir", "", "源码或产物包目录（默认当前目录）：默认因子任务 config/setup/factor-tasks.yaml 与默认示例策略 config/setup/strategy-examples.yaml 从这里读")
+	cmd.Flags().StringVar(&source.sourceDir, "source-dir", "", "源码或产物包目录（未指定且当前目录不是源码/产物包时，正式版 CLI 自动按需拉取并缓存同版本 moox-bundle）")
 	return cmd
 }
 

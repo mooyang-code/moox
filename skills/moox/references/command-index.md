@@ -88,8 +88,9 @@
 | 命令 | 说明 |
 | --- | --- |
 | `config encrypt` | 把明文保存的 moox.secrets.toml 加密保存 |
-| `config get` | 读取 moox.toml 或 moox.secrets.toml 里的配置（--file 指定哪一份，密钥类默认打码） |
-| `config init` | 在本机打开一次性表单，填写部署信息，生成 moox.toml 与 moox.secrets.toml |
+| `config get` | 读取 moox.toml 或 moox.secrets.toml 里的配置（默认自动查找，--secrets 读秘密文件，密钥类默认打码） |
+| `config init` | 在本机打开一次性表单，填写部署信息，默认写入 ~/.config/moox/moox.toml 与 moox.secrets.toml |
+| `config path` | 查看当前生效的 moox.toml、moox.secrets.toml、备份文件与操作员身份目录路径 |
 | `config set` | 修改 moox.toml 或 moox.secrets.toml 里一个已有的单值配置（默认只预览） |
 | `config unset` | 删掉 moox.toml 或 moox.secrets.toml 里若干已有的单值配置（默认只预览） |
 

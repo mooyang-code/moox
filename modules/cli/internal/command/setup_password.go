@@ -43,7 +43,10 @@ func runSetupSetPassword(cmd *cobra.Command, file, username string) error {
 	if !stdinIsTerminal(cmd.InOrStdin()) {
 		return errors.New("修改管理员密码必须在用户的交互式终端（TTY）中运行，拒绝非终端或管道输入，以免新密码进入 Agent 上下文或命令历史")
 	}
-	manifestPath := defaultFlag(file, defaultSetupFile)
+	manifestPath, err := resolveSetupFile(file)
+	if err != nil {
+		return err
+	}
 	cfg, err := topology.Load(manifestPath)
 	if err != nil {
 		return err

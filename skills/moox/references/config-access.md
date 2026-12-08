@@ -1,19 +1,23 @@
 # 读取与修改 moox.toml 与 moox.secrets.toml
 
-部署配置是同一目录里的两份文件：`moox.toml` 是明文，只有拓扑与部署参数，不含秘密；
-`moox.secrets.toml` 只保存部署启动所需的秘密（管理员、腾讯云密钥），整份 AES-256-GCM 加密，密钥在本机钥匙串，文件里只有信封。交易所密钥与告警通知渠道不写进秘密文件，安装完成后在管理台录入（用 `./bin/moox-cli secret open` / `monitor channel open` 弹出页面），清空重装时通过 `moox.backup` 备份与恢复。
-**Agent 不能 `cat`、`grep`、用 Python 解析秘密文件，也不要 `source` 或复制它**，一律通过 `moox-cli config` 的子命令，用 `--file ./moox.secrets.toml` 指定它。
-下面的命令都在放着这两份文件的目录（产物包目录或主仓库根目录）里执行，或加 `--file <路径>`。
+部署配置是同一目录里的两份文件（`config init` 默认写入全局目录 **`~/.config/moox/`**）：`moox.toml` 是明文，只有拓扑与部署参数，不含秘密；
+`moox.secrets.toml` 只保存部署启动所需的秘密（管理员、腾讯云密钥），整份 AES-256-GCM 加密，密钥在本机钥匙串，文件里只有信封。交易所密钥与告警通知渠道不写进秘密文件，安装完成后在管理台录入（用 `"$MOOX_CLI" secret open` / `monitor channel open` 弹出页面），清空重装时通过 `moox.backup` 备份与恢复。
+**Agent 不能 `cat`、`grep`、用 Python 解析秘密文件，也不要 `source` 或复制它**，一律通过 `moox-cli config` 的子命令，用 `--secrets`（或 `--file <秘密文件路径>`）指定它。
+
+所有 `moox-cli` 命令按以下优先级自动定位配置文件，无需固定工作目录：
+`显式 --file` > `环境变量 $MOOX_CONFIG` > `当前目录 ./moox.toml` > `全局 ~/.config/moox/moox.toml`。
+随时可用 `moox-cli config path` 查看当前生效的 `moox.toml`、`moox.secrets.toml`、`moox.backup` 与操作员身份目录。
 
 ## 读：`moox-cli config get`
 
 ```bash
+moox-cli config path                                  # 查看当前生效的配置文件、秘密文件与操作员身份路径
 moox-cli config get                                   # 整份 moox.toml（JSON，明文文件里没有秘密）
 moox-cli config get hosts.storage                     # 一个表
 moox-cli config get storage_retention.defaults.5m     # 一个值
 moox-cli config get deployments.control.0            # 数组用序号，从 0 开始
-moox-cli config get --file ./moox.secrets.toml admin              # 管理员：username 可见，password 显示为 ***
-moox-cli config get --file ./moox.secrets.toml tencent_cloud      # 腾讯云密钥：secret_id、secret_key 均显示为 ***
+moox-cli config get --secrets admin                   # 管理员：username 可见，password 显示为 ***
+moox-cli config get --secrets tencent_cloud           # 腾讯云密钥：secret_id、secret_key 均显示为 ***
 moox-cli config get hosts.storage.address
 ```
 
@@ -28,8 +32,8 @@ moox-cli config get hosts.storage.address
 ```bash
 moox-cli config set hosts.storage.label=存储主机          # 只预览，不写回
 moox-cli config set hosts.storage.label=存储主机 --yes     # 校验通过后写回
-moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 不写值：终端提示输入且不回显（由用户自己跑）
-<取秘密的命令> | moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 值从标准输入来
+moox-cli config set --secrets admin.password --yes        # 不写值：终端提示输入且不回显（由用户自己跑）
+<取秘密的命令> | moox-cli config set --secrets admin.password --yes   # 值从标准输入来
 ```
 
 - 写法 `表名.键=值`，根部的键直接写键名。
@@ -77,7 +81,7 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 
 ## 其余情况
 
-- 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --file ./moox.secrets.toml <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以用取秘密的命令管道过来；不要先把明文写进文件）。Agent 不代填也不读回。
+- 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --secrets <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以用取秘密的命令管道过来；不要先把明文写进文件）。Agent 不代填也不读回。
 - 交易所密钥与告警通知渠道已从 `moox.secrets.toml` 移除：不要往秘密文件里手写 `[[exchange_keys]]` 或 `[notification]`（解析时会作为未知字段拒绝）；请用户在管理台「系统设置 › 密钥管理」（`secret open`）录入交易所密钥、在「资源与运维 › 监控告警」（`monitor channel open`）录入告警渠道，备份与恢复走 `setup backup` / `setup restore`。
 - 手写的明文 `moox.secrets.toml`：`moox-cli config encrypt` 加密。
 - 新电脑：从原电脑拷两份文件和解密密钥（系统钥匙串里的，或 `~/.config/moox/config.key`）。
@@ -99,5 +103,5 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 moox-cli config get storage_retention.defaults.5m                         # 先看现值
 moox-cli config set storage_retention.defaults.5m=240d                    # 预览
 moox-cli config set storage_retention.defaults.5m=240d --yes              # 写回
-moox-cli setup deploy --file ./moox.toml --host storage                   # 重新部署存储机生效
+moox-cli setup deploy --host storage                                      # 自动读取全局/当前目录 moox.toml 并重部署存储机生效
 ```

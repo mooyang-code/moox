@@ -47,7 +47,7 @@ func newFactorTaskStatusCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&recheck, "recheck", false, "让因子引擎立即重查 --task-id 指定的任务并返回结果（不等每 30 秒一轮）")
-	cmd.Flags().StringVar(&file, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	cmd.Flags().StringVar(&taskID, "task-id", "", "只看这个因子任务（不给时列出目录里的全部任务）")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 输出")
 	return cmd

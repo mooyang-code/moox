@@ -98,7 +98,7 @@ func newSetupInitCommand(deps setupDeps) *cobra.Command {
 			if stage != "" && stage != "storage" {
 				return errors.New("setup init --stage 只支持 storage")
 			}
-			if err := source.resolve(); err != nil {
+			if err := source.resolve(cmd.Context(), cmd.ErrOrStderr()); err != nil {
 				return err
 			}
 			bundle, err := deps.loadInitBundle(source.configDir(cmd, configDir))

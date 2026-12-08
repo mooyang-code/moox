@@ -26,10 +26,14 @@ func resolveCommandOperatorDir(ctx context.Context) string {
 	return ""
 }
 
-// openCommandGateway 经 SSH 隧道连到各主机网关。cfg 为空时读 file 指向的 moox.toml（只读拓扑，不碰秘密文件）。
+// openCommandGateway 经 SSH 隧道连到各主机网关。cfg 为空时读 file 指向的 moox.toml（默认依次查找 $MOOX_CONFIG、./moox.toml、~/.config/moox/moox.toml；只读拓扑，不碰秘密文件）。
 var openCommandGateway = func(ctx context.Context, file string, cfg *topology.Config) (commandGateway, error) {
 	if cfg == nil {
-		loaded, err := topology.Load(defaultFlag(file, defaultSetupFile))
+		resolved, err := resolveSetupFile(file)
+		if err != nil {
+			return nil, err
+		}
+		loaded, err := topology.Load(resolved)
 		if err != nil {
 			return nil, err
 		}

@@ -8,7 +8,6 @@ package bundle
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -69,24 +68,9 @@ func Load(root string) (Manifest, bool, error) {
 	if err != nil {
 		return manifest, false, err
 	}
-	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return manifest, true, fmt.Errorf("产物包清单无法解析: %w", err)
-	}
-	if manifest.Version != ManifestVersion {
-		return manifest, true, fmt.Errorf("bundle_version_mismatch: 产物包清单是 version %d，这个 moox-cli 只认按组件出包的 version %d：换成同一版本的 moox-cli 与产物包", manifest.Version, ManifestVersion)
-	}
-	if manifest.Release == "" || !commitPattern.MatchString(manifest.Commit) || len(manifest.Components) == 0 || len(manifest.Files) == 0 {
-		return manifest, true, errors.New("产物包清单不完整")
-	}
-	for id, artifact := range manifest.Components {
-		if err := artifact.validate(true); err != nil {
-			return manifest, true, fmt.Errorf("产物包清单里组件 %s 的包无效：%w", id, err)
-		}
-	}
-	for _, name := range manifest.Files {
-		if !validPath(name) {
-			return manifest, true, fmt.Errorf("产物包清单里有非法路径 %q", name)
-		}
+	manifest, err = parseManifest(raw)
+	if err != nil {
+		return manifest, true, err
 	}
 	return manifest, true, nil
 }
@@ -102,7 +86,7 @@ func (a Artifact) validate(component bool) error {
 		return errors.New("没有列出二进制")
 	}
 	for name, digest := range a.Binaries {
-		if name == "" || path.Base(name) != name || strings.ContainsAny(name, "\\\x00\r\n") || !digestPattern.MatchString(digest) {
+		if name == "" || path.Base(name) != name || strings.ContainsAny(name, "\\\x00\r\n") || name == "." || name == ".." || !digestPattern.MatchString(digest) {
 			return fmt.Errorf("二进制 %q 的名字或摘要无效", name)
 		}
 	}

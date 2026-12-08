@@ -245,7 +245,7 @@ func newLogsFacetsCommand() *cobra.Command {
 
 func addLogsFilterFlags(cmd *cobra.Command, f *logsFilterFlags) {
 	flags := cmd.Flags()
-	flags.StringVar(&f.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	flags.StringVar(&f.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	flags.StringSliceVar(&f.Components, "component", nil, "组件，如 storage-primary（可重复或逗号分隔）")
 	flags.StringSliceVar(&f.Hosts, "host", nil, "主机 ID，如 storage（可重复或逗号分隔）")
 	flags.StringSliceVar(&f.Levels, "level", nil, "级别 info、warn、error、fatal（可重复或逗号分隔）")

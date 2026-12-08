@@ -88,7 +88,7 @@ func init() {
 	f.BoolVar(&importFlags.Recalc, "recalc", false, "导入后对已算出过因子值的区间重算（因子本地存储记入失效重算待办）")
 	f.BoolVar(&importFlags.DryRun, "dry-run", false, "只校验不写入")
 	f.StringSliceVar(&importFlags.Targets, "target", []string{"storage", "factor"}, "写入目标：storage、factor、archive（可任意组合）")
-	f.StringVar(&importFlags.Manifest, "file", "./moox.toml", "操作员 SSH 网关使用的部署配置文件")
+	f.StringVar(&importFlags.Manifest, "file", defaultSetupFile, "操作员 SSH 网关使用的部署配置文件")
 	f.BoolVar(&importFlags.WaitView, "wait-view", true, "写 Storage 后等该数据集的查询索引（View）跟上导入的写入；大批量导入不想等时用 --wait-view=false")
 	f.StringVar(&importFlags.JobDB, "job-db", "./importer.db", "断点库路径")
 	f.StringVar(&importFlags.JobID, "job", "", "任务 ID；不写时按请求与文件特征生成，重跑同一请求自动续传")

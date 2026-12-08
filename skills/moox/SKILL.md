@@ -10,7 +10,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 ## 安全边界（每次都要遵守）
 
-- **配置是两份文件**：`moox.toml` 是明文的拓扑与部署参数（没有秘密，可以直接看和改）；同目录的 `moox.secrets.toml` 是加密的秘密，Agent 不直接读取、打印、复制或 `source` 它；要看用 `moox-cli config get --file ./moox.secrets.toml <路径>`（默认打码），改单个值用 `moox-cli config set 表.键=值 --yes`、删键用 `moox-cli config unset 表.键 [更多路径...] --yes`（见 [`references/config-access.md`](references/config-access.md)）。Agent 也不打开 `config init` 的本机页面；只有 `moox-cli` 自己读取其中的密钥。秘密值由用户自己跑 `moox-cli config set --file ./moox.secrets.toml <表.键> --yes`（只写键名，终端提示输入且不回显），Agent 不代填也不读回。
+- **配置是两份文件（默认统一保存在全局 `~/.config/moox/`）**：`moox.toml` 是明文的拓扑与部署参数（没有秘密，可以直接看和改）；同目录的 `moox.secrets.toml` 是加密的秘密，Agent 不直接读取、打印、复制或 `source` 它。`config init` 默认写入 `~/.config/moox/moox.toml` 与 `~/.config/moox/moox.secrets.toml`，所有 CLI 命令默认按 `--file > $MOOX_CONFIG > ./moox.toml > ~/.config/moox/moox.toml` 自动定位，在电脑任意目录都能直接连接服务端（查看当前生效路径用 `moox-cli config path`）。要看秘密用 `moox-cli config get --secrets <路径>`（默认打码），改单个值用 `moox-cli config set 表.键=值 --yes`、删键用 `moox-cli config unset 表.键 [更多路径...] --yes`（见 [`references/config-access.md`](references/config-access.md)）。Agent 也不打开 `config init` 的本机页面；只有 `moox-cli` 自己读取其中的密钥。秘密值由用户自己跑 `moox-cli config set --secrets <表.键> --yes`（只写键名，终端提示输入且不回显），Agent 不代填也不读回。
 - **密码、密钥与通知渠道写入不经过 Agent**：
   - SSH 密码只在 `config init` 的免密登录页面里由用户输入一次；
   - 修改 Web 管理台管理员密码由用户在自己的交互式终端运行 `moox-cli setup set-password`（强制 TTY 双次无回显确认，自动同步更新控制机与本机加密 `moox.secrets.toml`）；
@@ -67,8 +67,8 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
   "$MOOX_CLI" setup status
   ```
   详细查找顺序、跨平台魔数防错、离线模式与封装函数见 [`references/cli-bootstrap.md`](references/cli-bootstrap.md)。
-- 用户解压的产物包目录（`moox-<版本>/`，或源码仓库根目录）就是工作目录：各参考文档中简写的 `./bin/moox-cli …` 在跨平台/共享目录/独立安装的 Skill 环境下统一替换为 `"$MOOX_CLI" …`，默认读取当前目录的 `moox.toml`。
-- 产物包里有 `moox-bundle.json` 与 `skills/moox/VERSION`（部署时由目标主机按清单按需下载对应 linux/amd64 组件包，包本身不内含全部服务端二进制），全程不需要 git、Go、Docker 或 Node；因子表达式离线校验与试算已内置在 `moox-cli factor local` 中。
+- **全局配置与自动产物包缓存（无需固定工作目录）**：各参考文档中简写的 `./bin/moox-cli …` 在跨平台/独立安装的 Skill 环境下统一替换为 `"$MOOX_CLI" …`。`config init` 默认把 `moox.toml` 与加密 `moox.secrets.toml` 写入 `~/.config/moox/`，所有命令在任意工作目录下默认按 `--file > $MOOX_CONFIG > ./moox.toml > ~/.config/moox/moox.toml` 自动查找（源码仓或解压的 `moox-<版本>/` 目录下仍优先读 `./moox.toml`）。
+- **只装 `moox-skill` 即可完成首次部署与升级**：执行 `setup install`、`setup deploy`、`setup init`、`setup start-space` 或 `collector function upload` 时，若当前目录既不是源码仓也没有 `moox-bundle.json`，正式版 `moox-cli` 会自动从 CNB/GitHub 下载并按 `SHA256SUMS` 校验同版本的 `moox-bundle_<版本>_linux_amd64.tar.gz`，原子缓存到系统缓存目录（macOS `~/Library/Caches/moox/bundles/<版本>`、Linux `~/.cache/moox/bundles/<版本>`），再由目标主机按清单并行下载 linux/amd64 组件包，全程不需要手动下载/解压 `moox-bundle`，也不需要 git、Go、Docker 或 Node；因子表达式离线校验与试算已内置在 `moox-cli factor local` 中。
 - 管理台上的操作和各模块的主要操作都有专用命令（`archive`、`collector`、`config`、`console`、`data`、`doctor`、`eventbus`、`factor`、`host`、`import`、`lifecycle`、`logs`、`metadata`、`monitor`、`secret`、`setup`、`space`、`storage`、`strategy`、`system`、`trade`、`udf`），先用 `./bin/moox-cli <命令> --help` 看参数；命令对照表见 [`references/api-recipes.md`](references/api-recipes.md)。
 - 没有专用命令的底层接口：`./bin/moox-cli gateway methods [关键字]` 查有哪些方法，`./bin/moox-cli gateway call <服务> <方法> --space-id <空间> --data @请求.json` 调用；业务失败时退出码非 0。
 - 命令按 `moox.toml` 里的 SSH 配置连接各台主机，以 `moox-cli` 的身份签名调各模块的 RPC；`lifecycle`、`system`、`import` 与归档数据端口（`archive partitions download` / `archive recent`）也经网关或控制机中转完成，隧道由命令自己建。要在直达主机（或局域网内的只出站主机）执行命令或传文件用 `host exec|get|put`。

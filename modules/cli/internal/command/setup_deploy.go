@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,9 +32,12 @@ type setupSource struct {
 	bundle *bundle.Manifest
 }
 
+// ensureCachedBundle 在独立 Skill / 正式版 CLI 脱离源码与产物包目录执行 setup 时按需拉取并缓存同版本 moox-bundle（测试里可替换）。
+var ensureCachedBundle = bundle.EnsureCached
+
 func (s *setupSource) flags(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&s.sourceDir, "source-dir", "", "源码或产物包目录（默认当前目录）：配置模板从这里读")
-	cmd.Flags().StringVar(&s.binaryDir, "binary-dir", "", "本机预先编译好的 Linux 二进制目录；在产物包目录里不用写，目标机按清单下载组件包")
+	cmd.Flags().StringVar(&s.sourceDir, "source-dir", "", "源码或产物包目录（未指定且当前目录不是源码/产物包时，正式版 CLI 自动按需拉取并缓存同版本 moox-bundle）")
+	cmd.Flags().StringVar(&s.binaryDir, "binary-dir", "", "本机预先编译好的 Linux 二进制目录；使用产物包时不用写，目标机按清单下载组件包")
 	cmd.Flags().StringVar(&s.operatorDir, "operator-dir", "", "这台电脑的操作员身份目录（默认 ~/.config/moox）")
 }
 
@@ -46,34 +50,70 @@ func (s *setupSource) configDir(cmd *cobra.Command, explicit string) string {
 	return filepath.Join(s.root, filepath.FromSlash(defaultSetupConfigDir))
 }
 
-// resolve 把目录补成绝对路径，并在源目录是解压后的产物包时读它的清单。
-func (s *setupSource) resolve() error {
-	source := s.sourceDir
-	var err error
-	if source == "" {
-		if source, err = os.Getwd(); err != nil {
-			return err
+func isSourceRepoDir(dir string) bool {
+	for _, rel := range []string{
+		"go.mod",
+		filepath.Join("config", "setup", "metadata.yaml"),
+		filepath.Join("modules", "admin", "config", "app.yaml"),
+	} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+			return false
 		}
 	}
-	if s.root, err = filepath.Abs(source); err != nil {
-		return err
-	}
+	return true
+}
+
+// resolve 把目录补成绝对路径，并在源目录是解压后的产物包时读它的清单。
+// 当未显式指定 --source-dir 且当前目录既不是产物包也不是源码仓库时，正式版 CLI 会自动从 CNB/GitHub 拉取同版本 moox-bundle 到系统缓存目录。
+func (s *setupSource) resolve(ctx context.Context, log io.Writer) error {
 	if err := s.resolveOperatorDir(); err != nil {
 		return err
 	}
 	if s.binaryDir != "" {
+		var err error
 		if s.binaryDir, err = filepath.Abs(s.binaryDir); err != nil {
 			return err
 		}
 	}
+	explicit := strings.TrimSpace(s.sourceDir)
+	source := explicit
+	if source == "" {
+		var err error
+		if source, err = os.Getwd(); err != nil {
+			return err
+		}
+	}
+	var err error
+	if s.root, err = filepath.Abs(source); err != nil {
+		return err
+	}
 	manifest, ok, err := bundle.Load(s.root)
-	if err != nil || !ok {
+	if err != nil {
 		return err
 	}
-	if err := manifest.CheckCLI(Version, bundle.CatalogSHA256()); err != nil {
+	if ok {
+		if err := manifest.CheckCLI(Version, bundle.CatalogSHA256()); err != nil {
+			return err
+		}
+		s.bundle = &manifest
+		return nil
+	}
+	if explicit != "" || s.binaryDir != "" || isSourceRepoDir(s.root) || !bundle.IsReleaseVersion(Version) {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cachedRoot, cachedManifest, _, err := ensureCachedBundle(ctx, bundle.EnsureOptions{
+		Release:       Version,
+		CatalogSHA256: bundle.CatalogSHA256(),
+		Log:           log,
+	})
+	if err != nil {
 		return err
 	}
-	s.bundle = &manifest
+	s.root = cachedRoot
+	s.bundle = &cachedManifest
 	return nil
 }
 
@@ -156,7 +196,7 @@ func newSetupDeployCommand(deps setupDeps) *cobra.Command {
 				return err
 			}
 			defer clearSetupSecrets(snapshot)
-			if err := source.resolve(); err != nil {
+			if err := source.resolve(cmd.Context(), cmd.ErrOrStderr()); err != nil {
 				return err
 			}
 			cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), source.operatorDir))

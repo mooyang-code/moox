@@ -57,7 +57,7 @@ func init() {
 		cmd   *cobra.Command
 		flags *ingestModeFlags
 	}{{collectorIngestModeGetCmd, &ingestModeGetFlags}, {collectorIngestModeSetCmd, &ingestModeSetFlags}} {
-		item.cmd.Flags().StringVar(&item.flags.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+		item.cmd.Flags().StringVar(&item.flags.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 		item.cmd.Flags().StringVar(&item.flags.SpaceID, "space-id", "", "空间 ID")
 		item.cmd.Flags().StringVar(&item.flags.DatasetID, "dataset-id", "", "只处理写这个数据集的任务；留空表示空间全部 K 线任务")
 	}
