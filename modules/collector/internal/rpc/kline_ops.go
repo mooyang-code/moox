@@ -25,8 +25,8 @@ type KlineOps interface {
 	ClearAbsences(ctx context.Context, spaceID, datasetID, frequency string) (int64, error)
 	// SeedViews 返回历史补齐记录与分块进度；SkipSeeds 手动放行补齐中的数据集。
 	SeedViews(ctx context.Context, spaceID string, onlyActive bool) ([]klinecheck.SeedView, error)
-	// SeedRecords 返回全部补齐记录与放行时每个标的的根数。
-	SeedRecords(ctx context.Context, spaceID string) ([]store.HistorySeed, int, error)
+	// SeedRecords 返回全部补齐记录。
+	SeedRecords(ctx context.Context, spaceID string) ([]store.HistorySeed, error)
 	SkipSeeds(ctx context.Context, spaceID, datasetID string) (int, error)
 }
 

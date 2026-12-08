@@ -40,7 +40,7 @@ func targetOf(t *testing.T, mgr *store.Store) TargetSeed {
 	require.NoError(t, err)
 	jobs, err := mgr.Resample().SeedJobs(ctx)
 	require.NoError(t, err)
-	targets := TargetSeeds(tasks, seeds, jobs, 900)
+	targets := TargetSeeds(tasks, seeds, jobs)
 	require.Len(t, targets, 1)
 	return targets[0]
 }
@@ -75,7 +75,7 @@ func TestSeedSubmitterFollowsReleaseThenCompletion(t *testing.T) {
 	require.NoError(t, mgr.Resample().SetJobStatus(ctx, release.JobID, store.ResampleJobSucceeded, ""))
 	target := targetOf(t, mgr)
 	require.Equal(t, TargetReleased, target.State)
-	require.Equal(t, 300, target.ReleasedBars, "900 根 5m 折合 300 根 15m")
+	require.Equal(t, max(target.ReleaseDone-1, 0), target.ReleasedBars, "按放行段作业实际处理的桶数")
 
 	finished := now.Add(time.Hour)
 	seed.Status, seed.FinishedAt = store.SeedDone, &finished
@@ -165,7 +165,25 @@ func TestTargetSeedsCompleteWhenSourceHasNoHistory(t *testing.T) {
 	finished := seed.EffectiveFrom.Add(-5 * time.Minute)
 	seed.Status, seed.FinishedAt, seed.TargetFrom = store.SeedDone, &finished, seed.EffectiveFrom
 
-	targets := TargetSeeds(tasks, []store.HistorySeed{seed}, nil, 900)
+	targets := TargetSeeds(tasks, []store.HistorySeed{seed}, nil)
 	require.Len(t, targets, 1)
 	require.Equal(t, TargetComplete, targets[0].State)
+}
+
+// 放行段作业失败或被取消时目标没有可用数据：继续等全量作业，全量作业结束后才放开下游。
+func TestSeedTargetWaitsWhenReleaseJobFails(t *testing.T) {
+	for _, status := range []string{store.ResampleJobFailed, store.ResampleJobCancelled} {
+		mgr, submitter, seed := seedFollowFixture(t)
+		ctx := context.Background()
+		now := seed.EffectiveFrom.Add(10 * time.Minute)
+		ok, err := mgr.Backfill().MarkHistorySeedReleased(ctx, "crypto", "dataset_src", "5m", now)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.NoError(t, submitter.Tick(ctx, now))
+		jobs, err := mgr.Resample().SeedJobs(ctx)
+		require.NoError(t, err)
+		require.Len(t, jobs, 1)
+		require.NoError(t, mgr.Resample().SetJobStatus(ctx, jobs[0].JobID, status, ""))
+		require.Equal(t, TargetWaiting, targetOf(t, mgr).State, status)
+	}
 }
