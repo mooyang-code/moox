@@ -172,7 +172,7 @@ jobs:
 
   verify-pr:
     name: verify-pr
-    needs: [changes, verify, verify-go, verify-rust, verify-docs]
+    needs: [changes, verify, verify-go, verify-rust, verify-docs, windows-external]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -185,17 +185,19 @@ jobs:
           VERIFY_GO: ${{ needs.verify-go.result }}
           VERIFY_RUST: ${{ needs.verify-rust.result }}
           VERIFY_DOCS: ${{ needs.verify-docs.result }}
+          WINDOWS_EXTERNAL: ${{ needs.windows-external.result }}
         run: |
-          echo "changes=${CHANGES} docs_only=${DOCS_ONLY} verify=${VERIFY} verify-go=${VERIFY_GO} verify-rust=${VERIFY_RUST} verify-docs=${VERIFY_DOCS}"
+          echo "changes=${CHANGES} docs_only=${DOCS_ONLY} verify=${VERIFY} verify-go=${VERIFY_GO} verify-rust=${VERIFY_RUST} verify-docs=${VERIFY_DOCS} windows-external=${WINDOWS_EXTERNAL}"
           # changes 没成功就无法确定该跑哪些作业，不能把“全部跳过”当成通过。
           [[ "${CHANGES}" == success ]] || { echo '改动判断作业没有成功' >&2; exit 1; }
+          [[ "${WINDOWS_EXTERNAL}" == success ]] || { echo 'Windows 检查没有通过' >&2; exit 1; }
           if [[ "${DOCS_ONLY}" == true ]]; then
             [[ "${VERIFY_DOCS}" == success ]] || { echo '文档检查没有通过' >&2; exit 1; }
           else
             [[ "${VERIFY}" == success && "${VERIFY_GO}" == success && "${VERIFY_RUST}" == success ]] || { echo '验证作业没有全部通过' >&2; exit 1; }
           fi
 
-  # 外部程序只支持 Linux；这里只保留 packages/security 的 Windows 私密文件 ACL 测试（Windows 运维机上的 moox-cli 仍会用到）。
+  # 服务端程序只支持 Linux；这里覆盖 packages/security 与 Windows 运维机上 moox-cli 的跨平台构建及核心路径测试。
   windows-external:
     name: Windows security
     runs-on: windows-latest
