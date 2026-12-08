@@ -3,9 +3,11 @@ package command
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/collectorpackager"
@@ -66,7 +68,7 @@ func addCollectorPackageFlags(cmd *cobra.Command, opts *collectorPackageOptions)
 }
 
 func packageCollectorFunction(ctx context.Context, opts collectorPackageOptions) (*collectorpackager.BuildSCFPackageResult, error) {
-	collectorRoot, err := resolveCollectorRoot(opts.CollectorRoot)
+	collectorRoot, fromCache, err := resolveCollectorRootWithContext(ctx, opts.CollectorRoot, os.Stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +78,15 @@ func packageCollectorFunction(ctx context.Context, opts collectorPackageOptions)
 	}
 	outPath := opts.Out
 	if outPath == "" {
-		outPath = filepath.Join(collectorRoot, fmt.Sprintf("collector-scf-%s.zip", version))
+		outDir := collectorRoot
+		if fromCache {
+			cwd, cwdErr := os.Getwd()
+			if cwdErr != nil {
+				return nil, cwdErr
+			}
+			outDir = cwd
+		}
+		outPath = filepath.Join(outDir, fmt.Sprintf("collector-scf-%s.zip", version))
 	}
 	binaryPath := filepath.Join(os.TempDir(), fmt.Sprintf("moox-collector-scf-%d", time.Now().UnixNano()), "main")
 	if err := os.MkdirAll(filepath.Dir(binaryPath), 0o755); err != nil {
@@ -126,6 +136,29 @@ func buildCollectorLinuxBinary(ctx context.Context, collectorRoot, outPath, vers
 		return fmt.Errorf("build collector linux/amd64 binary: %w\n%s", err, output)
 	}
 	return nil
+}
+
+func resolveCollectorRootWithContext(ctx context.Context, explicit string, log io.Writer) (root string, fromCache bool, err error) {
+	if found, resolveErr := resolveCollectorRoot(explicit); resolveErr == nil || strings.TrimSpace(explicit) != "" {
+		return found, false, resolveErr
+	}
+	if !bundle.IsReleaseVersion(Version) {
+		found, resolveErr := resolveCollectorRoot(explicit)
+		return found, false, resolveErr
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cachedRoot, _, _, err := ensureCachedBundle(ctx, bundle.EnsureOptions{
+		Release:       Version,
+		CatalogSHA256: bundle.CatalogSHA256(),
+		Log:           log,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	found, err := resolveCollectorRoot(filepath.Join(cachedRoot, "modules", "collector"))
+	return found, err == nil, err
 }
 
 func resolveCollectorRoot(explicit string) (string, error) {

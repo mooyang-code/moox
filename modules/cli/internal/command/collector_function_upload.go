@@ -42,7 +42,7 @@ func init() {
 	collectorFunctionCmd.AddCommand(collectorFunctionUploadCmd)
 	addCollectorPackageFlags(collectorFunctionUploadCmd, &collectorFunctionUploadFlags.collectorPackageOptions)
 	flags := collectorFunctionUploadCmd.Flags()
-	flags.StringVar(&collectorFunctionUploadFlags.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	flags.StringVar(&collectorFunctionUploadFlags.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	flags.StringVar(&collectorFunctionUploadFlags.ZipPath, "zip", "", "已构建的 SCF 代码包 zip；留空则现场构建")
 	flags.StringVar(&collectorFunctionUploadFlags.PackageName, "package-name", "", "代码包名称；默认 moox-collector-plan，与 scf_plan 的默认值一致")
 }
@@ -50,7 +50,16 @@ func init() {
 func runCollectorFunctionUpload(ctx context.Context, out io.Writer, opts collectorFunctionUploadOptions) error {
 	zipPath := opts.ZipPath
 	if zipPath == "" {
-		result, err := packageCollectorFunction(ctx, opts.collectorPackageOptions)
+		pkgOpts := opts.collectorPackageOptions
+		if strings.TrimSpace(pkgOpts.Out) == "" {
+			tmpDir, err := os.MkdirTemp("", "moox-collector-upload-*")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(tmpDir)
+			pkgOpts.Out = filepath.Join(tmpDir, "collector-scf-"+defaultFlag(strings.TrimSpace(pkgOpts.Version), "dev")+".zip")
+		}
+		result, err := packageCollectorFunction(ctx, pkgOpts)
 		if err != nil {
 			return err
 		}

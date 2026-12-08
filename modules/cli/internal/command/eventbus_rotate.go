@@ -38,11 +38,12 @@ func eventBusRotateFanoutHosts(cfg *topology.Config) []string {
 
 func eventBusFanoutCommands(file string, hosts []string) []string {
 	cmds := make([]string, 0, len(hosts))
+	trimmed := strings.TrimSpace(file)
 	for _, h := range hosts {
-		if file == "" || file == defaultSetupFile {
+		if trimmed == "" || trimmed == "./"+topology.FileName {
 			cmds = append(cmds, fmt.Sprintf("moox-cli setup deploy --host %s", h))
 		} else {
-			cmds = append(cmds, fmt.Sprintf("moox-cli setup deploy --file %s --host %s", file, h))
+			cmds = append(cmds, fmt.Sprintf("moox-cli setup deploy --file %s --host %s", trimmed, h))
 		}
 	}
 	return cmds
@@ -74,7 +75,10 @@ func runEventBusRotate(cmd *cobra.Command, file, credential string, yes bool) er
 	if credential == "" {
 		return errors.New("--credential 不能为空")
 	}
-	manifestPath := defaultFlag(file, defaultSetupFile)
+	manifestPath, err := resolveSetupFile(file)
+	if err != nil {
+		return err
+	}
 	remote, err := openHostRemoteForCommand(manifestPath)
 	if err != nil {
 		return err

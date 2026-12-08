@@ -42,7 +42,7 @@ func init() {
 	collectorCmd.AddCommand(collectorSubjectsCmd)
 	collectorSubjectsCmd.AddCommand(collectorSubjectsSyncCmd)
 	flags := collectorSubjectsSyncCmd.Flags()
-	flags.StringVar(&collectorSubjectsSyncFlagsValue.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	flags.StringVar(&collectorSubjectsSyncFlagsValue.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	flags.StringVar(&collectorSubjectsSyncFlagsValue.SpaceID, "space-id", "", "只同步指定空间；留空表示全部空间")
 	flags.StringVar(&collectorSubjectsSyncFlagsValue.TagID, "tag-id", "", "只同步指定标签；必须同时指定 --space-id")
 	flags.BoolVar(&collectorSubjectsSyncFlagsValue.Attributes, "attributes", false, "同时刷新标的属性（忽略定时窗口）")

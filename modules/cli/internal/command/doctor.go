@@ -94,7 +94,7 @@ func newDoctorAlertsCommand(deps doctorCommandDeps) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&file, "file", "./moox.toml", "操作员 SSH 网关使用的部署配置文件")
+	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "操作员 SSH 网关使用的部署配置文件")
 	cmd.Flags().StringVar(&space, "space-id", "", "只看某个空间；为空时看全部")
 	cmd.Flags().StringVar(&format, "format", "json", "报告格式：json、text 或 markdown")
 	cmd.Flags().StringVar(&output, "output", "", "把报告原子写入该路径")
@@ -179,7 +179,7 @@ func newDoctorBootstrapCommand(deps doctorCommandDeps) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&file, "file", "./moox.toml", "操作员 SSH 网关使用的部署配置文件")
+	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "操作员 SSH 网关使用的部署配置文件")
 	cmd.Flags().StringVar(&nodeID, "node", "", "目标主机 ID（默认本机）")
 	cmd.Flags().StringSliceVar(&checks, "check", nil, "只跑指定的自检项 ID")
 	cmd.Flags().StringVar(&format, "format", "json", "报告格式：json、text 或 markdown")

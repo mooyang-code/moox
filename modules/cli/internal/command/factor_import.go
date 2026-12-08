@@ -39,7 +39,7 @@ func newFactorImportCommand() *cobra.Command {
 			return runFactorImport(cmd.Context(), gateway, files, cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().StringVar(&file, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	cmd.Flags().StringVar(&dir, "dir", "", "因子库目录（读其中全部 *.yaml）")
 	_ = cmd.MarkFlagRequired("dir")
 	return cmd

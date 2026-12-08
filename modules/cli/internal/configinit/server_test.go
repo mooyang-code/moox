@@ -739,3 +739,52 @@ func TestDefaultTimeoutIsOneHour(t *testing.T) {
 		t.Fatalf("默认有效期 = %s，应为 1 小时", DefaultTimeout)
 	}
 }
+
+func TestEnsureDefaultConfigDirCreates0700PhysicalDirAndRejectsSymlink(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetDir := filepath.Join(base, ".config", "moox")
+	if err := ensureDefaultConfigDir(targetDir); err != nil {
+		t.Fatalf("首次创建默认配置目录失败: %v", err)
+	}
+	info, err := os.Lstat(targetDir)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("默认配置目录未创建: info=%v err=%v", info, err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("默认配置目录权限应为 0700，实际 %o", info.Mode().Perm())
+	}
+	// 目录已存在时幂等通过。
+	if err := ensureDefaultConfigDir(targetDir); err != nil {
+		t.Fatalf("已存在目录重跑失败: %v", err)
+	}
+	// 上级含符号链接时拒绝创建；即使目标目录已存在但祖先含符号链接或权限过宽（0755），同样拒绝。
+	if runtime.GOOS != "windows" {
+		realTarget := filepath.Join(base, "real")
+		if err := os.MkdirAll(filepath.Join(realTarget, "moox"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		linkParent := filepath.Join(base, "link-config")
+		if err := os.Symlink(realTarget, linkParent); err != nil {
+			t.Fatal(err)
+		}
+		if err := ensureDefaultConfigDir(filepath.Join(linkParent, "new-moox")); err == nil {
+			t.Fatal("符号链接上级目录应拒绝创建")
+		}
+		if err := ensureDefaultConfigDir(filepath.Join(linkParent, "moox")); err == nil {
+			t.Fatal("已存在目录但上级含符号链接时也应拒绝")
+		}
+		wideDir := filepath.Join(base, "wide-moox")
+		if err := os.MkdirAll(wideDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(wideDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := ensureDefaultConfigDir(wideDir); err == nil {
+			t.Fatal("权限为 0755 的已存在目录应被拒绝")
+		}
+	}
+}

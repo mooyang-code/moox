@@ -1,9 +1,11 @@
 package command
 
 import (
+	"path/filepath"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/configinit"
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	"github.com/spf13/cobra"
 )
 
@@ -15,13 +17,14 @@ func newConfigInitCommand() *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "在本机打开一次性表单，填写部署信息，生成 moox.toml 与 moox.secrets.toml",
+		Short: "在本机打开一次性表单，填写部署信息，默认写入 ~/.config/moox/moox.toml 与 moox.secrets.toml",
 		Long: `在本机起一个只监听 127.0.0.1 的一次性页面，并用系统浏览器打开。
 页面分步填写：腾讯云密钥（先验证）、服务器（数据存储、管理台、可选的交易服务器与因子机）、管理员账号。
 腾讯云服务器只填公网 IP 和 SSH 登录方式，地域与规格按 IP 从当前账号识别，不在账号下的 IP 不能使用；
 因子机是局域网或家里的一台 Linux 机器，只出站连接，提交前要通过环境检测。各服务按服务器用途自动部署，
-确认后生成两份文件（权限都是 0600）：明文的 moox.toml（拓扑与部署参数，不含秘密）和同目录加密保存的
-moox.secrets.toml（管理员与腾讯云密钥，解密密钥存放在系统钥匙串）。
+确认后默认写入用户级配置目录 ~/.config/moox/（权限 0700）下的两份文件（权限都是 0600）：
+明文的 moox.toml（拓扑与部署参数，不含秘密）和同目录加密保存的 moox.secrets.toml（管理员与腾讯云密钥，解密密钥存放在系统钥匙串）。
+这样在电脑任意目录下通过 moox skill 调用 moox-cli 都能直接连接服务端，升级版本时也无需搬移配置文件。
 
 填写的内容只在本机处理，不会经过 Agent：命令只输出「已生成」、文件路径和主机 ID。
 如果在 Agent 里运行，请在弹出的浏览器页面里填写，不要把密码贴到对话里。
@@ -32,7 +35,22 @@ moox.secrets.toml（管理员与腾讯云密钥，解密密钥存放在系统钥
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			result, err := runConfigInit(cmd.Context(), configinit.Options{Output: output, Timeout: timeout, Notice: cmd.ErrOrStderr()})
+			target, err := topology.ResolveInitOutputPath(output)
+			if err != nil {
+				return err
+			}
+			ensureDir := false
+			if defaultDir, dirErr := topology.DefaultUserConfigDir(); dirErr == nil {
+				if absDefault, absErr := filepath.Abs(defaultDir); absErr == nil && filepath.Dir(target) == absDefault {
+					ensureDir = true
+				}
+			}
+			result, err := runConfigInit(cmd.Context(), configinit.Options{
+				Output:    target,
+				EnsureDir: ensureDir,
+				Timeout:   timeout,
+				Notice:    cmd.ErrOrStderr(),
+			})
 			if err != nil {
 				return err
 			}
@@ -42,7 +60,7 @@ moox.secrets.toml（管理员与腾讯云密钥，解密密钥存放在系统钥
 			})
 		},
 	}
-	cmd.Flags().StringVar(&output, "output", defaultSetupFile, "生成的 moox.toml 路径，秘密文件写在同一目录；任何一份已存在时拒绝覆盖")
+	cmd.Flags().StringVar(&output, "output", "", "生成的 moox.toml 路径（默认 $MOOX_CONFIG 或 ~/.config/moox/moox.toml），秘密文件写在同一目录；任何一份已存在时拒绝覆盖")
 	cmd.Flags().DurationVar(&timeout, "timeout", configinit.DefaultTimeout, "页面有效期，超时自动关闭")
 	return cmd
 }

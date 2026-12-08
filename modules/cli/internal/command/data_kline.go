@@ -49,7 +49,11 @@ type dataKlineDeps struct {
 func defaultDataKlineDeps() dataKlineDeps {
 	return dataKlineDeps{
 		open: func(ctx context.Context, file string) (klineGateway, io.Closer, error) {
-			cfg, err := topology.Load(file)
+			resolved, err := resolveSetupFile(file)
+			if err != nil {
+				return nil, nil, err
+			}
+			cfg, err := topology.Load(resolved)
 			if err != nil {
 				return nil, nil, err
 			}

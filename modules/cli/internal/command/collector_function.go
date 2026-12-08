@@ -75,7 +75,7 @@ func init() {
 	for cmd, flags := range map[*cobra.Command]*collectorFunctionFlags{
 		collectorFunctionListCmd: &collectorFunctionListFlags, collectorFunctionDeleteCmd: &collectorFunctionDeleteFlags, collectorFunctionProbeCmd: &collectorFunctionProbeFlags,
 	} {
-		cmd.Flags().StringVar(&flags.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+		cmd.Flags().StringVar(&flags.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 		cmd.Flags().StringVar(&flags.SpaceID, "space-id", "", "空间 ID")
 	}
 	collectorFunctionListCmd.Flags().BoolVar(&collectorFunctionListFlags.Drift, "drift", false, "只列出与期望不一致的函数（没读到、不存在、定时器或标的分配不一致、代码包落后）")
