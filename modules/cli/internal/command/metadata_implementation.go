@@ -519,7 +519,7 @@ func init() {
 
 	metadataSpacesCmd.Flags().StringVar(&metadataSpacesFile, "seed", "", "metadata seed YAML 文件路径")
 	metadataApplyCmd.Flags().StringVar(&metadataApplyFile, "seed", "", "metadata seed YAML 文件路径")
-	metadataApplyCmd.Flags().StringVar(&metadataApplyManifest, "file", "./moox.toml", "操作员 SSH 网关使用的部署配置文件")
+	metadataApplyCmd.Flags().StringVar(&metadataApplyManifest, "file", defaultSetupFile, "操作员 SSH 网关使用的部署配置文件")
 	metadataApplyCmd.Flags().BoolVar(&metadataApplyDryRun, "dry-run", false, "只解析并输出应用计划，不发送 RPC")
 	metadataApplyCmd.Flags().StringSliceVar(&metadataApplySpaces, "spaces", nil, "只导入这些空间（空间 ID 或中文名，逗号分隔）；不写导入全部")
 }

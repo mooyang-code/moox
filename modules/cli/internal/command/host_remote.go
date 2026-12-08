@@ -241,7 +241,11 @@ func (r *hostRemote) Close() {
 
 // openHostRemote 读取 moox.toml 装配连接层；读不到配置时返回错误。
 func openHostRemote(file string, localNodeID string) (*hostRemote, error) {
-	cfg, err := topology.Load(defaultFlag(file, defaultSetupFile))
+	resolved, err := resolveSetupFile(file)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := topology.Load(resolved)
 	if err != nil {
 		return nil, err
 	}

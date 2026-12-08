@@ -212,12 +212,17 @@ def storage_rows_in_window(args, manifest, subject, start, end):
     if start > end:
         return 0
     command = [
-        args.moox_cli, "data", "rows", "export", "--file", args.moox_toml, "--space-id", manifest["space_id"],
+        args.moox_cli, "data", "rows", "export",
+    ]
+    if args.moox_toml:
+        command.extend(["--file", args.moox_toml])
+    command.extend([
+        "--space-id", manifest["space_id"],
         "--dataset-id", manifest["dataset_id"], "--frequency", manifest["frequency"], "--subject", subject,
         "--columns", args.column,
         "--from", start.strftime("%Y-%m-%dT%H:%M:%SZ"), "--to", (end + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "--page-size", str(args.page_size),
-    ]
+    ])
     # moox-cli data rows export 省略 --series-tag 表示该标的全部序列，显式传空串 --series-tag "" 才表示默认序列。
     if "series_tag" in manifest and manifest["series_tag"] is not None:
         command.extend(["--series-tag", str(manifest["series_tag"])])
@@ -244,7 +249,7 @@ def main():
     parser.add_argument("--pack", required=True, help="导入包目录（含 manifest.json）")
     parser.add_argument("--preflight", required=True, help="导入命令输出的 JSON 文件（moox-cli import --pack … --tail-rows N 的 stdout，每个文件带 tail_from）")
     parser.add_argument("--moox-cli", default=os.environ.get("MOOX_CLI", ""), help="moox-cli 路径（默认读 $MOOX_CLI / $MOOX_CLI_BIN 或自动定位）")
-    parser.add_argument("--moox-toml", default="./moox.toml")
+    parser.add_argument("--moox-toml", default="", help="moox.toml 路径（留空时由 moox-cli 自动按 $MOOX_CONFIG > ./moox.toml > ~/.config/moox/moox.toml 解析）")
     parser.add_argument("--column", default="close", help="查询 Storage 行数时拉取的字段名（默认 close，无 close 列的数据集请指定其他字段）")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--page-size", type=int, default=50000, help="每个标的最多导出的行数，要大于尾部窗口行数")

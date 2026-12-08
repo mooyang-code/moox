@@ -217,6 +217,7 @@ jobs:
           rm -f ./moox-cli-win-check.exe
           go test -count=1 \
             ./modules/cli/internal/gatewayio \
+            ./modules/cli/internal/setup/bundle \
             ./modules/cli/internal/setup/fsutil \
             ./modules/cli/internal/setup/identitybundle \
             ./modules/cli/internal/setup/ssh \

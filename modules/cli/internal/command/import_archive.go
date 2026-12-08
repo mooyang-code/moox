@@ -54,7 +54,11 @@ var archiveSleep = func(ctx context.Context, d time.Duration) error {
 
 // archiveImportWorkerHost 读 moox.toml，返回 [deployments] 里唯一一台部署了 archive-worker 的主机（测试替换）。
 var archiveImportWorkerHost = func(file string) (string, error) {
-	cfg, err := topology.Load(defaultFlag(file, defaultSetupFile))
+	resolved, err := resolveSetupFile(file)
+	if err != nil {
+		return "", err
+	}
+	cfg, err := topology.Load(resolved)
 	if err != nil {
 		return "", err
 	}

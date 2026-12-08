@@ -86,7 +86,7 @@ func init() {
 	dataCmd.AddCommand(dataRowsCmd)
 	dataRowsCmd.AddCommand(dataRowsExportCmd)
 
-	dataRowsExportCmd.Flags().StringVar(&dataManifest, "file", "./moox.toml", "操作员 SSH 网关使用的部署配置文件")
+	dataRowsExportCmd.Flags().StringVar(&dataManifest, "file", defaultSetupFile, "操作员 SSH 网关使用的部署配置文件")
 	dataRowsExportCmd.Flags().StringVar(&dataSpaceID, "space-id", "", "空间 ID（必填）")
 	dataRowsExportCmd.Flags().StringVar(&dataDatasetID, "dataset-id", "", "Dataset ID")
 	dataRowsExportCmd.Flags().StringVar(&dataSubjectID, "subject", "", "Subject ID")

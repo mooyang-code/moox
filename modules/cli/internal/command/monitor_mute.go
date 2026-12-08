@@ -61,7 +61,7 @@ var monitorMuteStatusCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(monitorCmd)
 	monitorCmd.AddCommand(monitorMuteCmd, monitorUnmuteCmd, monitorMuteStatusCmd)
-	monitorCmd.PersistentFlags().StringVar(&monitorFlags.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	monitorCmd.PersistentFlags().StringVar(&monitorFlags.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	monitorMuteCmd.Flags().DurationVar(&monitorFlags.For, "for", 0, "屏蔽多久，例如 3h（必填，最长 24h）")
 	monitorMuteCmd.Flags().StringVar(&monitorFlags.Reason, "reason", "", "原因，写进屏蔽详情")
 }

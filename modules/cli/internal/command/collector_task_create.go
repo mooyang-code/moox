@@ -72,7 +72,7 @@ func init() {
 	collectorCmd.AddCommand(collectorTaskCmd)
 	collectorTaskCmd.AddCommand(collectorTaskCreateCmd)
 	flags := collectorTaskCreateCmd.Flags()
-	flags.StringVar(&collectorTaskCreateFlagsValue.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	flags.StringVar(&collectorTaskCreateFlagsValue.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	flags.StringVar(&collectorTaskCreateFlagsValue.SpaceID, "space-id", "", "空间 ID")
 	flags.StringVar(&collectorTaskCreateFlagsValue.Name, "name", "", "任务名称")
 	flags.StringVar(&collectorTaskCreateFlagsValue.Description, "description", "", "任务说明")
@@ -208,7 +208,7 @@ var collectorTaskDeleteCmd = &cobra.Command{
 func init() {
 	collectorTaskCmd.AddCommand(collectorTaskDeleteCmd)
 	flags := collectorTaskDeleteCmd.Flags()
-	flags.StringVar(&collectorTaskDeleteFlagsValue.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	flags.StringVar(&collectorTaskDeleteFlagsValue.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	flags.StringVar(&collectorTaskDeleteFlagsValue.SpaceID, "space-id", "", "空间 ID")
 	flags.StringVar(&collectorTaskDeleteFlagsValue.TaskID, "task-id", "", "任务 ID")
 	flags.BoolVar(&collectorTaskDeleteFlagsValue.KeepResult, "keep-result", false, "只删任务，保留结果数据集")
@@ -253,7 +253,7 @@ var collectorResultDeleteCmd = &cobra.Command{
 func init() {
 	collectorTaskCmd.AddCommand(collectorResultDeleteCmd)
 	flags := collectorResultDeleteCmd.Flags()
-	flags.StringVar(&collectorResultDeleteFlagsValue.File, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	flags.StringVar(&collectorResultDeleteFlagsValue.File, "file", defaultSetupFile, "部署配置文件；用于解析操作员 SSH 网关")
 	flags.StringVar(&collectorResultDeleteFlagsValue.SpaceID, "space-id", "", "空间 ID")
 	flags.StringArrayVar(&collectorResultDeleteFlagsValue.DatasetIDs, "dataset-id", nil, "要删除的数据集（连同行数据与查询索引），可重复")
 	flags.BoolVar(&collectorResultDeleteFlagsValue.Yes, "yes", false, "确认删除；不加只预览")

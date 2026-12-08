@@ -672,7 +672,7 @@ func buildRPCCommand(spec rpcSpec) *cobra.Command {
 			return runRPC(cmd.Context(), cmd.OutOrStdout(), inv, true)
 		},
 	}
-	cmd.Flags().String("file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
+	cmd.Flags().String("file", defaultSetupFile, "部署配置文件（默认依次读 $MOOX_CONFIG、./moox.toml、~/.config/moox/moox.toml）；用于解析操作员 SSH 网关")
 	cmd.Flags().String("data", "", "完整请求 JSON；@文件 读取文件，- 读取标准输入。各参数优先于它")
 	switch {
 	case spec.SpaceOptional:

@@ -16,6 +16,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/cli/internal/browseropen"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/configcrypt"
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/fsutil"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 )
 
@@ -36,6 +37,8 @@ var pageTemplate = template.Must(template.New("page").Parse(pageSource))
 type Options struct {
 	// Output 是要写入的 moox.toml 路径，秘密文件写在同一目录；两份任何一份已存在都拒绝覆盖。
 	Output string
+	// EnsureDir 为 true 时，输出目录不存在则先校验无符号链接祖先再以 0700 自动创建（用于默认的 ~/.config/moox）。
+	EnsureDir bool
 	// Timeout 为零时用 DefaultTimeout。
 	Timeout time.Duration
 	// Open 为空时用系统默认浏览器；测试里替换。
@@ -62,6 +65,11 @@ func Run(ctx context.Context, options Options) (Result, error) {
 	output, err := filepath.Abs(options.Output)
 	if err != nil || options.Output == "" {
 		return Result{}, errors.New("需要指定输出文件路径")
+	}
+	if options.EnsureDir {
+		if err := ensureDefaultConfigDir(filepath.Dir(output)); err != nil {
+			return Result{}, err
+		}
 	}
 	for _, path := range []string{output, topology.SecretsPathFor(output)} {
 		if err := checkOutput(path); err != nil {
@@ -117,6 +125,44 @@ func checkOutput(path string) error {
 		return fmt.Errorf("输出目录 %s 不存在", filepath.Dir(path))
 	}
 	return nil
+}
+
+// ensureDefaultConfigDir 在默认 ~/.config/moox 尚未创建时安全建目录（0700），
+// 并无论目录是否已存在，均统一以 fsutil.OpenPhysicalRoot(absDir, true) 校验无符号链接/Junction 祖先、属主与 0700 权限，
+// 与后续 setup operator 的 identitybundle 物理目录要求完全一致。
+func ensureDefaultConfigDir(dir string) error {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if _, statErr := os.Lstat(absDir); errors.Is(statErr, os.ErrNotExist) {
+		ancestor := filepath.Dir(absDir)
+		for {
+			if _, err := os.Lstat(ancestor); err == nil {
+				break
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			parent := filepath.Dir(ancestor)
+			if parent == ancestor {
+				break
+			}
+			ancestor = parent
+		}
+		if err := fsutil.VerifyNoSymlinkAncestors(ancestor); err != nil {
+			return fmt.Errorf("默认配置目录 %s 的上级路径含符号链接（%w）；请用 --output 或 MOOX_CONFIG 指定物理目录", absDir, err)
+		}
+		if err := os.MkdirAll(absDir, 0o700); err != nil {
+			return fmt.Errorf("创建默认配置目录 %s 失败：%w", absDir, err)
+		}
+	} else if statErr != nil {
+		return statErr
+	}
+	root, err := fsutil.OpenPhysicalRoot(absDir, true)
+	if err != nil {
+		return fmt.Errorf("默认配置目录 %s 不满足物理私密目录要求（%w）；请修正目录权限为 0700 并移除符号链接/Junction，或用 --output / MOOX_CONFIG 指定物理目录", absDir, err)
+	}
+	return root.Close()
 }
 
 type session struct {

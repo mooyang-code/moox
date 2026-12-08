@@ -397,7 +397,11 @@ func newFactorTaskApplyCommand() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			cfg, err := topology.Load(manifest)
+			resolved, err := resolveSetupFile(manifest)
+			if err != nil {
+				return err
+			}
+			cfg, err := topology.Load(resolved)
 			if err != nil {
 				return err
 			}
