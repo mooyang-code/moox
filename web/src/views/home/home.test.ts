@@ -306,7 +306,7 @@ describe("home page", () => {
     expect(wrapper.find('[aria-label="数据新鲜度"]').text()).not.toContain("都正常");
   });
 
-  it("历史补齐进度改用单次轻量 listHistorySeeds({}) 查全空间，不按空间循环调 GetCollectorStatus", async () => {
+  it("历史补齐进度改用单次轻量 listHistorySeeds 查全空间，不按空间循环调 GetCollectorStatus", async () => {
     ctx.space.spaces = [
       { space_id: "crypto", name: "加密货币市场" },
       { space_id: "stockcn", name: "A 股市场" },
@@ -316,23 +316,26 @@ describe("home page", () => {
       seeds: [
         { space_id: "crypto", dataset_id: "ds_1", status: "running", done_chunks: 2, total_chunks: 10, eta_seconds: "120" },
         { space_id: "stockcn", dataset_id: "ds_2", status: "running", done_chunks: 5, total_chunks: 8, eta_seconds: "60" },
-        { space_id: "stockus", dataset_id: "ds_3", status: "done", done_chunks: 4, total_chunks: 4, eta_seconds: "0" }
+        { space_id: "stockus", dataset_id: "ds_3", status: "backfilling", done_chunks: 1, total_chunks: 4, eta_seconds: "0" }
       ]
     });
 
     const wrapper = await render();
 
     expect(listHistorySeeds).toHaveBeenCalledTimes(1);
-    expect(listHistorySeeds).toHaveBeenCalledWith({});
+    expect(listHistorySeeds).toHaveBeenCalledWith({ only_running: true });
     // GetCollectorStatus 仅在首屏 loadSpaceScoped 里为当前空间调一次（用于云函数数量），不按空间循环
     expect(getCollectorStatus).toHaveBeenCalledTimes(1);
     expect(getCollectorStatus).toHaveBeenCalledWith("crypto");
 
     const seedLines = wrapper.findAll(".banner-seed");
-    expect(seedLines).toHaveLength(2);
-    expect(seedLines[0].text()).toContain("已完成 2/10 分块");
+    expect(seedLines).toHaveLength(3);
+    expect(seedLines[0].text()).toContain("历史补齐中（不生效）");
+    expect(seedLines[0].text()).toContain("近期历史已完成 20%");
     expect(seedLines[1].text()).toContain("A 股市场 ·");
-    expect(seedLines[1].text()).toContain("已完成 5/8 分块");
+    expect(seedLines[1].text()).toContain("近期历史已完成 62%");
+    expect(seedLines[2].text()).toContain("已可用，更早历史后台补齐中");
+    expect(seedLines[2].text()).toContain("已完成 25%");
   });
 
   it("首次成功加载后，后续刷新 Monitor 报错时，数据新鲜度与主机工作台磁贴显示不可用而非残留旧数据或正常文案", async () => {

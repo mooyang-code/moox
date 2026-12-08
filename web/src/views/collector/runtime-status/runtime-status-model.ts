@@ -326,6 +326,50 @@ export function seedPercent(seed: Pick<HistorySeed, "done_chunks" | "total_chunk
   return Math.min(100, Math.floor((Number(seed.done_chunks || 0) * 100) / total));
 }
 
+export interface SeedSummary {
+  /** waiting：有数据集的近期历史还没补完，下游不生效；backfilling：都已可用，只剩更早部分在后台补。 */
+  stage: "waiting" | "backfilling";
+  /** 处于该阶段的数据集个数。 */
+  datasets: number;
+  /** 各数据集进度百分比的平均（合成目标按桶、源数据集按分块计，单位不同，不直接相加）。 */
+  percent: number;
+  /** 各数据集里最长的预计剩余；都不能估计时为“估算中”。 */
+  etaText: string;
+}
+
+export const SEED_STAGE_TITLES: Record<SeedSummary["stage"], string> = {
+  waiting: "历史补齐中（不生效）",
+  backfilling: "已可用，更早历史后台补齐中"
+};
+
+/**
+ * 一个空间的历史补齐汇总，输入是 only_running 查询的结果；没有补齐中的数据集时返回 undefined（不显示）。
+ * 补齐中不算异常，不参与任何红黄绿判断。
+ */
+export function seedSummary(seeds: HistorySeed[] | undefined): SeedSummary | undefined {
+  const waiting = (seeds || []).filter(item => item.status === "running");
+  const stage = waiting.length ? "waiting" : "backfilling";
+  const items = waiting.length ? waiting : (seeds || []).filter(item => item.status === "backfilling");
+  if (!items.length) return undefined;
+  const percents = items.map(item =>
+    stage === "waiting" && Number(item.release_total_chunks || 0) > 0
+      ? seedPercent({ done_chunks: item.release_done_chunks, total_chunks: item.release_total_chunks })
+      : seedPercent(item)
+  );
+  return {
+    stage,
+    datasets: items.length,
+    percent: Math.floor(percents.reduce((sum, value) => sum + value, 0) / percents.length),
+    etaText: seedEtaText(Math.max(...items.map(item => Number(item.eta_seconds || 0))))
+  };
+}
+
+export function seedSummaryText(summary: SeedSummary): string {
+  const eta = summary.etaText === "估算中" ? "预计剩余估算中" : `预计剩余${summary.etaText}`;
+  const what = summary.stage === "waiting" ? "近期历史已完成" : "已完成";
+  return `${summary.datasets} 个数据集 · ${what} ${summary.percent}% · ${eta}`;
+}
+
 /** 失败分块的处理提示。 */
 export const SEED_FAILED_TIP = "可用 moox-cli collector kline check 查看缺口，再手动补采处理。";
 
