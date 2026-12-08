@@ -110,6 +110,10 @@ func TargetSeeds(tasks []domain.CollectionTask, seeds []store.HistorySeed, jobs 
 				ReleasedBars: targetBars(source.bars, params.SourceFrequency, params.TargetFrequency),
 			}
 			releaseDone, fullDone := item.collectJobs(byTask[id])
+			// 源没有可补的历史时不会有作业可提交（提交了也是空区间），目标直接算完成，否则下游永远在等。
+			if source.root.Status == store.SeedDone && !source.root.TargetFrom.Before(source.root.EffectiveFrom) {
+				releaseDone, fullDone = true, true
+			}
 			switch {
 			case source.root.Status == store.SeedSkipped || source.root.Status == store.SeedFailed || fullDone:
 				item.State = TargetComplete
@@ -200,13 +204,14 @@ func (s *SeedSubmitter) Tick(ctx context.Context, now time.Time) error {
 		var err error
 		switch {
 		case target.SourceComplete:
-			if !submitted(fullRequestID(root, 0)) && root.FinishedAt != nil {
-				err = s.submit(ctx, target, now, root.TargetFrom, *root.FinishedAt, now.Add(s.SettleAfter), func(idx int) string { return fullRequestID(root, idx) })
+			if !submitted(fullRequestID(root, 0)) {
+				// 终点取提交时刻：补齐结束后才新建或才就绪的任务，中间这段没有别的路径会补。
+				err = s.submit(ctx, target, now, root.TargetFrom, now, now.Add(s.SettleAfter), func(idx int) string { return fullRequestID(root, idx) })
 			}
 		case target.SourceReleased && root.ReleasedAt != nil:
 			// 放行段的分块都已写完，不需要静置。
 			if !submitted(releaseRequestID(root)) {
-				err = s.submit(ctx, target, now, root.ReleaseFrom, *root.ReleasedAt, now, func(int) string { return releaseRequestID(root) })
+				err = s.submit(ctx, target, now, root.ReleaseFrom, now, now, func(int) string { return releaseRequestID(root) })
 			}
 		}
 		if err != nil {
