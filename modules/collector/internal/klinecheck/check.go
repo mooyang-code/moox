@@ -427,48 +427,54 @@ func (c *Checker) expectedBars(spaceID string, frequency marketdata.Frequency, f
 // 按全天 24 小时数，A 股 5m 一天 288 根、实际只有 48 根，批次会永远过不了预检。
 func (c *Checker) tradingBars(spaceID string, frequency marketdata.Frequency, frequencyName string, from, to time.Time) (bars, sessions int, err error) {
 	var last time.Time
-	if clock, ok, err := markets.SessionIntradayClock(spaceID, frequency); err != nil {
-		return 0, 0, fmt.Errorf("trading clock %s %s: %w", spaceID, frequencyName, err)
-	} else if ok {
-		candidates, err := markets.SessionIntradayBars(clock, from, to)
-		if err != nil {
-			return 0, 0, fmt.Errorf("trading calendar %s %s: %w", spaceID, frequencyName, err)
-		}
-		for _, t := range candidates {
-			if c.Calendar != nil {
-				trading, err := c.Calendar(spaceID, frequencyName, t)
-				if err != nil {
-					return 0, 0, fmt.Errorf("trading calendar at %s: %w", t.Format(time.RFC3339), err)
-				}
-				if !trading {
-					continue
-				}
-			}
-			if bars == 0 || !t.Equal(frequency.BarEnd(last)) {
-				sessions++
-			}
-			bars++
-			last = t
-		}
-		return bars, sessions, nil
-	}
-	for t := alignUp(spaceID, frequency, from); t.Before(to); t = frequency.BarEnd(t) {
-		if c.Calendar != nil {
-			trading, err := c.Calendar(spaceID, frequencyName, t)
-			if err != nil {
-				return 0, 0, fmt.Errorf("trading calendar at %s: %w", t.Format(time.RFC3339), err)
-			}
-			if !trading {
-				continue
-			}
-		}
+	err = c.eachTradingBar(spaceID, frequency, frequencyName, from, to, func(t time.Time) {
 		if bars == 0 || !t.Equal(frequency.BarEnd(last)) {
 			sessions++
 		}
 		bars++
 		last = t
+	})
+	if err != nil {
+		return 0, 0, err
 	}
 	return bars, sessions, nil
+}
+
+// eachTradingBar 按时间顺序遍历 [from, to) 内应有的 K 线起点。
+func (c *Checker) eachTradingBar(spaceID string, frequency marketdata.Frequency, frequencyName string, from, to time.Time, visit func(time.Time)) error {
+	trading := func(t time.Time) error {
+		if c.Calendar != nil {
+			ok, err := c.Calendar(spaceID, frequencyName, t)
+			if err != nil {
+				return fmt.Errorf("trading calendar at %s: %w", t.Format(time.RFC3339), err)
+			}
+			if !ok {
+				return nil
+			}
+		}
+		visit(t)
+		return nil
+	}
+	if clock, ok, err := markets.SessionIntradayClock(spaceID, frequency); err != nil {
+		return fmt.Errorf("trading clock %s %s: %w", spaceID, frequencyName, err)
+	} else if ok {
+		candidates, err := markets.SessionIntradayBars(clock, from, to)
+		if err != nil {
+			return fmt.Errorf("trading calendar %s %s: %w", spaceID, frequencyName, err)
+		}
+		for _, t := range candidates {
+			if err := trading(t); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for t := alignUp(spaceID, frequency, from); t.Before(to); t = frequency.BarEnd(t) {
+		if err := trading(t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkSubjects 检查同一数据集、同一计划段内的一批标的：应有的 K 线对它们相同，只读一次 Storage，再逐标的求缺口。

@@ -88,6 +88,7 @@ func TestGatewayCollectorListsRunningSeeds(t *testing.T) {
 		Seeds: []*collectorpb.HistorySeed{
 			{SpaceId: "stockus", DatasetId: "kline", Frequency: "5m", Status: "running"},
 			{SpaceId: "stockcn", DatasetId: "kline", Frequency: "5m", Status: "done"},
+			{SpaceId: "crypto", DatasetId: "kline", Frequency: "1m", Status: "backfilling", ReleasedBars: 1000},
 		},
 	}}
 	keys, err := gatewayCollector{gateway: invoker}.RunningSeeds(context.Background())
@@ -95,7 +96,10 @@ func TestGatewayCollectorListsRunningSeeds(t *testing.T) {
 	require.Equal(t, "trpc.moox.collector.CollectMgr", invoker.service)
 	require.Equal(t, "ListHistorySeeds", invoker.method)
 	require.True(t, invoker.req.GetOnlyRunning())
-	require.Equal(t, []store.SeedKey{{SpaceID: "stockus", DatasetID: "kline", Freq: "5m"}}, keys)
+	require.Equal(t, []store.SeedKey{
+		{SpaceID: "stockus", DatasetID: "kline", Freq: "5m"},
+		{SpaceID: "crypto", DatasetID: "kline", Freq: "1m", ReleasedBars: 1000},
+	}, keys)
 
 	invoker.rsp = &collectorpb.ListHistorySeedsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR, Msg: "boom"}}
 	_, err = gatewayCollector{gateway: invoker}.RunningSeeds(context.Background())

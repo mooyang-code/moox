@@ -71,6 +71,10 @@ type HistorySeedConfig struct {
 	Enabled *bool `yaml:"enabled"`
 	// MaxDepth 是补齐深度的上限（保留期为 forever 的频率兜底），默认 365d。行情源能取到的最长历史按行情源目录的声明，不在这里配。
 	MaxDepth string `yaml:"max_depth"`
+	// ReleaseBars 是放行段每个标的的 K 线根数（默认 1000）：它补完下游就开始工作，更早的历史在后台补。
+	ReleaseBars int `yaml:"release_bars"`
+	// BackgroundDelay 是放行后过多久开始补更早的历史（默认 5m），留给放行段的合成与因子预载。
+	BackgroundDelay time.Duration `yaml:"background_delay"`
 	// SubjectsPerJob 是一个补齐作业最多放的标的数，默认 500。
 	SubjectsPerJob int `yaml:"subjects_per_job"`
 	// MergeSessions 为真（默认）时日内分块跨休市区间合并，函数调用次数少一个数量级；行情源取数出问题时可以关掉退回按交易时段拆。
@@ -84,6 +88,20 @@ type HistorySeedConfig struct {
 func (c HistorySeedConfig) enabled() bool { return c.Enabled == nil || *c.Enabled }
 
 func (c HistorySeedConfig) mergeSessions() bool { return c.MergeSessions == nil || *c.MergeSessions }
+
+func (c HistorySeedConfig) releaseBars() int {
+	if c.ReleaseBars > 0 {
+		return c.ReleaseBars
+	}
+	return 1000
+}
+
+func (c HistorySeedConfig) backgroundDelay() time.Duration {
+	if c.BackgroundDelay > 0 {
+		return c.BackgroundDelay
+	}
+	return 5 * time.Minute
+}
 
 func (c HistorySeedConfig) maxDepth() time.Duration {
 	return seedDuration(c.MaxDepth, 365*24*time.Hour)
@@ -104,7 +122,7 @@ func (c *Config) validateHistorySeed() error {
 			return fmt.Errorf("history_seed.max_depth %q 必须是时长，例如 365d", seed.MaxDepth)
 		}
 	}
-	if seed.SubjectsPerJob < 0 || seed.MaxRowsPerSecond < 0 || seed.LocalMaxRowsPerSecond < 0 {
+	if seed.SubjectsPerJob < 0 || seed.ReleaseBars < 0 || seed.BackgroundDelay < 0 || seed.MaxRowsPerSecond < 0 || seed.LocalMaxRowsPerSecond < 0 {
 		return fmt.Errorf("history_seed 的数量与速率不能为负")
 	}
 	return nil

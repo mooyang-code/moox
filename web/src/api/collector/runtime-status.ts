@@ -125,7 +125,7 @@ export interface HistorySeed {
   space_id?: string;
   dataset_id?: string;
   frequency?: string;
-  /** running 补齐中、done 已完成、skipped 用户手动放行。 */
+  /** running 补齐中、done 已完成、skipped 用户手动放行；only_running 查询里近期历史已可用、更早部分后台补齐的是 backfilling。 */
   status?: string;
   /** 补齐的目标起点（RFC3339）。 */
   target_from?: string;
@@ -139,6 +139,12 @@ export interface HistorySeed {
   started_at?: string;
   finished_at?: string;
   note?: string;
+  /** 近期历史补完、下游可以先用的时刻：Unix 毫秒（数字字符串）。 */
+  released_at?: string;
+  release_total_chunks?: number;
+  release_done_chunks?: number;
+  /** backfilling 时每个标的已可用的 K 线根数。 */
+  released_bars?: number;
 }
 
 export interface GetCollectorStatusResponse {

@@ -156,6 +156,7 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 	// 退出时先等补采协程，再取消并等待全部空间在跑的云端操作（之后不再接受新操作）。
 	process.beforeClose = append(process.beforeClose, func() error { backfiller.Wait(); return nil }, func() error { reconcilers.Close(); return nil })
 	svc.SetKlineOps(backfiller)
+	svc.SetResampleEnabled(cfg.KlineResample.Enabled)
 	svc.SetCloud(collectsvc.CloudDeps{Packages: packages, Reconcilers: reconcilers})
 	manager := &fetchplan.PlanManager{
 		Configured: managed,

@@ -638,12 +638,13 @@ message GetCollectorStatusRsp {
   repeated HistorySeed history_seeds = 14;
 }
 
-// HistorySeed 是一个数据集（某个频率）首次接入时的历史补齐：补齐期间读这个数据集的因子不计算、策略不求值。
+// HistorySeed 是一个数据集（某个频率）首次接入时的历史补齐：放行前读这个数据集的因子不计算、策略不求值。
 message HistorySeed {
   string space_id = 1;
   string dataset_id = 2;
   string frequency = 3;
   // status 取值 running（补齐中）、done、skipped（用户手动放行）、failed（拼作业连续失败，已放行下游、历史没补）。
+  // only_running 的结果里，放行段已补完、更早历史仍在后台补的记录返回 backfilling（策略视为已放行，因子按回看根数判断）。
   string status = 4;
   // target_from 是补齐的目标起点（RFC3339）；effective_from 是补齐起算的采集计划生效点。
   string target_from = 5;
@@ -658,6 +659,13 @@ message HistorySeed {
   int64 finished_at = 12;
   // note 是补齐的说明，例如退回本地执行端的原因。
   string note = 13;
+  // released_at 是放行段补完的时刻，Unix 毫秒；还没放行或只有一段时为 0。
+  int64 released_at = 14;
+  // release_total_chunks、release_done_chunks 是放行段的分块数与已完成数。
+  int32 release_total_chunks = 15;
+  int32 release_done_chunks = 16;
+  // released_bars 是 backfilling 记录每个标的已可用的 K 线根数（合成目标按周期比折算），其余为 0。
+  int32 released_bars = 17;
 }
 
 // ListHistorySeeds 返回历史补齐记录；space_id 为空返回全部空间，only_running 只返回补齐中的。

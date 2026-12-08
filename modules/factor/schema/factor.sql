@@ -207,5 +207,6 @@ CREATE TABLE IF NOT EXISTS t_factor_history_seeds (
     c_space_id TEXT NOT NULL,
     c_dataset_id TEXT NOT NULL,
     c_freq TEXT NOT NULL,
+    c_released_bars INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (c_space_id, c_dataset_id, c_freq)
 );
