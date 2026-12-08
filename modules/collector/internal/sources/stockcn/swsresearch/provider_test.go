@@ -48,7 +48,7 @@ func serve(t *testing.T, handler http.HandlerFunc) *Provider {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	return New(Config{BaseURL: server.URL, HTTPClient: server.Client(), RetryDelay: time.Millisecond})
 }
 
 func industry(l1, l2, l3 int64) map[string]marketdata.FieldValue {
@@ -138,12 +138,17 @@ func TestFetchFieldsFailsWhenDownloadIsTruncatedOrFails(t *testing.T) {
 			})
 			provider.PrepareBatch(context.Background(), shSubjects)
 			// 批次开始时下载不到，这一批后面每只标的都直接报错，不再重复下载。
+			// 只有传输中途断开会在批次开始时多试几次。
+			want := 1
+			if name == "连接中途断开" {
+				want = 3
+			}
 			for range 2 {
 				values, err := provider.FetchFields(context.Background(), req)
 				require.Error(t, err)
 				assert.Nil(t, values)
 			}
-			assert.EqualValues(t, 1, downloads.Load(), "一个批次只下载一次")
+			assert.EqualValues(t, want, downloads.Load(), "取各标的的字段不再下载")
 		})
 	}
 }
@@ -226,4 +231,26 @@ func TestEmbeddedIntermediateCertificate(t *testing.T) {
 	assert.Equal(t, "GeoTrust G2 TLS CN RSA4096 SHA256 2022 CA1", cert.Subject.CommonName)
 	assert.Equal(t, "DigiCert Global Root G2", cert.Issuer.CommonName)
 	assert.True(t, cert.IsCA)
+}
+
+// 补历史时每个批次只有一只股票：握手或连接失败要重试，下载成功后同一实例的后续批次不再下载。
+func TestPrepareBatchRetriesThenReusesCache(t *testing.T) {
+	var hits atomic.Int32
+	body := classificationFile(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if hits.Add(1) == 1 {
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	cache := NewCache()
+	for range 3 {
+		provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client(), Cache: cache, RetryDelay: time.Millisecond})
+		provider.PrepareBatch(context.Background(), []string{"600519.XSHG"})
+		require.NoError(t, provider.err)
+		require.NotEmpty(t, provider.table)
+	}
+	require.Equal(t, int32(2), hits.Load(), "第一次断开、第二次成功，之后走缓存")
 }
