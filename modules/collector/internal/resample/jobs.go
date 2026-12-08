@@ -4,20 +4,45 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/attention"
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // MaxJobBuckets 是单个历史合成作业最多覆盖的目标桶数。
 const MaxJobBuckets = domain.MaxResampleBackfillBuckets
 
-// maxJobFailures 是作业连续失败多少轮后标为失败。
-const maxJobFailures = 5
+// 临时错误不让作业进入失败：按 1、2、4、8 分钟退避（封顶 maxJobBackoff）后重试。
+// 连续失败达到 attentionAfterFailures 轮时上报关注项，推进了任何一个桶就清零。
+const (
+	attentionAfterFailures = 5
+	jobBackoffUnit         = time.Minute
+	maxJobBackoff          = 15 * time.Minute
+)
+
+// jobAttention 上报需要人看的作业（report.Attention）。
+type jobAttention interface {
+	Set(source string, details map[string][]string)
+}
+
+// jobAttentionSource 是历史合成作业在关注项里的来源名。
+const jobAttentionSource = "resample_jobs"
+
+// jobBackoff 返回第 failures 次连续失败之后的等待时长。
+func jobBackoff(failures int) time.Duration {
+	delay := jobBackoffUnit
+	for i := 1; i < failures && delay < maxJobBackoff; i++ {
+		delay *= 2
+	}
+	return min(delay, maxJobBackoff)
+}
 
 // JobRunnerConfig 是历史合成作业的运行参数。
 type JobRunnerConfig struct {
@@ -47,9 +72,12 @@ type JobRunner struct {
 	// Flush 非空时，作业结束时立即冲刷它的补写通知（不等发布协程的下一轮）。
 	Flush  func(ctx context.Context) error
 	Config JobRunnerConfig
+	// Attention 非空时，连续失败的作业上报关注项。
+	Attention jobAttention
 
 	mu       sync.Mutex
 	failures map[string]int
+	stuck    map[string]string
 }
 
 // Tick 推进一轮。上一轮还没结束时直接跳过。
@@ -67,7 +95,8 @@ func (r *JobRunner) Drain(ctx context.Context, budget time.Duration) error {
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
-		if advanced == 0 || err != nil {
+		// 一个作业出错不影响其他作业继续；出错的作业已被推后。没有任何作业推进时才停下。
+		if advanced == 0 {
 			break
 		}
 	}
@@ -85,6 +114,9 @@ func (r *JobRunner) tick(ctx context.Context, now time.Time) (int, error) {
 	cfg := r.Config.withDefaults()
 	jobs, err := r.State.RunnableJobs(ctx, now, 0)
 	if err != nil {
+		return 0, err
+	}
+	if err := r.forgetEnded(ctx); err != nil {
 		return 0, err
 	}
 	var firstErr error
@@ -110,7 +142,7 @@ func (r *JobRunner) tick(ctx context.Context, now time.Time) (int, error) {
 	return advanced, firstErr
 }
 
-// advance 推进一个作业；moved 表示这一轮确实做了事（停用的任务、还没到开始时间的作业不算，不占每轮的作业名额）。
+// advance 推进一个作业；moved 表示这一轮确实推进了（停用的任务、一个桶都没成功的作业不算，不占每轮的作业名额）。
 func (r *JobRunner) advance(ctx context.Context, job store.ResampleJob, now time.Time, cfg JobRunnerConfig) (moved bool, err error) {
 	err = r.advanceJob(ctx, job, now, cfg, &moved)
 	return moved, err
@@ -118,24 +150,26 @@ func (r *JobRunner) advance(ctx context.Context, job store.ResampleJob, now time
 
 func (r *JobRunner) advanceJob(ctx context.Context, job store.ResampleJob, now time.Time, cfg JobRunnerConfig, moved *bool) error {
 	collection, err := r.Tasks.GetByTaskID(ctx, job.SpaceID, job.TaskID)
-	if err != nil || collection == nil {
-		return r.fail(ctx, job, fmt.Errorf("task not found: %v", err), true)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return r.fail(ctx, job, now, fmt.Errorf("task not found: %w", err), true)
+	}
+	if err != nil {
+		return r.fail(ctx, job, now, fmt.Errorf("get resample task: %w", err), false)
 	}
 	if !collection.Enabled || collection.PrepareState != domain.PrepareStateReady {
 		return nil // 任务停用或还没就绪：作业原地等待
 	}
-	*moved = true
 	params, err := domain.ParseCollectParams(collection.CollectParams, collection.DataType)
 	if err != nil {
-		return r.fail(ctx, job, err, true)
+		return r.fail(ctx, job, now, err, true)
 	}
 	sourceInfo, err := r.Source.GetDataset(ctx, collection.SpaceID, params.SourceDatasetID)
 	if err != nil {
-		return r.fail(ctx, job, fmt.Errorf("get resample source Dataset: %w", err), false)
+		return r.fail(ctx, job, now, fmt.Errorf("get resample source Dataset: %w", err), false)
 	}
 	task, err := NewTaskForSource(*collection, sourceInfo)
 	if err != nil {
-		return r.fail(ctx, job, err, true)
+		return r.fail(ctx, job, now, err, true)
 	}
 	if job.Status == store.ResampleJobQueued {
 		fresh, started, err := r.State.StartJob(ctx, job.JobID, now)
@@ -145,14 +179,14 @@ func (r *JobRunner) advanceJob(ctx context.Context, job store.ResampleJob, now t
 		job = fresh
 		end, err := r.effectiveEnd(task, job, now)
 		if err != nil {
-			return r.fail(ctx, job, err, false)
+			return r.fail(ctx, job, now, err, false)
 		}
 		total, countErr := r.countBuckets(task, job.Start, end)
 		if countErr != nil {
-			return r.fail(ctx, job, countErr, false)
+			return r.fail(ctx, job, now, countErr, false)
 		}
 		if total > MaxJobBuckets {
-			return r.fail(ctx, job, fmt.Errorf("job covers %d buckets, more than the limit %d", total, MaxJobBuckets), true)
+			return r.fail(ctx, job, now, fmt.Errorf("job covers %d buckets, more than the limit %d", total, MaxJobBuckets), true)
 		}
 		if err := r.State.SetJobTotal(ctx, job.JobID, total); err != nil {
 			return err
@@ -160,19 +194,20 @@ func (r *JobRunner) advanceJob(ctx context.Context, job store.ResampleJob, now t
 	}
 	end, err := r.effectiveEnd(task, job, now)
 	if err != nil {
-		return r.fail(ctx, job, err, false)
+		return r.fail(ctx, job, now, err, false)
 	}
 
 	buckets, err := task.Clock.Between(job.NextBucket, end, cfg.BucketsPerRound)
 	if err != nil {
-		return r.fail(ctx, job, err, false)
+		return r.fail(ctx, job, now, err, false)
 	}
 	if len(buckets) == 0 {
-		return r.finish(ctx, job, task, cfg)
+		*moved = true
+		return r.finish(ctx, job, task, now)
 	}
 	subjects, err := r.jobSubjects(ctx, task, sourceInfo.SubjectTags, job)
 	if err != nil {
-		return r.fail(ctx, job, err, false)
+		return r.fail(ctx, job, now, err, false)
 	}
 	progress := store.JobProgress{NextBucket: job.NextBucket}
 	for _, bucket := range buckets {
@@ -188,7 +223,11 @@ func (r *JobRunner) advanceJob(ctx context.Context, job store.ResampleJob, now t
 			if progressErr := r.State.AdvanceJob(ctx, job.JobID, progress); progressErr != nil {
 				log.WarnContextf(ctx, "[Collector] save resample job progress failed job=%s: %v", job.JobID, progressErr)
 			}
-			return r.fail(ctx, job, runErr, false)
+			if progress.DoneBuckets > 0 {
+				*moved = true
+				r.clearFailures(job.JobID)
+			}
+			return r.fail(ctx, job, now, runErr, false)
 		}
 		progress.NextBucket = bucket.End
 		progress.DoneBuckets++
@@ -200,12 +239,18 @@ func (r *JobRunner) advanceJob(ctx context.Context, job store.ResampleJob, now t
 			}
 		}
 	}
-	r.clearFailures(job.JobID)
 	if err := r.State.AdvanceJob(ctx, job.JobID, progress); err != nil {
-		return err
+		return r.fail(ctx, job, now, err, false)
+	}
+	if progress.DoneBuckets > 0 {
+		*moved = true
+		r.clearFailures(job.JobID)
+		if err := r.State.SetJobStatus(ctx, job.JobID, store.ResampleJobRunning, ""); err != nil {
+			return err
+		}
 	}
 	if !progress.NextBucket.Before(end) {
-		return r.finish(ctx, job, task, cfg)
+		return r.finish(ctx, job, task, now)
 	}
 	return nil
 }
@@ -250,42 +295,82 @@ func (r *JobRunner) jobSubjects(ctx context.Context, task *Task, tagIDs []string
 }
 
 // finish 冲刷作业的补写通知，然后标记成功（不等 View：读 View 的消费方按补写通知自己处理）。
-func (r *JobRunner) finish(ctx context.Context, job store.ResampleJob, task *Task, cfg JobRunnerConfig) error {
+func (r *JobRunner) finish(ctx context.Context, job store.ResampleJob, task *Task, now time.Time) error {
 	if r.Flush != nil {
 		if err := r.Flush(ctx); err != nil {
-			return r.fail(ctx, job, fmt.Errorf("flush backfill notices: %w", err), false)
+			return r.fail(ctx, job, now, fmt.Errorf("flush backfill notices: %w", err), false)
 		}
 	}
 	r.clearFailures(job.JobID)
 	return r.State.SetJobStatus(ctx, job.JobID, store.ResampleJobSucceeded, "")
 }
 
-// fail 记录一次失败；permanent 或连续失败达到上限时把作业标为失败，否则保留状态下一轮重试。
-func (r *JobRunner) fail(ctx context.Context, job store.ResampleJob, cause error, permanent bool) error {
-	r.failures = ensureMap(r.failures)
-	r.failures[job.JobID]++
-	if permanent || r.failures[job.JobID] >= maxJobFailures {
-		delete(r.failures, job.JobID)
+// fail 记录一次失败。permanent（任务已删除、参数无效、范围超过上限）直接把作业标为失败；
+// 其余错误保留作业与游标，退避后重试。
+func (r *JobRunner) fail(ctx context.Context, job store.ResampleJob, now time.Time, cause error, permanent bool) error {
+	if permanent {
+		r.clearFailures(job.JobID)
 		if err := r.State.SetJobStatus(ctx, job.JobID, store.ResampleJobFailed, trimError(cause)); err != nil {
 			return errors.Join(cause, err)
 		}
 		return cause
 	}
-	_ = r.State.SetJobStatus(ctx, job.JobID, job.Status, trimError(cause))
+	if ctx.Err() != nil {
+		return cause // 进程退出：不计失败，重启后从游标继续
+	}
+	if r.failures == nil {
+		r.failures = map[string]int{}
+	}
+	r.failures[job.JobID]++
+	count := r.failures[job.JobID]
+	if err := r.State.PostponeJob(ctx, job.JobID, now.Add(jobBackoff(count)), trimError(cause)); err != nil {
+		return errors.Join(cause, err)
+	}
+	if count >= attentionAfterFailures {
+		if r.stuck == nil {
+			r.stuck = map[string]string{}
+		}
+		r.stuck[job.JobID] = fmt.Sprintf("合成作业 %s（任务 %s）连续失败 %d 次：%s", job.JobID, job.TaskID, count, trimError(cause))
+		r.reportStuck()
+	}
 	return cause
 }
 
 func (r *JobRunner) clearFailures(jobID string) {
-	if r.failures != nil {
-		delete(r.failures, jobID)
+	delete(r.failures, jobID)
+	if _, ok := r.stuck[jobID]; ok {
+		delete(r.stuck, jobID)
+		r.reportStuck()
 	}
 }
 
-func ensureMap(m map[string]int) map[string]int {
-	if m == nil {
-		return map[string]int{}
+// forgetEnded 清掉已经结束（例如被手工取消）的作业的失败记录。
+func (r *JobRunner) forgetEnded(ctx context.Context) error {
+	if len(r.failures) == 0 {
+		return nil
 	}
-	return m
+	open, err := r.State.OpenJobIDs(ctx)
+	if err != nil {
+		return err
+	}
+	for jobID := range r.failures {
+		if !open[jobID] {
+			r.clearFailures(jobID)
+		}
+	}
+	return nil
+}
+
+func (r *JobRunner) reportStuck() {
+	if r.Attention == nil {
+		return
+	}
+	details := make([]string, 0, len(r.stuck))
+	for _, detail := range r.stuck {
+		details = append(details, detail)
+	}
+	sort.Strings(details)
+	r.Attention.Set(jobAttentionSource, map[string][]string{attention.KindResampleJobStuck: details})
 }
 
 func trimError(err error) string {

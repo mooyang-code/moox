@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
+	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
@@ -102,6 +103,53 @@ func (i *TaskIndex) space(ctx context.Context, spaceID string) ([]*Task, error) 
 	return tasks, nil
 }
 
+// BackfillTargets 返回源数据集与源频率匹配的全部启用合成任务，供补采完成事件使用：事件只投递一次有效，
+// 漏掉的任务没有兜底能补回整段历史，所以不走缓存、也不要求任务已就绪（作业会原地等任务就绪）。
+// 源数据集不存在的任务跳过；读取任务或数据集的临时错误返回给调用方，等事件重投。
+func (i *TaskIndex) BackfillTargets(ctx context.Context, spaceID, datasetID, frequency string) ([]*Task, error) {
+	collections, err := i.Tasks.ListEnabled(ctx, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	var out []*Task
+	var errs []error
+	for _, collection := range collections {
+		if !strings.EqualFold(collection.DataType, "kline_resample") {
+			continue
+		}
+		params, err := domain.ParseCollectParams(collection.CollectParams, collection.DataType)
+		if err != nil {
+			log.WarnContextf(ctx, "[Collector] resample task %s has invalid params, skipped: %v", collection.TaskID, err)
+			continue
+		}
+		if params.SourceDatasetID != datasetID {
+			continue
+		}
+		if i.Source == nil {
+			return nil, fmt.Errorf("resample task index source is required")
+		}
+		sourceInfo, err := i.Source.GetDataset(ctx, collection.SpaceID, params.SourceDatasetID)
+		if errors.Is(err, storagesource.ErrNotFound) {
+			log.WarnContextf(ctx, "[Collector] resample task %s source dataset %s/%s does not exist, backfill ignored: %v", collection.TaskID, collection.SpaceID, params.SourceDatasetID, err)
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("task %s: get source dataset: %w", collection.TaskID, err))
+			continue
+		}
+		task, err := NewTaskForSource(collection, sourceInfo)
+		if err != nil {
+			log.WarnContextf(ctx, "[Collector] resample task %s is invalid, skipped: %v", collection.TaskID, err)
+			continue
+		}
+		if task.Source.Storage == frequency {
+			out = append(out, task)
+		}
+	}
+	// 有任务读不到时整个事件重投；已提交过的任务按 request_id 幂等。
+	return out, errors.Join(errs...)
+}
+
 // PeriodTrigger 处理源数据集的 DatasetPeriodCompleted：收到桶内最后一个源周期的完成事件，就对该桶按数据集批量合成，
 // 并上报目标数据集这一期的完成标记（全集与失败名单取自源的完成事件）。
 // 传输层（JetStream 解码、确认与重试）在 eventconsumer 子包里，这里只做领域判断；返回错误表示需要重试。
@@ -158,10 +206,7 @@ func (t *BackfillTrigger) OnBackfilled(ctx context.Context, spaceID, eventID str
 	if !end.After(start) {
 		return nil
 	}
-	tasks, err := t.Index.Match(ctx, spaceID, payload.GetDatasetId(), payload.GetFrequency())
-	if err != nil {
-		return err
-	}
+	tasks, matchErr := t.Index.BackfillTargets(ctx, spaceID, payload.GetDatasetId(), payload.GetFrequency())
 	now := time.Now().UTC()
 	if t.Now != nil {
 		now = t.Now().UTC()
@@ -174,7 +219,7 @@ func (t *BackfillTrigger) OnBackfilled(ctx context.Context, spaceID, eventID str
 	if confirmedAt := payload.GetConfirmedAt(); confirmedAt > 0 {
 		notBefore = time.UnixMilli(confirmedAt).UTC().Add(t.SettleAfter)
 	}
-	var errs []error
+	errs := []error{matchErr}
 	for _, task := range tasks {
 		if err := t.submitTask(ctx, task, eventID, payload.GetSubjectIds(), start, end, notBefore, newID, now); err != nil {
 			errs = append(errs, fmt.Errorf("task %s: %w", task.Spec.TaskID, err))

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/attention"
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/taskresult"
@@ -506,18 +507,28 @@ func TestJobRunnerFailsJobsWithoutTaskAndRetriesTransientErrors(t *testing.T) {
 	runner := &JobRunner{State: mgr.Resample(), Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}, Engine: engine}
 	task := makeTask(t, "crypto", "5m", "15m")
 
+	attn := &fakeAttention{}
+	runner.Attention = attn
 	storage.readErr = fmt.Errorf("storage down")
 	job := submit(t, mgr, task, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:30:00Z"), nil, now)
-	for i := 0; i < maxJobFailures-1; i++ {
-		require.Error(t, runner.Tick(context.Background(), now))
+	at := now
+	for i := 1; i <= attentionAfterFailures+1; i++ {
+		require.Error(t, runner.Tick(context.Background(), at))
+		progress, _ := mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
+		require.Equal(t, store.ResampleJobRunning, progress.Status, "临时错误不让作业失败")
+		require.Contains(t, progress.LastError, "storage down")
+		require.Equal(t, at.Add(jobBackoff(i)), progress.NotBefore, "按次数退避")
+		require.NoError(t, runner.Tick(context.Background(), at), "退避期内不重试")
+		require.Equal(t, i >= attentionAfterFailures, len(attn.details) > 0, "第 %d 次", i)
+		at = progress.NotBefore
 	}
-	progress, _ := mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
-	require.Equal(t, store.ResampleJobRunning, progress.Status, "瞬时错误保留状态等待重试")
-	require.Contains(t, progress.LastError, "storage down")
+	require.Contains(t, attn.details[0], job.JobID)
 	storage.readErr = nil
-	require.NoError(t, runner.Tick(context.Background(), now))
-	progress, _ = mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
+	require.NoError(t, runner.Tick(context.Background(), at))
+	progress, _ := mgr.Resample().GetJob(context.Background(), "crypto", job.JobID)
 	require.Equal(t, store.ResampleJobSucceeded, progress.Status)
+	require.Empty(t, progress.LastError)
+	require.Empty(t, attn.details, "恢复后清除关注项")
 
 	orphan := store.ResampleJob{JobID: "orphan", SpaceID: "crypto", TaskID: "gone", RequestID: "o", Start: utc("2026-10-21T10:00:00Z"), End: utc("2026-10-21T10:15:00Z"), NotBefore: now}
 	_, _, err := mgr.Resample().SubmitJob(context.Background(), orphan)
@@ -525,4 +536,16 @@ func TestJobRunnerFailsJobsWithoutTaskAndRetriesTransientErrors(t *testing.T) {
 	require.Error(t, runner.Tick(context.Background(), now))
 	failed, _ := mgr.Resample().GetJob(context.Background(), "crypto", "orphan")
 	require.Equal(t, store.ResampleJobFailed, failed.Status)
+}
+
+type fakeAttention struct{ details []string }
+
+func (f *fakeAttention) Set(_ string, details map[string][]string) {
+	f.details = details[attention.KindResampleJobStuck]
+}
+
+func TestJobBackoffCapsAtLimit(t *testing.T) {
+	for failures, want := range map[int]time.Duration{1: time.Minute, 2: 2 * time.Minute, 4: 8 * time.Minute, 5: maxJobBackoff, 100: maxJobBackoff} {
+		require.Equal(t, want, jobBackoff(failures), "failures=%d", failures)
+	}
 }

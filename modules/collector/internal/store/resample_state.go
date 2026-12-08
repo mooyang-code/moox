@@ -464,6 +464,32 @@ func (r *ResampleStateRepository) SetJobStatus(ctx context.Context, jobID, statu
 		Updates(map[string]any{"c_status": status, "c_last_error": lastError, "c_mtime": nowUnixMilli()}).Error
 }
 
+// PostponeJob 记下错误并推后未结束作业的最早开始时间（失败退避）。
+func (r *ResampleStateRepository) PostponeJob(ctx context.Context, jobID string, notBefore time.Time, lastError string) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).Model(&resampleJobRow{}).
+		Where("c_job_id = ? AND c_status IN ?", jobID, []string{ResampleJobQueued, ResampleJobRunning}).
+		Updates(map[string]any{"c_not_before": toUnixMilli(notBefore), "c_last_error": lastError, "c_mtime": nowUnixMilli()}).Error
+}
+
+// OpenJobIDs 返回全部未结束作业的 ID。
+func (r *ResampleStateRepository) OpenJobIDs(ctx context.Context) (map[string]bool, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	var ids []string
+	if err := r.db.WithContext(ctx).Model(&resampleJobRow{}).Where("c_status IN ?", []string{ResampleJobQueued, ResampleJobRunning}).Pluck("c_job_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
 // CancelJob 取消排队或运行中的作业（已写入的保留）。
 func (r *ResampleStateRepository) CancelJob(ctx context.Context, spaceID, jobID string) (ResampleJob, error) {
 	job, err := r.GetJob(ctx, spaceID, jobID)

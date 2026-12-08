@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/attention"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketstorage"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
 	collectorresample "github.com/mooyang-code/moox/modules/collector/internal/resample"
@@ -42,7 +43,7 @@ func (r *resampleRuntime) currentTime() time.Time {
 const jobDrainBudget = 40 * time.Second
 
 // newResampleRuntime 构造合成运行时；元数据或存储客户端不可用时返回错误，调用方按“合成关闭”处理。
-func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source *storagesource.DatasetSource, bus *eventBusRuntime, life *lifecycle.Controller) (*resampleRuntime, error) {
+func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source *storagesource.DatasetSource, bus *eventBusRuntime, life *lifecycle.Controller, attn *attention.Attention) (*resampleRuntime, error) {
 	metadataClient, err := marketstorage.NewGatewayResampleMetadataClient(process.gateway)
 	if err != nil {
 		return nil, fmt.Errorf("metadata client: %w", err)
@@ -85,8 +86,9 @@ func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source 
 	}
 	jobs := &collectorresample.JobRunner{
 		State: dbm.Resample(), Tasks: dbm.Tasks(), Source: source, Engine: engine,
-		Flush:  runtime.publisher.Flush,
-		Config: collectorresample.JobRunnerConfig{BucketsPerRound: k.HistoryBucketsPerRound, MaxJobsPerRound: k.HistoryMaxJobs},
+		Flush:     runtime.publisher.Flush,
+		Config:    collectorresample.JobRunnerConfig{BucketsPerRound: k.HistoryBucketsPerRound, MaxJobsPerRound: k.HistoryMaxJobs},
+		Attention: attn,
 	}
 	runtime.jobs = jobs
 
