@@ -377,14 +377,27 @@ func (w *AttentionWorker) turnoverHigh(
 	return actual > required*turnoverRatioLimit+equity*turnoverSlackRatio, nil
 }
 
-// carriedOverStart 判断窗口前最后一个目标的有效期是否跨进了窗口：A 股、港股收盘后的目标留到次日开盘才执行，
-// 开盘时的成交对应的是这个目标带来的变化，只拿它当基准时所需成交额为 0，每个交易日开盘都误报（2026-12-03、12-04 的 09:31）。
-// 跨进时返回把比较起点前移到它之前的时刻，让它相对前一个目标的变化也计入。
+// 跨夜目标：A 股、港股、美股收盘后的目标留到次日开盘才执行，有效期远长于盘中目标。
+const (
+	// overnightValidity 有效期达到它的目标按跨夜目标处理；午休顺延的目标（约 100 分钟）不算。
+	overnightValidity = 12 * time.Hour
+	// tradingDayLookback 从跨夜目标（收盘时生成）往前覆盖上一个交易日的全部盘中目标。
+	tradingDayLookback = 8 * time.Hour
+)
+
+// carriedOverStart 判断窗口前最后一个目标的有效期是否跨进了窗口，跨进时返回前移后的比较起点。
+// 开盘时的成交对应的是上一个目标带来的变化，只拿它当基准时所需成交额为 0（2026-12-03、12-04 的 09:31 误报）。
+// 跨夜目标还要把上一个交易日的变化都计入：A 股 T+1，当天买入的股票卖不掉，下午换仓没做完的部分留到次日开盘，
+// 而收盘时的目标和前一个目标通常相同（2026-12-08 09:31 误报）。代价是开盘后这 1 小时的判断偏宽。
 func carriedOverStart(targets []store.TargetHistoryRecord, since int64) (int64, bool) {
 	if len(targets) == 0 || targets[0].RecordedAt > since || targets[0].ValidUntil <= since {
 		return 0, false
 	}
-	return targets[0].RecordedAt - 1, true
+	last := targets[0]
+	if last.ValidUntil-last.RecordedAt >= overnightValidity.Milliseconds() {
+		return last.RecordedAt - tradingDayLookback.Milliseconds(), true
+	}
+	return last.RecordedAt - 1, true
 }
 
 // requiredTurnover 累加相邻目标之间的数量变化额。保持（Hold）的标的沿用上一个已知数量。
@@ -393,7 +406,8 @@ func requiredTurnover(targets []store.TargetHistoryRecord, since int64) (float64
 	lastPrice := map[string]float64{}
 	required := 0.0
 	// 窗口前的基准和窗口内第一张相隔超过两个目标有效期（策略停过），持仓不再等于基准，改为从空仓算起。
-	if len(targets) > 1 && targets[0].RecordedAt <= since {
+	// 下一张到达时基准仍有效（跨夜目标）不算停过。
+	if len(targets) > 1 && targets[0].RecordedAt <= since && targets[1].RecordedAt > targets[0].ValidUntil {
 		interval := targets[1].ValidUntil - targets[1].BarEndTime
 		if interval > 0 && targets[1].RecordedAt-targets[0].RecordedAt > 2*interval {
 			targets = targets[1:]
