@@ -108,8 +108,9 @@ func TestCreateAndUpdateRejectNonObjectExtraConfig(t *testing.T) {
 	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode())
 }
 
-// 更新是整体替换：只有 secret_value 留空表示不改；描述、标识、提供方可以清空，名称与分类必填。
-func TestUpdateSecretReplacesFieldsExceptEmptySecretValue(t *testing.T) {
+// 更新只改元数据（名称、描述、提供方、类型）；密钥内容（key_id、secret_value、extra_config）创建后锁死，
+// 原样提交回来（或脱敏占位符被还原成原值）是允许的无操作，真的提交了不一样的内容会被拒绝、不落库。
+func TestUpdateSecretChangesMetadataButLocksSecretMaterial(t *testing.T) {
 	svc, secretDAO, _ := newTestSecretRPCService(t)
 	ctx := context.Background()
 	created, err := svc.CreateSecret(ctx, &pb.CreateSecretReq{Secret: &pb.Secret{
@@ -130,28 +131,51 @@ func TestUpdateSecretReplacesFieldsExceptEmptySecretValue(t *testing.T) {
 		require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), name)
 	}
 
-	// 敏感项提交脱敏占位表示沿用原值；描述、标识、提供方清空；秘钥值留空不改。
+	// 密钥内容原样提交回来（敏感项提交脱敏占位表示沿用原值；key_id、secret_value 也原样带回）：
+	// 是允许的无操作，元数据（描述、提供方、类型）可以改。
 	rsp, err := svc.UpdateSecret(ctx, &pb.UpdateSecretReq{
-		SecretId: id, Name: "对象存储", Category: "other", ExtraConfig: `{"endpoint":"https://s3.example.test","token":"******"}`,
+		SecretId: id, Name: "对象存储", Description: "新描述", Category: "other", Provider: "s3-compatible", SecretType: "api_key",
+		KeyId: "AK-old", SecretValue: "plain-secret", ExtraConfig: `{"endpoint":"https://s3.example.test","token":"******"}`,
 	})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
 	stored, err := secretDAO.FindByID(ctx, id)
 	require.NoError(t, err)
-	require.Empty(t, stored.Description)
-	require.Empty(t, stored.KeyID)
-	require.Empty(t, stored.Provider)
-	require.Equal(t, "api_key", stored.SecretType, "类型留空记为 api_key")
-	require.Equal(t, "plain-secret", stored.SecretValue, "秘钥值留空不改")
+	require.Equal(t, "新描述", stored.Description)
+	require.Equal(t, "s3-compatible", stored.Provider, "元数据可以改")
+	require.Equal(t, "AK-old", stored.KeyID, "密钥内容原样提交，没有改")
+	require.Equal(t, "plain-secret", stored.SecretValue)
 	require.JSONEq(t, `{"endpoint":"https://s3.example.test","token":"t-1"}`, stored.ExtraConfig)
 	require.Equal(t, "active", stored.Status, "状态不经 UpdateSecret 修改")
 
-	// extra_config 留空表示清空为 {}；新的秘钥值写入。
-	rsp, err = svc.UpdateSecret(ctx, &pb.UpdateSecretReq{SecretId: id, Name: "对象存储", Category: "other", SecretValue: "new-secret"})
+	// 密钥材料（key_id、secret_value、extra_config 里的敏感字段）创建后不可修改：改了、或者哪怕只清空
+	// extra_config（会把里面的敏感字段 token 一起清掉）都被拒绝、不落库。
+	for name, req := range map[string]*pb.UpdateSecretReq{
+		"改 key_id":        {SecretId: id, Name: "对象存储", Category: "other", KeyId: "AK-new", SecretValue: "plain-secret", ExtraConfig: `{"endpoint":"https://s3.example.test","token":"******"}`},
+		"改 secret_value":  {SecretId: id, Name: "对象存储", Category: "other", KeyId: "AK-old", SecretValue: "new-secret", ExtraConfig: `{"endpoint":"https://s3.example.test","token":"******"}`},
+		"清空 key_id":       {SecretId: id, Name: "对象存储", Category: "other", SecretValue: "plain-secret", ExtraConfig: `{"endpoint":"https://s3.example.test","token":"******"}`},
+		"清空 extra_config": {SecretId: id, Name: "对象存储", Category: "other", KeyId: "AK-old", SecretValue: "plain-secret"},
+		"改 extra_config 敏感字段": {SecretId: id, Name: "对象存储", Category: "other", KeyId: "AK-old", SecretValue: "plain-secret",
+			ExtraConfig: `{"endpoint":"https://s3.example.test","token":"new-token"}`},
+	} {
+		rsp, err := svc.UpdateSecret(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), name)
+	}
+	stored, err = secretDAO.FindByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "AK-old", stored.KeyID, "被拒绝的请求不能改到库里")
+	require.Equal(t, "plain-secret", stored.SecretValue)
+	require.JSONEq(t, `{"endpoint":"https://s3.example.test","token":"t-1"}`, stored.ExtraConfig)
+
+	// extra_config 里的非敏感字段（比如这里的 endpoint）不算密钥材料，哪怕敏感字段的占位符也原样带回，仍然可以改。
+	rsp, err = svc.UpdateSecret(ctx, &pb.UpdateSecretReq{
+		SecretId: id, Name: "对象存储", Category: "other", KeyId: "AK-old", SecretValue: "plain-secret",
+		ExtraConfig: `{"endpoint":"https://s3.example.test/v2","token":"******"}`,
+	})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
 	stored, err = secretDAO.FindByID(ctx, id)
 	require.NoError(t, err)
-	require.Equal(t, "{}", stored.ExtraConfig)
-	require.Equal(t, "new-secret", stored.SecretValue)
+	require.JSONEq(t, `{"endpoint":"https://s3.example.test/v2","token":"t-1"}`, stored.ExtraConfig, "非敏感字段改了，敏感字段沿用原值")
 }

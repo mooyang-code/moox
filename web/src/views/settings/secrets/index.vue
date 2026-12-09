@@ -159,34 +159,40 @@
               <a-option value="other">其他</a-option>
             </a-select>
           </a-form-item>
-          <a-form-item field="key_id" :label="isExchangeCategory ? 'API Key' : '标识 (Key ID)'" :required="isExchangeCategory">
+          <a-form-item
+            field="key_id"
+            :label="isExchangeCategory ? 'API Key' : '标识 (Key ID)'"
+            :required="isExchangeCategory"
+            :help="editing ? '密钥材料创建后不可修改，如需更换请删除后重新创建' : undefined"
+          >
             <a-input
               v-model="form.key_id"
+              :disabled="editing"
               :placeholder="isExchangeCategory ? '输入交易所 API Key' : '公开标识，如 SecretId / 用户名 / API Key'"
             />
           </a-form-item>
           <a-form-item field="secret_value" :label="isExchangeCategory ? 'Secret Key' : '密钥值'" :required="!editing">
             <a-input-password
               v-model="form.secret_value"
-              :placeholder="editing ? '留空表示不修改密钥值' : isExchangeCategory ? '输入交易所 Secret Key' : '输入密钥值'"
+              :disabled="editing"
+              :placeholder="editing ? '创建后不可修改' : isExchangeCategory ? '输入交易所 Secret Key' : '输入密钥值'"
+              allow-clear
+            />
+          </a-form-item>
+          <a-form-item v-if="isExchangeCategory && isOkxProvider" field="passphrase" label="Passphrase" :required="!editing">
+            <a-input-password
+              v-model="exchangeExtra.passphrase"
+              :disabled="editing"
+              :placeholder="editing ? '创建后不可修改' : '输入 OKX 创建 API 时设置的口令'"
               allow-clear
             />
           </a-form-item>
           <a-form-item
-            v-if="isExchangeCategory && isOkxProvider"
-            field="passphrase"
-            label="Passphrase"
-            :required="!editing || !exchangeExtra.hasPassphrase"
+            v-if="!isExchangeCategory"
+            field="extra_config"
+            label="额外配置"
+            :help="editing ? '其中 passphrase/password/secret/token/private 等敏感字段创建后不可修改，其余字段可以改' : undefined"
           >
-            <a-input-password
-              v-model="exchangeExtra.passphrase"
-              :placeholder="
-                editing && exchangeExtra.hasPassphrase ? '留空表示不修改 Passphrase' : '输入 OKX 创建 API 时设置的口令'
-              "
-              allow-clear
-            />
-          </a-form-item>
-          <a-form-item v-if="!isExchangeCategory" field="extra_config" label="额外配置">
             <a-textarea
               v-model="form.extra_config"
               :auto-size="{ minRows: 2, maxRows: 5 }"
@@ -473,7 +479,9 @@ async function submit(): Promise<boolean> {
       Message.warning("请输入 API Key");
       return false;
     }
-    if (provider === "okx" && (!editing.value || !exchangeExtra.hasPassphrase) && !exchangeExtra.passphrase.trim()) {
+    // 编辑时 Passphrase 输入框被禁用（密钥材料创建后不可修改），不再要求重新填写；
+    // 旧记录缺 passphrase 的话，这类历史数据只能删除后重新创建来补上。
+    if (provider === "okx" && !editing.value && !exchangeExtra.passphrase.trim()) {
       Message.warning("OKX 交易所密钥请填写 Passphrase");
       return false;
     }

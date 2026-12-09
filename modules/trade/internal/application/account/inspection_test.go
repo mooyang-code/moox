@@ -251,6 +251,85 @@ func TestReinspectKeepsAccountModeWhenCredentialIsRejected(t *testing.T) {
 	require.Equal(t, string(exchange.AccountModeBinanceStandard), mustAccount(t, db, fresh.TradingAccountID).AccountMode)
 }
 
+// 密钥被拒绝时同样不能让 UID 判重失效：常见流程是用户先在交易所停用旧密钥再回系统换密钥，这中间的一次
+// 定期复查会先碰到“密钥被拒绝”，不能把已经记下的 ExchangeUID 冲成空串，否则紧接着换新密钥建账户时
+// rejectDuplicateExchangeUID 读到的是空 UID，判重直接失效。
+func TestReinspectKeepsExchangeUIDWhenCredentialIsRejected(t *testing.T) {
+	db := openTestAccountStore(t)
+	value := liveProductionAccount()
+	seeded, err := exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, AccountMode: exchange.AccountModeBinanceStandard,
+		ExchangeUID: "uid-1", CanTradeSpot: true, InspectedAt: time.Now().UTC(),
+	}.Encode()
+	require.NoError(t, err)
+	value.InspectionJSON, value.AccountMode = seeded, string(exchange.AccountModeBinanceStandard)
+	seedAccount(t, db, value)
+
+	rejected := &fakeInspector{result: &exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, CredentialRejected: "交易所返回鉴权类错误 -2015", InspectedAt: time.Now().UTC(),
+	}}
+	_, err = inspectingService(db, rejected, validSecret()).Reinspect(context.Background(), value.TradingAccountID)
+	require.NoError(t, err)
+	stored, err := exchange.ParseInspection(mustAccount(t, db, value.TradingAccountID).InspectionJSON)
+	require.NoError(t, err)
+	require.Equal(t, "uid-1", stored.ExchangeUID, "密钥被拒绝不能把已经记下的 UID 冲掉")
+}
+
+// 同一把密钥（指纹没变）这次检测没能读出 UID（比如币安这次调 /api/v3/account 偶发限频）：沿用上次的 UID，
+// 不能让一次偶发失败悄悄抹掉已经建立的去重保护。
+func TestReinspectKeepsExchangeUIDWhenSameCredentialFailsToReadUIDThisTime(t *testing.T) {
+	db := openTestAccountStore(t)
+	value := liveProductionAccount()
+	secret := validSecret()
+	secret.KeyID = "key-unchanged"
+	seeded, err := exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, AccountMode: exchange.AccountModeBinanceStandard,
+		ExchangeUID: "uid-1", CredentialFingerprint: exchange.CredentialFingerprint(secret.KeyID),
+		CanTradeSpot: true, InspectedAt: time.Now().UTC(),
+	}.Encode()
+	require.NoError(t, err)
+	value.InspectionJSON, value.AccountMode = seeded, string(exchange.AccountModeBinanceStandard)
+	seedAccount(t, db, value)
+
+	// 新一轮检测的账户类型、权限都读成功了（不是密钥被拒绝），只是这次恰好没读出 UID。
+	degraded := &fakeInspector{result: &exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, AccountMode: exchange.AccountModeBinanceStandard,
+		CanTradeSpot: true, InspectedAt: time.Now().UTC(),
+	}}
+	_, err = inspectingService(db, degraded, secret).Reinspect(context.Background(), value.TradingAccountID)
+	require.NoError(t, err)
+	stored, err := exchange.ParseInspection(mustAccount(t, db, value.TradingAccountID).InspectionJSON)
+	require.NoError(t, err)
+	require.Equal(t, "uid-1", stored.ExchangeUID, "同一把密钥这次没读到 UID，应该沿用上次的")
+}
+
+// 密钥真的换了（指纹变了）又没能读出新 UID：不能沿用旧密钥的 UID，必须留空，否则会把旧真实账户的 UID
+// 错接到新密钥上，干扰去重判断。
+func TestReinspectDropsExchangeUIDWhenCredentialFingerprintChangedAndNewUIDUnknown(t *testing.T) {
+	db := openTestAccountStore(t)
+	value := liveProductionAccount()
+	seeded, err := exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, AccountMode: exchange.AccountModeBinanceStandard,
+		ExchangeUID: "uid-1", CredentialFingerprint: exchange.CredentialFingerprint("old-key"),
+		CanTradeSpot: true, InspectedAt: time.Now().UTC(),
+	}.Encode()
+	require.NoError(t, err)
+	value.InspectionJSON, value.AccountMode = seeded, string(exchange.AccountModeBinanceStandard)
+	seedAccount(t, db, value)
+
+	secret := validSecret()
+	secret.KeyID = "new-key" // 指纹和上次不同：是真的换了一把密钥，不是同一把密钥偶发读失败。
+	changedKey := &fakeInspector{result: &exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, AccountMode: exchange.AccountModeBinanceStandard,
+		CanTradeSpot: true, InspectedAt: time.Now().UTC(),
+	}}
+	_, err = inspectingService(db, changedKey, secret).Reinspect(context.Background(), value.TradingAccountID)
+	require.NoError(t, err)
+	stored, err := exchange.ParseInspection(mustAccount(t, db, value.TradingAccountID).InspectionJSON)
+	require.NoError(t, err)
+	require.Empty(t, stored.ExchangeUID, "指纹变了又没读到新 UID，不能沿用旧密钥的 UID")
+}
+
 // 签名检测没有结论、只测到时钟偏差（结果里账户类型为空）：在上次结果的基础上只更新时钟偏差、检测时间和阻断项，
 // 权限字段不被清零，也不会因为写回账户类型而冒出“没有交易权限”等假阻断项。
 func TestReinspectClockOnlyKeepsPreviousPermissions(t *testing.T) {
@@ -358,4 +437,71 @@ func TestInspectionFailureTextHasNoRawRequestOrBody(t *testing.T) {
 	require.ErrorIs(t, err, ErrInspectionUnavailable)
 	require.NotContains(t, err.Error(), "signature")
 	require.NotContains(t, err.Error(), "secret-body")
+}
+
+// 下面两个测试走完整的 Create/Update 接线（不是直接调 rejectDuplicateExchangeUID），确认调用顺序、
+// 以及把谁（value 还是 inspected/latest）传给判重函数这些接线细节没有写错。
+
+func TestCreateLiveAccountRejectsSameRealAccountBehindDifferentCredential(t *testing.T) {
+	db := openTestAccountStore(t)
+	existing := liveProductionAccount()
+	existing.InspectionJSON = encodeInspectionWithUID(t, "uid-1")
+	seedAccount(t, db, existing)
+
+	second := liveProductionAccount()
+	second.TradingAccountID, second.Name, second.CredentialSecretID = "account-2", "main-2", "secret-2"
+	secondSecret := validSecret()
+	secondSecret.SecretID = "secret-2"
+	inspector := &fakeInspector{result: &exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, AccountMode: exchange.AccountModeBinanceStandard,
+		ExchangeUID: "uid-1", CanTradeSpot: true, InspectedAt: time.Now().UTC(),
+	}}
+	_, err := inspectingService(db, inspector, secondSecret).Create(context.Background(), second)
+	require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount)
+	require.Contains(t, err.Error(), existing.Name)
+	require.Equal(t, int64(1), accountCount(t, db), "重复账户不能落库")
+}
+
+func TestUpdateCredentialRejectsSameRealAccountBehindDifferentCredential(t *testing.T) {
+	db := openTestAccountStore(t)
+	existing := liveProductionAccount()
+	existing.InspectionJSON = encodeInspectionWithUID(t, "uid-1")
+	seedAccount(t, db, existing)
+
+	other := liveProductionAccount()
+	other.TradingAccountID, other.Name, other.CredentialSecretID = "account-2", "main-2", "secret-2"
+	other.InspectionJSON = encodeInspectionWithUID(t, "uid-2")
+	seedAccount(t, db, other)
+
+	// account-2 换了一把密钥，背后其实是 account-1 那个真实账户（同一个 UID）。
+	third := "secret-3"
+	secret := validSecret()
+	secret.SecretID = third
+	inspector := &fakeInspector{result: &exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, AccountMode: exchange.AccountModeBinanceStandard,
+		ExchangeUID: "uid-1", CanTradeSpot: true, InspectedAt: time.Now().UTC(),
+	}}
+	_, err := inspectingService(db, inspector, secret).Update(context.Background(), UpdateCommand{TradingAccountID: other.TradingAccountID, CredentialSecretID: &third})
+	require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount)
+	require.Contains(t, err.Error(), existing.Name)
+	require.Equal(t, "secret-2", mustAccount(t, db, other.TradingAccountID).CredentialSecretID, "拒绝后不能换上新密钥")
+}
+
+// 正常换密钥、UID 不变（还是自己这个真实账户）：不能把自己判成重复。
+func TestUpdateCredentialAllowsSameAccountKeepingSameExchangeUID(t *testing.T) {
+	db := openTestAccountStore(t)
+	value := liveProductionAccount()
+	value.InspectionJSON = encodeInspectionWithUID(t, "uid-1")
+	seedAccount(t, db, value)
+
+	next := "secret-2"
+	secret := validSecret()
+	secret.SecretID = next
+	inspector := &fakeInspector{result: &exchange.Inspection{
+		Exchange: exchange.ExchangeBinance, AccountMode: exchange.AccountModeBinanceStandard,
+		ExchangeUID: "uid-1", CanTradeSpot: true, InspectedAt: time.Now().UTC(),
+	}}
+	_, err := inspectingService(db, inspector, secret).Update(context.Background(), UpdateCommand{TradingAccountID: value.TradingAccountID, CredentialSecretID: &next})
+	require.NoError(t, err)
+	require.Equal(t, next, mustAccount(t, db, value.TradingAccountID).CredentialSecretID)
 }

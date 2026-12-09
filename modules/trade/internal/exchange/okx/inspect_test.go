@@ -91,6 +91,9 @@ func TestInspectOfficialSampleHasWithdrawPermissionAndHedgeMode(t *testing.T) {
 		result.AccountMode != exchange.AccountModeOKXUnified {
 		t.Fatalf("result = %+v", result)
 	}
+	if result.ExchangeUID != "44705892343619584" {
+		t.Fatalf("ExchangeUID 应取自官方样例的 uid 字段：%+v", result)
+	}
 	if !hasFinding(result.Blockers, exchange.FindingWithdrawPermission) || !hasFinding(result.Blockers, exchange.FindingHedgeMode) {
 		t.Fatalf("官方样例应同时阻断提现权限和双向持仓：%+v", result.Blockers)
 	}
