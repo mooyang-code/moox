@@ -154,7 +154,7 @@ func (s *Service) Place(
 		}
 	}
 
-	marginAdjustment, err := s.fundsMarginAdjustment(ctx, validation)
+	marginAdjustment, err := s.paperMarginAdjustment(ctx, validation)
 	if err != nil {
 		return orderdomain.Order{}, err
 	}
@@ -1190,7 +1190,7 @@ func (s *Service) prepareSubmit(
 		}
 		return nil, orderdomain.Order{}, err
 	}
-	marginAdjustment, err := s.fundsMarginAdjustment(ctx, validation)
+	marginAdjustment, err := s.paperMarginAdjustment(ctx, validation)
 	if err != nil {
 		return nil, aggregate, err
 	}
