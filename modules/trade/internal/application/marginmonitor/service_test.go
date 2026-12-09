@@ -3,6 +3,7 @@ package marginmonitor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,7 +19,31 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
+	"trpc.group/trpc-go/trpc-go/log"
 )
+
+// captureLogger 记下 Warnf/Infof 写的日志，其余方法沿用原来的默认日志器。
+type captureLogger struct {
+	log.Logger
+	warns []string
+	infos []string
+}
+
+func (c *captureLogger) Warnf(format string, args ...any) {
+	c.warns = append(c.warns, fmt.Sprintf(format, args...))
+}
+func (c *captureLogger) Infof(format string, args ...any) {
+	c.infos = append(c.infos, fmt.Sprintf(format, args...))
+}
+
+func captureLogs(t *testing.T) *captureLogger {
+	t.Helper()
+	original := log.GetDefaultLogger()
+	capture := &captureLogger{Logger: original}
+	log.Register("default", capture)
+	t.Cleanup(func() { log.Register("default", original) })
+	return capture
+}
 
 func defaults(t *testing.T) fundsettings.Settings {
 	t.Helper()
@@ -1012,6 +1037,76 @@ func TestManualGroupReducesAgainOnceTheLastReduceFinished(t *testing.T) {
 	f.advance(time.Hour)
 	f.run()
 	require.Len(t, f.reduces, 3)
+}
+
+// 自主下单组合（不暂停）碰上下架清仓占锁导致减仓排不进去：不像普通组合那样先暂停（IsActive() 恒为 false），
+// attention.go 的 margin_ratio_low 扫描在这种组合上要有最近的风控减仓动作记录才会报，这里一笔都没减、没有动作记录，
+// 扫描报不到，必须用 Warn 留痕，不能悄悄 Info 或者什么都不打——否则最长约 60 分钟的受阻期内零告警零 WARN。
+func TestManualGroupBehindADelistFlattenLeavesAWarnTraceInsteadOfSilentlySkipping(t *testing.T) {
+	f := newFixture(t, "", "400")
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_logical_accounts SET c_control_mode = 'MANUAL',
+		c_pause_reason = '', c_pause_source = '', c_margin_reduce_state = ''`).Error)
+	capture := captureLogs(t)
+
+	f.busy = true
+	f.run()
+	require.Empty(t, f.reduces, "下架清仓占锁，减仓排不进去")
+	require.Empty(t, f.pauses, "自主下单组合不暂停")
+	require.Empty(t, f.logical().PauseReason)
+	require.Len(t, capture.warns, 1, "没有动作记录，attention 扫描报不到，必须是 Warn")
+	require.Contains(t, capture.warns[0], "logical-1")
+	require.Contains(t, capture.warns[0], "推迟")
+	require.Empty(t, capture.infos)
+
+	f.busy = false
+	f.advance(time.Minute)
+	f.run()
+	require.Len(t, f.reduces, 1, "下架清仓结束后，下一轮把减仓补上")
+}
+
+// 已经按保证金率风控暂停为 MarginReducePending 的组合（第一轮已经 Warn 过、并且 attention.go 会持续上报
+// margin_ratio_low），后续轮次下架清仓仍占着锁：这种情况有告警托底，用 Info 做进展轨迹即可，不需要每分钟都 Warn。
+func TestAlreadyMarginPausedGroupBehindADelistFlattenLogsInfoBecauseAttentionCoversIt(t *testing.T) {
+	f := newFixture(t, "", "400")
+	f.busy = true
+	f.run()
+	require.Equal(t, store.MarginPause(store.MarginReducePending).Reason, f.logical().PauseReason, "第一轮已经暂停为减仓待执行")
+
+	capture := captureLogs(t)
+	f.advance(time.Minute)
+	f.run()
+	require.Empty(t, f.reduces, "下架清仓仍占着锁")
+	require.Empty(t, capture.warns, "已经暂停且 attention 会持续上报，不需要每分钟都 Warn")
+	require.Len(t, capture.infos, 1)
+	require.Contains(t, capture.infos[0], "推迟")
+}
+
+// 并发暂停竞态：RunAll 读到组合时还在自动执行（IsActive() 为 true），但 trigger 真正调用 s.Pause 之前，
+// 组合被别处（比如用户手动暂停、accountsync 发现外部订单）抢先改写了暂停状态；PauseLogicalAccountIf
+// 的期望状态不匹配，返回 paused=false、pauseErr=nil。这一轮不能因为“没报错也没暂停成功”就悄悄 return nil，
+// 必须落到统一的忙日志分支，而且因为不是风控暂停（Pause().Margin() 为 false），要用 Warn。
+// 直接调用未导出的 trigger（同包测试）：传入一份"读到时还在自动执行"的 logical 快照，但实际库里已经被暂停，
+// 复现 RunAll 读出之后、trigger 真正调用 s.Pause 之前被并发改写的时间窗口。
+func TestConcurrentPauseRaceStillLogsInsteadOfSilentlyReturning(t *testing.T) {
+	f := newFixture(t, "", "400")
+	require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.PauseLogicalAccount("space-1", "logical-1", store.UserPause("并发：用户在风控动手前手动暂停"))
+	}))
+	staleLogical := f.logical()
+	staleLogical.PauseSource, staleLogical.PauseReason, staleLogical.MarginReduceState = "", "", ""
+	require.True(t, staleLogical.IsActive(), "模拟 RunAll 读到的是暂停之前的快照")
+
+	f.busy = true
+	capture := captureLogs(t)
+	require.NoError(t, f.service.trigger(context.Background(), staleLogical, defaults(t),
+		[]Reading{{AccountName: "main", Value: shared.MustDecimal("0.4"), Threshold: shared.MustDecimal("0.5")}}))
+
+	require.Empty(t, f.reduces)
+	require.Empty(t, f.pauses, "CAS 的期望状态和实际不匹配，不会再暂停一次")
+	require.Equal(t, "并发：用户在风控动手前手动暂停", f.logical().PauseReason, "不覆盖已有的暂停原因")
+	require.Len(t, capture.warns, 1, "既不是 MarginReducePending，attention 扫描报不到，必须 Warn")
+	require.Contains(t, capture.warns[0], "推迟")
+	require.Empty(t, capture.infos)
 }
 
 // 回归测试（D2）：同秒内（+200ms）甚至同毫秒内（+0ms）快速恢复后，保证金风控绝不能因为旧的 1 秒宽容窗口而永久失效。

@@ -404,10 +404,23 @@ func (s *Service) trigger(ctx context.Context, logical store.LogicalAccountRecor
 		if logical.IsActive() && s.Pause != nil {
 			// 只在组合仍在自动执行时暂停：读到组合之后用户可能已经人工暂停，不覆盖人工原因。
 			paused, pauseErr := s.Pause(ctx, logical.SpaceID, logical.LogicalAccountID, store.Pause{}, store.MarginPause(store.MarginReducePending))
-			if pauseErr != nil || !paused {
+			if pauseErr != nil {
 				return pauseErr
 			}
-			log.Warnf("交易关注项：组合 %s 保证金率过低（%s），已暂停；组合忙，减仓下一轮再做", logical.LogicalAccountID, detail)
+			if paused {
+				log.Warnf("交易关注项：组合 %s 保证金率过低（%s），已暂停；组合忙，减仓下一轮再做", logical.LogicalAccountID, detail)
+				return nil
+			}
+			// 没报错但没暂停成功：组合在我们动手前被别处并发改写了暂停状态，落到下面统一处理，不能悄悄 return nil。
+		}
+		// 自主下单组合本就不暂停，已经人工暂停或刚被并发改写暂停状态的组合不覆盖暂停原因；但这些情况同样是
+		// “这一轮减仓被下架清仓占锁或拿不到组合锁推迟了”。已经按保证金率风控暂停为 MarginReducePending 的组合，
+		// 交易关注项扫描（attention.go 的 margin_ratio_low）会持续上报，这里用 Info 做进展轨迹即可；
+		// 其余情况（自主下单、人工暂停、刚被并发改写）扫描报不到，必须用 Warn，不能毫无痕迹。
+		if logical.Pause().Margin() && logical.MarginReduceState == store.MarginReducePending {
+			log.Infof("交易关注项：组合 %s 保证金率过低（%s），减仓这一轮因组合忙（下架清仓在跑或拿不到组合锁）推迟，下一轮再试", logical.LogicalAccountID, detail)
+		} else {
+			log.Warnf("交易关注项：组合 %s 保证金率过低（%s），减仓这一轮因组合忙（下架清仓在跑或拿不到组合锁）推迟，下一轮再试", logical.LogicalAccountID, detail)
 		}
 		return nil
 	}
