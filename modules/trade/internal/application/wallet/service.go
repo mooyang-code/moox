@@ -864,7 +864,7 @@ func (s *Service) collectForAccount(ctx context.Context, spaceID string, targetR
 		return false, err
 	}
 	excess := spotAvailable.Sub(keep).RoundDown(8)
-	if excess.Cmp(s.collectThreshold(account, snapshot)) < 0 {
+	if excess.Cmp(s.collectThreshold(key, account, snapshot)) < 0 {
 		return false, nil
 	}
 	refKey := targetRecord.TargetID
@@ -934,9 +934,14 @@ func (s *Service) collectKeep(
 	return keep, true, nil
 }
 
-// collectThreshold 是归集阈值 max(100U, 权益 × 1%)。权益取账户快照里落库的权益（完整同步和模拟盘成交后刷新时
-// 按统一公式重算，与原先的权益采样同一个口径）；快照还没有权益时用两个钱包的结算资产合计估算。
-func (s *Service) collectThreshold(account store.TradingAccountRecord, snapshot exchange.AccountSnapshot) shared.Decimal {
+// collectThreshold 是归集阈值。目标归集（key 为空）用 max(100U, 权益 × 1%)：权益取账户快照里落库的权益
+// （完整同步和模拟盘成交后刷新时按统一公式重算，与原先的权益采样同一个口径），快照还没有权益时用两个钱包的结算资产合计估算；
+// 这个门槛是为了避免 1 分钟级策略每期来回划转，不是风控场景要的语义。
+// 风控归集（key 非空）必须做成：卖出所得留在现货钱包补不到合约保证金，只要超过 minTransferAmount（避免为几分钱划转）就划。
+func (s *Service) collectThreshold(key string, account store.TradingAccountRecord, snapshot exchange.AccountSnapshot) shared.Decimal {
+	if key != "" {
+		return dec(minTransferAmount)
+	}
 	threshold := dec(collectMinThreshold)
 	equity := shared.Zero()
 	if parsed, err := shared.ParseDecimal(account.Snapshot.Equity); err == nil {

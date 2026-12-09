@@ -638,6 +638,37 @@ func TestCollectThresholdScalesWithEquity(t *testing.T) {
 	require.Empty(t, e.exchange.Calls())
 }
 
+// 风控归集必须做成：卖出所得留在现货钱包补不到合约保证金，不能被“防止 1 分钟级策略来回划转”的 max(100U, 权益 × 1%)
+// 门槛挡住；只要不少于起划额（1U）就划。同样的 50 现货、1000 权益，目标归集会跳过（见 TestCollectSkipsExcessBelowThreshold）。
+func TestRiskCollectIgnoresThrottleThresholdButKeepsMinimumTransfer(t *testing.T) {
+	e := newEnv(t, "50", "1000")
+	pending, err := e.service.CollectForRisk(context.Background(), "space-1", "logical-1", "margin-logical-1-1000", []store.TradingAccountRecord{e.account})
+	require.NoError(t, err)
+	require.True(t, pending)
+	require.Len(t, e.exchange.Calls(), 1)
+	require.Equal(t, "49", e.exchange.Calls()[0].Amount.String())
+}
+
+// 风控归集也要绕过按权益放大的那一半门槛（权益 × 1% > 100U 时），不能只验证固定的 100U 下限。
+func TestRiskCollectIgnoresTheEquityScaledThresholdToo(t *testing.T) {
+	e := newEnv(t, "50", "1000")
+	e.account.Snapshot.Equity = "100000" // 目标归集的阈值会是 max(100, 1000) = 1000，远高于这里的 excess 49
+	pending, err := e.service.CollectForRisk(context.Background(), "space-1", "logical-1", "margin-logical-1-1000", []store.TradingAccountRecord{e.account})
+	require.NoError(t, err)
+	require.True(t, pending)
+	require.Len(t, e.exchange.Calls(), 1)
+	require.Equal(t, "49", e.exchange.Calls()[0].Amount.String())
+}
+
+// 风控归集绕过的是“防止来回划转”的大额门槛，不是起划额本身：缺口不到 1U 时仍然不划，不能把门槛错写成 0。
+func TestRiskCollectStillRespectsTheMinimumTransferFloor(t *testing.T) {
+	e := newEnv(t, "1.5", "1000") // 留 1U 之后 excess = 0.5，低于起划额 1U
+	pending, err := e.service.CollectForRisk(context.Background(), "space-1", "logical-1", "margin-logical-1-1000", []store.TradingAccountRecord{e.account})
+	require.NoError(t, err)
+	require.False(t, pending)
+	require.Empty(t, e.exchange.Calls())
+}
+
 // 开启 BNB 保留（金额 200）：现货钱包应持有 100U 的 BNB，当前 BNB 市值不够的部分折成 USDT 留下，而不是固定留一半。
 func TestCollectKeepsOnlyWhatBNBTopUpNeeds(t *testing.T) {
 	// 现货钱包没有 BNB：缺 100U，归集 500 − 1 − 100 = 399。

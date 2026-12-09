@@ -39,20 +39,30 @@ type syncAdapter struct {
 	fillStarted chan struct{}
 	fillRelease chan struct{}
 	lookupErr   error
+	// account、positions 非 nil 时覆盖默认快照/持仓，用于构造“交易所已经没有这个仓位”之类的场景。
+	account   *exchange.AccountSnapshot
+	positions []exchange.Position
+	noOrders  bool
 }
 
 func (*syncAdapter) Exchange() exchange.Exchange { return exchange.ExchangeBinance }
 func (*syncAdapter) LoadInstruments(context.Context) ([]exchange.Instrument, error) {
 	return nil, nil
 }
-func (*syncAdapter) GetAccountSnapshot(context.Context) (exchange.AccountSnapshot, error) {
+func (a *syncAdapter) GetAccountSnapshot(context.Context) (exchange.AccountSnapshot, error) {
+	if a.account != nil {
+		return *a.account, nil
+	}
 	return exchange.AccountSnapshot{
 		AvailableFunds:    shared.MustDecimal("900"),
 		Equity:            shared.MustDecimal("1000"),
 		ExchangeUpdatedAt: time.UnixMilli(2_000),
 	}, nil
 }
-func (*syncAdapter) ListPositionSnapshots(context.Context) ([]exchange.Position, error) {
+func (a *syncAdapter) ListPositionSnapshots(context.Context) ([]exchange.Position, error) {
+	if a.positions != nil {
+		return a.positions, nil
+	}
 	return []exchange.Position{{Market: exchange.MarketTypeSwap,
 		ExchangeSymbol: "BTC-USDT", PositionSide: exchange.PositionSideNet,
 		SignedQuantity: shared.MustDecimal("0.5"),
@@ -62,6 +72,9 @@ func (*syncAdapter) ListPositionSnapshots(context.Context) ([]exchange.Position,
 	}}, nil
 }
 func (a *syncAdapter) ListOpenOrders(context.Context) ([]exchange.Order, error) {
+	if a.noOrders {
+		return nil, nil
+	}
 	return []exchange.Order{a.order}, nil
 }
 func (a *syncAdapter) ListRecentFills(
@@ -159,6 +172,63 @@ func TestServiceSyncAccountImportsExternalOrderAndAppliesFacts(t *testing.T) {
 	result, err = service.SyncAccount(context.Background(), "account-1")
 	require.NoError(t, err)
 	require.Zero(t, result.FillsIngested, "replayed REST Fill must be idempotent")
+}
+
+// 启动快照必须和 30 秒定期对账一样记录 PositionsReadAt：否则持仓删除边界会退回到账户快照时间
+// （可能是现货钱包很久没变动的旧时间），导致进程重启瞬间交易所侧已经平掉的合约仓位永远删不掉。
+// 用递增时钟采样：如果有人误把 PositionsReadAt 写成 AccountReadAt，或者把取时间戳的位置挪到
+// ListPositionSnapshots 之后，两个时间戳会不再满足“账户先读、持仓后读”的严格顺序，测试能发现。
+func TestFetchStartupSnapshotRecordsPositionsReadAt(t *testing.T) {
+	tradeStore := openSyncStore(t)
+	seedSyncAccount(t, tradeStore)
+	account, err := tradeStore.GetTradingAccountByID(context.Background(), "account-1")
+	require.NoError(t, err)
+	adapter := &syncAdapter{order: exchange.Order{ExchangeOrderID: "exchange-1", ExchangeSymbol: "BTC-USDT", Market: exchange.MarketTypeSwap}}
+	tick := int64(5_000)
+	service := Service{Store: tradeStore, Now: func() time.Time {
+		tick++
+		return time.UnixMilli(tick)
+	}}
+
+	snapshot, err := service.FetchStartupSnapshot(context.Background(), account, adapter, time.Hour, nil)
+	require.NoError(t, err)
+	require.False(t, snapshot.AccountReadAt.IsZero())
+	require.False(t, snapshot.PositionsReadAt.IsZero())
+	require.Less(t, snapshot.AccountReadAt.UnixMilli(), snapshot.PositionsReadAt.UnixMilli(),
+		"持仓读取时间要紧跟在账户读取时间之后单独采样，不能和它相等或在它之前")
+}
+
+// 端到端回归：进程重启瞬间交易所侧已经把合约仓位平掉（本次 ListPositionSnapshots 返回空），现货钱包很久没变动
+// 导致账户快照时间很旧；启动快照如果漏记 PositionsReadAt，ApplySnapshot 的删除边界会退回到这个旧时间，
+// 本地这条仓位记录就永远删不掉。有了 PositionsReadAt，启动当场就能把它删掉，不用等到下一轮 30 秒对账。
+func TestFetchStartupSnapshotLetsApplySnapshotDeleteAPositionClosedOnTheExchangeAtRestart(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openSyncStore(t)
+	seedSyncAccount(t, tradeStore)
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPosition(store.PositionRecord{
+			SpaceID: "space-1", TradingAccountID: "account-1", MarketType: "swap", ExchangeSymbol: "BTC-USDT", PositionSide: "NET",
+			SignedQuantity: "3", EntryPrice: "100", MarkPrice: "100", Leverage: "5", MarginMode: "CROSS", ExchangeUpdatedAt: 10_000,
+		})
+	}))
+	account, err := tradeStore.GetTradingAccountByID(ctx, "account-1")
+	require.NoError(t, err)
+	adapter := &syncAdapter{
+		account:   &exchange.AccountSnapshot{ExchangeUpdatedAt: time.UnixMilli(1_000), Present: exchange.AccountSnapshotPresence{Balances: true}},
+		positions: []exchange.Position{}, // 交易所侧已经没有这个仓位了
+		noOrders:  true,
+	}
+	service := Service{Store: tradeStore, Now: func() time.Time { return time.UnixMilli(1_000_000) }}
+
+	snapshot, err := service.FetchStartupSnapshot(ctx, account, adapter, time.Hour, nil)
+	require.NoError(t, err)
+	snapshot.Ready = true
+	_, err = service.applySnapshot(ctx, "account-1", snapshot)
+	require.NoError(t, err)
+
+	positions, err := tradeStore.ListPositions(ctx, "space-1", "account-1", exchange.SymbolKey{})
+	require.NoError(t, err)
+	require.Empty(t, positions, "进程重启的启动快照当场就要能删掉交易所侧已经平掉的合约仓，不用等下一轮对账")
 }
 
 // 标的表外合约（如 USDC 本位永续）上的外部挂单和成交：跳过这一笔，不导入、不入账、不暂停组合，整轮同步照常成功。
