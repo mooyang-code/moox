@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,8 @@ const (
 	certificateWatchTimerService = "trpc.moox.admin.certificates.timer"
 	certificateWatchTimeout      = 30 * time.Second
 	certificateExpiryWarning     = 90 * 24 * time.Hour
+	// hostCertificatePrefix 是主机证书在告警里的对象名前缀，后接主机 ID。
+	hostCertificatePrefix = "host_gateway@"
 
 	attentionCertificateInvalid  = "certificate_invalid"
 	attentionCertificateExpiring = "certificate_expiring"
@@ -85,7 +88,14 @@ func (w certificateWatch) Validate(ctx context.Context) error {
 		now = w.Now().UTC()
 	}
 	var failures, warnings []certificateFinding
-	fail := func(name string, err error) { failures = append(failures, certificateFinding{name, err.Error()}) }
+	fail := func(name string, err error) {
+		detail := err.Error()
+		// 主机证书的问题都靠重新部署这台主机的网关重签；写在告警里，看到就能处理。整条要短：全部关注项合起来只有 480 字节。
+		if hostID, ok := strings.CutPrefix(name, hostCertificatePrefix); ok {
+			detail += fmt.Sprintf("（重签：moox-cli setup deploy --host %s --component host-gateway，再重启它）", hostID)
+		}
+		failures = append(failures, certificateFinding{name, detail})
+	}
 	inspect := func(name string, certificates []*x509.Certificate) error {
 		if err := validateCertificateTimes(certificates, now); err != nil {
 			fail(name, err)
@@ -133,7 +143,7 @@ func (w certificateWatch) Validate(ctx context.Context) error {
 				}
 				seen[host.HostID] = true
 				// 主机证书同时是这台主机上主机网关与 EventBus 的服务端证书。
-				name := "host_gateway@" + host.HostID
+				name := hostCertificatePrefix + host.HostID
 				certificates, err := readPublicCertificateBundle(root, "hosts/"+host.HostID+".crt")
 				if err != nil {
 					fail(name, err)
@@ -148,14 +158,18 @@ func (w certificateWatch) Validate(ctx context.Context) error {
 				}
 				roots := x509.NewCertPool()
 				roots.AddCert(ca)
+				if _, err := certificates[0].Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now}); err != nil {
+					fail(name, errors.New("证书不是当前 MooX CA 签发的服务端证书"))
+					continue
+				}
+				var missing []string
 				for _, identity := range []string{host.HostID, host.Address, host.PrivateAddress} {
-					if identity == "" {
-						continue
+					if identity != "" && certificates[0].VerifyHostname(identity) != nil && !slices.Contains(missing, identity) {
+						missing = append(missing, identity)
 					}
-					if _, err := certificates[0].Verify(x509.VerifyOptions{Roots: roots, DNSName: identity, CurrentTime: now}); err != nil {
-						fail(name, errors.New("host certificate does not match the MooX CA, server usage or registered SANs"))
-						break
-					}
+				}
+				if len(missing) != 0 {
+					fail(name, fmt.Errorf("证书 SAN 缺少登记的 %s", strings.Join(missing, "、")))
 				}
 			}
 		}

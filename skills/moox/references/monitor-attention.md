@@ -63,7 +63,7 @@
 
 | Kind | 级别 | 触发原因 | 排查与处理 |
 | --- | :---: | --- | --- |
-| `certificate_invalid` | critical | 每 5 分钟证书巡检发现 CA 或某台已登记主机（含停用主机）的主机证书缺失、损坏、签名/SAN 不符或已过期。 | 首次装机期间等其他主机部署完后 5 分钟内自动消；已运行主机执行 `setup deploy --host <主机>` 重签并重启 `host-gateway`（含 `eventbus` 时一起重启），见 [`infra-ops.md`](infra-ops.md)。 |
+| `certificate_invalid` | critical | 每 5 分钟证书巡检发现 CA 或某台已登记主机（含停用主机）的主机证书缺失、损坏、签名/SAN 不符或已过期。告警原因里写明缺的登记地址和重签命令，原样转给用户。 | 首次装机期间等其他主机部署完后 5 分钟内自动消；已运行主机执行 `setup deploy --host <主机>` 重签并重启 `host-gateway`（含 `eventbus` 时一起重启），见 [`infra-ops.md`](infra-ops.md)。 |
 | `certificate_expiring` | warning | CA 或某台主机的主机证书（5 年有效）距离到期不足 90 天。 | 按 [`infra-ops.md`](infra-ops.md) 第 4.3 节执行 `setup deploy --host <主机>` 并重启 `host-gateway` / `eventbus` 续签。 |
 
 ### 2. Archive（4 项，`attention:archive-mgr:*`）
