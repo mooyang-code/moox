@@ -247,6 +247,15 @@ func (s *Service) reinspect(ctx context.Context, accountID string, countFailure 
 		(inspection.CredentialRejected != "" || inspection.PortfolioMarginSuspected) {
 		inspection.AccountMode = currentMode
 	}
+	// UID 只用来去重，这次没读到不代表账户换了、或者这把密钥不再对应那个真实账户：密钥被拒、疑似统一账户
+	// 旧密钥、或密钥内容没变（指纹相同，只是这次调 UID 接口没成功）时，沿用上次已经读到的 UID，不能让一次
+	// 偶发的读取失败（限频、密钥被临时吊销又恢复等）悄悄抹掉已经建立的去重保护。真的换了把不同的密钥
+	//（指纹变了）又没能读出新 UID，才按读不到处理，不沿用旧密钥的 UID。
+	if inspection.ExchangeUID == "" && previous.ExchangeUID != "" &&
+		(inspection.CredentialRejected != "" || inspection.PortfolioMarginSuspected ||
+			inspection.CredentialFingerprint == previous.CredentialFingerprint) {
+		inspection.ExchangeUID = previous.ExchangeUID
+	}
 	encoded, err := inspection.Encode()
 	if err != nil {
 		return ReinspectResult{}, err

@@ -126,6 +126,10 @@ func (s *Service) Create(
 		}
 	}
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		// 在写库事务内判重：应用层查完、还没写进去之前，另一个请求可能已经把同一个 UID 的账户建出来了。
+		if err := rejectDuplicateExchangeUID(tx, value); err != nil {
+			return err
+		}
 		return tx.CreateTradingAccount(value)
 	}); err != nil {
 		return store.TradingAccountRecord{}, err
@@ -244,11 +248,15 @@ func (s *Service) Update(
 		command.Status != nil && *command.Status != exchange.AccountStatusEnabled
 	applyUpdate(&latest, command)
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		// 在写库事务内复查成员归属，避免与并发加成员交错绕过前置校验。
+		// 在写库事务内复查成员归属、交易所账户 UID 去重，避免与并发的建账户/改状态交错绕过前置校验：
+		// 应用层查完、还没写进去之前，另一个请求可能已经把同一个 UID 的账户改成了启用状态。
 		if disabling {
 			if err := rejectAccountInLogicalAccount(tx, latest.SpaceID, latest.TradingAccountID); err != nil {
 				return err
 			}
+		}
+		if err := rejectDuplicateExchangeUID(tx, latest); err != nil {
+			return err
 		}
 		if err := tx.UpdateTradingAccountConfiguration(
 			latest.SpaceID,
@@ -299,6 +307,53 @@ func (s *Service) rejectDuplicateCredential(ctx context.Context, value store.Tra
 			other.CredentialSecretID == value.CredentialSecretID {
 			return fmt.Errorf("%w: 账户“%s”已在使用这把密钥，一把密钥只能对应一个执行账户", tradingaccount.ErrInvalidAccount, other.Name)
 		}
+	}
+	return nil
+}
+
+// rejectDuplicateExchangeUID 按检测读到的交易所账户 UID 二次判重：一把密钥可能已经换过（CredentialSecretID
+// 不同），但背后对应的是交易所上同一个真实账户，rejectDuplicateCredential 按密钥记录判重会漏掉这种情况。
+// value 必须是 inspectForSave 之后、即将落库的记录（InspectionJSON 已写入这次检测结果）。UID 读不到时
+// （比如这把币安密钥调不通 /api/v3/account）没法判重，不拦——这是 rejectDuplicateCredential 之外
+// 多一层兜底，不能替代它。
+//
+// 必须在写库事务 tx 内、紧挨着真正落库之前调用（而不是在事务外先查一遍）：UID 判重没有数据库唯一索引
+// 兜底（不像 rejectDuplicateCredential 背后有 uk_trading_accounts_credential），只能靠事务内查、
+// 事务内写之间不会被另一个并发事务插队来保证不重复——这台 SQLite 单连接、事务用 immediate 锁，天然串行。
+//
+// 原地改密钥内容已经在密钥管理模块（modules/admin 的 SecretMgr.UpdateSecret）被堵死：key_id、
+// secret_value、extra_config 里的敏感字段创建后不可改。要换一把密钥只能新建一条记录、换一个
+// CredentialSecretID，那条路径天然会走到这里和 rejectDuplicateCredential 的判重；因此 bootstrap.go 的
+// 指纹变化重检测路径（CredentialSecretID 不变、密钥内容也不可能变）不再构成绕过判重的缺口。
+func rejectDuplicateExchangeUID(tx *store.Tx, value store.TradingAccountRecord) error {
+	if value.ExecutionMode != string(exchange.ExecutionModeLive) || value.Status != string(exchange.AccountStatusEnabled) {
+		return nil
+	}
+	inspection, err := exchange.ParseInspection(value.InspectionJSON)
+	if err != nil {
+		return nil
+	}
+	uid := strings.TrimSpace(inspection.ExchangeUID)
+	if uid == "" {
+		return nil
+	}
+	accounts, err := tx.ListEnabledTradingAccounts()
+	if err != nil {
+		return err
+	}
+	for _, other := range accounts {
+		if other.TradingAccountID == value.TradingAccountID ||
+			other.ExecutionMode != string(exchange.ExecutionModeLive) ||
+			other.Exchange != value.Exchange ||
+			other.EffectiveEnvironment() != value.EffectiveEnvironment() {
+			continue
+		}
+		otherInspection, err := exchange.ParseInspection(other.InspectionJSON)
+		if err != nil || strings.TrimSpace(otherInspection.ExchangeUID) != uid {
+			continue
+		}
+		return fmt.Errorf("%w: 账户“%s”已经登记了同一个交易所账户（UID %s），不能重复录入",
+			tradingaccount.ErrInvalidAccount, other.Name, uid)
 	}
 	return nil
 }

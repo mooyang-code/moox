@@ -1006,6 +1006,30 @@ func (s *Store) ListEnabledTradingAccounts(
 	return records, nil
 }
 
+// ListEnabledTradingAccounts 是事务内版本：给写库前的判重用，要看到本事务刚写但还没提交的数据，
+// 不能像 Store 版本那样只读已提交的快照。
+func (tx *Tx) ListEnabledTradingAccounts() ([]TradingAccountRecord, error) {
+	var rows []tradingAccountRow
+	if err := tx.db.
+		Where("c_status = ?", "ENABLED").
+		Order("c_space_id, c_trading_account_id").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	records := make([]TradingAccountRecord, 0, len(rows))
+	for _, row := range rows {
+		record, err := decodeAccountRow(row)
+		if err != nil {
+			return nil, err
+		}
+		if err := loadPaperConfig(tx.db, context.Background(), &record); err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
 func decodeAccountRow(row tradingAccountRow) (TradingAccountRecord, error) {
 	var leverage LeverageSettings
 	if err := json.Unmarshal([]byte(row.LeverageSettingsJSON), &leverage); err != nil {

@@ -92,6 +92,42 @@ func TestInspectPortfolioMargin(t *testing.T) {
 	}
 }
 
+// ExchangeUID 取自额外的 /api/v3/account 调用（现货钱包是底账户，统一账户、普通账户都一样调）；
+// 调通就记下 uid，不影响账户类型和权限的检测结果。
+func TestInspectRecordsExchangeUIDWhenSpotAccountCallSucceeds(t *testing.T) {
+	routes := map[string]inspectReply{
+		"/sapi/v1/account/apiRestrictions": ok(sample(t, "api_restrictions.json")),
+		"/papi/v1/account":                 ok(sample(t, "papi_account.json")),
+		"/papi/v1/um/positionSide/dual":    ok([]byte(`{"dualSidePosition": false}`)),
+		"/api/v3/account":                  ok(sample(t, "spot_account.json")),
+	}
+	_, clients := newInspectServer(t, routes)
+	result, err := inspectWith(context.Background(), exchange.InspectRequest{Environment: exchange.AccountEnvironmentProduction}, clients)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ExchangeUID != "354937868" {
+		t.Fatalf("ExchangeUID 应取自官方样例的 uid 字段：%+v", result)
+	}
+}
+
+// /api/v3/account 调不通（比如这把密钥没开现货权限）时 ExchangeUID 留空，不阻断检测、不影响其余字段。
+func TestInspectLeavesExchangeUIDEmptyWhenSpotAccountCallFails(t *testing.T) {
+	routes := standardRoutes(t, `{"dualSidePosition": false}`, nil)
+	routes["/api/v3/account"] = inspectReply{http.StatusUnauthorized, errorBody(-2015, "Invalid API-key, IP, or permissions for action.")}
+	_, clients := newInspectServer(t, routes)
+	result, err := inspectWith(context.Background(), exchange.InspectRequest{Environment: exchange.AccountEnvironmentProduction}, clients)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ExchangeUID != "" {
+		t.Fatalf("ExchangeUID 应留空：%+v", result)
+	}
+	if result.AccountMode != exchange.AccountModeBinanceStandard || len(result.Blockers) != 0 {
+		t.Fatalf("UID 查不到不该影响其余检测结果：%+v", result)
+	}
+}
+
 func TestInspectPortfolioMarginKeyWithoutTradingPermissionBlocks(t *testing.T) {
 	read := restrictions(t, func(v map[string]any) { v["enablePortfolioMarginTrading"] = false })
 	_, clients := newInspectServer(t, map[string]inspectReply{

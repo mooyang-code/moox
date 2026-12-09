@@ -390,8 +390,16 @@ func (s *Service) CreateSecret(ctx context.Context, req *pb.CreateSecretReq) (*p
 	return &pb.CreateSecretRsp{RetInfo: retOK(), SecretId: secretRecord.SecretID}, nil
 }
 
-// UpdateSecret 整体更新一条秘钥：除 secret_value（为空表示不修改）外，各字段都按请求写入，description、key_id、provider
-// 可以清空；规则与创建相同（名称、分类必填，extra_config 为空记为 "{}"，否则必须是 JSON 对象）。状态由 ToggleSecretStatus 修改。
+// UpdateSecret 只改名称、描述、分类、厂商、类型这些元数据；密钥材料（key_id、secret_value，以及
+// extra_config 里 passphrase 等敏感字段）创建后不可修改，提交了不一样的内容会被拒绝——要换密钥材料只能
+// 新建一条、把引用方（比如交易账户）改指到新的 secret_id，再删掉旧的，不能原地改。extra_config 里非敏感的
+// 字段（比如交易所密钥的 environment、readonly）不算密钥材料，仍然可以改——这是已有功能（提示旧密钥补标
+// 环境）要用到的，不能一起锁死。
+//
+// 为什么锁密钥材料：原地改密钥材料会绕过引用方（trade 模块的 CredentialSecretID、ExchangeUID 判重）在
+// 创建/更新那一刻做的一次性检查——改完内容后，密钥 ID 没变，但背后可能已经是另一个真实账户，没有任何机制
+// 会重新判重。只允许创建、删除，不允许原地改，这类检查就不会被绕过。description 仍然可以清空；extra_config
+// 为空记为 "{}"，否则必须是 JSON 对象。状态由 ToggleSecretStatus 修改。
 func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*pb.UpdateSecretRsp, error) {
 	if req.GetSecretId() == "" {
 		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
@@ -426,6 +434,15 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请重新输入明文")}, nil
 		}
 		next.SecretValue = secretValue
+	}
+
+	// 密钥材料创建后不可修改：key_id、secret_value 原样提交回来（或脱敏占位符被还原成原值），
+	// extra_config 里的敏感字段（passphrase 等）也必须原样，才允许通过；非敏感字段（environment、
+	// readonly 等）不受限制。真的改了密钥材料的任何一项都拒绝。
+	if next.KeyID != existing.KeyID || next.SecretValue != existing.SecretValue ||
+		sensitiveExtraFieldsChanged(existing.ExtraConfig, next.ExtraConfig) {
+		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM,
+			"密钥材料（Key ID、密钥值、passphrase 等敏感字段）创建后不可修改，如需更换请新建一条密钥并把引用方改过去，再删除旧的")}, nil
 	}
 
 	if err := s.store.Update(ctx, &next); err != nil {
@@ -581,6 +598,31 @@ func sensitiveExtraKey(key string) bool {
 	key = strings.ToLower(key)
 	for _, marker := range sensitiveExtraKeys {
 		if strings.Contains(key, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// sensitiveExtraFieldsChanged 只比较 extra_config 里的敏感字段（passphrase 等）是否变了，
+// 非敏感字段（environment、readonly 之类）的增删改都不算；解析失败按变了处理（UpdateSecret 的
+// normalizeSecret/mergeExtraConfig 已经在这之前校验过，这里只会在两边都是合法 JSON 对象时被比较）。
+func sensitiveExtraFieldsChanged(existingConfig, nextConfig string) bool {
+	existingFields, err := decodeExtraConfig(existingConfig)
+	if err != nil {
+		existingFields = map[string]any{}
+	}
+	nextFields, err := decodeExtraConfig(nextConfig)
+	if err != nil {
+		return true
+	}
+	for key, value := range nextFields {
+		if sensitiveExtraKey(key) && !reflect.DeepEqual(value, existingFields[key]) {
+			return true
+		}
+	}
+	for key := range existingFields {
+		if _, ok := nextFields[key]; !ok && sensitiveExtraKey(key) {
 			return true
 		}
 	}
