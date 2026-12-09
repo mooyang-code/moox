@@ -770,6 +770,11 @@ func TestSetupInstallInstalledKeepChecksSCFPackageLast(t *testing.T) {
 func TestSetupInstallWipesBacksUpAndAutoRestores(t *testing.T) {
 	h := newInstallHarness(t)
 	h.markInstalled()
+	// 全部覆盖本来就要重建登记：不读也不比对线上登记，换了配置或 Admin 起不来都不能挡住它。
+	h.deps.readRegistry = func(context.Context, string, string, *setupSnapshot) (*setupclient.Registry, error) {
+		t.Error("全部覆盖重装不该读线上登记")
+		return nil, errors.New("admin down")
+	}
 	oldKey, _, err := identitybundle.EnsureSigningKeyFile(filepath.Join(h.operator, identitybundle.OperatorKeyFile))
 	require.NoError(t, err)
 	for _, name := range []string{identitybundle.OperatorPinFile, identitybundle.OperatorCAFile} {
