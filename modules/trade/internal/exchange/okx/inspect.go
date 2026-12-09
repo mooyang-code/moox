@@ -26,6 +26,7 @@ type accountConfig struct {
 	Perm    string `json:"perm"`
 	IP      string `json:"ip"`
 	PosMode string `json:"posMode"`
+	UID     string `json:"uid"`
 }
 
 func inspectWith(ctx context.Context, request exchange.InspectRequest, adapter *Adapter) (exchange.Inspection, error) {
@@ -97,6 +98,7 @@ func inspectAccount(ctx context.Context, request exchange.InspectRequest, adapte
 	result.IPRestricted = strings.TrimSpace(config.IP) != ""
 	result.RawPermissions = "perm=" + config.Perm + "; ip=" + config.IP
 	result.OKXAcctLv = config.AcctLv
+	result.ExchangeUID = strings.TrimSpace(config.UID)
 	// acctLv：1 现货模式、2 合约模式、3 跨币种保证金、4 组合保证金。1 只能做现货。
 	switch config.PosMode {
 	case "net_mode":

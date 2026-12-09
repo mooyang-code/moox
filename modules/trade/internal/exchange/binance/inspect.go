@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -119,6 +120,30 @@ func measureClockSkew(ctx context.Context, clients inspectClients) int64 {
 	return worst
 }
 
+// fetchAccountUID 读账户 UID，用于按真实交易所账户去重；取自 GET /api/v3/account（官方样例见
+// testdata/spot_account.json 的 "uid" 字段）。现货钱包是币安账户的底账户，这个接口按官方文档只要
+// "Enable Reading" 权限就能调通，不挑合约、统一账户专用密钥——但官方文档没有逐接口写死这一点，
+// 未经真实密钥验证。调不通（鉴权被拒、限频、网络错误等）时返回空串，不阻断检测：UID 只用来去重，
+// 不是账户类型和权限判定要用的事实，拿不到就是这把密钥没法参与去重，不能当成检测失败。
+func fetchAccountUID(ctx context.Context, client *httpclient.Client, credential exchange.Credential) string {
+	// omitZeroBalances：只要顶层的 uid，不需要现货钱包里几百个零余额币种的 balances 数组。
+	raw, err := client.Do(ctx, &httpclient.Request{
+		Method: http.MethodGet, Path: "/api/v3/account",
+		RawQuery: signQuery(credential.APISecret, url.Values{"omitZeroBalances": {"true"}}),
+		Headers:  map[string]string{"X-MBX-APIKEY": credential.APIKey},
+	})
+	if err != nil {
+		return ""
+	}
+	var account struct {
+		UID int64 `json:"uid"`
+	}
+	if json.Unmarshal(raw, &account) != nil || account.UID <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(account.UID, 10)
+}
+
 func abs(value int64) int64 {
 	if value < 0 {
 		return -value
@@ -168,6 +193,7 @@ func inspectAccount(ctx context.Context, request exchange.InspectRequest, client
 		result.CredentialRejected = "密钥没有读取权限"
 		return finishInspection(result, request), nil
 	}
+	result.ExchangeUID = fetchAccountUID(ctx, clients.spot, credential)
 
 	// 2. 统一账户：papi 能调通就是。
 	raw, err = get(clients.papi, "/papi/v1/account")

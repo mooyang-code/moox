@@ -73,6 +73,11 @@ type Inspection struct {
 	// Skipped 表示测试网跳过了权限与类型检测（币安测试网没有 sapi、papi）。
 	Skipped bool `json:"skipped,omitempty"`
 
+	// ExchangeUID 是交易所返回的账户唯一标识（OKX account/config 的 uid；币安 /api/v3/account 的 uid），
+	// 用来按同一个真实交易所账户去重，不是账户类型和权限判定要用的事实。这把密钥调不通对应接口时为空，
+	// 空值不参与去重（不能据此断定不是同一个账户）。
+	ExchangeUID string `json:"exchange_uid,omitempty"`
+
 	// 权限。
 	CanWithdraw       bool `json:"can_withdraw"`
 	CanTradeSpot      bool `json:"can_trade_spot"`
