@@ -212,6 +212,7 @@ func (s *Service) FetchStartupSnapshot(
 	if err := abort(); err != nil {
 		return Snapshot{}, err
 	}
+	positionsReadAt := s.now()
 	positions, err := adapter.ListPositionSnapshots(ctx)
 	if err == nil {
 		positions, err = s.FilterIsolatedPositions(ctx, account.TradingAccountID, positions)
@@ -251,15 +252,16 @@ func (s *Service) FetchStartupSnapshot(
 		return Snapshot{}, err
 	}
 	return Snapshot{
-		Fills:         fills,
-		Orders:        orders,
-		Positions:     positions,
-		Account:       accountSnapshot,
-		AccountReadAt: accountReadAt,
-		FillCursors:   cursors,
-		GoneSymbols:   goneSymbols,
-		Ready:         false,
-		Prices:        adapter,
+		Fills:           fills,
+		Orders:          orders,
+		Positions:       positions,
+		Account:         accountSnapshot,
+		AccountReadAt:   accountReadAt,
+		PositionsReadAt: positionsReadAt,
+		FillCursors:     cursors,
+		GoneSymbols:     goneSymbols,
+		Ready:           false,
+		Prices:          adapter,
 	}, nil
 }
 
