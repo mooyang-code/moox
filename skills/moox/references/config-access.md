@@ -79,6 +79,8 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 | `moox.secrets.toml` 的 `tencent_cloud.*` | 仅本机生效（若要同步线上默认云账号密钥需在管理台「系统设置 › 密钥管理」修改 `tencent-default`） | `setup init` 对已有 `tencent-default` 密钥只保留不覆盖。 |
 | `moox.secrets.toml` 的 `admin.password` | 仅改本地文件不改线上；改线上密码请直接用 `./bin/moox-cli setup set-password` | `setup deploy` 的 `user ensure` 只在管理员表为空时建用户，不会用秘密文件覆盖已有密码。 |
 
+改了 `[hosts]` 或 `[deployments]`、`[deployments_disabled]` 时，`setup deploy` 会先列出与线上登记的差异并停下（`registry_changed`）；把差异给用户确认后加 `--accept-registry-changes`。没改这些却报差异，说明手上的 `moox.toml` 不是线上在用的那份，不要加参数。
+
 ## 其余情况
 
 - 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --secrets <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以用取秘密的命令管道过来；不要先把明文写进文件）。Agent 不代填也不读回。

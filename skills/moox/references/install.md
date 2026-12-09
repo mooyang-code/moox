@@ -443,6 +443,8 @@ Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certi
 | `rotate_unsupported` | 对控制机用了 `--rotate-host-key` | 控制机的签名密钥不单独换，按报错的做法 |
 | `operator_trust_failed` | 这台电脑上记着另一套部署的控制机根证书（线上清空重装过，CA 变了） | 确认线上确实是重装的之后，按报错删掉 `~/.config/moox` 下列出的两个文件再重跑 |
 | `identity_invalid` | 从控制机取回的身份材料校验没通过（主机地址、组件和 Admin 里登记的不一致，或 CA 对不上） | 核对 `moox.toml` 里这台主机的地址和 `[deployments]` 后重跑 `setup deploy --host <主机>`（部署开头会先把 `moox.toml` 的登记写进 Admin） |
+| `registry_changed` | `setup deploy` 或 `setup install --keep` 动手前发现 `moox.toml` 与线上的主机、部署登记不一致，没有动任何主机 | 把列出的差异给用户看：是拿错了配置就换回线上在用的那份；确实要改，用户确认后加 `--accept-registry-changes` 重跑 |
+| `registry_unreadable` | 动手前读不到线上登记（Admin 或网关没起来、这台电脑不是登记的操作员），没法比对 | 先按原因恢复访问（换了电脑运行 `setup operator --register`，先问用户）；控制机本身坏了要重新部署时，确认 `moox.toml` 就是线上在用的那份后加 `--accept-registry-changes` |
 | `component_not_on_host` | `--component` 写的组件不在这台主机上 | 按报错列出的组件改 |
 | `binary_dir_required`、`binary_missing` | 在源码目录里部署，没给或缺编译好的 Linux 二进制 | 用户安装应在产物包目录里运行；维护者见 [`source-deploy.md`](source-deploy.md) |
 | `version_invalid` | 目标机的 `version.json` 损坏 | 告诉用户；确认后删掉它重跑（会把全部组件当成有变化重启一遍） |
