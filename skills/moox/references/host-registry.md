@@ -29,8 +29,10 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 
 ## 启用、停用、移除
 
-启停与移除只在 `moox.toml` 里声明，再部署：每次 `setup deploy`、`setup install` 都按 `moox.toml` 整份覆盖 Admin 的主机与部署登记控制机装过时，`setup deploy` 与 `setup install --keep` 动手前先比对 `moox.toml` 与线上登记，改过主机或部署声明后要加 `--accept-registry-changes`（先不带它跑一次，把列出的差异给用户确认）。
+启停与移除只在 `moox.toml` 里声明，再部署：每次 `setup deploy`、`setup install` 都按 `moox.toml` 整份覆盖 Admin 的主机与部署登记
 （多出的主机与部署删除，签名公钥与 SSH 指纹保留），并按声明启停 systemd 单元。
+
+控制机装过时，`setup deploy` 与 `setup install --keep` 动手前先比对 `moox.toml` 与线上登记，改过主机或部署声明后要加 `--accept-registry-changes`（先不带它跑一次，把列出的差异给用户确认）。
 
 | 要做的事 | 改 `moox.toml` | 再执行 |
 | --- | --- | --- |
