@@ -43,9 +43,9 @@ func TestPaperMarginPoolAppliesToSpotBuyOfMixedAccount(t *testing.T) {
 
 	reduceOnly := spotBuy
 	reduceOnly.ReduceOnly = true
-	adjustment, err = s.fundsMarginAdjustment(context.Background(), reduceOnly)
+	adjustment, err = s.paperMarginAdjustment(context.Background(), reduceOnly)
 	require.NoError(t, err)
-	require.True(t, adjustment.IsZero(), "减仓单不占新保证金")
+	require.True(t, adjustment.IsZero(), "减仓单不占新保证金，不必估值")
 
 	spotOnly := spotBuy
 	spotOnly.Account.Markets = []string{string(exchange.MarketTypeSpot)}

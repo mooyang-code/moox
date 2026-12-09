@@ -96,13 +96,19 @@ func TestValidatorReservationMatrix(t *testing.T) {
 		{
 			name:   "SWAP open reserves margin and fee buffer",
 			market: exchange.MarketTypeSwap, orderType: exchange.OrderTypeMarket,
-			side: exchange.SideBuy, wantAsset: "USDT", wantAmount: "20.2",
+			side: exchange.SideBuy, wantAsset: "USDT", wantAmount: "21",
 		},
 		{
-			name:   "SWAP LIMIT still reserves reference notional",
+			name:   "SWAP LIMIT below reference reserves reference notional",
 			market: exchange.MarketTypeSwap, orderType: exchange.OrderTypeLimit,
 			side: exchange.SideBuy, limit: decimalPointer("90"),
-			wantAsset: "USDT", wantAmount: "20.2",
+			wantAsset: "USDT", wantAmount: "21",
+		},
+		{
+			name:   "SWAP LIMIT above reference reserves limit notional",
+			market: exchange.MarketTypeSwap, orderType: exchange.OrderTypeLimit,
+			side: exchange.SideBuy, limit: decimalPointer("110"),
+			wantAsset: "USDT", wantAmount: "23.1",
 		},
 		{
 			name:   "SWAP reduce-only does not reserve opening margin",
