@@ -66,7 +66,7 @@ type Validation struct {
 	ExecutionPrice    *shared.Decimal
 	FirstMatchPending bool
 	Policy            execution.OrderPolicy
-	// ReduceOnly：减仓单只预留手续费，不占用新保证金。
+	// ReduceOnly：合约只减仓单，不预留资金。
 	ReduceOnly bool
 }
 
