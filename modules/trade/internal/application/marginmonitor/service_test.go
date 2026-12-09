@@ -29,8 +29,12 @@ type captureLogger struct {
 	infos []string
 }
 
-func (c *captureLogger) Warnf(format string, args ...any) { c.warns = append(c.warns, fmt.Sprintf(format, args...)) }
-func (c *captureLogger) Infof(format string, args ...any) { c.infos = append(c.infos, fmt.Sprintf(format, args...)) }
+func (c *captureLogger) Warnf(format string, args ...any) {
+	c.warns = append(c.warns, fmt.Sprintf(format, args...))
+}
+func (c *captureLogger) Infof(format string, args ...any) {
+	c.infos = append(c.infos, fmt.Sprintf(format, args...))
+}
 
 func captureLogs(t *testing.T) *captureLogger {
 	t.Helper()
