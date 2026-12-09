@@ -213,8 +213,9 @@ func (LiveOrderPolicy) ComputeReservation(req ReservationRequest) (ReservationRe
 	if req.ReduceOnly {
 		return result, nil
 	}
-	margin := referenceNotional.Div(req.Leverage)
-	result.ReservedQuantity = withFeeBuffer(margin, req.DefaultFeeBuffer)
+	// 手续费按名义金额收取，缓冲也要乘在名义金额上（乘在保证金上会随杠杆缩小）；限价高于参考价时按限价占用保证金。
+	notional := maxDecimal(orderNotional, referenceNotional)
+	result.ReservedQuantity = notional.Div(req.Leverage).Add(notional.Mul(req.DefaultFeeBuffer))
 	return result, nil
 }
 
@@ -291,18 +292,21 @@ func (PaperOrderPolicy) ComputeReservation(req ReservationRequest) (ReservationR
 		return result, nil
 	}
 	result.ReservedAsset = req.Account.SettlementAsset
+	// 只减仓单与实盘一致，不预留任何资金：否则现金被占满或亏损到付不起手续费时仓位平不掉。
+	if req.ReduceOnly {
+		return result, nil
+	}
 	reserveNotional := referenceNotional
-	if req.OrderType == exchange.OrderTypeLimit && req.LimitPrice != nil {
+	switch {
+	case req.OrderType == exchange.OrderTypeLimit && req.Side == exchange.SideSell:
+		// 限价卖单按买一价成交，可能高于限价；按限价预留会在撮合复核时因资金不足被撤。买单成交价不会高于限价。
+		reserveNotional = maxDecimal(orderNotional, referenceNotional)
+	case req.OrderType == exchange.OrderTypeLimit:
 		reserveNotional = orderNotional
-	} else if req.OrderType == exchange.OrderTypeMarket && hasPaper {
+	case req.OrderType == exchange.OrderTypeMarket && hasPaper:
 		reserveNotional = ApplySlippage(referenceNotional, req.Side, slippage)
 	}
-	if req.ReduceOnly {
-		result.ReservedQuantity = reserveNotional.Mul(feeRate)
-	} else {
-		margin := reserveNotional.Div(req.Leverage)
-		result.ReservedQuantity = margin.Add(reserveNotional.Mul(feeRate))
-	}
+	result.ReservedQuantity = reserveNotional.Div(req.Leverage).Add(reserveNotional.Mul(feeRate))
 	return result, nil
 }
 
@@ -325,9 +329,8 @@ func (PaperOrderPolicy) RepriceMarketOrder(req RepriceRequest) (shared.Decimal, 
 	notional := req.Quantity.Mul(price)
 	var reserved shared.Decimal
 	if exchange.RuleFor(req.Instrument.MarketType).UsesMargin {
-		reserved = notional.Mul(feeRate)
 		if !req.ReduceOnly {
-			reserved = reserved.Add(notional.Div(req.Leverage))
+			reserved = notional.Div(req.Leverage).Add(notional.Mul(feeRate))
 		}
 	} else if req.Side == exchange.SideBuy {
 		reserved = paperBuyReservation(req.Account, req.Instrument.MarketType, notional, feeRate)

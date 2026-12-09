@@ -24,7 +24,8 @@ func orderPolicyOf(validation Validation, adapter execution.ExecutionAdapter) ex
 // SQLite transaction; cash and active reservations are read inside the write.
 func (s *Service) paperMarginAdjustment(ctx context.Context, validation Validation) (shared.Decimal, error) {
 	policy := orderPolicyOf(validation, nil)
-	if !policy.NeedsMarginPoolSnapshot(validation.Account, validation.ReservedAsset, false) {
+	// 只减仓单不预留资金，不必估值：别的持仓行情过期不能挡住平仓。
+	if !policy.NeedsMarginPoolSnapshot(validation.Account, validation.ReservedAsset, validation.ReduceOnly) {
 		return shared.Zero(), nil
 	}
 	if s.Adapters == nil {
@@ -78,15 +79,6 @@ func (s *Service) marginFromSnapshot(policy execution.OrderPolicy, validation Va
 	return policy.MarginPoolAdjustment(validation.Instrument.MarketType, snapshot.UsedMargin, snapshot.UnrealizedPnL), nil
 }
 
-// fundsMarginAdjustment 是下单资金检查用的保证金调整：减仓单在 checkLocalLedgerFunds 里不占新保证金，
-// 不必为它计算账户快照。
-func (s *Service) fundsMarginAdjustment(ctx context.Context, validation Validation) (shared.Decimal, error) {
-	if validation.ReduceOnly {
-		return shared.Zero(), nil
-	}
-	return s.paperMarginAdjustment(ctx, validation)
-}
-
 type snapshotReuseKey struct{}
 
 type snapshotReuse struct {
@@ -121,11 +113,6 @@ func reusedSnapshot(ctx context.Context, accountID string, load func(context.Con
 }
 
 func checkLocalLedgerFunds(tx *store.Tx, validation Validation, marginAdjustment, required shared.Decimal, oldAsset, oldQuantity string, now time.Time) error {
-	if validation.ReduceOnly {
-		// 减仓单不占用新保证金：已占用的保证金会在平仓时释放，只需现金覆盖手续费预留。
-		// 若仍扣除已占用保证金，接近满保证金的仓位会因“可用资金不足”而无法平仓（需要先平仓才能释放保证金）。
-		marginAdjustment = shared.Zero()
-	}
 	if oldAsset == "" && oldQuantity == "" {
 		available, err := availableReservationFunds(tx, validation, marginAdjustment, now)
 		if err != nil {
