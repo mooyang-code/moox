@@ -20,6 +20,7 @@ import (
 
 	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
 	setupbackup "github.com/mooyang-code/moox/modules/cli/internal/setup/backup"
+	setupclient "github.com/mooyang-code/moox/modules/cli/internal/setup/client"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/configcrypt"
 	setupdataformat "github.com/mooyang-code/moox/modules/cli/internal/setup/dataformat"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deploy"
@@ -99,6 +100,8 @@ type installHarness struct {
 	seedDirs, initSources []string
 	// stderr 是最近一次 run 的标准错误（进度行在这里）。
 	stderr string
+	// registry 是线上登记；nil 表示没有可比的登记。
+	registry *setupclient.Registry
 }
 
 func newInstallHarness(t *testing.T) *installHarness {
@@ -172,6 +175,11 @@ func newInstallHarness(t *testing.T) *installHarness {
 		},
 		ensureFirewall: func(context.Context, *setupSnapshot) (setupFirewallSummary, error) {
 			return setupFirewallSummary{Status: "ready"}, record("firewall")
+		},
+		readRegistry: func(context.Context, string, string, *setupSnapshot) (*setupclient.Registry, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.registry, nil
 		},
 		deployHost: func(_ context.Context, options deploy.Options) (deploy.Result, error) {
 			name := "deploy:" + options.HostID
@@ -625,6 +633,21 @@ func TestSetupInstallIncompleteKeepResumesAndMarksComplete(t *testing.T) {
 	}
 }
 
+// 保留更新前发现 moox.toml 与线上登记不一致：动手前停下，确认后加 --accept-registry-changes 才继续。
+func TestSetupInstallKeepStopsOnRegistryChanges(t *testing.T) {
+	h := newInstallHarness(t)
+	h.markInstalled()
+	h.registry = &setupclient.Registry{}
+
+	_, err := h.run("install", "--keep", "--yes")
+	require.ErrorContains(t, err, "registry_changed")
+	require.Empty(t, h.calls, "停下时不能动任何主机")
+
+	_, err = h.run("install", "--keep", "--yes", "--accept-registry-changes")
+	require.NoError(t, err)
+	require.NotEmpty(t, h.calls)
+}
+
 // 已装好（installed）时选 --keep：不需要 --space-id，只换二进制与配置（不初始化、不导入备份、不启动空间、不验收、不重写完成标记）。
 func TestSetupInstallInstalledKeepUpdatesWithoutSpaceIDOrInit(t *testing.T) {
 	h := newInstallHarness(t)
@@ -747,6 +770,11 @@ func TestSetupInstallInstalledKeepChecksSCFPackageLast(t *testing.T) {
 func TestSetupInstallWipesBacksUpAndAutoRestores(t *testing.T) {
 	h := newInstallHarness(t)
 	h.markInstalled()
+	// 全部覆盖本来就要重建登记：不读也不比对线上登记，换了配置或 Admin 起不来都不能挡住它。
+	h.deps.readRegistry = func(context.Context, string, string, *setupSnapshot) (*setupclient.Registry, error) {
+		t.Error("全部覆盖重装不该读线上登记")
+		return nil, errors.New("admin down")
+	}
 	oldKey, _, err := identitybundle.EnsureSigningKeyFile(filepath.Join(h.operator, identitybundle.OperatorKeyFile))
 	require.NoError(t, err)
 	for _, name := range []string{identitybundle.OperatorPinFile, identitybundle.OperatorCAFile} {

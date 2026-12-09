@@ -33,6 +33,7 @@ const (
 type setupInstallOptions struct {
 	file, configDir, spaceID, wipe string
 	yes, keep, noBackup            bool
+	acceptRegistry                 bool
 	source                         setupSource
 }
 
@@ -260,6 +261,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 2. 没装完（incomplete）：预检并排列出 --keep（保留数据接着装完）与 --wipe <摘要>（全部覆盖重装），并附带数据格式比对结果；带 --yes 时必须明确二选一。
 3. 已装好（installed）：预检并排列出 --keep（保留数据更新二进制与配置，不重新初始化、不重新启用手工停掉的任务，不要求 --space-id）与 --wipe <摘要>（全部覆盖重装）；带 --yes 时必须明确二选一。
 数据格式有变化或未知时，--keep 会被拒绝并列出不兼容的组件。
+控制机装过时，--keep 动手前先比对 moox.toml 与线上登记：有差异或读不到线上登记就停下并列出差异，确认后加 --accept-registry-changes。--wipe 全部覆盖会重建登记，不做这项比对。
 --wipe 会先自动备份全部密钥与告警渠道（moox.backup，交易账户不纳入；控制机没装好时不重新导出，沿用本机已有备份），再清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据），然后全新安装。备份失败会停下不清，除非明确带 --no-backup。
 完整安装（新装、没装完时的 --keep 续装、--wipe 重装）时本机有 moox.backup 就自动导入：控制机 Admin 就绪后先导入密钥，全部组件就绪后、完整初始化之前再导入告警渠道；新装与 --wipe 重装按密钥 ID、渠道地址覆盖已有条目，续装只补缺、不覆盖管理台里已有的（上一轮导入后删掉的会被补回来）；不想导入先把它移走。已装好时的 --keep 只更新程序与配置，不导入。
 配置模板、云函数代码包、元数据种子、默认因子任务和默认策略都从 --source-dir（默认当前目录）取；进度逐行输出到标准错误。`,
@@ -292,6 +294,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&options.keep, "keep", false, "目标机装过时保留数据：没装完则接着装完；已装好则只更新程序与配置（格式变化时拒绝）")
 	cmd.Flags().StringVar(&options.wipe, "wipe", "", "目标机装过时全部覆盖：传入预检输出的 wipe.digest，先备份再清空重装并自动导入，范围变了会拒绝")
 	cmd.Flags().BoolVar(&options.noBackup, "no-backup", false, "配合 --wipe 使用：跳过清空前的在线自动备份（本机已有的 moox.backup 会留着，重装时导入）")
+	cmd.Flags().BoolVar(&options.acceptRegistry, acceptRegistryFlag, false, "配合 --keep 使用："+acceptRegistryUsage)
 	options.source.flags(cmd)
 	return cmd
 }
@@ -602,6 +605,14 @@ func executeKeepInstall(
 	}
 	if len(status.ManualSteps) != 0 {
 		return fmt.Errorf("manual_steps_required: 先做完这些再重跑：%s", strings.Join(status.ManualSteps, "；"))
+	}
+	// 保留数据的两条路都会按 moox.toml 覆盖线上登记，动手前先比对；全部主机都会重新部署，证书随之重签。
+	var hosts []string
+	for _, host := range snapshot.Manifest.Hosts() {
+		hosts = append(hosts, host.Name)
+	}
+	if err := checkSetupRegistry(cmd.Context(), deps, cmd.ErrOrStderr(), options.source.operatorDir, options.file, snapshot, options.acceptRegistry, hosts...); err != nil {
+		return err
 	}
 	if status.Route == deployscan.RouteInstalled {
 		if missing := setupUpdateMissingCore(snapshot.Manifest, status.Components); len(missing) != 0 {

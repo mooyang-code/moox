@@ -174,7 +174,7 @@ func setupComponentOnHost(manifest *topology.Config, hostID, component string) (
 func newSetupDeployCommand(deps setupDeps) *cobra.Command {
 	var file, host string
 	var components []string
-	var rotateHostKey bool
+	var rotateHostKey, acceptRegistry bool
 	var source setupSource
 	cmd := &cobra.Command{
 		Use:   "deploy",
@@ -184,7 +184,8 @@ func newSetupDeployCommand(deps setupDeps) *cobra.Command {
 重跑同一条命令就是再做一遍：没有变化的组件不重启；组件按 moox.toml 的声明启停：[deployments_disabled] 里的组件只更新文件、单元停掉，
 其余组件确保在运行（setup stop 临时停掉的也会被重新拉起）。停用的主机（enabled = false）只留 host-gateway 在跑，连不上也照常写登记。
 主机与部署的登记每次都按 moox.toml 整份覆盖 Admin（多出的主机与部署删除，签名公钥与 SSH 指纹保留）：控制机由 moox-admin-cli bootstrap 写
-（建库、CA、主密钥、管理员、登记这台电脑的 moox-cli 公钥，这些只建不改），其余主机部署前先经 Admin 的 SyncTopology 写，再向控制机要身份材料。只部署个别组件时，服务目录变了会把这台主机的主机网关一起升级。
+（建库、CA、主密钥、管理员、登记这台电脑的 moox-cli 公钥，这些只建不改），其余主机部署前先经 Admin 的 SyncTopology 写，再向控制机要身份材料。
+控制机装过时，动手前先比对 moox.toml 与线上登记：有差异或读不到线上登记就停下并列出差异，确认后加 --accept-registry-changes。只部署个别组件时，服务目录变了会把这台主机的主机网关一起升级。
 每台主机有一把签名私钥（secrets/host.key），本机全部组件共用，Admin 只登记公钥。例行部署不换它：目标机上的私钥和登记的公钥一致就沿用，
 只重新签发主机证书；私钥丢了或对不上时会签发新的。--rotate-host-key 显式换掉它：旧私钥立即作废，这台主机上的组件全部重启。
 换密钥（显式要求，或发现私钥丢了、对不上）时按整台部署处理，--component 不起作用。
@@ -200,6 +201,9 @@ func newSetupDeployCommand(deps setupDeps) *cobra.Command {
 				return err
 			}
 			cmd.SetContext(gatewayio.WithOperatorDir(cmd.Context(), source.operatorDir))
+			if err := checkSetupRegistry(cmd.Context(), deps, cmd.ErrOrStderr(), source.operatorDir, file, snapshot, acceptRegistry, host); err != nil {
+				return err
+			}
 			options := source.deployOptions(cmd, snapshot, file, host, components)
 			options.RotateHostKey = rotateHostKey
 			result, err := deps.deployHost(cmd.Context(), options)
@@ -215,6 +219,7 @@ func newSetupDeployCommand(deps setupDeps) *cobra.Command {
 	cmd.Flags().StringVar(&host, "host", "", "主机 ID")
 	cmd.Flags().StringSliceVar(&components, "component", nil, "只部署这些组件（逗号分隔或重复写）；不写部署这台主机的全部组件")
 	cmd.Flags().BoolVar(&rotateHostKey, "rotate-host-key", false, "换掉这台主机的签名密钥（旧私钥立即作废，本机组件全部重启）；控制机不支持")
+	cmd.Flags().BoolVar(&acceptRegistry, acceptRegistryFlag, false, acceptRegistryUsage)
 	source.flags(cmd)
 	_ = cmd.MarkFlagRequired("host")
 	return cmd

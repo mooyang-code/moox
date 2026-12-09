@@ -178,6 +178,18 @@ func TestCertificateWatchRejectsWrongCAHostSANAndInvalidInventory(t *testing.T) 
 	}
 }
 
+// 告警要说清缺哪个登记地址、用什么命令重签，看到就能处理。
+func TestCertificateWatchNamesMissingAddressAndRepairCommand(t *testing.T) {
+	watch, attention := certificateWatchFixture(t, 365*24*time.Hour, 180*24*time.Hour)
+	hosts, err := watch.Hosts(context.Background())
+	require.NoError(t, err)
+	hosts[1].PrivateAddress = "10.0.0.2"
+	watch.Hosts = func(context.Context) ([]pki.HostIdentity, error) { return hosts, nil }
+	require.Error(t, watch.Validate(context.Background()))
+	require.Equal(t, "host_gateway@storage: 证书 SAN 缺少登记的 10.0.0.2（重签：moox-cli setup deploy --host storage --component host-gateway，再重启它）",
+		attention.Active()[attentionCertificateInvalid])
+}
+
 func TestCertificateWatchEnvironmentUsesLiveAllHostInventoryAndOnlyCurrentCAs(t *testing.T) {
 	mgr := setupBootstrapTestDB(t)
 	db := mgr.GetDB()
@@ -226,7 +238,7 @@ func (r *countingRenewer) RefreshCertificate(context.Context) error {
 	return nil
 }
 
-// 网页证书的定时检查挂在证书巡检的定时器上：注册时先跑一次，之后每 10 分钟跑。
+// 网页证书的定时检查挂在证书巡检的定时器上：注册时先跑一次，之后每 5 分钟跑。
 func TestCertificateWatchTimerAlsoRenewsWebCertificate(t *testing.T) {
 	watch, _ := certificateWatchFixture(t, 365*24*time.Hour, 180*24*time.Hour)
 	s := &server.Server{}
@@ -240,7 +252,7 @@ func TestCertificateWatchBoundsAttentionDetail(t *testing.T) {
 	watch, attention := certificateWatchFixture(t, 365*24*time.Hour, 180*24*time.Hour)
 	findings := make([]certificateFinding, 1024)
 	for i := range findings {
-		findings[i] = certificateFinding{"host_gateway@" + strings.Repeat("a", 64), "host certificate does not match the MooX CA, server usage or registered SANs"}
+		findings[i] = certificateFinding{"host_gateway@" + strings.Repeat("a", 64), "证书 SAN 缺少登记的 192.0.2.1"}
 	}
 	watch.reportFindings(context.Background(), findings, nil)
 	active := attention.Active()
