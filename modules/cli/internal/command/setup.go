@@ -66,6 +66,8 @@ type setupDeps struct {
 	// scanDeployment 只读检测目标机器的部署情况；wipeHost 清空一台主机。
 	scanDeployment func(context.Context, *setupSnapshot, deployscan.Options) ([]deployscan.HostReport, error)
 	wipeHost       func(context.Context, topology.Host, string) (deployscan.HostResult, error)
+	// readRegistry 只读取回线上的主机与部署登记（参数为身份目录、moox.toml 路径与快照）；控制机没装过时返回 nil。
+	readRegistry func(context.Context, string, string, *setupSnapshot) (*setupclient.Registry, error)
 	// deployHost 部署一台主机；waitReady 等一台主机上的一组组件就绪，返回到时限还没就绪的组件与原因。
 	deployHost func(context.Context, deploy.Options) (deploy.Result, error)
 	// preflightRender 在不动任何主机前对全部主机与组件做一次纯试渲染（含 [overrides] 应用）。
@@ -240,6 +242,7 @@ func completeSetupDeps(deps setupDeps) setupDeps {
 	fillSetupDep(&deps.scanDeployment, defaults.scanDeployment)
 	fillSetupDep(&deps.wipeHost, defaults.wipeHost)
 	fillSetupDep(&deps.deployHost, defaults.deployHost)
+	fillSetupDep(&deps.readRegistry, defaults.readRegistry)
 	fillSetupDep(&deps.preflightRender, defaults.preflightRender)
 	fillSetupDep(&deps.waitReady, defaults.waitReady)
 	fillSetupDep(&deps.operate, defaults.operate)
@@ -308,6 +311,7 @@ func defaultSetupDeps() setupDeps {
 		scanDeployment:        defaultSetupScanDeployment,
 		wipeHost:              defaultSetupWipeHost,
 		deployHost:            deploy.Deploy,
+		readRegistry:          defaultSetupReadRegistry,
 		preflightRender:       defaultSetupPreflightRender,
 		waitReady:             defaultSetupWaitReady,
 		operate:               defaultSetupOperate,
