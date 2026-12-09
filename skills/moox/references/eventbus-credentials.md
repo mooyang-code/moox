@@ -36,7 +36,7 @@ broker 的用户表只随 `eventbus` 组件下发（`export-clients --server`）
 ## 证书（主机证书）
 
 - 换主机、改地址都不用轮换：改 `moox.toml` 后先 `setup deploy --host <EventBus 所在主机>`，再逐台部署其余主机，角色文件里的地址跟着换，角色令牌不变。
-- 主机证书 5 年，Admin 每 10 分钟巡检，到期前 90 天起告警。续签：`setup deploy --host <主机>`（每次部署都会重新签发并覆盖证书文件），
+- 主机证书 5 年，Admin 每 5 分钟巡检，到期前 90 天起告警。续签：`setup deploy --host <主机>`（每次部署都会重新签发并覆盖证书文件），
   再 `setup restart --host <主机> --component eventbus --yes` 和 `--component host-gateway --yes` 让进程换上新证书；根证书不变，别的主机不用动。
 - 部署只覆盖证书文件、不会因为证书变了重启 EventBus：不重启就继续用进程启动时读到的那张。
 - 配置里宣告的对外地址不在证书里时 EventBus 不启动（日志 `does not cover advertised host`）：先核对 `moox.toml` 里这台主机的地址，再重新部署。

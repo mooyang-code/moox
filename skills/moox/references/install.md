@@ -311,6 +311,7 @@ source ./skills/moox/find_bin.sh
 - 新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位；`moox.toml` 里新开了云函数采集（`[scf_plan]`）时再运行一次 `setup init`（只建不改）。
   `[scf_plan.cloud_account]` 改了的话保留更新自己会重新渲染配置并重启 Collector；但换了云账号或 COS 桶、地域时要手工跑一次 `$CLI collector function upload`（桶与地域不入库，库里已有这次版本的可用代码包会让检查跳过上传，而它的 COS 路径指向旧桶，建函数会一直失败）。
 - 更新后对用户启动的空间跑一次 `setup verify --space-id <空间>` 验收。
+- 保留更新或 `setup deploy` 之后过 5 分钟，再跑一次 `moox-cli doctor alerts`：主机证书每 5 分钟巡检一次，刚更新完时 `verify` 通过也可能还没查到。有告警就按 [`monitor-attention.md`](monitor-attention.md) 告诉用户怎么处理。
 
 ### 随时手动备份（`setup backup`）
 
@@ -443,6 +444,8 @@ Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certi
 | `rotate_unsupported` | 对控制机用了 `--rotate-host-key` | 控制机的签名密钥不单独换，按报错的做法 |
 | `operator_trust_failed` | 这台电脑上记着另一套部署的控制机根证书（线上清空重装过，CA 变了） | 确认线上确实是重装的之后，按报错删掉 `~/.config/moox` 下列出的两个文件再重跑 |
 | `identity_invalid` | 从控制机取回的身份材料校验没通过（主机地址、组件和 Admin 里登记的不一致，或 CA 对不上） | 核对 `moox.toml` 里这台主机的地址和 `[deployments]` 后重跑 `setup deploy --host <主机>`（部署开头会先把 `moox.toml` 的登记写进 Admin） |
+| `registry_changed` | `setup deploy` 或 `setup install --keep` 动手前发现 `moox.toml` 与线上的主机、部署登记不一致，没有动任何主机 | 把列出的差异给用户看：是拿错了配置就换回线上在用的那份；确实要改，用户确认后加 `--accept-registry-changes` 重跑。用户本来就要全部覆盖重装时走 `setup install --wipe`，它重建登记、不做这项比对；不要为了绕过这个报错改用 `--wipe`（会清空数据） |
+| `registry_unreadable` | 动手前读不到线上登记（Admin 或网关没起来、这台电脑不是登记的操作员），没法比对 | 先按原因恢复访问（换了电脑运行 `setup operator --register`，先问用户）；控制机本身坏了要重新部署、或首次安装时 Admin 没起来要续装时，确认 `moox.toml` 就是线上在用的那份后加 `--accept-registry-changes` |
 | `component_not_on_host` | `--component` 写的组件不在这台主机上 | 按报错列出的组件改 |
 | `binary_dir_required`、`binary_missing` | 在源码目录里部署，没给或缺编译好的 Linux 二进制 | 用户安装应在产物包目录里运行；维护者见 [`source-deploy.md`](source-deploy.md) |
 | `version_invalid` | 目标机的 `version.json` 损坏 | 告诉用户；确认后删掉它重跑（会把全部组件当成有变化重启一遍） |
