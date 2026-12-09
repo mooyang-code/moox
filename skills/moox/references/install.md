@@ -311,6 +311,7 @@ source ./skills/moox/find_bin.sh
 - 新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位；`moox.toml` 里新开了云函数采集（`[scf_plan]`）时再运行一次 `setup init`（只建不改）。
   `[scf_plan.cloud_account]` 改了的话保留更新自己会重新渲染配置并重启 Collector；但换了云账号或 COS 桶、地域时要手工跑一次 `$CLI collector function upload`（桶与地域不入库，库里已有这次版本的可用代码包会让检查跳过上传，而它的 COS 路径指向旧桶，建函数会一直失败）。
 - 更新后对用户启动的空间跑一次 `setup verify --space-id <空间>` 验收。
+- 保留更新或 `setup deploy` 之后过 5 分钟，再跑一次 `moox-cli doctor alerts`：主机证书每 5 分钟巡检一次，刚更新完时 `verify` 通过也可能还没查到。有告警就按 [`monitor-attention.md`](monitor-attention.md) 告诉用户怎么处理。
 
 ### 随时手动备份（`setup backup`）
 

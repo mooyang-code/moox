@@ -143,7 +143,7 @@
 
 ### 4.3 证书巡检与续签
 
-Admin 每 **10 分钟**巡检全部已登记主机的主机证书与 9527 网页证书：
+Admin 每 **5 分钟**巡检全部已登记主机的主机证书与 9527 网页证书：
 - **9527 网页证书（1 年有效期）**：剩余不足 30 天时由 Admin 自动重签生效，无需人工干预（可经 `openssl s_client -connect <控制机>:9527 -servername <控制机> </dev/null 2>/dev/null | openssl x509 -noout -enddate` 查看到期时间）。
 - **主机证书（5 年有效期，供 `host-gateway` 11003 与 `eventbus` 4222 共用）**：到期前 90 天触发 `attention:admin:certificate_expiring`（warning），缺失/无效触发 `attention:admin:certificate_invalid`（critical）。续签命令（根证书不变，其他主机不用动）：
   ```bash
