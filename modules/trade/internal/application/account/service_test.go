@@ -568,6 +568,87 @@ func TestRejectDuplicateCredentialIsUnconditional(t *testing.T) {
 	require.NoError(t, service.rejectDuplicateCredential(ctx, liveCredentialAccount("binance-again", exchange.ExchangeBinance, exchange.MarketTypeSpot)))
 }
 
+// encodeInspectionWithUID 构造一份只带 ExchangeUID 的检测结果 JSON，模拟 inspectForSave 写回账户的
+// InspectionJSON；rejectDuplicateExchangeUID 只看这个字段。
+func encodeInspectionWithUID(t *testing.T, uid string) string {
+	t.Helper()
+	encoded, err := exchange.Inspection{ExchangeUID: uid, InspectedAt: time.Now().UTC()}.Encode()
+	require.NoError(t, err)
+	return encoded
+}
+
+// checkDuplicateUID 在事务里调 rejectDuplicateExchangeUID：生产代码必须在写库事务内调用
+// （没有数据库唯一索引兜底，只能靠事务内查、写之间不被并发事务插队保证不重复），测试照着同样的方式调。
+func checkDuplicateUID(t *testing.T, db *store.Store, value store.TradingAccountRecord) error {
+	t.Helper()
+	return db.Transaction(context.Background(), func(tx *store.Tx) error {
+		return rejectDuplicateExchangeUID(tx, value)
+	})
+}
+
+func TestRejectDuplicateExchangeUIDCatchesSameRealAccountBehindDifferentCredential(t *testing.T) {
+	db := openTestAccountStore(t)
+
+	existing := liveCredentialAccount("binance-spot", exchange.ExchangeBinance, exchange.MarketTypeSpot)
+	existing.InspectionJSON = encodeInspectionWithUID(t, "uid-1")
+	seedAccount(t, db, existing)
+
+	// 换了一把密钥（CredentialSecretID 不同），但背后是交易所上同一个真实账户（UID 相同）：
+	// rejectDuplicateCredential 按密钥记录判不出来，必须靠 UID 兜底。
+	same := liveCredentialAccount("binance-second", exchange.ExchangeBinance, exchange.MarketTypeSpot)
+	setLive(&same, exchange.AccountEnvironmentTestnet, "secret-2")
+	same.InspectionJSON = encodeInspectionWithUID(t, "uid-1")
+	err := checkDuplicateUID(t, db, same)
+	require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount)
+	require.Contains(t, err.Error(), existing.Name)
+
+	// 同一个 UID 但市场不同（比如一个开现货、一个开合约）照样算重复：一个真实账户不能拆成两个执行账户。
+	differentMarket := liveCredentialAccount("binance-swap", exchange.ExchangeBinance, exchange.MarketTypeSwap)
+	setLive(&differentMarket, exchange.AccountEnvironmentTestnet, "secret-6")
+	differentMarket.InspectionJSON = encodeInspectionWithUID(t, "uid-1")
+	err = checkDuplicateUID(t, db, differentMarket)
+	require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount)
+
+	// 自己（同一个 TradingAccountID）正常换密钥、UID 不变，不能把自己判成重复。
+	require.NoError(t, checkDuplicateUID(t, db, existing))
+
+	// UID 不同（是两个不同的真实账户）不算重复。
+	different := liveCredentialAccount("binance-third", exchange.ExchangeBinance, exchange.MarketTypeSpot)
+	setLive(&different, exchange.AccountEnvironmentTestnet, "secret-3")
+	different.InspectionJSON = encodeInspectionWithUID(t, "uid-2")
+	require.NoError(t, checkDuplicateUID(t, db, different))
+
+	// UID 读不到（这把密钥没调通 /api/v3/account）不参与去重，不能拦；两个都读不到 UID 的账户也不能互判重复。
+	unknown := liveCredentialAccount("binance-fourth", exchange.ExchangeBinance, exchange.MarketTypeSpot)
+	setLive(&unknown, exchange.AccountEnvironmentTestnet, "secret-4")
+	require.NoError(t, checkDuplicateUID(t, db, unknown))
+	seedAccount(t, db, unknown)
+	unknown2 := liveCredentialAccount("binance-fourth-b", exchange.ExchangeBinance, exchange.MarketTypeSpot)
+	setLive(&unknown2, exchange.AccountEnvironmentTestnet, "secret-4b")
+	require.NoError(t, checkDuplicateUID(t, db, unknown2))
+
+	// 不同环境（测试网 vs 生产）不算重复。
+	production := liveCredentialAccount("binance-fifth", exchange.ExchangeBinance, exchange.MarketTypeSpot)
+	setLive(&production, exchange.AccountEnvironmentProduction, "secret-5")
+	production.InspectionJSON = encodeInspectionWithUID(t, "uid-1")
+	require.NoError(t, checkDuplicateUID(t, db, production))
+
+	// 不同交易所碰巧用了同一个 UID 字符串不算重复（各交易所的 UID 命名空间互相独立）。
+	okxSameUIDString := liveCredentialAccount("okx-spot", exchange.ExchangeOKX, exchange.MarketTypeSpot)
+	setLive(&okxSameUIDString, exchange.AccountEnvironmentTestnet, "secret-7")
+	okxSameUIDString.InspectionJSON = encodeInspectionWithUID(t, "uid-1")
+	require.NoError(t, checkDuplicateUID(t, db, okxSameUIDString))
+
+	// 停用的账户不占用 UID：existing 停用后，另一个账户用同样的 UID 不再算重复。
+	require.NoError(t, db.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.UpdateTradingAccountConfiguration(existing.SpaceID, existing.TradingAccountID, store.TradingAccountConfiguration{
+			Name: existing.Name, CredentialSecretID: existing.CredentialSecretID,
+			SettlementAsset: existing.SettlementAsset, MarginMode: existing.MarginMode, Status: "DISABLED",
+		})
+	}))
+	require.NoError(t, checkDuplicateUID(t, db, same))
+}
+
 func TestCreateAcceptsMultiMarketAccount(t *testing.T) {
 	value := validAccount()
 	value.Markets = []string{string(exchange.MarketTypeSpot), string(exchange.MarketTypeSwap)}
