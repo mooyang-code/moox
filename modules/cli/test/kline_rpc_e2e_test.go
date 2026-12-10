@@ -47,7 +47,7 @@ func TestKlineRPCUsesNativeGatewayHMACACL(t *testing.T) {
 		"--series-tag", "venue:binance",
 		"--limit", "1",
 	)
-	command.Env = append(os.Environ(), "HOME="+operatorHome)
+	command.Env = append(os.Environ(), "HOME="+operatorHome, "USERPROFILE="+operatorHome)
 	var diagnostics bytes.Buffer
 	command.Stderr = &diagnostics
 	output, err := command.Output()

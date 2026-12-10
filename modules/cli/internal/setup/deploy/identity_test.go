@@ -225,6 +225,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 	// 示例配置里各主机的 SSH 私钥写的是 ~/.ssh/moox_ed25519：家目录指到临时目录并放一份假私钥，测试不读这台电脑上真的私钥。
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "moox_ed25519"), []byte("fixture-ssh-private-key\n"), 0o600))
 	cfg := exampleConfig(t, "")
