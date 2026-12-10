@@ -51,7 +51,7 @@ SKILLS_DIR=""   # 必填：当前 Agent 的 Skills 目录（绝对路径，可�
 ) && source "${SKILLS_DIR}/moox/find_bin.sh" && "$MOOX_CLI" --version
 ```
 
-### Windows PowerShell 从 CNB 安装独立 Skill（仅只读命令）
+### Windows PowerShell 从 CNB 安装独立 Skill
 
 ```powershell
 $Ver = "v0.0.11"
@@ -136,7 +136,7 @@ $SkillsDir = ""   # 必填：当前 Agent 的 Skills 目录（绝对路径）
 | `darwin-amd64` | macOS Intel（x86_64） | `moox-cli-darwin-amd64` | `moox-cli_<VER>_darwin_amd64.tar.gz` | 全功能 |
 | `linux-amd64` | Linux x86_64 / Windows WSL2 | `moox-cli-linux-amd64` | `moox-cli_<VER>_linux_amd64.tar.gz` | 全功能 |
 | `linux-arm64` | Linux ARM64（aarch64 / 64 位 armv8） | `moox-cli-linux-arm64` | `moox-cli_<VER>_linux_arm64.tar.gz` | 全功能 |
-| `windows-amd64` | Windows x86_64（Git Bash / PowerShell） | `moox-cli-windows-amd64.exe` | `moox-cli_<VER>_windows_amd64.zip` | 仅只读命令；安装/部署/SSH 运维请切到 WSL（`linux-amd64`） |
+| `windows-amd64` | Windows x86_64（Git Bash / PowerShell） | `moox-cli-windows-amd64.exe` | `moox-cli_<VER>_windows_amd64.zip` | 全功能（原生安装部署尚未经真机验收） |
 
 ## 2. 标准调用方式
 
@@ -174,14 +174,14 @@ run_moox doctor alerts --format text
   - `MOOX_SKILL_DIR` / `SKILL_DIR`：Skill 根目录绝对路径；
   - `MOOX_PLATFORM` / `MOOX_OS` / `MOOX_ARCH`：规范化后的平台标识（如 `darwin-arm64`）。
 
-### Windows 原生 PowerShell（仅只读命令）
+### Windows 原生 PowerShell
 
 ```powershell
 . "C:\path\to\skills\moox\find_bin.ps1"
 & $env:MOOX_CLI doctor alerts --format text
 ```
 
-> **Windows 运维提示**：涉及 `setup install`、`setup deploy`、`setup wipe`、`host exec` 等需要 Unix SSH/systemd 交互的命令时，请在 **WSL（Windows Subsystem for Linux）** 中使用 `find_bin.sh`（自动识别为 `linux-amd64`），步骤见 [`install.md`](install.md) 的“Windows 用户”一节。
+> **Windows 运维提示**：`setup install`、`setup deploy`、`setup wipe`、`host exec` 等命令直接在 PowerShell 里运行，不需要 WSL，步骤见 [`install.md`](install.md) 的“Windows 用户”一节。
 
 ## 3. 二进制查找优先级与跨平台防错
 
