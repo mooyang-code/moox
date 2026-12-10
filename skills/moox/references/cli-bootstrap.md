@@ -199,7 +199,11 @@ run_moox doctor alerts --format text
 4. **按需自动下载（默认优先 CNB + SHA-256 强制校验）**：
    - 本地未找到可用二进制时，依次从 `MOOX_CLI_VERSION` → `./moox-bundle.json` 的 `release` 字段 → `<SKILL_DIR>/VERSION` 确定版本号；
    - **默认优先从 CNB（`cnb.cool`）下载**当前平台的 `moox-cli_<VER>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）与 `SHA256SUMS`，CNB 不可达或失败时自动回退到 GitHub Releases（海外网络可设 `MOOX_CLI_DOWNLOAD_SOURCE=github` 先走 GitHub），**校验 SHA-256 一致后**原子落盘为带平台后缀的文件名（优先写 `<SKILL_DIR>/bin/`，Skill 目录只读时自动降级缓存到 `~/.cache/moox/cli/<VER>/`）。
-5. **自动修复权限与 macOS Gatekeeper**：
+5. **独立安装的 Skill 自动更新**：
+   - 加载 `find_bin.sh` / `find_bin.ps1` 时先查 CNB 最新正式版的 `SHA256SUMS`（每小时最多一次，超时约 5 秒）；版本比本地高就下载 `moox-skill_<版本>` 包、校验 SHA-256 后覆盖更新（`bin/` 保留），再按新版本下载 `moox-cli`。检查或更新失败时沿用现有版本。
+   - 只对发布包解压出来的安装生效（包内带 `RELEASE_PACKAGE` 标记）：源码仓库和部署产物包里的 Skill 不更新。设了 `MOOX_CLI_VERSION`、`MOOX_CLI_BIN`、`MOOX_CLI_NO_DOWNLOAD=1`，或当前目录有 `moox-bundle.json` 时也不更新。
+   - 更新只换本机的 Skill 和命令行，服务器上部署的版本不变；新版命令行操作旧版服务端可能不兼容，需要时运行 `setup update`，或用 `MOOX_SKILL_AUTO_UPDATE=0` 关闭自动更新。
+6. **自动修复权限与 macOS Gatekeeper**：
    - 非 Windows 平台自动执行 `chmod +x`（同目录其他平台二进制顺带补 `+x`）；
    - macOS 下自动清除浏览器下载可能附带的 `com.apple.quarantine` 扩展属性。
 
@@ -212,6 +216,8 @@ run_moox doctor alerts --format text
 | `MOOX_CLI_NO_DOWNLOAD=1` | 禁止自动联网下载（离线环境或仅本地探测时使用） |
 | `MOOX_CLI_DOWNLOAD_SOURCE` | 下载源策略：`cnb`（默认，CNB 下载失败才用 GitHub）或 `github`（先 GitHub 后 CNB） |
 | `MOOX_CLI_DOWNLOAD_BASE_URL` | 指定自定义镜像基准 URL（例如内网静态文件服务，目录内含归档包与 `SHA256SUMS`；`setup` 自动拉取 `moox-bundle` 时同样遵循） |
+| `MOOX_SKILL_AUTO_UPDATE=0` | 关闭独立 Skill 的自动更新 |
+| `MOOX_SKILL_UPDATE_BASE_URL` | 自动更新使用的 Releases 基准 URL（默认 CNB；设了 `MOOX_CLI_DOWNLOAD_BASE_URL` 而没设它时不自动更新） |
 | `MOOX_CONFIG` | 全局指定 `moox.toml` 路径（优先级高于 `./moox.toml` 与 `~/.config/moox/moox.toml`，低于显式 `--file`） |
 | `MOOX_BUNDLE_CACHE_DIR` | 覆盖 `moox-bundle` 自动缓存目录（默认 macOS `~/Library/Caches/moox/bundles`，Linux `~/.cache/moox/bundles`） |
 | `MOOX_BUNDLE_BASE_URL` | 单独覆盖 `moox-bundle` 下载镜像基准 URL（优先级高于 `MOOX_CLI_DOWNLOAD_BASE_URL`） |
