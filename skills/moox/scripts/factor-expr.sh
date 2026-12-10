@@ -7,7 +7,7 @@
 # 优先调用内嵌离线引擎的 moox-cli factor local（零 Go 工具链、零源码依赖，独立 Skill 包与产物包环境开箱即用）：
 #   1. 环境变量 MOOX_CLI 指定的二进制；
 #   2. find_bin.sh --print 解析到的版本匹配 moox-cli；
-#   3. 仅当脚本位于真实的 MooX 源码仓库或 moox-bundle 产物包内时，才检查该根目录下的 bin/moox-cli（严禁在独立解压目录如 ~/.claude/skills/moox 下越界执行上层 ~/bin/moox-cli）；
+#   3. 仅当脚本位于真实的 MooX 源码仓库或 moox-bundle 产物包内时，才检查该根目录下的 bin/moox-cli（严禁在独立解压的 Skill 目录下越界执行上层 ~/bin/moox-cli）；
 #   4. 仅在源码仓库且未找到支持 factor local 的 moox-cli 时回退 go build ./packages/factorexpr/cmd/factorexpr。
 set -euo pipefail
 
