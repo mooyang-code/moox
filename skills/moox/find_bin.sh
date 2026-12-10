@@ -19,7 +19,7 @@
 #   MOOX_CLI_BIN                 显式指定 moox-cli 路径（跳过自动探测）
 #   MOOX_CLI_VERSION             覆盖目标版本号 vX.Y.Z（默认依次读 ./moox-bundle.json、$SKILL_DIR/VERSION）
 #   MOOX_CLI_NO_DOWNLOAD=1       禁止自动联网下载（离线/脚本模式）
-#   MOOX_CLI_DOWNLOAD_SOURCE     下载源策略：cnb（默认，优先 CNB 失败回退 GitHub）、github（优先 GitHub 失败回退 CNB）或 auto（测速选快源）
+#   MOOX_CLI_DOWNLOAD_SOURCE     下载源策略：cnb（默认，CNB 下载失败才用 GitHub）或 github（先 GitHub 后 CNB）
 #   MOOX_CLI_DOWNLOAD_BASE_URL   自定义下载基准 URL（镜像或测试用，末尾无斜杠）
 
 # 判断运行模式：必须被 source，除非显式传入 --print。
@@ -58,17 +58,17 @@ _moox_cleanup() {
     _moox_archive_ext _moox_bin_name _moox_generic_name _moox_version _moox_ver_err \
     _moox_cache_root _moox_cache_bin _moox_found _moox_cand _moox_path_bin \
     _moox_dest _moox_dest_dir _moox_probe _moox_tmp_dir _moox_archive_name \
-    _moox_url_github _moox_url_cnb _moox_src _moox_g_ms _moox_c_ms \
+    _moox_url_github _moox_url_cnb \
     _moox_base1 _moox_base2 _moox_base _moox_downloaded _moox_expected_sha _moox_actual_sha \
     _moox_extracted _moox_extract_ok _moox_dir \
     _mb_file _mb_os _mb_arch _mb_hex _mb_mach _mb_nfat _mb_idx _mb_off _mb_end _mb_cpu _mb_want \
     _mv _mver_file _mver_target _mver_rec _mver_out _mver_bin \
-    _mr_host _mr_ms _mr_raw _mf_url _mf_out _mf_local 2>/dev/null || true
+    _mf_url _mf_out _mf_local 2>/dev/null || true
   unset -f \
     _moox_cleanup _moox_abort _moox_first_line_trimmed _moox_linux_long_bit _moox_linux_cpuinfo_aarch64 \
     _moox_bin_matches_platform _moox_is_valid_semver _moox_read_version \
     _moox_bin_matches_version _moox_dir_writable _moox_sha256_file \
-    _moox_rtt_ms _moox_fetch_url _moox_download_cli 2>/dev/null || true
+    _moox_fetch_url _moox_download_cli 2>/dev/null || true
 }
 
 _moox_abort() {
@@ -462,17 +462,6 @@ _moox_sha256_file() {
   fi
 }
 
-_moox_rtt_ms() {
-  _mr_host="$1"
-  _mr_ms=""
-  if command -v curl >/dev/null 2>&1; then
-    if _mr_raw="$(LC_ALL=C curl -fsS -o /dev/null --max-time 4 -w '%{time_appconnect}' "https://${_mr_host}" 2>/dev/null)"; then
-      _mr_ms="$(printf '%s' "$_mr_raw" | LC_ALL=C awk '$1 > 0 {printf "%.1f", $1 * 1000}')"
-    fi
-  fi
-  printf '%s' "$_mr_ms"
-}
-
 _moox_fetch_url() {
   _mf_url="$1"
   _mf_out="$2"
@@ -540,27 +529,9 @@ _moox_download_cli() {
   elif [ "${MOOX_CLI_DOWNLOAD_SOURCE:-}" = "github" ]; then
     _moox_base1="$_moox_url_github"
     _moox_base2="$_moox_url_cnb"
-  elif [ "${MOOX_CLI_DOWNLOAD_SOURCE:-}" = "auto" ]; then
-    _moox_g_ms="$(_moox_rtt_ms github.com)"
-    _moox_c_ms="$(_moox_rtt_ms cnb.cool)"
-    _moox_src="cnb"
-    if [ -z "$_moox_c_ms" ] && [ -n "$_moox_g_ms" ]; then
-      _moox_src="github"
-    elif [ -n "$_moox_g_ms" ] && [ -n "$_moox_c_ms" ]; then
-      if LC_ALL=C awk -v g="$_moox_g_ms" -v c="$_moox_c_ms" 'BEGIN{exit !((g+0) < (c+0))}' 2>/dev/null; then
-        _moox_src="github"
-      fi
-    fi
-    if [ "$_moox_src" = "github" ]; then
-      _moox_base1="$_moox_url_github"
-      _moox_base2="$_moox_url_cnb"
-    else
-      _moox_base1="$_moox_url_cnb"
-      _moox_base2="$_moox_url_github"
-    fi
   else
     rm -rf "$_moox_tmp_dir"
-    echo "❌ MOOX_CLI_DOWNLOAD_SOURCE 取值无效（仅支持 cnb / github / auto）：${MOOX_CLI_DOWNLOAD_SOURCE}" >&2
+    echo "❌ MOOX_CLI_DOWNLOAD_SOURCE 取值无效（仅支持 cnb / github）：${MOOX_CLI_DOWNLOAD_SOURCE}" >&2
     return 1
   fi
 

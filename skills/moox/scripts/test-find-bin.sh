@@ -209,19 +209,17 @@ dl_mac="$(cd "${WORK}" && IFS=$'\n\t' PATH="/usr/bin:/bin" MOOX_UNAME_S=Darwin M
 [[ "${dl_mac}" == "$(cd "${DL_SKILL}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "自动下载落盘路径不符：${dl_mac}"
 [[ "$(tr -d '[:space:]' < "${DL_SKILL}/bin/moox-cli-darwin-arm64.version")" == "v9.9.9" ]] || fail "升级下载后 .version 应更新为 v9.9.9"
 
-# 6b. 默认下载源优先 CNB（无需 RTT 测速直连 cnb.cool）+ CNB 失败自动回退 GitHub + 显式 github 失败回退 CNB（zsh NO_SH_WORD_SPLIT + fr_FR.UTF-8）
+# 6b. 默认下载源优先 CNB+ CNB 失败自动回退 GitHub + 显式 github 失败回退 CNB（zsh NO_SH_WORD_SPLIT + fr_FR.UTF-8）
 MOCK_BIN="${WORK}/mock-bin"
 CURL_LOG="${WORK}/curl-calls.log"
 mkdir -p "${MOCK_BIN}"
 cat > "${MOCK_BIN}/curl" <<EOF
 #!/usr/bin/env bash
 out=""
-write_fmt=""
 url=""
 while [[ \$# -gt 0 ]]; do
   case "\$1" in
     -o) out="\$2"; shift 2 ;;
-    -w) write_fmt="\$2"; shift 2 ;;
     --max-time|--connect-timeout|--retry|--retry-delay) shift 2 ;;
     -*) shift ;;
     *) url="\$1"; shift ;;
@@ -229,13 +227,7 @@ while [[ \$# -gt 0 ]]; do
 done
 # 若未拆词导致 URL 含空格，直接返回失败
 [[ "\$url" != *" "* ]] || exit 22
-printf '%s|%s\n' "\${write_fmt:-GET}" "\$url" >> "${CURL_LOG}"
-if [[ -n "\$write_fmt" ]]; then
-  case "\$url" in
-    *github.com*) printf "0.020000" ; exit 0 ;;
-    *cnb.cool*)   printf "0.200000" ; exit 0 ;;
-  esac
-fi
+printf 'GET|%s\n' "\$url" >> "${CURL_LOG}"
 case "\$url" in
   https://cnb.cool/*)
     [[ "\${MOCK_CNB_FAIL:-0}" != "1" ]] || exit 22
@@ -261,7 +253,7 @@ exit 22
 EOF
 chmod +x "${MOCK_BIN}/curl"
 
-# 6b-1: 未设置 MOOX_CLI_DOWNLOAD_SOURCE 时默认直接走 CNB（即便 github 全部挂掉也一次成功，且不发起 RTT 测速请求）
+# 6b-1: 未设置 MOOX_CLI_DOWNLOAD_SOURCE 时默认直接走 CNB（即便 github 全部挂掉也一次成功）
 CNB_DEFAULT_SKILL="${WORK}/cnb-default-skill"
 mkdir -p "${CNB_DEFAULT_SKILL}"
 cp "${SKILL_SRC}/find_bin.sh" "${CNB_DEFAULT_SKILL}/find_bin.sh"
