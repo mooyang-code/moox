@@ -80,12 +80,15 @@ echo "下载源: $SRC"
    $env:WSL_UTF8 = 1
    wsl.exe -l -v
    ```
-2. 没有 WSL 或没有 Ubuntu 发行版时，先告诉用户会弹出管理员授权窗口、可能要重启，用户同意后运行：
+   以输出为准：已有 `VERSION` 为 2 的发行版（`Ubuntu`、`Ubuntu-24.04`、`Debian` 等）就直接用它，跳到第 3 步。
+2. 列表为空或 `wsl.exe` 执行失败时，先告诉用户会弹出管理员授权窗口、可能要重启，用户同意后运行：
    ```powershell
-   Start-Process wsl.exe -ArgumentList '--install','-d','Ubuntu' -Verb RunAs
+   $p = Start-Process wsl.exe -ArgumentList '--install','-d','Ubuntu' -Verb RunAs -Wait -PassThru
+   $p.ExitCode
+   wsl.exe -l -v
    ```
-   然后请用户按提示重启，打开一次 Ubuntu 设好用户名和密码，再回来让 Agent 继续。
-3. 之后用 `wsl.exe -d Ubuntu -- bash -lc '<命令>'` 在 WSL 里执行。命令较长或引号复杂时，写成 LF 换行的脚本文件，再用 `bash /mnt/c/...` 运行。
+   用户在授权窗口点了“否”会报“操作已被用户取消”，这时停下来，不要重试。需要重启时请用户重启，打开一次 Ubuntu 设好用户名和密码，再回来让 Agent 继续。
+3. 之后在 WSL 里执行命令：把命令写成 LF 换行的脚本文件，用 `wsl.exe -d <发行版名> -- bash /mnt/c/<脚本路径>` 运行（直接在命令行里传带引号的命令，PowerShell 可能吞掉引号）。每次调用都是新的 shell，脚本开头要重新 `source "$HOME/moox-skills/moox/find_bin.sh"`（首次安装 Skill 时除外）。
 4. 在 WSL 里按 [`cli-bootstrap.md`](cli-bootstrap.md) 的“macOS / Linux / WSL”一节安装 Skill 和 CLI（`SKILLS_DIR` 用 `"$HOME/moox-skills"`），再按本文往下做。`moox.toml`、`moox.secrets.toml` 和 SSH 密钥都放在 WSL 的主目录里。`config init` 打开的本机页面，把地址发给用户在 Windows 浏览器里填写。
 
 其他情况：
