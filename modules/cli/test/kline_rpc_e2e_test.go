@@ -262,6 +262,12 @@ func (process *gatewayHelperProcess) stop(timeout time.Duration) (killed bool) {
 		return false
 	default:
 	}
+	// Windows 不支持向子进程发 SIGTERM，直接结束，不算异常。
+	if runtime.GOOS == "windows" {
+		_ = process.command.Process.Kill()
+		<-process.waitDone
+		return false
+	}
 	_ = process.command.Process.Signal(syscall.SIGTERM)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
