@@ -67,6 +67,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
   "$MOOX_CLI" setup status
   ```
   详细查找顺序、跨平台魔数防错、离线模式与封装函数见 [`references/cli-bootstrap.md`](references/cli-bootstrap.md)。
+- **自动更新**：独立安装的 Skill 加载 `find_bin` 时会检查 CNB 上的最新正式版（远端版本号在本机缓存 3 小时），有新版就更新自身和 `moox-cli`。看到“已自动更新”的提示后，重新读取本文件和相关 references 再继续；服务器上部署的版本不会跟着升级。
 - **Windows 上安装、部署、升级或卸载**：直接用 Windows 版 `moox-cli`，不要让用户安装 WSL 或 Ubuntu，见 [`references/install.md`](references/install.md) 的“Windows 用户”一节。
 - **全局配置与自动产物包缓存（无需固定工作目录）**：各参考文档中简写的 `./bin/moox-cli …` 在跨平台/独立安装的 Skill 环境下统一替换为 `"$MOOX_CLI" …`。`config init` 默认把 `moox.toml` 与加密 `moox.secrets.toml` 写入 `~/.config/moox/`，所有命令在任意工作目录下默认按 `--file > $MOOX_CONFIG > ./moox.toml > ~/.config/moox/moox.toml` 自动查找（源码仓或解压的 `moox-<版本>/` 目录下仍优先读 `./moox.toml`）。
 - **只装 `moox-skill` 即可完成首次部署与升级**：执行 `setup install`、`setup deploy`、`setup init`、`setup start-space` 或 `collector function upload` 时，若当前目录既不是源码仓也没有 `moox-bundle.json`，正式版 `moox-cli` 会自动从 CNB/GitHub 下载并按 `SHA256SUMS` 校验同版本的 `moox-bundle_<版本>_linux_amd64.tar.gz`，原子缓存到系统缓存目录（macOS `~/Library/Caches/moox/bundles/<版本>`、Linux `~/.cache/moox/bundles/<版本>`），再由目标主机按清单并行下载 linux/amd64 组件包，全程不需要手动下载/解压 `moox-bundle`，也不需要 git、Go、Docker 或 Node；因子表达式离线校验与试算已内置在 `moox-cli factor local` 中。
