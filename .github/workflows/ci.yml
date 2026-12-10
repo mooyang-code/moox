@@ -216,6 +216,33 @@ jobs:
           go build -o ./moox-cli-win-check.exe ./modules/cli/cmd/moox-cli
           rm -f ./moox-cli-win-check.exe
           go test -count=1 ./modules/cli/...
+      - name: Run find_bin.ps1 on Windows PowerShell
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $work = Join-Path $env:RUNNER_TEMP "find-bin"
+          $mirror = Join-Path $work "mirror"
+          $skill = Join-Path $work "skill"
+          New-Item -ItemType Directory -Force -Path $mirror, $skill | Out-Null
+          $exe = Join-Path $work "moox-cli.exe"
+          go build -o $exe ./modules/cli/cmd/moox-cli
+          if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+          $name = "moox-cli_v9.9.9_windows_amd64.zip"
+          Compress-Archive -LiteralPath $exe -DestinationPath (Join-Path $mirror $name)
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $mirror $name)).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath (Join-Path $mirror "SHA256SUMS") -Value "$hash  $name" -Encoding ASCII
+          Copy-Item -LiteralPath "skills/moox/find_bin.ps1" -Destination $skill
+          Set-Content -LiteralPath (Join-Path $skill "VERSION") -Value "v9.9.9" -Encoding ASCII
+          $env:MOOX_CLI_DOWNLOAD_BASE_URL = ([System.Uri]$mirror).AbsoluteUri
+          Set-Location -LiteralPath $work
+          Remove-Item -LiteralPath $exe
+          # 第二次加载覆盖“环境变量已存在时再清空”的路径
+          foreach ($round in 1, 2) {
+            . (Join-Path $skill "find_bin.ps1")
+            if ($env:MOOX_CLI -notlike "*moox-cli-windows-amd64.exe") { throw "round ${round}: MOOX_CLI=$env:MOOX_CLI" }
+            & $env:MOOX_CLI --version
+            if ($LASTEXITCODE -ne 0) { throw "round ${round}: moox-cli --version failed" }
+          }
 
   verify-trusted:
     if: github.event_name != 'pull_request'

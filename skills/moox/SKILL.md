@@ -29,7 +29,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | 用户想做什么 | 读这个 |
 | --- | --- |
 | 从 CNB 下载安装轻量独立 `moox-skill` 包，或多平台自动选择/按需从 CNB 自举下载当前系统与架构的 `moox-cli`（macOS / Linux / WSL / Windows、`find_bin.sh` / `find_bin.ps1`） | [`references/cli-bootstrap.md`](references/cli-bootstrap.md) |
-| 第一次安装、部署、初始化，覆盖更新或卸载已装好的系统，或者在新电脑上接管已经装好的机器（下载产物，不用编译；一开始先测 GitHub 与 CNB 的网络，选更快的下载源） | [`references/install.md`](references/install.md) |
+| 第一次安装、部署、初始化，覆盖更新或卸载已装好的系统，或者在新电脑上接管已经装好的机器（下载产物，不用编译；下载默认走 CNB） | [`references/install.md`](references/install.md) |
 | 读取、修改、删除 `moox.toml` 与加密 `moox.secrets.toml`，查配置变更对应重部署主机 | [`references/config-access.md`](references/config-access.md) |
 | 了解各模块职责、日常管理命令速查 | [`references/modules.md`](references/modules.md) |
 | 全部 `moox-cli` 命令一览（含低频命令，每个命令一行） | [`references/command-index.md`](references/command-index.md) |

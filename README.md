@@ -72,7 +72,7 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
 **第一步：安装 `moox-skill`**（发给 Agent 一句话即可）
 
 ```text
-请从 https://cnb.cool/mooyang-code/moox/-/releases （海外网络用 https://github.com/mooyang-code/moox/releases ）下载最新版本的 moox-skill_<版本>.tar.gz（Windows 为 .zip）与 SHA256SUMS，校验后解压到你自己的 Skills 目录下（目录名 moox）。
+请从 https://cnb.cool/mooyang-code/moox/-/releases （CNB 下载失败时用 https://github.com/mooyang-code/moox/releases ）下载最新版本的 moox-skill_<版本>.tar.gz（Windows 为 .zip）与 SHA256SUMS，校验后解压到你自己的 Skills 目录下（目录名 moox）。
 ```
 
 **第二步：通过 `moox` skill 部署 MooX 系统**
