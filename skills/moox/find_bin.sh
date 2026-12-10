@@ -336,7 +336,8 @@ _moox_apply_update() {
   mv -f "${_mu_tmp}/moox/VERSION" "${SKILL_DIR}/VERSION"
 }
 
-# 每小时最多检查一次；检查或更新失败都不影响本次加载。
+# 远端最新版本号缓存在 bin/.latest-version（首行查询时间，次行版本号），3 小时内不再查询远端。
+# 检查或更新失败都不影响本次加载。
 _moox_skill_update() {
   [ -f "${SKILL_DIR}/RELEASE_PACKAGE" ] || return 0
   [ "${MOOX_SKILL_AUTO_UPDATE:-1}" != "0" ] || return 0
@@ -347,11 +348,11 @@ _moox_skill_update() {
   _mu_old="$(_moox_first_line_trimmed "${SKILL_DIR}/VERSION")"
   _moox_is_valid_semver "$_mu_old" || return 0
   _moox_dir_writable "${SKILL_DIR}/bin" || return 0
-  _mu_stamp="${SKILL_DIR}/bin/.update-check"
+  _mu_stamp="${SKILL_DIR}/bin/.latest-version"
   _mu_now="$(date +%s)"
   _mu_last="$(_moox_first_line_trimmed "$_mu_stamp")"
   case "$_mu_last" in ''|*[!0-9]*) _mu_last=0 ;; esac
-  [ $((_mu_now - _mu_last)) -ge 3600 ] || return 0
+  [ $((_mu_now - _mu_last)) -ge 10800 ] || return 0
   printf '%s\n' "$_mu_now" > "$_mu_stamp" 2>/dev/null || return 0
 
   _mu_base="${MOOX_SKILL_UPDATE_BASE_URL:-https://cnb.cool/mooyang-code/moox/-/releases}"
@@ -362,6 +363,7 @@ _moox_skill_update() {
   if _moox_update_fetch "${_mu_base}/latest/download/SHA256SUMS" "${_mu_tmp}/SHA256SUMS" 5; then
     _mu_new="$(LC_ALL=C awk '{sub(/\r$/, ""); n = $2; sub(/^\*/, "", n); if (n ~ /^moox-skill_v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz$/) {sub(/^moox-skill_/, "", n); sub(/\.tar\.gz$/, "", n); print n; exit}}' "${_mu_tmp}/SHA256SUMS")"
   fi
+  [ -z "$_mu_new" ] || printf '%s\n%s\n' "$_mu_now" "$_mu_new" > "$_mu_stamp" 2>/dev/null || true
   if [ -n "$_mu_new" ] && _moox_version_newer "$_mu_new" "$_mu_old"; then
     if _moox_apply_update "$_mu_new"; then
       echo "✓ moox skill 已从 ${_mu_old} 自动更新到 ${_mu_new}。SKILL.md 和 references 可能有变化，请重新读取后再继续。" >&2

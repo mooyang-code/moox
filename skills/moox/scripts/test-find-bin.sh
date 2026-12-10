@@ -567,6 +567,7 @@ for upd_shell in bash zsh; do
   [[ -x "${skill}/find_bin.sh" ]] || fail "${upd_shell} 自动更新后 find_bin.sh 丢了可执行权限"
   [[ -z "$(find "${skill}/bin" -name '.update.*')" ]] || fail "${upd_shell} 自动更新残留临时目录"
   grep -q '自动更新到 v9.9.9' "${WORK}/upd.log" || fail "${upd_shell} 自动更新没有提示"
+  [[ "$(sed -n 2p "${skill}/bin/.latest-version")" == "v9.9.9" ]] || fail "${upd_shell} 未缓存远端版本号"
 done
 
 # --print 模式（边执行边读脚本）下更新自身，标准输出仍只有路径
@@ -587,11 +588,16 @@ expect_no_update "禁止下载" "$(install_old_skill offline)" MOOX_CLI_NO_DOWNL
 skill="$(install_old_skill unmarked)"
 rm "${skill}/RELEASE_PACKAGE"
 expect_no_update "非发布包" "${skill}"
-[[ ! -e "${skill}/bin/.update-check" ]] || fail "非发布包不应检查更新"
+[[ ! -e "${skill}/bin/.latest-version" ]] || fail "非发布包不应检查更新"
 skill="$(install_old_skill throttled)"
 mkdir -p "${skill}/bin"
-date +%s > "${skill}/bin/.update-check"
-expect_no_update "一小时内已检查过" "${skill}"
+printf '%s\nv9.9.8\n' "$(($(date +%s) - 10700))" > "${skill}/bin/.latest-version"
+expect_no_update "版本号缓存未过期" "${skill}"
+skill="$(install_old_skill expired)"
+mkdir -p "${skill}/bin"
+printf '%s\nv9.9.8\n' "$(($(date +%s) - 10900))" > "${skill}/bin/.latest-version"
+load_skill bash "${skill}" >/dev/null || fail "缓存过期后加载失败"
+[[ "$(cat "${skill}/VERSION")" == "v9.9.9" ]] || fail "缓存超过 3 小时应重新查询并更新"
 expect_no_update "更新地址不通" "$(install_old_skill unreachable)" MOOX_SKILL_UPDATE_BASE_URL="file://${WORK}/no-such-dir"
 
 # 校验和不符时沿用旧版

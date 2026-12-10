@@ -176,7 +176,7 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
         }
     }
 
-    # 独立安装的 Skill 自动更新（只对带 RELEASE_PACKAGE 标记的发布包生效）；每小时最多检查一次，失败不影响本次加载
+    # 独立安装的 Skill 自动更新（只对带 RELEASE_PACKAGE 标记的发布包生效）；远端最新版本号缓存 3 小时，失败不影响本次加载
     function Update-MooxSkill {
         if (-not (Test-Path -LiteralPath (Join-Path $SkillDir "RELEASE_PACKAGE") -PathType Leaf)) { return }
         if ($env:MOOX_SKILL_AUTO_UPDATE -eq "0" -or $env:MOOX_CLI_NO_DOWNLOAD -eq "1") { return }
@@ -193,13 +193,13 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
             if (-not (Test-MooxSemver $old)) { return }
             $binDir = Join-Path $SkillDir "bin"
             if (-not (Test-MooxDirectoryWritable $binDir)) { return }
-            $stamp = Join-Path $binDir ".update-check"
+            $stamp = Join-Path $binDir ".latest-version"
             $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
             $last = [int64]0
             if (Test-Path -LiteralPath $stamp -PathType Leaf) {
                 [void][int64]::TryParse(([string](Get-Content -LiteralPath $stamp -TotalCount 1)).Trim(), [ref]$last)
             }
-            if (($now - $last) -lt 3600) { return }
+            if (($now - $last) -lt 10800) { return }
             Set-Content -LiteralPath $stamp -Value $now -Encoding ASCII
 
             $base = if ($env:MOOX_SKILL_UPDATE_BASE_URL) { $env:MOOX_SKILL_UPDATE_BASE_URL.TrimEnd("/") } else { "https://cnb.cool/mooyang-code/moox/-/releases" }
@@ -215,7 +215,9 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
                     break
                 }
             }
-            if (-not $new -or [version]$new.Substring(1) -le [version]$old.Substring(1)) { return }
+            if (-not $new) { return }
+            Set-Content -LiteralPath $stamp -Value @($now, $new) -Encoding ASCII
+            if ([version]$new.Substring(1) -le [version]$old.Substring(1)) { return }
 
             $zip = Join-Path $tmp "moox-skill_$new.zip"
             Get-MooxUpdateFile "$base/download/$new/moox-skill_$new.zip" $zip 60
