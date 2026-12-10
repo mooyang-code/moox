@@ -14,7 +14,7 @@ CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`，GitHub Releases
 ### macOS / Linux / WSL 一键从 CNB 安装独立 Skill 并完成 CLI 自举
 
 ```bash
-VER=v0.0.10
+VER=v0.0.11
 (
   set -euo pipefail
   CNB="https://cnb.cool/mooyang-code/moox/-/releases/download/${VER}"
@@ -48,7 +48,7 @@ VER=v0.0.10
 ### Windows PowerShell 从 CNB 安装独立 Skill（仅只读命令）
 
 ```powershell
-$Ver = "v0.0.10"
+$Ver = "v0.0.11"
 & {
   param([string]$TargetVer)
   $ErrorActionPreference = "Stop"
