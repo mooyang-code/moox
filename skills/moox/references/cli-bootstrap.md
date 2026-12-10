@@ -6,17 +6,23 @@ MooX Skill 需要同时运行在 macOS（Apple Silicon / Intel）、Linux（x86_
 
 CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`，GitHub Releases 同步托管）同时存放两类互补产物：
 
-- **轻量独立 Skill 包** `moox-skill_<VER>.tar.gz` / `moox-skill_<VER>.zip`：跨平台纯文档与自举脚本包（顶层目录为 `moox/`，**不含任何编译二进制或私密配置**），可直接解压到 `~/.claude/skills/`、`~/.codex/skills/` 等 Agent 技能目录；
+- **轻量独立 Skill 包** `moox-skill_<VER>.tar.gz` / `moox-skill_<VER>.zip`：跨平台纯文档与自举脚本包（顶层目录为 `moox/`，**不含任何编译二进制或私密配置**），解压到所用 Agent 的 Skills 目录即可（各 Agent 路径不同，见下文）；
 - **多平台命令行二进制包** `moox-cli_<VER>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）：首次加载 `moox/find_bin.sh`（或 `moox\find_bin.ps1`）时，自举脚本会**默认优先从 CNB** 自动下载当前宿主平台匹配的 `moox-cli` 并强制校验 `SHA256SUMS`（CNB 不可达时自动回退 GitHub）。
 
 > **一套独立 Skill 包覆盖全生命周期**：安装轻量 `moox-skill_<VER>` 包后，不仅能直接做日常集群管理、行情/因子/日志查询、因子与策略离线编写试算（`factor local`）和新电脑接管，**首次安装部署与版本升级也无需手动下载解压 `moox-bundle`**：`config init` 默认把配置保存在本机全局 `~/.config/moox/`，所有 CLI 命令在任意目录下自动查找配置；执行 `setup install` / `setup deploy` / `setup init` / `setup start-space` 时，正式版 `moox-cli` 会按版本号自动从 CNB/GitHub 拉取并校验同版本 `moox-bundle_<VER>_linux_amd64.tar.gz` 缓存至系统缓存目录（仅在完全离线环境或维护者从源码部署时才需要显式传 `--source-dir`，见 [`install.md`](install.md)）。
+
+### 先确定 Skills 目录
+
+下面两段安装脚本都要先填 Skills 目录（绝对路径），Skill 会装到它下面的 `moox/`。各 Agent 的目录不一样，**没有默认值**：由 Agent 执行时填它自己加载 Skill 的目录，不确定就问用户。例如 Claude Code 是 `~/.claude/skills`，Codex 是 `~/.codex/skills`。手工安装且不给 Agent 使用时（比如只在 WSL 里跑命令），填任意目录即可。
 
 ### macOS / Linux / WSL 一键从 CNB 安装独立 Skill 并完成 CLI 自举
 
 ```bash
 VER=v0.0.11
+SKILLS_DIR=""   # 必填：当前 Agent 的 Skills 目录（绝对路径，可用 "$HOME/..."）
 (
   set -euo pipefail
+  case "${SKILLS_DIR}" in /*) ;; *) echo "请先把 SKILLS_DIR 设为当前 Agent 的 Skills 目录（绝对路径）" >&2; exit 1 ;; esac
   CNB="https://cnb.cool/mooyang-code/moox/-/releases/download/${VER}"
   GITHUB="https://github.com/mooyang-code/moox/releases/download/${VER}"
   ARCHIVE="moox-skill_${VER}.tar.gz"
@@ -34,24 +40,28 @@ VER=v0.0.11
     ACTUAL="$(LC_ALL=C sha256sum "${TMP_SKILL}/${ARCHIVE}" | LC_ALL=C awk '{print tolower($1)}')"
   fi
   [ "${ACTUAL}" = "${EXPECTED}" ] || { echo "${ARCHIVE} SHA-256 校验失败" >&2; exit 1; }
-  mkdir -p "${TMP_SKILL}/unpack" ~/.claude/skills
+  mkdir -p "${TMP_SKILL}/unpack" "${SKILLS_DIR}"
   tar -xzf "${TMP_SKILL}/${ARCHIVE}" -C "${TMP_SKILL}/unpack"
   [ -f "${TMP_SKILL}/unpack/moox/find_bin.sh" ] || { echo "安装包结构异常" >&2; exit 1; }
-  STAGE_DEST="$HOME/.claude/skills/.moox-stage.$$"
+  STAGE_DEST="${SKILLS_DIR}/.moox-stage.$$"
   rm -rf "${STAGE_DEST}"
   cp -R "${TMP_SKILL}/unpack/moox" "${STAGE_DEST}"
-  rm -rf ~/.claude/skills/moox
-  mv "${STAGE_DEST}" ~/.claude/skills/moox
-) && source ~/.claude/skills/moox/find_bin.sh && "$MOOX_CLI" --version
+  rm -rf "${SKILLS_DIR}/moox"
+  mv "${STAGE_DEST}" "${SKILLS_DIR}/moox"
+) && source "${SKILLS_DIR}/moox/find_bin.sh" && "$MOOX_CLI" --version
 ```
 
 ### Windows PowerShell 从 CNB 安装独立 Skill（仅只读命令）
 
 ```powershell
 $Ver = "v0.0.11"
+$SkillsDir = ""   # 必填：当前 Agent 的 Skills 目录（绝对路径）
 & {
-  param([string]$TargetVer)
+  param([string]$TargetVer, [string]$SkillsRoot)
   $ErrorActionPreference = "Stop"
+  if (-not $SkillsRoot -or -not [System.IO.Path]::IsPathRooted($SkillsRoot)) {
+    throw "请先把 `$SkillsDir 设为当前 Agent 的 Skills 目录（绝对路径）"
+  }
   $ProgressPreference = "SilentlyContinue"
   try { [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12 } catch {}
   $Archive = "moox-skill_$TargetVer.zip"
@@ -88,7 +98,6 @@ $Ver = "v0.0.11"
     Expand-Archive -LiteralPath $ZipPath -DestinationPath $UnpackDir -Force
     $StagedSkill = Join-Path $UnpackDir "moox"
     if (-not (Test-Path -LiteralPath (Join-Path $StagedSkill "find_bin.ps1") -PathType Leaf)) { throw "安装包结构异常" }
-    $SkillsRoot = Join-Path $HOME ".claude\skills"
     New-Item -ItemType Directory -Force -Path $SkillsRoot | Out-Null
     $DestSkill = Join-Path $SkillsRoot "moox"
     # 先在目标同盘符目录内暂存拷贝（免疫 %TEMP% 与 $HOME 跨盘符），再安全摘除旧软链/Junction 或旧目录后原子切换
@@ -114,7 +123,7 @@ $Ver = "v0.0.11"
   } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $Tmp
   }
-} $Ver
+} $Ver $SkillsDir
 ```
 
 ## 1. 支持的平台矩阵
