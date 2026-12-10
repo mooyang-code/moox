@@ -531,4 +531,80 @@ e2e_cli="$(cd "${EMPTY_USER_CWD}" && env -u MOOX_CLI_DOWNLOAD_SOURCE -u MOOX_CLI
   bash -c 'source "$1" 2>/dev/null && printf "%s" "$MOOX_CLI"' _ "${AGENT_SKILLS_DIR}/moox/find_bin.sh")"
 [[ "${e2e_cli}" == "$(cd "${AGENT_SKILLS_DIR}/moox" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "独立 Skill 包解压后首次从 CNB 自举 CLI 失败：${e2e_cli}"
 
+# 10. 独立 Skill 自动更新：只对发布包生效，限频，失败不影响加载
+UPD_MIRROR="${WORK}/update-mirror"
+mkdir -p "${UPD_MIRROR}/latest/download" "${UPD_MIRROR}/download/v9.9.9"
+cp "${PACK_OUT}/moox-skill_v9.9.9.tar.gz" "${UPD_MIRROR}/download/v9.9.9/"
+printf '%s  moox-skill_v9.9.9.tar.gz\n' "$(sha256_of "${PACK_OUT}/moox-skill_v9.9.9.tar.gz")" > "${UPD_MIRROR}/latest/download/SHA256SUMS"
+bash "${ROOT}/scripts/release/pack-skill.sh" v9.9.8 "${WORK}/packed-old" "${SKILL_SRC}"
+
+# 解压一份旧版发布包；$1 是安装目录名
+install_old_skill() {
+  rm -rf "${WORK}/upd-$1"
+  mkdir -p "${WORK}/upd-$1"
+  tar -xzf "${WORK}/packed-old/moox-skill_v9.9.8.tar.gz" -C "${WORK}/upd-$1"
+  printf '%s' "${WORK}/upd-$1/moox"
+}
+
+# 用指定 shell 加载；其余参数是附加环境变量
+load_skill() {
+  local shell="$1" skill="$2"; shift 2
+  (cd "${EMPTY_USER_CWD}" && env -u MOOX_CLI_DOWNLOAD_SOURCE \
+    MOOX_SKILL_UPDATE_BASE_URL="file://${UPD_MIRROR}" MOOX_CLI_DOWNLOAD_BASE_URL="file://${MIRROR}" \
+    MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 "$@" \
+    "${shell}" -c 'source "$1" && printf "%s|%s" "$(cat "$SKILL_DIR/VERSION")" "$MOOX_CLI"' _ "${skill}/find_bin.sh" 2>"${WORK}/upd.log")
+}
+
+for upd_shell in bash zsh; do
+  command -v "${upd_shell}" >/dev/null 2>&1 || continue
+  skill="$(install_old_skill "newer-${upd_shell}")"
+  mkdir -p "${skill}/bin"
+  printf 'keep\n' > "${skill}/bin/keep-me"
+  out="$(load_skill "${upd_shell}" "${skill}")" || fail "${upd_shell} 自动更新时加载失败：$(cat "${WORK}/upd.log")"
+  [[ "${out}" == "v9.9.9|$(cd "${skill}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "${upd_shell} 自动更新结果不符：${out}"
+  grep -q '^VER=v9.9.9$' "${skill}/references/install.md" || fail "${upd_shell} 自动更新未替换 references"
+  [[ -f "${skill}/bin/keep-me" ]] || fail "${upd_shell} 自动更新动了 bin/"
+  [[ -x "${skill}/find_bin.sh" ]] || fail "${upd_shell} 自动更新后 find_bin.sh 丢了可执行权限"
+  [[ -z "$(find "${skill}/bin" -name '.update.*')" ]] || fail "${upd_shell} 自动更新残留临时目录"
+  grep -q '自动更新到 v9.9.9' "${WORK}/upd.log" || fail "${upd_shell} 自动更新没有提示"
+done
+
+# --print 模式（边执行边读脚本）下更新自身，标准输出仍只有路径
+skill="$(install_old_skill print)"
+out="$(cd "${EMPTY_USER_CWD}" && MOOX_SKILL_UPDATE_BASE_URL="file://${UPD_MIRROR}" MOOX_CLI_DOWNLOAD_BASE_URL="file://${MIRROR}" \
+  MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 bash "${skill}/find_bin.sh" --print 2>/dev/null)"
+[[ "${out}" == "$(cd "${skill}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "--print 模式自动更新输出不符：${out}"
+
+# 不应更新的场景
+expect_no_update() {
+  local why="$1" skill="$2"; shift 2
+  load_skill bash "${skill}" "$@" >/dev/null || true
+  [[ "$(cat "${skill}/VERSION")" == "v9.9.8" ]] || fail "${why} 时不应更新"
+}
+expect_no_update "关闭开关" "$(install_old_skill off)" MOOX_SKILL_AUTO_UPDATE=0
+expect_no_update "指定版本" "$(install_old_skill pinned)" MOOX_CLI_VERSION=v9.9.9
+expect_no_update "禁止下载" "$(install_old_skill offline)" MOOX_CLI_NO_DOWNLOAD=1
+skill="$(install_old_skill unmarked)"
+rm "${skill}/RELEASE_PACKAGE"
+expect_no_update "非发布包" "${skill}"
+[[ ! -e "${skill}/bin/.update-check" ]] || fail "非发布包不应检查更新"
+skill="$(install_old_skill throttled)"
+mkdir -p "${skill}/bin"
+date +%s > "${skill}/bin/.update-check"
+expect_no_update "一小时内已检查过" "${skill}"
+expect_no_update "更新地址不通" "$(install_old_skill unreachable)" MOOX_SKILL_UPDATE_BASE_URL="file://${WORK}/no-such-dir"
+
+# 校验和不符时沿用旧版
+printf '%064d  moox-skill_v9.9.9.tar.gz\n' 0 > "${UPD_MIRROR}/latest/download/SHA256SUMS"
+expect_no_update "校验和不符" "$(install_old_skill badsum)"
+grep -q '自动更新到 v9.9.9 失败' "${WORK}/upd.log" || fail "校验和不符时应提示更新失败"
+
+# 远端不高于本地时不动任何文件
+printf '%s  moox-skill_v9.9.9.tar.gz\n' "$(sha256_of "${PACK_OUT}/moox-skill_v9.9.9.tar.gz")" > "${UPD_MIRROR}/latest/download/SHA256SUMS"
+skill="$(install_old_skill ahead)"
+printf 'v9.9.10\n' > "${skill}/VERSION"
+printf 'local\n' >> "${skill}/SKILL.md"
+load_skill bash "${skill}" >/dev/null || true
+[[ "$(cat "${skill}/VERSION")" == "v9.9.10" && "$(tail -n 1 "${skill}/SKILL.md")" == "local" ]] || fail "远端版本较低时不应更新"
+
 echo "PASS: skill multi-platform find_bin & standalone skill package contract"
