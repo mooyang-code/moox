@@ -71,19 +71,28 @@ echo "下载源: $SRC"
 - **启动哪个空间**：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`、港股用 `stockhk`、美股用 `stockus`（股票空间需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
 - **告警渠道**：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（不在配置文件里填，安装完成后直接到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。
 
-## Windows 用户：在 WSL 里安装和部署
+## Windows 用户：由 Agent 在 WSL 里安装和部署
 
-安装、部署、升级、卸载只能在 WSL 里运行。当前 Agent 跑在 Windows 原生环境（PowerShell、Git Bash，或 WorkBuddy 这类 Windows 客户端）时：
+安装、部署、升级、卸载只能在 WSL 里运行。Agent 跑在 Windows 原生环境时，**自己完成 WSL 的探测、安装和后续命令，不要让用户去找 PowerShell**。只有三件事交给用户：在管理员授权弹窗里点“是”、重启电脑、首次打开 Ubuntu 时设置用户名和密码（Agent 不代填密码）。
 
-- **不要在 Agent 里探测或调用 WSL**（`wsl.exe --status`、`wsl.exe -l -v` 等），不少客户端的沙箱会直接拒绝整条命令；也不要换一种 shell 重试。
-- 直接把下面的步骤发给用户，让用户自己执行，然后停下来：
-  1. 在 Windows 的 PowerShell 里运行 `wsl -l -v`。没有任何发行版时，用管理员身份运行 `wsl --install -d Ubuntu`，按提示重启。
-  2. 进入 Ubuntu，按 [`cli-bootstrap.md`](cli-bootstrap.md) 的“macOS / Linux / WSL”一节安装 Skill 和 CLI。
-  3. 在 WSL 里按本文往下做。`moox.toml`、`moox.secrets.toml` 和 SSH 密钥都放在 WSL 的主目录里，不要用 Windows 那一侧的。
-- 想让 AI 代为操作，要用直接运行在 WSL 里的 Agent。
-- 在 WSL 里运行 `setup trust-browser` 只会让 WSL 里的 Linux 信任证书。Windows 浏览器还要另外导入：从管理台登录页下载根证书，再在 PowerShell 里运行 `Import-Certificate -FilePath "<证书路径>" -CertStoreLocation Cert:\CurrentUser\Root`。
+1. 用 Agent 的 PowerShell 工具探测（不要从 Git Bash 里调 `wsl.exe`）：
+   ```powershell
+   $env:WSL_UTF8 = 1
+   wsl.exe -l -v
+   ```
+2. 没有 WSL 或没有 Ubuntu 发行版时，先告诉用户会弹出管理员授权窗口、可能要重启，用户同意后运行：
+   ```powershell
+   Start-Process wsl.exe -ArgumentList '--install','-d','Ubuntu' -Verb RunAs
+   ```
+   然后请用户按提示重启，打开一次 Ubuntu 设好用户名和密码，再回来让 Agent 继续。
+3. 之后用 `wsl.exe -d Ubuntu -- bash -lc '<命令>'` 在 WSL 里执行。命令较长或引号复杂时，写成 LF 换行的脚本文件，再用 `bash /mnt/c/...` 运行。
+4. 在 WSL 里按 [`cli-bootstrap.md`](cli-bootstrap.md) 的“macOS / Linux / WSL”一节安装 Skill 和 CLI（`SKILLS_DIR` 用 `"$HOME/moox-skills"`），再按本文往下做。`moox.toml`、`moox.secrets.toml` 和 SSH 密钥都放在 WSL 的主目录里。`config init` 打开的本机页面，把地址发给用户在 Windows 浏览器里填写。
 
-当前 Agent 本身就跑在 WSL 里时，按 Linux 处理。
+其他情况：
+
+- **命令被客户端的沙箱或安全策略拒绝**：不要改写命令或换一种 shell 重试。把被拒的命令告诉用户，让用户选：在客户端设置里放行后让 Agent 重试；改用直接运行在 WSL 里的 Agent；或自己在 PowerShell 里运行。
+- **浏览器证书**：WSL 里的 `setup trust-browser` 只让 WSL 里的 Linux 信任证书。请用户从管理台登录页下载根证书，双击安装到“受信任的根证书颁发机构”。
+- **Agent 本身就跑在 WSL 里**：按 Linux 处理。
 
 ## 1. 准备 `moox-cli`（推荐直接用 Skill 自举，离线时可手工下载产物包）
 
