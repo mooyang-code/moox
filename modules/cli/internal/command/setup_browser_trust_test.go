@@ -46,7 +46,9 @@ func writeCachedConsoleCA(t *testing.T, address string) string {
 }
 
 func TestSetupInitSummaryReportsBrowserTrustForInternalCA(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	snapshot := testSetupSnapshot(t)
 	control := snapshot.Manifest.ControlHost()
 	want := writeCachedConsoleCA(t, control.Address)
@@ -73,7 +75,9 @@ func TestTLSTrustFingerprintRejectsMissingOrInvalidFiles(t *testing.T) {
 }
 
 func TestSetupBrowserTrustWithoutTerminalPrintsManualCommand(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	refresh, terminal := refreshSetupConsoleCA, setupHasTerminal
 	t.Cleanup(func() { refreshSetupConsoleCA, setupHasTerminal = refresh, terminal })
 	refreshSetupConsoleCA = func(context.Context, *topology.Config) error { return nil }

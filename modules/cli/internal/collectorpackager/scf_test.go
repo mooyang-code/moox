@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/testfixture"
@@ -34,7 +35,9 @@ func TestBuildSCFPackageProducesSingleMainBinary(t *testing.T) {
 
 	info, err := os.Stat(out)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }
 
 // 打包不读环境变量：本机环境里的密钥不会进代码包。

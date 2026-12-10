@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,9 @@ func buildMooxCLI(t *testing.T) string {
 		return binary
 	}
 	binary := filepath.Join(t.TempDir(), "moox-cli")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	command := exec.Command("go", "build", "-o", binary, "../cmd/moox-cli")
 	output, err := command.CombinedOutput()
 	require.NoError(t, err, "build moox-cli: %s", output)

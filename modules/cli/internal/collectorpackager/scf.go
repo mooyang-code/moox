@@ -169,6 +169,8 @@ func addZipFile(zw *zip.Writer, src, dst string) error {
 	}
 	header.Name = filepath.ToSlash(dst)
 	header.Method = zip.Deflate
+	// Windows 的文件没有可执行位，包内权限在这里写死。
+	header.SetMode(0o755)
 
 	w, err := zw.CreateHeader(header)
 	if err != nil {

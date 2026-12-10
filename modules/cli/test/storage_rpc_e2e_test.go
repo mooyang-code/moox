@@ -113,7 +113,7 @@ func TestStorageOperationsUseSSHNativeGateway(t *testing.T) {
 	run := func(args ...string) []byte {
 		t.Helper()
 		command := exec.Command(binary, args...)
-		command.Env = append(os.Environ(), "HOME="+home)
+		command.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
 		var diagnostics bytes.Buffer
 		command.Stderr = &diagnostics
 		out, err := command.Output()

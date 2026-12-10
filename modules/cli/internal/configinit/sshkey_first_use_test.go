@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 
@@ -57,7 +58,9 @@ func startKeyOnlySSHServer(t *testing.T) SSHTarget {
 
 // 新电脑上 ~/.config/moox 还不存在，要能走到核对指纹，不能报连不上。
 func TestSystemProberFirstUseReachesFingerprintConfirmation(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	target := startKeyOnlySSHServer(t)
 	prober := systemProber{}
 	report, err := prober.Login(context.Background(), target)
@@ -76,8 +79,12 @@ func TestSystemProberReportsBrokenFingerprintStoreAsResettable(t *testing.T) {
 		"内容损坏": func(path string) error { return os.WriteFile(path, []byte("@cert-authority broken\n"), 0o600) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && name == "权限不对" {
+				t.Skip("Windows 不用权限位限制访问")
+			}
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			path := filepath.Join(home, ".config", "moox", "known_hosts")
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			require.NoError(t, prepare(path))
