@@ -166,7 +166,7 @@ func TestUploadPackageErrorsDoNotLeakPresignedQuery(t *testing.T) {
 		timeout time.Duration
 		want    []string
 	}{
-		{"连接被拒", refusedURL + "/pkg.zip" + query, 0, []string{"上传到 COS 失败", refusedURL + "/pkg.zip", "connection refused"}},
+		{"连接被拒", refusedURL + "/pkg.zip" + query, 0, []string{"上传到 COS 失败", refusedURL + "/pkg.zip", "refused"}},
 		{"总超时", slow.URL + "/pkg.zip" + query, 200 * time.Millisecond, []string{"上传到 COS 失败", slow.URL + "/pkg.zip", "Client.Timeout exceeded"}},
 		{"状态码错误", forbidden.URL + "/pkg.zip" + query, 0, []string{"上传到 COS 失败", "状态码 403", "SignatureDoesNotMatch"}},
 		{"地址无法解析", "http://[::1/pkg.zip" + query, 0, []string{"上传到 COS 失败", "http://[::1/pkg.zip", "missing ']' in host"}},

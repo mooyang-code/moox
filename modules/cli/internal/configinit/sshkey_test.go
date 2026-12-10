@@ -15,7 +15,9 @@ import (
 
 // 页面会同时发出多个需要密钥的请求：并发生成不能互相撞上“已存在”。
 func TestEnsureSSHKeyIsSafeUnderConcurrentFirstUse(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	const workers = 8
 	keys := make([]SSHKey, workers)
 	errs := make([]error, workers)
@@ -41,6 +43,7 @@ func TestEnsureSSHKeyIsSafeUnderConcurrentFirstUse(t *testing.T) {
 func TestEnsureSSHKeyBacksUpAnUnusableKeyAndGeneratesANewOne(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	dir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -151,7 +154,9 @@ func TestSystemProberReachTellsSSHFromOtherServicesAndClosedPorts(t *testing.T) 
 
 func TestFingerprintFailureOffersAResetThatStartsTheConfirmationOver(t *testing.T) {
 	h := start(t, time.Minute)
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	h.prober.hostKey = "SHA256:abcdef"
 	target := SSHTarget{Address: "192.168.0.103", SSHUser: "builder"}
 	status, bad := h.post("ssh/trust", map[string]any{"target": target, "fingerprint": "SHA256:other"})

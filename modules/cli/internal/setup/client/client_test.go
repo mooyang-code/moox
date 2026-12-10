@@ -49,7 +49,7 @@ func clientConfig(t *testing.T) *topology.Config {
 	require.NoError(t, os.WriteFile(key, []byte("PRIVATE KEY BODY\n"), 0o600))
 	cfg, err := topology.Parse([]byte(`[hosts.control]
 address = "eventbus.example.test"
-ssh = { port = 22, username = "ubuntu", private_key_file = "` + key + `" }
+ssh = { port = 22, username = "ubuntu", private_key_file = "` + filepath.ToSlash(key) + `" }
 
 [hosts.compute]
 address = "192.0.2.11"

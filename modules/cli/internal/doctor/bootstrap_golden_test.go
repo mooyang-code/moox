@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -15,6 +16,9 @@ import (
 // 自检报告的金样：锁住逐项的状态、摘要、dependency_context 与结论（退出码只看结论）。
 // 改了自检的执行顺序或某一项的结论后，用 MOOX_UPDATE_GOLDEN=1 重新生成并逐行看一遍。
 func TestRunBootstrapReportGolden(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	at := time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)

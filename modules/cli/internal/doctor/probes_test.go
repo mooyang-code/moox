@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -80,6 +81,9 @@ func TestProbeWritablePathAlwaysCleansUp(t *testing.T) {
 }
 
 func TestProbeWritablePathRejectsSymlinkEscape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	root := t.TempDir()
 	outside := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "data"), 0o700))

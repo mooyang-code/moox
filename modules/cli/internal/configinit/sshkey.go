@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	setupssh "github.com/mooyang-code/moox/modules/cli/internal/setup/ssh"
@@ -143,7 +142,7 @@ func (systemProber) Reach(ctx context.Context, target SSHTarget) (string, error)
 	addr := net.JoinHostPort(target.Address, strconv.Itoa(target.SSHPort))
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	switch {
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case connectionRefused(err):
 		return "", fmt.Errorf("%s 拒绝了连接：IP 通，但这个端口上没有 SSH 服务，请确认 SSH 服务已启动、端口号填对了", addr)
 	case err != nil:
 		return "", fmt.Errorf("连不上 %s：请确认 IP 填对、机器已开机，并且防火墙或安全组放行了 SSH 端口 %d（局域网机器还要确认这台电脑能访问到它）", addr, target.SSHPort)
