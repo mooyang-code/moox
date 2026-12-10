@@ -1,6 +1,7 @@
 """Download release artifacts (one package per component) on the target host. Reads JSON on stdin, prints JSON progress lines.
 
-Source choice: fetch 1 MB from each address within 3 seconds and rank by bytes received; status codes do not count.
+Source choice: keep the order of the request (CNB first). Each address is probed for up to 3 seconds and skipped only
+when nothing arrives; the measured speed does not change the order.
 Download: at most `connections` ranged connections into a temporary file, 3 retries per segment, next source on failure.
 Finish: verify SHA256, sync, rename to <staging dir>/<digest>/<name>; the staging dir comes from the request.
 An interrupted process downloads again.
@@ -35,7 +36,7 @@ def address(template, name):
 
 
 def probe(url):
-    """Bytes received within the time limit; a failed source scores whatever arrived before it failed."""
+    """Bytes received within the time limit; zero means the source is unusable."""
     received = 0
     deadline = time.monotonic() + PROBE_SECONDS
     request = urllib.request.Request(url, headers={'Range': 'bytes=0-%d' % (PROBE_BYTES - 1)})
@@ -62,8 +63,7 @@ def rank(templates, name):
         worker.start()
     for worker in workers:
         worker.join(PROBE_SECONDS + TIMEOUT)
-    ordered = sorted(templates, key=lambda template: -scores.get(template, 0))
-    return [template for template in ordered if scores.get(template, 0) > 0], scores
+    return [template for template in templates if scores.get(template, 0) > 0], scores
 
 
 def fetch_range(url, descriptor, start, end):

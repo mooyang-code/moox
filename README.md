@@ -84,7 +84,7 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
 所有写操作先给我预览，删除、清空、重置等操作必须等我确认。
 ```
 
-- **全自动自举与全局配置**：`config init` 默认将明文拓扑 `moox.toml` 与加密 `moox.secrets.toml` 保存在本机全局目录 `~/.config/moox/`，之后在电脑任意目录下唤醒 `moox` skill 均可直接连接服务端（查看路径用 `moox-cli config path`）。执行 `setup install` / `setup deploy` 时，正式版 `moox-cli` 会按版本号自动从 CNB/GitHub 下载、按 `SHA256SUMS` 校验并缓存同版本 `moox-bundle_<版本>_linux_amd64.tar.gz`，各目标云服务器再按清单测速选源、最多 4 路并行下载组件包（目标机不通时由操作本机代下推送），全程无需手工下载解压其他压缩包。
+- **全自动自举与全局配置**：`config init` 默认将明文拓扑 `moox.toml` 与加密 `moox.secrets.toml` 保存在本机全局目录 `~/.config/moox/`，之后在电脑任意目录下唤醒 `moox` skill 均可直接连接服务端（查看路径用 `moox-cli config path`）。执行 `setup install` / `setup deploy` 时，正式版 `moox-cli` 会按版本号自动从 CNB/GitHub 下载、按 `SHA256SUMS` 校验并缓存同版本 `moox-bundle_<版本>_linux_amd64.tar.gz`，各目标云服务器再按清单从 CNB 下载组件包（CNB 不可用时改用 GitHub），最多 4 路并行（目标机不通时由操作本机代下推送），全程无需手工下载解压其他压缩包。
 - **部署耗时与入口**：部署完成后通过浏览器访问 `https://<管理台地址>:9527`（终端执行 `moox-cli setup trust-browser` 让浏览器信任内部根证书）。首次部署（含配置填写）约需 30 分钟；启动股票空间需等待首次历史回填（最长约 1 小时）；加密货币空间部署完成后即开始实时入库，历史数据在后台回填，回填完成前因子不计算、策略不发单。
 - **发布托管**：独立 Skill 包（`moox-skill_<版本>.tar.gz` / `.zip`）、五平台 `moox-cli`、部署产物包 `moox-bundle` 与各组件包同时托管在 CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`）与 GitHub Releases（三段式版本号 `vX.Y.Z`，附 `SHA256SUMS`）。离线环境也可手工下载 `moox-bundle` 后通过 `--source-dir` 执行。
 

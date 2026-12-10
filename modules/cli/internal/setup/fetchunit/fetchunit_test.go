@@ -114,6 +114,37 @@ func TestFallsBackToSecondSourceOnBadDigest(t *testing.T) {
 	require.True(t, bytes.Equal(body, raw))
 }
 
+func TestSourceOrderIsKeptWhenSecondIsFaster(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
+	body, file := fixture(t, 2<<20)
+	root := t.TempDir()
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 只让探测请求变慢：吐出一部分后停住，使它的实测速度低于第二个源。
+		if r.Header.Get("Range") == "bytes=0-1048575" {
+			w.Header().Set("Content-Length", "1048576")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(body[:128<<10])
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
+		http.ServeContent(w, r, "unit", time.Time{}, bytes.NewReader(body))
+	}))
+	t.Cleanup(slow.Close)
+	var fastHits atomic.Int64
+	request := Request{StagingDir: root, Release: "v1", Files: []File{file}, URLs: []string{
+		slow.URL + "/{file}", rangeServer(t, body, &fastHits).URL + "/{file}",
+	}}
+	require.NoError(t, Run(t.Context(), localTransport{}, request))
+	// 第二个源只在探测时被访问一次，下载仍走排在前面的源。
+	require.Equal(t, int64(1), fastHits.Load())
+}
+
 func TestAllSourcesFailing(t *testing.T) {
 	_, file := fixture(t, 1<<20)
 	root := t.TempDir()
