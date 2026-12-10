@@ -65,11 +65,25 @@ echo "下载源: $SRC"
   - 当前作者的部署：管理台是广州的轻量服务器（4 核 4G）；存储机是南京的 CVM（4 核 16G，A 股、美股云函数与港股补采函数的入口）；
     交易机是香港的 CVM（2 核 2G，港股定时函数的入口，也跑加密货币 WS 推送与交易执行）；因子机在局域网。
 
-- **本机**：macOS 或 Linux，能 SSH 到上面的服务器。**Windows 现在只能使用只读命令，部署走不通**，用户用 Windows 时提前说明。
+- **本机**：macOS、Linux 或 Windows 上的 WSL，能 SSH 到上面的服务器。**Windows 原生环境只能使用只读命令**，用户用 Windows 时按下面的“Windows 用户”处理。
 - **有没有装过**：不用先问，填完配置后第 3 节自动检测每台机器上的每个组件，再按检测结果决定新安装、保留数据续装/更新（`--keep`）或全部覆盖重装（`--wipe`）；彻底卸载用 `setup wipe`。
   只有用户说机器已经装好、但这台电脑上没有原来的两份配置（换了电脑）时，先按“保留数据与换电脑”取回配置，不要重新 `config init`。
 - **启动哪个空间**：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`、港股用 `stockhk`、美股用 `stockus`（股票空间需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
 - **告警渠道**：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（不在配置文件里填，安装完成后直接到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。
+
+## Windows 用户：在 WSL 里安装和部署
+
+安装、部署、升级、卸载只能在 WSL 里运行。当前 Agent 跑在 Windows 原生环境（PowerShell、Git Bash，或 WorkBuddy 这类 Windows 客户端）时：
+
+- **不要在 Agent 里探测或调用 WSL**（`wsl.exe --status`、`wsl.exe -l -v` 等），不少客户端的沙箱会直接拒绝整条命令；也不要换一种 shell 重试。
+- 直接把下面的步骤发给用户，让用户自己执行，然后停下来：
+  1. 在 Windows 的 PowerShell 里运行 `wsl -l -v`。没有任何发行版时，用管理员身份运行 `wsl --install -d Ubuntu`，按提示重启。
+  2. 进入 Ubuntu，按 [`cli-bootstrap.md`](cli-bootstrap.md) 的“macOS / Linux / WSL”一节安装 Skill 和 CLI。
+  3. 在 WSL 里按本文往下做。`moox.toml`、`moox.secrets.toml` 和 SSH 密钥都放在 WSL 的主目录里，不要用 Windows 那一侧的。
+- 想让 AI 代为操作，要用直接运行在 WSL 里的 Agent。
+- 在 WSL 里运行 `setup trust-browser` 只会让 WSL 里的 Linux 信任证书。Windows 浏览器还要另外导入：从管理台登录页下载根证书，再在 PowerShell 里运行 `Import-Certificate -FilePath "<证书路径>" -CertStoreLocation Cert:\CurrentUser\Root`。
+
+当前 Agent 本身就跑在 WSL 里时，按 Linux 处理。
 
 ## 1. 准备 `moox-cli`（推荐直接用 Skill 自举，离线时可手工下载产物包）
 

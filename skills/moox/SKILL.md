@@ -67,6 +67,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
   "$MOOX_CLI" setup status
   ```
   详细查找顺序、跨平台魔数防错、离线模式与封装函数见 [`references/cli-bootstrap.md`](references/cli-bootstrap.md)。
+- **Windows 原生环境收到安装、部署、升级或卸载请求**：不要探测或调用 `wsl.exe`，直接按 [`references/install.md`](references/install.md) 的“Windows 用户”一节把步骤告诉用户。
 - **全局配置与自动产物包缓存（无需固定工作目录）**：各参考文档中简写的 `./bin/moox-cli …` 在跨平台/独立安装的 Skill 环境下统一替换为 `"$MOOX_CLI" …`。`config init` 默认把 `moox.toml` 与加密 `moox.secrets.toml` 写入 `~/.config/moox/`，所有命令在任意工作目录下默认按 `--file > $MOOX_CONFIG > ./moox.toml > ~/.config/moox/moox.toml` 自动查找（源码仓或解压的 `moox-<版本>/` 目录下仍优先读 `./moox.toml`）。
 - **只装 `moox-skill` 即可完成首次部署与升级**：执行 `setup install`、`setup deploy`、`setup init`、`setup start-space` 或 `collector function upload` 时，若当前目录既不是源码仓也没有 `moox-bundle.json`，正式版 `moox-cli` 会自动从 CNB/GitHub 下载并按 `SHA256SUMS` 校验同版本的 `moox-bundle_<版本>_linux_amd64.tar.gz`，原子缓存到系统缓存目录（macOS `~/Library/Caches/moox/bundles/<版本>`、Linux `~/.cache/moox/bundles/<版本>`），再由目标主机按清单并行下载 linux/amd64 组件包，全程不需要手动下载/解压 `moox-bundle`，也不需要 git、Go、Docker 或 Node；因子表达式离线校验与试算已内置在 `moox-cli factor local` 中。
 - 管理台上的操作和各模块的主要操作都有专用命令（`archive`、`collector`、`config`、`console`、`data`、`doctor`、`eventbus`、`factor`、`host`、`import`、`lifecycle`、`logs`、`metadata`、`monitor`、`secret`、`setup`、`space`、`storage`、`strategy`、`system`、`trade`、`udf`），先用 `./bin/moox-cli <命令> --help` 看参数；命令对照表见 [`references/api-recipes.md`](references/api-recipes.md)。

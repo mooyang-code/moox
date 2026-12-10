@@ -172,7 +172,7 @@ run_moox doctor alerts --format text
 & $env:MOOX_CLI doctor alerts --format text
 ```
 
-> **Windows 运维提示**：涉及 `setup install`、`setup deploy`、`setup wipe`、`host exec` 等需要 Unix SSH/systemd 交互的命令时，请在 **WSL（Windows Subsystem for Linux）** 中使用 `find_bin.sh`（自动识别为 `linux-amd64`）。
+> **Windows 运维提示**：涉及 `setup install`、`setup deploy`、`setup wipe`、`host exec` 等需要 Unix SSH/systemd 交互的命令时，请在 **WSL（Windows Subsystem for Linux）** 中使用 `find_bin.sh`（自动识别为 `linux-amd64`），步骤见 [`install.md`](install.md) 的“Windows 用户”一节。
 
 ## 3. 二进制查找优先级与跨平台防错
 
