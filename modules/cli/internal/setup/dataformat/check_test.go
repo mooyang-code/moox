@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -271,6 +272,9 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 
 // 验收 4：首次安装在控制机装完后中断，再选保留，预检对还没部署的组件判“尚无数据”放行，对 Admin 判“格式相符”放行。
 func TestAcceptanceInterruptedFirstInstallAllowsKeep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("本机没有 python3，跳过真实 inspect.py 验收")

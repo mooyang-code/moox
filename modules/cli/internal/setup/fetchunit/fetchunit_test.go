@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -67,6 +68,9 @@ func deadServer(t *testing.T) *httptest.Server {
 }
 
 func TestDownloadsWithRangeAndVerifies(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	body, file := fixture(t, 40<<20)
 	root := t.TempDir()
 	request := Request{StagingDir: root, Release: "v1", Files: []File{file}, URLs: []string{rangeServer(t, body, nil).URL + "/{file}"}}
@@ -80,6 +84,9 @@ func TestDownloadsWithRangeAndVerifies(t *testing.T) {
 }
 
 func TestExistingFileIsNotDownloadedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	body, file := fixture(t, 1<<20)
 	root := t.TempDir()
 	var hits atomic.Int64
@@ -91,6 +98,9 @@ func TestExistingFileIsNotDownloadedAgain(t *testing.T) {
 }
 
 func TestFallsBackToSecondSourceOnBadDigest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	body, file := fixture(t, 1<<20)
 	corrupt := bytes.Clone(body)
 	corrupt[10] ^= 0xff
@@ -122,6 +132,9 @@ func TestWrongDigestNeverLandsInStaging(t *testing.T) {
 }
 
 func TestKeepsOnlyTwoReleases(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	root := t.TempDir()
 	for _, release := range []string{"v1", "v2", "v3"} {
 		body, file := fixture(t, 1<<20)
@@ -163,6 +176,9 @@ func TestScriptIsASCII(t *testing.T) {
 
 // 下载只写进 StagingDir，而且必须是绝对路径。
 func TestStagingDirMustBeAbsolute(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	body, file := fixture(t, 1<<20)
 	root := t.TempDir()
 	staging := filepath.Join(root, ".staging")

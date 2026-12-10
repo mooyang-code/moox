@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -202,6 +203,9 @@ func buildGatewayE2EHelper(t *testing.T) string {
 		return binary
 	}
 	helper := filepath.Join(t.TempDir(), "gateway-e2e-helper")
+	if runtime.GOOS == "windows" {
+		helper += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", helper, "./cmd/e2e-helper")
 	build.Dir = filepath.Join("..", "..", "hostgateway")
 	output, err := build.CombinedOutput()

@@ -525,7 +525,9 @@ func TestTencentEndpointsVerifyKeysAndRecognizeServers(t *testing.T) {
 
 func TestSSHLoginFlowConfirmsHostKeyThenInstallsTheKey(t *testing.T) {
 	h := start(t, time.Minute)
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	h.prober.hostKey, h.prober.needKey, h.prober.password = "SHA256:abcdef", true, "pw-build"
 	target := SSHTarget{Address: "192.168.0.103", SSHUser: "builder"}
 	status, reply := h.post("ssh/check", target)
@@ -560,13 +562,15 @@ func TestSSHLoginFlowConfirmsHostKeyThenInstallsTheKey(t *testing.T) {
 
 func TestSSHKeyIsGeneratedOnceAndReused(t *testing.T) {
 	h := start(t, time.Minute)
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	status, first := h.post("ssh/key", map[string]any{})
 	if status != http.StatusOK || first.Key == nil || !strings.HasPrefix(first.Key.PublicKey, "ssh-ed25519 ") || !strings.HasSuffix(first.Key.Path, sshKeyName) {
 		t.Fatalf("应生成 MooX 密钥: %d %+v", status, first)
 	}
 	info, err := os.Stat(first.Key.Path)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("私钥权限应为 0600: %v %v", info, err)
 	}
 	if _, second := h.post("ssh/key", map[string]any{}); second.Key == nil || second.Key.PublicKey != first.Key.PublicKey {

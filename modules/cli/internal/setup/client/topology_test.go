@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
@@ -23,7 +24,7 @@ func TestSyncTopologySendsEveryHostWithStatusAndConsoleSSH(t *testing.T) {
 	require.NoError(t, os.WriteFile(key, []byte("PRIVATE KEY BODY\n"), 0o600))
 	cfg, err := topology.Parse([]byte(`[hosts.control]
 address = "eventbus.example.test"
-ssh = { port = 22, username = "ubuntu", private_key_file = "` + key + `" }
+ssh = { port = 22, username = "ubuntu", private_key_file = "` + filepath.ToSlash(key) + `" }
 
 [hosts.storage]
 address = "192.0.2.12"
@@ -33,7 +34,7 @@ ssh = { port = 22, username = "ubuntu" }
 address = "192.168.0.103"
 reachability = "outbound"
 enabled = false
-ssh = { port = 22, username = "builder", private_key_file = "` + key + `" }
+ssh = { port = 22, username = "builder", private_key_file = "` + filepath.ToSlash(key) + `" }
 
 [deployments]
 control = ["strategy", "admin", "eventbus"]
