@@ -367,7 +367,7 @@ _moox_skill_update() {
   if [ -n "$_mu_new" ] && _moox_version_newer "$_mu_new" "$_mu_old"; then
     if _moox_apply_update "$_mu_new"; then
       echo "✓ moox skill 已从 ${_mu_old} 自动更新到 ${_mu_new}。SKILL.md 和 references 可能有变化，请重新读取后再继续。" >&2
-      echo "  服务器上部署的版本不会跟着升级，需要时运行 setup update。" >&2
+      echo "  服务器上部署的版本不会跟着升级，要升级时运行 setup install --keep（先不带 --yes 看预检）。" >&2
     else
       echo "⚠️  moox skill 自动更新到 ${_mu_new} 失败，继续使用现有版本" >&2
     fi

@@ -202,7 +202,7 @@ run_moox doctor alerts --format text
 5. **独立安装的 Skill 自动更新**：
    - 加载 `find_bin.sh` / `find_bin.ps1` 时先查 CNB 最新正式版的 `SHA256SUMS`（超时约 5 秒），远端版本号缓存在 `bin/.latest-version`，3 小时内不再查询（删掉它可立即重查）；版本比本地高就下载 `moox-skill_<版本>` 包、校验 SHA-256 后覆盖更新（`bin/` 保留），再按新版本下载 `moox-cli`。检查或更新失败时沿用现有版本。
    - 只对发布包解压出来的安装生效（包内带 `RELEASE_PACKAGE` 标记）：源码仓库和部署产物包里的 Skill 不更新。设了 `MOOX_CLI_VERSION`、`MOOX_CLI_BIN`、`MOOX_CLI_NO_DOWNLOAD=1`，或当前目录有 `moox-bundle.json` 时也不更新。
-   - 更新只换本机的 Skill 和命令行，服务器上部署的版本不变；新版命令行操作旧版服务端可能不兼容，需要时运行 `setup update`，或用 `MOOX_SKILL_AUTO_UPDATE=0` 关闭自动更新。
+   - 更新只换本机的 Skill 和命令行，服务器上部署的版本不变；新版命令行操作旧版服务端可能不兼容，要升级服务端时按 [`install.md`](install.md) 运行 `setup install --keep`（先不带 `--yes` 看预检，用户确认后再执行），或用 `MOOX_SKILL_AUTO_UPDATE=0` 关闭自动更新。
 6. **自动修复权限与 macOS Gatekeeper**：
    - 非 Windows 平台自动执行 `chmod +x`（同目录其他平台二进制顺带补 `+x`）；
    - macOS 下自动清除浏览器下载可能附带的 `com.apple.quarantine` 扩展属性。
