@@ -109,6 +109,8 @@ def should_skip(rel_posix: str, name: str, is_dir: bool) -> bool:
     if not is_dir:
         if name.endswith((".pyc", ".pyo", ".tmp")):
             return True
+        if rel_posix == "RELEASE_PACKAGE":
+            return True
         if rel_posix in ("moox-cli", "moox-cli.exe") or fnmatch.fnmatch(rel_posix, "moox-cli-*"):
             return True
         if fnmatch.fnmatch(rel_posix, "scripts/test-*.sh") or fnmatch.fnmatch(rel_posix, "scripts/test_*.py"):
@@ -186,6 +188,9 @@ for cur_root, dirnames, filenames in os.walk(src_root, followlinks=False):
         is_exec = f_rel.endswith(".sh") or (f_rel.startswith("scripts/") and raw.startswith(b"#!"))
         mode = 0o755 if is_exec else 0o644
         entries.append((f_rel, mode, raw))
+
+# 发布包标记：只有带它的安装才会自动更新，源码目录和部署产物包里的 Skill 不带
+entries.append(("RELEASE_PACKAGE", 0o644, f"{version}\n".encode("utf-8")))
 
 present = {rel for rel, _, _ in entries}
 missing = sorted(REQUIRED_FILES - present)

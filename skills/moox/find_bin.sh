@@ -21,6 +21,8 @@
 #   MOOX_CLI_NO_DOWNLOAD=1       禁止自动联网下载（离线/脚本模式）
 #   MOOX_CLI_DOWNLOAD_SOURCE     下载源策略：cnb（默认，CNB 下载失败才用 GitHub）或 github（先 GitHub 后 CNB）
 #   MOOX_CLI_DOWNLOAD_BASE_URL   自定义下载基准 URL（镜像或测试用，末尾无斜杠）
+#   MOOX_SKILL_AUTO_UPDATE=0     关闭独立 Skill 的自动更新
+#   MOOX_SKILL_UPDATE_BASE_URL   自动更新使用的 Releases 基准 URL（默认 CNB，镜像或测试用）
 
 # 判断运行模式：必须被 source，除非显式传入 --print。
 _moox_print_only=0
@@ -63,12 +65,14 @@ _moox_cleanup() {
     _moox_extracted _moox_extract_ok _moox_dir \
     _mb_file _mb_os _mb_arch _mb_hex _mb_mach _mb_nfat _mb_idx _mb_off _mb_end _mb_cpu _mb_want \
     _mv _mver_file _mver_target _mver_rec _mver_out _mver_bin \
-    _mf_url _mf_out _mf_local 2>/dev/null || true
+    _mf_url _mf_out _mf_local _mu_name _mu_want _mu_tmp _mu_base _mu_rel _mu_old _mu_new \
+    _mu_stamp _mu_now _mu_last 2>/dev/null || true
   unset -f \
     _moox_cleanup _moox_abort _moox_first_line_trimmed _moox_linux_long_bit _moox_linux_cpuinfo_aarch64 \
     _moox_bin_matches_platform _moox_is_valid_semver _moox_read_version \
     _moox_bin_matches_version _moox_dir_writable _moox_sha256_file \
-    _moox_fetch_url _moox_download_cli 2>/dev/null || true
+    _moox_fetch_url _moox_download_cli _moox_version_newer _moox_update_fetch \
+    _moox_apply_update _moox_skill_update 2>/dev/null || true
 }
 
 _moox_abort() {
@@ -268,8 +272,111 @@ _moox_bin_matches_platform() {
   return 1
 }
 
+_moox_dir_writable() {
+  mkdir -p "$1" 2>/dev/null || return 1
+  _moox_probe="$(mktemp "$1/.moox-write-test.XXXXXX" 2>/dev/null || true)"
+  [ -n "$_moox_probe" ] && [ -f "$_moox_probe" ] || return 1
+  rm -f "$_moox_probe" 2>/dev/null || true
+  return 0
+}
+
+_moox_sha256_file() {
+  if command -v shasum >/dev/null 2>&1; then
+    LC_ALL=C shasum -a 256 "$1" | LC_ALL=C awk '{print tolower($1)}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    LC_ALL=C sha256sum "$1" | LC_ALL=C awk '{print tolower($1)}'
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest().lower())' "$1"
+  else
+    return 1
+  fi
+}
+
 # ----------------------------------------------------------------------------
-# 4. 读取并校验目标版本号（用于缓存定位、升级防错配与按需下载）
+# 4. 独立安装的 Skill 自动更新（只对带 RELEASE_PACKAGE 标记的发布包生效）
+# ----------------------------------------------------------------------------
+_moox_version_newer() {
+  LC_ALL=C awk -v a="${1#v}" -v b="${2#v}" 'BEGIN {
+    split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) {
+      if (x[i] + 0 > y[i] + 0) exit 0
+      if (x[i] + 0 < y[i] + 0) exit 1
+    }
+    exit 1
+  }'
+}
+
+_moox_update_fetch() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 3 --max-time "$3" -o "$2" "$1" 2>/dev/null
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -T "$3" -O "$2" "$1" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+# 下载、校验并覆盖更新到 $1 版本；VERSION 最后写，中途失败时下次会重试。
+_moox_apply_update() {
+  _mu_name="moox-skill_$1.tar.gz"
+  _mu_want="$(LC_ALL=C awk -v f="$_mu_name" '{sub(/\r$/, ""); if ($1 ~ /^[0-9a-fA-F]+$/ && length($1) == 64 && ($2 == f || $2 == ("*" f))) {print tolower($1); exit}}' "${_mu_tmp}/SHA256SUMS")"
+  [ -n "$_mu_want" ] || return 1
+  _moox_update_fetch "${_mu_base}/download/$1/${_mu_name}" "${_mu_tmp}/${_mu_name}" 60 || return 1
+  [ "$(_moox_sha256_file "${_mu_tmp}/${_mu_name}" || true)" = "$_mu_want" ] || return 1
+  tar -xzf "${_mu_tmp}/${_mu_name}" -C "$_mu_tmp" || return 1
+  [ -f "${_mu_tmp}/moox/SKILL.md" ] && [ "$(_moox_first_line_trimmed "${_mu_tmp}/moox/VERSION")" = "$1" ] || return 1
+  (cd "${_mu_tmp}/moox" && find . -type f) > "${_mu_tmp}/files" || return 1
+  while IFS= read -r _mu_rel; do
+    _mu_rel="${_mu_rel#./}"
+    [ "$_mu_rel" != "VERSION" ] || continue
+    mkdir -p "$(dirname -- "${SKILL_DIR}/${_mu_rel}")" || return 1
+    # 用改名覆盖：正在执行的脚本仍读旧文件，不会读到半截内容
+    mv -f "${_mu_tmp}/moox/${_mu_rel}" "${SKILL_DIR}/${_mu_rel}" || return 1
+  done < "${_mu_tmp}/files"
+  mv -f "${_mu_tmp}/moox/VERSION" "${SKILL_DIR}/VERSION"
+}
+
+# 远端最新版本号缓存在 bin/.latest-version（首行查询时间，次行版本号），3 小时内不再查询远端。
+# 检查或更新失败都不影响本次加载。
+_moox_skill_update() {
+  [ -f "${SKILL_DIR}/RELEASE_PACKAGE" ] || return 0
+  [ "${MOOX_SKILL_AUTO_UPDATE:-1}" != "0" ] || return 0
+  [ "${MOOX_CLI_NO_DOWNLOAD:-0}" != "1" ] || return 0
+  [ -z "${MOOX_CLI_VERSION:-}${MOOX_CLI_BIN:-}" ] || return 0
+  [ ! -f "./moox-bundle.json" ] || return 0
+  [ -z "${MOOX_CLI_DOWNLOAD_BASE_URL:-}" ] || [ -n "${MOOX_SKILL_UPDATE_BASE_URL:-}" ] || return 0
+  _mu_old="$(_moox_first_line_trimmed "${SKILL_DIR}/VERSION")"
+  _moox_is_valid_semver "$_mu_old" || return 0
+  _moox_dir_writable "${SKILL_DIR}/bin" || return 0
+  _mu_stamp="${SKILL_DIR}/bin/.latest-version"
+  _mu_now="$(date +%s)"
+  _mu_last="$(_moox_first_line_trimmed "$_mu_stamp")"
+  case "$_mu_last" in ''|*[!0-9]*) _mu_last=0 ;; esac
+  [ $((_mu_now - _mu_last)) -ge 10800 ] || return 0
+  printf '%s\n' "$_mu_now" > "$_mu_stamp" 2>/dev/null || return 0
+
+  _mu_base="${MOOX_SKILL_UPDATE_BASE_URL:-https://cnb.cool/mooyang-code/moox/-/releases}"
+  _mu_base="${_mu_base%/}"
+  _mu_tmp="$(mktemp -d "${SKILL_DIR}/bin/.update.XXXXXX" 2>/dev/null || true)"
+  [ -n "$_mu_tmp" ] && [ -d "$_mu_tmp" ] || return 0
+  _mu_new=""
+  if _moox_update_fetch "${_mu_base}/latest/download/SHA256SUMS" "${_mu_tmp}/SHA256SUMS" 5; then
+    _mu_new="$(LC_ALL=C awk '{sub(/\r$/, ""); n = $2; sub(/^\*/, "", n); if (n ~ /^moox-skill_v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz$/) {sub(/^moox-skill_/, "", n); sub(/\.tar\.gz$/, "", n); print n; exit}}' "${_mu_tmp}/SHA256SUMS")"
+  fi
+  [ -z "$_mu_new" ] || printf '%s\n%s\n' "$_mu_now" "$_mu_new" > "$_mu_stamp" 2>/dev/null || true
+  if [ -n "$_mu_new" ] && _moox_version_newer "$_mu_new" "$_mu_old"; then
+    if _moox_apply_update "$_mu_new"; then
+      echo "✓ moox skill 已从 ${_mu_old} 自动更新到 ${_mu_new}。SKILL.md 和 references 可能有变化，请重新读取后再继续。" >&2
+      echo "  服务器上部署的版本不会跟着升级，要升级时运行 setup install --keep（先不带 --yes 看预检）。" >&2
+    else
+      echo "⚠️  moox skill 自动更新到 ${_mu_new} 失败，继续使用现有版本" >&2
+    fi
+  fi
+  rm -rf "$_mu_tmp" 2>/dev/null || true
+}
+
+# ----------------------------------------------------------------------------
+# 5. 读取并校验目标版本号（用于缓存定位、升级防错配与按需下载）
 # ----------------------------------------------------------------------------
 _moox_is_valid_semver() {
   printf '%s' "$1" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
@@ -307,6 +414,7 @@ _moox_read_version() {
   return 1
 }
 
+_moox_skill_update
 _moox_version="$(_moox_read_version || true)"
 if [ -n "${MOOX_CLI_VERSION:-}" ] && [ -z "$_moox_version" ]; then
   echo "❌ MOOX_CLI_VERSION 格式无效（要求 vX.Y.Z）：${MOOX_CLI_VERSION}" >&2
@@ -362,11 +470,11 @@ _moox_bin_matches_version() {
 }
 
 # ----------------------------------------------------------------------------
-# 5. 按优先级查找当前平台可用的 moox-cli
+# 6. 按优先级查找当前平台可用的 moox-cli
 # ----------------------------------------------------------------------------
 _moox_found=""
 
-# 5.1 显式指定 MOOX_CLI_BIN
+# 6.1 显式指定 MOOX_CLI_BIN
 if [ -n "${MOOX_CLI_BIN:-}" ]; then
   if [ ! -f "$MOOX_CLI_BIN" ] || [ ! -s "$MOOX_CLI_BIN" ]; then
     echo "❌ MOOX_CLI_BIN 指定的文件不存在或为空：$MOOX_CLI_BIN" >&2
@@ -375,7 +483,7 @@ if [ -n "${MOOX_CLI_BIN:-}" ]; then
   _moox_found="$MOOX_CLI_BIN"
 fi
 
-# 5.2 带精确平台后缀的二进制（当前目录 bin/ → Skill 目录 bin/ → Skill 根目录 → 用户缓存）
+# 6.2 带精确平台后缀的二进制（当前目录 bin/ → Skill 目录 bin/ → Skill 根目录 → 用户缓存）
 if [ -z "$_moox_found" ]; then
   for _moox_cand in \
     "./bin/${_moox_bin_name}" \
@@ -397,7 +505,7 @@ if [ -z "$_moox_found" ]; then
   done
 fi
 
-# 5.3 通用名二进制（./bin/moox-cli、Skill 目录、PATH），必须通过当前平台魔数与版本校验
+# 6.3 通用名二进制（./bin/moox-cli、Skill 目录、PATH），必须通过当前平台魔数与版本校验
 if [ -z "$_moox_found" ]; then
   for _moox_cand in \
     "./bin/${_moox_generic_name}" \
@@ -440,28 +548,8 @@ if [ -z "$_moox_found" ]; then
 fi
 
 # ----------------------------------------------------------------------------
-# 6. 未找到时按需自动下载（默认优先 CNB 源失败回退 GitHub + SHA256SUMS 强制校验）
+# 7. 未找到时按需自动下载（默认优先 CNB 源失败回退 GitHub + SHA256SUMS 强制校验）
 # ----------------------------------------------------------------------------
-_moox_dir_writable() {
-  mkdir -p "$1" 2>/dev/null || return 1
-  _moox_probe="$(mktemp "$1/.moox-write-test.XXXXXX" 2>/dev/null || true)"
-  [ -n "$_moox_probe" ] && [ -f "$_moox_probe" ] || return 1
-  rm -f "$_moox_probe" 2>/dev/null || true
-  return 0
-}
-
-_moox_sha256_file() {
-  if command -v shasum >/dev/null 2>&1; then
-    LC_ALL=C shasum -a 256 "$1" | LC_ALL=C awk '{print tolower($1)}'
-  elif command -v sha256sum >/dev/null 2>&1; then
-    LC_ALL=C sha256sum "$1" | LC_ALL=C awk '{print tolower($1)}'
-  elif command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest().lower())' "$1"
-  else
-    return 1
-  fi
-}
-
 _moox_fetch_url() {
   _mf_url="$1"
   _mf_out="$2"
@@ -643,7 +731,7 @@ fi
 BIN="${_moox_dir%/}/$(basename -- "$_moox_found")"
 
 # ----------------------------------------------------------------------------
-# 7. 补齐执行权限并清理 macOS Gatekeeper quarantine 属性
+# 8. 补齐执行权限并清理 macOS Gatekeeper quarantine 属性
 # ----------------------------------------------------------------------------
 if [ "$_moox_os" != "windows" ]; then
   if [ ! -x "$BIN" ]; then

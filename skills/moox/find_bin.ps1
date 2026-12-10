@@ -38,6 +38,11 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
     $BinName = "moox-cli-windows-amd64.exe"
     $GenericName = "moox-cli.exe"
 
+    # 兼容 Windows PowerShell 5.1 默认未启用 TLS 1.2 的环境
+    try {
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+    } catch {}
+
     function Get-MooxCwdPath {
         try {
             $loc = Get-Location -ErrorAction Stop
@@ -163,6 +168,89 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
         }
     }
 
+    function Get-MooxUpdateFile([string]$Url, [string]$OutFile, [int]$Seconds) {
+        if ($Url.StartsWith("file://", [System.StringComparison]::OrdinalIgnoreCase)) {
+            Copy-Item -LiteralPath ([System.Uri]$Url).LocalPath -Destination $OutFile -Force -ErrorAction Stop
+        } else {
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec $Seconds -Uri $Url -OutFile $OutFile
+        }
+    }
+
+    # 独立安装的 Skill 自动更新（只对带 RELEASE_PACKAGE 标记的发布包生效）；远端最新版本号缓存 3 小时，失败不影响本次加载
+    function Update-MooxSkill {
+        if (-not (Test-Path -LiteralPath (Join-Path $SkillDir "RELEASE_PACKAGE") -PathType Leaf)) { return }
+        if ($env:MOOX_SKILL_AUTO_UPDATE -eq "0" -or $env:MOOX_CLI_NO_DOWNLOAD -eq "1") { return }
+        if ($env:MOOX_CLI_VERSION -or $env:MOOX_CLI_BIN) { return }
+        $cwdPath = Get-MooxCwdPath
+        if ($cwdPath -and (Test-Path -LiteralPath (Join-Path $cwdPath "moox-bundle.json") -PathType Leaf)) { return }
+        if ($env:MOOX_CLI_DOWNLOAD_BASE_URL -and -not $env:MOOX_SKILL_UPDATE_BASE_URL) { return }
+
+        $old = ""
+        $new = ""
+        $tmp = ""
+        try {
+            $old = ([string](Get-Content -LiteralPath (Join-Path $SkillDir "VERSION") -TotalCount 1 -Encoding UTF8)).Trim()
+            if (-not (Test-MooxSemver $old)) { return }
+            $binDir = Join-Path $SkillDir "bin"
+            if (-not (Test-MooxDirectoryWritable $binDir)) { return }
+            $stamp = Join-Path $binDir ".latest-version"
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $last = [int64]0
+            if (Test-Path -LiteralPath $stamp -PathType Leaf) {
+                [void][int64]::TryParse(([string](Get-Content -LiteralPath $stamp -TotalCount 1)).Trim(), [ref]$last)
+            }
+            if (($now - $last) -lt 10800) { return }
+            Set-Content -LiteralPath $stamp -Value $now -Encoding ASCII
+
+            $base = if ($env:MOOX_SKILL_UPDATE_BASE_URL) { $env:MOOX_SKILL_UPDATE_BASE_URL.TrimEnd("/") } else { "https://cnb.cool/mooyang-code/moox/-/releases" }
+            $tmp = Join-Path $binDir (".update." + [System.Guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+            $sums = Join-Path $tmp "SHA256SUMS"
+            Get-MooxUpdateFile "$base/latest/download/SHA256SUMS" $sums 5
+            $want = ""
+            foreach ($line in Get-Content -LiteralPath $sums -Encoding UTF8) {
+                if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?moox-skill_(v[0-9]+\.[0-9]+\.[0-9]+)\.zip\s*$') {
+                    $want = $Matches[1].ToLowerInvariant()
+                    $new = $Matches[2]
+                    break
+                }
+            }
+            if (-not $new) { return }
+            Set-Content -LiteralPath $stamp -Value @($now, $new) -Encoding ASCII
+            if ([version]$new.Substring(1) -le [version]$old.Substring(1)) { return }
+
+            $zip = Join-Path $tmp "moox-skill_$new.zip"
+            Get-MooxUpdateFile "$base/download/$new/moox-skill_$new.zip" $zip 60
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant() -ne $want) {
+                throw "SHA-256 校验失败"
+            }
+            Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+            $src = (Get-Item -LiteralPath (Join-Path $tmp "moox")).FullName
+            $newVersionFile = Join-Path $src "VERSION"
+            if (-not (Test-Path -LiteralPath (Join-Path $src "SKILL.md") -PathType Leaf) -or
+                ([string](Get-Content -LiteralPath $newVersionFile -TotalCount 1 -Encoding UTF8)).Trim() -ne $new) {
+                throw "更新包内容不完整"
+            }
+            foreach ($file in Get-ChildItem -LiteralPath $src -Recurse -File -Force) {
+                $rel = $file.FullName.Substring($src.Length + 1)
+                if ($rel -eq "VERSION") { continue }
+                $dest = Join-Path $SkillDir $rel
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+                Copy-Item -LiteralPath $file.FullName -Destination $dest -Force -ErrorAction Stop
+            }
+            # VERSION 最后写：中途失败时下次会重试
+            Copy-Item -LiteralPath $newVersionFile -Destination (Join-Path $SkillDir "VERSION") -Force -ErrorAction Stop
+            Write-Warning "moox skill 已从 $old 自动更新到 $new。SKILL.md 和 references 可能有变化，请重新读取后再继续；服务器上部署的版本不会跟着升级，要升级时运行 setup install --keep（先不带 --yes 看预检）。"
+        } catch {
+            if ($new) { Write-Warning "moox skill 自动更新到 $new 失败，继续使用现有版本：$($_.Exception.Message)" }
+        } finally {
+            if ($tmp) {
+                try { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $tmp } catch {}
+            }
+        }
+    }
+
+    Update-MooxSkill
     $Version = Get-MooxVersion
     $localAppData = [Environment]::GetFolderPath("LocalApplicationData")
     if ([string]::IsNullOrWhiteSpace($localAppData)) {
@@ -222,11 +310,6 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
         if (-not $Version) {
             throw "无法自动下载：未找到有效版本号（缺少 moox-bundle.json、VERSION 或 MOOX_CLI_VERSION）"
         }
-
-        # 兼容 Windows PowerShell 5.1 默认未启用 TLS 1.2 的环境
-        try {
-            [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
-        } catch {}
 
         $archiveName = "moox-cli_${Version}_windows_amd64.zip"
         $githubBase = "https://github.com/mooyang-code/moox/releases/download/$Version"
@@ -299,7 +382,15 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
             }
             $tmpDest = "$destPath.tmp.$PID"
             Move-Item -Force -LiteralPath $extracted -Destination $tmpDest
-            Move-Item -Force -LiteralPath $tmpDest -Destination $destPath
+            try {
+                Move-Item -Force -LiteralPath $tmpDest -Destination $destPath -ErrorAction Stop
+            } catch {
+                # 旧版 CLI 还在运行时无法覆盖，改放到带版本号的缓存目录
+                $fallbackDir = Join-Path $CacheRoot $Version
+                if (-not (Test-MooxDirectoryWritable $fallbackDir)) { throw }
+                $destPath = Join-Path $fallbackDir $BinName
+                Move-Item -Force -LiteralPath $tmpDest -Destination $destPath -ErrorAction Stop
+            }
             try { Set-Content -LiteralPath "$destPath.version" -Value $Version -Encoding ASCII -NoNewline } catch {}
             $Found = (Resolve-Path -LiteralPath $destPath).ProviderPath
         } finally {
