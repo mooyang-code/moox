@@ -200,7 +200,7 @@ run_moox doctor alerts --format text
    - 本地未找到可用二进制时，依次从 `MOOX_CLI_VERSION` → `./moox-bundle.json` 的 `release` 字段 → `<SKILL_DIR>/VERSION` 确定版本号；
    - **默认优先从 CNB（`cnb.cool`）下载**当前平台的 `moox-cli_<VER>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）与 `SHA256SUMS`，CNB 不可达或失败时自动回退到 GitHub Releases（海外网络可设 `MOOX_CLI_DOWNLOAD_SOURCE=github` 先走 GitHub），**校验 SHA-256 一致后**原子落盘为带平台后缀的文件名（优先写 `<SKILL_DIR>/bin/`，Skill 目录只读时自动降级缓存到 `~/.cache/moox/cli/<VER>/`）。
 5. **独立安装的 Skill 自动更新**：
-   - 加载 `find_bin.sh` / `find_bin.ps1` 时先查 CNB 最新正式版的 `SHA256SUMS`（每小时最多一次，超时约 5 秒）；版本比本地高就下载 `moox-skill_<版本>` 包、校验 SHA-256 后覆盖更新（`bin/` 保留），再按新版本下载 `moox-cli`。检查或更新失败时沿用现有版本。
+   - 加载 `find_bin.sh` / `find_bin.ps1` 时先查 CNB 最新正式版的 `SHA256SUMS`（超时约 5 秒），远端版本号缓存在 `bin/.latest-version`，3 小时内不再查询（删掉它可立即重查）；版本比本地高就下载 `moox-skill_<版本>` 包、校验 SHA-256 后覆盖更新（`bin/` 保留），再按新版本下载 `moox-cli`。检查或更新失败时沿用现有版本。
    - 只对发布包解压出来的安装生效（包内带 `RELEASE_PACKAGE` 标记）：源码仓库和部署产物包里的 Skill 不更新。设了 `MOOX_CLI_VERSION`、`MOOX_CLI_BIN`、`MOOX_CLI_NO_DOWNLOAD=1`，或当前目录有 `moox-bundle.json` 时也不更新。
    - 更新只换本机的 Skill 和命令行，服务器上部署的版本不变；新版命令行操作旧版服务端可能不兼容，需要时运行 `setup update`，或用 `MOOX_SKILL_AUTO_UPDATE=0` 关闭自动更新。
 6. **自动修复权限与 macOS Gatekeeper**：
