@@ -62,7 +62,7 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
   | 交易机 | 使用交易（模拟盘、实盘）或加密货币行情时必需；机上的 collector-stream 与出口代理要直连币安、OKX，须在中国大陆以外（建议香港地域），放在大陆地域时校验报错 | 2 核 4G |
   | 因子机 | 可选，仅需出站网络，支持接入局域网或本地 Linux 主机；未部署时仅运行采集与存储，不启用因子、策略与归档 | 8 核 16G |
 
-- **操作本机**：macOS 或 Linux，具备到目标服务器的 SSH 连通性；Windows 版 `moox-cli` 仅支持运行只读命令，不支持执行部署。
+- **操作本机**：macOS、Linux 或 Windows，具备到目标服务器的 SSH 连通性（Windows 原生部署尚未经过真机验收）。
 - **告警渠道（可选）**：企业微信、飞书、钉钉群机器人 Webhook 地址，或接收告警的公网 HTTPS 地址（通用 Webhook），可在部署后通过管理台配置。
 
 ### 安装

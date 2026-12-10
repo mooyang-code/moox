@@ -13,7 +13,7 @@
 #   darwin-amd64    macOS Intel
 #   linux-amd64     Linux x86_64（含 WSL）
 #   linux-arm64     Linux ARM 64 位（aarch64 / arm64 / 64 位 armv8*）
-#   windows-amd64   Windows x86_64（Git Bash / MSYS2 / Cygwin；仅只读命令，部署请在 WSL 运行）
+#   windows-amd64   Windows x86_64（Git Bash / MSYS2 / Cygwin；安装部署建议改用 PowerShell）
 #
 # 可选环境变量：
 #   MOOX_CLI_BIN                 显式指定 moox-cli 路径（跳过自动探测）
@@ -188,7 +188,7 @@ _moox_archive_ext="tar.gz"
 if [ "$_moox_os" = "windows" ]; then
   _moox_ext=".exe"
   _moox_archive_ext="zip"
-  echo "ℹ️  检测到 Windows 原生 shell（${_moox_platform}）：仅支持只读命令；安装/部署/SSH 运维请在 WSL（Linux）环境下运行。" >&2
+  echo "ℹ️  检测到 Windows 原生 shell（${_moox_platform}）：安装/部署/SSH 运维建议改用 PowerShell（find_bin.ps1），Git Bash 会改写以 / 开头的参数。" >&2
 fi
 
 _moox_bin_name="moox-cli-${_moox_platform}${_moox_ext}"

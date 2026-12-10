@@ -65,37 +65,26 @@ echo "下载源: $SRC"
   - 当前作者的部署：管理台是广州的轻量服务器（4 核 4G）；存储机是南京的 CVM（4 核 16G，A 股、美股云函数与港股补采函数的入口）；
     交易机是香港的 CVM（2 核 2G，港股定时函数的入口，也跑加密货币 WS 推送与交易执行）；因子机在局域网。
 
-- **本机**：macOS、Linux 或 Windows 上的 WSL，能 SSH 到上面的服务器。**Windows 原生环境只能使用只读命令**，用户用 Windows 时按下面的“Windows 用户”处理。
+- **本机**：macOS、Linux 或 Windows，能 SSH 到上面的服务器。用户用 Windows 时看下面的“Windows 用户”。
 - **有没有装过**：不用先问，填完配置后第 3 节自动检测每台机器上的每个组件，再按检测结果决定新安装、保留数据续装/更新（`--keep`）或全部覆盖重装（`--wipe`）；彻底卸载用 `setup wipe`。
   只有用户说机器已经装好、但这台电脑上没有原来的两份配置（换了电脑）时，先按“保留数据与换电脑”取回配置，不要重新 `config init`。
 - **启动哪个空间**：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`、港股用 `stockhk`、美股用 `stockus`（股票空间需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
 - **告警渠道**：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（不在配置文件里填，安装完成后直接到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。
 
-## Windows 用户：由 Agent 在 WSL 里安装和部署
+## Windows 用户：直接用 Windows 版 `moox-cli`
 
-安装、部署、升级、卸载只能在 WSL 里运行。Agent 跑在 Windows 原生环境时，**自己完成 WSL 的探测、安装和后续命令，不要让用户去找 PowerShell**。只有三件事交给用户：在管理员授权弹窗里点“是”、重启电脑、首次打开 Ubuntu 时设置用户名和密码（Agent 不代填密码）。
+安装、部署、升级、卸载都在 Windows 本机用 PowerShell 执行，**不需要 WSL 或 Linux 虚拟机，不要让用户安装 Ubuntu**。远端服务器仍是 Linux。Windows 原生部署还没有经过真机验收，遇到报错把原始输出交给用户，不要改写命令绕过。
 
-1. 用 Agent 的 PowerShell 工具探测（不要从 Git Bash 里调 `wsl.exe`）：
-   ```powershell
-   $env:WSL_UTF8 = 1
-   wsl.exe -l -v
-   ```
-   以输出为准：已有 `VERSION` 为 2 的发行版（`Ubuntu`、`Ubuntu-24.04`、`Debian` 等）就直接用它，跳到第 3 步。
-2. 列表为空或 `wsl.exe` 执行失败时，先告诉用户会弹出管理员授权窗口、可能要重启，用户同意后运行：
-   ```powershell
-   $p = Start-Process wsl.exe -ArgumentList '--install','-d','Ubuntu' -Verb RunAs -Wait -PassThru
-   $p.ExitCode
-   wsl.exe -l -v
-   ```
-   用户在授权窗口点了“否”会报“操作已被用户取消”，这时停下来，不要重试。需要重启时请用户重启，打开一次 Ubuntu 设好用户名和密码，再回来让 Agent 继续。
-3. 之后在 WSL 里执行命令：把命令写成 LF 换行的脚本文件，用 `wsl.exe -d <发行版名> -- bash /mnt/c/<脚本路径>` 运行（直接在命令行里传带引号的命令，PowerShell 可能吞掉引号）。每次调用都是新的 shell，脚本开头要重新 `source "$HOME/moox-skills/moox/find_bin.sh"`（首次安装 Skill 时除外）。
-4. 在 WSL 里按 [`cli-bootstrap.md`](cli-bootstrap.md) 的“macOS / Linux / WSL”一节安装 Skill 和 CLI（`SKILLS_DIR` 用 `"$HOME/moox-skills"`），再按本文往下做。`moox.toml`、`moox.secrets.toml` 和 SSH 密钥都放在 WSL 的主目录里。`config init` 打开的本机页面，把地址发给用户在 Windows 浏览器里填写。
-
-其他情况：
-
-- **命令被客户端的沙箱或安全策略拒绝**：不要改写命令或换一种 shell 重试。把被拒的命令告诉用户，让用户选：在客户端设置里放行后让 Agent 重试；改用直接运行在 WSL 里的 Agent；或自己在 PowerShell 里运行。
-- **浏览器证书**：WSL 里的 `setup trust-browser` 只让 WSL 里的 Linux 信任证书。请用户从管理台登录页下载根证书，双击安装到“受信任的根证书颁发机构”。
-- **Agent 本身就跑在 WSL 里**：按 Linux 处理。
+- 按 [`cli-bootstrap.md`](cli-bootstrap.md) 的“Windows PowerShell”一节安装 Skill，之后每个新的 PowerShell 会话先加载自举脚本：
+  ```powershell
+  . "<SKILL_DIR>\find_bin.ps1"
+  & $env:MOOX_CLI --version
+  ```
+- 不要用 Git Bash：它会把以 `/` 开头的参数（远端路径）改写成 Windows 路径。
+- 本文的命令写法是 bash，在 PowerShell 里把 `"$MOOX_CLI"`（或 `./bin/moox-cli`）换成 `& $env:MOOX_CLI`，参数不变。
+- `config init` 打开本机页面让用户填写；服务器的 SSH 密码在页面里输一次即可开通免密登录，不需要 `ssh-copy-id`。
+- 信任管理台证书同样运行 `setup trust-browser`，导入当前用户的受信任根证书库。
+- 客户端的沙箱或安全策略拒绝某条命令（例如禁止出站 SSH）时，告诉用户被拒的命令，请用户在客户端设置里放行。
 
 ## 1. 准备 `moox-cli`（推荐直接用 Skill 自举，离线时可手工下载产物包）
 

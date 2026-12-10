@@ -9,7 +9,6 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
 
 说明：
 - 内部逻辑运行在独立子脚本块作用域中，仅设置进程环境变量（$env:MOOX_CLI / $env:BIN / $env:MOOX_SKILL_DIR / $env:SKILL_DIR / $env:MOOX_PLATFORM / $env:MOOX_OS / $env:MOOX_ARCH），不污染调用方会话的 $ErrorActionPreference、$ProgressPreference、函数或局部变量。
-- Windows 原生环境仅支持只读命令；安装、部署与 SSH 运维请在 WSL（Linux）中使用 find_bin.sh。
 #>
 
 & {
@@ -31,14 +30,12 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
 
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne "AMD64") {
-        throw "不支持的 Windows 架构：$arch（当前仅提供 windows-amd64；安装与部署请使用 WSL Linux）"
+        throw "不支持的 Windows 架构：$arch（当前仅提供 windows-amd64）"
     }
 
     $Platform = "windows-amd64"
     $BinName = "moox-cli-windows-amd64.exe"
     $GenericName = "moox-cli.exe"
-
-    Write-Warning "检测到 Windows 原生 PowerShell（$Platform）：仅支持只读命令；安装/部署/SSH 运维请在 WSL（Linux）环境下使用 find_bin.sh。"
 
     function Get-MooxCwdPath {
         try {
