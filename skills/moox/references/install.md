@@ -3,31 +3,9 @@
 外部用户第一次安装 MooX 时按本文执行：下载发布产物，不需要在本机编译。
 维护者自己清空重装生产按 [`fresh-deploy.md`](fresh-deploy.md)，从源码目录部署和升级按 [`source-deploy.md`](source-deploy.md)。
 
-## 先测网络，选下载源
+## 下载源
 
-安装一开始就在用户的电脑上测一下到 GitHub 和 CNB（cnb.cool，国内）的延迟，后面的下载都用更快的那个。**差异不大就用 GitHub**；只有 GitHub 不通、或 CNB 的延迟低于它的 70% 才用 CNB。
-先 `ping`，被禁 ICMP 时自动改测 HTTPS 建连耗时。把结果告诉用户（例如“github.com 90 ms，cnb.cool 9 ms，从 CNB 下载”）。两个都不通时先让用户检查网络或代理，不要往下执行。
-
-```bash
-# 平均往返延迟（毫秒）；ping 不通（含被禁 ICMP）时改测 HTTPS 建连耗时，都不通则输出空
-rtt() {
-  local ms="" raw=""
-  case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) ms=$(LC_ALL=C ping -n 3 "$1" 2>/dev/null | grep -Eo '(平均|Average) = [0-9]+' | grep -Eo '[0-9]+$' || true) ;;
-    *) ms=$(LC_ALL=C ping -c 3 -i 0.5 "$1" 2>/dev/null | LC_ALL=C awk -F/ '/^(rtt|round-trip)/ {print $5}' || true) ;;
-  esac
-  if [[ -z "$ms" ]] && raw=$(LC_ALL=C curl -fsS -o /dev/null --max-time 5 -w '%{time_appconnect}' "https://$1" 2>/dev/null); then
-    ms=$(printf '%s' "$raw" | LC_ALL=C awk '$1 > 0 {printf "%.1f", $1 * 1000}')
-  fi
-  echo "$ms"
-}
-G=$(rtt github.com); C=$(rtt cnb.cool)
-echo "github.com: ${G:-不通} ms，cnb.cool: ${C:-不通} ms"
-SRC=github   # 差异不大或都测不出来就用 GitHub；只有 GitHub 不通、或 CNB 的延迟低于它的 70% 才用 CNB
-if [[ -z "$G" && -n "$C" ]] || { [[ -n "$G" && -n "$C" ]] && LC_ALL=C awk -v c="$C" -v g="$G" 'BEGIN{exit !((c+0) < (g+0) * 0.7)}'; }; then SRC=cnb; fi
-echo "下载源: $SRC"
-[[ -n "$G$C" ]] || echo "github.com 和 cnb.cool 都连不上：请先检查网络或代理"
-```
+所有下载默认走 CNB（cnb.cool），只有 CNB 下载失败才改用 GitHub，不用先测网络。不要手工改从 GitHub 下载，国内直连 GitHub 可能只有几十 KB/s。
 
 ## 0. 先跟用户确认
 
@@ -65,11 +43,32 @@ echo "下载源: $SRC"
   - 当前作者的部署：管理台是广州的轻量服务器（4 核 4G）；存储机是南京的 CVM（4 核 16G，A 股、美股云函数与港股补采函数的入口）；
     交易机是香港的 CVM（2 核 2G，港股定时函数的入口，也跑加密货币 WS 推送与交易执行）；因子机在局域网。
 
-- **本机**：macOS 或 Linux，能 SSH 到上面的服务器。**Windows 现在只能使用只读命令，部署走不通**，用户用 Windows 时提前说明。
+- **本机**：macOS、Linux 或 Windows，能 SSH 到上面的服务器。用户用 Windows 时看下面的“Windows 用户”。
 - **有没有装过**：不用先问，填完配置后第 3 节自动检测每台机器上的每个组件，再按检测结果决定新安装、保留数据续装/更新（`--keep`）或全部覆盖重装（`--wipe`）；彻底卸载用 `setup wipe`。
   只有用户说机器已经装好、但这台电脑上没有原来的两份配置（换了电脑）时，先按“保留数据与换电脑”取回配置，不要重新 `config init`。
 - **启动哪个空间**：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`、港股用 `stockhk`、美股用 `stockus`（股票空间需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
 - **告警渠道**：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（不在配置文件里填，安装完成后直接到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。
+
+## Windows 用户：直接用 Windows 版 `moox-cli`
+
+安装、部署、升级、卸载都在 Windows 本机用 PowerShell 执行，**不需要 WSL 或 Linux 虚拟机，不要让用户安装 Ubuntu**。远端服务器仍是 Linux。Windows 原生部署还没有经过真机验收，遇到报错把原始输出交给用户，不要改写命令绕过。
+
+- 按 [`cli-bootstrap.md`](cli-bootstrap.md) 的“Windows PowerShell”一节安装 Skill，之后每个新的 PowerShell 会话先加载自举脚本：
+  ```powershell
+  . "<SKILL_DIR>\find_bin.ps1"
+  & $env:MOOX_CLI --version
+  ```
+- 不要用 Git Bash：它会把以 `/` 开头的参数（远端路径）改写成 Windows 路径。
+- 下载一律用自带脚本，不要自己手写下载步骤；首次加载要下载约 15MB，把命令超时设到 5 分钟以上或放后台运行。
+- 执行策略阻止脚本加载时，先向用户说明；同意后每条命令都用下面的写法（Agent 客户端通常每条命令开一个新进程，进程级放开和 `$env:MOOX_CLI` 都不会保留到下一条命令）：
+  ```powershell
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; . "<SKILL_DIR>\find_bin.ps1"; & $env:MOOX_CLI --version
+  ```
+- 脚本被客户端的安全钩子拦截时，停下来把报错告诉用户，不要照着脚本内容自己重写一遍来绕过。
+- 本文的命令写法是 bash，在 PowerShell 里把 `"$MOOX_CLI"`（或 `./bin/moox-cli`）换成 `& $env:MOOX_CLI`，参数不变。
+- `config init` 要放后台运行并保持到用户填完。它会自己在浏览器里打开页面，输出里只有监听端口、没有带一次性令牌的完整地址，不要等这个地址出现；只有打开浏览器失败时，错误输出里才会打印完整地址，转给用户打开。服务器的 SSH 密码在页面里输一次即可开通免密登录，不需要 `ssh-copy-id`。
+- 信任管理台证书同样运行 `setup trust-browser`，导入当前用户的受信任根证书库。
+- 客户端的沙箱或安全策略拒绝某条命令（例如禁止出站 SSH）时，告诉用户被拒的命令，请用户在客户端设置里放行。
 
 ## 1. 准备 `moox-cli`（推荐直接用 Skill 自举，离线时可手工下载产物包）
 
@@ -97,10 +96,10 @@ source "<SKILL_DIR>/find_bin.sh"   # 自动按当前系统与架构从 CNB/GitHu
 | `moox-cli_${VER}_darwin_arm64.tar.gz` / `darwin_amd64` / `linux_amd64` / `linux_arm64` / `windows_amd64.zip` | 本机命令行 |
 | `SHA256SUMS` | 校验和 |
 
-下载地址由上面测速选出的 `SRC` 决定：
+下载地址（优先用 CNB）：
 
-- GitHub：`https://github.com/mooyang-code/moox/releases/download/${VER}/<文件名>`
 - CNB：`https://cnb.cool/mooyang-code/moox/-/releases/download/${VER}/<文件名>`
+- GitHub（CNB 下载失败时）：`https://github.com/mooyang-code/moox/releases/download/${VER}/<文件名>`
 
 ```bash
 VER=v0.0.11
@@ -115,8 +114,8 @@ case "$(uname -s | tr '[:upper:]' '[:lower:]')/$(uname -m | tr '[:upper:]' '[:lo
 esac
 GITHUB=https://github.com/mooyang-code/moox/releases/download/${VER}
 CNB=https://cnb.cool/mooyang-code/moox/-/releases/download/${VER}
-if [[ "$SRC" == cnb ]]; then BASES=("$CNB" "$GITHUB"); else BASES=("$GITHUB" "$CNB"); fi
-# 选中的源失败时自动换另一个；连接超时、重试和断点续传都由 curl 负责
+BASES=("$CNB" "$GITHUB")
+# CNB 失败时自动换 GitHub；连接超时、重试和断点续传都由 curl 负责
 fetch() {
   local base
   for base in "${BASES[@]}"; do

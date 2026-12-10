@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -167,6 +168,9 @@ func TestHostRemoteExplainsOutboundHostsAreLANOnly(t *testing.T) {
 }
 
 func TestHostRemoteProbeWritableSetsTimeoutSurfacesStderrAndDistinguishesErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	remote, ssh, _ := hostRemoteFixture()
 	defer remote.Close()
 

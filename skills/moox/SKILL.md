@@ -29,7 +29,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | 用户想做什么 | 读这个 |
 | --- | --- |
 | 从 CNB 下载安装轻量独立 `moox-skill` 包，或多平台自动选择/按需从 CNB 自举下载当前系统与架构的 `moox-cli`（macOS / Linux / WSL / Windows、`find_bin.sh` / `find_bin.ps1`） | [`references/cli-bootstrap.md`](references/cli-bootstrap.md) |
-| 第一次安装、部署、初始化，覆盖更新或卸载已装好的系统，或者在新电脑上接管已经装好的机器（下载产物，不用编译；一开始先测 GitHub 与 CNB 的网络，选更快的下载源） | [`references/install.md`](references/install.md) |
+| 第一次安装、部署、初始化，覆盖更新或卸载已装好的系统，或者在新电脑上接管已经装好的机器（下载产物，不用编译；下载默认走 CNB） | [`references/install.md`](references/install.md) |
 | 读取、修改、删除 `moox.toml` 与加密 `moox.secrets.toml`，查配置变更对应重部署主机 | [`references/config-access.md`](references/config-access.md) |
 | 了解各模块职责、日常管理命令速查 | [`references/modules.md`](references/modules.md) |
 | 全部 `moox-cli` 命令一览（含低频命令，每个命令一行） | [`references/command-index.md`](references/command-index.md) |
@@ -61,12 +61,13 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 ## 命令行约定
 
-- **多平台自动选 CLI（每次新 Shell 先做）**：本 Skill 支持 macOS（arm64/amd64）、Linux（amd64/arm64，含 WSL）与 Windows（amd64，仅只读命令；部署请在 WSL 运行）。执行命令前先加载与本 `SKILL.md` 同目录的 `find_bin.sh`（Windows PowerShell 用 `. "<SKILL_DIR>\find_bin.ps1"`），自动按当前操作系统与架构定位（并在缺失时按 SHA-256 校验按需下载）对应的 `moox-cli`：
+- **多平台自动选 CLI（每次新 Shell 先做）**：本 Skill 支持 macOS（arm64/amd64）、Linux（amd64/arm64，含 WSL）与 Windows（amd64）。执行命令前先加载与本 `SKILL.md` 同目录的 `find_bin.sh`（Windows PowerShell 用 `. "<SKILL_DIR>\find_bin.ps1"`），自动按当前操作系统与架构定位（并在缺失时按 SHA-256 校验按需下载）对应的 `moox-cli`：
   ```bash
   source "<SKILL_DIR>/find_bin.sh"   # 导出 $MOOX_CLI（等价 $BIN）与 $MOOX_PLATFORM
   "$MOOX_CLI" setup status
   ```
   详细查找顺序、跨平台魔数防错、离线模式与封装函数见 [`references/cli-bootstrap.md`](references/cli-bootstrap.md)。
+- **Windows 上安装、部署、升级或卸载**：直接用 Windows 版 `moox-cli`，不要让用户安装 WSL 或 Ubuntu，见 [`references/install.md`](references/install.md) 的“Windows 用户”一节。
 - **全局配置与自动产物包缓存（无需固定工作目录）**：各参考文档中简写的 `./bin/moox-cli …` 在跨平台/独立安装的 Skill 环境下统一替换为 `"$MOOX_CLI" …`。`config init` 默认把 `moox.toml` 与加密 `moox.secrets.toml` 写入 `~/.config/moox/`，所有命令在任意工作目录下默认按 `--file > $MOOX_CONFIG > ./moox.toml > ~/.config/moox/moox.toml` 自动查找（源码仓或解压的 `moox-<版本>/` 目录下仍优先读 `./moox.toml`）。
 - **只装 `moox-skill` 即可完成首次部署与升级**：执行 `setup install`、`setup deploy`、`setup init`、`setup start-space` 或 `collector function upload` 时，若当前目录既不是源码仓也没有 `moox-bundle.json`，正式版 `moox-cli` 会自动从 CNB/GitHub 下载并按 `SHA256SUMS` 校验同版本的 `moox-bundle_<版本>_linux_amd64.tar.gz`，原子缓存到系统缓存目录（macOS `~/Library/Caches/moox/bundles/<版本>`、Linux `~/.cache/moox/bundles/<版本>`），再由目标主机按清单并行下载 linux/amd64 组件包，全程不需要手动下载/解压 `moox-bundle`，也不需要 git、Go、Docker 或 Node；因子表达式离线校验与试算已内置在 `moox-cli factor local` 中。
 - 管理台上的操作和各模块的主要操作都有专用命令（`archive`、`collector`、`config`、`console`、`data`、`doctor`、`eventbus`、`factor`、`host`、`import`、`lifecycle`、`logs`、`metadata`、`monitor`、`secret`、`setup`、`space`、`storage`、`strategy`、`system`、`trade`、`udf`），先用 `./bin/moox-cli <命令> --help` 看参数；命令对照表见 [`references/api-recipes.md`](references/api-recipes.md)。

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -271,6 +272,9 @@ func seedDeployment(t *testing.T, env scriptEnv) string {
 }
 
 func TestInspectScriptIsReadOnlyAndReportsLayout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	for _, withSystemd := range []bool{true, false} {
 		env := newScriptEnv(t, withSystemd)
 		seedDeployment(t, env)
@@ -319,6 +323,9 @@ func TestInspectScriptIsReadOnlyAndReportsLayout(t *testing.T) {
 }
 
 func TestWipeScriptClearsRootKeepsItAndRefusesUnsafeRoots(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	for _, withSystemd := range []bool{true, false} {
 		env := newScriptEnv(t, withSystemd)
 		outside := seedDeployment(t, env)
@@ -445,6 +452,9 @@ factor = ["factor-engine"]
 
 // inspect.py 按各组件真实落盘判据检查有没有数据并读回 data-format，忽略空目录、0 字节库文件与 factor-engine 可重拉目录。
 func TestInspectScriptReportsAllStatefulDataFormats(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("远端脚本只在 Linux 主机上运行")
+	}
 	env := newScriptEnv(t, false)
 	// 先建出全部空目录（模拟 install.sh prepare）以及 0 字节库文件、可重拉的 catalog.json / udf/。
 	for _, dir := range []string{

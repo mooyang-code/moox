@@ -51,6 +51,7 @@ func TestAdminClientsUseSharedSSHNativeGateway(t *testing.T) {
 	target := startAdminGateway(t, &adminRPCWire{})
 	home, manifest := writeKlineOperator(t, target)
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cfg, err := topology.Load(manifest)
 	require.NoError(t, err)
 	secrets := &topology.Secrets{Admin: topology.Admin{Username: "admin", Password: "admin-test"}, TencentCloud: topology.TencentCloud{SecretID: "AKID-test", SecretKey: "cloud-test"}}

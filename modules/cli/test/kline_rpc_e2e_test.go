@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,7 +47,7 @@ func TestKlineRPCUsesNativeGatewayHMACACL(t *testing.T) {
 		"--series-tag", "venue:binance",
 		"--limit", "1",
 	)
-	command.Env = append(os.Environ(), "HOME="+operatorHome)
+	command.Env = append(os.Environ(), "HOME="+operatorHome, "USERPROFILE="+operatorHome)
 	var diagnostics bytes.Buffer
 	command.Stderr = &diagnostics
 	output, err := command.Output()
@@ -202,6 +203,9 @@ func buildGatewayE2EHelper(t *testing.T) string {
 		return binary
 	}
 	helper := filepath.Join(t.TempDir(), "gateway-e2e-helper")
+	if runtime.GOOS == "windows" {
+		helper += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", helper, "./cmd/e2e-helper")
 	build.Dir = filepath.Join("..", "..", "hostgateway")
 	output, err := build.CombinedOutput()
@@ -257,6 +261,12 @@ func (process *gatewayHelperProcess) stop(timeout time.Duration) (killed bool) {
 	case <-process.waitDone:
 		return false
 	default:
+	}
+	// Windows 不支持向子进程发 SIGTERM，直接结束，不算异常。
+	if runtime.GOOS == "windows" {
+		_ = process.command.Process.Kill()
+		<-process.waitDone
+		return false
 	}
 	_ = process.command.Process.Signal(syscall.SIGTERM)
 	timer := time.NewTimer(timeout)

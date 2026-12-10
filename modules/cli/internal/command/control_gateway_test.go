@@ -48,6 +48,7 @@ func TestCommandGatewaySurvivesCanceledOperationAndThenCloses(t *testing.T) {
 	t.Cleanup(func() { _ = service.Close(nil) })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	config := filepath.Join(home, ".config", "moox")
 	require.NoError(t, os.MkdirAll(config, 0700))
 	knownHosts := filepath.Join(config, "known_hosts")
