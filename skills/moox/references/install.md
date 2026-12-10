@@ -60,7 +60,10 @@
   ```
 - 不要用 Git Bash：它会把以 `/` 开头的参数（远端路径）改写成 Windows 路径。
 - 下载一律用自带脚本，不要自己手写下载步骤；首次加载要下载约 15MB，把命令超时设到 5 分钟以上或放后台运行。
-- 执行策略阻止脚本加载时，先向用户说明，同意后在同一个会话里运行 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`（只影响当前会话）。
+- 执行策略阻止脚本加载时，先向用户说明；同意后每条命令都用下面的写法（Agent 客户端通常每条命令开一个新进程，进程级放开和 `$env:MOOX_CLI` 都不会保留到下一条命令）：
+  ```powershell
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; . "<SKILL_DIR>\find_bin.ps1"; & $env:MOOX_CLI --version
+  ```
 - 脚本被客户端的安全钩子拦截时，停下来把报错告诉用户，不要照着脚本内容自己重写一遍来绕过。
 - 本文的命令写法是 bash，在 PowerShell 里把 `"$MOOX_CLI"`（或 `./bin/moox-cli`）换成 `& $env:MOOX_CLI`，参数不变。
 - `config init` 要放后台运行并保持到用户填完。它会自己在浏览器里打开页面，输出里只有监听端口、没有带一次性令牌的完整地址，不要等这个地址出现；只有打开浏览器失败时，错误输出里才会打印完整地址，转给用户打开。服务器的 SSH 密码在页面里输一次即可开通免密登录，不需要 `ssh-copy-id`。
