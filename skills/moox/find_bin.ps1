@@ -240,7 +240,7 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
             }
             # VERSION 最后写：中途失败时下次会重试
             Copy-Item -LiteralPath $newVersionFile -Destination (Join-Path $SkillDir "VERSION") -Force -ErrorAction Stop
-            Write-Warning "moox skill 已从 $old 自动更新到 $new。SKILL.md 和 references 可能有变化，请重新读取后再继续；服务器上部署的版本不会跟着升级，需要时运行 setup update。"
+            Write-Warning "moox skill 已从 $old 自动更新到 $new。SKILL.md 和 references 可能有变化，请重新读取后再继续；服务器上部署的版本不会跟着升级，要升级时运行 setup install --keep（先不带 --yes 看预检）。"
         } catch {
             if ($new) { Write-Warning "moox skill 自动更新到 $new 失败，继续使用现有版本：$($_.Exception.Message)" }
         } finally {
