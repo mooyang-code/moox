@@ -627,6 +627,14 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 	for _, n := range seedInFlightByJob {
 		seedInFlight += n
 	}
+	// 本轮认领的分块等整轮认领、收尾完再统一启动（出错返回时也启动，已认领的分块不能丢）：
+	// 边认领边启动的话，执行快的分块会在同一轮里就结束、腾出名额，排在后面的强制重拉作业就能抢到本该先给补缺口的名额。
+	var toLaunch []pendingLaunch
+	defer func() {
+		for _, item := range toLaunch {
+			b.launchChunks(spaceID, item.job, item.chunks, false)
+		}
+	}()
 	for _, job := range regularJobs {
 		inFlight, err := b.Store.InFlightChunks(ctx, spaceID)
 		if err != nil {
@@ -634,8 +642,12 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 		}
 		nonSeedInFlight := max(inFlight-seedInFlight, 0)
 		if free := b.maxInFlight(ctx, spaceID) - nonSeedInFlight; free > 0 && !avoiding(b.jobAvoid(job)) {
-			if err := b.claimAndLaunch(ctx, spaceID, job, free, false); err != nil {
+			claimed, err := b.claimChunksFromJob(ctx, job, free)
+			if err != nil {
 				return err
+			}
+			if len(claimed) > 0 {
+				toLaunch = append(toLaunch, pendingLaunch{job: job, chunks: claimed})
 			}
 		}
 		if err := b.settleJob(ctx, job); err != nil {
@@ -706,15 +718,6 @@ func (b *Backfiller) launchChunks(spaceID string, job store.BackfillJob, claimed
 			}
 		}()
 	}
-}
-
-func (b *Backfiller) claimAndLaunch(ctx context.Context, spaceID string, job store.BackfillJob, limit int, isSeed bool) error {
-	claimed, err := b.claimChunksFromJob(ctx, job, limit)
-	if err != nil {
-		return err
-	}
-	b.launchChunks(spaceID, job, claimed, isSeed)
-	return nil
 }
 
 // settleJob 在作业全部分块结束时更新作业状态、推进水位并封存补写通知。
