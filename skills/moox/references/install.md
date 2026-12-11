@@ -23,8 +23,8 @@
 
   | 角色 | 必需 | 建议配置 | 跑什么 |
   | --- | --- | --- | --- |
-  | 存储机 | 是 | 4 核 16G、100G 磁盘 | Storage、EventBus，网关开外部入口 |
-  | 管理台 | 是，可与存储机或交易机共用 | 4 核 4G | Admin、管理台、Monitor、Collector、因子管理、归档管理、策略、日志中心（`logcenter`） |
+  | 存储机 | 是 | 4 核 16G、100G 磁盘，带宽 3 Mbps 以上 | Storage、EventBus，网关开外部入口 |
+  | 管理台 | 是，可与存储机或交易机共用 | 2 核 4G | Admin、管理台、Monitor、Collector、因子管理、归档管理、策略、日志中心（`logcenter`） |
   | 交易机 | 使用交易（模拟盘、实盘）或加密货币行情时需要；机上的 collector-stream 与出口代理要直连币安、OKX，须在中国大陆以外（建议香港），放在大陆地域时 `setup validate` 报错 | 2 核 2G | WS 行情推送、出口代理、交易执行 |
   | 因子机 | 可选，可以是家里或局域网的 Linux 机器 | 8 核 16G | 因子引擎、归档 Worker（systemd 用户服务） |
 
