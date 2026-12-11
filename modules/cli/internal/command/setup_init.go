@@ -315,7 +315,7 @@ func describeSetupBrowserTrust(snapshot *setupSnapshot) *setupBrowserTrustSummar
 		Status:      "pending",
 		CAPath:      caPath,
 		Fingerprint: tlstrust.Fingerprint(caPath),
-		Note:        "运行 moox-cli setup trust-browser：Windows、macOS 上会弹出系统确认框（Windows 点“是”；macOS 可能连续弹两次密码框，都输这台电脑管理员账号的密码），Agent 可以代为运行，确认框由用户自己点；Linux 要在自己的终端里用 sudo。不做时管理台能打开，但浏览器有安全提示",
+		Note:        "先运行 moox-cli setup trust-browser --check 看这台电脑打开管理台会不会提示不安全，是 trusted 就不用装；要装时运行 moox-cli setup trust-browser：Windows、macOS 上会弹出系统确认框（Windows 点“是”；macOS 可能连续弹两次密码框，都输这台电脑管理员账号的密码），Agent 可以代为运行，确认框由用户自己点；Linux 要在自己的终端里用 sudo。不做时管理台能打开，但浏览器有安全提示",
 		OtherMachines: fmt.Sprintf("换电脑或迁移机器：打开 https://%s:9527 的登录页或“系统设置 › 密钥管理”页，点“下载并安装根证书”，下载安装包后核对指纹，"+
 			"向运维或已信任的机器取得根证书指纹，按安装包里 AGENT-INSTALL.md 的“直接安装”用系统命令安装（可把该文件交给 Agent，由它先向你确认指纹）；"+
 			"不要不加检查地运行包内脚本。有仓库、moox.toml 和控制机 SSH 权限的机器更稳妥：先用可信渠道拿到 SSH 主机指纹，运行 "+
