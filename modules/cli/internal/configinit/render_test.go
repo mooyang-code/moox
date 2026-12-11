@@ -533,8 +533,10 @@ func TestRenderPlansStockCNCloudFunctionsInTheStorageVPC(t *testing.T) {
 	for _, sp := range manifest.SCFPlan.Spaces {
 		spaceByID[sp.SpaceID] = sp
 	}
-	if len(spaceByID) != 2 ||
+	// 交易机是没有 VPC 信息的云服务器：不能当 VPC 入口，不生成港股；美股与 A 股同放存储机地域。
+	if len(spaceByID) != 3 ||
 		!slices.Equal(spaceByID["stockcn"].Markets["equity"], []string{"ap-nanjing"}) ||
+		!slices.Equal(spaceByID["stockus"].Markets["equity"], []string{"ap-nanjing"}) ||
 		!slices.Equal(spaceByID["crypto"].Markets["spot"], []string{"ap-seoul", "ap-tokyo"}) ||
 		!slices.Equal(spaceByID["crypto"].Markets["swap"], []string{"ap-seoul", "ap-tokyo"}) {
 		t.Fatalf("空间 = %+v", manifest.SCFPlan.Spaces)
@@ -641,5 +643,81 @@ func TestRenderPrefersStorageRegionForCloudFunctions(t *testing.T) {
 	}
 	if !slices.Equal(spaceMarkets(manifest, "crypto")["spot"], []string{"ap-seoul", "ap-tokyo"}) || manifest.SCFPlan.Regions["ap-seoul"].EntryHost != "storage" {
 		t.Fatalf("crypto 仍应走公网直连存储机：%+v", manifest.SCFPlan)
+	}
+}
+
+// spaceOf 返回生成的计划里某个空间；没有时返回 nil。
+func spaceOf(m renderedManifest, spaceID string) *topology.SCFPlanSpace {
+	for i := range m.SCFPlan.Spaces {
+		if m.SCFPlan.Spaces[i].SpaceID == spaceID {
+			return &m.SCFPlan.Spaces[i]
+		}
+	}
+	return nil
+}
+
+// 交易机是带 VPC 的云服务器时当它所在地域的 VPC 入口：港股定时函数放那里、经交易机私网接入，补采放存储机地域；
+// 入口地域跟着交易机走，不固定香港；交易机所在地域不再放加密货币补齐（量大，不能经交易机的小带宽转发）。
+func TestRenderMakesTheTradingServerTheVPCEntryOfItsRegion(t *testing.T) {
+	render := func(tradingRegion string) (renderedManifest, string) {
+		cloud := newFakeCloud()
+		cloud.instances["198.51.100.11"] = Instance{Kind: "cvm", Region: "ap-nanjing", Name: "storage", VpcID: "vpc-nj", SubnetID: "subnet-nj", PrivateIP: "10.0.0.5"}
+		cloud.instances["198.51.100.12"] = Instance{Kind: "cvm", Region: tradingRegion, Name: "trading", VpcID: "vpc-tr", SubnetID: "subnet-tr", PrivateIP: "172.19.0.5"}
+		rendered, err := Render(context.Background(), ptr(sampleRequest()), testEnv(cloud, &fakeProber{report: linuxReport()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parseRendered(t, rendered), string(rendered.Config)
+	}
+
+	manifest, raw := render("ap-hongkong")
+	if region := manifest.SCFPlan.Regions["ap-hongkong"]; region.EntryHost != "trading" || region.VPCID != "vpc-tr" || region.SubnetID != "subnet-tr" || region.Network == topology.SCFNetworkPublic {
+		t.Fatalf("交易机所在地域应是 VPC 入口：%+v", region)
+	}
+	hk := spaceOf(manifest, "stockhk")
+	if hk == nil || !slices.Equal(hk.Markets["equity"], []string{"ap-hongkong"}) || hk.BackfillRegion != "ap-nanjing" || hk.SymbolsPerFunction != 0 {
+		t.Fatalf("港股应放交易机地域、补采放存储机地域、每函数只数沿用市场默认：%+v", hk)
+	}
+	if us := spaceOf(manifest, "stockus"); us == nil || !slices.Equal(us.Markets["equity"], []string{"ap-nanjing"}) {
+		t.Fatalf("美股应放存储机地域：%+v", us)
+	}
+	if crypto := spaceOf(manifest, "crypto"); crypto == nil || !slices.Equal(crypto.Markets["spot"], []string{"ap-seoul", "ap-tokyo"}) {
+		t.Fatalf("加密货币补齐仍走首尔、东京公网直写存储机：%+v", crypto)
+	}
+	if !strings.Contains(raw, `private_address = "172.19.0.5"`) || !strings.Contains(raw, `private_address = "10.0.0.5"`) || strings.Count(raw, "private_address = ") != 2 {
+		t.Fatalf("只给两个 VPC 入口写私网地址，实际 %d 处", strings.Count(raw, "private_address = "))
+	}
+
+	// 交易机在东京：入口地域跟着走；东京不再放加密货币补齐，只留首尔。
+	manifest, _ = render("ap-tokyo")
+	if manifest.SCFPlan.Regions["ap-tokyo"].EntryHost != "trading" || manifest.SCFPlan.Regions["ap-tokyo"].Network == topology.SCFNetworkPublic {
+		t.Fatalf("交易机在东京时东京应是它的 VPC 入口：%+v", manifest.SCFPlan.Regions["ap-tokyo"])
+	}
+	if hk := spaceOf(manifest, "stockhk"); hk == nil || !slices.Equal(hk.Markets["equity"], []string{"ap-tokyo"}) {
+		t.Fatalf("港股应放交易机所在地域：%+v", hk)
+	}
+	if crypto := spaceOf(manifest, "crypto"); crypto == nil || !slices.Equal(crypto.Markets["spot"], []string{"ap-seoul"}) {
+		t.Fatalf("交易机所在地域不放加密货币补齐：%+v", crypto)
+	}
+}
+
+// 交易机是轻量服务器（识别不到 VPC）时不当入口，不生成港股，也不写它的私网地址。
+func TestRenderSkipsHongKongStocksWhenTheTradingServerHasNoVPC(t *testing.T) {
+	cloud := newFakeCloud()
+	cloud.instances["198.51.100.11"] = Instance{Kind: "cvm", Region: "ap-nanjing", Name: "storage", VpcID: "vpc-nj", SubnetID: "subnet-nj", PrivateIP: "10.0.0.5"}
+	cloud.instances["198.51.100.12"] = Instance{Kind: "lighthouse", Region: "ap-hongkong", Name: "trading", PrivateIP: "10.8.0.3"}
+	rendered, err := Render(context.Background(), ptr(sampleRequest()), testEnv(cloud, &fakeProber{report: linuxReport()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := parseRendered(t, rendered)
+	if spaceOf(manifest, "stockhk") != nil {
+		t.Fatal("交易机没有 VPC 时不生成港股")
+	}
+	if _, ok := manifest.SCFPlan.Regions["ap-hongkong"]; ok {
+		t.Fatal("交易机没有 VPC 时不生成它所在地域")
+	}
+	if strings.Contains(string(rendered.Config), "10.8.0.3") {
+		t.Fatal("不能写轻量服务器的私网地址")
 	}
 }

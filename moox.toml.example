@@ -151,8 +151,10 @@ enabled = false
 # spot = ["ap-seoul", "ap-tokyo"]
 # swap = ["ap-seoul", "ap-tokyo"]
 
-# config init 会按第一步密钥的 AppId 与入口主机的 VPC、子网、私网 IP 自动生成下面 A 股这一套：入口优先选存储服务器所在地域（同地域走内网），
+# config init 会按第一步密钥的 AppId 与入口主机的 VPC、子网、私网 IP 自动生成下面 A 股这一套（美股放同一地域）：入口优先选存储服务器所在地域（同地域走内网），
 # 存储服务器没有可用的私有网络时退而选其他开了外部入口的主机（如交易服务器）。
+# 交易机是带私有网络的云服务器时，config init 还会把它当所在地域的 VPC 入口、生成港股这一套（地域跟着交易机走，不固定香港）。
+# 空间不启动时不建函数，写着不花钱。
 # A 股：沪深 300 成分股 5m K 线，函数优先放在存储机所在地域（该地域要有写了 external_entry = true、配了 private_address 的主机），
 # 每 5 分钟触发一次，午休、收盘后、非交易日函数直接返回不采集。
 # [scf_plan.regions.ap-nanjing]
