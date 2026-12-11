@@ -160,7 +160,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 
 ### 港股空间（stockhk）
 
-全新部署时标签 `hk_hsi` 与任务“港股 K 线 5m”已由种子建好（默认停用）；其余采集上线步骤（`[scf_plan]` 加 stockhk、上传代码包）见 `docs/模块/采集.md` 第 4c 节。`setup start-space --space-id stockhk` 在启用采集之后：
+全新部署时标签 `hk_hsi` 与任务“港股 K 线 5m”已由种子建好（默认停用）；交易机是带 VPC 的云服务器时 `config init` 已生成 `[scf_plan]` 的 stockhk 段，否则要按 `docs/模块/采集.md` 第 4c 节手工加。`setup start-space --space-id stockhk` 在启用采集之后：
 
 1. 导入因子任务 `ftask_hk_5m`（只有 `ma__5`、`ma__10`）；
 2. 部署了 Trade 时建港股模拟账户“默认港股模拟账户”（HKD 1000 万，佣金 0.03%、最低 3 港元）和组合“默认港股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_hk_5m`（`examples/strategies/dual_ma_hk_5m.yaml`）并直接确认下单；没部署 Trade 时按观察实例建。
