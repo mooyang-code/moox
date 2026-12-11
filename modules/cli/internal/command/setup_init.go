@@ -53,7 +53,7 @@ func describeSetupConsoleLinks(snapshot *setupSnapshot) *setupConsoleLinks {
 		URL:        base,
 		SecretsURL: base + "/#/settings/secrets",
 		MonitorURL: base + "/#/ops/monitor",
-		Note:       "交易所密钥请到管理台「系统设置 › 密钥管理」录入，告警通知渠道请到「资源与运维 › 监控告警」录入",
+		Note:       "交易所密钥：只看模拟盘可以先不填，要实盘交易时再到管理台「系统设置 › 密钥管理」录入（币安只读 Key 可选，只用于现货下架检测）；告警通知渠道请到「资源与运维 › 监控告警」录入",
 	}
 }
 
@@ -315,7 +315,7 @@ func describeSetupBrowserTrust(snapshot *setupSnapshot) *setupBrowserTrustSummar
 		Status:      "pending",
 		CAPath:      caPath,
 		Fingerprint: tlstrust.Fingerprint(caPath),
-		Note:        "这一步要这台电脑的管理员授权，Agent 做不了，请在自己的终端运行 moox-cli setup trust-browser。不做时管理台能打开，但浏览器有安全提示",
+		Note:        "运行 moox-cli setup trust-browser：Windows、macOS 上会弹出系统确认框（Windows 点“是”，macOS 输入这台电脑的登录密码），Agent 可以代为运行，确认框由用户自己点；Linux 要在自己的终端里用 sudo。不做时管理台能打开，但浏览器有安全提示",
 		OtherMachines: fmt.Sprintf("换电脑或迁移机器：打开 https://%s:9527 的登录页或“系统设置 › 密钥管理”页，点“下载并安装根证书”，下载安装包后核对指纹，"+
 			"向运维或已信任的机器取得根证书指纹，按安装包里 AGENT-INSTALL.md 的“直接安装”用系统命令安装（可把该文件交给 Agent，由它先向你确认指纹）；"+
 			"不要不加检查地运行包内脚本。有仓库、moox.toml 和控制机 SSH 权限的机器更稳妥：先用可信渠道拿到 SSH 主机指纹，运行 "+

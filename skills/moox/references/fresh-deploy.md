@@ -116,7 +116,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 sudo "$WT/scripts/deploy/install-moox-ca.sh" --ca-file ~/.moox/certs/moox-ca-<控制机地址>.crt
 ```
 
-用户也可以在自己的终端运行 `"$CLI" setup trust-browser --file ./moox.toml --source-dir "$WT"`。不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。重装后 CA 是新的，所有设备要重新装一次根证书；上一套的根证书留在钥匙串里，由用户自行清理。
+Windows、macOS 上 Agent 可以直接运行 `"$CLI" setup trust-browser --file ./moox.toml --source-dir "$WT"`（先告诉用户会弹系统确认框、由用户自己点），Linux 要用户在自己的终端运行。不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。重装后 CA 是新的，所有设备要重新装一次根证书；上一套的根证书留在钥匙串里，由用户自行清理。
 
 ### `setup start-space` 的已知限制
 
@@ -342,7 +342,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 | 控制机第一次部署时 `control_admin_failed` | `moox-admin-cli bootstrap` 失败 | 看报错最后一行；多半是配置里的主机地址、组件不满足服务目录的要求 |
 | `operator_trust_failed` | 这台电脑记着上一套部署的控制机根证书（上次没用 `setup wipe` 清空） | 按报错删掉 `~/.config/moox` 下列出的两个文件再重跑 |
 | 管理台打开是“前端没有打包进这个程序” | moox-admin 编译时没有带上前端 | 按第 2 节重新构建 admin 后 `"$CLI" setup deploy "${SRC[@]}" --host control --component admin` |
-| `setup trust-browser` 报 `browser_trust_manual` | 没有终端或 sudo 失败 | 把错误里的命令交给用户在自己的终端运行 |
+| `setup trust-browser` 报 `browser_trust_manual` | Linux 没有终端、sudo 失败，或 Windows/macOS 的系统确认框被取消、3 分钟内没处理 | 把错误里的命令交给用户在自己的终端运行 |
 | `setup start-space` 报 `CreateFactorTask failed ... metadata row not found` | 种子里有源数据集不存在的因子任务 | 见第 4 节“`setup start-space` 的已知限制” |
 | 因子 `factor_memory_budget_exceeded`、`status=degraded rows=0` | 引擎 `compute.max_memory` 装不下一期计算 | 按第 4 节用 `tune` 的建议值写 `[overrides]` 后重新部署因子引擎 |
 | 引擎重启后一段时间 `not_ready` | 各因子任务在重新载入窗口；`/readyz` 里 `lease_conflict=true` 则是另一个 `engine_id` 的引擎还在心跳 | 等窗口载入和 warming 结束；`lease_conflict` 时停掉多余的引擎 |

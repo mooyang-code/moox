@@ -93,7 +93,8 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 - **监控告警**：先判断是真问题还是重启/发布造成的瞬时现象（Monitor 每轮评估按事实生成并自动清理已删对象检查，无孤儿残留）；不要手改 `monitor.db`，不要把重启当修复手段。
 - **采集或计划有问题**：不删任务、不用 `host exec` 改数据库、不用维护者脚本。先看 `collector status --space-id <空间>` 和 `setup verify` 给出的原因，走不通就停下来汇报。
 - **重启单个组件**：用 `setup restart --host <主机> --component <组件> --yes`，不用重新部署整台主机；临时停掉用 `setup stop`，恢复用 `setup start-component`。
-- **初始化后**：提醒用户在自己的终端执行 `"$MOOX_CLI" setup trust-browser`（已内嵌跨平台信任安装脚本，或按 [`references/install.md`](references/install.md) 第 5 节手工安装根证书）让浏览器信任管理台 CA，不要替用户清理钥匙串里的这张证书。
+- **初始化后**：让浏览器信任管理台 CA。Windows、macOS 上由 Agent 直接运行 `"$MOOX_CLI" setup trust-browser`：运行前先告诉用户“马上会弹出系统确认框，Windows 点‘是’，macOS 输入这台电脑的登录密码”，确认框由用户自己点，Agent 不代点、不代输密码；用户 3 分钟内没处理或点了取消，命令报 `browser_trust_manual`，把里面的命令交给用户在自己的终端运行。Linux（含 WSL）要 sudo，提醒用户在自己的终端运行（或按 [`references/install.md`](references/install.md) 第 5 节手工安装）。不要替用户清理钥匙串里的这张证书。
+- **交易所密钥**：只看模拟盘不用填；要实盘交易时再到管理台录入。币安只读 Key 可选，只用于现货下架检测，不配只有一条 warning。
 
 ### EventBus 凭据
 
