@@ -222,6 +222,12 @@ func TestPageIsServedWithStrictHeadersAndNoSecrets(t *testing.T) {
 			t.Fatalf("页面应先显示欢迎屏，缺少 %q", want)
 		}
 	}
+	// 复核页提示同地域的服务器不在同一个私有网络（那个地域不会生成云函数入口）。
+	for _, want := range []string{"vpcWarnings().forEach", "不在同一个私有网络（VPC）", "轻量应用服务器不能加入 VPC"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("复核页应有私有网络提示，缺少 %q", want)
+		}
+	}
 	// 管理员一步带可选的告警渠道：类型、地址、选填的签名密钥，留空表示不配置。
 	for _, want := range []string{`id="notify-type"`, `id="notify-url"`, `id="notify-secret"`, "管理员与告警渠道", "notification: notificationPayload()"} {
 		if !strings.Contains(body, want) {
@@ -796,5 +802,19 @@ func TestEnsureDefaultConfigDirCreates0700PhysicalDirAndRejectsSymlink(t *testin
 		if err := ensureDefaultConfigDir(wideDir); err == nil {
 			t.Fatal("权限为 0755 的已存在目录应被拒绝")
 		}
+	}
+}
+
+// 识别结果回传页面时带 VPC ID（用于同地域不同 VPC 的提示），子网与私网地址不回传。
+func TestInstanceJSONExposesOnlyTheVPCID(t *testing.T) {
+	raw, err := json.Marshal(Instance{Kind: "cvm", Region: "ap-nanjing", VpcID: "vpc-abc", SubnetID: "subnet-def", PrivateIP: "10.0.0.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"vpc_id":"vpc-abc"`) || strings.Contains(string(raw), "subnet-def") || strings.Contains(string(raw), "10.0.0.5") {
+		t.Fatalf("回传页面的识别结果 = %s", raw)
+	}
+	if raw, _ = json.Marshal(Instance{Kind: "lighthouse"}); strings.Contains(string(raw), "vpc_id") {
+		t.Fatalf("轻量服务器没有 VPC 时不带 vpc_id：%s", raw)
 	}
 }
