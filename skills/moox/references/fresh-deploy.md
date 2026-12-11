@@ -145,7 +145,7 @@ sudo "$WT/scripts/deploy/install-moox-ca.sh" --ca-file ~/.moox/certs/moox-ca-<�
 
 ### A 股空间（stockcn）
 
-`config init` 第一步验证密钥时同时取到账号 AppId，识别服务器时拿到它们的 VPC、子网与私网 IP，据此自动生成 `[scf_plan]`：配了交易机且存储机开着外部入口时默认生成 crypto 的首尔（`ap-seoul`）、东京（`ap-tokyo`）公网地域（经公网直写存储机 11004 加速首次接入历史补齐，`setup firewall` 自动放行 11004）；同时为 stockcn 生成 VPC 云函数计划，函数入口优先选存储服务器所在地域（函数与 Storage 同地域，写入全程走内网），存储服务器不可用时退而选其他开了外部入口（`external_entry = true`）且有可用 VPC 的主机（如交易服务器）（`[scf_plan.cloud_account]` 的密钥 ID 引用 Admin 里的 `tencent-default`，代码包桶 `moox-scf-<管理台地域>-<AppId>` 首次上传时自动创建）；没有任何可用入口主机时不生成 stockcn、要手工补（入口主机要有可绑定的 VPC、所在地域支持云函数、同地域的其他主机在同一个 VPC），子用户没有 CAM 读权限取不到 AppId 时整个 `[scf_plan]` 都不生成（页面会提示）。只有生成 stockcn VPC 计划时才给入口主机写 `private_address`。
+`config init` 第一步验证密钥时同时取到账号 AppId，识别服务器时拿到它们的 VPC、子网与私网 IP，据此自动生成 `[scf_plan]`：配了交易机且存储机开着外部入口时默认生成 crypto 的首尔（`ap-seoul`）、东京（`ap-tokyo`）公网地域（经公网直写存储机 11004 加速首次接入历史补齐，`setup firewall` 自动放行 11004）；同时为 stockcn 生成 VPC 云函数计划，函数入口优先选存储服务器所在地域（函数与 Storage 同地域，写入全程走内网），存储服务器不可用时退而选其他开了外部入口（`external_entry = true`）且有可用 VPC 的主机（如交易服务器）（`[scf_plan.cloud_account]` 的密钥 ID 引用 Admin 里的 `tencent-default`，代码包桶 `moox-scf-<管理台地域>-<AppId>` 首次上传时自动创建）；stockus 与 stockcn 放同一个地域；没有任何可用入口主机时不生成 stockcn、stockus，要手工补（入口主机要有可绑定的 VPC、所在地域支持云函数、同地域的其他主机在同一个 VPC），子用户没有 CAM 读权限取不到 AppId 时整个 `[scf_plan]` 都不生成（页面会提示）。交易机是满足同样条件的 CVM 时，再把它当所在地域的 VPC 入口（地域跟着交易机走，不固定香港），生成 stockhk：定时函数放交易机所在地域，有存储机入口且不同地域时补采放存储机地域，每函数只数沿用市场默认 25；这个地域不再放 crypto 补齐（量大，不能经交易机的小带宽转发）。只给 VPC 地域的入口主机写 `private_address`。空间不启动时 Collector 不建函数，先写好不产生费用；取舍见 [private-network.md](private-network.md)。
 
 `setup start-space --space-id stockcn` 的前提是 `[scf_plan]` 打开并配了 stockcn（见 `moox.toml.example`：`[[scf_plan.spaces]] space_id = "stockcn"`，`markets.equity` 写入口主机所在地域，优先存储机所在地域，该地域要有写了 `external_entry = true`、配了 `private_address` 的主机）。它依次：
 
@@ -160,7 +160,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 
 ### 港股空间（stockhk）
 
-全新部署时标签 `hk_hsi` 与任务“港股 K 线 5m”已由种子建好（默认停用）；其余采集上线步骤（`[scf_plan]` 加 stockhk、上传代码包）见 `docs/模块/采集.md` 第 4c 节。`setup start-space --space-id stockhk` 在启用采集之后：
+全新部署时标签 `hk_hsi` 与任务“港股 K 线 5m”已由种子建好（默认停用）；交易机是带 VPC 的云服务器时 `config init` 已生成 `[scf_plan]` 的 stockhk 段，否则要按 `docs/模块/采集.md` 第 4c 节手工加。`setup start-space --space-id stockhk` 在启用采集之后：
 
 1. 导入因子任务 `ftask_hk_5m`（只有 `ma__5`、`ma__10`）；
 2. 部署了 Trade 时建港股模拟账户“默认港股模拟账户”（HKD 1000 万，佣金 0.03%、最低 3 港元）和组合“默认港股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_hk_5m`（`examples/strategies/dual_ma_hk_5m.yaml`）并直接确认下单；没部署 Trade 时按观察实例建。

@@ -50,9 +50,9 @@ type Instance struct {
 	CPU        int    `json:"cpu,omitempty"`
 	MemoryGB   int    `json:"memory_gb,omitempty"`
 	DiskGB     int    `json:"disk_gb,omitempty"`
-	// VpcID、SubnetID、PrivateIP 是服务器所在的私有网络，A 股云函数（SCF）在同一 VPC 里经它的私网地址访问外部入口。
-	// 只用于渲染 moox.toml，不回传页面。
-	VpcID     string `json:"-"`
+	// VpcID、SubnetID、PrivateIP 是服务器所在的私有网络，股票云函数（SCF）在同一 VPC 里经它的私网地址访问外部入口。
+	// VpcID 回传页面，用来提示同地域的服务器不在同一个 VPC（那个地域不会生成云函数入口）；子网与私网地址只用于渲染 moox.toml。
+	VpcID     string `json:"vpc_id,omitempty"`
 	SubnetID  string `json:"-"`
 	PrivateIP string `json:"-"`
 }

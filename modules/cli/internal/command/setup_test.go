@@ -344,21 +344,25 @@ func TestSetupFirewallTargetsOpenExternalEntryForPublicSCFRegions(t *testing.T) 
 		},
 	}
 	targets := mustFirewallTargets(t, manifest)
-	ports := func(name string) []string {
+	// sources 返回某台主机放行 11004 的来源网段。
+	sources := func(name string) []string {
+		var got []string
 		for _, target := range targets {
 			if target.Host.Name != name {
 				continue
 			}
-			got := make([]string, 0, len(target.Rules))
 			for _, rule := range target.Rules {
-				got = append(got, rule.Ports)
+				if rule.Ports == "11004" {
+					got = append(got, rule.CidrBlock)
+				}
 			}
-			return got
 		}
-		return nil
+		return got
 	}
-	assert.Contains(t, ports("storage"), "11004", "公网 SCF 地域的入口主机应自动放行 11004")
-	assert.NotContains(t, ports("trading"), "11004", "仅被 VPC 地域引用的入口主机不对公网放行 11004")
+	private := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+	assert.ElementsMatch(t, append([]string{"0.0.0.0/0"}, private...), sources("storage"), "存储机既是公网地域入口又是 VPC 地域入口：对公网与私网都放行 11004")
+	assert.ElementsMatch(t, private, sources("trading"), "仅被 VPC 地域引用的入口主机只对私网网段放行 11004，不对公网放行")
+	assert.Empty(t, sources("control"), "不是入口的主机不放行 11004")
 }
 
 func mustFirewallTargets(t *testing.T, manifest *topology.Config) []setupFirewallTarget {
