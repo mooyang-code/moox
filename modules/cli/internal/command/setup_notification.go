@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
@@ -12,8 +13,10 @@ import (
 
 const monitorService = "trpc.moox.monitor.MonitorMgr"
 
-// 告警通知渠道不在配置文件里填写，安装完成后由用户在管理台「资源与运维 › 监控告警」录入；
-// setup init 只读检查 Monitor 里的渠道数量，没有渠道时给出明确提醒。
+// 告警通知渠道以管理台「资源与运维 › 监控告警」为准。setup init 检查 Monitor 里的渠道数量：
+// 一条渠道都没有且秘密文件填了 [notification]（配置页「告警渠道」一步）时，把它作为首次种子写入一次；
+// 之后（备份已恢复过渠道、用户在管理台删光渠道后再跑）都不再写，改秘密文件里的值也不会同步。
+// 仍然没有可接收故障告警的渠道时给出明确提醒。
 const (
 	notificationConfigured = "configured" // Monitor 已有至少一个告警渠道
 	notificationEmpty      = "empty"      // Monitor 尚未配置任何告警渠道
@@ -23,14 +26,32 @@ const (
 type setupNotificationSummary struct {
 	Status   string `json:"status"`
 	Existing int    `json:"existing"`
-	Warning  string `json:"warning,omitempty"`
+	// Seeded 为 true 表示这次把秘密文件里的初始渠道写进了 Monitor。
+	Seeded  bool   `json:"seeded,omitempty"`
+	Warning string `json:"warning,omitempty"`
 }
 
-// checkSetupNotificationChannels 只读查询 Monitor 里的告警渠道数；为空时返回提醒文案。
-func checkSetupNotificationChannels(ctx context.Context, gateway gatewayclient.Invoker, monitorURL string) (*setupNotificationSummary, error) {
+// checkSetupNotificationChannels 查询 Monitor 里的告警渠道数；Monitor 一条渠道都没有且 seed 填了地址时先写入这条初始渠道，
+// 仍没有可接收故障告警的渠道时返回提醒文案。输出与错误里都不含地址和密钥。
+func checkSetupNotificationChannels(ctx context.Context, gateway gatewayclient.Invoker, monitorURL string, seed topology.Notification) (*setupNotificationSummary, error) {
 	listed := &monitorpb.ListNotificationChannelsRsp{}
 	if err := invokeMonitor(ctx, gateway, "ListNotificationChannels", &monitorpb.ListNotificationChannelsReq{}, listed, listed.GetRetInfo); err != nil {
 		return nil, err
+	}
+	seeded := false
+	if len(listed.GetChannels()) == 0 && seed.Configured() {
+		imported := &monitorpb.ImportNotificationChannelsRsp{}
+		req := &monitorpb.ImportNotificationChannelsReq{Channels: []*monitorpb.ImportNotificationChannel{{
+			ChannelType: seed.ChannelType, WebhookUrl: seed.WebhookURL, Secret: seed.Secret, Purpose: "all",
+		}}}
+		// 初始渠道是可选项：写入失败不拦安装，只在提醒里说明原因，请用户到管理台添加。
+		if err := invokeMonitor(ctx, gateway, "ImportNotificationChannels", req, imported, imported.GetRetInfo); err != nil {
+			return &setupNotificationSummary{
+				Status:  notificationEmpty,
+				Warning: fmt.Sprintf("秘密文件里的初始告警渠道没能写入（%v），系统异常时不会推送通知；请打开管理台「资源与运维 › 监控告警」添加：%s", err, monitorURL),
+			}, nil
+		}
+		seeded = true
 	}
 	// 只统计可接收故障告警的渠道（alert 或 all），排除仅收资产日报的 digest 渠道。
 	existing := 0
@@ -38,6 +59,9 @@ func checkSetupNotificationChannels(ctx context.Context, gateway gatewayclient.I
 		if !strings.EqualFold(strings.TrimSpace(ch.GetPurpose()), "digest") {
 			existing++
 		}
+	}
+	if seeded {
+		return &setupNotificationSummary{Status: notificationConfigured, Existing: 1, Seeded: true}, nil
 	}
 	if existing > 0 {
 		return &setupNotificationSummary{Status: notificationConfigured, Existing: existing}, nil
@@ -62,7 +86,7 @@ func defaultSetupCheckNotification(ctx context.Context, snapshot *setupSnapshot)
 	if console := describeSetupConsoleLinks(snapshot); console != nil {
 		monitorURL = console.MonitorURL
 	}
-	return checkSetupNotificationChannels(ctx, gateway, monitorURL)
+	return checkSetupNotificationChannels(ctx, gateway, monitorURL, snapshot.Secrets.Notification)
 }
 
 // invokeMonitor 调用一个 Monitor 方法并检查业务返回码；错误信息不含请求内容（可能有 Webhook）。

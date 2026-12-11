@@ -142,12 +142,12 @@ func TestRenderKeepsTheExampleDefaultsAndComments(t *testing.T) {
 			t.Fatalf("moox.toml 应保留示例里的 %q", want)
 		}
 	}
-	for _, want := range []string{"# 腾讯云账号的管理密钥", "[tencent_cloud]"} {
+	for _, want := range []string{"# 腾讯云账号的管理密钥", "[tencent_cloud]", "[notification]"} {
 		if !strings.Contains(secrets, want) {
 			t.Fatalf("moox.secrets.toml 应保留示例里的 %q", want)
 		}
 	}
-	for _, leftover := range []string{"[notification]", "[[exchange_keys]]"} {
+	for _, leftover := range []string{"[[exchange_keys]]"} {
 		if strings.Contains(secrets, leftover) {
 			t.Fatalf("moox.secrets.toml 不应残留 %q", leftover)
 		}
@@ -156,6 +156,56 @@ func TestRenderKeepsTheExampleDefaultsAndComments(t *testing.T) {
 		if strings.Contains(text, leftover) {
 			t.Fatalf("moox.toml 不应残留 %q", leftover)
 		}
+	}
+}
+
+const wecomHook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=notify-token-1"
+
+// 初始告警渠道只写进加密的 moox.secrets.toml，能被 CLI 自己的解析读回；没填时三项都是空，渲染结果照常可用。
+func TestRenderWritesTheInitialNotificationChannelToTheSecretsFileOnly(t *testing.T) {
+	request := sampleRequest()
+	request.Notification = Notification{ChannelType: " feishu ", WebhookURL: " https://open.feishu.cn/open-apis/bot/v2/hook/notify-token-2 ", Secret: " sign-secret "}
+	_, rendered := renderPair(t, request, nil)
+	parsed, err := parsePair(rendered.Config, rendered.Secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := parsed.Secrets.Notification
+	if got.ChannelType != "feishu" || got.WebhookURL != "https://open.feishu.cn/open-apis/bot/v2/hook/notify-token-2" || got.Secret != "sign-secret" {
+		t.Fatalf("初始告警渠道应规整后写进秘密文件: %+v", got)
+	}
+	for _, leaked := range []string{"notify-token-2", "sign-secret"} {
+		if strings.Contains(string(rendered.Config), leaked) {
+			t.Fatalf("moox.toml 里出现了告警渠道的秘密 %q", leaked)
+		}
+	}
+
+	none := sampleRequest()
+	_, withoutChannel := renderPair(t, none, nil)
+	parsed, err = parsePair(withoutChannel.Config, withoutChannel.Secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Secrets.Notification.Configured() {
+		t.Fatalf("没填告警渠道时不应写入: %+v", parsed.Secrets.Notification)
+	}
+}
+
+// 告警渠道填错时本机就报错，错误信息里不含地址和密钥。
+func TestRenderRejectsABadNotificationChannelWithoutEchoingIt(t *testing.T) {
+	request := sampleRequest()
+	request.Notification = Notification{ChannelType: "wecom", WebhookURL: "https://example.com/hook?key=notify-token-3", Secret: "sign-secret-3"}
+	err := renderErr(request, nil)
+	if err == nil {
+		t.Fatal("应被拒绝")
+	}
+	for _, leaked := range []string{"notify-token-3", "sign-secret-3", "example.com"} {
+		if strings.Contains(err.Error(), leaked) {
+			t.Fatalf("错误信息泄露了 %q: %v", leaked, err)
+		}
+	}
+	if !strings.Contains(err.Error(), "告警渠道") {
+		t.Fatalf("错误应指明是告警渠道: %v", err)
 	}
 }
 
@@ -365,6 +415,16 @@ func TestRenderRejectsInputThatCouldBreakTheFile(t *testing.T) {
 		"SSH 端口越界":        func(r *Request) { r.Servers.Storage.SSHPort = 70000 },
 		"管理员密码超过 72 字节":   func(r *Request) { r.Admin.Password = strings.Repeat("x", 73) },
 		"字段超长":            func(r *Request) { r.Servers.Control.SSHUser = strings.Repeat("a", 600) },
+		"告警渠道类型不认识": func(r *Request) {
+			r.Notification = Notification{ChannelType: "slack", WebhookURL: "https://hooks.example.com/x"}
+		},
+		"告警渠道地址不是对应平台": func(r *Request) {
+			r.Notification = Notification{ChannelType: "wecom", WebhookURL: "https://example.com/hook"}
+		},
+		"企业微信不接受签名密钥": func(r *Request) {
+			r.Notification = Notification{ChannelType: "wecom", WebhookURL: wecomHook, Secret: "sign-secret"}
+		},
+		"只填了签名密钥没填告警地址": func(r *Request) { r.Notification = Notification{ChannelType: "feishu", Secret: "sign-secret"} },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
