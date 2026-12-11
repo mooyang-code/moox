@@ -40,6 +40,9 @@ func Render(ctx context.Context, request *Request, env Environment) (Rendered, e
 		{"admin", "password", tomlString(request.Admin.Password)},
 		{"tencent_cloud", "secret_id", tomlString(request.Tencent.SecretID)},
 		{"tencent_cloud", "secret_key", tomlString(request.Tencent.SecretKey)},
+		{"notification", "channel_type", tomlString(request.Notification.ChannelType)},
+		{"notification", "webhook_url", tomlString(request.Notification.WebhookURL)},
+		{"notification", "secret", tomlString(request.Notification.Secret)},
 	} {
 		var err error
 		if secrets, err = setKey(secrets, edit.section, edit.key, edit.value); err != nil {

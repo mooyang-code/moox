@@ -199,12 +199,12 @@ func TestLoadAnyPathAndSecretsBeside(t *testing.T) {
 	secrets.Clear()
 	assert.Empty(t, secrets.Admin.Password)
 	assert.Empty(t, secrets.TencentCloud.SecretKey)
+	assert.Empty(t, secrets.Notification.WebhookURL)
 }
 
 func TestParseSecretsRules(t *testing.T) {
-	// 秘密文件严格拒绝未声明的键（包含已移除的 [notification] / [[exchange_keys]] / tencent_cloud.region）。
+	// 秘密文件严格拒绝未声明的键（包含已移除的 [[exchange_keys]] / tencent_cloud.region）。
 	for _, unknown := range []string{
-		validSecrets + "\n[notification]\nchannel_type = \"wecom\"\nwebhook_url = \"\"\n",
 		validSecrets + "\n[[exchange_keys]]\nname = \"main\"\nexchange = \"okx\"\n",
 		strings.Replace(validSecrets, `secret_key = "secret-key"`, "secret_key = \"secret-key\"\nregion = \"ap-guangzhou\"", 1),
 		validSecrets + "\n[hosts.control]\naddress = \"192.0.2.10\"\n",
@@ -220,6 +220,41 @@ func TestParseSecretsRules(t *testing.T) {
 
 	_, err = ParseSecrets([]byte(validSecrets))
 	require.NoError(t, err)
+}
+
+// [notification] 是可选的初始告警渠道：没有这一段、三项全空都算没配；填了地址就按 Monitor 添加渠道的规则校验，
+// 错误信息不含地址和密钥。
+func TestParseSecretsNotificationIsOptionalAndValidated(t *testing.T) {
+	const feishuHook = "https://open.feishu.cn/open-apis/bot/v2/hook/hook-token"
+
+	secrets, err := ParseSecrets([]byte(validSecrets))
+	require.NoError(t, err)
+	assert.False(t, secrets.Notification.Configured())
+
+	secrets, err = ParseSecrets([]byte(validSecrets + "\n[notification]\nchannel_type = \"\"\nwebhook_url = \"\"\nsecret = \"\"\n"))
+	require.NoError(t, err)
+	assert.False(t, secrets.Notification.Configured())
+
+	secrets, err = ParseSecrets([]byte(validSecrets + "\n[notification]\nchannel_type = \" feishu \"\nwebhook_url = \" " + feishuHook + " \"\nsecret = \" sign-secret \"\n"))
+	require.NoError(t, err)
+	assert.Equal(t, Notification{ChannelType: "feishu", WebhookURL: feishuHook, Secret: "sign-secret"}, secrets.Notification)
+	assert.True(t, secrets.Notification.Configured())
+
+	for name, section := range map[string]string{
+		"类型不认识":      "channel_type = \"slack\"\nwebhook_url = \"" + feishuHook + "\"\n",
+		"地址不属于该平台":   "channel_type = \"wecom\"\nwebhook_url = \"" + feishuHook + "\"\n",
+		"企业微信带密钥":    "channel_type = \"wecom\"\nwebhook_url = \"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k\"\nsecret = \"sign-secret\"\n",
+		"只有密钥没有地址":   "channel_type = \"feishu\"\nsecret = \"sign-secret\"\n",
+		"只有类型没有地址":   "channel_type = \"feishu\"\n",
+		"地址不是 HTTPS": "channel_type = \"feishu\"\nwebhook_url = \"http://open.feishu.cn/open-apis/bot/v2/hook/hook-token\"\n",
+	} {
+		_, err := ParseSecrets([]byte(validSecrets + "\n[notification]\n" + section))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "notification", name)
+		for _, leaked := range []string{"hook-token", "sign-secret", "feishu.cn"} {
+			assert.NotContains(t, err.Error(), leaked, name)
+		}
+	}
 }
 
 // 腾讯云日志服务已不再使用：moox.toml 与秘密文件里的 [logging]（含 [logging.cls]）都被拒绝，

@@ -63,7 +63,7 @@ type setupInitSummary struct {
 	BusinessSpaces   int                     `json:"business_spaces"`
 	BusinessSpaceIDs []string                `json:"business_space_ids"`
 	Admin            setupclient.ApplyResult `json:"admin"`
-	// Notification 是 Monitor 告警渠道的只读检查结果；尚未配置渠道时附带提醒。
+	// Notification 是 Monitor 告警渠道的检查结果（含是否写入了初始渠道）；尚未配置渠道时附带提醒。
 	Notification *setupNotificationSummary `json:"notification,omitempty"`
 	SCFPlan      *setupSCFPlanSummary      `json:"scf_plan,omitempty"`
 	LoginAPI     string                    `json:"login_api"`
