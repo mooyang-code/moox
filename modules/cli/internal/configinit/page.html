@@ -75,8 +75,13 @@ input[type=text], input[type=password], input[type=number], select {
 input:hover, select:hover { border-color: var(--faint); }
 input:focus, select:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-tint); }
 input.bad { border-color: var(--err); }
-.withbtn { display: flex; gap: 8px; }
-.withbtn input { flex: 1; min-width: 0; }
+.withbtn, label.f > span.withbtn { display: flex; gap: 8px; margin-bottom: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+.withbtn input, .withbtn .pw { flex: 1; min-width: 0; }
+/* 密码、密钥框：“显示/隐藏”放在框内右端，不挤占输入宽度 */
+.pw, label.f > span.pw { display: block; position: relative; margin-bottom: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+.pw input { padding-right: 56px; }
+button.reveal { position: absolute; top: 4px; right: 4px; height: 28px; padding: 0 10px; border: 0; background: transparent; color: var(--muted); font-size: 12.5px; }
+button.reveal:hover { color: var(--ink); }
 
 a { color: var(--brand); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -271,7 +276,7 @@ button.ghost.away { visibility: hidden; }
         <p class="aside">也可以用主账号在 <a href="https://console.cloud.tencent.com/cam/capi" target="_blank" rel="noopener noreferrer">API 密钥管理</a> 里创建，但主账号密钥权限过大，不推荐。</p>
         <div class="fields two">
           <label class="f full"><span>SecretId</span><input type="text" id="secret-id" autocomplete="off" spellcheck="false"></label>
-          <label class="f full"><span>SecretKey</span><input type="password" id="secret-key" data-secret autocomplete="new-password" spellcheck="false"></label>
+          <label class="f full"><span>SecretKey</span><span class="pw"><input type="password" id="secret-key" data-secret autocomplete="new-password" spellcheck="false"><button type="button" class="reveal" data-reveal="secret-key">显示</button></span></label>
           <div class="found" id="account" hidden></div>
         </div>
         </div>
@@ -301,7 +306,7 @@ button.ghost.away { visibility: hidden; }
         <div><h2>管理员账号</h2><p>登录管理台的超级管理员，部署控制机时按这里建好。</p></div>
         <div class="fields two">
           <label class="f"><span>用户名</span><input type="text" id="admin-username" value="admin" autocomplete="off"></label>
-          <label class="f"><span>密码</span><span class="withbtn"><input type="password" id="admin-password" data-secret autocomplete="new-password"><button type="button" id="generate">随机生成</button></span><small>请记好，登录管理台要用。建议 12 位以上，生成后会直接显示。</small></label>
+          <label class="f full"><span>密码</span><span class="withbtn"><span class="pw"><input type="password" id="admin-password" data-secret autocomplete="new-password"><button type="button" class="reveal" data-reveal="admin-password">显示</button></span><button type="button" id="generate">随机生成</button></span><small>请记好，登录管理台要用。建议 12 位以上，生成后会直接显示，也可以点“显示”查看。</small></label>
         </div>
       </div>
       <div class="block">
@@ -309,7 +314,7 @@ button.ghost.away { visibility: hidden; }
         <div class="fields two">
           <label class="f"><span>类型</span><select id="notify-type"><option value="wecom">企业微信</option><option value="feishu">飞书</option><option value="dingtalk">钉钉</option><option value="webhook">通用 Webhook</option></select></label>
           <label class="f full"><span>机器人 Webhook 地址</span><input type="text" id="notify-url" data-secret autocomplete="off" spellcheck="false" placeholder="留空表示不配置"><small>地址里带着令牌，只加密保存在这台电脑上，不会发给 AI。</small></label>
-          <label class="f full" id="notify-secret-row" hidden><span>签名密钥（选填）</span><input type="password" id="notify-secret" data-secret autocomplete="off" spellcheck="false"><small id="notify-secret-note"></small></label>
+          <label class="f full" id="notify-secret-row" hidden><span>签名密钥（选填）</span><span class="pw"><input type="password" id="notify-secret" data-secret autocomplete="off" spellcheck="false"><button type="button" class="reveal" data-reveal="notify-secret">显示</button></span><small id="notify-secret-note"></small></label>
         </div>
       </div>
     </section>
@@ -853,7 +858,17 @@ button.ghost.away { visibility: hidden; }
     var password = '';
     for (var i = 0; i < random.length; i++) password += alphabet.charAt(random[i] % alphabet.length);
     $('admin-password').value = password;
-    $('admin-password').type = 'text';
+    reveal('admin-password', true);
+  });
+
+  // 密码、密钥框旁的“显示/隐藏”按钮：不依赖浏览器自带的小眼睛（Edge 只在刚输入时出现，失焦后就没了）。
+  function reveal(id, show) {
+    $(id).type = show ? 'text' : 'password';
+    document.querySelector('[data-reveal="' + id + '"]').textContent = show ? '隐藏' : '显示';
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-reveal]'), function (button) {
+    var id = button.getAttribute('data-reveal');
+    button.addEventListener('click', function () { reveal(id, $(id).type === 'password'); });
   });
 
   $('key-store').textContent = boot.key_store;
