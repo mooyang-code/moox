@@ -2,6 +2,8 @@ package command
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -192,6 +194,7 @@ func newSetupTrustHostCommand(deps setupDeps) *cobra.Command {
 
 func newSetupTrustBrowserCommand(deps setupDeps) *cobra.Command {
 	var file, sourceDir string
+	var checkOnly bool
 	cmd := &cobra.Command{
 		Use:   "trust-browser",
 		Short: "检查并安装管理台浏览器证书信任",
@@ -202,6 +205,11 @@ func newSetupTrustBrowserCommand(deps setupDeps) *cobra.Command {
 			}
 			defer clearSetupSecrets(snapshot)
 			host := snapshot.Manifest.ControlHost()
+			if checkOnly {
+				url := fmt.Sprintf("https://%s:9527", host.Address)
+				status, reason := classifyConsoleTrust(checkConsoleTrust(cmd.Context(), net.JoinHostPort(host.Address, "9527"), host.Address))
+				return writeSetupJSON(cmd, map[string]any{"host": host.Name, "url": url, "status": status, "reason": reason})
+			}
 			if err := ensureSetupBrowserCATrustWithSource(cmd.Context(), snapshot, sourceDir); err != nil {
 				return err
 			}
@@ -218,7 +226,37 @@ func newSetupTrustBrowserCommand(deps setupDeps) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "初始化配置文件")
 	cmd.Flags().StringVar(&sourceDir, "source-dir", "", "产物包或源码根目录（默认当前目录）")
+	cmd.Flags().BoolVar(&checkOnly, "check", false, "只检查这台电脑打开管理台会不会提示不安全，不改信任库、不连 SSH")
 	return cmd
+}
+
+// checkConsoleTrust 用本机系统信任库与管理台做一次 HTTPS 握手（校验证书链、有效期与地址），不改任何东西。
+// 系统信任库就是 Chrome、Edge、Safari 用的那份，握手通过时这些浏览器打开管理台不会提示不安全。测试里替换。
+var checkConsoleTrust = func(ctx context.Context, hostport, serverName string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS12}}
+	conn, err := dialer.DialContext(ctx, "tcp", hostport)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+// classifyConsoleTrust 把握手结果分成三种：trusted；untrusted（证书校验没过，要走 setup trust-browser）；
+// unreachable（连不上，先查管理台和网络，不是证书问题）。
+func classifyConsoleTrust(err error) (string, string) {
+	if err == nil {
+		return "trusted", ""
+	}
+	var verify *tls.CertificateVerificationError
+	var unknown x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	var hostname x509.HostnameError
+	if errors.As(err, &verify) || errors.As(err, &unknown) || errors.As(err, &invalid) || errors.As(err, &hostname) {
+		return "untrusted", "浏览器会提示不安全：" + err.Error()
+	}
+	return "unreachable", "连不上管理台，不是证书问题：" + err.Error()
 }
 
 // completeSetupDeps 是默认依赖的唯一补全入口：测试只替换自己关心的那几项，其余用默认实现。
