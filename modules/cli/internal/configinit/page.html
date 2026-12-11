@@ -210,7 +210,7 @@ button.ghost.away { visibility: hidden; }
     <p class="lede">接下来填写四项内容，确认后回到 Agent，它会按这份配置完成部署。</p>
     <p class="privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>填写的内容只加密保存在这台电脑上，<b>不会发给 AI，也不会发给 MooX 开发者</b>。</span></p>
     <button type="button" class="start" id="start">开始设置</button>
-    <ol class="plan"><li><span class="dot">1</span>腾讯云账号</li><li><span class="dot">2</span>服务器</li><li><span class="dot">3</span>免密登录</li><li><span class="dot">4</span>管理员账号</li></ol>
+    <ol class="plan"><li><span class="dot">1</span>腾讯云账号</li><li><span class="dot">2</span>服务器</li><li><span class="dot">3</span>免密登录</li><li><span class="dot">4</span>管理员与告警渠道</li></ol>
   </div>
   <div class="shots" aria-hidden="true">
     <div class="shot a"><div class="bar"><i></i><i></i><i></i></div><img src="assets/welcome-home.webp" alt=""></div>
@@ -294,13 +294,21 @@ button.ghost.away { visibility: hidden; }
     </section>
 
     <section class="page" id="page-4" hidden>
-      <h1>管理员账号</h1>
-      <p class="lede">登录管理台的超级管理员账号。交易所密钥与告警通知渠道不在这里配置，请在安装完成后打开管理台页面录入。</p>
+      <h1>管理员与告警渠道</h1>
+      <p class="lede">登录管理台的超级管理员账号，以及系统出故障时接收通知的群机器人（可选）。交易所密钥不在这里配置，请在安装完成后打开管理台页面录入。</p>
       <div class="block">
         <div><h2>管理员账号</h2><p>登录管理台的超级管理员，部署控制机时按这里建好。</p></div>
         <div class="fields two">
           <label class="f"><span>用户名</span><input type="text" id="admin-username" value="admin" autocomplete="off"></label>
           <label class="f"><span>密码</span><span class="withbtn"><input type="password" id="admin-password" data-secret autocomplete="new-password"><button type="button" id="generate">随机生成</button></span><small>请记好，登录管理台要用。建议 12 位以上，生成后会直接显示。</small></label>
+        </div>
+      </div>
+      <div class="block">
+        <div><h2>告警渠道（可选）</h2><p>系统出故障时往这个群机器人推送通知。不填也能装完，之后随时可以在管理台「资源与运维 › 监控告警」添加；这里填的只在安装时写入一次，以后增删改都在管理台。</p></div>
+        <div class="fields two">
+          <label class="f"><span>类型</span><select id="notify-type"><option value="wecom">企业微信</option><option value="feishu">飞书</option><option value="dingtalk">钉钉</option><option value="webhook">通用 Webhook</option></select></label>
+          <label class="f full"><span>机器人 Webhook 地址</span><input type="text" id="notify-url" data-secret autocomplete="off" spellcheck="false" placeholder="留空表示不配置"><small>地址里带着令牌，只加密保存在这台电脑上，不会发给 AI。</small></label>
+          <label class="f full" id="notify-secret-row" hidden><span>签名密钥（选填）</span><input type="password" id="notify-secret" data-secret autocomplete="off" spellcheck="false"><small id="notify-secret-note"></small></label>
         </div>
       </div>
     </section>
@@ -316,7 +324,7 @@ button.ghost.away { visibility: hidden; }
       <div class="mark">✓</div>
       <h1>配置完成</h1>
       <p class="lede">配置已保存在这台电脑上（密码和密钥加密保存），可以关闭这个页面，回到 Agent 继续部署。</p>
-      <p class="lede">以后想查看或修改配置，对 Agent 说「看一下配置」或「改一下配置」，它用 <code>moox-cli config</code> 的命令处理。交易所密钥与告警通知渠道请在安装完成后到管理台页面录入。</p>
+      <p class="lede">以后想查看或修改配置，对 Agent 说「看一下配置」或「改一下配置」，它用 <code>moox-cli config</code> 的命令处理。交易所密钥请在安装完成后到管理台页面录入；告警渠道没在这里填的，也可以到管理台添加。</p>
     </section>
   </main>
 </div>
@@ -334,7 +342,7 @@ button.ghost.away { visibility: hidden; }
 (function () {
   'use strict';
   var boot = JSON.parse(document.getElementById('boot').textContent);
-  var STEPS = ['腾讯云账号', '服务器', '免密登录', '管理员账号', '确认'];
+  var STEPS = ['腾讯云账号', '服务器', '免密登录', '管理员与告警', '确认'];
   var STEP_REVIEW = 5, STEP_DONE = 6;
   var state = { step: 1, account: null, found: {}, login: {}, report: null, finished: false };
   var blocks = {};
@@ -710,10 +718,27 @@ button.ghost.away { visibility: hidden; }
     if (!cloudEnabled(key)) return null;
     return Object.assign({ shared_with: '' }, targetOf(key));
   }
+  // 告警渠道：没填地址就当没配，类型与密钥也不带上。
+  function notificationPayload() {
+    var url = $('notify-url').value.trim();
+    if (!url) return { channel_type: '', webhook_url: '', secret: '' };
+    var type = $('notify-type').value;
+    return { channel_type: type, webhook_url: url, secret: $('notify-secret-row').hidden ? '' : $('notify-secret').value.trim() };
+  }
+  var NOTIFY_SECRET_NOTES = { feishu: '机器人开了“签名校验”时填它的密钥，没开就留空。', dingtalk: '机器人启用了“加签”时填它的密钥，没启用就留空。', webhook: '接收端要校验签名时填，否则留空。' };
+  function syncNotifyType() {
+    var type = $('notify-type').value, note = NOTIFY_SECRET_NOTES[type];
+    $('notify-secret-row').hidden = !note;
+    $('notify-secret-note').textContent = note || '';
+    if (!note) $('notify-secret').value = '';
+  }
+  $('notify-type').addEventListener('change', syncNotifyType);
+  syncNotifyType();
   function gather() {
     return {
       admin: { username: $('admin-username').value.trim(), password: $('admin-password').value },
       tencent: keys(),
+      notification: notificationPayload(),
       servers: { storage: serverPayload('storage'), control: serverPayload('control'), trading: serverPayload('trading'), factor: blocks.factor.toggle.checked ? factorTarget() : null }
     };
   }
@@ -737,7 +762,10 @@ button.ghost.away { visibility: hidden; }
     a.replaceChildren(
       el('tr', {}, [el('th', { text: '腾讯云' }), el('td', { text: state.account ? accountText(state.account) : '' })]),
       el('tr', {}, [el('th', { text: '管理员' }), el('td', { text: $('admin-username').value.trim() })]),
-      el('tr', {}, [el('th', { text: '交易所密钥与告警' }), el('td', { class: 'muted', text: '安装完成后到管理台页面录入' })]));
+      el('tr', {}, [el('th', { text: '告警渠道' }), $('notify-url').value.trim()
+        ? el('td', { text: $('notify-type').selectedOptions[0].textContent + '（安装时写入）' })
+        : el('td', { class: 'muted', text: '不配置，安装完成后到管理台添加' })]),
+      el('tr', {}, [el('th', { text: '交易所密钥' }), el('td', { class: 'muted', text: '安装完成后到管理台页面录入' })]));
   }
   function osName(report) {
     var names = { linux: 'Linux', darwin: 'macOS', windows: 'Windows' };

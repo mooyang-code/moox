@@ -314,6 +314,7 @@ func TestSetupInitKeepsExistingChannelsAndCloudSecret(t *testing.T) {
 type fakeMonitorChannels struct {
 	existing int
 	listed   int
+	imported []*monitorpb.ImportNotificationChannel
 }
 
 func useFakeMonitorChannels(t *testing.T, existing int) *fakeMonitorChannels {
@@ -325,9 +326,15 @@ func useFakeMonitorChannels(t *testing.T, existing int) *fakeMonitorChannels {
 	return fake
 }
 
-func (f *fakeMonitorChannels) Invoke(_ context.Context, service, method string, _ any, rsp any) error {
+func (f *fakeMonitorChannels) Invoke(_ context.Context, service, method string, req any, rsp any) error {
 	if service != monitorService {
 		return errors.New("unexpected service " + service)
+	}
+	if method == "ImportNotificationChannels" {
+		f.imported = append(f.imported, req.(*monitorpb.ImportNotificationChannelsReq).GetChannels()...)
+		f.existing += len(f.imported)
+		rsp.(*monitorpb.ImportNotificationChannelsRsp).RetInfo = &commonpb.RetInfo{}
+		return nil
 	}
 	if method != "ListNotificationChannels" {
 		return errors.New("unexpected method " + method)
@@ -372,13 +379,72 @@ func (fakeMonitorChannelsWithPurposes) Forward(context.Context, string, string, 
 func (fakeMonitorChannelsWithPurposes) Close() error { return nil }
 
 func TestCheckSetupNotificationChannelsIgnoresDigestOnly(t *testing.T) {
-	digestOnly, err := checkSetupNotificationChannels(t.Context(), fakeMonitorChannelsWithPurposes{purposes: []string{"digest"}}, "https://console/monitor")
+	digestOnly, err := checkSetupNotificationChannels(t.Context(), fakeMonitorChannelsWithPurposes{purposes: []string{"digest"}}, "https://console/monitor", topology.Notification{})
 	require.NoError(t, err)
 	require.Equal(t, notificationEmpty, digestOnly.Status)
 	require.Contains(t, digestOnly.Warning, "尚未配置告警通知渠道")
 
-	mixed, err := checkSetupNotificationChannels(t.Context(), fakeMonitorChannelsWithPurposes{purposes: []string{"digest", "alert", "all"}}, "https://console/monitor")
+	mixed, err := checkSetupNotificationChannels(t.Context(), fakeMonitorChannelsWithPurposes{purposes: []string{"digest", "alert", "all"}}, "https://console/monitor", topology.Notification{})
 	require.NoError(t, err)
 	require.Equal(t, notificationConfigured, mixed.Status)
 	require.Equal(t, 2, mixed.Existing)
+}
+
+func TestCheckSetupNotificationChannelsSeedsInitialChannelOnlyWhenMonitorHasNone(t *testing.T) {
+	seed := topology.Notification{ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/open-apis/bot/v2/hook/seed-token", Secret: "seed-sign"}
+
+	// Monitor 里一条渠道都没有：写入一次，不再给“尚未配置”的提醒。
+	empty := &fakeMonitorChannels{}
+	got, err := checkSetupNotificationChannels(t.Context(), empty, "https://console/monitor", seed)
+	require.NoError(t, err)
+	require.Equal(t, setupNotificationSummary{Status: notificationConfigured, Existing: 1, Seeded: true}, *got)
+	require.Len(t, empty.imported, 1)
+	require.Equal(t, "feishu", empty.imported[0].GetChannelType())
+	require.Equal(t, seed.WebhookURL, empty.imported[0].GetWebhookUrl())
+	require.Equal(t, seed.Secret, empty.imported[0].GetSecret())
+	require.Equal(t, "all", empty.imported[0].GetPurpose())
+	encoded, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "seed-token")
+	require.NotContains(t, string(encoded), "seed-sign")
+
+	// 已有渠道（例如备份已恢复）：不写，也不改动。
+	existing := &fakeMonitorChannels{existing: 1}
+	got, err = checkSetupNotificationChannels(t.Context(), existing, "https://console/monitor", seed)
+	require.NoError(t, err)
+	require.Equal(t, setupNotificationSummary{Status: notificationConfigured, Existing: 1}, *got)
+	require.Empty(t, existing.imported)
+
+	// 只有一条日报渠道也算已有渠道：不写，但仍提醒没有可接收故障告警的渠道。
+	digestOnly := fakeMonitorChannelsWithPurposes{purposes: []string{"digest"}}
+	got, err = checkSetupNotificationChannels(t.Context(), digestOnly, "https://console/monitor", seed)
+	require.NoError(t, err)
+	require.Equal(t, notificationEmpty, got.Status)
+	require.False(t, got.Seeded)
+
+	// 没填初始渠道：不写，照旧提醒。
+	none := &fakeMonitorChannels{}
+	got, err = checkSetupNotificationChannels(t.Context(), none, "https://console/monitor", topology.Notification{})
+	require.NoError(t, err)
+	require.Equal(t, notificationEmpty, got.Status)
+	require.Contains(t, got.Warning, "尚未配置告警通知渠道")
+	require.Empty(t, none.imported)
+
+	// 写入失败不拦安装：只在提醒里说明，不带地址和密钥。
+	failing := &failingImportMonitor{fakeMonitorChannels: &fakeMonitorChannels{}}
+	got, err = checkSetupNotificationChannels(t.Context(), failing, "https://console/monitor", seed)
+	require.NoError(t, err)
+	require.Equal(t, notificationEmpty, got.Status)
+	require.Contains(t, got.Warning, "没能写入")
+	require.NotContains(t, got.Warning, "seed-token")
+}
+
+// failingImportMonitor 的写入渠道一步报错，其余同 fakeMonitorChannels。
+type failingImportMonitor struct{ *fakeMonitorChannels }
+
+func (f *failingImportMonitor) Invoke(ctx context.Context, service, method string, req any, rsp any) error {
+	if method == "ImportNotificationChannels" {
+		return errors.New("连接中断")
+	}
+	return f.fakeMonitorChannels.Invoke(ctx, service, method, req, rsp)
 }

@@ -222,6 +222,12 @@ func TestPageIsServedWithStrictHeadersAndNoSecrets(t *testing.T) {
 			t.Fatalf("页面应先显示欢迎屏，缺少 %q", want)
 		}
 	}
+	// 管理员一步带可选的告警渠道：类型、地址、选填的签名密钥，留空表示不配置。
+	for _, want := range []string{`id="notify-type"`, `id="notify-url"`, `id="notify-secret"`, "管理员与告警渠道", "notification: notificationPayload()"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("页面应有可选的告警渠道输入，缺少 %q", want)
+		}
+	}
 	for _, name := range []string{"welcome-home.webp", "welcome-strategy.webp"} {
 		if resp, _ := h.request(http.MethodGet, "assets/"+name, nil, nil); resp.StatusCode != http.StatusOK {
 			t.Fatalf("欢迎屏截图 %s 状态 %d", name, resp.StatusCode)

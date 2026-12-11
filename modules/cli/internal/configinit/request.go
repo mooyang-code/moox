@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"github.com/mooyang-code/moox/packages/tencentenv"
 )
@@ -18,6 +19,8 @@ type Request struct {
 		Password string `json:"password"`
 	} `json:"admin"`
 	Tencent Keys `json:"tencent"`
+	// Notification 是可选的初始告警渠道；WebhookURL 为空表示不配，装完再到管理台添加。
+	Notification Notification `json:"notification"`
 	// Servers 按用途收集服务器；交易服务器和因子机可选（nil 表示不配置）。
 	Servers struct {
 		Storage *Server    `json:"storage"`
@@ -31,6 +34,14 @@ type Request struct {
 	region string
 	// appID 是密钥所属账号的 AppId，渲染 A 股云函数（SCF）的代码包桶名用。
 	appID string
+}
+
+// Notification 是录入页「告警渠道」一步填写的内容。机器人地址带令牌，只渲染进加密的 moox.secrets.toml，
+// 不写日志、不回显、不出现在错误信息里；用途固定为全部，之后在管理台调整。
+type Notification struct {
+	ChannelType string `json:"channel_type"`
+	WebhookURL  string `json:"webhook_url"`
+	Secret      string `json:"secret"`
 }
 
 // Server 是一台腾讯云服务器的填写内容；地域等信息由公网 IP 识别得到，不让用户填。
@@ -102,12 +113,26 @@ func (r *Request) normalize(ctx context.Context, env Environment) error {
 		return err
 	}
 	r.Tencent = keys
+	// 先于云接口校验：格式不对本机就能报出来，不必等联网识别。规则与 Monitor 添加渠道时相同，错误文本不含地址和密钥。
+	if err := r.Notification.normalize(); err != nil {
+		return err
+	}
 	account, err := env.Verify(ctx, keys)
 	if err != nil {
 		return err
 	}
 	r.appID = account.AppID
 	return r.buildTopology(ctx, env)
+}
+
+// normalize 规整并校验初始告警渠道；没填地址就当没配。
+func (n *Notification) normalize() error {
+	checked := topology.Notification{ChannelType: n.ChannelType, WebhookURL: n.WebhookURL, Secret: n.Secret}
+	if err := checked.Validate(); err != nil {
+		return fmt.Errorf("告警渠道：%s", strings.TrimPrefix(err.Error(), "config_invalid: "))
+	}
+	n.ChannelType, n.WebhookURL, n.Secret = checked.ChannelType, checked.WebhookURL, checked.Secret
+	return nil
 }
 
 // buildTopology 把各类服务器换算成部署主机（含组件部署）。
