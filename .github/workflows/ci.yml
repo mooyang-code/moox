@@ -73,7 +73,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: .go-version
-          cache-dependency-path: '**/go.sum'
+          cache: false
+      # Go 依赖缓存：不用 setup-go 自带的缓存——它按 go.sum 定死一个键，最先结束的作业（可能一个依赖都没下）存的
+      # 空缓存会被所有后来的作业沿用，等于每次都现下载，proxy.golang.org 一抖就失败。这里先完整下载再存，
+      # restore-keys 让 go.sum 变了也能复用旧缓存、只补新增的。
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: gomod-${{ runner.os }}-
+      - name: Download Go modules (with retry)
+        shell: bash
+        run: bash scripts/ci/go-mod-download.sh
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -110,7 +121,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: .go-version
-          cache-dependency-path: '**/go.sum'
+          cache: false
+      # Go 依赖缓存：不用 setup-go 自带的缓存——它按 go.sum 定死一个键，最先结束的作业（可能一个依赖都没下）存的
+      # 空缓存会被所有后来的作业沿用，等于每次都现下载，proxy.golang.org 一抖就失败。这里先完整下载再存，
+      # restore-keys 让 go.sum 变了也能复用旧缓存、只补新增的。
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: gomod-${{ runner.os }}-
+      - name: Download Go modules (with retry)
+        shell: bash
+        run: bash scripts/ci/go-mod-download.sh
       - name: Check pinned Go toolchain
         run: bash scripts/ci/check-go-version.sh
       - name: Go workspace tests
@@ -130,7 +152,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: .go-version
-          cache-dependency-path: '**/go.sum'
+          cache: false
+      # Go 依赖缓存：不用 setup-go 自带的缓存——它按 go.sum 定死一个键，最先结束的作业（可能一个依赖都没下）存的
+      # 空缓存会被所有后来的作业沿用，等于每次都现下载，proxy.golang.org 一抖就失败。这里先完整下载再存，
+      # restore-keys 让 go.sum 变了也能复用旧缓存、只补新增的。
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: gomod-${{ runner.os }}-
+      - name: Download Go modules (with retry)
+        shell: bash
+        run: bash scripts/ci/go-mod-download.sh
       - name: Install pinned Rust toolchain
         working-directory: sdk/rust
         run: rustup show active-toolchain || rustup toolchain install
@@ -207,7 +240,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: .go-version
-          cache-dependency-path: '**/go.sum'
+          cache: false
+      # Go 依赖缓存：不用 setup-go 自带的缓存——它按 go.sum 定死一个键，最先结束的作业（可能一个依赖都没下）存的
+      # 空缓存会被所有后来的作业沿用，等于每次都现下载，proxy.golang.org 一抖就失败。这里先完整下载再存，
+      # restore-keys 让 go.sum 变了也能复用旧缓存、只补新增的。
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: gomod-${{ runner.os }}-
+      - name: Download Go modules (with retry)
+        shell: bash
+        run: bash scripts/ci/go-mod-download.sh
       - name: Test Windows code paths
         shell: bash
         run: |
