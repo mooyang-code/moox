@@ -59,20 +59,20 @@ type ShareOption struct {
 	Hint  string `json:"hint"`
 }
 
-// roleCatalog 按页面顺序列出四类服务器。建议配置参考线上现用的机器（2026-10 实测）。
+// roleCatalog 按页面顺序列出四类服务器。建议配置是够用的下限：存储机带宽 3 Mbps 起，管理台 2 核 4G 即可（2026-12 定）。
 var roleCatalog = []Role{
 	{
 		Key: RoleStorage, Title: "数据存储服务器", exampleHost: "storage",
 		Purpose:   "保存行情、因子和策略数据，对内存和磁盘要求最高。",
-		Specs:     []string{"4 核 · 16 GB · 100 GB SSD", "带宽 5 Mbps 以上"},
+		Specs:     []string{"4 核 · 16 GB · 100 GB SSD", "带宽 3 Mbps 以上"},
 		Recommend: Recommend{CPU: 4, MemoryGB: 16, DiskGB: 100},
 	},
 	{
 		Key: RoleControl, Title: "管理台服务器", exampleHost: "control",
 		Purpose:   "运行管理台、调度服务和日志中心，资源要求不高。",
-		Specs:     []string{"4 核 · 4 GB · 40 GB"},
+		Specs:     []string{"2 核 · 4 GB · 40 GB"},
 		Machine:   "轻量应用服务器",
-		Recommend: Recommend{CPU: 4, MemoryGB: 4, DiskGB: 40},
+		Recommend: Recommend{CPU: 2, MemoryGB: 4, DiskGB: 40},
 		Share: []ShareOption{
 			{Value: "", Label: "单独一台服务器", Hint: "推荐，互不影响"},
 			{Value: RoleStorage, Label: "和数据存储服务器共用", Hint: "省一台机器，存储压力大时管理台会变慢"},
