@@ -228,6 +228,12 @@ func TestPageIsServedWithStrictHeadersAndNoSecrets(t *testing.T) {
 			t.Fatalf("复核页应有私有网络提示，缺少 %q", want)
 		}
 	}
+	// 管理员密码、SecretKey、签名密钥都有页面自己的“显示/隐藏”按钮，不依赖浏览器自带的小眼睛。
+	for _, want := range []string{`data-reveal="admin-password"`, `data-reveal="secret-key"`, `data-reveal="notify-secret"`, "function reveal(id, show)"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("密码框应有显示/隐藏按钮，缺少 %q", want)
+		}
+	}
 	// 管理员一步带可选的告警渠道：类型、地址、选填的签名密钥，留空表示不配置。
 	for _, want := range []string{`id="notify-type"`, `id="notify-url"`, `id="notify-secret"`, "管理员与告警渠道", "notification: notificationPayload()"} {
 		if !strings.Contains(body, want) {
