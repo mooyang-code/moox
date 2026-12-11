@@ -353,7 +353,7 @@ source ./skills/moox/find_bin.sh
 启用 SCF 采集（`[scf_plan] enabled = true`）时，先按 `references/private-network.md` 为每个采集地域配置同地域的入口主机（`external_entry = true`）与 VPC。
 
 `setup install` 已经包含初始化；单独运行时：`setup init --stage storage` 写入默认云账号密钥（`tencent-default`，只建不改）并把业务空间与元数据导入 Storage（数据集建好即为 active，不需要另外激活）；
-不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道检查（Monitor 一条都没有且配置页填了初始渠道时写入，仍为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
+不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道检查（Monitor 一条都没有且配置页填了初始渠道时写入，仍为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员账号密码核对登录；管理员以秘密文件为准，部署控制机时已按它覆盖线上，所以重装时配置页填的新密码不用另外改。不重新部署时要改线上密码，用 `setup set-password` 两端同步。
 因子任务和默认策略在 `setup start-space` 里按空间导入。
 
 管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时提醒用户在自己的交互式终端运行 `"$MOOX_CLI" setup trust-browser`（已内嵌 macOS / Linux / Windows 信任安装脚本，无需依赖产物包或源码目录；也可参考下方平台底层命令），不要替用户清理钥匙串里的这张证书。
