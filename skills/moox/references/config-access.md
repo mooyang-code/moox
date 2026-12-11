@@ -77,7 +77,7 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 | `[hosts.<ID>]`（地址、内网地址、`region`、`external_entry`、`enabled`、`label`、`ssh`） | ① 该主机本身（改地址/内网地址还须 `setup restart --component host-gateway --yes` 换主机证书；`eventbus` 同机时也重启 `eventbus`）；② 涉及 `external_entry` 入口主机的地址/内网地址/地域/开关变更时，**须同步重部署 `control --component collector`**（刷新 `scf_entry` 与 `entry_routes`）；③ 改 `control` 的 `address` 时，**须重部署其余全部主机**（刷新各机 `host-gateway` 的 `control.target`）；④ 改 `eventbus` 所在主机的 `address` 时，**须先部署该机再逐台重部署其余连 EventBus 的主机**（刷新 `secrets/eventbus/*.yaml`） | 改 `enabled = false` 停用主机时即使目标机不可达，执行 `setup deploy --host <ID>` 仍会更新控制机 Admin 登记并撤销路由。 |
 | `[deployments]`、`[deployments_disabled]` | 涉及增减/启停组件的主机（跨机迁移组件时先停旧机再布新机） | 拓扑与启用清单同步到 Admin 后，各主机网关约 5 秒拉取新快照生效。 |
 | `moox.secrets.toml` 的 `tencent_cloud.*` | 仅本机生效（若要同步线上默认云账号密钥需在管理台「系统设置 › 密钥管理」修改 `tencent-default`） | `setup init` 对已有 `tencent-default` 密钥只保留不覆盖。 |
-| `moox.secrets.toml` 的 `admin.password` | 仅改本地文件不改线上；改线上密码请直接用 `./bin/moox-cli setup set-password` | `setup deploy` 的 `user ensure` 只在管理员表为空时建用户，不会用秘密文件覆盖已有密码。 |
+| `moox.secrets.toml` 的 `admin.username`、`admin.password` | 以秘密文件为准：每次 `setup deploy` 部署控制机都用 `user apply` 按它覆盖线上管理员；不想重新部署时用 `./bin/moox-cli setup set-password` 两端同步 | 重装、更新前在配置页重填的账号密码，部署控制机时自动生效，不用让用户再运行 `set-password`。 |
 
 改了 `[hosts]` 或 `[deployments]`、`[deployments_disabled]` 时，`setup deploy` 会先列出与线上登记的差异并停下（`registry_changed`）；把差异给用户确认后加 `--accept-registry-changes`。没改这些却报差异，说明手上的 `moox.toml` 不是线上在用的那份，不要加参数。
 
