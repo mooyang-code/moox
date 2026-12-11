@@ -18,7 +18,7 @@ CNB Releases（`https://cnb.cool/mooyang-code/moox/-/releases`，GitHub Releases
 ### macOS / Linux / WSL 一键从 CNB 安装独立 Skill 并完成 CLI 自举
 
 ```bash
-VER=v0.0.13
+VER=v0.0.14
 SKILLS_DIR=""   # 必填：当前 Agent 的 Skills 目录（绝对路径，可用 "$HOME/..."）
 (
   set -euo pipefail
@@ -54,7 +54,7 @@ SKILLS_DIR=""   # 必填：当前 Agent 的 Skills 目录（绝对路径，可�
 ### Windows PowerShell 从 CNB 安装独立 Skill
 
 ```powershell
-$Ver = "v0.0.13"
+$Ver = "v0.0.14"
 $SkillsDir = ""   # 必填：当前 Agent 的 Skills 目录（绝对路径）
 & {
   param([string]$TargetVer, [string]$SkillsRoot)
