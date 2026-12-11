@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -470,13 +471,30 @@ func ensureSetupBrowserCATrustWithSource(ctx context.Context, snapshot *setupSna
 	caPath := tlstrust.CAPath(host.Address)
 	manualCmd := manualBrowserTrustCommandWithRoot(strings.TrimSpace(sourceDir), caPath)
 	if !setupHasTerminal() {
-		return fmt.Errorf("browser_trust_manual: 这一步要管理员授权，当前没有终端。请在自己的终端运行：%s", manualCmd)
+		// 没有终端（例如 Agent 代为运行）：Windows、macOS 弹系统确认框由用户批准，其他平台只能在用户终端里用 sudo。
+		dialogCtx, cancel := context.WithTimeout(ctx, browserTrustDialogTimeout)
+		defer cancel()
+		err := installBrowserCAWithDialog(dialogCtx, root, caPath)
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, tlstrust.ErrNeedsTerminal):
+			return fmt.Errorf("browser_trust_manual: 这一步要管理员授权，当前没有终端。请在自己的终端运行：%s", manualCmd)
+		default:
+			return fmt.Errorf("browser_trust_manual: 系统确认框没有完成（%v）。请在自己的终端运行：%s", err, manualCmd)
+		}
 	}
 	if err := tlstrust.EnsureLocalCATrust(ctx, root, caPath); err != nil {
 		return fmt.Errorf("browser_trust_manual: 自动安装失败（%v）。请在自己的终端运行：%s", err, manualCmd)
 	}
 	return nil
 }
+
+// browserTrustDialogTimeout 是等用户在系统确认框里批准的时间；超时就退回到手工命令，不一直挂着。
+const browserTrustDialogTimeout = 3 * time.Minute
+
+// installBrowserCAWithDialog 在测试里替换：真实执行会弹系统确认框并改本机信任库。
+var installBrowserCAWithDialog = tlstrust.EnsureLocalCATrustWithDialog
 
 // setupHasTerminal 在测试里替换。复用 golang.org/x/term.IsTerminal（Unix 走 termios，Windows 走 GetConsoleMode），
 // 避免 Windows 标准库 os.SameFile(os.Stdin.Stat(), os.Stat("NUL")) 恒为 true 导致 Windows 交互终端被误判为无终端。

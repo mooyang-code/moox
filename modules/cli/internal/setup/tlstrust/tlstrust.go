@@ -118,26 +118,11 @@ func EnsureLocalCATrust(ctx context.Context, repositoryRoot, caPath string) erro
 	if runtime.GOOS == "windows" {
 		return ensureWindowsCATrust(ctx, caPath)
 	}
-	script := ""
-	scriptLabel := "embedded install-moox-ca.sh"
-	if repositoryRoot != "" {
-		candidate := filepath.Join(repositoryRoot, "scripts", "deploy", "install-moox-ca.sh")
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-			script = candidate
-			scriptLabel = candidate
-		}
+	script, scriptLabel, cleanup, err := installerScript(repositoryRoot)
+	if err != nil {
+		return err
 	}
-	if script == "" {
-		tmpDir, err := os.MkdirTemp("", "moox-ca-installer-*")
-		if err != nil {
-			return fmt.Errorf("%w: prepare embedded installer: %w", ErrBrowserCATrust, err)
-		}
-		defer os.RemoveAll(tmpDir)
-		script = filepath.Join(tmpDir, "install-moox-ca.sh")
-		if err := os.WriteFile(script, embeddedInstallCAScript, 0o600); err != nil {
-			return fmt.Errorf("%w: write embedded installer: %w", ErrBrowserCATrust, err)
-		}
-	}
+	defer cleanup()
 	if err := runLocalCACommand(ctx, script, caPath, true); err == nil {
 		return nil
 	} else {
@@ -151,6 +136,79 @@ func EnsureLocalCATrust(ctx context.Context, repositoryRoot, caPath string) erro
 	}
 	if err := runLocalCACommand(ctx, script, caPath, true); err != nil {
 		return fmt.Errorf("%w: trust store rejected %s after installation: %w", ErrBrowserCATrust, caPath, err)
+	}
+	return nil
+}
+
+// installerScript 返回要执行的 install-moox-ca.sh：仓库里有就用仓库里的，否则把内嵌脚本写到临时目录。cleanup 删掉临时目录。
+func installerScript(repositoryRoot string) (script, label string, cleanup func(), err error) {
+	if root := strings.TrimSpace(repositoryRoot); root != "" {
+		candidate := filepath.Join(root, "scripts", "deploy", "install-moox-ca.sh")
+		if info, statErr := os.Stat(candidate); statErr == nil && info.Mode().IsRegular() {
+			return candidate, candidate, func() {}, nil
+		}
+	}
+	tmpDir, err := os.MkdirTemp("", "moox-ca-installer-*")
+	if err != nil {
+		return "", "", nil, fmt.Errorf("%w: prepare embedded installer: %w", ErrBrowserCATrust, err)
+	}
+	script = filepath.Join(tmpDir, "install-moox-ca.sh")
+	if err := os.WriteFile(script, embeddedInstallCAScript, 0o600); err != nil {
+		os.RemoveAll(tmpDir)
+		return "", "", nil, fmt.Errorf("%w: write embedded installer: %w", ErrBrowserCATrust, err)
+	}
+	return script, "embedded install-moox-ca.sh", func() { os.RemoveAll(tmpDir) }, nil
+}
+
+// ErrNeedsTerminal 表示这个平台装根证书只能在用户的终端里输管理员密码（Linux、WSL 走 sudo），没有系统确认框可用。
+var ErrNeedsTerminal = errors.New("needs terminal")
+
+// EnsureLocalCATrustWithDialog 在没有终端时（例如 Agent 代为运行）装 MooX CA，靠操作系统自己的确认框让用户批准：
+//   - Windows：装进当前用户的“受信任的根证书颁发机构”，不要管理员权限，系统会弹“安全警告”，用户点“是”；
+//   - macOS：经 osascript 以管理员权限执行与终端路径相同的 security add-trusted-cert（系统钥匙串），系统弹密码框；
+//   - 其他平台返回 ErrNeedsTerminal，由调用方提示用户在自己的终端运行。
+//
+// 密码由用户在系统对话框里输入，不经过本进程。调用方要设超时：没人点确认框时命令会一直等。
+func EnsureLocalCATrustWithDialog(ctx context.Context, repositoryRoot, caPath string) error {
+	caPath = strings.TrimSpace(caPath)
+	if caPath == "" {
+		return fmt.Errorf("%w: CA path is empty", ErrBrowserCATrust)
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return ensureWindowsCATrust(ctx, caPath)
+	case "darwin":
+		script, _, cleanup, err := installerScript(repositoryRoot)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		if runLocalCACommand(ctx, script, caPath, true) == nil {
+			return nil
+		}
+		if err := runDarwinAdminDialog(ctx, caPath); err != nil {
+			return fmt.Errorf("%w: %w", ErrBrowserCATrust, err)
+		}
+		if err := runLocalCACommand(ctx, script, caPath, true); err != nil {
+			return fmt.Errorf("%w: trust store rejected %s after installation: %w", ErrBrowserCATrust, caPath, err)
+		}
+		return nil
+	default:
+		return ErrNeedsTerminal
+	}
+}
+
+// darwinTrustAppleScript 以管理员权限把 MOOX_CA_FILE 加进系统钥匙串并设为信任根；路径经环境变量传入、quoted form 转义，不拼进脚本。
+// 用系统钥匙串而不是登录钥匙串：install-moox-ca.sh 的检查只认系统钥匙串，只进登录钥匙串时 Chrome 仍可能报证书无效。
+const darwinTrustAppleScript = `do shell script "/usr/bin/security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain " & quoted form of (system attribute "MOOX_CA_FILE") with prompt "MooX 要把管理台的根证书加入这台 Mac 的系统信任，浏览器打开管理台才不会有安全提示。" with administrator privileges`
+
+// runDarwinAdminDialog 在测试里替换：真实执行会弹出 macOS 的管理员密码框并改系统信任库。
+var runDarwinAdminDialog = func(ctx context.Context, caPath string) error {
+	command := exec.CommandContext(ctx, "osascript", "-e", darwinTrustAppleScript)
+	command.Env = append(os.Environ(), "MOOX_CA_FILE="+caPath)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("osascript: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
@@ -185,7 +243,8 @@ func ensureWindowsCATrust(ctx context.Context, caPath string) error {
 	importCmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 		`Import-Certificate -FilePath $env:MOOX_CA_FILE -CertStoreLocation Cert:\CurrentUser\Root -ErrorAction Stop | Out-Null`)
 	importCmd.Env = append(os.Environ(), "MOOX_CA_FILE="+caPath)
-	importCmd.Stdin = os.Stdin
+	// 不接 stdin：Windows PowerShell 5.1 的 stdin 是一直不关的管道时（Agent 代为运行），执行完也可能不退出。
+	// 确认框是系统自己弹的，不读 stdin。
 	importCmd.Stdout = os.Stderr
 	importCmd.Stderr = os.Stderr
 	if err := importCmd.Run(); err != nil {
