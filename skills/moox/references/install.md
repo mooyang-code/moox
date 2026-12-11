@@ -165,7 +165,7 @@ source ./skills/moox/find_bin.sh
 - 命令结束后立即告诉用户：配置已保存，页面可以关，之后不用重填。
 - Agent **不打开、不填写、不读取**这个页面和 `moox.secrets.toml`；页面地址没能自动打开时，把命令打印的地址原样转给用户。`moox.toml` 是明文拓扑，可以直接看和改。
 - 之后看配置用 `"$MOOX_CLI" config get`，看秘密用 `"$MOOX_CLI" config get --secrets`，改单个值用 `config set`（见 [`config-access.md`](config-access.md)）；`moox.toml` 也可以直接编辑。秘密值由用户自己跑 `config set --secrets <表.键> --yes`（终端提示输入、不回显），Agent 不代填。
-- 交易所密钥不在配置文件里填写，安装完成后把 `setup install` / `setup init` 输出的 `console` 入口地址交给用户在管理台页面录入；告警通知渠道可以在配置页第 4 步填（存进加密的 `moox.secrets.toml`，只在 `setup init` 时、Monitor 里一条渠道都没有的情况下写入一次），没填的也在管理台录入：
+- 交易所密钥不在配置文件里填写，安装完成后把 `setup install` / `setup init` 输出的 `console` 入口地址交给用户在管理台页面录入；告警通知渠道可以在配置页第 4 步填（存进加密的 `moox.secrets.toml`，只在 `setup init` 时、Monitor 里一条渠道都没有的情况下写入），没填的也在管理台录入：
   - **交易所密钥**（`https://<管理台地址>:9527/#/settings/secrets`）：在「系统设置 › 密钥管理」新增，类别选“交易所”，填交易所（`binance` / `okx`）、环境（生产 / 测试网）、是否只读与 OKX 口令。录入后可在页面点「测试连接」或运行 `moox-cli trade inspect-credential --exchange <交易所> --environment <环境> --credential-secret-id <密钥 ID>` 检测（只读密钥不检测）；输出里有阻断项就告诉用户原因，`检测没有完成` 是交易所接口暂时不可用，稍后重试。
   - **币安只读 Key**（可选）：Collector 的下架检测用它读币安现货下架计划，按属性自动匹配任一把启用的币安生产环境只读密钥（类别“交易所”、厂商 `binance`、环境“生产”、勾选“只读”，不依赖固定 ID）。不配也能装完：Monitor 只报一条 warning“下架检测缺少币安只读 Key”，不挡 `setup verify`；缺 Key 期间现货下架只能手工登记（`moox-cli collector delist register`，默认只预览、`--yes` 才执行，或管理台“交易管理 › 下架名单”页的“手工登记下架”；登记后到下架前 24 小时自动卖出实盘持仓，`--yes` 前先向用户确认标的和下架时间；演练用 `--paper-only`）。之后在管理台「系统设置 › 密钥管理」补建或启用，下一轮轮询即自动恢复。
   - **告警通知渠道**（`https://<管理台地址>:9527/#/ops/monitor`）：配置页里填过的会在 `setup init` 一步写入（输出里 `notification.seeded` 为 true），之后一切以管理台为准：增删改都在「资源与运维 › 监控告警」的“消息通知设置”，改 `moox.secrets.toml` 里的 `[notification]` 不会同步，`--keep` 更新也不会再写。没填、或备份已恢复过渠道时 `setup init` 只读检查 Monitor 渠道数，若尚未配置（`notification.warning`）会在结果里提醒；写入失败也只提醒、不拦安装。交付时务必把这条提醒和监控页地址给用户，未配置前出了故障不会通知到群里。
@@ -295,7 +295,7 @@ source ./skills/moox/find_bin.sh
 8. 其余主机，因子机排最后；
 9. 统一等一次全部组件就绪；
 10. **导入本机备份里的告警渠道**（在全部组件就绪之后、完整初始化之前）：本机有 `moox.backup` 就按地址导入告警渠道（`MonitorMgr.ImportNotificationChannels`；新装与重装覆盖同地址的，续装只补还没有的地址）；没有备份则提示去管理台录入；
-11. `setup init`：写入默认云账号密钥（只建不改）、检查告警渠道（Monitor 一条都没有且秘密文件填了 `[notification]` 时先写入一次，仍没有渠道时提醒）、采集计划，并输出管理台及密钥/监控入口地址；
+11. `setup init`：写入默认云账号密钥（只建不改）、检查告警渠道（Monitor 一条都没有且秘密文件填了 `[notification]` 时先写入，仍没有渠道时提醒）、采集计划，并输出管理台及密钥/监控入口地址；
 12. `setup start-space` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
 
 - 每台主机的部署做的事：把登记同步到 Admin，预检本机组件的数据格式，目标机按产物包清单下载组件包（下载不了时由这台电脑下载再推送），向控制机要身份材料，
@@ -349,7 +349,7 @@ source ./skills/moox/find_bin.sh
 启用 SCF 采集（`[scf_plan] enabled = true`）时，先按 `references/private-network.md` 为每个采集地域配置同地域的入口主机（`external_entry = true`）与 VPC。
 
 `setup install` 已经包含初始化；单独运行时：`setup init --stage storage` 写入默认云账号密钥（`tencent-default`，只建不改）并把业务空间与元数据导入 Storage（数据集建好即为 active，不需要另外激活）；
-不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道检查（Monitor 一条都没有且配置页填了初始渠道时写入一次，仍为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
+不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道检查（Monitor 一条都没有且配置页填了初始渠道时写入，仍为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
 因子任务和默认策略在 `setup start-space` 里按空间导入。
 
 管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时提醒用户在自己的交互式终端运行 `"$MOOX_CLI" setup trust-browser`（已内嵌 macOS / Linux / Windows 信任安装脚本，无需依赖产物包或源码目录；也可参考下方平台底层命令），不要替用户清理钥匙串里的这张证书。

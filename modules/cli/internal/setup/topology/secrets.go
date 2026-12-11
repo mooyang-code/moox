@@ -15,7 +15,7 @@ import (
 
 // Secrets 是 moox.secrets.toml 的内容：部署阶段所需的初始秘密（管理员、云账号与可选的告警渠道）。
 // setup init 只把腾讯云密钥写入管理台（固定 ID tencent-default，只建不改，之后以管理台为准）；
-// 告警渠道同样只是首次种子：Monitor 里一条渠道都没有时写入一次，之后增删改都在管理台完成。
+// 告警渠道同样只是初始值：Monitor 里一条渠道都没有时写入，已有渠道就不写，之后增删改都在管理台完成。
 // 交易所密钥不在这里配置，在安装完成后到管理台页面录入。
 type Secrets struct {
 	Admin        Admin        `toml:"admin"`

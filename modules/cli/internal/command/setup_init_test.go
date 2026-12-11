@@ -258,7 +258,7 @@ func TestSetupInitJSONDoesNotExposeSecretsAndWarnsWhenNoChannels(t *testing.T) {
 	} {
 		assert.NotContains(t, combined, secret)
 	}
-	assert.Equal(t, 1, monitor.listed, "setup init 只读查询 Monitor 告警渠道数量，不再写入")
+	assert.Equal(t, 1, monitor.listed, "没填初始渠道时 setup init 只查询 Monitor 告警渠道数量，不写入")
 	var summary struct {
 		Notification setupNotificationSummary `json:"notification"`
 		Console      setupConsoleLinks        `json:"console"`
@@ -308,6 +308,50 @@ func TestSetupInitKeepsExistingChannelsAndCloudSecret(t *testing.T) {
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &summary))
 	assert.Equal(t, []string{"tencent_cloud"}, summary.Admin.Kept)
 	assert.Equal(t, setupNotificationSummary{Status: notificationConfigured, Existing: 2}, summary.Notification)
+}
+
+// 秘密文件里填了初始告警渠道、Monitor 里还没有渠道时，setup init 经默认的渠道检查把它写进去，输出里不含地址和密钥。
+func TestSetupInitSeedsTheInitialChannelFromTheSecretsFile(t *testing.T) {
+	snapshot := testSetupSnapshot(t)
+	// 命令结束后 snapshot 里的秘密会被清掉，断言用本地常量。
+	const hook = "https://open.feishu.cn/open-apis/bot/v2/hook/init-seed-token"
+	snapshot.Secrets.Notification = topology.Notification{ChannelType: "feishu", WebhookURL: hook, Secret: "init-seed-sign"}
+	monitor := useFakeMonitorChannels(t, 0)
+	cmd := newSetupCommand(setupDeps{
+		loadInitBundle: func(string) (setupInitBundle, error) { return setupInitBundle{}, nil },
+		load:           func(string) (*setupSnapshot, error) { return snapshot, nil },
+		ensureFirewall: func(context.Context, *setupSnapshot) (setupFirewallSummary, error) {
+			return setupFirewallSummary{Status: "ready"}, nil
+		},
+		applySecrets: func(context.Context, *setupSnapshot) (setupclient.ApplyResult, error) {
+			return setupclient.ApplyResult{Action: "kept", SecretID: "tencent-default"}, nil
+		},
+		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
+			return setupclient.LoginResult{LoginAPI: "valid"}, nil
+		},
+		openInitStorage: func(context.Context, *setupSnapshot, string) (setupInitStorage, error) {
+			return &fakeSetupInitStorage{}, nil
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"init", "--storage-host", "compute"})
+	require.NoError(t, cmd.Execute())
+
+	require.Len(t, monitor.imported, 1)
+	assert.Equal(t, "feishu", monitor.imported[0].GetChannelType())
+	assert.Equal(t, hook, monitor.imported[0].GetWebhookUrl())
+	assert.Equal(t, "init-seed-sign", monitor.imported[0].GetSecret())
+	combined := stdout.String() + stderr.String()
+	assert.NotContains(t, combined, "init-seed-token")
+	assert.NotContains(t, combined, "init-seed-sign")
+	assert.NotContains(t, stderr.String(), "尚未配置告警通知渠道")
+	var summary struct {
+		Notification setupNotificationSummary `json:"notification"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &summary))
+	assert.Equal(t, setupNotificationSummary{Status: notificationConfigured, Existing: 1, Seeded: true}, summary.Notification)
 }
 
 // fakeMonitorChannels 是 Monitor 告警渠道接口的替身：existing 是已有渠道数，listed 记下查询次数。

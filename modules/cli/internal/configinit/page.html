@@ -304,7 +304,7 @@ button.ghost.away { visibility: hidden; }
         </div>
       </div>
       <div class="block">
-        <div><h2>告警渠道（可选）</h2><p>系统出故障时往这个群机器人推送通知。不填也能装完，之后随时可以在管理台「资源与运维 › 监控告警」添加；这里填的只在安装时写入一次，以后增删改都在管理台。</p></div>
+        <div><h2>告警渠道（可选）</h2><p>系统出故障时往这个群机器人推送通知。不填也能装完，之后随时可以在管理台「资源与运维 › 监控告警」添加；这里填的只在安装时写入（管理台里已有渠道就不写），以后增删改都在管理台。</p></div>
         <div class="fields two">
           <label class="f"><span>类型</span><select id="notify-type"><option value="wecom">企业微信</option><option value="feishu">飞书</option><option value="dingtalk">钉钉</option><option value="webhook">通用 Webhook</option></select></label>
           <label class="f full"><span>机器人 Webhook 地址</span><input type="text" id="notify-url" data-secret autocomplete="off" spellcheck="false" placeholder="留空表示不配置"><small>地址里带着令牌，只加密保存在这台电脑上，不会发给 AI。</small></label>

@@ -35,7 +35,7 @@ var gatewayCallDenied = map[string]string{
 	"trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel":  "响应含完整 webhook 地址；通知渠道用途的修改请在管理台「资源与运维 › 监控告警」的“消息通知设置”操作",
 	"trpc.moox.monitor.MonitorMgr/DeleteNotificationChannel":  "通知渠道的删除请在管理台「资源与运维 › 监控告警」的“消息通知设置”操作",
 	"trpc.moox.monitor.MonitorMgr/ExportNotificationChannels": "返回完整 webhook 地址与签名密钥明文；仅供备份命令在进程内加密落盘，不得经由通用入口输出",
-	"trpc.moox.monitor.MonitorMgr/ImportNotificationChannels": "请求含完整 webhook 地址与签名密钥明文；仅供 setup install 在进程内恢复备份，不得经由通用入口传递",
+	"trpc.moox.monitor.MonitorMgr/ImportNotificationChannels": "请求含完整 webhook 地址与签名密钥明文；仅供 setup install 在进程内恢复备份与写入初始告警渠道，不得经由通用入口传递",
 	"trpc.moox.ops.SecretMgr/CreateSecret":                    secretWriteDenied,
 	"trpc.moox.ops.SecretMgr/UpdateSecret":                    secretWriteDenied,
 	"trpc.moox.ops.SecretMgr/ToggleSecretStatus":              secretWriteDenied,
