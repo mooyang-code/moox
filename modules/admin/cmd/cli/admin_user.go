@@ -48,8 +48,7 @@ func runAdminUserCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected user arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	// 用户名按公共包的口径校验：建出来的管理员必须是登录接口也接受的用户名，否则登录不进去，
-	// 而 user ensure 只建不改，改配置重跑也不会更新已有记录。
+	// 用户名按公共包的口径校验：写进去的管理员必须是登录接口也接受的用户名，否则登录不进去。
 	username = strings.TrimSpace(username)
 	if err := mooxsecurity.ValidateTextField(username, "用户名"); err != nil {
 		return err
@@ -71,8 +70,8 @@ func runAdminUserCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 	defer closeAdminCLIDB(db)
 
 	switch args[1] {
-	case "ensure":
-		return ensureAdminUser(db, username, password, stdout)
+	case "apply":
+		return applyAdminUser(db, username, password, stdout)
 	case "set-password":
 		return setAdminPassword(db, username, password, stdout)
 	default:
@@ -95,22 +94,26 @@ func readStdinPassword(stdin io.Reader) (string, error) {
 	return password, nil
 }
 
-// ensureAdminUser 只建不改：表里已经有管理员就什么都不做。按全表取而不是按用户名查，
-// 否则秘密文件里的用户名改过之后会再建一个管理员（系统只有一个超级用户）。
-// 没有新建时回显表里那个用户名，而不是传入的：传入值没生效，回显它会让人以为管理员已经改名。
-func ensureAdminUser(db *gorm.DB, username, password string, stdout io.Writer) error {
+// applyAdminUser 让唯一的管理员与传入的用户名、密码一致：表里没有就建，有就覆盖用户名与密码。
+// 每次部署控制机都执行，以秘密文件（配置页填的值）为准，重装、更新时用户不用再单独改密码。
+// 按全表取而不是按用户名查：秘密文件里的用户名改过之后是改名，而不是再建一个管理员（系统只有一个超级用户）。
+// 已登录的会话不受影响，下次登录用新值。
+func applyAdminUser(db *gorm.DB, username, password string, stdout io.Writer) error {
+	hash, err := mooxsecurity.HashPassword(password)
+	if err != nil {
+		return err
+	}
 	var existing []string
-	if err := db.Table("t_users").Limit(1).Pluck("c_username", &existing).Error; err != nil {
+	if err := db.Table("t_users").Order("c_id").Limit(1).Pluck("c_user_id", &existing).Error; err != nil {
 		return fmt.Errorf("find admin user: %w", err)
 	}
-	action := "unchanged"
+	action := "updated"
 	if len(existing) > 0 {
-		username = existing[0]
-	} else {
-		hash, err := mooxsecurity.HashPassword(password)
-		if err != nil {
-			return err
+		result := db.Exec(`UPDATE t_users SET c_username = ?, c_password_hash = ?, c_mtime = ? WHERE c_user_id = ?`, username, hash, time.Now().UnixMilli(), existing[0])
+		if result.Error != nil {
+			return fmt.Errorf("update admin user: %w", result.Error)
 		}
+	} else {
 		result := db.Exec(`INSERT INTO t_users (c_user_id, c_username, c_password_hash) VALUES (?, ?, ?)`, uuid.NewString(), username, hash)
 		if result.Error != nil {
 			return fmt.Errorf("create admin user: %w", result.Error)
@@ -118,12 +121,12 @@ func ensureAdminUser(db *gorm.DB, username, password string, stdout io.Writer) e
 		action = "created"
 	}
 	return json.NewEncoder(stdout).Encode(map[string]any{
-		"status": "ok", "command": "user.ensure", "action": action, "username": username,
+		"status": "ok", "command": "user.apply", "action": action, "username": username,
 	})
 }
 
 // setAdminPassword 改一个已有管理员的密码（从 stdin 读）；已登录的会话不受影响，下次登录用新密码。
-// 改完后把秘密文件里的 admin.password 一起改掉（moox-cli config set），setup init 才能用它核对登录。
+// moox-cli setup set-password 用它改线上并同步本机秘密文件；不改秘密文件的话，下次部署控制机会按秘密文件改回去。
 func setAdminPassword(db *gorm.DB, username, password string, stdout io.Writer) error {
 	hash, err := mooxsecurity.HashPassword(password)
 	if err != nil {
