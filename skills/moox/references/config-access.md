@@ -1,7 +1,7 @@
 # 读取与修改 moox.toml 与 moox.secrets.toml
 
 部署配置是同一目录里的两份文件（`config init` 默认写入全局目录 **`~/.config/moox/`**）：`moox.toml` 是明文，只有拓扑与部署参数，不含秘密；
-`moox.secrets.toml` 只保存部署启动所需的秘密（管理员、腾讯云密钥），整份 AES-256-GCM 加密，密钥在本机钥匙串，文件里只有信封。交易所密钥与告警通知渠道不写进秘密文件，安装完成后在管理台录入（用 `"$MOOX_CLI" secret open` / `monitor channel open` 弹出页面），清空重装时通过 `moox.backup` 备份与恢复。
+`moox.secrets.toml` 只保存部署启动所需的秘密（管理员、腾讯云密钥与可选的初始告警渠道 `[notification]`），整份 AES-256-GCM 加密，密钥在本机钥匙串，文件里只有信封。交易所密钥不写进秘密文件，安装完成后在管理台录入（用 `"$MOOX_CLI" secret open` / `monitor channel open` 弹出页面），清空重装时通过 `moox.backup` 备份与恢复。
 **Agent 不能 `cat`、`grep`、用 Python 解析秘密文件，也不要 `source` 或复制它**，一律通过 `moox-cli config` 的子命令，用 `--secrets`（或 `--file <秘密文件路径>`）指定它。
 
 所有 `moox-cli` 命令按以下优先级自动定位配置文件，无需固定工作目录：
@@ -84,7 +84,8 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 ## 其余情况
 
 - 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --secrets <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以用取秘密的命令管道过来；不要先把明文写进文件）。Agent 不代填也不读回。
-- 交易所密钥与告警通知渠道已从 `moox.secrets.toml` 移除：不要往秘密文件里手写 `[[exchange_keys]]` 或 `[notification]`（解析时会作为未知字段拒绝）；请用户在管理台「系统设置 › 密钥管理」（`secret open`）录入交易所密钥、在「资源与运维 › 监控告警」（`monitor channel open`）录入告警渠道，备份与恢复走 `setup backup` / `setup restore`。
+- 交易所密钥已从 `moox.secrets.toml` 移除：不要往秘密文件里手写 `[[exchange_keys]]`（解析时会作为未知字段拒绝）；请用户在管理台「系统设置 › 密钥管理」（`secret open`）录入，备份与恢复走 `setup backup` / `setup restore`。
+- `[notification]`（`channel_type`、`webhook_url`、`secret`）是 `config init` 页面里「告警渠道」一步填的初始渠道：`setup init` 发现 Monitor 里一条渠道都没有时写入；已有渠道就不写，之后增删改都在管理台「资源与运维 › 监控告警」（`monitor channel open`）完成，改这里不会同步。`webhook_url` 带着机器人令牌，和密码一样 Agent 不读取、不打印、不代填。不要用 `config set` 单键改这一段：每改一个键都要整段校验，类型、地址、密钥互相对应，单键改动大多过不了；要换渠道，装完到管理台改。
 - 手写的明文 `moox.secrets.toml`：`moox-cli config encrypt` 加密。
 - 新电脑：从原电脑拷两份文件和解密密钥（系统钥匙串里的，或 `~/.config/moox/config.key`）。
 - `config get` 报“这台电脑上没有解密秘密文件的密钥”：文件来自另一台电脑或钥匙串条目被删，把原电脑的解密密钥带过来；不要重新生成密钥覆盖。

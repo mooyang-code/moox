@@ -50,7 +50,7 @@ type setupDeps struct {
 	login           func(context.Context, *setupSnapshot) (setupclient.LoginResult, error)
 	openInitStorage func(context.Context, *setupSnapshot, string) (setupInitStorage, error)
 	openInitFactor  func(context.Context, *setupSnapshot) (setupInitFactor, error)
-	// checkNotification 只读检查 Monitor 是否已配置告警渠道（为空时提醒用户到管理台添加）；测试里替换。
+	// checkNotification 检查 Monitor 的告警渠道：一条都没有且秘密文件填了初始渠道时先写入；仍为空时提醒用户到管理台添加；测试里替换。
 	checkNotification func(context.Context, *setupSnapshot) (*setupNotificationSummary, error)
 	// initStorage 的参数依次是存储机、源码或产物包目录、种子。
 	initStorage  func(context.Context, *setupSnapshot, string, string, setupInitBundle) (setupInitSummary, error)

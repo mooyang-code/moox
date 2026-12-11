@@ -50,7 +50,7 @@
 - **有没有装过**：不用先问，填完配置后第 3 节自动检测每台机器上的每个组件，再按检测结果决定新安装、保留数据续装/更新（`--keep`）或全部覆盖重装（`--wipe`）；彻底卸载用 `setup wipe`。
   只有用户说机器已经装好、但这台电脑上没有原来的两份配置（换了电脑）时，先按“保留数据与换电脑”取回配置，不要重新 `config init`。
 - **启动哪个空间**（配置页里不填，等 `setup install` 预检时再问）：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`、港股用 `stockhk`、美股用 `stockus`（股票空间需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
-- **告警渠道**（安装完成后再提醒，不是前置条件）：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（不在配置文件里填，安装完成后直接到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。
+- **告警渠道**（可选，不是前置条件）：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。用户可以在配置页第 4 步「管理员与告警渠道」里填，也可以留空，装完再到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；Agent 不用先问。
 
 ## Windows 用户：直接用 Windows 版 `moox-cli`
 
@@ -157,7 +157,7 @@ source ./skills/moox/find_bin.sh
 2. 各台服务器的 IP、SSH 端口和用户名（地域、规格按 IP 自动识别）；
 3. **免密登录**：页面在本机生成 MooX 专用密钥 `~/.ssh/moox_ed25519`，逐台确认主机指纹，用户输入一次 SSH 密码装上公钥（密码不保存），
    密码或用户名填错时，页面直接让用户重新填写用户名和密码；也可以按页面给出的 `ssh-copy-id` 命令自己在终端执行；因子机在免密开通后自动做环境检测；
-4. 管理员账号（管理台登录用）；
+4. 管理员账号（管理台登录用）与可选的告警渠道（类型、机器人 Webhook 地址、选填的签名密钥；留空表示不配）；
 5. 确认后默认在 **`~/.config/moox/`**（权限 `0700`）写出两份文件（权限 `0600`）：明文的 `moox.toml`（主机、部署和部署参数，没有秘密）与加密的 `moox.secrets.toml`（仅含管理员与腾讯云密钥；解密密钥在系统钥匙串）。后续任何目录下运行 `"$MOOX_CLI"` 都会自动找到它们（查看当前生效路径用 `"$MOOX_CLI" config path`；如需写到其他路径可传 `--output <路径>`）。
 
 规则：
@@ -165,10 +165,10 @@ source ./skills/moox/find_bin.sh
 - 命令结束后立即告诉用户：配置已保存，页面可以关，之后不用重填。
 - Agent **不打开、不填写、不读取**这个页面和 `moox.secrets.toml`；页面地址没能自动打开时，把命令打印的地址原样转给用户。`moox.toml` 是明文拓扑，可以直接看和改。
 - 之后看配置用 `"$MOOX_CLI" config get`，看秘密用 `"$MOOX_CLI" config get --secrets`，改单个值用 `config set`（见 [`config-access.md`](config-access.md)）；`moox.toml` 也可以直接编辑。秘密值由用户自己跑 `config set --secrets <表.键> --yes`（终端提示输入、不回显），Agent 不代填。
-- 交易所密钥与告警通知渠道都不在配置文件里填写，安装完成后把 `setup install` / `setup init` 输出的 `console` 入口地址交给用户在管理台页面录入：
+- 交易所密钥不在配置文件里填写，安装完成后把 `setup install` / `setup init` 输出的 `console` 入口地址交给用户在管理台页面录入；告警通知渠道可以在配置页第 4 步填（存进加密的 `moox.secrets.toml`，只在 `setup init` 时、Monitor 里一条渠道都没有的情况下写入），没填的也在管理台录入：
   - **交易所密钥**（`https://<管理台地址>:9527/#/settings/secrets`）：在「系统设置 › 密钥管理」新增，类别选“交易所”，填交易所（`binance` / `okx`）、环境（生产 / 测试网）、是否只读与 OKX 口令。录入后可在页面点「测试连接」或运行 `moox-cli trade inspect-credential --exchange <交易所> --environment <环境> --credential-secret-id <密钥 ID>` 检测（只读密钥不检测）；输出里有阻断项就告诉用户原因，`检测没有完成` 是交易所接口暂时不可用，稍后重试。
   - **币安只读 Key**（可选）：Collector 的下架检测用它读币安现货下架计划，按属性自动匹配任一把启用的币安生产环境只读密钥（类别“交易所”、厂商 `binance`、环境“生产”、勾选“只读”，不依赖固定 ID）。不配也能装完：Monitor 只报一条 warning“下架检测缺少币安只读 Key”，不挡 `setup verify`；缺 Key 期间现货下架只能手工登记（`moox-cli collector delist register`，默认只预览、`--yes` 才执行，或管理台“交易管理 › 下架名单”页的“手工登记下架”；登记后到下架前 24 小时自动卖出实盘持仓，`--yes` 前先向用户确认标的和下架时间；演练用 `--paper-only`）。之后在管理台「系统设置 › 密钥管理」补建或启用，下一轮轮询即自动恢复。
-  - **告警通知渠道**（`https://<管理台地址>:9527/#/ops/monitor`）：在「资源与运维 › 监控告警」的“消息通知设置”添加。`setup install` / `setup init` 会只读检查 Monitor 渠道数，若尚未配置（`notification.warning`）会在结果里提醒；交付时务必把这条提醒和监控页地址给用户，未配置前出了故障不会通知到群里。
+  - **告警通知渠道**（`https://<管理台地址>:9527/#/ops/monitor`）：配置页里填过的会在 `setup init` 一步写入（输出里 `notification.seeded` 为 true），之后一切以管理台为准：增删改都在「资源与运维 › 监控告警」的“消息通知设置”，改 `moox.secrets.toml` 里的 `[notification]` 不会同步，`--keep` 更新也不会再写。没填、或备份已恢复过渠道时 `setup init` 只读检查 Monitor 渠道数，若尚未配置（`notification.warning`）会在结果里提醒；写入失败也只提醒、不拦安装。交付时务必把这条提醒和监控页地址给用户，未配置前出了故障不会通知到群里。
 - 不配交易机（没有出口代理）时 Collector 连不上币安、OKX，安装渲染会把 Collector 的 `delist.auto_detect` 设为 false，不自动检测下架，手工登记照常可用；配了交易机时为 true。
 - 免密登录开通后，Agent 就能通过 `moox-cli` 登录这些服务器完成后续所有步骤。
 - MooX 密钥不是 OpenSSH 的默认身份文件。手工验证要写 `ssh -i ~/.ssh/moox_ed25519 <用户>@<IP>`，普通 `ssh` 询问密码不代表公钥没装上。
@@ -295,7 +295,7 @@ source ./skills/moox/find_bin.sh
 8. 其余主机，因子机排最后；
 9. 统一等一次全部组件就绪；
 10. **导入本机备份里的告警渠道**（在全部组件就绪之后、完整初始化之前）：本机有 `moox.backup` 就按地址导入告警渠道（`MonitorMgr.ImportNotificationChannels`；新装与重装覆盖同地址的，续装只补还没有的地址）；没有备份则提示去管理台录入；
-11. `setup init`：写入默认云账号密钥（只建不改）、只读检查告警渠道（为空时提醒）、采集计划，并输出管理台及密钥/监控入口地址；
+11. `setup init`：写入默认云账号密钥（只建不改）、检查告警渠道（Monitor 一条都没有且秘密文件填了 `[notification]` 时先写入，仍没有渠道时提醒）、采集计划，并输出管理台及密钥/监控入口地址；
 12. `setup start-space` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
 
 - 每台主机的部署做的事：把登记同步到 Admin，预检本机组件的数据格式，目标机按产物包清单下载组件包（下载不了时由这台电脑下载再推送），向控制机要身份材料，
@@ -349,7 +349,7 @@ source ./skills/moox/find_bin.sh
 启用 SCF 采集（`[scf_plan] enabled = true`）时，先按 `references/private-network.md` 为每个采集地域配置同地域的入口主机（`external_entry = true`）与 VPC。
 
 `setup install` 已经包含初始化；单独运行时：`setup init --stage storage` 写入默认云账号密钥（`tencent-default`，只建不改）并把业务空间与元数据导入 Storage（数据集建好即为 active，不需要另外激活）；
-不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道只读检查（为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
+不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道检查（Monitor 一条都没有且配置页填了初始渠道时写入，仍为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
 因子任务和默认策略在 `setup start-space` 里按空间导入。
 
 管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时提醒用户在自己的交互式终端运行 `"$MOOX_CLI" setup trust-browser`（已内嵌 macOS / Linux / Windows 信任安装脚本，无需依赖产物包或源码目录；也可参考下方平台底层命令），不要替用户清理钥匙串里的这张证书。
@@ -386,7 +386,7 @@ Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certi
 3. 把 `setup install` / `setup init` 输出的管理台入口地址交给用户：
    - 管理台首页：`https://<管理台地址>:9527`（告知管理员用户名，密码在用户自己填的配置里）；
    - 交易所密钥录入：`https://<管理台地址>:9527/#/settings/secrets`（在「系统设置 › 密钥管理」新增交易与币安只读密钥；装完实盘/测试网密钥后可用「测试连接」或 `moox-cli trade inspect-credential` 检测）；
-   - 告警通知渠道录入：`https://<管理台地址>:9527/#/ops/monitor`（在「资源与运维 › 监控告警」的“消息通知设置”添加；如果输出里带了未配置告警渠道的提醒，明确告知用户在补上之前故障不会推到群里）；
+   - 告警通知渠道：`https://<管理台地址>:9527/#/ops/monitor`（配置页填过的已在 `setup init` 写入，输出里 `notification.seeded` 为 true；没填的在「资源与运维 › 监控告警」的“消息通知设置”添加，如果输出里带了未配置告警渠道的提醒，明确告知用户在补上之前故障不会推到群里）；
    - 同时说明默认已经在跑的内容：用户选的空间（crypto 是币安现货与合约 1m K 线采集；有因子机时还有因子任务和默认示例策略，合约 1m 双均线，观察实例，不投递；部署了 Trade 时还有挂“默认合约模拟组合”的 5m 双均线实例，这个组合下面有 OKX、币安两个合约模拟子账户，各 5 万 USDT、2 倍杠杆；OKX 有的币先进 OKX，OKX 没有的进币安。A 股、港股、美股部署了 Trade 时示例挂各自的默认模拟组合。挂模拟组合的示例新建后直接在模拟账户里按目标下单，补历史放行后开始，不碰实盘）。以 `setup verify` 的结果为准，没验收通过不要说已经在跑。
 4. 列出还没做、需要用户决定的事：长历史导入（[`initial-import.md`](initial-import.md)）、自定义因子（[`factor-dsl.md`](factor-dsl.md)）、自定义策略。
 

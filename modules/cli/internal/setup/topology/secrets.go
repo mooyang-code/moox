@@ -9,15 +9,48 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/configcrypt"
+	"github.com/mooyang-code/moox/packages/notification"
 	"github.com/mooyang-code/moox/packages/security"
 )
 
-// Secrets 是 moox.secrets.toml 的内容：部署阶段所需的初始秘密（管理员与云账号）。
-// setup init 只把腾讯云密钥写入管理台（固定 ID tencent-default，只建不改，之后以管理台为准）。
-// 交易所密钥与告警通知渠道不在这里配置，在安装完成后到管理台页面录入。
+// Secrets 是 moox.secrets.toml 的内容：部署阶段所需的初始秘密（管理员、云账号与可选的告警渠道）。
+// setup init 只把腾讯云密钥写入管理台（固定 ID tencent-default，只建不改，之后以管理台为准）；
+// 告警渠道同样只是初始值：Monitor 里一条渠道都没有时写入，已有渠道就不写，之后增删改都在管理台完成。
+// 交易所密钥不在这里配置，在安装完成后到管理台页面录入。
 type Secrets struct {
 	Admin        Admin        `toml:"admin"`
 	TencentCloud TencentCloud `toml:"tencent_cloud"`
+	Notification Notification `toml:"notification"`
+}
+
+// Notification 是 [notification]：可选的初始告警渠道（企业微信、飞书、钉钉群机器人或通用 Webhook）。
+// 机器人地址本身带令牌，所以放在加密的秘密文件里。三项都为空表示不配，装完再到管理台添加。
+type Notification struct {
+	ChannelType string `toml:"channel_type"`
+	WebhookURL  string `toml:"webhook_url"`
+	Secret      string `toml:"secret"`
+}
+
+// Configured 报告是否填了初始告警渠道。
+func (n Notification) Configured() bool { return n.WebhookURL != "" }
+
+// Validate 规整并检查初始告警渠道，规则与 Monitor 添加渠道时相同（平台、HTTPS 地址、密钥是否适用）。
+// 错误信息只有键名，不含地址和密钥。
+func (n *Notification) Validate() error {
+	n.ChannelType = strings.TrimSpace(n.ChannelType)
+	n.WebhookURL = strings.TrimSpace(n.WebhookURL)
+	n.Secret = strings.TrimSpace(n.Secret)
+	if n.WebhookURL == "" {
+		if n.ChannelType != "" || n.Secret != "" {
+			return errors.New("config_invalid: notification.webhook_url is required when notification.channel_type or notification.secret is set")
+		}
+		return nil
+	}
+	if _, err := notification.NewSender(notification.ChannelConfig{Type: notification.ChannelType(n.ChannelType), WebhookURL: n.WebhookURL, Secret: n.Secret}); err != nil {
+		// NewSender 的错误文本是固定说明，不含地址和密钥。
+		return fmt.Errorf("config_invalid: notification 配置不可用（检查 channel_type、webhook_url、secret）：%w", err)
+	}
+	return nil
 }
 
 // Admin 是 [admin]：管理台的管理员账号。
@@ -98,7 +131,7 @@ func (s *Secrets) validate() error {
 	if s.TencentCloud.SecretKey == "" {
 		return errors.New("config_invalid: tencent_cloud.secret_key is required")
 	}
-	return nil
+	return s.Notification.Validate()
 }
 
 // undecodedSecretsError 报第一个不认识的键。[logging]（原来放腾讯云日志服务的写入密钥）单独指明：
@@ -119,4 +152,5 @@ func (s *Secrets) Clear() {
 	}
 	s.Admin.Password = ""
 	s.TencentCloud = TencentCloud{}
+	s.Notification = Notification{}
 }
