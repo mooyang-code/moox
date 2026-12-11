@@ -146,9 +146,13 @@ const (
 // 补齐并发为 2 × (5 - 1) = 8，足以打满 10000 行/秒的全局补齐写速上限。
 var cryptoSeedSCFRegions = []string{"ap-seoul", "ap-tokyo"}
 
-// renderSCFPlan 生成 [scf_plan] 子表：
-// 1. A 股（stockcn）：函数绑定入口主机所在地域的 VPC 与子网，经入口主机的私网地址访问外部入口（11004），优先选存储机；
-// 2. 加密货币（crypto）：配了交易机且存储机开着外部入口时，默认配首尔、东京公网地域直写存储机 11004，加速首次接入历史补齐（不经交易机带宽）。
+// renderSCFPlan 生成 [scf_plan] 子表（取舍见 skills/moox/references/private-network.md“为什么这样选”）：
+//  1. A 股（stockcn）、美股（stockus）：函数绑定入口主机所在地域的 VPC 与子网，经入口主机的私网地址访问外部入口（11004），优先选存储机；
+//  2. 港股（stockhk）：交易机可以当 VPC 入口时，定时函数放交易机所在地域（不固定香港），经交易机私网接入；
+//     有存储机入口且不同地域时，补采放存储机所在地域，补采的重试不占定时函数的出口地址；
+//  3. 加密货币（crypto）：配了交易机且存储机开着外部入口时，默认配首尔、东京公网地域直写存储机 11004，加速首次接入历史补齐（不经交易机带宽）。
+//
+// 空间的采集任务不启动时 Collector 不建函数，所以这里先写好也不产生费用。
 // 代码包放在管理台所在地域、按 AppId 命名的 COS 桶（首次上传时自动创建；AppId 只进桶名，不单独落配置）。
 // 拿不到 AppId、管理台地域不支持 SCF，或两类空间都不满足条件时返回 nil，[scf_plan] 保持关闭。
 func renderSCFPlan(request *Request) []string {
@@ -156,6 +160,7 @@ func renderSCFPlan(request *Request) []string {
 		return nil
 	}
 	stockEntry := scfEntryHost(request.hosts)
+	tradingEntry := tradingVPCEntryHost(request.hosts)
 	storageEntry := storageExternalEntryHost(request.hosts)
 	hasTrading := slices.ContainsFunc(request.hosts, func(h Host) bool {
 		return slices.Contains(h.Components, "collector-stream")
@@ -163,13 +168,17 @@ func renderSCFPlan(request *Request) []string {
 	var cryptoRegions []string
 	if hasTrading && storageEntry != nil {
 		for _, region := range cryptoSeedSCFRegions {
+			// 这个地域的 VPC 入口不是存储机时（例如交易机所在地域），加密货币补齐不放这里：补齐量大，不能经交易机的小带宽转发。
 			if stockEntry != nil && stockEntry.Region == region && stockEntry.ID != storageEntry.ID {
+				continue
+			}
+			if tradingEntry != nil && tradingEntry.Region == region && tradingEntry.ID != storageEntry.ID {
 				continue
 			}
 			cryptoRegions = append(cryptoRegions, region)
 		}
 	}
-	if stockEntry == nil && len(cryptoRegions) == 0 {
+	if stockEntry == nil && tradingEntry == nil && len(cryptoRegions) == 0 {
 		return nil
 	}
 	bucket := "moox-scf-" + strings.TrimPrefix(request.region, "ap-") + "-" + request.appID
@@ -184,17 +193,20 @@ func renderSCFPlan(request *Request) []string {
 		"",
 	}
 	declared := map[string]bool{}
-	if stockEntry != nil {
-		// 只有生成 A 股 VPC 云函数计划时才给入口主机写私网地址（函数经它的外部入口进来），其他主机一律不写。
-		stockEntry.renderPrivateAddress = true
+	// 只有 VPC 地域的入口主机写私网地址（函数经它的外部入口进来），其他主机一律不写。
+	for _, entry := range []*Host{stockEntry, tradingEntry} {
+		if entry == nil || declared[entry.Region] {
+			continue
+		}
+		entry.renderPrivateAddress = true
 		lines = append(lines,
-			"[scf_plan.regions."+stockEntry.Region+"]",
-			"vpc_id = "+tomlString(stockEntry.VpcID),
-			"subnet_id = "+tomlString(stockEntry.SubnetID),
-			"entry_host = "+tomlString(stockEntry.ID),
+			"[scf_plan.regions."+entry.Region+"]",
+			"vpc_id = "+tomlString(entry.VpcID),
+			"subnet_id = "+tomlString(entry.SubnetID),
+			"entry_host = "+tomlString(entry.ID),
 			"",
 		)
-		declared[stockEntry.Region] = true
+		declared[entry.Region] = true
 	}
 	for _, region := range cryptoRegions {
 		if declared[region] {
@@ -232,6 +244,26 @@ func renderSCFPlan(request *Request) []string {
 			"",
 		)
 	}
+	if tradingEntry != nil {
+		lines = append(lines, "[[scf_plan.spaces]]", `space_id = "stockhk"`)
+		if stockEntry != nil && stockEntry.Region != tradingEntry.Region {
+			lines = append(lines, "backfill_region = "+tomlString(stockEntry.Region))
+		}
+		lines = append(lines,
+			"[scf_plan.spaces.markets]",
+			"equity = ["+tomlString(tradingEntry.Region)+"]",
+			"",
+		)
+	}
+	if stockEntry != nil {
+		lines = append(lines,
+			"[[scf_plan.spaces]]",
+			`space_id = "stockus"`,
+			"[scf_plan.spaces.markets]",
+			"equity = ["+tomlString(stockEntry.Region)+"]",
+			"",
+		)
+	}
 	return lines
 }
 
@@ -245,33 +277,45 @@ func storageExternalEntryHost(hosts []Host) *Host {
 	return nil
 }
 
-// scfEntryHost 选云函数的入口主机：先看存储服务器，再按顺序看其他开了外部入口的主机，取第一台可用的。可用指：
-// 有 VPC、子网与私网地址，所在地域支持云函数；并且同地域的其他主机都在同一个 VPC——写了 private_address 的主机，
-// 同地域的其他主机（如管理台）会改走私网探测它，VPC 不同时私网不通。
+// scfEntryHost 选 A 股、美股云函数的入口主机：先看存储服务器，再按顺序看其他开了外部入口的主机，取第一台可用的（见 usableVPCEntry）。
 func scfEntryHost(hosts []Host) *Host {
-	usable := func(candidate *Host) bool {
-		if !candidate.ExternalEntry || candidate.VpcID == "" || candidate.SubnetID == "" ||
-			candidate.PrivateAddress == "" || !tencentenv.IsSCFRegion(candidate.Region) {
-			return false
-		}
-		for _, host := range hosts {
-			if host.ID != candidate.ID && host.Region == candidate.Region && host.VpcID != candidate.VpcID {
-				return false
-			}
-		}
-		return true
-	}
 	for i := range hosts {
-		if slices.Contains(hosts[i].Components, "storage-primary") && usable(&hosts[i]) {
+		if slices.Contains(hosts[i].Components, "storage-primary") && usableVPCEntry(hosts, &hosts[i]) {
 			return &hosts[i]
 		}
 	}
 	for i := range hosts {
-		if !slices.Contains(hosts[i].Components, "storage-primary") && usable(&hosts[i]) {
+		if !slices.Contains(hosts[i].Components, "storage-primary") && usableVPCEntry(hosts, &hosts[i]) {
 			return &hosts[i]
 		}
 	}
 	return nil
+}
+
+// tradingVPCEntryHost 返回能当所在地域 VPC 入口的交易机（部署了 collector-stream 的主机），条件同 usableVPCEntry；
+// 入口地域就是交易机所在地域，不固定香港。交易机是轻量服务器（识别不到 VPC）或地域不支持云函数时返回 nil。
+func tradingVPCEntryHost(hosts []Host) *Host {
+	for i := range hosts {
+		if slices.Contains(hosts[i].Components, "collector-stream") && usableVPCEntry(hosts, &hosts[i]) {
+			return &hosts[i]
+		}
+	}
+	return nil
+}
+
+// usableVPCEntry 判断主机能否当所在地域的云函数 VPC 入口：开了外部入口，有 VPC、子网与私网地址，所在地域支持云函数；
+// 并且同地域的其他主机都在同一个 VPC——写了 private_address 的主机，同地域的其他主机会改走私网探测它，VPC 不同时私网不通。
+func usableVPCEntry(hosts []Host, candidate *Host) bool {
+	if !candidate.ExternalEntry || candidate.VpcID == "" || candidate.SubnetID == "" ||
+		candidate.PrivateAddress == "" || !tencentenv.IsSCFRegion(candidate.Region) {
+		return false
+	}
+	for _, host := range hosts {
+		if host.ID != candidate.ID && host.Region == candidate.Region && host.VpcID != candidate.VpcID {
+			return false
+		}
+	}
+	return true
 }
 
 // tomlString 渲染 TOML 基本字符串。normalize 已经拒绝了控制字符，这里仍按规范转义，作为第二道防线。

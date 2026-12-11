@@ -17,22 +17,17 @@
 
 ### 启用港股（`stockhk`）或美股（`stockus`）
 
-`config init` 默认只生成 `crypto` 和 `stockcn`。要启用 `stockhk` 或 `stockus`：
+`config init` 有可用的 VPC 入口主机时已生成 `stockus`（与 `stockcn` 同地域）；交易机是带 VPC 的云服务器时已生成 `stockhk`（定时函数放交易机所在地域、经交易机私网接入，补采放存储机地域）。
+先看 `moox.toml` 的 `[[scf_plan.spaces]]`：已有对应空间就直接跳到第 3 步启动，**不要再追加同名空间**（`space_id` 重复会被校验拒绝）。
 
-1. 直接编辑 `moox.toml`（数组表不能用 `config set`），在 `[scf_plan]` 下追加空间段（可复用南京等已配地域）：
+1. 只有缺少的空间才手工追加（数组表不能用 `config set`，直接编辑 `moox.toml`）。典型情况是交易机是轻量服务器、没生成 `stockhk`，此时让港股与 A 股共用存储机所在的 VPC 地域：
    ```toml
    [[scf_plan.spaces]]
    space_id = "stockhk"
-   # backfill_region = "ap-nanjing"  # 可选：将补采函数与定时函数分开放置，隔离出口 IP
-   [scf_plan.spaces.markets]
-   equity = ["ap-nanjing"]
-
-   [[scf_plan.spaces]]
-   space_id = "stockus"
    [scf_plan.spaces.markets]
    equity = ["ap-nanjing"]
    ```
-2. 重新部署控制机 Collector（避开美股交易时段与北京时间 08:00–08:10）：
+2. 追加了空间才需要重新部署控制机 Collector（避开美股交易时段与北京时间 08:00–08:10）：
    ```bash
    ./bin/moox-cli setup deploy --file ./moox.toml --host control --component collector
    ```

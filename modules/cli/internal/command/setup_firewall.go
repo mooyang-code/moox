@@ -281,8 +281,9 @@ func setupFirewallTargets(manifest *topology.Config) ([]setupFirewallTarget, err
 			add(host, setupRuntimeFirewallRules())
 		}
 	}
-	// 公网地域的 SCF 函数经公网连 entry_host 的外部入口（11004），自动为这些入口主机放行 11004；
-	// 仅走 VPC 的地域经私网访问，不需要对公网放行。
+	// 公网地域的 SCF 函数经公网连 entry_host 的外部入口（11004），为这些入口主机对公网放行 11004；
+	// VPC 地域的函数经私网连入口主机：只对私网网段放行 11004，不依赖安全组默认是否放通内网（全新账号的默认安全组不一定放通）。
+	// 私网网段写三段 RFC 1918 地址而不是具体 VPC 网段：腾讯云 VPC 只能建在这三段里，配置里也没有 VPC 网段，私网地址从公网又到不了。
 	if manifest.SCFEnabled() {
 		regions := make([]string, 0, len(manifest.SCFPlan.Regions))
 		for region := range manifest.SCFPlan.Regions {
@@ -291,19 +292,29 @@ func setupFirewallTargets(manifest *topology.Config) ([]setupFirewallTarget, err
 		sort.Strings(regions)
 		for _, region := range regions {
 			netCfg := manifest.SCFPlan.Regions[region]
-			if !strings.EqualFold(strings.TrimSpace(netCfg.Network), topology.SCFNetworkPublic) {
+			host := manifest.HostByID(netCfg.EntryHost)
+			if !setupconfigHostConfigured(host) || !host.ExternalEntry {
 				continue
 			}
-			host := manifest.HostByID(netCfg.EntryHost)
-			if setupconfigHostConfigured(host) && host.ExternalEntry {
+			port := strconv.Itoa(servicecatalog.HostGatewayExternalPort)
+			if strings.EqualFold(strings.TrimSpace(netCfg.Network), topology.SCFNetworkPublic) {
 				add(host, []cloudtencent.CreateFirewallRulesOptions{
-					{Protocol: "TCP", Ports: strconv.Itoa(servicecatalog.HostGatewayExternalPort), CidrBlock: "0.0.0.0/0", Action: "ACCEPT", Description: "MooX external entry gateway"},
+					{Protocol: "TCP", Ports: port, CidrBlock: "0.0.0.0/0", Action: "ACCEPT", Description: "MooX external entry gateway"},
 				})
+				continue
 			}
+			rules := make([]cloudtencent.CreateFirewallRulesOptions, 0, len(privateNetworkCIDRs))
+			for _, cidr := range privateNetworkCIDRs {
+				rules = append(rules, cloudtencent.CreateFirewallRulesOptions{Protocol: "TCP", Ports: port, CidrBlock: cidr, Action: "ACCEPT", Description: "MooX external entry gateway (VPC)"})
+			}
+			add(host, rules)
 		}
 	}
 	return targets, nil
 }
+
+// privateNetworkCIDRs 是 VPC 地域入口主机放行 11004 的来源网段（RFC 1918 三段私网地址）。
+var privateNetworkCIDRs = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
 
 func setupconfigHostConfigured(host topology.Host) bool {
 	return strings.TrimSpace(host.Name) != "" && strings.TrimSpace(host.Address) != ""
