@@ -85,7 +85,7 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 
 - 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --secrets <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以用取秘密的命令管道过来；不要先把明文写进文件）。Agent 不代填也不读回。
 - 交易所密钥已从 `moox.secrets.toml` 移除：不要往秘密文件里手写 `[[exchange_keys]]`（解析时会作为未知字段拒绝）；请用户在管理台「系统设置 › 密钥管理」（`secret open`）录入，备份与恢复走 `setup backup` / `setup restore`。
-- `[notification]`（`channel_type`、`webhook_url`、`secret`）是 `config init` 页面里「告警渠道」一步填的初始渠道，只是首次种子：`setup init` 发现 Monitor 里一条渠道都没有时写入一次，之后增删改都在管理台「资源与运维 › 监控告警」（`monitor channel open`）完成，改这里不会同步。`webhook_url` 带着机器人令牌，和密码一样 Agent 不读取、不打印、不代填；用户要改时自己跑 `config set --secrets notification.webhook_url --yes`。
+- `[notification]`（`channel_type`、`webhook_url`、`secret`）是 `config init` 页面里「告警渠道」一步填的初始渠道：`setup init` 发现 Monitor 里一条渠道都没有时写入；已有渠道就不写，之后增删改都在管理台「资源与运维 › 监控告警」（`monitor channel open`）完成，改这里不会同步。`webhook_url` 带着机器人令牌，和密码一样 Agent 不读取、不打印、不代填。不要用 `config set` 单键改这一段：每改一个键都要整段校验，类型、地址、密钥互相对应，单键改动大多过不了；要换渠道，装完到管理台改。
 - 手写的明文 `moox.secrets.toml`：`moox-cli config encrypt` 加密。
 - 新电脑：从原电脑拷两份文件和解密密钥（系统钥匙串里的，或 `~/.config/moox/config.key`）。
 - `config get` 报“这台电脑上没有解密秘密文件的密钥”：文件来自另一台电脑或钥匙串条目被删，把原电脑的解密密钥带过来；不要重新生成密钥覆盖。

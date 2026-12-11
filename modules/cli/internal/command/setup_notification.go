@@ -14,8 +14,9 @@ import (
 const monitorService = "trpc.moox.monitor.MonitorMgr"
 
 // 告警通知渠道以管理台「资源与运维 › 监控告警」为准。setup init 检查 Monitor 里的渠道数量：
-// 一条渠道都没有且秘密文件填了 [notification]（配置页「告警渠道」一步）时，把它作为首次种子写入一次；
-// 之后（备份已恢复过渠道、用户在管理台删光渠道后再跑）都不再写，改秘密文件里的值也不会同步。
+// 一条渠道都没有且秘密文件填了 [notification]（配置页「告警渠道」一步）时，把它作为初始渠道写入；
+// 已有渠道（例如备份恢复过）就不写，改秘密文件里的值也不会同步。没有记录“写过没有”：用户在管理台删光渠道后
+// 再单独跑 setup init，仍会写回；要彻底不用，把秘密文件里的 [notification] 清空。
 // 仍然没有可接收故障告警的渠道时给出明确提醒。
 const (
 	notificationConfigured = "configured" // Monitor 已有至少一个告警渠道
