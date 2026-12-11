@@ -358,7 +358,7 @@ source ./skills/moox/find_bin.sh
 
 管理台用内部证书。信任要用户批准，不阻塞安装；安装结束时按平台处理（已内嵌 macOS / Linux / Windows 信任安装脚本，无需依赖产物包或源码目录）：
 
-- **Windows、macOS**：Agent 直接运行 `"$MOOX_CLI" setup trust-browser`。运行前先告诉用户“马上会弹出系统确认框，Windows 点‘是’，macOS 输入这台电脑的登录密码”。确认框由用户自己点，Agent 不代点、不代输密码。Windows 装进当前用户的受信任根证书库，不要管理员权限；macOS 装进系统钥匙串。用户 3 分钟内没处理或点了取消时命令报 `browser_trust_manual`，把里面的命令交给用户在自己的终端运行。
+- **Windows、macOS**：Agent 直接运行 `"$MOOX_CLI" setup trust-browser`。运行前先告诉用户“马上会弹出系统确认框，Windows 点‘是’；macOS 可能连续弹两次密码框，都输这台电脑管理员账号的密码”。确认框由用户自己点，Agent 不代点、不代输密码。Windows 装进当前用户的受信任根证书库，不要管理员权限；macOS 装进系统钥匙串。用户 3 分钟内没处理或点了取消时命令报 `browser_trust_manual`，把里面的命令交给用户在自己的终端运行。
 - **Linux（含 WSL）**：要 sudo，提醒用户在自己的交互式终端运行同一条命令，或用下方底层命令。WSL 里装的是 Linux 的信任库，Windows 浏览器要在 Windows 侧另装。
 
 不要替用户清理钥匙串里的这张证书。

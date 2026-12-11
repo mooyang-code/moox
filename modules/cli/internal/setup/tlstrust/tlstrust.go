@@ -243,7 +243,8 @@ func ensureWindowsCATrust(ctx context.Context, caPath string) error {
 	importCmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 		`Import-Certificate -FilePath $env:MOOX_CA_FILE -CertStoreLocation Cert:\CurrentUser\Root -ErrorAction Stop | Out-Null`)
 	importCmd.Env = append(os.Environ(), "MOOX_CA_FILE="+caPath)
-	importCmd.Stdin = os.Stdin
+	// 不接 stdin：Windows PowerShell 5.1 的 stdin 是一直不关的管道时（Agent 代为运行），执行完也可能不退出。
+	// 确认框是系统自己弹的，不读 stdin。
 	importCmd.Stdout = os.Stderr
 	importCmd.Stderr = os.Stderr
 	if err := importCmd.Run(); err != nil {
