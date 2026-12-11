@@ -74,18 +74,43 @@ func TestTLSTrustFingerprintRejectsMissingOrInvalidFiles(t *testing.T) {
 	require.Empty(t, tlstrust.Fingerprint(bad))
 }
 
-func TestSetupBrowserTrustWithoutTerminalPrintsManualCommand(t *testing.T) {
+// 没有终端时改走系统确认框：成功就算装好；平台没有确认框（Linux）或确认框没完成（没人点、超时）时给出手工命令。
+// 测试一律替换掉真实的确认框，不碰本机信任库。
+func TestSetupBrowserTrustWithoutTerminalUsesTheSystemDialog(t *testing.T) {
 	testHome := t.TempDir()
 	t.Setenv("HOME", testHome)
 	t.Setenv("USERPROFILE", testHome)
-	refresh, terminal := refreshSetupConsoleCA, setupHasTerminal
-	t.Cleanup(func() { refreshSetupConsoleCA, setupHasTerminal = refresh, terminal })
+	refresh, terminal, dialog := refreshSetupConsoleCA, setupHasTerminal, installBrowserCAWithDialog
+	t.Cleanup(func() {
+		refreshSetupConsoleCA, setupHasTerminal, installBrowserCAWithDialog = refresh, terminal, dialog
+	})
 	refreshSetupConsoleCA = func(context.Context, *topology.Config) error { return nil }
 	setupHasTerminal = func() bool { return false }
 	snapshot := testSetupSnapshot(t)
+	caPath := tlstrust.CAPath(snapshot.Manifest.ControlHost().Address)
+
+	var gotPath string
+	var hasDeadline bool
+	installBrowserCAWithDialog = func(ctx context.Context, _, path string) error {
+		gotPath = path
+		_, hasDeadline = ctx.Deadline()
+		return nil
+	}
+	require.NoError(t, ensureSetupBrowserCATrust(context.Background(), snapshot))
+	require.Equal(t, caPath, gotPath)
+	require.True(t, hasDeadline, "等系统确认框要有超时，没人点时不能一直挂着")
+
+	installBrowserCAWithDialog = func(context.Context, string, string) error { return tlstrust.ErrNeedsTerminal }
 	err := ensureSetupBrowserCATrust(context.Background(), snapshot)
 	require.ErrorContains(t, err, "browser_trust_manual")
-	require.ErrorContains(t, err, tlstrust.CAPath(snapshot.Manifest.ControlHost().Address))
+	require.ErrorContains(t, err, "当前没有终端")
+	require.ErrorContains(t, err, caPath)
+
+	installBrowserCAWithDialog = func(context.Context, string, string) error { return errors.New("user canceled") }
+	err = ensureSetupBrowserCATrust(context.Background(), snapshot)
+	require.ErrorContains(t, err, "系统确认框没有完成")
+	require.ErrorContains(t, err, "user canceled")
+	require.ErrorContains(t, err, caPath)
 }
 
 // 浏览器信任每次都先经 SSH 从控制机取回内部 CA 根证书，取不回时报 browser_ca_trust_failed，不用本机残留的旧副本。

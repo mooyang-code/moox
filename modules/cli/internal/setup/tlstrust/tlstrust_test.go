@@ -193,3 +193,54 @@ exit 6
 		"check:" + fpHex,
 	}, lines)
 }
+
+// 没有终端时：macOS 先检查，已信任就不弹框；没信任才弹管理员密码框，装完再检查一次。真实的 osascript 一律替换掉。
+func TestEnsureLocalCATrustWithDialogOnDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS 系统确认框路径")
+	}
+	original := runDarwinAdminDialog
+	t.Cleanup(func() { runDarwinAdminDialog = original })
+	root := t.TempDir()
+	script := filepath.Join(root, "scripts", "deploy", "install-moox-ca.sh")
+	marker := filepath.Join(root, "installed")
+	require.NoError(t, os.MkdirAll(filepath.Dir(script), 0o755))
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nset -eu\ncase \" $* \" in\n  *' --check '*) test -f \"$MARKER\";;\n  *) exit 9;;\nesac\n"), 0o700))
+	t.Setenv("MARKER", marker)
+	caPath := filepath.Join(root, "root.crt")
+
+	calls := 0
+	runDarwinAdminDialog = func(_ context.Context, path string) error {
+		calls++
+		require.Equal(t, caPath, path)
+		return os.WriteFile(marker, nil, 0o600)
+	}
+	require.NoError(t, EnsureLocalCATrustWithDialog(context.Background(), root, caPath))
+	require.Equal(t, 1, calls)
+
+	// 已信任：不弹框。
+	require.NoError(t, EnsureLocalCATrustWithDialog(context.Background(), root, caPath))
+	require.Equal(t, 1, calls)
+
+	// 用户取消：报错可识别。
+	require.NoError(t, os.Remove(marker))
+	runDarwinAdminDialog = func(context.Context, string) error { return errors.New("User canceled") }
+	err := EnsureLocalCATrustWithDialog(context.Background(), root, caPath)
+	require.ErrorIs(t, err, ErrBrowserCATrust)
+	require.ErrorContains(t, err, "User canceled")
+}
+
+// Linux（含 WSL）没有系统确认框，只能在用户终端里 sudo。
+func TestEnsureLocalCATrustWithDialogNeedsTerminalOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux 路径")
+	}
+	require.ErrorIs(t, EnsureLocalCATrustWithDialog(context.Background(), "", "/tmp/root.crt"), ErrNeedsTerminal)
+}
+
+// AppleScript 里的证书路径经环境变量传入，不拼进脚本文本。
+func TestDarwinTrustAppleScriptReadsThePathFromTheEnvironment(t *testing.T) {
+	require.Contains(t, darwinTrustAppleScript, `quoted form of (system attribute "MOOX_CA_FILE")`)
+	require.Contains(t, darwinTrustAppleScript, "/Library/Keychains/System.keychain")
+	require.Contains(t, darwinTrustAppleScript, "with administrator privileges")
+}
