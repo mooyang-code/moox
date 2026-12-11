@@ -64,11 +64,11 @@ type Host struct {
 	// ExternalEntry 为 true 表示这台主机的网关开外部入口（11004）。
 	ExternalEntry bool
 	Components    []string
-	// 以下是识别到的私有网络，只有云函数的入口主机用到：A 股云函数在它的 VPC 里经私网地址访问它的外部入口。
+	// 以下是识别到的私有网络，只有云函数的 VPC 入口主机用到：股票云函数在它的 VPC 里经私网地址访问它的外部入口。
 	PrivateAddress string
 	VpcID          string
 	SubnetID       string
-	// renderPrivateAddress 由 renderSCFPlan 决定：只在生成 A 股云函数计划时给存储服务器写 private_address。
+	// renderPrivateAddress 由 renderSCFPlan 决定：只给 VPC 地域的入口主机（A 股、美股入口与交易机入口）写 private_address。
 	renderPrivateAddress bool
 }
 

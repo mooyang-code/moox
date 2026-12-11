@@ -644,6 +644,13 @@ func TestRenderPrefersStorageRegionForCloudFunctions(t *testing.T) {
 	if !slices.Equal(spaceMarkets(manifest, "crypto")["spot"], []string{"ap-seoul", "ap-tokyo"}) || manifest.SCFPlan.Regions["ap-seoul"].EntryHost != "storage" {
 		t.Fatalf("crypto 仍应走公网直连存储机：%+v", manifest.SCFPlan)
 	}
+	// 交易机同时是 A 股入口与港股入口：地域只声明一次，港股不写 backfill_region，美股跟 A 股走交易机地域。
+	if hk := spaceOf(manifest, "stockhk"); hk == nil || !slices.Equal(hk.Markets["equity"], []string{"ap-hongkong"}) || hk.BackfillRegion != "" {
+		t.Fatalf("回退时港股放交易机地域、不单独放补采：%+v", hk)
+	}
+	if !slices.Equal(spaceMarkets(manifest, "stockus")["equity"], []string{"ap-hongkong"}) {
+		t.Fatalf("回退时美股跟 A 股同地域：%+v", manifest.SCFPlan.Spaces)
+	}
 }
 
 // spaceOf 返回生成的计划里某个空间；没有时返回 nil。
