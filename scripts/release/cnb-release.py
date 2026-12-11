@@ -118,7 +118,8 @@ def main():
     version, dist, notes, repo_dir = sys.argv[1:]
     check_version(version)
     ensure_cnb_token()
-    files = sorted(f for f in os.listdir(dist) if not f.startswith("."))
+    # 只传发布产物：产物目录里常放着构建日志、发布说明和本脚本正在写的日志，不能当附件传上去。
+    files = sorted(f for f in os.listdir(dist) if f == "SHA256SUMS" or f.startswith("moox-"))
     if not files:
         sys.exit(f"产物目录为空：{dist}")
 
