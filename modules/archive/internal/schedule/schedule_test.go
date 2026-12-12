@@ -37,7 +37,9 @@ func TestBarSpanAndPartitionUnitFollowTheFrequency(t *testing.T) {
 	}{
 		{"1m", "day", time.Minute},
 		{"1h", "day", time.Hour},
+		{"1h@15m", "day", time.Hour},
 		{"4h", "day", 4 * time.Hour},
+		{"4h@2h", "day", 4 * time.Hour},
 		{"1d", "month", 24 * time.Hour},
 		{"1w", "month", 7 * 24 * time.Hour},
 		{"1mo", "month", 31 * 24 * time.Hour},
@@ -94,6 +96,24 @@ func TestPartitionClose(t *testing.T) {
 	_, ustart, uend := PartitionOf("day", time.UTC, time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC))
 	if ucl, err := PartitionClose("day", time.UTC, "", "1h", ustart, uend); err != nil || !ucl.Equal(uend) {
 		t.Fatalf("crypto 日分区收盘 = %s err=%v", ucl, err)
+	}
+	// crypto 1h@15m：23:15 那根归属当天 D 日分区，于次日 00:15 收盘，因此分区收盘为次日 00:15。
+	okey, ostart, oend := PartitionOf("day", time.UTC, time.Date(2026, 10, 16, 23, 15, 0, 0, time.UTC))
+	if okey != "2026-10-16" {
+		t.Fatalf("23:15 应归属 2026-10-16 分区，实际 %s", okey)
+	}
+	oclose, err := PartitionClose("day", time.UTC, "", "1h@15m", ostart, oend)
+	wantOffsetClose := time.Date(2026, 10, 17, 0, 15, 0, 0, time.UTC)
+	if err != nil || !oclose.Equal(wantOffsetClose) {
+		t.Fatalf("1h@15m 日分区收盘 = %s err=%v, want %s", oclose, err, wantOffsetClose)
+	}
+	// 4h@2h 最后一根 22:00～次日 02:00，分区收盘为次日 02:00。
+	if c4, err := PartitionClose("day", time.UTC, "", "4h@2h", ostart, oend); err != nil || !c4.Equal(time.Date(2026, 10, 17, 2, 0, 0, 0, time.UTC)) {
+		t.Fatalf("4h@2h 日分区收盘 = %s err=%v", c4, err)
+	}
+	// 有本地收盘时刻的交易时段市场拒绝带偏移频率。
+	if _, err := PartitionClose("day", sh, "15:00", "1h@15m", start, end); err == nil {
+		t.Fatal("交易时段市场不应接受偏移频率")
 	}
 	// 月分区：分区结束 + 一根 K 线的最大跨度（周线 7 天）。
 	mkey, mstart, mend := PartitionOf("month", time.UTC, time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC))

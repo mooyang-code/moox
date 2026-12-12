@@ -38,29 +38,29 @@ func HourQuietEnd(t time.Time) time.Time {
 	return end
 }
 
-// BarSpan 返回一根 K 线的最大跨度 S：1mo 取 31 天，1w 取 7 天，其余取频率时长。
+// BarSpan 返回一根 K 线的最大跨度 S：1mo 取 31 天，1w 取 7 天，其余取基础频率时长。
 func BarSpan(freq string) (time.Duration, error) {
-	f, err := frequency.Parse(freq)
+	bar, err := frequency.ParseBar(freq)
 	if err != nil {
 		return 0, err
 	}
-	switch f {
+	switch bar.Base {
 	case frequency.Month1:
 		return 31 * 24 * time.Hour, nil
 	case frequency.Week1:
 		return 7 * 24 * time.Hour, nil
 	default:
-		return f.Duration(), nil
+		return bar.Base.Duration(), nil
 	}
 }
 
 // PartitionUnit 返回频率对应的分区粒度：低于 1d 按空间本地日（day），1d 及以上按月（month）。
 func PartitionUnit(freq string) (string, error) {
-	f, err := frequency.Parse(freq)
+	bar, err := frequency.ParseBar(freq)
 	if err != nil {
 		return "", err
 	}
-	switch f {
+	switch bar.Base {
 	case frequency.Day1, frequency.Week1, frequency.Month1:
 		return "month", nil
 	}
@@ -83,7 +83,8 @@ func PartitionOf(unit string, loc *time.Location, dataTime time.Time) (key strin
 }
 
 // PartitionClose 返回分区的收盘时间：日分区有本地收盘时刻（如 "15:00"）的空间取该日的本地收盘时刻，
-// 否则取分区结束；月分区取「分区结束 + 一根 K 线的最大跨度」。
+// 否则取分区结束加上频率偏移（例如 1h@15m 的 D 日分区最后一根为 23:15～次日 00:15，分区收盘为次日 00:15）；
+// 月分区取「分区结束 + 一根 K 线的最大跨度」。
 func PartitionClose(unit string, loc *time.Location, localClose, freq string, start, end time.Time) (time.Time, error) {
 	if unit == "month" {
 		span, err := BarSpan(freq)
@@ -92,8 +93,15 @@ func PartitionClose(unit string, loc *time.Location, localClose, freq string, st
 		}
 		return end.Add(span), nil
 	}
+	bar, err := frequency.ParseBar(freq)
+	if err != nil {
+		return time.Time{}, err
+	}
 	if strings.TrimSpace(localClose) == "" {
-		return end, nil
+		return end.Add(bar.Offset), nil
+	}
+	if bar.Offset != 0 {
+		return time.Time{}, fmt.Errorf("带本地收盘时刻的空间不支持偏移频率 %q", freq)
 	}
 	clock, err := time.Parse("15:04", localClose)
 	if err != nil {

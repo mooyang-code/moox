@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/mooyang-code/moox/packages/frequency"
 )
 
 // 任务用途：决定分区目录 <space>/<purpose>/<dir_name>/ 的第二级。
@@ -64,6 +66,19 @@ func dirWord(value string) string {
 	return strings.Trim(nonDirChars.ReplaceAllString(strings.ToLower(strings.TrimSpace(value)), "-"), "-")
 }
 
+// freqDirWord 把规范频率转成目录名片段：普通频率原样保留，带偏移频率把 "@" 换成 "-"（如 "1h@15m" → "1h-15m"）。
+// 非规范写法（含大小写不合规）返回空，触发回退命名。
+func freqDirWord(freq string) string {
+	if !frequency.IsCanonicalBar(freq) {
+		return ""
+	}
+	word := strings.ReplaceAll(freq, "@", "-")
+	if !dirNamePattern.MatchString(word) {
+		return ""
+	}
+	return word
+}
+
 // varietyWord 返回市场类型或品种类型对应的品种词：对照表里有就用表里的值。
 func varietyWord(value string) string {
 	key := strings.ToLower(strings.TrimSpace(value))
@@ -98,15 +113,16 @@ func suggestDirName(ds, source Dataset, allDay bool) string {
 	if variety == "" {
 		variety = varietyWord(source.Attributes[attrInstrumentType])
 	}
-	// 频率按原样使用：规范写法都是小写（月为 1mo），大小写不合规的不去猜。
-	if variety == "" || !dirNamePattern.MatchString(ds.Freq) {
+	// 频率按规范写法使用：带偏移时把 "@" 换成 "-"（如 1h@15m → 1h-15m），大小写不合规的不去猜。
+	freqPart := freqDirWord(ds.Freq)
+	if variety == "" || freqPart == "" {
 		return fallbackDirName(ds.DatasetID)
 	}
 	parts = append(parts, variety)
 	if purposeOf(ds) == PurposeCollect {
 		parts = append(parts, "kline")
 	}
-	parts = append(parts, ds.Freq)
+	parts = append(parts, freqPart)
 	name := strings.Join(parts, "-")
 	if validateDirName(name) != nil {
 		return fallbackDirName(ds.DatasetID)

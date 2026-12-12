@@ -71,7 +71,9 @@ type setupFactorTask struct {
 	SpaceID         string
 	SourceDatasetID string
 	Freq            string
-	Members         []setupFactorMember
+	// SourceFreq 是合成源数据集的源频率（可选；由元数据解析或测试注入，用于保留期预检按目标与源较小者判断）。
+	SourceFreq string
+	Members    []setupFactorMember
 }
 
 // setupFactorDefinition 是从因子库文件读出的全局定义：不带任务和状态，那些属于成员。
@@ -409,12 +411,19 @@ func newFactorTaskApplyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			reportFactorWarnings(plan.Warnings)
 			gateway, err := openCommandGateway(cmd.Context(), manifest, cfg)
 			if err != nil {
 				return err
 			}
 			defer gateway.Close()
+			if enrichFactorPlanSourceFreqs(cmd.Context(), gateway, cfg.StoragePolicy(), &plan) {
+				errs, warnings := factorRetentionFindings(cfg.StoragePolicy(), plan)
+				if len(errs) > 0 {
+					return fmt.Errorf("config_invalid: %s", joinFindings(errs))
+				}
+				plan.Warnings = warnings
+			}
+			reportFactorWarnings(plan.Warnings)
 			applier := &remoteSetupFactor{gateway: gateway, out: cmd.ErrOrStderr()}
 			summary, applyErr := applier.Apply(cmd.Context(), plan)
 			summary.Warnings = plan.Warnings

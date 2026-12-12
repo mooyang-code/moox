@@ -332,6 +332,8 @@ func TestKlineVerifyFromFollowsFrequencyAndEffectiveFrom(t *testing.T) {
 	}{
 		{"1m", time.Time{}, "2026-11-30T05:22:00Z", true},
 		{"5m", time.Time{}, "2026-11-30T05:06:00Z", true},
+		{"1h@15m", time.Time{}, "2026-11-30T01:26:00Z", true},
+		{"4h@2h", time.Time{}, "2026-11-29T13:26:00Z", true},
 		{"1d", time.Time{}, "2026-11-26T05:26:00Z", true},
 		{"bogus", time.Time{}, "2026-11-30T05:22:00Z", true},
 		{"5m", at("2026-11-30T05:15:00Z"), "2026-11-30T05:15:00Z", true},
