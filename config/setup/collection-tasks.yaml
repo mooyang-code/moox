@@ -36,6 +36,18 @@ tasks:
     source_frequency: 1m
     source_series_tag: venue:binance|market:swap|source:swap_http
     target_frequency: 5m
+# 合约 1h 直采并带资金费率 funding_rate（每根是结算时刻落在本根内的资金费率之和，没有结算记 0），给资金费类因子与策略用。
+# funding_rate 只适用于币安永续的 1h、1d，1m 任务和合成任务带不出这一列，所以单独一条；走 collector-stream 推送，setup start-space 随 1m 一起启用并自动补历史。
+- space_id: crypto
+  task_id: dasftksvjhj2jom4vho0
+  task_name: Binance 合约 K 线 1h（含资金费率）
+  data_type: kline
+  tag_ids: [binance_swap]
+  enabled: false
+  creator: moox-setup
+  collect_params:
+    output_fields: [open, high, low, close, volume, quote_volume, trade_num, funding_rate]
+    frequency: 1h
 - space_id: stockcn
   task_id: dasftksvjhj2jom4vhh0
   task_name: A 股 K 线 5m
