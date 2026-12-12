@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  JOB_SEGMENTS,
   jobActive,
   jobDatasetText,
   jobKindText,
@@ -10,6 +11,7 @@ import {
   jobSourceInfo,
   jobSourceText,
   jobStatusInfo,
+  jobSubjectText,
   normalizeSegment,
   quickRange
 } from "./backfill-model";
@@ -25,6 +27,9 @@ describe("collector backfill helpers", () => {
     expect(jobSourceText("close_refetch")).toBe("收市重取");
     expect(jobSourceText("catchup")).toBe("恢复追赶");
     expect(jobSourceInfo("catchup").color).toBe("cyan");
+    expect(jobSourceText("funding_fix")).toBe("资金费更正");
+    expect(jobSourceInfo("funding_fix").color).toBe("gold");
+    expect(JOB_SEGMENTS).toContainEqual({ key: "funding_fix", label: "资金费更正" });
     expect(jobDatasetText({ dataset_id: "ds", dataset_name: "Binance 现货 K 线 1m" })).toBe("Binance 现货 K 线 1m");
     expect(jobDatasetText({ dataset_id: "ds" })).toBe("ds");
     expect(jobDatasetText({})).toBe("全部数据集");
@@ -32,6 +37,7 @@ describe("collector backfill helpers", () => {
     expect(normalizeSegment("seed")).toBe("seed");
     expect(normalizeSegment("close_refetch")).toBe("close_refetch");
     expect(normalizeSegment("catchup")).toBe("catchup");
+    expect(normalizeSegment("funding_fix")).toBe("funding_fix");
     expect(normalizeSegment("x")).toBe("attention");
   });
 
@@ -53,6 +59,60 @@ describe("collector backfill helpers", () => {
       Date.parse("2026-10-15T11:34:00Z"),
       Date.parse("2026-10-15T12:34:00Z")
     ]);
+  });
+
+  it("formats detail subject text for funding_fix and other backfill sources", () => {
+    // 作业本身带 subject_id 时优先直接展示
+    expect(jobSubjectText({ source: "funding_fix", subject_id: "BTCUSDT" })).toBe("BTCUSDT");
+    expect(jobSubjectText({ source: "manual", subject_id: "ETHUSDT" })).toBe("ETHUSDT");
+    // 非 funding_fix 无 subject_id 时展示“全部”
+    expect(jobSubjectText({ source: "manual" })).toBe("全部");
+    expect(jobSubjectText({ source: "auto", subject_id: "" })).toBe("全部");
+    // funding_fix 无 subject_id 且无分块（例如已全部成功，GetKlineBackfill 仅返回 failed_chunks）兜底“按更正合约”
+    expect(jobSubjectText({ source: "funding_fix", succeeded: 3, failed: 0 }, [])).toBe("按更正合约");
+    expect(jobSubjectText({ source: "funding_fix" })).toBe("按更正合约");
+    // funding_fix 仅部分分块失败或超过 50 截断时，不能用局部失败分块冒充全量标的，兜底“按更正合约”
+    expect(jobSubjectText({ source: "funding_fix", succeeded: 2, failed: 1 }, [{ subject_id: "SOLUSDT" }])).toBe("按更正合约");
+    expect(
+      jobSubjectText(
+        { source: "funding_fix", failed: 60 },
+        Array.from({ length: 50 }, (_, index) => ({ subject_id: `SYM${index}USDT` }))
+      )
+    ).toBe("按更正合约");
+    // funding_fix 分块覆盖全部已知分块时去重列出（<= 3 个直接列出，> 3 个折叠）
+    expect(jobSubjectText({ source: "funding_fix", failed: 1 }, [{ subject_id: "BTCUSDT" }])).toBe("BTCUSDT");
+    expect(
+      jobSubjectText({ source: "funding_fix", failed: 3 }, [
+        { subject_id: "BTCUSDT" },
+        { subject_id: "ETHUSDT" },
+        { subject_id: "BTCUSDT" }
+      ])
+    ).toBe("BTCUSDT、ETHUSDT");
+    expect(
+      jobSubjectText({ source: "funding_fix", failed: 3 }, [
+        { subject_id: "BTCUSDT" },
+        { subject_id: "ETHUSDT" },
+        { subject_id: "SOLUSDT" }
+      ])
+    ).toBe("BTCUSDT、ETHUSDT、SOLUSDT");
+    expect(
+      jobSubjectText({ source: "funding_fix", failed: 4 }, [
+        { subject_id: "BTCUSDT" },
+        { subject_id: "ETHUSDT" },
+        { subject_id: "SOLUSDT" },
+        { subject_id: "XRPUSDT" }
+      ])
+    ).toBe("BTCUSDT 等 4 个合约");
+    // 未携带分块计数（total === 0）但传入完整分块列表时同样按规则展示；全空 subject_id 时兜底
+    expect(
+      jobSubjectText({ source: "funding_fix" }, [
+        { subject_id: "BTCUSDT" },
+        { subject_id: "ETHUSDT" },
+        { subject_id: "SOLUSDT" },
+        { subject_id: "DOGEUSDT" }
+      ])
+    ).toBe("BTCUSDT 等 4 个合约");
+    expect(jobSubjectText({ source: "funding_fix", failed: 1 }, [{ subject_id: "  " }])).toBe("按更正合约");
   });
 });
 
@@ -76,10 +136,12 @@ describe("collector backfill page", () => {
     expect(page).toContain("usePolling(");
   });
 
-  it("retries failed chunks and shows dataset display names", () => {
+  it("retries failed chunks and shows dataset display names and funding_fix subject fallback", () => {
     expect(page).toContain("retryKlineBackfill(");
     expect(page).toContain("重试失败分块");
     expect(page).toContain("jobDatasetText(record)");
+    expect(page).toContain("jobSubjectText(detail.job, detail.failed_chunks)");
+    expect(page).not.toContain('detail.job.subject_id || "全部"');
   });
 
   it("按空间时区选范围，只检查缺口、补采提示走 skill", () => {

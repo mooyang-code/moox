@@ -57,7 +57,8 @@
           :placeholder="`选择${marketLabel(market)}计算任务`"
         >
           <a-option v-for="task in taskChoices(market)" :key="task.task_id" :value="task.task_id"
-            >{{ task.name || task.task_id }}（{{ task.task_id }} · {{ task.frequency || "无周期" }}）</a-option
+            >{{ task.name || task.task_id }}（{{ task.task_id }} ·
+            {{ task.frequency ? formatBar(task.frequency) : "无周期" }}）</a-option
           >
         </a-select>
         <template v-if="market === markets[0]" #extra
@@ -115,6 +116,7 @@
 
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import { formatBar } from "@/utils/frequency";
 import type { Strategy } from "@/api/strategy/types";
 import type { FactorTask } from "@/api/factor/types";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";

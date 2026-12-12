@@ -3,7 +3,6 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/packages/frequency"
@@ -24,26 +23,17 @@ func (p *CollectParams) CanonicalJSON() (string, error) {
 	return string(raw), nil
 }
 
-// normalizeFrequency returns the canonical frequency for raw, or raw itself
-// so validation can report an unsupported value.
-func normalizeFrequency(raw string) string {
-	parsed, err := frequency.Parse(raw)
-	if err != nil {
-		return strings.TrimSpace(raw)
-	}
-	return string(parsed)
-}
-
-// ResampleFrequencyDuration returns the bar length of a frequency that can be
-// resampled: a fixed whole-minute bar from 1m to 1d. Weeks and months are
-// calendar-aligned, and epoch_utc buckets cannot represent them.
+// ResampleFrequencyDuration returns the base bar length of a frequency that can be
+// resampled: a fixed whole-minute bar from 1m to 1d (with optional minute offset for intraday bars).
+// Weeks and months are calendar-aligned, and epoch_utc buckets cannot represent them.
 func ResampleFrequencyDuration(raw string) (time.Duration, error) {
-	parsed, err := frequency.Parse(raw)
+	parsed, err := frequency.ParseBar(raw)
 	if err != nil {
 		return 0, err
 	}
-	if parsed.Duration() < time.Minute || parsed.Duration() > 24*time.Hour {
+	period := parsed.Base.Duration()
+	if period < time.Minute || period > 24*time.Hour {
 		return 0, fmt.Errorf("frequency %q cannot be resampled; use 1m to 1d", raw)
 	}
-	return parsed.Duration(), nil
+	return period, nil
 }

@@ -1,11 +1,16 @@
 package marketdata
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/packages/frequency"
 )
+
+// ErrOffsetKlineDirectOnly 表示直采任务拒绝携带分钟偏移的频率。
+var ErrOffsetKlineDirectOnly = errors.New("偏移 K 线只能由合成产出，请先建直采任务，再建合成任务")
 
 // Frequency is a canonical bar length; exchange API codes stay inside the
 // source adapters.
@@ -30,7 +35,12 @@ var klineFrequencies = map[Frequency]struct{}{
 
 // ParseFrequency returns the canonical K-line frequency for input, accepting
 // the aliases packages/frequency knows (for example "1H" and "1M").
+// Offset frequencies (containing "@") are rejected because direct collection only
+// fetches exchange-aligned bars.
 func ParseFrequency(input string) (Frequency, error) {
+	if strings.Contains(input, "@") {
+		return "", ErrOffsetKlineDirectOnly
+	}
 	parsed, err := frequency.Parse(input)
 	if err != nil {
 		return "", err

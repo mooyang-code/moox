@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/packages/barclock"
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
 )
 
@@ -36,32 +38,37 @@ type sessionClockKey struct{ calendarID, frequency string }
 // stockSessionClocks 缓存各市场各日内周期的时钟（sessionClockKey → *stockSessionClock）：时钟不可变，构造时要扫一遍交易时段。
 var stockSessionClocks sync.Map
 
-// stockSessionClockFor 返回市场某个周期的时钟：1d 是日线，一个交易日一根；其余须是 barclock 允许的日内周期，
-// 否则返回 ErrUnsupportedCalendar。
-func stockSessionClockFor(market *sessionMarket, frequency string) (periodClock, error) {
-	key := sessionClockKey{calendarID: market.calendarID, frequency: frequency}
+// stockSessionClockFor 返回市场某个周期的时钟：1d 是日线，一个交易日一根；其余须是 barclock 允许的日内周期
+// （不支持分钟偏移），否则返回 ErrUnsupportedCalendar。
+func stockSessionClockFor(market *sessionMarket, raw string) (periodClock, error) {
+	bar, err := frequencypkg.ParseBar(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q：%w", ErrUnsupportedCalendar, market.calendarID, strings.TrimSpace(raw), err)
+	}
+	if bar.Offset != 0 {
+		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q（%w）", ErrUnsupportedCalendar, market.calendarID, bar.String(), barclock.ErrOffsetNotSupported)
+	}
+	canonical := bar.String()
+	key := sessionClockKey{calendarID: market.calendarID, frequency: canonical}
 	if cached, ok := stockSessionClocks.Load(key); ok {
 		return cached.(*stockSessionClock), nil
 	}
-	daily := frequency == "1d"
-	if !daily && !slices.Contains(market.market.AllowedIntraday(), frequency) {
-		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q（日内周期须整除每个交易时段：%v）", ErrUnsupportedCalendar, market.calendarID, frequency, market.market.Sessions)
+	daily := bar.Base == frequencypkg.Day1
+	if !daily && !slices.Contains(market.market.AllowedIntraday(), canonical) {
+		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q（日内周期须整除每个交易时段：%v）", ErrUnsupportedCalendar, market.calendarID, canonical, market.market.Sessions)
 	}
-	period, err := ParseBarDuration(frequency)
+	duration := bar.Base.Duration()
+	clock, err := barclock.NewSession(market.calendar, market.location, market.market.Sessions, duration)
 	if err != nil {
-		return nil, err
-	}
-	clock, err := barclock.NewSession(market.calendar, market.location, market.market.Sessions, period)
-	if err != nil {
-		return nil, fmt.Errorf("%s %s 的交易时段时钟无法构造：%w", market.name(), frequency, err)
+		return nil, fmt.Errorf("%s %s 的交易时段时钟无法构造：%w", market.name(), canonical, err)
 	}
 	perDay := 1
 	if !daily {
-		if perDay = market.market.FullDayBuckets(period); perDay <= 0 {
-			return nil, fmt.Errorf("%s %s 每个交易日的根数无法计算", market.name(), frequency)
+		if perDay = market.market.FullDayBuckets(duration); perDay <= 0 {
+			return nil, fmt.Errorf("%s %s 每个交易日的根数无法计算", market.name(), canonical)
 		}
 	}
-	value := &stockSessionClock{market: market, clock: clock, frequency: frequency, period: period, calendar: market.calendar, location: market.location, daily: daily, perDay: perDay}
+	value := &stockSessionClock{market: market, clock: clock, frequency: canonical, period: duration, calendar: market.calendar, location: market.location, daily: daily, perDay: perDay}
 	actual, _ := stockSessionClocks.LoadOrStore(key, value)
 	return actual.(*stockSessionClock), nil
 }

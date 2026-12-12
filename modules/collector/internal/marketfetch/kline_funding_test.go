@@ -266,3 +266,86 @@ func TestFundingFailureClassification(t *testing.T) {
 	require.Equal(t, domain.ItemOutcomeProviderError, fieldFailure(item, domain.FieldFundingRate, errors.New("x")).Outcome)
 	require.Equal(t, domain.ItemOutcomeInvalid, fieldFailure(item, domain.FieldFundingRate, errFieldUnsupported).Outcome)
 }
+
+// swapMultiFreqProvider 扩展测试用的币安源频率，以覆盖 5m/15m/30m/1h/1d 资金费率管线。
+type swapMultiFreqProvider struct{ pipelineProvider }
+
+func (p swapMultiFreqProvider) KlineSpec() marketdata.KlineSpec {
+	spec := p.pipelineProvider.KlineSpec()
+	spec.Frequencies = []string{"1m", "5m", "15m", "30m", "1h", "1d"}
+	return spec
+}
+
+func fundingMultiFreqPipeline(t *testing.T, bars []marketdata.NormalizedKline, funding *FundingCache, storage Storage) *KlinePipeline {
+	t.Helper()
+	now := fundingBarBase.Add(24 * time.Hour)
+	registry := marketdata.NewRegistry()
+	require.NoError(t, registry.Register(swapMultiFreqProvider{pipelineProvider{id: "binance", sourceID: "swap_http", rows: bars}}))
+	router, err := marketdata.NewRouter(registry, 1, pipelineClock{now}, func(time.Duration) {})
+	require.NoError(t, err)
+	return &KlinePipeline{Router: router, Storage: storage, CandidateChain: []string{"binance"}, SpaceID: "crypto", MarketID: "crypto",
+		InstrumentType: marketdata.InstrumentSwap, SourceID: "swap_http", Now: func() time.Time { return now },
+		Fields: []marketdata.FieldSource{fundingFieldSource{funding}}, ExtraFieldIDs: []string{domain.FieldFundingRate}}
+}
+
+func swap15mBars(base time.Time, count int) []marketdata.NormalizedKline {
+	bars := make([]marketdata.NormalizedKline, 0, count)
+	for index := 0; index < count; index++ {
+		start := base.Add(time.Duration(index) * 15 * time.Minute)
+		bars = append(bars, marketdata.NormalizedKline{SubjectID: "BTC-USDT", ProviderID: "binance", SourceID: "swap_http", ProviderSymbol: "BTCUSDT", Frequency: "15m",
+			BarStart: start, BarEnd: start.Add(15 * time.Minute), Open: 100, High: 110, Low: 90, Close: 105, Volume: 12, Amount: 1234,
+			ProviderTimestamp: start.Add(15 * time.Minute), FetchedAt: start.Add(time.Hour), RequestID: "funding-15m"})
+	}
+	return bars
+}
+
+// 15m 直采与补采带资金费率：08:00 那根写入结算值（含晚几毫秒结算），08:15/08:30/08:45 写 0；
+// 实时拉取 08:15 那根不查询小时槽，直接写 0。
+func TestKlinePipeline15mFundingBackfillAndRealtimeMatch(t *testing.T) {
+	h8 := fundingBarBase.Add(8 * time.Hour)
+	bars := swap15mBars(h8, 4)
+	source := &fakeFundingSource{rates: []marketdata.FundingRate{
+		fundingAt("BTCUSDT", h8.Add(3*time.Millisecond), 0.0002),
+		fundingAt("BTCUSDT", h8.Add(time.Hour), 0.0009), // 09:00 下一小时，不应计入
+	}}
+
+	// 补采 15m 整小时 4 根。
+	bfStorage := &datasetStorage{}
+	bfPipeline := fundingMultiFreqPipeline(t, bars, NewFundingCache(source, nil), bfStorage)
+	bfReq := fundingBackfillRequest(domain.BatchKindBackfill)
+	bfReq.Frequency = "15m"
+	bfReq.Items[0].Frequency = "15m"
+	bfReq.Items[0].StartTime = h8.Format(time.RFC3339)
+	bfReq.Items[0].EndTime = h8.Add(time.Hour).Format(time.RFC3339)
+	bfReq.Items[0].BarLimit = 4
+	for i := range bfReq.Targets {
+		bfReq.Targets[i].Frequency = "15m"
+	}
+	payload, err := bfPipeline.Execute(context.Background(), bfReq)
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", payload.Status)
+	require.Equal(t, []float64{0.0002, 0, 0, 0}, fundingValues(bfStorage.rows["with_funding"]))
+
+	// 实时 15m 逐根执行：08:00 查缓存得 0.0002；08:15/08:30/08:45 直接写 0 且不再查源。
+	rtSource := &fakeFundingSource{rates: source.rates}
+	rtCache := NewFundingCache(rtSource, nil)
+	var rtGot []float64
+	for index, bar := range bars {
+		rtStorage := &datasetStorage{}
+		rtPipeline := fundingMultiFreqPipeline(t, []marketdata.NormalizedKline{bar}, rtCache, rtStorage)
+		rtReq := fundingRealtimeRequest(bar.BarStart)
+		rtReq.Frequency = "15m"
+		rtReq.Items[0].Frequency = "15m"
+		for i := range rtReq.Targets {
+			rtReq.Targets[i].Frequency = "15m"
+		}
+		res, execErr := rtPipeline.Execute(context.Background(), rtReq)
+		require.NoError(t, execErr)
+		require.Equal(t, "succeeded", res.Status)
+		vals := fundingValues(rtStorage.rows["with_funding"])
+		require.Len(t, vals, 1, "bar %d", index)
+		rtGot = append(rtGot, vals[0])
+	}
+	require.Equal(t, []float64{0.0002, 0, 0, 0}, rtGot)
+	require.Len(t, rtSource.queried(), 1, "只有 08:00 整点那根需要查询 08:00 小时槽")
+}

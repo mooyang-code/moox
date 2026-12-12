@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -8,6 +9,9 @@ import (
 
 	"github.com/mooyang-code/moox/packages/frequency"
 )
+
+// ErrOffsetKlineDirectOnly 表示直采任务拒绝携带分钟偏移的频率。
+var ErrOffsetKlineDirectOnly = errors.New("偏移 K 线只能由合成产出，请先建直采任务，再建合成任务")
 
 const day = 24 * time.Hour
 const monthScheduleInterval = 31 * day
@@ -17,6 +21,9 @@ const monthScheduleInterval = 31 * day
 // their actual month-boundary execution semantics.
 func ParseScheduleInterval(raw string) (time.Duration, error) {
 	raw = strings.TrimSpace(raw)
+	if strings.Contains(raw, "@") {
+		return 0, ErrOffsetKlineDirectOnly
+	}
 	if parsed, err := frequency.Parse(raw); err == nil && parsed == frequency.Month1 {
 		return monthScheduleInterval, nil
 	}

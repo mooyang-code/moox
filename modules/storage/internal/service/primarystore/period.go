@@ -3,6 +3,7 @@ package primarystore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -102,21 +103,26 @@ func periodExpectation(in *pb.DatasetPeriodExpectation) pebble.DatasetPeriodExpe
 	}
 }
 
-// validateSnapshotAlignment 检查快照生效点与频率边界对齐：epoch 数据集的日内周期按 epoch 对齐；
-// session 数据集（A 股等）的桶从各交易时段开盘起切分，不在 epoch 边界上，存储层只要求整分钟。
+// validateSnapshotAlignment 检查快照生效点与频率边界对齐：epoch 数据集的日内周期按 Bar.Aligned 对齐（含分钟偏移）；
+// session 数据集（A 股等）的桶从各交易时段开盘起切分，不在 epoch 边界上，存储层只要求整分钟，不支持偏移频率。
 func validateSnapshotAlignment(dataset *pb.Dataset, req *pb.PrimaryRegisterSeriesSnapshotReq) error {
+	bar, err := frequencypkg.ParseBar(req.GetFrequency())
+	if err != nil {
+		return fmt.Errorf("frequency %q is invalid: %w", req.GetFrequency(), err)
+	}
+	if bar.String() != req.GetFrequency() {
+		return fmt.Errorf("frequency %q must be canonical", req.GetFrequency())
+	}
 	if strings.TrimSpace(dataset.GetAlignment()) == "session" {
+		if bar.Offset != 0 {
+			return errors.New("session dataset does not support offset frequency")
+		}
 		return nil
 	}
-	parsed, err := frequencypkg.Parse(req.GetFrequency())
-	if err != nil {
-		return nil // 频率本身的校验在存储层
-	}
-	step := int64(parsed.Duration() / time.Second)
-	if step <= 0 || step >= 24*60*60 {
+	if !bar.Base.IsIntraday() {
 		return nil // 日、周、月的边界取决于市场时区，存储层只要求整分钟
 	}
-	if at := req.GetEffectiveFrom(); at > 0 && at%step != 0 {
+	if at := req.GetEffectiveFrom(); at > 0 && !bar.Aligned(time.Unix(at, 0).UTC()) {
 		return errors.New("effective_from must be aligned to the frequency boundary")
 	}
 	return nil
@@ -136,7 +142,7 @@ func validatePeriodDataset(snapshot *metacache.DatasetSnapshot, expectation *pb.
 		return nil, storeerr.Invalidf("period Dataset must be time_series")
 	}
 	frequency := expectation.GetFrequency()
-	if !frequencypkg.IsCanonical(frequency) {
+	if !frequencypkg.IsCanonicalBar(frequency) {
 		return nil, storeerr.Invalidf("period frequency is invalid")
 	}
 	if dataset.GetFrequency() != frequency {

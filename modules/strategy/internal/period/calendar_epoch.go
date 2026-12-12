@@ -3,13 +3,15 @@ package period
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/packages/barclock"
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 )
 
-// epochPeriodClock 是 crypto 24x7 的定长周期：桶全部由 barclock 的 epoch_utc 时钟切分（从 Unix 零点起按周期对齐），
-// 这里不再自己算对齐与推进。
+// epochPeriodClock 是 crypto 24x7 的定长周期（可选携带整分钟起点偏移，如 1h@15m）：
+// 桶全部由 barclock 的 epoch_utc 时钟（NewEpochOffset）切分，这里不再自己算对齐与推进。
 //
 // BarIndex 仍按 bar_end 计（barclock 的交易序号加 1）：池状态的 last_bar_index、持仓的建仓序号、止损冷却都按这个
 // 口径存过，换成交易序号每个序号都会差 1。加 1 只在 boundaries 一处，推进与回看都直接用交易序号。
@@ -18,16 +20,17 @@ type epochPeriodClock struct {
 	period time.Duration
 }
 
-// epochClockFor 返回 crypto 某个周期的时钟：周期写法无效时返回解析错误；barclock 不支持这个周期（不在 1m～1d 之间，
-// 或不整除一天，例如 7m、2d）时返回 ErrUnsupportedCalendar。
-func epochClockFor(frequency string) (periodClock, error) {
-	duration, err := ParseBarDuration(frequency)
+// epochClockFor 返回 crypto 某个周期（可选携带分钟偏移）的时钟：写法无效或 barclock 不支持（如 30s、1w、1mo、
+// 不整除一天、1d 带偏移等）时返回 ErrUnsupportedCalendar。
+func epochClockFor(raw string) (periodClock, error) {
+	bar, err := frequencypkg.ParseBar(raw)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q：%w", ErrUnsupportedCalendar, DefaultCalendar, strings.TrimSpace(raw), err)
 	}
-	clock, err := barclock.NewEpoch(duration)
+	duration := bar.Base.Duration()
+	clock, err := barclock.NewEpochOffset(duration, bar.Offset)
 	if err != nil {
-		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q：%v", ErrUnsupportedCalendar, DefaultCalendar, frequency, err)
+		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q：%v", ErrUnsupportedCalendar, DefaultCalendar, bar.String(), err)
 	}
 	return epochPeriodClock{clock: clock, period: duration}, nil
 }

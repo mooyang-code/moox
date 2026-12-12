@@ -25,6 +25,7 @@ const (
 	BackfillSourceSeed         = "seed"
 	BackfillSourceCloseRefetch = "close_refetch"
 	BackfillSourceCatchup      = "catchup"
+	BackfillSourceFundingFix   = "funding_fix"
 
 	// BackfillKindGap 按缺口补采；BackfillKindForce 不检查缺口、整段重拉。
 	BackfillKindGap   = "gap"
@@ -34,7 +35,7 @@ const (
 // IsValidBackfillSource 判断补采作业来源枚举是否合法。
 func IsValidBackfillSource(source string) bool {
 	switch source {
-	case BackfillSourceManual, BackfillSourceAuto, BackfillSourceSeed, BackfillSourceCloseRefetch, BackfillSourceCatchup:
+	case BackfillSourceManual, BackfillSourceAuto, BackfillSourceSeed, BackfillSourceCloseRefetch, BackfillSourceCatchup, BackfillSourceFundingFix:
 		return true
 	default:
 		return false
@@ -262,6 +263,48 @@ func (r *BackfillRepository) ActiveJobs(ctx context.Context, spaceID string) ([]
 	return jobsOf(rows), nil
 }
 
+// BackfillChunkTarget 标识一个补采分块的目标（数据集、标的、分块起点），用于按根精确判重。
+type BackfillChunkTarget struct {
+	DatasetID string
+	SubjectID string
+	From      time.Time
+}
+
+// ActiveChunkTargets 返回该空间指定来源的未结束作业（queued 或 running）中尚未失败/取消的分块目标，
+// 用于在途精确判重（避免按数据集整表互斥挡掉同数据集的其他合约或 K 线）。
+func (r *BackfillRepository) ActiveChunkTargets(ctx context.Context, spaceID, source string) ([]BackfillChunkTarget, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	type targetRow struct {
+		DatasetID string `gorm:"column:c_dataset_id"`
+		SubjectID string `gorm:"column:c_subject_id"`
+		From      int64  `gorm:"column:c_from"`
+	}
+	var rows []targetRow
+	err := r.db.WithContext(ctx).
+		Table(backfillChunksTable+" AS c").
+		Select("c.c_dataset_id, c.c_subject_id, c.c_from").
+		Joins("JOIN "+backfillJobsTable+" AS j ON j.c_job_id = c.c_job_id").
+		Where("j.c_space_id = ? AND j.c_source = ? AND j.c_status IN ? AND c.c_status NOT IN ?",
+			strings.TrimSpace(spaceID), strings.TrimSpace(source),
+			[]string{BackfillQueued, BackfillRunning},
+			[]string{BackfillFailed, BackfillCancelled}).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BackfillChunkTarget, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, BackfillChunkTarget{
+			DatasetID: row.DatasetID,
+			SubjectID: strings.ToUpper(row.SubjectID),
+			From:      fromUnixMilli(row.From),
+		})
+	}
+	return out, nil
+}
+
 func jobsOf(rows []backfillJobRow) []BackfillJob {
 	jobs := make([]BackfillJob, 0, len(rows))
 	for _, row := range rows {
@@ -448,7 +491,8 @@ func (r *BackfillRepository) finishChunk(ctx context.Context, id int64, attempt 
 			return err
 		}
 		origin := job.Source
-		if job.Kind == BackfillKindForce {
+		// 仅手工发起的强制作业记为 force；系统发起的强制作业（funding_fix、close_refetch）保留自身来源。
+		if job.Kind == BackfillKindForce && job.Source == BackfillSourceManual {
 			origin = BackfillKindForce
 		}
 		return addNoticesTx(tx, []BackfillNotice{{
@@ -619,7 +663,7 @@ func (r *BackfillRepository) FailedChunkCounts(ctx context.Context, spaceID stri
 	return out, nil
 }
 
-// CleanupFinishedJobs 删除已结束且超过保留期的作业及其分块：自动作业早于 autoBefore，其余作业（手动、历史补齐、收市重取、恢复追赶）早于 manualBefore。
+// CleanupFinishedJobs 删除已结束且超过保留期的作业及其分块：自动作业早于 autoBefore，其余作业（手动、历史补齐、收市重取、恢复追赶、资金费更正）早于 manualBefore。
 // 每次至多删除 limit 个作业，返回删除的作业数。
 func (r *BackfillRepository) CleanupFinishedJobs(ctx context.Context, spaceID string, autoBefore, manualBefore time.Time, limit int) (int64, error) {
 	if err := r.ready(); err != nil {

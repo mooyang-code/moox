@@ -751,7 +751,7 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 			clock = spaceClock{err: marketclock.ErrNoTradingCalendar}
 		}
 		current.value.declaredLateness = declaredLateness[datasetScopeKey(
-			current.key.spaceID, current.key.datasetID, strings.ToLower(current.key.freq))]
+			current.key.spaceID, current.key.datasetID, canonicalOverviewFreq(current.key.freq))]
 		item := datasetStatus(now, current.key, current.value, b.Policy, clock)
 		item.DisplayName = b.datasetDisplayName(ctx, displayNames[identity], item)
 		out = append(out, item)
@@ -1060,11 +1060,19 @@ func datasetTolerances(key datasetKey, interval float64, policy config.RealtimeT
 }
 
 func parseOverviewFrequency(raw string) time.Duration {
-	parsed, err := frequencypkg.Parse(raw)
+	parsed, err := frequencypkg.ParseBar(raw)
 	if err != nil {
 		return 0
 	}
-	return parsed.NominalDuration()
+	return parsed.Base.NominalDuration()
+}
+
+func canonicalOverviewFreq(raw string) string {
+	parsed, err := frequencypkg.ParseBar(raw)
+	if err != nil {
+		return strings.TrimSpace(raw)
+	}
+	return parsed.String()
 }
 
 func sortOverview(out *Overview) {

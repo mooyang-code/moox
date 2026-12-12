@@ -105,3 +105,25 @@ func TestViewSubjectTrackerStartsOnlyFromRecentWrites(t *testing.T) {
 	observe("ADSK", now.Add(-130*24*time.Hour))
 	require.Len(t, state.subjects, 2, "开始跟踪之后旧行照常记")
 }
+
+// 偏移频率（1h@15m）的 View 标的追踪按基础周期 1h 计算落后阈值，标签保留完整的 freq="1h@15m"。
+func TestViewSubjectTrackerSupportsOffsetBarFrequency(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	metrics, err := NewViewMetrics(registry)
+	require.NoError(t, err)
+	latest := time.Date(2026, 12, 11, 10, 15, 0, 0, time.UTC)
+	metrics.viewSubjects.now = func() time.Time { return latest }
+	observe := func(subject string, at time.Time) {
+		require.NoError(t, metrics.ObserveViewDatasetOutput(ViewDatasetObservation{
+			SpaceID: "crypto", DatasetID: "kline_1h_15m", SubjectID: subject, Frequency: "1h@15m", SeriesTag: "default", DataTime: at,
+		}))
+	}
+	observe("BTC-USDT", latest)
+	observe("ETH-USDT", latest.Add(-2*time.Hour)) // 落后 2 根（超过 1h + 5m）
+
+	scope := map[string]string{"space_id": "crypto", "dataset_id": "kline_1h_15m", "freq": "1h@15m"}
+	assertViewDatasetMetric(t, registry, "moox_storage_view_output_subjects", scope, 2)
+	assertViewDatasetMetric(t, registry, "moox_storage_view_output_lagging_subjects", scope, 1)
+	named := map[string]string{"space_id": "crypto", "dataset_id": "kline_1h_15m", "freq": "1h@15m", "subject_id": "ETH-USDT"}
+	assertViewDatasetMetric(t, registry, "moox_storage_view_output_lagging_subject_data_time_seconds", named, float64(latest.Add(-2*time.Hour).Unix()))
+}

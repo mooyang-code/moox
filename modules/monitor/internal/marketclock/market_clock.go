@@ -133,21 +133,25 @@ func clockOfDay(value string) (time.Duration, error) {
 }
 
 // BarAt 返回 data_time 为 dataTime 的那一根。
-func (c MarketClock) BarAt(dataTime time.Time, freq frequency.Frequency) (Bar, error) {
+func (c MarketClock) BarAt(dataTime time.Time, freq frequency.Bar) (Bar, error) {
 	if !c.exchange {
 		return continuousBar(dataTime, freq)
 	}
+	if freq.Offset != 0 {
+		return Bar{}, barclock.ErrOffsetNotSupported
+	}
+	base := freq.Base
 	switch {
-	case freq == frequency.Day1:
+	case base == frequency.Day1:
 		bucket, err := c.dailyBucket(dataTime)
 		if err != nil {
 			return Bar{}, err
 		}
 		return barOf(bucket), nil
-	case isWeekOrMonth(freq):
-		return c.periodBar(localMidnight(dataTime.In(c.location)), freq)
+	case isWeekOrMonth(base):
+		return c.periodBar(localMidnight(dataTime.In(c.location)), base)
 	default:
-		session, err := c.sessionClock(freq)
+		session, err := c.sessionClock(base)
 		if err != nil {
 			return Bar{}, err
 		}
@@ -163,19 +167,23 @@ func (c MarketClock) BarAt(dataTime time.Time, freq frequency.Frequency) (Bar, e
 }
 
 // LatestClosed 返回 now 时已收线的最新一根（应收的最新一根）。
-func (c MarketClock) LatestClosed(now time.Time, freq frequency.Frequency) (Bar, error) {
+func (c MarketClock) LatestClosed(now time.Time, freq frequency.Bar) (Bar, error) {
 	if !c.exchange {
 		current, err := continuousBar(now, freq)
 		if err != nil {
 			return Bar{}, err
 		}
-		return Bar{Open: previousOpen(current.Open, freq), Close: current.Open}, nil
+		return Bar{Open: previousOpen(current.Open, freq.Base), Close: current.Open}, nil
 	}
+	if freq.Offset != 0 {
+		return Bar{}, barclock.ErrOffsetNotSupported
+	}
+	base := freq.Base
 	switch {
-	case isWeekOrMonth(freq):
-		return c.latestClosedPeriod(now, freq)
+	case isWeekOrMonth(base):
+		return c.latestClosedPeriod(now, base)
 	default:
-		session, err := c.sessionClock(freq)
+		session, err := c.sessionClock(base)
 		if err != nil {
 			return Bar{}, err
 		}
@@ -188,25 +196,29 @@ func (c MarketClock) LatestClosed(now time.Time, freq frequency.Frequency) (Bar,
 }
 
 // Next 返回 bar 之后的那一根。
-func (c MarketClock) Next(bar Bar, freq frequency.Frequency) (Bar, error) {
+func (c MarketClock) Next(bar Bar, freq frequency.Bar) (Bar, error) {
 	if !c.exchange {
 		return continuousBar(bar.Close, freq)
 	}
+	if freq.Offset != 0 {
+		return Bar{}, barclock.ErrOffsetNotSupported
+	}
+	base := freq.Base
 	switch {
-	case isWeekOrMonth(freq):
+	case isWeekOrMonth(base):
 		day := localMidnight(bar.Close.In(c.location))
 		next, err := c.tradingDayAfter(day)
 		if err != nil {
 			return Bar{}, err
 		}
-		return c.periodBar(next, freq)
+		return c.periodBar(next, base)
 	default:
-		session, err := c.sessionClock(freq)
+		session, err := c.sessionClock(base)
 		if err != nil {
 			return Bar{}, err
 		}
 		current := barclock.Bucket{Key: bar.Open, Start: bar.Open, End: bar.Close}
-		if freq == frequency.Day1 {
+		if base == frequency.Day1 {
 			// 日线的键不是桶的开始时刻：按交易日取回整个桶，barclock 才能从它往后找。
 			if current, err = c.dailyBucket(bar.Open); err != nil {
 				return Bar{}, err
@@ -221,7 +233,7 @@ func (c MarketClock) Next(bar Bar, freq frequency.Frequency) (Bar, error) {
 }
 
 // ClosedBarsAfter 数 latest 之后、收线时间不晚于 until 的根数（最多数到 maxCountedBars），并返回其中最早的一根。
-func (c MarketClock) ClosedBarsAfter(latest Bar, until time.Time, freq frequency.Frequency) (int, Bar, error) {
+func (c MarketClock) ClosedBarsAfter(latest Bar, until time.Time, freq frequency.Bar) (int, Bar, error) {
 	var first Bar
 	count := 0
 	cursor := latest
@@ -295,28 +307,12 @@ func isWeekOrMonth(freq frequency.Frequency) bool {
 
 // ---------- 24 小时市场 ----------
 
-// mondayEpoch 是周线网格的起点：1970-01-05 是周一（Unix 零点是周四）。
-var mondayEpoch = time.Date(1970, 1, 5, 0, 0, 0, 0, time.UTC)
-
-func continuousBar(t time.Time, freq frequency.Frequency) (Bar, error) {
-	t = t.UTC()
-	switch freq {
-	case frequency.Month1:
-		open := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
-		return Bar{Open: open, Close: open.AddDate(0, 1, 0)}, nil
-	case frequency.Week1:
-		week := 7 * 24 * time.Hour
-		elapsed := t.Sub(mondayEpoch)
-		open := mondayEpoch.Add(elapsed - ((elapsed%week)+week)%week)
-		return Bar{Open: open, Close: open.Add(week)}, nil
-	}
-	duration := freq.Duration()
-	if duration <= 0 {
+func continuousBar(t time.Time, freq frequency.Bar) (Bar, error) {
+	open := freq.Floor(t)
+	if open.IsZero() {
 		return Bar{}, fmt.Errorf("不支持的周期 %q", freq)
 	}
-	// time.Truncate 以公元元年零点为基准取整，能整除一天的周期都对齐到 UTC 零点。
-	open := t.Truncate(duration)
-	return Bar{Open: open, Close: open.Add(duration)}, nil
+	return Bar{Open: open, Close: freq.End(open)}, nil
 }
 
 func previousOpen(open time.Time, freq frequency.Frequency) time.Time {

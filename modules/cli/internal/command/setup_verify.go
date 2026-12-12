@@ -248,8 +248,8 @@ const klineVerifyBars = 4
 // 刚 setup start-space 时验收就会一直等。生效时刻还没到（区间为空）时 ok 为 false，不用查。
 func klineVerifyFrom(now time.Time, raw string, effectiveFrom time.Time) (time.Time, bool) {
 	step := time.Minute
-	if parsed, err := frequency.Parse(raw); err == nil && parsed.NominalDuration() > 0 {
-		step = parsed.NominalDuration()
+	if parsed, err := frequency.ParseBar(raw); err == nil && parsed.Base.NominalDuration() > 0 {
+		step = parsed.Base.NominalDuration()
 	}
 	from := now.Truncate(time.Minute).Add(-klineVerifyBars * step)
 	if effectiveFrom.After(from) {

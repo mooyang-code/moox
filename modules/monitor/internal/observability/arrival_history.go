@@ -74,7 +74,7 @@ func (b Builder) ArrivalHistory(ctx context.Context, q ArrivalHistoryQuery) (Arr
 	if q.SpaceID == "" || q.DatasetID == "" {
 		return ArrivalHistory{}, fmt.Errorf("%w：需要空间与源数据集", ErrInvalidArrivalQuery)
 	}
-	freq, err := frequencypkg.Parse(q.Freq)
+	freq, err := frequencypkg.ParseBar(q.Freq)
 	if err != nil {
 		return ArrivalHistory{}, fmt.Errorf("%w：周期 %q 无效", ErrInvalidArrivalQuery, q.Freq)
 	}
@@ -106,7 +106,8 @@ func (b Builder) ArrivalHistory(ctx context.Context, q ArrivalHistoryQuery) (Arr
 		RetentionTruncated: start.Before(now.Add(-monmetrics.BarArrivalRetention)),
 	}
 	// 收线落在这一天的根，开盘可能更早（小时线、日线在前一天，周线、月线在几周前）：多读两个周期（至少一天），再按收线时间筛。
-	tasks, err := b.arrivalTasks(ctx, q.SpaceID, q.DatasetID, string(freq))
+	freqText := freq.String()
+	tasks, err := b.arrivalTasks(ctx, q.SpaceID, q.DatasetID, freqText)
 	if err != nil {
 		return ArrivalHistory{}, err
 	}
@@ -115,9 +116,9 @@ func (b Builder) ArrivalHistory(ctx context.Context, q ArrivalHistoryQuery) (Arr
 	if err != nil {
 		return ArrivalHistory{}, err
 	}
-	lookback := max(2*freq.NominalDuration(), 24*time.Hour)
+	lookback := max(2*freq.Base.NominalDuration(), 24*time.Hour)
 	rows, truncated, err := b.Metrics.ListBarArrivals(ctx, monmetrics.BarArrivalChain{
-		SpaceID: q.SpaceID, Freq: string(freq), SourceDatasetID: q.DatasetID, FactorDatasetID: factorID,
+		SpaceID: q.SpaceID, Freq: freqText, SourceDatasetID: q.DatasetID, FactorDatasetID: factorID,
 	}, start.Add(-lookback), end)
 	if err != nil {
 		return ArrivalHistory{}, err
@@ -141,7 +142,7 @@ func (b Builder) ArrivalHistory(ctx context.Context, q ArrivalHistoryQuery) (Arr
 			// 名称在这里填好：曲线看的是过去的记录，而生产者自报的名称（_dataset_info）在任务暂停、实例停用后就不再上报，
 			// 正是最需要名称的时候没有。Storage 的登记一直在，取的是按空间缓存 1 分钟的那份清单，不额外请求。
 			DisplayName:          b.Metrics.DatasetDisplayName(ctx, q.SpaceID, key.datasetID),
-			LatenessLimitSeconds: int64(b.Policy.Lateness(q.SpaceID, key.datasetID, string(freq)) / time.Second),
+			LatenessLimitSeconds: int64(b.Policy.Lateness(q.SpaceID, key.datasetID, freqText) / time.Second),
 		}
 		for _, record := range records {
 			point := arrivalPoint(clock.clock, freq, record)
@@ -183,10 +184,10 @@ func arrivalStage(row monmetrics.BarArrival, sourceID, factorID string) string {
 }
 
 // arrivalPoint 按市场交易日历算出这一根的收线时间、延迟与跳过的根数。日历算不出时按名义周期推算收线、不数跳过的根。
-func arrivalPoint(clock marketclock.MarketClock, freq frequencypkg.Frequency, record monmetrics.BarArrival) ArrivalPoint {
+func arrivalPoint(clock marketclock.MarketClock, freq frequencypkg.Bar, record monmetrics.BarArrival) ArrivalPoint {
 	barAt := domain.FromUnixMilli(record.BarAt)
 	arrivedAt := domain.FromUnixMilli(record.ArrivedAt)
-	point := ArrivalPoint{Close: barAt.Add(freq.NominalDuration())}
+	point := ArrivalPoint{Close: barAt.Add(freq.Base.NominalDuration())}
 	bar, err := clock.BarAt(barAt, freq)
 	if err == nil {
 		point.Close = bar.Close

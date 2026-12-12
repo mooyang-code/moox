@@ -147,7 +147,9 @@ func (c *Checker) Check(ctx context.Context, request Request) (*Result, error) {
 	if len(request.Subjects) > 0 {
 		wanted = make(map[string]bool, len(request.Subjects))
 		for _, subject := range request.Subjects {
-			wanted[subject] = true
+			if normalized := strings.ToUpper(strings.TrimSpace(subject)); normalized != "" {
+				wanted[normalized] = true
+			}
 		}
 	}
 	batch := subjectsPerRead
@@ -179,7 +181,7 @@ func (c *Checker) Check(ctx context.Context, request Request) (*Result, error) {
 				if request.SubjectID != "" && !strings.EqualFold(request.SubjectID, subject) {
 					continue
 				}
-				if len(wanted) > 0 && !wanted[subject] {
+				if wanted != nil && !wanted[subject] {
 					continue
 				}
 				selected = append(selected, subject)

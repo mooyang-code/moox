@@ -108,18 +108,24 @@ func (p Period) String() string {
 }
 
 // Resolve returns the effective retention of a time-series Dataset with the
-// given space and canonical frequency, and whether it comes from the space
+// given space and canonical frequency (including minute-offset bars such as
+// "1h@15m", resolved by their base period), and whether it comes from the space
 // override or the default.
 func (r Retention) Resolve(spaceID, freq string) (Period, string, error) {
-	if raw, ok := r.Spaces[spaceID][freq]; ok {
+	baseFreq, ok := canonicalBaseFreq(freq)
+	if !ok {
+		return Period{}, "", fmt.Errorf("no retention for frequency %q", freq)
+	}
+	base := string(baseFreq)
+	if raw, ok := r.Spaces[spaceID][base]; ok {
 		period, err := ParsePeriod(raw)
 		return period, SourceSpace, err
 	}
-	if raw, ok := r.Defaults[freq]; ok {
+	if raw, ok := r.Defaults[base]; ok {
 		period, err := ParsePeriod(raw)
 		return period, SourceDefault, err
 	}
-	// 未单独配置的频率（例如合成出来的 45m）沿用时长不超过它的最大标准档的保留期：先空间覆盖，再默认。
+	// 未单独配置的频率（例如合成出来的 45m、45m@15m）沿用基础周期时长不超过它的最大标准档的保留期：先空间覆盖，再默认。
 	fallback, ok := fallbackStandard(freq)
 	if !ok {
 		return Period{}, "", fmt.Errorf("no retention for frequency %q", freq)
@@ -136,13 +142,22 @@ func (r Retention) Resolve(spaceID, freq string) (Period, string, error) {
 	return period, SourceDefault, err
 }
 
-// fallbackStandard 返回时长不超过 freq 的最大标准档（45m → 30m，2h → 1h，12h → 4h）；标准档自身没有回落。
-func fallbackStandard(freq string) (string, bool) {
-	parsed, err := frequencypkg.Parse(freq)
-	if err != nil || string(parsed) != freq {
+// canonicalBaseFreq 校验 freq 是规范频率（允许带分钟偏移，如 "1h@15m"），并返回其基础周期（如 "1h"）。
+func canonicalBaseFreq(freq string) (frequencypkg.Frequency, bool) {
+	bar, err := frequencypkg.ParseBar(freq)
+	if err != nil || bar.String() != freq {
 		return "", false
 	}
-	target := parsed.NominalDuration()
+	return bar.Base, true
+}
+
+// fallbackStandard 返回时长不超过 freq 基础周期的最大标准档（45m → 30m，2h@30m → 1h，12h → 4h）；基础周期是标准档自身时没有回落。
+func fallbackStandard(freq string) (string, bool) {
+	base, ok := canonicalBaseFreq(freq)
+	if !ok {
+		return "", false
+	}
+	target := base.NominalDuration()
 	best := ""
 	var bestDuration time.Duration
 	for _, candidate := range frequencypkg.Standard() {
@@ -151,7 +166,7 @@ func fallbackStandard(freq string) (string, bool) {
 			best, bestDuration = string(candidate), duration
 		}
 	}
-	if best == "" || best == freq {
+	if best == "" || best == string(base) {
 		return "", false
 	}
 	return best, true
@@ -182,24 +197,24 @@ func Default() Policy {
 	return normalized
 }
 
-// DeriveViewMaxAge 由每序列保留根数推导无交易时段空间（7×24）在规范频率 freq 下的 View 最长保留期：
+// DeriveViewMaxAge 由每序列保留根数推导无交易时段空间（7×24）在规范频率 freq（含偏移写法如 1h@15m，按基础周期算）下的 View 最长保留期：
 //   - 日线及以上（1d、1w、1mo）：永久（forever）；
-//   - 日内周期（30s、1m、5m、15m、30m、45m、1h、4h 等）：bars × 周期长度，向上取整到整天（24h 的整数倍）。
+//   - 日内周期（30s、1m、5m、15m、30m、45m、1h、1h@15m、4h 等）：bars × 基础周期长度，向上取整到整天（24h 的整数倍）。
 //
 // 向上取整到整天保证自然时间能装下的根数不少于 bars（例如 1m 的 10000 根约 6.94 天，推导为 7 天），与 Coverage() 一致。
 func DeriveViewMaxAge(bars uint64, freq string) (Period, error) {
 	if bars == 0 || bars > maxViewBars {
 		return Period{}, fmt.Errorf("view.bars 必须在 1～%d 之间，当前为 %d", maxViewBars, bars)
 	}
-	parsed, err := frequencypkg.Parse(freq)
-	if err != nil || string(parsed) != freq {
+	base, ok := canonicalBaseFreq(freq)
+	if !ok {
 		return Period{}, fmt.Errorf("频率 %q 不是规范频率", freq)
 	}
-	if !parsed.IsIntraday() {
+	if !base.IsIntraday() {
 		return Period{Forever: true}, nil
 	}
 	const secondsPerDay = 24 * 60 * 60
-	barSeconds := uint64(parsed.Duration() / time.Second)
+	barSeconds := uint64(base.Duration() / time.Second)
 	totalSeconds := bars * barSeconds
 	days := (totalSeconds + secondsPerDay - 1) / secondsPerDay
 	return Period{Duration: time.Duration(days) * 24 * time.Hour}, nil
@@ -210,30 +225,32 @@ func isSessionSpace(spaceID string) bool {
 	return err == nil && market.Alignment == barclock.AlignmentSession
 }
 
-// ResolveViewMaxAge 返回 View 在 (spaceID, freq) 下生效的写入年龄上限及来源：
-//  1. 显式空间例外（view.max_age.spaces[spaceID][freq]）最优先；
+// ResolveViewMaxAge 返回 View 在 (spaceID, freq) 下生效的写入年龄上限及来源（带偏移频率按基础周期查询与推导）：
+//  1. 显式空间例外（view.max_age.spaces[spaceID][base]）最优先；
 //  2. 有交易时段的空间（barclock 登记的 session 市场，如 stockcn/stockhk/stockus）直接取数据集保留期；
-//  3. 其余空间优先取显式默认例外（view.max_age.defaults[freq]），未配置时按 view.bars 推导。
+//  3. 其余空间优先取显式默认例外（view.max_age.defaults[base]），未配置时按 view.bars 推导。
 func (p Policy) ResolveViewMaxAge(spaceID, freq string) (Period, string, error) {
-	if !frequencypkg.IsCanonical(freq) {
+	baseFreq, ok := canonicalBaseFreq(freq)
+	if !ok {
 		return Period{}, "", fmt.Errorf("频率 %q 不是规范频率", freq)
 	}
-	if raw, ok := p.View.MaxAge.Spaces[spaceID][freq]; ok {
+	base := string(baseFreq)
+	if raw, ok := p.View.MaxAge.Spaces[spaceID][base]; ok {
 		period, err := ParsePeriod(raw)
 		return period, SourceSpace, err
 	}
 	if isSessionSpace(spaceID) {
-		period, _, err := p.Retention.Resolve(spaceID, freq)
+		period, _, err := p.Retention.Resolve(spaceID, base)
 		if err != nil {
 			return Period{}, "", err
 		}
 		return period, SourceRetention, nil
 	}
-	if raw, ok := p.View.MaxAge.Defaults[freq]; ok {
+	if raw, ok := p.View.MaxAge.Defaults[base]; ok {
 		period, err := ParsePeriod(raw)
 		return period, SourceDefault, err
 	}
-	period, err := DeriveViewMaxAge(p.View.Bars, freq)
+	period, err := DeriveViewMaxAge(p.View.Bars, base)
 	if err != nil {
 		return Period{}, "", err
 	}
@@ -309,9 +326,13 @@ func (p Policy) Coverage() (errs, warnings []string) {
 }
 
 // barsWithin 按自然时间估算保留期能装下多少根 bar（不考虑交易时段：交易时段市场的实际根数更少，配置时自行留余量）。
+// 带分钟偏移的频率按基础周期长度估算；非法频率返回 0，避免静默按月线估算。
 func barsWithin(period Period, freq string) float64 {
-	f, _ := frequencypkg.Parse(freq)
-	barLength := f.Duration()
+	bar, err := frequencypkg.ParseBar(freq)
+	if err != nil {
+		return 0
+	}
+	barLength := bar.Base.Duration()
 	if barLength == 0 {
 		barLength = 31 * 24 * time.Hour
 	}
@@ -373,6 +394,7 @@ func (r Retention) normalized(path string, requireStandardDefaults bool) (Retent
 		out.Defaults = make(map[string]string, len(r.Defaults))
 	}
 	for freq, raw := range r.Defaults {
+		// 配置键按基础周期配置，不允许写带偏移的 "@" 写法，因此使用 IsCanonical。
 		if !frequencypkg.IsCanonical(freq) {
 			return Retention{}, fmt.Errorf("%s.defaults: %q is not a canonical frequency", path, freq)
 		}
@@ -391,6 +413,7 @@ func (r Retention) normalized(path string, requireStandardDefaults bool) (Retent
 		}
 		space := make(map[string]string, len(overrides))
 		for freq, raw := range overrides {
+			// 配置键按基础周期配置，不允许写带偏移的 "@" 写法，因此使用 IsCanonical。
 			if !frequencypkg.IsCanonical(freq) {
 				return Retention{}, fmt.Errorf("%s.spaces.%s: %q is not a canonical frequency", path, spaceID, freq)
 			}
@@ -465,10 +488,17 @@ func sortedKeys(values map[string]string) []string {
 		keys = append(keys, key)
 	}
 	sort.Slice(keys, func(i, j int) bool {
-		left, _ := frequencypkg.Parse(keys[i])
-		right, _ := frequencypkg.Parse(keys[j])
-		if left.NominalDuration() != right.NominalDuration() {
-			return left.NominalDuration() < right.NominalDuration()
+		left, leftErr := frequencypkg.ParseBar(keys[i])
+		right, rightErr := frequencypkg.ParseBar(keys[j])
+		var leftDuration, rightDuration time.Duration
+		if leftErr == nil {
+			leftDuration = left.Base.NominalDuration()
+		}
+		if rightErr == nil {
+			rightDuration = right.Base.NominalDuration()
+		}
+		if leftDuration != rightDuration {
+			return leftDuration < rightDuration
 		}
 		return keys[i] < keys[j]
 	})

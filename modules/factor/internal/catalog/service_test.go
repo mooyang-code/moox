@@ -80,6 +80,111 @@ func TestCreateTaskAcceptsStockCN5m(t *testing.T) {
 	set.TaskID, set.Name, set.Freq = "ftask_prices_4h", "四小时", "4h"
 	_, err = NewService(openCatalogStore(t), meta).CreateTask(context.Background(), set)
 	require.ErrorIs(t, err, periodclock.ErrUnsupportedFrequency)
+
+	// 交易时段市场（A 股）拒绝带分钟偏移的频率。
+	set.TaskID, set.Name, set.Freq = "ftask_prices_off", "偏移测试", "1h@15m"
+	_, err = NewService(openCatalogStore(t), meta).CreateTask(context.Background(), set)
+	require.ErrorIs(t, err, periodclock.ErrUnsupportedFrequency)
+	require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
+}
+
+// crypto 空间可以创建带分钟偏移的因子任务，任务与结果数据集均保留完整频率写法 1h@15m。
+func TestCreateTaskAcceptsCryptoOffsetFrequency(t *testing.T) {
+	db := openCatalogStore(t)
+	meta := newMetadataFake()
+	source := meta.datasets[resultKey("crypto", "dataset_prices")]
+	source.DatasetID, source.Freq = "dataset_prices_off", "1h@15m"
+	meta.datasets[resultKey("crypto", "dataset_prices_off")] = source
+	meta.sourceColumnsByDataset["dataset_prices_off"] = meta.sourceColumns
+
+	set := newTask()
+	set.TaskID = "ftask_prices_off"
+	set.Name = "偏移因子"
+	set.SourceDatasetID = "dataset_prices_off"
+	set.Freq = "1h@15m"
+	set.ResultDatasetID = ""
+
+	created, err := NewService(db, meta).CreateTask(context.Background(), set)
+	require.NoError(t, err)
+	require.Equal(t, "1h@15m", created.Freq)
+	require.Equal(t, "1h@15m", meta.createdSpec.Frequency)
+}
+
+// CreateTask 入口必须用 ParseBar 规整频率并校验本地时序存储 7 档网格：
+// - 4h@120m / 1H@15m / 1h@0m 规整为规范写法；
+// - 1M 不得误折成 1m，1H@15M 不得洗白成 1h@15m；
+// - 2h@15m / 2h / 45m 等不在 seriesstore 7 档基础网格内的频率在创建时即拒绝。
+func TestCreateTaskCanonicalizesOffsetsAndRejectsUnsupportedGridOrCasing(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. 合法别名规整：4h@120m -> 4h@2h，1H@15m -> 1h@15m，1h@0m -> 1h。
+	for _, tc := range []struct {
+		name      string
+		taskID    string
+		rawFreq   string
+		wantFreq  string
+		datasetID string
+	}{
+		{name: "4h@120m", taskID: "ftask_off_4h2h", rawFreq: "4h@120m", wantFreq: "4h@2h", datasetID: "dataset_prices_4h2h"},
+		{name: "1H@15m", taskID: "ftask_off_1h15m", rawFreq: "1H@15m", wantFreq: "1h@15m", datasetID: "dataset_prices_1h15m"},
+		{name: "1h@0m", taskID: "ftask_off_1h0m", rawFreq: "1h@0m", wantFreq: "1h", datasetID: "dataset_prices_1h"},
+	} {
+		t.Run("accept_"+tc.name, func(t *testing.T) {
+			db := openCatalogStore(t)
+			meta := newMetadataFake()
+			source := meta.datasets[resultKey("crypto", "dataset_prices")]
+			source.DatasetID, source.Freq = tc.datasetID, tc.wantFreq
+			meta.datasets[resultKey("crypto", tc.datasetID)] = source
+			meta.sourceColumnsByDataset[tc.datasetID] = meta.sourceColumns
+
+			set := newTask()
+			set.TaskID = tc.taskID
+			set.Name = "规整测试"
+			set.SourceDatasetID = tc.datasetID
+			set.Freq = tc.rawFreq
+			set.ResultDatasetID = ""
+
+			created, err := NewService(db, meta).CreateTask(ctx, set)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantFreq, created.Freq)
+			require.Equal(t, tc.wantFreq, meta.createdSpec.Frequency)
+		})
+	}
+
+	// 2. 大小写敏感与非 7 档基础网格拒绝：1M、1H@15M、2h@15m、2h、45m 均必须在创建时拒绝，不落库、不建结果数据集。
+	for _, tc := range []struct {
+		name         string
+		rawFreq      string
+		sourceFreq   string
+		wantContains string
+	}{
+		{name: "1M_not_1m", rawFreq: "1M", sourceFreq: "1m", wantContains: `unsupported factor frequency "1mo"`},
+		{name: "1H@15M_uppercase_offset_unit", rawFreq: "1H@15M", sourceFreq: "1h@15m", wantContains: `unsupported factor frequency "1H@15M"`},
+		{name: "2h@15m_unsupported_grid", rawFreq: "2h@15m", sourceFreq: "2h@15m", wantContains: "本地时序存储不支持频率"},
+		{name: "2h_unsupported_grid", rawFreq: "2h", sourceFreq: "2h", wantContains: "本地时序存储不支持频率"},
+		{name: "45m_unsupported_grid", rawFreq: "45m", sourceFreq: "45m", wantContains: "本地时序存储不支持频率"},
+	} {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			db := openCatalogStore(t)
+			meta := newMetadataFake()
+			source := meta.datasets[resultKey("crypto", "dataset_prices")]
+			source.Freq = tc.sourceFreq
+			meta.datasets[resultKey("crypto", "dataset_prices")] = source
+
+			set := newTask()
+			set.TaskID = "ftask_bad_freq"
+			set.Name = "非法频率"
+			set.Freq = tc.rawFreq
+			set.ResultDatasetID = ""
+
+			_, err := NewService(db, meta).CreateTask(ctx, set)
+			require.ErrorIs(t, err, domain.ErrInvalid)
+			require.ErrorContains(t, err, tc.wantContains)
+			require.Empty(t, meta.writeOps)
+			_, dbErr := db.GetTask(ctx, set.TaskID)
+			require.ErrorIs(t, dbErr, gorm.ErrRecordNotFound)
+		})
+	}
 }
 
 func TestCreateTaskRetryResumesFromPending(t *testing.T) {

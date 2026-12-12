@@ -16,13 +16,16 @@ type sessionAxis struct {
 	step  time.Duration
 }
 
-func newSessionAxis(space string, step time.Duration) (*sessionAxis, error) {
+func newSessionAxis(space string, step, offset time.Duration) (*sessionAxis, error) {
 	market, err := barclock.MarketFor(space)
 	if err != nil {
 		return nil, err
 	}
 	if market.Alignment != barclock.AlignmentSession {
 		return nil, nil
+	}
+	if offset != 0 {
+		return nil, fmt.Errorf("空间 %s 的交易时段不支持分钟偏移：%w", space, barclock.ErrOffsetNotSupported)
 	}
 	clock, err := market.Clock(step)
 	if err != nil {

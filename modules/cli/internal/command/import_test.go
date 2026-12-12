@@ -29,8 +29,16 @@ func TestImportTargetsAndStep(t *testing.T) {
 	step, err := importStep("5m")
 	require.NoError(t, err)
 	require.Equal(t, 5*time.Minute, step)
-	_, err = importStep("3m")
-	require.ErrorContains(t, err, "不支持的频率")
+	step, err = importStep("1h@15m")
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, step)
+	step, err = importStep("4h@2h")
+	require.NoError(t, err)
+	require.Equal(t, 4*time.Hour, step)
+	for _, bad := range []string{"3m", "1H@15m", "1d@16h", "1h@60m"} {
+		_, err = importStep(bad)
+		require.ErrorContains(t, err, "不支持的频率", bad)
+	}
 }
 
 func TestImportFieldsFromColumnsSkipsDisabledAndReserved(t *testing.T) {

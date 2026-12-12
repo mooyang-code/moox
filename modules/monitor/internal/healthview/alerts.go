@@ -88,7 +88,7 @@ func (b Builder) projectAlert(ctx context.Context, check domain.Check, facts obs
 	}
 	if object.Type == "dataset" {
 		for _, dataset := range facts.Datasets {
-			if dataset.SpaceID != check.SpaceID || dataset.Producer != object.Producer || dataset.DatasetID != object.DatasetId || !strings.EqualFold(dataset.Freq, object.Frequency) {
+			if dataset.SpaceID != check.SpaceID || dataset.Producer != object.Producer || dataset.DatasetID != object.DatasetId || canonicalBarFrequency(dataset.Freq) != canonicalBarFrequency(object.Frequency) {
 				continue
 			}
 			// 恢复确认期间保留失败时的原因，不用已经恢复的数据集状态覆盖；水位等事实单独给出。

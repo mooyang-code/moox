@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  composeTargetBar,
   defaultResampleRange,
+  filterResampleFrequencyHints,
   isActiveResampleJob,
   newResampleRequestId,
   parseSubjectInput,
+  resampleEarliestNotice,
   resampleJobOriginLabel,
   resampleJobProgress,
   resampleJobStatusLabel,
+  resampleOffsetError,
   sourceCandidateReason,
   validateResampleRange
 } from "./resample-jobs";
@@ -31,7 +35,7 @@ describe("resample jobs", () => {
     expect(resampleJobProgress({ status: "succeeded", total_buckets: 96, done_buckets: 10 })).toBe(100);
   });
 
-  it("greys out source tasks whose frequency cannot build the target", () => {
+  it("greys out source tasks whose frequency cannot build the target (including minute offsets)", () => {
     expect(sourceCandidateReason("5m", "45m")).toBe("");
     expect(sourceCandidateReason("30m", "45m")).toContain("不是源周期 30m 的整数倍");
     expect(sourceCandidateReason("1h", "1h")).toContain("必须长于");
@@ -39,6 +43,101 @@ describe("resample jobs", () => {
     expect(sourceCandidateReason("1w", "1d")).toContain("不是 1m～1d 的固定周期");
     expect(sourceCandidateReason("5m", "")).toBe("");
     expect(sourceCandidateReason("5m", "7m")).toBe("");
+    // 偏移同余规则：(targetOffset - sourceOffset) % sourcePeriod == 0
+    expect(sourceCandidateReason("15m", "1h@15m")).toBe("");
+    expect(sourceCandidateReason("5m", "1h@15m")).toBe("");
+    expect(sourceCandidateReason("30m", "1h@15m")).toContain("偏移 15 分不是源周期 30m 的整数倍");
+    expect(sourceCandidateReason("1h@15m", "4h@15m")).toBe("");
+    expect(sourceCandidateReason("1h@15m", "4h@75m")).toBe("");
+    expect(sourceCandidateReason("1h", "4h@15m")).toContain("偏移 15 分不是源周期 1h 的整数倍");
+    expect(sourceCandidateReason("1h@15m", "4h")).toContain("目标偏移 0 分与源偏移 15 分之差不是源周期 1h 的整数倍");
+    expect(sourceCandidateReason("1h@15m", "1d")).toContain("目标偏移 0 分与源偏移 15 分之差不是源周期 1h 的整数倍");
+    expect(sourceCandidateReason("1h@15m", "1h@15m")).toContain("必须长于");
+  });
+
+  it("composes canonical bar frequencies from base frequency and offset minutes", () => {
+    expect(composeTargetBar("1h", 15)).toBe("1h@15m");
+    expect(composeTargetBar("1H", 15)).toBe("1h@15m");
+    expect(composeTargetBar("60m", 15)).toBe("1h@15m");
+    expect(composeTargetBar("4h", 120)).toBe("4h@2h");
+    expect(composeTargetBar("4h", 90)).toBe("4h@90m");
+    expect(composeTargetBar("1h", 0)).toBe("1h");
+    expect(composeTargetBar("1h", undefined)).toBe("1h");
+    expect(composeTargetBar("1H@15m", 0)).toBe("1h@15m");
+    expect(composeTargetBar("1h@0m", 0)).toBe("1h");
+    expect(composeTargetBar("", 15)).toBe("");
+  });
+
+  it("validates offset rules immediately against target period, source period and market alignment", () => {
+    // 合法组合
+    expect(
+      resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 15, sourceFrequency: "15m", alignment: "epoch_utc" })
+    ).toBe("");
+    expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 15, sourceFrequency: "5m", alignment: "epoch_utc" })).toBe(
+      ""
+    );
+    expect(
+      resampleOffsetError({ targetFrequency: "4h", offsetMinutes: 15, sourceFrequency: "1h@15m", alignment: "epoch_utc" })
+    ).toBe("");
+    expect(
+      resampleOffsetError({ targetFrequency: "4h", offsetMinutes: 75, sourceFrequency: "1h@15m", alignment: "epoch_utc" })
+    ).toBe("");
+    expect(
+      resampleOffsetError({ targetFrequency: "4h", offsetMinutes: 120, sourceFrequency: "1h", alignment: "epoch_utc" })
+    ).toBe("");
+    // 刚选中偏移源、尚未填目标频率时不提前报错
+    expect(
+      resampleOffsetError({ targetFrequency: "", offsetMinutes: 0, sourceFrequency: "1h@15m", alignment: "epoch_utc" })
+    ).toBe("");
+    // 交易时段市场：偏移 0 允许，非零拒绝
+    expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 0, sourceFrequency: "5m", alignment: "session" })).toBe(
+      ""
+    );
+    expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 15, sourceFrequency: "5m", alignment: "session" })).toBe(
+      "交易时段市场不支持分钟偏移"
+    );
+    // 偏移不小于目标周期 / 1d 不支持偏移
+    expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 60, sourceFrequency: "5m" })).toContain(
+      "必须小于目标周期"
+    );
+    expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 75, sourceFrequency: "5m" })).toContain(
+      "必须小于目标周期"
+    );
+    expect(resampleOffsetError({ targetFrequency: "1d", offsetMinutes: 15, sourceFrequency: "5m" })).toContain("不支持分钟偏移");
+    // 非源周期整数倍 / 偏移源同余不满足
+    expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 15, sourceFrequency: "30m" })).toBe(
+      "偏移 15 分不是源周期 30m 的整数倍"
+    );
+    expect(resampleOffsetError({ targetFrequency: "4h", offsetMinutes: 15, sourceFrequency: "1h" })).toBe(
+      "偏移 15 分不是源周期 1h 的整数倍"
+    );
+    expect(resampleOffsetError({ targetFrequency: "4h", offsetMinutes: 0, sourceFrequency: "1h@15m" })).toBe(
+      "目标偏移 0 分与源偏移 15 分之差不是源周期 1h 的整数倍"
+    );
+    // 负数或非整数偏移、重复填偏移
+    expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: -5, sourceFrequency: "5m" })).toContain("非负整数");
+    expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 1.5, sourceFrequency: "5m" })).toContain("非负整数");
+    expect(resampleOffsetError({ targetFrequency: "1h@15m", offsetMinutes: 15, sourceFrequency: "15m" })).toContain("保持为 0");
+    // 不含 @ 但基础周期本身格式不合法（如 7m、50m、45M）
+    expect(resampleOffsetError({ targetFrequency: "7m", offsetMinutes: 15, sourceFrequency: "5m" })).toContain(
+      "目标基础周期 7m 格式无效"
+    );
+    expect(resampleOffsetError({ targetFrequency: "7m", offsetMinutes: 0, sourceFrequency: "5m" })).toContain(
+      "目标基础周期 7m 格式无效"
+    );
+    expect(resampleOffsetError({ targetFrequency: "45M", offsetMinutes: 15, sourceFrequency: "15m" })).toContain(
+      "目标基础周期 45M 格式无效"
+    );
+  });
+
+  it("filters preview frequency hints with offset awareness and formats earliest resample notice", () => {
+    expect(filterResampleFrequencyHints("15m", ["5m", "15m", "30m", "1h", "4h", "1d"])).toEqual(["30m", "1h", "4h", "1d"]);
+    expect(filterResampleFrequencyHints("1h@15m", ["1h@15m", "2h@15m", "4h@15m", "4h", "1d"])).toEqual(["2h@15m", "4h@15m"]);
+    expect(resampleEarliestNotice(undefined, "UTC")).toBe("");
+    expect(resampleEarliestNotice("0", "UTC")).toBe("");
+    expect(resampleEarliestNotice(String(Date.parse("2026-08-30T00:15:00Z")), "UTC")).toBe(
+      "受源数据集保留期限制，目标最早只能合成到 2026-08-30 00:15 UTC"
+    );
   });
 
   it("validates the submit range", () => {

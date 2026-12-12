@@ -19,7 +19,7 @@
       <section class="detail-section">
         <h4 class="detail-section__title">执行方式</h4>
         <a-descriptions :column="2" bordered>
-          <a-descriptions-item label="频率">{{ taskFrequency(task) }}</a-descriptions-item>
+          <a-descriptions-item label="频率">{{ formatBar(taskFrequency(task)) }}</a-descriptions-item>
           <a-descriptions-item label="来源 / 市场">{{ catalog.taskRouteSummary(task) }}</a-descriptions-item>
           <a-descriptions-item v-if="task.data_type === 'kline'" label="采集方式" :span="2">{{
             ingestLabel(task.ingest)
@@ -29,14 +29,14 @@
         <a-descriptions v-if="task.data_type === 'kline_resample'" :column="2" bordered class="detail-resample-info">
           <a-descriptions-item label="源任务">{{ catalog.resampleSourceSummary(task) }}</a-descriptions-item>
           <a-descriptions-item label="源周期 / 序列标签">
-            {{ catalog.stringParam(task, "source_frequency") || "-" }} /
+            {{ formatBar(catalog.stringParam(task, "source_frequency")) || "-" }} /
             {{ catalog.stringParam(task, "source_series_tag") || "-" }}
           </a-descriptions-item>
         </a-descriptions>
         <div v-if="dependents.length" class="detail-dependents">
           <span class="field-hint">依赖它的合成任务：</span>
           <a-link v-for="item in dependents" :key="item.task_id" @click="emit('locate', item)">
-            {{ item.task_name || item.task_id }}（{{ taskFrequency(item) }}）
+            {{ item.task_name || item.task_id }}（{{ formatBar(taskFrequency(item)) }}）
           </a-link>
         </div>
       </section>
@@ -80,6 +80,7 @@
 import { computed, watch } from "vue";
 import ArchiveCoverageText from "@/views/archive/shared/archive-coverage-text.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant } from "@/utils/time-zone";
 import {
   collectionTaskResultLabel,

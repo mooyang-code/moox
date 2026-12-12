@@ -41,12 +41,41 @@ func TestStockCNContinuityFollowsTradingSessions(t *testing.T) {
 	require.ErrorContains(t, err, "不是交易时段内")
 }
 
-// 未登记的空间报错，不当成 7×24 按固定步长检查。
+// 未登记的空间报错，不当成 7×24 按固定步长检查；交易时段市场拒绝带分钟偏移。
 func TestUnknownSpaceIsRejected(t *testing.T) {
-	axis, err := newSessionAxis("crypto", 5*time.Minute)
+	axis, err := newSessionAxis("crypto", 5*time.Minute, 0)
 	require.NoError(t, err)
 	require.Nil(t, axis)
 
-	_, err = newSessionAxis("no_such_space", 5*time.Minute)
+	axis, err = newSessionAxis("crypto", time.Hour, 15*time.Minute)
+	require.NoError(t, err)
+	require.Nil(t, axis)
+
+	_, err = newSessionAxis("stockcn", time.Hour, 15*time.Minute)
+	require.ErrorIs(t, err, barclock.ErrOffsetNotSupported)
+
+	_, err = newSessionAxis("no_such_space", 5*time.Minute, 0)
 	require.ErrorIs(t, err, barclock.ErrUnknownMarket)
+}
+
+func TestCryptoImportSupportsOffsetFrequency(t *testing.T) {
+	dir := t.TempDir()
+	aligned := writeCSV(t, dir, "BTC-USDT.csv", "data_time,close,volume", []string{
+		"2026-10-12 00:15:00,100,1",
+		"2026-10-12 01:15:00,101,2",
+		"2026-10-12 02:15:00,102,3",
+	})
+	target := &recorder{name: "storage"}
+	req := Request{Space: "crypto", Dataset: "swap_1h_15m", Freq: "1h@15m", Paths: []string{aligned}, Step: time.Hour, BatchRows: 100}
+	sum, err := Run(context.Background(), req, Meta{Fields: fields}, []Target{target}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 3, sum.Rows)
+	require.Zero(t, sum.Files[0].MissingPeriods)
+
+	unaligned := writeCSV(t, dir, "ETH-USDT.csv", "data_time,close,volume", []string{
+		"2026-10-12 00:00:00,100,1",
+	})
+	req.Paths = []string{unaligned}
+	_, err = Run(context.Background(), req, Meta{Fields: fields}, []Target{target}, nil)
+	require.ErrorContains(t, err, "没有按")
 }

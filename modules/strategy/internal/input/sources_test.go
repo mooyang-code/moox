@@ -294,14 +294,20 @@ func TestLoadBarStockSourceAsOf(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		barStart, day time.Time
-		aligned       bool
+		expected      bool
 	}{
 		"15:00 读当天":    {shAt(t, 10, 9, 14, 0), stockDay(t, 2026, 10, 9), true},
 		"10:30 读上一交易日": {shAt(t, 10, 9, 9, 30), stockDay(t, 2026, 10, 8), false},
 	} {
 		boundary := mustPeriod(t, func() (period.PeriodBoundaries, error) { return period.FromStorageStart("cn_stock", "1h", tc.barStart) })
-		if _, aligned, err := resolved.Sources["daily"].Period(boundary.BarEnd); err != nil || aligned != tc.aligned {
-			t.Fatalf("%s：对齐=%v err=%v", name, aligned, err)
+		sourceBoundary, err := resolved.Sources["daily"].Period(boundary.BarEnd)
+		if err != nil {
+			t.Fatalf("%s：Period err=%v", name, err)
+		}
+		sameTime(t, name, sourceBoundary.StorageStart, tc.day)
+		expectedSources, err := resolved.ExpectedSources(boundary.BarEnd)
+		if err != nil || (len(expectedSources) == 1 && expectedSources[0] == "daily") != tc.expected {
+			t.Fatalf("%s：ExpectedSources=%v err=%v", name, expectedSources, err)
 		}
 		loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: tc.barStart})
 		if err != nil {

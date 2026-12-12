@@ -137,3 +137,52 @@ func TestKlineResampleAcceptsSourceTaskID(t *testing.T) {
 	_, err = ParseCollectParams(`{"source_task_id":"src-task","frequency":"1m"}`, DataTypeKline)
 	require.Error(t, err, "source_task_id 只用于合成任务")
 }
+
+func TestParseCollectParamsHandlesOffsetResampleAndRejectsDirectOffset(t *testing.T) {
+	// 合成任务：TargetFrequency 与非空 SourceFrequency 走 ParseBar 归一，空 SourceFrequency（按 source_task_id 创建）跳过。
+	fromTask, err := ParseCollectParams(`{"source_task_id":"src-15m","target_frequency":"1H@15m"}`, "kline_resample")
+	require.NoError(t, err)
+	assert.Empty(t, fromTask.SourceFrequency)
+	assert.Equal(t, "1h@15m", fromTask.TargetFrequency)
+
+	chained, err := ParseCollectParams(`{"source_dataset_id":"ds","source_frequency":"1H@15m","source_series_tag":"venue:binance","target_frequency":"4h@120m"}`, "kline_resample")
+	require.NoError(t, err)
+	assert.Equal(t, "1h@15m", chained.SourceFrequency)
+	assert.Equal(t, "4h@2h", chained.TargetFrequency)
+
+	zeroOff, err := ParseCollectParams(`{"source_task_id":"src-15m","target_frequency":"1h@0m"}`, "kline_resample")
+	require.NoError(t, err)
+	assert.Equal(t, "1h", zeroOff.TargetFrequency)
+
+	// 规范 JSON 去重：1H@15m 与 1h@15m 生成一致 JSON。
+	upper, err := ParseCollectParams(`{"source_dataset_id":"ds","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1H@15m"}`, "kline_resample")
+	require.NoError(t, err)
+	lower, err := ParseCollectParams(`{"source_dataset_id":"ds","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1h@15m"}`, "kline_resample")
+	require.NoError(t, err)
+	upperJSON, err := upper.CanonicalJSON()
+	require.NoError(t, err)
+	lowerJSON, err := lower.CanonicalJSON()
+	require.NoError(t, err)
+	assert.Equal(t, lowerJSON, upperJSON)
+
+	// 合成任务非法频率解析失败直接报错（不再原样返回）。
+	for _, raw := range []string{
+		`{"source_task_id":"src","target_frequency":""}`,
+		`{"source_task_id":"src","target_frequency":"1h@60m"}`,
+		`{"source_task_id":"src","target_frequency":"1d@16h"}`,
+		`{"source_task_id":"src","target_frequency":"30s@10s"}`,
+		`{"source_dataset_id":"ds","source_frequency":"bad","target_frequency":"1h"}`,
+	} {
+		_, err := ParseCollectParams(raw, "kline_resample")
+		require.Error(t, err, raw)
+	}
+
+	// 直采任务遇 @ 报明确中文提示。
+	for _, raw := range []string{`{"frequency":"1h@15m"}`, `{"frequency":"1H@15m"}`, `{"frequency":"1h@0m"}`} {
+		_, err := ParseCollectParams(raw, DataTypeKline)
+		require.ErrorIs(t, err, ErrOffsetKlineDirectOnly, raw)
+		require.ErrorContains(t, err, "偏移 K 线只能由合成产出，请先建直采任务，再建合成任务")
+	}
+	direct := &CollectParams{Frequency: "1h@15m"}
+	require.ErrorIs(t, direct.ValidateKline(), ErrOffsetKlineDirectOnly)
+}

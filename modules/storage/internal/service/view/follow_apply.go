@@ -414,10 +414,10 @@ func (s *Service) planFollowReads(spec *viewSpec, changes []*pb.DatasetChange) [
 	return reads
 }
 
-// followRangeEnd 返回包含 end 这一根的左闭右开结束时间：加一个频率步长（月按日历），频率不认识时只加 1 纳秒。
+// followRangeEnd 返回包含 end 这一根的左闭右开结束时间：加一个基础周期步长（月按日历），频率不认识时只加 1 纳秒。
 func followRangeEnd(freq string, end time.Time) time.Time {
-	if parsed, err := frequency.Parse(freq); err == nil {
-		if next := parsed.BarEnd(end); next.After(end) {
+	if parsed, err := frequency.ParseBar(freq); err == nil {
+		if next := parsed.End(end); next.After(end) {
 			return next
 		}
 	}

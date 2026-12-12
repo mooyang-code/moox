@@ -43,9 +43,16 @@ type SymbolInfo struct {
 	LotSize    string
 	// Pair 是永续合约的标的交易对（连续合约 K 线按它订阅），现货为空。
 	Pair string
-	// TradingStatus 是交易所给的原始交易状态（TRADING、BREAK、HALT、DELIVERING……）。
+	// TradingStatus 是交易所给的原始交易状态（TRADING、BREAK、HALT、DELIVERING……）；
+	// 币安现货盘前交易对原始 status 为 TRADING 但 permissionSets 含 PRE_MARKET，转换时改记为 PRE_MARKET。
+	// 不在 SymbolInfo 上保留原始 PermissionSets：线上现货每条含两百余个 TRD_GRP_* 字符串，保留会显著放大 SCF 内存。
 	TradingStatus string
 }
+
+const (
+	tradingStatusTrading   = "TRADING"
+	tradingStatusPreMarket = "PRE_MARKET"
+)
 
 // CandleStick 币安K线原始数据
 // 币安返回的是数组格式：[openTime, open, high, low, close, volume, closeTime, quoteVolume, tradeCount, takerBuyVolume, takerBuyQuoteVolume, ignore]
@@ -173,13 +180,14 @@ type ExchangeInfoResponse struct {
 // permission and filter arrays for every market. Decoding the symbols array
 // one object at a time avoids retaining the complete response in a 64MB SCF.
 type exchangeInfoSymbolRaw struct {
-	Symbol       string       `json:"symbol"`
-	Status       string       `json:"status"`
-	BaseAsset    string       `json:"baseAsset"`
-	QuoteAsset   string       `json:"quoteAsset"`
-	ContractType string       `json:"contractType"`
-	Pair         string       `json:"pair"`
-	Filters      []FilterInfo `json:"filters"`
+	Symbol         string       `json:"symbol"`
+	Status         string       `json:"status"`
+	BaseAsset      string       `json:"baseAsset"`
+	QuoteAsset     string       `json:"quoteAsset"`
+	ContractType   string       `json:"contractType"`
+	Pair           string       `json:"pair"`
+	Filters        []FilterInfo `json:"filters"`
+	PermissionSets [][]string   `json:"permissionSets"`
 }
 
 func (s *exchangeInfoSymbolRaw) toSymbolInfo() *SymbolInfo {
@@ -189,7 +197,7 @@ func (s *exchangeInfoSymbolRaw) toSymbolInfo() *SymbolInfo {
 	raw := SymbolInfoRaw{
 		Symbol: s.Symbol, Status: s.Status, BaseAsset: s.BaseAsset,
 		QuoteAsset: s.QuoteAsset, ContractType: s.ContractType,
-		Pair: s.Pair, Filters: s.Filters,
+		Pair: s.Pair, Filters: s.Filters, PermissionSets: s.PermissionSets,
 	}
 	return raw.ToSymbolInfo()
 }
@@ -198,7 +206,7 @@ func (s *exchangeInfoSymbolRaw) toSymbolInfo() *SymbolInfo {
 func countTrading(symbols []*SymbolInfo) int {
 	n := 0
 	for _, symbol := range symbols {
-		if symbol != nil && symbol.TradingStatus == "TRADING" {
+		if symbol != nil && symbol.TradingStatus == tradingStatusTrading {
 			n++
 		}
 	}
@@ -206,8 +214,8 @@ func countTrading(symbols []*SymbolInfo) int {
 }
 
 // decodeExchangeInfo streams the large top-level symbols array. The callback
-// decides which entries to retain; the raw entry and its filters become
-// collectible before the next entry is decoded.
+// decides which entries to retain; the raw entry, its filters, and its
+// permissionSets become collectible before the next entry is decoded.
 func decodeExchangeInfo(reader io.Reader, keep func(*exchangeInfoSymbolRaw) bool) (int, []*SymbolInfo, error) {
 	decoder := json.NewDecoder(reader)
 	start, err := decoder.Token()
@@ -277,6 +285,7 @@ type SymbolInfoRaw struct {
 	OrderTypes         []string     `json:"orderTypes"`
 	Filters            []FilterInfo `json:"filters"`
 	Permissions        []string     `json:"permissions"`
+	PermissionSets     [][]string   `json:"permissionSets"`
 	ContractType       string       `json:"contractType"`
 	Pair               string       `json:"pair"`
 }
@@ -293,8 +302,22 @@ type FilterInfo struct {
 	MinNotional string `json:"minNotional"`
 }
 
+func hasPreMarketPermission(permissionSets [][]string) bool {
+	for _, group := range permissionSets {
+		for _, permission := range group {
+			if strings.EqualFold(strings.TrimSpace(permission), tradingStatusPreMarket) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ToSymbolInfo 转换为客户端 SymbolInfo 结构。
 func (s *SymbolInfoRaw) ToSymbolInfo() *SymbolInfo {
+	if s == nil {
+		return nil
+	}
 	var minQty, maxQty, tickSize, lotSize string
 	for _, filter := range s.Filters {
 		switch filter.FilterType {
@@ -307,12 +330,16 @@ func (s *SymbolInfoRaw) ToSymbolInfo() *SymbolInfo {
 		}
 	}
 	formattedSymbol := s.BaseAsset + "-" + s.QuoteAsset
+	tradingStatus := strings.ToUpper(strings.TrimSpace(s.Status))
+	if tradingStatus == tradingStatusTrading && hasPreMarketPermission(s.PermissionSets) {
+		tradingStatus = tradingStatusPreMarket
+	}
 	status := "active"
-	if s.Status != "TRADING" {
+	if tradingStatus != tradingStatusTrading {
 		status = "inactive"
 	}
 	return &SymbolInfo{
-		TradingStatus: strings.ToUpper(strings.TrimSpace(s.Status)),
+		TradingStatus: tradingStatus,
 		Symbol:        formattedSymbol,
 		BaseAsset:     s.BaseAsset,
 		QuoteAsset:    s.QuoteAsset,

@@ -46,17 +46,17 @@ func DefaultRealtimeTimeSeriesPolicy() RealtimeTimeSeriesPolicy {
 // Lateness 返回数据集最新一根 K 线收线后允许迟到多久：有按数据集的覆盖就用覆盖，否则分钟级用 MinuteLateness、
 // 小时级用 HourLateness，日线及以上允许迟到 1 个周期（月按 30 天计）。周期无法识别时返回 0（不判断迟到）。
 func (p RealtimeTimeSeriesPolicy) Lateness(spaceID, datasetID, freq string) time.Duration {
-	parsed, err := frequency.Parse(freq)
+	parsed, err := frequency.ParseBar(freq)
 	if err != nil {
 		return 0
 	}
 	for _, override := range p.Overrides {
-		overrideFreq, err := frequency.Parse(override.Frequency)
+		overrideFreq, err := frequency.ParseBar(override.Frequency)
 		if err == nil && override.SpaceID == spaceID && override.DatasetID == datasetID && overrideFreq == parsed && override.Lateness > 0 {
 			return override.Lateness
 		}
 	}
-	switch period := parsed.NominalDuration(); {
+	switch period := parsed.Base.NominalDuration(); {
 	case period < time.Hour:
 		return p.Defaults.MinuteLateness
 	case period < 24*time.Hour:
@@ -82,11 +82,11 @@ func (p RealtimeTimeSeriesPolicy) Validate() error {
 			strings.TrimSpace(override.Frequency) == "" {
 			return fmt.Errorf("数据集健康策略第 %d 条覆盖项缺少 space_id、dataset_id 或 frequency", index)
 		}
-		freq, err := frequency.Parse(override.Frequency)
+		freq, err := frequency.ParseBar(override.Frequency)
 		if err != nil {
 			return fmt.Errorf("数据集健康策略第 %d 条覆盖项周期无效 %q", index, override.Frequency)
 		}
-		key := strings.Join([]string{override.SpaceID, override.DatasetID, string(freq)}, "\x00")
+		key := strings.Join([]string{override.SpaceID, override.DatasetID, freq.String()}, "\x00")
 		if seen[key] {
 			return fmt.Errorf(
 				"数据集健康策略存在重复覆盖项：%s/%s/%s",

@@ -108,6 +108,7 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 		Checker: checker, Store: dbm.Backfill(), Invoker: reconcilers, BaseCtx: process.ctx, Refill: true,
 		// 补采的来源与参数取当前任务（与计划同一套推导），交易所符号取标的时间线。
 		Routes: &fetchplan.BackfillRoutes{Tasks: dbm.Tasks(), Tags: source, ResolveSourceID: marketwiring.DefaultSourceID, Options: planOptions},
+		Tasks:  dbm.Tasks(),
 		Paused: func(ctx context.Context, spaceID string) (bool, error) {
 			manual, err := dbm.FetchPlans().PausedSpaces(ctx)
 			if err != nil || manual[strings.ToLower(spaceID)] {
@@ -305,6 +306,9 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			backfills.Wake()
 		})
 	})
+	// 资金费复核发现晚公布更正后按受影响的已提交 K 线建强制补采作业，并立即唤醒补采循环认领。
+	// 与补采循环、推送缺期同样的前提：模块没有暂停、空间没有手工暂停。
+	stream.SetFundingFixHandler(newFundingFixHandler(life, dbm.FetchPlans(), process, backfiller, backfills.Wake))
 	svc.SetFetchPlanControl(manager)
 	svc.SetSourceIDResolver(marketwiring.DefaultSourceID)
 	control.bind(dbm.FetchPlans(), backfiller, manager, managed, backfills.Wake)
@@ -406,7 +410,45 @@ func runPackageCleanup(ctx context.Context, packages *cloud.Packages) {
 	}
 }
 
-// backfillExecutor 按任务的采集方式选补采执行端：scf 走补采函数，stream 与 local 调 collector-stream 里的本地执行端。
+type fundingFixSubmitter interface {
+	SubmitFundingFixes(ctx context.Context, spaceID string, fixes []marketfetch.FundingFix) ([]string, error)
+}
+
+type pausedSpacesReader interface {
+	PausedSpaces(ctx context.Context) (map[string]bool, error)
+}
+
+func newFundingFixHandler(life *lifecycle.Controller, plans pausedSpacesReader, process *Runtime, submitter fundingFixSubmitter, wake func()) func(string, []marketfetch.FundingFix) {
+	return func(spaceID string, fixes []marketfetch.FundingFix) {
+		if collectionStopped(life) || len(fixes) == 0 {
+			return
+		}
+		process.launch(func() {
+			ctx, cancel := context.WithTimeout(process.ctx, time.Minute)
+			defer cancel()
+			if plans != nil {
+				paused, err := plans.PausedSpaces(ctx)
+				if err != nil || paused[strings.ToLower(spaceID)] {
+					return
+				}
+			}
+			jobs, err := submitter.SubmitFundingFixes(ctx, spaceID, fixes)
+			if err != nil {
+				log.WarnContextf(ctx, "collector funding fix backfill failed space=%s fixes=%d: %v", spaceID, len(fixes), err)
+			}
+			if len(jobs) == 0 {
+				return
+			}
+			log.InfoContextf(ctx, "collector funding fix backfill created space=%s jobs=%d", spaceID, len(jobs))
+			if wake != nil {
+				wake()
+			}
+		})
+	}
+}
+
+// backfillExecutor 按任务的采集方式选补采执行端：选了 funding_rate 时固定走本地执行端（共享单一限速器，避免 SCF 打满币安配额），
+// 其余按采集方式选择（scf 走补采函数，stream 与 local 调 collector-stream 里的本地执行端）。
 // 任务已删除、只保留了数据的数据集查不到任务，按空间的默认采集方式（defaultIngest）选。
 func backfillExecutor(tasks *store.TaskRepository, defaultIngest func(string) string) func(context.Context, string, string) (string, error) {
 	return func(ctx context.Context, spaceID, datasetID string) (string, error) {
@@ -416,6 +458,10 @@ func backfillExecutor(tasks *store.TaskRepository, defaultIngest func(string) st
 		}
 		ingest := defaultIngest(spaceID)
 		if len(listed) > 0 {
+			if params, parseErr := domain.ParseCollectParams(listed[0].CollectParams, listed[0].DataType); parseErr == nil &&
+				domain.HasOutputField(params.OutputFields, domain.FieldFundingRate) {
+				return marketfetch.PlanExecutorLocal, nil
+			}
 			ingest = listed[0].Ingest
 		}
 		if ingest == domain.IngestStreaming || ingest == domain.IngestLocal {

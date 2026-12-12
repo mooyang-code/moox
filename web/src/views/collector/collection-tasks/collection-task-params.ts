@@ -5,9 +5,10 @@ import type {
   OutputFieldOption,
   ResampleSourcePreview
 } from "@/api/collector";
-import { normalizeFrequency } from "@/utils/frequency";
+import { normalizeFrequency, parseBar } from "@/utils/frequency";
 import { marketLabel } from "@/views/data/shared/series-market";
 import { getTaskResultDatasetIds, getTaskResultState } from "@/views/collector/task-results/task-results-model";
+import { composeTargetBar } from "./resample-jobs";
 
 export type CollectionTaskDataType = "kline" | "kline_resample";
 
@@ -127,10 +128,19 @@ export function outputFieldVisible(fieldId: string, available: ReadonlySet<strin
 }
 
 /**
- * 条件不满足时是否去掉已选的不可选字段。字段清单（基础与附加）还没读到时判断不了，保留；编辑已有任务时标签为空
- * （还没读到或读取失败）同样保留；其余情况去掉。提交前的过滤与条件变化时的清理用同一个判断。
+ * 条件不满足时是否去掉已选的不可选字段。字段清单（基础与附加）还没读到时判断不了，保留；
+ * 合成任务在源预览返回 allowed_output_fields 之前判断不了（避免把源数据集上已有的 funding_rate 等附加列误清），同样保留；
+ * 编辑已有直采任务时标签为空（还没读到或读取失败）同样保留；其余情况去掉。提交前的过滤与条件变化时的清理用同一个判断。
  */
-export function shouldDropUnavailableFields(editing: boolean, routeCount: number, optionsLoaded: boolean): boolean {
+export function shouldDropUnavailableFields(
+  editing: boolean,
+  routeCount: number,
+  optionsLoaded: boolean,
+  resample?: { isResample: boolean; previewFieldsReady: boolean }
+): boolean {
+  if (resample?.isResample) {
+    return resample.previewFieldsReady;
+  }
   return optionsLoaded && !(editing && routeCount === 0);
 }
 
@@ -168,6 +178,8 @@ export interface CollectionTaskInput {
   provider?: string;
   market?: string;
   frequency: string;
+  /** 合成任务的起点偏移（分钟）；0 或缺省表示整点对齐。 */
+  offsetMinutes?: number;
   subjectTags?: string[];
   // 合成的源采集任务：创建时只提交它与目标频率，源数据集、源周期、序列标签由后端推导。
   sourceTaskId?: string;
@@ -266,7 +278,10 @@ export function buildKlineResampleParams(input: CollectionTaskInput & { outputFi
   const frequency = input.frequency.trim();
   if (!frequency) throw new Error("请输入目标频率");
   if (!sourceTaskId) throw new Error("请选择源采集任务");
-  const params: KlineResampleParams = { source_task_id: sourceTaskId, target_frequency: normalizeFrequency(frequency) };
+  const params: KlineResampleParams = {
+    source_task_id: sourceTaskId,
+    target_frequency: composeTargetBar(frequency, input.offsetMinutes)
+  };
   const outputFields = [...new Set((input.outputFields || []).map(value => value.trim()).filter(Boolean))];
   if (outputFields.length) params.output_fields = outputFields;
   return params;
@@ -331,9 +346,11 @@ export function parseCollectionTaskInput(
   const dataType = normalizeDataType(task.data_type);
   if (dataType === "kline_resample") {
     const resample = parseKlineResampleParams(params);
+    const parsed = parseBar(resample.target_frequency);
     return {
       dataType,
-      frequency: resample.target_frequency,
+      frequency: parsed ? parsed.base : resample.target_frequency,
+      offsetMinutes: parsed ? parsed.offsetMinutes : 0,
       sourceTaskId: resample.source_task_id,
       sourceId: resample.source_dataset_id,
       sourceFrequency: resample.source_frequency,

@@ -1,4 +1,5 @@
 import { marketTime, toInstantMs } from "@/utils/time-zone";
+import { barSeconds, parseBar } from "@/utils/frequency";
 import type { CollectorTask } from "@/api/collector";
 
 export type TaskResultState = "ready" | "preparing" | "stale" | "error";
@@ -49,15 +50,31 @@ export function resampleSourceTaskId(task: CollectorTask): string {
 
 /**
  * 合成结果还没有数据时的空状态说明：任务还在准备时说明在准备数据集；已就绪则说明在等第一个目标桶收盘。
- * 预计时间按 UTC 固定网格给出（交易时段市场遇到休市会顺延），1d 等长周期的第一个桶可能要等很久，说清楚避免被当成故障。
+ * 预计时间按 UTC 固定网格（含分钟偏移）给出（交易时段市场遇到休市会顺延），1d 等长周期的第一个桶可能要等很久，说清楚避免被当成故障。
  */
-export function resampleEmptyDescription(task: CollectorTask, frequencyMinutes: number, zone: string, now = Date.now()): string {
+export function resampleEmptyDescription(
+  task: CollectorTask,
+  frequency: string | number,
+  zone: string,
+  now = Date.now()
+): string {
   const prepareState = String(task.prepare_state || "").toLowerCase();
   if (prepareState && prepareState !== "ready") return "正在准备结果数据集，请稍后刷新";
-  if (frequencyMinutes <= 0) return "等待第一个目标桶收盘";
-  const size = frequencyMinutes * 60 * 1000;
-  const next = (Math.floor(now / size) + 1) * size;
-  // 桶按 UTC 固定网格算，显示按空间时区带后缀
+  let sizeMs = 0;
+  let offsetMs = 0;
+  if (typeof frequency === "number") {
+    if (frequency > 0) sizeMs = frequency * 60 * 1000;
+  } else {
+    const parsed = parseBar(frequency);
+    const seconds = parsed ? barSeconds(parsed.canonical) : 0;
+    if (parsed && seconds >= 60 && seconds <= 24 * 60 * 60 && seconds % 60 === 0) {
+      sizeMs = seconds * 1000;
+      offsetMs = parsed.offsetMinutes * 60 * 1000;
+    }
+  }
+  if (sizeMs <= 0) return "等待第一个目标桶收盘";
+  const next = offsetMs + (Math.floor((now - offsetMs) / sizeMs) + 1) * sizeMs;
+  // 桶按 UTC 固定网格（加偏移）算，显示按空间时区带后缀
   return `等待第一个目标桶收盘（预计 ${marketTime(next, zone, now)}，交易时段市场遇休市会顺延）`;
 }
 
@@ -115,7 +132,13 @@ export function taskIdForDataset(tasks: CollectorTask[], datasetId: unknown, fre
   if (!dataset) return "";
   const matched = sortTasksByCreatedAt(tasks).filter(task => task.result?.dataset_id === dataset);
   const wanted = queryString(freq);
-  const byFreq = wanted ? matched.find(task => taskFreq(task) === wanted) : undefined;
+  const canonicalWanted = wanted ? (parseBar(wanted)?.canonical ?? wanted) : "";
+  const byFreq = canonicalWanted
+    ? matched.find(task => {
+        const raw = taskFreq(task);
+        return (parseBar(raw)?.canonical ?? raw) === canonicalWanted;
+      })
+    : undefined;
   return (byFreq ?? matched[0])?.task_id ?? "";
 }
 

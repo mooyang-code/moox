@@ -32,16 +32,17 @@ type datasetColumnClient interface {
 // DatasetInfo is the minimal Dataset contract required by Collector rules.
 type DatasetInfo struct {
 	// Name 是 Storage 里数据集的显示名。
-	Name         string
-	DataSourceID string
-	DataKind     storagepb.DataKind
-	Status       string
-	Freq         string
-	Alignment    string
-	SubjectTags  []string
-	Columns      []string
-	ColumnTypes  map[string]storagepb.FieldValueType
-	Attributes   map[string]string
+	Name             string
+	DataSourceID     string
+	DataKind         storagepb.DataKind
+	Status           string
+	Freq             string
+	Alignment        string
+	SubjectTags      []string
+	Columns          []string
+	ColumnTypes      map[string]storagepb.FieldValueType
+	ColumnAttributes map[string]map[string]string
+	Attributes       map[string]string
 	// Retention is the Dataset's effective retention from the Storage policy:
 	// "<n>h", "forever", or empty when Storage could not resolve it.
 	Retention string
@@ -133,6 +134,12 @@ func (s *DatasetSource) GetDataset(ctx context.Context, spaceID, datasetID strin
 				name := strings.TrimSpace(column.GetColumnName())
 				info.Columns = append(info.Columns, name)
 				info.ColumnTypes[name] = column.GetValueType()
+				if colAttrs := cloneAttributes(column.GetAttributes()); len(colAttrs) > 0 {
+					if info.ColumnAttributes == nil {
+						info.ColumnAttributes = make(map[string]map[string]string)
+					}
+					info.ColumnAttributes[name] = colAttrs
+				}
 			}
 			if columnsRsp.GetPageResult() == nil || !columnsRsp.GetPageResult().GetHasMore() || len(columnsRsp.GetColumns()) == 0 {
 				break

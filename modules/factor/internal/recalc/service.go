@@ -237,7 +237,7 @@ func AlignRange(spaceID, freq string, start, end time.Time) (time.Time, time.Tim
 		return time.Time{}, time.Time{}, err
 	}
 	start, end = start.UTC(), end.UTC()
-	if axis.Identity() {
+	if periodclock.IsContinuous(spaceID) {
 		if _, err := axis.ToAxis(start); err != nil {
 			return time.Time{}, time.Time{}, fmt.Errorf("align recalc start: %w", err)
 		}

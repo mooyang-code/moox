@@ -381,11 +381,11 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 	if len(bars) == 0 {
 		return Metrics{}, errors.New("回放区间内没有完整的 bar")
 	}
-	freq, err := frequency.Parse(resolved.Bar)
+	barSpec, err := frequency.ParseBar(resolved.Bar)
 	if err != nil {
 		return Metrics{}, err
 	}
-	acc := r.newAccumulator(resolved, freq.NominalDuration(), job, end, bars)
+	acc := r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars)
 	acc.metrics.Factors = resolved.Factors
 	tags := false
 	for _, program := range pooled.Programs {

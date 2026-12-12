@@ -207,6 +207,30 @@ func TestAlignRangeSnapsStockCNToTradingBars(t *testing.T) {
 	require.Equal(t, at("2026-10-09 11:00"), end)
 }
 
+// crypto 带偏移频率（如 1h@15m）仍属连续市场：不对齐时严格报错（不吸附），对齐到 xx:15 才通过；
+// 交易时段市场不支持分钟偏移，直接报错。
+func TestAlignRangeCryptoOffsetStrictNoSnap(t *testing.T) {
+	t0700 := time.Date(2026, 10, 9, 7, 0, 0, 0, time.UTC)
+	t0715 := time.Date(2026, 10, 9, 7, 15, 0, 0, time.UTC)
+	t0900 := time.Date(2026, 10, 9, 9, 0, 0, 0, time.UTC)
+	t0915 := time.Date(2026, 10, 9, 9, 15, 0, 0, time.UTC)
+
+	_, _, err := AlignRange("crypto", "1h@15m", t0700, t0900)
+	require.Error(t, err, "起点 07:00 必须严格报错，不能吸附")
+	_, _, err = AlignRange("crypto", "1h@15m", t0700, t0915)
+	require.Error(t, err)
+	_, _, err = AlignRange("crypto", "1h@15m", t0715, t0900)
+	require.Error(t, err, "终点 09:00 必须严格报错，不能吸附")
+
+	start, end, err := AlignRange("crypto", "1h@15m", t0715, t0915)
+	require.NoError(t, err)
+	require.Equal(t, t0715, start)
+	require.Equal(t, t0915, end)
+
+	_, _, err = AlignRange("stockcn", "1h@15m", t0715, t0915)
+	require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
+}
+
 func TestCancelTriggersFinishedRecalcJobPruning(t *testing.T) {
 	db := openRecalcStore(t)
 	seedRecalcTask(t, db, testRecalcFactor("close_factor", domain.MemberStatusEnabled, 3))

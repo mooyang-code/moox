@@ -181,6 +181,58 @@ func TestEvalSupportsCanonicalFrequenciesAndObservedGrid(t *testing.T) {
 	}
 }
 
+func TestEvalOffsetFrequencyAndAlignment(t *testing.T) {
+	library := writeFile(t, "lib.yaml", testLibrary)
+	// 1h@15m：07:15、08:15、09:15 正常求值，缺 10:15 后 11:15 受回看空洞屏蔽。
+	bars := writeFile(t, "bars_off.csv", "data_time,close\n"+
+		"2026-10-01T07:15:00Z,10\n"+
+		"2026-10-01T08:15:00Z,20\n"+
+		"2026-10-01T09:15:00Z,30\n"+
+		"2026-10-01T11:15:00Z,50\n")
+	var out bytes.Buffer
+	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", "1h@15m"}, &out); err != nil {
+		t.Fatalf("1h@15m eval failed: %v", err)
+	}
+	want := "data_time,subject_id,series_tag,ma_2,ma_3,ma_w\n" +
+		"2026-10-01T07:15:00Z,S,,,,\n" +
+		"2026-10-01T08:15:00Z,S,,15,,15\n" +
+		"2026-10-01T09:15:00Z,S,,25,20,25\n" +
+		"2026-10-01T11:15:00Z,S,,,,\n"
+	if out.String() != want {
+		t.Fatalf("got\n%s\nwant\n%s", out.String(), want)
+	}
+
+	// 4h@2h：02:00、06:00、10:00 正常求值。
+	bars4h := writeFile(t, "bars_4h2h.csv", "data_time,close\n"+
+		"2026-10-01T02:00:00Z,2\n"+
+		"2026-10-01T06:00:00Z,4\n"+
+		"2026-10-01T10:00:00Z,6\n")
+	out.Reset()
+	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars4h, "--freq", "4h@2h"}, &out); err != nil {
+		t.Fatalf("4h@2h eval failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "2026-10-01T10:00:00Z,S,,5,4,5\n") {
+		t.Fatalf("4h@2h out = %s", out.String())
+	}
+
+	// 首行未按 1h@15m 对齐（例如 07:00）必须报错。
+	misaligned := writeFile(t, "bars_bad.csv", "data_time,close\n"+
+		"2026-10-01T07:00:00Z,10\n"+
+		"2026-10-01T08:00:00Z,20\n")
+	err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", misaligned, "--freq", "1h@15m"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "未按频率 1h@15m 对齐") {
+		t.Fatalf("misaligned err = %v", err)
+	}
+
+	// 非规范或非法偏移写法必须报错。
+	for _, invalid := range []string{"1H@15m", "1h@0m", "4h@120m", "1h@60m", "1d@1h", "30s@10s"} {
+		err = run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", invalid}, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "--freq 只支持") {
+			t.Fatalf("freq %s err = %v", invalid, err)
+		}
+	}
+}
+
 // 新上市（第一根 K 线之前的头部）不算空洞：晚两根开始的标的只受严格窗口影响，不被屏蔽；日线频率可用。
 func TestEvalListingHeadIsNotAGap(t *testing.T) {
 	library := writeFile(t, "lib.yaml", testLibrary)

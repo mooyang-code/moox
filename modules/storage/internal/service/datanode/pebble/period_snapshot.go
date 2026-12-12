@@ -86,7 +86,7 @@ func seriesEffectiveKey(spaceID, datasetID, frequency string, from int64) []byte
 
 // periodAligned 只要求生效点是正的整分钟：日内周期是否按 epoch 对齐取决于数据集的分桶方式（session 市场的桶从各交易时段开盘起切分，
 // 不在 epoch 边界上），这一层不认识数据集属性，对齐由 Primary 服务层按数据集声明的 alignment 检查。
-func periodAligned(_ frequencypkg.Frequency, at int64) bool {
+func periodAligned(_ frequencypkg.Bar, at int64) bool {
 	return at > 0 && at%60 == 0
 }
 
@@ -99,8 +99,8 @@ func (s *Store) RegisterSeriesSnapshot(ctx context.Context, spaceID, datasetID, 
 	if spaceID == "" || datasetID == "" {
 		return RegisterSnapshotResult{}, invalid("space_id and dataset_id are required")
 	}
-	parsed, err := frequencypkg.Parse(frequency)
-	if err != nil || string(parsed) != frequency {
+	parsed, err := frequencypkg.ParseBar(frequency)
+	if err != nil || parsed.String() != frequency {
 		return RegisterSnapshotResult{}, invalid("frequency must be canonical")
 	}
 	if !periodAligned(parsed, effectiveFrom) {
@@ -317,9 +317,12 @@ func (s *Store) loadSeriesSnapshot(spaceID, datasetID, frequency, hash string) (
 // planLazyPeriod 为尚不存在的周期构造期望：核对生效表与 hash，加载快照，计算截止时间。
 // 调用方持有 datasetWriteMu 与 periodMu。
 func (s *Store) planLazyPeriod(exp DatasetPeriodExpectation, allowedLatenessSeconds int64, now time.Time) (DatasetPeriodExpectation, error) {
-	frequency, err := frequencypkg.Parse(exp.Frequency)
+	bar, err := frequencypkg.ParseBar(exp.Frequency)
 	if err != nil {
 		return exp, invalidf("frequency is invalid: %v", err)
+	}
+	if bar.String() != exp.Frequency {
+		return exp, invalid("frequency must be canonical")
 	}
 	if allowedLatenessSeconds <= 0 {
 		allowedLatenessSeconds = defaultAllowedLatenessSeconds
@@ -344,9 +347,9 @@ func (s *Store) planLazyPeriod(exp DatasetPeriodExpectation, allowedLatenessSeco
 	if uint32(len(snapshot)) != exp.ExpectedCount {
 		return exp, invalid("expected_count does not match the registered series snapshot")
 	}
-	// 周期结束时刻按 period_time 加一个周期长度算：Storage 不按数据集的日历推收盘时刻，
+	// 周期结束时刻按 period_time 加一个基础周期长度算：Storage 不按数据集的日历推收盘时刻，
 	// 交易时段的日线（A 股在下一交易日早上才采集）套用收盘时刻会让它到达时早已过截止。
-	periodEnd := frequency.BarEnd(time.Unix(exp.PeriodTime, 0).UTC())
+	periodEnd := bar.End(time.Unix(exp.PeriodTime, 0).UTC())
 	deadline := periodEnd.Add(time.Duration(allowedLatenessSeconds) * time.Second).Unix()
 	if now.Unix() >= deadline {
 		return exp, PeriodDeadlinePassedError{Deadline: deadline}

@@ -27,7 +27,7 @@ func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resol
 			continue
 		}
 		source := resolved.Sources[name]
-		period, _, err := source.Period(barEnd)
+		period, err := source.Period(barEnd)
 		if err != nil {
 			return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("来源 %s 的周期无法换算：%v", name, err)}
 		}
@@ -47,7 +47,7 @@ func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resol
 			if view.ActiveIndexID == "" {
 				return nil, fmt.Errorf("来源 %s 的 View %s 没有活动索引", name, task.DatasetID)
 			}
-			if !strings.EqualFold(view.Frequency, source.Bar) {
+			if !sameBar(view.Frequency, source.Bar) {
 				return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("来源 %s 的 View %s 的周期已变化，请重新启用实例", name, task.DatasetID)}
 			}
 			if missing := missingViewColumns(view, columns); len(missing) > 0 {

@@ -30,7 +30,7 @@
 
       <a-descriptions :column="{ xs: 1, sm: 1, md: 2 }" size="small" bordered class="summary">
         <a-descriptions-item label="频率 / 分区"
-          >{{ task.frequency || "—" }} / {{ partitionUnitText(task.partition_unit) }}</a-descriptions-item
+          >{{ formatBar(task.frequency || "") || "—" }} / {{ partitionUnitText(task.partition_unit) }}</a-descriptions-item
         >
         <a-descriptions-item label="跟随方式">执行器每分钟本地跟随 Storage 变更日志</a-descriptions-item>
         <a-descriptions-item label="最近成功的跟随">{{ formatInstant(task.last_success_at, zone) }}</a-descriptions-item>
@@ -125,6 +125,7 @@ import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { reportError } from "@/api/http";
 import { Message, Modal } from "@arco-design/web-vue";
 import { clearArchiveUnrecoverable, type ArchiveTask } from "@/api/archive";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant } from "@/utils/time-zone";
 import { formatRetention } from "@/utils/retention";
 import {

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
@@ -79,6 +80,14 @@ type Service struct {
 	delistRegistrar  DelistRegistrar
 	cloud            CloudDeps
 	life             *lifecycle.Controller
+	now              func() time.Time
+}
+
+func (s *Service) nowUTC() time.Time {
+	if s != nil && s.now != nil {
+		return s.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // ctxMutex 是可响应 context 取消的互斥锁：等待者超时或被取消后立即返回，而不是一直排队。
@@ -583,6 +592,10 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 		if err := collectorresample.ValidateTaskParamsBasic(requestedParams, task.ResultDatasetID); err != nil {
 			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 		}
+	} else if strings.EqualFold(strings.TrimSpace(task.DataType), domain.DataTypeKline) {
+		if err := checkFundingRateIngest(task.Ingest, requestedParams.OutputFields); err != nil {
+			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		}
 	}
 	task, err = canonicalizeCollectionTask(task)
 	if err != nil {
@@ -612,8 +625,11 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	if outputFieldsChanged && len(requestedParams.OutputFields) == 0 {
 		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "output_fields cannot be cleared; specify the fields to persist")}, nil
 	}
-	if added := s.addedOutputFields(task.SpaceID, existingParams.OutputFields, requestedParams.OutputFields); len(added) > 0 {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("输出字段只能减少，不能新增（%s）；要增加字段请创建新任务", strings.Join(added, "、")))}, nil
+	isResample := strings.EqualFold(strings.TrimSpace(task.DataType), "kline_resample")
+	if !(isResample && len(existingParams.OutputFields) == 0) {
+		if added := s.addedOutputFields(task.SpaceID, existingParams.OutputFields, requestedParams.OutputFields); len(added) > 0 {
+			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("输出字段只能减少，不能新增（%s）；要增加字段请创建新任务", strings.Join(added, "、")))}, nil
+		}
 	}
 	task.DefinitionHash = CollectionTaskDefinitionHash(task)
 	if duplicate, lookupErr := s.taskRepo.GetByDefinitionHash(ctx, task.SpaceID, task.DefinitionHash); lookupErr == nil {
@@ -1015,6 +1031,15 @@ func checkStreamFrequency(ingest, frequency string) error {
 	return nil
 }
 
+// checkFundingRateIngest 拒绝选了 funding_rate 的直采任务使用 scf 采集方式：
+// SCF 无常驻资金费缓存与复核通道，且多实例独立限速易打满交易所配额。
+func checkFundingRateIngest(ingest string, outputFields []string) error {
+	if ingest == domain.IngestSCF && domain.HasOutputField(outputFields, domain.FieldFundingRate) {
+		return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持 scf 采集方式，请改用推送（stream）或本地拉取（local）", domain.FieldFundingRate)
+	}
+	return nil
+}
+
 func validateCollectionTask(task domain.CollectionTask) error {
 	if strings.TrimSpace(task.TaskID) == "" {
 		return fmt.Errorf("task_id is required")
@@ -1048,6 +1073,9 @@ func validateCollectionTask(task domain.CollectionTask) error {
 		if err := checkStreamFrequency(task.Ingest, params.Frequency); err != nil {
 			return err
 		}
+		if err := checkFundingRateIngest(task.Ingest, params.OutputFields); err != nil {
+			return err
+		}
 	case "kline_resample":
 		if err := collectorresample.ValidateTaskParamsBasic(params, collectionTaskResultIDs(task).DatasetID); err != nil {
 			return fmt.Errorf("invalid collect_params: %w", err)
@@ -1068,9 +1096,12 @@ func (s *Service) validateCollectionTaskTagRoutes(ctx context.Context, task doma
 		return err
 	}
 	if !strings.EqualFold(strings.TrimSpace(task.DataType), "kline") {
-		// 重采样的字段表是固定的，不合成附加字段。
-		if len(extraFields) > 0 {
-			return fmt.Errorf("重采样不能合成附加字段 %s，请从输出字段里去掉它", extraFields[0].ID)
+		// 合成任务只允许 StandardFieldRules 中已登记归约规则的附加字段（如 funding_rate），其余附加字段仍拒绝；
+		// 源数据集是否包含该列由 validateResampleSourceDataset -> ValidateTaskParamsForSource 校验。
+		for _, field := range extraFields {
+			if _, ok := collectorresample.StandardFieldRule(field.ID); !ok {
+				return fmt.Errorf("重采样不能合成附加字段 %s，请从输出字段里去掉它", field.ID)
+			}
 		}
 		return nil
 	}
@@ -1278,11 +1309,11 @@ func (s *Service) validateResampleSourceDataset(ctx context.Context, task domain
 	if info.DataKind != storagepb.DataKind_DATA_KIND_TIME_SERIES {
 		return fmt.Errorf("source Dataset %s must be time_series", params.SourceDatasetID)
 	}
-	wantedFrequency, normalizeErr := frequencypkg.Normalize(params.SourceFrequency)
-	if normalizeErr != nil {
-		return fmt.Errorf("source Dataset %s frequency %q is invalid: %w", params.SourceDatasetID, params.SourceFrequency, normalizeErr)
+	wantedBar, parseErr := frequencypkg.ParseBar(params.SourceFrequency)
+	if parseErr != nil {
+		return fmt.Errorf("source Dataset %s frequency %q is invalid: %w", params.SourceDatasetID, params.SourceFrequency, parseErr)
 	}
-	if info.Freq != wantedFrequency {
+	if info.Freq != wantedBar.String() {
 		return fmt.Errorf("source Dataset %s freq is %q, not %q", params.SourceDatasetID, info.Freq, params.SourceFrequency)
 	}
 	return collectorresample.ValidateTaskParamsForSource(info, params, collectionTaskResultIDs(task).DatasetID)

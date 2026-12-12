@@ -1,6 +1,7 @@
 import type { ArrivalHistory, HealthOverview } from "@/api/monitor";
 import { marketClock, marketTime, resolveZone, toInstantMs, zoneSuffix } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
+import { barSeconds, formatBar } from "@/utils/frequency";
 
 /** 一条数据链路：入库环节的源数据集加周期；时间按它的市场时区。 */
 export interface ArrivalChain {
@@ -22,7 +23,7 @@ export function arrivalChains(overview: HealthOverview | undefined): ArrivalChai
       const name = item.display_name || id;
       return {
         key: `${item.space_id}/${id}/${item.frequency}`,
-        label: `${name} · ${item.frequency}`,
+        label: `${name} · ${formatBar(item.frequency || "")}`,
         spaceId: item.space_id || "",
         datasetId: id,
         freq: item.frequency || "",
@@ -160,7 +161,8 @@ export const ARRIVAL_WINDOWS: Record<
 
 /** 默认档位：分钟级周期（短于 1 小时）看 1 小时；小时线及以上一天至多 24 根，直接看全天。 */
 export function defaultArrivalScale(freq: string): ArrivalScale {
-  return /^\d+[sm]$/.test(freq.trim()) ? "1h" : "day";
+  const seconds = barSeconds(freq);
+  return seconds > 0 && seconds < 3600 ? "1h" : "day";
 }
 
 /** 时间范围（毫秒，左闭右闭）。 */

@@ -37,6 +37,14 @@ const overview: HealthOverview = {
           timezone: "UTC",
           display_name: "现货分钟K线"
         },
+        {
+          producer: "storage",
+          space_id: "crypto",
+          dataset_id: "dataset_swap_1h_15m",
+          frequency: "1h@15m",
+          timezone: "UTC",
+          display_name: "永续偏移小时线"
+        },
         { producer: "storage", space_id: "crypto", dataset_id: "", frequency: "1m" }
       ]
     },
@@ -92,9 +100,10 @@ const history: ArrivalHistory = {
 describe("arrival chains", () => {
   it("lists ingested datasets with their zone and skips incomplete entries", () => {
     const chains = arrivalChains(overview);
-    expect(chains.map(chain => [chain.key, chain.label, chain.timezone])).toEqual([
-      ["crypto/dataset_spot_1m/1m", "现货分钟K线 · 1m", "UTC"],
-      ["stockcn/dataset_stockcn_1m/1m", "dataset_stockcn_1m · 1m", "Asia/Shanghai"]
+    expect(chains.map(chain => [chain.key, chain.label, chain.freq, chain.timezone])).toEqual([
+      ["crypto/dataset_spot_1m/1m", "现货分钟K线 · 1m", "1m", "UTC"],
+      ["crypto/dataset_swap_1h_15m/1h@15m", "永续偏移小时线 · 1h（偏移 15 分）", "1h@15m", "UTC"],
+      ["stockcn/dataset_stockcn_1m/1m", "dataset_stockcn_1m · 1m", "1m", "Asia/Shanghai"]
     ]);
   });
 });
@@ -168,9 +177,24 @@ describe("arrival window", () => {
   const dayEnd = Date.parse("2026-10-17T00:00:00Z");
   const window = (startMs: number, endMs: number) => ({ startMs, endMs });
 
-  it("picks one hour for minute bars and the whole day for hourly and longer", () => {
-    expect(["30s", "1m", "5m", "30m"].map(defaultArrivalScale)).toEqual(["1h", "1h", "1h", "1h"]);
-    expect(["1h", "4h", "1d", "1w", "1mo"].map(defaultArrivalScale)).toEqual(["day", "day", "day", "day", "day"]);
+  it("picks one hour for minute bars (including offset minute bars) and the whole day for hourly and longer", () => {
+    expect(["30s", "1m", "5m", "15m@5m", "30m", "30m@15m"].map(defaultArrivalScale)).toEqual([
+      "1h",
+      "1h",
+      "1h",
+      "1h",
+      "1h",
+      "1h"
+    ]);
+    expect(["1h", "1h@15m", "4h", "4h@2h", "1d", "1w", "1mo"].map(defaultArrivalScale)).toEqual([
+      "day",
+      "day",
+      "day",
+      "day",
+      "day",
+      "day",
+      "day"
+    ]);
   });
 
   it("anchors on now today, else on the worst delay of the day or its end", () => {

@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/packages/factorname"
+	"github.com/mooyang-code/moox/packages/frequency"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
@@ -28,7 +29,7 @@ type SourceBinding struct {
 	Tasks map[string]TaskBinding `json:"tasks"`
 	// Columns 是被引用的来源列（不带来源前缀）及其来源。
 	Columns map[string]ColumnBinding `json:"columns"`
-	// Factors 是来源列所属的因子成员及其契约：只在汇合 bar（主帧收盘时刻等于来源收盘时刻）上按来源的就绪事件核对。
+	// Factors 是来源列所属的因子成员及其契约：在要等该来源汇合的主帧（来源收盘时刻落在 (上一根主帧收盘, 本根主帧收盘] 内）上按来源的就绪事件核对。
 	Factors map[string]string `json:"factors,omitempty"`
 	// ViewColumns 是来源各 View 共有的列（排序，不带来源前缀）。
 	ViewColumns []string `json:"view_columns"`
@@ -43,13 +44,9 @@ func (s SourceBinding) ReadinessBinding() readiness.Binding {
 	return readiness.Binding{Factors: factors}
 }
 
-// Period 返回主帧收盘于 barEnd 的这一根应读的来源 bar（收盘时刻不晚于 barEnd 的最新一根），以及两者收盘时刻是否相同（汇合 bar）。
-func (s SourceBinding) Period(barEnd time.Time) (period.PeriodBoundaries, bool, error) {
-	boundary, err := period.ClosedPeriod(s.Calendar, s.Bar, barEnd)
-	if err != nil {
-		return period.PeriodBoundaries{}, false, err
-	}
-	return boundary, boundary.BarEnd.Equal(barEnd), nil
+// Period 返回主帧收盘于 barEnd 的这一根应读的来源 bar（收盘时刻不晚于 barEnd 的最新一根）。
+func (s SourceBinding) Period(barEnd time.Time) (period.PeriodBoundaries, error) {
+	return period.ClosedPeriod(s.Calendar, s.Bar, barEnd)
 }
 
 // HasSources 报告实例绑定了附加来源。
@@ -74,18 +71,81 @@ func (r Resolved) RoleOfDataset(datasetID string) (key, source string, ok bool) 
 	return "", "", false
 }
 
-// ExpectedViews 返回主帧收盘于 barEnd 的这一根要等到齐的 View：主帧的全部 View，加上收盘时刻正好也是 barEnd 的来源的 View。
-func (r Resolved) ExpectedViews(barEnd time.Time) ([]string, error) {
-	views := r.DatasetIDs()
-	for _, name := range r.SourceNames() {
-		source := r.Sources[name]
-		_, aligned, err := source.Period(barEnd)
+// ExpectedSources 返回主帧收盘于 barEnd 的这一根要等的附加来源名（排序）：
+// 当来源的最新一根已收盘 bar（ClosedPeriod(来源日历, 来源周期, barEnd)）的收盘时刻落在
+// (上一根主帧收盘, 本根主帧收盘] 内时，本根主帧要等它。
+// 相位不同时（如 1h@15m 主帧 + 1d 来源），收盘在次日 00:15 的 23:15 主帧会等次日 00:00 收盘的 D 日日线。
+func (r Resolved) ExpectedSources(barEnd time.Time) ([]string, error) {
+	if len(r.Sources) == 0 {
+		return nil, nil
+	}
+	mainBoundary, err := period.FromBarEnd(r.Calendar, r.Bar, barEnd)
+	if err != nil {
+		return nil, err
+	}
+	if !mainBoundary.BarEnd.Equal(barEnd) {
+		return nil, fmt.Errorf("bar_end %s 不是主帧 %s 周期的收盘时刻", barEnd.UTC().Format(time.RFC3339), r.Bar)
+	}
+	var prevEnd time.Time
+	if !mainBoundary.PreviousStart.IsZero() {
+		prev, err := period.FromStorageStart(r.Calendar, r.Bar, mainBoundary.PreviousStart)
 		if err != nil {
 			return nil, err
 		}
-		if !aligned {
-			continue
+		prevEnd = prev.BarEnd
+	}
+	var expected []string
+	for _, name := range r.SourceNames() {
+		source := r.Sources[name]
+		boundary, err := source.Period(mainBoundary.BarEnd)
+		if err != nil {
+			return nil, err
 		}
+		if sourceClosesInWindow(boundary.BarEnd, prevEnd, mainBoundary.BarEnd) {
+			expected = append(expected, name)
+		}
+	}
+	return expected, nil
+}
+
+// sourceClosesInWindow 报告来源收盘时刻 sourceEnd 是否落在 (prevMainEnd, mainEnd] 内。
+// 当主帧没有上一根（交易日历首日第一根，prevMainEnd 为零值）时退回精确相等。
+func sourceClosesInWindow(sourceEnd, prevMainEnd, mainEnd time.Time) bool {
+	if sourceEnd.After(mainEnd) {
+		return false
+	}
+	if prevMainEnd.IsZero() {
+		return sourceEnd.Equal(mainEnd)
+	}
+	return sourceEnd.After(prevMainEnd)
+}
+
+// SourceTargetBarEnd 把来源收盘时刻 sourceEnd 映射到收盘时刻不早于 sourceEnd 的第一根主帧（bar_end）：
+// 与 ExpectedSources 严格互逆，即 sourceEnd 恰好落在 (上一根主帧收盘, 返回的主帧收盘] 内。
+func (r Resolved) SourceTargetBarEnd(sourceEnd time.Time) (time.Time, error) {
+	latest, err := period.ClosedPeriod(r.Calendar, r.Bar, sourceEnd)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if latest.BarEnd.Equal(sourceEnd) {
+		return latest.BarEnd, nil
+	}
+	if latest.NextEnd.IsZero() {
+		return time.Time{}, fmt.Errorf("来源收盘时刻 %s 之后没有可用的主帧周期", sourceEnd.UTC().Format(time.RFC3339))
+	}
+	return latest.NextEnd, nil
+}
+
+// ExpectedViews 返回主帧收盘于 barEnd 的这一根要等到齐的 View：主帧的全部 View，加上收盘落在
+// (上一根主帧收盘, 本根主帧收盘] 内的附加来源的 View（与 trigger.sweepStale 共用 ExpectedSources）。
+func (r Resolved) ExpectedViews(barEnd time.Time) ([]string, error) {
+	views := r.DatasetIDs()
+	sources, err := r.ExpectedSources(barEnd)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range sources {
+		source := r.Sources[name]
 		for _, key := range r.TaskKeys() {
 			views = append(views, source.Tasks[key].DatasetID)
 		}
@@ -208,28 +268,33 @@ func ResolveTasks(ctx context.Context, client upstream.Client, spaceID string, t
 	return bindViewsWith(ctx, client, spaceID, views, strategy, bound)
 }
 
-// checkSourceBar 校验来源周期与主帧的关系：日历相同；加密（定长周期）要求来源周期是主帧的整数倍且更长，收盘时刻才能对齐；
-// 股票市场（A 股、港股等）的来源只能是日线，且主帧必须是日内周期。
+// checkSourceBar 校验来源周期与主帧的关系：日历相同；加密（定长周期）要求来源基础周期是主帧基础周期的整数倍且更长，
+// 允许相位（分钟偏移）不同；股票市场（A 股、港股等）的来源只能是 1d，且主帧必须是日内周期（均不支持分钟偏移）。
 func checkSourceBar(name, calendar, mainBar, sourceBar string) error {
+	if err := period.CheckCalendar(calendar, mainBar); err != nil {
+		return fmt.Errorf("主帧周期 %s 在日历 %s 上不受支持：%w", mainBar, calendar, err)
+	}
 	if err := period.CheckCalendar(calendar, sourceBar); err != nil {
 		return fmt.Errorf("来源 %s 的周期 %s 在日历 %s 上不受支持：%w", name, sourceBar, calendar, err)
 	}
+	mainParsed, err := frequency.ParseBar(mainBar)
+	if err != nil {
+		return fmt.Errorf("主帧周期 %q 无效：%w", mainBar, err)
+	}
+	sourceParsed, err := frequency.ParseBar(sourceBar)
+	if err != nil {
+		return fmt.Errorf("来源 %s 的周期 %q 无效：%w", name, sourceBar, err)
+	}
 	if period.SessionCalendar(calendar) {
-		if sourceBar != "1d" || mainBar == "1d" {
-			return fmt.Errorf("%s的附加来源只能是 1d，且主帧必须是日内周期：来源 %s 是 %s，主帧是 %s", period.MarketName(calendar), name, sourceBar, mainBar)
+		if sourceParsed.Base != frequency.Day1 || mainParsed.Base == frequency.Day1 {
+			return fmt.Errorf("%s的附加来源只能是 1d，且主帧必须是日内周期：来源 %s 是 %s，主帧是 %s", period.MarketName(calendar), name, sourceParsed.String(), mainParsed.String())
 		}
 		return nil
 	}
-	main, err := period.ParseBarDuration(mainBar)
-	if err != nil {
-		return err
-	}
-	source, err := period.ParseBarDuration(sourceBar)
-	if err != nil {
-		return err
-	}
-	if source <= main || source%main != 0 {
-		return fmt.Errorf("来源 %s 的周期 %s 必须是主帧周期 %s 的整数倍（且更长），收盘时刻才能对齐", name, sourceBar, mainBar)
+	mainDur := mainParsed.Base.Duration()
+	sourceDur := sourceParsed.Base.Duration()
+	if sourceDur <= mainDur || sourceDur%mainDur != 0 {
+		return fmt.Errorf("来源 %s 的周期 %s 必须是主帧周期 %s 的整数倍（且更长）", name, sourceParsed.String(), mainParsed.String())
 	}
 	return nil
 }
@@ -270,7 +335,11 @@ func bindSources(ctx context.Context, client upstream.Client, spaceID string, re
 			binding.Tasks[key] = TaskBinding{FactorTaskID: item.taskID, DatasetID: item.view.DatasetID, SourceDatasetID: sourceDatasetID(item)}
 			views = append(views, item)
 		}
-		binding.Bar = strings.ToLower(views[0].view.Frequency)
+		sourceBar, err := canonicalBar(views[0].view.Frequency)
+		if err != nil {
+			return fmt.Errorf("来源 %s 的 View %s 的周期 %q 无效：%w", name, views[0].view.DatasetID, views[0].view.Frequency, err)
+		}
+		binding.Bar = sourceBar
 		if err := checkSourceBar(name, resolved.Calendar, resolved.Bar, binding.Bar); err != nil {
 			return err
 		}

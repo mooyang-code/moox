@@ -57,18 +57,41 @@ func TestRealtimeTimeSeriesPolicyLatenessByFrequency(t *testing.T) {
 	policy := DefaultRealtimeTimeSeriesPolicy()
 	for freq, want := range map[string]time.Duration{
 		"30s": 10 * time.Second, "1m": 10 * time.Second, "5m": 10 * time.Second, "30m": 10 * time.Second,
-		"1h": 20 * time.Second, "1H": 20 * time.Second, "4h": 20 * time.Second,
-		"1d": 24 * time.Hour, "1w": 7 * 24 * time.Hour, "bad": 0,
+		"15m@5m": 10 * time.Second,
+		"1h":     20 * time.Second, "1H": 20 * time.Second, "4h": 20 * time.Second,
+		"1h@15m": 20 * time.Second, "1H@15m": 20 * time.Second, "4h@2h": 20 * time.Second,
+		"1d": 24 * time.Hour, "1w": 7 * 24 * time.Hour, "bad": 0, "1d@16h": 0,
 	} {
 		if got := policy.Lateness("crypto", "dataset_x", freq); got != want {
 			t.Fatalf("lateness(%s) = %s, want %s", freq, got, want)
 		}
 	}
-	policy.Overrides = []RealtimeTimeSeriesOverride{{SpaceID: "crypto", DatasetID: "dataset_x", Frequency: "1H", Lateness: 5 * time.Minute}}
+	policy.Overrides = []RealtimeTimeSeriesOverride{
+		{SpaceID: "crypto", DatasetID: "dataset_x", Frequency: "1H", Lateness: 5 * time.Minute},
+		{SpaceID: "crypto", DatasetID: "dataset_offset", Frequency: "1H@15m", Lateness: 3 * time.Minute},
+	}
+	if err := policy.Validate(); err != nil {
+		t.Fatalf("带偏移的合法覆盖项不应报错：%v", err)
+	}
 	if got := policy.Lateness("crypto", "dataset_x", "1h"); got != 5*time.Minute {
 		t.Fatalf("override lateness = %s", got)
 	}
+	if got := policy.Lateness("crypto", "dataset_offset", "1h@15m"); got != 3*time.Minute {
+		t.Fatalf("offset override lateness = %s", got)
+	}
+	if got := policy.Lateness("crypto", "dataset_offset", "1h"); got != 20*time.Second {
+		t.Fatalf("无偏移频率不应误命中偏移覆盖项：%s", got)
+	}
 	if got := policy.Lateness("crypto", "dataset_y", "1h"); got != 20*time.Second {
 		t.Fatalf("another dataset must keep the default: %s", got)
+	}
+	// 规范化后重复的偏移覆盖项必须拒绝。
+	dup := DefaultRealtimeTimeSeriesPolicy()
+	dup.Overrides = []RealtimeTimeSeriesOverride{
+		{SpaceID: "crypto", DatasetID: "ds", Frequency: "4h@120m", Lateness: time.Minute},
+		{SpaceID: "crypto", DatasetID: "ds", Frequency: "4h@2h", Lateness: 2 * time.Minute},
+	}
+	if err := dup.Validate(); err == nil {
+		t.Fatal("重复的偏移覆盖项必须报错")
 	}
 }

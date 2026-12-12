@@ -8,7 +8,9 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
+	"github.com/mooyang-code/moox/modules/collector/internal/klinecheck"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
+	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/modules/collector/internal/subjectsync"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/prometheus/client_golang/prometheus"
@@ -223,4 +225,74 @@ func TestCollectorStatusReadsHandoffPeriodAndIncludesDisabledTasks(t *testing.T)
 	require.True(t, byDS["ds1"].GetEnabled())
 	require.False(t, byDS["ds_off"].GetEnabled())
 	require.Equal(t, map[string]string{"1m": time.Unix(1800, 0).UTC().Format(time.RFC3339)}, byDS["ds1"].GetEffectivePeriods())
+}
+
+// ReportStreamPeriods 收到资金费更正时记录 moox_collector_funding_fixes_total 指标并把整批合法更正交给回调，
+// 忽略缺少必填字段的非法项。
+func TestStreamCollectorReportsFundingFixesMetricsAndHandler(t *testing.T) {
+	_, db := newReregisterFixture(t)
+	ctx := context.Background()
+	reg := prometheus.NewRegistry()
+	stream := NewStreamService(db, StreamSettings{}, fetchplan.NewStreamMetrics(reg), nil)
+
+	var gotSpace string
+	var gotFixes []marketfetch.FundingFix
+	stream.SetFundingFixHandler(func(spaceID string, fixes []marketfetch.FundingFix) {
+		gotSpace = spaceID
+		gotFixes = append(gotFixes, fixes...)
+	})
+
+	hour := time.Date(2026, 10, 21, 8, 0, 0, 0, time.UTC)
+	updatedAt := hour.Add(55 * time.Minute)
+	rsp, err := stream.ReportStreamPeriods(ctx, &pb.ReportStreamPeriodsReq{
+		SpaceId: "crypto",
+		FundingFixes: []*pb.StreamFundingFix{
+			{Market: "Binance-Swap", ProviderSymbol: "btcusdt", Hour: hour.UnixMilli(), UpdatedAt: updatedAt.UnixMilli(), OldValue: 0, NewValue: 0.0001},
+			{Market: "binance-swap", ProviderSymbol: "ETHUSDT", Hour: hour.UnixMilli(), UpdatedAt: updatedAt.UnixMilli(), OldValue: 0.0001, NewValue: 0.0002},
+			{Market: "", ProviderSymbol: "BADUSDT", Hour: hour.UnixMilli(), UpdatedAt: updatedAt.UnixMilli()},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
+	require.Equal(t, "crypto", gotSpace)
+	require.Len(t, gotFixes, 2)
+	require.Equal(t, marketfetch.FundingFix{
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour, UpdatedAt: updatedAt, OldValue: 0, NewValue: 0.0001,
+	}, gotFixes[0])
+	require.Equal(t, "ETHUSDT", gotFixes[1].ProviderSymbol)
+
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	var found float64
+	for _, family := range families {
+		if family.GetName() != "moox_collector_funding_fixes_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			found += metric.GetCounter().GetValue()
+		}
+	}
+	require.Equal(t, 2.0, found)
+}
+
+type listOnlyKlineOps struct{ KlineOps }
+
+func (listOnlyKlineOps) List(context.Context, string, store.BackfillJobFilter, int, int) ([]klinecheck.JobStatus, int64, error) {
+	return nil, 0, nil
+}
+
+// ListKlineBackfills 接受 funding_fix 来源筛选，非法来源报错文案包含 funding_fix。
+func TestListKlineBackfillsAcceptsFundingFixSource(t *testing.T) {
+	service, _ := newReregisterFixture(t)
+	ctx := context.Background()
+	service.SetKlineOps(listOnlyKlineOps{})
+
+	okRsp, err := service.ListKlineBackfills(ctx, &pb.ListKlineBackfillsReq{SpaceId: "crypto", Source: "funding_fix"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, okRsp.GetRetInfo().GetCode())
+
+	badRsp, err := service.ListKlineBackfills(ctx, &pb.ListKlineBackfillsReq{SpaceId: "crypto", Source: "bogus"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, badRsp.GetRetInfo().GetCode())
+	require.Contains(t, badRsp.GetRetInfo().GetMsg(), "funding_fix")
 }

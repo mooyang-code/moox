@@ -256,7 +256,13 @@ func (t *BackfillTrigger) submitTask(ctx context.Context, task *Task, eventID st
 		span, err := task.Clock.Between(from, to, MaxJobBuckets+1)
 		return len(span), err
 	}
-	buckets, err := task.Clock.Between(start, end, MaxJobBuckets+1)
+	effectiveEnd := end
+	if delta := task.Spec.ShiftDelta(); delta > 0 {
+		// 平移窗口列（如 funding_rate）的源行会落入更晚一桶的 [start - Δ, end - Δ)，
+		// 源在 [start, end) 补写时需将受影响目标桶查询区间扩为 [start, end + Δ)。
+		effectiveEnd = end.Add(delta)
+	}
+	buckets, err := task.Clock.Between(start, effectiveEnd, MaxJobBuckets+1)
 	if err != nil {
 		return err
 	}
@@ -271,12 +277,12 @@ func (t *BackfillTrigger) submitTask(ctx context.Context, task *Task, eventID st
 		return err
 	}
 	cursor := start
-	for idx := 0; cursor.Before(end); idx++ {
+	for idx := 0; cursor.Before(effectiveEnd); idx++ {
 		var chunk []barclock.Bucket
 		if idx == 0 {
 			chunk = buckets[:MaxJobBuckets]
 		} else {
-			chunk, err = task.Clock.Between(cursor, end, MaxJobBuckets)
+			chunk, err = task.Clock.Between(cursor, effectiveEnd, MaxJobBuckets)
 			if err != nil {
 				return err
 			}

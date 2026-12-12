@@ -11,7 +11,7 @@
 
 ```yaml
 name: dual_ma_swap_1m          # 策略名
-bar: 1m                        # 可选断言：与 View 周期不一致时拒绝启用
+bar: 1m                        # 可选断言：支持基础周期及 epoch_utc 日内分钟偏移（如 1h@15m、4h@2h）；与 View 周期或偏移不一致时拒绝启用
 market: {select: swap}         # 可选：市场模式（见下），不写按绑定任务的市场取默认值
 universe: {min_age_bars: 15}   # 策略级默认标的池，省略即全部
 rules: [...]                   # 至少一条规则（或写 strategy_pool，见下，二选一）
@@ -21,6 +21,7 @@ sources: {daily: {bar: 1d}}    # 可选：附加列来源，规则里写 daily.�
 ```
 
 - 解析严格：重复键、未知字段、多文档一律拒绝，错误信息是中文。
+- **`bar` 写法与偏移相位**：除标准基础周期外，支持 `epoch_utc` 日内带分钟偏移的规范写法 `<周期>@<偏移>`（如 `1h@15m`、`4h@2h`，整小时写 `h`、`1d` 及更长周期与交易时段市场不支持偏移）。启用时按完整频率字符串与绑定 View 比对：混用周期相同但相位不同的频率（如 `bar: 1h@15m` 绑 `1h` 的 View）直接拒绝。带偏移的 K 线按开盘时刻的 UTC 日期归属当天（例如 `1h@15m` 的 `23:15`～次日 `00:15` 归属当天）。
 - 规则里引用的列名就是**因子任务结果数据集的列名**，由成员键推导：`因子ID[__参数段][__输出名]`，参数全为默认值时省略参数段，可变成员以 `__var` 结尾
   （例如成员 `ma` 窗口 5 的列是 `ma__5`）。创建实例选好因子任务后，页面和校验报错都会列出该任务的全部列。
 - 数值上限与硬约束：DSL 文本 ≤ 64 KiB；单条表达式 ≤ 1024 字符、≤ 256 个语法节点；`portfolio.leverage` ≤ 10；`holding: {bars, offsets: all}` 时 `bars` ≤ 64；`strategy_pool` 成员 ≤ 20 个；`drift` 起点距最新收盘 ≤ 20000 根；`sources` 最多 2 个；配置中的定点数（权重、上限、杠杆、止损比例等）写法不超过 64 字符、小数 ≤ 18 位、绝对值 < 10^9。
@@ -66,8 +67,8 @@ rules:
   - {id: pick, type: rank, filter: "daily.close > daily.ma__60", score: "rank(daily.roc__20)", select: {top: 5}, weight: 1}
 ```
 
-- 实例为每个来源按主帧的任务键各绑一个任务：`--factor-task daily:spot=…`（双市场主帧给 `daily:spot` 与 `daily:swap`）。来源任务的周期要等于来源的 `bar`、是主帧周期的整数倍（股票，即 A 股、港股、美股，只能是 `1d`，主帧必须是日内周期），不能有可变成员。
-- 每根主帧读来源里收盘时刻不晚于这根收盘时刻的最新一根（as-of）；读不到或缺了一期按缺数处理。收盘时刻对齐的那一根（如 00:00、A 股 15:00）等主帧与来源都到齐，其余时刻只等主帧；来源指纹变化在对齐的那一根触发 `factor_changed`。
+- 实例为每个来源按主帧的任务键各绑一个任务：`--factor-task daily:spot=…`（双市场主帧给 `daily:spot` 与 `daily:swap`）。来源任务的周期要等于来源的 `bar`（按完整频率比对），基础周期长于主帧且加密市场要求是主帧基础周期的整数倍（股票，即 A 股、港股、美股，只能是 `1d`，主帧必须是日内周期），不能有可变成员；**允许来源与主帧相位不同**（如 `1h@15m` 主帧配 `1d` 来源）。
+- 每根主帧读来源里收盘时刻不晚于这根收盘时刻的最新一根（as-of）；读不到或缺了一期按缺数处理。**汇合规则**：只要某根来源的收盘时刻落在 `(上一根主帧收盘, 本根主帧收盘]` 内（例如 `1h@15m` 主帧的 `23:15`～次日 `00:15` 覆盖 D 日 `1d` 在次日 `00:00` 的收盘；相位相同时即收盘时刻相等如 `00:00`、A 股 `15:00`），该根主帧就要等主帧与来源都到齐，其余时刻只等主帧；来源迟迟不到时不加定时器，下一根主帧到齐时补记 `skipped(market_missing)`；来源指纹变化在汇合的那一根触发 `factor_changed`。
 - 每个来源至少要被一个表达式或 `select.group.by` 引用，否则保存即拒绝。
 - 分组名额可以按来源列分组：`select: {top: 5, group: {by: daily.industry, max: 2}}`（来源名要已声明，列名部分是普通列名）。分组值取这一根主帧按 as-of 读到的来源值；读不到、缺一期或这一列为空的标的按缺数处理（`missing:daily.industry`），与主帧的分组列口径一致。
 - 主帧很快、来源很慢（如 5m 配 1d）时，日线可能比对齐后的一根主帧晚就绪，那几根来源列缺数：写了 `allow_empty` 的规则会清仓再买回，这类规则请配 `on_missing: {keep_bars: N}`。
@@ -152,7 +153,7 @@ portfolio: {leverage: 1, max_weight: 0.1}
           drift_by: notional                # notional（默认）| nav：侧内构成按成员资金收益漂移
     freeze: {watch: short, window_bars: 1, threshold: 0.10, bars: 4}   # 可选，只用于 drift：watch 写 long、short 或 [成员 id…]
   ```
-  `period_bars`、`anchor` 只能配 periodic、both，`threshold` 只能配 threshold、both，`spread_bars` 不能配 none。`start`、`initial`、`sides`、`freeze` 写在 fixed、rotation 下保存即拒绝。时刻必须是池周期上某根 bar 的起点（池不写 market，启用时才检查）；从 `start` 到最新已收盘的一根不能超过 20000 根，View 的历史要覆盖到起点，否则启用时拒绝。
+  `period_bars`、`anchor` 只能配 periodic、both，`threshold` 只能配 threshold、both，`spread_bars` 不能配 none。`start`、`initial`、`sides`、`freeze` 写在 fixed、rotation 下保存即拒绝。时刻必须是池周期上某根 bar 的起点（带分钟偏移时须按偏移对齐，如 `1h@15m` 必须落在 `xx:15`；`bar` 带偏移时保存阶段即校验，无偏移时因池不写 market 在启用时检查）；从 `start` 到最新已收盘的一根不能超过 20000 根，View 的历史要覆盖到起点，否则启用时拒绝。
 - 实例要绑定的因子任务是成员所需市场的并集（现货、永续各最多一个）；View 要有 `close` 列，数据集保留期要装得下预热。
 - 启用后先在后台预热（用历史推进成员净值），预热完成前不求值（事件稍后重投）也不能 `confirm`；停用再启用时池的 DSL、绑定解析、成员都没变就沿用规则状态，只把停用期间漏掉的根用历史补上，变了（或停用太久、状态早于预热起点）才从头预热。
 - 成员净值、比例、择时与贡献写在每期结果的 `summary_json.pool`，页面在实例结果里显示。
@@ -196,7 +197,7 @@ portfolio: {leverage: 1, max_weight: 0.1}
 
 - 保存时要求 `cap × 选中数量 ≥ total`（预算分得完；写了 `then` 时选中数量取 `min(一阶段个数, then 个数)`；个数要到运行时才知道的写法跳过这项检查，即 `then` 写比例，或没写 `then` 而 `top`/`bottom` 写比例，分不完的留现金）。`select.top` 写成大于标的数的值就等于全选。
 - `select` 的扩展：`top: 0.1`（(0, 1) 是比例，分母是通过 filter 且分数有效的样本数）配 `count_round: floor | ceil | round`、`count_min`；`range: [10, 13]` 名次闭区间（与 top/bottom、buffer 互斥）；`group: {by: 列, max: 3}` 或 `{by: 列, quotas: [2, 1], rest: 1}` 分组名额（分组值 NaN 的不入选）；`then: {score: "表达式", top: 5}` 在第一段结果上二次排序（与 buffer、hold 互斥；`top`、`bottom` 也可以写 (0, 1) 的比例，分母是第一段选中且分数有效的个数，配 `count_round`、`count_min`）。
-- `holding: {bars, offsets}` 分批换仓，与 `buffer` 互斥；`offsets: all` 等于写出 0 到 `bars − 1`，即每根重建一个批次、每个批次持有 `bars` 根（批次最多 64 个，所以这时 `bars` 不能超过 64；要更长就放大 `bars`、`offsets` 取稀疏的几个）；`anchor: "<RFC3339 的 bar_start>"`（也可写交易日期 `YYYY-MM-DD`，取该日第一根）只改相位。日历换仓写 `holding: {calendar: trading_days | week | month, every: 5（仅 trading_days）, days: [1, -1], at: first | last}`，与 bars/offsets 互斥；建仓 bar 没有 ok 决策时在之后第一根 ok bar 补建。`filter_after` 只剔除不补位，剔除的权重留现金。
+- `holding: {bars, offsets}` 分批换仓，与 `buffer` 互斥；`offsets: all` 等于写出 0 到 `bars − 1`，即每根重建一个批次、每个批次持有 `bars` 根（批次最多 64 个，所以这时 `bars` 不能超过 64；要更长就放大 `bars`、`offsets` 取稀疏的几个）；`anchor: "<RFC3339 的 bar_start>"`（也可写交易日期 `YYYY-MM-DD`，取该日第一根）只改相位，带偏移周期时必须按偏移对齐到 `bar_start`（如 `1h@15m` 须落在 `xx:15`，`bar` 带偏移时保存即校验）。日历换仓写 `holding: {calendar: trading_days | week | month, every: 5（仅 trading_days）, days: [1, -1], at: first | last}`，与 bars/offsets 互斥（偏移 K 线按开盘时刻 UTC 日期归属当天，如 `23:15` 归当天）；建仓 bar 没有 ok 决策时在之后第一根 ok bar 补建。`filter_after` 只剔除不补位，剔除的权重留现金。
 - `hold: {entry, exit, max_bars, cooldown_bars, allow_reentry}` 进出场持有：持有中 exit 为真、不满足 filter、持满 max_bars、止损、缺数即出场（stop 优先），空位按名次从 entry 为真且 exit 不为真的候选里补，目标数取 `select` 换算的个数（持有多于目标不裁减）。持有标的只缺 score、entry 的列时不出场。与 buffer、holding.bars/offsets、then、range、filter_after 互斥；可与 `holding.calendar`（只能一个 days）同写，只在建仓 bar 判进出场。；`allow_reentry: true` 让候选只看 entry（出场条件为真的标的也能入场、刚出场的标的当根可补回，要求 cooldown_bars 为 0），默认不写
 - `scale: {expr, max}` 在规则配权（含 cap）之后逐标的乘系数，截到 [0, max]（max 默认 1、上限 10），乘掉的留现金；系数为 NaN 按缺数处理。`on_missing: {keep_bars: N}` 让持有标的本根缺数时冻结保持，连续缺数超过 N 根才移出。
 - 已持有的标的停牌时自动冻结，保持上期目标（明细 `held(suspended_hold)`），不用配置：不计入缺数比例，同批次其他标的照常换仓，复牌后解除；退市的持仓照常清零。回放不做停牌冻结，与实盘不同。
@@ -370,7 +371,8 @@ stop:
 | 提示 `cap × 选中数量 < total` | 预算分不完 | 调大 `cap` 或 `select.top`，或调小 `total` |
 | 提示使用了 `max_age_bars` 必须写 `allow_empty: true` | 只保留新标的的规则经常没有候选，不写会让整期守门跳过 | 在这条规则上写 `allow_empty: true` |
 | 提示互斥（hold 与 buffer / then / range / filter_after / holding.bars，range 与 top、buffer，then 与 buffer，calendar 与 bars） | 这些写法语义冲突 | 按提示二选一 |
-| 启用被拒，提示 holding.anchor 不是 bar 起点 | 锚点要写某根 bar 的 bar_start（股票日线——A 股、港股、美股都一样——是交易日期的 UTC 零点，如 `2026-10-09T00:00:00Z`，可直接写交易日期） | 改成 bar 起点或交易日期 |
+| 启用被拒，提示 holding.anchor 不是 bar 起点 | 锚点要写某根 bar 的 bar_start（带偏移周期如 `1h@15m` 须落在 `xx:15`；股票日线——A 股、港股、美股都一样——是交易日期的 UTC 零点，如 `2026-10-09T00:00:00Z`，可直接写交易日期） | 改成按周期（含偏移）对齐的 bar 起点或交易日期 |
+| 启用被拒，提示“周期相同但偏移不同” | 主帧 DSL 的 `bar`（如 `1h@15m`）与绑定因子任务 View 的频率（如 `1h`）相位不同 | 确认因子任务基于对应偏移频率的合成数据集，或统一两边 `bar` 写法 |
 | 规则写 `market` 被拒 | 策略没显式写 `market`；单市场策略写了不同的市场；`market: spot` 的规则做空；取值不是 spot、swap | 显式写策略的 `market`（双市场模式才能另选）；现货规则改成多头或改 `market: swap` |
 | 启用被拒，提示列不存在 | 规则引用的列不在因子任务结果里 | 按成员键推导列名；默认参数的成员省略参数段 |
 | 提示 `x 不是已声明的来源` 或不允许属性访问 | 表达式写了 `x.y`，但 `sources` 没有声明 `x` | 在 `sources` 里声明来源，或改回主帧的列名 |

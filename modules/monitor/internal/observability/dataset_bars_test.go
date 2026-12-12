@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
+	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
 	"github.com/stretchr/testify/require"
@@ -442,4 +443,63 @@ func TestBuildDatasetsJoinsDeclaredLatenessByScope(t *testing.T) {
 	for _, item := range got.Datasets {
 		require.Equal(t, int64(90), item.LatenessLimitSeconds, "行 %+v 的允许迟到应取任务声明的 90 秒", item)
 	}
+}
+
+// 偏移 View 水位指标不被 parseOverviewFrequency 静默丢掉：Freq 保留完整 "1h@15m"，
+// 预期收线与逾期判断均按 xx:15 计算。
+func TestOverviewRetainsOffsetViewMetricsAndJudgesAtOffsetClose(t *testing.T) {
+	bar0715 := time.Date(2026, 10, 16, 7, 15, 0, 0, time.UTC)
+	bar0815 := time.Date(2026, 10, 16, 8, 15, 0, 0, time.UTC)
+	labels := `{"dataset_id":"dataset_swap_1h_15m","freq":"1h@15m","space_id":"crypto"}`
+
+	buildAt := func(now, watermark, arrival time.Time) DatasetFrequencyStatus {
+		query := openOverviewMetrics(t, func(db *gorm.DB) {
+			require.NoError(t, db.Create(&monmetrics.MetricService{
+				ServiceName: "storage-view", NodeID: "storage", InstanceID: "storage-view@storage",
+				BootID: "boot1", LastSeenAt: now.UnixMilli(), CreatedAt: now.UnixMilli(),
+			}).Error)
+			seedOverviewMetricForInstance(t, db, "view-watermark", "storage-view", "storage-view@storage", viewWatermarkMetric, labels, float64(watermark.Unix()), now)
+			seedOverviewMetricForInstance(t, db, "view-arrival", "storage-view", "storage-view@storage", viewArrivalMetric, labels, float64(arrival.Unix()), now)
+		})
+		builder := Builder{
+			Metrics: query, Now: func() time.Time { return now },
+			Policy: config.DefaultRealtimeTimeSeriesPolicy(),
+			Inventory: staticInventory{{
+				SpaceID: "crypto", MarketID: "crypto", Timezone: "UTC",
+				DatasetID: "dataset_swap_1h_15m", Frequency: "1h@15m",
+			}},
+		}
+		got, err := builder.Build(t.Context(), "crypto")
+		require.NoError(t, err)
+		require.Len(t, got.Datasets, 1, "偏移 View 指标不能被 overview 静默跳过")
+		return got.Datasets[0]
+	}
+
+	// 09:14:59：应收的最新一根仍是 07:15~08:15，已到，状态健康。
+	beforeClose := buildAt(
+		time.Date(2026, 10, 16, 9, 14, 59, 0, time.UTC),
+		bar0715,
+		time.Date(2026, 10, 16, 8, 15, 4, 0, time.UTC),
+	)
+	require.Equal(t, "storage_view", beforeClose.Producer)
+	require.Equal(t, "1h@15m", beforeClose.Freq)
+	require.Equal(t, "healthy", beforeClose.Status, beforeClose.Reason)
+	require.EqualValues(t, 20, beforeClose.LatenessLimitSeconds)
+	require.True(t, beforeClose.ExpectedBarAt.Equal(bar0715))
+	require.True(t, beforeClose.ExpectedBarClose.Equal(bar0815))
+	require.Zero(t, beforeClose.WaitingBars)
+	require.EqualValues(t, 4, beforeClose.DelaySeconds)
+
+	// 09:15:30：08:15~09:15 在 09:15 收线已晚 30s（大于小时级默认 20s），且 09:15:30 的上报确认未到 -> stale。
+	stale := buildAt(
+		time.Date(2026, 10, 16, 9, 15, 30, 0, time.UTC),
+		bar0715,
+		time.Date(2026, 10, 16, 8, 15, 4, 0, time.UTC),
+	)
+	require.Equal(t, "1h@15m", stale.Freq)
+	require.Equal(t, "stale", stale.Status)
+	require.True(t, stale.LateConfirmed)
+	require.Equal(t, 1, stale.WaitingBars)
+	require.True(t, stale.WaitingSince.Equal(time.Date(2026, 10, 16, 9, 15, 0, 0, time.UTC)))
+	require.EqualValues(t, 30, stale.OverdueSeconds)
 }

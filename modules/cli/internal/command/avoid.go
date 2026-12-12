@@ -19,7 +19,7 @@ import (
 // avoidFlag 是补采、补算提交命令的避让参数（必填）。
 func avoidFlag() rpcFlag {
 	return reqFlag("avoid", "avoid", "避让正在运行的策略收线时刻：auto（列出各空间启用且最近 4 天出过目标的策略实例，按它们的频率算）、"+
-		"频率列表（如 1m,5m）或 none（没有在运行的策略，全速执行）")
+		"频率列表（如 1m,5m,1h@15m）或 none（没有在运行的策略，全速执行）")
 }
 
 // resolveAvoidRequest 是提交补采、补算前的钩子：--avoid auto 时现查正在运行的策略，换成具体频率写回请求，并把依据打到 stderr。

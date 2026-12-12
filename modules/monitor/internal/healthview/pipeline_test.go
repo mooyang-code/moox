@@ -110,3 +110,72 @@ func TestCollectorFallbackRowFollowsKlineFreshnessVerdict(t *testing.T) {
 	require.Equal(t, "最新一根超过允许迟到仍未到达", stage.reason)
 	require.Equal(t, "down", stage.stageStatus)
 }
+
+// datasetScope 与 projectAlert 按 ParseBar 规范化比较频率：
+// - 偏移别名（1H@15m → 1h@15m、4h@120m → 4h@2h、1h@0m → 1h）能准确对齐规范指标；
+// - 月线别名 1M 归一为 1mo，绝不误伤 1m。
+func TestDatasetScopeAndProjectAlertCanonicalizeBarFrequency(t *testing.T) {
+	now := time.Date(2026, 12, 5, 3, 0, 0, 0, time.UTC)
+	nowMs := now.UnixMilli()
+
+	// 1. datasetScope / klineFreshnessVerdicts 匹配偏移别名，且 1M 不误命中 1m。
+	require.Equal(t, datasetScope("crypto", "ds", "1h@15m"), datasetScope("crypto", "ds", "1H@15m"))
+	require.Equal(t, datasetScope("crypto", "ds", "4h@2h"), datasetScope("crypto", "ds", "4h@120m"))
+	require.Equal(t, datasetScope("crypto", "ds", "1h"), datasetScope("crypto", "ds", "1h@0m"))
+	require.Equal(t, datasetScope("crypto", "ds", "1mo"), datasetScope("crypto", "ds", "1M"))
+	require.NotEqual(t, datasetScope("crypto", "ds", "1m"), datasetScope("crypto", "ds", "1M"))
+
+	facts := observability.Overview{
+		GeneratedAt:   now,
+		TopologyKnown: true,
+		Services: []observability.ServiceStatus{
+			{NodeID: "storage", ServiceName: "storage-primary", Source: observability.SourceReporter, Enabled: true, Status: "healthy", ReporterStatus: "healthy"},
+			{NodeID: "factor", ServiceName: "factor-mgr", Source: observability.SourceReporter, Enabled: true, Status: "healthy", ReporterStatus: "healthy"},
+		},
+		Datasets: []observability.DatasetFrequencyStatus{
+			{Producer: "storage", SpaceID: "crypto", DatasetID: "ds_off", Freq: "4h@2h", Status: "stale", Reason: "success stale", LastReportedAt: now},
+			{Producer: "storage", SpaceID: "crypto", DatasetID: "ds_m", Freq: "1m", Status: "healthy", Reason: "normal", LastReportedAt: now},
+			{Producer: "storage", SpaceID: "crypto", DatasetID: "ds_m", Freq: "1mo", Status: "healthy", Reason: "normal", LastReportedAt: now},
+			{Producer: "factor", SpaceID: "crypto", DatasetID: "ds_f_off", Freq: "4h@2h", Status: "stale", Reason: "run stale", LastReportedAt: now},
+			{Producer: "factor", SpaceID: "crypto", DatasetID: "ds_f_m", Freq: "1m", Status: "stale", Reason: "分钟任务过期", LastReportedAt: now},
+			{Producer: "factor", SpaceID: "crypto", DatasetID: "ds_f_m", Freq: "1mo", Status: "stale", Reason: "月线任务过期", LastReportedAt: now},
+		},
+	}
+	verdicts := klineFreshnessVerdicts([]domain.Check{
+		{SpaceID: "crypto", CheckID: "kline_freshness:crypto:ds_off:4h@120m", Status: domain.CheckStatusOK, Reason: "最新一根已到达"},
+		{SpaceID: "crypto", CheckID: "kline_freshness:crypto:ds_m:1M", Status: domain.CheckStatusDown, Reason: "月线逾期"},
+	})
+	view := projectFacts(facts, verdicts)
+	statusByKey := map[string]string{}
+	for _, stage := range view.Pipeline {
+		if stage.Id != "storage" {
+			continue
+		}
+		for _, ds := range stage.Datasets {
+			statusByKey[ds.DatasetId+"/"+ds.Frequency] = ds.Status
+		}
+	}
+	require.Equal(t, "healthy", statusByKey["ds_off/4h@2h"], "4h@120m 应命中 4h@2h")
+	require.Equal(t, "healthy", statusByKey["ds_m/1m"], "1M 检查结论不得误伤 1m 数据集")
+	require.Equal(t, "down", statusByKey["ds_m/1mo"], "1M 检查结论应命中 1mo 数据集")
+
+	// 2. projectAlert 按规范频率绑定数据集事实：4h@120m 绑定 4h@2h，1M 绑定 1mo 而不误绑 1m。
+	offsetAlert, err := (Builder{}).projectAlert(t.Context(), domain.Check{
+		SpaceID: "crypto", CheckID: "dataset:factor:ds_f_off:4h@120m", Name: "ds_f_off",
+		Severity: domain.SeverityCritical, Status: domain.CheckStatusDown, AlertStatus: domain.AlertStatusFiring,
+		TriggeredAt: &nowMs, CheckedAt: nowMs,
+	}, facts)
+	require.NoError(t, err)
+	require.NotNil(t, offsetAlert.Dataset, "4h@120m 告警应绑定到 4h@2h 数据集")
+	require.Equal(t, "4h@2h", offsetAlert.Dataset.Frequency)
+
+	monthAlert, err := (Builder{}).projectAlert(t.Context(), domain.Check{
+		SpaceID: "crypto", CheckID: "dataset:factor:ds_f_m:1M", Name: "ds_f_m",
+		Severity: domain.SeverityCritical, Status: domain.CheckStatusDown, AlertStatus: domain.AlertStatusFiring,
+		TriggeredAt: &nowMs, CheckedAt: nowMs,
+	}, facts)
+	require.NoError(t, err)
+	require.NotNil(t, monthAlert.Dataset, "1M 告警应绑定到 1mo 数据集")
+	require.Equal(t, "1mo", monthAlert.Dataset.Frequency, "1M 不得误绑到 1m 数据集")
+	require.Equal(t, "月线任务过期", monthAlert.Reason)
+}

@@ -4,14 +4,17 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/frequency"
 )
 
-// Checker 是与格式无关的校验层：按频率对齐、按序列严格递增（不重复、不倒退）、统计缺的周期。
+// Checker 是与格式无关的校验层：按频率对齐（支持分钟偏移）、按序列严格递增（不重复、不倒退）、统计缺的周期。
 // 序列是（标的，series_tag）：单标的文件标的为空，多标的文件取 Batch.Subjects。
 // 数据文件逐批喂给 Check，最后 Finish 得到连续性报告。
 type Checker struct {
-	step time.Duration
-	last map[seriesKey]time.Time // 序列 -> 已见的最后一个时间
+	step   time.Duration
+	offset time.Duration
+	last   map[seriesKey]time.Time // 序列 -> 已见的最后一个时间
 	// MaxMissing 是报告里最多列出的缺失周期数（统计总数不受限）。
 	MaxMissing int
 	missing    []time.Time
@@ -25,7 +28,25 @@ type Checker struct {
 
 // NewChecker 创建校验器；step 是频率对应的周期时长。
 func NewChecker(step time.Duration) *Checker {
-	return &Checker{step: step, last: map[seriesKey]time.Time{}, subjects: map[string]struct{}{}, MaxMissing: 100}
+	return NewCheckerWithOffset(step, 0)
+}
+
+// NewCheckerWithOffset 创建支持分钟偏移的校验器；offset 为 0 时与 NewChecker 等价。
+func NewCheckerWithOffset(step, offset time.Duration) *Checker {
+	return &Checker{step: step, offset: offset, last: map[seriesKey]time.Time{}, subjects: map[string]struct{}{}, MaxMissing: 100}
+}
+
+// NewCheckerForFreq 按规范频率或带偏移频率（如 "1h@15m"）创建校验器。
+func NewCheckerForFreq(freq string) (*Checker, error) {
+	bar, err := frequency.ParseBar(freq)
+	if err != nil {
+		return nil, err
+	}
+	step := bar.Base.Duration()
+	if step <= 0 {
+		return nil, fmt.Errorf("频率 %q 没有固定周期时长", freq)
+	}
+	return NewCheckerWithOffset(step, bar.Offset), nil
 }
 
 type seriesKey struct{ subject, tag string }
@@ -47,7 +68,10 @@ func (c *Checker) Check(b *Batch) error {
 			key.subject = b.Subjects[i]
 			c.subjects[key.subject] = struct{}{}
 		}
-		if at.Nanosecond() != 0 || at.Unix()%int64(c.step/time.Second) != 0 {
+		if at.Nanosecond() != 0 || !frequency.FloorEpoch(at, c.step, c.offset).Equal(at) {
+			if c.offset != 0 {
+				return fmt.Errorf("时间 %s 没有按 %s（偏移 %s）周期对齐", at.Format(time.RFC3339), c.step, c.offset)
+			}
 			return fmt.Errorf("时间 %s 没有按 %s 周期对齐", at.Format(time.RFC3339), c.step)
 		}
 		if at.Before(c.lastAny) {

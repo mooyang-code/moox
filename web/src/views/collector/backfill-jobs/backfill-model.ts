@@ -1,4 +1,4 @@
-import type { KlineBackfillJob } from "@/api/collector/runtime-status";
+import type { KlineBackfillChunk, KlineBackfillJob } from "@/api/collector/runtime-status";
 
 const jobStatuses: Record<string, { text: string; color: string }> = {
   queued: { text: "等待中", color: "gray" },
@@ -23,7 +23,8 @@ const jobSources: Record<string, { text: string; color: string }> = {
   auto: { text: "自动", color: "arcoblue" },
   seed: { text: "历史补齐", color: "purple" },
   close_refetch: { text: "收市重取", color: "orange" },
-  catchup: { text: "恢复追赶", color: "cyan" }
+  catchup: { text: "恢复追赶", color: "cyan" },
+  funding_fix: { text: "资金费更正", color: "gold" }
 };
 
 export function jobSourceInfo(source?: string) {
@@ -34,7 +35,7 @@ export function jobSourceText(source?: string) {
   return jobSourceInfo(source).text;
 }
 
-/** 补采作业的筛选分段：需关注（未结束或有失败）、全部，以及五种正交作业来源。 */
+/** 补采作业的筛选分段：需关注（未结束或有失败）、全部，以及六种正交作业来源。 */
 export const JOB_SEGMENTS = [
   { key: "attention", label: "需关注" },
   { key: "all", label: "全部" },
@@ -42,7 +43,8 @@ export const JOB_SEGMENTS = [
   { key: "auto", label: "自动" },
   { key: "seed", label: "历史补齐" },
   { key: "close_refetch", label: "收市重取" },
-  { key: "catchup", label: "恢复追赶" }
+  { key: "catchup", label: "恢复追赶" },
+  { key: "funding_fix", label: "资金费更正" }
 ] as const;
 
 export type JobSegment = (typeof JOB_SEGMENTS)[number]["key"];
@@ -82,6 +84,35 @@ export function jobSegments(job: KlineBackfillJob) {
 export function jobDatasetText(job: KlineBackfillJob) {
   if (!job.dataset_id) return "全部数据集";
   return job.dataset_name || job.dataset_id;
+}
+
+/**
+ * 补采作业详情的“标的”展示：
+ * - 作业本身记录了 subject_id 时直接展示；
+ * - 非 funding_fix 作业无 subject_id 时表示全量标的（“全部”）；
+ * - funding_fix 作业无 subject_id 时仅针对更正合约，不可显示“全部”：
+ *   当传入的分块覆盖作业全部已知分块（GetKlineBackfill 仅下发至多 50 个 failed_chunks，
+ *   存在已成功/执行中分块或被截断时不能用局部失败分块冒充全量范围）时去重列出标的
+ *   （<= 3 个直接列出，更多显示“<首个> 等 N 个合约”）；否则兜底“按更正合约”。
+ */
+export function jobSubjectText(job: KlineBackfillJob, chunks?: readonly KlineBackfillChunk[]): string {
+  const direct = (job.subject_id || "").trim();
+  if (direct) return direct;
+  if (job.source !== "funding_fix") return "全部";
+  const list = chunks ?? [];
+  const { total } = jobSegments(job);
+  if (!list.length || (total > 0 && list.length < total)) return "按更正合约";
+  const subjects: string[] = [];
+  const seen = new Set<string>();
+  for (const chunk of list) {
+    const subject = (chunk.subject_id || "").trim();
+    if (!subject || seen.has(subject)) continue;
+    seen.add(subject);
+    subjects.push(subject);
+  }
+  if (!subjects.length) return "按更正合约";
+  if (subjects.length <= 3) return subjects.join("、");
+  return `${subjects[0]} 等 ${subjects.length} 个合约`;
 }
 
 /** 快捷范围：最近 hours 小时，结束时间取整到分钟；返回 [起, 止) 两个毫秒时刻，和显示时区无关。 */
