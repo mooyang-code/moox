@@ -507,7 +507,7 @@ func ensureSetupBrowserCATrustWithSource(ctx context.Context, snapshot *setupSna
 		return fmt.Errorf("browser_ca_trust_failed: 无法从管理台服务器取回 MooX CA 根证书: %w", err)
 	}
 	caPath := tlstrust.CAPath(host.Address)
-	manualCmd := manualBrowserTrustCommandWithRoot(strings.TrimSpace(sourceDir), caPath)
+	manualSteps := manualBrowserTrustSteps(runtime.GOOS, manualBrowserTrustCommandWithRoot(strings.TrimSpace(sourceDir), caPath))
 	if !setupHasTerminal() {
 		// 没有终端（例如 Agent 代为运行）：Windows、macOS 弹系统确认框由用户批准，其他平台只能在用户终端里用 sudo。
 		dialogCtx, cancel := context.WithTimeout(ctx, browserTrustDialogTimeout)
@@ -517,13 +517,13 @@ func ensureSetupBrowserCATrustWithSource(ctx context.Context, snapshot *setupSna
 		case err == nil:
 			return nil
 		case errors.Is(err, tlstrust.ErrNeedsTerminal):
-			return fmt.Errorf("browser_trust_manual: 这一步要管理员授权，当前没有终端。请在自己的终端运行：%s", manualCmd)
+			return fmt.Errorf("browser_trust_manual: 这一步要管理员授权，当前没有终端。%s", manualSteps)
 		default:
-			return fmt.Errorf("browser_trust_manual: 系统确认框没有完成（%v）。请在自己的终端运行：%s", err, manualCmd)
+			return fmt.Errorf("browser_trust_manual: 系统确认框没有完成（%v）。%s", err, manualSteps)
 		}
 	}
 	if err := tlstrust.EnsureLocalCATrust(ctx, root, caPath); err != nil {
-		return fmt.Errorf("browser_trust_manual: 自动安装失败（%v）。请在自己的终端运行：%s", err, manualCmd)
+		return fmt.Errorf("browser_trust_manual: 自动安装失败（%v）。%s", err, manualSteps)
 	}
 	return nil
 }
@@ -538,6 +538,28 @@ var installBrowserCAWithDialog = tlstrust.EnsureLocalCATrustWithDialog
 // 避免 Windows 标准库 os.SameFile(os.Stdin.Stat(), os.Stat("NUL")) 恒为 true 导致 Windows 交互终端被误判为无终端。
 var setupHasTerminal = func() bool {
 	return isTerminalInput(os.Stdin)
+}
+
+// manualBrowserTrustSteps 把手工信任命令写成用户照着做的分步说明；命令里的证书路径与地址来自用户自己的配置。
+// 最后一步统一用只读的 --check 确认，Agent 原样转述给用户即可。
+func manualBrowserTrustSteps(goos, command string) string {
+	check := "完成后运行 moox-cli setup trust-browser --check，status 为 trusted 即可。"
+	switch goos {
+	case "windows":
+		return "请在自己的 PowerShell 里手动导入（只装到当前用户的信任库，不需要管理员，不影响这台电脑的其他用户）：\n" +
+			"第 1 步：按 Win + R，输入 powershell，回车，打开一个普通 PowerShell 窗口。\n" +
+			"第 2 步：粘贴这条命令并回车：\n" + command + "\n" +
+			"第 3 步：弹出「安全警告」时点「是」。\n" + check
+	case "darwin":
+		return "请在自己的终端里手动安装：\n" +
+			"第 1 步：打开「终端」（启动台 › 其他 › 终端）。\n" +
+			"第 2 步：粘贴这条命令并回车：\n" + command + "\n" +
+			"第 3 步：按提示输入这台电脑管理员账号的密码（输入时不显示）；如果再弹出系统密码框，输同一个密码。\n" + check
+	}
+	return "请在自己的终端里手动安装：\n" +
+		"第 1 步：打开一个终端窗口。\n" +
+		"第 2 步：粘贴这条命令并回车：\n" + command + "\n" +
+		"第 3 步：按提示输入 sudo 密码（输入时不显示）。WSL 里装的是 Linux 的信任库，Windows 浏览器要在 Windows 侧另装。\n" + check
 }
 
 // manualBrowserTrustCommand 是用户在自己终端运行的信任命令。

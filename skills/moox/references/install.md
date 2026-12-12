@@ -369,7 +369,15 @@ source ./skills/moox/find_bin.sh
 
 - **先检查**：`"$MOOX_CLI" setup trust-browser --check` 用这台电脑的系统信任库和管理台 `:9527` 做一次 HTTPS 握手，不改任何东西、不连 SSH。`status` 为 `trusted` 时 Chrome、Edge、Safari 打开不会提示不安全，不用再装；`untrusted` 时按下面安装；`unreachable` 是连不上管理台，先查管理台和网络。
 
-- **Windows、macOS**：Agent 直接运行 `"$MOOX_CLI" setup trust-browser`。运行前先告诉用户“马上会弹出系统确认框，Windows 点‘是’；macOS 可能连续弹两次密码框，都输这台电脑管理员账号的密码”。确认框由用户自己点，Agent 不代点、不代输密码。Windows 装进当前用户的受信任根证书库，不要管理员权限；macOS 装进系统钥匙串。用户 3 分钟内没处理或点了取消时命令报 `browser_trust_manual`，把里面的命令交给用户在自己的终端运行。
+- **Windows、macOS**：Agent 直接运行 `"$MOOX_CLI" setup trust-browser`。运行前先告诉用户“马上会弹出系统确认框，Windows 点‘是’；macOS 可能连续弹两次密码框，都输这台电脑管理员账号的密码”。确认框由用户自己点，Agent 不代点、不代输密码。Windows 装进当前用户的受信任根证书库，不要管理员权限；macOS 装进系统钥匙串。用户 3 分钟内没处理或点了取消时命令报 `browser_trust_manual`。
+- **自动装不上时**：命令报 `browser_trust_manual` 时（Windows 非交互会话里证书库拒绝导入、确认框被取消或 3 分钟内没处理、Linux 没有终端），这是系统的安全机制，不是故障，**不要绕过、不要换别的办法替用户导入**：把错误里的分步说明原样转述给用户（第 1 步怎么打开 PowerShell 或终端、第 2 步要粘贴的命令、第 3 步要点什么或输什么；命令里的证书路径与管理台地址取自用户自己的配置，照抄不改），请用户做完后回来说一声，再运行 `setup trust-browser --check` 确认是 `trusted`。转述示例（Windows）：
+
+  > 这一步我没法替你完成：当前会话不能弹出 Windows 的确认框，证书库拒绝在这种环境下导入受信任根证书，这是 Windows 的安全机制。请你手动做一次：
+  > 第 1 步：按 Win + R，输入 powershell，回车（普通窗口，不需要管理员）。
+  > 第 2 步：粘贴这条命令并回车：`Import-Certificate -FilePath '<错误里的证书路径>' -CertStoreLocation Cert:\CurrentUser\Root`
+  > 第 3 步：弹出「安全警告」时点「是」。
+  > 做完告诉我，我用只读检查确认已经信任，再帮你打开管理台。证书只装到当前用户的信任库，不影响其他用户。
+
 - **Linux（含 WSL）**：要 sudo，提醒用户在自己的交互式终端运行同一条命令，或用下方底层命令。WSL 里装的是 Linux 的信任库，Windows 浏览器要在 Windows 侧另装。
 
 不要替用户清理钥匙串里的这张证书。
@@ -490,7 +498,7 @@ Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certi
 | `start_prerequisite_missing` | 安装预检：这个空间既没配 `[scf_plan]` 也没有 collector-stream 与出口代理；启动空间时：走推送的任务缺 collector-stream 或出口代理，走云函数的任务没配 `[scf_plan]` | 告诉用户缺什么，按 `setup validate` 处理 |
 | `no_collection_tasks` | 这个空间没有任何 K 线任务，`--space-id` 写错或种子没写入（若空间有任务但全部停用，则会报下面的 `collection_not_started`） | 核对空间，看 `collector task list`；不要手工改数据库 |
 | `verify_read_failed` | 到超时还读不到验收数据，组件没起来或连接不通 | 看错误里的组件，用 `setup logs` 查 |
-| `browser_trust_manual` | 信任要管理员授权，没有终端或安装失败 | 把错误里的命令交给用户在自己的终端运行，不影响继续安装 |
+| `browser_trust_manual` | 信任要管理员授权，没有终端或安装失败 | 把错误里的分步说明原样转述给用户（第 5 节有示例），用户做完后 `setup trust-browser --check` 确认；不影响继续安装 |
 | `browser_ca_trust_failed` | 从管理台服务器取不回 MooX CA 根证书 | 检查 SSH 和控制机是否已装好（根证书在 `<部署根>/secrets/moox-ca.crt`），用 `setup logs --host <控制机> --component admin` 查 |
 | `component_operation_failed` | `setup restart`、`stop`、`start-component` 失败 | 看错误原因；用 `setup logs --journal` 查 |
 | `collection_not_started` | 还没运行 `setup start-space`（任务默认停用）；或到超时还没有采集计划、collector-stream 不在线 | 看 `collector status` 给出的原因，不要删任务、不要手工改数据 |

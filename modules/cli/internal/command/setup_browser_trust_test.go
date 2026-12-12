@@ -178,3 +178,17 @@ func TestSetupTrustBrowserCheckOnlyReportsTheStatus(t *testing.T) {
 	require.Contains(t, out.String(), `"status":"untrusted"`)
 	require.Contains(t, out.String(), "https://"+control.Address+":9527")
 }
+
+// 手工信任的分步说明：命令原样带上用户配置里的证书路径，Windows 写明 Win+R、粘贴命令、点“是”，最后用 --check 确认。
+func TestManualBrowserTrustStepsCarryTheRealCommand(t *testing.T) {
+	command := `Import-Certificate -FilePath 'C:\Users\someone\.moox\certs\moox-ca-198.51.100.10.crt' -CertStoreLocation Cert:\CurrentUser\Root`
+	steps := manualBrowserTrustSteps("windows", command)
+	for _, want := range []string{"第 1 步：按 Win + R，输入 powershell", "第 2 步：粘贴这条命令并回车：\n" + command + "\n", "第 3 步：弹出「安全警告」时点「是」", "不需要管理员", "setup trust-browser --check"} {
+		require.Contains(t, steps, want)
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		steps := manualBrowserTrustSteps(goos, "sudo something /path/ca.crt")
+		require.Contains(t, steps, "sudo something /path/ca.crt")
+		require.Contains(t, steps, "setup trust-browser --check")
+	}
+}
