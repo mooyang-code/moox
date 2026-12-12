@@ -169,7 +169,7 @@ func (s *Service) ListKlineBackfills(ctx context.Context, req *pb.ListKlineBackf
 	}
 	source := strings.TrimSpace(req.GetSource())
 	if source != "" && !store.IsValidBackfillSource(source) {
-		return &pb.ListKlineBackfillsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "source must be manual, auto, seed, close_refetch, or catchup")}, nil
+		return &pb.ListKlineBackfillsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "source must be manual, auto, seed, close_refetch, catchup, or funding_fix")}, nil
 	}
 	filter := store.BackfillJobFilter{Source: source, Attention: req.GetAttention(), DatasetID: strings.TrimSpace(req.GetDatasetId())}
 	items, total, err := s.klineOps.List(ctx, strings.TrimSpace(req.GetSpaceId()), filter, page, size)

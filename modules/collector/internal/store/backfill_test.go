@@ -87,3 +87,96 @@ func TestReleaseChunkRestoresTheMtimeBeforeTheClaim(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, again, 1, "放回后不重新等复查间隔")
 }
+
+// 补采作业来源枚举含 funding_fix；FinishChunk 写补写通知时仅 manual 强制作业记为 force，
+// funding_fix 与 close_refetch 等系统强制作业保留作业自身来源。
+func TestFinishChunkNoticeOriginPreservesSystemForceSources(t *testing.T) {
+	require.True(t, IsValidBackfillSource(BackfillSourceFundingFix))
+	require.False(t, IsValidBackfillSource("unknown"))
+
+	ctx := context.Background()
+	mgr := openPlanTestStore(t)
+	repo := mgr.Backfill()
+	from := time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
+	to := from.Add(15 * time.Minute)
+	latestEnd := time.Now().Add(time.Minute)
+
+	cases := []struct {
+		jobID      string
+		source     string
+		kind       string
+		wantOrigin string
+	}{
+		{"job-manual-force", BackfillSourceManual, BackfillKindForce, BackfillKindForce},
+		{"job-manual-gap", BackfillSourceManual, BackfillKindGap, BackfillSourceManual},
+		{"job-funding-fix", BackfillSourceFundingFix, BackfillKindForce, BackfillSourceFundingFix},
+		{"job-close-refetch", BackfillSourceCloseRefetch, BackfillKindForce, BackfillSourceCloseRefetch},
+	}
+	for _, tc := range cases {
+		require.NoError(t, repo.CreateJob(ctx, BackfillJob{
+			JobID: tc.jobID, SpaceID: "crypto", Source: tc.source, Kind: tc.kind,
+			DatasetID: "ds_15m", Frequency: "15m", From: from, To: to,
+		}, []BackfillChunk{{
+			DatasetID: "ds_15m", Frequency: "15m", SubjectID: "BTC-USDT",
+			From: from, To: to, ChunkID: "chunk-" + tc.jobID,
+		}}))
+		claimed, err := repo.ClaimChunks(ctx, tc.jobID, 1, latestEnd, time.Time{})
+		require.NoError(t, err)
+		require.Len(t, claimed, 1)
+		require.NoError(t, repo.FinishChunk(ctx, claimed[0].ID, claimed[0].Attempts, BackfillSucceeded, 1, ""))
+	}
+
+	notices, err := mgr.Resample().UnsealedNotices(ctx, 20)
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, n := range notices {
+		got[n.JobID] = n.Origin
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.wantOrigin, got[tc.jobID], tc.jobID)
+	}
+}
+
+// ActiveChunkTargets 关联未结束作业与分块表按（数据集，标的，分块起点）返回在途目标，
+// 只筛指定空间与来源，忽略已结束作业及已失败/取消分块。
+func TestActiveChunkTargetsFiltersBySpaceSourceAndActiveStatus(t *testing.T) {
+	ctx := context.Background()
+	repo := openPlanTestStore(t).Backfill()
+	bar1 := time.Date(2026, 10, 21, 8, 0, 0, 0, time.UTC)
+	bar2 := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+
+	require.NoError(t, repo.CreateJob(ctx, BackfillJob{
+		JobID: "ff-active", SpaceID: "crypto", Source: BackfillSourceFundingFix, Kind: BackfillKindForce,
+		DatasetID: "ds_15m", Frequency: "15m", From: bar1, To: bar1.Add(15 * time.Minute),
+	}, []BackfillChunk{
+		{DatasetID: "ds_15m", Frequency: "15m", SubjectID: "BTC-USDT", From: bar1, To: bar1.Add(15 * time.Minute), ChunkID: "c-btc"},
+		{DatasetID: "ds_15m", Frequency: "15m", SubjectID: "ETH-USDT", From: bar1, To: bar1.Add(15 * time.Minute), ChunkID: "c-eth"},
+	}))
+	// 让 ETH 分块失败：失败分块不再视作在途目标，BTC 仍处于 queued 保持在途。
+	claimed, err := repo.ClaimChunks(ctx, "ff-active", 2, time.Now().Add(time.Minute), time.Time{})
+	require.NoError(t, err)
+	require.Len(t, claimed, 2)
+	require.NoError(t, repo.FinishChunk(ctx, claimed[1].ID, claimed[1].Attempts, BackfillFailed, 0, "err"))
+
+	// 已结束的 funding_fix 作业与其他来源/其他空间的作业均不应返回。
+	require.NoError(t, repo.CreateJob(ctx, BackfillJob{
+		JobID: "ff-done", SpaceID: "crypto", Source: BackfillSourceFundingFix, Kind: BackfillKindForce,
+		DatasetID: "ds_15m", Frequency: "15m", From: bar2, To: bar2.Add(15 * time.Minute),
+	}, []BackfillChunk{
+		{DatasetID: "ds_15m", Frequency: "15m", SubjectID: "SOL-USDT", From: bar2, To: bar2.Add(15 * time.Minute), ChunkID: "c-sol"},
+	}))
+	require.NoError(t, repo.SetJobStatus(ctx, "ff-done", BackfillSucceeded, ""))
+
+	require.NoError(t, repo.CreateJob(ctx, BackfillJob{
+		JobID: "auto-active", SpaceID: "crypto", Source: BackfillSourceAuto, Kind: BackfillKindGap,
+		DatasetID: "ds_15m", Frequency: "15m", From: bar1, To: bar1.Add(15 * time.Minute),
+	}, []BackfillChunk{
+		{DatasetID: "ds_15m", Frequency: "15m", SubjectID: "DOGE-USDT", From: bar1, To: bar1.Add(15 * time.Minute), ChunkID: "c-doge"},
+	}))
+
+	targets, err := repo.ActiveChunkTargets(ctx, "crypto", BackfillSourceFundingFix)
+	require.NoError(t, err)
+	require.Equal(t, []BackfillChunkTarget{
+		{DatasetID: "ds_15m", SubjectID: "BTC-USDT", From: bar1},
+	}, targets)
+}

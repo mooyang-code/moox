@@ -101,8 +101,8 @@ func (c *PlanClient) Pull(ctx context.Context) (PlanVersion, []PlanItem, time.Du
 	return PlanVersion{ID: response.GetPlanId()}, items, time.Duration(response.GetCommitReserveMs()) * time.Millisecond, nil
 }
 
-// Report 批量上报周期统计与疑似下架的标的。
-func (c *PlanClient) Report(ctx context.Context, stats []PeriodStat, suspects []Suspect) error {
+// Report 批量上报周期统计、疑似下架的标的与资金费复核更正。
+func (c *PlanClient) Report(ctx context.Context, stats []PeriodStat, suspects []Suspect, fixes []marketfetch.FundingFix) error {
 	request := &pb.ReportStreamPeriodsReq{SpaceId: c.SpaceID, InstanceId: c.InstanceID}
 	for _, stat := range stats {
 		request.Periods = append(request.Periods, PeriodStatProto(stat))
@@ -110,11 +110,31 @@ func (c *PlanClient) Report(ctx context.Context, stats []PeriodStat, suspects []
 	for _, suspect := range suspects {
 		request.Suspects = append(request.Suspects, &pb.StreamSuspect{Market: suspect.Market, SubjectId: suspect.SubjectID, Reason: suspect.Reason})
 	}
+	for _, fix := range fixes {
+		request.FundingFixes = append(request.FundingFixes, FundingFixProto(fix))
+	}
 	var response pb.ReportStreamPeriodsRsp
 	if err := c.call(ctx, "ReportStreamPeriods", request, &response); err != nil {
 		return err
 	}
 	return retError("ReportStreamPeriods", response.GetRetInfo())
+}
+
+// FundingFixProto 把资金费复核更正转成协议消息。
+func FundingFixProto(fix marketfetch.FundingFix) *pb.StreamFundingFix {
+	msg := &pb.StreamFundingFix{
+		Market:         fix.Market,
+		ProviderSymbol: fix.ProviderSymbol,
+		OldValue:       fix.OldValue,
+		NewValue:       fix.NewValue,
+	}
+	if !fix.Hour.IsZero() {
+		msg.Hour = fix.Hour.UTC().UnixMilli()
+	}
+	if !fix.UpdatedAt.IsZero() {
+		msg.UpdatedAt = fix.UpdatedAt.UTC().UnixMilli()
+	}
+	return msg
 }
 
 // PeriodStatProto 把统计转成协议消息。

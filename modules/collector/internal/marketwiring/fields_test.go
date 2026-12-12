@@ -14,7 +14,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	offer, ok := offers.Find("crypto", "swap", "binance", "funding_rate")
 	require.True(t, ok)
 	require.Equal(t, "binance", offer.ProviderID)
-	require.Equal(t, []string{"1h", "1d"}, offer.Spec.Frequencies)
+	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, offer.Spec.Frequencies)
 	_, ok = offers.Find("crypto", "swap", "okx", "funding_rate")
 	require.False(t, ok, "币安的资金费率只给币安的任务")
 	_, ok = offers.Find("crypto", "spot", "binance", "funding_rate")
