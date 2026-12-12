@@ -191,6 +191,104 @@ if python3 "${CHECK}" synthetic --subjects 1 --bars 2 --freq 1h@15m --start 2026
   fail "1h@15m 搭配未对齐起点 07:00 必须被拒绝"
 fi
 
+# 回归 3c：compare（非 --observed-grid）与 run-python（offset > 0）必须拒绝未按偏移相位对齐的 CSV
+python3 "${CHECK}" synthetic --subjects 1 --bars 25 --freq 1h --output "${TMP}/bars_1h_on_hour.csv"
+"${FX}" eval --library "${TMP}/lib.yaml" --factor-id bias --input "${TMP}/bars_1h_on_hour.csv" --freq 1h --output "${TMP}/on_hour_res.csv"
+set +e
+misaligned_cmp_out="$(python3 "${CHECK}" compare --expected "${TMP}/on_hour_res.csv" --actual "${TMP}/on_hour_res.csv" --freq 1h@15m --lookback 20 2>&1)"
+misaligned_cmp_rc=$?
+set -e
+[[ ${misaligned_cmp_rc} -ne 0 ]] && grep -q "未按频率" <<<"${misaligned_cmp_out}" || fail "compare(1h@15m) 传入整点 00:00 CSV 必须拒绝：${misaligned_cmp_out}"
+
+set +e
+misaligned_plain_out="$(python3 "${CHECK}" compare --expected "${TMP}/off_a.csv" --actual "${TMP}/off_a.csv" --freq 1h --lookback 20 2>&1)"
+misaligned_plain_rc=$?
+set -e
+[[ ${misaligned_plain_rc} -ne 0 ]] && grep -q "未按频率" <<<"${misaligned_plain_out}" || fail "compare(1h) 传入 00:15 偏移 CSV 必须拒绝：${misaligned_plain_out}"
+
+python3 "${CHECK}" compare --expected "${TMP}/on_hour_res.csv" --actual "${TMP}/on_hour_res.csv" --freq 1h@15m --lookback 20 --observed-grid >/dev/null || fail "compare --observed-grid 不应拒绝非纪元对齐时间戳"
+
+cat > "${TMP}/identity_factor.py" <<'PY'
+def compute(df, params, context):
+    return df[["data_time", "series_tag", "close"]].rename(columns={"close": "f_close"})
+PY
+if python3 -c 'import pandas' 2>/dev/null; then
+  set +e
+  misaligned_py_out="$(python3 "${CHECK}" run-python --factor-file "${TMP}/identity_factor.py" --freq 1h@15m --input "${TMP}/bars_1h_on_hour.csv" --output "${TMP}/py_bad.csv" 2>&1)"
+  misaligned_py_rc=$?
+  set -e
+  [[ ${misaligned_py_rc} -ne 0 ]] && grep -q "未按频率" <<<"${misaligned_py_out}" || fail "run-python(1h@15m) 传入整点 00:00 CSV 必须拒绝：${misaligned_py_out}"
+
+  python3 "${CHECK}" run-python --factor-file "${TMP}/identity_factor.py" --freq 1h@15m --input "${TMP}/bars_off.csv" --output "${TMP}/py_ok.csv" 2>/dev/null || fail "run-python(1h@15m) 对齐 CSV 应当通过"
+  python3 "${CHECK}" run-python --factor-file "${TMP}/identity_factor.py" --freq 1d --input "${TMP}/rows_mixed.csv" --inputs close --output "${TMP}/py_stock_ok.csv" 2>/dev/null || fail "run-python(1d 无偏移) 不应拒绝股票收盘时刻 CSV"
+else
+  # 无 pandas 环境（如仅安装 Python 标准库的 CI）也须验证 cmd_run_python 的偏移对齐拒绝与放行逻辑
+  python3 - "${CHECK}" "${TMP}/identity_factor.py" "${TMP}/bars_1h_on_hour.csv" "${TMP}/bars_off.csv" "${TMP}/rows_mixed.csv" <<'PY'
+import csv, importlib.util, sys, types
+from types import SimpleNamespace
+
+check_path, factor_path, bad_csv, good_csv, stock_csv = sys.argv[1:6]
+spec = importlib.util.spec_from_file_location("factor_py_check", check_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+class FakeTimestamp:
+    def __init__(self, dt):
+        self._dt = dt
+        self.nanosecond = 0
+    def to_pydatetime(self):
+        return self._dt
+    def timestamp(self):
+        return self._dt.timestamp()
+    def isoformat(self):
+        return self._dt.isoformat()
+    def __lt__(self, other):
+        return self._dt < other._dt
+
+class FakeSeries(list):
+    def fillna(self, v): return FakeSeries([v if x is None else x for x in self])
+    def unique(self): return list(dict.fromkeys(self))
+
+class FakeFrame:
+    def __init__(self, rows, cols):
+        self._rows, self.columns = rows, list(cols)
+    def __contains__(self, col): return col in self.columns
+    def __getitem__(self, col): return FakeSeries([r[col] for r in self._rows])
+    def __setitem__(self, col, vals):
+        if col not in self.columns: self.columns.append(col)
+        seq = vals if isinstance(vals, list) else [vals] * len(self._rows)
+        for r, v in zip(self._rows, seq): r[col] = v
+    def groupby(self, col, sort=True):
+        raise RuntimeError("REACHED_COMPUTE")
+
+fake_pd = types.ModuleType("pandas")
+fake_pd.Timestamp = lambda x: x if isinstance(x, FakeTimestamp) else FakeTimestamp(x)
+fake_pd.isna = lambda x: x is None
+fake_pd.to_datetime = lambda seq, utc=True: [FakeTimestamp(mod.parse_time(s)) for s in seq]
+def fake_read_csv(path, **kwargs):
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        r = csv.DictReader(f)
+        return FakeFrame(list(r), r.fieldnames or [])
+fake_pd.read_csv = fake_read_csv
+sys.modules["pandas"] = fake_pd
+
+try:
+    mod.cmd_run_python(SimpleNamespace(factor_file=factor_path, params="{}", type="timeseries", freq="1h@15m", inputs="close", input=bad_csv, output=None))
+except SystemExit as exc:
+    assert "未按频率" in str(exc), f"期望偏移对齐报错，得到：{exc}"
+else:
+    raise AssertionError("cmd_run_python(1h@15m) 未拒绝整点 00:00 CSV")
+
+for freq, csv_path in (("1h@15m", good_csv), ("1d", stock_csv)):
+    try:
+        mod.cmd_run_python(SimpleNamespace(factor_file=factor_path, params="{}", type="timeseries", freq=freq, inputs="close", input=csv_path, output=None))
+    except RuntimeError as exc:
+        assert str(exc) == "REACHED_COMPUTE"
+    else:
+        raise AssertionError(f"cmd_run_python({freq}) 对齐/无偏移 CSV 未到达计算阶段")
+PY
+fi
+
 cat > "${TMP}/prod_exp.csv" <<'EOF'
 data_time,subject_id,series_tag,f1
 2026-10-01T00:05:00Z,S0,t,10.0

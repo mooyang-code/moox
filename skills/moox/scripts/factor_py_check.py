@@ -27,6 +27,7 @@ BUCKETS = ("compared", "match", "both_null", "old_value_new_null_warmup", "old_v
            "old_null_new_value", "discrete_flip", "mismatch")
 MINUTES_PER_DAY = 24 * 60
 DEFAULT_SYNTHETIC_START = "2026-10-01T00:00:00Z"
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def parse_time(raw):
@@ -41,6 +42,17 @@ def parse_time(raw):
 
 def format_time(value):
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def format_error_time(value):
+    utc = value.astimezone(timezone.utc)
+    if utc.microsecond:
+        return utc.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def is_bar_aligned(at, step, offset):
+    return ((at.astimezone(timezone.utc) - EPOCH) - offset) % step == timedelta(0)
 
 
 def _parse_intraday_minutes(raw, original):
@@ -90,11 +102,6 @@ def parse_bar_freq(text):
     return timedelta(minutes=base_minutes), timedelta(minutes=offset_minutes)
 
 
-def parse_freq(text):
-    """解析与因子模块（packages/frequency + domain.ParseFrequency）一致的 1m～1d 规范频率（含日内分钟偏移），返回基础周期时长。"""
-    return parse_bar_freq(text)[0]
-
-
 def number(raw):
     if raw is None:
         return math.nan
@@ -139,9 +146,7 @@ def cmd_synthetic(args):
         start = parse_time(DEFAULT_SYNTHETIC_START) + offset
     else:
         start = parse_time(args.start)
-        step_sec = int(step.total_seconds())
-        offset_sec = int(offset.total_seconds())
-        if start.microsecond != 0 or (int(start.timestamp()) - offset_sec) % step_sec != 0:
+        if not is_bar_aligned(start, step, offset):
             raise SystemExit(f"起点 {args.start!r} 未按频率 {args.freq!r} 对齐")
     rows = []
     for s in range(args.subjects):
@@ -246,7 +251,7 @@ def cmd_rows_to_csv(args):
 def cmd_run_python(args):
     import pandas as pd
 
-    parse_freq(args.freq)
+    step, offset = parse_bar_freq(args.freq)
     spec = importlib.util.spec_from_file_location("legacy_factor", args.factor_file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -266,6 +271,14 @@ def cmd_run_python(args):
     times = sorted(bars["data_time"].unique())
     if not times:
         raise SystemExit(f"输入 CSV {args.input} 没有任何数据行")
+    if offset > timedelta(0):
+        for raw_t in times:
+            ts = pd.Timestamp(raw_t)
+            if pd.isna(ts):
+                raise SystemExit(f"输入 CSV 含无效时间戳，未按频率 {args.freq!r} 对齐")
+            if ts.nanosecond != 0 or not is_bar_aligned(ts.to_pydatetime(), step, offset):
+                label = ts.isoformat() if ts.nanosecond else format_error_time(ts.to_pydatetime())
+                raise SystemExit(f"输入 CSV 时刻 {label} 未按频率 {args.freq!r} 对齐")
     # 旧 worker 的 context：period_time 是目标周期（这里取最后一根）的 Unix 秒，period_times 是本次输入覆盖的周期，
     # 时序因子另有 subject_id，截面因子另有 expected_subjects 与 available_subjects。
     base_context = {
@@ -322,7 +335,7 @@ def in_range(key, start, end):
 def cmd_compare(args):
     exp_cols, expected = read_result(args.expected)
     act_cols, actual = read_result(args.actual)
-    step = parse_freq(args.freq)
+    step, offset = parse_bar_freq(args.freq)
     lookback, output_lookbacks = args.lookback, {}
     if args.check:
         with open(args.check, encoding="utf-8-sig") as handle:
@@ -402,6 +415,9 @@ def cmd_compare(args):
             have = bisect.bisect_right(idxs, t_idx) - bisect.bisect_left(idxs, lo_idx)
             return have != (t_idx - lo_idx + 1)
     else:
+        for t in sorted(all_times):
+            if not is_bar_aligned(t, step, offset):
+                raise SystemExit(f"输入 CSV 时刻 {format_error_time(t)} 未按频率 {args.freq!r} 对齐")
         sorted_times = {series: sorted(times) for series, times in present.items()}
         first = {series: times[0] for series, times in sorted_times.items()}
 

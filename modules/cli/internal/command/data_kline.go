@@ -15,6 +15,7 @@ import (
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -104,10 +105,15 @@ func newDataKlineGetCmd(deps dataKlineDeps) *cobra.Command {
 			if datasetID != "" && tagID != "" {
 				return fmt.Errorf("--dataset-id 与 --tag-id 不能同时指定")
 			}
-			interval = strings.ToLower(strings.TrimSpace(interval))
+			interval = strings.TrimSpace(interval)
 			if interval == "" {
 				return fmt.Errorf("--interval 不能为空")
 			}
+			bar, err := frequency.ParseBar(interval)
+			if err != nil {
+				return fmt.Errorf("--interval 不合法: %w", err)
+			}
+			interval = bar.String()
 			if limit < 1 || limit > 1000 {
 				return fmt.Errorf("--limit 必须在 1..1000 范围内")
 			}
@@ -232,7 +238,8 @@ func resolveKlineDatasetByTag(ctx context.Context, gw klineGateway, spaceID, tag
 			if !taskHasTag(task.GetTagIds(), tagID) {
 				continue
 			}
-			if !strings.EqualFold(taskFrequency(task), interval) {
+			taskBar, err := frequency.ParseBar(taskFrequency(task))
+			if err != nil || taskBar.String() != interval {
 				continue
 			}
 			if strings.TrimSpace(task.GetResult().GetDatasetId()) == "" {

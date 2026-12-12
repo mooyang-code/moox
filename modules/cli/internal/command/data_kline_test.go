@@ -182,28 +182,112 @@ func TestDataKlineResolvesDatasetByTagAndIntervalAcrossPages(t *testing.T) {
 			{
 				RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
 				Tasks: []*collectorpb.CollectionTask{
-					makeTestKlineTask("crypto", "t_swap", "合约 1m", "1m", "dataset_swap_1m", []string{"binance_swap"}, true),
+					makeTestKlineTask("crypto", "t_swap", "合约 1h", "1h", "dataset_swap_1h", []string{"binance_swap"}, true),
 				},
 				PageResult: &commonpb.PageResult{Page: 1, Size: 100, HasMore: true},
 			},
 			{
 				RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
 				Tasks: []*collectorpb.CollectionTask{
-					makeTestKlineTask("crypto", "t_spot", "现货 1m", "1m", "dataset_spot_1m", []string{"binance_spot"}, true),
+					makeTestKlineTask("crypto", "t_spot", "现货 1h", "1h", "dataset_spot_1h", []string{"binance_spot"}, true),
 				},
 				PageResult: &commonpb.PageResult{Page: 2, Size: 100, HasMore: false},
 			},
 		},
 	}
 	_, _, cmd := newTestDataKlineCommand(t, gw)
-	cmd.SetArgs([]string{"--space-id", "crypto", "--tag-id", "binance_spot", "--interval", "1M", "--symbol", "BTC-USDT"})
+	cmd.SetArgs([]string{"--space-id", "crypto", "--tag-id", "binance_spot", "--interval", "1H", "--symbol", "BTC-USDT"})
 	require.NoError(t, cmd.Execute())
 	require.Len(t, gw.taskReqs, 2)
 	assert.Equal(t, "crypto", gw.taskReqs[0].GetSpaceId())
 	assert.Equal(t, "kline", gw.taskReqs[0].GetDataType())
 	require.NotNil(t, gw.readReq)
-	assert.Equal(t, "dataset_spot_1m", gw.readReq.GetDatasetId())
-	assert.Equal(t, "1m", gw.readReq.GetSelectors()[0].GetFrequency())
+	assert.Equal(t, "dataset_spot_1h", gw.readReq.GetDatasetId())
+	assert.Equal(t, "1h", gw.readReq.GetSelectors()[0].GetFrequency())
+}
+
+func TestDataKlineCanonicalizesIntervalAndDistinguishesMonthFromMinute(t *testing.T) {
+	t.Run("dataset-id 下规整月线与偏移别名", func(t *testing.T) {
+		cases := []struct {
+			input string
+			want  string
+		}{
+			{input: "1M", want: "1mo"},
+			{input: "1m", want: "1m"},
+			{input: "4h@120m", want: "4h@2h"},
+			{input: "1h@0m", want: "1h"},
+			{input: "1H@15m", want: "1h@15m"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.input, func(t *testing.T) {
+				gw := &fakeKlineGateway{readRsp: &pb.ReadTimeSeriesRowsRsp{RetInfo: &pb.RetInfo{Code: pb.ErrorCode_SUCCESS}}}
+				_, _, cmd := newTestDataKlineCommand(t, gw)
+				cmd.SetArgs([]string{
+					"--space-id", "crypto",
+					"--dataset-id", "dataset_test",
+					"--symbol", "BTC-USDT",
+					"--interval", tc.input,
+				})
+				require.NoError(t, cmd.Execute())
+				require.NotNil(t, gw.readReq)
+				require.Len(t, gw.readReq.GetSelectors(), 1)
+				assert.Equal(t, tc.want, gw.readReq.GetSelectors()[0].GetFrequency())
+			})
+		}
+	})
+
+	t.Run("tag-id 下 1M 仅匹配月线而不误匹配 1m 任务", func(t *testing.T) {
+		gw := &fakeKlineGateway{
+			readRsp: &pb.ReadTimeSeriesRowsRsp{RetInfo: &pb.RetInfo{Code: pb.ErrorCode_SUCCESS}},
+			taskPages: []*collectorpb.GetTaskListRsp{{
+				RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+				Tasks: []*collectorpb.CollectionTask{
+					makeTestKlineTask("crypto", "t_spot_1m", "现货 1m", "1m", "dataset_spot_1m", []string{"binance_spot"}, true),
+					makeTestKlineTask("crypto", "t_spot_1mo", "现货月线", "1mo", "dataset_spot_1mo", []string{"binance_spot"}, true),
+				},
+			}},
+		}
+		_, _, cmd := newTestDataKlineCommand(t, gw)
+		cmd.SetArgs([]string{"--space-id", "crypto", "--tag-id", "binance_spot", "--interval", "1M", "--symbol", "BTC-USDT"})
+		require.NoError(t, cmd.Execute())
+		require.NotNil(t, gw.readReq)
+		assert.Equal(t, "dataset_spot_1mo", gw.readReq.GetDatasetId())
+		assert.Equal(t, "1mo", gw.readReq.GetSelectors()[0].GetFrequency())
+
+		// 若空间内仅有 1m 任务，传 1M 不得误匹配 1m。
+		gwOnlyMinute := &fakeKlineGateway{
+			taskPages: []*collectorpb.GetTaskListRsp{{
+				RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+				Tasks: []*collectorpb.CollectionTask{
+					makeTestKlineTask("crypto", "t_spot_1m", "现货 1m", "1m", "dataset_spot_1m", []string{"binance_spot"}, true),
+				},
+			}},
+		}
+		_, _, cmdOnlyMinute := newTestDataKlineCommand(t, gwOnlyMinute)
+		cmdOnlyMinute.SetArgs([]string{"--space-id", "crypto", "--tag-id", "binance_spot", "--interval", "1M", "--symbol", "BTC-USDT"})
+		err := cmdOnlyMinute.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "1mo")
+		assert.Nil(t, gwOnlyMinute.readReq)
+	})
+
+	t.Run("tag-id 下偏移别名匹配规范偏移任务", func(t *testing.T) {
+		gw := &fakeKlineGateway{
+			readRsp: &pb.ReadTimeSeriesRowsRsp{RetInfo: &pb.RetInfo{Code: pb.ErrorCode_SUCCESS}},
+			taskPages: []*collectorpb.GetTaskListRsp{{
+				RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+				Tasks: []*collectorpb.CollectionTask{
+					makeTestKlineTask("crypto", "t_spot_4h2h", "现货 4h@2h", "4h@2h", "dataset_spot_4h2h", []string{"binance_spot"}, true),
+				},
+			}},
+		}
+		_, _, cmd := newTestDataKlineCommand(t, gw)
+		cmd.SetArgs([]string{"--space-id", "crypto", "--tag-id", "binance_spot", "--interval", "4h@120m", "--symbol", "BTC-USDT"})
+		require.NoError(t, cmd.Execute())
+		require.NotNil(t, gw.readReq)
+		assert.Equal(t, "dataset_spot_4h2h", gw.readReq.GetDatasetId())
+		assert.Equal(t, "4h@2h", gw.readReq.GetSelectors()[0].GetFrequency())
+	})
 }
 
 func TestDataKlineResolveByTagHandlesDisambiguationAndErrors(t *testing.T) {
@@ -273,6 +357,9 @@ func TestDataKlineValidatesRequiredFlagsAndRange(t *testing.T) {
 		{name: "dataset-id 和 tag-id 都未传", args: []string{"--space-id", "crypto", "--symbol", "BTC-USDT"}, want: "--dataset-id 或 --tag-id"},
 		{name: "dataset-id 和 tag-id 同时传", args: []string{"--space-id", "crypto", "--dataset-id", "d1", "--tag-id", "t1", "--symbol", "BTC-USDT"}, want: "不能同时指定"},
 		{name: "空 interval", args: []string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--interval", " "}, want: "--interval"},
+		{name: "非法大写偏移单位", args: []string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--interval", "1h@15M"}, want: "--interval"},
+		{name: "非法周期", args: []string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--interval", "7m"}, want: "--interval"},
+		{name: "日线不支持偏移", args: []string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--interval", "1d@15m"}, want: "--interval"},
 		{name: "limit 为 0", args: []string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--limit", "0"}, want: "1..1000"},
 		{name: "limit 超上限", args: []string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--limit", "1001"}, want: "1..1000"},
 		{name: "timeout 为 0", args: []string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--timeout", "0s"}, want: "--timeout"},
@@ -323,8 +410,9 @@ func TestDataKlineWritesAtomic0600Output(t *testing.T) {
 	gw := &fakeKlineGateway{readRsp: &pb.ReadTimeSeriesRowsRsp{RetInfo: &pb.RetInfo{Code: pb.ErrorCode_SUCCESS}}}
 	stdout, _, cmd := newTestDataKlineCommand(t, gw)
 	output := filepath.Join(t.TempDir(), "rows.json")
-	cmd.SetArgs([]string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--interval", " 1M ", "--output", output})
+	cmd.SetArgs([]string{"--space-id", "crypto", "--dataset-id", "d1", "--symbol", "BTC-USDT", "--interval", " 1H ", "--output", output})
 	require.NoError(t, cmd.Execute())
+	assert.Equal(t, "1h", gw.readReq.GetSelectors()[0].GetFrequency())
 	assert.Empty(t, stdout.String())
 	info, err := os.Stat(output)
 	require.NoError(t, err)

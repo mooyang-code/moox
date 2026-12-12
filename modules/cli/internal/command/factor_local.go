@@ -97,7 +97,7 @@ func newFactorLocalEvalCommand() *cobra.Command {
 	cmd.Flags().StringVar(&library, "library", "", "YAML 因子库文件（必填）")
 	cmd.Flags().StringArrayVar(&factorIDs, "factor-id", nil, "要试算的因子 ID（可重复或逗号分隔，必填）")
 	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV（data_time、可选 subject_id 与 series_tag、各输入列，必填）")
-	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，如 1m、5m、15m、30m、45m、1h、4h、1d，必填）")
+	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d，必填）")
 	cmd.Flags().StringArrayVar(&params, "param", nil, "参数取值 因子ID.参数名=值（可重复或逗号分隔）")
 	cmd.Flags().IntVar(&workers, "workers", 4, "本地计算并行度")
 	cmd.Flags().BoolVar(&observedGrid, "observed-grid", false, "按输入 CSV 实际出现的交易时刻建网格（适用于含周末/休市跳空的股票序列）")
