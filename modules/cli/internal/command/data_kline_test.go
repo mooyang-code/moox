@@ -81,6 +81,25 @@ func makeTestKlineTask(spaceID, taskID, name, freq, datasetID string, tags []str
 	}
 }
 
+// makeTestResampleTask 按 Collector 实际返回的合成任务结构构造：data_type 为 kline_resample，周期在 target_frequency。
+func makeTestResampleTask(spaceID, taskID, name, sourceTaskID, targetFreq, datasetID string, tags []string, enabled bool) *collectorpb.CollectionTask {
+	params, err := structpb.NewStruct(map[string]any{"source_task_id": sourceTaskID, "target_frequency": targetFreq})
+	if err != nil {
+		panic(err)
+	}
+	en := enabled
+	return &collectorpb.CollectionTask{
+		SpaceId:       spaceID,
+		TaskId:        taskID,
+		TaskName:      name,
+		DataType:      "kline_resample",
+		TagIds:        tags,
+		CollectParams: params,
+		Enabled:       &en,
+		Result:        &collectorpb.TaskResult{DatasetId: datasetID},
+	}
+}
+
 func newTestDataKlineCommand(t *testing.T, gw *fakeKlineGateway) (*bytes.Buffer, *bytes.Buffer, *cobra.Command) {
 	t.Helper()
 	cmd := newDataKlineGetCmd(dataKlineDeps{
@@ -200,7 +219,7 @@ func TestDataKlineResolvesDatasetByTagAndIntervalAcrossPages(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	require.Len(t, gw.taskReqs, 2)
 	assert.Equal(t, "crypto", gw.taskReqs[0].GetSpaceId())
-	assert.Equal(t, "kline", gw.taskReqs[0].GetDataType())
+	assert.Empty(t, gw.taskReqs[0].GetDataType(), "直采与合成任务都要查，不能按 data_type 过滤")
 	require.NotNil(t, gw.readReq)
 	assert.Equal(t, "dataset_spot_1h", gw.readReq.GetDatasetId())
 	assert.Equal(t, "1h", gw.readReq.GetSelectors()[0].GetFrequency())
@@ -271,13 +290,14 @@ func TestDataKlineCanonicalizesIntervalAndDistinguishesMonthFromMinute(t *testin
 		assert.Nil(t, gwOnlyMinute.readReq)
 	})
 
-	t.Run("tag-id 下偏移别名匹配规范偏移任务", func(t *testing.T) {
+	t.Run("tag-id 下偏移别名匹配规范偏移的合成任务", func(t *testing.T) {
 		gw := &fakeKlineGateway{
 			readRsp: &pb.ReadTimeSeriesRowsRsp{RetInfo: &pb.RetInfo{Code: pb.ErrorCode_SUCCESS}},
 			taskPages: []*collectorpb.GetTaskListRsp{{
 				RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
 				Tasks: []*collectorpb.CollectionTask{
-					makeTestKlineTask("crypto", "t_spot_4h2h", "现货 4h@2h", "4h@2h", "dataset_spot_4h2h", []string{"binance_spot"}, true),
+					makeTestKlineTask("crypto", "t_spot_1h", "现货 1h", "1h", "dataset_spot_1h", []string{"binance_spot"}, true),
+					makeTestResampleTask("crypto", "t_spot_4h2h", "现货 4h@2h", "t_spot_1h", "4h@2h", "dataset_spot_4h2h", []string{"binance_spot"}, true),
 				},
 			}},
 		}
@@ -288,6 +308,37 @@ func TestDataKlineCanonicalizesIntervalAndDistinguishesMonthFromMinute(t *testin
 		assert.Equal(t, "dataset_spot_4h2h", gw.readReq.GetDatasetId())
 		assert.Equal(t, "4h@2h", gw.readReq.GetSelectors()[0].GetFrequency())
 	})
+}
+
+func TestDataKlineResolveByTagMatchesResampleTargetFrequency(t *testing.T) {
+	tasks := []*collectorpb.CollectionTask{
+		makeTestKlineTask("crypto", "t_swap_1h", "合约 1h", "1h", "dataset_swap_1h", []string{"binance_swap"}, true),
+		makeTestResampleTask("crypto", "t_swap_1h15", "合约 1h@15m", "t_swap_1m", "1h@15m", "dataset_swap_1h15", []string{"binance_swap"}, true),
+	}
+	cases := []struct {
+		interval    string
+		wantDataset string
+	}{
+		{interval: "1h@15m", wantDataset: "dataset_swap_1h15"},
+		{interval: "1h", wantDataset: "dataset_swap_1h"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.interval, func(t *testing.T) {
+			gw := &fakeKlineGateway{
+				readRsp: &pb.ReadTimeSeriesRowsRsp{RetInfo: &pb.RetInfo{Code: pb.ErrorCode_SUCCESS}},
+				taskPages: []*collectorpb.GetTaskListRsp{{
+					RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+					Tasks:   tasks,
+				}},
+			}
+			_, _, cmd := newTestDataKlineCommand(t, gw)
+			cmd.SetArgs([]string{"--space-id", "crypto", "--tag-id", "binance_swap", "--interval", tc.interval, "--symbol", "BTC-USDT"})
+			require.NoError(t, cmd.Execute())
+			require.NotNil(t, gw.readReq)
+			assert.Equal(t, tc.wantDataset, gw.readReq.GetDatasetId())
+			assert.Equal(t, tc.interval, gw.readReq.GetSelectors()[0].GetFrequency())
+		})
+	}
 }
 
 func TestDataKlineResolveByTagHandlesDisambiguationAndErrors(t *testing.T) {

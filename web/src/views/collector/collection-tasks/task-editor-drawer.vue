@@ -311,7 +311,7 @@ import { getDataset } from "@/api/storage/metadata";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { useUserInfoStore } from "@/store/modules/user-info";
 import { createSubmitScope, type Submission } from "@/utils/submit-scope";
-import { barSeconds, formatBar, normalizeFrequency, parseBar } from "@/utils/frequency";
+import { formatBar, normalizeFrequency, parseBar } from "@/utils/frequency";
 import { tagMarketType, tagSource } from "@/views/data/shared/catalog-attributes";
 import {
   availableExtraFieldIds,
@@ -474,12 +474,9 @@ function selectFrequencyHint(item: string) {
     frequencyValue.value = item;
     return;
   }
+  // 推荐项是完整的目标周期：没有偏移就是 0，不能沿用之前填的偏移（否则会拼出 30m@45m 这类非法周期）。
   frequencyValue.value = parsed.base;
-  if (parsed.offsetMinutes > 0) {
-    offsetMinutes.value = parsed.offsetMinutes;
-  } else if (barSeconds(parsed.base) >= 86_400 || barSeconds(parsed.base) < 60) {
-    offsetMinutes.value = 0;
-  }
+  offsetMinutes.value = parsed.offsetMinutes;
 }
 
 const rules = {
