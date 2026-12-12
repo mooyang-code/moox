@@ -44,6 +44,15 @@ func (c *Catalog) PrepareTarget(ctx context.Context, task domain.CollectionTask,
 	if params == nil {
 		return errors.New("resample params are required")
 	}
+	ids := taskresult.PersistedResultIDs(task.TaskID, task.ResultDatasetID)
+	targetDatasetID := ids.DatasetID
+	if err := ValidateTaskParamsForSource(source, params, targetDatasetID); err != nil {
+		return err
+	}
+	sourceFreq, err := ParseFixedFrequency(params.SourceFrequency)
+	if err != nil {
+		return err
+	}
 	targetFreq, err := ParseFixedFrequency(params.TargetFrequency)
 	if err != nil {
 		return err
@@ -56,13 +65,11 @@ func (c *Catalog) PrepareTarget(ctx context.Context, task domain.CollectionTask,
 	if err != nil {
 		return err
 	}
-	ids := taskresult.PersistedResultIDs(task.TaskID, task.ResultDatasetID)
-	targetDatasetID := ids.DatasetID
 	// 目标数据集的血缘属性：建数据集时写入，已有的目标逐项比对，不一致按血缘冲突拒绝。
 	attrs := map[string]string{
 		"owner_module": "collector", "managed_by": "collector", "collector_task_id": task.TaskID,
 		"storage_model": "wide_common_metrics", "dataset_role": "kline_resample_result",
-		"source_dataset_id": params.SourceDatasetID, "source_freq": params.SourceFrequency,
+		"source_dataset_id": params.SourceDatasetID, "source_freq": sourceFreq.Storage,
 		"source_series_tag": params.SourceSeriesTag, "target_freq": targetFreq.Storage,
 	}
 	// 交易时段数据集透传源数据集的 calendar 属性，避免下游策略因缺省回退到 crypto_24x7 日历。
@@ -94,7 +101,7 @@ func (c *Catalog) PrepareTarget(ctx context.Context, task domain.CollectionTask,
 	if target.GetRetInfo() == nil {
 		return errors.New("get target Dataset: empty ret_info")
 	}
-	columns := targetDatasetColumns(rules)
+	columns := targetDatasetColumns(rules, source.ColumnAttributes)
 	if taskresult.IsDatasetNotFound(target.GetRetInfo().GetCode()) {
 		// 数据集连同列在一次调用里建好，建好即可写入。
 		created, createErr := c.Metadata.UpsertDataset(ctx, &storagepb.UpsertDatasetReq{Dataset: &storagepb.Dataset{
@@ -144,9 +151,16 @@ func (c *Catalog) PrepareTarget(ctx context.Context, task domain.CollectionTask,
 	return compensate(err)
 }
 
-// targetDatasetColumns 按解析出的列规则生成目标数据集的列定义。
-// 显示名与分组按字段名取自采集结果的基础字段（taskresult.KlineOutputFields），合成任务不另起名字。
-func targetDatasetColumns(rules []FieldRule) []*storagepb.DatasetColumn {
+// targetDatasetColumns 按解析出的列规则生成目标数据集的列定义，并复制源列的扩展属性（如 funding_rate 的 fill=zero）。
+// 显示名与分组按字段名取自采集结果字段表（taskresult.KlineOutputField），合成任务不另起名字。
+func targetDatasetColumns(rules []FieldRule, sourceColumnAttrs map[string]map[string]string) []*storagepb.DatasetColumn {
+	normalizedAttrs := make(map[string]map[string]string, len(sourceColumnAttrs))
+	for name, attrs := range sourceColumnAttrs {
+		key := strings.ToLower(strings.TrimSpace(name))
+		if key != "" && len(attrs) > 0 {
+			normalizedAttrs[key] = attrs
+		}
+	}
 	columns := make([]*storagepb.DatasetColumn, 0, len(rules))
 	for _, rule := range rules {
 		spec, ok := taskresult.KlineOutputField(rule.Name)
@@ -158,9 +172,16 @@ func targetDatasetColumns(rules []FieldRule) []*storagepb.DatasetColumn {
 			displayName = spec.DisplayName
 			group = spec.Group
 		}
+		var colAttrs map[string]string
+		if srcAttrs := normalizedAttrs[rule.Name]; len(srcAttrs) > 0 {
+			colAttrs = make(map[string]string, len(srcAttrs))
+			for k, v := range srcAttrs {
+				colAttrs[k] = v
+			}
+		}
 		columns = append(columns, &storagepb.DatasetColumn{
 			ColumnName: rule.Name, ValueType: valueType, DisplayName: displayName, Group: group,
-			Required: !rule.Nullable, Status: "active",
+			Required: !rule.Nullable, Status: "active", Attributes: colAttrs,
 		})
 	}
 	return columns
@@ -284,11 +305,11 @@ func validateTargetDataset(dataset *storagepb.Dataset, dataSourceID string, want
 			return fmt.Errorf("target Dataset immutable lineage attribute %s does not match task", key)
 		}
 	}
-	wantedFrequency, err := frequencypkg.Normalize(frequency)
+	wantedBar, err := frequencypkg.ParseBar(frequency)
 	if err != nil {
 		return fmt.Errorf("target Dataset frequency %q is invalid: %w", frequency, err)
 	}
-	if dataset.GetFrequency() != wantedFrequency {
+	if dataset.GetFrequency() != wantedBar.String() {
 		return fmt.Errorf("target Dataset freq is %q, not %s", dataset.GetFrequency(), frequency)
 	}
 	return nil

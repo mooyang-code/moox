@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 )
 
@@ -22,6 +23,7 @@ const (
 	fieldQuoteVolume = "quote_volume"
 	fieldTradeNum    = "trade_num"
 	fieldAmount      = "amount"
+	fieldFundingRate = domain.FieldFundingRate
 )
 
 // sourceFields 按列规则表返回需要从源数据集读取的列名。

@@ -21,7 +21,8 @@ const (
 	ReduceSumInt        ReduceOp = "sum_int"
 )
 
-// FieldRule 描述一个标准可重采样列的契约：列名、值类型、归约算子、是否源数据集必选、是否允许源行为空、是否非负。
+// FieldRule 描述一个标准可重采样列的契约：列名、值类型、归约算子、是否源数据集必选、是否允许源行为空、是否非负，
+// 以及在偏移目标上是否按同序号整点桶平移窗口取源行。
 type FieldRule struct {
 	Name        string
 	ValueType   storagepb.FieldValueType
@@ -29,6 +30,9 @@ type FieldRule struct {
 	Required    bool
 	Nullable    bool
 	NonNegative bool
+	// AlignEpochBucket 为真表示按同序号整点桶平移窗口 [bucket.Start - Δ, bucket.End - Δ) 取源行（Δ = 目标偏移 - 源偏移）；
+	// 窗口中缺任意一根源行（包括无更早行与确认缺失 SourceAbsence）时该列输出 NULL，其余列照常聚合。
+	AlignEpochBucket bool
 }
 
 // FieldValue 是重采样中一列的标量值（浮点、整数或 NULL）。
@@ -41,7 +45,7 @@ type FieldValue struct {
 // StandardFieldRules 是重采样支持的标准列归约规则表（按稳定顺序输出）。
 // 可选列一律允许源行缺值：数据集有这一列不代表每个市场的行都写它（默认建的 K 线数据集带 quote_volume、trade_num，
 // 但股票行只写 amount），缺值时该列合成为 NULL，不影响其余列。
-// 后续扩充新的可聚合标准列（如 open_interest: Last）只需在此表新增一行并在 taskresult.KlineOutputFields 登记显示元信息。
+// 后续扩充新的可聚合标准列（如 open_interest: Last）只需在此表新增一行并在 taskresult.KlineOutputField 登记显示元信息。
 var StandardFieldRules = []FieldRule{
 	{Name: fieldOpen, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceFirst, Required: true},
 	{Name: fieldHigh, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceMax, Required: true},
@@ -51,6 +55,7 @@ var StandardFieldRules = []FieldRule{
 	{Name: fieldQuoteVolume, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceSumAllPresent, Nullable: true, NonNegative: true},
 	{Name: fieldTradeNum, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_INT, Op: ReduceSumInt, Nullable: true, NonNegative: true},
 	{Name: fieldAmount, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceSumAllPresent, Nullable: true, NonNegative: true},
+	{Name: fieldFundingRate, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceSumAllPresent, Nullable: true, AlignEpochBucket: true},
 }
 
 // StandardFieldRule 按列名查找标准归约规则（大小写不敏感）。

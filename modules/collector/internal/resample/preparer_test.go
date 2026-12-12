@@ -113,3 +113,70 @@ func TestPreparerSkipsReadyTasksAndPreparesNonReadyTasks(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.PrepareStateReady, stored.PrepareState)
 }
+
+// Preparer.RunOnce 必须调用 ValidateTaskParamsForSource：
+// 离线种子或非法参数（如 session 市场带偏移、偏移不是源周期倍数、或请求源不存在的列）必须标记 error 且不创建目标数据集。
+func TestPreparerValidatesTaskParamsForSourceBeforeCreatingTarget(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name      string
+		spaceID   string
+		params    string
+		source    storagesource.DatasetInfo
+		wantError string
+	}{
+		{
+			name:    "session market rejects minute offset",
+			spaceID: "stockcn",
+			params:  `{"source_dataset_id":"dataset_src","source_frequency":"15m","source_series_tag":"default","target_frequency":"1h@15m"}`,
+			source: storagesource.DatasetInfo{
+				DataSourceID: "eastmoney", Alignment: "session", Attributes: map[string]string{"calendar": "cn_stock"},
+				ColumnTypes: stockColumnTypes(), SubjectTags: []string{"cn_hs300"},
+			},
+			wantError: "交易时段市场不支持分钟偏移",
+		},
+		{
+			name:    "offset not multiple of source period",
+			spaceID: "crypto",
+			params:  `{"source_dataset_id":"dataset_src","source_frequency":"30m","source_series_tag":"venue:binance","target_frequency":"1h@15m"}`,
+			source: storagesource.DatasetInfo{
+				DataSourceID: "binance", Alignment: "epoch_utc",
+				ColumnTypes: cryptoColumnTypes(), SubjectTags: []string{"binance_swap"},
+			},
+			wantError: "偏移 15 分不是源周期 30m 的整数倍",
+		},
+		{
+			name:    "requested funding_rate missing from source dataset",
+			spaceID: "crypto",
+			params:  `{"source_dataset_id":"dataset_src","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1h@15m","output_fields":["open","high","low","close","volume","funding_rate"]}`,
+			source: storagesource.DatasetInfo{
+				DataSourceID: "binance", Alignment: "epoch_utc",
+				ColumnTypes: cryptoColumnTypes(), SubjectTags: []string{"binance_swap"},
+			},
+			wantError: "funding_rate",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := openState(t)
+			metadata := newCatalogMetadataFake("")
+			view := &countingViewState{inner: catalogViewStateFake{metadata: metadata}}
+			source := &countingSubjectSource{info: tc.source, subjects: []domain.Subject{{SubjectID: "BTC-USDT", Status: "active"}}}
+			preparer := &Preparer{Tasks: mgr.Tasks(), Source: source, Catalog: &Catalog{Metadata: metadata, View: view}}
+
+			ids := taskresult.ResultIDs("bad-task")
+			require.NoError(t, mgr.Tasks().Create(ctx, domain.CollectionTask{
+				SpaceID: tc.spaceID, TaskID: "bad-task", TaskName: "bad-task", DataType: "kline_resample",
+				CollectParams: tc.params, Enabled: true, PrepareState: domain.PrepareStatePending, ResultDatasetID: ids.DatasetID,
+			}))
+
+			require.NoError(t, preparer.RunOnce(ctx))
+			stored, err := mgr.Tasks().GetByTaskID(ctx, tc.spaceID, "bad-task")
+			require.NoError(t, err)
+			require.Equal(t, domain.PrepareStateError, stored.PrepareState)
+			require.Contains(t, stored.LastError, tc.wantError)
+			require.Empty(t, metadata.datasets, "校验失败时不得创建目标数据集")
+		})
+	}
+}

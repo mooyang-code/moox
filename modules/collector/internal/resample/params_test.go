@@ -5,6 +5,8 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,11 +23,19 @@ func TestValidateTaskParamsAcceptsTaskOwnedTargetWithoutFrequencySuffix(t *testi
 	require.NoError(t, ValidateTaskParamsForSource(sourceInfoForSpace("crypto"), parseResampleParams(t, "1h", "4h", ""), "dataset_target"))
 }
 
-// 归约规则表之外的字段（如资金费率）只有输出字段显式要这一列时才拒绝，源数据集带这一列不影响。
+// 归约规则表之外的字段（如 basis）和源数据集不含的可选列（如不含 funding_rate 时的 funding_rate）只有显式选择时才拒绝；
+// 源数据集含 funding_rate 列时允许选择 funding_rate。
 func TestValidateTaskParamsRejectsNonReducibleField(t *testing.T) {
 	require.NoError(t, ValidateTaskParamsForSource(sourceInfoForSpace("crypto"), parseResampleParams(t, "1h", "4h", `,"output_fields":["close"]`), "dataset_target"))
 	err := ValidateTaskParamsForSource(sourceInfoForSpace("crypto"), parseResampleParams(t, "1h", "4h", `,"output_fields":["close","funding_rate"]`), "dataset_target")
 	require.ErrorContains(t, err, "funding_rate")
+
+	withFunding := sourceInfoForSpace("crypto")
+	withFunding.ColumnTypes["funding_rate"] = storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE
+	require.NoError(t, ValidateTaskParamsForSource(withFunding, parseResampleParams(t, "15m", "1h@15m", `,"output_fields":["open","high","low","close","volume","funding_rate"]`), "dataset_target"))
+
+	err = ValidateTaskParamsForSource(withFunding, parseResampleParams(t, "1h", "4h", `,"output_fields":["close","basis"]`), "dataset_target")
+	require.ErrorContains(t, err, "basis")
 }
 
 func TestValidateTaskParamsRejectsInvalidPairAndIdentity(t *testing.T) {
@@ -40,9 +50,12 @@ func TestValidateTaskParamsRejectsInvalidPairAndIdentity(t *testing.T) {
 		{name: "same dataset", source: "1h", target: "4h", targetID: "dataset_same", overrides: `,"source_dataset_id":"dataset_same"`, want: "must differ"},
 		{name: "missing series", source: "1h", target: "4h", targetID: "dataset_target", overrides: `,"source_series_tag":""`, want: "source_series_tag"},
 		{name: "calendar target", source: "1h", target: "1w", targetID: "dataset_target", want: "cannot be resampled"},
-		{name: "target not larger", source: "1h", target: "1h", targetID: "dataset_target", want: "greater"},
+		{name: "target not larger", source: "1h", target: "1h", targetID: "dataset_target", want: "必须大于"},
 		{name: "bad dataset id", source: "1h", target: "4h", targetID: "target", want: "dataset_"},
-		{name: "not a multiple", source: "30m", target: "45m", targetID: "dataset_target", want: "whole multiple"},
+		{name: "not a multiple", source: "30m", target: "45m", targetID: "dataset_target", want: "整数倍"},
+		{name: "offset not multiple of source", source: "30m", target: "1h@15m", targetID: "dataset_target", want: "偏移 15 分不是源周期 30m 的整数倍"},
+		{name: "hour source to offset 4h", source: "1h", target: "4h@15m", targetID: "dataset_target", want: "偏移 15 分不是源周期 1h 的整数倍"},
+		{name: "offset source to zero offset target", source: "1h@15m", target: "4h", targetID: "dataset_target", want: "整数倍"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -99,4 +112,24 @@ func TestValidateTaskParamsRejectsUnsupportedOutputFields(t *testing.T) {
 	require.ErrorContains(t, ValidateTaskParamsForSource(stockSrc, parseResampleParams(t, "1m", "5m", `,"output_fields":["close","trade_num"]`), "dataset_target"), "trade_num")
 	require.ErrorContains(t, ValidateTaskParamsForSource(ohlcvSrc, parseResampleParams(t, "1m", "5m", `,"output_fields":["close","amount"]`), "dataset_target"), "amount")
 	require.ErrorContains(t, ValidateTaskParamsForSource(cryptoSrc, parseResampleParams(t, "1m", "5m", `,"output_fields":["close","unknown_col"]`), "dataset_target"), "unknown_col")
+}
+
+func TestValidateTaskParamsOffsetAcceptanceAndRejection(t *testing.T) {
+	cryptoSrc := sourceInfoForSpace("crypto")
+	for _, pair := range [][2]string{
+		{"5m", "1h@15m"},
+		{"15m", "1h@15m"},
+		{"15m", "1H@15m"},
+		{"15m", "4h@120m"},
+		{"1h@15m", "4h@15m"},
+		{"1h@15m", "4h@75m"},
+	} {
+		require.NoError(t, ValidateTaskParamsForSource(cryptoSrc, parseResampleParams(t, pair[0], pair[1], ""), "dataset_target"), "%s -> %s", pair[0], pair[1])
+	}
+
+	// session（A 股等）市场不支持分钟偏移，直接拒绝。
+	stockSrc := sourceInfoForSpace("stockcn")
+	err := ValidateTaskParamsForSource(stockSrc, parseResampleParams(t, "15m", "1h@15m", ""), "dataset_target")
+	require.ErrorIs(t, err, barclock.ErrOffsetNotSupported)
+	require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
 }

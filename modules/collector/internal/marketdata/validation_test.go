@@ -57,6 +57,14 @@ func TestParseFrequencyDistinguishesMinuteAndCalendarMonth(t *testing.T) {
 	require.Equal(t, time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC), month.BarEnd(start))
 }
 
+func TestParseFrequencyRejectsOffsetFrequenciesWithDirectHint(t *testing.T) {
+	for _, raw := range []string{"1h@15m", "1H@15m", "1h@0m", "4h@2h"} {
+		_, err := ParseFrequency(raw)
+		require.ErrorIs(t, err, ErrOffsetKlineDirectOnly, raw)
+		require.ErrorContains(t, err, "偏移 K 线只能由合成产出，请先建直采任务，再建合成任务")
+	}
+}
+
 func TestValidateNormalizedKlineAcceptsCryptoHourBar(t *testing.T) {
 	start := time.Date(2026, 8, 29, 1, 0, 0, 0, time.UTC)
 	kline := NormalizedKline{

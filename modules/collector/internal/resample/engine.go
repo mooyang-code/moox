@@ -72,7 +72,11 @@ func NewTaskForSource(task domain.CollectionTask, sourceInfo storagesource.Datas
 	if err != nil {
 		return nil, err
 	}
-	clock, err := market.Clock(target.Duration)
+	targetBar, err := target.Bar()
+	if err != nil {
+		return nil, err
+	}
+	clock, err := barclock.ClockForBar(sourceInfo.Alignment, sourceInfo.Attributes["calendar"], targetBar)
 	if err != nil {
 		return nil, err
 	}
@@ -307,13 +311,17 @@ func (e *Engine) compute(ctx context.Context, task *Task, bucket barclock.Bucket
 	if len(expected) == 0 {
 		return nil, nil, fmt.Errorf("bucket %s has no source bars", bucket.Key.Format(time.RFC3339))
 	}
-	rows, decodeErrs, err := e.readSource(ctx, task, expected, subjects, warnEmpty)
+	readTimes := expected
+	if delta := task.Spec.ShiftDelta(); delta > 0 {
+		readTimes = unionSortedTimes(expected, shiftedWindowTimes(bucket, task.Source.Duration, delta))
+	}
+	rows, decodeErrs, err := e.readSource(ctx, task, readTimes, subjects, warnEmpty)
 	if err != nil {
 		return nil, nil, err
 	}
 	pending := make([]string, 0)
 	for _, subject := range subjects {
-		if len(rows[subject]) != len(expected) {
+		if !hasAllTimes(rows[subject], expected) {
 			pending = append(pending, subject)
 		}
 	}
@@ -360,6 +368,42 @@ func withoutTimes(expected, skip []time.Time) []time.Time {
 			out = append(out, at)
 		}
 	}
+	return out
+}
+
+// hasAllTimes 逐个核对 bars 是否覆盖主窗口全部应有时刻，不依赖条数比较（读并集时 bars 可能包含平移窗口的额外行）。
+func hasAllTimes(bars []SourceBar, expected []time.Time) bool {
+	if len(bars) < len(expected) {
+		return false
+	}
+	present := make(map[int64]struct{}, len(bars))
+	for i := range bars {
+		present[bars[i].DataTime.UTC().UnixNano()] = struct{}{}
+	}
+	for _, at := range expected {
+		if _, ok := present[at.UTC().UnixNano()]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// unionSortedTimes 合并两组时刻（转 UTC、升序、按时间戳去重），供主窗口与平移窗口一次合并读取。
+func unionSortedTimes(a, b []time.Time) []time.Time {
+	seen := make(map[int64]struct{}, len(a)+len(b))
+	out := make([]time.Time, 0, len(a)+len(b))
+	for _, group := range [][]time.Time{a, b} {
+		for _, at := range group {
+			u := at.UTC()
+			ts := u.UnixNano()
+			if _, ok := seen[ts]; ok {
+				continue
+			}
+			seen[ts] = struct{}{}
+			out = append(out, u)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
 	return out
 }
 
