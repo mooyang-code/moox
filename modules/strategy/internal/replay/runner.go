@@ -953,7 +953,7 @@ func evaluateBar(ctx context.Context, program *dsl.Program, resolved input.Resol
 		frameRows := frame.Markets[reader.market].Rows
 		// 附加来源按 as-of 取这根主帧应读的那一根；同一标的有多个序列的来源行不可信，按缺数处理。
 		for _, name := range sortedNames(segments[reader.market].sources) {
-			period, _, err := resolved.Sources[name].Period(bar.BarEnd)
+			period, err := resolved.Sources[name].Period(bar.BarEnd)
 			if err != nil {
 				return engine.Decision{}, engine.Frame{}, err
 			}

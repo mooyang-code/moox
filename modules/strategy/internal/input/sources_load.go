@@ -27,7 +27,7 @@ func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resol
 			continue
 		}
 		source := resolved.Sources[name]
-		period, _, err := source.Period(barEnd)
+		period, err := source.Period(barEnd)
 		if err != nil {
 			return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("来源 %s 的周期无法换算：%v", name, err)}
 		}

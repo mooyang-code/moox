@@ -29,7 +29,7 @@ type SourceBinding struct {
 	Tasks map[string]TaskBinding `json:"tasks"`
 	// Columns 是被引用的来源列（不带来源前缀）及其来源。
 	Columns map[string]ColumnBinding `json:"columns"`
-	// Factors 是来源列所属的因子成员及其契约：只在汇合 bar（主帧收盘时刻等于来源收盘时刻）上按来源的就绪事件核对。
+	// Factors 是来源列所属的因子成员及其契约：在要等该来源汇合的主帧（来源收盘时刻落在 (上一根主帧收盘, 本根主帧收盘] 内）上按来源的就绪事件核对。
 	Factors map[string]string `json:"factors,omitempty"`
 	// ViewColumns 是来源各 View 共有的列（排序，不带来源前缀）。
 	ViewColumns []string `json:"view_columns"`
@@ -44,13 +44,9 @@ func (s SourceBinding) ReadinessBinding() readiness.Binding {
 	return readiness.Binding{Factors: factors}
 }
 
-// Period 返回主帧收盘于 barEnd 的这一根应读的来源 bar（收盘时刻不晚于 barEnd 的最新一根），以及两者收盘时刻是否相同（汇合 bar）。
-func (s SourceBinding) Period(barEnd time.Time) (period.PeriodBoundaries, bool, error) {
-	boundary, err := period.ClosedPeriod(s.Calendar, s.Bar, barEnd)
-	if err != nil {
-		return period.PeriodBoundaries{}, false, err
-	}
-	return boundary, boundary.BarEnd.Equal(barEnd), nil
+// Period 返回主帧收盘于 barEnd 的这一根应读的来源 bar（收盘时刻不晚于 barEnd 的最新一根）。
+func (s SourceBinding) Period(barEnd time.Time) (period.PeriodBoundaries, error) {
+	return period.ClosedPeriod(s.Calendar, s.Bar, barEnd)
 }
 
 // HasSources 报告实例绑定了附加来源。
@@ -101,7 +97,7 @@ func (r Resolved) ExpectedSources(barEnd time.Time) ([]string, error) {
 	var expected []string
 	for _, name := range r.SourceNames() {
 		source := r.Sources[name]
-		boundary, _, err := source.Period(mainBoundary.BarEnd)
+		boundary, err := source.Period(mainBoundary.BarEnd)
 		if err != nil {
 			return nil, err
 		}

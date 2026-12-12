@@ -26,10 +26,12 @@ import (
 )
 
 func TestCheckSourceRetentionRejectsRangeOlderThanRetainedSource(t *testing.T) {
+	ctx := context.Background()
+	svc := &Service{}
 	now := time.Date(2026, 8, 29, 12, 0, 0, 0, time.UTC)
-	require.ErrorContains(t, checkSourceRetention(storagesource.DatasetInfo{Retention: "1h"}, now.Add(-2*time.Hour), now), "older than source Dataset retention")
-	require.NoError(t, checkSourceRetention(storagesource.DatasetInfo{Retention: "24h"}, now.Add(-3*time.Hour), now))
-	require.NoError(t, checkSourceRetention(storagesource.DatasetInfo{Retention: "forever"}, now.Add(-1000*time.Hour), now))
+	require.ErrorContains(t, svc.checkSourceRetention(ctx, "crypto", "ds_src", storagesource.DatasetInfo{Retention: "1h"}, now.Add(-2*time.Hour), now), "older than source Dataset retention")
+	require.NoError(t, svc.checkSourceRetention(ctx, "crypto", "ds_src", storagesource.DatasetInfo{Retention: "24h"}, now.Add(-3*time.Hour), now))
+	require.NoError(t, svc.checkSourceRetention(ctx, "crypto", "ds_src", storagesource.DatasetInfo{Retention: "forever"}, now.Add(-1000*time.Hour), now))
 }
 
 type validationDatasetSource map[string]storagesource.DatasetInfo

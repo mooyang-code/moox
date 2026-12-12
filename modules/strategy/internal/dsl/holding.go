@@ -218,7 +218,11 @@ func validateAnchorAlignment(s *Strategy) error {
 	if !s.MarketDeclared && bar.Offset == 0 {
 		return nil
 	}
-	for _, rule := range s.Rules {
+	return validateRuleAnchorAlignment(s.Rules, bar)
+}
+
+func validateRuleAnchorAlignment(rules []Rule, bar frequencypkg.Bar) error {
+	for _, rule := range rules {
 		if rule.Holding == nil || rule.Holding.Anchor == "" {
 			continue
 		}

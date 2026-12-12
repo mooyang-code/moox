@@ -222,9 +222,14 @@ func (b *Backfiller) SubmitFundingFixes(ctx context.Context, spaceID string, fix
 			continue
 		}
 		sort.Strings(subjects)
+		subjectID := ""
+		if len(subjects) == 1 {
+			subjectID = subjects[0]
+		}
 		jobID, chunks, submitErr := b.Submit(ctx, JobRequest{
 			SpaceID:   spaceID,
 			DatasetID: group.datasetID,
+			SubjectID: subjectID,
 			Subjects:  subjects,
 			From:      group.barStart,
 			To:        group.barEnd,
