@@ -22,7 +22,7 @@
 
 支持两种定位数据集的方式（二选一）：
 1. **传 `--dataset-id`**：已知结果数据集 ID 时直接读主库。
-2. **传 `--tag-id` 与 `--interval`**：按空间、标签与周期现查 Collector 的 K 线任务，直采任务按 `frequency` 匹配，合成任务按 `target_frequency` 匹配。带分钟偏移的周期（如 `--interval 1h@15m`）只能由合成任务产出，同样可以按标签查。若同标签同周期存在多条任务且无法唯一区分，命令会列出候选数据集 ID，改传 `--dataset-id` 即可。
+2. **传 `--tag-id` 与 `--interval`**：按空间、标签与周期现查 Collector 的 K 线任务，直采任务按 `frequency` 匹配，合成任务按 `target_frequency` 匹配。带偏移的周期（如 `--interval 1h@15m`）只能由合成任务产出，同样可以按标签查。若同标签同周期存在多条任务且无法唯一区分，命令会列出候选数据集 ID，改传 `--dataset-id` 即可。
 
 常用参数：`--space-id`（必填）、`--symbol`（必填，原样传入如 `BTC-USDT`、`600519.XSHG`）、`--interval`（默认 `1m`）、`--series-tag`（可选；省略读全部序列，空串读默认序列）、`--limit`（1..1000，默认 100）、`--from`/`--to`（RFC3339，`[start, end)`）、`--columns`（默认 `open,high,low,close,volume`，需 `quote_volume` 或 A 股附加字段时显式列出）、`--timeout`（默认 `15s`）、`--output`（0600 原子写入 JSON）。
 
@@ -30,7 +30,7 @@
 # 按标签查最新 100 根加密货币 1m K 线（不带时间范围时按降序返回最新 limit 根）
 ./bin/moox-cli data kline get --space-id crypto --tag-id binance_spot --interval 1m --symbol BTC-USDT
 
-# 查合成出来的分钟偏移 K 线（每小时第 15 分开始；data_time 落在 xx:15）
+# 查合成出来的偏移 K 线（每小时第 15 分开始；data_time 落在 xx:15）
 ./bin/moox-cli data kline get --space-id crypto --tag-id binance_swap --interval 1h@15m --symbol BTC-USDT
 
 # 按时间范围查并导出到文件（带任一时间边界时按升序返回最早 limit 根）

@@ -9,7 +9,7 @@ import (
 	"github.com/mooyang-code/moox/packages/frequency"
 )
 
-// ErrOffsetKlineDirectOnly 表示直采任务拒绝携带分钟偏移的频率。
+// ErrOffsetKlineDirectOnly 表示直采任务拒绝带偏移的周期。
 var ErrOffsetKlineDirectOnly = errors.New("偏移 K 线只能由合成产出，请先建直采任务，再建合成任务")
 
 // Frequency is a canonical bar length; exchange API codes stay inside the

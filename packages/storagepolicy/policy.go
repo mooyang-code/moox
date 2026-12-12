@@ -142,7 +142,7 @@ func (r Retention) Resolve(spaceID, freq string) (Period, string, error) {
 	return period, SourceDefault, err
 }
 
-// canonicalBaseFreq 校验 freq 是规范频率（允许带分钟偏移，如 "1h@15m"），并返回其基础周期（如 "1h"）。
+// canonicalBaseFreq 校验 freq 是规范频率（允许带偏移，如 "1h@15m"），并返回其基础周期（如 "1h"）。
 func canonicalBaseFreq(freq string) (frequencypkg.Frequency, bool) {
 	bar, err := frequencypkg.ParseBar(freq)
 	if err != nil || bar.String() != freq {
@@ -326,7 +326,7 @@ func (p Policy) Coverage() (errs, warnings []string) {
 }
 
 // barsWithin 按自然时间估算保留期能装下多少根 bar（不考虑交易时段：交易时段市场的实际根数更少，配置时自行留余量）。
-// 带分钟偏移的频率按基础周期长度估算；非法频率返回 0，避免静默按月线估算。
+// 偏移周期按基础周期长度估算；非法频率返回 0，避免静默按月线估算。
 func barsWithin(period Period, freq string) float64 {
 	bar, err := frequencypkg.ParseBar(freq)
 	if err != nil {

@@ -62,7 +62,7 @@
 # 币安永续 5m/15m/30m/1h/1d 可选资金费率（拒绝 ingest=scf，补历史固定走本地执行端）：--output-field 会替换默认字段，要把默认字段一起列出，例如
 # --output-field open,high,low,close,volume,quote_volume,trade_num,funding_rate；采集方式不填用市场默认值（crypto 是 stream），要指定加 --ingest stream|scf|local；建完用 ingest-mode get 确认
 # 股票任务（A 股、港股、美股）不传 --output-field 时按市场默认输出完整基础行情字段；若要加选附加字段（如 A 股日线的复权/行业/财务/公告等），用 --output-field 把基础字段和所需附加字段一起列出（先查 collector data-type list）
-# 合成任务：先 collector resample preview --space-id <空间> --source-task-id <源任务> --target-frequency 1h@15m 看能否合成（支持 epoch_utc 日内分钟偏移），再
+# 合成任务：先 collector resample preview --space-id <空间> --source-task-id <源任务> --target-frequency 1h@15m 看能否合成（支持 epoch_utc 日内 K 线偏移），再
 # collector task create --space-id <空间> --name "<名称>" --source-task-id <源任务> --frequency 1h@15m（不带 --tag-id；标的、源参数跟源任务走；
 # 不给 --output-field 就输出合成的全部可合成列——含规则表内已登记的 funding_rate，其余未登记的附加字段不合成）；要历史数据再用 collector resample backfill
 ./bin/moox-cli collector kline check|backfill|backfill-list|backfill-status --space-id <空间> ...   # 检查、补采与查看补采作业

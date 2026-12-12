@@ -133,7 +133,7 @@ func TestPreparerValidatesTaskParamsForSourceBeforeCreatingTarget(t *testing.T) 
 				DataSourceID: "eastmoney", Alignment: "session", Attributes: map[string]string{"calendar": "cn_stock"},
 				ColumnTypes: stockColumnTypes(), SubjectTags: []string{"cn_hs300"},
 			},
-			wantError: "交易时段市场不支持分钟偏移",
+			wantError: "交易时段市场不支持 K 线偏移",
 		},
 		{
 			name:    "offset not multiple of source period",

@@ -208,7 +208,7 @@ func TestAlignRangeSnapsStockCNToTradingBars(t *testing.T) {
 }
 
 // crypto 带偏移频率（如 1h@15m）仍属连续市场：不对齐时严格报错（不吸附），对齐到 xx:15 才通过；
-// 交易时段市场不支持分钟偏移，直接报错。
+// 交易时段市场不支持 K 线偏移，直接报错。
 func TestAlignRangeCryptoOffsetStrictNoSnap(t *testing.T) {
 	t0700 := time.Date(2026, 10, 9, 7, 0, 0, 0, time.UTC)
 	t0715 := time.Date(2026, 10, 9, 7, 15, 0, 0, time.UTC)
@@ -228,7 +228,7 @@ func TestAlignRangeCryptoOffsetStrictNoSnap(t *testing.T) {
 	require.Equal(t, t0915, end)
 
 	_, _, err = AlignRange("stockcn", "1h@15m", t0715, t0915)
-	require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
+	require.ErrorContains(t, err, "交易时段市场不支持 K 线偏移")
 }
 
 func TestCancelTriggersFinishedRecalcJobPruning(t *testing.T) {

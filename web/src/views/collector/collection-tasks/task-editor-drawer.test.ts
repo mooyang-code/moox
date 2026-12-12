@@ -307,7 +307,7 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
 
     // 回显基础频率 1h 与偏移 15 分钟
     expect(wrapper.text()).toContain("1h");
-    expect(wrapper.text()).toContain("15 分钟（1h（偏移 15 分））");
+    expect(wrapper.text()).toContain("15 分钟（1h（偏移 15m））");
     // 预览尚未返回，OutputFieldPicker 里的 selected 仍保留 funding_rate
     expect(wrapper.findComponent(pickerStub).props("selected")).toEqual(["open", "close", "funding_rate"]);
 
@@ -523,7 +523,7 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
       // 改为合法基础周期 1h 后才渲染规范写法提示
       await freqInput!.setValue("1h");
       await flushPromises();
-      expect(wrapper.text()).toContain("规范写法：1h@15m（1h（偏移 15 分））");
+      expect(wrapper.text()).toContain("规范写法：1h@15m（1h（偏移 15m））");
 
       wrapper.unmount();
     } finally {

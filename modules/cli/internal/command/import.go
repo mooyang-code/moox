@@ -79,7 +79,7 @@ func init() {
 	f := importCmd.Flags()
 	f.StringVar(&importFlags.Space, "space-id", "", "Space ID")
 	f.StringVar(&importFlags.Dataset, "dataset-id", "", "Dataset ID")
-	f.StringVar(&importFlags.Freq, "frequency", "", "时序频率：1m 5m 15m 30m 1h 4h 1d 及日内分钟偏移（如 1h@15m）")
+	f.StringVar(&importFlags.Freq, "frequency", "", "时序频率：1m 5m 15m 30m 1h 4h 1d 及日内 K 线偏移（如 1h@15m）")
 	f.StringArrayVar(&importFlags.Paths, "path", nil, "数据文件或目录（可重复）")
 	f.StringVar(&importFlags.Subject, "subject", "", "标的 ID；不写时用文件名（去掉 .csv 或 .csv.gz）")
 	f.StringVar(&importFlags.TimeColumn, "time-column", "data_time", "时间列名")
@@ -326,14 +326,14 @@ func importTargets(names []string) (storage, factor, archive bool, err error) {
 func importStep(freq string) (time.Duration, error) {
 	bar, err := frequency.ParseBar(freq)
 	if err != nil || !frequency.IsCanonicalBar(freq) {
-		return 0, fmt.Errorf("不支持的频率 %q（支持 1m 5m 15m 30m 1h 4h 1d 及规范日内分钟偏移如 1h@15m）", freq)
+		return 0, fmt.Errorf("不支持的频率 %q（支持 1m 5m 15m 30m 1h 4h 1d 及规范日内 K 线偏移如 1h@15m）", freq)
 	}
 	switch bar.Base {
 	case frequency.Minute1, frequency.Minute5, frequency.Minute15, frequency.Minute30,
 		frequency.Hour1, frequency.Hour4, frequency.Day1:
 		return bar.Base.Duration(), nil
 	default:
-		return 0, fmt.Errorf("不支持的频率 %q（支持 1m 5m 15m 30m 1h 4h 1d 及规范日内分钟偏移如 1h@15m）", freq)
+		return 0, fmt.Errorf("不支持的频率 %q（支持 1m 5m 15m 30m 1h 4h 1d 及规范日内 K 线偏移如 1h@15m）", freq)
 	}
 }
 

@@ -50,7 +50,7 @@ export function resampleSourceTaskId(task: CollectorTask): string {
 
 /**
  * 合成结果还没有数据时的空状态说明：任务还在准备时说明在准备数据集；已就绪则说明在等第一个目标桶收盘。
- * 预计时间按 UTC 固定网格（含分钟偏移）给出（交易时段市场遇到休市会顺延），1d 等长周期的第一个桶可能要等很久，说清楚避免被当成故障。
+ * 预计时间按 UTC 固定网格（含偏移）给出（交易时段市场遇到休市会顺延），1d 等长周期的第一个桶可能要等很久，说清楚避免被当成故障。
  */
 export function resampleEmptyDescription(
   task: CollectorTask,
