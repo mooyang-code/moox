@@ -318,6 +318,8 @@ let:
 | `s.fillna(v)` / `s.isna()` | `fill_nan(s, v)` / `is_nan(s)` |
 | `(c).rolling(n).sum()`（布尔计数） | `ts_count(c, n)` |
 | `df.groupby(["data_time", "series_tag"])[x].rank(pct=True)` | `cs_rank(x)` |
+| 同上，`rank(pct=True, ascending=False)` | `cs_rank(-x)` |
+| 同上，`rank(method="min")`（并列取最小名次，不是比例） | `round(cs_rank(x) * cs_count(ok) - (gs_count(ok, x) - 1) / 2)`，其中 `ok` 是 `not is_nan(x)`；`pct=True` 时再除以 `cs_count(ok)`。用名次、分位做选币过滤的完整写法见 [strategy-dsl.md](strategy-dsl.md)“外部选币框架的写法怎样转” |
 | 截面 `(x - mean) / std`（ddof=1） | `cs_zscore(x)` |
 | 截面 `x - mean` / `x / x.abs().sum()` | `cs_demean(x)` / `cs_scale(x)` |
 | `df.groupby(["data_time", "series_tag"])[x].transform("mean")` / `"sum"` / `"median"` / `"std"` / `"min"` / `"max"` | `cs_mean(x)` / `cs_sum(x)` / `cs_median(x)` / `cs_std(x)` / `cs_min(x)` / `cs_max(x)`（整组 NaN 时为 NaN；pandas 的 `sum` 给 0，要用 `min_count=1` 才一致） |
