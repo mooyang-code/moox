@@ -96,7 +96,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 - **装完收尾（每次安装、更新部署之后都做，按顺序）**：
   1. 运行 `"$MOOX_CLI" doctor alerts --format text` 看有没有要处理的系统告警：新对象刚建好的“尚未上报 / 尚无成功运行”等一两个周期再看，长时间不消的按 [`references/monitor-attention.md`](references/monitor-attention.md) 排查，处理不了的如实告诉用户。
   2. 运行 `"$MOOX_CLI" setup trust-browser --check` 检查这台电脑打开管理台会不会提示不安全（只做一次 HTTPS 握手，不改任何东西）：`trusted` 就不用再做；`untrusted` 走下一条的证书安装；`unreachable` 是连不上管理台，先查管理台和网络，不是证书问题。
-- **安装管理台证书**（`--check` 报 `untrusted` 时）：让浏览器信任管理台 CA。Windows、macOS 上由 Agent 直接运行 `"$MOOX_CLI" setup trust-browser`：运行前先告诉用户“马上会弹出系统确认框，Windows 点‘是’；macOS 可能连续弹两次密码框，都输这台电脑管理员账号的密码”，确认框由用户自己点，Agent 不代点、不代输密码；用户 3 分钟内没处理或点了取消，命令报 `browser_trust_manual`，把里面的命令交给用户在自己的终端运行。Linux（含 WSL）要 sudo，提醒用户在自己的终端运行（或按 [`references/install.md`](references/install.md) 第 5 节手工安装）。不要替用户清理钥匙串里的这张证书。
+- **安装管理台证书**（`--check` 报 `untrusted` 时）：让浏览器信任管理台 CA。Windows、macOS 上由 Agent 直接运行 `"$MOOX_CLI" setup trust-browser`：运行前先告诉用户“马上会弹出系统确认框，Windows 点‘是’；macOS 可能连续弹两次密码框，都输这台电脑管理员账号的密码”，确认框由用户自己点，Agent 不代点、不代输密码；用户 3 分钟内没处理或点了取消，命令报 `browser_trust_manual`：把错误里的分步说明原样转述给用户（命令里的证书路径与地址照抄），不要绕过，用户做完后再 `--check` 确认（转述示例见 [`references/install.md`](references/install.md) 第 5 节）。Linux（含 WSL）要 sudo，提醒用户在自己的终端运行（或按 [`references/install.md`](references/install.md) 第 5 节手工安装）。不要替用户清理钥匙串里的这张证书。
 - **交易所密钥**：只看模拟盘不用填；要实盘交易时再到管理台录入。币安只读 Key 可选，只用于现货下架检测，不配只有一条 warning。
 
 ### EventBus 凭据
