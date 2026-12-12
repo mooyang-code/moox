@@ -315,6 +315,10 @@ message PreviewKlineResampleSourceRsp {
   string calendar_id = 12;
   // 该源数据集实际可合成的输出字段（标准字段归约规则表 ∩ 源数据集活跃列）。
   repeated OutputFieldOption allowed_output_fields = 13;
+  // 目标频率每天的 K 线根数（epoch_utc 为自然日，session 为常规交易日）；未给出目标频率或校验未通过时为 0。
+  uint32 bars_per_day = 14;
+  // 按源数据集保留期能合成的最早时间（Unix 毫秒）；源无保留期限制或保留期未知时为 0。
+  int64 earliest_resample_at = 15;
 }
 
 message SyncSubjectsReq {
@@ -454,7 +458,7 @@ message KlineBackfillChunk {
 message KlineBackfillJob {
   string job_id = 1;
   string space_id = 2;
-  // source 取值 manual、auto、seed、close_refetch、catchup；kind 取值 gap（按缺口）、force（整段重拉）。
+  // source 取值 manual、auto、seed、close_refetch、catchup、funding_fix；kind 取值 gap（按缺口）、force（整段重拉）。
   string source = 3;
   string kind = 4;
   // dataset_id、frequency、subject_id 为空表示全部。
@@ -476,7 +480,7 @@ message KlineBackfillJob {
   // dataset_name 是数据集的展示名（所属采集任务名），不限数据集或任务已删除时为空。
   string dataset_name = 19;
   // avoid 是作业的避让频率：手工提交的为规范写法（none 表示不避让）；auto 表示按正在运行的策略现算（首次接入补历史）；
-  // 空表示豁免（巡检补缺口、收市后重取、恢复追赶）。
+  // 空表示豁免（巡检补缺口、收市后重取、恢复追赶、资金费更正）。
   string avoid = 20;
 }
 
@@ -917,11 +921,26 @@ message StreamSuspect {
   string reason = 3;
 }
 
+// StreamFundingFix 是资金费缓存复核发现的一条更正记录：同一（行情市场, 合约, 小时槽）的结算之和较上次取数发生变化。
+message StreamFundingFix {
+  // market 是行情市场键（如 binance-swap）。
+  string market = 1;
+  // provider_symbol 是交易所合约代码（即资金费缓存键）。
+  string provider_symbol = 2;
+  // hour 是资金费所属整点小时槽的开始时刻（Unix 毫秒）。
+  int64 hour = 3;
+  // updated_at 是复核取到新值的时刻（Unix 毫秒）。
+  int64 updated_at = 4;
+  double old_value = 5;
+  double new_value = 6;
+}
+
 message ReportStreamPeriodsReq {
   string space_id = 1;
   string instance_id = 2;
   repeated StreamPeriodStat periods = 3;
   repeated StreamSuspect suspects = 4;
+  repeated StreamFundingFix funding_fixes = 5;
 }
 
 message ReportStreamPeriodsRsp {

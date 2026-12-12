@@ -215,7 +215,7 @@ func TestCollectorKlineBackfilledRoundTripAndValidation(t *testing.T) {
 	require.Equal(t, int64(1792576800), decoded.GetStart(), "start 是 Unix 秒")
 	require.Equal(t, start.Add(time.Hour).Unix(), decoded.GetEnd())
 
-	for _, origin := range []string{"auto", "manual", "force", "resample", "seed", "catchup", "close_refetch"} {
+	for _, origin := range []string{"auto", "manual", "force", "resample", "seed", "catchup", "close_refetch", "funding_fix"} {
 		candidate := proto.Clone(payload).(*eventpb.CollectorKlineBackfilled)
 		candidate.Origin = origin
 		encoded, err := registry.Encode(CollectorKlineBackfilled, candidate, PublishOptions{EventID: "batch-" + origin, OccurredAt: start, SpaceID: "crypto", SubjectID: "dataset_src"})
@@ -232,7 +232,8 @@ func TestCollectorKlineBackfilledRoundTripAndValidation(t *testing.T) {
 		"bad absent range": func(p *eventpb.CollectorKlineBackfilled) {
 			p.Absent = []*eventpb.CollectorKlineAbsent{{SubjectId: "BTC", Start: p.End, End: p.Start}}
 		},
-		"bad origin": func(p *eventpb.CollectorKlineBackfilled) { p.Origin = "other" },
+		"bad origin":   func(p *eventpb.CollectorKlineBackfilled) { p.Origin = "other" },
+		"empty origin": func(p *eventpb.CollectorKlineBackfilled) { p.Origin = "" },
 	} {
 		broken := proto.Clone(payload).(*eventpb.CollectorKlineBackfilled)
 		mutate(broken)
