@@ -6,7 +6,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://github.com/mooyang-code/moox/releases"><img src="https://img.shields.io/github/v/release/mooyang-code/moox" alt="Release"></a>
   <img src="https://img.shields.io/badge/Go-1.27-00ADD8.svg" alt="Go 1.27">
-  <img src="https://img.shields.io/badge/平台-macOS%20%7C%20Linux-lightgrey.svg" alt="平台">
+  <img src="https://img.shields.io/badge/平台-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg" alt="平台">
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
   | 交易机 | 使用交易（模拟盘、实盘）或加密货币行情时必需；机上的 collector-stream 与出口代理要直连币安、OKX，须在中国大陆以外（建议香港地域），放在大陆地域时校验报错 | 2 核 4G |
   | 因子机 | 可选，仅需出站网络，支持接入局域网或本地 Linux 主机；未部署时仅运行采集与存储，不启用因子、策略与归档 | 8 核 16G |
 
-- **操作本机**：macOS、Linux 或 Windows，具备到目标服务器的 SSH 连通性（Windows 原生部署尚未经过真机验收）。
+- **操作本机**：macOS、Linux、Windows 都支持（`moox-skill` 与 `moox-cli` 原生运行，Windows 不需要 WSL），具备到目标服务器的 SSH 连通性。
 - **告警渠道（可选）**：企业微信、飞书、钉钉群机器人 Webhook 地址，或接收告警的公网 HTTPS 地址（通用 Webhook），可在部署后通过管理台配置。
 
 ### 安装
@@ -140,6 +140,7 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
 | 加密货币行情 | Binance、OKX 的现货与 U 本位永续合约 | 支持 WebSocket 流式推送与定时拉取；OKX 没有默认采集任务，要先建标签和任务 |
 | 股票行情 | A 股、港股、美股（东方财富、通达信、新浪、腾讯、CNBC） | 经 SCF 云函数定时拉取；A 股日线另支持复权因子、申万行业、财务、换手率、股本、大盘与个股资金流、公司公告及宏观货币等附加字段 |
 | 交易执行 | 四市场模拟盘；Binance、OKX 实盘 | 实盘默认关闭，需显式配置 `live_trading_enabled=true`；A 股实盘（QMT 执行端）尚未接入；港股、美股无实盘通道 |
+| Skill 与 CLI | macOS（Intel、Apple 芯片）、Linux（x86_64、arm64）、Windows（x86_64） | `moox-skill` 自动下载匹配本机的 `moox-cli`；服务端组件只运行在 Linux x86_64 |
 | 云平台编排 | 腾讯云（CVM、轻量应用服务器、SCF、COS） | 其他云平台或自建环境暂不支持自动编排，可参考 [部署与运维](docs/部署与运维.md) 手动初始化各模块配置 |
 
 ### 系统定位与适用边界
