@@ -8,6 +8,7 @@ import (
 	"time"
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
+	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/report"
 )
 
@@ -110,12 +111,20 @@ type datasetAlertKey struct {
 	freq      string
 }
 
+func canonicalAlertFrequency(freq string) string {
+	bar, err := frequency.ParseBar(freq)
+	if err != nil {
+		return strings.TrimSpace(freq)
+	}
+	return bar.String()
+}
+
 func newDatasetAlertKey(spaceID, producer, datasetID, freq string) datasetAlertKey {
 	return datasetAlertKey{
 		spaceID:   spaceID,
 		producer:  producer,
 		datasetID: datasetID,
-		freq:      strings.ToLower(freq),
+		freq:      canonicalAlertFrequency(freq),
 	}
 }
 
