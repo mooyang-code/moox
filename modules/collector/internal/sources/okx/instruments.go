@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,8 @@ type instrument struct {
 	State        string `json:"state"`
 	InstCategory string `json:"instCategory"`
 	GroupID      string `json:"groupId"`
+	ListTime     string `json:"listTime"`
+	ContTdSwTime string `json:"contTdSwTime"`
 }
 
 // base、quote 是标的的基础币与计价币（永续取合约面值币种与结算币种）。
@@ -56,12 +59,29 @@ func (i instrument) inScope() bool {
 	return i.quote() == "USDT"
 }
 
-// tradingStatus 把 OKX 的 live 换成统一的正常交易值，其余状态（suspend、rebase、post_only……）保留原值。
-func (i instrument) tradingStatus() string {
+// tradingStatus 把 OKX 的 live 换成统一的正常交易值；若 live 但上线时间（listTime）或连续交易开始时间（contTdSwTime）
+// 晚于取快照时刻，返回 preopen（由标签同步的 keepTradable 剔除）；其余状态（suspend、rebase、post_only……）保留原值。
+func (i instrument) tradingStatus(fetchedAt time.Time) string {
 	if i.State == "live" {
+		if timeAfter(i.ListTime, fetchedAt) || timeAfter(i.ContTdSwTime, fetchedAt) {
+			return "preopen"
+		}
 		return marketdata.InstrumentTrading
 	}
 	return i.State
+}
+
+// timeAfter 判断 OKX 毫秒时间戳字符串是否晚于 at；为空、非正整数、无法解析或 at 为零值时返回 false。
+func timeAfter(raw string, at time.Time) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || at.IsZero() {
+		return false
+	}
+	ms, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || ms <= 0 {
+		return false
+	}
+	return time.UnixMilli(ms).After(at)
 }
 
 // fetchInstruments 取一个产品类型（SPOT、SWAP）的全部产品。
@@ -98,7 +118,7 @@ func (a *MarketDataAdapter) FetchInstrumentSnapshot(ctx context.Context, req mar
 	if err != nil {
 		return marketdata.InstrumentSnapshot{}, err
 	}
-	instruments, err := snapshotInstruments(ctx, items, a.instrument)
+	instruments, err := snapshotInstruments(ctx, items, a.instrument, fetchedAt)
 	if err != nil {
 		return marketdata.InstrumentSnapshot{}, err
 	}
@@ -114,7 +134,7 @@ func (a *MarketDataAdapter) FetchInstrumentSnapshot(ctx context.Context, req mar
 
 // snapshotInstruments 把范围内的产品换成标的。同一标的出现多次时与币安同样处理：优先留正常交易的那条，都是或都不是就两条都丢。
 // 交易所代码与按标的算出的不一致（采集时订阅、取数用的是后者）的跳过并记日志。
-func snapshotInstruments(ctx context.Context, items []instrument, kind marketdata.InstrumentType) ([]marketdata.Instrument, error) {
+func snapshotInstruments(ctx context.Context, items []instrument, kind marketdata.InstrumentType, fetchedAt time.Time) ([]marketdata.Instrument, error) {
 	instruments := make([]marketdata.Instrument, 0, len(items))
 	index := map[string]int{}
 	duplicated := map[string]bool{}
@@ -137,7 +157,7 @@ func snapshotInstruments(ctx context.Context, items []instrument, kind marketdat
 		}
 		entry := marketdata.Instrument{
 			SubjectID: subjectID, ProviderSymbol: strings.ToUpper(item.InstID), Exchange: providerID, Name: item.base() + "/" + item.quote(),
-			Status: item.State, BaseAsset: item.base(), QuoteAsset: item.quote(), TradingStatus: item.tradingStatus(),
+			Status: item.State, BaseAsset: item.base(), QuoteAsset: item.quote(), TradingStatus: item.tradingStatus(fetchedAt),
 		}
 		if at, ok := index[subjectID]; ok {
 			existing := instruments[at].TradingStatus == marketdata.InstrumentTrading
