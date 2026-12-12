@@ -18,16 +18,19 @@ type Session struct {
 	clocks sync.Map
 }
 
-// clock 返回频率对应的 barclock 时钟。
+// clock 返回频率对应的 barclock 时钟。交易时段市场不支持分钟偏移。
 func (s *Session) clock(freq string) (barclock.Clock, error) {
 	if c, ok := s.clocks.Load(freq); ok {
 		return c.(barclock.Clock), nil
 	}
-	duration, err := domain.ParseFrequency(freq)
+	bar, err := domain.ParseFrequency(freq)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %q: %v", ErrUnsupportedFrequency, freq, err)
 	}
-	c, err := s.market.Clock(duration)
+	if bar.Offset != 0 {
+		return nil, fmt.Errorf("%w: %s 在 %s 上不可用：%w", ErrUnsupportedFrequency, freq, s.market.ID, barclock.ErrOffsetNotSupported)
+	}
+	c, err := s.market.Clock(bar.Base.Duration())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s 在 %s 的交易时段上不可用：%v", ErrUnsupportedFrequency, freq, s.market.ID, err)
 	}

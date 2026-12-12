@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
-	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
+	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/report"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -21,6 +21,13 @@ type engineView interface {
 	Engine(ctx context.Context) (domain.EngineInfo, domain.EngineStatus, bool, error)
 }
 
+// datasetMetricsRecorder 是观察器用到的 report.DatasetMetrics 能力。
+type datasetMetricsRecorder interface {
+	ObserveInventoryRefreshError()
+	ReplaceExpected(items []report.DatasetExpectation) error
+	ObserveRun(observation report.DatasetObservation) error
+}
+
 // factorDatasetObserver turns the engine heartbeat into factor dataset
 // metrics, so Monitor's dataset freshness checks cover factor computation the
 // way they cover collection. The engine runs on an operator machine without
@@ -29,8 +36,7 @@ type engineView interface {
 // engine stopped, goes stale in Monitor.
 type factorDatasetObserver struct {
 	engine  engineView
-	metrics *report.DatasetMetrics
-	clock   periodclock.Clock
+	metrics datasetMetricsRecorder
 	now     func() time.Time
 	// notify 触发一次补报，默认 report.NotifyOutputAdvanced，测试可替换。
 	notify func()
@@ -93,8 +99,8 @@ func resultRank(observation report.DatasetObservation) int {
 	}
 }
 
-func newFactorDatasetObserver(engine engineView, metrics *report.DatasetMetrics) *factorDatasetObserver {
-	return &factorDatasetObserver{engine: engine, metrics: metrics, clock: periodclock.Continuous{}, now: time.Now, observed: make(map[string]observedPeriod), graced: make(map[string]bool), notify: report.NotifyOutputAdvanced}
+func newFactorDatasetObserver(engine engineView, metrics datasetMetricsRecorder) *factorDatasetObserver {
+	return &factorDatasetObserver{engine: engine, metrics: metrics, now: time.Now, observed: make(map[string]observedPeriod), graced: make(map[string]bool), notify: report.NotifyOutputAdvanced}
 }
 
 func (o *factorDatasetObserver) observe(ctx context.Context) error {
@@ -123,11 +129,13 @@ func (o *factorDatasetObserver) observe(ctx context.Context) error {
 		if !set.ResultReady || set.Set.ResultDatasetID == "" {
 			continue
 		}
-		interval, err := o.clock.Duration(set.Set.Freq)
-		if err != nil {
+		bar, err := frequency.ParseBar(set.Set.Freq)
+		interval := bar.Base.Duration()
+		if err != nil || interval <= 0 {
+			log.Warnf("factor_dataset_observer_skip_invalid_freq task_id=%s freq=%q error=%v", set.Set.TaskID, set.Set.Freq, err)
 			continue
 		}
-		key := report.DatasetKey{SpaceID: set.Set.SpaceID, DatasetID: set.Set.ResultDatasetID, Freq: set.Set.Freq}
+		key := report.DatasetKey{SpaceID: set.Set.SpaceID, DatasetID: set.Set.ResultDatasetID, Freq: bar.String()}
 		keys[set.Set.TaskID] = key
 		// 源数据集在历史补齐中的任务不出结果：当作暂停处理，结果数据集置“暂停”期望并带原因 history_seeding，Monitor 不做新鲜度告警、页面显示“待生效”。
 		item := report.DatasetExpectation{Key: key, Interval: interval, Paused: paused[set.Set.TaskID]}

@@ -154,3 +154,44 @@ func TestSubmitParamsDoesNotChangeMemberUpdatedAt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before.UpdatedAt, after.UpdatedAt)
 }
+
+// 动态调参 checkPeriod 在带偏移频率（1h@15m）上按偏移轴校验：07:15 通过、07:00 报错。
+func TestSubmitParamsOffsetFrequency(t *testing.T) {
+	ctx := context.Background()
+	db := openCatalogStore(t)
+	meta := newMetadataFake()
+	src := meta.datasets[resultKey("crypto", "dataset_prices")]
+	src.DatasetID, src.Freq = "dataset_prices_off", "1h@15m"
+	meta.datasets[resultKey("crypto", "dataset_prices_off")] = src
+	meta.sourceColumnsByDataset["dataset_prices_off"] = meta.sourceColumns
+
+	svc := NewService(db, meta, WithSubjectSource(fakeSubjects{"BTC", "ETH"}))
+	task := newTask()
+	task.TaskID = "ftask_prices_off"
+	task.Name = "偏移调参"
+	task.SourceDatasetID = "dataset_prices_off"
+	task.Freq = "1h@15m"
+	task.ResultDatasetID = ""
+	created, err := svc.CreateTask(ctx, task)
+	require.NoError(t, err)
+	require.Equal(t, "1h@15m", created.Freq)
+
+	_, err = svc.CreateFactor(ctx, factorWithSpec("pmean", paramSpec))
+	require.NoError(t, err)
+	_, err = svc.AddTaskMember(ctx, created.TaskID, "pmean", domain.MemberKindVar, nil, domain.MemberStatusEnabled)
+	require.NoError(t, err)
+	_, err = svc.BindTask(ctx, created.TaskID, "inst-1")
+	require.NoError(t, err)
+
+	t0700 := time.Date(2026, 10, 8, 7, 0, 0, 0, time.UTC)
+	t0715 := time.Date(2026, 10, 8, 7, 15, 0, 0, time.UTC)
+
+	_, err = svc.SubmitParams(ctx, "inst-1", created.TaskID, t0700, "req-bad",
+		[]MemberSubmission{{MemberKey: "pmean__var", Snapshot: window(10, nil)}})
+	require.ErrorContains(t, err, "not aligned")
+
+	out, err := svc.SubmitParams(ctx, "inst-1", created.TaskID, t0715, "req-ok",
+		[]MemberSubmission{{MemberKey: "pmean__var", Snapshot: window(10, nil)}})
+	require.NoError(t, err)
+	require.Equal(t, []store.ParamSubmitOutcome{{MemberKey: "pmean__var", Result: store.SubmitAccepted}}, out)
+}
