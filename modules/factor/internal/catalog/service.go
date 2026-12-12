@@ -10,10 +10,12 @@ import (
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
+	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
 	"github.com/mooyang-code/moox/modules/factor/internal/setlock"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
 	"github.com/mooyang-code/moox/modules/factor/internal/store"
 	"github.com/mooyang-code/moox/packages/factorname"
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"gorm.io/gorm"
 )
 
@@ -63,7 +65,10 @@ func (s *Service) CreateTask(ctx context.Context, in domain.FactorTask) (domain.
 	in.SpaceID = strings.TrimSpace(in.SpaceID)
 	in.Name = strings.TrimSpace(in.Name)
 	in.SourceDatasetID = strings.TrimSpace(in.SourceDatasetID)
-	in.Freq = strings.ToLower(strings.TrimSpace(in.Freq))
+	in.Freq = strings.TrimSpace(in.Freq)
+	if parsed, err := frequencypkg.ParseBar(in.Freq); err == nil {
+		in.Freq = parsed.String()
+	}
 	in.BoundInstanceID = ""
 	in.TaskID = strings.TrimSpace(in.TaskID)
 	if in.TaskID == "" {
@@ -87,8 +92,11 @@ func (s *Service) CreateTask(ctx context.Context, in domain.FactorTask) (domain.
 	if err := domain.ValidateTask(in); err != nil {
 		return domain.FactorTask{}, domain.Invalid(err)
 	}
-	// 不支持的空间、空间的交易时段整除不了的频率在创建时就拒绝，避免出现永远无法启用的计算任务。
+	// 不支持的空间、空间的交易时段整除不了的频率以及本地时序存储不支持的网格在创建时就拒绝，避免出现永远无法启用的计算任务。
 	if _, err := periodclock.AxisFor(in.SpaceID, in.Freq); err != nil {
+		return domain.FactorTask{}, domain.Invalid(err)
+	}
+	if _, err := seriesstore.Step(in.Freq); err != nil {
 		return domain.FactorTask{}, domain.Invalid(err)
 	}
 	unlock, err := s.locks.LockContext(ctx, in.TaskID)

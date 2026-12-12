@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"gopkg.in/yaml.v3"
 )
 
@@ -559,7 +560,8 @@ func validatePoolRotation(rotation *PoolRotation, members int) error {
 	return nil
 }
 
-// ValidatePoolMember 校验一个成员策略能不能进池：不能是池（不嵌套）、不能用 factor_params、写了 bar 的要与池一致。
+// ValidatePoolMember 校验一个成员策略能不能进池：不能是池（不嵌套）、不能用 factor_params、写了 bar 的要与池一致；
+// 成员省略 bar 继承池周期时，按池周期校验成员规则的 holding.anchor 对齐（带偏移或成员显式声明加密 market 时立即校验）。
 // 加密成员必须显式写 market；股票策略不允许写 market，保存时分不出来，没写 market 的成员一律放行，启用时按池绑定的任务判断
 // （绑的是 equity 任务就按股票成员处理，否则拒绝，见 InferPoolMemberMarkets）。
 func ValidatePoolMember(pool Strategy, id string, member Strategy) error {
@@ -572,6 +574,17 @@ func ValidatePoolMember(pool Strategy, id string, member Strategy) error {
 		return fmt.Errorf("成员 %s 引用的策略写了 sources：池成员第一版不能使用附加列来源", id)
 	case member.Bar != "" && member.Bar != pool.Bar:
 		return fmt.Errorf("成员 %s 的 bar 是 %s，与池的 bar %s 不一致", id, member.Bar, pool.Bar)
+	}
+	if member.Bar == "" && pool.Bar != "" {
+		poolBar, err := frequencypkg.ParseBar(pool.Bar)
+		if err != nil {
+			return fmt.Errorf("成员 %s：池的 bar %q 无效：%w", id, pool.Bar, err)
+		}
+		if poolBar.Offset != 0 || member.MarketDeclared {
+			if err := validateRuleAnchorAlignment(member.Rules, poolBar); err != nil {
+				return fmt.Errorf("成员 %s：%w", id, err)
+			}
+		}
 	}
 	return nil
 }

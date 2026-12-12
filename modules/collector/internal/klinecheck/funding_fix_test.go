@@ -245,6 +245,7 @@ func TestSubmitFundingFixesHonorsBarCloseAndLatenessAcrossFrequencies(t *testing
 	require.NoError(t, err)
 	require.Equal(t, "ds_15m", job15m.DatasetID)
 	require.Equal(t, "15m", job15m.Frequency)
+	require.Equal(t, "BTC-USDT", job15m.SubjectID, "单标的 funding_fix 作业应回填 SubjectID")
 	require.Equal(t, store.BackfillSourceFundingFix, job15m.Source)
 	require.Equal(t, store.BackfillKindForce, job15m.Kind)
 	require.Empty(t, job15m.Avoid, "资金费更正单根作业不设避让")
@@ -276,9 +277,11 @@ func TestSubmitFundingFixesHonorsBarCloseAndLatenessAcrossFrequencies(t *testing
 		byDS[job.DatasetID] = *job
 	}
 	require.Contains(t, byDS, "ds_1h")
+	require.Equal(t, "BTC-USDT", byDS["ds_1h"].SubjectID)
 	require.Equal(t, hour, byDS["ds_1h"].From)
 	require.Equal(t, hour.Add(time.Hour), byDS["ds_1h"].To)
 	require.Contains(t, byDS, "ds_1d")
+	require.Equal(t, "BTC-USDT", byDS["ds_1d"].SubjectID)
 	dayStart := hour.Truncate(24 * time.Hour)
 	require.Equal(t, dayStart, byDS["ds_1d"].From)
 	require.Equal(t, dayStart.Add(24*time.Hour), byDS["ds_1d"].To)
@@ -375,6 +378,7 @@ func TestSubmitFundingFixesDeduplicatesMultipleHoursInSameDailyBar(t *testing.T)
 	require.Len(t, jobs, 1, "同一根 1d 的多个小时只建一个作业")
 	job, chunks, err := h.db.Backfill().GetJob(ctx, jobs[0])
 	require.NoError(t, err)
+	require.Equal(t, "BTC-USDT", job.SubjectID)
 	require.Equal(t, day, job.From)
 	require.Equal(t, day.Add(24*time.Hour), job.To)
 	require.Len(t, chunks, 1, "同一标的去重后只有一个分块")
@@ -401,6 +405,9 @@ func TestSubmitFundingFixesInFlightDedupIsPerSubjectAndBar(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, first, 1)
+	firstJob, _, err := h.db.Backfill().GetJob(ctx, first[0])
+	require.NoError(t, err)
+	require.Equal(t, "BTC-USDT", firstJob.SubjectID, "单标的在途作业应记录 SubjectID")
 
 	// 重复上报同一 (ds_15m, BTC-USDT, hour1) 被跳过。
 	dup, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{
@@ -418,21 +425,22 @@ func TestSubmitFundingFixesInFlightDedupIsPerSubjectAndBar(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, second, 2, "同根另一合约与另一根分别建作业")
 
-	// 验证每个新作业只包含未在途的标的与起点。
+	// 验证每个新作业只包含未在途的标的与起点，且单标的作业填写 SubjectID。
 	type pair struct {
-		subject string
-		from    time.Time
+		jobSubject string
+		subject    string
+		from       time.Time
 	}
 	var got []pair
 	for _, id := range second {
-		_, chunks, getErr := h.db.Backfill().GetJob(ctx, id)
+		job, chunks, getErr := h.db.Backfill().GetJob(ctx, id)
 		require.NoError(t, getErr)
 		require.Len(t, chunks, 1)
-		got = append(got, pair{subject: chunks[0].SubjectID, from: chunks[0].From})
+		got = append(got, pair{jobSubject: job.SubjectID, subject: chunks[0].SubjectID, from: chunks[0].From})
 	}
 	require.ElementsMatch(t, []pair{
-		{subject: "ETH-USDT", from: hour1},
-		{subject: "BTC-USDT", from: hour2},
+		{jobSubject: "ETH-USDT", subject: "ETH-USDT", from: hour1},
+		{jobSubject: "BTC-USDT", subject: "BTC-USDT", from: hour2},
 	}, got)
 
 	// 在途 funding_fix 作业不阻塞恢复追赶（Catchup 只跟踪 catchup 来源）。
@@ -440,6 +448,43 @@ func TestSubmitFundingFixesInFlightDedupIsPerSubjectAndBar(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, state.ActiveJobs)
 	require.True(t, state.CaughtUp())
+
+	// 执行全部单标的在途作业并验证分块写入与 origin=funding_fix 补写事件均正常发出。
+	require.NoError(t, h.backfiller.Tick(ctx, "crypto"))
+	h.backfiller.Wait()
+	require.NoError(t, h.backfiller.Tick(ctx, "crypto"))
+	for _, id := range append(first, second...) {
+		status, statusErr := h.backfiller.Status(ctx, id)
+		require.NoError(t, statusErr)
+		require.Equal(t, store.BackfillSucceeded, status.Job.Status)
+	}
+	pending, err := h.db.Resample().PendingEvents(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 3)
+	for _, ev := range pending {
+		payload := decodeBackfilledPayload(t, h.registry, ev.Payload)
+		require.Equal(t, store.BackfillSourceFundingFix, payload.GetOrigin())
+		require.Len(t, payload.GetSubjectIds(), 1)
+		require.NoError(t, h.db.Resample().MarkPublished(ctx, ev.ID))
+	}
+
+	// 多标的作业在途时（Job.SubjectID == ""），随后到达的单标的重复更正同样被 ActiveChunkTargets 精确去重。
+	hour3 := hour2.Add(time.Hour)
+	h.now = hour3.Add(56 * time.Minute)
+	multi, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{
+		{Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour3, UpdatedAt: hour3.Add(55 * time.Minute), OldValue: 0, NewValue: 0.0001},
+		{Market: "binance-swap", ProviderSymbol: "ETHUSDT", Hour: hour3, UpdatedAt: hour3.Add(55 * time.Minute), OldValue: 0, NewValue: 0.0002},
+	})
+	require.NoError(t, err)
+	require.Len(t, multi, 1)
+	multiJob, _, err := h.db.Backfill().GetJob(ctx, multi[0])
+	require.NoError(t, err)
+	require.Empty(t, multiJob.SubjectID, "多标的作业 SubjectID 保持为空")
+	singleDup, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{
+		{Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour3, UpdatedAt: hour3.Add(55 * time.Minute), OldValue: 0.0001, NewValue: 0.0003},
+	})
+	require.NoError(t, err)
+	require.Empty(t, singleDup, "多标的在途作业中的单个标的再次上报必须被跳过")
 }
 
 // 纯 local 任务能通过市场标的规则换算到标的并建作业；

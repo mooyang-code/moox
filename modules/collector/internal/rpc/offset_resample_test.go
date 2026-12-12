@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -428,4 +429,146 @@ func TestGetTaskResultInventoryHandlesOffsetResampleFrequency(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_INNER_ERR, badRsp.GetRetInfo().GetCode())
 	require.Contains(t, badRsp.GetRetInfo().GetMsg(), "交易时段市场不支持分钟偏移")
+}
+
+// 多级串联合成（15m -> 1h@15m -> 4h@15m）下，PreviewKlineResampleSource 与 SubmitKlineResampleJob 沿
+// Attributes["source_dataset_id"] 追溯整条合成链最短有限保留期（含防环与 8 跳上限），且提交时按向外对齐后的首桶起点校验。
+func TestMultiLevelResampleRetentionPreviewSubmitCycleAndHopLimit(t *testing.T) {
+	ctx := context.Background()
+	db := openCollectorTestStore(t)
+	now := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+
+	ds15m := "dataset_src_15m"
+	ds1hOff := "dataset_rs_1h_off15"
+	ds4hOff := "dataset_rs_4h_off15"
+	dsForeverMid := "dataset_rs_forever_mid"
+	dsCycleA := "dataset_cycle_a"
+	dsCycleB := "dataset_cycle_b"
+
+	withUpstream := func(freq, retention, upstreamID string) storagesource.DatasetInfo {
+		info := swapFundingDatasetInfo(freq, retention)
+		if upstreamID != "" {
+			info.Attributes["source_dataset_id"] = upstreamID
+		}
+		return info
+	}
+
+	for _, task := range []domain.CollectionTask{
+		{
+			SpaceID: "crypto", TaskID: "t-15m", TaskName: "直采 15m", DataType: "kline", Ingest: domain.IngestStreaming,
+			TagIDs: []string{"binance_swap"}, CollectParams: `{"frequency":"15m"}`, Enabled: true, PrepareState: domain.PrepareStateReady,
+			ResultDatasetID: ds15m,
+		},
+		{
+			SpaceID: "crypto", TaskID: "t-1h-off15", TaskName: "一级合成 1h@15m", DataType: "kline_resample",
+			CollectParams: `{"source_dataset_id":"dataset_src_15m","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1h@15m"}`,
+			Enabled:       true, PrepareState: domain.PrepareStateReady, ResultDatasetID: ds1hOff,
+		},
+		{
+			SpaceID: "crypto", TaskID: "t-4h-off15", TaskName: "二级合成 4h@15m", DataType: "kline_resample",
+			CollectParams: `{"source_dataset_id":"dataset_rs_1h_off15","source_frequency":"1h@15m","source_series_tag":"venue:binance","target_frequency":"4h@15m"}`,
+			Enabled:       true, PrepareState: domain.PrepareStateReady, ResultDatasetID: ds4hOff,
+		},
+		{
+			SpaceID: "crypto", TaskID: "t-forever-mid", TaskName: "永久中继 1h@15m", DataType: "kline_resample",
+			CollectParams: `{"source_dataset_id":"dataset_src_15m","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1h@15m"}`,
+			Enabled:       true, PrepareState: domain.PrepareStateReady, ResultDatasetID: dsForeverMid,
+		},
+		{
+			SpaceID: "crypto", TaskID: "t-cycle-a", TaskName: "环路测试", DataType: "kline_resample",
+			CollectParams: `{"source_dataset_id":"dataset_cycle_b","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1h@15m"}`,
+			Enabled:       true, PrepareState: domain.PrepareStateReady, ResultDatasetID: dsCycleA,
+		},
+	} {
+		require.NoError(t, db.Tasks().Create(ctx, task))
+	}
+
+	// 15m 仅保留 24h，1h@15m 自身保留 10080h（420 天）。
+	datasets := validationDatasetSource{
+		ds15m:        withUpstream("15m", "24h", ""),
+		ds1hOff:      withUpstream("1h@15m", "10080h", ds15m),
+		ds4hOff:      withUpstream("4h@15m", "10080h", ds1hOff),
+		dsForeverMid: withUpstream("1h@15m", "forever", ds15m),
+		dsCycleA:     withUpstream("1h@15m", "72h", dsCycleB),
+		dsCycleB:     withUpstream("15m", "48h", dsCycleA),
+	}
+	service := &Service{
+		persistence: db,
+		taskRepo:    db.Tasks(),
+		now:         func() time.Time { return now },
+		datasetSrc:  datasets,
+	}
+
+	// 1. 预览 1h@15m -> 4h@15m：EarliestResampleAt 必须受上游 15m 的 24h 约束，而非直接源 1h@15m 的 10080h。
+	preview, err := service.PreviewKlineResampleSource(ctx, &pb.PreviewKlineResampleSourceReq{
+		SpaceId: "crypto", SourceTaskId: "t-1h-off15", TargetFrequency: "4h@15m",
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, preview.GetRetInfo().GetCode())
+	require.Empty(t, preview.GetValidationError())
+	require.Equal(t, now.Add(-24*time.Hour).UnixMilli(), preview.GetEarliestResampleAt())
+
+	// 2. 直接源保留期为 forever，但上游 15m 为 24h：仍取上游有限保留期 24h。
+	foreverPreview, err := service.PreviewKlineResampleSource(ctx, &pb.PreviewKlineResampleSourceReq{
+		SpaceId: "crypto", SourceTaskId: "t-forever-mid", TargetFrequency: "4h@15m",
+	})
+	require.NoError(t, err)
+	require.Equal(t, now.Add(-24*time.Hour).UnixMilli(), foreverPreview.GetEarliestResampleAt())
+
+	// 3. 环路保护（cycleA -> cycleB -> cycleA）：不死循环，取环上最短有限保留期 48h。
+	cyclePreview, err := service.PreviewKlineResampleSource(ctx, &pb.PreviewKlineResampleSourceReq{
+		SpaceId: "crypto", SourceTaskId: "t-cycle-a", TargetFrequency: "4h@15m",
+	})
+	require.NoError(t, err)
+	require.Equal(t, now.Add(-48*time.Hour).UnixMilli(), cyclePreview.GetEarliestResampleAt())
+
+	// 4. 跳数上限保护（超过 8 跳的上游不再继续查询）：前 8 跳均 100h，第 9 跳为 12h 应被截断。
+	hopDatasets := validationDatasetSource{}
+	for i := 0; i <= maxResampleRetentionHops+2; i++ {
+		id := fmt.Sprintf("ds_hop_%d", i)
+		upstreamID := ""
+		if i < maxResampleRetentionHops+2 {
+			upstreamID = fmt.Sprintf("ds_hop_%d", i+1)
+		}
+		ret := "100h"
+		if i == maxResampleRetentionHops+1 {
+			ret = "12h"
+		}
+		hopDatasets[id] = withUpstream("1h@15m", ret, upstreamID)
+	}
+	hopSvc := &Service{datasetSrc: hopDatasets}
+	win, label, bounded := hopSvc.effectiveSourceRetention(ctx, "crypto", "ds_hop_0", hopDatasets["ds_hop_0"])
+	require.True(t, bounded)
+	require.Equal(t, 100*time.Hour, win)
+	require.Equal(t, "100h", label)
+
+	// 5. SubmitKlineResampleJob（二级任务 t-4h-off15）：
+	//    5a) start 落在上游 15m 的 24h 之前（但仍在直接源 1h@15m 的 10080h 之内）-> 拒绝，报 24h。
+	tooOld, err := service.SubmitKlineResampleJob(ctx, &pb.SubmitKlineResampleJobReq{
+		SpaceId: "crypto", TaskId: "t-4h-off15", RequestId: "req-too-old",
+		Start: now.Add(-30 * time.Hour).Format(time.RFC3339), End: now.Add(-20 * time.Hour).Format(time.RFC3339),
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, tooOld.GetRetInfo().GetCode())
+	require.Contains(t, tooOld.GetRetInfo().GetMsg(), "older than source Dataset retention 24h")
+
+	//    5b) 原始 req.Start == now-24h (12-11T08:00Z) 未早于 24h，但 4h@15m 向外对齐后的首桶起点是 12-11T04:15Z < 12-11T08:00Z -> 必须拒绝！
+	alignedTooOld, err := service.SubmitKlineResampleJob(ctx, &pb.SubmitKlineResampleJobReq{
+		SpaceId: "crypto", TaskId: "t-4h-off15", RequestId: "req-aligned-old",
+		Start: "2026-12-11T08:00:00Z", End: "2026-12-11T12:15:00Z",
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, alignedTooOld.GetRetInfo().GetCode())
+	require.Contains(t, alignedTooOld.GetRetInfo().GetMsg(), "older than source Dataset retention 24h")
+
+	//    5c) 向外对齐后的首桶起点为 12-11T08:15Z >= 12-11T08:00Z -> 通过并按首桶起点落库。
+	okRsp, err := service.SubmitKlineResampleJob(ctx, &pb.SubmitKlineResampleJobReq{
+		SpaceId: "crypto", TaskId: "t-4h-off15", RequestId: "req-aligned-ok",
+		Start: "2026-12-11T08:30:00Z", End: "2026-12-11T16:15:00Z",
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, okRsp.GetRetInfo().GetCode(), okRsp.GetRetInfo().GetMsg())
+	require.True(t, okRsp.GetCreated())
+	require.Equal(t, "2026-12-11T08:15:00Z", okRsp.GetJob().GetStart())
+	require.Equal(t, "2026-12-11T16:15:00Z", okRsp.GetJob().GetEnd())
 }
