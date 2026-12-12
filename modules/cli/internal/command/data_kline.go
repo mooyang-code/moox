@@ -210,14 +210,14 @@ func newDataKlineGetCmd(deps dataKlineDeps) *cobra.Command {
 
 const maxKlineTaskPages = 100
 
-// resolveKlineDatasetByTag 向 Collector 查询该空间下匹配标签与频率的 K 线任务，并返回其结果数据集 ID。
+// resolveKlineDatasetByTag 向 Collector 查询该空间下匹配标签与频率的 K 线任务（直采与合成），并返回其结果数据集 ID。
+// 带分钟偏移的周期（如 1h@15m）只会由合成任务产出，因此不能只查直采任务。
 func resolveKlineDatasetByTag(ctx context.Context, gw klineGateway, spaceID, tagID, interval string) (string, error) {
 	var matches []*collectorpb.CollectionTask
 	for page := uint32(1); page <= maxKlineTaskPages; page++ {
 		rsp, err := gw.ListCollectionTasks(ctx, &collectorpb.GetTaskListReq{
-			SpaceId:  spaceID,
-			DataType: "kline",
-			Page:     &commonpb.Page{Page: page, Size: 100},
+			SpaceId: spaceID,
+			Page:    &commonpb.Page{Page: page, Size: 100},
 		})
 		if err != nil {
 			return "", fmt.Errorf("查询采集任务列表失败: %w", err)
@@ -229,7 +229,7 @@ func resolveKlineDatasetByTag(ctx context.Context, gw klineGateway, spaceID, tag
 			return "", err
 		}
 		for _, task := range rsp.GetTasks() {
-			if !strings.EqualFold(strings.TrimSpace(task.GetDataType()), "kline") {
+			if !isKlineTaskDataType(task.GetDataType()) {
 				continue
 			}
 			if taskSpace := strings.TrimSpace(task.GetSpaceId()); taskSpace != "" && taskSpace != spaceID {
@@ -293,12 +293,22 @@ func taskHasTag(tagIDs []string, target string) bool {
 	return false
 }
 
+func isKlineTaskDataType(dataType string) bool {
+	dataType = strings.TrimSpace(dataType)
+	return strings.EqualFold(dataType, "kline") || strings.EqualFold(dataType, "kline_resample")
+}
+
+// taskFrequency 返回任务产出的 K 线周期：直采读 frequency，合成读 target_frequency。
 func taskFrequency(task *collectorpb.CollectionTask) string {
 	fields := task.GetCollectParams().GetFields()
 	if len(fields) == 0 {
 		return ""
 	}
-	val, ok := fields["frequency"]
+	key := "frequency"
+	if strings.EqualFold(strings.TrimSpace(task.GetDataType()), "kline_resample") {
+		key = "target_frequency"
+	}
+	val, ok := fields[key]
 	if !ok || val == nil {
 		return ""
 	}
