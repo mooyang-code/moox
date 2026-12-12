@@ -114,6 +114,9 @@ export function resampleOffsetError(input: ResampleOffsetValidationInput): strin
   } else {
     targetOffset = rawOffset;
     const baseParsed = rawTarget ? parseBar(rawTarget) : undefined;
+    if (rawTarget && !baseParsed) {
+      return `目标基础周期 ${rawTarget} 格式无效，例如 45m、1h、4h、1d`;
+    }
     targetBase = baseParsed ? baseParsed.base : "";
   }
 

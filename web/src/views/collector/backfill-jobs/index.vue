@@ -137,7 +137,7 @@
           <a-descriptions-item label="来源"
             >{{ jobSourceText(detail.job.source) }} · {{ jobKindText(detail.job.kind) }}</a-descriptions-item
           >
-          <a-descriptions-item label="标的">{{ detail.job.subject_id || "全部" }}</a-descriptions-item>
+          <a-descriptions-item label="标的">{{ jobSubjectText(detail.job, detail.failed_chunks) }}</a-descriptions-item>
           <a-descriptions-item label="创建时间">{{ formatInstant(detail.job.created_at, displayZone) }}</a-descriptions-item>
           <a-descriptions-item label="范围" :span="2"
             ><TimeText :value="detail.job.from" :zone="displayZone" precision="minute" /> ~
@@ -211,6 +211,7 @@ import {
   jobSourceInfo,
   jobSourceText,
   jobStatusInfo,
+  jobSubjectText,
   normalizeSegment,
   type JobSegment
 } from "./backfill-model";

@@ -121,7 +121,7 @@
                   交易时段市场不支持分钟偏移
                 </span>
                 <span
-                  v-else-if="!offsetValidationError && (offsetMinutes ?? 0) > 0 && composedTargetFrequency"
+                  v-else-if="!offsetValidationError && (offsetMinutes ?? 0) > 0 && Boolean(parseBar(composedTargetFrequency))"
                   class="field-hint"
                 >
                   规范写法：{{ composedTargetFrequency }}（{{ formatBar(composedTargetFrequency) }}）
@@ -310,7 +310,7 @@ import {
 import { getDataset } from "@/api/storage/metadata";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { useUserInfoStore } from "@/store/modules/user-info";
-import { createSubmitScope } from "@/utils/submit-scope";
+import { createSubmitScope, type Submission } from "@/utils/submit-scope";
 import { barSeconds, formatBar, normalizeFrequency, parseBar } from "@/utils/frequency";
 import { tagMarketType, tagSource } from "@/views/data/shared/catalog-attributes";
 import {
@@ -416,6 +416,7 @@ const typeFieldsLoadError = ref(false);
 let taskTypeFieldRequestToken = 0;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 let previewToken = 0;
+let previewPromise: Promise<void> | null = null;
 
 const editorTitle = computed(() => (editorMode.value === "create" ? "新建采集任务" : "修改采集任务"));
 const editing = computed(() => editorMode.value === "edit");
@@ -515,6 +516,7 @@ watch(
 );
 
 function resetEditor() {
+  cancelResamplePreview();
   editor.task_id = "";
   editor.task_name = "";
   editor.description = "";
@@ -546,6 +548,7 @@ function openCreate() {
 }
 
 function openEdit(record: CollectionTaskRecord) {
+  cancelResamplePreview();
   const input = parseCollectionTaskInput(record);
   editingRecord.value = record;
   editorMode.value = "edit";
@@ -608,6 +611,7 @@ watch(
 
 function onDataTypeChange() {
   if (editing.value) return;
+  cancelResamplePreview();
   frequencyValue.value = "";
   offsetMinutes.value = 0;
   subjectTagIds.value = [];
@@ -674,7 +678,7 @@ function currentTaskInput(): CollectionTaskInput {
   };
 }
 
-async function validateEditor() {
+async function validateEditor(submission?: Submission) {
   const nameError = collectionTaskNameError(editor.task_name);
   if (nameError) {
     Message.error(nameError);
@@ -696,14 +700,34 @@ async function validateEditor() {
     if (input.dataType === "kline_resample" && !editing.value) {
       if (!sourceTaskId.value.trim()) throw new Error("请选择源采集任务");
       if (offsetValidationError.value) throw new Error(offsetValidationError.value);
-      if (resampleError.value) throw new Error(resampleError.value);
     }
     if (editing.value && originalOutputFields.value.length > 0 && !input.outputFields?.length) {
       throw new Error("已有输出字段不能全部清空，请至少保留一个输出字段");
     }
     if (!frequencyValue.value.trim()) throw new Error("请输入采集频率");
+    if (input.dataType === "kline_resample" && !editing.value) {
+      // 防抖定时器未触发或预览请求仍在途时，先立即完成最新预览再校验 resampleError，
+      // 避免修正后在 300ms 窗口内被旧错误拦截或跳过服务端校验。
+      while (previewTimer !== undefined || previewPromise) {
+        const tokenBeforeWait = previewToken;
+        if (previewTimer !== undefined) {
+          clearResamplePreviewTimer();
+          await refreshResamplePreview();
+        } else if (previewPromise) {
+          await previewPromise;
+        }
+        if (submission && !submission.isCurrent()) return false;
+        if (!sourceTaskId.value.trim()) throw new Error("请选择源采集任务");
+        if (offsetValidationError.value) throw new Error(offsetValidationError.value);
+        if (!frequencyValue.value.trim()) throw new Error("请输入采集频率");
+        if (previewToken === tokenBeforeWait && previewTimer === undefined && !previewPromise) break;
+      }
+      if (submission && !submission.isCurrent()) return false;
+      if (resampleError.value) throw new Error(resampleError.value);
+    }
     return true;
   } catch (error) {
+    if (submission && !submission.isCurrent()) return false;
     Message.error(error instanceof Error ? error.message : "请完善任务配置");
     return false;
   }
@@ -711,14 +735,16 @@ async function validateEditor() {
 
 // 抽屉底部「保存任务」：校验失败或提交失败时抽屉保持打开；保存成功后关闭并通知列表刷新。
 async function saveEditor() {
-  if (!(await validateEditor())) return;
-  // 提交快照：预检等待期间用户可能取消并重新打开表单，旧提交只能用它自己的输入，
+  if (submitLoading.value) return;
+  // 提交快照：预检或预览刷新等待期间用户可能取消并重新打开表单，旧提交只能用它自己的输入，
   // 不能把旧输入与新表单的任务名称、结果配置混合提交，也不能关闭新窗口。
   const submission = editorScope.begin();
-  const editorSnapshot = { ...editor };
-  const resultSnapshot = { ...resultConfig };
   submitLoading.value = true;
   try {
+    if (!(await validateEditor(submission))) return;
+    if (!submission.isCurrent()) return;
+    const editorSnapshot = { ...editor };
+    const resultSnapshot = { ...resultConfig };
     if (editorMode.value === "create") {
       const input = currentTaskInput();
       const groups = input.dataType === "kline" ? planTaskGroups(selectedTagRoutes.value) : [{ suffix: "", tagIds: [] }];
@@ -791,35 +817,62 @@ async function saveEditor() {
   }
 }
 
+function clearResamplePreviewTimer() {
+  if (previewTimer !== undefined) {
+    clearTimeout(previewTimer);
+    previewTimer = undefined;
+  }
+}
+
+function cancelResamplePreview() {
+  clearResamplePreviewTimer();
+  previewToken += 1;
+  previewPromise = null;
+  loadingResamplePreview.value = false;
+}
+
 // 预览：选源任务或改目标频率后，向后端取推导出的源参数并按合成规则校验（防抖）。
 function scheduleResamplePreview() {
-  if (previewTimer) clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => void refreshResamplePreview(), 300);
+  cancelResamplePreview();
+  resampleError.value = "";
+  previewTimer = setTimeout(() => {
+    previewTimer = undefined;
+    void refreshResamplePreview();
+  }, 300);
 }
 
 async function refreshResamplePreview() {
+  clearResamplePreviewTimer();
   const token = ++previewToken;
   resampleError.value = "";
   if (!selectedSpaceId.value || !sourceTaskId.value) {
     resamplePreview.value = null;
     loadingResamplePreview.value = false;
+    previewPromise = null;
     return;
   }
   loadingResamplePreview.value = true;
   // 本地已判定偏移不合法时，仍向后端读取源任务元信息与可合成列（target_frequency 传空，避免掩盖本地即时提示）。
   const targetForPreview = !editing.value && offsetValidationError.value ? "" : composedTargetFrequency.value;
-  try {
-    const preview = await previewKlineResampleSource(selectedSpaceId.value, sourceTaskId.value, targetForPreview);
-    if (token !== previewToken) return;
-    resamplePreview.value = preview;
-    resampleError.value = preview.validation_error || "";
-  } catch (error) {
-    if (token !== previewToken) return;
-    if (!editing.value) resamplePreview.value = null;
-    resampleError.value = error instanceof Error ? error.message : "读取源任务失败";
-  } finally {
-    if (token === previewToken) loadingResamplePreview.value = false;
-  }
+  const task = (async () => {
+    try {
+      const preview = await previewKlineResampleSource(selectedSpaceId.value, sourceTaskId.value, targetForPreview);
+      if (token !== previewToken) return;
+      resamplePreview.value = preview;
+      resampleError.value = preview.validation_error || "";
+    } catch (error) {
+      if (token !== previewToken) return;
+      if (!editing.value) resamplePreview.value = null;
+      resampleError.value = error instanceof Error ? error.message : "读取源任务失败";
+    } finally {
+      if (token === previewToken) {
+        loadingResamplePreview.value = false;
+        previewPromise = null;
+      }
+    }
+  })();
+  previewPromise = task;
+  await task;
 }
 
 /** 任务没有记下标签时，按结果数据集的标的范围补齐。 */
@@ -866,20 +919,20 @@ watch(sourceTaskId, () => {
 });
 
 // 选了源任务或改了目标频率 / 偏移：刷新预览与校验提示。
-watch([sourceTaskId, composedTargetFrequency], () => {
+watch([sourceTaskId, composedTargetFrequency, offsetMinutes], () => {
   if (visible.value && editor.data_type === "kline_resample" && !editing.value) scheduleResamplePreview();
 });
 
 // 提交作用域：编辑窗口打开/关闭与卸载（含切空间重建）都会使进行中的保存失效
 const editorScope = createSubmitScope();
-watch(visible, () => {
+watch(visible, isVisible => {
   editorScope.invalidate();
   submitLoading.value = false;
+  if (!isVisible) cancelResamplePreview();
 });
 onBeforeUnmount(() => {
   taskTypeFieldRequestToken += 1;
-  previewToken += 1;
-  if (previewTimer) clearTimeout(previewTimer);
+  cancelResamplePreview();
   editorScope.invalidate();
 });
 </script>

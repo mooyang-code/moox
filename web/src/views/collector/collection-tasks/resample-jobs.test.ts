@@ -118,6 +118,16 @@ describe("resample jobs", () => {
     expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: -5, sourceFrequency: "5m" })).toContain("非负整数");
     expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 1.5, sourceFrequency: "5m" })).toContain("非负整数");
     expect(resampleOffsetError({ targetFrequency: "1h@15m", offsetMinutes: 15, sourceFrequency: "15m" })).toContain("保持为 0");
+    // 不含 @ 但基础周期本身格式不合法（如 7m、50m、45M）
+    expect(resampleOffsetError({ targetFrequency: "7m", offsetMinutes: 15, sourceFrequency: "5m" })).toContain(
+      "目标基础周期 7m 格式无效"
+    );
+    expect(resampleOffsetError({ targetFrequency: "7m", offsetMinutes: 0, sourceFrequency: "5m" })).toContain(
+      "目标基础周期 7m 格式无效"
+    );
+    expect(resampleOffsetError({ targetFrequency: "45M", offsetMinutes: 15, sourceFrequency: "15m" })).toContain(
+      "目标基础周期 45M 格式无效"
+    );
   });
 
   it("filters preview frequency hints with offset awareness and formats earliest resample notice", () => {

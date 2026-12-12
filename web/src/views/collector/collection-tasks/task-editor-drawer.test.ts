@@ -415,4 +415,207 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
       vi.useRealTimers();
     }
   });
+
+  it("非法基础周期配合正偏移时不渲染非法的“规范写法”提示，并阻止保存", async () => {
+    vi.useFakeTimers();
+    try {
+      const source5m: CollectionTaskRecord = {
+        task_id: "kline_5m",
+        task_name: "永续 5m",
+        description: "",
+        space_id: "crypto",
+        data_type: "kline",
+        ingest: "stream",
+        enabled: true,
+        tag_ids: ["swap"],
+        creator: "admin",
+        created_at: "",
+        updated_at: "",
+        collect_params: { frequency: "5m" }
+      };
+
+      const wrapper = await mountEditor({ mode: "resample", source: source5m });
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+
+      const nameInput = wrapper.findAll("input").find(el => el.attributes("placeholder")?.includes("币安现货"));
+      const freqInput = wrapper.findAll("input").find(el => el.attributes("placeholder")?.includes("45m"));
+      const offsetInput = wrapper.find('input[type="number"]');
+
+      await nameInput!.setValue("非法周期偏移测试");
+      await freqInput!.setValue("7m");
+      await offsetInput.setValue("15");
+      await flushPromises();
+
+      // 不得误渲染非法串 "规范写法：7m@15m"，且明确给出基础周期格式不合法提示
+      expect(wrapper.text()).not.toContain("规范写法：7m@15m");
+      expect(wrapper.text()).toContain("目标基础周期 7m 格式无效");
+
+      await clickSave(wrapper);
+      expect(mocks.CreateTask).not.toHaveBeenCalled();
+      expect(mocks.messageError).toHaveBeenCalledWith(expect.stringContaining("目标基础周期 7m 格式无效"));
+
+      // 改为合法基础周期 1h 后才渲染规范写法提示
+      await freqInput!.setValue("1h");
+      await flushPromises();
+      expect(wrapper.text()).toContain("规范写法：1h@15m（1h（偏移 15 分））");
+
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("修改合成目标周期后立即清空旧 resampleError，防抖窗口内直接保存会立即刷新预览而不被旧错误拦截", async () => {
+    vi.useFakeTimers();
+    try {
+      const source15m: CollectionTaskRecord = {
+        task_id: "kline_15m",
+        task_name: "永续 15m",
+        description: "",
+        space_id: "crypto",
+        data_type: "kline",
+        ingest: "stream",
+        enabled: true,
+        tag_ids: ["swap"],
+        creator: "admin",
+        created_at: "",
+        updated_at: "",
+        collect_params: { frequency: "15m" }
+      };
+
+      mocks.previewKlineResampleSource.mockImplementation(async (_spaceId: string, _taskId: string, target: string) => ({
+        source_dataset_id: "ds_15m",
+        source_frequency: "15m",
+        source_series_tag: "venue:binance",
+        subject_count: 50,
+        market_id: "crypto",
+        alignment: "epoch_utc",
+        allowed_frequencies: ["30m", "1h", "4h", "1d"],
+        validation_error: target === "2h" ? "后端拒绝 2h 周期" : ""
+      }));
+
+      const wrapper = await mountEditor({ mode: "resample", source: source15m });
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+
+      const nameInput = wrapper.findAll("input").find(el => el.attributes("placeholder")?.includes("币安现货"));
+      const freqInput = wrapper.findAll("input").find(el => el.attributes("placeholder")?.includes("45m"));
+      await nameInput!.setValue("防抖立即保存");
+
+      // 先触发一次后端校验失败的预览
+      await freqInput!.setValue("2h");
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+      expect(wrapper.text()).toContain("后端拒绝 2h 周期");
+
+      // 改为合法周期 1h：在 300ms 防抖窗口内（不推进定时器），旧错误提示必须立刻清空
+      mocks.previewKlineResampleSource.mockClear();
+      await freqInput!.setValue("1h");
+      await flushPromises();
+      expect(wrapper.text()).not.toContain("后端拒绝 2h 周期");
+      expect(mocks.previewKlineResampleSource).not.toHaveBeenCalled();
+
+      // 防抖窗口内直接点击保存：取消待执行定时器并立即 await 预览，成功后提交任务
+      await clickSave(wrapper);
+      expect(mocks.previewKlineResampleSource).toHaveBeenCalledTimes(1);
+      expect(mocks.previewKlineResampleSource).toHaveBeenCalledWith("crypto", "kline_15m", "1h");
+      expect(mocks.messageError).not.toHaveBeenCalled();
+      expect(mocks.CreateTask).toHaveBeenCalledTimes(1);
+      expect(mocks.CreateTask.mock.calls[0][0].task.collect_params.target_frequency).toBe("1h");
+
+      // 推进定时器超过 300ms 后不应重复发预览请求
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+      expect(mocks.previewKlineResampleSource).toHaveBeenCalledTimes(1);
+
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("防抖窗口内直接保存会等待最新预览并拦截新错误，且晚到的旧预览错误不会覆盖新状态", async () => {
+    vi.useFakeTimers();
+    try {
+      const source15m: CollectionTaskRecord = {
+        task_id: "kline_15m",
+        task_name: "永续 15m",
+        description: "",
+        space_id: "crypto",
+        data_type: "kline",
+        ingest: "stream",
+        enabled: true,
+        tag_ids: ["swap"],
+        creator: "admin",
+        created_at: "",
+        updated_at: "",
+        collect_params: { frequency: "15m" }
+      };
+
+      let resolveStalePreview!: (value: unknown) => void;
+      mocks.previewKlineResampleSource.mockImplementation((_spaceId: string, _taskId: string, target: string) => {
+        if (target === "2h") {
+          return new Promise(resolve => {
+            resolveStalePreview = resolve;
+          });
+        }
+        return Promise.resolve({
+          source_dataset_id: "ds_15m",
+          source_frequency: "15m",
+          source_series_tag: "venue:binance",
+          subject_count: 50,
+          market_id: "crypto",
+          alignment: "epoch_utc",
+          validation_error: target === "3h" ? "后端拒绝 3h 周期" : ""
+        });
+      });
+
+      const wrapper = await mountEditor({ mode: "resample", source: source15m });
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+
+      const nameInput = wrapper.findAll("input").find(el => el.attributes("placeholder")?.includes("币安现货"));
+      const freqInput = wrapper.findAll("input").find(el => el.attributes("placeholder")?.includes("45m"));
+      await nameInput!.setValue("防抖竞态校验");
+
+      // 发起 2h 预览并让请求停留在在途态
+      await freqInput!.setValue("2h");
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+      expect(resolveStalePreview).toBeTypeOf("function");
+
+      // 用户在 2h 请求尚未返回时改为 3h（后端会拒绝），防抖窗口内立刻点保存 → 应立刻刷新 3h 预览并拦截
+      await freqInput!.setValue("3h");
+      await flushPromises();
+      await clickSave(wrapper);
+      expect(mocks.CreateTask).not.toHaveBeenCalled();
+      expect(mocks.messageError).toHaveBeenCalledWith("后端拒绝 3h 周期");
+
+      // 再改为合法周期 1h，在防抖期内让更早的 2h 慢请求晚到返回错误 → 应被序号丢弃，不污染当前错误且可正常保存
+      mocks.messageError.mockReset();
+      await freqInput!.setValue("1h");
+      await flushPromises();
+      resolveStalePreview({
+        source_dataset_id: "ds_15m",
+        source_frequency: "15m",
+        source_series_tag: "venue:binance",
+        subject_count: 50,
+        market_id: "crypto",
+        alignment: "epoch_utc",
+        validation_error: "迟到的 2h 旧错误"
+      });
+      await flushPromises();
+      expect(wrapper.text()).not.toContain("迟到的 2h 旧错误");
+
+      await clickSave(wrapper);
+      expect(mocks.messageError).not.toHaveBeenCalled();
+      expect(mocks.CreateTask).toHaveBeenCalledTimes(1);
+      expect(mocks.CreateTask.mock.calls[0][0].task.collect_params.target_frequency).toBe("1h");
+
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
