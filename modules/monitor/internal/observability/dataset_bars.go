@@ -66,7 +66,7 @@ func (b Builder) inventoryDeclaredLateness(ctx context.Context, now time.Time) m
 		if entry.AllowedLatenessSeconds <= 0 {
 			continue
 		}
-		key := datasetScopeKey(entry.SpaceID, entry.DatasetID, strings.ToLower(strings.TrimSpace(entry.Frequency)))
+		key := datasetScopeKey(entry.SpaceID, entry.DatasetID, canonicalOverviewFreq(entry.Frequency))
 		if declared := time.Duration(entry.AllowedLatenessSeconds) * time.Second; declared > out[key] {
 			out[key] = declared
 		}
@@ -114,7 +114,7 @@ func evaluateBars(sc spaceClock, freqRaw string, output, arrival, confirmedAt, n
 		facts.issue = sc.err
 		return facts
 	}
-	freq, err := frequencypkg.Parse(freqRaw)
+	freq, err := frequencypkg.ParseBar(freqRaw)
 	if err != nil {
 		facts.issue = fmt.Errorf("周期 %q 无效", freqRaw)
 		return facts
@@ -160,7 +160,7 @@ func waitingSinceRun(sc spaceClock, freqRaw string, output, lastRun time.Time, f
 	if !output.IsZero() || lastRun.IsZero() || facts.issue != nil || facts.waiting > 0 || facts.expected.Close.IsZero() {
 		return facts
 	}
-	freq, err := frequencypkg.Parse(freqRaw)
+	freq, err := frequencypkg.ParseBar(freqRaw)
 	if err != nil {
 		return facts
 	}

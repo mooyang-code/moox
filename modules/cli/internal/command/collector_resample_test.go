@@ -58,4 +58,31 @@ func TestResampleCommandsValidateRequiredFlagsAndBuildRequests(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "CancelKlineResampleJob", gw.method)
 	assert.JSONEq(t, `{"space_id":"crypto","job_id":"j1"}`, string(gw.body))
+
+	// preview 支持分钟偏移目标频率，且 help 说明包含 1h@15m 与 backfill-list 的 funding_fix 来源。
+	previewSpec := specByPath(t, "collector", "resample", "preview")
+	var targetFreqUsage string
+	for _, f := range previewSpec.Flags {
+		if f.Name == "target-frequency" {
+			targetFreqUsage = f.Usage
+		}
+	}
+	assert.Contains(t, targetFreqUsage, "1h@15m")
+	_, _, err = runSpecCommand(t, previewSpec, "--space-id", "crypto", "--source-task-id", "t_src", "--target-frequency", "1h@15m")
+	require.NoError(t, err)
+	assert.Equal(t, "PreviewKlineResampleSource", gw.method)
+	assert.JSONEq(t, `{"space_id":"crypto","source_task_id":"t_src","target_frequency":"1h@15m"}`, string(gw.body))
+
+	backfillListSpec := specByPath(t, "collector", "kline", "backfill-list")
+	var sourceUsage string
+	for _, f := range backfillListSpec.Flags {
+		if f.Name == "source" {
+			sourceUsage = f.Usage
+		}
+	}
+	assert.Contains(t, sourceUsage, "funding_fix")
+	_, _, err = runSpecCommand(t, backfillListSpec, "--space-id", "crypto", "--source", "funding_fix")
+	require.NoError(t, err)
+	assert.Equal(t, "ListKlineBackfills", gw.method)
+	assert.JSONEq(t, `{"space_id":"crypto","source":"funding_fix","page":{"page":1,"size":50}}`, string(gw.body))
 }

@@ -40,7 +40,13 @@ var collectorTaskCmd = &cobra.Command{
 var collectorTaskCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "创建 K 线采集任务或合成任务（--source-task-id）",
-	Args:  cobra.NoArgs,
+	Long: `创建直采 K 线任务，或通过 --source-task-id 创建 K 线合成任务。
+直采任务仅支持整点对齐周期；24 小时连续市场（epoch_utc）的合成任务支持带分钟偏移的目标周期（<周期>@<偏移>，如 1h@15m、4h@2h）。
+
+合成示例：
+  moox-cli collector resample preview --space-id crypto --source-task-id <源任务ID> --target-frequency 1h@15m
+  moox-cli collector task create --space-id crypto --name "合约1h偏移15分" --source-task-id <源任务ID> --frequency 1h@15m`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if strings.TrimSpace(collectorTaskCreateFlagsValue.SourceTaskID) != "" {
 			if err := validateResampleCreateFlags(cmd); err != nil {
@@ -58,7 +64,7 @@ var collectorTaskCreateCmd = &cobra.Command{
 // validateResampleCreateFlags 检查合成任务的参数：目标周期必须显式给出；标的、采集方式、每函数标的数和迟到时间都跟源任务或固定值走，不能指定。
 func validateResampleCreateFlags(cmd *cobra.Command) error {
 	if !cmd.Flags().Changed("frequency") {
-		return errors.New("合成任务必须用 --frequency 指定目标周期（例如 5m）")
+		return errors.New("合成任务必须用 --frequency 指定目标周期（例如 5m、1h@15m）")
 	}
 	for _, name := range []string{"tag-id", "ingest", "symbols-per-function", "allowed-lateness-seconds", "all-output-fields"} {
 		if cmd.Flags().Changed(name) {
@@ -77,8 +83,8 @@ func init() {
 	flags.StringVar(&collectorTaskCreateFlagsValue.Name, "name", "", "任务名称")
 	flags.StringVar(&collectorTaskCreateFlagsValue.Description, "description", "", "任务说明")
 	flags.StringSliceVar(&collectorTaskCreateFlagsValue.TagIDs, "tag-id", nil, "标的标签，可重复")
-	flags.StringVar(&collectorTaskCreateFlagsValue.Frequency, "frequency", "1m", "K 线频率；合成任务是目标周期，必须显式给出")
-	flags.StringVar(&collectorTaskCreateFlagsValue.SourceTaskID, "source-task-id", "", "建 K 线合成任务：源采集任务 ID（源数据集、源周期由服务端推导；先用 collector resample preview 看目标周期是否可行）")
+	flags.StringVar(&collectorTaskCreateFlagsValue.Frequency, "frequency", "1m", "K 线频率；直采仅支持整点对齐周期，合成任务必须显式给出目标周期（支持分钟偏移写法，如 1h@15m、4h@2h）")
+	flags.StringVar(&collectorTaskCreateFlagsValue.SourceTaskID, "source-task-id", "", "建 K 线合成任务：源采集任务 ID（源数据集、源周期由服务端推导；先用 collector resample preview --target-frequency 1h@15m 看目标周期是否可行）")
 	flags.StringSliceVar(&collectorTaskCreateFlagsValue.Fields, "output-field", nil, "输出字段（可重复）；不给时由服务端按市场或源数据集输出全部默认可采集/可合成列")
 	flags.BoolVar(&collectorTaskCreateFlagsValue.AllFields, "all-output-fields", false, "显式输出该品种行的全部默认字段（不传 --output-field 时默认亦如此）；不能与 --output-field 同时用")
 	flags.IntVar(&collectorTaskCreateFlagsValue.Symbols, "symbols-per-function", 0, "定时模式下每个函数负责的标的数（0 为默认 50）")

@@ -191,7 +191,7 @@ func (e *KlineFreshnessEvaluator) Evaluate(ctx context.Context, nowValues ...tim
 		if !rule.Enabled || rule.ResultStatus == "pending" || rule.ResultStatus == "unverified" {
 			continue
 		}
-		filters = append(filters, monmetrics.ViewMetricScope{SpaceID: rule.SpaceID, DatasetID: rule.DatasetID, Frequency: rule.Frequency})
+		filters = append(filters, monmetrics.ViewMetricScope{SpaceID: rule.SpaceID, DatasetID: rule.DatasetID, Frequency: canonicalRuleFrequency(rule.Frequency)})
 	}
 	summaries, err := e.loadViewSummaries(ctx, filters, now)
 	if err != nil {
@@ -349,7 +349,7 @@ func (e *KlineFreshnessEvaluator) syncPendingState(active map[string]struct{}) {
 }
 
 // completedPeriodViewLag 判断结果视图是否落后于采集已完成的最新一期；落后时返回该期之后视图还缺的第一根已过收线多久。
-func completedPeriodViewLag(clock marketclock.MarketClock, freq frequencypkg.Frequency, rule KlineFreshnessRule, viewLatest time.Time, now time.Time) (time.Duration, bool) {
+func completedPeriodViewLag(clock marketclock.MarketClock, freq frequencypkg.Bar, rule KlineFreshnessRule, viewLatest time.Time, now time.Time) (time.Duration, bool) {
 	status := strings.ToLower(strings.TrimSpace(rule.LatestCompletedStatus))
 	if rule.LatestCompletedPeriod.IsZero() || (status != "complete" && status != "degraded") {
 		return 0, false
@@ -377,7 +377,7 @@ const KlineReasonSeedingViewCatchingUp = "history_seeding_view_catching_up"
 
 // completedPeriodFresh 判断采集侧已完成的最新一期（来自采集任务清单）在清单观测的时刻有没有过期：
 // 之后应收的第一根从收线起没超过允许迟到。按清单的观测时刻判断，免得清单刷新间隔里新收线的根被当成逾期；清单本身过期另有检查。
-func completedPeriodFresh(clock marketclock.MarketClock, freq frequencypkg.Frequency, rule KlineFreshnessRule, now time.Time) bool {
+func completedPeriodFresh(clock marketclock.MarketClock, freq frequencypkg.Bar, rule KlineFreshnessRule, now time.Time) bool {
 	if rule.LatestCompletedPeriod.IsZero() {
 		return false
 	}
@@ -401,18 +401,18 @@ func laterOf(left, right time.Time) time.Time {
 }
 
 // klineExpectedBar 按规则声明的市场日历算出此刻应已收线的最新一根。
-func klineExpectedBar(rule KlineFreshnessRule, now time.Time) (marketclock.MarketClock, frequencypkg.Frequency, marketclock.Bar, error) {
-	freq, err := frequencypkg.Parse(rule.Frequency)
+func klineExpectedBar(rule KlineFreshnessRule, now time.Time) (marketclock.MarketClock, frequencypkg.Bar, marketclock.Bar, error) {
+	freq, err := frequencypkg.ParseBar(rule.Frequency)
 	if err != nil {
-		return marketclock.MarketClock{}, "", marketclock.Bar{}, fmt.Errorf("周期 %q 无效：%w", rule.Frequency, err)
+		return marketclock.MarketClock{}, frequencypkg.Bar{}, marketclock.Bar{}, fmt.Errorf("周期 %q 无效：%w", rule.Frequency, err)
 	}
 	clock, err := marketclock.MarketClockFor(rule.MarketID, rule.CalendarID, rule.Timezone, rule.Sessions)
 	if err != nil {
-		return marketclock.MarketClock{}, "", marketclock.Bar{}, err
+		return marketclock.MarketClock{}, frequencypkg.Bar{}, marketclock.Bar{}, err
 	}
 	expected, err := clock.LatestClosed(now, freq)
 	if err != nil {
-		return marketclock.MarketClock{}, "", marketclock.Bar{}, err
+		return marketclock.MarketClock{}, frequencypkg.Bar{}, marketclock.Bar{}, err
 	}
 	return clock, freq, expected, nil
 }
@@ -433,7 +433,7 @@ func klineClockReason(err error) string {
 
 // overdueAfter 返回 latest 之后、截至 expected 还缺的第一根已过收线多久；latest 已经是（或晚于）应收的最新一根时为 0。
 // latest 为零（从未产出）时无法确定缺的是哪一根，返回 0。
-func overdueAfter(clock marketclock.MarketClock, freq frequencypkg.Frequency, latest time.Time, expected marketclock.Bar, now time.Time) (time.Duration, error) {
+func overdueAfter(clock marketclock.MarketClock, freq frequencypkg.Bar, latest time.Time, expected marketclock.Bar, now time.Time) (time.Duration, error) {
 	if latest.IsZero() {
 		return 0, nil
 	}
@@ -623,7 +623,7 @@ func parseViewSummaryLabels(rawLabels string, withSubject bool) (viewSummaryIden
 // whole once the bar after its latest bar is overdue. Otherwise its lagging
 // subjects, and active subjects with no output once the View has moved a bar
 // past the start of tracking, are stale.
-func (e *KlineFreshnessEvaluator) evaluateViewSummary(report *KlineFreshnessReport, rule KlineFreshnessRule, clock marketclock.MarketClock, freq frequencypkg.Frequency, expected marketclock.Bar, summary viewSummary, active map[string]struct{}, newSubjects map[string]time.Time, now time.Time) {
+func (e *KlineFreshnessEvaluator) evaluateViewSummary(report *KlineFreshnessReport, rule KlineFreshnessRule, clock marketclock.MarketClock, freq frequencypkg.Bar, expected marketclock.Bar, summary viewSummary, active map[string]struct{}, newSubjects map[string]time.Time, now time.Time) {
 	report.ObservedCount = summary.subjects
 	report.OldestDataTime = summary.latest
 	// 摘要是 Storage View 上报快照那一刻的状态（每 30 秒上报一次，整分与半分对齐）：逾期按快照时刻算。按当前时间算会把
@@ -831,7 +831,7 @@ func (e *KlineFreshnessEvaluator) pruneDeletedDatasets(ctx context.Context, rule
 
 // newSubjectDeadlines 返回仍在宽限期内的新上线对象及其宽限截止时间。没有配置存储、清单读取失败或周期无法按日历推算时返回空，
 // 即不给宽限：宁可多告警，也不因为记录问题掩盖真故障。
-func (e *KlineFreshnessEvaluator) newSubjectDeadlines(ctx context.Context, rule KlineFreshnessRule, clock marketclock.MarketClock, freq frequencypkg.Frequency, active map[string]struct{}, now time.Time) map[string]time.Time {
+func (e *KlineFreshnessEvaluator) newSubjectDeadlines(ctx context.Context, rule KlineFreshnessRule, clock marketclock.MarketClock, freq frequencypkg.Bar, active map[string]struct{}, now time.Time) map[string]time.Time {
 	if e.firstSeen == nil || active == nil || strings.TrimSpace(rule.DatasetID) == "" {
 		return nil
 	}
@@ -852,7 +852,7 @@ func (e *KlineFreshnessEvaluator) newSubjectDeadlines(ctx context.Context, rule 
 
 // firstBarPending 判断还没有任何输出的数据集是否仍在等第一根 K 线：从数据集的对象最早出现在清单里算起，
 // 第一根完整 K 线收线再加允许迟到之前都算在等，返回截止时间。没有首次出现记录时不推测，按没有输出报出来。
-func (e *KlineFreshnessEvaluator) firstBarPending(ctx context.Context, rule KlineFreshnessRule, clock marketclock.MarketClock, freq frequencypkg.Frequency, now time.Time) (time.Time, bool) {
+func (e *KlineFreshnessEvaluator) firstBarPending(ctx context.Context, rule KlineFreshnessRule, clock marketclock.MarketClock, freq frequencypkg.Bar, now time.Time) (time.Time, bool) {
 	if e.firstSeen == nil || strings.TrimSpace(rule.DatasetID) == "" {
 		return time.Time{}, false
 	}
@@ -869,7 +869,7 @@ func (e *KlineFreshnessEvaluator) firstBarPending(ctx context.Context, rule Klin
 
 // newSubjectDeadline 返回新对象应当已有首根 K 线的最晚时间：首次出现之后开盘的第一根（出现时正在走的那一根数据不完整）收线，
 // 再加允许迟到和采集生效余量。
-func newSubjectDeadline(clock marketclock.MarketClock, freq frequencypkg.Frequency, firstSeen time.Time, lateness time.Duration) (time.Time, error) {
+func newSubjectDeadline(clock marketclock.MarketClock, freq frequencypkg.Bar, firstSeen time.Time, lateness time.Duration) (time.Time, error) {
 	latest, err := clock.LatestClosed(firstSeen, freq)
 	if err != nil {
 		return time.Time{}, err
@@ -904,18 +904,18 @@ func viewRuleMatches(rule KlineFreshnessRule, identity viewSummaryIdentity) bool
 		canonicalRuleFrequency(rule.Frequency) == identity.Frequency
 }
 
-// canonicalRuleFrequency lets freshness rules use frequency aliases, while
-// Storage identities are always canonical.
+// canonicalRuleFrequency lets freshness rules use frequency aliases (including
+// minute-offset bars such as 1H@15m), while Storage identities are always canonical.
 func canonicalRuleFrequency(raw string) string {
-	canonical, err := frequencypkg.Normalize(raw)
+	bar, err := frequencypkg.ParseBar(raw)
 	if err != nil {
 		return strings.TrimSpace(raw)
 	}
-	return canonical
+	return bar.String()
 }
 
 func isValidKlineFrequency(value string) bool {
-	return frequencypkg.IsCanonical(value)
+	return frequencypkg.IsCanonicalBar(value)
 }
 
 func sortedLimitedSubjects(subjects map[string]struct{}, limit int) []string {

@@ -1,8 +1,9 @@
 // Package avoidwin 是补采、补算避让正在运行的策略收线时刻的统一规则。
 //
-// 作业上只记要避让的策略频率（如 "1m,5m"），窗口由这里的规则算出：每个收线时刻前 5 秒到收线后 20 秒（频率 ≤1m）
-// 或 60 秒（5m 及以上）。周期封顶 30 分钟、按 UTC 纪元对齐：各市场时区都是整小时偏移、开盘在整点或半点，
+// 作业上只记要避让的策略频率（如 "1m,5m,1h@15m"），窗口由这里的规则算出：每个收线时刻前 5 秒到收线后 20 秒（频率 ≤1m）
+// 或 60 秒（5m 及以上）。不带偏移的频率周期封顶 30 分钟、按 UTC 纪元对齐：各市场时区都是整小时偏移、开盘在整点或半点，
 // 1m、5m 的收线在所有市场都对齐，1h、1d 等频率的收线都落在 30 分钟边界上（按 30 分钟避让偏保守但不会漏）。
+// 带分钟偏移的频率（如 1h@15m、1h@7m、3h@45m）保留原始基础周期与偏移，不封顶 30 分钟，按偏移后的真实收线时刻避让。
 package avoidwin
 
 import (
@@ -31,9 +32,10 @@ const (
 	shortCutoff = time.Minute
 )
 
-// Window 是一个周期性的避让窗口：每个周期边界前 Before 到后 After。
+// Window 是一个周期性的避让窗口：每个偏移周期边界（Offset + k*Period）前 Before 到后 After。
 type Window struct {
 	Period time.Duration
+	Offset time.Duration
 	Before time.Duration
 	After  time.Duration
 }
@@ -46,65 +48,79 @@ type Spec struct {
 
 type specKey struct{}
 
-func parseFrequency(raw string) (frequency.Frequency, time.Duration, error) {
+func parseBar(raw string) (frequency.Bar, time.Duration, error) {
 	trimmed := strings.TrimSpace(raw)
-	parsed, err := frequency.Parse(trimmed)
+	parsed, err := frequency.ParseBar(trimmed)
 	if err != nil {
-		return "", 0, fmt.Errorf("频率 %q 不合法：%w", trimmed, err)
+		return frequency.Bar{}, 0, fmt.Errorf("频率 %q 不合法：%w", trimmed, err)
 	}
-	duration := parsed.Duration()
+	duration := parsed.Base.Duration()
 	if duration <= 0 {
-		return "", 0, fmt.Errorf("频率 %q 不支持避让（月线无固定周期）", trimmed)
+		return frequency.Bar{}, 0, fmt.Errorf("频率 %q 不支持避让（月线无固定周期）", trimmed)
 	}
 	return parsed, duration, nil
 }
 
-// ParseFrequency 解析策略频率（如 30s、1m、5m、1h、1d、1w），复用 packages/frequency.Parse：
-// 不做全局小写转换（区分 1m 与 1M），拒绝月线（1M、1mo 等 Duration()==0）与不整除一天的日内周期（如 7m）。
+// ParseFrequency 解析策略频率（如 30s、1m、5m、1h、1h@15m、1d、1w），复用 packages/frequency.ParseBar：
+// 返回基础周期时长；不做全局小写转换（区分 1m 与 1M），拒绝月线（1M、1mo 等 Duration()==0）与非法周期/偏移。
 func ParseFrequency(freq string) (time.Duration, error) {
-	_, duration, err := parseFrequency(freq)
+	_, duration, err := parseBar(freq)
 	return duration, err
 }
 
 // FromFrequencies 按频率列表生成 Spec；空列表表示不避让。
 func FromFrequencies(freqs []string) (Spec, error) {
-	byPeriod := map[time.Duration]Window{}
-	seen := map[string]bool{}
+	type windowKey struct {
+		period time.Duration
+		offset time.Duration
+	}
+	byKey := map[windowKey]Window{}
+	parsedByName := map[string]frequency.Bar{}
 	var names []string
 	for _, raw := range freqs {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			continue
 		}
-		parsed, d, err := parseFrequency(trimmed)
+		bar, d, err := parseBar(trimmed)
 		if err != nil {
 			return Spec{}, err
 		}
-		name := parsed.String()
-		if seen[name] {
+		name := bar.String()
+		if _, exists := parsedByName[name]; exists {
 			continue
 		}
-		seen[name] = true
+		parsedByName[name] = bar
 		names = append(names, name)
 		after := afterLong
 		if d <= shortCutoff {
 			after = afterShort
 		}
-		period := min(d, maxPeriod)
-		if w, ok := byPeriod[period]; !ok || after > w.After {
-			byPeriod[period] = Window{Period: period, Before: before, After: after}
+		period, offset := min(d, maxPeriod), time.Duration(0)
+		if bar.Offset > 0 {
+			// 带偏移的频率保留基础周期与偏移，不封顶 30 分钟，也不用 gcd 折算，避免互质偏移退化为 1m 导致 Blocked 死循环。
+			period, offset = d, bar.Offset
+		}
+		key := windowKey{period: period, offset: offset}
+		if w, ok := byKey[key]; !ok || after > w.After {
+			byKey[key] = Window{Period: period, Offset: offset, Before: before, After: after}
 		}
 	}
 	slices.SortFunc(names, func(a, b string) int {
-		da, _ := ParseFrequency(a)
-		db, _ := ParseFrequency(b)
-		return cmp.Or(cmp.Compare(da, db), cmp.Compare(a, b))
+		ba, bb := parsedByName[a], parsedByName[b]
+		return cmp.Or(
+			cmp.Compare(ba.Base.Duration(), bb.Base.Duration()),
+			cmp.Compare(ba.Offset, bb.Offset),
+			cmp.Compare(a, b),
+		)
 	})
 	spec := Spec{freqs: names}
-	for _, w := range byPeriod {
+	for _, w := range byKey {
 		spec.windows = append(spec.windows, w)
 	}
-	slices.SortFunc(spec.windows, func(a, b Window) int { return cmp.Compare(a.Period, b.Period) })
+	slices.SortFunc(spec.windows, func(a, b Window) int {
+		return cmp.Or(cmp.Compare(a.Period, b.Period), cmp.Compare(a.Offset, b.Offset))
+	})
 	return spec, nil
 }
 
@@ -135,8 +151,9 @@ func (s Spec) Empty() bool { return len(s.windows) == 0 }
 
 // Blocked 报告 now 是否在某个避让窗口内；在的话返回最早能继续的时刻（所有重叠窗口都结束之后）。
 func (s Spec) Blocked(now time.Time) (bool, time.Time) {
+	const maxAdvance = 24 * time.Hour
 	until := now
-	for moved := true; moved; {
+	for moved := true; moved && until.Sub(now) < maxAdvance; {
 		moved = false
 		for _, w := range s.windows {
 			if end, in := w.blocked(until); in && end.After(until) {
@@ -148,8 +165,12 @@ func (s Spec) Blocked(now time.Time) (bool, time.Time) {
 }
 
 func (w Window) blocked(t time.Time) (time.Time, bool) {
-	// 最近的边界：t 之后的下一个边界在 Before 之内，或 t 之前的上一个边界在 After 之内。
-	prev := t.Truncate(w.Period)
+	if w.Period <= 0 {
+		return time.Time{}, false
+	}
+	// 最近的边界：按数学向下取整求 Offset + floor((t - Offset) / Period) * Period；
+	// t 之前的上一个边界在 After 之内，或 t 之后的下一个边界在 Before 之内。
+	prev := frequency.FloorEpoch(t, w.Period, w.Offset)
 	if t.Sub(prev) < w.After {
 		return prev.Add(w.After), true
 	}

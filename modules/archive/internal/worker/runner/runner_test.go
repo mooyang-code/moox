@@ -812,6 +812,45 @@ func TestEmptyRetentionIsAnError(t *testing.T) {
 	}
 }
 
+// 偏移频率 1h@15m 的 D 日分区包含 23:15 那根，且要等到次日 00:15 才可导出（00:14 不可导出、00:15 可导出）。
+func TestOffsetFrequencyDayPartitionExportsAfterOffsetClose(t *testing.T) {
+	e := newEnv(t)
+	e.src.rows = []staging.Row{
+		{SubjectID: "BTC-USDT", DataTime: time.Date(2026, 10, 16, 0, 15, 0, 0, time.UTC), Values: []any{100.0, 101.0}},
+		{SubjectID: "BTC-USDT", DataTime: time.Date(2026, 10, 16, 23, 15, 0, 0, time.UTC), Values: []any{102.0, 103.0}},
+	}
+	mutate := func(a *archivepb.RunAssignment) {
+		a.Task.DatasetId = "ds_1h_15m"
+		a.Task.DirName = "binance-swap-kline-1h-15m"
+		a.Task.Frequency = "1h@15m"
+		a.Task.PartitionUnit = "day"
+		a.Task.AllowedLatenessSeconds = 0
+		a.Task.BackfillFrom = "2026-10-16T00:00:00Z"
+	}
+
+	// 次日 00:14：23:15~00:15 那根尚未收盘，D 日分区不可导出。
+	e.now = time.Date(2026, 10, 17, 0, 14, 0, 0, time.UTC)
+	before := e.run(2000, mutate, nil)
+	if before.Status != "succeeded" || before.Exported != 0 {
+		t.Fatalf("00:14 不应导出 2026-10-16 分区：out=%+v", before)
+	}
+
+	// 次日 00:15：23:15~00:15 收盘，D 日分区可导出且包含 23:15 那根。
+	e.now = time.Date(2026, 10, 17, 0, 15, 0, 0, time.UTC)
+	atClose := e.run(2000, mutate, nil)
+	if atClose.Status != "succeeded" || atClose.Exported != 1 {
+		t.Fatalf("00:15 应导出 2026-10-16 分区：out=%+v", atClose)
+	}
+	part := report(atClose, "2026-10-16")
+	if part == nil || part.GetStatus() != "exported" {
+		t.Fatalf("2026-10-16 分区状态异常：%v", part)
+	}
+	body := readFile(t, e.root, part.GetFilePath())
+	if !strings.Contains(body, "2026-10-16T23:15:00Z") {
+		t.Fatalf("D 日分区导出文件应包含 23:15 那根，实际内容：\n%s", body)
+	}
+}
+
 // rfcMillis 把测试里写的 RFC3339 时刻换成 Unix 毫秒。
 func rfcMillis(text string) int64 {
 	at, err := time.Parse(time.RFC3339, text)

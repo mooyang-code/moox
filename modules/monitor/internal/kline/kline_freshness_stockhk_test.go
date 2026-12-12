@@ -26,6 +26,7 @@ func TestStockHKClockFollowsSessionsAndHalfDays(t *testing.T) {
 	clock, err := marketclock.MarketClockFor("stockhk", "hk_stock", "Asia/Hong_Kong", stockHKSessions)
 	require.NoError(t, err)
 	require.True(t, clock.Exchange())
+	m5 := frequency.Bar{Base: frequency.Minute5}
 	for _, tc := range []struct {
 		name, day, now string
 		wantDay, open  string
@@ -43,20 +44,20 @@ func TestStockHKClockFollowsSessionsAndHalfDays(t *testing.T) {
 		{"半日市后的假期", "2026-12-26", "11:00:00", "2026-12-24", "11:55:00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := clock.LatestClosed(hkAt(t, tc.day, tc.now), frequency.Minute5)
+			got, err := clock.LatestClosed(hkAt(t, tc.day, tc.now), m5)
 			require.NoError(t, err)
 			require.True(t, got.Open.Equal(hkAt(t, tc.wantDay, tc.open)), "应收 %s，实际 %s", tc.open, got.Open.In(hongKong))
 			require.Equal(t, 5*time.Minute, got.Close.Sub(got.Open))
 		})
 	}
 	// 半日市最后一根的下一根是 12-28 09:30，不是当天 13:00。
-	last, err := clock.BarAt(hkAt(t, "2026-12-24", "11:55:00"), frequency.Minute5)
+	last, err := clock.BarAt(hkAt(t, "2026-12-24", "11:55:00"), m5)
 	require.NoError(t, err)
-	next, err := clock.Next(last, frequency.Minute5)
+	next, err := clock.Next(last, m5)
 	require.NoError(t, err)
 	require.True(t, next.Open.Equal(hkAt(t, "2026-12-28", "09:30:00")), "下一根是 %s", next.Open.In(hongKong))
 	// 半日市下午的时间不属于任何一根。
-	_, err = clock.BarAt(hkAt(t, "2026-12-24", "13:00:00"), frequency.Minute5)
+	_, err = clock.BarAt(hkAt(t, "2026-12-24", "13:00:00"), m5)
 	require.ErrorIs(t, err, marketclock.ErrOutsideSession)
 }
 

@@ -285,3 +285,31 @@ func TestArrivalHistorySelectsTheFactorTask(t *testing.T) {
 	_, err = run(t, "ftask_missing", alpha, beta)
 	require.ErrorIs(t, err, ErrInvalidArrivalQuery)
 }
+
+func TestArrivalHistorySupportsOffsetFrequency(t *testing.T) {
+	day := time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)
+	offsetRow := func(producer, datasetID, primaryID string, bar, arrived time.Time) monmetrics.BarArrival {
+		return monmetrics.BarArrival{
+			Producer: producer, SpaceID: "crypto", DatasetID: datasetID, PrimaryDatasetID: primaryID, Freq: "1h@15m",
+			BarAt: bar.UTC().UnixMilli(), ArrivedAt: arrived.UTC().UnixMilli(), ReportedAt: arrived.UTC().UnixMilli(),
+		}
+	}
+	query := openArrivalMetrics(t, func(db *gorm.DB) {
+		rows := []monmetrics.BarArrival{
+			// 08:15 开盘、09:15 收线，09:15:05 到达 -> 延迟 5s。
+			offsetRow("storage", "dataset_swap_1h_15m", "", day.Add(8*time.Hour+15*time.Minute), day.Add(9*time.Hour+15*time.Minute+5*time.Second)),
+			offsetRow("storage_view", "view_swap_1h_15m", "dataset_swap_1h_15m", day.Add(8*time.Hour+15*time.Minute), day.Add(9*time.Hour+15*time.Minute+8*time.Second)),
+		}
+		require.NoError(t, db.Create(&rows).Error)
+	})
+	builder := Builder{Metrics: query, Inventory: cryptoInventory, Policy: testRealtimePolicy(), Now: func() time.Time { return day.Add(10 * time.Hour) }}
+
+	got, err := builder.ArrivalHistory(t.Context(), ArrivalHistoryQuery{SpaceID: "crypto", DatasetID: "dataset_swap_1h_15m", Freq: "1h@15m"})
+	require.NoError(t, err)
+	require.Len(t, got.Series, 2)
+	require.Len(t, got.Series[0].Points, 1)
+	require.True(t, got.Series[0].Points[0].Close.Equal(day.Add(9*time.Hour+15*time.Minute)))
+	require.EqualValues(t, 5, got.Series[0].Points[0].DelaySeconds)
+	require.Len(t, got.Series[1].Points, 1)
+	require.EqualValues(t, 8, got.Series[1].Points[0].DelaySeconds)
+}

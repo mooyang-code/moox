@@ -74,3 +74,18 @@ func TestWarnImportRetentionCapsPerFileLines(t *testing.T) {
 	require.Contains(t, out.String(), "另有 2 个文件也有早于保留期的行")
 	require.Contains(t, out.String(), "共 7 行（7 个文件）")
 }
+
+// 偏移频率 1h@15m 的保留期警告提示配置键写基础周期 1h，不写 1h@15m。
+func TestWarnImportRetentionUsesBaseFrequencyKeyForOffsetBar(t *testing.T) {
+	dir := t.TempDir()
+	path := writeCSV(t, dir, "BTC-USDT.csv", "2020-01-01T00:15:00Z")
+	retention, err := storagepolicy.ParsePeriod("10d")
+	require.NoError(t, err)
+	var out bytes.Buffer
+	warnImportRetention(&out, []string{path}, "data_time", "crypto", "1h@15m", retention, time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC))
+	text := out.String()
+	require.Contains(t, text, "spaces.crypto.1h")
+	require.Contains(t, text, "defaults.1h")
+	require.NotContains(t, text, "spaces.crypto.1h@15m")
+	require.NotContains(t, text, "defaults.1h@15m")
+}

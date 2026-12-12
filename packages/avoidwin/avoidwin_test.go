@@ -29,7 +29,12 @@ func TestParseFrequency(t *testing.T) {
 		{"60m", time.Hour},
 		{"1h", time.Hour},
 		{"1H", time.Hour},
+		{"1h@15m", time.Hour},
+		{"1H@15m", time.Hour},
+		{"1h@7m", time.Hour},
+		{"3h@45m", 3 * time.Hour},
 		{"4h", 4 * time.Hour},
+		{"4h@120m", 4 * time.Hour},
 		{"1440m", 24 * time.Hour},
 		{"1d", 24 * time.Hour},
 		{"1D", 24 * time.Hour},
@@ -60,6 +65,10 @@ func TestParseFrequency(t *testing.T) {
 		"-1m",
 		"10s",
 		"5x",
+		"1h@60m",
+		"1d@16h",
+		"30s@10s",
+		"1w@1h",
 	}
 	for _, raw := range invalid {
 		if got, err := ParseFrequency(raw); err == nil {
@@ -88,6 +97,8 @@ func TestParse(t *testing.T) {
 		{"30S, 1m", "30s,1m"},
 		{"1D, 60m, 1H, 30s", "30s,1h,1d"},
 		{"1W, 5m", "5m,1w"},
+		{"1H@15m, 1h@0m, 1h@15m", "1h,1h@15m"},
+		{"4h@120m, 1h@7m, 3h@45m", "1h@7m,3h@45m,4h@2h"},
 	}
 	for _, tc := range cases {
 		s, err := Parse(tc.raw)
@@ -192,5 +203,92 @@ func TestRunningSpec(t *testing.T) {
 	}, now)
 	if err != nil || spec.String() != "1m,5m" {
 		t.Fatalf("got %v %q", err, spec.String())
+	}
+}
+
+func TestBlockedOffsetFrequencies(t *testing.T) {
+	// 1h@15m：仅在 xx:14:55～xx:16:00 避让，不在整点或半点避让。
+	s15, err := Parse("1h@15m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		now     string
+		blocked bool
+		until   string
+	}{
+		{"2026-12-01T01:00:00Z", false, ""},
+		{"2026-12-01T01:30:00Z", false, ""},
+		{"2026-12-01T01:14:54Z", false, ""},
+		{"2026-12-01T01:14:55Z", true, "2026-12-01T01:16:00Z"},
+		{"2026-12-01T01:15:00Z", true, "2026-12-01T01:16:00Z"},
+		{"2026-12-01T01:15:59Z", true, "2026-12-01T01:16:00Z"},
+		{"2026-12-01T01:16:00Z", false, ""},
+		// 跨日 00:15 同样生效。
+		{"2026-12-02T00:14:57Z", true, "2026-12-02T00:16:00Z"},
+	} {
+		blocked, until := s15.Blocked(at(c.now))
+		if blocked != c.blocked || (blocked && !until.Equal(at(c.until))) {
+			t.Errorf("1h@15m %s: got (%v, %s), want (%v, %s)", c.now, blocked, until.Format(time.RFC3339), c.blocked, c.until)
+		}
+	}
+
+	// 互质偏移 1h@7m：保留 1h 周期与 7m 偏移，不退化为 1m、Blocked 不死循环，且准确覆盖 xx:06:55～xx:08:00。
+	s7, err := Parse("1h@7m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		now     string
+		blocked bool
+		until   string
+	}{
+		{"2026-12-01T01:06:54Z", false, ""},
+		{"2026-12-01T01:06:55Z", true, "2026-12-01T01:08:00Z"},
+		{"2026-12-01T01:07:30Z", true, "2026-12-01T01:08:00Z"},
+		{"2026-12-01T01:08:00Z", false, ""},
+		{"2026-12-01T01:09:00Z", false, ""},
+	} {
+		blocked, until := s7.Blocked(at(c.now))
+		if blocked != c.blocked || (blocked && !until.Equal(at(c.until))) {
+			t.Errorf("1h@7m %s: got (%v, %s), want (%v, %s)", c.now, blocked, until.Format(time.RFC3339), c.blocked, c.until)
+		}
+	}
+
+	// 长周期偏移 3h@45m（偏移 > 30m 且周期 > 30m）：不封顶 30 分钟，收线在 00:45、03:45、06:45...
+	s3h, err := Parse("3h@45m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		now     string
+		blocked bool
+		until   string
+	}{
+		{"2026-12-01T00:44:55Z", true, "2026-12-01T00:46:00Z"},
+		{"2026-12-01T00:45:30Z", true, "2026-12-01T00:46:00Z"},
+		{"2026-12-01T00:46:00Z", false, ""},
+		{"2026-12-01T01:45:00Z", false, ""}, // 3h 周期，01:45 不是收线时刻
+		{"2026-12-01T02:45:00Z", false, ""},
+		{"2026-12-01T03:44:58Z", true, "2026-12-01T03:46:00Z"},
+		{"2026-12-01T03:45:59Z", true, "2026-12-01T03:46:00Z"},
+		{"2026-12-01T03:46:00Z", false, ""},
+	} {
+		blocked, until := s3h.Blocked(at(c.now))
+		if blocked != c.blocked || (blocked && !until.Equal(at(c.until))) {
+			t.Errorf("3h@45m %s: got (%v, %s), want (%v, %s)", c.now, blocked, until.Format(time.RFC3339), c.blocked, c.until)
+		}
+	}
+
+	// 与 1m 组合：1h@7m 窗口结束于 01:08:00，恰好衔接 1m 窗口至 01:08:20 后停止，不死循环。
+	combo, err := Parse("1m,1h@7m,3h@45m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blocked, until := combo.Blocked(at("2026-12-01T01:07:30Z")); !blocked || !until.Equal(at("2026-12-01T01:08:20Z")) {
+		t.Errorf("combo 01:07:30: got (%v, %s), want (true, 01:08:20Z)", blocked, until.Format(time.RFC3339))
+	}
+	if blocked, until := combo.Blocked(at("2026-12-01T03:45:30Z")); !blocked || !until.Equal(at("2026-12-01T03:46:20Z")) {
+		t.Errorf("combo 03:45:30: got (%v, %s), want (true, 03:46:20Z)", blocked, until.Format(time.RFC3339))
 	}
 }
