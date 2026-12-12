@@ -50,6 +50,9 @@ type Options struct {
 	Prober Prober
 	// KeyStore 为空时用本机的系统钥匙串（没有钥匙串时用仅本人可读的密钥文件）。
 	KeyStore configcrypt.KeyStore
+	// Replace 为 true 时允许覆盖已有配置：用户提交后先把已有的两份文件改名备份（<文件名>.bak-<时间>）再写新的；
+	// 没提交（关掉页面、超时）时已有文件原样不动。解密密钥沿用本机已有的，备份仍能解密。
+	Replace bool
 }
 
 // Result 只含「写到哪里、有哪些主机」，不含任何值。
@@ -57,6 +60,8 @@ type Result struct {
 	Path        string   `json:"path"`
 	SecretsPath string   `json:"secrets_path"`
 	Hosts       []string `json:"hosts"`
+	// Backups 是 Replace 时已有配置改名后的备份路径；没有已有配置时为空。
+	Backups []string `json:"backups,omitempty"`
 }
 
 // Run 起一个只绑回环地址的一次性页面，等用户提交，渲染并写出 moox.toml（明文）与 moox.secrets.toml（加密），都是 0600、不覆盖已有文件。
@@ -72,7 +77,7 @@ func Run(ctx context.Context, options Options) (Result, error) {
 		}
 	}
 	for _, path := range []string{output, topology.SecretsPathFor(output)} {
-		if err := checkOutput(path); err != nil {
+		if err := checkOutput(path, options.Replace); err != nil {
 			return Result{}, err
 		}
 	}
@@ -102,6 +107,7 @@ func Run(ctx context.Context, options Options) (Result, error) {
 		_ = listener.Close()
 		return Result{}, err
 	}
+	session.replace = options.Replace
 	cloud := options.Cloud
 	if cloud == nil {
 		cloud = tencentCloud{}
@@ -114,10 +120,15 @@ func Run(ctx context.Context, options Options) (Result, error) {
 	return serveLocal(ctx, listener, session.localPage, serveOptions{Timeout: timeout, Open: open, Notice: notice, Name: "录入页"}, session.result)
 }
 
-// checkOutput 在起页面之前就确认输出位置可用，免得用户填完才发现写不进去。
-func checkOutput(path string) error {
-	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("%s 已存在，不会覆盖：请先改名备份，或用 --output 指定新的路径", path)
+// checkOutput 在起页面之前就确认输出位置可用，免得用户填完才发现写不进去。replace 时已有文件留到提交时再改名备份。
+func checkOutput(path string, replace bool) error {
+	if info, err := os.Lstat(path); err == nil {
+		if !replace {
+			return fmt.Errorf("%s 已存在，不会覆盖：先问用户沿用还是重新填写；重新填写用 --replace（提交后自动改名备份旧文件），或用 --output 指定新的路径", path)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s 不是普通文件，不能改名备份", path)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -167,11 +178,12 @@ func ensureDefaultConfigDir(dir string) error {
 
 type session struct {
 	*localPage
-	output string
-	keys   configcrypt.KeyStore
-	cloud  *cloudCache
-	prober Prober
-	result chan Result
+	output  string
+	replace bool
+	keys    configcrypt.KeyStore
+	cloud   *cloudCache
+	prober  Prober
+	result  chan Result
 }
 
 // newSession 的 deadline 只用于让页面显示倒计时；真正的超时由 serveLocal 负责。
@@ -390,7 +402,15 @@ func (s *session) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secretsPath := topology.SecretsPathFor(s.output)
+	var backups []backupMove
+	if s.replace {
+		if backups, err = backupExisting(time.Now(), s.output, secretsPath); err != nil {
+			reply(w, http.StatusInternalServerError, response{Message: err.Error()})
+			return
+		}
+	}
 	if err := writePair(s.output, rendered.Config, secretsPath, sealed); err != nil {
+		restoreBackups(backups)
 		status := http.StatusInternalServerError
 		if errors.Is(err, os.ErrExist) {
 			status = http.StatusConflict
@@ -400,11 +420,48 @@ func (s *session) submit(w http.ResponseWriter, r *http.Request) {
 	}
 	s.done = true
 	result := Result{Path: s.output, SecretsPath: secretsPath}
+	for _, move := range backups {
+		result.Backups = append(result.Backups, move.to)
+	}
 	for _, host := range request.hosts {
 		result.Hosts = append(result.Hosts, host.ID)
 	}
 	reply(w, http.StatusOK, response{OK: true})
 	s.result <- result
+}
+
+type backupMove struct{ from, to string }
+
+// backupExisting 把已有的配置改名为 <文件名>.bak-<时间>（同一目录、不覆盖已有备份）；中途失败时把已改名的还原。
+func backupExisting(now time.Time, paths ...string) ([]backupMove, error) {
+	stamp := now.Format("20060102-150405")
+	var moves []backupMove
+	for _, path := range paths {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			restoreBackups(moves)
+			return nil, err
+		}
+		target := path + ".bak-" + stamp
+		if _, err := os.Lstat(target); err == nil {
+			restoreBackups(moves)
+			return nil, fmt.Errorf("备份文件 %s 已存在，请稍后再提交", target)
+		}
+		if err := os.Rename(path, target); err != nil {
+			restoreBackups(moves)
+			return nil, fmt.Errorf("改名备份 %s 失败: %w", path, err)
+		}
+		moves = append(moves, backupMove{from: path, to: target})
+	}
+	return moves, nil
+}
+
+// restoreBackups 在新配置写不成时把改名的旧配置还原回去。
+func restoreBackups(moves []backupMove) {
+	for i := len(moves) - 1; i >= 0; i-- {
+		_ = os.Rename(moves[i].to, moves[i].from)
+	}
 }
 
 // writePair 新建两份文件：先写秘密文件，再写 moox.toml；后一份写不成时删掉前一份，不留下只有一半的配置。
