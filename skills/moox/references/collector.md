@@ -134,6 +134,71 @@
 ./bin/moox-cli collector resample cancel --space-id crypto --job-id <作业ID>
 ```
 
+### 4.1 带分钟偏移的 K 线：从零建到能用
+
+用户要“每小时第 15 分开始的 1h 线”“从 02:00 起算的 4h 线”这类 K 线时，按下面的顺序做。偏移 K 线只能由合成产出：先有短周期直采，再合成偏移目标，最后在它上面建因子任务和策略。
+
+**能不能做（先判断，做不了就直接告诉用户）**
+
+| 条件 | 规则 |
+| --- | --- |
+| 市场 | 只支持 24 小时连续市场（`epoch_utc`，即 `crypto`）。A 股、港股、美股等交易时段市场一律不支持偏移 |
+| 周期 | 只支持日内周期，`0 < 偏移 < 周期`、整分钟；`1d`、`1w`、`1mo` 不支持偏移 |
+| 写法 | `<周期>@<偏移>`，整小时写 `h`：`1h@15m`、`4h@2h`、`4h@15m`。`4h@120m` 会被规范成 `4h@2h`，`1h@0m` 会被规范成 `1h` |
+| 源周期 | 目标的每个边界都必须是源的边界：`目标周期 % 源周期 == 0` 且 `(目标偏移 − 源偏移) % 源周期 == 0` |
+| 后续要建因子任务 | 因子本地存储只支持 7 种基础周期（`1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d`）及其偏移，所以 `2h@30m`、`45m@15m` 这类能合成、但不能建因子任务 |
+
+**选源周期**（`1h@<N>m` 为例）：
+
+| 偏移 N | 源直采周期 | 说明 |
+| --- | --- | --- |
+| 15 的倍数（15、30、45） | `15m` | 根数最少，首选 |
+| 5 的倍数（如 10、20） | `5m` | |
+| 其他（如 7） | `1m` | `1m` 不能选 `funding_rate`，这种偏移拿不到资金费 |
+
+`4h@<N>m` 可以直接从上表的源合成，也可以逐级从 `1h@<N>m` 合成（`1h@15m → 4h@15m`）；`4h@2h` 这类整小时偏移用 `1h` 作源即可。`30m → 1h@15m`、`1h → 4h@15m` 会被拒绝。
+
+**步骤**
+
+```bash
+# 0. 先查有没有现成的源任务（同标签、同周期、需要的话已勾 funding_rate）
+./bin/moox-cli collector task list --space-id crypto
+
+# 1. 没有就先调长源周期的保留期，再建源直采任务。合成历史不会早于源在 Storage 的保留期
+#    （默认 1m/5m 35 天、15m 105 天）。保留期的配置键只写基础周期（如 15m），不能写 @
+#    （改 moox.toml 用 config get/set，见 config-access.md）。源任务启用后会自动补历史。
+./bin/moox-cli collector task create --space-id crypto --name "永续15m含资金费" \
+  --tag-id binance_swap --frequency 15m --output-field <基础字段…> --output-field funding_rate
+#    （输出字段与采集方式的写法见第 2 节；带 funding_rate 的任务只能是 stream 或 local）
+
+# 2. 预览：核对偏移是否合法、可合成字段、bars_per_day 与 earliest_resample_at（最早能合成到哪天）
+./bin/moox-cli collector resample preview --space-id crypto \
+  --source-task-id <源任务ID> --target-frequency 1h@15m
+
+# 3. 建合成任务：不带 --tag-id（标的跟源走）；不给 --output-field 就输出全部可合成列，含 funding_rate
+./bin/moox-cli collector task create --space-id crypto --name "永续1h偏移15分" \
+  --source-task-id <源任务ID> --frequency 1h@15m
+
+# 4. 等合成任务就绪（准备定时器每分钟建目标数据集），看历史是否在跟随合成
+./bin/moox-cli collector task list --space-id crypto              # 记下合成任务的结果数据集 ID
+./bin/moox-cli collector history-seed list --space-id crypto --only-running
+./bin/moox-cli collector resample jobs --space-id crypto --task-id <合成任务ID>
+
+# 5. 抽查结果：--interval 写完整偏移周期；按标签查时会同时匹配直采和合成任务
+./bin/moox-cli data kline get --space-id crypto --tag-id binance_swap --interval 1h@15m --symbol BTC-USDT \
+  --columns open,high,low,close,volume,funding_rate
+```
+
+- **历史怎么来**：源数据集有历史补齐记录时，合成任务就绪后会自动把源已补到的历史整段合成（源还在补，就跟着补），不用手动提交。只有源没有补齐记录，或者要重算某一段时，才用 `collector resample backfill`（时间左闭右开、按目标桶对齐，单个作业最多 10080 个桶，超过就分段提交）。
+- **数据时间**：`data_time` 是桶的开盘时刻，`1h@15m` 的 K 线落在 `00:15`、`01:15`…`23:15`。查询或补算的 `--from`、`--to` 也要对齐到 `xx:15`。
+- **资金费**：偏移 K 线的 `funding_rate` 取同序号整点桶，即 `08:15～09:15` 那根取 `08:00` 的结算。源 K 线有确认缺失时这一列为空，不伪造 0。资金费更正会沿着源补写自动重算偏移 K 线，无需手工处理。
+
+**接着建因子任务与策略**
+
+- **因子任务**：因子任务文件里 `source_dataset_id` 写合成任务的结果数据集，`frequency` 写完整偏移周期（如 `1h@15m`），其余同 [`factor-dsl.md`](factor-dsl.md) 方式 A。补算（`factor recalc submit`）的 `--from`、`--to` 要对齐到偏移（`xx:15`），否则拒绝。离线核对时 `data rows export --frequency 1h@15m`、`factor local eval --freq 1h@15m`，输入首行 `data_time` 须落在 `xx:15:00Z`。
+- **策略**：DSL 写 `bar: 1h@15m`，绑定的因子任务必须是同一偏移周期，`1h` 与 `1h@15m` 周期相同但偏移不同，会拒绝启用。`holding.anchor` 等锚点要落在 `xx:15`，详见 [`strategy-dsl.md`](strategy-dsl.md)。
+- **其他模块**：K 线新鲜度监控、补采避让（`--avoid 1h@15m`）、归档都识别偏移周期。归档目录名把 `@` 换成 `-`，例如 `1h-15m`。
+
 ---
 
 ## 5. 采集计划、历史补齐与 K 线检查/补采
