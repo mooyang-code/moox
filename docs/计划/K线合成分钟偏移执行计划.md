@@ -119,8 +119,11 @@ MooX 现在的日内 K 线全部按 Unix 零点对齐（`epoch_utc`），迁移�
 2. **归属窗口（同序号的整点桶）**：其他列按桶本身 `[start, start + P)` 的源行聚合；`funding_rate` 改按窗口 `[start − Δ, start − Δ + P)` 的源行求和，`Δ = 目标偏移 − 源偏移`。
    - 3.1 的校验保证 `Δ` 是源周期的整数倍，且 `Δ ≥ 0`（源偏移小于源周期，目标偏移与它同余），窗口正好落在源的桶边界上。不带偏移的目标 `Δ = 0`，与现在一样。
    - 例：`15m → 1h@15m` 的 08:15～09:15 那根，`funding_rate` 取 08:00、08:15、08:30、08:45 四根 15m 之和，即 08:00 的结算。逐级合成 `1h@15m → 4h@15m` 时 `Δ = 0`：源已经按这个口径归好，直接按桶求和。
-   - 窗口在桶收盘前就已全部收盘，事件主路径、兜底、历史作业取数时都已就绪，不需要额外等待。窗口里缺源行（例如补历史的第一根取不到更早的行）时这一列为空，其他列照常写。
-   - 实现：在规则上标记“按整点桶取源行”，引擎对这一列用 `ClockForBar(源).SourceTimes(…)` 取 `Δ` 平移后的窗口；其余列不变。
+   - 窗口在桶收盘前就已全部收盘，事件主路径、兜底、历史作业取数时都已就绪，不需要额外等待。
+   - 窗口里缺任意一根源行时这一列为空，其他列照常写。包括补历史的第一根取不到更早的行，也包括确认缺失（`SourceAbsence`）的源行：主窗口遇到确认缺失会剔除那一根继续聚合，平移窗口不能照搬，否则缺 08:00 那根会把其余三根的 0 加成 0，伪造“没有结算”。
+   - 实现：
+     - 在规则上标记“按整点桶取源行”；`engine.go` 的 `readSource` 一次读出主窗口与平移窗口的并集（时间戳去重），`bar.go` 的 `Aggregate` 对这一列用 `ClockForBar(源).SourceTimes(…)` 取 `Δ` 平移后的那几根，其余列不变；`ValidateResamplePair` 同步认这种规则。
+     - **补写跟随**（`resample/triggers.go` 的 `submitTask`）：源在 `[from, to)` 补写时，现在只重合成与它相交的目标桶；任务有平移列且 `Δ > 0` 时，查桶区间扩为 `[from, to + Δ)`。否则源 08:00 那根补写（例如资金费更正）只会重算 07:15 那根，漏掉真正用到它的 08:15 那根。
    - 已知差别：`P > 1h` 的偏移目标（如 `4h@1h`）遇到 1 小时结算一次的合约时，窗口里晚于开盘时刻的结算发生在本根持有期间，严格说要用本根持仓结算。外部参考实现只做 1h 偏移，没有这种情况；为少数周期与合约组合不另加规则，写进文档。
 3. **列属性**：目标数据集这一列复制源列的 `fill=zero` 属性，因子引擎读列的口径才与直采数据集相同（否则缺行会按“沿用上一行”补，重复计费）。
    - `storagesource.DatasetInfo` 现在只带数据集级 `Attributes`，要补上按列的属性；`resample/catalog.go` 建列时带上。
@@ -177,7 +180,7 @@ MooX 现在的日内 K 线全部按 Unix 零点对齐（`epoch_utc`），迁移�
 | --- | --- | --- |
 | Storage 元数据 `metadata/sqlite/crud_dataset.go`、`primarystore/period.go` `validatePeriodDataset` | 数据集频率 `IsCanonical` | 改 `IsCanonicalBar` |
 | Storage `pebble/period_snapshot.go`、指标 `observability/dataset_metrics.go`、`packages/report/dataset_metrics.go` | `Parse` | 改 `ParseBar`，时长按基础周期 |
-| Collector 合成 `resample/frequency.go`、`engine.go`、`catalog.go`、`seed.go`、`fields.go`、`preparer.go` | 定长周期、`NewEpoch` | 第 3、4 节 |
+| Collector 合成 `resample/frequency.go`、`engine.go`、`bar.go`、`catalog.go`、`seed.go`、`fields.go`、`preparer.go`、`triggers.go` | 定长周期、`NewEpoch`；单一源窗口；补写跟随只查相交的桶 | 第 3、4 节（平移窗口与补写跟随见 4.2 第 2 条） |
 | Collector `observability/realtime_inventory.go`、`rpc/task_result_inventory.go` | 结果数据集频率、清单 | 改 `ParseBar`，时钟用 `ClockForBar` |
 | Collector 资金费 `marketfetch/funding_fields.go`、`funding_cache.go` | 只支持 1h、1d；按重叠计入 | 第 4.1 节 |
 | Collector 直采 `marketdata/frequency.go`、`domain/schedule.go` | 白名单 | 不放开，报错文案见 3.3 |
@@ -226,7 +229,7 @@ MooX 现在的日内 K 线全部按 Unix 零点对齐（`epoch_utc`），迁移�
 
 - `docs/模块/采集.md`：
   - 第 7 节写偏移写法、校验、`funding_rate` 合成规则、历史深度与保留期的关系；
-  - 资金费一节写 5m～30m 可选、结算只计入从整点开始的那一根、晚公布记录要人工强制补采。
+  - 资金费一节写 5m～30m 可选、结算只计入从整点开始的那一根、偏移 K 线按同序号整点桶归属；晚公布记录的自动更正写在《采集参考实现借鉴执行计划》对应的文档改动里。
 - `docs/模块/存储.md`：频率写法；保留期与 View 上限按基础周期解析。
 - `docs/模块/因子.md`：可用偏移频率，引擎内部的偏移轴。
 - `docs/模块/策略.md`：`bar` 可用偏移频率，混用报错，附加来源的汇合规则。
@@ -268,7 +271,7 @@ MooX 现在的日内 K 线全部按 Unix 零点对齐（`epoch_utc`），迁移�
 | T2 | `barclock` 新增 `NewEpochOffset`、`ClockForBar`、`ValidateBarSource`，现有函数不动 | 序号连续；`Between` 跨天；`LatestClosed` 在 xx:14:59 与 xx:15:00 的取值；`SourceTimes` 返回 4 根 15m；偏移 0 与 `NewEpoch` 逐项一致（含 `1d`） |
 | T3 | Storage、`packages/storagepolicy`、`packages/report`：数据集频率、完成标记、周期账本回看、保留期与 View 上限、指标 | 建 `1h@15m` 数据集；xx:15 的完成标记能被正确定稿；保留期、View 上限、`barsWithin` 按 `1h` 算 |
 | T4 | 资金费：`fundingHours` 改口径、`FundingFieldSpecs` 扩频率、SCF 与补历史执行端核实、15m 推送与拉取实测 | 15m 的 08:00 那根有值、08:15/08:30/08:45 为 0；结算晚几毫秒仍归 08:00 那根；1h、1d 结果与改前逐值一致；`SumFundingRates` 与缓存口径一致 |
-| T5 | 合成：参数归一与校验（含 `preparer.go`）、附加字段放行、执行、事件与兜底、历史作业、补历史跟随、`funding_rate` 规则与列属性、预览新字段；CLI 与 API | 单测覆盖 3.1 每条接受与拒绝；`1H@15m` 与 `1h@15m` 定义哈希相同；源行 `funding_rate` 为空时目标为空；端到端 `15m → 1h@15m`：历史作业 3 天每个标的每天 24 根、开盘分钟都是 15、每根资金费等于同序号整点桶（开盘时刻向前取整到整点的那一小时）四根 15m 之和、目标列带 `fill=zero`；`1h@15m → 4h@15m` 的资金费等于四根源行之和；窗口缺源行时只这一列为空；`1h@15m → 4h@15m` 可建；实时桶在 xx:15 后 5 秒内写满并上报完成 |
+| T5 | 合成：参数归一与校验（含 `preparer.go`）、附加字段放行、执行、事件与兜底、历史作业、补历史跟随、`funding_rate` 规则与列属性、预览新字段；CLI 与 API | 单测覆盖 3.1 每条接受与拒绝；`1H@15m` 与 `1h@15m` 定义哈希相同；源行 `funding_rate` 为空时目标为空；端到端 `15m → 1h@15m`：历史作业 3 天每个标的每天 24 根、开盘分钟都是 15、每根资金费等于同序号整点桶（开盘时刻向前取整到整点的那一小时）四根 15m 之和、目标列带 `fill=zero`；`1h@15m → 4h@15m` 的资金费等于四根源行之和；窗口缺源行（含确认缺失）时只这一列为空；源 15m 的 08:00 那根补写后，`1h@15m` 的 08:15 那根被重合成；`1h@15m → 4h@15m` 可建；实时桶在 xx:15 后 5 秒内写满并上报完成 |
 | T6 | 因子：`ParseFrequency`、`periodclock` 偏移轴与 `Identity`、`storageio` 换算、`grid.go`、补算对齐、动态调参校验、离线工具与核对脚本 | 在 `1h@15m` 数据集上建因子任务，结果 `data_time` 在 xx:15；上游补写变更能触发重算；实时事件能触发计算；本地导入与 Storage 读回键一致；补算传 07:00 报错（不吸附）；离线 `eval` 与线上逐值一致 |
 | T7 | 策略：`bar` 解析与 DSL 全部校验、时钟、锚点（含漂移池）、附加来源与实时汇合、View 绑定检查、回放（含现算） | 锚点 07:15 通过、07:00 拒绝；23:15 那根归当天（holding 日历）；主帧 `1h@15m` 绑 `1h` View 报错；回放与现算回放每期 `bar_end` 在 xx:15；附加 `1d` 来源：收盘在次日 00:15 的那根主帧（23:15 开盘）等到 D 日日线（D+1 00:00 收盘）后求值，日线缺失时下一根到齐后记跳过 |
 | T8 | Monitor、归档、避让窗口与 `--avoid`、CLI 导入与 `setup verify` | 新鲜度按 xx:15 判断，偏移 View 的指标与告警标题正常；D 日分区含 23:15 那根，且次日 00:15 后才可导出，目录名 `1h-15m`；`--avoid 1h@15m` 避开 xx:15 前后；`1h@7m`、`3h@45m` 下 `Blocked` 不死循环且不漏 |
