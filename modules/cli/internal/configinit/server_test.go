@@ -59,6 +59,12 @@ type harness struct {
 
 func start(t *testing.T, timeout time.Duration) *harness {
 	t.Helper()
+	return startWith(t, timeout, nil)
+}
+
+// startWith 在 Run 之前可以改选项（例如 Replace），也可以借 Output 先放好已有文件。
+func startWith(t *testing.T, timeout time.Duration, mutate func(*Options)) *harness {
+	t.Helper()
 	h := &harness{t: t, output: filepath.Join(t.TempDir(), "moox.toml"), done: make(chan outcome, 1), notice: &syncBuffer{},
 		keys: &configcrypt.MemoryStore{}, cloud: newFakeCloud(), prober: &fakeProber{report: linuxReport()}}
 	urls := make(chan string, 1)
@@ -66,10 +72,14 @@ func start(t *testing.T, timeout time.Duration) *harness {
 	h.cancel = cancel
 	t.Cleanup(cancel)
 	go func() {
-		result, err := Run(ctx, Options{
+		options := Options{
 			Output: h.output, Timeout: timeout, Notice: h.notice, Cloud: h.cloud, Prober: h.prober, KeyStore: h.keys,
 			Open: func(u string) error { urls <- u; return nil },
-		})
+		}
+		if mutate != nil {
+			mutate(&options)
+		}
+		result, err := Run(ctx, options)
 		h.done <- outcome{result, err}
 	}()
 	select {
@@ -702,6 +712,56 @@ func TestFileCreatedWhileTheFormIsOpenIsNotOverwritten(t *testing.T) {
 	}
 	h.cancel()
 	h.wait()
+}
+
+// --replace：已有配置不挡页面；提交后旧的两份改名为 .bak-<时间>，新的写在原路径，结果里列出备份。
+func TestReplaceBacksUpTheExistingPairOnSubmit(t *testing.T) {
+	h := startWith(t, time.Minute, func(o *Options) {
+		o.Replace = true
+		for _, path := range []string{o.Output, topology.SecretsPathFor(o.Output)} {
+			if err := os.WriteFile(path, []byte("old "+filepath.Base(path)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	resp, text := h.request(http.MethodPost, "submit", nil, validBody(t))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("状态 %d: %s", resp.StatusCode, text)
+	}
+	outcome := h.wait()
+	if outcome.err != nil {
+		t.Fatal(outcome.err)
+	}
+	if len(outcome.result.Backups) != 2 {
+		t.Fatalf("应备份两份旧文件: %v", outcome.result.Backups)
+	}
+	for _, backup := range outcome.result.Backups {
+		got, err := os.ReadFile(backup)
+		if err != nil || !strings.HasPrefix(string(got), "old ") || !strings.Contains(backup, ".bak-") {
+			t.Fatalf("备份 %s 内容不对: %q %v", backup, got, err)
+		}
+	}
+	if got, _ := os.ReadFile(h.output); strings.HasPrefix(string(got), "old ") {
+		t.Fatal("新配置没有写到原路径")
+	}
+}
+
+// --replace 但没提交（取消、超时）：已有文件原样不动、不留备份。
+func TestReplaceWithoutSubmitLeavesTheExistingPairAlone(t *testing.T) {
+	h := startWith(t, time.Minute, func(o *Options) {
+		o.Replace = true
+		if err := os.WriteFile(o.Output, []byte("precious"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	h.cancel()
+	h.wait()
+	if got, _ := os.ReadFile(h.output); string(got) != "precious" {
+		t.Fatal("没提交时已有文件被改动了")
+	}
+	if matches, _ := filepath.Glob(h.output + ".bak-*"); len(matches) != 0 {
+		t.Fatalf("没提交不应留下备份: %v", matches)
+	}
 }
 
 // 已有秘密文件时同样不覆盖，也不打开页面。
