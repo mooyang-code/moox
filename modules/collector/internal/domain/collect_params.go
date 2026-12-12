@@ -8,6 +8,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"github.com/mooyang-code/moox/packages/frequency"
 )
 
 const (
@@ -60,7 +62,9 @@ func ParseCollectParams(raw string, dataType string) (*CollectParams, error) {
 		return nil, fmt.Errorf("parse collect params: %w", err)
 	}
 	params.NoticeGroups = normalizedGroups
-	params.Normalize(dataType)
+	if err := params.normalize(dataType); err != nil {
+		return nil, err
+	}
 	if err := params.validatePlanOptions(); err != nil {
 		return nil, err
 	}
@@ -77,21 +81,43 @@ func (p *CollectParams) validatePlanOptions() error {
 	return nil
 }
 
-// Normalize 规范化参数里的空白、大小写与频率写法。
-func (p *CollectParams) Normalize(dataType string) {
+// normalize 规范化参数里的空白、大小写与频率写法：
+//   - 合成任务：TargetFrequency 与非空 SourceFrequency 按 frequency.ParseBar 归一，解析失败直接报错；
+//   - 直采任务：遇 "@" 拒绝并提示改为合成任务，普通频率沿用 frequency.Parse 归一（非规范值留给 ValidateKline 报错）。
+func (p *CollectParams) normalize(dataType string) error {
 	p.OutputFields = normalizeOutputFields(p.OutputFields)
 	p.Frequency = strings.TrimSpace(p.Frequency)
 	p.SourceTaskID = strings.TrimSpace(p.SourceTaskID)
 	p.SourceDatasetID = strings.TrimSpace(p.SourceDatasetID)
+	p.SourceFrequency = strings.TrimSpace(p.SourceFrequency)
 	p.SourceSeriesTag = strings.TrimSpace(p.SourceSeriesTag)
+	p.TargetFrequency = strings.TrimSpace(p.TargetFrequency)
 	dt := strings.ToLower(strings.TrimSpace(dataType))
-	if dt == "kline_resample" {
-		p.SourceFrequency = normalizeFrequency(p.SourceFrequency)
-		p.TargetFrequency = normalizeFrequency(p.TargetFrequency)
+	switch dt {
+	case "kline_resample":
+		if p.SourceFrequency != "" {
+			parsed, err := frequency.ParseBar(p.SourceFrequency)
+			if err != nil {
+				return fmt.Errorf("parse collect params: source_frequency: %w", err)
+			}
+			p.SourceFrequency = parsed.String()
+		}
+		parsedTarget, err := frequency.ParseBar(p.TargetFrequency)
+		if err != nil {
+			return fmt.Errorf("parse collect params: target_frequency: %w", err)
+		}
+		p.TargetFrequency = parsedTarget.String()
+	case DataTypeKline:
+		if strings.Contains(p.Frequency, "@") {
+			return fmt.Errorf("parse collect params: frequency: %w", ErrOffsetKlineDirectOnly)
+		}
+		if p.Frequency != "" {
+			if parsed, err := frequency.Parse(p.Frequency); err == nil {
+				p.Frequency = string(parsed)
+			}
+		}
 	}
-	if dt == DataTypeKline {
-		p.Frequency = normalizeFrequency(p.Frequency)
-	}
+	return nil
 }
 
 func validateCollectParamsShape(raw string, dataType string) error {

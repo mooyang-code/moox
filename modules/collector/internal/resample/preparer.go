@@ -8,6 +8,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
+	"github.com/mooyang-code/moox/modules/collector/internal/planner/taskresult"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 )
 
@@ -45,6 +46,10 @@ func (p *Preparer) RunOnce(ctx context.Context) error {
 			continue
 		}
 		source, sourceErr := p.Source.GetDataset(ctx, task.SpaceID, params.SourceDatasetID)
+		if sourceErr == nil {
+			targetDatasetID := taskresult.PersistedResultIDs(task.TaskID, task.ResultDatasetID).DatasetID
+			sourceErr = ValidateTaskParamsForSource(source, params, targetDatasetID)
+		}
 		if sourceErr == nil {
 			sourceErr = p.Catalog.PrepareTarget(ctx, task, params, source)
 		}

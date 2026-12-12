@@ -86,7 +86,7 @@ func (s *Service) SetIngestMode(ctx context.Context, req *pb.SetIngestModeReq) (
 	if ingest != domain.IngestSCF && (worker == nil || !worker.GetOnline()) {
 		return &pb.SetIngestModeRsp{RetInfo: retErr(pb.ErrorCode_CONFLICT, "collector-stream 不在线（心跳超时），不能切到 stream 或 local"), Stream: worker}, nil
 	}
-	if ingest == domain.IngestStreaming {
+	if ingest == domain.IngestStreaming || ingest == domain.IngestSCF {
 		tasks, err := s.taskRepo.ListKline(ctx, spaceID, datasetID)
 		if err != nil {
 			return &pb.SetIngestModeRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
@@ -94,10 +94,15 @@ func (s *Service) SetIngestMode(ctx context.Context, req *pb.SetIngestModeReq) (
 		for _, task := range tasks {
 			params, err := domain.ParseCollectParams(task.CollectParams, task.DataType)
 			if err == nil {
-				err = checkStreamFrequency(ingest, params.Frequency)
+				switch ingest {
+				case domain.IngestStreaming:
+					err = checkStreamFrequency(ingest, params.Frequency)
+				case domain.IngestSCF:
+					err = checkFundingRateIngest(ingest, params.OutputFields)
+				}
 			}
 			if err != nil {
-				return &pb.SetIngestModeRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("数据集 %s 不能切到 stream：%v", task.ResultDatasetID, err)), Stream: worker}, nil
+				return &pb.SetIngestModeRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("数据集 %s 不能切到 %s：%v", task.ResultDatasetID, ingest, err)), Stream: worker}, nil
 			}
 		}
 	}

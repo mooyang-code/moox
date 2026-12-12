@@ -58,10 +58,12 @@ func TestValidateCollectionTaskTagRoutesExtraFields(t *testing.T) {
 	// 字段只在自己的市场里是附加字段：别的空间选它不走这条规则（建列时按不认识的字段拒绝）。
 	require.NoError(t, service.validateCollectionTaskTagRoutes(context.Background(), domain.CollectionTask{SpaceID: "stockcn", DataType: "kline_resample",
 		CollectParams: `{"source_dataset_id":"a","source_frequency":"1m","target_frequency":"1h","source_series_tag":"default","output_fields":["close","basis"]}`}))
-	// 重采样不合成附加字段。
+	// 重采样不合成非规则表附加字段（如 basis），但放行已登记归约规则的 funding_rate（源是否有该列由源数据集校验检查）。
 	require.ErrorContains(t, service.validateCollectionTaskTagRoutes(context.Background(), domain.CollectionTask{SpaceID: "crypto", DataType: "kline_resample",
 		CollectParams: `{"source_dataset_id":"a","source_frequency":"1m","target_frequency":"1h","source_series_tag":"venue:binance","output_fields":["close","basis"]}`}),
 		"重采样不能合成附加字段 basis")
+	require.NoError(t, service.validateCollectionTaskTagRoutes(context.Background(), domain.CollectionTask{SpaceID: "crypto", DataType: "kline_resample",
+		CollectParams: `{"source_dataset_id":"a","source_frequency":"15m","target_frequency":"1h@15m","source_series_tag":"venue:binance","output_fields":["close","funding_rate"]}`}))
 
 	// 云函数名按任务的空间、数据源与品种校验长度，超长时拒绝建任务。
 	var checked []string
@@ -231,10 +233,14 @@ func TestGetDataTypeConfigsListsFrequencyAndFields(t *testing.T) {
 		require.NotEmpty(t, field.GetValueType(), field.GetFieldId())
 		resampleIDs = append(resampleIDs, field.GetFieldId())
 	}
-	require.Equal(t, []string{"open", "high", "low", "close", "volume", "quote_volume", "trade_num", "amount"}, resampleIDs)
+	require.Equal(t, []string{"open", "high", "low", "close", "volume", "quote_volume", "trade_num", "amount", "funding_rate"}, resampleIDs)
 	require.NotContains(t, resampleIDs, "close_time", "重采样基础字段不含原始采集元信息列")
 	require.NotContains(t, resampleIDs, "amount_quality")
-	require.NotContains(t, resampleIDs, "funding_rate")
+	fundingOption := resampleBase[len(resampleBase)-1]
+	require.Equal(t, "funding_rate", fundingOption.GetFieldId())
+	require.Equal(t, "资金费率", fundingOption.GetDisplayName())
+	require.Equal(t, marketdata.GroupDerivatives, fundingOption.GetGroup())
+	require.Equal(t, "double", fundingOption.GetValueType())
 }
 
 // UpdateTask 更新重采样任务时必须校验重采样参数与输出字段，防止写入 close_time 或跨市场字段把任务打进 error。

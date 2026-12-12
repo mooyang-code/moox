@@ -18,6 +18,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/tagattr"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/packages/barclock"
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 )
@@ -262,6 +263,9 @@ func (s *Service) PreviewKlineResampleSource(ctx context.Context, req *pb.Previe
 	rsp.Alignment = market.Alignment
 	rsp.CalendarId = market.CalendarID
 	rsp.AllowedFrequencies = s.allowedResampleFrequencies(market, source.Frequency)
+	if window, bounded := source.Dataset.RetentionWindow(); bounded {
+		rsp.EarliestResampleAt = s.nowUTC().Add(-window).UnixMilli()
+	}
 	rules, colErr := collectorresample.AvailableRulesForSource(source.Dataset.ColumnTypes)
 	if colErr != nil {
 		rsp.ValidationError = colErr.Error()
@@ -280,9 +284,24 @@ func (s *Service) PreviewKlineResampleSource(ctx context.Context, req *pb.Previe
 		}
 		if parseErr != nil {
 			rsp.ValidationError = parseErr.Error()
+		} else if targetFreq, freqErr := collectorresample.ParseFixedFrequency(params.TargetFrequency); freqErr == nil {
+			rsp.BarsPerDay = barsPerDayForMarket(market, targetFreq.Duration)
 		}
 	}
 	return rsp, nil
+}
+
+func barsPerDayForMarket(market barclock.Market, period time.Duration) uint32 {
+	if period <= 0 {
+		return 0
+	}
+	if period == 24*time.Hour {
+		return 1
+	}
+	if market.Alignment == barclock.AlignmentSession {
+		return uint32(market.FullDayBuckets(period))
+	}
+	return uint32((24 * time.Hour) / period)
 }
 
 func outputFieldOptionsForRules(rules []collectorresample.FieldRule) []*pb.OutputFieldOption {
@@ -306,22 +325,47 @@ func outputFieldOptionsForRules(rules []collectorresample.FieldRule) []*pb.Outpu
 	return options
 }
 
-// allowedResampleFrequencies 返回数据集时钟允许、且能由源周期合成的目标周期：比源周期长、是它的整数倍，加上 1d。
+// allowedResampleFrequencies 返回数据集时钟允许、且能由源周期合成的目标周期：
+//   - 源不带偏移：比源周期长、是它整数倍的日内周期，加上 1d；
+//   - 源带偏移（仅 epoch_utc）：把同偏移的更长日内周期列为候选（1d 不支持偏移）。
 func (s *Service) allowedResampleFrequencies(market barclock.Market, sourceFrequency string) []string {
 	source, err := collectorresample.ParseFixedFrequency(sourceFrequency)
 	if err != nil {
 		return nil
 	}
+	srcBar, err := source.Bar()
+	if err != nil {
+		return nil
+	}
+	var candidates []string
+	if srcBar.Offset == 0 {
+		candidates = append(market.AllowedIntraday(), "1d")
+	} else {
+		if market.Alignment != barclock.AlignmentEpochUTC {
+			return nil
+		}
+		for _, raw := range market.AllowedIntraday() {
+			base, parseErr := frequencypkg.Parse(raw)
+			if parseErr != nil || base.Duration() <= srcBar.Offset {
+				continue
+			}
+			candidates = append(candidates, frequencypkg.Bar{Base: base, Offset: srcBar.Offset}.String())
+		}
+	}
 	var out []string
-	for _, candidate := range append(market.AllowedIntraday(), "1d") {
+	for _, candidate := range candidates {
 		target, parseErr := collectorresample.ParseFixedFrequency(candidate)
 		if parseErr != nil || collectorresample.ValidateResamplePair(source, target) != nil {
 			continue
 		}
-		if clock, clockErr := market.Clock(target.Duration); clockErr != nil || clock.ValidateSource(source.Duration) != nil {
+		targetBar, barErr := target.Bar()
+		if barErr != nil {
 			continue
 		}
-		out = append(out, candidate)
+		if clock, clockErr := barclock.ClockForBar(market.Alignment, market.CalendarID, targetBar); clockErr != nil || clock.ValidateSource(source.Duration) != nil {
+			continue
+		}
+		out = append(out, target.Storage)
 	}
 	return out
 }
@@ -381,7 +425,7 @@ func (s *Service) SubmitKlineResampleJob(ctx context.Context, req *pb.SubmitKlin
 		if err != nil {
 			return &pb.SubmitKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
 		}
-		if err := checkSourceRetention(source, start, time.Now().UTC()); err != nil {
+		if err := checkSourceRetention(source, start, s.nowUTC()); err != nil {
 			return fail(pb.ErrorCode_INVALID_PARAM, err.Error())
 		}
 	}
@@ -392,7 +436,7 @@ func (s *Service) SubmitKlineResampleJob(ctx context.Context, req *pb.SubmitKlin
 	job, created, err := collectorresample.SubmitJob(ctx, s.persistence.Resample(), task, collectorresample.SubmitJobRequest{
 		SpaceID: req.GetSpaceId(), TaskID: req.GetTaskId(), RequestID: strings.TrimSpace(req.GetRequestId()),
 		Origin: store.ResampleOriginManual, Subjects: req.GetSubjects(), Start: start, End: end,
-	}, func() string { return xid.New().String() }, time.Now().UTC())
+	}, func() string { return xid.New().String() }, s.nowUTC())
 	if err != nil {
 		return &pb.SubmitKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
 	}

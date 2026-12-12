@@ -71,3 +71,38 @@ func TestDatasetSourcePreservesCancellationAndDoesNotUseDirectFallback(t *testin
 	_, err := source.GetTag(context.Background(), "crypto", "binance_spot")
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+type fakeMetadataClientWithColumns struct {
+	*fakeMetadataClient
+	columns []*storagepb.DatasetColumn
+}
+
+func (f *fakeMetadataClientWithColumns) ListDatasetColumns(_ context.Context, _ *storagepb.ListDatasetColumnsReq, _ ...client.Option) (*storagepb.ListDatasetColumnsRsp, error) {
+	return &storagepb.ListDatasetColumnsRsp{
+		RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS},
+		Columns: f.columns,
+	}, nil
+}
+
+func TestDatasetSourceGetDatasetPropagatesColumnAttributes(t *testing.T) {
+	srcAttrs := map[string]string{"fill": "zero"}
+	src := &DatasetSource{metadata: &fakeMetadataClientWithColumns{
+		fakeMetadataClient: &fakeMetadataClient{dataset: &storagepb.Dataset{
+			DataSourceId: "binance", DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Status: "active", Frequency: "15m", Alignment: "epoch_utc",
+		}},
+		columns: []*storagepb.DatasetColumn{
+			{ColumnName: "close", ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Status: "active"},
+			{ColumnName: "funding_rate", ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Status: "active", Attributes: srcAttrs},
+			{ColumnName: "inactive_col", ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Status: "disabled", Attributes: map[string]string{"fill": "prev"}},
+		},
+	}}
+	info, err := src.GetDataset(context.Background(), "crypto", "swap_15m")
+	require.NoError(t, err)
+	require.Equal(t, []string{"close", "funding_rate"}, info.Columns)
+	require.Equal(t, map[string]string{"fill": "zero"}, info.ColumnAttributes["funding_rate"])
+	require.NotContains(t, info.ColumnAttributes, "close")
+	require.NotContains(t, info.ColumnAttributes, "inactive_col")
+	// 确认列属性已深拷贝，修改原 map 不污染结果。
+	srcAttrs["fill"] = "mutated"
+	require.Equal(t, "zero", info.ColumnAttributes["funding_rate"]["fill"])
+}

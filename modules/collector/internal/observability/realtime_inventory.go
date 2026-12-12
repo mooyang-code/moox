@@ -128,13 +128,13 @@ func (i *RealtimeInventory) Refresh(ctx context.Context) error {
 			if task.PrepareState != domain.PrepareStateReady {
 				continue
 			}
-			parsed, err := frequencypkg.Parse(params.TargetFrequency)
+			parsed, err := frequencypkg.ParseBar(params.TargetFrequency)
 			if err != nil {
 				i.registry.ObserveInventoryRefreshError()
 				return fmt.Errorf("parse resample task %q frequency %q: %w", task.TaskID, params.TargetFrequency, err)
 			}
-			interval := parsed.NominalDuration()
-			key := report.DatasetKey{SpaceID: task.SpaceID, DatasetID: targetDatasetID, Freq: string(parsed)}
+			interval := parsed.Base.NominalDuration()
+			key := report.DatasetKey{SpaceID: task.SpaceID, DatasetID: targetDatasetID, Freq: parsed.String()}
 			if previous, ok := expected[key]; !ok || interval < previous {
 				expected[key] = interval
 			}

@@ -223,6 +223,27 @@ func TestEnsureDeclaresTheTaskFrequency(t *testing.T) {
 	ids, err = manager.Ensure(context.Background(), "crypto", "task-1h", "kline", "spot", Config{Frequency: "1H"})
 	require.NoError(t, err)
 	require.Equal(t, "1h", fake.datasets[ids.DatasetID].GetFrequency(), "a frequency alias is declared in canonical form")
+
+	ids, err = manager.Ensure(context.Background(), "crypto", "task-1h-offset", "kline_resample", "swap", Config{Frequency: "1H@15m"})
+	require.NoError(t, err)
+	require.Equal(t, "1h@15m", fake.datasets[ids.DatasetID].GetFrequency())
+
+	for _, bad := range []string{"", "bad", "1h@60m", "1d@16h"} {
+		_, err = manager.Ensure(context.Background(), "crypto", "task-bad-"+bad, "kline", "spot", Config{Frequency: bad})
+		require.Error(t, err, "非法频率 %q 不得吞错透传", bad)
+	}
+}
+
+func TestKlineOutputFieldIncludesFundingRateWithoutChangingDirectBaseFields(t *testing.T) {
+	field, ok := KlineOutputField("funding_rate")
+	require.True(t, ok)
+	require.Equal(t, "资金费率", field.DisplayName)
+	require.Equal(t, marketdata.GroupDerivatives, field.Group)
+	require.Equal(t, storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, field.Kind)
+
+	for _, base := range KlineOutputFields {
+		require.NotEqual(t, "funding_rate", base.Name, "直采默认基础字段表不得包含 funding_rate")
+	}
 }
 
 func TestEnsureWritesTheMarketCalendarAndAlignment(t *testing.T) {
