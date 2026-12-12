@@ -102,7 +102,7 @@ describe("arrival chains", () => {
     const chains = arrivalChains(overview);
     expect(chains.map(chain => [chain.key, chain.label, chain.freq, chain.timezone])).toEqual([
       ["crypto/dataset_spot_1m/1m", "现货分钟K线 · 1m", "1m", "UTC"],
-      ["crypto/dataset_swap_1h_15m/1h@15m", "永续偏移小时线 · 1h（偏移 15 分）", "1h@15m", "UTC"],
+      ["crypto/dataset_swap_1h_15m/1h@15m", "永续偏移小时线 · 1h（偏移 15m）", "1h@15m", "UTC"],
       ["stockcn/dataset_stockcn_1m/1m", "dataset_stockcn_1m · 1m", "1m", "Asia/Shanghai"]
     ]);
   });

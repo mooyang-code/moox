@@ -49,6 +49,7 @@ vi.mock("./use-collection-catalog", () => ({
   })
 }));
 
+import { formatBar } from "@/utils/frequency";
 import TaskEditorDrawer from "./task-editor-drawer.vue";
 
 function makeResampleTask(outputFields: string[], targetFrequency = "1h"): CollectionTaskRecord {
@@ -201,6 +202,10 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
           "a-descriptions-item": descriptionsItemStub,
           "a-alert": alertStub,
           "a-space": { template: "<div><slot /></div>" },
+          "a-tag": {
+            emits: ["click"],
+            template: "<span @click=\"$emit('click')\"><slot /></span>"
+          },
           "a-button": {
             emits: ["click"],
             template: "<button @click=\"$emit('click')\"><slot /></button>"
@@ -302,7 +307,7 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
 
     // 回显基础频率 1h 与偏移 15 分钟
     expect(wrapper.text()).toContain("1h");
-    expect(wrapper.text()).toContain("15 分钟（1h（偏移 15 分））");
+    expect(wrapper.text()).toContain("15 分钟（1h（偏移 15m））");
     // 预览尚未返回，OutputFieldPicker 里的 selected 仍保留 funding_rate
     expect(wrapper.findComponent(pickerStub).props("selected")).toEqual(["open", "close", "funding_rate"]);
 
@@ -416,6 +421,66 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
     }
   });
 
+  it("点无偏移的推荐周期会把之前填的偏移清零", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.previewKlineResampleSource.mockResolvedValue({
+        source_dataset_id: "ds_15m",
+        source_frequency: "15m",
+        subject_count: 50,
+        market_id: "crypto",
+        alignment: "epoch_utc",
+        allowed_frequencies: ["30m", "1h", "4h", "1d"],
+        allowed_output_fields: [{ field_id: "close", display_name: "收盘价", group: "行情价格" }]
+      });
+      const source15m: CollectionTaskRecord = {
+        task_id: "kline_15m",
+        task_name: "永续 15m",
+        description: "",
+        space_id: "crypto",
+        data_type: "kline",
+        ingest: "stream",
+        enabled: true,
+        tag_ids: ["swap"],
+        creator: "admin",
+        created_at: "",
+        updated_at: "",
+        collect_params: { frequency: "15m" }
+      };
+
+      const wrapper = await mountEditor({ mode: "resample", source: source15m });
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+
+      const nameInput = wrapper.findAll("input").find(el => el.attributes("placeholder")?.includes("币安现货"));
+      const freqInput = wrapper.findAll("input").find(el => el.attributes("placeholder")?.includes("45m"));
+      const offsetInput = wrapper.find('input[type="number"]');
+      await nameInput!.setValue("永续 30m");
+      await freqInput!.setValue("4h");
+      await offsetInput.setValue("45");
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+
+      // 先填了 4h + 偏移 45，再点推荐项 30m：偏移必须清零，提交 30m 而不是非法的 30m@45m
+      const hint30m = wrapper.findAll(".frequency-hint-tag").find(el => el.text() === formatBar("30m"));
+      expect(hint30m).toBeDefined();
+      await hint30m!.trigger("click");
+      vi.advanceTimersByTime(350);
+      await flushPromises();
+      wrapper.findComponent(pickerStub).vm.$emit("update:selected", ["close"]);
+      await flushPromises();
+
+      await clickSave(wrapper);
+      expect(mocks.messageError).not.toHaveBeenCalled();
+      expect(mocks.CreateTask).toHaveBeenCalledTimes(1);
+      expect(mocks.CreateTask.mock.calls[0][0].task.collect_params.target_frequency).toBe("30m");
+
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("非法基础周期配合正偏移时不渲染非法的“规范写法”提示，并阻止保存", async () => {
     vi.useFakeTimers();
     try {
@@ -458,7 +523,7 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
       // 改为合法基础周期 1h 后才渲染规范写法提示
       await freqInput!.setValue("1h");
       await flushPromises();
-      expect(wrapper.text()).toContain("规范写法：1h@15m（1h（偏移 15 分））");
+      expect(wrapper.text()).toContain("规范写法：1h@15m（1h（偏移 15m））");
 
       wrapper.unmount();
     } finally {

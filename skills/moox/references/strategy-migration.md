@@ -74,12 +74,56 @@
 | 后置过滤（条件成立就剔除） | `filter_after` 写**取反**的条件 | `filter_after` 是保留条件：条件为真的留下。源框架“`x <= 0.1` 就剔除”要写成 `filter_after: "x > 0.1"`；只剔除不补位 |
 | 加权合并 | 各规则的 `weight.total` 按子策略权重分配 | 合计不超过 `portfolio.leverage` |
 | 上市年龄门槛 | `universe.min_age_bars` | 例如"去掉每个标的前 999 根"写成 `min_age_bars: 999` |
-| 小时偏移 N 分的 K 线（如每小时第 15 分开始） | `1h@<N>m` 合成链路：短周期直采 → 合成 `1h@<N>m` → 因子任务 → `bar: 1h@<N>m` 策略 | 偏移是 15 的倍数用 `15m` 直采，否则用 `5m` 直采（需要资金费时直接在源任务勾选 `funding_rate`，走 `stream`/`local`）；**启用源任务前**先在 `moox.toml` 调长该空间源基础周期（`15m`/`5m`）的 Storage 保留期（如 `400d`），以便首次补历史补足长历史；再建 `1h@<N>m` 合成任务（勾选 `funding_rate`，自动按同序号整点桶汇总）并随源补齐，随后在其上建 `1h@<N>m` 因子任务与策略（锚点对齐 `xx:<N>`，离线核对传 `--freq 1h@<N>m`） |
+| 小时偏移 N 分的 K 线（如每小时第 15 分开始） | `1h@<N>m` 合成链路：短周期直采 → 合成 `1h@<N>m` → 因子任务 → `bar: 1h@<N>m` 策略（逐步命令与进度查询见 3.1 节） | 偏移是 15 的倍数用 `15m` 直采，否则用 `5m` 直采（需要资金费时直接在源任务勾选 `funding_rate`，走 `stream`/`local`）；**启用源任务前**先在 `moox.toml` 调长该空间源基础周期（`15m`/`5m`）的 Storage 保留期（如 `400d`），以便首次补历史补足长历史；再建 `1h@<N>m` 合成任务（勾选 `funding_rate`，自动按同序号整点桶汇总）并随源补齐，随后在其上建 `1h@<N>m` 因子任务与策略（锚点对齐 `xx:<N>`，离线核对传 `--freq 1h@<N>m`） |
 | 实时运行 | 策略实例（关联因子任务；观察期不挂账户） | 声明了 `factor_params` 的策略只能用“因子现算”来源回放（`strategy replay start --input compute`） |
 
 **先查能不能配置出来**：对照 `docs/模块/策略.md` 第 3 节的规则选项与“表达不了的写法（已知限制）”。源策略依赖表里列出的写法（参数表式的大量子策略、按数量持有、按候选行计持有期、过滤条件里用名次或分位、缺值补中位数名次、同分按先后排名）时，MooX 做不到逐值一致，先告诉用户，由用户决定是否接受近似。
 
 **有差距时**：先写设计文档，每条语义都对照源码行号；再写执行计划，按阶段排、每个任务给出验收条件；交给审查（例如 Codex），把处置意见记进文档，然后才编码。
+
+### 3.1 策略用到偏移 K 线时：先建 K 线处理任务
+
+源策略的 K 线不从整点起算（例如每小时第 15 分开始的 1h 线、从 02:00 起算的 4h 线）时，MooX 用“偏移周期”表示：`1h@15m`、`4h@2h`。偏移 K 线不能直采，要按“短周期直采 → 合成偏移 K 线 → 因子任务 → 策略”的链路建好，下面每一步都有 `moox-cli` 命令。限制和细节见 [`collector.md`](collector.md) 4.1 节。
+
+**先判断能不能做**：只有 24 小时连续市场（`crypto`）的日内周期能偏移；A 股、港股、美股以及 `1d` 及以上周期不行（日线偏移如按北京时间切日暂不支持，原因见 `docs/模块/采集.md` 第 7 节），遇到这种需求先告诉用户。因子任务只支持 `1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d` 七种基础周期，其中能带偏移的只有 `5m`、`15m`、`30m`、`1h`、`4h`。
+
+**选源周期**：偏移是 15 的倍数用 `15m` 直采，是 5 的倍数用 `5m`，其他用 `1m`。`1m` 不能选 `funding_rate`，策略要资金费时偏移必须是 5 的倍数。`4h@<N>m` 可以直接从这个源合成，也可以从 `1h@<N>m` 逐级合成。
+
+```bash
+# 1. 查有没有现成的：合成任务看 collect_params.target_frequency，直采任务看 frequency
+./bin/moox-cli collector task list --space-id crypto --data-type kline_resample
+./bin/moox-cli collector task list --space-id crypto --data-type kline
+
+# 2. 没有源直采任务时：先调长源基础周期（如 15m）的 Storage 保留期并部署存储机生效，再建源任务（启用后自动补历史）。
+#    补历史深度在源任务首次接入时按当时线上的保留期定下（另受 history_seed.max_depth 默认 365 天封顶），之后调长不会补更早的；
+#    合成的历史不会早于源的保留期。配置键只写基础周期，不带 @
+./bin/moox-cli config set storage_retention.defaults.15m=420d --yes   # 先不带 --yes 预览
+./bin/moox-cli setup deploy --host storage
+./bin/moox-cli collector task create --space-id crypto --name "永续15m含资金费" \
+  --tag-id binance_swap --frequency 15m --output-field <基础字段…> --output-field funding_rate
+
+# 3. 预览：核对偏移是否合法，以及可合成字段、每天根数、最早能合成到哪天（earliest_resample_at）
+./bin/moox-cli collector resample preview --space-id crypto --source-task-id <源任务ID> --target-frequency 1h@15m
+
+# 4. 建合成任务（K 线处理任务）：不带 --tag-id；不给 --output-field 时输出全部可合成列，含 funding_rate
+./bin/moox-cli collector task create --space-id crypto --name "永续1h偏移15分" \
+  --source-task-id <源任务ID> --frequency 1h@15m
+
+# 5. 看进度
+./bin/moox-cli collector task show --space-id crypto --task-id <合成任务ID>        # prepare_state 到 ready 才算建好；error 时看 last_error；结果数据集 ID 在 result.dataset_id
+./bin/moox-cli collector history-seed list --space-id crypto --only-running        # 源的首次历史补齐进度，含跟随它的下游合成
+./bin/moox-cli collector resample jobs --space-id crypto --task-id <合成任务ID>    # 该合成任务的历史合成作业（可加 --status）
+./bin/moox-cli collector resample show --space-id crypto --job-id <作业ID>         # 单个作业的桶进度与跳过样例
+
+# 6. 抽查合成结果（data_time 落在 xx:15；等 resample jobs 有作业完成或过了一根偏移 K 线的收盘再查）
+./bin/moox-cli data kline get --space-id crypto --tag-id binance_swap --interval 1h@15m --symbol BTC-USDT \
+  --columns open,high,low,close,volume,funding_rate
+```
+
+- **历史**：源有历史补齐记录时，合成任务就绪后自动跟随合成，不用手动提交。源补齐期间 `resample jobs` 为空属正常：源的放行段补完才出现第一个作业，全部补完再出全量作业。源没有补齐记录或要重算某段时，才用 `collector resample backfill --task-id <合成任务ID> --from … --to …`。时间左闭右开、对齐到 `xx:15`，单个作业最多 10080 个桶，超过就分段提交；排队或运行中的作业可以用 `collector resample cancel` 取消。
+- **因子任务**：`source_dataset_id` 写合成任务的结果数据集，`frequency` 写 `1h@15m`，写法见 [`factor-dsl.md`](factor-dsl.md) 第 8 节“源数据是偏移 K 线时”。合成历史补完后再提交因子补算，进度看 `factor recalc list`、`factor recalc show`。
+- **策略**：DSL 写 `bar: 1h@15m`，实例绑定同一偏移周期的因子任务。`holding.anchor` 等锚点落在 `xx:15`。离线核对时导出和试算都传完整周期 `1h@15m`。
+- **核对数据**：按本文第 9 节第 1 期的要求核对缺根、资金费逐根比对、连续 24 小时到达。偏移 K 线的资金费取同序号整点桶，例如 `08:15～09:15` 那根取 `08:00` 的结算。
 
 ## 4. 转换
 

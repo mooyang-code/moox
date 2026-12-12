@@ -77,7 +77,7 @@ function formatOffsetMinutes(minutes: number): string {
   return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 }
 
-/** 解析普通频率或带分钟偏移的频率（"<周期>@<偏移>"），按规范归一并校验；非法时返回 undefined。 */
+/** 解析普通频率或偏移周期（"<周期>@<偏移>"），按规范归一并校验；非法时返回 undefined。 */
 export function parseBar(value: string): ParsedBar | undefined {
   const trimmed = value.trim();
   const atIndex = trimmed.indexOf("@");
@@ -118,12 +118,12 @@ export function isCanonicalBar(value: string): boolean {
   return parseBar(value)?.canonical === value;
 }
 
-/** 控制台展示用频率文案：有偏移显示 "<基础周期>（偏移 N 分）"，无偏移返回规范基础频率，非法值原样去空白返回。 */
+/** 控制台展示用频率文案：有偏移显示 "<基础周期>（偏移 <规范偏移>）"（如 "1h（偏移 15m）"、"4h（偏移 2h）"），无偏移返回规范基础频率，非法值原样去空白返回。 */
 export function formatBar(value: string): string {
   const parsed = parseBar(value);
   if (!parsed) return value.trim();
   if (parsed.offsetMinutes === 0) return parsed.base;
-  return `${parsed.base}（偏移 ${parsed.offsetMinutes} 分）`;
+  return `${parsed.base}（偏移 ${formatOffsetMinutes(parsed.offsetMinutes)}）`;
 }
 
 /** 周期（或带偏移周期）的基础周期时长（秒）；月线无固定长度与非法值返回 0。 */

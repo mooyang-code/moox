@@ -8,7 +8,7 @@ import (
 	"github.com/mooyang-code/moox/packages/frequency"
 )
 
-// Checker 是与格式无关的校验层：按频率对齐（支持分钟偏移）、按序列严格递增（不重复、不倒退）、统计缺的周期。
+// Checker 是与格式无关的校验层：按频率对齐（支持 K 线偏移）、按序列严格递增（不重复、不倒退）、统计缺的周期。
 // 序列是（标的，series_tag）：单标的文件标的为空，多标的文件取 Batch.Subjects。
 // 数据文件逐批喂给 Check，最后 Finish 得到连续性报告。
 type Checker struct {
@@ -31,7 +31,7 @@ func NewChecker(step time.Duration) *Checker {
 	return NewCheckerWithOffset(step, 0)
 }
 
-// NewCheckerWithOffset 创建支持分钟偏移的校验器；offset 为 0 时与 NewChecker 等价。
+// NewCheckerWithOffset 创建支持偏移的校验器；offset 为 0 时与 NewChecker 等价。
 func NewCheckerWithOffset(step, offset time.Duration) *Checker {
 	return &Checker{step: step, offset: offset, last: map[seriesKey]time.Time{}, subjects: map[string]struct{}{}, MaxMissing: 100}
 }

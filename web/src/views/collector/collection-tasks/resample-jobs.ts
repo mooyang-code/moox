@@ -74,7 +74,7 @@ export interface ResampleOffsetValidationInput {
 /**
  * 合成任务偏移的即时校验提示（按执行计划 3.1 规则）：
  * - 偏移须为非负整数分钟；
- * - 交易时段市场（session）不支持分钟偏移；
+ * - 交易时段市场（session）不支持 K 线偏移；
  * - 仅日内整分钟周期（1m～12h）支持偏移，且偏移须小于目标周期；
  * - 目标周期须长于源周期且为其整数倍，且 (目标偏移 - 源偏移) % 源周期 == 0。
  * 无错误时返回空串。
@@ -103,7 +103,7 @@ export function resampleOffsetError(input: ResampleOffsetValidationInput): strin
       if (baseParsed && baseParsed.offsetMinutes === 0) {
         const baseMinutes = barPeriodMinutes(baseParsed.base);
         if (baseMinutes <= 0 || baseMinutes >= MINUTES_PER_DAY) {
-          return `周期 ${baseParsed.base} 不支持分钟偏移（仅支持 1m～12h 日内周期）`;
+          return `周期 ${baseParsed.base} 不支持 K 线偏移（仅支持 1m～12h 日内周期）`;
         }
         return `偏移必须小于目标周期 ${baseParsed.base}（${baseMinutes} 分）且为整分钟`;
       }
@@ -121,13 +121,13 @@ export function resampleOffsetError(input: ResampleOffsetValidationInput): strin
   }
 
   if (targetOffset > 0 && input.alignment === "session") {
-    return "交易时段市场不支持分钟偏移";
+    return "交易时段市场不支持 K 线偏移";
   }
 
   if (targetBase && targetOffset > 0) {
     const targetMinutes = barPeriodMinutes(targetBase);
     if (targetMinutes <= 0 || targetMinutes >= MINUTES_PER_DAY) {
-      return `周期 ${targetBase} 不支持分钟偏移（仅支持 1m～12h 日内周期）`;
+      return `周期 ${targetBase} 不支持 K 线偏移（仅支持 1m～12h 日内周期）`;
     }
     if (targetOffset >= targetMinutes) {
       return `偏移 ${targetOffset} 分必须小于目标周期 ${targetBase}（${targetMinutes} 分）`;

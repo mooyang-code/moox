@@ -679,7 +679,7 @@ func ParseResolved(raw []byte) (Resolved, error) {
 	return resolved, nil
 }
 
-// canonicalBar 用 frequency.ParseBar 归一频率（含分钟偏移），保留大小写语义（例如区分 1M 与 1m）。
+// canonicalBar 用 frequency.ParseBar 归一频率（含偏移），保留大小写语义（例如区分 1M 与 1m）。
 func canonicalBar(raw string) (string, error) {
 	bar, err := frequency.ParseBar(raw)
 	if err != nil {

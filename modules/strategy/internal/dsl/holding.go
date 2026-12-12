@@ -198,7 +198,7 @@ func validateCalendarHolding(prefix string, holding *Holding) error {
 }
 
 // validateAnchorAlignment 在保存时尽早检查锚点：
-//   - bar 带偏移时（交易时段市场不支持分钟偏移，必然是 epoch_utc），统一校验普通策略（含单市场省略 market 的策略）
+//   - bar 带偏移时（交易时段市场不支持 K 线偏移，必然是 epoch_utc），统一校验普通策略（含单市场省略 market 的策略）
 //     与漂移策略池的所有 RFC3339 锚点满足 Bar.Aligned；
 //   - bar 不带偏移时，写了 bar 且写了 market（加密，股票不允许写 market）才检查，其余情况（股票、策略池、没写 bar）在启用时由输入层检查。
 func validateAnchorAlignment(s *Strategy) error {

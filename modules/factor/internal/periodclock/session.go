@@ -18,7 +18,7 @@ type Session struct {
 	clocks sync.Map
 }
 
-// clock 返回频率对应的 barclock 时钟。交易时段市场不支持分钟偏移。
+// clock 返回频率对应的 barclock 时钟。交易时段市场不支持 K 线偏移。
 func (s *Session) clock(freq string) (barclock.Clock, error) {
 	if c, ok := s.clocks.Load(freq); ok {
 		return c.(barclock.Clock), nil

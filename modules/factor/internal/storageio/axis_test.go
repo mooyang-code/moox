@@ -128,7 +128,7 @@ func TestAxisPassesCryptoThrough(t *testing.T) {
 	require.Equal(t, period.Add(time.Hour), inner.read.End)
 }
 
-// 带分钟偏移的 7×24 市场（如 1h@15m）：Storage 读写、变更日志、最早一期与周期完成标记全部经偏移轴换算，频率字符串保持完整写法。
+// 带偏移的 7×24 市场（如 1h@15m）：Storage 读写、变更日志、最早一期与周期完成标记全部经偏移轴换算，频率字符串保持完整写法。
 func TestAxisConvertsCryptoOffsetBoundaries(t *testing.T) {
 	ctx := context.Background()
 	axis0700 := time.Date(2026, 10, 8, 7, 0, 0, 0, time.UTC)

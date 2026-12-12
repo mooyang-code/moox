@@ -81,14 +81,14 @@ func TestCreateTaskAcceptsStockCN5m(t *testing.T) {
 	_, err = NewService(openCatalogStore(t), meta).CreateTask(context.Background(), set)
 	require.ErrorIs(t, err, periodclock.ErrUnsupportedFrequency)
 
-	// 交易时段市场（A 股）拒绝带分钟偏移的频率。
+	// 交易时段市场（A 股）拒绝偏移周期。
 	set.TaskID, set.Name, set.Freq = "ftask_prices_off", "偏移测试", "1h@15m"
 	_, err = NewService(openCatalogStore(t), meta).CreateTask(context.Background(), set)
 	require.ErrorIs(t, err, periodclock.ErrUnsupportedFrequency)
-	require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
+	require.ErrorContains(t, err, "交易时段市场不支持 K 线偏移")
 }
 
-// crypto 空间可以创建带分钟偏移的因子任务，任务与结果数据集均保留完整频率写法 1h@15m。
+// crypto 空间可以创建带偏移的因子任务，任务与结果数据集均保留完整频率写法 1h@15m。
 func TestCreateTaskAcceptsCryptoOffsetFrequency(t *testing.T) {
 	db := openCatalogStore(t)
 	meta := newMetadataFake()

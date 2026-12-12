@@ -138,8 +138,8 @@ func TestFinishChunkNoticeOriginPreservesSystemForceSources(t *testing.T) {
 }
 
 // ActiveChunkTargets 关联未结束作业与分块表按（数据集，标的，分块起点）返回在途目标，
-// 只筛指定空间与来源，忽略已结束作业及已失败/取消分块。
-func TestActiveChunkTargetsFiltersBySpaceSourceAndActiveStatus(t *testing.T) {
+// 只筛指定空间与来源，且只认仍在排队的分块：执行中、已完成、已失败的分块都不挡新的更正。
+func TestActiveChunkTargetsFiltersBySpaceSourceAndQueuedChunks(t *testing.T) {
 	ctx := context.Background()
 	repo := openPlanTestStore(t).Backfill()
 	bar1 := time.Date(2026, 10, 21, 8, 0, 0, 0, time.UTC)
@@ -151,12 +151,16 @@ func TestActiveChunkTargetsFiltersBySpaceSourceAndActiveStatus(t *testing.T) {
 	}, []BackfillChunk{
 		{DatasetID: "ds_15m", Frequency: "15m", SubjectID: "BTC-USDT", From: bar1, To: bar1.Add(15 * time.Minute), ChunkID: "c-btc"},
 		{DatasetID: "ds_15m", Frequency: "15m", SubjectID: "ETH-USDT", From: bar1, To: bar1.Add(15 * time.Minute), ChunkID: "c-eth"},
+		{DatasetID: "ds_15m", Frequency: "15m", SubjectID: "XRP-USDT", From: bar1, To: bar1.Add(15 * time.Minute), ChunkID: "c-xrp"},
+		{DatasetID: "ds_15m", Frequency: "15m", SubjectID: "ADA-USDT", From: bar1, To: bar1.Add(15 * time.Minute), ChunkID: "c-ada"},
 	}))
-	// 让 ETH 分块失败：失败分块不再视作在途目标，BTC 仍处于 queued 保持在途。
-	claimed, err := repo.ClaimChunks(ctx, "ff-active", 2, time.Now().Add(time.Minute), time.Time{})
+	// 作业运行中：BTC 执行中、ETH 已完成、XRP 已失败，只有 ADA 仍在排队。
+	claimed, err := repo.ClaimChunks(ctx, "ff-active", 3, time.Now().Add(time.Minute), time.Time{})
 	require.NoError(t, err)
-	require.Len(t, claimed, 2)
-	require.NoError(t, repo.FinishChunk(ctx, claimed[1].ID, claimed[1].Attempts, BackfillFailed, 0, "err"))
+	require.Len(t, claimed, 3)
+	require.NoError(t, repo.SetJobStatus(ctx, "ff-active", BackfillRunning, ""))
+	require.NoError(t, repo.FinishChunk(ctx, claimed[1].ID, claimed[1].Attempts, BackfillSucceeded, 1, ""))
+	require.NoError(t, repo.FinishChunk(ctx, claimed[2].ID, claimed[2].Attempts, BackfillFailed, 0, "err"))
 
 	// 已结束的 funding_fix 作业与其他来源/其他空间的作业均不应返回。
 	require.NoError(t, repo.CreateJob(ctx, BackfillJob{
@@ -177,6 +181,6 @@ func TestActiveChunkTargetsFiltersBySpaceSourceAndActiveStatus(t *testing.T) {
 	targets, err := repo.ActiveChunkTargets(ctx, "crypto", BackfillSourceFundingFix)
 	require.NoError(t, err)
 	require.Equal(t, []BackfillChunkTarget{
-		{DatasetID: "ds_15m", SubjectID: "BTC-USDT", From: bar1},
+		{DatasetID: "ds_15m", SubjectID: "ADA-USDT", From: bar1},
 	}, targets)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -485,6 +486,22 @@ func TestSubmitFundingFixesInFlightDedupIsPerSubjectAndBar(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Empty(t, singleDup, "多标的在途作业中的单个标的再次上报必须被跳过")
+
+	// 作业仍在运行、但某标的的分块已执行完：它读的可能是旧值，该标的再次更正必须另建作业，不能被挡掉。
+	claimed, err := h.db.Backfill().ClaimChunks(ctx, multi[0], 1, h.now.Add(time.Minute), time.Time{})
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+	require.NoError(t, h.db.Backfill().SetJobStatus(ctx, multi[0], store.BackfillRunning, ""))
+	require.NoError(t, h.db.Backfill().FinishChunk(ctx, claimed[0].ID, claimed[0].Attempts, store.BackfillSucceeded, 1, ""))
+	doneSubject := claimed[0].SubjectID
+	afterDone, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{
+		{Market: "binance-swap", ProviderSymbol: strings.ReplaceAll(doneSubject, "-", ""), Hour: hour3, UpdatedAt: hour3.Add(55 * time.Minute), OldValue: 0.0001, NewValue: 0.0004},
+	})
+	require.NoError(t, err)
+	require.Len(t, afterDone, 1, "已执行完的分块不再算在途，二次更正要另建作业")
+	redoJob, _, err := h.db.Backfill().GetJob(ctx, afterDone[0])
+	require.NoError(t, err)
+	require.Equal(t, doneSubject, redoJob.SubjectID)
 }
 
 // 纯 local 任务能通过市场标的规则换算到标的并建作业；

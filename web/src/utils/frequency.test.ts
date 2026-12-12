@@ -183,10 +183,10 @@ describe("frequency", () => {
   });
 
   it("formats bar display text for console", () => {
-    expect(formatBar("1h@15m")).toBe("1h（偏移 15 分）");
-    expect(formatBar("1H@15m")).toBe("1h（偏移 15 分）");
-    expect(formatBar("4h@2h")).toBe("4h（偏移 120 分）");
-    expect(formatBar("4h@90m")).toBe("4h（偏移 90 分）");
+    expect(formatBar("1h@15m")).toBe("1h（偏移 15m）");
+    expect(formatBar("1H@15m")).toBe("1h（偏移 15m）");
+    expect(formatBar("4h@2h")).toBe("4h（偏移 2h）");
+    expect(formatBar("4h@90m")).toBe("4h（偏移 90m）");
     expect(formatBar("1h@0m")).toBe("1h");
     expect(formatBar("1h")).toBe("1h");
     expect(formatBar("60m")).toBe("1h");

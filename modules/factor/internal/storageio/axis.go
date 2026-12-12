@@ -22,7 +22,7 @@ type Backend interface {
 
 // Axis 是 Storage 客户端层的换算边界：调用方（引擎、试算的管线）只用轴上时间，Storage 里是真实时间。
 // 读进来的 data_time、变更区间、最早一期 ToAxis；写出去的 data_time、周期完成标记 FromAxis；读取区间的排他终点
-// 换成最后一根的真实收盘时刻。无交易时段且偏移为 0 时（axis.Identity()）原样透传；交易时段市场与带分钟偏移的频率都经换算。
+// 换成最后一根的真实收盘时刻。无交易时段且偏移为 0 时（axis.Identity()）原样透传；交易时段市场与偏移周期都经换算。
 type Axis struct {
 	Backend
 	// freqs 缓存数据集的频率（空间/数据集 → 频率）：写结果行与查完成标记的接口不带频率，数据集的频率不会变。
