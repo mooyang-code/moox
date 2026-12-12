@@ -11,7 +11,7 @@ MooX 的因子用一份 YAML 表达式定义（spec）描述，由 Go 写的表�
 | --- | --- | --- |
 | `./bin/moox-cli factor local functions [--json \| --markdown]` | **离线**列出全部内置函数、参数范围、回看规则（与引擎同源；线上含已启用 UDF 用 `./bin/moox-cli factor functions`） | 无（内置于 `moox-cli`） |
 | `./bin/moox-cli factor local check --library lib.yaml [--factor-id ID]` | **离线**编译定义，输出类型、输入列、输出列、回看与规范文本，截面因子另给 `cross_section_points`；线上校验用 `./bin/moox-cli factor validate` | 无（内置于 `moox-cli`） |
-| `./bin/moox-cli factor local eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m [--param ID.参数=值] [--observed-grid] --output dsl.csv` | **离线**试算，支持 `1m`～`1d` 全部规范周期；`--observed-grid` 按输入 CSV 实际交易时刻建网格（适用于含休市跳空的 A/港/美股）；线上在真实源数据试算用 `./bin/moox-cli factor preview` | 无（内置于 `moox-cli`） |
+| `./bin/moox-cli factor local eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m [--param ID.参数=值] [--observed-grid] --output dsl.csv` | **离线**试算，支持 `1m`～`1d` 规范周期及 `epoch_utc` 日内分钟偏移频率（如 `--freq 1h@15m`、`--freq 4h@2h`，生成网格前会校验输入 CSV 首行按偏移对齐）；`--observed-grid` 按输入 CSV 实际交易时刻建网格（适用于含休市跳空的 A/港/美股）；线上在真实源数据试算用 `./bin/moox-cli factor preview` | 无（内置于 `moox-cli`） |
 | `"$SKILL_ROOT/scripts/factor-expr.sh" functions\|check\|eval …` | 兼容包装脚本：自动优先调用 `$MOOX_CLI` 或 `./bin/moox-cli factor local`，仅在缺少支持 `factor local` 的 `moox-cli` 且身处源码仓库时回退 `go build` | 优先 `moox-cli` |
 | `python3 "$SKILL_ROOT/scripts/factor_py_check.py" synthetic` | 生成合成 OHLCV K 线 | Python 标准库 |
 | `python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv` | 把 `moox-cli data kline get`、`moox-cli data rows export` 的 JSON 转成 CSV（自动兼容字符串/布尔列并跳过 `__params`） | Python 标准库 |
@@ -476,7 +476,8 @@ W=./factor-convert/zf_abs_mean
 python3 "$SKILL_ROOT/scripts/factor_py_check.py" run-python --factor-file "$W/zf_abs_mean.py" \
   --params '{"window": 20}' --inputs open,high,low,close --type timeseries --freq 1m \
   --input ./factor-convert/bars.csv --output "$W/py.csv"
-# DSL：--freq 写源数据的频率，缺失的 K 线才会按引擎的网格语义处理
+# DSL：--freq 写源数据的规范频率（支持偏移频率如 1h@15m；带偏移时输入 CSV 首行 data_time 须按偏移对齐，如 xx:15:00Z，否则报错），
+# 缺失的 K 线才会按引擎的网格语义处理
 "$SKILL_ROOT/scripts/factor-expr.sh" eval --library "$W/lib.yaml" --factor-id zf_abs_mean \
   --input ./factor-convert/bars.csv --freq 1m --output "$W/dsl.csv"
 ```
@@ -626,6 +627,7 @@ members:
      --from <起> --to <止> --columns zf_abs_mean --output prod.json
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv src.json --output src.csv
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv prod.json --output prod.csv
+   # 偏移频率数据集（如 1h@15m）在导出、eval 与 compare 时 --frequency / --freq 均传完整规范写法 1h@15m（输入首行 data_time 须落在 xx:15:00Z）
    ./bin/moox-cli factor local eval --library lib.yaml --factor-id zf_abs_mean --input src.csv --freq 1m --output local.csv
    # 生产复核加 --strict-start（严禁把比较区间前 lookback-1 根当暖机新空放行）；宽松算子另加 --no-warmup-null；股票日线/分时市场在 eval 与 compare 两侧都必须加 --observed-grid
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" compare --expected prod.csv --actual local.csv \
