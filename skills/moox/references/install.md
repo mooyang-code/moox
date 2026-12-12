@@ -58,7 +58,7 @@
 
 ## Windows 用户：直接用 Windows 版 `moox-cli`
 
-安装、部署、升级、卸载都在 Windows 本机用 PowerShell 执行，**不需要 WSL 或 Linux 虚拟机，不要让用户安装 Ubuntu**。远端服务器仍是 Linux。Windows 原生部署还没有经过真机验收，遇到报错把原始输出交给用户，不要改写命令绕过。
+安装、部署、升级、卸载都在 Windows 本机用 PowerShell 执行，**不需要 WSL 或 Linux 虚拟机，不要让用户安装 Ubuntu**。远端服务器仍是 Linux。遇到报错时把原始输出交给用户，不要改写命令绕过。
 
 - 按 [`cli-bootstrap.md`](cli-bootstrap.md) 的“Windows PowerShell”一节安装 Skill，之后每个新的 PowerShell 会话先加载自举脚本：
   ```powershell
