@@ -76,6 +76,7 @@
 <script setup lang="ts">
 import type { TableData } from "@arco-design/web-vue";
 import { copyText } from "@/utils/clipboard";
+import { formatBar } from "@/utils/frequency";
 import { fieldValueTypeLabel, fillStrategyLabel } from "@/views/data/shared/metadata-utils";
 import { fieldCategoryColor, fieldCategoryLabel, fieldSourceSummary, type CatalogFieldItem } from "../field-catalog";
 
@@ -109,7 +110,7 @@ function datasetSummary(item: CatalogFieldItem): string {
 function datasetTooltip(item: CatalogFieldItem): string {
   return item.datasets
     .map(d => {
-      const freq = d.freq ? ` (${d.freq})` : d.data_kind === "record" ? " (记录型)" : "";
+      const freq = d.freq ? ` (${formatBar(d.freq)})` : d.data_kind === "record" ? " (记录型)" : "";
       const disabled = d.column_status !== "active" ? " [已停用]" : "";
       return `${d.dataset_name}${freq}${disabled}`;
     })

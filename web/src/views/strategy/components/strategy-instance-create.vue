@@ -67,7 +67,7 @@
             :value="task.taskId"
             :disabled="Boolean(varBlocked(market) && task.varMembers.length)"
           >
-            {{ task.name }}（{{ task.taskId }} · {{ task.freq || "无周期"
+            {{ task.name }}（{{ task.taskId }} · {{ task.freq ? formatBar(task.freq) : "无周期"
             }}{{ varBlocked(market) && task.varMembers.length ? " · 有可变成员，不可选" : "" }}）
           </a-option>
         </a-select>
@@ -206,6 +206,7 @@ import {
 import { mainMarkets, marketLabel, requirementTaskKeys, splitTaskKey, taskKeyLabel } from "@/views/strategy/market-mode";
 import { useTaskRequirement } from "@/views/strategy/use-task-requirement";
 import { summarizeDSL } from "@/views/strategy/dsl";
+import { formatBar } from "@/utils/frequency";
 
 const props = defineProps<{ visible: boolean; strategies: Strategy[]; spaceId: string; presetStrategyId?: string }>();
 const emit = defineEmits<{ "update:visible": [boolean]; created: [string] }>();
@@ -283,7 +284,7 @@ const extraHint = computed(() => {
   const sources = requirement.value?.sources ?? [];
   if (sources.length)
     parts.push(
-      `附加来源 ${sources.map(source => `${source.name}（${source.frequency || "?"}）`).join("、")} 按主帧的市场各绑一个计算任务：周期要与来源的 bar 一致、是主帧周期的整数倍，任务不能有可变成员`
+      `附加来源 ${sources.map(source => `${source.name}（${source.frequency ? formatBar(source.frequency) : "?"}）`).join("、")} 按主帧的市场各绑一个计算任务：周期要与来源的 bar 一致、是主帧周期的整数倍，任务不能有可变成员`
     );
   return parts.join("；") + "。";
 });

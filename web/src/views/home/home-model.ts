@@ -13,6 +13,7 @@ import { formatInstant, fullTime, marketTime, relativeMs, relativeTime, toInstan
 import { durationText, toSeconds } from "@/utils/duration";
 import { classify, statusLabel, type Tone } from "@/views/ops/monitor/health-display";
 import { severityTone } from "@/views/ops/monitor/monitor-model";
+import { formatBar } from "@/utils/frequency";
 import { hasInt64 } from "@/utils/int64";
 
 export type HomeTarget = string | StrategyLink;
@@ -85,7 +86,7 @@ export function freshnessRows(overview: HealthOverview | undefined, nowMs: numbe
         datasetId: id,
         stage: STAGE_LABELS[producer] || stage.name || producer,
         name: item.display_name || id,
-        freq: item.frequency || "",
+        freq: formatBar(item.frequency || ""),
         lag: behind === null ? "—" : waiting > 0 ? `等待 ${durationText(behind)}` : "已追平",
         tone,
         attention,
@@ -137,7 +138,7 @@ export function factorRows(sets: FactorTaskInfo[], spaceId: string, nowMs: numbe
       const periodEndMs = periodOpenMs === null ? null : periodOpenMs + freqSeconds(set.frequency) * 1000;
       return {
         taskId: set.task_id,
-        label: `${set.name || set.source_dataset_id} · ${set.frequency}`,
+        label: `${set.name || set.source_dataset_id} · ${formatBar(set.frequency)}`,
         factors: (info.members || []).filter(member => member.status === "enabled").length,
         health,
         tone: FACTOR_TONE[health.key] || "idle",

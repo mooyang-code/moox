@@ -171,6 +171,10 @@ export interface ResampleSourcePreview {
   allowed_frequencies?: string[];
   allowed_output_fields?: OutputFieldOption[];
   validation_error?: string;
+  /** 目标频率每天的根数；未给目标频率或校验不通过时为 0。 */
+  bars_per_day?: number;
+  /** 按源保留期能合成的最早时间：Unix 毫秒（数字字符串），"0" 表示无限制或未知。 */
+  earliest_resample_at?: string;
 }
 
 export interface FrequencyOption {

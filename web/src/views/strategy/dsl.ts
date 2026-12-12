@@ -1,4 +1,5 @@
 import { parseDocument } from "yaml";
+import { formatBar } from "@/utils/frequency";
 
 /** 截面选股模板：假设关联的计算任务里有默认参数的 bias、bias_q、quote_volume_mean、quote_volume_mean_q 成员（列名就是成员键）；bias = close / MA（窗口默认 20）。 */
 export const rankedTemplate = `name: binance_spot_momentum
@@ -393,10 +394,11 @@ function describeRuleUniverses(rules: unknown): string[] {
 export function summarizeDSL(source: string): string {
   const preview = parseDSL(source).preview;
   if (!preview) return "DSL 无法解析";
-  if (preview.pool) return `${preview.bar} · 策略池：${describePool(preview.pool)}`;
+  const bar = formatBar(preview.bar);
+  if (preview.pool) return `${bar} · 策略池：${describePool(preview.pool)}`;
   if (!preview.rules.length) return "DSL 没有规则";
   const rules = preview.rules
     .map(rule => `${rule.name || rule.id}（${rule.type || "?"}${rule.market ? `，${RULE_MARKET_LABELS[rule.market]}` : ""}）`)
     .join("、");
-  return `${preview.bar} · ${preview.rules.length} 条规则：${rules}`;
+  return `${bar} · ${preview.rules.length} 条规则：${rules}`;
 }

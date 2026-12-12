@@ -45,8 +45,14 @@
                   </span>
                 </span>
               </template>
-              <template v-if="column.field === 'series_tag'" #cell="{ record }">
-                <span :title="record.seriesTag || undefined">{{ seriesTagDisplay(record.seriesTag) }}</span>
+              <template #cell="{ record }">
+                <span v-if="column.field === 'series_tag'" :title="record.seriesTag || undefined">{{
+                  seriesTagDisplay(record.seriesTag)
+                }}</span>
+                <span v-else-if="column.field === 'freq'" :title="record.freq || undefined">{{
+                  formatBar(record.freq || "")
+                }}</span>
+                <template v-else>{{ record[column.dataIndex] }}</template>
               </template>
             </a-table-column>
           </template>
@@ -148,6 +154,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import type { Row } from "@/api/storage/types";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant } from "@/utils/time-zone";
 import { seriesTagDisplay, seriesTagMarketText } from "@/views/data/shared/series-market";
 import { adaptiveColumnWidth, rowsToColumnNames, type ViewBrowseMode, type ViewSortDirection } from "./view-browse-utils";
@@ -191,7 +198,7 @@ const versionField = computed(() => (props.mode === "time_series" ? "data_time" 
 const pageOffset = computed(() => (props.page - 1) * props.pageSize);
 
 const timeSeriesSystemColumns = [
-  { field: "freq", dataIndex: "freq", title: "频率", width: 96 },
+  { field: "freq", dataIndex: "freq", title: "频率", width: 130 },
   { field: "series_tag", dataIndex: "seriesTag", title: "序列标签", width: 120 }
 ];
 const shownSystemColumns = computed(() =>

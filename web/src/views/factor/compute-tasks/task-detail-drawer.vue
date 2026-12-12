@@ -35,7 +35,7 @@
         <a-descriptions :column="2" bordered size="small">
           <a-descriptions-item label="任务名称">{{ set.name || "-" }}</a-descriptions-item>
           <a-descriptions-item label="计算任务 ID">{{ set.task_id }}</a-descriptions-item>
-          <a-descriptions-item label="频率">{{ set.frequency }}</a-descriptions-item>
+          <a-descriptions-item label="频率">{{ formatBar(set.frequency) }}</a-descriptions-item>
           <a-descriptions-item label="关联策略实例">
             <a-link v-if="set.bound_instance_id" @click="router.push(strategyInstanceDetailLink(set.bound_instance_id))">{{
               set.bound_instance_id
@@ -77,6 +77,7 @@
 
 <script setup lang="ts">
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant } from "@/utils/time-zone";
 import { computed } from "vue";
 import { useRouter } from "vue-router";

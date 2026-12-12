@@ -104,11 +104,28 @@ describe("collector result workflow", () => {
     );
     // 45m 网格上 10:20 之后的下一个边界是 10:30。
     expect(resampleEmptyDescription(resample, 45, "UTC", Date.parse("2026-10-22T10:20:00Z"))).toContain("预计 10:30 UTC");
+    expect(resampleEmptyDescription(resample, "45m", "UTC", Date.parse("2026-10-22T10:20:00Z"))).toContain("预计 10:30 UTC");
     expect(resampleEmptyDescription(resample, 1440, "UTC", Date.parse("2026-10-22T10:20:00Z"))).toContain("预计 10-23 00:00 UTC");
+    expect(resampleEmptyDescription(resample, "1d", "UTC", Date.parse("2026-10-22T10:20:00Z"))).toContain("预计 10-23 00:00 UTC");
+
+    // 带偏移的目标频率按偏移网格计算下一个收盘时刻。
+    expect(resampleEmptyDescription(resample, "1h@15m", "UTC", Date.parse("2026-10-22T10:10:00Z"))).toContain("预计 10:15 UTC");
+    expect(resampleEmptyDescription(resample, "1h@15m", "UTC", Date.parse("2026-10-22T10:15:00Z"))).toContain("预计 11:15 UTC");
+    expect(resampleEmptyDescription(resample, "1h@15m", "UTC", Date.parse("2026-10-22T10:20:00Z"))).toContain("预计 11:15 UTC");
+    expect(resampleEmptyDescription(resample, "1h@15m", "UTC", Date.parse("2026-10-22T23:20:00Z"))).toContain(
+      "预计 10-23 00:15 UTC"
+    );
+    expect(resampleEmptyDescription(resample, "4h@90m", "UTC", Date.parse("2026-10-22T01:20:00Z"))).toContain("预计 01:30 UTC");
+    expect(resampleEmptyDescription(resample, "4h@90m", "UTC", Date.parse("2026-10-22T01:30:00Z"))).toContain("预计 05:30 UTC");
+    expect(resampleEmptyDescription(resample, "1h@15m", "Asia/Shanghai", Date.parse("2026-10-22T01:20:00Z"))).toContain(
+      "预计 10:15 UTC+8"
+    );
+    expect(resampleEmptyDescription(resample, "1h@60m", "UTC", Date.parse("2026-10-22T10:20:00Z"))).toBe("等待第一个目标桶收盘");
 
     const page = fs.readFileSync(path.resolve(__dirname, "index.vue"), "utf8");
     expect(page).toContain("合成自");
     expect(page).toContain("历史合成进行中");
+    expect(page).toContain("formatBar(activeTargetFrequency)");
   });
 });
 
@@ -128,11 +145,20 @@ describe("按结果数据集选任务", () => {
         collect_params: { target_frequency: "5m" },
         result: { dataset_id: "ds" },
         created_at: "1790899200000"
+      },
+      {
+        task_id: "c",
+        data_type: "kline_resample",
+        collect_params: { target_frequency: "1h@15m" },
+        result: { dataset_id: "ds" },
+        created_at: "1790985600000"
       }
     ];
     expect(taskIdForDataset(list, "ds", "1m")).toBe("a");
     expect(taskIdForDataset(list, "ds", "5m")).toBe("b");
-    expect(taskIdForDataset(list, "ds", "")).toBe("b");
+    expect(taskIdForDataset(list, "ds", "1h@15m")).toBe("c");
+    expect(taskIdForDataset(list, "ds", "1H@15m")).toBe("c");
+    expect(taskIdForDataset(list, "ds", "")).toBe("c");
     expect(taskIdForDataset(list, "other", "1m")).toBe("");
     expect(taskIdForDataset(list, "", "1m")).toBe("");
   });

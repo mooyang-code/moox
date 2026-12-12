@@ -60,8 +60,8 @@
             <a-table-column title="来源 / 市场" :width="180">
               <template #cell="{ record }">{{ taskRouteSummary(record) }}</template>
             </a-table-column>
-            <a-table-column title="频率" :width="90">
-              <template #cell="{ record }">{{ taskFrequency(record) }}</template>
+            <a-table-column title="频率" :width="140">
+              <template #cell="{ record }">{{ formatBar(taskFrequency(record)) }}</template>
             </a-table-column>
             <a-table-column title="采集方式" :width="110">
               <template #cell="{ record }">{{ ingestLabel(record.ingest) }}</template>
@@ -173,6 +173,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router";
 import { Message, Modal } from "@arco-design/web-vue";
 import { DeleteTask, DisableTask, GetTaskDetail, GetTaskList, UpdateTask } from "@/api/collector";
+import { formatBar } from "@/utils/frequency";
 import {
   ingestLabel,
   normalizeCollectionTask,

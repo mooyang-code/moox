@@ -3,7 +3,7 @@
     <a-empty v-if="!binding" :description="emptyText || '实例尚未启用，启用时才会解析绑定'" />
     <template v-else>
       <a-descriptions :column="{ xs: 1, sm: 3 }" bordered size="small" class="binding-summary">
-        <a-descriptions-item label="周期 / 日历">{{ binding.bar }} · {{ binding.calendar }}</a-descriptions-item>
+        <a-descriptions-item label="周期 / 日历">{{ formatBar(binding.bar) }} · {{ binding.calendar }}</a-descriptions-item>
         <a-descriptions-item label="市场模式">{{ modeText }}</a-descriptions-item>
         <a-descriptions-item label="上市年龄">{{
           binding.min_age_bars ? `${binding.min_age_bars} 根` : "不限"
@@ -65,6 +65,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { formatBar } from "@/utils/frequency";
 import { marketLabel } from "@/views/strategy/market-mode";
 import { parseResolved, ruleAgeText, shortHash } from "@/views/strategy/model";
 

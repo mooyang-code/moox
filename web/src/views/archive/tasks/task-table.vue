@@ -23,8 +23,10 @@
             <div class="sub mono">{{ record.dataset_id }}</div>
           </template>
         </a-table-column>
-        <a-table-column title="频率 / 线上保留" :width="130">
-          <template #cell="{ record }">{{ record.frequency || "—" }} / {{ formatRetention(record.retention) }}</template>
+        <a-table-column title="频率 / 线上保留" :width="160">
+          <template #cell="{ record }"
+            >{{ formatBar(record.frequency || "") || "—" }} / {{ formatRetention(record.retention) }}</template
+          >
         </a-table-column>
         <a-table-column title="跟随" :width="250">
           <template #cell="{ record }">
@@ -123,6 +125,7 @@
 <script setup lang="ts">
 import type { ArchiveTask } from "@/api/archive";
 import { formatBytes } from "@/utils/bytes";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { formatRetention } from "@/utils/retention";
 import {

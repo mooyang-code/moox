@@ -24,8 +24,8 @@
               :key="item.dataset_id"
               :value="item.dataset_id"
               :disabled="taskIds.has(item.dataset_id)"
-              >{{ item.name || item.dataset_id }} · {{ item.frequency || "—" }} · {{ formatRetention(item.retention)
-              }}{{ taskIds.has(item.dataset_id) ? "（已有任务）" : "" }}</a-option
+              >{{ item.name || item.dataset_id }} · {{ formatBar(item.frequency || "") || "—" }} ·
+              {{ formatRetention(item.retention) }}{{ taskIds.has(item.dataset_id) ? "（已有任务）" : "" }}</a-option
             >
           </a-select>
           <span v-else>{{ task?.dataset_id }}</span>
@@ -112,6 +112,7 @@ import type { Dataset } from "@/api/storage/types";
 import ZonedDatePicker from "@/components/zoned-date-picker/zoned-date-picker.vue";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatRetention } from "@/utils/retention";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import {
   ARCHIVE_SCHEDULE_NOTE,

@@ -5,6 +5,7 @@ import type { EngineStatus, FactorTask, FactorTaskInfo } from "@/api/factor/type
 import { readAllPages } from "@/api/read-all-pages";
 import { listDatasets } from "@/api/storage/metadata";
 import { createLatestRequestGuard, type LatestRequest } from "@/utils/latest-request";
+import { formatBar } from "@/utils/frequency";
 
 const PAGE_SIZE = 500;
 
@@ -41,7 +42,7 @@ export const useFactorStore = defineStore("factorStore", () => {
   /** 计算任务的展示名：任务名 · 频率；没有任务名时回落为数据集名称 · 频率，再回落为 source_dataset_id。 */
   function taskLabel(set: Pick<FactorTask, "source_dataset_id" | "frequency"> & Partial<Pick<FactorTask, "name">>) {
     const base = set.name || datasetNames.value[set.source_dataset_id] || set.source_dataset_id;
-    return `${base} · ${set.frequency}`;
+    return `${base} · ${formatBar(set.frequency)}`;
   }
 
   /** 该空间的计算任务是否已经成功加载过（页面重新挂载时据此跳过重置）。 */

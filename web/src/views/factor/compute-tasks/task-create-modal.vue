@@ -16,7 +16,7 @@
         </a-select>
       </a-form-item>
       <a-form-item label="频率">
-        <a-input :model-value="sourceFreq" disabled placeholder="由源数据集决定" />
+        <a-input :model-value="formatBar(sourceFreq)" disabled placeholder="由源数据集决定" />
       </a-form-item>
       <a-form-item label="任务名称" required :validate-status="nameError ? 'error' : undefined" :help="nameError">
         <a-input v-model="form.name" :max-length="10" show-word-limit placeholder="含汉字，不超过 10 个字，空间内唯一" />
@@ -28,6 +28,7 @@
 
 <script setup lang="ts">
 import { createSubmitScope } from "@/utils/submit-scope";
+import { formatBar } from "@/utils/frequency";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { createFactorTask } from "@/api/factor";

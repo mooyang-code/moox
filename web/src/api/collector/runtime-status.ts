@@ -231,7 +231,7 @@ export interface KlineRangeRequest {
   to: string;
 }
 
-export type BackfillJobSource = "manual" | "auto" | "seed" | "close_refetch" | "catchup";
+export type BackfillJobSource = "manual" | "auto" | "seed" | "close_refetch" | "catchup" | "funding_fix";
 
 export interface BackfillJobFilter {
   source?: BackfillJobSource;
