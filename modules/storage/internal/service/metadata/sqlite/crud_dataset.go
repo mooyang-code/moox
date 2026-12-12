@@ -288,8 +288,8 @@ func normalizeDatasetForCreate(item *pb.Dataset) (*pb.Dataset, error) {
 	// Retention is resolved from the Storage policy on read, never stored.
 	item.Retention, item.RetentionSource = "", ""
 	item.Frequency = strings.TrimSpace(item.GetFrequency())
-	if item.GetDataKind() == pb.DataKind_DATA_KIND_TIME_SERIES && !frequencypkg.IsCanonical(item.GetFrequency()) {
-		return nil, storeerr.Invalidf("time_series dataset frequency must be one of %s: %q", strings.Join(frequencypkg.StandardStrings(), ", "), item.GetFrequency())
+	if item.GetDataKind() == pb.DataKind_DATA_KIND_TIME_SERIES && !frequencypkg.IsCanonicalBar(item.GetFrequency()) {
+		return nil, storeerr.Invalidf("time_series dataset frequency must be one of %s (or canonical <period>@<offset>): %q", strings.Join(frequencypkg.StandardStrings(), ", "), item.GetFrequency())
 	}
 	return item, nil
 }

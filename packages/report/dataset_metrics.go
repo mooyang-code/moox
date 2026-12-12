@@ -316,11 +316,11 @@ func canonicalDatasetKey(key DatasetKey) (DatasetKey, error) {
 	if err := validateDatasetKey(key); err != nil {
 		return DatasetKey{}, err
 	}
-	freq, err := frequency.Parse(key.Freq)
+	bar, err := frequency.ParseBar(key.Freq)
 	if err != nil {
 		return DatasetKey{}, err
 	}
-	key.Freq = string(freq)
+	key.Freq = bar.String()
 	return key, nil
 }
 
@@ -328,7 +328,7 @@ func validateDatasetFrequency(value string) error {
 	if len(value) > 64 {
 		return fmt.Errorf("invalid freq %q", value)
 	}
-	if _, err := frequency.Parse(value); err != nil {
+	if _, err := frequency.ParseBar(value); err != nil {
 		return fmt.Errorf("invalid freq %q", value)
 	}
 	return nil

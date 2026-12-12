@@ -355,3 +355,45 @@ func TestDatasetMetricsPausedHistorySeedingPublishesNegativeEnabled(t *testing.T
 		t.Fatalf("补齐结束后 enabled = %v，期望 1", got)
 	}
 }
+
+func TestDatasetMetricsAcceptsOffsetBarFrequency(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	metrics, err := NewDatasetMetrics(registry, "collector")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := DatasetKey{SpaceID: "crypto", DatasetID: "dataset_kline_1h_15m", Freq: "1h@15m"}
+	if err := metrics.ReplaceExpected([]DatasetExpectation{{Key: key, Interval: time.Hour}}); err != nil {
+		t.Fatalf("offset bar frequency rejected in ReplaceExpected: %v", err)
+	}
+	barTime := time.Date(2026, 12, 11, 8, 15, 0, 0, time.UTC)
+	finishedAt := barTime.Add(time.Hour + 2*time.Second)
+	// 别名（如 1H@15m）归一化到规范 freq 标签 "1h@15m"。
+	aliasKey := DatasetKey{SpaceID: "crypto", DatasetID: "dataset_kline_1h_15m", Freq: "1H@15m"}
+	if err := metrics.ObserveRun(DatasetObservation{
+		Key: aliasKey, Result: "success", Rows: 10, FinishedAt: finishedAt,
+		InputWatermark: barTime, OutputWatermark: barTime,
+	}); err != nil {
+		t.Fatalf("offset bar frequency observation rejected: %v", err)
+	}
+	if got := testutil.ToFloat64(metrics.enabled.WithLabelValues("crypto", "dataset_kline_1h_15m", "1h@15m")); got != 1 {
+		t.Fatalf("enabled = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(metrics.expectedInterval.WithLabelValues("crypto", "dataset_kline_1h_15m", "1h@15m")); got != 3600 {
+		t.Fatalf("expected_interval_seconds = %v, want 3600", got)
+	}
+	if got := testutil.ToFloat64(metrics.outputWatermark.WithLabelValues("crypto", "dataset_kline_1h_15m", "1h@15m")); got != float64(barTime.Unix()) {
+		t.Fatalf("output_watermark = %v, want %d", got, barTime.Unix())
+	}
+	if got := testutil.ToFloat64(metrics.rows.WithLabelValues("crypto", "dataset_kline_1h_15m", "1h@15m", "success")); got != 10 {
+		t.Fatalf("rows_total = %v, want 10", got)
+	}
+	// 非法偏移（如 1h@60m、1d@16h）被拒绝。
+	for _, bad := range []string{"1h@60m", "1d@16h", "30s@10s"} {
+		if err := metrics.ObserveFact(DatasetObservation{
+			Key: DatasetKey{SpaceID: "crypto", DatasetID: "dataset_kline_bad", Freq: bad}, Result: "success", FinishedAt: finishedAt,
+		}); err == nil {
+			t.Fatalf("invalid offset frequency %q was accepted", bad)
+		}
+	}
+}

@@ -213,3 +213,49 @@ func TestRegisterSeriesSnapshotOverrideRejections(t *testing.T) {
 		require.Equal(t, old.SeriesHash, effectiveAt(t, store, first))
 	})
 }
+
+// 偏移频率（1h@15m）的快照登记、懒建周期截止时间（xx:15 + 1h + lateness）与窗口回看下界（periodWindowLower）按基础周期 1h 计算。
+func TestOffsetBarSnapshotPeriodAndWindowLower(t *testing.T) {
+	periodAt15 := time.Date(2026, 10, 11, 8, 15, 0, 0, time.UTC)
+	clock := newGoldenClock(periodAt15.Add(-10 * time.Minute))
+	store := newGoldenStore(t, clock)
+	ctx := context.Background()
+	series := snapshotSeries("BTC-USDT", "ETH-USDT")
+
+	// 非规范或非法偏移写法被拒绝。
+	for _, bad := range []string{"1H@15m", "1h@60m", "4h@120m", "1h@0m", "1d@16h"} {
+		_, err := store.RegisterSeriesSnapshot(ctx, "crypto", "bars_offset", bad, series, periodAt15.Unix())
+		require.Error(t, err, "freq %q should be rejected", bad)
+	}
+
+	// 登记 1h@15m 快照并提交一个标的：截止时间应为 09:15 + 60s = 09:16。
+	reg, err := store.RegisterSeriesSnapshot(ctx, "crypto", "bars_offset", "1h@15m", series, periodAt15.Unix())
+	require.NoError(t, err)
+	clock.set(periodAt15.Add(time.Hour + 10*time.Second)) // 09:15:10，未到 09:16 截止
+	exp := DatasetPeriodExpectation{
+		SpaceID: "crypto", DatasetID: "bars_offset", Frequency: "1h@15m",
+		PeriodTime: periodAt15.Unix(), SeriesHash: reg.SeriesHash, ExpectedCount: reg.ExpectedCount,
+		AllowedLatenessSeconds: 60,
+	}
+	res, err := store.CommitTimeSeriesBatch(ctx, exp, []TimeSeriesBatchItem{{
+		SeriesIndex: 0, Row: goldenRow("crypto", "bars_offset", "1h@15m", series[0], periodAt15, 100),
+	}})
+	require.NoError(t, err)
+	require.Equal(t, periodWaiting, res.Status)
+	require.Equal(t, periodAt15.Add(time.Hour+60*time.Second).Unix(), res.DeadlineAt)
+
+	// periodWindowLower 对 1h@15m 返回与 1h 相同的回看下界，而不是返回 nil 扫全表。
+	now := periodAt15.Add(2 * time.Hour)
+	offsetScope := periodScopePrefix("crypto", "bars_offset", "1h@15m")
+	baseScope := periodScopePrefix("crypto", "bars_offset", "1h")
+	offsetLower := periodWindowLower(offsetScope, now)
+	baseLower := periodWindowLower(baseScope, now)
+	require.NotNil(t, offsetLower, "1h@15m must compute windowed lower bound instead of returning nil")
+	require.NotNil(t, baseLower)
+	require.Equal(t, string(baseLower[len(baseScope):]), string(offsetLower[len(offsetScope):]), "1h@15m 与 1h 回看起点时间戳应一致")
+
+	// 过了 09:16 截止后，窗口扫描能正确把 08:15 这一期判定为 degraded。
+	finalized, err := store.finalizeDuePeriods(ctx, periodAt15.Add(time.Hour+61*time.Second), true)
+	require.NoError(t, err)
+	require.Equal(t, 1, finalized)
+}
