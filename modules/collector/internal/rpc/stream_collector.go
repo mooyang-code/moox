@@ -49,7 +49,9 @@ type StreamService struct {
 	// periodGap 在某一期没提交成功或缺了标的（不含疑似下架）时调用，立即补这一期（可为空）。
 	// 不等自动补采每 5 分钟一次的扫描：链路一时超时后，这一期在几秒内就由补采补齐。
 	periodGap func(spaceID, datasetID, frequency string, period time.Time)
-	now       func() time.Time
+	// fundingFix 在收到 collector-stream 上报的资金费复核更正时调用，按受影响的 K 线建强制补采作业（可为空）。
+	fundingFix func(spaceID string, fixes []marketfetch.FundingFix)
+	now        func() time.Time
 
 	mu      sync.Mutex
 	recent  map[string][]*pb.StreamPeriodStat
@@ -84,6 +86,11 @@ func (s *StreamService) SetSystemPaused(fn func() bool) { s.systemPaused = fn }
 // SetPeriodGapHandler 注入单期缺口的立即补采；回调必须很快返回（耗时的工作自己放到协程里）。
 func (s *StreamService) SetPeriodGapHandler(fn func(spaceID, datasetID, frequency string, period time.Time)) {
 	s.periodGap = fn
+}
+
+// SetFundingFixHandler 注入资金费复核更正的处理回调；回调必须很快返回（耗时的工作自己放到协程里）。
+func (s *StreamService) SetFundingFixHandler(fn func(spaceID string, fixes []marketfetch.FundingFix)) {
+	s.fundingFix = fn
 }
 
 // planState 返回该空间此刻要求 collector-stream 应用的计划版本与各项。
@@ -198,6 +205,37 @@ func (s *StreamService) ReportStreamPeriods(ctx context.Context, req *pb.ReportS
 	for market, subjects := range markets {
 		log.WarnContextf(ctx, "collector-stream suspects delisted subjects space=%s market=%s subjects=%s", spaceID, market, strings.Join(subjects, ","))
 		s.syncMarket(spaceID, market)
+	}
+	if len(req.GetFundingFixes()) > 0 {
+		fixes := make([]marketfetch.FundingFix, 0, len(req.GetFundingFixes()))
+		byMarket := map[string]int{}
+		for _, item := range req.GetFundingFixes() {
+			market := strings.ToLower(strings.TrimSpace(item.GetMarket()))
+			symbol := strings.ToUpper(strings.TrimSpace(item.GetProviderSymbol()))
+			if market == "" || symbol == "" || item.GetHour() <= 0 || item.GetUpdatedAt() <= 0 {
+				log.WarnContextf(ctx, "collector-stream ignored invalid funding fix space=%s market=%q symbol=%q hour=%d updated_at=%d",
+					spaceID, item.GetMarket(), item.GetProviderSymbol(), item.GetHour(), item.GetUpdatedAt())
+				continue
+			}
+			fix := marketfetch.FundingFix{
+				Market:         market,
+				ProviderSymbol: symbol,
+				Hour:           time.UnixMilli(item.GetHour()).UTC(),
+				UpdatedAt:      time.UnixMilli(item.GetUpdatedAt()).UTC(),
+				OldValue:       item.GetOldValue(),
+				NewValue:       item.GetNewValue(),
+			}
+			fixes = append(fixes, fix)
+			byMarket[market]++
+			log.InfoContextf(ctx, "collector-stream funding fix received space=%s market=%s symbol=%s hour=%s old=%.12g new=%.12g",
+				spaceID, fix.Market, fix.ProviderSymbol, fix.Hour.Format(time.RFC3339), fix.OldValue, fix.NewValue)
+		}
+		for market, count := range byMarket {
+			s.metrics.ObserveFundingFixes(spaceID, market, count)
+		}
+		if s.fundingFix != nil && len(fixes) > 0 {
+			s.fundingFix(spaceID, fixes)
+		}
 	}
 	return &pb.ReportStreamPeriodsRsp{RetInfo: retOK()}, nil
 }

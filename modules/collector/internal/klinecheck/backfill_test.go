@@ -568,6 +568,7 @@ func TestRecheckDelayAppliesOnlyToGapJobs(t *testing.T) {
 		{store.BackfillSourceSeed, store.BackfillKindGap, false},
 		{store.BackfillSourceManual, store.BackfillKindForce, false},
 		{store.BackfillSourceCloseRefetch, store.BackfillKindForce, false},
+		{store.BackfillSourceFundingFix, store.BackfillKindForce, false},
 	} {
 		t.Run(tc.source+"_"+tc.kind, func(t *testing.T) {
 			backfiller, _, _, base := newBackfillFixture(t)
