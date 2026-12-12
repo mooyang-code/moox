@@ -116,7 +116,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 sudo "$WT/scripts/deploy/install-moox-ca.sh" --ca-file ~/.moox/certs/moox-ca-<控制机地址>.crt
 ```
 
-Windows、macOS 上 Agent 可以直接运行 `"$CLI" setup trust-browser --file ./moox.toml --source-dir "$WT"`（先告诉用户会弹系统确认框、由用户自己点），Linux 要用户在自己的终端运行。不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。重装后 CA 是新的，所有设备要重新装一次根证书；上一套的根证书留在钥匙串里，由用户自行清理。
+先运行 `"$CLI" setup trust-browser --check --file ./moox.toml` 检查这台电脑打开管理台会不会提示不安全（`trusted` 就不用装，`unreachable` 是连不上管理台）。要装时，Windows、macOS 上 Agent 可以直接运行 `"$CLI" setup trust-browser --file ./moox.toml --source-dir "$WT"`（先告诉用户会弹系统确认框、由用户自己点），Linux 要用户在自己的终端运行。不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。重装后 CA 是新的，所有设备要重新装一次根证书；上一套的根证书留在钥匙串里，由用户自行清理。
 
 ### `setup start-space` 的已知限制
 
