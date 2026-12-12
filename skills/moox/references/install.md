@@ -151,6 +151,15 @@ source ./skills/moox/find_bin.sh
 
 ## 2. 生成配置（用户在自己的浏览器里填写）
 
+**先看本机有没有配置**：运行 `"$MOOX_CLI" config path`（只看路径与是否存在，不读内容）。
+
+- `exists` 为 `false`：直接运行下面的 `config init`。
+- `exists` 为 `true`：不要自己决定，先问用户。把 `config_path` 和 `"$MOOX_CLI" config get hosts` 列出的主机（ID 与地址）给用户看，问：
+  > 这台电脑上已经有一份 MooX 配置（`<config_path>`，登记了 `<主机列表>`）。要**沿用这份配置**，还是**重新填写**？重新填写时，你提交新配置后，旧的两份会自动改名备份为 `.bak-<时间>`；中途关掉页面则旧配置不变。
+  - 用户选**沿用**：跳过 `config init`，直接到第 3 节做检测与预检。
+  - 用户选**重新填写**：运行 `"$MOOX_CLI" config init --replace --output <config_path>`。一定要带上 `--output <config_path>`：配置不在 `~/.config/moox/`（例如当前目录的 `./moox.toml`）时，不带它新配置会写到 `~/.config/moox/`，之后的命令仍会先读到旧的那份。输出里的 `backups` 是旧配置的备份路径，告诉用户。
+  - 机器已经装好、只是这台电脑上没有原来的配置（换了电脑），按“保留数据与换电脑”取回，不要重新填写。
+
 ```bash
 "$MOOX_CLI" config init
 ```
