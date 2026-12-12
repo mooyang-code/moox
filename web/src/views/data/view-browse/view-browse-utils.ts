@@ -13,7 +13,7 @@ import {
   type SortSpec,
   type TypedValue
 } from "@/api/storage/types";
-import { frequencyMinutes, parseFrequency } from "@/utils/frequency";
+import { barSeconds, parseBar } from "@/utils/frequency";
 import { formatInstant, toInstantMs, wallClockToMs } from "@/utils/time-zone";
 
 export type ViewBrowseMode = "none" | "time_series" | "record" | "missing";
@@ -82,7 +82,7 @@ export const PREVIEW_MIN_BARS = 1440;
  * 指定标的时也不少于它，免得指定标的反而查不到长假前的数据。
  */
 export const SESSION_PREVIEW_MIN_DAYS = 12;
-const MINUTES_PER_DAY = 24 * 60;
+const SECONDS_PER_DAY = 24 * 60 * 60;
 
 /**
  * 没按数据时间筛选时预览窗的天数：未指定标的 1 天、指定标的（scoped）7 天，且至少覆盖 PREVIEW_MIN_BARS 根周期；
@@ -94,11 +94,11 @@ export function previewWindowDays(
   frequency: string | undefined,
   { scoped = false, session = false }: { scoped?: boolean; session?: boolean } = {}
 ): number {
-  const canonical = parseFrequency(frequency || "");
-  const barMinutes =
-    canonical === "1w" ? 7 * MINUTES_PER_DAY : canonical === "1mo" ? 31 * MINUTES_PER_DAY : frequencyMinutes(canonical || "");
+  const raw = frequency || "";
+  const parsed = parseBar(raw);
+  const seconds = parsed?.base === "1mo" ? 31 * SECONDS_PER_DAY : barSeconds(raw);
   const floor = Math.max(scoped ? 7 : 1, session ? SESSION_PREVIEW_MIN_DAYS : 0);
-  return Math.max(floor, Math.ceil((PREVIEW_MIN_BARS * barMinutes) / MINUTES_PER_DAY));
+  return Math.max(floor, Math.ceil((PREVIEW_MIN_BARS * seconds) / SECONDS_PER_DAY));
 }
 
 const systemViewLabels: Record<string, string> = {

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  JOB_SEGMENTS,
   jobActive,
   jobDatasetText,
   jobKindText,
@@ -25,6 +26,9 @@ describe("collector backfill helpers", () => {
     expect(jobSourceText("close_refetch")).toBe("收市重取");
     expect(jobSourceText("catchup")).toBe("恢复追赶");
     expect(jobSourceInfo("catchup").color).toBe("cyan");
+    expect(jobSourceText("funding_fix")).toBe("资金费更正");
+    expect(jobSourceInfo("funding_fix").color).toBe("gold");
+    expect(JOB_SEGMENTS).toContainEqual({ key: "funding_fix", label: "资金费更正" });
     expect(jobDatasetText({ dataset_id: "ds", dataset_name: "Binance 现货 K 线 1m" })).toBe("Binance 现货 K 线 1m");
     expect(jobDatasetText({ dataset_id: "ds" })).toBe("ds");
     expect(jobDatasetText({})).toBe("全部数据集");
@@ -32,6 +36,7 @@ describe("collector backfill helpers", () => {
     expect(normalizeSegment("seed")).toBe("seed");
     expect(normalizeSegment("close_refetch")).toBe("close_refetch");
     expect(normalizeSegment("catchup")).toBe("catchup");
+    expect(normalizeSegment("funding_fix")).toBe("funding_fix");
     expect(normalizeSegment("x")).toBe("attention");
   });
 

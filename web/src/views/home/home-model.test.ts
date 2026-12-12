@@ -634,3 +634,57 @@ describe("状态图标", () => {
     ]);
   });
 });
+
+describe("带偏移频率的展示与滞后判断", () => {
+  it("数据新鲜度与因子任务行用 formatBar 展示偏移并按基础周期计算收盘和滞后", () => {
+    const overview: HealthOverview = {
+      generated_at: String(NOW),
+      pipeline: [
+        {
+          id: "storage",
+          name: "入库",
+          datasets: [
+            {
+              producer: "storage",
+              space_id: "crypto",
+              dataset_id: "ds_1h_15m",
+              display_name: "永续偏移小时线",
+              frequency: "1h@15m",
+              status: "healthy",
+              waiting_bars: 0
+            }
+          ]
+        }
+      ]
+    };
+    const [fresh] = freshnessRows(overview, NOW);
+    expect(fresh.freq).toBe("1h（偏移 15 分）");
+
+    const openSec = Math.floor(Date.parse("2026-10-13T07:15:00Z") / 1000);
+    const sets: FactorTaskInfo[] = [
+      {
+        factor_task: {
+          task_id: "ft_offset",
+          name: "偏移动量",
+          space_id: "crypto",
+          source_dataset_id: "ds_1h_15m",
+          result_dataset_id: "res_offset",
+          frequency: "1h@15m",
+          status: "enabled"
+        },
+        members: [],
+        last_run: {
+          task_id: "ft_offset",
+          last_period_time: String(openSec),
+          last_status: "complete",
+          lag_seconds: "7200"
+        }
+      } as unknown as FactorTaskInfo
+    ];
+    const [factor] = factorRows(sets, "crypto", NOW, "UTC");
+    expect(factor.label).toBe("偏移动量 · 1h（偏移 15 分）");
+    expect(factor.health.key).toBe("lagging");
+    expect(factor.behindSeconds).toBe(7200);
+    expect(factor.periodEndMs).toBe(Date.parse("2026-10-13T08:15:00Z"));
+  });
+});

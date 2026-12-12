@@ -69,6 +69,7 @@
 
 <script setup lang="ts">
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant } from "@/utils/time-zone";
 import { computed, ref, watch } from "vue";
 import type { RowKey } from "@/api/storage/types";
@@ -117,7 +118,7 @@ const title = computed(() => {
   if (!ts) return "因子值";
   const parts = [
     ts.subject_id,
-    ts.frequency,
+    ts.frequency ? formatBar(ts.frequency) : "",
     ts.series_tag || "默认序列",
     ts.data_time ? formatInstant(ts.data_time, displayZone.value) : ""
   ];

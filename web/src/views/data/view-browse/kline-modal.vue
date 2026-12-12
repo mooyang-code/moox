@@ -6,7 +6,7 @@
           <div class="kline-symbol-block">
             <strong>{{ subjectId }}</strong>
             <span v-if="subtitle" class="kline-subtitle">{{ subtitle }}</span>
-            <span>{{ freq }}</span>
+            <span>{{ formatBar(freq) }}</span>
             <span>{{ records.length }} 根</span>
           </div>
           <div class="kline-control-strip">
@@ -144,6 +144,7 @@ import {
   type KlineSubIndicatorId,
   type StorageLike
 } from "./kline-indicators";
+import { formatBar } from "@/utils/frequency";
 
 const props = defineProps<{
   visible: boolean;

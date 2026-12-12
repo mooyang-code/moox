@@ -1,5 +1,6 @@
 import type { ExtraFieldOption, OutputFieldOption } from "@/api/collector";
 import type { Dataset, DatasetColumn } from "@/api/storage/types";
+import { formatBar } from "@/utils/frequency";
 import { isTimeSeriesDataKind, normalizeFieldValueType, type CanonicalFieldValueType } from "@/views/data/shared/metadata-utils";
 import { marketLabel } from "@/views/data/shared/series-market";
 
@@ -342,7 +343,7 @@ export function fieldSourceSummary(item: CatalogFieldItem): string {
   }
   if (item.datasets.length) {
     const first = item.datasets[0];
-    const kind = first.data_kind === "record" ? "记录型" : first.freq ? `时序 ${first.freq}` : "时序";
+    const kind = first.data_kind === "record" ? "记录型" : first.freq ? `时序 ${formatBar(first.freq)}` : "时序";
     return item.datasets.length === 1 ? `${kind} · ${first.dataset_name}` : `${kind} · ${first.dataset_name} 等`;
   }
   return "—";

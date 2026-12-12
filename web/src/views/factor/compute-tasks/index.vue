@@ -53,7 +53,9 @@
             <a-table-column title="源数据集" :width="200" :ellipsis="true" :tooltip="true">
               <template #cell="{ record }">{{ record.sourceName }}</template>
             </a-table-column>
-            <a-table-column title="频率" data-index="freq" :width="80" />
+            <a-table-column title="频率" :width="130">
+              <template #cell="{ record }">{{ formatBar(record.freq) }}</template>
+            </a-table-column>
             <a-table-column title="关联实例" :width="150" :ellipsis="true" :tooltip="true">
               <template #cell="{ record }">{{ record.boundInstance || "-" }}</template>
             </a-table-column>
@@ -179,6 +181,7 @@ import TaskCreateModal from "./task-create-modal.vue";
 import TaskDetailDrawer from "./task-detail-drawer.vue";
 import EngineStatusStrip from "./engine-status-strip.vue";
 import { hasInt64 } from "@/utils/int64";
+import { formatBar } from "@/utils/frequency";
 
 defineOptions({ name: "FactorComputeTasks" });
 

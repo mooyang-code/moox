@@ -73,7 +73,7 @@
             </a-table-column>
             <a-table-column title="类型 / 频率" :width="110">
               <template #cell="{ record }">
-                {{ record.data_kind === "record" ? "记录型" : record.freq ? `时序 · ${record.freq}` : "时序" }}
+                {{ record.data_kind === "record" ? "记录型" : record.freq ? `时序 · ${formatBar(record.freq)}` : "时序" }}
               </template>
             </a-table-column>
             <a-table-column title="列状态" :width="90">
@@ -91,6 +91,7 @@
 
 <script setup lang="ts">
 import { copyText } from "@/utils/clipboard";
+import { formatBar } from "@/utils/frequency";
 import { fieldValueTypeLabel, fillStrategyLabel, statusColor, statusLabel } from "@/views/data/shared/metadata-utils";
 import { marketLabel } from "@/views/data/shared/series-market";
 import { fieldCategoryColor, fieldCategoryLabel, type CatalogFieldItem } from "../field-catalog";

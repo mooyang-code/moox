@@ -23,7 +23,8 @@ const jobSources: Record<string, { text: string; color: string }> = {
   auto: { text: "自动", color: "arcoblue" },
   seed: { text: "历史补齐", color: "purple" },
   close_refetch: { text: "收市重取", color: "orange" },
-  catchup: { text: "恢复追赶", color: "cyan" }
+  catchup: { text: "恢复追赶", color: "cyan" },
+  funding_fix: { text: "资金费更正", color: "gold" }
 };
 
 export function jobSourceInfo(source?: string) {
@@ -34,7 +35,7 @@ export function jobSourceText(source?: string) {
   return jobSourceInfo(source).text;
 }
 
-/** 补采作业的筛选分段：需关注（未结束或有失败）、全部，以及五种正交作业来源。 */
+/** 补采作业的筛选分段：需关注（未结束或有失败）、全部，以及六种正交作业来源。 */
 export const JOB_SEGMENTS = [
   { key: "attention", label: "需关注" },
   { key: "all", label: "全部" },
@@ -42,7 +43,8 @@ export const JOB_SEGMENTS = [
   { key: "auto", label: "自动" },
   { key: "seed", label: "历史补齐" },
   { key: "close_refetch", label: "收市重取" },
-  { key: "catchup", label: "恢复追赶" }
+  { key: "catchup", label: "恢复追赶" },
+  { key: "funding_fix", label: "资金费更正" }
 ] as const;
 
 export type JobSegment = (typeof JOB_SEGMENTS)[number]["key"];

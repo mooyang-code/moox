@@ -14,10 +14,18 @@ const run = (patch: Partial<TaskRunSummary> = {}): TaskRunSummary => ({
 });
 
 describe("freqSeconds", () => {
-  it("parses minute, hour and day frequencies", () => {
+  it("parses minute, hour, day and minute-offset frequencies", () => {
+    expect(freqSeconds("30s")).toBe(30);
     expect(freqSeconds("1m")).toBe(60);
     expect(freqSeconds("4h")).toBe(14400);
+    expect(freqSeconds("1h@15m")).toBe(3600);
+    expect(freqSeconds("1H@15m")).toBe(3600);
+    expect(freqSeconds("4h@2h")).toBe(14400);
     expect(freqSeconds("1d")).toBe(86400);
+    expect(freqSeconds("1w")).toBe(7 * 86400);
+    expect(freqSeconds("1mo")).toBe(0);
+    expect(freqSeconds("1h@60m")).toBe(0);
+    expect(freqSeconds("1d@16h")).toBe(0);
     expect(freqSeconds("weird")).toBe(0);
   });
 });
@@ -47,6 +55,9 @@ describe("taskHealth", () => {
     expect(taskHealth(enabled, run({ lag_seconds: "120" })).key).toBe("lagging"); // 落后 2 根
     expect(taskHealth({ status: "enabled", frequency: "1h" }, run({ lag_seconds: "3600" })).key).toBe("ok");
     expect(taskHealth({ status: "enabled", frequency: "5m" }, run({ lag_seconds: "600" })).key).toBe("lagging");
+    // 带偏移频率 1h@15m 必须按基础周期 3600s 判定落后，不能误判为已追平。
+    expect(taskHealth({ status: "enabled", frequency: "1h@15m" }, run({ lag_seconds: "3600" })).key).toBe("ok");
+    expect(taskHealth({ status: "enabled", frequency: "1h@15m" }, run({ lag_seconds: "7200" })).key).toBe("lagging");
   });
 });
 
@@ -70,5 +81,7 @@ describe("runBarLag", () => {
     expect(barLagText("1m", run({ last_period_time: "0" }))).toBe("");
     expect(barLagText("1m", run({ lag_seconds: "0" }))).toBe("已追平");
     expect(barLagText("1m", run({ lag_seconds: "300" }))).toBe("落后 5 根（5 分钟）");
+    expect(runBarLag("1h@15m", run({ lag_seconds: "7200" }))).toEqual({ bars: 2, seconds: 7200 });
+    expect(barLagText("1h@15m", run({ lag_seconds: "7200" }))).toBe("落后 2 根（2 小时）");
   });
 });
