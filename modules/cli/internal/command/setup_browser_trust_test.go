@@ -1,6 +1,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -12,6 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,4 +131,50 @@ func TestEnsureSetupBrowserCATrustRefreshesNativeControlCA(t *testing.T) {
 	require.ErrorContains(t, err, "browser_ca_trust_failed")
 	require.True(t, strings.Contains(err.Error(), "ssh unavailable"))
 	require.Equal(t, 1, calls)
+}
+
+// --check 只做握手判断：自签证书的服务器判为 untrusted，关掉的端口判为 unreachable，都不改信任库。
+func TestConsoleTrustCheckClassifiesTheHandshake(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	hostport := server.Listener.Addr().String()
+	status, reason := classifyConsoleTrust(checkConsoleTrust(context.Background(), hostport, "127.0.0.1"))
+	require.Equal(t, "untrusted", status, reason)
+	require.Contains(t, reason, "浏览器会提示不安全")
+	server.Close()
+
+	status, reason = classifyConsoleTrust(checkConsoleTrust(context.Background(), hostport, "127.0.0.1"))
+	require.Equal(t, "unreachable", status, reason)
+
+	status, reason = classifyConsoleTrust(nil)
+	require.Equal(t, "trusted", status)
+	require.Empty(t, reason)
+}
+
+func TestSetupTrustBrowserCheckOnlyReportsTheStatus(t *testing.T) {
+	snapshot := testSetupSnapshot(t)
+	control := snapshot.Manifest.ControlHost()
+	var dialed, serverName string
+	original := checkConsoleTrust
+	checkConsoleTrust = func(_ context.Context, hostport, name string) error {
+		dialed, serverName = hostport, name
+		return x509.UnknownAuthorityError{}
+	}
+	t.Cleanup(func() { checkConsoleTrust = original })
+	originalDialog := installBrowserCAWithDialog
+	installBrowserCAWithDialog = func(context.Context, string, string) error {
+		t.Fatal("--check 不能改信任库")
+		return nil
+	}
+	t.Cleanup(func() { installBrowserCAWithDialog = originalDialog })
+
+	cmd := newSetupCommand(setupDeps{load: func(string) (*setupSnapshot, error) { return snapshot, nil }})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"trust-browser", "--check", "--file", "moox.toml"})
+	require.NoError(t, cmd.Execute())
+	require.Equal(t, net.JoinHostPort(control.Address, "9527"), dialed)
+	require.Equal(t, control.Address, serverName)
+	require.Contains(t, out.String(), `"status":"untrusted"`)
+	require.Contains(t, out.String(), "https://"+control.Address+":9527")
 }

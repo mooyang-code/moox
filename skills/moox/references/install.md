@@ -356,7 +356,9 @@ source ./skills/moox/find_bin.sh
 不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道检查（Monitor 一条都没有且配置页填了初始渠道时写入，仍为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员账号密码核对登录；管理员以秘密文件为准，部署控制机时已按它覆盖线上，所以重装时配置页填的新密码不用另外改。不重新部署时要改线上密码，用 `setup set-password` 两端同步。
 因子任务和默认策略在 `setup start-space` 里按空间导入。
 
-管理台用内部证书。信任要用户批准，不阻塞安装；安装结束时按平台处理（已内嵌 macOS / Linux / Windows 信任安装脚本，无需依赖产物包或源码目录）：
+管理台用内部证书。信任要用户批准，不阻塞安装。安装结束时先检查，再按平台处理（已内嵌 macOS / Linux / Windows 信任安装脚本，无需依赖产物包或源码目录）：
+
+- **先检查**：`"$MOOX_CLI" setup trust-browser --check` 用这台电脑的系统信任库和管理台 `:9527` 做一次 HTTPS 握手，不改任何东西、不连 SSH。`status` 为 `trusted` 时 Chrome、Edge、Safari 打开不会提示不安全，不用再装；`untrusted` 时按下面安装；`unreachable` 是连不上管理台，先查管理台和网络。
 
 - **Windows、macOS**：Agent 直接运行 `"$MOOX_CLI" setup trust-browser`。运行前先告诉用户“马上会弹出系统确认框，Windows 点‘是’；macOS 可能连续弹两次密码框，都输这台电脑管理员账号的密码”。确认框由用户自己点，Agent 不代点、不代输密码。Windows 装进当前用户的受信任根证书库，不要管理员权限；macOS 装进系统钥匙串。用户 3 分钟内没处理或点了取消时命令报 `browser_trust_manual`，把里面的命令交给用户在自己的终端运行。
 - **Linux（含 WSL）**：要 sudo，提醒用户在自己的交互式终端运行同一条命令，或用下方底层命令。WSL 里装的是 Linux 的信任库，Windows 浏览器要在 Windows 侧另装。
@@ -383,8 +385,9 @@ Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certi
 
 ## 6. 验收与交付
 
-1. `./bin/moox-cli doctor alerts --format text`：新对象一开始会有“尚未上报 / 尚无成功运行”，等一两个周期再看；长时间不消的按 [`monitor-attention.md`](monitor-attention.md) 排查。
-2. `./bin/moox-cli collector status --space-id crypto`：各数据集 `level: ok`。
+1. `./bin/moox-cli doctor alerts --format text`：看有没有要处理的系统告警。新对象一开始会有“尚未上报 / 尚无成功运行”，等一两个周期再看；长时间不消的按 [`monitor-attention.md`](monitor-attention.md) 排查，处理不了的如实告诉用户。
+2. `./bin/moox-cli setup trust-browser --check`：确认这台电脑打开管理台不会提示不安全；不是 `trusted` 就按第 5 节装证书，装完再查一次，交付前要么是 `trusted`，要么已把手工命令交给用户。
+3. `./bin/moox-cli collector status --space-id crypto`：各数据集 `level: ok`。
    新数据集第一次接入时 Collector 自动补历史（`collector status` 的“历史补齐”显示进度与预计剩余时间）：补齐期间因子任务显示“历史补齐中”、不计算，策略不下单，监控显示“待生效”，都不是故障，补齐结束自动放行；
    `setup verify` 把补历史中的因子任务算通过，因子检查的 `detail` 写“因子任务 … 补历史中，下游待生效”，交付时如实告诉用户这些任务要等补齐结束才开始计算；
    不想等用 `moox-cli collector history-seed skip --space-id <空间>`。美股、港股几十分钟，A 股、crypto 要几小时。要加快 crypto：在 `moox.toml` 给 crypto 配几个境外 public 地域（见 `moox.toml.example`）。
@@ -392,12 +395,12 @@ Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certi
    `setup install` 的最终输出里带 `recalc`：`submitted` 表示补算已经提交（进度看 `moox-cli factor recalc list --space-id <空间> --task-id <任务>`）；
    `waiting` 表示补历史还没结束，`start_notes` 里逐条写了待办——**补齐结束后重跑一次 `moox-cli setup start-space --space-id <空间>`** 即可（不用填参数），这一步要交付给用户。
    crypto 是 7×24 的市场，不需要补算。
-3. 把 `setup install` / `setup init` 输出的管理台入口地址交给用户：
+4. 把 `setup install` / `setup init` 输出的管理台入口地址交给用户：
    - 管理台首页：`https://<管理台地址>:9527`（告知管理员用户名，密码在用户自己填的配置里）；
    - 交易所密钥录入：`https://<管理台地址>:9527/#/settings/secrets`。**只看模拟盘可以先不填**，要实盘交易时再在「系统设置 › 密钥管理」新增；币安只读 Key 可选，只用于现货下架检测，不配只有一条 warning。装完实盘/测试网密钥后可用「测试连接」或 `moox-cli trade inspect-credential` 检测；
    - 告警通知渠道：`https://<管理台地址>:9527/#/ops/monitor`（配置页填过的已在 `setup init` 写入，输出里 `notification.seeded` 为 true；没填的在「资源与运维 › 监控告警」的“消息通知设置”添加，如果输出里带了未配置告警渠道的提醒，明确告知用户在补上之前故障不会推到群里）；
    - 同时说明默认已经在跑的内容：用户选的空间（crypto 是币安现货与合约 1m K 线采集；有因子机时还有因子任务和默认示例策略，合约 1m 双均线，观察实例，不投递；部署了 Trade 时还有挂“默认合约模拟组合”的 5m 双均线实例，这个组合下面有 OKX、币安两个合约模拟子账户，各 5 万 USDT、2 倍杠杆；OKX 有的币先进 OKX，OKX 没有的进币安。A 股、港股、美股部署了 Trade 时示例挂各自的默认模拟组合。挂模拟组合的示例新建后直接在模拟账户里按目标下单，补历史放行后开始，不碰实盘）。以 `setup verify` 的结果为准，没验收通过不要说已经在跑。
-4. 列出还没做、需要用户决定的事：长历史导入（[`initial-import.md`](initial-import.md)）、自定义因子（[`factor-dsl.md`](factor-dsl.md)）、自定义策略。
+5. 列出还没做、需要用户决定的事：长历史导入（[`initial-import.md`](initial-import.md)）、自定义因子（[`factor-dsl.md`](factor-dsl.md)）、自定义策略。
 
 ## 保留数据与换电脑
 
