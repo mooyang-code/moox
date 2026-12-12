@@ -6,6 +6,7 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/observability"
 	pb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
+	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/report"
 )
 
@@ -27,8 +28,16 @@ func klineFreshnessVerdicts(rows []domain.Check) map[string]klineVerdict {
 	return out
 }
 
+func canonicalBarFrequency(freq string) string {
+	bar, err := frequency.ParseBar(freq)
+	if err != nil {
+		return strings.TrimSpace(freq)
+	}
+	return bar.String()
+}
+
 func datasetScope(spaceID, datasetID, freq string) string {
-	return spaceID + "\x00" + datasetID + "\x00" + strings.ToLower(freq)
+	return spaceID + "\x00" + datasetID + "\x00" + canonicalBarFrequency(freq)
 }
 
 // projectPipeline 投影数据链路的各环节。采集类数据集的入库、视图两行只展示事实，状态取对应的 K 线新鲜度检查结论

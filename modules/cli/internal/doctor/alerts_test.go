@@ -205,3 +205,42 @@ func TestBuildAlertsReportCollapsesKlineFreshnessRows(t *testing.T) {
 	}
 	require.Equal(t, map[string]int{AlertSourceAlert: 1, AlertSourceDataset: 1}, counts)
 }
+
+// 告警去重与 K 线新鲜度折叠按 ParseBar 规范化比较频率：
+// 偏移别名（1H@15m → 1h@15m、4h@120m → 4h@2h）能正确去重/折叠，月线 1M 归一为 1mo 且不误伤 1m。
+func TestBuildAlertsReportCanonicalizesOffsetAndMonthlyFrequencies(t *testing.T) {
+	overview, stage := healthyOverview()
+	overview.BusinessChecks = append(overview.BusinessChecks, &monitorpb.HealthBusinessCheck{
+		CheckId: "kline_freshness:crypto:ds_off_4h:4h@120m", SpaceId: "crypto", Kind: "kline_freshness",
+		Name: "偏移4小时K线", Status: "down", Reason: "最新一根逾期",
+	})
+	overview.Alerts = []*monitorpb.HealthAlert{
+		{
+			Id: "a_off", Severity: "critical", Title: "偏移1小时视图", Reason: "逾期",
+			Object: &monitorpb.HealthObject{Type: "dataset", SpaceId: "crypto", Producer: "storage_view", DatasetId: "ds_off_1h", Frequency: "1H@15m"},
+		},
+		{
+			Id: "a_mon", Severity: "critical", Title: "月线视图", Reason: "逾期",
+			Object: &monitorpb.HealthObject{Type: "dataset", SpaceId: "crypto", Producer: "storage_view", DatasetId: "ds_m", Frequency: "1M"},
+		},
+	}
+	stage.Datasets = append(stage.Datasets,
+		// 与 kline_freshness 4h@120m 规范等价（4h@2h），应被折叠。
+		&monitorpb.HealthDataset{SpaceId: "crypto", Producer: "storage_view", DatasetId: "ds_off_4h", Frequency: "4h@2h", Status: "down", Reason: "最新一根逾期"},
+		// 与告警 1H@15m 规范等价（1h@15m），应去重。
+		&monitorpb.HealthDataset{SpaceId: "crypto", Producer: "storage_view", DatasetId: "ds_off_1h", Frequency: "1h@15m", Status: "stale", Reason: "逾期"},
+		// 与告警 1M 规范等价（1mo），应去重。
+		&monitorpb.HealthDataset{SpaceId: "crypto", Producer: "storage_view", DatasetId: "ds_m", Frequency: "1mo", Status: "stale", Reason: "月线逾期"},
+		// 1m 与 1M 不同：绝不能被 1M 告警误去重吞掉！
+		&monitorpb.HealthDataset{SpaceId: "crypto", Producer: "storage_view", DatasetId: "ds_m", Frequency: "1m", Status: "degraded", Reason: "1分钟异常"},
+	)
+
+	report := BuildAlertsReport(overview)
+	var datasetObjects []string
+	for _, item := range report.Items {
+		if item.Source == AlertSourceDataset {
+			datasetObjects = append(datasetObjects, item.Object)
+		}
+	}
+	require.Equal(t, []string{"crypto/ds_m/1m"}, datasetObjects, "4h@2h/1h@15m/1mo 应正确折叠去重，1m 不得被 1M 误去重")
+}
