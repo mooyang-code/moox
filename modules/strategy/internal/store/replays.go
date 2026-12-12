@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/frequency"
 	"gorm.io/gorm"
 )
 
@@ -214,7 +215,10 @@ const (
 
 // CreateReplay 登记一个 queued 的回放任务。
 func (s *Store) CreateReplay(ctx context.Context, replay Replay) error {
-	bar := strings.ToLower(strings.TrimSpace(replay.Bar))
+	bar := strings.TrimSpace(replay.Bar)
+	if parsed, err := frequency.ParseBar(bar); err == nil {
+		bar = parsed.String()
+	}
 	if strings.TrimSpace(replay.ReplayID) == "" || strings.TrimSpace(replay.SpaceID) == "" || strings.TrimSpace(replay.DSLYaml) == "" || strings.TrimSpace(replay.DSLHash) == "" || strings.TrimSpace(replay.Calendar) == "" || bar == "" {
 		return errors.New("回放缺少 replay_id、space_id、DSL 文本、版本哈希、日历或周期")
 	}

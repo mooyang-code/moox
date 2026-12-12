@@ -167,7 +167,7 @@ func (h *Handler) gather(ctx context.Context, p *periodContext, payload *eventpb
 }
 
 // arrivedAll 报告主帧收盘于 barEnd 的这一根要等的 View 都已到达（见 input.Resolved.ExpectedViews）：主帧的全部 View，
-// 收盘时刻对齐时还有附加来源的 View；其余时刻只等主帧。
+// 以及收盘落在 (上一根主帧收盘, 本根主帧收盘] 内的附加来源的 View；其余时刻只等主帧。
 func arrivedAll(resolved input.Resolved, barEnd time.Time, arrived []string) (bool, error) {
 	expected, err := resolved.ExpectedViews(barEnd)
 	if err != nil {
@@ -185,8 +185,9 @@ func arrivedAll(resolved input.Resolved, barEnd time.Time, arrived []string) (bo
 	return true, nil
 }
 
-// sourceArrival 处理附加来源的就绪事件：按来源的日历与周期换算出它的收盘时刻，就是要汇合的那根主帧的 bar_end（只有收盘时刻对齐的
-// 那一根才等来源）。事件记为这根主帧的到达记录；主帧这一根已经到了时，用主帧的事件重新走一遍处理（这时就会汇合求值），否则等主帧。
+// sourceArrival 处理附加来源的就绪事件：按来源的日历与周期换算出它的收盘时刻，并映射到收盘时刻不早于该来源收盘的第一根
+// 主帧（即要与该来源汇合的主帧，见 input.Resolved.SourceTargetBarEnd）。事件记为这根主帧的到达记录；主帧这一根已经到了时，
+// 用主帧的事件重新走一遍处理（这时就会汇合求值），否则等主帧。
 // 这一根已经处理过（例如来源超期、已补记 market_missing）时直接确认。
 func (h *Handler) sourceArrival(ctx context.Context, loader Loader, instance store.Instance, rt *runtime, message *eventpb.EventMessage, payload *eventpb.ViewDataReady, name string, periodTime time.Time) error {
 	barEnd, err := h.arrivalBarEnd(rt, payload.GetDatasetId(), periodTime)
@@ -236,7 +237,7 @@ func mainRecord(resolved input.Resolved, records []store.ReadyEvent) (store.Read
 }
 
 // arrivalBarEnd 返回一个 View 的事件（period_time 是它的 bar_start）要记在哪根主帧上：主帧的事件就是这一根的 bar_end；附加来源的事件
-// 先按来源的日历与周期换算出来源的收盘时刻，它必须正好也是一根主帧的收盘时刻。
+// 先按来源的日历与周期换算出来源的收盘时刻，再映射到收盘时刻不早于来源收盘的第一根主帧（与 ExpectedViews / sweepStale 严格互逆）。
 func (h *Handler) arrivalBarEnd(rt *runtime, datasetID string, periodTime time.Time) (time.Time, error) {
 	resolved := rt.resolved
 	_, source, _ := resolved.RoleOfDataset(datasetID)
@@ -252,14 +253,7 @@ func (h *Handler) arrivalBarEnd(rt *runtime, datasetID string, periodTime time.T
 	if err != nil {
 		return time.Time{}, err
 	}
-	mainBoundary, err := period.FromBarEnd(resolved.Calendar, resolved.Bar, sourceBoundary.BarEnd)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if !mainBoundary.BarEnd.Equal(sourceBoundary.BarEnd) {
-		return time.Time{}, fmt.Errorf("来源 %s 的收盘时刻 %s 不是主帧的收盘时刻", source, sourceBoundary.BarEnd.Format(time.RFC3339))
-	}
-	return sourceBoundary.BarEnd, nil
+	return resolved.SourceTargetBarEnd(sourceBoundary.BarEnd)
 }
 
 // putArrival 幂等地记下一个 View 的就绪事件（原始 ViewDataReady 按字节保存）。
@@ -360,13 +354,14 @@ func (h *Handler) sweepStale(ctx context.Context, p *periodContext, complete boo
 				moved = true
 			}
 		}
-		// 收盘时刻对齐的这一根还要等附加来源：来源已经到了更晚的一根、或更晚的一期已汇合时，同样补记。
+		// 本根要等的附加来源（与 ExpectedViews 共用 ExpectedSources 判断）：来源已经到了更晚的一根、或更晚的一期已汇合时，同样补记。
+		expectedSources, err := resolved.ExpectedSources(barEnd)
+		if err != nil {
+			return err
+		}
 		var missingSources []string
-		for _, name := range resolved.SourceNames() {
+		for _, name := range expectedSources {
 			source := resolved.Sources[name]
-			if _, aligned, err := source.Period(barEnd); err != nil || !aligned {
-				continue
-			}
 			sourceMissing := false
 			for _, key := range resolved.TaskKeys() {
 				datasetID := source.Tasks[key].DatasetID

@@ -360,7 +360,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 	if len(bars) == 0 {
 		return Metrics{}, errors.New("回放区间内没有完整的 bar")
 	}
-	freq, err := frequency.Parse(resolved.Bar)
+	barSpec, err := frequency.ParseBar(resolved.Bar)
 	if err != nil {
 		return Metrics{}, err
 	}
@@ -379,10 +379,10 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 			return Metrics{}, err
 		}
 		source, bars, chunk = computeInput, computeInput.bars, computeInput.stepPeriods
-		acc = r.newAccumulator(resolved, freq.NominalDuration(), job, end, bars)
+		acc = r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars)
 		acc.setNote(noteCompute, computeInput.note)
 	} else {
-		acc = r.newAccumulator(resolved, freq.NominalDuration(), job, end, bars)
+		acc = r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars)
 		viewInput, err := r.newViewSource(ctx, job, resolved, program, views, replayMarkets, end, acc, abort)
 		if err != nil {
 			return Metrics{}, err

@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"gopkg.in/yaml.v3"
 )
 
@@ -336,6 +337,45 @@ func validatePoolFreeze(freeze *PoolFreeze, ids map[string]struct{}) error {
 		return errors.New("strategy_pool.freeze.threshold 必须大于 0")
 	case freeze.Bars < 1 || freeze.Bars > MaxCount:
 		return fmt.Errorf("strategy_pool.freeze.bars 必须在 1 到 %d 之间", MaxCount)
+	}
+	return nil
+}
+
+// validatePoolAnchorAlignment 在漂移池声明了带偏移的 bar 时，在保存阶段就校验漂移起点与各侧 periodic 锚点
+// 必须满足 bar.Aligned（交易日期 YYYY-MM-DD 指向该日第一根，不校验时刻对齐）。
+func validatePoolAnchorAlignment(pool *StrategyPool, bar frequencypkg.Bar) error {
+	if pool == nil || pool.Allocation.Method != AllocationDrift {
+		return nil
+	}
+	check := func(path, text string) error {
+		if text == "" {
+			return nil
+		}
+		anchor, err := ParseAnchor(text)
+		if err != nil {
+			return fmt.Errorf("%s %s", path, err)
+		}
+		if !anchor.At.IsZero() && !bar.Aligned(anchor.At) {
+			return fmt.Errorf("%s %s 不是 %s 周期的 bar 起点", path, text, bar.String())
+		}
+		return nil
+	}
+	if err := check("strategy_pool.allocation.start", pool.Allocation.Start); err != nil {
+		return err
+	}
+	if pool.Allocation.Initial != nil {
+		if err := check("strategy_pool.allocation.initial.at", pool.Allocation.Initial.At); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{SideLong, SideShort} {
+		side, ok := pool.Allocation.Sides[name]
+		if !ok || side == nil {
+			continue
+		}
+		if err := check("strategy_pool.allocation.sides."+name+".anchor", side.Anchor); err != nil {
+			return err
+		}
 	}
 	return nil
 }

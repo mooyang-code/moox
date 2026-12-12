@@ -97,7 +97,8 @@ func (cryptoAxis) position(date marketcalendar.CivilDate, period marketcalendar.
 	return date.Day(), time.Date(date.Year(), date.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day(), nil
 }
 
-// 加密 bar 序号是 bar_end ÷ 周期：当日第一根的 bar_end 是 0 点加一个周期，最后一根的 bar_end 是次日 0 点。
+// 加密 bar 序号是 barclock 交易序号加 1（无偏移时即 bar_end ÷ 周期）：当日第一根开盘于 0 点加偏移，最后一根开盘于
+// 24h − 周期 + 偏移（仍在同一 UTC 自然日内，如 1h@15m 的 23:15 归当天）。
 func (a cryptoAxis) firstBar(index int64) int64 { return index*a.perDay + 1 }
 func (a cryptoAxis) lastBar(index int64) int64  { return (index + 1) * a.perDay }
 

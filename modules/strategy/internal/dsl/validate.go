@@ -13,17 +13,23 @@ import (
 
 var ruleIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
-// supportedBar 报告 DSL 是否支持这个周期：只支持定长的分钟、小时与日线（30 秒、周线、月线不支持）。
-func supportedBar(bar frequencypkg.Frequency) bool {
+// supportedFrequency 报告 DSL 是否支持这个基础周期：只支持定长的分钟、小时与日线（30 秒、周线、月线不支持）。
+func supportedFrequency(bar frequencypkg.Frequency) bool {
 	duration := bar.Duration()
 	return duration >= time.Minute && duration <= 24*time.Hour
 }
 
-// supportedBars 返回 DSL 提示用的标准周期，从短到长（其余整除一天的周期如 45m 也被接受）。
+// supportedBar 报告 DSL 是否支持这个周期（含可选分钟偏移）：基础周期须为定长的分钟、小时与日线
+// （ParseBar 已拒绝非日内周期带偏移）。
+func supportedBar(bar frequencypkg.Bar) bool {
+	return supportedFrequency(bar.Base)
+}
+
+// supportedBars 返回 DSL 提示用的标准周期，从短到长（其余整除一天的周期如 45m 及日内偏移写法如 1h@15m 也被接受）。
 func supportedBars() []string {
 	bars := make([]string, 0)
 	for _, bar := range frequencypkg.Standard() {
-		if supportedBar(bar) {
+		if supportedFrequency(bar) {
 			bars = append(bars, string(bar))
 		}
 	}
@@ -52,11 +58,11 @@ func Validate(s *Strategy) error {
 		return errors.New("策略 DSL 缺少 name")
 	}
 	if s.Bar != "" {
-		bar, err := frequencypkg.Parse(s.Bar)
+		bar, err := frequencypkg.ParseBar(s.Bar)
 		if err != nil || !supportedBar(bar) {
 			return fmt.Errorf("bar %q 不受支持，可选：%s", s.Bar, strings.Join(supportedBars(), "、"))
 		}
-		s.Bar = string(bar)
+		s.Bar = bar.String()
 	}
 	if s.MarketDeclared {
 		if err := validateMarketCombination(&s.Market); err != nil {
@@ -70,7 +76,10 @@ func Validate(s *Strategy) error {
 		if err := validatePool(s); err != nil {
 			return err
 		}
-		return validatePortfolio(&s.Portfolio)
+		if err := validatePortfolio(&s.Portfolio); err != nil {
+			return err
+		}
+		return validateAnchorAlignment(s)
 	}
 	if err := validateUniverseAges("universe", s.Universe); err != nil {
 		return err

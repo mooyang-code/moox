@@ -28,6 +28,17 @@ func TestDatasetKeyDerivation(t *testing.T) {
 	if _, ok := datasetKey(store.Instance{InstanceID: "i1", SpaceID: "crypto"}, "7x"); ok {
 		t.Fatal("不合法的周期应跳过")
 	}
+	offset, ok := datasetKey(store.Instance{InstanceID: "i1", SpaceID: "crypto"}, "1H@15m")
+	if !ok || offset.Key.Freq != "1h@15m" || offset.Interval != time.Hour {
+		t.Fatalf("偏移周期应保留规范写法与基础间隔：%+v ok=%v", offset, ok)
+	}
+	offsetHour, ok := datasetKey(store.Instance{InstanceID: "i1", SpaceID: "crypto"}, "4h@120m")
+	if !ok || offsetHour.Key.Freq != "4h@2h" || offsetHour.Interval != 4*time.Hour {
+		t.Fatalf("4h@120m 应归一为 4h@2h 且间隔为 4h：%+v ok=%v", offsetHour, ok)
+	}
+	if _, ok := datasetKey(store.Instance{InstanceID: "i1", SpaceID: "crypto"}, "1d@15m"); ok {
+		t.Fatal("1d@15m 非法偏移应跳过")
+	}
 }
 
 func TestInstanceDisplayName(t *testing.T) {
