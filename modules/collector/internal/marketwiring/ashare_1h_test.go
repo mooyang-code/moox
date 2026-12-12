@@ -148,3 +148,27 @@ func TestBuiltInCollectionTasksSeedFieldsMatchCatalog(t *testing.T) {
 	require.True(t, foundFullDaily, "缺少内置全量日线任务 dasftksvjhj2jom4vhj0")
 	require.True(t, foundHourly, "缺少内置 A 股 1h 任务 dasftksvjhj2jom4vhn0")
 }
+
+// 内置合约 1h 任务（dasftksvjhj2jom4vho0）带 funding_rate：字段在 crypto 的行情源目录里登记且支持 1h，标签是币安永续。
+func TestBuiltInSwapHourlyTaskCarriesFundingRate(t *testing.T) {
+	seedPath := filepath.Join("..", "..", "..", "..", "config", "setup", "collection-tasks.yaml")
+	seeds, err := ruleseed.LoadFile(seedPath)
+	require.NoError(t, err)
+	offers := FieldOffers()
+	for _, seed := range seeds {
+		if seed.TaskID != "dasftksvjhj2jom4vho0" {
+			continue
+		}
+		require.Equal(t, "crypto", seed.SpaceID)
+		require.Equal(t, []string{"binance_swap"}, seed.TagIDs)
+		params, err := domain.ParseCollectParams(seed.CollectParams, seed.DataType)
+		require.NoError(t, err)
+		require.Equal(t, "1h", params.Frequency)
+		require.Contains(t, params.OutputFields, "funding_rate")
+		spec, ok := offers.Spec("crypto", "funding_rate")
+		require.True(t, ok, "funding_rate 未在 crypto 行情源目录中登记")
+		require.True(t, spec.SupportsFrequency(params.Frequency))
+		return
+	}
+	t.Fatal("缺少内置合约 1h 任务 dasftksvjhj2jom4vho0")
+}

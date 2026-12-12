@@ -5,7 +5,7 @@
 | 文件 | 消费方 | 内容 |
 | --- | --- | --- |
 | `metadata.yaml` | `moox-cli setup init` | 业务 Space、数据源、标签、数据集与列（Storage 元数据） |
-| `collection-tasks.yaml` | Collector | 默认采集任务（含合约 1m 合成 5m 的合成任务） |
+| `collection-tasks.yaml` | Collector | 默认采集任务（含合约 1m 合成 5m 的合成任务、带资金费率的合约 1h 任务） |
 | `factor-tasks.yaml` | `moox-cli setup start-space` | 默认因子定义与因子任务 |
 | `strategy-examples.yaml` | `moox-cli setup start-space` | 各空间默认观察示例策略与挂默认模拟组合的示例种子 |
 
