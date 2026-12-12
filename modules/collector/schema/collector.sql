@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS t_collector_kline_backfill_jobs (
     c_last_error TEXT NOT NULL DEFAULT '',
     c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
-    CHECK (c_source IN ('manual', 'auto', 'seed', 'close_refetch', 'catchup')),
+    CHECK (c_source IN ('manual', 'auto', 'seed', 'close_refetch', 'catchup', 'funding_fix')),
     CHECK (c_kind IN ('gap', 'force')),
     CHECK (c_status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
     UNIQUE (c_job_id)

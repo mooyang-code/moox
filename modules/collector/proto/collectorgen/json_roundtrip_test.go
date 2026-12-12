@@ -37,6 +37,12 @@ func TestCollectorTimestampsTRPCJSONRoundTrip(t *testing.T) {
 	assertTRPCJSONRoundTrip(t, &SetSubjectExclusionsReq{SpaceId: "s", ExpiresAt: b}, new(SetSubjectExclusionsReq), map[string]int64{"expires_at": b})
 	assertTRPCJSONRoundTrip(t, &StreamHeartbeatReq{InstanceId: "i", SentAt: a}, new(StreamHeartbeatReq), map[string]int64{"sent_at": a})
 	assertTRPCJSONRoundTrip(t, &StreamHeartbeatRsp{PlanId: 1, ServerTime: b}, new(StreamHeartbeatRsp), map[string]int64{"server_time": b})
+	assertTRPCJSONRoundTrip(t, &PreviewKlineResampleSourceRsp{SourceDatasetId: "d", BarsPerDay: 24, EarliestResampleAt: a},
+		new(PreviewKlineResampleSourceRsp), map[string]int64{"earliest_resample_at": a})
+	assertTRPCJSONRoundTrip(t, &ReportStreamPeriodsReq{
+		SpaceId: "crypto", InstanceId: "i",
+		FundingFixes: []*StreamFundingFix{{Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: a, UpdatedAt: b, OldValue: 0.0001, NewValue: 0.0002}},
+	}, new(ReportStreamPeriodsReq), map[string]int64{"funding_fixes.0.hour": a, "funding_fixes.0.updated_at": b})
 }
 
 // assertTRPCJSONRoundTrip 用服务端实际使用的 JSON 序列化（trpc-go 注册的 SerializationTypeJSON，即 protojson）编码再解码：
