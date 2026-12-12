@@ -556,6 +556,28 @@ members:
 
 固定参数加成员之后不再改，要换参数就另加一个成员；可变成员的 `params`（可省略）是默认参数，策略还没提交过时用它。
 
+### 源数据是分钟偏移 K 线时（如 `1h@15m`）
+
+偏移 K 线只能由 Collector 的合成任务（`kline_resample`）产出。因子任务的源必须是这个合成任务的结果数据集，不能直接指向 `15m` 源再写 `frequency: 1h@15m`。
+
+1. **确认合成任务已就绪**。先查有没有现成的：`moox-cli collector task list --space-id crypto --data-type kline_resample`，看 `collect_params.target_frequency`。没有就按 [`collector.md`](collector.md) 4.1 节建：`collector resample preview` 预览，再 `collector task create --source-task-id <源任务ID> --frequency 1h@15m` 创建。然后用 `collector task show --task-id <合成任务ID>` 等 `prepare_state` 变成 `ready`；结果数据集 ID 在 `result.dataset_id`。历史合成进度用 `collector history-seed list --only-running`、`collector resample jobs --task-id <合成任务ID>` 查看。
+2. **写因子任务文件**：`source_dataset_id` 写合成结果数据集，`frequency` 写完整规范周期：
+
+   ```yaml
+   tasks:
+     - id: ftask_swap_1h15
+       name: 永续 1h 偏移 15 分
+       space_id: crypto
+       source_dataset_id: <合成任务的 result.dataset_id>
+       frequency: 1h@15m
+       members:
+         - {factor: zf_abs_mean, status: disabled}
+   ```
+
+   基础周期必须是 `1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d` 之一，例如 `1h@15m`、`4h@15m`、`4h@2h`。`2h@30m` 这类能合成，但建不了因子任务。只有 `crypto` 这类 24 小时连续市场支持偏移。
+3. **补算**：等合成历史补完再提交补算。`factor recalc submit` 的 `--from`、`--to` 必须对齐到偏移（如 `xx:15`），否则会被拒绝；进度看 `factor recalc list --task-id <因子任务ID>`、`factor recalc show --job-id <作业ID>`。
+4. **离线核对**：导出、试算、比较都传完整周期：`data rows export --frequency 1h@15m`、`factor local eval --freq 1h@15m`。输入首行 `data_time` 须落在 `xx:15:00Z`（见 7.5 节、第 9 节）。
+
 ### 方式 B：控制台
 
 「因子计算 → 因子定义 → 新建」：填 `factor_id` 与名称，把 spec 粘进编辑器（输入时自动校验，显示“编译通过”），
