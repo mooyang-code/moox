@@ -18,7 +18,7 @@ type libraryEntry struct {
 
 func loadLibrary(t *testing.T) []libraryEntry {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/xbx_factors.yaml")
+	raw, err := os.ReadFile("testdata/price_volume_factors.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

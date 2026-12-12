@@ -70,7 +70,7 @@ const klineDataset: Dataset = {
 const financialRecordDataset: Dataset = {
   space_id: "stockcn",
   dataset_id: "dataset_stockcn_financial_summary",
-  data_source_id: "quantclass",
+  data_source_id: "offline_finance",
   name: "财务摘要",
   data_kind: 1,
   status: "active"

@@ -12,7 +12,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/moox-factor-convert.XXXXXX")"
 trap 'rm -rf "${TMP}"' EXIT
 fail() { echo "factor convert contract: $*" >&2; exit 1; }
 
-"${FX}" check --library "${REPO_ROOT}/modules/factor/factors/xbx.yaml" > "${TMP}/check.jsonl"
+"${FX}" check --library "${REPO_ROOT}/modules/factor/factors/price_volume.yaml" > "${TMP}/check.jsonl"
 [[ "$(grep -c '"ok":true' "${TMP}/check.jsonl")" == 11 ]] || fail "生产因子库应当 11 个全部编译通过"
 grep -q '"factor_id":"zscore_abs_mean_q".*"lookback":358' "${TMP}/check.jsonl" || fail "zscore_abs_mean_q 的回看应按参数上限推导为 358"
 "${FX}" functions --json | python3 -c 'import json,sys; names={f["name"] for f in json.load(sys.stdin)}; assert {"ts_mean","cs_rank","where","ema","ema_relaxed","ts_mean_relaxed"} <= names'
@@ -50,7 +50,7 @@ cat > "${TMP}/lib.yaml" <<'EOF'
     output: close / ts_mean(close, window) - 1
 EOF
 "${FX}" eval --library "${TMP}/lib.yaml" --factor-id bias --input "${TMP}/bars.csv" --freq 1m --output "${TMP}/a.csv"
-"${FX}" eval --library "${REPO_ROOT}/modules/factor/factors/xbx.yaml" --factor-id bias --input "${TMP}/bars.csv" --freq 1m --output "${TMP}/b.csv"
+"${FX}" eval --library "${REPO_ROOT}/modules/factor/factors/price_volume.yaml" --factor-id bias --input "${TMP}/bars.csv" --freq 1m --output "${TMP}/b.csv"
 "${FX}" eval --library "${TMP}/lib.yaml" --factor-id bias_wrong --input "${TMP}/bars.csv" --freq 1m --output "${TMP}/wrong.csv"
 python3 "${CHECK}" compare --expected "${TMP}/b.csv" --actual "${TMP}/a.csv" --freq 1m --lookback 20 >/dev/null || fail "相同的写法应当通过"
 if python3 "${CHECK}" compare --expected "${TMP}/b.csv" --actual "${TMP}/wrong.csv" --freq 1m --lookback 20 >/dev/null; then
@@ -178,7 +178,7 @@ python3 "${CHECK}" synthetic --subjects 2 --bars 30 --freq 1h@15m --output "${TM
 [[ "$(wc -l < "${TMP}/bars_off.csv" | tr -d ' ')" == 61 ]] || fail "1h@15m 合成数据应为 2×30 行加表头"
 head -n 2 "${TMP}/bars_off.csv" | grep -q '2026-10-01T00:15:00Z' || fail "1h@15m 合成数据首行应自动对齐到 00:15"
 "${FX}" eval --library "${TMP}/lib.yaml" --factor-id bias --input "${TMP}/bars_off.csv" --freq 1h@15m --output "${TMP}/off_a.csv"
-"${FX}" eval --library "${REPO_ROOT}/modules/factor/factors/xbx.yaml" --factor-id bias --input "${TMP}/bars_off.csv" --freq 1h@15m --output "${TMP}/off_b.csv"
+"${FX}" eval --library "${REPO_ROOT}/modules/factor/factors/price_volume.yaml" --factor-id bias --input "${TMP}/bars_off.csv" --freq 1h@15m --output "${TMP}/off_b.csv"
 python3 "${CHECK}" compare --expected "${TMP}/off_b.csv" --actual "${TMP}/off_a.csv" --freq 1h@15m --lookback 20 >/dev/null || fail "1h@15m 相同写法比较应当通过"
 python3 "${CHECK}" synthetic --subjects 1 --bars 5 --freq 4h@2h --start 2026-10-01T06:00:00Z --output "${TMP}/bars_4h2h.csv"
 head -n 2 "${TMP}/bars_4h2h.csv" | grep -q '2026-10-01T06:00:00Z' || fail "4h@2h 显式对齐起点应保留 06:00"

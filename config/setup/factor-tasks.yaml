@@ -11,7 +11,7 @@
 # 成员键由参数推导，不在这里写：参数全为默认值时就是因子 ID，否则是 因子ID__值1_值2…，可变成员是 因子ID__var。
 # 结果列名是成员键，多输出因子再加 __输出名；导入时逐项打印已存在 / 新建 / 与线上不同，以及每个成员的成员键和列名。
 # 同一个因子可以用不同的固定参数多次加入同一个任务，固定参数加成员之后不再改，要换参数请另加一个成员。
-# 默认因子：xbx.yaml 里的 bias、cci、min_max、quote_volume_mean，以及 common.yaml 里的常用技术指标
+# 默认因子：price_volume.yaml 里的 bias、cci、min_max、quote_volume_mean，以及 common.yaml 里的常用技术指标
 # （MA、EMA、MACD、RSI、ROC、BOLL、ATR、收益率波动、VWAP）。
 # 保留期必须装得下因子的最大回看根数：导入前按 moox.toml 的 [storage_retention] 核对。
 source_dir: ../../modules/factor/factors
@@ -115,10 +115,10 @@ tasks:
       - {factor: ma, params: {window: 10}}
 
 definitions:
-  - {factor_id: bias, file: xbx.yaml}
-  - {factor_id: cci, file: xbx.yaml}
-  - {factor_id: min_max, file: xbx.yaml}
-  - {factor_id: quote_volume_mean, file: xbx.yaml}
+  - {factor_id: bias, file: price_volume.yaml}
+  - {factor_id: cci, file: price_volume.yaml}
+  - {factor_id: min_max, file: price_volume.yaml}
+  - {factor_id: quote_volume_mean, file: price_volume.yaml}
   - {factor_id: ma, file: common.yaml}
   - {factor_id: ema, file: common.yaml}
   - {factor_id: macd, file: common.yaml}
