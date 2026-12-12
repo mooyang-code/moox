@@ -530,7 +530,7 @@ python3 "$SKILL_ROOT/scripts/factor_py_check.py" compare --expected "$W/py.csv" 
        members:
          - {factor: zf_abs_mean, status: disabled}   # → 列 zf_abs_mean
    definitions:
-     - {factor_id: zf_abs_mean, file: xbx.yaml}
+     - {factor_id: zf_abs_mean, file: price_volume.yaml}
    ```
 
 3. 执行（注意参数区分：**`--file` 指定因子任务 YAML 文件，`--config` 指定 `moox.toml`**，默认 `./moox.toml`）：
@@ -660,7 +660,7 @@ members:
 
 ## 10. 现有 11 个因子的转换（参考样例）
 
-生产因子库 `modules/factor/factors/xbx.yaml` 就是由下列旧因子按本流程转来的，转换时在合成数据上 `compare` 全部通过
+生产因子库 `modules/factor/factors/price_volume.yaml` 就是由下列旧因子按本流程转来的，转换时在合成数据上 `compare` 全部通过
 （排名类输出按 `--discrete` 比较，并列跳变在 1% 的允许范围内）。
 
 | factor_id | 旧 Python 核心（均为 `min_periods=1`，按 series_tag 分组） | DSL 输出 | lookback（window=20 时；生产按参数上限 120 推导） |

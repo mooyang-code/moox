@@ -1,6 +1,6 @@
 # 因子库（表达式写法）：A 股日线因子，用到日线附加字段（后复权因子 adj_factor、fin_ 开头的财务字段、换手率 turnover_rate、股本与每股股利、大盘资金流 mkt_*、宏观货币供应量 cn_*）。
 # 只能用在带这些字段的日线数据集上，字段口径见 docs/模块/采集.md 第 4a、4b 节。
-# 格式同 xbx.yaml。分类：动量类（momentum）、基本面类（fundamental）、筹码类（chip）、估值类（valuation）、宏观类（macro）、市场资金类（market_flow）。
+# 格式同 price_volume.yaml。分类：动量类（momentum）、基本面类（fundamental）、筹码类（chip）、估值类（valuation）、宏观类（macro）、市场资金类（market_flow）。
 - factor_id: mom_adj
   name: 复权涨幅
   category_id: momentum

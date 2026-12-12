@@ -50,7 +50,7 @@ type libraryEntry struct {
 
 func libraryProgram(b *testing.B) *factorexpr.Program {
 	b.Helper()
-	raw, err := os.ReadFile("../testdata/xbx_factors.yaml")
+	raw, err := os.ReadFile("../testdata/price_volume_factors.yaml")
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func BenchmarkLiveLongWindow300(b *testing.B) {
 // libraryInputs 返回 sets 份因子库：每份是一个成员集合（Key 为 “集合/因子”）。
 func libraryInputs(b *testing.B, sets int) []factorexpr.ProgramInput {
 	b.Helper()
-	raw, err := os.ReadFile("../testdata/xbx_factors.yaml")
+	raw, err := os.ReadFile("../testdata/price_volume_factors.yaml")
 	if err != nil {
 		b.Fatal(err)
 	}
