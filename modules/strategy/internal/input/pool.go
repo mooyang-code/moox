@@ -100,18 +100,25 @@ func ResolvePool(ctx context.Context, client upstream.Client, spaceID string, ta
 	}
 	first := views[0]
 	for _, item := range views[1:] {
-		if !strings.EqualFold(item.view.Frequency, first.view.Frequency) || calendarOf(item) != calendarOf(first) {
-			return PoolResolved{}, fmt.Errorf("两个 View 的周期或日历不一致：%s 是 %s/%s，%s 是 %s/%s", first.view.DatasetID, first.view.Frequency, calendarOf(first), item.view.DatasetID, item.view.Frequency, calendarOf(item))
+		if err := checkSameViewFrequency(first.view.DatasetID, first.view.Frequency, item.view.DatasetID, item.view.Frequency); err != nil {
+			return PoolResolved{}, err
+		}
+		if calendarOf(item) != calendarOf(first) {
+			return PoolResolved{}, fmt.Errorf("两个 View 的日历不一致：%s 是 %s，%s 是 %s", first.view.DatasetID, calendarOf(first), item.view.DatasetID, calendarOf(item))
 		}
 	}
+	bar, err := canonicalBar(first.view.Frequency)
+	if err != nil {
+		return PoolResolved{}, fmt.Errorf("View %s 的周期 %q 无效：%w", first.view.DatasetID, first.view.Frequency, err)
+	}
 	// drift 的漂移起点与锚点要落在这个日历与周期的 bar 起点上（保存时分不出加密与 A 股，到这里才能检查）。
-	if _, err := period.PoolClock(calendarOf(first), strings.ToLower(first.view.Frequency), *pool.Pool); err != nil {
+	if _, err := period.PoolClock(calendarOf(first), bar, *pool.Pool); err != nil {
 		return PoolResolved{}, err
 	}
 	// 数据集的保留期要能装下预热：预热期数加成员里最长的回看（上一根与年龄判定）。
-	need := dsl.PoolWarmBars(pool, memberStrategies(members), period.WarmClock(calendarOf(first), strings.ToLower(first.view.Frequency))) + poolLookback(members)
+	need := dsl.PoolWarmBars(pool, memberStrategies(members), period.WarmClock(calendarOf(first), bar)) + poolLookback(members)
 	for _, item := range views {
-		if bars, ok := period.RetentionBars(item.dataset.Retention, calendarOf(first), strings.ToLower(first.view.Frequency)); ok && need > bars {
+		if bars, ok := period.RetentionBars(item.dataset.Retention, calendarOf(first), bar); ok && need > bars {
 			return PoolResolved{}, fmt.Errorf("View %s 的数据集保留 %d 根，策略池预热需要 %d 根（预热 %d 期 + 成员最长回看 %d 根），请调大保留期或缩短轮动、择时的窗口",
 				item.view.DatasetID, bars, need, need-poolLookback(members), poolLookback(members))
 		}
@@ -138,7 +145,7 @@ func ResolvePool(ctx context.Context, client upstream.Client, spaceID string, ta
 		}
 	}
 	resolved := Resolved{Pool: true, Market: union, Tasks: map[string]TaskBinding{}, Columns: map[string]ColumnBinding{}, Factors: map[string]string{},
-		Bar: strings.ToLower(first.view.Frequency), Calendar: calendarOf(first), ViewColumns: commonColumns(views)}
+		Bar: bar, Calendar: calendarOf(first), ViewColumns: commonColumns(views)}
 	for _, item := range views {
 		resolved.Tasks[item.market] = TaskBinding{FactorTaskID: item.taskID, DatasetID: item.view.DatasetID, SourceDatasetID: sourceDatasetID(item)}
 	}

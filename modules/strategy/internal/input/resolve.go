@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/packages/factorname"
+	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
@@ -91,14 +92,18 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 	}
 	first := views[0]
 	for _, item := range views[1:] {
-		if !strings.EqualFold(item.view.Frequency, first.view.Frequency) {
-			return Resolved{}, nil, fmt.Errorf("两个 View 的周期不一致：%s 是 %s，%s 是 %s", first.view.DatasetID, first.view.Frequency, item.view.DatasetID, item.view.Frequency)
+		if err := checkSameViewFrequency(first.view.DatasetID, first.view.Frequency, item.view.DatasetID, item.view.Frequency); err != nil {
+			return Resolved{}, nil, err
 		}
 		if calendarOf(item) != calendarOf(first) {
 			return Resolved{}, nil, fmt.Errorf("两个 View 的日历不一致：%s 是 %s，%s 是 %s", first.view.DatasetID, calendarOf(first), item.view.DatasetID, calendarOf(item))
 		}
 	}
-	resolved.Bar, resolved.Calendar = strings.ToLower(first.view.Frequency), calendarOf(first)
+	bar, err := canonicalBar(first.view.Frequency)
+	if err != nil {
+		return Resolved{}, nil, fmt.Errorf("View %s 的周期 %q 无效：%w", first.view.DatasetID, first.view.Frequency, err)
+	}
+	resolved.Bar, resolved.Calendar = bar, calendarOf(first)
 	// 市场模式：DSL 写出的，或只绑一个任务时取任务的市场；股票不允许写 market。
 	switch {
 	case first.market == dsl.MarketEquity && strategy.MarketDeclared:
@@ -292,8 +297,15 @@ func resolveView(ctx context.Context, client upstream.Client, spaceID, taskID, b
 	if view.Status != "" && view.Status != "active" {
 		return resolvedView{}, fmt.Errorf("View %s 的状态是 %s，只能绑定 active 的 View", datasetID, view.Status)
 	}
-	if bar != "" && !strings.EqualFold(bar, view.Frequency) {
-		return resolvedView{}, fmt.Errorf("DSL 的 bar 断言为 %s，但 View %s 的周期是 %s", bar, datasetID, view.Frequency)
+	canonical, err := canonicalBar(view.Frequency)
+	if err != nil {
+		return resolvedView{}, fmt.Errorf("View %s 的周期 %q 无效：%w", datasetID, view.Frequency, err)
+	}
+	view.Frequency = canonical
+	if bar != "" {
+		if err := checkViewFrequency(bar, datasetID, view.Frequency); err != nil {
+			return resolvedView{}, err
+		}
 	}
 	dataset, err := client.GetDataset(ctx, spaceID, view.DatasetID)
 	if err != nil {
@@ -665,6 +677,60 @@ func ParseResolved(raw []byte) (Resolved, error) {
 		resolved.Factors = map[string]string{}
 	}
 	return resolved, nil
+}
+
+// canonicalBar 用 frequency.ParseBar 归一频率（含分钟偏移），保留大小写语义（例如区分 1M 与 1m）。
+func canonicalBar(raw string) (string, error) {
+	bar, err := frequency.ParseBar(raw)
+	if err != nil {
+		return "", err
+	}
+	return bar.String(), nil
+}
+
+// sameBar 按 frequency.ParseBar 比较两个频率的完整规范写法（含偏移）。
+func sameBar(a, b string) bool {
+	barA, errA := frequency.ParseBar(a)
+	barB, errB := frequency.ParseBar(b)
+	return errA == nil && errB == nil && barA == barB
+}
+
+// checkViewFrequency 比较 DSL 的 bar 断言与 View 的频率（完整规范写法）；周期相同但偏移不同时给出明确说明。
+func checkViewFrequency(wantRaw, datasetID, gotRaw string) error {
+	want, err := frequency.ParseBar(wantRaw)
+	if err != nil {
+		return fmt.Errorf("DSL 的 bar 断言 %q 无效：%w", wantRaw, err)
+	}
+	got, err := frequency.ParseBar(gotRaw)
+	if err != nil {
+		return fmt.Errorf("View %s 的周期 %q 无效：%w", datasetID, gotRaw, err)
+	}
+	if want == got {
+		return nil
+	}
+	if want.Base == got.Base {
+		return fmt.Errorf("DSL 的 bar 断言为 %s，但 View %s 的周期是 %s（周期相同但偏移不同）", want.String(), datasetID, got.String())
+	}
+	return fmt.Errorf("DSL 的 bar 断言为 %s，但 View %s 的周期是 %s", want.String(), datasetID, got.String())
+}
+
+// checkSameViewFrequency 比较两个 View 的频率（完整规范写法）；周期相同但偏移不同时给出明确说明。
+func checkSameViewFrequency(firstDatasetID, firstRaw, otherDatasetID, otherRaw string) error {
+	first, err := frequency.ParseBar(firstRaw)
+	if err != nil {
+		return fmt.Errorf("View %s 的周期 %q 无效：%w", firstDatasetID, firstRaw, err)
+	}
+	other, err := frequency.ParseBar(otherRaw)
+	if err != nil {
+		return fmt.Errorf("View %s 的周期 %q 无效：%w", otherDatasetID, otherRaw, err)
+	}
+	if first == other {
+		return nil
+	}
+	if first.Base == other.Base {
+		return fmt.Errorf("两个 View 的周期不一致：%s 是 %s，%s 是 %s（周期相同但偏移不同）", firstDatasetID, first.String(), otherDatasetID, other.String())
+	}
+	return fmt.Errorf("两个 View 的周期不一致：%s 是 %s，%s 是 %s", firstDatasetID, first.String(), otherDatasetID, other.String())
 }
 
 // ReadinessBinding 把解析结果转为就绪判定需要的部分。

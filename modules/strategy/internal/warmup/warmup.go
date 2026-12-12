@@ -222,15 +222,15 @@ func (m *Manager) finish(instanceID string, entry *job) {
 // fail 把预热任务标为失败并把实例标记为 degraded：失败原因留在实例上，需要人工修复（补数据、改配置）后重新启用。
 func (m *Manager) fail(ctx context.Context, instanceID string, entry *job, err error) {
 	m.logf("实例 %s 的策略池预热失败，不再重试：%v；原始错误：%v", instanceID, err, upstream.RawCause(err))
-	m.mu.Lock()
-	entry.status, entry.reason = StatusFailed, err.Error()
-	m.mu.Unlock()
 	if markErr := m.Store.MarkInstanceDegraded(ctx, instanceID, entry.sessionID, m.now()); markErr != nil {
 		m.logf("实例 %s 标记 degraded 失败：%v", instanceID, markErr)
 	}
 	if recordErr := m.recordFailure(ctx, instanceID, entry.sessionID, err); recordErr != nil {
 		m.logf("实例 %s 记录预热失败的原因失败：%v", instanceID, recordErr)
 	}
+	m.mu.Lock()
+	entry.status, entry.reason = StatusFailed, err.Error()
+	m.mu.Unlock()
 }
 
 // recordFailure 把预热失败写成一条 skipped(pool_warmup_failed) 结果：原因在输入摘要的说明里，实例的历史结果里能看到，

@@ -17,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/frequency"
 	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/log"
 
@@ -256,7 +257,11 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	if rt == nil || rt.resolved.Bar == "" {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
 			h.logf(ctx, "实例 %s 的绑定快照无法解析，本期丢弃：%v", instance.InstanceID, rtErr)
-			h.observe(ctx, instance, strings.ToLower(payload.GetFrequency()), time.Time{}, time.Time{}, store.StatusSkipped, upstream.SkipConfigError)
+			freqLabel := strings.TrimSpace(payload.GetFrequency())
+			if parsed, err := frequency.ParseBar(freqLabel); err == nil {
+				freqLabel = parsed.String()
+			}
+			h.observe(ctx, instance, freqLabel, time.Time{}, time.Time{}, store.StatusSkipped, upstream.SkipConfigError)
 		}
 		return nil
 	}

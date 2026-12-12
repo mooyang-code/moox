@@ -188,7 +188,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		if view.ActiveIndexID == "" {
 			return barRead{}, fmt.Errorf("View %s 没有活动索引", task.DatasetID)
 		}
-		if !strings.EqualFold(view.Frequency, resolved.Bar) {
+		if !sameBar(view.Frequency, resolved.Bar) {
 			return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("View %s 的周期已变化（%s → %s），请重新启用实例", task.DatasetID, resolved.Bar, view.Frequency)}
 		}
 		if missing := MissingColumns(view, program, resolved.LongestAge()); len(missing) > 0 {

@@ -116,14 +116,17 @@ func validateSources(s *Strategy) error {
 		if source.Bar == "" {
 			return fmt.Errorf("sources.%s 缺少 bar", source.Name)
 		}
-		bar, err := frequencypkg.Parse(source.Bar)
+		bar, err := frequencypkg.ParseBar(source.Bar)
 		if err != nil || !supportedBar(bar) {
 			return fmt.Errorf("sources.%s 的 bar %q 不受支持，可选：%s", source.Name, source.Bar, strings.Join(supportedBars(), "、"))
 		}
-		source.Bar = string(bar)
+		source.Bar = bar.String()
 		if s.Bar != "" {
-			main, _ := frequencypkg.Parse(s.Bar)
-			if bar.Duration() <= main.Duration() {
+			main, err := frequencypkg.ParseBar(s.Bar)
+			if err != nil {
+				return fmt.Errorf("bar %q 无效：%w", s.Bar, err)
+			}
+			if bar.Base.Duration() <= main.Base.Duration() {
 				return fmt.Errorf("sources.%s 的 bar %s 必须长于策略的 bar %s：附加来源只用来读更慢频率的列", source.Name, source.Bar, s.Bar)
 			}
 		}
