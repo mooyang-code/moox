@@ -35,7 +35,10 @@ func (a *MarketDataAdapter) FundingCache() *marketfetch.FundingCache {
 	if !a.SupportsFundingRates() {
 		return nil
 	}
-	swapFundingOnce.Do(func() { swapFundingCache = marketfetch.NewFundingCache(a, nil) })
+	swapFundingOnce.Do(func() {
+		swapFundingCache = marketfetch.NewFundingCache(a, nil)
+		swapFundingCache.SetMarket(marketfetch.MarketKey(a.Descriptor().ID, string(marketdata.InstrumentSwap)))
+	})
 	return swapFundingCache
 }
 

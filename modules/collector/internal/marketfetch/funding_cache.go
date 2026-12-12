@@ -2,6 +2,8 @@ package marketfetch
 
 import (
 	"context"
+	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -16,14 +18,38 @@ const (
 	fundingSlotSpan = time.Hour
 	// fundingPublishDelay：整点后约 2 分钟取上一个整点开始的这一小时（结算发生在整点，或晚 1 毫秒）。
 	fundingPublishDelay = 2 * time.Minute
-	// fundingRefreshLead：这一小时收盘前约 5 分钟再取一次覆盖，避免个别晚公布的记录被写成 0。
+	// fundingRefreshLead：这一小时收盘前约 5 分钟再取一次覆盖，并与原值比对发现晚公布更正。
 	fundingRefreshLead = 5 * time.Minute
+	// fundingSecondRecheckAge：在同一个 :55 调度里再复核 23 小时前的槽，即每个槽在 H+23h55m 复核第二次。
+	fundingSecondRecheckAge = 23 * time.Hour
+	// fundingMinRetention 是小时槽的最短保留期限，保证每个槽活过 H+23h55m 第二次复核；1d 按 24h+2h=26h 保留，不缩短。
+	fundingMinRetention = 25 * time.Hour
+	// fundingFixEpsilon 是复核比对容差：新旧结算之和差的绝对值大于该阈值才记为更正。
+	fundingFixEpsilon = 1e-12
+	// maxBufferedFundingFixes 是未注册更正回调时内部缓冲保留的更正记录上限；超出丢弃最旧记录。
+	maxBufferedFundingFixes = 1000
 	// fundingRetryBase、fundingRetryMax 是小时槽取数失败后的重试间隔（连续失败翻倍）。
 	fundingRetryBase = 5 * time.Second
 	fundingRetryMax  = time.Minute
 	// fundingFetchTimeout 是一次全市场一小时查询的时长上限（含限速排队）。
 	fundingFetchTimeout = time.Minute
 )
+
+// FundingFix 是一次资金费复核发现的更正记录：同一小时槽重取后，该合约在本小时内的结算之和与槽中原值不一致。
+type FundingFix struct {
+	// Market 是行情市场键（如 binance-swap）。
+	Market string
+	// ProviderSymbol 是交易所合约代码（大写，即缓存键，如 BTCUSDT）。
+	ProviderSymbol string
+	// Hour 是该小时槽的整点起点（UTC）。
+	Hour time.Time
+	// UpdatedAt 是本次复核取到新值的时刻（UTC）。
+	UpdatedAt time.Time
+	// OldValue 是复核前槽中原有的结算之和（原无记录时为 0）。
+	OldValue float64
+	// NewValue 是本次复核取到的新结算之和（本次无记录或为 0 时为 0）。
+	NewValue float64
+}
 
 // FundingClock 是资金费缓存使用的时钟，测试注入假时钟。
 type FundingClock interface {
@@ -41,16 +67,20 @@ func (systemFundingClock) AfterFunc(d time.Duration, f func()) func() bool {
 
 // FundingCache 是进程内按小时的全市场资金费结算缓存：键是（小时, 合约），值是这一小时内的结算之和。
 // 推送提交与实时拉取只读缓存；没就绪的小时槽异步按需补取。启用后（计划里有数据集选了 funding_rate）
-// 每个整点后约 2 分钟取一次、收盘前约 5 分钟再取一次覆盖。补采按合约直接查，不经缓存。
+// 每个整点后约 2 分钟首次取数，H+55m 重取并与原值比对，同时在同一个 :55 调度里对已就绪的 H-23h 槽
+// 做第二次复核比对，发现差异时产出 FundingFix 更正记录。补采按合约直接查，不经缓存。
 type FundingCache struct {
 	source marketdata.FundingRateSource
 	clock  FundingClock
 
 	mu       sync.Mutex
+	market   string
 	slots    map[int64]*fundingHour
 	active   bool
 	maxStep  time.Duration
 	stopTick func() bool
+	onFix    func(FundingFix)
+	fixes    []FundingFix
 }
 
 type fundingHour struct {
@@ -77,10 +107,63 @@ func NewFundingCache(source marketdata.FundingRateSource, clock FundingClock) *F
 	return &FundingCache{source: source, clock: clock, slots: map[int64]*fundingHour{}}
 }
 
-// fundingHours 返回 [start, end) 覆盖的各小时槽起点（1d 是本根覆盖的 24 个，不是“最近 24 个”）。
+// SetMarket 设置行情市场键（如 binance-swap），用于填写更正记录的 Market 字段。
+func (c *FundingCache) SetMarket(market string) {
+	c.mu.Lock()
+	c.market = strings.ToLower(strings.TrimSpace(market))
+	c.mu.Unlock()
+}
+
+// Market 返回当前配置的行情市场键。
+func (c *FundingCache) Market() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.market
+}
+
+// SetFixHandler 注册资金费更正回调：传入非空回调时，复核发现的更正直接投递给回调（不再写入内部缓冲），
+// 并按序冲刷此前暂存在内部缓冲中的更正；传入 nil 时退回内部有界缓冲模式（配合 DrainFixes 消费）。
+// 回调在释放缓存锁后调用，回调内可安全调用缓存其他方法。
+func (c *FundingCache) SetFixHandler(fn func(FundingFix)) {
+	c.mu.Lock()
+	c.onFix = fn
+	var pending []FundingFix
+	if fn != nil && len(c.fixes) > 0 {
+		pending = c.fixes
+		c.fixes = nil
+	}
+	c.mu.Unlock()
+	for _, fix := range pending {
+		fn(fix)
+	}
+}
+
+// DrainFixes 取出并清空内部暂存的更正记录（未注册回调时使用，最多保留 maxBufferedFundingFixes 条）。
+func (c *FundingCache) DrainFixes() []FundingFix {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.fixes) == 0 {
+		return nil
+	}
+	out := c.fixes
+	c.fixes = nil
+	return out
+}
+
+// fundingHours 返回起点落在 [start, end) 内的整点小时槽起点：
+// 短周期 K 线（5m、15m、30m）只在整点开始的那一根包含对应小时槽，其余根返回空切片（和为 0 且立即就绪）；
+// 1h 返回本小时 1 个槽，1d 返回本根覆盖的 24 个槽（不是“最近 24 个”），与改前逐值一致。
 func fundingHours(start, end time.Time) []time.Time {
+	start, end = start.UTC(), end.UTC()
+	if !end.After(start) {
+		return nil
+	}
+	first := start.Truncate(fundingSlotSpan)
+	if first.Before(start) {
+		first = first.Add(fundingSlotSpan)
+	}
 	var hours []time.Time
-	for hour := start.UTC().Truncate(fundingSlotSpan); hour.Before(end); hour = hour.Add(fundingSlotSpan) {
+	for hour := first; hour.Before(end); hour = hour.Add(fundingSlotSpan) {
 		hours = append(hours, hour)
 	}
 	return hours
@@ -148,7 +231,7 @@ func (c *FundingCache) Query(ctx context.Context, symbol string, start, end time
 	return c.source.FundingRates(ctx, symbol, start, end)
 }
 
-// Activate 启动整点取数；maxStep 是计划里选了 funding_rate 的最长一根（1h 或 1d）。
+// Activate 启动整点取数与复核；maxStep 是计划里选了 funding_rate 的最长一根（不足 1h 按 1h 算）。
 // 启动时，以及已启用后最长一根变长（例如原来只有 1h、又加了 1d）时，补取最长一根需要的小时槽。
 func (c *FundingCache) Activate(maxStep time.Duration) {
 	if maxStep < fundingSlotSpan {
@@ -183,7 +266,7 @@ func (c *FundingCache) Deactivate() {
 	}
 }
 
-// scheduleTick 安排下一次整点取数：每小时 H+2 分钟取 H 这一小时，H+55 分钟再取一次覆盖（调用方持有锁）。
+// scheduleTick 安排下一次整点取数：每小时 H+2 分钟取 H 这一小时，H+55 分钟再取 H 并复核已就绪的 H−23h 槽（调用方持有锁）。
 func (c *FundingCache) scheduleTick() {
 	now := c.clock.Now().UTC()
 	hour := now.Truncate(fundingSlotSpan)
@@ -206,6 +289,7 @@ func (c *FundingCache) scheduleTick() {
 		}
 		if refresh {
 			c.refresh(hour)
+			c.recheck(hour.Add(-fundingSecondRecheckAge))
 		} else {
 			c.ensure(hour)
 		}
@@ -214,9 +298,10 @@ func (c *FundingCache) scheduleTick() {
 	})
 }
 
-// prune 清理早于“最长一根再加两小时”且没人等的小时槽（调用方持有锁）。
+// prune 清理早于保留期限（max(最长一根 + 2 小时, 25 小时)）且没人等的小时槽（调用方持有锁）。
 func (c *FundingCache) prune() {
-	cutoff := c.clock.Now().UTC().Add(-c.maxStep - 2*fundingSlotSpan)
+	retention := max(c.maxStep+2*fundingSlotSpan, fundingMinRetention)
+	cutoff := c.clock.Now().UTC().Add(-retention)
 	for key, slot := range c.slots {
 		if time.Unix(key, 0).Before(cutoff) && !slot.fetching && len(slot.liveWaiters()) == 0 {
 			delete(c.slots, key)
@@ -272,6 +357,15 @@ func (c *FundingCache) refresh(hour time.Time) {
 	c.startFetch(hour, slot)
 }
 
+// recheck 对已就绪的历史小时槽再取一次以复核更正；槽不存在、未就绪或正在取数时直接跳过，不新建槽也不发请求（调用方持有锁）。
+func (c *FundingCache) recheck(hour time.Time) {
+	slot := c.slots[hour.Unix()]
+	if slot == nil || !slot.ready || slot.fetching {
+		return
+	}
+	c.startFetch(hour, slot)
+}
+
 func (c *FundingCache) startFetch(hour time.Time, slot *fundingHour) {
 	slot.fetching = true
 	go c.fetch(hour, slot)
@@ -306,7 +400,20 @@ func (c *FundingCache) fetch(hour time.Time, slot *fundingHour) {
 	}
 	sums := make(map[string]float64, len(rates))
 	for symbol, value := range marketdata.SumFundingRates(rates, hour, hour.Add(fundingSlotSpan)) {
-		sums[strings.ToUpper(symbol)] = value
+		sums[strings.ToUpper(strings.TrimSpace(symbol))] += value
+	}
+	updatedAt := c.clock.Now().UTC()
+	market := c.market
+	var fixes []FundingFix
+	var handler func(FundingFix)
+	if slot.ready && c.active {
+		fixes = diffFundingRates(market, hour.UTC(), updatedAt, slot.rates, sums)
+		if len(fixes) > 0 {
+			handler = c.onFix
+			if handler == nil {
+				c.bufferFixesLocked(roundCtx, fixes)
+			}
+		}
 	}
 	slot.rates, slot.ready, slot.failures = sums, true, 0
 	var notify []func()
@@ -318,7 +425,63 @@ func (c *FundingCache) fetch(hour time.Time, slot *fundingHour) {
 	}
 	slot.waiters = nil
 	c.mu.Unlock()
+	if len(fixes) > 0 {
+		log.InfoContextf(roundCtx, "资金费率复核发现更正 market=%s hour=%s count=%d", market, hour.UTC().Format(time.RFC3339), len(fixes))
+		if handler != nil {
+			for _, fix := range fixes {
+				handler(fix)
+			}
+		}
+	}
 	for _, f := range notify {
 		f()
+	}
+}
+
+// diffFundingRates 逐合约比对同一小时槽的新旧结算之和（取两边并集），差值绝对值超过 fundingFixEpsilon 记为更正。
+func diffFundingRates(market string, hour, updatedAt time.Time, oldRates, newRates map[string]float64) []FundingFix {
+	var fixes []FundingFix
+	for symbol, newVal := range newRates {
+		oldVal := oldRates[symbol]
+		if math.Abs(newVal-oldVal) > fundingFixEpsilon {
+			fixes = append(fixes, FundingFix{
+				Market:         market,
+				ProviderSymbol: symbol,
+				Hour:           hour,
+				UpdatedAt:      updatedAt,
+				OldValue:       oldVal,
+				NewValue:       newVal,
+			})
+		}
+	}
+	for symbol, oldVal := range oldRates {
+		if _, exists := newRates[symbol]; exists {
+			continue
+		}
+		if math.Abs(oldVal) > fundingFixEpsilon {
+			fixes = append(fixes, FundingFix{
+				Market:         market,
+				ProviderSymbol: symbol,
+				Hour:           hour,
+				UpdatedAt:      updatedAt,
+				OldValue:       oldVal,
+				NewValue:       0,
+			})
+		}
+	}
+	sort.Slice(fixes, func(i, j int) bool {
+		return fixes[i].ProviderSymbol < fixes[j].ProviderSymbol
+	})
+	return fixes
+}
+
+// bufferFixesLocked 把更正记录写入内部有界缓冲；超过上限时丢弃最旧记录并告警（调用方持有锁）。
+func (c *FundingCache) bufferFixesLocked(ctx context.Context, fixes []FundingFix) {
+	c.fixes = append(c.fixes, fixes...)
+	if overflow := len(c.fixes) - maxBufferedFundingFixes; overflow > 0 {
+		copy(c.fixes, c.fixes[overflow:])
+		clear(c.fixes[maxBufferedFundingFixes:])
+		c.fixes = c.fixes[:maxBufferedFundingFixes]
+		log.WarnContextf(ctx, "资金费率更正缓存超出上限 %d，已丢弃最旧的 %d 条 market=%s", maxBufferedFundingFixes, overflow, c.market)
 	}
 }
