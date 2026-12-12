@@ -367,3 +367,51 @@ func TestUpsertDatasetRollsBackDatasetUpdateWhenColumnUpdateFails(t *testing.T) 
 			after.GetName(), after.GetRevision(), "Original", created.GetRevision())
 	}
 }
+
+// 偏移频率数据集（如 1h@15m、4h@2h）允许创建与按频率查询，且创建后不可改；非规范或非法偏移写法被拒绝。
+func TestTimeSeriesDatasetAcceptsCanonicalOffsetBarAndRejectsInvalid(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+	seedDatasetParents(t, ctx, store)
+
+	for _, tc := range []struct {
+		id, freq string
+	}{
+		{"kline_1h_15m", "1h@15m"},
+		{"kline_4h_2h", "4h@2h"},
+		{"kline_4h_90m", "4h@90m"},
+	} {
+		created, err := store.CreateDataset(ctx, &pb.Dataset{
+			SpaceId: "space", DatasetId: tc.id, Name: tc.id,
+			DataKind: pb.DataKind_DATA_KIND_TIME_SERIES, Frequency: tc.freq, Alignment: "epoch_utc",
+		})
+		if err != nil {
+			t.Fatalf("CreateDataset(%q) failed: %v", tc.freq, err)
+		}
+		if created.GetFrequency() != tc.freq {
+			t.Fatalf("created frequency = %q, want %q", created.GetFrequency(), tc.freq)
+		}
+		listed, _, err := store.ListDatasets(ctx, DatasetQuery{SpaceID: "space", Freq: tc.freq})
+		if err != nil || len(listed) != 1 || listed[0].GetDatasetId() != tc.id {
+			t.Fatalf("ListDatasets(freq=%q) = %v, %v", tc.freq, listed, err)
+		}
+	}
+
+	// 偏移频率不可修改。
+	if _, err := store.UpdateDataset(ctx, &pb.Dataset{
+		SpaceId: "space", DatasetId: "kline_1h_15m", Name: "kline_1h_15m", Frequency: "1h",
+	}); retinfo.Code(err) != pb.ErrorCode_INVALID_PARAM || !strings.Contains(err.Error(), "frequency is immutable") {
+		t.Fatalf("freq change error = %v, want immutable INVALID_PARAM", err)
+	}
+
+	// 非规范或非法偏移写法被拒绝。
+	for _, bad := range []string{"1H@15m", "1h@0m", "1h@60m", "4h@120m", "1d@16h", "1w@1h", "30s@10s", "1h@05m"} {
+		_, err := store.CreateDataset(ctx, &pb.Dataset{
+			SpaceId: "space", DatasetId: "bad_" + strings.ReplaceAll(bad, "@", "_"), Name: "Bad " + bad,
+			DataKind: pb.DataKind_DATA_KIND_TIME_SERIES, Frequency: bad,
+		})
+		if err == nil || retinfo.Code(err) != pb.ErrorCode_INVALID_PARAM || !strings.Contains(err.Error(), "time_series dataset frequency must be one of") {
+			t.Fatalf("CreateDataset(%q) error = %v (code=%v), want canonical rejection", bad, err, retinfo.Code(err))
+		}
+	}
+}

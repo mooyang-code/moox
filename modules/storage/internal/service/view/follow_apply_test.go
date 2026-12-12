@@ -76,6 +76,27 @@ func TestPlanFollowReads(t *testing.T) {
 		require.Len(t, reads, 1)
 		require.Equal(t, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), reads[0].end, "月线按日历加一个月")
 	})
+
+	t.Run("偏移频率按基础周期步进并合并相接范围与截断 max_age", func(t *testing.T) {
+		view := timeSeriesSpec("crypto", "k_offset", "1h@15m")
+		bar0 := maxAgeNow.Add(-3 * time.Hour).Truncate(time.Hour).Add(15 * time.Minute)
+		bar1 := bar0.Add(time.Hour)
+		require.Equal(t, bar0.Add(time.Hour), followRangeEnd("1h@15m", bar0), "1h@15m 的结束时间应加 1h 而非 1ns")
+
+		// crypto 1h 推导的 View max_age 为 417 天（10008h），早于 cutoff 的旧偏移变更同样被截断。
+		cutoff := maxAgeNow.Add(-10008 * time.Hour)
+		reads := svc.planFollowReads(view, []*pb.DatasetChange{
+			{Sequence: 1, Ranges: []*pb.DatasetChangeRange{
+				changeRange("A", "1h@15m", bar0, bar0),
+				changeRange("OLD", "1h@15m", cutoff.Add(-48*time.Hour), cutoff.Add(-24*time.Hour)),
+			}},
+			{Sequence: 2, Ranges: []*pb.DatasetChangeRange{changeRange("A", "1h@15m", bar1, bar1)}},
+		})
+		require.Len(t, reads, 1, "过期范围被截断，A 的相邻两根 1h@15m 合并为一次回读")
+		require.Equal(t, []string{"A"}, reads[0].subjects)
+		require.Equal(t, bar0, reads[0].start)
+		require.Equal(t, bar1.Add(time.Hour), reads[0].end)
+	})
 }
 
 // readyPublisherFake 记下每次发布的就绪事件。
