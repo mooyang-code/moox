@@ -11,10 +11,10 @@ import (
 )
 
 // FundingFieldSpecs 是有资金费率能力的行情源作为附加字段来源提供的字段：每根写结算时刻落在 [开始, 收盘) 内的费率之和。
-// 只支持 1h、1d：1m～30m 收盘时结算记录可能还没公布；1w、1M 推送不支持，一次要取的数据也太多。
+// 支持 5m、15m、30m、1h、1d：1m 收盘时（整点后 1 分钟）结算记录多半还没进缓存；1w、1M 推送不支持，一次要取的数据也太多。
 // fill=zero：没有结算的根写的是 0，因子引擎读列时没有这个属性就沿用上一根，会重复计费。
 func FundingFieldSpecs() []marketdata.FieldSpec {
-	return []marketdata.FieldSpec{{ID: domain.FieldFundingRate, Name: "资金费率", Group: marketdata.GroupDerivatives, Type: marketdata.FieldTypeDouble, Fill: "zero", Frequencies: []string{"1h", "1d"}}}
+	return []marketdata.FieldSpec{{ID: domain.FieldFundingRate, Name: "资金费率", Group: marketdata.GroupDerivatives, Type: marketdata.FieldTypeDouble, Fill: "zero", Frequencies: []string{"5m", "15m", "30m", "1h", "1d"}}}
 }
 
 // FetchFields 返回 [Start, End) 内每根 K 线的资金费率之和（本根没有结算为 0）。

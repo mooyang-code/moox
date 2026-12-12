@@ -93,6 +93,9 @@ func TestFundingRatesOnlySwapSupportsIt(t *testing.T) {
 	require.True(t, swap.SupportsFundingRates())
 	require.Len(t, swap.FieldSpecs(), 1)
 	require.Equal(t, "funding_rate", swap.FieldSpecs()[0].ID)
+	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, swap.FieldSpecs()[0].Frequencies)
+	require.NotNil(t, swap.FundingCache())
+	require.Equal(t, "binance-swap", swap.FundingCache().Market())
 }
 
 // 带 symbol：区间左闭右开，晚 1 毫秒的结算算在这一小时；endTime 发给接口时减 1 毫秒。
