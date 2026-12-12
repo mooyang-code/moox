@@ -80,6 +80,34 @@ func TestCreateTaskAcceptsStockCN5m(t *testing.T) {
 	set.TaskID, set.Name, set.Freq = "ftask_prices_4h", "四小时", "4h"
 	_, err = NewService(openCatalogStore(t), meta).CreateTask(context.Background(), set)
 	require.ErrorIs(t, err, periodclock.ErrUnsupportedFrequency)
+
+	// 交易时段市场（A 股）拒绝带分钟偏移的频率。
+	set.TaskID, set.Name, set.Freq = "ftask_prices_off", "偏移测试", "1h@15m"
+	_, err = NewService(openCatalogStore(t), meta).CreateTask(context.Background(), set)
+	require.ErrorIs(t, err, periodclock.ErrUnsupportedFrequency)
+	require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
+}
+
+// crypto 空间可以创建带分钟偏移的因子任务，任务与结果数据集均保留完整频率写法 1h@15m。
+func TestCreateTaskAcceptsCryptoOffsetFrequency(t *testing.T) {
+	db := openCatalogStore(t)
+	meta := newMetadataFake()
+	source := meta.datasets[resultKey("crypto", "dataset_prices")]
+	source.DatasetID, source.Freq = "dataset_prices_off", "1h@15m"
+	meta.datasets[resultKey("crypto", "dataset_prices_off")] = source
+	meta.sourceColumnsByDataset["dataset_prices_off"] = meta.sourceColumns
+
+	set := newTask()
+	set.TaskID = "ftask_prices_off"
+	set.Name = "偏移因子"
+	set.SourceDatasetID = "dataset_prices_off"
+	set.Freq = "1h@15m"
+	set.ResultDatasetID = ""
+
+	created, err := NewService(db, meta).CreateTask(context.Background(), set)
+	require.NoError(t, err)
+	require.Equal(t, "1h@15m", created.Freq)
+	require.Equal(t, "1h@15m", meta.createdSpec.Frequency)
 }
 
 func TestCreateTaskRetryResumesFromPending(t *testing.T) {

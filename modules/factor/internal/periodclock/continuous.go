@@ -8,16 +8,17 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 )
 
-// Continuous 是锚定 Unix 纪元的定长周期，用于 7×24 市场的真实时间，也用于引擎内部所有空间的轴上时间。
-// 它的轴换算都是恒等的。
+// Continuous 是锚定 Unix 纪元的零偏移定长周期时钟，用于无偏移 7×24 市场的真实时间，
+// 也用于引擎内部所有空间（含交易时段市场与带偏移频率）的轴上时间。
+// Duration 取基础周期；带偏移频率的真实时间与轴上时间换算走 Axis。
 type Continuous struct{}
 
 func (Continuous) Duration(freq string) (time.Duration, error) {
-	duration, err := domain.ParseFrequency(freq)
+	bar, err := domain.ParseFrequency(freq)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %q: %v", ErrUnsupportedFrequency, freq, err)
 	}
-	return duration, nil
+	return bar.Base.Duration(), nil
 }
 
 func (c Continuous) Align(t time.Time, freq string) (time.Time, error) {

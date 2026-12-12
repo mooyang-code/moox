@@ -468,21 +468,26 @@ func parseTime(raw string) (time.Time, error) {
 }
 
 // parseEvalFrequency 与因子模块（modules/factor/internal/domain.ParseFrequency）一致：
-// 接受 1m～1d 内的规范频率（如 1m、2m、5m、15m、30m、45m、1h、2h、4h、1d）。
-func parseEvalFrequency(raw string) (time.Duration, error) {
+// 接受 1m～1d 内的规范频率（如 1m、2m、5m、15m、30m、45m、1h、2h、4h、1d 以及日内分钟偏移如 1h@15m、4h@2h）。
+func parseEvalFrequency(raw string) (frequency.Bar, error) {
 	value := strings.TrimSpace(raw)
-	if !frequency.IsCanonical(value) {
-		return 0, fmt.Errorf("--freq 只支持 1m～1d 内的规范频率（整除一天的 <N>m/<N>h 或 1d，例如 1m、5m、15m、30m、45m、1h、4h、1d），得到 %q", raw)
+	if !frequency.IsCanonicalBar(value) {
+		return frequency.Bar{}, fmt.Errorf("--freq 只支持 1m～1d 内的规范频率（整除一天的 <N>m/<N>h、1d 或日内偏移 <周期>@<偏移>，例如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d），得到 %q", raw)
 	}
-	duration := frequency.Frequency(value).Duration()
+	bar, err := frequency.ParseBar(value)
+	if err != nil {
+		return frequency.Bar{}, fmt.Errorf("--freq 只支持 1m～1d 内的规范频率（整除一天的 <N>m/<N>h、1d 或日内偏移 <周期>@<偏移>），得到 %q", raw)
+	}
+	duration := bar.Base.Duration()
 	if duration < time.Minute || duration > 24*time.Hour {
-		return 0, fmt.Errorf("--freq 只支持 1m～1d 内的规范频率（整除一天的 <N>m/<N>h 或 1d），得到 %q", raw)
+		return frequency.Bar{}, fmt.Errorf("--freq 只支持 1m～1d 内的规范频率（整除一天的 <N>m/<N>h、1d 或日内偏移 <周期>@<偏移>），得到 %q", raw)
 	}
-	return duration, nil
+	return bar, nil
 }
 
-// grid 返回从最早到最晚按 freq 等距的时间网格（与连续市场引擎一致）：缺失的 K 线在网格上读作 NaN。
-func grid(rows []csvRow, freq time.Duration) ([]time.Time, error) {
+// grid 返回从最早到最晚按 bar 等距的时间网格（与连续市场引擎一致）：缺失的 K 线在网格上读作 NaN。
+// 生成网格前校验首行时间是否对齐到 bar（含分钟偏移，例如 1h@15m 首行必须落在 xx:15）。
+func grid(rows []csvRow, bar frequency.Bar) ([]time.Time, error) {
 	first, last := rows[0].time, rows[0].time
 	for _, row := range rows {
 		if row.time.Before(first) {
@@ -492,6 +497,10 @@ func grid(rows []csvRow, freq time.Duration) ([]time.Time, error) {
 			last = row.time
 		}
 	}
+	if !bar.Aligned(first) {
+		return nil, fmt.Errorf("首行时刻 %s 未按频率 %s 对齐", first.Format(time.RFC3339Nano), bar)
+	}
+	freq := bar.Base.Duration()
 	if count := last.Sub(first)/freq + 1; count > 10_000_000 {
 		return nil, errors.New("网格超过一千万个时刻，请缩小数据范围")
 	}
@@ -579,7 +588,7 @@ func RunEvalArgs(args []string, out io.Writer) error {
 	library := fs.String("library", "", "YAML 因子库文件")
 	input := fs.String("input", "", "K 线 CSV（data_time、可选 subject_id 与 series_tag、各输入列）")
 	output := fs.String("output", "", "输出 CSV（默认标准输出）")
-	freqText := fs.String("freq", "", "源数据频率（1m～1d 规范周期，如 1m、5m、15m、30m、45m、1h、4h、1d，必填）")
+	freqText := fs.String("freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d，必填）")
 	workers := fs.Int("workers", 4, "并行度")
 	observedGrid := fs.Bool("observed-grid", false, "按输入 CSV 实际出现的交易时刻建网格（适用于含周末/休市跳空的股票序列）")
 	var ids, paramFlags listFlag
@@ -607,7 +616,7 @@ func RunEval(opts EvalOptions, out io.Writer) error {
 	if opts.Workers <= 0 {
 		opts.Workers = 4
 	}
-	freq, err := parseEvalFrequency(opts.Freq)
+	bar, err := parseEvalFrequency(opts.Freq)
 	if err != nil {
 		return err
 	}
@@ -654,7 +663,7 @@ func RunEval(opts EvalOptions, out io.Writer) error {
 	if opts.ObservedGrid {
 		times = observedTimes(rows)
 	} else {
-		times, err = grid(rows, freq)
+		times, err = grid(rows, bar)
 		if err != nil {
 			return err
 		}

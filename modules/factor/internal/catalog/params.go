@@ -168,16 +168,12 @@ func (s *Service) checkPeriod(task domain.FactorTask, period time.Time) error {
 	if period.IsZero() {
 		return errors.New("period_time 不能为空")
 	}
-	clock, err := periodclock.ForSpace(task.SpaceID)
+	axis, err := periodclock.AxisFor(task.SpaceID, task.Freq)
 	if err != nil {
 		return err
 	}
-	aligned, err := clock.Align(period.UTC(), task.Freq)
-	if err != nil {
+	if _, err := axis.ToAxis(period.UTC()); err != nil {
 		return err
-	}
-	if !aligned.Equal(period.UTC()) {
-		return fmt.Errorf("period_time %s 不在 %s 的周期网格上", period.UTC().Format(time.RFC3339), task.Freq)
 	}
 	return nil
 }

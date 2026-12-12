@@ -173,6 +173,24 @@ params_expected=$'data_time,subject_id,series_tag,__params,close_time\n2026-10-1
 python3 "${CHECK}" synthetic --subjects 1 --bars 10 --freq 45m --output "${TMP}/bars45.csv"
 [[ "$(wc -l < "${TMP}/bars45.csv" | tr -d ' ')" == 11 ]] || fail "45m 规范频率应被支持"
 
+# 回归 3b：分钟偏移规范频率（1h@15m、4h@2h）全链路支持；非法偏移与未对齐 --start 拒绝
+python3 "${CHECK}" synthetic --subjects 2 --bars 30 --freq 1h@15m --output "${TMP}/bars_off.csv"
+[[ "$(wc -l < "${TMP}/bars_off.csv" | tr -d ' ')" == 61 ]] || fail "1h@15m 合成数据应为 2×30 行加表头"
+head -n 2 "${TMP}/bars_off.csv" | grep -q '2026-10-01T00:15:00Z' || fail "1h@15m 合成数据首行应自动对齐到 00:15"
+"${FX}" eval --library "${TMP}/lib.yaml" --factor-id bias --input "${TMP}/bars_off.csv" --freq 1h@15m --output "${TMP}/off_a.csv"
+"${FX}" eval --library "${REPO_ROOT}/modules/factor/factors/xbx.yaml" --factor-id bias --input "${TMP}/bars_off.csv" --freq 1h@15m --output "${TMP}/off_b.csv"
+python3 "${CHECK}" compare --expected "${TMP}/off_b.csv" --actual "${TMP}/off_a.csv" --freq 1h@15m --lookback 20 >/dev/null || fail "1h@15m 相同写法比较应当通过"
+python3 "${CHECK}" synthetic --subjects 1 --bars 5 --freq 4h@2h --start 2026-10-01T06:00:00Z --output "${TMP}/bars_4h2h.csv"
+head -n 2 "${TMP}/bars_4h2h.csv" | grep -q '2026-10-01T06:00:00Z' || fail "4h@2h 显式对齐起点应保留 06:00"
+for bad_freq in "1h@0m" "4h@120m" "1h@60m" "1d@1h" "1H@15m"; do
+  if python3 "${CHECK}" synthetic --subjects 1 --bars 2 --freq "${bad_freq}" --output "${TMP}/bad.csv" 2>/dev/null; then
+    fail "非法或非规范偏移频率 ${bad_freq} 必须被拒绝"
+  fi
+done
+if python3 "${CHECK}" synthetic --subjects 1 --bars 2 --freq 1h@15m --start 2026-10-01T07:00:00Z --output "${TMP}/bad_start.csv" 2>/dev/null; then
+  fail "1h@15m 搭配未对齐起点 07:00 必须被拒绝"
+fi
+
 cat > "${TMP}/prod_exp.csv" <<'EOF'
 data_time,subject_id,series_tag,f1
 2026-10-01T00:05:00Z,S0,t,10.0
