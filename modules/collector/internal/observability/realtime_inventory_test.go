@@ -118,6 +118,28 @@ func TestRealtimeInventoryAcceptsResampleTargetWithoutFrequencySuffix(t *testing
 	}, registry.items)
 }
 
+func TestRealtimeInventorySupportsOffsetResampleTargetFrequency(t *testing.T) {
+	tasks := []domain.CollectionTask{
+		{
+			SpaceID: "crypto", TaskID: "rs-offset-1", DataType: "kline_resample",
+			CollectParams:   `{"source_dataset_id":"dataset_src","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1H@15m"}`,
+			ResultDatasetID: "dataset_rs_offset", Enabled: true, PrepareState: domain.PrepareStateReady,
+		},
+		{
+			SpaceID: "crypto", TaskID: "rs-offset-2", DataType: "kline_resample",
+			CollectParams:   `{"source_dataset_id":"dataset_src","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1h@15m"}`,
+			ResultDatasetID: "dataset_rs_offset", Enabled: true, PrepareState: domain.PrepareStateReady,
+		},
+	}
+	registry := &registryStub{}
+	inventory := NewRealtimeInventory(&ruleSourceStub{rules: tasks}, registry)
+
+	require.NoError(t, inventory.Refresh(context.Background()))
+	require.Equal(t, []report.DatasetExpectation{
+		{Key: report.DatasetKey{SpaceID: "crypto", DatasetID: "dataset_rs_offset", Freq: "1h@15m"}, Interval: time.Hour},
+	}, registry.items)
+}
+
 // 收盘后启用 A 股任务：定时采集路径在 Storage 第一次提交前没有运行记录，登记时记一次“空”运行，Monitor 不会整夜判“尚未上报”；
 // 已登记的不重复记，移出后重新进入、进程重启后重新登记都会再记一次。
 func TestRealtimeInventoryRecordsAnEmptyRunWhenADatasetIsFirstRegistered(t *testing.T) {

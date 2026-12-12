@@ -56,7 +56,7 @@ func init() {
 				timeFlag("from", "from", "起始时间（含），RFC3339 或 UTC 日期", true), timeFlag("to", "to", "结束时间（不含），RFC3339 或 UTC 日期", true),
 				boolFlag("force", "force", "不检查缺口，范围内应有的 K 线全部重拉"), avoidFlag()}},
 		rpcSpec{Path: []string{"collector", "kline", "backfill-list"}, Short: "列出空间最近的 K 线补采作业", Service: collectMgr, Method: "ListKlineBackfills", SpaceField: "space_id", Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("source", "source", "按来源筛选：manual、auto、seed、close_refetch 或 catchup"),
+			Flags: []rpcFlag{strFlag("source", "source", "按来源筛选：manual、auto、seed、close_refetch、catchup 或 funding_fix（资金费更正）"),
 				boolFlag("attention", "attention", "只看未结束或有失败的作业"), strFlag("dataset-id", "dataset_id", "只看涉及该数据集的作业")}},
 		rpcSpec{Path: []string{"collector", "kline", "backfill-status"}, Short: "查看单个 K 线补采作业的进度与失败分块", Service: collectMgr, Method: "GetKlineBackfill", SpaceField: "space_id",
 			Flags: []rpcFlag{reqFlag("job-id", "job_id", "补采作业 ID")}},
@@ -68,7 +68,7 @@ func init() {
 			Flags: []rpcFlag{reqFlag("dataset-id", "dataset_id", "数据集 ID"), reqFlag("frequency", "frequency", "频率，如 1m")}},
 
 		rpcSpec{Path: []string{"collector", "resample", "preview"}, Short: "预览合成的源任务与目标频率是否可行", Service: collectMgr, Method: "PreviewKlineResampleSource", SpaceField: "space_id",
-			Flags: []rpcFlag{reqFlag("source-task-id", "source_task_id", "源采集任务 ID"), reqFlag("target-frequency", "target_frequency", "目标频率，如 5m")}},
+			Flags: []rpcFlag{reqFlag("source-task-id", "source_task_id", "源采集任务 ID"), reqFlag("target-frequency", "target_frequency", "目标频率，如 5m、1h@15m、4h@2h（24 小时连续市场日内周期支持 @<偏移>；示例：collector resample preview --target-frequency 1h@15m，建任务用 collector task create --source-task-id ... --frequency 1h@15m）")}},
 		rpcSpec{Path: []string{"collector", "resample", "backfill"}, Short: "提交历史合成作业：把时间范围内的目标 K 线按源数据重新合成", Service: collectMgr, Method: "SubmitKlineResampleJob", SpaceField: "space_id", AutoIDs: []string{"request_id"},
 			Flags: []rpcFlag{reqFlag("task-id", "task_id", "合成任务 ID"),
 				timeFlag("from", "start", "起始时间（含），RFC3339 或 UTC 日期", true), timeFlag("to", "end", "结束时间（不含），RFC3339 或 UTC 日期", true),

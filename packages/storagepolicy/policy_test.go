@@ -365,3 +365,117 @@ func TestViewMaxAgeValidationAndRoundTrip(t *testing.T) {
 		t.Fatalf("round trip lost view.max_age overrides: %+v", parsed.View.MaxAge)
 	}
 }
+
+// 偏移频率查询（保留期、View 上限、barsWithin、RetentionBars、MinRetentionFor、sortedKeys）按基础周期计算；
+// 配置键不允许写 "@"（保留期与 View 上限统一按基础周期配置）。
+func TestOffsetBarFrequencyResolutionAndConfigRejection(t *testing.T) {
+	policy := Default()
+	policy.Retention.Defaults = copyMap(policy.Retention.Defaults)
+	policy.Retention.Spaces = map[string]map[string]string{
+		"crypto":  {"1h": "500d", "30m": "120d"},
+		"stockcn": {"1h": "600d"},
+	}
+
+	// 保留期解析：1h@15m 按 1h 走空间覆盖；4h@2h 按 4h 走默认；45m@15m 回落到 30m（空间覆盖优先）；2h@30m 回落到 1h。
+	for _, tc := range []struct {
+		space, freq, want, source string
+	}{
+		{"crypto", "1h@15m", "12000h", SourceSpace},
+		{"newspace", "1h@15m", "10080h", SourceDefault},
+		{"crypto", "4h@2h", "40800h", SourceDefault},
+		{"crypto", "45m@15m", "2880h", SourceSpace},
+		{"crypto", "2h@30m", "12000h", SourceSpace},
+	} {
+		got, source, err := policy.Retention.Resolve(tc.space, tc.freq)
+		if err != nil || got.String() != tc.want || source != tc.source {
+			t.Errorf("Retention.Resolve(%s, %s) = %s/%s, %v; want %s/%s", tc.space, tc.freq, got, source, err, tc.want, tc.source)
+		}
+	}
+	// 非标准基础周期若在配置中显式存在，偏移写法优先命中基础周期而非回落标准档。
+	exact := Default().Retention
+	exact.Defaults = copyMap(exact.Defaults)
+	exact.Defaults["45m"] = "99h"
+	if got, source, err := exact.Resolve("crypto", "45m@15m"); err != nil || got.String() != "99h" || source != SourceDefault {
+		t.Fatalf("Resolve(crypto, 45m@15m) with exact 45m = %s/%s, %v; want 99h/%s", got, source, err, SourceDefault)
+	}
+	if fb, ok := fallbackStandard("45m@15m"); !ok || fb != "30m" {
+		t.Fatalf("fallbackStandard(45m@15m) = %q, %v; want 30m, true", fb, ok)
+	}
+	if fb, ok := fallbackStandard("1h@15m"); ok || fb != "" {
+		t.Fatalf("fallbackStandard(1h@15m) = %q, %v; want empty, false", fb, ok)
+	}
+
+	// barsWithin、RetentionBars、MinRetentionFor 对 1h@15m 按 1h 计算（不退化成 31 天）。
+	if got := barsWithin(Period{Duration: 420 * 24 * time.Hour}, "1h@15m"); got != 420*24 {
+		t.Fatalf("barsWithin(420d, 1h@15m) = %v, want %v", got, 420*24)
+	}
+	if got := barsWithin(Period{Duration: 420 * 24 * time.Hour}, "1h@60m"); got != 0 {
+		t.Fatalf("barsWithin invalid freq = %v, want 0", got)
+	}
+	bars, forever, err := policy.RetentionBars("crypto", "1h@15m")
+	if err != nil || forever || bars != 500*24 {
+		t.Fatalf("RetentionBars(crypto, 1h@15m) = %v/%v, %v; want %v/false", bars, forever, err, 500*24)
+	}
+	if got, want := MinRetentionFor("1h@15m", 5000), MinRetentionFor("1h", 5000); got != want || got.Duration != 5000*time.Hour {
+		t.Fatalf("MinRetentionFor(1h@15m, 5000) = %v, want %v", got, want)
+	}
+
+	// DeriveViewMaxAge 与 ResolveViewMaxAge 对 1h@15m 按 1h 推导/查表。
+	derivedOffset, err := DeriveViewMaxAge(DefaultViewBars, "1h@15m")
+	derivedBase, baseErr := DeriveViewMaxAge(DefaultViewBars, "1h")
+	if err != nil || baseErr != nil || derivedOffset != derivedBase || derivedOffset.String() != "10008h" {
+		t.Fatalf("DeriveViewMaxAge(1h@15m) = %v (%v), 1h = %v (%v)", derivedOffset, err, derivedBase, baseErr)
+	}
+	if got, source, err := policy.ResolveViewMaxAge("crypto", "1h@15m"); err != nil || got.String() != "10008h" || source != SourceDerived {
+		t.Fatalf("ResolveViewMaxAge(crypto, 1h@15m) = %s/%s, %v; want 10008h/%s", got, source, err, SourceDerived)
+	}
+	policy.View.MaxAge.Defaults = map[string]string{"1h": "200d"}
+	if got, source, err := policy.ResolveViewMaxAge("crypto", "1h@15m"); err != nil || got.String() != "4800h" || source != SourceDefault {
+		t.Fatalf("ResolveViewMaxAge default override(crypto, 1h@15m) = %s/%s, %v; want 4800h/%s", got, source, err, SourceDefault)
+	}
+	policy.View.MaxAge.Spaces = map[string]map[string]string{"crypto": {"1h": "180d"}}
+	if got, source, err := policy.ResolveViewMaxAge("crypto", "1h@15m"); err != nil || got.String() != "4320h" || source != SourceSpace {
+		t.Fatalf("ResolveViewMaxAge space override(crypto, 1h@15m) = %s/%s, %v; want 4320h/%s", got, source, err, SourceSpace)
+	}
+
+	// 非规范或非法偏移写法在所有查询入口均被拒绝。
+	for _, bad := range []string{"1H@15m", "1h@0m", "1h@60m", "4h@120m", "1d@16h", "30s@10s"} {
+		if _, _, err := policy.Retention.Resolve("crypto", bad); err == nil {
+			t.Errorf("Retention.Resolve(%q) succeeded; want error", bad)
+		}
+		if _, err := DeriveViewMaxAge(DefaultViewBars, bad); err == nil {
+			t.Errorf("DeriveViewMaxAge(%q) succeeded; want error", bad)
+		}
+		if _, _, err := policy.ResolveViewMaxAge("crypto", bad); err == nil {
+			t.Errorf("ResolveViewMaxAge(%q) succeeded; want error", bad)
+		}
+		if _, _, err := policy.RetentionBars("crypto", bad); err == nil {
+			t.Errorf("RetentionBars(%q) succeeded; want error", bad)
+		}
+	}
+
+	// sortedKeys 对带偏移键按基础周期排序。
+	gotOrder := sortedKeys(map[string]string{"4h@2h": "1", "30m": "1", "1h@15m": "1", "1h": "1"})
+	wantOrder := []string{"30m", "1h", "1h@15m", "4h@2h"}
+	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("sortedKeys = %v, want %v", gotOrder, wantOrder)
+	}
+
+	// 配置键不允许写 "@"（retention 与 view.max_age 的 defaults 和 spaces 全部拒绝）。
+	rejectConfig := func(name string, edit func(*Policy)) {
+		t.Helper()
+		p := Default()
+		p.Retention.Defaults = copyMap(p.Retention.Defaults)
+		edit(&p)
+		if err := p.Validate(); err == nil {
+			t.Errorf("%s: Validate() accepted offset config key", name)
+		}
+		if _, err := Parse(mustMarshal(t, p)); err == nil {
+			t.Errorf("%s: Parse() accepted offset config key", name)
+		}
+	}
+	rejectConfig("retention.defaults", func(p *Policy) { p.Retention.Defaults["1h@15m"] = "420d" })
+	rejectConfig("retention.spaces", func(p *Policy) { p.Retention.Spaces = map[string]map[string]string{"crypto": {"1h@15m": "420d"}} })
+	rejectConfig("view.max_age.defaults", func(p *Policy) { p.View.MaxAge.Defaults = map[string]string{"1h@15m": "420d"} })
+	rejectConfig("view.max_age.spaces", func(p *Policy) { p.View.MaxAge.Spaces = map[string]map[string]string{"crypto": {"1h@15m": "420d"}} })
+}

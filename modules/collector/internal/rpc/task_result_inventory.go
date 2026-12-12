@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/packages/barclock"
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -160,10 +161,24 @@ func (s *Service) taskResultInventoryEntry(ctx context.Context, task domain.Coll
 	if frequency == "" {
 		return nil, fmt.Errorf("task result frequency is required")
 	}
+	parsedBar, err := frequencypkg.ParseBar(frequency)
+	if err != nil {
+		return nil, fmt.Errorf("parse task result frequency %q: %w", frequency, err)
+	}
+	frequency = parsedBar.String()
 	marketID := strings.TrimSpace(task.SpaceID)
 	calendarID, timezone, sessions, err := s.taskResultCalendar(ctx, task, params, marketID)
 	if err != nil {
 		return nil, err
+	}
+	if parsedBar.Offset != 0 {
+		alignment := barclock.AlignmentEpochUTC
+		if calendarID != "" {
+			alignment = barclock.AlignmentSession
+		}
+		if _, err := barclock.ClockForBar(alignment, calendarID, parsedBar); err != nil {
+			return nil, err
+		}
 	}
 	latenessSeconds, err := allowedLatenessSeconds(task.DataType, params, task.SpaceID)
 	if err != nil {
@@ -198,6 +213,11 @@ func (s *Service) taskResultInventoryEntry(ctx context.Context, task domain.Coll
 	entry.ViewLastDataTime = strings.TrimSpace(inspection.LastDataTime)
 	if strings.EqualFold(task.DataType, "kline_resample") && inspection.Dataset != nil {
 		if dsMarket, dsErr := barclock.MarketForDataset(inspection.Dataset.GetAlignment(), inspection.Dataset.GetAttributes()["calendar"]); dsErr == nil {
+			if parsedBar.Offset != 0 {
+				if _, clockErr := barclock.ClockForBar(dsMarket.Alignment, dsMarket.CalendarID, parsedBar); clockErr != nil {
+					return nil, clockErr
+				}
+			}
 			entry.CalendarId, entry.Timezone, entry.Sessions = marketCalendarTuple(dsMarket)
 		}
 	}

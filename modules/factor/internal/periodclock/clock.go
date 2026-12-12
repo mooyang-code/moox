@@ -1,8 +1,12 @@
 // Package periodclock 提供因子任务的周期计算，以及真实时间与交易序号时间轴之间的换算。
 //
-// 交易序号时间轴：轴上时间 = 纪元 + barclock 交易序号 × 周期。在轴上，有交易时段的市场（A 股）的 K 线排成一条没有休市的
-// 连续序列，引擎内部（本地存储、窗口、填充、长缺口、连续水位、跳过账本）全部按轴上时间用 Continuous 做周期数学；
-// 7×24 市场的轴就是真实时间本身。真实时间只在边界（Storage 读写、事件入口、引擎对外接口）上换算。
+// 交易序号时间轴：
+//   - 有交易时段的市场（A 股）：轴上时间 = 纪元 + barclock 交易序号 × 周期，K 线排成一条没有休市的连续序列；
+//   - 带偏移的 7×24 市场（如 1h@15m）：轴上时间 = 真实时间 − 偏移；
+//   - 无偏移的 7×24 市场：轴就是真实时间本身。
+//
+// 引擎内部（本地存储、窗口、填充、长缺口、连续水位、跳过账本）全部按轴上时间用 Continuous 做周期数学，
+// 频率字符串全程保留完整写法；真实时间只在边界（Storage 读写、事件入口、引擎对外接口）上经 Axis 换算。
 package periodclock
 
 import (
@@ -55,7 +59,8 @@ func ForSpace(spaceID string) (Clock, error) {
 	return cached.(*Session), nil
 }
 
-// IsContinuous 报告空间是否 7×24 市场（轴就是真实时间）；未登记的空间返回 false。
+// IsContinuous 报告空间是否 7×24 连续市场（无交易时段）；未登记的空间返回 false。
+// 带偏移频率的 7×24 市场仍属连续市场，其时间换算是否恒等由 Axis.Identity 判断。
 func IsContinuous(spaceID string) bool {
 	clock, err := ForSpace(spaceID)
 	if err != nil {

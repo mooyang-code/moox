@@ -501,11 +501,11 @@ func periodWindowLower(scope string, now time.Time) []byte {
 	if err != nil {
 		return nil
 	}
-	frequency, err := frequencypkg.Parse(string(raw))
+	bar, err := frequencypkg.ParseBar(string(raw))
 	if err != nil {
 		return nil
 	}
-	lookback := 2*frequency.NominalDuration() + maxAllowedLatenessSeconds*time.Second + periodFinalizeMargin
+	lookback := 2*bar.Base.NominalDuration() + maxAllowedLatenessSeconds*time.Second + periodFinalizeMargin
 	from := now.Add(-lookback).Unix()
 	if from <= 0 {
 		return nil

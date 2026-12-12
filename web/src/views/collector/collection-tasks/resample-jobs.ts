@@ -1,6 +1,16 @@
-import { addDays, msToWallClock, wallClockToMs } from "@/utils/time-zone";
+import { addDays, formatInstant, msToWallClock, wallClockToMs } from "@/utils/time-zone";
 import type { ResampleJob } from "@/api/collector";
-import { frequencyMinutes } from "@/utils/frequency";
+import { barSeconds, formatBar, parseBar } from "@/utils/frequency";
+import { hasInt64 } from "@/utils/int64";
+
+const MINUTES_PER_DAY = 24 * 60;
+
+/** 1m～1d 固定整分钟基础周期的分钟数；30s、1w、1mo 与非法值返回 0。 */
+function barPeriodMinutes(base: string): number {
+  const seconds = barSeconds(base);
+  if (seconds < 60 || seconds > MINUTES_PER_DAY * 60 || seconds % 60 !== 0) return 0;
+  return seconds / 60;
+}
 
 export const RESAMPLE_JOB_STATUS_LABELS: Record<string, string> = {
   queued: "排队中",
@@ -38,18 +48,170 @@ export function resampleJobProgress(job: Pick<ResampleJob, "status" | "total_buc
   return Math.min(100, Math.floor((Number(job.done_buckets || 0) / total) * 100));
 }
 
+/** 把基础目标频率与偏移分钟数拼成唯一规范写法（偏移 0 不带 @，整小时偏移写成 h，如 4h + 120 → 4h@2h）。 */
+export function composeTargetBar(baseFrequency: string, offsetMinutes?: number | null): string {
+  const trimmed = baseFrequency.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("@")) {
+    return parseBar(trimmed)?.canonical ?? trimmed;
+  }
+  const canonicalBase = parseBar(trimmed)?.base ?? trimmed;
+  const offset = offsetMinutes ?? 0;
+  if (!offset) return canonicalBase;
+  if (Number.isInteger(offset) && offset > 0) {
+    return parseBar(`${canonicalBase}@${offset}m`)?.canonical ?? `${canonicalBase}@${offset}m`;
+  }
+  return `${canonicalBase}@${offset}m`;
+}
+
+export interface ResampleOffsetValidationInput {
+  targetFrequency: string;
+  offsetMinutes?: number | null;
+  sourceFrequency?: string;
+  alignment?: string;
+}
+
 /**
- * 候选源任务是否能合成目标频率：目标必须比源周期长且是它的整数倍。
- * 目标频率还没填或源周期不是固定时长时不置灰（交给后端的预览校验）；返回置灰原因，可用时返回空串。
+ * 合成任务偏移的即时校验提示（按执行计划 3.1 规则）：
+ * - 偏移须为非负整数分钟；
+ * - 交易时段市场（session）不支持分钟偏移；
+ * - 仅日内整分钟周期（1m～12h）支持偏移，且偏移须小于目标周期；
+ * - 目标周期须长于源周期且为其整数倍，且 (目标偏移 - 源偏移) % 源周期 == 0。
+ * 无错误时返回空串。
+ */
+export function resampleOffsetError(input: ResampleOffsetValidationInput): string {
+  const rawTarget = input.targetFrequency.trim();
+  const hasAt = rawTarget.includes("@");
+  const rawOffset = input.offsetMinutes ?? 0;
+
+  if (hasAt && rawOffset !== 0) {
+    return "目标频率已包含偏移写法，请将偏移输入框保持为 0";
+  }
+  if (!hasAt && (!Number.isFinite(rawOffset) || !Number.isInteger(rawOffset) || rawOffset < 0)) {
+    return "偏移必须是非负整数（分钟）";
+  }
+
+  let targetBase = "";
+  let targetOffset = 0;
+
+  if (hasAt) {
+    const parsed = parseBar(rawTarget);
+    if (!parsed) {
+      const atIdx = rawTarget.indexOf("@");
+      const basePart = rawTarget.slice(0, atIdx).trim();
+      const baseParsed = parseBar(basePart);
+      if (baseParsed && baseParsed.offsetMinutes === 0) {
+        const baseMinutes = barPeriodMinutes(baseParsed.base);
+        if (baseMinutes <= 0 || baseMinutes >= MINUTES_PER_DAY) {
+          return `周期 ${baseParsed.base} 不支持分钟偏移（仅支持 1m～12h 日内周期）`;
+        }
+        return `偏移必须小于目标周期 ${baseParsed.base}（${baseMinutes} 分）且为整分钟`;
+      }
+      return "目标频率或偏移格式无效，例如 1h@15m";
+    }
+    targetBase = parsed.base;
+    targetOffset = parsed.offsetMinutes;
+  } else {
+    targetOffset = rawOffset;
+    const baseParsed = rawTarget ? parseBar(rawTarget) : undefined;
+    if (rawTarget && !baseParsed) {
+      return `目标基础周期 ${rawTarget} 格式无效，例如 45m、1h、4h、1d`;
+    }
+    targetBase = baseParsed ? baseParsed.base : "";
+  }
+
+  if (targetOffset > 0 && input.alignment === "session") {
+    return "交易时段市场不支持分钟偏移";
+  }
+
+  if (targetBase && targetOffset > 0) {
+    const targetMinutes = barPeriodMinutes(targetBase);
+    if (targetMinutes <= 0 || targetMinutes >= MINUTES_PER_DAY) {
+      return `周期 ${targetBase} 不支持分钟偏移（仅支持 1m～12h 日内周期）`;
+    }
+    if (targetOffset >= targetMinutes) {
+      return `偏移 ${targetOffset} 分必须小于目标周期 ${targetBase}（${targetMinutes} 分）`;
+    }
+  }
+
+  const rawSource = (input.sourceFrequency || "").trim();
+  const sourceBar = rawSource ? parseBar(rawSource) : undefined;
+  const sourceMinutes = sourceBar ? barPeriodMinutes(sourceBar.base) : 0;
+  if (sourceBar && sourceMinutes > 0) {
+    if (targetBase) {
+      const targetMinutes = barPeriodMinutes(targetBase);
+      if (targetMinutes > 0) {
+        if (targetMinutes <= sourceMinutes) {
+          return `目标周期 ${targetBase} 必须大于源周期 ${sourceBar.base}`;
+        }
+        if (targetMinutes % sourceMinutes !== 0) {
+          return `目标周期 ${targetBase} 不是源周期 ${sourceBar.base} 的整数倍`;
+        }
+      }
+    }
+    if (targetOffset > 0 || Boolean(targetBase)) {
+      if ((targetOffset - sourceBar.offsetMinutes) % sourceMinutes !== 0) {
+        if (sourceBar.offsetMinutes === 0) {
+          return `偏移 ${targetOffset} 分不是源周期 ${sourceBar.base} 的整数倍`;
+        }
+        return `目标偏移 ${targetOffset} 分与源偏移 ${sourceBar.offsetMinutes} 分之差不是源周期 ${sourceBar.base} 的整数倍`;
+      }
+    }
+  }
+
+  return "";
+}
+
+/**
+ * 候选源任务是否能合成目标频率：目标必须比源周期长且是它的整数倍，并且满足偏移同余
+ * (目标偏移 - 源偏移) % 源周期 == 0。
+ * 目标频率还没填或无法解析时不置灰（交给后端的预览校验）；返回置灰原因，可用时返回空串。
  */
 export function sourceCandidateReason(sourceFrequency: string, targetFrequency: string): string {
-  const source = frequencyMinutes(sourceFrequency);
-  const target = frequencyMinutes(targetFrequency);
-  if (!source) return sourceFrequency ? `源周期 ${sourceFrequency} 不是 1m～1d 的固定周期` : "";
-  if (!target) return "";
-  if (target <= source) return `目标频率 ${targetFrequency} 必须长于源周期 ${sourceFrequency}`;
-  if (target % source !== 0) return `目标频率 ${targetFrequency} 不是源周期 ${sourceFrequency} 的整数倍`;
+  const rawSource = sourceFrequency.trim();
+  const rawTarget = targetFrequency.trim();
+  const sourceBar = rawSource ? parseBar(rawSource) : undefined;
+  const sourceMinutes = sourceBar ? barPeriodMinutes(sourceBar.base) : 0;
+  if (!sourceMinutes || !sourceBar) return rawSource ? `源周期 ${formatBar(rawSource)} 不是 1m～1d 的固定周期` : "";
+  if (!rawTarget) return "";
+  const targetBar = parseBar(rawTarget);
+  const targetMinutes = targetBar ? barPeriodMinutes(targetBar.base) : 0;
+  if (!targetBar || !targetMinutes) return "";
+  if (targetMinutes <= sourceMinutes) {
+    return `目标频率 ${formatBar(targetBar.canonical)} 必须长于源周期 ${formatBar(sourceBar.canonical)}`;
+  }
+  if (targetMinutes % sourceMinutes !== 0) {
+    return `目标频率 ${formatBar(targetBar.canonical)} 不是源周期 ${formatBar(sourceBar.canonical)} 的整数倍`;
+  }
+  if ((targetBar.offsetMinutes - sourceBar.offsetMinutes) % sourceMinutes !== 0) {
+    if (sourceBar.offsetMinutes === 0) {
+      return `偏移 ${targetBar.offsetMinutes} 分不是源周期 ${sourceBar.base} 的整数倍`;
+    }
+    return `目标偏移 ${targetBar.offsetMinutes} 分与源偏移 ${sourceBar.offsetMinutes} 分之差不是源周期 ${sourceBar.base} 的整数倍`;
+  }
   return "";
+}
+
+/** 过滤预览给出的可选目标周期：只保留合法、比源周期长且满足偏移同余条件的候选项。 */
+export function filterResampleFrequencyHints(sourceFrequency: string, allowedFrequencies?: readonly string[]): string[] {
+  if (!allowedFrequencies?.length) return [];
+  const rawSource = sourceFrequency.trim();
+  const sourceBar = rawSource ? parseBar(rawSource) : undefined;
+  const sourceSeconds = sourceBar ? barSeconds(sourceBar.canonical) : 0;
+  return allowedFrequencies.filter(item => {
+    const candidate = parseBar(item);
+    if (!candidate) return false;
+    if (sourceSeconds > 0 && barSeconds(candidate.canonical) <= sourceSeconds) return false;
+    if (sourceBar && sourceCandidateReason(sourceBar.canonical, candidate.canonical)) return false;
+    return true;
+  });
+}
+
+/** 源数据集保留期受限时的提示文案；无限制或未知（0/空）时返回空串。 */
+export function resampleEarliestNotice(earliestResampleAt: string | undefined, zone: string): string {
+  if (!hasInt64(earliestResampleAt)) return "";
+  const text = formatInstant(earliestResampleAt, zone, "minute");
+  return text === "—" ? "" : `受源数据集保留期限制，目标最早只能合成到 ${text}`;
 }
 
 /** 提交作业的 request_id：每次提交生成新的；重复点击同一个表单状态不会重复建作业。 */

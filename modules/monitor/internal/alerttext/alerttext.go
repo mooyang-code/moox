@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 )
 
@@ -63,28 +64,37 @@ func Node(node string) string {
 	return node + " 节点"
 }
 
-// Frequency renders a frequency for alert text, such as "1小时".
+// Frequency renders a frequency for alert text, such as "1小时" or "1h（偏移 15 分）".
 func Frequency(freq string) string {
-	freq = strings.TrimSpace(freq)
-	if len(freq) < 2 {
-		return freq
+	trimmed := strings.TrimSpace(freq)
+	bar, err := frequency.ParseBar(trimmed)
+	if err != nil {
+		return trimmed
 	}
-	amount, unit := freq[:len(freq)-1], freq[len(freq)-1:]
+	if bar.Offset > 0 {
+		return fmt.Sprintf("%s（偏移 %d 分）", bar.Base, int(bar.Offset/time.Minute))
+	}
+	if bar.Base == frequency.Month1 {
+		return "1个月"
+	}
+	base := string(bar.Base)
+	if len(base) < 2 {
+		return base
+	}
+	amount, unit := base[:len(base)-1], base[len(base)-1:]
 	switch unit {
 	case "s":
 		return amount + "秒"
 	case "m":
 		return amount + "分钟"
-	case "h", "H":
+	case "h":
 		return amount + "小时"
-	case "d", "D":
+	case "d":
 		return amount + "天"
-	case "w", "W":
+	case "w":
 		return amount + "周"
-	case "M":
-		return amount + "个月"
 	default:
-		return freq
+		return base
 	}
 }
 

@@ -71,7 +71,7 @@
             <a-empty v-if="!parse.preview" description="等待合法 YAML" />
             <a-descriptions v-else :column="1" bordered size="small">
               <a-descriptions-item label="名称">{{ parse.preview.name }}</a-descriptions-item>
-              <a-descriptions-item label="bar 断言">{{ parse.preview.bar }}</a-descriptions-item>
+              <a-descriptions-item label="bar 断言">{{ formatBar(parse.preview.bar) }}</a-descriptions-item>
               <a-descriptions-item label="市场">{{ parse.preview.market }}</a-descriptions-item>
               <a-descriptions-item v-if="!parse.preview.pool" label="标的池">{{ parse.preview.universe }}</a-descriptions-item>
               <a-descriptions-item label="杠杆上限">{{ parse.preview.leverage }}</a-descriptions-item>
@@ -108,6 +108,7 @@ import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { goBackOr } from "@/utils/navigate-back";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { createSubmitScope } from "@/utils/submit-scope";
+import { formatBar } from "@/utils/frequency";
 import { computed, onMounted, ref, watch, onBeforeUnmount } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";

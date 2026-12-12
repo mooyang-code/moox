@@ -81,3 +81,33 @@ func TestRunningAvoidReadsBarFieldDirectly(t *testing.T) {
 	require.Equal(t, "5m", spec.String())
 	require.Equal(t, []string{"inst_5m@5m"}, running)
 }
+
+func TestResolveAvoidRequestSupportsOffsetFrequencies(t *testing.T) {
+	req := map[string]any{"avoid": "1H@15m, 5m"}
+	require.NoError(t, resolveAvoidRequest(context.Background(), rpcInvocation{}, req))
+	require.Equal(t, "5m,1h@15m", req["avoid"])
+
+	// auto 模式也能识别带偏移频率的运行中策略。
+	now := time.Date(2026, 12, 1, 1, 40, 0, 0, time.UTC)
+	gw := avoidGatewayStub{
+		spaces: []string{"crypto"},
+		instances: map[string][]*strategypb.StrategyInstance{
+			"crypto": {{InstanceId: "inst_offset", Bar: "1h@15m"}},
+		},
+		targets: map[string]*strategypb.ListStrategyTargetsRsp{
+			"inst_offset": {
+				RetInfo:    &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+				BarEndTime: now.Add(-25 * time.Minute).UnixMilli(),
+			},
+		},
+	}
+	spec, running, err := runningAvoid(context.Background(), gw, now)
+	require.NoError(t, err)
+	require.Equal(t, "1h@15m", spec.String())
+	require.Equal(t, []string{"inst_offset@1h@15m"}, running)
+	blocked, until := spec.Blocked(time.Date(2026, 12, 1, 2, 14, 57, 0, time.UTC))
+	require.True(t, blocked)
+	require.True(t, until.Equal(time.Date(2026, 12, 1, 2, 16, 0, 0, time.UTC)))
+	blocked, _ = spec.Blocked(time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC))
+	require.False(t, blocked)
+}

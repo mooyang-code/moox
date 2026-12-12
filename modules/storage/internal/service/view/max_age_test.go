@@ -97,3 +97,16 @@ func TestWriteIndexDropsExpiredRowsForKlineAndFactorResults(t *testing.T) {
 		t.Fatalf("全部超期应直接返回: err=%v rows=%d", err, engine.writeRows)
 	}
 }
+
+// 偏移频率 1h@15m 的 View 最长保留期按基础周期 1h 推导（417d），超期旧行被过滤、未超期保留。
+func TestDropExpiredWritesSupportsOffsetBarFrequency(t *testing.T) {
+	svc := maxAgeService(t)
+	writes := []viewindex.RowWrite{
+		maxAgeWrite("crypto", "k_offset", "1h@15m", maxAgeNow.Add(-417*24*time.Hour)),
+		maxAgeWrite("crypto", "k_offset", "1h@15m", maxAgeNow.Add(-417*24*time.Hour-time.Nanosecond)),
+	}
+	kept := svc.dropExpiredWrites("idx", writes)
+	if len(kept) != 1 || kept[0].Key.Key.GetTimeSeries().GetDataTime() != maxAgeNow.Add(-417*24*time.Hour).Format(time.RFC3339Nano) {
+		t.Fatalf("1h@15m max_age 过滤结果异常: kept=%v", kept)
+	}
+}

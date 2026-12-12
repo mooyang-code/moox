@@ -228,7 +228,7 @@ func TestTargetDatasetColumnsTakeNamesFromKlineOutputFields(t *testing.T) {
 	for _, colTypes := range []map[string]storagepb.FieldValueType{cryptoColumnTypes(), stockColumnTypes(), ohlcvColumnTypes()} {
 		rules, err := ResolveTaskRules(colTypes, nil)
 		require.NoError(t, err)
-		for _, column := range targetDatasetColumns(rules) {
+		for _, column := range targetDatasetColumns(rules, nil) {
 			field, ok := taskresult.KlineOutputField(column.GetColumnName())
 			require.True(t, ok, column.GetColumnName())
 			assert.Equal(t, field.DisplayName, column.GetDisplayName())
@@ -238,7 +238,7 @@ func TestTargetDatasetColumnsTakeNamesFromKlineOutputFields(t *testing.T) {
 	}
 	quoteRules, err := ResolveTaskRules(cryptoColumnTypes(), []string{"quote_volume"})
 	require.NoError(t, err)
-	quote := targetDatasetColumns(quoteRules)
+	quote := targetDatasetColumns(quoteRules, nil)
 	require.Len(t, quote, 1)
 	assert.Equal(t, "计价币成交额", quote[0].GetDisplayName())
 	assert.Equal(t, "成交估值", quote[0].GetGroup())
@@ -539,4 +539,75 @@ func TestValidateTargetDatasetHandlesLegacyAndPropagatedMarketType(t *testing.T)
 	require.NoError(t, catalog.PrepareTarget(ctx, rule, params, source))
 	delete(metadata.datasets[ids.DatasetID].Attributes, "market_type")
 	require.NoError(t, catalog.PrepareTarget(ctx, rule, params, source))
+}
+
+// 目标数据集写规范偏移频率、逐级偏移合成（1h@15m -> 4h@15m）通过校验，且复制源列属性（如 funding_rate 的 fill=zero）。
+func TestPrepareTargetPropagatesColumnAttributesAndSupportsChainedOffset(t *testing.T) {
+	ctx := context.Background()
+	metadata := newCatalogMetadataFake("")
+	catalog := &Catalog{Metadata: metadata, View: catalogViewStateFake{metadata: metadata}}
+
+	srcCols := cryptoColumnTypes()
+	srcCols["funding_rate"] = storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE
+	rawSource := storagesource.DatasetInfo{
+		DataSourceID:     "binance",
+		Alignment:        "epoch_utc",
+		ColumnTypes:      srcCols,
+		ColumnAttributes: map[string]map[string]string{"funding_rate": {"fill": "zero"}},
+		Attributes:       map[string]string{"market_type": "swap"},
+		SubjectTags:      []string{"binance_swap"},
+	}
+
+	level1Task := domain.CollectionTask{SpaceID: "crypto", TaskID: "task-1h-off15", DataType: "kline_resample"}
+	level1Params := &domain.CollectParams{
+		SourceDatasetID: "dataset_src_15m", SourceFrequency: "15m", SourceSeriesTag: "venue:binance", TargetFrequency: "1H@15m",
+	}
+	require.NoError(t, catalog.PrepareTarget(ctx, level1Task, level1Params, rawSource))
+	level1ID := taskresult.ResultIDs(level1Task.TaskID).DatasetID
+	level1DS := metadata.datasets[level1ID]
+	require.NotNil(t, level1DS)
+	require.Equal(t, "1h@15m", level1DS.GetFrequency())
+	require.Equal(t, "epoch_utc", level1DS.GetAlignment())
+	require.Equal(t, "1h@15m", level1DS.GetAttributes()["target_freq"])
+
+	var fundingCol *storagepb.DatasetColumn
+	for _, col := range metadata.datasetColumns[level1ID] {
+		if col.GetColumnName() == "funding_rate" {
+			fundingCol = col
+		}
+	}
+	require.NotNil(t, fundingCol, "目标数据集应建出 funding_rate 列")
+	require.Equal(t, "资金费率", fundingCol.GetDisplayName())
+	require.Equal(t, "合约指标", fundingCol.GetGroup())
+	require.False(t, fundingCol.GetRequired())
+	require.Equal(t, map[string]string{"fill": "zero"}, fundingCol.GetAttributes(), "目标列必须复制源列的 fill=zero 属性")
+
+	// 再次准备幂等（validateTargetDataset 使用 ParseBar 校验偏移频率）。
+	require.NoError(t, catalog.PrepareTarget(ctx, level1Task, level1Params, rawSource))
+
+	// 逐级合成 1h@15m -> 4h@15m，继续透传 fill=zero。
+	level2Task := domain.CollectionTask{SpaceID: "crypto", TaskID: "task-4h-off15", DataType: "kline_resample"}
+	level2Params := &domain.CollectParams{
+		SourceDatasetID: level1ID, SourceFrequency: "1h@15m", SourceSeriesTag: "venue:binance", TargetFrequency: "4h@15m",
+	}
+	level1AsSource := storagesource.DatasetInfo{
+		DataSourceID:     level1DS.GetDataSourceId(),
+		Alignment:        level1DS.GetAlignment(),
+		ColumnTypes:      srcCols,
+		ColumnAttributes: map[string]map[string]string{"funding_rate": maps.Clone(fundingCol.GetAttributes())},
+		Attributes:       maps.Clone(level1DS.GetAttributes()),
+		SubjectTags:      level1DS.GetSubjectTags(),
+	}
+	require.NoError(t, catalog.PrepareTarget(ctx, level2Task, level2Params, level1AsSource))
+	level2ID := taskresult.ResultIDs(level2Task.TaskID).DatasetID
+	require.Equal(t, "4h@15m", metadata.datasets[level2ID].GetFrequency())
+	require.Equal(t, "1h@15m", metadata.datasets[level2ID].GetAttributes()["source_freq"])
+	var level2Funding *storagepb.DatasetColumn
+	for _, col := range metadata.datasetColumns[level2ID] {
+		if col.GetColumnName() == "funding_rate" {
+			level2Funding = col
+		}
+	}
+	require.NotNil(t, level2Funding)
+	require.Equal(t, map[string]string{"fill": "zero"}, level2Funding.GetAttributes())
 }

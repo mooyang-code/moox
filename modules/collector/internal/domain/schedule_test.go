@@ -46,6 +46,8 @@ func TestParseScheduleIntervalRejectsNonWholeMinuteDurations(t *testing.T) {
 		{raw: "-1d", wantErr: "positive"},
 		{raw: "1.5d", wantErr: "positive"},
 		{raw: "day", wantErr: "positive"},
+		{raw: "1h@15m", wantErr: "偏移 K 线只能由合成产出，请先建直采任务，再建合成任务"},
+		{raw: "4h@2h", wantErr: "偏移 K 线只能由合成产出，请先建直采任务，再建合成任务"},
 	}
 
 	for _, tt := range tests {

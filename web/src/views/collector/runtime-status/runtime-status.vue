@@ -104,10 +104,10 @@
             <template #columns>
               <a-table-column title="数据集">
                 <template #cell="{ record }">
-                  <div class="dataset-cell" :title="`${record.dataset_id} · ${record.frequency}`">
+                  <div class="dataset-cell" :title="`${record.dataset_id} · ${formatBar(record.frequency || '')}`">
                     <span v-if="record.dataset_name" class="dataset-name">{{ record.dataset_name }}</span>
                     <span v-else class="mono-text dataset-name">{{ record.dataset_id }}</span>
-                    <span class="freq-text">{{ record.frequency }}</span>
+                    <span class="freq-text">{{ formatBar(record.frequency || "") }}</span>
                   </div>
                 </template>
               </a-table-column>
@@ -192,7 +192,9 @@
                   ><span class="single-line" :title="record.note">{{ record.name }}</span></template
                 >
               </a-table-column>
-              <a-table-column title="频率" data-index="frequency" :width="80" />
+              <a-table-column title="频率" :width="120">
+                <template #cell="{ record }">{{ formatBar(record.frequency || "") }}</template>
+              </a-table-column>
               <a-table-column title="状态" data-index="statusText" :width="110" />
               <a-table-column title="进度（分块）" data-index="progressText" :width="150" align="right" />
               <a-table-column title="预计剩余" :width="120">
@@ -227,7 +229,9 @@
           <a-table row-key="key" size="mini" :data="streamConnRows" :pagination="false" :bordered="{ cell: true }">
             <template #columns>
               <a-table-column title="市场" data-index="market" :width="130" />
-              <a-table-column title="频率" data-index="frequency" :width="70" />
+              <a-table-column title="频率" :width="100">
+                <template #cell="{ record }">{{ formatBar(record.frequency || "") }}</template>
+              </a-table-column>
               <a-table-column title="流数" data-index="streams" :width="70" align="right" />
               <a-table-column title="已订阅" :width="80" align="center">
                 <template #cell="{ record }">{{ record.subscribed ? "是" : "否" }}</template>
@@ -454,6 +458,7 @@ import {
   unplannedDeleteCommand
 } from "./runtime-status-model";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 
 const route = useRoute();

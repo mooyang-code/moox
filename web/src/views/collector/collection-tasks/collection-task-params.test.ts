@@ -76,6 +76,30 @@ describe("collection task params", () => {
     ).toMatchObject({
       target_frequency: "1h"
     });
+    expect(
+      buildCollectionTaskParams({
+        dataType: "kline_resample",
+        frequency: "1h",
+        offsetMinutes: 15,
+        sourceTaskId: "task-15m"
+      })
+    ).toEqual({ source_task_id: "task-15m", target_frequency: "1h@15m" });
+    expect(
+      buildCollectionTaskParams({
+        dataType: "kline_resample",
+        frequency: "4h",
+        offsetMinutes: 120,
+        sourceTaskId: "task-1h"
+      })
+    ).toEqual({ source_task_id: "task-1h", target_frequency: "4h@2h" });
+    expect(
+      buildCollectionTaskParams({
+        dataType: "kline_resample",
+        frequency: "1h",
+        offsetMinutes: 0,
+        sourceTaskId: "task-15m"
+      })
+    ).toEqual({ source_task_id: "task-15m", target_frequency: "1h" });
     expect(() =>
       buildCollectionTaskParams({ dataType: "kline_resample", provider: "", market: "spot", frequency: "45m" })
     ).toThrow("请选择源采集任务");
@@ -115,9 +139,29 @@ describe("collection task params", () => {
     expect(parsed).not.toHaveProperty("provider");
     expect(parsed).not.toHaveProperty("market_type");
     const input = parseCollectionTaskInput(task);
-    expect(input).toMatchObject({ sourceTaskId: "task-1m", frequency: "5m" });
+    expect(input).toMatchObject({ sourceTaskId: "task-1m", frequency: "5m", offsetMinutes: 0 });
     expect(input.market).toBeUndefined();
     expect(input.provider).toBeUndefined();
+
+    // 带偏移的已有合成任务拆回基础频率与偏移分钟数，供编辑抽屉正确回显。
+    const offsetTask = normalizeCollectionTask({
+      task_id: "resample-offset",
+      data_type: "kline_resample",
+      collect_params: {
+        source_task_id: "task-15m",
+        source_frequency: "15m",
+        target_frequency: "4h@2h",
+        output_fields: ["open", "close", "funding_rate"]
+      }
+    });
+    expect(parseCollectionTaskInput(offsetTask)).toMatchObject({
+      dataType: "kline_resample",
+      frequency: "4h",
+      offsetMinutes: 120,
+      sourceTaskId: "task-15m",
+      sourceFrequency: "15m",
+      outputFields: ["open", "close", "funding_rate"]
+    });
   });
 
   it("drives resample output fields from source dataset preview columns", () => {
@@ -248,9 +292,15 @@ describe("collection task result label", () => {
 });
 
 describe("附加输出字段", () => {
-  // 与后端 GetDataTypeConfigs 的 extra_fields 同形：资金费率只有加密永续、1h/1d；A 股附加字段只有股票日线。
+  // 与后端 GetDataTypeConfigs 的 extra_fields 同形：资金费率支持加密永续 5m/15m/30m/1h/1d（1m 不支持）；A 股附加字段只有股票日线。
   const options = [
-    { field_id: "funding_rate", market_id: "crypto", instrument_type: "swap", frequencies: ["1h", "1d"], provider_id: "binance" },
+    {
+      field_id: "funding_rate",
+      market_id: "crypto",
+      instrument_type: "swap",
+      frequencies: ["5m", "15m", "30m", "1h", "1d"],
+      provider_id: "binance"
+    },
     { field_id: "adj_factor", market_id: "stockcn", instrument_type: "equity", frequencies: ["1d"], provider_id: "sina_hfq" },
     { field_id: "sw_l1", market_id: "stockcn", instrument_type: "equity", frequencies: ["1d"], provider_id: "swsresearch" }
   ];
@@ -276,15 +326,17 @@ describe("附加输出字段", () => {
     expect(available(" StockCN ", "1D", [equity])).toEqual(["adj_factor", "sw_l1"]);
   });
 
-  it("资金费率的显示与原来一致：只在永续、1h 或 1d、没有同时选现货时出现", () => {
-    expect(available("crypto", "1h", [swap])).toEqual(["funding_rate"]);
-    expect(available("crypto", "1d", [swap, swap])).toEqual(["funding_rate"]);
-    for (const frequency of ["1m", "5m", "30m", "4h", "1w", "1mo", ""]) {
-      expect(available("crypto", frequency, [swap])).toEqual([]);
+  it("资金费率在永续 5m～30m、1h、1d 且未同时选现货时可选，1m 等不支持周期不可选", () => {
+    for (const frequency of ["5m", "15m", "30m", "1h", "1d"]) {
+      expect(available("crypto", frequency, [swap]), frequency).toEqual(["funding_rate"]);
     }
-    expect(available("crypto", "1h", [spot])).toEqual([]);
+    expect(available("crypto", "1d", [swap, swap])).toEqual(["funding_rate"]);
+    for (const frequency of ["1m", "4h", "1w", "1mo", "1h@15m", ""]) {
+      expect(available("crypto", frequency, [swap]), frequency).toEqual([]);
+    }
+    expect(available("crypto", "15m", [spot])).toEqual([]);
     // 同时选了现货、永续的标签时选不了
-    expect(available("crypto", "1h", [spot, swap])).toEqual([]);
+    expect(available("crypto", "15m", [spot, swap])).toEqual([]);
     expect(available("crypto", "1h", [])).toEqual([]);
     expect(available("crypto", "1h", [swap], "kline_resample")).toEqual([]);
   });
@@ -318,12 +370,16 @@ describe("附加输出字段", () => {
     expect(pruneUnavailableFields(plain, new Set(), true, base)).toBe(plain);
   });
 
-  it("字段清单没读到、或编辑任务时标签没读到，就不去掉已选项", () => {
+  it("字段清单没读到、编辑任务标签没读到、或合成预览未返回可合成列时，就不去掉已选项", () => {
     expect(shouldDropUnavailableFields(true, 0, true)).toBe(false);
     expect(shouldDropUnavailableFields(true, 1, false)).toBe(false);
     expect(shouldDropUnavailableFields(false, 1, false)).toBe(false);
     expect(shouldDropUnavailableFields(true, 1, true)).toBe(true);
     expect(shouldDropUnavailableFields(false, 0, true)).toBe(true);
+    // 合成任务：源预览的 allowed_output_fields 还没返回时，不把已勾选的 funding_rate 等清掉。
+    expect(shouldDropUnavailableFields(true, 1, true, { isResample: true, previewFieldsReady: false })).toBe(false);
+    expect(shouldDropUnavailableFields(false, 0, true, { isResample: true, previewFieldsReady: false })).toBe(false);
+    expect(shouldDropUnavailableFields(true, 0, true, { isResample: true, previewFieldsReady: true })).toBe(true);
   });
 
   it("编辑任务时不能新增字段，只能取消或重新勾上原有的", () => {

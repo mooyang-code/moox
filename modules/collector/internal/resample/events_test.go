@@ -174,12 +174,12 @@ func TestNoticePublisherKeepsOnlyTheLatestAbsencesBeyondTheLimit(t *testing.T) {
 	require.Equal(t, start.Add(20*time.Minute).Unix(), absent[1].GetStart())
 }
 
-// seed / catchup / close_refetch 三种细化补采来源均可正常封存为合法事件并进入发件箱。
+// seed / catchup / close_refetch / funding_fix 四种细化补采来源均可正常封存为合法事件并进入发件箱。
 func TestNoticePublisherSealsOrthogonalBackfillOrigins(t *testing.T) {
 	mgr := openState(t)
 	ctx := context.Background()
 	start := utc("2026-10-21T10:00:00Z")
-	origins := []string{store.BackfillSourceSeed, store.BackfillSourceCatchup, store.BackfillSourceCloseRefetch}
+	origins := []string{store.BackfillSourceSeed, store.BackfillSourceCatchup, store.BackfillSourceCloseRefetch, "funding_fix"}
 	notices := make([]store.BackfillNotice, 0, len(origins))
 	for _, origin := range origins {
 		notices = append(notices, store.BackfillNotice{

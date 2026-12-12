@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
 )
 
@@ -348,10 +349,11 @@ func compareClosedAt(t *testing.T, label string, old legacyClock, fresh periodCl
 // 期内未对齐的时刻按 closed 的口径单独比对（未对齐的行键是故意的差异，见下一个用例）。
 func TestLegacyCompareCryptoClock(t *testing.T) {
 	for _, bar := range []string{"1m", "5m", "15m", "30m", "1h", "4h", "12h", "1d"} {
-		duration, err := ParseBarDuration(bar)
+		parsed, err := frequencypkg.ParseBar(bar)
 		if err != nil {
 			t.Fatal(err)
 		}
+		duration := parsed.Base.Duration()
 		fresh, err := clockFor(DefaultCalendar, bar)
 		if err != nil {
 			t.Fatalf("%s 的时钟构造失败：%v", bar, err)

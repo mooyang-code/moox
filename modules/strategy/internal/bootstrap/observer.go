@@ -129,8 +129,8 @@ func datasetKey(instance store.Instance, bar string) (report.DatasetExpectation,
 	if !metricLabelPattern.MatchString(instance.SpaceID) {
 		return report.DatasetExpectation{}, false
 	}
-	freq, err := frequency.Parse(bar)
-	if err != nil || freq.NominalDuration() <= 0 {
+	barSpec, err := frequency.ParseBar(bar)
+	if err != nil || barSpec.Base.NominalDuration() <= 0 {
 		return report.DatasetExpectation{}, false
 	}
 	datasetID := "strategy_" + instance.InstanceID
@@ -138,7 +138,7 @@ func datasetKey(instance store.Instance, bar string) (report.DatasetExpectation,
 		sum := sha256.Sum256([]byte(instance.InstanceID))
 		datasetID = "strategy_" + hex.EncodeToString(sum[:8])
 	}
-	return report.DatasetExpectation{Key: report.DatasetKey{SpaceID: instance.SpaceID, DatasetID: datasetID, Freq: string(freq)}, Interval: freq.NominalDuration()}, true
+	return report.DatasetExpectation{Key: report.DatasetKey{SpaceID: instance.SpaceID, DatasetID: datasetID, Freq: barSpec.String()}, Interval: barSpec.Base.NominalDuration()}, true
 }
 
 // maxDefinitionNameRunes 是实例展示名里定义名称的字符上限：告警标题还要带实例 ID 前 8 位和检查类型，过长的定义名截断。

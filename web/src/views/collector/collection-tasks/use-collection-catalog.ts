@@ -6,6 +6,7 @@ import { readAllPages } from "@/api/read-all-pages";
 import { listTags } from "@/api/storage/metadata";
 import type { Tag } from "@/api/storage/types";
 import { useSpaceStore } from "@/store/modules/space";
+import { formatBar } from "@/utils/frequency";
 import { tagMarketType, tagSource } from "@/views/data/shared/catalog-attributes";
 import {
   buildOutputFieldCatalog,
@@ -178,7 +179,7 @@ function createCollectionCatalog() {
     const sourceId = stringParam(task, "source_task_id");
     const source = sourceTasks.value.find(item => item.task_id === sourceId);
     const from = source ? source.task_name || source.task_id : sourceId || stringParam(task, "source_dataset_id") || "-";
-    return `${from} → ${taskFrequency(task)}`;
+    return `${from} → ${formatBar(taskFrequency(task))}`;
   }
 
   /** 以 task 为源的合成任务。 */

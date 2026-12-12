@@ -8,7 +8,7 @@
     @cancel="emit('update:visible', false)"
   >
     <a-alert type="info" show-icon class="jobs-hint">
-      把时间范围内的 {{ targetFrequency }} K 线按源数据重新合成。范围按当前空间的时区选择，
+      把时间范围内的 {{ formatBar(targetFrequency) }} K 线按源数据重新合成。范围按当前空间的时区选择，
       并向外对齐到目标桶；源数据不完整的标的会跳过并计数， 补采这些源数据后会自动再触发重算，也可以对同一范围再提交一次。
     </a-alert>
 
@@ -129,6 +129,7 @@ import {
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
+import { formatBar } from "@/utils/frequency";
 import { toInstantMs } from "@/utils/time-zone";
 
 const props = defineProps<{ visible: boolean; spaceId: string; taskId: string; taskName: string; targetFrequency: string }>();

@@ -62,3 +62,76 @@ export function frequencyMinutes(value: string): number {
   const number = Number(canonical.slice(0, -1));
   return canonical.endsWith("h") ? number * 60 : number;
 }
+
+/** 解析后的 K 线周期（可选携带日内整分钟起点偏移）。 */
+export interface ParsedBar {
+  /** 规范基础频率（如 "1h"、"4h"、"1d"、"1w"、"1mo"、"30s"）。 */
+  base: string;
+  /** 起点偏移分钟数；无偏移时为 0。 */
+  offsetMinutes: number;
+  /** 唯一规范写法（如 "1h@15m"、"4h@2h"、"1h"）。 */
+  canonical: string;
+}
+
+function formatOffsetMinutes(minutes: number): string {
+  return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+}
+
+/** 解析普通频率或带分钟偏移的频率（"<周期>@<偏移>"），按规范归一并校验；非法时返回 undefined。 */
+export function parseBar(value: string): ParsedBar | undefined {
+  const trimmed = value.trim();
+  const atIndex = trimmed.indexOf("@");
+  if (atIndex === -1) {
+    const base = parseFrequency(trimmed);
+    if (!base) return undefined;
+    return { base, offsetMinutes: 0, canonical: base };
+  }
+  const baseRaw = trimmed.slice(0, atIndex);
+  const offsetRaw = trimmed.slice(atIndex + 1);
+  if (!baseRaw || !offsetRaw || baseRaw !== baseRaw.trim() || offsetRaw !== offsetRaw.trim()) {
+    return undefined;
+  }
+  const base = parseFrequency(baseRaw);
+  if (!base) return undefined;
+  const baseMinutes = frequencyMinutes(base);
+  // 仅允许日内整分钟周期（1m～12h）携带偏移；30s / 1d / 1w / 1mo 均不支持。
+  if (baseMinutes <= 0 || baseMinutes >= MINUTES_PER_DAY) return undefined;
+
+  const match = /^(0|[1-9][0-9]{0,4})(m|h|H)$/.exec(offsetRaw);
+  if (!match) return undefined;
+  const number = Number(match[1]);
+  const offsetMinutes = match[2] === "m" ? number : number * 60;
+  if (offsetMinutes < 0 || offsetMinutes >= baseMinutes) return undefined;
+
+  if (offsetMinutes === 0) {
+    return { base, offsetMinutes: 0, canonical: base };
+  }
+  return {
+    base,
+    offsetMinutes,
+    canonical: `${base}@${formatOffsetMinutes(offsetMinutes)}`
+  };
+}
+
+/** value 已经是合法频率（或带偏移频率）的唯一规范写法。 */
+export function isCanonicalBar(value: string): boolean {
+  return parseBar(value)?.canonical === value;
+}
+
+/** 控制台展示用频率文案：有偏移显示 "<基础周期>（偏移 N 分）"，无偏移返回规范基础频率，非法值原样去空白返回。 */
+export function formatBar(value: string): string {
+  const parsed = parseBar(value);
+  if (!parsed) return value.trim();
+  if (parsed.offsetMinutes === 0) return parsed.base;
+  return `${parsed.base}（偏移 ${parsed.offsetMinutes} 分）`;
+}
+
+/** 周期（或带偏移周期）的基础周期时长（秒）；月线无固定长度与非法值返回 0。 */
+export function barSeconds(value: string): number {
+  const parsed = parseBar(value);
+  if (!parsed) return 0;
+  if (parsed.base === "30s") return 30;
+  if (parsed.base === "1w") return 7 * MINUTES_PER_DAY * 60;
+  if (parsed.base === "1mo") return 0;
+  return frequencyMinutes(parsed.base) * 60;
+}

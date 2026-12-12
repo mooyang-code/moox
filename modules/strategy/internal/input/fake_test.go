@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 // fakeClient 是内存中的 Storage/Factor 替身。
 type fakeClient struct {
+	mu       sync.Mutex
 	views    map[string]upstream.ViewInfo
 	datasets map[string]upstream.DatasetInfo
 	subjects map[string][]upstream.Subject
@@ -48,7 +50,9 @@ func (f *fakeClient) ViewGeneration(ctx context.Context, spaceID, datasetID stri
 }
 
 func (f *fakeClient) ViewCoverage(_ context.Context, _ string, view upstream.ViewInfo, exact bool) (upstream.Coverage, error) {
+	f.mu.Lock()
 	f.coverageReads = append(f.coverageReads, exact)
+	f.mu.Unlock()
 	if err := f.errors["coverage"]; err != nil {
 		return upstream.Coverage{}, err
 	}

@@ -267,11 +267,11 @@ func loadSourceSegment(ctx context.Context, resolved input.Resolved, reader *vie
 	out := make(map[string]input.RangeRows, len(reader.sources))
 	for _, name := range sortedNames(reader.sources) {
 		source := resolved.Sources[name]
-		first, _, err := source.Period(segment[0].BarEnd)
+		first, err := source.Period(segment[0].BarEnd)
 		if err != nil {
 			return nil, err
 		}
-		last, _, err := source.Period(segment[len(segment)-1].BarEnd)
+		last, err := source.Period(segment[len(segment)-1].BarEnd)
 		if err != nil {
 			return nil, err
 		}

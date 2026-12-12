@@ -26,6 +26,8 @@ IDENTITY = ("data_time", "subject_id", "series_tag")
 BUCKETS = ("compared", "match", "both_null", "old_value_new_null_warmup", "old_value_new_null_gap", "old_value_new_null",
            "old_null_new_value", "discrete_flip", "mismatch")
 MINUTES_PER_DAY = 24 * 60
+DEFAULT_SYNTHETIC_START = "2026-10-01T00:00:00Z"
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def parse_time(raw):
@@ -42,22 +44,62 @@ def format_time(value):
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def parse_freq(text):
-    """解析与因子模块（packages/frequency + domain.ParseFrequency）一致的 1m～1d 规范频率。"""
-    value = (text or "").strip()
-    if value == "1d":
-        return timedelta(days=1)
-    match = re.fullmatch(r"([1-9][0-9]{0,4})([mh])", value)
+def format_error_time(value):
+    utc = value.astimezone(timezone.utc)
+    if utc.microsecond:
+        return utc.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def is_bar_aligned(at, step, offset):
+    return ((at.astimezone(timezone.utc) - EPOCH) - offset) % step == timedelta(0)
+
+
+def _parse_intraday_minutes(raw, original):
+    match = re.fullmatch(r"([1-9][0-9]{0,4})([mh])", raw)
     if not match:
-        raise SystemExit(f"频率只支持 1m～1d 内的规范周期（整除一天的 <N>m/<N>h 或 1d），得到 {text!r}")
+        raise SystemExit(
+            f"频率只支持 1m～1d 内的规范周期（整除一天的 <N>m/<N>h、1d 或日内偏移 <周期>@<偏移>，如 1h@15m、4h@2h），得到 {original!r}"
+        )
     num = int(match.group(1))
     unit = match.group(2)
     minutes = num if unit == "m" else num * 60
     if minutes <= 0 or minutes >= MINUTES_PER_DAY or MINUTES_PER_DAY % minutes != 0:
-        raise SystemExit(f"频率只支持 1m～1d 内的规范周期（整除一天的 <N>m/<N>h 或 1d），得到 {text!r}")
+        raise SystemExit(
+            f"频率只支持 1m～1d 内的规范周期（整除一天的 <N>m/<N>h、1d 或日内偏移 <周期>@<偏移>，如 1h@15m、4h@2h），得到 {original!r}"
+        )
     if unit == "m" and minutes % 60 == 0:
-        raise SystemExit(f"请使用规范写法 {minutes // 60}h 代替 {text!r}")
-    return timedelta(minutes=minutes)
+        raise SystemExit(f"请使用规范写法 {minutes // 60}h 代替 {raw!r}")
+    return minutes
+
+
+def parse_bar_freq(text):
+    """解析与因子模块（packages/frequency + domain.ParseFrequency）一致的 1m～1d 规范频率（含日内分钟偏移），返回 (step, offset)。"""
+    value = (text or "").strip()
+    if "@" not in value:
+        if value == "1d":
+            return timedelta(days=1), timedelta(0)
+        return timedelta(minutes=_parse_intraday_minutes(value, text)), timedelta(0)
+    parts = value.split("@")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise SystemExit(
+            f"频率只支持 1m～1d 内的规范周期（整除一天的 <N>m/<N>h、1d 或日内偏移 <周期>@<偏移>，如 1h@15m、4h@2h），得到 {text!r}"
+        )
+    base_raw, offset_raw = parts
+    base_minutes = _parse_intraday_minutes(base_raw, text)
+    off_match = re.fullmatch(r"([1-9][0-9]{0,4})([mh])", offset_raw)
+    if not off_match:
+        raise SystemExit(
+            f"偏移写法不合法（须为整分钟规范写法 <N>m 或 <H>h，无前导零且不为 0，如 1h@15m、4h@2h），得到 {text!r}"
+        )
+    off_num = int(off_match.group(1))
+    off_unit = off_match.group(2)
+    offset_minutes = off_num if off_unit == "m" else off_num * 60
+    if offset_minutes <= 0 or offset_minutes >= base_minutes:
+        raise SystemExit(f"偏移必须大于 0 且小于基础周期 {base_raw}，得到 {text!r}")
+    if off_unit == "m" and offset_minutes % 60 == 0:
+        raise SystemExit(f"请使用规范写法 {base_raw}@{offset_minutes // 60}h 代替 {text!r}")
+    return timedelta(minutes=base_minutes), timedelta(minutes=offset_minutes)
 
 
 def number(raw):
@@ -99,8 +141,13 @@ def cell(value):
 
 def cmd_synthetic(args):
     rng = random.Random(args.seed)
-    step = parse_freq(args.freq)
-    start = parse_time(args.start)
+    step, offset = parse_bar_freq(args.freq)
+    if args.start is None:
+        start = parse_time(DEFAULT_SYNTHETIC_START) + offset
+    else:
+        start = parse_time(args.start)
+        if not is_bar_aligned(start, step, offset):
+            raise SystemExit(f"起点 {args.start!r} 未按频率 {args.freq!r} 对齐")
     rows = []
     for s in range(args.subjects):
         subject = f"S{s:03d}-USDT"
@@ -204,7 +251,7 @@ def cmd_rows_to_csv(args):
 def cmd_run_python(args):
     import pandas as pd
 
-    parse_freq(args.freq)
+    step, offset = parse_bar_freq(args.freq)
     spec = importlib.util.spec_from_file_location("legacy_factor", args.factor_file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -224,6 +271,14 @@ def cmd_run_python(args):
     times = sorted(bars["data_time"].unique())
     if not times:
         raise SystemExit(f"输入 CSV {args.input} 没有任何数据行")
+    if offset > timedelta(0):
+        for raw_t in times:
+            ts = pd.Timestamp(raw_t)
+            if pd.isna(ts):
+                raise SystemExit(f"输入 CSV 含无效时间戳，未按频率 {args.freq!r} 对齐")
+            if ts.nanosecond != 0 or not is_bar_aligned(ts.to_pydatetime(), step, offset):
+                label = ts.isoformat() if ts.nanosecond else format_error_time(ts.to_pydatetime())
+                raise SystemExit(f"输入 CSV 时刻 {label} 未按频率 {args.freq!r} 对齐")
     # 旧 worker 的 context：period_time 是目标周期（这里取最后一根）的 Unix 秒，period_times 是本次输入覆盖的周期，
     # 时序因子另有 subject_id，截面因子另有 expected_subjects 与 available_subjects。
     base_context = {
@@ -280,7 +335,7 @@ def in_range(key, start, end):
 def cmd_compare(args):
     exp_cols, expected = read_result(args.expected)
     act_cols, actual = read_result(args.actual)
-    step = parse_freq(args.freq)
+    step, offset = parse_bar_freq(args.freq)
     lookback, output_lookbacks = args.lookback, {}
     if args.check:
         with open(args.check, encoding="utf-8-sig") as handle:
@@ -360,6 +415,9 @@ def cmd_compare(args):
             have = bisect.bisect_right(idxs, t_idx) - bisect.bisect_left(idxs, lo_idx)
             return have != (t_idx - lo_idx + 1)
     else:
+        for t in sorted(all_times):
+            if not is_bar_aligned(t, step, offset):
+                raise SystemExit(f"输入 CSV 时刻 {format_error_time(t)} 未按频率 {args.freq!r} 对齐")
         sorted_times = {series: sorted(times) for series, times in present.items()}
         first = {series: times[0] for series, times in sorted_times.items()}
 
@@ -468,7 +526,7 @@ def main():
     p.add_argument("--subjects", type=int, default=5)
     p.add_argument("--bars", type=int, default=600)
     p.add_argument("--freq", default="1m")
-    p.add_argument("--start", default="2026-10-01T00:00:00Z")
+    p.add_argument("--start", default=None, help=f"起始时刻（RFC3339 UTC；默认 {DEFAULT_SYNTHETIC_START} 加上频率偏移）")
     p.add_argument("--tag", default="venue:binance|market:spot|source:spot_http")
     p.add_argument("--gaps", type=int, default=0, help="每个标的在后半段随机删掉的行数，用来观察空洞语义")
     p.add_argument("--seed", type=int, default=20261018)
@@ -485,7 +543,7 @@ def main():
     p.add_argument("--factor-file", required=True)
     p.add_argument("--params", default="{}", help="原目录里的 params，JSON")
     p.add_argument("--type", choices=["timeseries", "cross_section"], default="timeseries")
-    p.add_argument("--freq", required=True, help="源数据频率（1m～1d 规范周期），传给旧接口的 context.frequency")
+    p.add_argument("--freq", required=True, help="源数据频率（1m～1d 规范周期，支持日内偏移如 1h@15m），传给旧接口的 context.frequency")
     p.add_argument("--inputs", help="原目录里的 input_columns，逗号分隔；不写时传入全部数值列")
     p.add_argument("--input", required=True)
     p.add_argument("--output")
@@ -494,7 +552,7 @@ def main():
     p = sub.add_parser("compare", help="逐值比较原结果与 DSL 结果")
     p.add_argument("--expected", required=True, help="run-python 的输出或生产导出结果")
     p.add_argument("--actual", required=True, help="factorexpr eval / factor local eval 的输出")
-    p.add_argument("--freq", required=True, help="源数据频率（1m～1d 规范周期）")
+    p.add_argument("--freq", required=True, help="源数据频率（1m～1d 规范周期，支持日内偏移如 1h@15m）")
     p.add_argument("--check", help="factor-expr.sh check 的输出（JSON Lines），取因子回看与每个输出的回看")
     p.add_argument("--factor-id", help="--check 文件里有多个因子时指定")
     p.add_argument("--lookback", type=int, help="没有 --check 时手填因子回看（所有输出共用）")

@@ -291,4 +291,13 @@ describe("previewWindowDays 按频率放宽预览窗", () => {
     expect(previewWindowDays("1d", { session: true })).toBe(1440);
     expect(previewWindowDays(undefined, { session: true })).toBe(12);
   });
+
+  it("带分钟偏移的频率按基础周期算预览窗，不退化为 1 天", () => {
+    expect(previewWindowDays("1h@15m")).toBe(60);
+    expect(previewWindowDays("1H@15m")).toBe(60);
+    expect(previewWindowDays("15m@5m")).toBe(15);
+    expect(previewWindowDays("4h@2h")).toBe(240);
+    expect(previewWindowDays("1h@60m")).toBe(1);
+    expect(previewWindowDays("1d@16h")).toBe(1);
+  });
 });

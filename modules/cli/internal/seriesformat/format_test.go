@@ -234,3 +234,28 @@ func TestOpenCSVValidatesJSONFields(t *testing.T) {
 	_, err = open(t, "data_time,payload\n2026-10-01T00:00:00Z,{broken\n", Options{Fields: jsonFields}).Next(10)
 	require.ErrorContains(t, err, "不是有效的 JSON")
 }
+
+func TestCheckerSupportsOffsetBars(t *testing.T) {
+	c, err := NewCheckerForFreq("1h@15m")
+	require.NoError(t, err)
+	t0 := time.Date(2026, 10, 1, 0, 15, 0, 0, time.UTC)
+	require.NoError(t, c.Check(&Batch{
+		Times: []time.Time{t0, t0.Add(time.Hour), t0.Add(3 * time.Hour)},
+		Tags:  []string{"", "", ""},
+	}))
+	rep := c.Finish()
+	require.Equal(t, 3, rep.Rows)
+	require.Equal(t, 1, rep.MissingCount)
+	require.Equal(t, []time.Time{t0.Add(2 * time.Hour)}, rep.Missing)
+
+	// 整点 00:00 对 1h@15m 未对齐，必须拒绝。
+	c2, err := NewCheckerForFreq("1h@15m")
+	require.NoError(t, err)
+	require.ErrorContains(t, c2.Check(&Batch{
+		Times: []time.Time{time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)},
+		Tags:  []string{""},
+	}), "偏移")
+
+	_, err = NewCheckerForFreq("1d@16h")
+	require.Error(t, err)
+}

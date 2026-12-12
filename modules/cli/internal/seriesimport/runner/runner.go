@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/seriesformat"
+	"github.com/mooyang-code/moox/packages/frequency"
 )
 
 // Chunk 是写给目标的一批行：Batch 的时间落在 [From, To) 内，按时间升序，同一个时间点的所有序列都在同一批里。
@@ -354,8 +355,12 @@ func scan(ctx context.Context, file string, req Request, meta Meta) (seriesforma
 		return seriesformat.Report{}, nil, err
 	}
 	defer r.Close()
-	checker := seriesformat.NewChecker(req.Step)
-	axis, err := newSessionAxis(req.Space, req.Step)
+	bar, err := frequency.ParseBar(req.Freq)
+	if err != nil {
+		return seriesformat.Report{}, nil, fmt.Errorf("频率 %q 无效：%w", req.Freq, err)
+	}
+	checker := seriesformat.NewCheckerWithOffset(req.Step, bar.Offset)
+	axis, err := newSessionAxis(req.Space, req.Step, bar.Offset)
 	if err != nil {
 		return seriesformat.Report{}, nil, err
 	}

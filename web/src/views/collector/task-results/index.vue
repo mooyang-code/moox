@@ -37,7 +37,7 @@
               activeSourceName
             }}</a-link>
             <span v-else>{{ activeSourceName }}</span>
-            → {{ activeTargetFrequency || "-" }}
+            → {{ formatBar(activeTargetFrequency) || "-" }}
           </div>
           <a-alert v-if="activeJobSummary" type="info" show-icon class="result-refresh-warning">
             历史合成进行中（{{ activeJobSummary.done }} /
@@ -55,7 +55,7 @@
             v-else-if="!detailError && (!activeResultReadable || activeDatasetIds.length === 0)"
             :description="
               activeResample && activeTask
-                ? resampleEmptyDescription(activeTask, activeFrequencyMinutes, displayZone)
+                ? resampleEmptyDescription(activeTask, activeTargetFrequency, displayZone)
                 : '结果准备中，请稍后刷新'
             "
           >
@@ -91,7 +91,7 @@ import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
 import { useRoute, useRouter } from "vue-router";
 import { GetTaskDetail, GetTaskList, listKlineResampleJobs, type CollectorTask } from "@/api/collector";
 import { readAllPages } from "@/api/read-all-pages";
-import { frequencyMinutes } from "@/utils/frequency";
+import { formatBar } from "@/utils/frequency";
 import { useSpaceStore } from "@/store/modules/space";
 import ViewBrowse from "@/views/data/view-browse/index.vue";
 import {
@@ -145,7 +145,6 @@ const activeResultReadable = computed(
 
 const activeResample = computed(() => (activeTask.value ? isResampleTask(activeTask.value) : false));
 const activeTargetFrequency = computed(() => (activeTask.value ? resampleTargetFrequency(activeTask.value) : ""));
-const activeFrequencyMinutes = computed(() => frequencyMinutes(activeTargetFrequency.value));
 const activeSourceTaskId = computed(() => (activeTask.value ? resampleSourceTaskId(activeTask.value) : ""));
 const activeSourceKnown = computed(() => tasks.value.some(task => task.task_id === activeSourceTaskId.value));
 const activeSourceName = computed(() => {

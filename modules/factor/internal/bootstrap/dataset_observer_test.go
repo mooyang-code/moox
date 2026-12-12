@@ -350,3 +350,49 @@ func TestFactorDatasetObserverSkipsRunsOfSeedingTasks(t *testing.T) {
 	require.NoError(t, observer.observe(context.Background()))
 	requireDatasetValue(t, registry, "moox_factor_dataset_output_watermark_timestamp_seconds", "dataset_factor_seeding", float64(next.Unix()))
 }
+
+type recordingDatasetMetrics struct {
+	expected     []report.DatasetExpectation
+	observations []report.DatasetObservation
+}
+
+func (r *recordingDatasetMetrics) ObserveInventoryRefreshError() {}
+
+func (r *recordingDatasetMetrics) ReplaceExpected(items []report.DatasetExpectation) error {
+	r.expected = append([]report.DatasetExpectation(nil), items...)
+	return nil
+}
+
+func (r *recordingDatasetMetrics) ObserveRun(observation report.DatasetObservation) error {
+	r.observations = append(r.observations, observation)
+	return nil
+}
+
+// 偏移频率（如 1h@15m）必须经 ParseBar 正常进入期望数据集与运行观测，不能被静默跳过，且 Freq 保留完整写法。
+func TestFactorDatasetObserverReportsOffsetFrequency(t *testing.T) {
+	period := time.Date(2026, 10, 16, 15, 15, 0, 0, time.UTC)
+	completedAt := period.Add(time.Hour + 5*time.Second)
+	engine := &fakeEngineView{
+		sets: []domain.EngineTask{{
+			Set:         domain.FactorTask{TaskID: "ftask_off", SpaceID: "crypto", ResultDatasetID: "dataset_factor_off", Freq: "1h@15m"},
+			ResultReady: true,
+		}},
+		runs: []domain.TaskRunSummary{{
+			TaskID: "ftask_off", LastPeriodTime: period.Unix(), CompletedAt: completedAt, LastStatus: "complete",
+		}},
+	}
+	metrics := &recordingDatasetMetrics{}
+	observer := newFactorDatasetObserver(engine, metrics)
+	observer.now = func() time.Time { return completedAt.Add(time.Second) }
+
+	require.NoError(t, observer.observe(context.Background()))
+	require.Len(t, metrics.expected, 1)
+	require.Equal(t, report.DatasetKey{SpaceID: "crypto", DatasetID: "dataset_factor_off", Freq: "1h@15m"}, metrics.expected[0].Key)
+	require.Equal(t, time.Hour, metrics.expected[0].Interval)
+	require.False(t, metrics.expected[0].Paused)
+
+	require.Len(t, metrics.observations, 1)
+	require.Equal(t, report.DatasetKey{SpaceID: "crypto", DatasetID: "dataset_factor_off", Freq: "1h@15m"}, metrics.observations[0].Key)
+	require.Equal(t, "success", metrics.observations[0].Result)
+	require.Equal(t, period, metrics.observations[0].OutputWatermark)
+}

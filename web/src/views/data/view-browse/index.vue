@@ -25,7 +25,7 @@
 
           <section class="view-status-line">
             <span>数据集: {{ currentDatasetName }} ({{ activeDataset?.dataset_id || "-" }})</span>
-            <span v-if="activeDataset?.frequency">频率: {{ activeDataset.frequency }}</span>
+            <span v-if="activeDataset?.frequency">频率: {{ formatBar(activeDataset.frequency) }}</span>
             <span v-if="currentDatasetRetention">保留期: {{ currentDatasetRetention }}</span>
             <a-tag size="small" :color="mode === 'time_series' ? 'blue' : 'green'">{{ modeText }}</a-tag>
             <a-tag size="small" :color="viewIndexTag.color">{{ viewIndexTag.text }}</a-tag>
@@ -110,6 +110,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
+import { formatBar } from "@/utils/frequency";
 import { listAllDatasetColumns } from "@/api/storage/metadata";
 import {
   getViewState,

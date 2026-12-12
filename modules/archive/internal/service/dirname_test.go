@@ -89,6 +89,10 @@ func TestSuggestDirNameRules(t *testing.T) {
 		want   string
 	}{
 		{name: "全天交易的空间写交易所", ds: Dataset{DatasetID: "dataset_x", DataSourceID: "Binance_Futures", Freq: "1h", Attributes: map[string]string{"dataset_role": "raw_collection", "market_type": "swap"}}, allDay: true, want: "binance-futures-swap-kline-1h"},
+		{name: "带偏移频率把@换成-", ds: Dataset{DatasetID: "dataset_x", DataSourceID: "binance", Freq: "1h@15m", Attributes: map[string]string{"dataset_role": "raw_collection", "market_type": "swap"}}, allDay: true, want: "binance-swap-kline-1h-15m"},
+		{name: "因子结果带偏移频率", ds: Dataset{DatasetID: "dataset_f", Freq: "4h@2h", Attributes: map[string]string{"dataset_role": "factor_result"}},
+			source: &Dataset{DataSourceID: "binance", Freq: "1h@15m", Attributes: map[string]string{"market_type": "swap"}}, allDay: true, want: "binance-swap-4h-2h"},
+		{name: "非规范偏移频率回退", ds: Dataset{DatasetID: "dataset_offset_bad", DataSourceID: "binance", Freq: "1H@15m", Attributes: map[string]string{"dataset_role": "raw_collection", "market_type": "swap"}}, allDay: true, want: "offset-bad"},
 		{name: "有收盘时刻的空间不写交易所", ds: Dataset{DatasetID: "dataset_x", DataSourceID: "eastmoney", Freq: "1d", Attributes: map[string]string{"dataset_role": "raw_collection", "market_type": "equity"}}, want: "equity-kline-1d"},
 		{name: "标签命中对照表优先于市场类型", ds: Dataset{DatasetID: "dataset_x", Freq: "5m", SubjectTags: []string{"other", "cn_hs300"}, Attributes: map[string]string{"dataset_role": "raw_collection", "market_type": "equity"}}, want: "hs300-kline-5m"},
 		{name: "市场类型也查对照表", ds: Dataset{DatasetID: "dataset_x", Freq: "1m", Attributes: map[string]string{"dataset_role": "raw_collection", "market_type": "convertible_bond"}}, want: "bond-kline-1m"},

@@ -2,6 +2,7 @@ package storageio
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -21,7 +22,7 @@ type Backend interface {
 
 // Axis 是 Storage 客户端层的换算边界：调用方（引擎、试算的管线）只用轴上时间，Storage 里是真实时间。
 // 读进来的 data_time、变更区间、最早一期 ToAxis；写出去的 data_time、周期完成标记 FromAxis；读取区间的排他终点
-// 换成最后一根的真实收盘时刻。7×24 市场的轴就是真实时间，原样透传。
+// 换成最后一根的真实收盘时刻。无交易时段且偏移为 0 时（axis.Identity()）原样透传；交易时段市场与带分钟偏移的频率都经换算。
 type Axis struct {
 	Backend
 	// freqs 缓存数据集的频率（空间/数据集 → 频率）：写结果行与查完成标记的接口不带频率，数据集的频率不会变。
@@ -44,21 +45,24 @@ func (s *Axis) ListAllDatasetSubjects(ctx context.Context, spaceID, datasetID st
 // NewAxis 用换算边界包装 Storage 客户端。
 func NewAxis(inner Backend) *Axis { return &Axis{Backend: inner} }
 
-// axisOf 返回空间、频率的换算；7×24 市场（或未登记的空间，交给 Storage 自己报错）返回 ok 为假，表示原样透传。
+// axisOf 返回空间、频率的换算；换算恒等（无交易时段且偏移为 0）或未登记的空间（交给 Storage 自己报错）返回 ok 为假，表示原样透传。
 func axisOf(spaceID, freq string) (periodclock.Axis, bool, error) {
-	if !sessionSpace(spaceID) {
+	axis, err := periodclock.AxisFor(spaceID, freq)
+	if errors.Is(err, periodclock.ErrUnsupportedCalendar) {
 		return periodclock.Axis{}, false, nil
 	}
-	axis, err := periodclock.AxisFor(spaceID, freq)
 	if err != nil {
 		return periodclock.Axis{}, false, err
+	}
+	if axis.Identity() {
+		return periodclock.Axis{}, false, nil
 	}
 	return axis, true, nil
 }
 
-// datasetAxis 是不带频率的接口用的换算：频率取数据集自己的。
+// datasetAxis 是不带频率的接口用的换算：频率取数据集自己的；未登记的空间或换算恒等时返回 ok 为假。
 func (s *Axis) datasetAxis(ctx context.Context, spaceID, datasetID string) (periodclock.Axis, bool, error) {
-	if !sessionSpace(spaceID) {
+	if _, err := periodclock.ForSpace(spaceID); errors.Is(err, periodclock.ErrUnsupportedCalendar) {
 		return periodclock.Axis{}, false, nil
 	}
 	key := spaceID + "/" + datasetID
@@ -77,12 +81,6 @@ func (s *Axis) datasetAxis(ctx context.Context, spaceID, datasetID string) (peri
 	return axisOf(spaceID, freq.(string))
 }
 
-// sessionSpace 报告空间是否有交易时段（轴与真实时间不同）。
-func sessionSpace(spaceID string) bool {
-	_, err := periodclock.ForSpace(spaceID)
-	return err == nil && !periodclock.IsContinuous(spaceID)
-}
-
 func (s *Axis) ReadWindow(ctx context.Context, req ReadRequest) (map[string]*Frame, error) {
 	axis, ok, err := axisOf(req.SpaceID, req.Freq)
 	if err != nil || !ok {
@@ -92,8 +90,9 @@ func (s *Axis) ReadWindow(ctx context.Context, req ReadRequest) (map[string]*Fra
 		return s.Backend.ReadWindow(ctx, req)
 	}
 	inner := req
-	// 起点早于轴的纪元（交易日历的第一个交易日）时没有任何交易桶：原值就早于所有真实数据。
-	if !req.Start.Before(time.Unix(0, 0)) {
+	// 交易时段市场的轴纪元是交易日历首个交易日（Unix 0），起点早于它时没有任何交易桶，保留原值；
+	// 连续市场带偏移时对负时间戳也可直接换算。
+	if periodclock.IsContinuous(req.SpaceID) || !req.Start.Before(time.Unix(0, 0)) {
 		if inner.Start, err = axis.FromAxis(req.Start); err != nil {
 			return nil, fmt.Errorf("换算读取起点：%w", err)
 		}

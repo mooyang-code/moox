@@ -225,7 +225,7 @@
                     <td>
                       <span class="dot" />{{ row.name }}<small>{{ row.spaceId }}</small>
                     </td>
-                    <td>{{ row.freq }}</td>
+                    <td>{{ formatBar(row.freq) }}</td>
                     <td>{{ row.latest }}</td>
                     <td class="expected" :class="`is-${row.expectedTone}`" :title="row.expectedTitle">{{ row.expected }}</td>
                     <td class="lag" :class="`is-${row.delayTone}`" :title="row.delayTitle">{{ row.delay }}</td>
@@ -426,6 +426,7 @@ import {
 import ArrivalChart from "./arrival-chart.vue";
 import RawError from "./raw-error.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { formatBar } from "@/utils/frequency";
 
 // 页面时间按 UTC显示
 const displayZone = useDisplayZone("global");

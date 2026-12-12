@@ -452,6 +452,10 @@ func (m *Manager) Ensure(ctx context.Context, spaceID, taskID, dataType, marketT
 		return IDs{}, metadataError("get result dataset", nil, nil)
 	}
 	if get.GetRetInfo().GetCode() == storagepb.ErrorCode_DATASET_NOT_FOUND || get.GetRetInfo().GetCode() == storagepb.ErrorCode_NOT_FOUND {
+		canonicalFreq, freqErr := datasetFrequency(cfg.Frequency)
+		if freqErr != nil {
+			return IDs{}, freqErr
+		}
 		columns, columnsErr := m.resultDatasetColumns(spaceID, cfg.OutputFields)
 		if columnsErr != nil {
 			return IDs{}, columnsErr
@@ -459,7 +463,7 @@ func (m *Manager) Ensure(ctx context.Context, spaceID, taskID, dataType, marketT
 		// 数据集连同列在一次调用里建好，建好即可写入。
 		created, createErr := m.metadata.UpsertDataset(ctx, &storagepb.UpsertDatasetReq{Dataset: &storagepb.Dataset{
 			SpaceId: spaceID, DatasetId: ids.DatasetID, DataSourceId: dataSourceID,
-			Name: ResultDisplayName(cfg), Description: cfg.Description, DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Frequency: datasetFrequency(cfg.Frequency), Alignment: alignment, Attributes: attrs, SubjectTags: subjectTags,
+			Name: ResultDisplayName(cfg), Description: cfg.Description, DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Frequency: canonicalFreq, Alignment: alignment, Attributes: attrs, SubjectTags: subjectTags,
 		}, Columns: columns})
 		if createErr != nil || created == nil || created.GetRetInfo().GetCode() != storagepb.ErrorCode_SUCCESS {
 			return IDs{}, metadataError("create result dataset", createErr, retInfoDataset(created))
@@ -690,9 +694,20 @@ var KlineOutputFields = []OutputField{
 	{"quality_status", typeString, "质量状态", GroupTrading}, {"amount_quality", typeString, "成交额质量", GroupTrading},
 }
 
-// KlineOutputField 按字段名取基础 K 线字段；不是基础字段时返回 false。
+// resampleExtraOutputFields 登记允许进入 K 线合成的可选附加字段的显示元信息：
+// 它们不加入直采默认基础字段表 KlineOutputFields，但通过 KlineOutputField 供合成任务（GetDataTypeConfigs、预览与建列）统一读取。
+var resampleExtraOutputFields = []OutputField{
+	{"funding_rate", typeDouble, "资金费率", marketdata.GroupDerivatives},
+}
+
+// KlineOutputField 按字段名取基础 K 线字段或可合成附加字段的显示元信息；未登记时返回 false。
 func KlineOutputField(name string) (OutputField, bool) {
 	for _, field := range KlineOutputFields {
+		if field.Name == name {
+			return field, true
+		}
+	}
+	for _, field := range resampleExtraOutputFields {
 		if field.Name == name {
 			return field, true
 		}
@@ -874,12 +889,13 @@ func (m *Manager) ValidateOwnedForTask(ctx context.Context, spaceID, taskID stri
 }
 
 // datasetFrequency returns the Dataset freq in canonical form ("1H" becomes
-// "1h"). An unknown frequency is passed through for Storage to reject.
-func datasetFrequency(frequency string) string {
-	if canonical, err := frequencypkg.Normalize(frequency); err == nil {
-		return canonical
+// "1h", "1H@15m" becomes "1h@15m") and rejects invalid frequencies instead of passing them through.
+func datasetFrequency(frequency string) (string, error) {
+	parsed, err := frequencypkg.ParseBar(frequency)
+	if err != nil {
+		return "", fmt.Errorf("invalid result dataset frequency %q: %w", frequency, err)
 	}
-	return strings.TrimSpace(frequency)
+	return parsed.String(), nil
 }
 
 func firstNonEmpty(values ...string) string {

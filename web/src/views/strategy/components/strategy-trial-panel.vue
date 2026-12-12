@@ -26,7 +26,7 @@
         @popup-visible-change="ensureTasks"
       >
         <a-option v-for="task in taskChoices(market)" :key="task.taskId" :value="task.taskId"
-          >{{ task.name }}（{{ task.taskId }} · {{ task.freq || "无周期" }}）</a-option
+          >{{ task.name }}（{{ task.taskId }} · {{ task.freq ? formatBar(task.freq) : "无周期" }}）</a-option
         >
       </a-select>
       <a-button type="primary" :loading="running" :disabled="!source.trim() || !complete" @click="run">{{
@@ -97,6 +97,7 @@ import { enabledTasks, type TaskOption } from "@/views/strategy/components/task-
 import { mainMarkets, marketLabel, targetKey } from "@/views/strategy/market-mode";
 import { useTaskRequirement } from "@/views/strategy/use-task-requirement";
 import { percent, skipReasonLabel } from "@/views/strategy/model";
+import { formatBar } from "@/utils/frequency";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 

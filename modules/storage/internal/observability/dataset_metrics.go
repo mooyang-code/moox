@@ -62,9 +62,9 @@ func (m *DatasetMetrics) ObserveRun(observation report.DatasetObservation) error
 }
 
 func parseDatasetFrequency(freq string) (time.Duration, error) {
-	parsed, err := frequencypkg.Parse(freq)
+	parsed, err := frequencypkg.ParseBar(freq)
 	if err != nil {
 		return 0, fmt.Errorf("storage dataset freq %q is invalid", freq)
 	}
-	return parsed.NominalDuration(), nil
+	return parsed.Base.NominalDuration(), nil
 }

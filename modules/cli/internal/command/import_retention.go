@@ -12,6 +12,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/cli/internal/seriesformat"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
+	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
 )
 
@@ -28,7 +29,11 @@ var loadImportRetention = func(manifestPath, space, freq string) (storagepolicy.
 	if err != nil {
 		return storagepolicy.Period{}, false
 	}
-	period, _, err := cfg.StoragePolicy().Retention.Resolve(space, freq)
+	policyFreq := freq
+	if bar, err := frequency.ParseBar(freq); err == nil {
+		policyFreq = bar.Base.String()
+	}
+	period, _, err := cfg.StoragePolicy().Retention.Resolve(space, policyFreq)
 	if err != nil {
 		return storagepolicy.Period{}, false
 	}
@@ -64,10 +69,14 @@ func warnImportRetention(out io.Writer, paths []string, timeColumn, space, freq 
 	if staleFiles > 5 {
 		fmt.Fprintf(out, "警告：……另有 %d 个文件也有早于保留期的行\n", staleFiles-5)
 	}
+	policyFreq := freq
+	if bar, err := frequency.ParseBar(freq); err == nil {
+		policyFreq = bar.Base.String()
+	}
 	fmt.Fprintf(out,
 		"警告：数据集 %s/%s 按 moox.toml 的 [storage_retention] 保留期是 %s（线上实际生效的是部署到存储机的 storage-policy.json，两者应一致），早于 %s 的行共 %d 行（%d 个文件）写入后会在下一次清理（每小时一次）时被删除。"+
 			"需要保留更久的历史，先在 moox.toml 的 [storage_retention] 调大 spaces.%s.%s（或 defaults.%s）并重新部署存储机生效，再导入\n",
-		space, freq, retention.String(), cutoff.Format(time.RFC3339), staleRows, staleFiles, space, freq, freq)
+		space, freq, retention.String(), cutoff.Format(time.RFC3339), staleRows, staleFiles, space, policyFreq, policyFreq)
 }
 
 // importCSVFiles 展开文件与目录（与 runner.expand 一致，仅展开目录顶层的 .csv 与 .csv.gz 文件，不递归子目录）。

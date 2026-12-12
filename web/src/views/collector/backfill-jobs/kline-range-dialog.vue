@@ -54,7 +54,9 @@
       >
         <template #columns>
           <a-table-column title="数据集" data-index="dataset_label" />
-          <a-table-column title="频率" data-index="frequency" :width="70" />
+          <a-table-column title="频率" :width="110">
+            <template #cell="{ record }">{{ formatBar(record.frequency || "") }}</template>
+          </a-table-column>
           <a-table-column title="标的" data-index="subject_id" :width="130" />
           <a-table-column title="范围" :width="320">
             <template #cell="{ record }"
@@ -81,6 +83,7 @@ import { computed, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { checkKline, type CheckKlineResponse } from "@/api/collector/runtime-status";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { formatBar } from "@/utils/frequency";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
 import { quickRange } from "./backfill-model";
 

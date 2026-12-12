@@ -2,6 +2,7 @@ import { formatInstant } from "@/utils/time-zone";
 import type { FactorTask, TaskRunSummary } from "@/api/factor/types";
 import { taskStatusTag } from "./status";
 import { durationText } from "@/utils/duration";
+import { barSeconds } from "@/utils/frequency";
 import { hasInt64 } from "@/utils/int64";
 
 export type TaskHealthKey = "pending" | "deleting" | "disabled" | "idle" | "failed" | "degraded" | "lagging" | "ok";
@@ -12,13 +13,9 @@ export interface TaskHealth {
   color: string;
 }
 
-const FREQ_UNIT_SECONDS: Record<string, number> = { m: 60, h: 3600, d: 86400 };
-
-/** 频率字符串（如 1m、4h、1d）对应的秒数；无法解析返回 0。 */
+/** 频率或带偏移频率（如 1m、4h、1h@15m、1d）的基础周期秒数；月线或无法解析返回 0。 */
 export function freqSeconds(freq: string) {
-  const match = freq.trim().match(/^(\d+)([mhd])$/i);
-  if (!match) return 0;
-  return Number(match[1]) * FREQ_UNIT_SECONDS[match[2].toLowerCase()];
+  return barSeconds(freq);
 }
 
 /** 落后几根已收盘 K 线及时的结果才判定为滞后：落后 1 根属于“刚收盘、正在计算”，不算问题。 */

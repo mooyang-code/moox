@@ -11,6 +11,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
 )
 
@@ -110,21 +111,20 @@ type periodClock interface {
 	tradingDayBars() int
 }
 
-// clockFor 返回日历与周期组合的周期时钟；组合不受支持时返回 ErrUnsupportedCalendar（crypto 的周期写法无效时返回解析错误）。
-func clockFor(calendarID, frequency string) (periodClock, error) {
+// clockFor 返回日历与周期组合的周期时钟；组合不受支持或频率无效时返回 ErrUnsupportedCalendar（偏移频率只支持 epoch_utc）。
+func clockFor(calendarID, freq string) (periodClock, error) {
 	calendarID = normalizeCalendar(calendarID)
-	frequency = strings.ToLower(strings.TrimSpace(frequency))
 	if calendarID == DefaultCalendar {
-		return epochClockFor(frequency)
+		return epochClockFor(freq)
 	}
 	market, ok, err := sessionMarketFor(calendarID)
 	switch {
 	case err != nil:
 		return nil, err
 	case ok:
-		return stockSessionClockFor(market, frequency)
+		return stockSessionClockFor(market, freq)
 	}
-	return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q", ErrUnsupportedCalendar, calendarID, frequency)
+	return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q", ErrUnsupportedCalendar, calendarID, strings.TrimSpace(freq))
 }
 
 // ClosedPeriod 返回 trigger 时刻最近一根已闭合的 bar。股票市场日线的 bar_start 是交易日期的 UTC 零点（日期键），
@@ -323,26 +323,6 @@ func StockCalendarReadiness(calendarID string, now time.Time, warning time.Durat
 	return nil
 }
 
-func ParseBarDuration(bar string) (time.Duration, error) {
-	if len(bar) < 2 {
-		return 0, fmt.Errorf("bar %q 无效", bar)
-	}
-	n, err := strconv.Atoi(bar[:len(bar)-1])
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("bar %q 无效", bar)
-	}
-	switch bar[len(bar)-1] {
-	case 'm':
-		return time.Duration(n) * time.Minute, nil
-	case 'h':
-		return time.Duration(n) * time.Hour, nil
-	case 'd':
-		return time.Duration(n) * 24 * time.Hour, nil
-	default:
-		return 0, fmt.Errorf("bar %q 无效", bar)
-	}
-}
-
 func absInt(value int) int {
 	if value < 0 {
 		return -value
@@ -352,9 +332,10 @@ func absInt(value int) int {
 
 func normalizeCalendar(v string) string { return strings.ToLower(strings.TrimSpace(v)) }
 
-// stockDaily 报告日历与周期是否是股票市场的日线。
-func StockDaily(calendarID, frequency string) bool {
-	return strings.ToLower(strings.TrimSpace(frequency)) == "1d" && SessionCalendar(calendarID)
+// StockDaily 报告日历与周期是否是股票市场的日线。
+func StockDaily(calendarID, freq string) bool {
+	bar, err := frequencypkg.ParseBar(freq)
+	return err == nil && bar.Offset == 0 && bar.Base == frequencypkg.Day1 && SessionCalendar(calendarID)
 }
 
 // RetentionBars 把数据集保留期（"<n>h" 或 "forever"）换算为根数；A 股先按交易日折算，再乘每个交易日的根数（日线 1，
@@ -371,8 +352,12 @@ func RetentionBars(retention, calendar, bar string) (int, bool) {
 	if perDay := TradingDayBars(calendar, bar); perDay > 0 {
 		return hours / 24 * StockTradingDaysPerYear / 365 * perDay, true
 	}
-	duration, err := ParseBarDuration(bar)
-	if err != nil || duration <= 0 {
+	parsed, err := frequencypkg.ParseBar(bar)
+	if err != nil {
+		return 0, false
+	}
+	duration := parsed.Base.Duration()
+	if duration <= 0 {
 		return 0, false
 	}
 	return int((time.Duration(hours) * time.Hour) / duration), true

@@ -197,27 +197,44 @@ func validateCalendarHolding(prefix string, holding *Holding) error {
 	return nil
 }
 
-// validateAnchorAlignment 在保存时尽早检查锚点：DSL 写了 bar 且写了 market（加密，股票不允许写 market）时，
-// RFC3339 锚点必须落在这个周期的 bar_start 上。其余情况（股票、没写 bar）在启用时由输入层检查。
+// validateAnchorAlignment 在保存时尽早检查锚点：
+//   - bar 带偏移时（交易时段市场不支持分钟偏移，必然是 epoch_utc），统一校验普通策略（含单市场省略 market 的策略）
+//     与漂移策略池的所有 RFC3339 锚点满足 Bar.Aligned；
+//   - bar 不带偏移时，写了 bar 且写了 market（加密，股票不允许写 market）才检查，其余情况（股票、策略池、没写 bar）在启用时由输入层检查。
 func validateAnchorAlignment(s *Strategy) error {
-	if !s.MarketDeclared || s.Bar == "" {
+	if s.Bar == "" {
 		return nil
 	}
-	bar, err := frequencypkg.Parse(s.Bar)
+	bar, err := frequencypkg.ParseBar(s.Bar)
 	if err != nil {
+		return fmt.Errorf("bar %q 无效：%w", s.Bar, err)
+	}
+	if s.Pool != nil {
+		if bar.Offset == 0 {
+			return nil
+		}
+		return validatePoolAnchorAlignment(s.Pool, bar)
+	}
+	if !s.MarketDeclared && bar.Offset == 0 {
 		return nil
 	}
-	duration := bar.Duration()
-	for _, rule := range s.Rules {
+	return validateRuleAnchorAlignment(s.Rules, bar)
+}
+
+func validateRuleAnchorAlignment(rules []Rule, bar frequencypkg.Bar) error {
+	for _, rule := range rules {
 		if rule.Holding == nil || rule.Holding.Anchor == "" {
 			continue
 		}
 		anchor, err := ParseAnchor(rule.Holding.Anchor)
-		if err != nil || anchor.At.IsZero() {
+		if err != nil {
+			return fmt.Errorf("规则 %s 的 holding.anchor %s", rule.ID, err)
+		}
+		if anchor.At.IsZero() {
 			continue
 		}
-		if anchor.At.UnixNano()%duration.Nanoseconds() != 0 {
-			return fmt.Errorf("规则 %s 的 holding.anchor %s 不是 %s 周期的 bar 起点", rule.ID, rule.Holding.Anchor, s.Bar)
+		if !bar.Aligned(anchor.At) {
+			return fmt.Errorf("规则 %s 的 holding.anchor %s 不是 %s 周期的 bar 起点", rule.ID, rule.Holding.Anchor, bar.String())
 		}
 	}
 	return nil

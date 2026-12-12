@@ -61,7 +61,11 @@
           </div>
           <div class="readonly-summary__row">
             <span class="readonly-summary__label">{{ editor.data_type === "kline_resample" ? "目标频率" : "采集频率" }}</span>
-            <span>{{ frequencyValue || "-" }}</span>
+            <span>{{ editor.data_type === "kline_resample" ? frequencyValue || "-" : formatBar(frequencyValue) || "-" }}</span>
+          </div>
+          <div v-if="editor.data_type === 'kline_resample'" class="readonly-summary__row">
+            <span class="readonly-summary__label">偏移</span>
+            <span>{{ offsetMinutes ? `${offsetMinutes} 分钟（${formatBar(composedTargetFrequency)}）` : "0 分钟" }}</span>
           </div>
         </div>
         <template v-else>
@@ -97,11 +101,33 @@
                     :key="item"
                     size="small"
                     class="frequency-hint-tag"
-                    :color="normalizedTargetFrequency === item ? 'arcoblue' : undefined"
-                    @click="frequencyValue = item"
+                    :color="composedTargetFrequency === (parseBar(item)?.canonical ?? item) ? 'arcoblue' : undefined"
+                    @click="selectFrequencyHint(item)"
                   >
-                    {{ item }}
+                    {{ formatBar(item) }}
                   </a-tag>
+                </span>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="editor.data_type === 'kline_resample'" :span="12">
+              <a-form-item
+                field="offset_minutes"
+                label="偏移（分钟）"
+                :validate-status="offsetValidationError ? 'error' : undefined"
+                :help="offsetValidationError || undefined"
+              >
+                <a-input-number v-model="offsetMinutes" :min="0" :precision="0" :step="1" placeholder="默认 0" />
+                <span v-if="!offsetValidationError && resamplePreview?.alignment === 'session'" class="field-hint">
+                  交易时段市场不支持分钟偏移
+                </span>
+                <span
+                  v-else-if="!offsetValidationError && (offsetMinutes ?? 0) > 0 && Boolean(parseBar(composedTargetFrequency))"
+                  class="field-hint"
+                >
+                  规范写法：{{ composedTargetFrequency }}（{{ formatBar(composedTargetFrequency) }}）
+                </span>
+                <span v-else-if="!offsetValidationError" class="field-hint">
+                  单位分钟，默认 0（整点对齐）；仅 24 小时连续市场日内周期可用
                 </span>
               </a-form-item>
             </a-col>
@@ -182,20 +208,38 @@
           </a-form-item>
           <a-descriptions v-if="resamplePreview" :column="2" size="small" bordered class="resample-source-info">
             <a-descriptions-item label="源数据集">{{ resamplePreview.source_dataset_id || "-" }}</a-descriptions-item>
-            <a-descriptions-item label="源周期">{{ resamplePreview.source_frequency || "-" }}</a-descriptions-item>
+            <a-descriptions-item label="源周期">{{
+              formatBar(resamplePreview.source_frequency || "") || "-"
+            }}</a-descriptions-item>
             <a-descriptions-item label="序列标签">{{ resamplePreview.source_series_tag || "-" }}</a-descriptions-item>
             <a-descriptions-item label="采集标的"
               >继承源任务，共 {{ resamplePreview.subject_count ?? 0 }} 个标的</a-descriptions-item
             >
-            <a-descriptions-item v-if="resamplePreview.alignment" label="分桶方式" :span="2">
+            <a-descriptions-item v-if="resamplePreview.alignment" label="分桶方式" :span="resamplePreview.bars_per_day ? 1 : 2">
               {{
                 resamplePreview.alignment === "session"
                   ? `按交易时段从开盘起切分${resamplePreview.calendar_id ? `（${resamplePreview.calendar_id}）` : ""}`
                   : "按 UTC 固定网格切分"
               }}
             </a-descriptions-item>
+            <a-descriptions-item
+              v-if="resamplePreview.bars_per_day"
+              label="目标每天根数"
+              :span="resamplePreview.alignment ? 1 : 2"
+            >
+              {{ resamplePreview.bars_per_day }} 根/天
+            </a-descriptions-item>
           </a-descriptions>
-          <a-alert v-if="resampleError" type="error" show-icon class="resample-error">{{ resampleError }}</a-alert>
+          <a-alert v-if="earliestResampleNotice" type="info" show-icon class="resample-retention-hint">{{
+            earliestResampleNotice
+          }}</a-alert>
+          <a-alert
+            v-if="resampleError && resampleError !== offsetValidationError"
+            type="error"
+            show-icon
+            class="resample-error"
+            >{{ resampleError }}</a-alert
+          >
         </template>
       </section>
 
@@ -244,7 +288,7 @@
     :base="baseOutputFields"
     :editing="editing"
     :original-fields="originalOutputFields"
-    :loading="loadingTypeFields"
+    :loading="loadingTypeFields || loadingResamplePreview"
     :load-error="typeFieldsLoadError"
     @retry="loadTaskTypeFields"
   />
@@ -264,9 +308,10 @@ import {
   type ResampleSourcePreview
 } from "@/api/collector";
 import { getDataset } from "@/api/storage/metadata";
+import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { useUserInfoStore } from "@/store/modules/user-info";
-import { createSubmitScope } from "@/utils/submit-scope";
-import { frequencyMinutes, normalizeFrequency } from "@/utils/frequency";
+import { createSubmitScope, type Submission } from "@/utils/submit-scope";
+import { barSeconds, formatBar, normalizeFrequency, parseBar } from "@/utils/frequency";
 import { tagMarketType, tagSource } from "@/views/data/shared/catalog-attributes";
 import {
   availableExtraFieldIds,
@@ -292,7 +337,13 @@ import {
   type TaskEditorRequest,
   type TaskTagRoute
 } from "./collection-task-params";
-import { sourceCandidateReason } from "./resample-jobs";
+import {
+  composeTargetBar,
+  filterResampleFrequencyHints,
+  resampleEarliestNotice,
+  resampleOffsetError,
+  sourceCandidateReason
+} from "./resample-jobs";
 import { useCollectionCatalog } from "./use-collection-catalog";
 import OutputFieldPicker from "./output-field-picker.vue";
 
@@ -315,6 +366,7 @@ const emit = defineEmits<{ (event: "saved"): void }>();
 const catalog = useCollectionCatalog();
 const { selectedSpaceId, availableDataTypeConfigs, tags, loadingTags, sourceTasks, loadingSourceTasks } = catalog;
 const { dataTypeLabel, taskRouteSummary } = catalog;
+const displayZone = useDisplayZone();
 const userInfoStore = useUserInfoStore();
 const { account } = storeToRefs(userInfoStore);
 
@@ -333,11 +385,13 @@ const editor = reactive<EditorForm>({
 });
 const resultConfig = reactive({ description: "" });
 const frequencyValue = ref("");
+const offsetMinutes = ref<number | undefined>(0);
 const subjectTagIds = ref<string[]>([]);
 // 新建 K 线任务的采集方式；空表示按市场默认。
 const ingest = ref("");
 const sourceTaskId = ref("");
 const resamplePreview = ref<ResampleSourcePreview | null>(null);
+const loadingResamplePreview = ref(false);
 const resampleError = ref("");
 const frequencyOptions = ref<FrequencyOption[]>([]);
 const selectedOutputFields = ref<string[]>([]);
@@ -362,6 +416,7 @@ const typeFieldsLoadError = ref(false);
 let taskTypeFieldRequestToken = 0;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 let previewToken = 0;
+let previewPromise: Promise<void> | null = null;
 
 const editorTitle = computed(() => (editorMode.value === "create" ? "新建采集任务" : "修改采集任务"));
 const editing = computed(() => editorMode.value === "edit");
@@ -376,22 +431,56 @@ const editingSourceTaskName = computed(() => {
   return source ? source.task_name || source.task_id : sourceTaskId.value || "-";
 });
 const selectedOutputFieldLabels = computed(() => outputFieldLabels(selectedOutputFields.value, outputFieldCatalog.value));
-const normalizedTargetFrequency = computed(() => normalizeFrequency(frequencyValue.value));
+const composedTargetFrequency = computed(() =>
+  editor.data_type === "kline_resample"
+    ? composeTargetBar(frequencyValue.value, offsetMinutes.value)
+    : normalizeFrequency(frequencyValue.value)
+);
+const selectedSourceFrequency = computed(() => {
+  if (resamplePreview.value?.source_frequency) return resamplePreview.value.source_frequency;
+  const source = sourceTasks.value.find(task => task.task_id === sourceTaskId.value);
+  return source ? taskFrequency(source) : "";
+});
+const offsetValidationError = computed(() => {
+  if (editing.value || editor.data_type !== "kline_resample") return "";
+  return resampleOffsetError({
+    targetFrequency: frequencyValue.value,
+    offsetMinutes: offsetMinutes.value,
+    sourceFrequency: selectedSourceFrequency.value,
+    alignment: resamplePreview.value?.alignment
+  });
+});
+const earliestResampleNotice = computed(() =>
+  resampleEarliestNotice(resamplePreview.value?.earliest_resample_at, displayZone.value)
+);
 // 候选源任务：同空间已启用的采集任务与合成任务（合成任务可以再作为源逐级合成）；填了目标频率后，不能合成它的置灰并说明原因。
 const sourceTaskOptions = computed(() =>
   sourceTasks.value
     .filter(task => task.enabled && task.task_id !== editor.task_id)
     .map(task => ({
       task_id: task.task_id,
-      label: `${task.task_name || task.task_id} · ${taskFrequency(task)} · ${taskRouteSummary(task)}`,
-      reason: sourceCandidateReason(taskFrequency(task), normalizedTargetFrequency.value)
+      label: `${task.task_name || task.task_id} · ${formatBar(taskFrequency(task))} · ${taskRouteSummary(task)}`,
+      reason: sourceCandidateReason(taskFrequency(task), composedTargetFrequency.value)
     }))
 );
-// 预览给出的该市场可选目标周期：只列比源周期长的。
-const frequencyHints = computed(() => {
-  const source = frequencyMinutes(resamplePreview.value?.source_frequency || "");
-  return (resamplePreview.value?.allowed_frequencies || []).filter(item => frequencyMinutes(item) > source);
-});
+// 预览给出的该市场可选目标周期：只列比源周期长且满足偏移同余条件的候选项。
+const frequencyHints = computed(() =>
+  filterResampleFrequencyHints(resamplePreview.value?.source_frequency || "", resamplePreview.value?.allowed_frequencies)
+);
+
+function selectFrequencyHint(item: string) {
+  const parsed = parseBar(item);
+  if (!parsed) {
+    frequencyValue.value = item;
+    return;
+  }
+  frequencyValue.value = parsed.base;
+  if (parsed.offsetMinutes > 0) {
+    offsetMinutes.value = parsed.offsetMinutes;
+  } else if (barSeconds(parsed.base) >= 86_400 || barSeconds(parsed.base) < 60) {
+    offsetMinutes.value = 0;
+  }
+}
 
 const rules = {
   task_name: [{ required: true, message: "请输入任务名称" }],
@@ -409,9 +498,12 @@ const availableExtraFields = computed(() =>
     options: extraFieldOptions.value
   })
 );
-// 条件不再满足时去掉已选的附加字段。编辑已有任务时标签或附加字段清单可能还没读到，这时不动，避免误删。
+// 条件不再满足时去掉已选的附加字段。编辑已有任务时标签、附加字段清单或合成预览可能还没读到，这时不动，避免误删。
 const dropUnavailableFields = computed(() =>
-  shouldDropUnavailableFields(editing.value, selectedTagRoutes.value.length, extraFieldOptionsLoaded.value)
+  shouldDropUnavailableFields(editing.value, selectedTagRoutes.value.length, extraFieldOptionsLoaded.value, {
+    isResample: editor.data_type === "kline_resample",
+    previewFieldsReady: Boolean(resamplePreview.value?.allowed_output_fields?.length)
+  })
 );
 // 同时监听已选字段与可用基础列：切换重采样源任务导致可合成列变化时也按同一判断清理。
 watch(
@@ -424,6 +516,7 @@ watch(
 );
 
 function resetEditor() {
+  cancelResamplePreview();
   editor.task_id = "";
   editor.task_name = "";
   editor.description = "";
@@ -432,10 +525,12 @@ function resetEditor() {
   editor.enabled = true;
   editor.creator = account.value?.user?.userName || "";
   frequencyValue.value = "";
+  offsetMinutes.value = 0;
   subjectTagIds.value = [];
   ingest.value = "";
   sourceTaskId.value = "";
   resamplePreview.value = null;
+  loadingResamplePreview.value = false;
   resampleError.value = "";
   selectedOutputFields.value = [];
   originalOutputFields.value = [];
@@ -453,6 +548,7 @@ function openCreate() {
 }
 
 function openEdit(record: CollectionTaskRecord) {
+  cancelResamplePreview();
   const input = parseCollectionTaskInput(record);
   editingRecord.value = record;
   editorMode.value = "edit";
@@ -464,6 +560,7 @@ function openEdit(record: CollectionTaskRecord) {
   editor.enabled = record.enabled;
   editor.creator = record.creator;
   frequencyValue.value = input.frequency;
+  offsetMinutes.value = input.offsetMinutes ?? 0;
   subjectTagIds.value = input.subjectTags || [];
   sourceTaskId.value = input.sourceTaskId || "";
   resampleError.value = "";
@@ -482,7 +579,7 @@ function openEdit(record: CollectionTaskRecord) {
   selectedOutputFields.value = input.outputFields || [];
   originalOutputFields.value = selectedOutputFields.value.slice();
   void loadTaskTypeFields();
-  void loadTaskSubjectTags(record);
+  if (input.dataType === "kline") void loadTaskSubjectTags(record);
   if (input.dataType === "kline_resample" && sourceTaskId.value) {
     void refreshResamplePreview();
   }
@@ -495,6 +592,7 @@ function openResample(source: CollectionTaskRecord) {
   resetEditor();
   editor.data_type = "kline_resample";
   sourceTaskId.value = source.task_id;
+  offsetMinutes.value = parseBar(taskFrequency(source))?.offsetMinutes ?? 0;
   void loadTaskTypeFields();
   void catalog.loadSourceTasks();
   scheduleResamplePreview();
@@ -513,10 +611,13 @@ watch(
 
 function onDataTypeChange() {
   if (editing.value) return;
+  cancelResamplePreview();
   frequencyValue.value = "";
+  offsetMinutes.value = 0;
   subjectTagIds.value = [];
   sourceTaskId.value = "";
   resamplePreview.value = null;
+  loadingResamplePreview.value = false;
   resampleError.value = "";
   void loadTaskTypeFields();
   if (editor.data_type === "kline_resample") void catalog.loadSourceTasks();
@@ -563,6 +664,7 @@ function currentTaskInput(): CollectionTaskInput {
   return {
     dataType: editor.data_type,
     frequency: frequencyValue.value,
+    ...(editor.data_type === "kline_resample" ? { offsetMinutes: offsetMinutes.value ?? 0 } : {}),
     subjectTags: subjectTagIds.value.slice(),
     sourceTaskId: sourceTaskId.value,
     ingest: ingest.value,
@@ -576,7 +678,7 @@ function currentTaskInput(): CollectionTaskInput {
   };
 }
 
-async function validateEditor() {
+async function validateEditor(submission?: Submission) {
   const nameError = collectionTaskNameError(editor.task_name);
   if (nameError) {
     Message.error(nameError);
@@ -597,14 +699,35 @@ async function validateEditor() {
     }
     if (input.dataType === "kline_resample" && !editing.value) {
       if (!sourceTaskId.value.trim()) throw new Error("请选择源采集任务");
-      if (resampleError.value) throw new Error(resampleError.value);
+      if (offsetValidationError.value) throw new Error(offsetValidationError.value);
     }
     if (editing.value && originalOutputFields.value.length > 0 && !input.outputFields?.length) {
       throw new Error("已有输出字段不能全部清空，请至少保留一个输出字段");
     }
     if (!frequencyValue.value.trim()) throw new Error("请输入采集频率");
+    if (input.dataType === "kline_resample" && !editing.value) {
+      // 防抖定时器未触发或预览请求仍在途时，先立即完成最新预览再校验 resampleError，
+      // 避免修正后在 300ms 窗口内被旧错误拦截或跳过服务端校验。
+      while (previewTimer !== undefined || previewPromise) {
+        const tokenBeforeWait = previewToken;
+        if (previewTimer !== undefined) {
+          clearResamplePreviewTimer();
+          await refreshResamplePreview();
+        } else if (previewPromise) {
+          await previewPromise;
+        }
+        if (submission && !submission.isCurrent()) return false;
+        if (!sourceTaskId.value.trim()) throw new Error("请选择源采集任务");
+        if (offsetValidationError.value) throw new Error(offsetValidationError.value);
+        if (!frequencyValue.value.trim()) throw new Error("请输入采集频率");
+        if (previewToken === tokenBeforeWait && previewTimer === undefined && !previewPromise) break;
+      }
+      if (submission && !submission.isCurrent()) return false;
+      if (resampleError.value) throw new Error(resampleError.value);
+    }
     return true;
   } catch (error) {
+    if (submission && !submission.isCurrent()) return false;
     Message.error(error instanceof Error ? error.message : "请完善任务配置");
     return false;
   }
@@ -612,14 +735,16 @@ async function validateEditor() {
 
 // 抽屉底部「保存任务」：校验失败或提交失败时抽屉保持打开；保存成功后关闭并通知列表刷新。
 async function saveEditor() {
-  if (!(await validateEditor())) return;
-  // 提交快照：预检等待期间用户可能取消并重新打开表单，旧提交只能用它自己的输入，
+  if (submitLoading.value) return;
+  // 提交快照：预检或预览刷新等待期间用户可能取消并重新打开表单，旧提交只能用它自己的输入，
   // 不能把旧输入与新表单的任务名称、结果配置混合提交，也不能关闭新窗口。
   const submission = editorScope.begin();
-  const editorSnapshot = { ...editor };
-  const resultSnapshot = { ...resultConfig };
   submitLoading.value = true;
   try {
+    if (!(await validateEditor(submission))) return;
+    if (!submission.isCurrent()) return;
+    const editorSnapshot = { ...editor };
+    const resultSnapshot = { ...resultConfig };
     if (editorMode.value === "create") {
       const input = currentTaskInput();
       const groups = input.dataType === "kline" ? planTaskGroups(selectedTagRoutes.value) : [{ suffix: "", tagIds: [] }];
@@ -692,29 +817,62 @@ async function saveEditor() {
   }
 }
 
+function clearResamplePreviewTimer() {
+  if (previewTimer !== undefined) {
+    clearTimeout(previewTimer);
+    previewTimer = undefined;
+  }
+}
+
+function cancelResamplePreview() {
+  clearResamplePreviewTimer();
+  previewToken += 1;
+  previewPromise = null;
+  loadingResamplePreview.value = false;
+}
+
 // 预览：选源任务或改目标频率后，向后端取推导出的源参数并按合成规则校验（防抖）。
 function scheduleResamplePreview() {
-  if (previewTimer) clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => void refreshResamplePreview(), 300);
+  cancelResamplePreview();
+  resampleError.value = "";
+  previewTimer = setTimeout(() => {
+    previewTimer = undefined;
+    void refreshResamplePreview();
+  }, 300);
 }
 
 async function refreshResamplePreview() {
+  clearResamplePreviewTimer();
   const token = ++previewToken;
   resampleError.value = "";
   if (!selectedSpaceId.value || !sourceTaskId.value) {
     resamplePreview.value = null;
+    loadingResamplePreview.value = false;
+    previewPromise = null;
     return;
   }
-  try {
-    const preview = await previewKlineResampleSource(selectedSpaceId.value, sourceTaskId.value, normalizedTargetFrequency.value);
-    if (token !== previewToken) return;
-    resamplePreview.value = preview;
-    resampleError.value = preview.validation_error || "";
-  } catch (error) {
-    if (token !== previewToken) return;
-    resamplePreview.value = null;
-    resampleError.value = error instanceof Error ? error.message : "读取源任务失败";
-  }
+  loadingResamplePreview.value = true;
+  // 本地已判定偏移不合法时，仍向后端读取源任务元信息与可合成列（target_frequency 传空，避免掩盖本地即时提示）。
+  const targetForPreview = !editing.value && offsetValidationError.value ? "" : composedTargetFrequency.value;
+  const task = (async () => {
+    try {
+      const preview = await previewKlineResampleSource(selectedSpaceId.value, sourceTaskId.value, targetForPreview);
+      if (token !== previewToken) return;
+      resamplePreview.value = preview;
+      resampleError.value = preview.validation_error || "";
+    } catch (error) {
+      if (token !== previewToken) return;
+      if (!editing.value) resamplePreview.value = null;
+      resampleError.value = error instanceof Error ? error.message : "读取源任务失败";
+    } finally {
+      if (token === previewToken) {
+        loadingResamplePreview.value = false;
+        previewPromise = null;
+      }
+    }
+  })();
+  previewPromise = task;
+  await task;
 }
 
 /** 任务没有记下标签时，按结果数据集的标的范围补齐。 */
@@ -753,21 +911,28 @@ function buildCollectionTaskParamsForUpdate(input: CollectionTaskInput) {
   return { ...preserved, ...buildCollectionTaskParams(input) };
 }
 
-// 选了源任务或改了目标频率：刷新预览与校验提示。
-watch([sourceTaskId, normalizedTargetFrequency], () => {
+// 切换源任务时先清掉旧源的预览，避免短暂沿用上一个源任务的可合成列和分桶方式。
+watch(sourceTaskId, () => {
+  if (visible.value && editor.data_type === "kline_resample" && !editing.value) {
+    resamplePreview.value = null;
+  }
+});
+
+// 选了源任务或改了目标频率 / 偏移：刷新预览与校验提示。
+watch([sourceTaskId, composedTargetFrequency, offsetMinutes], () => {
   if (visible.value && editor.data_type === "kline_resample" && !editing.value) scheduleResamplePreview();
 });
 
 // 提交作用域：编辑窗口打开/关闭与卸载（含切空间重建）都会使进行中的保存失效
 const editorScope = createSubmitScope();
-watch(visible, () => {
+watch(visible, isVisible => {
   editorScope.invalidate();
   submitLoading.value = false;
+  if (!isVisible) cancelResamplePreview();
 });
 onBeforeUnmount(() => {
   taskTypeFieldRequestToken += 1;
-  previewToken += 1;
-  if (previewTimer) clearTimeout(previewTimer);
+  cancelResamplePreview();
   editorScope.invalidate();
 });
 </script>
@@ -821,6 +986,10 @@ onBeforeUnmount(() => {
 }
 .immutable-hint {
   margin-bottom: var(--moox-space-4);
+}
+.resample-retention-hint,
+.resample-error {
+  margin-top: 8px;
 }
 /* 编辑态不可变项的只读摘要：替代一排禁用控件，一眼可读 */
 .readonly-summary {

@@ -164,3 +164,33 @@ func TestDatasetPeriodCompletedMarkerMapsDatasetErrorsViaRetInfo(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_INNER_ERR, getNoSnap.GetRetInfo().GetCode())
 }
+
+// 合成偏移数据集（1h@15m）上报 xx:15 的写入方完成标记能完整保存、回读并解码。
+func TestDatasetPeriodCompletedMarkerSupportsOffsetBarFrequency(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	datasets := newTestDatasetCache(t, []*pb.Dataset{{
+		SpaceId: "crypto", DatasetId: "kline_1h_15m", Status: "active",
+		DataKind: pb.DataKind_DATA_KIND_TIME_SERIES, Frequency: "1h@15m", Alignment: "epoch_utc",
+	}}, nil)
+	service, err := New(Options{Store: store, Datasets: datasets})
+	require.NoError(t, err)
+
+	periodAt15 := time.Date(2026, 12, 11, 8, 15, 0, 0, time.UTC)
+	marker := &pb.DatasetPeriodCompletedMarker{
+		DatasetId: "kline_1h_15m", Frequency: "1h@15m", PeriodTime: periodAt15.Unix(),
+		Status: "complete", UniverseSubjectIds: []string{"BTC-USDT", "ETH-USDT"},
+		CauseEventId: "resample-cause-1", CompletedAt: periodAt15.Add(time.Hour + 2*time.Second).UnixMilli(),
+	}
+	rsp, err := service.ReportDatasetPeriodCompleted(ctx, &pb.ReportDatasetPeriodCompletedReq{SpaceId: "crypto", Marker: marker})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+
+	got, err := service.GetDatasetPeriodCompleted(ctx, &pb.GetDatasetPeriodCompletedReq{
+		SpaceId: "crypto", DatasetId: "kline_1h_15m", CauseEventId: "resample-cause-1", PeriodTime: periodAt15.Unix(),
+	})
+	require.NoError(t, err)
+	require.True(t, got.GetFound())
+	require.Equal(t, "1h@15m", got.GetMarker().GetFrequency())
+	require.Equal(t, periodAt15.Unix(), got.GetMarker().GetPeriodTime())
+}
