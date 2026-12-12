@@ -64,7 +64,7 @@ func Node(node string) string {
 	return node + " 节点"
 }
 
-// Frequency renders a frequency for alert text, such as "1小时" or "1h（偏移 15 分）".
+// Frequency renders a frequency for alert text, such as "1小时" or "1h（偏移 15m）"；偏移按规范写法显示（4h@2h → "4h（偏移 2h）"）。
 func Frequency(freq string) string {
 	trimmed := strings.TrimSpace(freq)
 	bar, err := frequency.ParseBar(trimmed)
@@ -72,7 +72,8 @@ func Frequency(freq string) string {
 		return trimmed
 	}
 	if bar.Offset > 0 {
-		return fmt.Sprintf("%s（偏移 %d 分）", bar.Base, int(bar.Offset/time.Minute))
+		_, offset, _ := strings.Cut(bar.String(), "@")
+		return fmt.Sprintf("%s（偏移 %s）", bar.Base, offset)
 	}
 	if bar.Base == frequency.Month1 {
 		return "1个月"

@@ -37,7 +37,7 @@ tasks:
     source_series_tag: venue:binance|market:swap|source:swap_http
     target_frequency: 5m
 # 合约 1h 直采并带资金费率 funding_rate（每根是结算时刻落在本根内的资金费率之和，没有结算记 0），给资金费类因子与策略用。
-# funding_rate 只适用于币安永续的 1h、1d，1m 任务和合成任务带不出这一列，所以单独一条；走 collector-stream 推送，setup start-space 随 1m 一起启用并自动补历史。
+# funding_rate 只适用于币安永续的 5m、15m、30m、1h、1d（1m 不支持），所以单独一条；合成任务以带它的任务为源时可以合成这一列；走 collector-stream 推送，setup start-space 随 1m 一起启用并自动补历史。
 - space_id: crypto
   task_id: dasftksvjhj2jom4vho0
   task_name: Binance 合约 K 线 1h（含资金费率）

@@ -93,7 +93,7 @@ rules:
 	stockDS.Attributes = map[string]string{"source_dataset_id": "ds_kline", "calendar": "cn_stock"}
 	stockClient.datasets["dataset_factor_1h"] = stockDS
 	_, _, err = Resolve(context.Background(), stockClient, "space", []string{"ftask_1h"}, parseStrategy(t, offsetDSL))
-	if err == nil || !strings.Contains(err.Error(), "交易时段市场不支持分钟偏移") {
+	if err == nil || !strings.Contains(err.Error(), "交易时段市场不支持 K 线偏移") {
 		t.Fatalf("交易时段市场使用 1h@15m 应拒绝，实际 %v", err)
 	}
 }
@@ -122,10 +122,10 @@ func TestOffsetSourcesBindingExpectedViewsAndAsOf(t *testing.T) {
 			t.Fatalf("checkSourceBar(%s, %s) 应拒绝", tc.main, tc.source)
 		}
 	}
-	if err := checkSourceBar("daily", "cn_stock", "1h@15m", "1d"); err == nil || !strings.Contains(err.Error(), "交易时段市场不支持分钟偏移") {
+	if err := checkSourceBar("daily", "cn_stock", "1h@15m", "1d"); err == nil || !strings.Contains(err.Error(), "交易时段市场不支持 K 线偏移") {
 		t.Fatalf("A 股带偏移主帧应拒绝：%v", err)
 	}
-	if err := checkSourceBar("daily", "cn_stock", "1h", "4h@15m"); err == nil || !strings.Contains(err.Error(), "交易时段市场不支持分钟偏移") {
+	if err := checkSourceBar("daily", "cn_stock", "1h", "4h@15m"); err == nil || !strings.Contains(err.Error(), "交易时段市场不支持 K 线偏移") {
 		t.Fatalf("A 股带偏移来源应拒绝：%v", err)
 	}
 

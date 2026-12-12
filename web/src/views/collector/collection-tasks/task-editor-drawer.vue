@@ -118,7 +118,7 @@
               >
                 <a-input-number v-model="offsetMinutes" :min="0" :precision="0" :step="1" placeholder="默认 0" />
                 <span v-if="!offsetValidationError && resamplePreview?.alignment === 'session'" class="field-hint">
-                  交易时段市场不支持分钟偏移
+                  交易时段市场不支持 K 线偏移
                 </span>
                 <span
                   v-else-if="!offsetValidationError && (offsetMinutes ?? 0) > 0 && Boolean(parseBar(composedTargetFrequency))"

@@ -211,7 +211,7 @@ func newDataKlineGetCmd(deps dataKlineDeps) *cobra.Command {
 const maxKlineTaskPages = 100
 
 // resolveKlineDatasetByTag 向 Collector 查询该空间下匹配标签与频率的 K 线任务（直采与合成），并返回其结果数据集 ID。
-// 带分钟偏移的周期（如 1h@15m）只会由合成任务产出，因此不能只查直采任务。
+// 带偏移的周期（如 1h@15m）只会由合成任务产出，因此不能只查直采任务。
 func resolveKlineDatasetByTag(ctx context.Context, gw klineGateway, spaceID, tagID, interval string) (string, error) {
 	var matches []*collectorpb.CollectionTask
 	for page := uint32(1); page <= maxKlineTaskPages; page++ {

@@ -115,7 +115,7 @@ func ClockForDataset(alignment, calendarID string, period time.Duration) (Clock,
 
 // ClockForBar 按数据集的 alignment、calendar 与带可选偏移的 Bar 构造分桶时钟：
 //   - epoch_utc：返回带偏移的 epoch 时钟（偏移为 0 时与 NewEpoch 一致，含 1d）；
-//   - session：收到非零偏移直接报错“交易时段市场不支持分钟偏移”，偏移为 0 时走原逻辑。
+//   - session：收到非零偏移直接报错“交易时段市场不支持 K 线偏移”，偏移为 0 时走原逻辑。
 func ClockForBar(alignment, calendarID string, bar frequency.Bar) (Clock, error) {
 	market, err := MarketForDataset(alignment, calendarID)
 	if err != nil {

@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// T7 & §6.2：crypto 支持分钟偏移频率、保留 1d 偏移 0、区分 1M 与 1m；交易时段市场拒绝非零偏移。
+// T7 & §6.2：crypto 支持偏移周期、保留 1d 偏移 0、区分 1M 与 1m；交易时段市场拒绝非零偏移。
 func TestCalendarOffsetClockAndSessionRejection(t *testing.T) {
 	require.NoError(t, CheckCalendar(DefaultCalendar, "1h@15m"))
 	require.NoError(t, CheckCalendar(DefaultCalendar, "1H@15m"))
@@ -28,13 +28,13 @@ func TestCalendarOffsetClockAndSessionRejection(t *testing.T) {
 	// 1d 不支持偏移。
 	require.Error(t, CheckCalendar(DefaultCalendar, "1d@15m"))
 
-	// 交易时段市场使用偏移频率必须拒绝，并带“交易时段市场不支持分钟偏移”语义。
+	// 交易时段市场使用偏移频率必须拒绝，并带“交易时段市场不支持 K 线偏移”语义。
 	for _, cal := range []string{"cn_stock", "hk_stock", "us_stock"} {
 		err := CheckCalendar(cal, "1h@15m")
 		require.Error(t, err, "交易时段市场 %s 应拒绝 1h@15m", cal)
 		require.True(t, errors.Is(err, ErrUnsupportedCalendar), "err=%v", err)
 		require.True(t, errors.Is(err, barclock.ErrOffsetNotSupported), "err=%v", err)
-		require.Contains(t, err.Error(), "交易时段市场不支持分钟偏移")
+		require.Contains(t, err.Error(), "交易时段市场不支持 K 线偏移")
 	}
 
 	// 1h@15m 的 ClosedPeriod、FromStorageStart、FromBarEnd、AdvanceBarEnd、HistoryStart、ReplayBars。

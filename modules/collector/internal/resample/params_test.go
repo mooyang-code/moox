@@ -127,9 +127,9 @@ func TestValidateTaskParamsOffsetAcceptanceAndRejection(t *testing.T) {
 		require.NoError(t, ValidateTaskParamsForSource(cryptoSrc, parseResampleParams(t, pair[0], pair[1], ""), "dataset_target"), "%s -> %s", pair[0], pair[1])
 	}
 
-	// session（A 股等）市场不支持分钟偏移，直接拒绝。
+	// session（A 股等）市场不支持 K 线偏移，直接拒绝。
 	stockSrc := sourceInfoForSpace("stockcn")
 	err := ValidateTaskParamsForSource(stockSrc, parseResampleParams(t, "15m", "1h@15m", ""), "dataset_target")
 	require.ErrorIs(t, err, barclock.ErrOffsetNotSupported)
-	require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
+	require.ErrorContains(t, err, "交易时段市场不支持 K 线偏移")
 }

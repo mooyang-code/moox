@@ -19,7 +19,7 @@ func supportedFrequency(bar frequencypkg.Frequency) bool {
 	return duration >= time.Minute && duration <= 24*time.Hour
 }
 
-// supportedBar 报告 DSL 是否支持这个周期（含可选分钟偏移）：基础周期须为定长的分钟、小时与日线
+// supportedBar 报告 DSL 是否支持这个周期（含可选 K 线偏移）：基础周期须为定长的分钟、小时与日线
 // （ParseBar 已拒绝非日内周期带偏移）。
 func supportedBar(bar frequencypkg.Bar) bool {
 	return supportedFrequency(bar.Base)

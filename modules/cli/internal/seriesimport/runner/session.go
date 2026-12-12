@@ -25,7 +25,7 @@ func newSessionAxis(space string, step, offset time.Duration) (*sessionAxis, err
 		return nil, nil
 	}
 	if offset != 0 {
-		return nil, fmt.Errorf("空间 %s 的交易时段不支持分钟偏移：%w", space, barclock.ErrOffsetNotSupported)
+		return nil, fmt.Errorf("空间 %s 的交易时段不支持 K 线偏移：%w", space, barclock.ErrOffsetNotSupported)
 	}
 	clock, err := market.Clock(step)
 	if err != nil {

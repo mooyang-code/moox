@@ -136,7 +136,7 @@ func barsForRetention(period storagepolicy.Period, base frequency.Frequency) flo
 
 const maxResampleSourceHops = 8
 
-// enrichFactorPlanSourceFreqs 对带分钟偏移的因子任务，从 Storage 元数据查询源数据集的合成源频率
+// enrichFactorPlanSourceFreqs 对带偏移的因子任务，从 Storage 元数据查询源数据集的合成源频率
 // （支持多级串联合成，取当前策略下保留期最短的上游源频率），供保留期预检按“目标与源保留期较小者”判断。
 // 读不到元数据或非合成数据集时静默跳过，不阻断导入。
 func enrichFactorPlanSourceFreqs(ctx context.Context, gateway gatewayclient.Invoker, policy storagepolicy.Policy, plan *setupFactorPlan) bool {

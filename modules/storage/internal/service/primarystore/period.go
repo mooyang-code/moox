@@ -103,7 +103,7 @@ func periodExpectation(in *pb.DatasetPeriodExpectation) pebble.DatasetPeriodExpe
 	}
 }
 
-// validateSnapshotAlignment 检查快照生效点与频率边界对齐：epoch 数据集的日内周期按 Bar.Aligned 对齐（含分钟偏移）；
+// validateSnapshotAlignment 检查快照生效点与频率边界对齐：epoch 数据集的日内周期按 Bar.Aligned 对齐（含偏移）；
 // session 数据集（A 股等）的桶从各交易时段开盘起切分，不在 epoch 边界上，存储层只要求整分钟，不支持偏移频率。
 func validateSnapshotAlignment(dataset *pb.Dataset, req *pb.PrimaryRegisterSeriesSnapshotReq) error {
 	bar, err := frequencypkg.ParseBar(req.GetFrequency())

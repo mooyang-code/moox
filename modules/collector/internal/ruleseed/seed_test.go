@@ -211,3 +211,49 @@ func TestSeededResampleTaskWaitsForPreparation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.PrepareStateReady, direct.PrepareState)
 }
+
+// 内置合成任务继承源任务的标签（与经 RPC 新建时一致），按标签查 K 线才能找到它。
+func TestSeededResampleTasksInheritSourceTags(t *testing.T) {
+	tasks, err := LoadFile(filepath.Join("..", "..", "..", "..", "config", "setup", "collection-tasks.yaml"))
+	require.NoError(t, err)
+	found := false
+	for _, task := range tasks {
+		if !strings.EqualFold(task.DataType, "kline_resample") {
+			continue
+		}
+		found = true
+		assert.NotEmpty(t, task.TagIDs, "合成任务 %s 应继承源任务的标签", task.TaskID)
+	}
+	require.True(t, found, "内置任务里应有合成任务")
+}
+
+func TestLoadTaskSeedResampleTags(t *testing.T) {
+	resample := func(source, tags string) string {
+		return `  - space_id: crypto
+    task_id: test-resample
+    task_name: 合成 5m
+    data_type: kline_resample
+` + tags + `    enabled: false
+    creator: moox-setup
+    collect_params:
+      source_task_id: ` + source + `
+      source_dataset_id: dataset_src
+      source_frequency: 1m
+      source_series_tag: venue:binance
+      target_frequency: 5m
+`
+	}
+
+	tasks, err := Load(strings.NewReader(validSeed + resample("test-task-1", "")))
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+	assert.Equal(t, []string{"binance_spot"}, tasks[1].TagIDs)
+
+	_, err = Load(strings.NewReader(validSeed + resample("missing-task", "")))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "请写 tag_ids")
+
+	_, err = Load(strings.NewReader(validSeed + resample("test-task-1", "    tag_ids: [binance_swap]\n")))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "不一致")
+}

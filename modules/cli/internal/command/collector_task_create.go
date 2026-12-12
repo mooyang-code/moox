@@ -41,7 +41,7 @@ var collectorTaskCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "创建 K 线采集任务或合成任务（--source-task-id）",
 	Long: `创建直采 K 线任务，或通过 --source-task-id 创建 K 线合成任务。
-直采任务仅支持整点对齐周期；24 小时连续市场（epoch_utc）的合成任务支持带分钟偏移的目标周期（<周期>@<偏移>，如 1h@15m、4h@2h）。
+直采任务仅支持整点对齐周期；24 小时连续市场（epoch_utc）的合成任务支持带偏移的目标周期（<周期>@<偏移>，如 1h@15m、4h@2h）。
 
 合成示例：
   moox-cli collector resample preview --space-id crypto --source-task-id <源任务ID> --target-frequency 1h@15m
@@ -83,7 +83,7 @@ func init() {
 	flags.StringVar(&collectorTaskCreateFlagsValue.Name, "name", "", "任务名称")
 	flags.StringVar(&collectorTaskCreateFlagsValue.Description, "description", "", "任务说明")
 	flags.StringSliceVar(&collectorTaskCreateFlagsValue.TagIDs, "tag-id", nil, "标的标签，可重复")
-	flags.StringVar(&collectorTaskCreateFlagsValue.Frequency, "frequency", "1m", "K 线频率；直采仅支持整点对齐周期，合成任务必须显式给出目标周期（支持分钟偏移写法，如 1h@15m、4h@2h）")
+	flags.StringVar(&collectorTaskCreateFlagsValue.Frequency, "frequency", "1m", "K 线频率；直采仅支持整点对齐周期，合成任务必须显式给出目标周期（支持偏移周期写法，如 1h@15m、4h@2h）")
 	flags.StringVar(&collectorTaskCreateFlagsValue.SourceTaskID, "source-task-id", "", "建 K 线合成任务：源采集任务 ID（源数据集、源周期由服务端推导；先用 collector resample preview --target-frequency 1h@15m 看目标周期是否可行）")
 	flags.StringSliceVar(&collectorTaskCreateFlagsValue.Fields, "output-field", nil, "输出字段（可重复）；不给时由服务端按市场或源数据集输出全部默认可采集/可合成列")
 	flags.BoolVar(&collectorTaskCreateFlagsValue.AllFields, "all-output-fields", false, "显式输出该品种行的全部默认字段（不传 --output-field 时默认亦如此）；不能与 --output-field 同时用")

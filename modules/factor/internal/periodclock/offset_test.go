@@ -114,7 +114,7 @@ func TestSessionRejectsOffsetFrequency(t *testing.T) {
 		require.Error(t, err, spaceID)
 		require.ErrorIs(t, err, ErrUnsupportedFrequency)
 		require.ErrorIs(t, err, barclock.ErrOffsetNotSupported)
-		require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
+		require.ErrorContains(t, err, "交易时段市场不支持 K 线偏移")
 
 		clock, err := ForSpace(spaceID)
 		require.NoError(t, err)

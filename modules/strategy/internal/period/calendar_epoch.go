@@ -20,7 +20,7 @@ type epochPeriodClock struct {
 	period time.Duration
 }
 
-// epochClockFor 返回 crypto 某个周期（可选携带分钟偏移）的时钟：写法无效或 barclock 不支持（如 30s、1w、1mo、
+// epochClockFor 返回 crypto 某个周期（可选携带偏移）的时钟：写法无效或 barclock 不支持（如 30s、1w、1mo、
 // 不整除一天、1d 带偏移等）时返回 ErrUnsupportedCalendar。
 func epochClockFor(raw string) (periodClock, error) {
 	bar, err := frequencypkg.ParseBar(raw)

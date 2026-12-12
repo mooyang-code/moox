@@ -95,7 +95,76 @@ func loadTaskSeed(r io.Reader) ([]domain.CollectionTask, error) {
 		seen[key] = struct{}{}
 		tasks = append(tasks, task)
 	}
+	if err := inheritResampleTags(tasks); err != nil {
+		return nil, err
+	}
 	return tasks, nil
+}
+
+// inheritResampleTags 让合成任务继承源任务的标签，与经 RPC 新建合成任务时一致；
+// 否则内置合成任务没有标签，按标签查 K 线（data kline get --tag-id）找不到它。
+// 源任务不在种子文件里时必须显式写 tag_ids；显式写了就要与源任务一致。逐级合成沿源任务链往上找。
+func inheritResampleTags(tasks []domain.CollectionTask) error {
+	index := make(map[string]int, len(tasks))
+	for i, task := range tasks {
+		index[task.SpaceID+"\x00"+task.TaskID] = i
+	}
+	var resolve func(i, depth int) ([]string, error)
+	resolve = func(i, depth int) ([]string, error) {
+		task := tasks[i]
+		if !strings.EqualFold(task.DataType, "kline_resample") {
+			return task.TagIDs, nil
+		}
+		if depth > len(tasks) {
+			return nil, fmt.Errorf("合成任务 %s 的源任务链有环", task.TaskID)
+		}
+		params, err := domain.ParseCollectParams(task.CollectParams, task.DataType)
+		if err != nil {
+			return nil, fmt.Errorf("合成任务 %s: %w", task.TaskID, err)
+		}
+		sourceIndex, ok := index[task.SpaceID+"\x00"+strings.TrimSpace(params.SourceTaskID)]
+		if !ok {
+			if len(task.TagIDs) == 0 {
+				return nil, fmt.Errorf("合成任务 %s 的源任务 %s 不在种子文件里，无法继承标签，请写 tag_ids", task.TaskID, params.SourceTaskID)
+			}
+			return task.TagIDs, nil
+		}
+		sourceTags, err := resolve(sourceIndex, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		if len(task.TagIDs) > 0 && !sameTagSet(task.TagIDs, sourceTags) {
+			return nil, fmt.Errorf("合成任务 %s 的 tag_ids 与源任务 %s 不一致：合成任务继承源行情的标的范围", task.TaskID, params.SourceTaskID)
+		}
+		return sourceTags, nil
+	}
+	for i := range tasks {
+		if !strings.EqualFold(tasks[i].DataType, "kline_resample") {
+			continue
+		}
+		tags, err := resolve(i, 0)
+		if err != nil {
+			return err
+		}
+		tasks[i].TagIDs = append([]string(nil), tags...)
+	}
+	return nil
+}
+
+func sameTagSet(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	set := make(map[string]struct{}, len(left))
+	for _, tag := range left {
+		set[tag] = struct{}{}
+	}
+	for _, tag := range right {
+		if _, ok := set[tag]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func validateTaskSeedItem(item taskSeedItem) (domain.CollectionTask, error) {

@@ -11,7 +11,7 @@
 
 ```yaml
 name: dual_ma_swap_1m          # 策略名
-bar: 1m                        # 可选断言：支持基础周期及 epoch_utc 日内分钟偏移（如 1h@15m、4h@2h）；与 View 周期或偏移不一致时拒绝启用
+bar: 1m                        # 可选断言：支持基础周期及 epoch_utc 日内 K 线偏移（如 1h@15m、4h@2h）；与 View 周期或偏移不一致时拒绝启用
 market: {select: swap}         # 可选：市场模式（见下），不写按绑定任务的市场取默认值
 universe: {min_age_bars: 15}   # 策略级默认标的池，省略即全部
 rules: [...]                   # 至少一条规则（或写 strategy_pool，见下，二选一）
@@ -21,7 +21,7 @@ sources: {daily: {bar: 1d}}    # 可选：附加列来源，规则里写 daily.�
 ```
 
 - 解析严格：重复键、未知字段、多文档一律拒绝，错误信息是中文。
-- **`bar` 写法与偏移相位**：除标准基础周期外，支持 `epoch_utc` 日内带分钟偏移的规范写法 `<周期>@<偏移>`（如 `1h@15m`、`4h@2h`，整小时写 `h`、`1d` 及更长周期与交易时段市场不支持偏移）。启用时按完整频率字符串与绑定 View 比对：混用周期相同但相位不同的频率（如 `bar: 1h@15m` 绑 `1h` 的 View）直接拒绝。带偏移的 K 线按开盘时刻的 UTC 日期归属当天（例如 `1h@15m` 的 `23:15`～次日 `00:15` 归属当天）。
+- **`bar` 写法与偏移相位**：除标准基础周期外，支持 `epoch_utc` 日内带偏移的规范写法 `<周期>@<偏移>`（如 `1h@15m`、`4h@2h`，整小时写 `h`、`1d` 及更长周期与交易时段市场不支持偏移）。启用时按完整频率字符串与绑定 View 比对：混用周期相同但相位不同的频率（如 `bar: 1h@15m` 绑 `1h` 的 View）直接拒绝。带偏移的 K 线按开盘时刻的 UTC 日期归属当天（例如 `1h@15m` 的 `23:15`～次日 `00:15` 归属当天）。
 - 规则里引用的列名就是**因子任务结果数据集的列名**，由成员键推导：`因子ID[__参数段][__输出名]`，参数全为默认值时省略参数段，可变成员以 `__var` 结尾
   （例如成员 `ma` 窗口 5 的列是 `ma__5`）。创建实例选好因子任务后，页面和校验报错都会列出该任务的全部列。
 - 数值上限与硬约束：DSL 文本 ≤ 64 KiB；单条表达式 ≤ 1024 字符、≤ 256 个语法节点；`portfolio.leverage` ≤ 10；`holding: {bars, offsets: all}` 时 `bars` ≤ 64；`strategy_pool` 成员 ≤ 20 个；`drift` 起点距最新收盘 ≤ 20000 根；`sources` 最多 2 个；配置中的定点数（权重、上限、杠杆、止损比例等）写法不超过 64 字符、小数 ≤ 18 位、绝对值 < 10^9。
@@ -153,7 +153,7 @@ portfolio: {leverage: 1, max_weight: 0.1}
           drift_by: notional                # notional（默认）| nav：侧内构成按成员资金收益漂移
     freeze: {watch: short, window_bars: 1, threshold: 0.10, bars: 4}   # 可选，只用于 drift：watch 写 long、short 或 [成员 id…]
   ```
-  `period_bars`、`anchor` 只能配 periodic、both，`threshold` 只能配 threshold、both，`spread_bars` 不能配 none。`start`、`initial`、`sides`、`freeze` 写在 fixed、rotation 下保存即拒绝。时刻必须是池周期上某根 bar 的起点（带分钟偏移时须按偏移对齐，如 `1h@15m` 必须落在 `xx:15`；`bar` 带偏移时保存阶段即校验，无偏移时因池不写 market 在启用时检查）；从 `start` 到最新已收盘的一根不能超过 20000 根，View 的历史要覆盖到起点，否则启用时拒绝。
+  `period_bars`、`anchor` 只能配 periodic、both，`threshold` 只能配 threshold、both，`spread_bars` 不能配 none。`start`、`initial`、`sides`、`freeze` 写在 fixed、rotation 下保存即拒绝。时刻必须是池周期上某根 bar 的起点（带偏移时须按偏移对齐，如 `1h@15m` 必须落在 `xx:15`；`bar` 带偏移时保存阶段即校验，无偏移时因池不写 market 在启用时检查）；从 `start` 到最新已收盘的一根不能超过 20000 根，View 的历史要覆盖到起点，否则启用时拒绝。
 - 实例要绑定的因子任务是成员所需市场的并集（现货、永续各最多一个）；View 要有 `close` 列，数据集保留期要装得下预热。
 - 启用后先在后台预热（用历史推进成员净值），预热完成前不求值（事件稍后重投）也不能 `confirm`；停用再启用时池的 DSL、绑定解析、成员都没变就沿用规则状态，只把停用期间漏掉的根用历史补上，变了（或停用太久、状态早于预热起点）才从头预热。
 - 成员净值、比例、择时与贡献写在每期结果的 `summary_json.pool`，页面在实例结果里显示。

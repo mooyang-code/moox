@@ -658,7 +658,7 @@ describe("带偏移频率的展示与滞后判断", () => {
       ]
     };
     const [fresh] = freshnessRows(overview, NOW);
-    expect(fresh.freq).toBe("1h（偏移 15 分）");
+    expect(fresh.freq).toBe("1h（偏移 15m）");
 
     const openSec = Math.floor(Date.parse("2026-10-13T07:15:00Z") / 1000);
     const sets: FactorTaskInfo[] = [
@@ -682,7 +682,7 @@ describe("带偏移频率的展示与滞后判断", () => {
       } as unknown as FactorTaskInfo
     ];
     const [factor] = factorRows(sets, "crypto", NOW, "UTC");
-    expect(factor.label).toBe("偏移动量 · 1h（偏移 15 分）");
+    expect(factor.label).toBe("偏移动量 · 1h（偏移 15m）");
     expect(factor.health.key).toBe("lagging");
     expect(factor.behindSeconds).toBe(7200);
     expect(factor.periodEndMs).toBe(Date.parse("2026-10-13T08:15:00Z"));

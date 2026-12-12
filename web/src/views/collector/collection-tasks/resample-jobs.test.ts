@@ -94,7 +94,7 @@ describe("resample jobs", () => {
       ""
     );
     expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 15, sourceFrequency: "5m", alignment: "session" })).toBe(
-      "交易时段市场不支持分钟偏移"
+      "交易时段市场不支持 K 线偏移"
     );
     // 偏移不小于目标周期 / 1d 不支持偏移
     expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 60, sourceFrequency: "5m" })).toContain(
@@ -103,7 +103,7 @@ describe("resample jobs", () => {
     expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 75, sourceFrequency: "5m" })).toContain(
       "必须小于目标周期"
     );
-    expect(resampleOffsetError({ targetFrequency: "1d", offsetMinutes: 15, sourceFrequency: "5m" })).toContain("不支持分钟偏移");
+    expect(resampleOffsetError({ targetFrequency: "1d", offsetMinutes: 15, sourceFrequency: "5m" })).toContain("不支持 K 线偏移");
     // 非源周期整数倍 / 偏移源同余不满足
     expect(resampleOffsetError({ targetFrequency: "1h", offsetMinutes: 15, sourceFrequency: "30m" })).toBe(
       "偏移 15 分不是源周期 30m 的整数倍"
