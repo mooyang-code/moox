@@ -391,7 +391,7 @@ func TestPreviewKlineResampleSourceBarsPerDayRetentionAndOffsetCandidates(t *tes
 		SpaceId: "stockcn", SourceTaskId: "src-cn-5m", TargetFrequency: "1h@15m",
 	})
 	require.NoError(t, err)
-	require.Contains(t, stockOff.GetValidationError(), "交易时段市场不支持分钟偏移")
+	require.Contains(t, stockOff.GetValidationError(), "交易时段市场不支持 K 线偏移")
 	require.Zero(t, stockOff.GetBarsPerDay())
 }
 
@@ -428,7 +428,7 @@ func TestGetTaskResultInventoryHandlesOffsetResampleFrequency(t *testing.T) {
 	badRsp, err := service.GetTaskResultInventory(ctx, &pb.GetTaskResultInventoryReq{SpaceId: "stockcn"})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_INNER_ERR, badRsp.GetRetInfo().GetCode())
-	require.Contains(t, badRsp.GetRetInfo().GetMsg(), "交易时段市场不支持分钟偏移")
+	require.Contains(t, badRsp.GetRetInfo().GetMsg(), "交易时段市场不支持 K 线偏移")
 }
 
 // 多级串联合成（15m -> 1h@15m -> 4h@15m）下，PreviewKlineResampleSource 与 SubmitKlineResampleJob 沿

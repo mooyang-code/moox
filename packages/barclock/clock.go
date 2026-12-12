@@ -34,8 +34,8 @@ var (
 	ErrNoBucket = errors.New("没有符合条件的桶")
 	// ErrPeriodNotDivisible 表示周期不能整除交易时段（或源周期不能整除目标周期）。
 	ErrPeriodNotDivisible = errors.New("周期不能整除")
-	// ErrOffsetNotSupported 表示交易时段市场不支持分钟偏移。
-	ErrOffsetNotSupported = errors.New("交易时段市场不支持分钟偏移")
+	// ErrOffsetNotSupported 表示交易时段市场不支持 K 线偏移。
+	ErrOffsetNotSupported = errors.New("交易时段市场不支持 K 线偏移")
 )
 
 // Bucket 是一个目标 K 线桶。
@@ -92,7 +92,7 @@ func closedBefore(c Clock, now time.Time, n int) ([]Bucket, error) {
 	return out, nil
 }
 
-// epochClock 从 Unix 零点加可选分钟偏移起按固定周期切分。
+// epochClock 从 Unix 零点加可选偏移起按固定周期切分。
 type epochClock struct {
 	period time.Duration
 	offset time.Duration
@@ -103,7 +103,7 @@ func NewEpoch(period time.Duration) (Clock, error) {
 	return NewEpochOffset(period, 0)
 }
 
-// NewEpochOffset 返回按 epoch UTC 加固定分钟偏移切分的时钟：
+// NewEpochOffset 返回按 epoch UTC 加固定偏移切分的时钟：
 //   - period 必须在 1m～1d 且整除一天；
 //   - offset 为 0 时与 NewEpoch 完全一致（含 1d）；
 //   - offset 非 0 时仅支持日内周期（不含 1d），且须为整分钟并满足 0 < offset < period。
@@ -113,7 +113,7 @@ func NewEpochOffset(period, offset time.Duration) (Clock, error) {
 	}
 	if offset != 0 {
 		if period >= 24*time.Hour {
-			return nil, errors.New("分钟偏移仅支持日内周期，不支持 1d")
+			return nil, errors.New("K 线偏移仅支持日内周期，不支持 1d")
 		}
 		if offset < 0 || offset >= period {
 			return nil, fmt.Errorf("偏移 %s 必须大于 0 且小于周期 %s", offset, period)
@@ -219,7 +219,7 @@ func validateResampleBar(bar frequency.Bar, role string) (time.Duration, error) 
 	}
 	if bar.Offset != 0 {
 		if period >= 24*time.Hour {
-			return 0, fmt.Errorf("%s周期 %s 不支持分钟偏移", role, bar.Base)
+			return 0, fmt.Errorf("%s周期 %s 不支持 K 线偏移", role, bar.Base)
 		}
 		if bar.Offset < 0 || bar.Offset >= period {
 			return 0, fmt.Errorf("%s偏移 %s 必须大于 0 且小于周期 %s", role, bar.Offset, bar.Base)

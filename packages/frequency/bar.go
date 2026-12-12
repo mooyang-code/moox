@@ -37,7 +37,7 @@ func formatOffsetMinutes(minutes int) string {
 	return strconv.Itoa(minutes) + "m"
 }
 
-// ParseBar 解析普通频率或带分钟偏移的频率（"<周期>@<偏移>"），按规范归一并校验：
+// ParseBar 解析普通频率或偏移周期（"<周期>@<偏移>"），按规范归一并校验：
 //   - 无 "@" 时接受全部合法普通频率（含 30s、1d、1w、1mo）及别名，返回 Offset=0；
 //   - 带 "@" 时仅允许日内整分钟周期（1m～12h），偏移须为整分钟（<N>m / <H>h / <H>H，无前导零），
 //     且 0 <= 偏移 < 周期；偏移为 0 时归一为无偏移写法（如 "1h@0m" → "1h"）。

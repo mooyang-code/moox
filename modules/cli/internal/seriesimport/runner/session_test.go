@@ -41,7 +41,7 @@ func TestStockCNContinuityFollowsTradingSessions(t *testing.T) {
 	require.ErrorContains(t, err, "不是交易时段内")
 }
 
-// 未登记的空间报错，不当成 7×24 按固定步长检查；交易时段市场拒绝带分钟偏移。
+// 未登记的空间报错，不当成 7×24 按固定步长检查；交易时段市场拒绝带偏移。
 func TestUnknownSpaceIsRejected(t *testing.T) {
 	axis, err := newSessionAxis("crypto", 5*time.Minute, 0)
 	require.NoError(t, err)

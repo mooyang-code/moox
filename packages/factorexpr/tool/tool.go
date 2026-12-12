@@ -468,7 +468,7 @@ func parseTime(raw string) (time.Time, error) {
 }
 
 // parseEvalFrequency 与因子模块（modules/factor/internal/domain.ParseFrequency）一致：
-// 接受 1m～1d 内的规范频率（如 1m、2m、5m、15m、30m、45m、1h、2h、4h、1d 以及日内分钟偏移如 1h@15m、4h@2h）。
+// 接受 1m～1d 内的规范频率（如 1m、2m、5m、15m、30m、45m、1h、2h、4h、1d 以及日内 K 线偏移如 1h@15m、4h@2h）。
 func parseEvalFrequency(raw string) (frequency.Bar, error) {
 	value := strings.TrimSpace(raw)
 	if !frequency.IsCanonicalBar(value) {
@@ -486,7 +486,7 @@ func parseEvalFrequency(raw string) (frequency.Bar, error) {
 }
 
 // grid 返回从最早到最晚按 bar 等距的时间网格（与连续市场引擎一致）：缺失的 K 线在网格上读作 NaN。
-// 生成网格前校验首行时间是否对齐到 bar（含分钟偏移，例如 1h@15m 首行必须落在 xx:15）。
+// 生成网格前校验首行时间是否对齐到 bar（含偏移，例如 1h@15m 首行必须落在 xx:15）。
 func grid(rows []csvRow, bar frequency.Bar) ([]time.Time, error) {
 	first, last := rows[0].time, rows[0].time
 	for _, row := range rows {

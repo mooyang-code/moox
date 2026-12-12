@@ -47,7 +47,7 @@ describe("strategy DSL preview", () => {
 
   it("summarizes a definition in one line and reports YAML syntax failures with line numbers", () => {
     expect(summarizeDSL(rankedTemplate)).toContain("2 条规则");
-    expect(summarizeDSL("name: off\nbar: 1h@15m\nrules:\n  - {id: a, type: rank}\n")).toContain("1h（偏移 15 分） · 1 条规则");
+    expect(summarizeDSL("name: off\nbar: 1h@15m\nrules:\n  - {id: a, type: rank}\n")).toContain("1h（偏移 15m） · 1 条规则");
     expect(summarizeDSL("name: [")).toBe("DSL 无法解析");
     expect(summarizeDSL("name: a")).toBe("DSL 没有规则");
 

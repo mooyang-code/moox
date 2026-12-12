@@ -60,7 +60,8 @@ func planHasFundingRate(plan *marketfetch.Plan, datasetID, frequency string) boo
 // 对空间内每个启用的、选了 funding_rate、采集方式为 stream 或 local、行情市场相同的 K 线任务，
 // 用执行端同一套市场标的规则反查受影响标的并定位覆盖该小时的 K 线 [bar_start, bar_end)，
 // 跳过 bar_end + 迟到容忍 > updated_at 的未提交 K 线；对其余按（数据集，bar_start）合并去重，
-// 剔除已在未结束 funding_fix 作业分块里的（数据集，标的，分块起点）后建强制补采作业（不设避让）。
+// 剔除未结束 funding_fix 作业里仍在排队（queued）的（数据集，标的，分块起点）后建强制补采作业（不设避让）；
+// 执行中或已完成的分块可能读的是旧值，不挡新的更正。
 // 模块暂停或空间手工暂停时不建作业。返回本次新建的作业 ID 列表。
 func (b *Backfiller) SubmitFundingFixes(ctx context.Context, spaceID string, fixes []marketfetch.FundingFix) ([]string, error) {
 	if b == nil || b.Checker == nil || b.Store == nil || b.Routes == nil {

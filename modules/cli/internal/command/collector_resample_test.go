@@ -59,7 +59,7 @@ func TestResampleCommandsValidateRequiredFlagsAndBuildRequests(t *testing.T) {
 	assert.Equal(t, "CancelKlineResampleJob", gw.method)
 	assert.JSONEq(t, `{"space_id":"crypto","job_id":"j1"}`, string(gw.body))
 
-	// preview 支持分钟偏移目标频率，且 help 说明包含 1h@15m 与 backfill-list 的 funding_fix 来源。
+	// preview 支持 K 线偏移目标频率，且 help 说明包含 1h@15m 与 backfill-list 的 funding_fix 来源。
 	previewSpec := specByPath(t, "collector", "resample", "preview")
 	var targetFreqUsage string
 	for _, f := range previewSpec.Flags {

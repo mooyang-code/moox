@@ -270,8 +270,9 @@ type BackfillChunkTarget struct {
 	From      time.Time
 }
 
-// ActiveChunkTargets 返回该空间指定来源的未结束作业（queued 或 running）中尚未失败/取消的分块目标，
+// ActiveChunkTargets 返回该空间指定来源的未结束作业（queued 或 running）中仍在排队（queued）的分块目标，
 // 用于在途精确判重（避免按数据集整表互斥挡掉同数据集的其他合约或 K 线）。
+// 只认排队中的分块：只有它们保证之后会读到最新值；执行中或已完成的分块可能读的是旧值，不能挡掉新的更正。
 func (r *BackfillRepository) ActiveChunkTargets(ctx context.Context, spaceID, source string) ([]BackfillChunkTarget, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
@@ -286,10 +287,10 @@ func (r *BackfillRepository) ActiveChunkTargets(ctx context.Context, spaceID, so
 		Table(backfillChunksTable+" AS c").
 		Select("c.c_dataset_id, c.c_subject_id, c.c_from").
 		Joins("JOIN "+backfillJobsTable+" AS j ON j.c_job_id = c.c_job_id").
-		Where("j.c_space_id = ? AND j.c_source = ? AND j.c_status IN ? AND c.c_status NOT IN ?",
+		Where("j.c_space_id = ? AND j.c_source = ? AND j.c_status IN ? AND c.c_status = ?",
 			strings.TrimSpace(spaceID), strings.TrimSpace(source),
 			[]string{BackfillQueued, BackfillRunning},
-			[]string{BackfillFailed, BackfillCancelled}).
+			BackfillQueued).
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err

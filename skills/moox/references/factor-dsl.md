@@ -11,7 +11,7 @@ MooX 的因子用一份 YAML 表达式定义（spec）描述，由 Go 写的表�
 | --- | --- | --- |
 | `./bin/moox-cli factor local functions [--json \| --markdown]` | **离线**列出全部内置函数、参数范围、回看规则（与引擎同源；线上含已启用 UDF 用 `./bin/moox-cli factor functions`） | 无（内置于 `moox-cli`） |
 | `./bin/moox-cli factor local check --library lib.yaml [--factor-id ID]` | **离线**编译定义，输出类型、输入列、输出列、回看与规范文本，截面因子另给 `cross_section_points`；线上校验用 `./bin/moox-cli factor validate` | 无（内置于 `moox-cli`） |
-| `./bin/moox-cli factor local eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m [--param ID.参数=值] [--observed-grid] --output dsl.csv` | **离线**试算，支持 `1m`～`1d` 规范周期及 `epoch_utc` 日内分钟偏移频率（如 `--freq 1h@15m`、`--freq 4h@2h`，生成网格前会校验输入 CSV 首行按偏移对齐）；`--observed-grid` 按输入 CSV 实际交易时刻建网格（适用于含休市跳空的 A/港/美股）；线上在真实源数据试算用 `./bin/moox-cli factor preview` | 无（内置于 `moox-cli`） |
+| `./bin/moox-cli factor local eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m [--param ID.参数=值] [--observed-grid] --output dsl.csv` | **离线**试算，支持 `1m`～`1d` 规范周期及 `epoch_utc` 日内偏移周期（如 `--freq 1h@15m`、`--freq 4h@2h`，生成网格前会校验输入 CSV 首行按偏移对齐）；`--observed-grid` 按输入 CSV 实际交易时刻建网格（适用于含休市跳空的 A/港/美股）；线上在真实源数据试算用 `./bin/moox-cli factor preview` | 无（内置于 `moox-cli`） |
 | `"$SKILL_ROOT/scripts/factor-expr.sh" functions\|check\|eval …` | 兼容包装脚本：自动优先调用 `$MOOX_CLI` 或 `./bin/moox-cli factor local`，仅在缺少支持 `factor local` 的 `moox-cli` 且身处源码仓库时回退 `go build` | 优先 `moox-cli` |
 | `python3 "$SKILL_ROOT/scripts/factor_py_check.py" synthetic` | 生成合成 OHLCV K 线 | Python 标准库 |
 | `python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv` | 把 `moox-cli data kline get`、`moox-cli data rows export` 的 JSON 转成 CSV（自动兼容字符串/布尔列并跳过 `__params`） | Python 标准库 |
@@ -555,6 +555,28 @@ members:
 ```
 
 固定参数加成员之后不再改，要换参数就另加一个成员；可变成员的 `params`（可省略）是默认参数，策略还没提交过时用它。
+
+### 源数据是偏移 K 线时（如 `1h@15m`）
+
+偏移 K 线只能由 Collector 的合成任务（`kline_resample`）产出。因子任务的源必须是这个合成任务的结果数据集，不能直接指向 `15m` 源再写 `frequency: 1h@15m`。
+
+1. **确认合成任务已就绪**。先查有没有现成的：`moox-cli collector task list --space-id crypto --data-type kline_resample`，看 `collect_params.target_frequency`。没有就按 [`collector.md`](collector.md) 4.1 节建：`collector resample preview` 预览，再 `collector task create --source-task-id <源任务ID> --frequency 1h@15m` 创建。然后用 `collector task show --task-id <合成任务ID>` 等 `prepare_state` 变成 `ready`；结果数据集 ID 在 `result.dataset_id`。历史合成进度用 `collector history-seed list --only-running`、`collector resample jobs --task-id <合成任务ID>` 查看。
+2. **写因子任务文件**：`source_dataset_id` 写合成结果数据集，`frequency` 写完整规范周期：
+
+   ```yaml
+   tasks:
+     - id: ftask_swap_1h15
+       name: 永续 1h 偏移 15 分
+       space_id: crypto
+       source_dataset_id: <合成任务的 result.dataset_id>
+       frequency: 1h@15m
+       members:
+         - {factor: zf_abs_mean, status: disabled}
+   ```
+
+   能带偏移的基础周期只有 `5m`、`15m`、`30m`、`1h`、`4h`（`1m`、`1d` 不能偏移），例如 `1h@15m`、`4h@15m`、`4h@2h`。`2h@30m` 这类能合成，但建不了因子任务。只有 `crypto` 这类 24 小时连续市场支持偏移。
+3. **补算**：等合成历史补完再提交补算。`factor recalc submit` 的 `--from`、`--to` 必须对齐到偏移（如 `xx:15`），否则会被拒绝；进度看 `factor recalc list --task-id <因子任务ID>`、`factor recalc show --job-id <作业ID>`。
+4. **离线核对**：导出、试算、比较都传完整周期：`data rows export --frequency 1h@15m`、`factor local eval --freq 1h@15m`。输入首行 `data_time` 须落在 `xx:15:00Z`（见 7.5 节、第 9 节）。
 
 ### 方式 B：控制台
 

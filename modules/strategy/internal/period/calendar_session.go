@@ -39,7 +39,7 @@ type sessionClockKey struct{ calendarID, frequency string }
 var stockSessionClocks sync.Map
 
 // stockSessionClockFor 返回市场某个周期的时钟：1d 是日线，一个交易日一根；其余须是 barclock 允许的日内周期
-// （不支持分钟偏移），否则返回 ErrUnsupportedCalendar。
+// （不支持 K 线偏移），否则返回 ErrUnsupportedCalendar。
 func stockSessionClockFor(market *sessionMarket, raw string) (periodClock, error) {
 	bar, err := frequencypkg.ParseBar(raw)
 	if err != nil {

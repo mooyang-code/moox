@@ -37,7 +37,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | 全部 `moox-cli` 命令一览（含低频命令，每个命令一行） | [`references/command-index.md`](references/command-index.md) |
 | 管理台页面到命令行对照表（含 `console open` 弹页与少数 `gateway call` 兜底） | [`references/api-recipes.md`](references/api-recipes.md) |
 | 交易全流程：模拟盘（加密/A/港/美股）、实盘与测试网接入、下单与保证金风控设置、人工下单/撤单/清仓、下架解除、钱包划转、绩效/现金流/敞口/日报 | [`references/trade.md`](references/trade.md) |
-| 全市场采集运维：crypto/stockcn/stockhk/stockus 接入、采集方式切换（stream/scf/local）、K 线合成、SCF 云函数与代码包、采集计划与东方财富限流 | [`references/collector.md`](references/collector.md) |
+| 全市场采集运维：crypto/stockcn/stockhk/stockus 接入、采集方式切换（stream/scf/local）、K 线合成（含偏移 K 线如 `1h@15m` 的建法）、SCF 云函数与代码包、采集计划与东方财富限流 | [`references/collector.md`](references/collector.md) |
 | 打开 A 股日线与 1h 及其 118 项附加数据（复权因子、申万行业、财务、资金流、公告），在策略里按行业、财务选股 | [`references/ashare-daily.md`](references/ashare-daily.md) |
 | 数据归档与对象存储：任务管理、分区下载（SHA-256 校验）、暂存近期行、归档导入、外部 S3/COS/R2 配置与冒烟、告警与清库重建 | [`references/archive.md`](references/archive.md) |
 | 基础设施与平台运维：出口代理（egress-proxy）、主机网关（host-gateway）、系统/模块生命周期与全库清空重积、管理员改密/证书续签/公钥/备份恢复、告警屏蔽、因子引擎离线工具、日志中心磁盘满应急 | [`references/infra-ops.md`](references/infra-ops.md) |

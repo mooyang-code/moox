@@ -269,7 +269,7 @@ func ResolveTasks(ctx context.Context, client upstream.Client, spaceID string, t
 }
 
 // checkSourceBar 校验来源周期与主帧的关系：日历相同；加密（定长周期）要求来源基础周期是主帧基础周期的整数倍且更长，
-// 允许相位（分钟偏移）不同；股票市场（A 股、港股等）的来源只能是 1d，且主帧必须是日内周期（均不支持分钟偏移）。
+// 允许相位（K 线偏移）不同；股票市场（A 股、港股等）的来源只能是 1d，且主帧必须是日内周期（均不支持 K 线偏移）。
 func checkSourceBar(name, calendar, mainBar, sourceBar string) error {
 	if err := period.CheckCalendar(calendar, mainBar); err != nil {
 		return fmt.Errorf("主帧周期 %s 在日历 %s 上不受支持：%w", mainBar, calendar, err)

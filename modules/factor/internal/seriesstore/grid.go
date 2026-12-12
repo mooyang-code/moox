@@ -8,7 +8,7 @@ import (
 )
 
 // grid 是一个频率在轴上的时间网格：固定步长、锚定轴上 Unix 零点，和因子时钟 periodclock.Continuous 一致。
-// 带分钟偏移的频率（如 1h@15m）已在边界换到轴上，此处按基础周期匹配网格与切块规则；
+// 偏移周期（如 1h@15m）已在边界换到轴上，此处按基础周期匹配网格与切块规则；
 // 有交易时段的市场由调用方在写入时用 FillGaps 把非交易时段写成填充行前自行决定是否允许缺期。
 type grid struct {
 	base frequency.Frequency
@@ -18,7 +18,7 @@ type grid struct {
 func gridFor(freq string) (grid, error) {
 	bar, err := frequency.ParseBar(freq)
 	if err != nil || bar.String() != freq {
-		return grid{}, fmt.Errorf("本地时序存储不支持频率 %q（支持 1m 5m 15m 30m 1h 4h 1d 及其日内分钟偏移）", freq)
+		return grid{}, fmt.Errorf("本地时序存储不支持频率 %q（支持 1m 5m 15m 30m 1h 4h 1d 及其日内 K 线偏移）", freq)
 	}
 	var step time.Duration
 	switch bar.Base {
@@ -37,7 +37,7 @@ func gridFor(freq string) (grid, error) {
 	case frequency.Day1:
 		step = 24 * time.Hour
 	default:
-		return grid{}, fmt.Errorf("本地时序存储不支持频率 %q（支持 1m 5m 15m 30m 1h 4h 1d 及其日内分钟偏移）", freq)
+		return grid{}, fmt.Errorf("本地时序存储不支持频率 %q（支持 1m 5m 15m 30m 1h 4h 1d 及其日内 K 线偏移）", freq)
 	}
 	return grid{base: bar.Base, step: int64(step / time.Second)}, nil
 }

@@ -334,11 +334,11 @@ func TestClockForBar(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, utc("2026-10-21T00:00:00Z"), b.Start)
 
-	// session 收到非零偏移报错“交易时段市场不支持分钟偏移”
+	// session 收到非零偏移报错“交易时段市场不支持 K 线偏移”
 	for _, pair := range [][2]string{{"session", "cn_stock"}, {"session", "hk_stock"}, {"session", "us_stock"}, {"", "cn_stock"}} {
 		_, err := ClockForBar(pair[0], pair[1], mustBar(t, "1h@15m"))
 		require.ErrorIs(t, err, ErrOffsetNotSupported, pair)
-		require.ErrorContains(t, err, "交易时段市场不支持分钟偏移")
+		require.ErrorContains(t, err, "交易时段市场不支持 K 线偏移")
 	}
 
 	// session 偏移为 0 时走原逻辑
