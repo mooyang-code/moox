@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/frequency"
 )
 
 const (
@@ -32,6 +34,8 @@ var (
 	ErrNoBucket = errors.New("没有符合条件的桶")
 	// ErrPeriodNotDivisible 表示周期不能整除交易时段（或源周期不能整除目标周期）。
 	ErrPeriodNotDivisible = errors.New("周期不能整除")
+	// ErrOffsetNotSupported 表示交易时段市场不支持分钟偏移。
+	ErrOffsetNotSupported = errors.New("交易时段市场不支持分钟偏移")
 )
 
 // Bucket 是一个目标 K 线桶。
@@ -88,19 +92,52 @@ func closedBefore(c Clock, now time.Time, n int) ([]Bucket, error) {
 	return out, nil
 }
 
-// epochClock 从 Unix 零点起按固定周期切分。
-type epochClock struct{ period time.Duration }
+// epochClock 从 Unix 零点加可选分钟偏移起按固定周期切分。
+type epochClock struct {
+	period time.Duration
+	offset time.Duration
+}
 
-// NewEpoch 返回按 epoch UTC 切分的时钟。
+// NewEpoch 返回按 epoch UTC 切分的时钟（无偏移）。
 func NewEpoch(period time.Duration) (Clock, error) {
+	return NewEpochOffset(period, 0)
+}
+
+// NewEpochOffset 返回按 epoch UTC 加固定分钟偏移切分的时钟：
+//   - period 必须在 1m～1d 且整除一天；
+//   - offset 为 0 时与 NewEpoch 完全一致（含 1d）；
+//   - offset 非 0 时仅支持日内周期（不含 1d），且须为整分钟并满足 0 < offset < period。
+func NewEpochOffset(period, offset time.Duration) (Clock, error) {
 	if period < time.Minute || period > 24*time.Hour || (24*time.Hour)%period != 0 {
 		return nil, errors.New("epoch_utc 的周期必须在 1m～1d 且整除一天")
 	}
-	return epochClock{period: period}, nil
+	if offset != 0 {
+		if period >= 24*time.Hour {
+			return nil, errors.New("分钟偏移仅支持日内周期，不支持 1d")
+		}
+		if offset < 0 || offset >= period {
+			return nil, fmt.Errorf("偏移 %s 必须大于 0 且小于周期 %s", offset, period)
+		}
+		if offset%time.Minute != 0 {
+			return nil, fmt.Errorf("偏移 %s 必须是整分钟", offset)
+		}
+	}
+	return epochClock{period: period, offset: offset}, nil
 }
 
 func (c epochClock) Alignment() string     { return AlignmentEpochUTC }
 func (c epochClock) Period() time.Duration { return c.period }
+
+func (c epochClock) label() string {
+	if c.offset == 0 {
+		return c.period.String()
+	}
+	minutes := int(c.offset / time.Minute)
+	if minutes%60 == 0 {
+		return fmt.Sprintf("%s@%dh", c.period, minutes/60)
+	}
+	return fmt.Sprintf("%s@%dm", c.period, minutes)
+}
 
 func (c epochClock) bucket(start time.Time) Bucket {
 	start = start.UTC()
@@ -108,13 +145,7 @@ func (c epochClock) bucket(start time.Time) Bucket {
 }
 
 func (c epochClock) floor(t time.Time) time.Time {
-	seconds := t.UTC().Unix()
-	step := int64(c.period / time.Second)
-	rem := seconds % step
-	if rem < 0 {
-		rem += step
-	}
-	return time.Unix(seconds-rem, 0).UTC()
+	return frequency.FloorEpoch(t, c.period, c.offset)
 }
 
 func (c epochClock) BucketAt(t time.Time) (Bucket, bool, error) {
@@ -133,6 +164,9 @@ func (c epochClock) Next(b Bucket) (Bucket, error) { return c.bucket(b.Start.Add
 func (c epochClock) Prev(b Bucket) (Bucket, error) { return c.bucket(b.Start.Add(-c.period)), nil }
 
 func (c epochClock) Between(start, end time.Time, limit int) ([]Bucket, error) {
+	if !start.Before(end) || limit <= 0 {
+		return nil, nil
+	}
 	var out []Bucket
 	for cursor := c.floor(start); cursor.Before(end) && len(out) < limit; cursor = cursor.Add(c.period) {
 		out = append(out, c.bucket(cursor))
@@ -142,15 +176,18 @@ func (c epochClock) Between(start, end time.Time, limit int) ([]Bucket, error) {
 
 func (c epochClock) Ordinal(b Bucket) (int64, error) {
 	step := int64(c.period / time.Second)
-	seconds := b.Key.UTC().Unix()
-	if b.Key.Nanosecond() != 0 || seconds%step != 0 {
-		return 0, fmt.Errorf("%w：%s 不是 %s 的桶起点", ErrNoBucket, b.Key.UTC().Format(time.RFC3339), c.period)
+	offSec := int64(c.offset / time.Second)
+	shifted := b.Key.UTC().Unix() - offSec
+	if b.Key.Nanosecond() != 0 || shifted%step != 0 {
+		return 0, fmt.Errorf("%w：%s 不是 %s 的桶起点", ErrNoBucket, b.Key.UTC().Format(time.RFC3339), c.label())
 	}
-	return seconds / step, nil
+	return shifted / step, nil
 }
 
 func (c epochClock) BucketAtOrdinal(n int64) (Bucket, error) {
-	return c.bucket(time.Unix(n*int64(c.period/time.Second), 0)), nil
+	step := int64(c.period / time.Second)
+	offSec := int64(c.offset / time.Second)
+	return c.bucket(time.Unix(n*step+offSec, 0)), nil
 }
 
 func (c epochClock) ValidateSource(source time.Duration) error {
@@ -165,9 +202,58 @@ func (c epochClock) SourceTimes(b Bucket, source time.Duration) ([]time.Time, er
 		return nil, err
 	}
 	count := int(b.End.Sub(b.Start) / source)
+	if count <= 0 {
+		return nil, nil
+	}
 	out := make([]time.Time, count)
 	for i := range out {
 		out[i] = b.Start.Add(time.Duration(i) * source)
 	}
 	return out, nil
+}
+
+func validateResampleBar(bar frequency.Bar, role string) (time.Duration, error) {
+	period := bar.Base.Duration()
+	if period < time.Minute || period > 24*time.Hour || (24*time.Hour)%period != 0 {
+		return 0, fmt.Errorf("%s周期 %q 无效（必须在 1m～1d 且整除一天）", role, bar.Base)
+	}
+	if bar.Offset != 0 {
+		if period >= 24*time.Hour {
+			return 0, fmt.Errorf("%s周期 %s 不支持分钟偏移", role, bar.Base)
+		}
+		if bar.Offset < 0 || bar.Offset >= period {
+			return 0, fmt.Errorf("%s偏移 %s 必须大于 0 且小于周期 %s", role, bar.Offset, bar.Base)
+		}
+		if bar.Offset%time.Minute != 0 {
+			return 0, fmt.Errorf("%s偏移 %s 必须是整分钟", role, bar.Offset)
+		}
+	}
+	return period, nil
+}
+
+// ValidateBarSource 检查源周期能否合成为目标周期：
+//   - 目标基础周期必须严格大于源基础周期，且是源基础周期的整数倍；
+//   - 目标的每个桶边界都必须是源的桶边界，即 (target.Offset - source.Offset) % source.Base == 0。
+func ValidateBarSource(source, target frequency.Bar) error {
+	sourcePeriod, err := validateResampleBar(source, "源")
+	if err != nil {
+		return err
+	}
+	targetPeriod, err := validateResampleBar(target, "目标")
+	if err != nil {
+		return err
+	}
+	if targetPeriod <= sourcePeriod {
+		return fmt.Errorf("目标周期 %s 必须大于源周期 %s", target.Base, source.Base)
+	}
+	if targetPeriod%sourcePeriod != 0 {
+		return fmt.Errorf("%w：目标周期 %s 不是源周期 %s 的整数倍", ErrPeriodNotDivisible, target.Base, source.Base)
+	}
+	if (target.Offset-source.Offset)%sourcePeriod != 0 {
+		if source.Offset == 0 {
+			return fmt.Errorf("%w：偏移 %d 分不是源周期 %s 的整数倍", ErrPeriodNotDivisible, int(target.Offset/time.Minute), source.Base)
+		}
+		return fmt.Errorf("%w：目标偏移 %d 分与源偏移 %d 分之差不是源周期 %s 的整数倍", ErrPeriodNotDivisible, int(target.Offset/time.Minute), int(source.Offset/time.Minute), source.Base)
+	}
+	return nil
 }
