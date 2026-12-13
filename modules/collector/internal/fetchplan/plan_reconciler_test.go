@@ -369,6 +369,12 @@ func TestPlanReconcilerRejectsOversizedEnvironment(t *testing.T) {
 	require.Empty(t, h.store.records, "no plan is saved when the environment cannot fit")
 }
 
+// planManagerTestTimeout 是管理器测试的单轮超时，要比 roundWait 预留的 5 秒长：这样一轮里会等自己起的云端操作，
+// DisableAll 在本轮内等到停用结果并读回，与线上（55 秒）一致。
+// 超时只有 1 秒时 roundWait 为负，每轮起完操作都不等：一个函数的停用结果被取走、这一轮又因另一个函数没结束而未完成时，
+// 下一轮会重起它，两个函数轮流重起，协程一直退不出；机器慢、某次停用比轮间隔（40 毫秒）慢时就会偶发超时。
+const planManagerTestTimeout = 10 * time.Second
+
 func TestPlanManagerRunsOneWorkerPerSpaceAndDisablesRemovedSpace(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	var mu sync.Mutex
@@ -388,7 +394,7 @@ func TestPlanManagerRunsOneWorkerPerSpaceAndDisablesRemovedSpace(t *testing.T) {
 			r.Now = time.Now
 			return r, nil
 		},
-		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: time.Second,
+		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: planManagerTestTimeout,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
@@ -440,7 +446,7 @@ func TestPlanManagerReusesTheReconcilerWhenTheWorkerRestarts(t *testing.T) {
 			registry.Store(space, r)
 			return r, nil
 		},
-		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: time.Second,
+		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: planManagerTestTimeout,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
@@ -688,9 +694,7 @@ func TestPlanManagerDisablesConfiguredSpacesThatAreInactiveAtStartup(t *testing.
 			reconciler.Now = time.Now
 			return reconciler, nil
 		},
-		// 单轮超时要比 roundWait 预留的 5 秒长：这样 DisableAll 在本轮内等自己起的停用操作并读回，操作失败会打日志。
-		// 超时只有 1 秒时 roundWait 为负，每轮都不等操作，要靠后面几轮收结果，失败的结果在下一轮被静默丢弃重起，卡住时一行日志都没有。
-		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: 10 * time.Second,
+		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: planManagerTestTimeout,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
@@ -1117,7 +1121,7 @@ func TestPlanManagerReportsTimersDisabledAfterPauseAndRestartsOnResume(t *testin
 			r.Now = time.Now
 			return r, nil
 		},
-		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: time.Second,
+		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: planManagerTestTimeout,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
