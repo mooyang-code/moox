@@ -1,0 +1,124 @@
+// Package config loads and validates the moox-archive-mgr configuration.
+package config
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"gopkg.in/yaml.v3"
+)
+
+// Caller 是 mgr 经网关访问 Storage 的内部调用方身份。
+const Caller = "archive-mgr"
+
+// Config 是 mgr 的应用配置（config/app.yaml）。
+type Config struct {
+	GatewayClient gatewayclient.FileConfig `yaml:"gateway_client"`
+	sourcePath    string                   `yaml:"-"`
+	Database      DatabaseConfig           `yaml:"database"`
+	Run           RunConfig                `yaml:"run"`
+	// AllowedLateness 是分区收盘后再等多久才导出（允许迟到的写入）。
+	AllowedLateness time.Duration `yaml:"allowed_lateness"`
+	// StagingRetention 是 worker 暂存区保留最近多久的数据，之后分区定稿。
+	StagingRetention time.Duration `yaml:"staging_retention"`
+}
+
+type DatabaseConfig struct {
+	Path string `yaml:"path"`
+}
+
+// RunConfig 控制运行（manual、range、import）的租约与记录保留期。
+type RunConfig struct {
+	// LeaseTTL 是运行租约的有效期，进度上报时续租。
+	LeaseTTL time.Duration `yaml:"lease_ttl"`
+	// Retention 是 mgr 库中运行记录（manual、range、import）的保留期。
+	Retention time.Duration `yaml:"retention"`
+}
+
+// Load 读取并校验配置文件；未知字段与多文档都会被拒绝。
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("读取归档配置 %s 失败: %w", path, err)
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("解析归档配置路径失败: %w", err)
+	}
+	cfg := Default()
+	cfg.sourcePath = absolute
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(cfg); err != nil {
+		return nil, fmt.Errorf("解析归档配置 %s 失败: %w", path, err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("归档配置只能包含一个 YAML 文档")
+	}
+	cfg.applyEnv()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// Default 返回带默认值的配置。
+func Default() *Config {
+	return &Config{
+		GatewayClient:    gatewayclient.FileConfig{Caller: Caller, KeyFile: "../../secrets/host.key"},
+		Database:         DatabaseConfig{Path: "./data/archive-mgr/archive.db"},
+		Run:              RunConfig{LeaseTTL: 10 * time.Minute, Retention: 90 * 24 * time.Hour},
+		AllowedLateness:  15 * time.Minute,
+		StagingRetention: 72 * time.Hour,
+	}
+}
+
+func (c *Config) applyEnv() {
+	if value := strings.TrimSpace(os.Getenv("MOOX_ARCHIVE_DB_PATH")); value != "" {
+		c.Database.Path = value
+	}
+}
+
+// Validate 校验配置。
+func (c *Config) Validate() error {
+	if c == nil {
+		return fmt.Errorf("归档配置不能为空")
+	}
+	if strings.TrimSpace(c.Database.Path) == "" {
+		return fmt.Errorf("database.path 不能为空")
+	}
+	if c.GatewayClient.Caller != Caller {
+		return fmt.Errorf("gateway_client.caller 必须是 %s", Caller)
+	}
+	if err := c.GatewayClient.Validate(); err != nil {
+		return err
+	}
+	if c.Run.LeaseTTL < time.Minute {
+		return fmt.Errorf("run.lease_ttl 不能小于 1 分钟")
+	}
+	if c.Run.Retention < 7*24*time.Hour {
+		return fmt.Errorf("run.retention 不能小于 7 天")
+	}
+	if c.AllowedLateness < 15*time.Minute {
+		return fmt.Errorf("allowed_lateness 不能小于 15 分钟")
+	}
+	if c.StagingRetention < 24*time.Hour {
+		return fmt.Errorf("staging_retention 不能小于 1 天")
+	}
+	return nil
+}
+
+// OpenGateway 载入 mgr 的进程级签名身份与服务目录。
+func (c *Config) OpenGateway(onRefreshError func(error)) (*gatewayclient.Client, error) {
+	if c == nil || c.sourcePath == "" {
+		return nil, fmt.Errorf("归档网关客户端需要先载入配置文件")
+	}
+	return c.GatewayClient.OpenInternal(c.sourcePath, filepath.Dir(c.Database.Path), onRefreshError)
+}
