@@ -1,0 +1,1208 @@
+syntax = "proto3";
+
+package trpc.moox.collector;
+
+import "moox_common.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/mooyang-code/moox/modules/collector/proto/collectorgen;collectorpb";
+
+// CollectMgr 管理采集任务、采集计划、K 线检查与补采。
+// 纯 RPC 服务，由统一 HTTP 转发层调度：
+//   - /api/admin/collectmgr/{method}（JWT，面向前端）
+//
+// 响应设计参考 storage/access：每个响应首字段 common.RetInfo（code/msg），
+// code=SUCCESS(0) 表示成功，非 0 均为错误码；网关直接返回 PB JSON 不加工。
+//
+// space_id 由请求参数显式传入；服务端按 space_id 做租户隔离。
+
+// CollectionTask 是用户可见的采集任务。
+message CollectionTask {
+  string space_id = 1;
+  string task_id = 2;
+  string task_name = 3;
+  string description = 4;
+  string data_type = 5;
+  repeated string tag_ids = 6;
+  google.protobuf.Struct collect_params = 7;
+  optional bool enabled = 8;
+  string creator = 9;
+  int64 created_at = 10; // Unix 毫秒
+  int64 updated_at = 11; // Unix 毫秒
+  string definition_hash = 12;
+  string prepare_state = 13;  // pending/waiting_view/ready/error
+  string last_error = 14;
+  TaskResult result = 15;
+  // ingest 是 K 线任务的采集方式：stream（collector-stream 接收推送）、scf（云函数定时拉取）、local（collector-stream 本地定时拉取）。
+  // 创建时不填用市场默认值；创建后只能用 SetIngestMode 切换。合成任务为空。
+  string ingest = 16;
+}
+
+// TaskResult 是采集任务唯一结果的用户可读摘要。
+message TaskResult {
+  string result_name = 1;
+  string status = 3;
+  string last_data_time = 4;
+  string data_kind = 5;
+  string coverage_start = 6;
+  string coverage_end = 7;
+  // dataset_id 是结果数据集 ID，只读。
+  string dataset_id = 8;
+}
+
+// ResultConfig 是结果存储的高级配置，不允许指定既有结果。
+message ResultConfig {
+  string description = 3;
+}
+
+message GetTaskListReq {
+  string space_id = 1;
+  string data_type = 2;
+  optional bool enabled = 4;
+  string task_id = 5;
+  common.Page page = 6;
+  string keyword = 7;  // 任务名或任务 ID 的模糊匹配，空则不过滤
+}
+
+message GetTaskListRsp {
+  common.RetInfo ret_info = 1;
+  repeated CollectionTask tasks = 2;
+  common.PageResult page_result = 3;
+}
+
+message GetTaskDetailReq {
+  string space_id = 1;
+  string task_id = 2;
+}
+
+message GetTaskDetailRsp {
+  common.RetInfo ret_info = 1;
+  CollectionTask task = 2;
+}
+
+// TaskResultInventoryEntry is one task-owned K-line result in an authoritative
+// inventory snapshot. Deleted tasks are represented by their absence from a
+// newer complete snapshot; disabled tasks remain present with enabled=false.
+message TaskResultInventoryEntry {
+  string space_id = 1;
+  string task_id = 2;
+  string dataset_id = 3;
+  string frequency = 5;
+  string market_id = 6;
+  string calendar_id = 7;
+  string timezone = 8;
+  repeated string sessions = 9;
+  string latest_completed_period = 10; // RFC3339; complete or degraded
+  string latest_completed_status = 11;
+  string view_last_data_time = 12; // RFC3339 when Storage provides one
+  int64 observed_at = 13; // 元数据观察时刻，Unix 毫秒
+  bool enabled = 14;
+  bool ownership_verified = 15;
+  string result_status = 16; // ready/pending/error
+  // allowed_lateness_seconds 是该结果数据集周期的允许迟到时间；Monitor 据此判断新鲜度。
+  int32 allowed_lateness_seconds = 28;
+  // history_seeding 为真表示结果数据集（这个频率）在首次接入的历史补齐中；history_seed_finished_at 是补齐结束
+  // （done、skipped、failed）的时刻，Unix 毫秒，没有补齐记录或还在补齐时为 0。补齐按时间升序写历史行，
+  // Monitor 据此在补齐中与刚结束时不按标的报“没有数据、落后”。
+  bool history_seeding = 29;
+  int64 history_seed_finished_at = 30;
+}
+
+message GetTaskResultInventoryReq {
+  string space_id = 1;
+}
+
+message GetTaskResultInventoryRsp {
+  common.RetInfo ret_info = 1;
+  repeated TaskResultInventoryEntry entries = 2;
+  // Unix 毫秒。
+  int64 observed_at = 3;
+}
+
+message CreateTaskReq {
+  CollectionTask task = 1;
+  ResultConfig result_config = 2;
+}
+
+message CreateTaskRsp {
+  common.RetInfo ret_info = 1;
+  string task_id = 2;
+}
+
+message UpdateTaskReq {
+  string space_id = 1;
+  string task_id = 2;
+  CollectionTask task = 3;
+  ResultConfig result_config = 4;
+}
+
+message UpdateTaskRsp {
+  common.RetInfo ret_info = 1;
+  CollectionTask task = 2;
+}
+
+message DisableTaskReq {
+  string space_id = 1;
+  string task_id = 2;
+}
+
+message DisableTaskRsp {
+  common.RetInfo ret_info = 1;
+}
+
+message DeleteTaskReq {
+  string space_id = 1;
+  string task_id = 2;
+  bool delete_result_data = 3;
+}
+
+message DeleteTaskRsp {
+  common.RetInfo ret_info = 1;
+}
+
+// FrequencyOption 是采集任务表单的可选频率。
+message FrequencyOption {
+  string value = 1;
+  string label = 2;
+}
+
+// DataTypeConfig 采集任务类型元数据：类型名、可选频率与输出字段目录。
+message DataTypeConfig {
+  string data_type = 1;
+  string type_name = 2;
+  string type_desc = 3;
+  // K 线采集任务表单的可选频率；合成任务由预览接口给出，这里为空。
+  repeated FrequencyOption frequency_options = 4;
+  // 任务可选的基础输出字段（结果数据集能建的列，按建列顺序）。
+  repeated OutputFieldOption base_output_fields = 5;
+  // K 线任务可选的附加字段（默认都不选）；其他任务类型为空。
+  repeated ExtraFieldOption extra_fields = 6;
+}
+
+// OutputFieldOption 是 K 线任务可以选的一个基础输出字段。
+message OutputFieldOption {
+  string field_id = 1;      // 输出字段名
+  string display_name = 2;  // 中文显示名，取自 Collector 字段规格
+  string group = 3;         // 中文分组名（一级），取自 Collector 字段规格
+  string value_type = 4;    // 值类型：double、int、string、bool 或 time
+}
+
+// ExtraFieldOption 是 K 线任务可以在输出字段里选的一个附加字段，以及它适用的范围。
+// 显示名、分组只在 Collector 的字段规格里登记。
+message ExtraFieldOption {
+  string field_id = 1;              // 输出字段名
+  string display_name = 2;          // 中文显示名
+  string group = 3;                 // 中文分组名（一级）
+  string market_id = 4;             // 适用的市场（空间）
+  string instrument_type = 5;       // 适用的品种，对应标签的 market_type
+  repeated string frequencies = 6;  // 适用的 K 线频率
+  string provider_id = 7;           // 来源提供方
+  string value_type = 8;            // 值类型：double 或 int（与 OutputFieldOption 一致）
+  string fill = 9;                  // 缺失填充策略：prev（前值填充）、zero（补零）或空
+  string provider_name = 10;        // 来源提供方显示名，取自提供方的 ProviderDescriptor.DisplayName
+}
+
+message GetDataTypeConfigsReq {}
+
+message GetDataTypeConfigsRsp {
+  common.RetInfo ret_info = 1;
+  repeated DataTypeConfig configs = 2;
+}
+
+// ResampleJob 是一个历史合成作业：范围 [start, end) 按目标桶推进，next_bucket 是游标。
+message ResampleJob {
+  string job_id = 1;
+  string task_id = 2;
+  string request_id = 3;
+  // manual（CLI、控制台）或 source_backfill（源数据补采完成后触发）。
+  string origin = 4;
+  // 为空表示全部标的。
+  repeated string subjects = 5;
+  string start = 6;
+  string end = 7;
+  string next_bucket = 8;
+  // 最早开始时刻（Unix 毫秒），之前不开始；0 表示不限。
+  int64 not_before = 9;
+  // queued / running / succeeded / failed / cancelled
+  string status = 10;
+  uint32 total_buckets = 11;
+  uint32 done_buckets = 12;
+  uint64 written = 13;
+  uint64 skipped = 14;
+  repeated string skipped_samples = 15;
+  string last_error = 16;
+  // Unix 毫秒。
+  int64 created_at = 17;
+  int64 updated_at = 18;
+}
+
+message SubmitKlineResampleJobReq {
+  string space_id = 1;
+  string task_id = 2;
+  // 同一任务内唯一，重复提交返回已有作业。
+  string request_id = 3;
+  string start = 4;
+  string end = 5;
+  // 为空表示全部标的。
+  repeated string subjects = 6;
+}
+
+message SubmitKlineResampleJobRsp {
+  common.RetInfo ret_info = 1;
+  ResampleJob job = 2;
+  // false 表示 request_id 已存在，返回的是已有作业。
+  bool created = 3;
+}
+
+message GetKlineResampleJobReq {
+  string space_id = 1;
+  string job_id = 2;
+}
+
+message GetKlineResampleJobRsp {
+  common.RetInfo ret_info = 1;
+  ResampleJob job = 2;
+}
+
+message ListKlineResampleJobsReq {
+  string space_id = 1;
+  // 为空表示该空间全部合成任务。
+  string task_id = 2;
+  // 为空表示全部状态。
+  string status = 3;
+  uint32 limit = 4;
+}
+
+message ListKlineResampleJobsRsp {
+  common.RetInfo ret_info = 1;
+  repeated ResampleJob jobs = 2;
+}
+
+message CancelKlineResampleJobReq {
+  string space_id = 1;
+  string job_id = 2;
+}
+
+message CancelKlineResampleJobRsp {
+  common.RetInfo ret_info = 1;
+  ResampleJob job = 2;
+}
+
+// PreviewKlineResampleSource 由源采集任务推导合成的源参数，并按合成规则校验目标频率；创建合成任务前用它填表单。
+message PreviewKlineResampleSourceReq {
+  string space_id = 1;
+  string source_task_id = 2;
+  // 可选；给出时校验它能否由源周期合成。
+  string target_frequency = 3;
+}
+
+message PreviewKlineResampleSourceRsp {
+  common.RetInfo ret_info = 1;
+  string source_dataset_id = 2;
+  string source_frequency = 3;
+  string source_series_tag = 4;
+  uint32 subject_count = 5;
+  string market_id = 6;
+  string provider = 7;
+  string market_type = 8;
+  // epoch_utc（24 小时连续市场）或 session（交易时段市场）。
+  string alignment = 9;
+  // 该市场允许的日内目标周期（规范频率）；1d 另外也允许。
+  repeated string allowed_frequencies = 10;
+  // 目标频率不满足合成规则时的原因；为空表示通过或未给出目标频率。
+  string validation_error = 11;
+  // 交易时段数据集的日历 ID（如 cn_stock / hk_stock / us_stock）；epoch_utc 为空。
+  string calendar_id = 12;
+  // 该源数据集实际可合成的输出字段（标准字段归约规则表 ∩ 源数据集活跃列）。
+  repeated OutputFieldOption allowed_output_fields = 13;
+  // 目标频率每天的 K 线根数（epoch_utc 为自然日，session 为常规交易日）；未给出目标频率或校验未通过时为 0。
+  uint32 bars_per_day = 14;
+  // 按源数据集保留期能合成的最早时间（Unix 毫秒）；源无保留期限制或保留期未知时为 0。
+  int64 earliest_resample_at = 15;
+}
+
+message SyncSubjectsReq {
+  // 为空表示所有空间。
+  string space_id = 1;
+  // 为空表示所选空间内的所有标签；指定时必须同时指定 space_id。
+  string tag_id = 2;
+  // 同时刷新标的属性（忽略各任务的 cron 窗口）。
+  bool include_attributes = 3;
+}
+
+message SubjectTagSyncResult {
+  string space_id = 1;
+  string tag_id = 2;
+  // success / failed / skipped（非自动同步的标签）。
+  string status = 3;
+  uint32 subjects = 4;
+  // failed / skipped 时的原因。
+  string message = 5;
+}
+
+message SubjectAttributeSyncResult {
+  string space_id = 1;
+  string status = 2;
+  string message = 3;
+}
+
+message SyncSubjectsRsp {
+  common.RetInfo ret_info = 1;
+  repeated SubjectTagSyncResult tags = 2;
+  repeated SubjectAttributeSyncResult attributes = 3;
+}
+
+// TagSyncStatus 是一个标签上一次标的同步的运行结果，只存在 Collector 自己的库里。
+message TagSyncStatus {
+  string space_id = 1;
+  string tag_id = 2;
+  // 上次运行时刻（Unix 毫秒）与结果（success / failed）。
+  int64 last_run_at = 3;
+  string last_status = 4;
+  string last_error = 5;
+  // 最近一次成功的时刻（Unix 毫秒）；从未成功过为 0。
+  int64 last_success_at = 6;
+}
+
+message ListTagSyncStatusReq {
+  // 为空表示所有空间。
+  string space_id = 1;
+}
+
+message ListTagSyncStatusRsp {
+  common.RetInfo ret_info = 1;
+  // 没有运行记录的标签不出现在这里。
+  repeated TagSyncStatus items = 2;
+}
+
+// SubjectLister 是一个数据来源能提供标的快照的市场类型。
+message SubjectLister {
+  string source = 1;
+  repeated string market_types = 2;
+}
+
+message ListSubjectListersReq {}
+
+message ListSubjectListersRsp {
+  common.RetInfo ret_info = 1;
+  repeated SubjectLister listers = 2;
+}
+
+// ===== K 线完整性检查与补采 =====
+
+message CheckKlineReq {
+  string space_id = 1;
+  string dataset_id = 2;
+  string subject_id = 3;
+  // from 含、to 不含，RFC3339。
+  string from = 4;
+  string to = 5;
+  // deep 为 true 时额外校验每根 K 线的字段齐全。
+  bool deep = 6;
+}
+
+message KlineGap {
+  string dataset_id = 1;
+  string frequency = 2;
+  string subject_id = 3;
+  string from = 4;
+  // to 是缺失区间的右开端点。
+  string to = 5;
+  int32 missing = 6;
+}
+
+message CheckKlineRsp {
+  common.RetInfo ret_info = 1;
+  repeated KlineGap gaps = 2;
+  int32 expected = 3;
+  int32 missing = 4;
+  bool truncated = 5;
+  // absent 是已扣除的、确认行情源没有的根数，不计入 missing。
+  int32 absent = 6;
+}
+
+message SubmitKlineBackfillReq {
+  string space_id = 1;
+  string dataset_id = 2;
+  string subject_id = 3;
+  string from = 4;
+  string to = 5;
+  // force 为 true 时不检查缺口，范围内应有的 K 线全部重拉。
+  bool force = 6;
+  // avoid 必填：要避让的正在运行的策略频率，逗号分隔（如 1m,5m），没有在运行的策略填 none。
+  // 调度时在这些频率的收线前后（收线前 5 秒到收线后 20 秒或 60 秒，见 packages/avoidwin）不认领新分块。
+  string avoid = 7;
+}
+
+message SubmitKlineBackfillRsp {
+  common.RetInfo ret_info = 1;
+  // job_id 为空表示范围内没有缺口。
+  string job_id = 2;
+  int32 chunks = 3;
+}
+
+message KlineBackfillChunk {
+  string dataset_id = 1;
+  string frequency = 2;
+  string subject_id = 3;
+  string from = 4;
+  string to = 5;
+  string status = 6;
+  int32 attempts = 7;
+  string last_error = 8;
+  int32 rows = 9;
+  // dataset_name 是数据集的展示名（所属采集任务名），任务已删除时为空。
+  string dataset_name = 10;
+}
+
+message KlineBackfillJob {
+  string job_id = 1;
+  string space_id = 2;
+  // source 取值 manual、auto、seed、close_refetch、catchup、funding_fix；kind 取值 gap（按缺口）、force（整段重拉）。
+  string source = 3;
+  string kind = 4;
+  // dataset_id、frequency、subject_id 为空表示全部。
+  string dataset_id = 5;
+  string frequency = 6;
+  string subject_id = 7;
+  string from = 8;
+  string to = 9;
+  string status = 10;
+  string last_error = 11;
+  // Unix 毫秒。
+  int64 created_at = 12;
+  int64 updated_at = 13;
+  int32 queued = 14;
+  int32 running = 15;
+  int32 succeeded = 16;
+  int32 failed = 17;
+  int32 cancelled = 18;
+  // dataset_name 是数据集的展示名（所属采集任务名），不限数据集或任务已删除时为空。
+  string dataset_name = 19;
+  // avoid 是作业的避让频率：手工提交的为规范写法（none 表示不避让）；auto 表示按正在运行的策略现算（首次接入补历史）；
+  // 空表示豁免（巡检补缺口、收市后重取、恢复追赶、资金费更正）。
+  string avoid = 20;
+}
+
+message GetKlineBackfillReq {
+  string job_id = 1;
+  string space_id = 2;
+}
+
+message GetKlineBackfillRsp {
+  common.RetInfo ret_info = 1;
+  KlineBackfillJob job = 2;
+  // failed_chunks 至多 50 个。
+  repeated KlineBackfillChunk failed_chunks = 3;
+}
+
+message ListKlineBackfillsReq {
+  string space_id = 1;
+  common.Page page = 2;
+  // source 为空表示全部来源；attention 只返回未结束或有失败的作业；dataset_id 包含不限数据集的作业。
+  string source = 3;
+  bool attention = 4;
+  string dataset_id = 5;
+}
+
+message ListKlineBackfillsRsp {
+  common.RetInfo ret_info = 1;
+  repeated KlineBackfillJob items = 2;
+  common.PageResult page_result = 3;
+}
+
+message CancelKlineBackfillReq {
+  string job_id = 1;
+  string space_id = 2;
+}
+
+message CancelKlineBackfillRsp {
+  common.RetInfo ret_info = 1;
+}
+
+// RetryKlineBackfill 把已失败作业的失败分块退回待执行（尝试次数清零），作业改回等待中。
+message RetryKlineBackfillReq {
+  string job_id = 1;
+  string space_id = 2;
+}
+
+message RetryKlineBackfillRsp {
+  common.RetInfo ret_info = 1;
+  int32 chunks = 2;
+}
+
+// ClearSourceAbsences 清掉一个数据集已确认的“行情源缺失”，之后的检查与补采重新判断这些 K 线。
+message ClearSourceAbsencesReq {
+  string space_id = 1;
+  string dataset_id = 2;
+  string frequency = 3;
+}
+
+message ClearSourceAbsencesRsp {
+  common.RetInfo ret_info = 1;
+  // cleared 是清掉的缺失区间数。
+  int64 cleared = 2;
+}
+
+// ===== 运行状态 =====
+
+message GetCollectorStatusReq {
+  string space_id = 1;
+}
+
+message FetchPlanSummary {
+  int64 id = 1;
+  string status = 2;
+  string last_error = 3;
+  // Unix 毫秒。
+  int64 created_at = 4;
+  int64 updated_at = 5;
+}
+
+// CollectorDatasetStatus 是一个正在采集的数据集（某个频率）的健康度。
+message CollectorDatasetStatus {
+  string dataset_id = 1;
+  string frequency = 2;
+  int32 subject_count = 3;
+  int32 function_count = 4;
+  // effective_from 是最早一次采集计划生效的周期（标的时间线按保留期清理过旧行后是基线行的生效点，会逐步前移）；
+  // inspected_until 是自动巡检已查到的时间（不含），没有巡检过为空。
+  string effective_from = 5;
+  string inspected_until = 6;
+  // inspect_lag_seconds 是自动巡检超出预期的秒数：水位之后的下一根 K 线进入巡检范围后仍未被检查的时长。
+  // 它衡量的是“自动补漏是否跟上”，不是数据本身的延迟；正常在 0 到几分钟之间。
+  int64 inspect_lag_seconds = 7;
+  // gap_bars_24h、gap_subjects_24h 是 24 小时内自动补采发现的实时缺口（实时采集漏掉的 K 线）。
+  int32 gap_bars_24h = 8;
+  int32 gap_subjects_24h = 9;
+  int32 failed_chunks_24h = 10;
+  // absent_bars 是已确认行情源没有的根数，不影响健康等级。
+  int32 absent_bars = 15;
+  // level 取值 ok、warn、error。
+  string level = 16;
+  repeated string reasons = 17;
+  // dataset_name 是数据集的展示名（所属采集任务名），任务已删除时为空。
+  string dataset_name = 18;
+}
+
+// CollectorFunctionDataset 是函数在一个数据集上负责的标的（取当前生效的那份快照）。
+message CollectorFunctionDataset {
+  // dataset 是“数据集|频率”。
+  string dataset = 1;
+  repeated string subjects = 2;
+  // effective_from 是这份快照的生效周期（RFC3339）。
+  string effective_from = 3;
+}
+
+message CollectorFunctionStatus {
+  string name = 1;
+  string region = 2;
+  string market = 3;
+  string cron = 4;
+  int32 subject_count = 5;
+  // datasets 是该函数服务的“数据集|频率”。
+  repeated string datasets = 6;
+  // state 取值 applied（已生效）、pending（正在下发）、retiring（退役中）。
+  string state = 7;
+  // dataset_subjects 是每个数据集上本函数负责的标的，供详情查看。
+  repeated CollectorFunctionDataset dataset_subjects = 8;
+  // executor 是执行端：scf（云函数）、stream（WS 推送）、local（本地执行端）。
+  string executor = 9;
+  // 以下四项是 Collector 内存里最近一次云上读回（只对 scf 函数；Collector 重启后到下一次读回之前为空）。
+  // cloud_exists：云上有这个函数；cloud_timer_matches：定时器与期望一致；cloud_package_latest：代码包是最新的可用包。
+  bool cloud_exists = 10;
+  bool cloud_timer_matches = 11;
+  bool cloud_package_latest = 12;
+  // cloud_read_at 是读回时刻（Unix 毫秒），没有读回时为 0。
+  int64 cloud_read_at = 13;
+}
+
+message GetCollectorStatusRsp {
+  common.RetInfo ret_info = 1;
+  // level 是空间总体健康等级（ok、warn、error），reasons 是计划层面与各数据集的问题。
+  string level = 2;
+  repeated string reasons = 3;
+  // open 是未生效的计划，没有则为空；applied 是最近一份已生效的计划。
+  FetchPlanSummary open = 4;
+  FetchPlanSummary applied = 5;
+  // datasets 异常排前；functions 下发中的排前。
+  repeated CollectorDatasetStatus datasets = 6;
+  repeated CollectorFunctionStatus functions = 7;
+  int32 active_backfills = 8;
+  int32 failed_backfills_24h = 9;
+  // Unix 毫秒。
+  int64 generated_at = 10;
+  // stream 是该空间 collector-stream 实例的状态（心跳、连接、最近周期），没有实例时为空。
+  StreamWorkerStatus stream = 11;
+  // ingest_modes 是各 K 线任务的采集方式（含停用的；启用状态见 enabled）。
+  repeated IngestMode ingest_modes = 12;
+  // unplanned_functions 是对账器最近一次读回时找到的计划外函数（Collector 内存里的结果，重启后到下一次读回之前为空）。
+  repeated CollectorUnplannedFunction unplanned_functions = 13;
+  // history_seeds 是本空间的历史补齐记录（补齐中的排前）。
+  repeated HistorySeed history_seeds = 14;
+}
+
+// HistorySeed 是一个数据集（某个频率）首次接入时的历史补齐：放行前读这个数据集的因子不计算、策略不求值。
+message HistorySeed {
+  string space_id = 1;
+  string dataset_id = 2;
+  string frequency = 3;
+  // status 取值 running（补齐中）、done、skipped（用户手动放行）、failed（拼作业连续失败，已放行下游、历史没补）。
+  // only_running 的结果里，放行段已补完、更早历史仍在后台补的记录返回 backfilling（策略视为已放行，因子按回看根数判断）。
+  string status = 4;
+  // target_from 是补齐的目标起点（RFC3339）；effective_from 是补齐起算的采集计划生效点。
+  string target_from = 5;
+  string effective_from = 6;
+  int32 total_chunks = 7;
+  int32 done_chunks = 8;
+  int32 failed_chunks = 9;
+  // eta_seconds 按最近 10 分钟的速率估计剩余时间，不能估计时为 0。
+  int64 eta_seconds = 10;
+  // started_at、finished_at 是补齐开始与结束的时刻，Unix 毫秒；没结束时 finished_at 为 0。
+  int64 started_at = 11;
+  int64 finished_at = 12;
+  // note 是补齐的说明，例如退回本地执行端的原因。
+  string note = 13;
+  // released_at 是放行段补完的时刻，Unix 毫秒；还没放行或只有一段时为 0。
+  int64 released_at = 14;
+  // release_total_chunks、release_done_chunks 是放行段的分块数与已完成数。
+  int32 release_total_chunks = 15;
+  int32 release_done_chunks = 16;
+  // released_bars 是 backfilling 记录每个标的已可用的 K 线根数（合成目标按周期比折算），其余为 0。
+  int32 released_bars = 17;
+}
+
+// ListHistorySeeds 返回历史补齐记录；space_id 为空返回全部空间，only_running 只返回补齐中的。
+message ListHistorySeedsReq {
+  string space_id = 1;
+  bool only_running = 2;
+}
+
+message ListHistorySeedsRsp {
+  common.RetInfo ret_info = 1;
+  repeated HistorySeed seeds = 2;
+}
+
+// SkipHistorySeed 手动放行：取消剩余分块、记 skipped，已经补进去的数据保留。dataset_id 为空表示空间内全部补齐中的数据集。
+message SkipHistorySeedReq {
+  string space_id = 1;
+  string dataset_id = 2;
+}
+
+message SkipHistorySeedRsp {
+  common.RetInfo ret_info = 1;
+  int32 skipped = 2;
+}
+
+// CollectorUnplannedFunction 是在本空间命名空间里、但不在计划里的云函数：对账器已停用它的定时器，
+// 不会自动删除，等人工用 moox-cli collector function delete 删除。
+message CollectorUnplannedFunction {
+  string name = 1;
+  string region = 2;
+  string namespace = 3;
+}
+
+// ReregisterFetchPlan 在 Storage 数据被清空后让采集计划重新生效：把最近一份已生效计划里各数据集标记为
+// “快照未登记”，下一轮对账会生成新计划、重新登记序列快照并选新的生效周期；同时清掉该空间的补采作业、
+// 自动补采水位。此后数据集的时间线（检查与自动补采的范围）从新的生效周期开始，
+// 清库前的计划段不再参与。
+message ReregisterFetchPlanReq {
+  string space_id = 1;
+}
+
+// SetFetchPlanPaused 暂停或恢复空间的采集：暂停时 Collector 停用该空间全部 SCF 函数的定时器，并停止采集计划对账、
+// 补采推进与自动补采扫描；暂停状态保存在 Collector 库里，重启后保持。相同取值重复调用不改变状态，只返回当前状态，
+// 可用来轮询 timers_disabled。停用定时器只保证不再触发新的采集调用，已经触发、仍在执行的调用不在其内，
+// 调用方还需要再等过 SCF 函数的执行超时。
+message SetFetchPlanPausedReq {
+  string space_id = 1;
+  bool paused = 2;
+}
+
+message SetFetchPlanPausedRsp {
+  common.RetInfo ret_info = 1;
+  bool paused = 2;
+  // timers_disabled 表示云端已确认该空间全部函数的定时器已停用（未暂停时恒为 false）。
+  bool timers_disabled = 3;
+}
+
+// TriggerFetchPlan 让空间立刻对账一轮，不等下一分钟。启用一批任务之后调用一次，
+// 这批任务会进同一份计划。
+message TriggerFetchPlanReq {
+  string space_id = 1;
+}
+
+message TriggerFetchPlanRsp {
+  common.RetInfo ret_info = 1;
+}
+
+message ReregisterFetchPlanRsp {
+  common.RetInfo ret_info = 1;
+  // datasets 是被标记为需要重新登记快照的“数据集|频率”。
+  repeated string datasets = 2;
+  // backfill_jobs 是被清掉的补采作业数。
+  int32 backfill_jobs = 3;
+}
+
+// ===== 采集方式（记在 K 线任务上）与 WS 推送采集 =====
+
+// IngestMode 是一个 K 线任务（及它的结果数据集）的采集方式：stream（collector-stream 接收推送，补采走它的本地执行端）、
+// scf（云函数定时拉取，补采走云函数）、local（collector-stream 本地定时拉取与补采）。
+message IngestMode {
+  string space_id = 1;
+  string dataset_id = 2;
+  string task_id = 3;
+  string ingest = 4;
+  // effective_periods 是正在交接的数据集按频率选定的生效周期 P（RFC3339，K 线开始时间），没有交接时为空。
+  map<string, string> effective_periods = 5;
+  bool enabled = 6;
+}
+
+// SetIngestMode 按数据集切换采集方式：dataset_id 为空表示 space_id 的全部 K 线任务。切到 stream 或 local 要求 collector-stream 在线。
+// 下一轮对账生成交接计划；collector-stream 只是旧执行端且心跳超时时，交接计划不等它确认（固定规则，没有强制开关）。
+message SetIngestModeReq {
+  string space_id = 1;
+  string dataset_id = 2;
+  // ingest 取值 stream、scf、local。
+  string ingest = 3;
+}
+
+message SetIngestModeRsp {
+  common.RetInfo ret_info = 1;
+  repeated IngestMode modes = 2;
+  StreamWorkerStatus stream = 3;
+}
+
+// SubjectExclusion 是采集名单里的一条排除：叠加在标签成员之上，只作用于采集计划。
+message SubjectExclusion {
+  string space_id = 1;
+  string subject_id = 2;
+  // market_type 为空表示该空间所有市场。
+  string market_type = 3;
+  string reason = 4;
+  // operator 是设置人（moox-cli 填本机用户与主机，旁路程序填自己的名字）。
+  string operator = 5;
+  // created_at、expires_at 为 Unix 毫秒；expires_at 为 0 表示不过期。
+  int64 created_at = 6;
+  int64 expires_at = 7;
+}
+
+// SetSubjectExclusions 按空间加入一批排除；同一标的重复设置时更新原因与到期时间。
+message SetSubjectExclusionsReq {
+  string space_id = 1;
+  repeated string subject_ids = 2;
+  string market_type = 3;
+  string reason = 4;
+  string operator = 5;
+  // expires_at 为 Unix 毫秒，0 表示不过期；必须晚于当前时间。
+  int64 expires_at = 6;
+}
+
+message SetSubjectExclusionsRsp {
+  common.RetInfo ret_info = 1;
+  repeated SubjectExclusion exclusions = 2;
+}
+
+// ClearSubjectExclusions 按空间与标的移除排除；market_type 为空时移除该标的全部市场的排除。
+message ClearSubjectExclusionsReq {
+  string space_id = 1;
+  repeated string subject_ids = 2;
+  string market_type = 3;
+  string operator = 4;
+}
+
+message ClearSubjectExclusionsRsp {
+  common.RetInfo ret_info = 1;
+  int64 removed = 2;
+}
+
+// ListSubjectExclusions 列出空间当前生效的排除。
+message ListSubjectExclusionsReq {
+  string space_id = 1;
+}
+
+message ListSubjectExclusionsRsp {
+  common.RetInfo ret_info = 1;
+  repeated SubjectExclusion exclusions = 2;
+}
+
+// StreamConnStatus 是 collector-stream 一条 WS 连接的状态。
+message StreamConnStatus {
+  string market = 1;
+  string frequency = 2;
+  int32 streams = 3;
+  // Unix 毫秒，没有收到过消息为 0。
+  int64 last_message_at = 4;
+  int64 reconnects = 5;
+  bool subscribed = 6;
+  string endpoint = 7;
+}
+
+// StreamPeriodStat 是一个（数据集, 周期）的接收与提交统计；时间都是相对收盘的毫秒数。
+message StreamPeriodStat {
+  string market = 1;
+  string dataset_id = 2;
+  string frequency = 3;
+  // period 是 K 线开始时间（Unix 秒）。
+  int64 period = 4;
+  int32 expected = 5;
+  int32 arrived = 6;
+  // missing 是截止时仍缺的标的数（疑似下架的标的另计在 suspected 里）。
+  int32 missing = 7;
+  int32 late_after_commit = 8;
+  int64 last_arrival_ms = 9;
+  int64 commit_done_ms = 10;
+  int64 commit_ms = 11;
+  bool committed = 12;
+  string error = 13;
+  int32 suspected = 14;
+}
+
+message StreamWorkerStatus {
+  string instance_id = 1;
+  bool online = 2;
+  // Unix 毫秒。
+  int64 heartbeat_at = 3;
+  int64 applied_plan_id = 4;
+  repeated StreamConnStatus conns = 6;
+  repeated StreamPeriodStat recent = 7;
+  // clock_offset_ms 是实例时钟减 Collector 时钟的估计值。
+  int64 clock_offset_ms = 8;
+  string version = 9;
+}
+
+message StreamHeartbeatReq {
+  string space_id = 1;
+  string instance_id = 2;
+  // applied_plan_id 是实例已应用的计划记录。
+  int64 applied_plan_id = 3;
+  repeated StreamConnStatus conns = 5;
+  // Unix 毫秒。
+  int64 sent_at = 6;
+  string version = 7;
+}
+
+message StreamHeartbeatRsp {
+  common.RetInfo ret_info = 1;
+  // plan_id 是 Collector 当前要求推送与本地执行端应用的计划记录。
+  int64 plan_id = 2;
+  // Unix 毫秒。
+  int64 server_time = 4;
+  // commit_reserve_ms 是推送采集按周期提交 K 线时当前的提交预留：配置变化不改计划版本，随心跳下发，已在运行的数据集从下一个周期起使用。
+  int32 commit_reserve_ms = 5;
+}
+
+// StreamPlanItem 是计划内容里分给推送或本地执行端的一项（一个市场），plan_json 是 marketfetch.Plan 的 JSON。
+message StreamPlanItem {
+  string name = 1;
+  string executor = 2;
+  string market = 3;
+  string plan_json = 4;
+}
+
+message PullStreamPlanReq {
+  string space_id = 1;
+  // market 为空表示该空间全部市场。
+  string market = 2;
+}
+
+message PullStreamPlanRsp {
+  common.RetInfo ret_info = 1;
+  int64 plan_id = 2;
+  repeated StreamPlanItem items = 4;
+  // commit_reserve_ms 是推送采集按周期提交 K 线时的提交预留：最晚开始提交 = 收盘 + 截止 − 预留。
+  int32 commit_reserve_ms = 5;
+}
+
+// StreamSuspect 是推送侧疑似下架的标的。
+message StreamSuspect {
+  string market = 1;
+  string subject_id = 2;
+  string reason = 3;
+}
+
+// StreamFundingFix 是资金费缓存复核发现的一条更正记录：同一（行情市场, 合约, 小时槽）的结算之和较上次取数发生变化。
+message StreamFundingFix {
+  // market 是行情市场键（如 binance-swap）。
+  string market = 1;
+  // provider_symbol 是交易所合约代码（即资金费缓存键）。
+  string provider_symbol = 2;
+  // hour 是资金费所属整点小时槽的开始时刻（Unix 毫秒）。
+  int64 hour = 3;
+  // updated_at 是复核取到新值的时刻（Unix 毫秒）。
+  int64 updated_at = 4;
+  double old_value = 5;
+  double new_value = 6;
+}
+
+message ReportStreamPeriodsReq {
+  string space_id = 1;
+  string instance_id = 2;
+  repeated StreamPeriodStat periods = 3;
+  repeated StreamSuspect suspects = 4;
+  repeated StreamFundingFix funding_fixes = 5;
+}
+
+message ReportStreamPeriodsRsp {
+  common.RetInfo ret_info = 1;
+}
+
+// InvokeMarketFetchReq 的 event 是与 SCF 函数相同的事件 JSON；响应是同样的 model.Response JSON。
+message InvokeMarketFetchReq {
+  string space_id = 1;
+  bytes event = 2;
+}
+
+message InvokeMarketFetchRsp {
+  common.RetInfo ret_info = 1;
+  bytes response = 2;
+}
+
+// StreamCollector 是 collector-stream 与 Collector 之间的计划同步与统计上报。
+service StreamCollector {
+  rpc StreamHeartbeat(StreamHeartbeatReq) returns (StreamHeartbeatRsp);
+  rpc PullStreamPlan(PullStreamPlanReq) returns (PullStreamPlanRsp);
+  rpc ReportStreamPeriods(ReportStreamPeriodsReq) returns (ReportStreamPeriodsRsp);
+}
+
+// MarketFetchExecutor 是拉取与补采的本地执行端（挂在 collector-stream 进程里），处理代码与 SCF 函数相同。
+service MarketFetchExecutor {
+  rpc Invoke(InvokeMarketFetchReq) returns (InvokeMarketFetchRsp);
+}
+
+// RegisterDelistNotice 手工登记一条标的下架通知，用于补漏报和演练。登记后与自动发现的通知走同一条路：
+// 写入去重表和发件箱，由中继发布 event.collector.instrument.delist_scheduled。
+// 同一条（交易所、市场、代码、范围、下架时间）再次登记不会重复发布。手工登记可以补录过去的下架时间。
+message RegisterDelistNoticeReq {
+  // exchange 为小写交易所代码：binance、okx。
+  string exchange = 1;
+  // market 为 spot（现货）或 swap（永续）。
+  string market = 2;
+  string exchange_symbol = 3;
+  // delist_at 是下架时刻（Unix 毫秒）。
+  int64 delist_at = 4;
+  // paper_only 为真时事件的范围是 PAPER_ONLY：只处理模拟盘，用于演练。
+  bool paper_only = 5;
+}
+
+message RegisterDelistNoticeRsp {
+  common.RetInfo ret_info = 1;
+  // created 为假表示这条以前登记过，没有重复发布。
+  bool created = 2;
+  string event_id = 3;
+}
+
+service CollectMgr {
+  // ----- 采集任务 -----
+  rpc GetTaskList(GetTaskListReq) returns (GetTaskListRsp);
+  rpc GetTaskDetail(GetTaskDetailReq) returns (GetTaskDetailRsp);
+  rpc GetTaskResultInventory(GetTaskResultInventoryReq) returns (GetTaskResultInventoryRsp);
+  rpc CreateTask(CreateTaskReq) returns (CreateTaskRsp);
+  rpc UpdateTask(UpdateTaskReq) returns (UpdateTaskRsp);
+  rpc DisableTask(DisableTaskReq) returns (DisableTaskRsp);
+  rpc DeleteTask(DeleteTaskReq) returns (DeleteTaskRsp);
+
+  // ----- 数据类型配置 -----
+  rpc GetDataTypeConfigs(GetDataTypeConfigsReq) returns (GetDataTypeConfigsRsp);
+  rpc SubmitKlineResampleJob(SubmitKlineResampleJobReq) returns (SubmitKlineResampleJobRsp);
+  rpc GetKlineResampleJob(GetKlineResampleJobReq) returns (GetKlineResampleJobRsp);
+  rpc ListKlineResampleJobs(ListKlineResampleJobsReq) returns (ListKlineResampleJobsRsp);
+  rpc CancelKlineResampleJob(CancelKlineResampleJobReq) returns (CancelKlineResampleJobRsp);
+  rpc PreviewKlineResampleSource(PreviewKlineResampleSourceReq) returns (PreviewKlineResampleSourceRsp);
+  // 立即同步币安/东财的标的标签成员（及可选的标的属性），不等整点定时任务。
+  rpc SyncSubjects(SyncSubjectsReq) returns (SyncSubjectsRsp);
+  // 标签同步的运行状态与可用的（来源，市场类型）组合；都是只读接口。
+  rpc ListTagSyncStatus(ListTagSyncStatusReq) returns (ListTagSyncStatusRsp);
+  rpc ListSubjectListers(ListSubjectListersReq) returns (ListSubjectListersRsp);
+
+  // ----- K 线完整性检查与补采 -----
+  rpc CheckKline(CheckKlineReq) returns (CheckKlineRsp);
+  rpc SubmitKlineBackfill(SubmitKlineBackfillReq) returns (SubmitKlineBackfillRsp);
+  rpc GetKlineBackfill(GetKlineBackfillReq) returns (GetKlineBackfillRsp);
+  rpc ListKlineBackfills(ListKlineBackfillsReq) returns (ListKlineBackfillsRsp);
+  rpc CancelKlineBackfill(CancelKlineBackfillReq) returns (CancelKlineBackfillRsp);
+  rpc RetryKlineBackfill(RetryKlineBackfillReq) returns (RetryKlineBackfillRsp);
+  rpc ClearSourceAbsences(ClearSourceAbsencesReq) returns (ClearSourceAbsencesRsp);
+
+  // ----- 运行状态与采集计划 -----
+  rpc GetCollectorStatus(GetCollectorStatusReq) returns (GetCollectorStatusRsp);
+  rpc ListHistorySeeds(ListHistorySeedsReq) returns (ListHistorySeedsRsp);
+  rpc SkipHistorySeed(SkipHistorySeedReq) returns (SkipHistorySeedRsp);
+  rpc ReregisterFetchPlan(ReregisterFetchPlanReq) returns (ReregisterFetchPlanRsp);
+  rpc TriggerFetchPlan(TriggerFetchPlanReq) returns (TriggerFetchPlanRsp);
+  rpc SetFetchPlanPaused(SetFetchPlanPausedReq) returns (SetFetchPlanPausedRsp);
+  rpc SetIngestMode(SetIngestModeReq) returns (SetIngestModeRsp);
+  // 采集名单干预：排除的标的从下一份采集计划里去掉（交接进行中时等交接完成），到期自动恢复。
+  rpc SetSubjectExclusions(SetSubjectExclusionsReq) returns (SetSubjectExclusionsRsp);
+  rpc ClearSubjectExclusions(ClearSubjectExclusionsReq) returns (ClearSubjectExclusionsRsp);
+  rpc ListSubjectExclusions(ListSubjectExclusionsReq) returns (ListSubjectExclusionsRsp);
+
+  // ----- 下架检测 -----
+  rpc RegisterDelistNotice(RegisterDelistNoticeReq) returns (RegisterDelistNoticeRsp);
+
+  // ----- 云函数代码包（COS 预签名直传） -----
+  rpc InitPackageUpload(InitPackageUploadReq) returns (InitPackageUploadRsp);
+  rpc CompletePackageUpload(CompletePackageUploadReq) returns (CompletePackageUploadRsp);
+  rpc ListFunctionPackages(ListFunctionPackagesReq) returns (ListFunctionPackagesRsp);
+  rpc DeleteFunctionPackage(DeleteFunctionPackageReq) returns (DeleteFunctionPackageRsp);
+
+  // ----- 云函数 -----
+  // ListCloudFunctions 读回空间的采集函数与补采函数：计划里应有的内容、云上读回的状态、是否在计划外。不返回函数环境与任何密钥。
+  rpc ListCloudFunctions(ListCloudFunctionsReq) returns (ListCloudFunctionsRsp);
+  // DeleteCloudFunctions 按名字或前缀删函数；计划里的函数删掉后，下一轮对账立即读回并重建。
+  rpc DeleteCloudFunctions(DeleteCloudFunctionsReq) returns (DeleteCloudFunctionsRsp);
+  // ProbeFunctionEgress 取已生效计划里各采集函数此刻的公网出口 IP（只调用函数，不改云上状态）。
+  rpc ProbeFunctionEgress(ProbeFunctionEgressReq) returns (ProbeFunctionEgressRsp);
+
+  // ----- 模块生命周期（设计 3.7，请求与响应见 moox_common.proto）-----
+  // GetLifecycle 读采集模块的暂停与恢复追赶状态（追赶进度是暂停区间的补采）。
+  rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
+  // ControlLifecycle 暂停、恢复与放行采集模块：暂停要等每个空间的 SCF 定时器停用确认、在途补采分块结束（最长 5 分钟）。
+  rpc ControlLifecycle(common.ControlLifecycleReq) returns (common.ControlLifecycleRsp);
+}
+
+// ===== 云函数代码包 =====
+
+// FunctionPackage 是一次上传的代码包（不分空间）。status 是 pending（已发上传地址）或 available（COS 对象已核对）。
+message FunctionPackage {
+  string package_id = 1;
+  string package_name = 2;
+  string version = 3;
+  string runtime = 4;
+  int64 file_size = 5;
+  string file_md5 = 6;
+  string cos_path = 7;
+  string status = 8;
+  int64 created_at = 9; // Unix 毫秒
+  int64 updated_at = 10; // Unix 毫秒
+}
+
+// InitPackageUploadReq 登记一个待上传的代码包并返回 COS 预签名上传地址；桶与地域取配置里的云账号（scf_plan.cloud_account），filename 为空时用“包名-版本.zip”。
+message InitPackageUploadReq {
+  string package_name = 1;
+  string version = 2;
+  string runtime = 3;
+  string filename = 4;
+}
+
+message InitPackageUploadRsp {
+  common.RetInfo ret_info = 1;
+  FunctionPackage package = 2;
+  string upload_url = 3;
+  int64 expires_at = 4; // Unix 毫秒
+}
+
+// CompletePackageUploadReq 在上传完成后核对 COS 对象的大小与 MD5，通过后代码包变成可用。
+message CompletePackageUploadReq {
+  string package_id = 1;
+  int64 file_size = 2;
+  string file_md5 = 3;
+}
+
+message CompletePackageUploadRsp {
+  common.RetInfo ret_info = 1;
+  FunctionPackage package = 2;
+}
+
+// ListFunctionPackagesReq 返回全部代码包，按上传先后倒序。
+message ListFunctionPackagesReq {}
+
+message ListFunctionPackagesRsp {
+  common.RetInfo ret_info = 1;
+  repeated FunctionPackage packages = 2;
+}
+
+// DeleteFunctionPackageReq 先删 COS 对象再删记录；代码包不存在时也返回成功。
+message DeleteFunctionPackageReq {
+  string package_id = 1;
+}
+
+message DeleteFunctionPackageRsp {
+  common.RetInfo ret_info = 1;
+}
+
+// ===== 云函数 =====
+
+message ListCloudFunctionsReq {
+  string space_id = 1;
+}
+
+// CloudFunction 是 ListCloudFunctions 的一项：期望、云上读回与两者的比对。不含函数环境与任何密钥。
+message CloudFunction {
+  string name = 1;
+  string region = 2;
+  string namespace = 3;
+  // kind 是 timer（定时采集函数）或 backfill（补采函数）。
+  string kind = 4;
+  // unplanned 表示在本空间命名空间里、但不在计划里：定时器已被停用，等人工用 moox-cli collector function delete 删除。
+  bool unplanned = 5;
+  // expected_cron 为空表示定时器应当停用；expected_package_id 是最新的可用代码包。
+  string expected_cron = 6;
+  string expected_assignment_hash = 7;
+  string expected_package_id = 8;
+  // operation 是正在跑的云端操作的用途，没有为空。
+  string operation = 9;
+  // 以下是这次的云上读回；read_error 不为空表示这次没读到。
+  bool exists = 10;
+  string status = 11;
+  string package_id = 12;
+  string assignment_hash = 13;
+  string timer_cron = 14;
+  bool timer_enabled = 15;
+  string timer_available_status = 16;
+  int64 read_at = 17; // Unix 毫秒
+  string read_error = 18;
+  // 读回与期望的比对。
+  bool timer_matches = 19;
+  bool package_latest = 20;
+  bool environment_matches = 21;
+}
+
+message ListCloudFunctionsRsp {
+  common.RetInfo ret_info = 1;
+  repeated CloudFunction functions = 2;
+}
+
+// DeleteCloudFunctionsReq 的 names 与 prefix 至少给一个；prefix 是函数名前缀，只删本空间的函数。
+// namespace、region 非空时只删这个命名空间、这个地域里的（同名函数在旧命名空间的副本与在用的函数分得开）；
+// dry_run 为 true 时只返回会删哪些（done 为 false、error 为空的项），不删，匹配规则与实际删除相同。
+message DeleteCloudFunctionsReq {
+  string space_id = 1;
+  repeated string names = 2;
+  string prefix = 3;
+  string namespace = 4;
+  string region = 5;
+  bool dry_run = 6;
+}
+
+// CloudFunctionDeletion 是一个函数的删除结果：done 为 false 且 error 为空表示还在删，稍后用 ListCloudFunctions 查看。
+// namespace 区分同名函数在不同命名空间里的副本（例如命名空间配置改过之后留下的）；云上没有这个函数时为空。
+message CloudFunctionDeletion {
+  string name = 1;
+  string region = 2;
+  bool done = 3;
+  string error = 4;
+  string namespace = 5;
+}
+
+message DeleteCloudFunctionsRsp {
+  common.RetInfo ret_info = 1;
+  repeated CloudFunctionDeletion results = 2;
+}
+
+// ProbeFunctionEgressReq 的 names 为空时探测已生效计划里的全部采集函数。
+message ProbeFunctionEgressReq {
+  string space_id = 1;
+  repeated string names = 2;
+}
+
+message FunctionEgress {
+  string name = 1;
+  string ip = 2;
+  string error = 3;
+}
+
+message ProbeFunctionEgressRsp {
+  common.RetInfo ret_info = 1;
+  repeated FunctionEgress probes = 2;
+}

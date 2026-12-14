@@ -1,0 +1,1325 @@
+[
+ {
+  "name": "single_market_then_subject_change",
+  "plans": [
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a25c5bbabaff4512",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNvwWtCACijSIZkCfGetrSRoaR3Wv2GLJ1RL7vnVLSyoW5GUdxFEdxmP////////+3bdu2bdu27bZt27Zt27a1Y2iHJAvt0A5JO7RDGo0hiLtSCPntlmbHzI6VfmIqL91KR6Sh1cLdhkcWKmSiUYUAQpATK6UjqgmZxRer9ZP25miOB4OAAWBwIWNAGAwYDgRIFahwqJHU4IKioR8hhxAJRV0dEjiB4FCxKyopKY9SYdgMtra2tra2tra2Bn1gSgzHV5NkOLYFCgJDuWo4aAnwDodjExAGgEceDqr8V3gDmCx/DemAlqZVP/PWkfb8WTHtN7Up4LyPgTZVCwzdZgVNczAIZ8fCAx1iPGiNhLAPYB50C3AEm1IcAPo2",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "4e22e9c5cb645eb4",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNyQXVBwByjSIZkCcmetrSRoaR3Wv2mMzLEe9+Z5LpwQtzM0dxFEdx/P////////9t27Zt27Ztu23btm3bti2i+tttKZmIhNyZVany220pmYiE3GURWURlEXVG8Ng562k6aMzKpCsUya2ZTDE7dlQISCc6ndNEd8yTYSEoIeYdvvbawSBgABiWjDEgDAYMBwKDClBwqHHYm4KioR9RR0REXDASOIGAoLhnlJSUR6kwbAakGalR4VBMcuBJoyUgiCWtalM8i2job8WWUNZFhCo1+/ICTHty3RSgnB8DaXItIHSQFSDtg0FYHAoPdFjjAWpICDIZ5gG2VkegaYsDABoE",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-002",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "458357154df4a430",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhN0QKFBgCCCRwakKFpAOrFJ1bxQO7c1ho4rrOyZUWkQOAkxwypSEUq0q4xqqVkIt6Z/fX6rjGqpWQi3pnViTpRdaLsh3y2K2sznr9Om6F4e80+5ecvMgZpEk0zayLjs30shxoxzXD1q08OAiJA3gcZAkPhSAAOCkABNOjxhhKPdB0RnCAUo7tRSUl5lArDZgZoWpTVlWoP1MAKJz6Xwwc7ELu+h/9gjIgf8/B/7bRH9sQDMPoxYIsWGO2yglGDQXp84YF/48F0QvgC82DVTkfwmjgA9gEB",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+     }
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "bdeae3a22c9a333c",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNQAuFCgDyUS0akCcmemrNns5Mn9tbzU2wTf6m7ZNXdJzkmAFH4SiY3hHoMgssXgiyoQkqiRRoBiJXqSgKn0TJRFek8TO6yyIQ0WQd3gCOwmH+////////38zMzMzMzMzMzMy2bdu2bdu265jWadtrndZpW6d12qoxBFHKHSG/md2qU1WnXDsW3YIl8amtlEblZlpIpmuxxkAFIciJRCzEMCaT/ZmRP7FvSk1pgWHgIHBopgMhgEBgKDBIxoERdaiR0MOFioZ+BhGHEAkFBF0dEhjBQHCo1BWVlJRHUaGwsRkVVQK0xkUR5oCwXRi8/dnP/OZ1b/pL8cBkMRyIZ8pweAqyBDcsrOEgEdgCDsc3IBzA3ng4KPKH4AZkJvhz+dFH7gHJye/D2fM8YtrVCfUAfTUGxLwWyEqbFSisYNCRu4UHR4vxQIeEkEXAPJAWcASZWxxMpTY=",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a17b9f26cad159cd",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNVAulCQDCES0akCcmemrNnm7Kz+2t5kzgmvc+ZUrZDFyYmwFH4Si8EH0wpSIL651istwpuiKNcQ4JKgqSltyUDhbJMCwHMRFn5hPBNANwFI7/////////v23btm3btm23bdu2bdu2hCD97RbxzsyYUqoIEvztFvHOzJhSjhBHCHKEIKWMZWWpZlMaqiIolVMzr15CWJV14xTnM6fMnlESPZWhMZLZlWJvvVVgGDgIHCqhAyGAQGAoMEDGgRF1qHHUNIWKhn4GQYeICAi4YBIYwUBQUNgzSkrKo6hQ2NgMH7UExPI+7VgDQXkxUw2MEkWRInoHvhYtIZbeEzwu+tGDKPobsSXUuohQPc2++wHTDkPRBFBWYyDlrwVUCbICDGswcMwO4YFobDzAg4Sgj2EeoHZ1BMpdHEzRIA==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-002",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "97fa2282b4f92639",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNSQUtCADyDSYagAdsAJtsjSnjyc1dFqbOTTopM5Pka3a6LkyJSEQi9pnEZHfhcorGBhsaPVh4IINZp5Tia6LdJkujSzOZXYSZtyv5BkAi0i4hqpmId2OY/fX6LiGqmYh3Y5jVh/pQ9aHs4/hsV9bmO3+dNqM39op98ucvMgUJHmlmRWR8tn85UN+h2a1+9QWFgUKgeJ+CEEAgKBQYHHSAAjn8ChwBYFAJtlQQsF1gGP/rioLxT/4aAkC5Jz8tYSAxiVjaFQBxjf+1BED5Zz8aJmIfsIfv/DAiMuThbxtOOyInoAAV+jGwaFogVrqsALUNBp4Ng/BgcRoPIk4IqALzwG2nI6CdOMApPiA=",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "19"
+     }
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "3dc7a1d86022d5f2",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNvwXNCACijSMZkCfGetpSP8OUv3/tp+PZJn/9Tilp5cLcDAfhIByEw/z///////+/bdu2bdu2bbdt27Zt27atHUM7JHm0Qzsk7dAOaTSGIEq5I+S3W5odMzuGvCPSrYUUeiGpViWpFAQpG4mcFQiZ+iLKWunQMn5Nd8sIpZRZduq+KTSFh4KAIcDAVRgGAIOBwoGgMAqMcKiR1OCCoqEfIYcQCUVdHRI4geBQsSsqKSmPUmHYDLa2tra2tra2tgZ9YEoMx1eTZDi2BQoCQ7lqOGgJ8A6HYxMQBoBHHg6q/Fd4A5gsfw3pgJamVT/z1pH2/Fkx7Te1KeC8j4E2VQsM3WYFTXMwCGfHwgMdYjxojYSwD2AedAtwBJtSHAD6Ng==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "dd0da075d6b9009a",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNyQXlBwByDSMZkAdNetq+PTkmZKnYT8ezmvc+ZYr8MGMOK8dwDMdw/P////////9t27Zt27Ztu23btm3btrVj/e02E/HOmFIIsbT87TYT8c6YUtAO2jG0c0IynXItpNAVUzGqYCqBSJkiYRqBkKlb7lop0SouS8pcZqXUl6U6cy95SYEgYAQYZBHGAGAwQCgQEEVBEXCocdibgqKhH1FHRERcMBI4gYCguGeUlJRHqTBsBqQZqVHhUExy4EmjJSCIJa1qUzyLaOhvxZZQ1kWEKjX78gJMe3LdFKCcHwNpci0gdJAVIO2DQVgcCg90WOMBakgIMhnmAbZWR6BpiwMAGgQ=",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-002",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "36050c849dd68c2a",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNtgJtBgBiyRsYkIXpKxdaxGoVsgnxqrrzeUY22R2o/oMYiUhEIlI3865qJuKdWVkZId3Mu6qZiHdlQ9lQZQMx222z/8VLsppDPzV8tDgio1unlPL85n+z5VHumd2vdnfytZ6YhI2wHQWAMTDsjyEIhIDiEDhoAAUy6PGGEo90HRGcIBQEd6OSkvIoFYbNDuDSsPGxeNBv/oUju9Ph1UBdu4f/NEbE7zz83zvtwzR3AYx+DNiiBUa7rGDUYJAeX3jg33gwnRC+wDxYtdMRvCYOgH1A",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "19"
+     }
+    }
+   ]
+  ],
+  "pushes": [
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a25c5bbabaff4512",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:a25c5bbabaff45122c774c419086c4c20c764c5c2c88a3fe2374aaa859ea66b1",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "4e22e9c5cb645eb4",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:4e22e9c5cb645eb474d2cc2cfef122f66fce3a536b7455a4b033435a3f24f5c1",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-002",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "458357154df4a430",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:458357154df4a4304348efa4ff2e549afe95a00b917ab363ecc7afcd93cbe7ad",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:37:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "bdeae3a22c9a333c",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:bdeae3a22c9a333c74689d006dd9b01bcb00e8e251adcf10821ab506dadbf11f",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:37:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a17b9f26cad159cd",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:a17b9f26cad159cd716be7d6cba0fd89a3ba05561c420c3b22e0b6589490aea6",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:37:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-002",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "97fa2282b4f92639",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:97fa2282b4f926396a968d8e014eb1216e558ae197d34f092b207d6758a9d7eb",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "19"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:39:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "3dc7a1d86022d5f2",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:3dc7a1d86022d5f24614045c0d22eea9861a9354981d150deff94e4cb240c9c1",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:39:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "dd0da075d6b9009a",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:dd0da075d6b9009aaf41fb3b772187b1aeadbd81027a4de12049ffde24bd1344",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:39:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-002",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "36050c849dd68c2a",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:36050c849dd68c2a7fc6848cfffb9e235c25df5eda880e2f346642f0e0f3454e",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "19"
+    },
+    "timer": "enabled 0 * * * * * *"
+   }
+  ]
+ },
+ {
+  "name": "retire_functions",
+  "plans": [
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a25c5bbabaff4512",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNvwWtCACijSIZkCfGetrSRoaR3Wv2GLJ1RL7vnVLSyoW5GUdxFEdxmP////////+3bdu2bdu27bZt27Zt27a1Y2iHJAvt0A5JO7RDGo0hiLtSCPntlmbHzI6VfmIqL91KR6Sh1cLdhkcWKmSiUYUAQpATK6UjqgmZxRer9ZP25miOB4OAAWBwIWNAGAwYDgRIFahwqJHU4IKioR8hhxAJRV0dEjiB4FCxKyopKY9SYdgMtra2tra2tra2Bn1gSgzHV5NkOLYFCgJDuWo4aAnwDodjExAGgEceDqr8V3gDmCx/DemAlqZVP/PWkfb8WTHtN7Up4LyPgTZVCwzdZgVNczAIZ8fCAx1iPGiNhLAPYB50C3AEm1IcAPo2",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "4e22e9c5cb645eb4",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNyQXVBwByjSIZkCcmetrSRoaR3Wv2mMzLEe9+Z5LpwQtzM0dxFEdx/P////////9t27Zt27Ztu23btm3bti2i+tttKZmIhNyZVany220pmYiE3GURWURlEXVG8Ng562k6aMzKpCsUya2ZTDE7dlQISCc6ndNEd8yTYSEoIeYdvvbawSBgABiWjDEgDAYMBwKDClBwqHHYm4KioR9RR0REXDASOIGAoLhnlJSUR6kwbAakGalR4VBMcuBJoyUgiCWtalM8i2job8WWUNZFhCo1+/ICTHty3RSgnB8DaXItIHSQFSDtg0FYHAoPdFjjAWpICDIZ5gG2VkegaYsDABoE",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-002",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "458357154df4a430",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhN0QKFBgCCCRwakKFpAOrFJ1bxQO7c1ho4rrOyZUWkQOAkxwypSEUq0q4xqqVkIt6Z/fX6rjGqpWQi3pnViTpRdaLsh3y2K2sznr9Om6F4e80+5ecvMgZpEk0zayLjs30shxoxzXD1q08OAiJA3gcZAkPhSAAOCkABNOjxhhKPdB0RnCAUo7tRSUl5lArDZgZoWpTVlWoP1MAKJz6Xwwc7ELu+h/9gjIgf8/B/7bRH9sQDMPoxYIsWGO2yglGDQXp84YF/48F0QvgC82DVTkfwmjgA9gEB",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+     }
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1afbf33a80ddf140",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNOwqNCgACEi0agCeUAcxnzbrfKyQaTQ3SAFwhJKXEqtAAMyMFURAF8TKWIvYxTqdA2FcNFSHkLFa2xJbOIk6tsApzMukKbZwTuXaWD3MDFERx/v///////9+2bdu2bdu227Zt27Zt2/bQ4SGSJDzEQyQP8RB5PMeYUggZ47db3qG7Q1f6i6ssq7R1RZ5qTeU+LKMpQi4elgrDjJu2VhmsS53GE7P2j/an8BQWGAYOAgc2dSAEEAgMBQaKHbB1qJHU4kJFQz8DEYcQCQUFXR0SGMFAgKDUFZWUlEdRobCxGRAMpgegKnItwhgQtguHkxayCEsYygQtCRyYLIZj4k0Zjm8BhmCEmTUcRAR2wOH4BYQCsDkeDkr+INyA8g5/ZaP/sA6MZOXgYfb8STHtU4R6IFiNAfddC6zSZgUdVjBw9J3CA9FiPOhDQtgHMA9aCziC5RYH074N",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "40"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "33849573ffbb3ea9",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNQgbFCQACUi4bgDcmzGeNjfgwkd3flskAK+S9T5lSOhVJoOEBR+EoHAaDwcAVE0pjbnNupLpUbCgzn1SxdWydpzRnGanKHB9iLCTmJFlnPfQZgKNw/P////////9t27Zt27Ztu23btm3btiUF6W+3mYh3xpRiRpLkb7eZiHfGlIKkQFIQJAUpZi5ZKtbUlQ6ZEbTK6ZlbcaE0S3Z1DDSeV0pFVRL6skuj1h2Wcq+9ljgQIAQQthCCEEAoOCQMkDpQAXWocdibQkVDPwNBh4gICrhgEhjBQGBI2BWVlJRHqTBsBo2VAMiaF9GxAEB5YbAgQwYNSrLRA18ZLQHAGTwSYvcjxxb2N2JLqHURoUKaffkFpj2Z7gkoVmMg5a8FhA6yAqRpMAiTI+GBDms8QI2EoI9hHmBrdQTKXRxM0SA=",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-002",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "fe0c4e8f8d75d174",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNSgM9CAASziYbcDfIAC4SbUAM7oVs8sLv+q9EYWSTFk3o/z+YR+EoHAaDwcApskmzJVbWyHNc5CYzl0+9y7ssp5U2WI8VUshoJCtJfddDcgZwFI5dQlQzEe/Mqn46fZcQ1UzEO7MqekEviF5Q3Y7PdWVtPvOT6Sp6tldskz9/TzGQ4JFmVjzFZvuXdvoOq271q08cCBACiLdBEAIIBYeEgTkHJzn4EYwwCMbQblRSUh6lwrAZlTAAoKm9WioA2C6Ienvvz8Woe6Z2KaFRVRDhU1HfhbCxT3v4/mFEJJeHv4fTLpMHKEBFPwYWlhaIaJcVIGowkA594cHyNx5EnRDQBeaBq3Y6AhoSB5b4gA==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+     }
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "e0b949523d869458",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNugSFCABSzCAZkAdNetq+PTkWuSS1T8ezOqWknbzXUDMeK8dwDMdw5P/////////btm3btm3btp2snbbF2qmdtnZqp7VmGlMKIiF3v12zY2bHrpBU4J/mKAlUl2xaIGIm5S7UhTLh0SJSUUcGGbGIHaGtazli7pelWVogCBgBRldhDAAGA4QCQaEKVF2owdAiBkVDPwDhhhBJIQnXARI4AQGxuSsqpzxKhWEz1jYh6VKQnSgFD8rDcNBoiOFACj4JjvVoOMoJlH7DkQYsBth8h4Nq/4ttAKbMH75iu37PfA18ZROeN3HS7hEDaOdWZxKQ4sfA19YC2FlZQWgPBsPuKDzIAcaDKQlh8mEerLmOYPmKA8BkBQ==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "40"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": true
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-002",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": true
+    }
+   ]
+  ],
+  "pushes": [
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a25c5bbabaff4512",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:a25c5bbabaff45122c774c419086c4c20c764c5c2c88a3fe2374aaa859ea66b1",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "4e22e9c5cb645eb4",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:4e22e9c5cb645eb474d2cc2cfef122f66fce3a536b7455a4b033435a3f24f5c1",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-002",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "458357154df4a430",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:458357154df4a4304348efa4ff2e549afe95a00b917ab363ecc7afcd93cbe7ad",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:37:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1afbf33a80ddf140",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:1afbf33a80ddf14015013c0b70ca3defe308089912e0647b931e98ad09ddb6b1",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "40"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:37:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "33849573ffbb3ea9",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:33849573ffbb3ea9e235151d41733d7e7571fd5004a3447b572d107f56e17da2",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:37:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-002",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "fe0c4e8f8d75d174",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:fe0c4e8f8d75d174b79029faec22e17026947be6a4ee242341dc38b2034d0725",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:39:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "e0b949523d869458",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:e0b949523d869458d47cd3b59d8d6280ae596876e9913bca89b8a7b8d7bd59a3",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "40"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:39:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "timer",
+    "timer": "disabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:39:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-002",
+    "kind": "timer",
+    "timer": "disabled 0 * * * * * *"
+   }
+  ]
+ },
+ {
+  "name": "handoff_scf_stream_scf",
+  "plans": [
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1fb92d8b3134b41a",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNiQudCQCCTSMbkDfJm2U7GuVo7b1l43rMzMiX8suU0rT9PwABBwDtD4f/////////tm3btm3btt22bdu2bdu2hY6FSNJYiIVIFmIhsnh3jjFmpfx2yypUVajMzCx+eGbGSVdDMhSIpeN8xWSOMQwxRb4wyh3jKE4xejf/5sNUWTnDMxRIIAaSgIRISggFAgEiUZAOgyN5uLHU4oKioR8SOIHhUJmLghQUlUc5ycZmbWlNK4VZzrxu4gxnfRQRTSnojAkaOtmLR312sVPv/wDOGQ4BaWk4lBQ8JqCC9oaDBYGZOhyiAvIBvOnDAcJfYeYAmIw/jmFLSC8hr8ISBtzuz/+Cav+3DLgKYM9QwAVvBpaiu8BKQHsFzq44y4k8GHTEu4UHMXzjAToSgvMB5gHVgSMQTRUHgIgr",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "100"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "2f258f0474d25828",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNfQM1BgASiBkbgLFpACyvEXY/5treu3FJIgwoSVxEhNFBguMBAYK7RJBm3v1VMxHvtAqtorSK+o9mkq1/xKfPOIY5flJjl53lRT+2zNIgbUbJsKLrPGYe01Zde63XCEtSUAaKHUchAoQhWQ4nAaQp/GfcvpD64smYGgzLI2y3ACt0H/mRigGaoZAvNHJtiYmTEbEf7Sv6W+12l4Hiwe7lAGbQmwFR6AIrBb4CnzXOcooGg8+Kw/AgOo0HCCUEV4V5QFfNEYidOMAZMSA=",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+     }
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a210e45cec55e902",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNewxlCgByjiYckDfJm9WNgI3Arr33bkyOmRn6Un6ZUlrTuTs4AY0COqY9AnE4MAh6AI1C4/7////////ftm3btm3bttu2bdu2bdu20rESSRorsRLJSqxEFu8QOsfMmN9uWZWqKpWZmccRzyxByNWAGI7FEOV8ReSgk9hyivyRmEOJciCT9G7+zcqpMnOHdziwSBQoBBRcEAUhgGCQWDAQ5UAJfKihzEMMFQ39APGGEAlBgi50ElAQgEA4UOISiQQpKY9ykhotB+YgerXkaBIRaZqw0VxQwNByMANrd2keIQSREIIICUGEkEA9KMEMB05GNBylAhyBngNvOCgEtqfDQQqACLAzHw4q/mqWAzAxfkDajSHPwBgJjhfUz0ddtacqAzxysfsTeOnNAEfeBTjj7SuYHoizZLHBAA0VhAfb2XjAoYQwDGEeML0cwWSLAxO/Bg==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "875bccf9820e2700",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNbwTFBgDyyBsZgEcd3NiOw0cL/gmhjVQS2rHJbrJzMBnYdY/hvYiqKEniEPABj/H8u3cz76pmIq4Va4WtFcbMeUj9nll5ejzSgRBO6/PtUnsrRtruFKl9Vwv5KnzlVOVcbcb7fd83aJYCI2AOSQwRIAxL46R1WAEs/MaB03XfZWk+iMgeioEFYqPvi+912DnAczV/vMj6AIKl/nm2WoK2BO3LiHiC9i0aVnsOykB0YOfUAfD0ZsABXYC0zK8g3BpnCQKDQQmdMDwQncaDiBICqsI8cKvmCGgnDnCKDwg=",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+     }
+    },
+    {
+     "name": "stream-crypto-binance-spot",
+     "executor": "stream",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "plan": "KLUv/WMBAFhNkg0tCgAizyYakDfhm2VN3DkusvduXJ+bM5L/y5RSgoPdNSAHAab8h8P/////////27Zt27Zt23bbtm3btm3bkiRJkiRJkiSdKzpVVVZ0ik5V0Sk6VVR3xpRi9tstWUSHiA6ZWcuwqTNDzHEsHAXDYEdyPaqjmIKYoVCVDeRnkMQwR3i22takEPGu1JUyAwsEgUJAUYdCklgoCACEBGJRcCQGSYCOqJHY2IKipQ/xhhABAYAFAxK4QcEgkQODhIiAHB1BQwNx1vW1S5/O8v492uU2P/4jMpJMp0IZKVqmwaFQPjBIDQesE9lwjAs2BOdtzeFQQiCKPBxjQLwA5wHiUNffd3ZAJNyvYRIEUDlq73DNcgW93nXtep0BKq3amx+A2NGArH8B3vVlwcRWOktiTAzyYa/zgPCRHsgFQxAfwB6IBUYCkSkOplIb"
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 0 * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "408940c8de860ada",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNOga1CQAijiUbkDfJm9WNgAiYaHvLRsdiZoa+lH+nlNZ07g5Oy7Ecy+GwIOgBLMdy/////////2/btm3btm3bbdu2bdu2bVvoWIgkjYVYiGQhFiKLd+cYY2YYv92yClUVKjMzkR+eWXLStZAKiMGScr5iMsckZjBFHkmMO4mCHCPp3fybFVNlxhme4YACUZAQSNCQEoQAggFCsUjKgRJ2qKHU20JFQz8A4YYQCQGCbHASUBBgQDhU7IoKisqjTmHjAGhpsAaC7hItq0aSJJEkSSRJElAOSpnh+KUiDQetAEbggeQNBwkC2ulwoAVAAdCaDwcV/i/LAZiZnyWKLvAQBbTnIKP8+b1Q7XuWgegG7LIEBHsz8OK7APTvvQIpA3EWxjQYhMPh8CA0jQc+JgT4DvMgWuAI8lkcmNI1",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 0 * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a38129fdd4219759",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNNAJFBgCiSBsacMcNbtQW1ir1kYgt7vdfrynzU2iZAFdVDwfNaEZLkoZwGtCM1s28+6tmInSOXqFXnF5x/xGmZOx/sepzqCMhV6xRH6rlXUf2EDMtbV4ssa7TeZR5xPbu2ou9OGCUwiJYEFELESAMCtModmABJvwAHPr4KNcBHlfvkx9VTiA4ik92wJXqGtoSCTMjYi20L1xftTddBigQ+wcHXElvBmLUBZAzfAU1a5zlFw0GnxWH4UF0Gg8QSgiuCvOArpojEDtxgDNiQA==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+     }
+    },
+    {
+     "name": "stream-crypto-binance-spot",
+     "executor": "stream",
+     "push": false,
+     "create": false,
+     "retired": false,
+     "plan": "KLUv/WMBAFhNkg0tCgAizyYakDfhm2VN3DkusvduXJ+bM5L/y5RSgoPdNSAHAab8h8P/////////27Zt27Zt23bbtm3btm3bkiRJkiRJkiSdKzpVVVZ0ik5V0Sk6VVR3xpRi9tstWUSHiA6ZWcuwqTNDzHEsHAXDYEdyPaqjmIKYoVCVDeRnkMQwR3i22takEPGu1JUyAwsEgUJAUYdCklgoCACEBGJRcCQGSYCOqJHY2IKipQ/xhhABAYAFAxK4QcEgkQODhIiAHB1BQwNx1vW1S5/O8v492uU2P/4jMpJMp0IZKVqmwaFQPjBIDQesE9lwjAs2BOdtzeFQQiCKPBxjQLwA5wHiUNffd3ZAJNyvYRIEUDlq73DNcgW93nXtep0BKq3amx+A2NGArH8B3vVlwcRWOktiTAzyYa/zgPCRHsgFQxAfwB6IBUYCkSkOplIb"
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": true
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": true
+    },
+    {
+     "name": "stream-crypto-binance-spot",
+     "executor": "stream",
+     "push": false,
+     "create": false,
+     "retired": false,
+     "plan": "KLUv/WMBAFhNkg0tCgAizyYakDfhm2VN3DkusvduXJ+bM5L/y5RSgoPdNSAHAab8h8P/////////27Zt27Zt23bbtm3btm3bkiRJkiRJkiSdKzpVVVZ0ik5V0Sk6VVR3xpRi9tstWUSHiA6ZWcuwqTNDzHEsHAXDYEdyPaqjmIKYoVCVDeRnkMQwR3i22takEPGu1JUyAwsEgUJAUYdCklgoCACEBGJRcCQGSYCOqJHY2IKipQ/xhhABAYAFAxK4QcEgkQODhIiAHB1BQwNx1vW1S5/O8v492uU2P/4jMpJMp0IZKVqmwaFQPjBIDQesE9lwjAs2BOdtzeFQQiCKPBxjQLwA5wHiUNffd3ZAJNyvYRIEUDlq73DNcgW93nXtep0BKq3amx+A2NGArH8B3vVlwcRWOktiTAzyYa/zgPCRHsgFQxAfwB6IBUYCkSkOplIb"
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "36d1422eb2c0c2f4",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNiQulCQCijSMbkDfJm2U7GuVo7S1l43rMzMiX8u+U0rT9PwABBwC1u3I4/P///////7dt27Zt27bttm3btm3btq1zrEOSxjqsQ7IO65DFO2NKMSuK325ZdarqlJmZxg3PLBl0NSCDgRg6zldExZRkSCnyRirOpMMwRerd/JuPUmVahlcokEAMJAEJEZQQCgQCRKIAHQZHebix1NqgaOgHEjiB4VCZi4IUFJVHuYWNzW1pTyuFLmfebuLssz4EFIUUdcZElR315lWfXfXmfT2AZ4ZDRloaDiUFjwmooL3hYIHATB0OUQH5ALzpwwGCv8LMATAZfxxjnpAvQk6GUsbe7s//gmr/twy4CmDPJsDFbgaWYrvASkB6Bc6uOMuJOBh0xLvCg0i78QAdCcH5APOA6sARiCaKA0DEFQ==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "100"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1a772b34dc6d2fa3",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNfQM9BgAyyBkbgLFpACyvEXY/5treu3FJIgwoSVxEhNFBguMBAYJ79yJIM+/+qpmId1qFVlFaRf1HM8nWP+LTZxzDHD+pscvO8qIfW2ZpkDajZFjRdR4zj2mr+Iqt1whLUlAGih1HIQKEIVkOJwGkKfxnHFPkvXhKTM3D8njlBGoGEFblBytSOUAJ641KW2LOzIjYgvYV4qt2i8tAOWJn4ACD9GZABLpAacGvwN0aZzkCg0EJxWF4EJ3GA4QSgqvCPKCr5gjEThzgjBgQ",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+     }
+    },
+    {
+     "name": "stream-crypto-binance-spot",
+     "executor": "stream",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "plan": "KLUv/WMBAFhNhA4NCwCCUCsckDfJm2VNjI3AVtt7XwsRMzP0pZQppbS66+54Ao0Czd1B50cgDgcDAsRCdscAGoXG/f///////79t27Zt27Ztt23btm3bti1JkiRJkiRJVjqrZGZmrJJVMrNKVsms7A6hc4z57Za0qlRVqYwxNcTIzhgFJccjORCDSZbrlSUHHcUYTpkZUX5IWRB0hWdT23Q5Vbw7dsfQACNRsBBYGOJYFIwFIYCgSDAMkuVgCYCQqIHQ2EBASx8BhxABAQEXDBI4AsEQgUMwSEBCQA45BBqWAKbl+ayv04S+j+YBYfKs8xU4lDV+3MwsAQPBQiAoCBoERAHRCH4AwRqO2ujacGgLtgRCrM3hUKwALHk44gHgAEwIxKGyfz/cAZF3vzgPpgr+5rkmfy1p0O+z177sGZg6S/v/ga8cDZzvF+idXhZIkqWzqK+JQf73OQ+Ev/QArxmCfAZ7gLY1EuirODChQA=="
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": false,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "36d1422eb2c0c2f4",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNiQulCQCijSMbkDfJm2U7GuVo7S1l43rMzMiX8u+U0rT9PwABBwC1u3I4/P///////7dt27Zt27bttm3btm3btq1zrEOSxjqsQ7IO65DFO2NKMSuK325ZdarqlJmZxg3PLBl0NSCDgRg6zldExZRkSCnyRirOpMMwRerd/JuPUmVahlcokEAMJAEJEZQQCgQCRKIAHQZHebix1NqgaOgHEjiB4VCZi4IUFJVHuYWNzW1pTyuFLmfebuLssz4EFIUUdcZElR315lWfXfXmfT2AZ4ZDRloaDiUFjwmooL3hYIHATB0OUQH5ALzpwwGCv8LMATAZfxxjnpAvQk6GUsbe7s//gmr/twy4CmDPJsDFbgaWYrvASkB6Bc6uOMuJOBh0xLvCg0i78QAdCcH5APOA6sARiCaKA0DEFQ==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "100"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": false,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1a772b34dc6d2fa3",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNfQM9BgAyyBkbgLFpACyvEXY/5treu3FJIgwoSVxEhNFBguMBAYJ79yJIM+/+qpmId1qFVlFaRf1HM8nWP+LTZxzDHD+pscvO8qIfW2ZpkDajZFjRdR4zj2mr+Iqt1whLUlAGih1HIQKEIVkOJwGkKfxnHFPkvXhKTM3D8njlBGoGEFblBytSOUAJ641KW2LOzIjYgvYV4qt2i8tAOWJn4ACD9GZABLpAacGvwN0aZzkCg0EJxWF4EJ3GA4QSgqvCPKCr5gjEThzgjBgQ",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+     }
+    },
+    {
+     "name": "stream-crypto-binance-spot",
+     "executor": "stream",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "plan": "KLUv/WMBAFhNQAdNCgACUCocgEfJ3Ei2I4FCtXtvQoCcgRG/lPKnlN4cMbBSAUthKSwIRKMAtRDvEGApLGdmZmZmZmZmZmb2/////////7Zt27Zt27bdtm3btm3btpWOlUjSsBIrkazESmTxDqFzjDH77ZZVqapSGWPM44hnTIKQqwExHAeDKOcrIgedxBxOkT8SO5QoB7Kkd+PfWDlVvTu8QzTASBgsBBYkMCgKxoIQQFAkGA1EOVACgImogdTYAgEtfQABhxABAQEXDBK4AcEgsSMgIiIPHUED4FC++3HT+0jTwDBNg2KaCoZpIjyAYg1HbFRtOJgCLcENQ3M4lBWAJg/HKAA2AFMCcaj275M7APPm52blnW4Osxo8s0xBv4td+1ZnYEJY7f8HLnU0cEVfoO++ZYH0LJ1F5U4M9s/HeSD9pQeYzRBUNNgDxK2RQN+KAwAKBA=="
+    }
+   ],
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": false,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "36d1422eb2c0c2f4",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNiQulCQCijSMbkDfJm2U7GuVo7S1l43rMzMiX8u+U0rT9PwABBwC1u3I4/P///////7dt27Zt27bttm3btm3btq1zrEOSxjqsQ7IO65DFO2NKMSuK325ZdarqlJmZxg3PLBl0NSCDgRg6zldExZRkSCnyRirOpMMwRerd/JuPUmVahlcokEAMJAEJEZQQCgQCRKIAHQZHebix1NqgaOgHEjiB4VCZi4IUFJVHuYWNzW1pTyuFLmfebuLssz4EFIUUdcZElR315lWfXfXmfT2AZ4ZDRloaDiUFjwmooL3hYIHATB0OUQH5ALzpwwGCv8LMATAZfxxjnpAvQk6GUsbe7s//gmr/twy4CmDPJsDFbgaWYrvASkB6Bc6uOMuJOBh0xLvCg0i78QAdCcH5APOA6sARiCaKA0DEFQ==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "100"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": false,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1a772b34dc6d2fa3",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNfQM9BgAyyBkbgLFpACyvEXY/5treu3FJIgwoSVxEhNFBguMBAYJ79yJIM+/+qpmId1qFVlFaRf1HM8nWP+LTZxzDHD+pscvO8qIfW2ZpkDajZFjRdR4zj2mr+Iqt1whLUlAGih1HIQKEIVkOJwGkKfxnHFPkvXhKTM3D8njlBGoGEFblBytSOUAJ641KW2LOzIjYgvYV4qt2i8tAOWJn4ACD9GZABLpAacGvwN0aZzkCg0EJxWF4EJ3GA4QSgqvCPKCr5gjEThzgjBgQ",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+     }
+    },
+    {
+     "name": "stream-crypto-binance-spot",
+     "executor": "stream",
+     "push": true,
+     "create": false,
+     "retired": true
+    }
+   ]
+  ],
+  "pushes": [
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1fb92d8b3134b41a",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:1fb92d8b3134b41aef6b618161eb72b17788187fed8c2c23c172eb9a413627d5",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "100"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "2f258f0474d25828",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:2f258f0474d25828b03bd2e6a8de2a4f9ed92f6e97afe29b61e90ee817adaf0c",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T09:00:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a210e45cec55e902",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:a210e45cec55e90238838fd3dc020d0672f23214f89b3dd9ab0a93a568de4915",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T09:00:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "875bccf9820e2700",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:875bccf9820e27008886e046b48b0fb9a8d74936ec7b97ae287c6f803a12efe3",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T09:03:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "408940c8de860ada",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:408940c8de860adad8b920fcf78b2b24320d37a630173be81b7a4cf53084cedb",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+    },
+    "timer": "enabled 0 0 * * * * *"
+   },
+   {
+    "at": "2026-10-12T09:03:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "a38129fdd4219759",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:a38129fdd421975978e3ffb7845cda55debec24fe30d640fe0013e34c04f16d9",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+    },
+    "timer": "enabled 0 0 * * * * *"
+   },
+   {
+    "at": "2026-10-12T10:00:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "36d1422eb2c0c2f4",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:36d1422eb2c0c2f4cca2653ff29f2e5afe07d39908116bcadb7f6d049229c75f",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "100"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T10:00:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "timer",
+    "timer": "disabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T10:00:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1a772b34dc6d2fa3",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:1a772b34dc6d2fa334c39e2141c38b69054ff4f446f93c6e5854b56c7d73802c",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "20"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T10:00:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "timer",
+    "timer": "disabled 0 * * * * * *"
+   }
+  ]
+ },
+ {
+  "name": "handoff_scf_local",
+  "plans": [
+   [
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "8f5c6287dfbe2f00",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNwQX1CACSzSIZoCfJONlSu/DbW8rU0vjbbF/Kv1NK6euvekmRFEmR3P/////////btm3btm3bdtu2bdu2bdvWOdYhSWMd1iFZh3XI4p0xpZgRxG+3rDpVdcrMTOOGZ5YMuhIQwUAMHecromJKMqQUeSMRZ9JhGCL1bv7NR6n2V3iFh4KAIcBABBkGAIOBwoEAHQVHcqih2NqCoqEf8YYQCQFBXAcSOMEAYbkrKqecQp1hM/Ftf3vf9tf3tn/lP9jhDEdBtjQckgIXQYmzNxw0COyow0EKgANgiz4cVPhrMwesX/we2IVKqBiFxLfL9PNmb7WbloGUDLCbCXjmzcAx7gLZ7RXw4XqvMQ8GtHcoPOADxoMoE8Lzh3mQNnAEbKo4AERr",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": true,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1c389abdfcd9088f",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNuwGlBQASiBgXkDcdm/XmJ0JYEjGvyn/iJdlN9mDUzWKJSEQikns3865qJuKdVtEqpVVqd9FMtvnu6fcrvjDGPnL0sufmswaXWZqj3geZ1nOei5mLiOsunc3ZkkOABBAzHhkAw+BICI8KKCL8asUnK1QzQGWr/lihVGfL1JYg4IyIt9G+Zdtqz3UZiFDs3jIAkt4MuKgLUPKvQMD0Hgg6GJRwCMID5zQeUJwQxArMg7idjgB14gCn24A=",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "10"
+     }
+    }
+   ],
+   [
+    {
+     "name": "local-crypto-binance-spot",
+     "executor": "local",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "plan": "KLUv/WMBAFhNxwaNCQDyjiYakDfJm2WNXDhB9paNjsXMDEkpf0opzdv/RxBJkRRJkZz/////////t23btm3btu22bdu2bdu2JUmSJEmSJMlCxwqZmZ0VskJmVsgKmZWdY0wpd7/dklaFqgrV3dUMGzt3h0mHhEQwCpeQ01OWiinHFUqZ2Th+zIEY5gePr/YVKVX2KXaKJQ4CiACEGQjpYBgADAYOCYKEFCABgIaokdjYgqKlDxGHEAEBAVcDEjjA4DC5IyKHHEFH0ABrhKocMHAwYsTgwIEmB9Cs4ZCAqQ2HKpAR8Cwrh0MtAZjwcAgDIAAYBohDtf4u2QHFLj+GW5LIWUSa4e1hBf2ude1rnYHJX7WHH7DtaOCY/QLqNxage42PPx4G+s5XeaB8nAeIsRD0AdQDvAGQQFOKgz/aBg=="
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "7af61b09456d4ac8",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNOgaNCQASDiUbgLfJ3BgmKgKkS1ZaLMoZGPFL+Tul9OYQAysVi7EYi8FgMFAHWIzl/v///////9+2bdu2bdu227Zt27Zt27bQsRBJGguxEMlCLEQW784xxqwofrtlFaoqVGZmHj88M+SkayEVDsVScr5iMscgppgifyDFHSQ5ToH0bv7Nian2Z3iGiQMBQgBBJSEIAYSCQ8IgJQdJdaih1NtCRUM/APGGEAlBgrgOEhjBYHCo2BWVU05BncJmD7Q0mIGgu0jW+u//7n/f/+7/qxxAMsOBeyYNh6mgQ6DjwhsOCgJb0+GQBUAB2JsPByX8VZYDijC/FGwoChiAIM/BNfjzEaHaU5YBNAjYZQn492YAxXeBRu8VSH69Z1+DgbB3Dg9A03jQx4Qg/zAP0AaOoBmLg6m0Bg==",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+     }
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": false,
+     "cron": "0 * * * * * *",
+     "environment": {
+      "MOOX_CALLER": "scf-collector",
+      "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+      "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+      "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+      "MOOX_ENTRY_HOST": "storage",
+      "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+      "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "6e9b68fba3c6bd01",
+      "MOOX_MARKET_FETCH_PLAN": "KLUv/WMBAFhNNAI1BgCSCBsakKHpa6o1fxDiRCOEGlThPwOyyW6yWUfdLAaLWMQ6joVgGljE+nfvZt5VzURcM2vG1owxc95Rv2dOjh4LVByDkfp8O9TeiY22Oz1p35M6vglfOVU5VRuift/3KUghGSRnoGQQDACIsiAVoAIl/A9MfVyU68BsC66o/zEjFRMIpvrDTHUFbYm0MyNiCdoXqq/aGywD1Ii9gwOupzcDEegCSOorcD29x5gGA8/OgvAgOo0HCCcEV4F5QLfTEYidOMAZMSA=",
+      "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+     }
+    }
+   ],
+   [
+    {
+     "name": "local-crypto-binance-spot",
+     "executor": "local",
+     "push": false,
+     "create": false,
+     "retired": false,
+     "plan": "KLUv/WMBAFhNxwaNCQDyjiYakDfJm2WNXDhB9paNjsXMDEkpf0opzdv/RxBJkRRJkZz/////////t23btm3btu22bdu2bdu2JUmSJEmSJMlCxwqZmZ0VskJmVsgKmZWdY0wpd7/dklaFqgrV3dUMGzt3h0mHhEQwCpeQ01OWiinHFUqZ2Th+zIEY5gePr/YVKVX2KXaKJQ4CiACEGQjpYBgADAYOCYKEFCABgIaokdjYgqKlDxGHEAEBAVcDEjjA4DC5IyKHHEFH0ABrhKocMHAwYsTgwIEmB9Cs4ZCAqQ2HKpAR8Cwrh0MtAZjwcAgDIAAYBohDtf4u2QHFLj+GW5LIWUSa4e1hBf2ude1rnYHJX7WHH7DtaOCY/QLqNxage42PPx4G+s5XeaB8nAeIsRD0AdQDvAGQQFOKgz/aBg=="
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-000",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": true
+    },
+    {
+     "name": "moox-crypto-binance-spot-nanjing-001",
+     "region": "ap-nanjing",
+     "executor": "scf",
+     "push": true,
+     "create": false,
+     "retired": true
+    }
+   ]
+  ],
+  "pushes": [
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "8f5c6287dfbe2f00",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:8f5c6287dfbe2f0098d09e01922873d4b060bf7e98709556237d44bdc84a7091",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "50"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "1c389abdfcd9088f",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:1c389abdfcd9088feb2abecdb1d65e851e80c3ccef4b70b14bc46c4a512093c9",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "10"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:37:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "7af61b09456d4ac8",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:7af61b09456d4ac8e289b4b99079e90fcc5944a92df147c8bb1b975f26149c1f",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:37:00Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "push",
+    "environment": {
+     "MOOX_CALLER": "scf-collector",
+     "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+     "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+     "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+     "MOOX_ENTRY_HOST": "storage",
+     "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+     "MOOX_MARKET_FETCH_ASSIGNMENT_HASH": "6e9b68fba3c6bd01",
+     "MOOX_MARKET_FETCH_PLAN": "sha256:6e9b68fba3c6bd01696fca37347dc60215363b5b338f8c7ce3f41d772cad7432",
+     "MOOX_MARKET_FETCH_SUBJECT_COUNT": "0"
+    },
+    "timer": "enabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:40:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-000",
+    "kind": "timer",
+    "timer": "disabled 0 * * * * * *"
+   },
+   {
+    "at": "2026-10-12T08:40:20Z",
+    "function": "moox-crypto-binance-spot-nanjing-001",
+    "kind": "timer",
+    "timer": "disabled 0 * * * * * *"
+   }
+  ]
+ }
+]

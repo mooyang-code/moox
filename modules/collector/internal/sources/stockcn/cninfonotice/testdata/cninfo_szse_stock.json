@@ -1,0 +1,60 @@
+{
+  "stockList": [
+    {
+      "code": "000001",
+      "pinyin": "payh",
+      "category": "A股",
+      "orgId": "gssz0000001",
+      "zwjc": "平安银行"
+    },
+    {
+      "code": "000858",
+      "pinyin": "wly",
+      "category": "A股",
+      "orgId": "gssz0000858",
+      "zwjc": "五粮液"
+    },
+    {
+      "code": "002594",
+      "pinyin": "byd",
+      "category": "A股",
+      "orgId": "gshk0001211",
+      "zwjc": "比亚迪"
+    },
+    {
+      "code": "300750",
+      "pinyin": "ndsd",
+      "category": "A股",
+      "orgId": "GD165627",
+      "zwjc": "宁德时代"
+    },
+    {
+      "code": "600030",
+      "pinyin": "zxzq",
+      "category": "A股",
+      "orgId": "gssh0600030",
+      "zwjc": "中信证券"
+    },
+    {
+      "code": "600519",
+      "pinyin": "gzmt",
+      "category": "A股",
+      "orgId": "gssh0600519",
+      "zwjc": "贵州茅台"
+    },
+    {
+      "code": "601318",
+      "pinyin": "zgpa",
+      "category": "A股",
+      "orgId": "9900002221",
+      "zwjc": "中国平安"
+    },
+    {
+      "code": "688981",
+      "pinyin": "zxgj",
+      "category": "A股",
+      "orgId": "gshk0000981",
+      "zwjc": "中芯国际"
+    }
+  ]
+}

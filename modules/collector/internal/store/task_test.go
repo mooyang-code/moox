@@ -1,0 +1,273 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/mooyang-code/moox/modules/collector/internal/domain"
+	"github.com/mooyang-code/moox/modules/collector/schema"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func newCollectorStore(t *testing.T) *Store {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "collector.db")
+	mgr, err := Open(&Options{Path: dbPath, DefaultIngest: func(string) string { return domain.IngestSCF }})
+	require.NoError(t, err)
+	require.NoError(t, mgr.ApplySchema(schema.AllSQL()))
+	t.Cleanup(func() { _ = mgr.Close() })
+	return mgr
+}
+
+func TestCollectionTaskRepository_CRUD(t *testing.T) {
+	s := newCollectorStore(t)
+	repo := s.Tasks()
+	ctx := context.Background()
+	rule := domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "rule-1", DataType: "kline", TagIDs: []string{"binance_swap", "binance_spot"},
+		CollectParams: `{"frequency":"1m"}`, Enabled: true,
+	}
+	require.NoError(t, repo.Create(ctx, rule))
+
+	got, err := repo.GetByTaskID(ctx, "crypto", "rule-1")
+	require.NoError(t, err)
+	assert.Equal(t, "rule-1", got.TaskID)
+	assert.Equal(t, []string{"binance_spot", "binance_swap"}, got.TagIDs)
+	var relationCount int64
+	require.NoError(t, s.db.Table("t_collector_task_tags").Where("c_space_id = ? AND c_task_id = ?", "crypto", "rule-1").Count(&relationCount).Error)
+	assert.Equal(t, int64(2), relationCount)
+
+	rules, total, err := repo.List(ctx, TaskFilter{SpaceID: "crypto", Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	assert.Len(t, rules, 1)
+	assert.Equal(t, []string{"binance_spot", "binance_swap"}, rules[0].TagIDs)
+
+	updated, err := repo.UpdateByTaskID(ctx, "crypto", "rule-1", domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "rule-1", DataType: "kline", CollectParams: `{"subject_tags":["binance_spot"],"frequency":"1m"}`, Creator: "updated", Enabled: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "updated", updated.Creator)
+
+	require.NoError(t, repo.SetEnabled(ctx, "crypto", "rule-1", false))
+	enabled, err := repo.ListEnabled(ctx, "crypto")
+	require.NoError(t, err)
+	assert.Len(t, enabled, 0)
+}
+
+func TestCollectionTaskRepository_TaskNameLookupIsScopedAndTrimmed(t *testing.T) {
+	s := newCollectorStore(t)
+	repo := s.Tasks()
+	ctx := context.Background()
+
+	require.NoError(t, repo.Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "task-1", TaskName: "  same name  ",
+	}))
+	require.NoError(t, repo.Create(ctx, domain.CollectionTask{
+		SpaceID: "stockcn", TaskID: "task-2", TaskName: "same name",
+	}))
+	require.Error(t, repo.Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "task-3", TaskName: "same name",
+	}))
+
+	got, err := repo.GetByTaskName(ctx, "crypto", "same name")
+	require.NoError(t, err)
+	assert.Equal(t, "same name", got.TaskName)
+	assert.Equal(t, "task-1", got.TaskID)
+
+	got, err = repo.GetByTaskName(ctx, "stockcn", " same name ")
+	require.NoError(t, err)
+	assert.Equal(t, "task-2", got.TaskID)
+
+	_, err = repo.GetByTaskName(ctx, "crypto", "missing")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}
+
+func TestCollectionTaskRepository_ListKeywordMatchesNameOrTaskID(t *testing.T) {
+	s := newCollectorStore(t)
+	repo := s.Tasks()
+	ctx := context.Background()
+	require.NoError(t, repo.Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "task-01abc", TaskName: "币安现货主流行情", Enabled: true,
+	}))
+	require.NoError(t, repo.Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "task-02def", TaskName: "OKX 现货行情", Enabled: true,
+	}))
+	require.NoError(t, repo.Create(ctx, domain.CollectionTask{
+		SpaceID: "stockcn", TaskID: "task-03abc", TaskName: "币安现货主流行情", Enabled: true,
+	}))
+
+	for _, tc := range []struct {
+		keyword string
+		want    []string
+	}{
+		{keyword: "币安", want: []string{"task-01abc"}},
+		{keyword: "okx", want: []string{"task-02def"}},
+		{keyword: "OKX 现货", want: []string{"task-02def"}},
+		{keyword: "01abc", want: []string{"task-01abc"}},
+		{keyword: "TASK-01", want: []string{"task-01abc"}},
+		{keyword: "  币安  ", want: []string{"task-01abc"}},
+		{keyword: "%", want: nil},
+		{keyword: "missing", want: nil},
+	} {
+		tasks, total, err := repo.List(ctx, TaskFilter{SpaceID: "crypto", Keyword: tc.keyword, Page: 1, PageSize: 10})
+		require.NoError(t, err)
+		assert.Equal(t, int64(len(tc.want)), total, "keyword %q", tc.keyword)
+		got := make([]string, 0, len(tasks))
+		for _, task := range tasks {
+			got = append(got, task.TaskID)
+		}
+		assert.ElementsMatch(t, tc.want, got, "keyword %q", tc.keyword)
+	}
+}
+
+func TestCollectionTaskRepository_UpdateValidatedPreservesTaskIdentityAndResult(t *testing.T) {
+	s := newCollectorStore(t)
+	repo := s.Tasks()
+	ctx := context.Background()
+	require.NoError(t, repo.Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "task-1", TaskName: "original", Description: "before",
+		DataType: "kline", CollectParams: `{"provider":"binance","market_type":"spot","subject_tags":["binance_spot"],"target_dataset_id":"dataset-original","frequency":"1m"}`,
+		Enabled: true, Creator: "creator", PrepareState: domain.PrepareStateReady,
+		ResultDatasetID: "dataset-original",
+	}))
+
+	updated, err := repo.UpdateValidatedTaskByTaskID(ctx, "crypto", "task-1", domain.CollectionTask{
+		SpaceID: "other", TaskID: "other", TaskName: "renamed", Description: "after",
+		DataType: "kline", CollectParams: `{"target_dataset_id":"dataset-other"}`, Enabled: false,
+		Creator: "other", PrepareState: domain.PrepareStateReady, ResultDatasetID: "dataset-other",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", updated.TaskName)
+	assert.Equal(t, "after", updated.Description)
+	assert.False(t, updated.Enabled)
+	assert.Equal(t, "crypto", updated.SpaceID)
+	assert.Equal(t, "task-1", updated.TaskID)
+	assert.Equal(t, "kline", updated.DataType)
+	assert.Equal(t, "dataset-original", updated.ResultDatasetID)
+	assert.Equal(t, "creator", updated.Creator)
+}
+
+func TestCollectorRuleSchemaOmitsNodeAssignmentColumns(t *testing.T) {
+	s := newCollectorStore(t)
+	rows, err := s.db.Raw("PRAGMA table_info(t_collector_tasks)").Rows()
+	require.NoError(t, err)
+	defer rows.Close()
+
+	columns := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, columnType string
+		var notNull, primaryKey int
+		var defaultValue any
+		require.NoError(t, rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey))
+		columns[name] = true
+	}
+	for _, forbidden := range []string{
+		"c_tag_ids_json",
+		"c_" + "assignment" + "_type",
+		"c_" + "assigned" + "_nodes",
+		"c_" + "node" + "_pattern",
+		"c_" + "node" + "_tags",
+	} {
+		assert.False(t, columns[forbidden], "schema still contains %s", forbidden)
+	}
+}
+
+func TestCollectorRuleSchemaAddsPreparationStateWithoutConfigHash(t *testing.T) {
+	s := newCollectorStore(t)
+	rows, err := s.db.Raw("PRAGMA table_info(t_collector_tasks)").Rows()
+	require.NoError(t, err)
+	defer rows.Close()
+
+	columns := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, columnType string
+		var notNull, primaryKey int
+		var defaultValue any
+		require.NoError(t, rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey))
+		columns[name] = true
+	}
+	assert.True(t, columns["c_prepare_state"])
+	assert.True(t, columns["c_last_error"])
+	assert.False(t, columns["c_config_hash"])
+}
+
+func TestCollectionTaskRepositoryUpdatesPrepareStateWithoutChangingDefinition(t *testing.T) {
+	s := newCollectorStore(t)
+	repo := s.Tasks()
+	ctx := context.Background()
+	rule := domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "resample-1", DataType: "kline_resample", CollectParams: `{"target_dataset_id":"derived"}`, Enabled: true, PrepareState: domain.PrepareStatePending,
+	}
+	require.NoError(t, repo.Create(ctx, rule))
+	require.NoError(t, repo.SetPrepareState(ctx, "crypto", "resample-1", domain.PrepareStateWaitingView, "view pending"))
+
+	got, err := repo.GetByTaskID(ctx, "crypto", "resample-1")
+	require.NoError(t, err)
+	assert.Equal(t, domain.PrepareStateWaitingView, got.PrepareState)
+	assert.Equal(t, "view pending", got.LastError)
+	assert.Equal(t, rule.CollectParams, got.CollectParams)
+
+	rows, err := repo.ListResampleByPrepareStates(ctx, []domain.CollectionTaskPrepareState{domain.PrepareStateWaitingView}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "resample-1", rows[0].TaskID)
+}
+
+func TestCollectionTaskRepository_ListEnabledAllRejectsPartialSnapshot(t *testing.T) {
+	s := newCollectorStore(t)
+	repo := s.Tasks()
+	ctx := context.Background()
+	for index := 0; index < 3; index++ {
+		require.NoError(t, repo.Create(ctx, domain.CollectionTask{
+			SpaceID: "crypto", TaskID: fmt.Sprintf("rule-%d", index), Enabled: true,
+		}))
+	}
+	rows, err := repo.ListEnabledAll(ctx, 3)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+
+	rows, err = repo.ListEnabledAll(ctx, 2)
+	require.ErrorContains(t, err, "exceeds limit")
+	require.Nil(t, rows)
+	_, err = repo.ListEnabledAll(ctx, MaxEnabledTasks+1)
+	require.Error(t, err)
+}
+
+func TestCollectionTaskRepository_ListKlineResultTasksIsBoundedAndIncludesDisabled(t *testing.T) {
+	s := newCollectorStore(t)
+	repo := s.Tasks()
+	ctx := context.Background()
+	for _, task := range []domain.CollectionTask{
+		{SpaceID: "crypto", TaskID: "kline-a", DataType: "kline", Enabled: true},
+		{SpaceID: "stockcn", TaskID: "resample-a", DataType: "kline_resample", Enabled: true},
+		{SpaceID: "crypto", TaskID: "kline-disabled", DataType: "kline", Enabled: false},
+		{SpaceID: "crypto", TaskID: "resample-b", DataType: "kline_resample", Enabled: true},
+		{SpaceID: "crypto", TaskID: "factor", DataType: "factor", Enabled: true},
+	} {
+		require.NoError(t, repo.Create(ctx, task))
+	}
+
+	rows, err := repo.ListKlineResultTasks(ctx, "crypto", 3)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	require.Equal(t, []string{"kline-a", "kline-disabled", "resample-b"}, []string{rows[0].TaskID, rows[1].TaskID, rows[2].TaskID})
+	require.False(t, rows[1].Enabled)
+
+	rows, err = repo.ListKlineResultTasks(ctx, "crypto", 2)
+	require.ErrorContains(t, err, "exceeds limit")
+	require.Nil(t, rows)
+
+	rows, err = repo.ListKlineResultTasks(ctx, "stockcn", 3)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "resample-a", rows[0].TaskID)
+	_, err = repo.ListKlineResultTasks(ctx, "", 3)
+	require.ErrorContains(t, err, "space_id is required")
+}

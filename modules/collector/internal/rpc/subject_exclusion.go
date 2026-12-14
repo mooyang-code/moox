@@ -1,0 +1,152 @@
+package rpc
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
+	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	"github.com/mooyang-code/moox/packages/report/logsink"
+	"trpc.group/trpc-go/trpc-go/log"
+)
+
+// maxExclusionSubjects 是一次设置或移除的标的数上限。
+const maxExclusionSubjects = 1000
+
+// SetSubjectExclusions 按空间加入一批排除：下一轮对账（≤1 分钟）生成新计划，按提前量生效。
+func (s *Service) SetSubjectExclusions(ctx context.Context, req *pb.SetSubjectExclusionsReq) (*pb.SetSubjectExclusionsRsp, error) {
+	spaceID := normalizeSpace(req.GetSpaceId())
+	subjects, err := exclusionSubjects(spaceID, req.GetSubjectIds())
+	if err != nil {
+		return &pb.SetSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+	}
+	reason := strings.TrimSpace(req.GetReason())
+	if reason == "" {
+		return &pb.SetSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "reason 必填：写明排除原因（公告下架、数据异常等）")}, nil
+	}
+	now := time.Now().UTC()
+	var expires time.Time
+	if ms := req.GetExpiresAt(); ms != 0 {
+		expires = time.UnixMilli(ms).UTC()
+		if !expires.After(now) {
+			return &pb.SetSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "expires_at 必须晚于当前时间")}, nil
+		}
+	}
+	operator := exclusionOperator(req.GetOperator())
+	items := make([]store.SubjectExclusion, 0, len(subjects))
+	for _, subject := range subjects {
+		items = append(items, store.SubjectExclusion{SpaceID: spaceID, SubjectID: subject, MarketType: req.GetMarketType(), Reason: reason, Caller: operator, CreatedAt: now, ExpiresAt: expires})
+	}
+	if err := s.persistence.SubjectExclusions().Set(ctx, items); err != nil {
+		return &pb.SetSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+	}
+	market := strings.ToLower(strings.TrimSpace(req.GetMarketType()))
+	// 事件属性里的到期时间写 RFC3339 文本，空表示不过期。
+	expiresText := ""
+	if !expires.IsZero() {
+		expiresText = expires.Format(time.RFC3339)
+	}
+	// subjects 带上标的符号：排除行到期或被解除时是物理删除，不写进事件就再也查不到排除过谁。
+	logsink.Event(ctx, fetchplan.EventSubjectChange,
+		fmt.Sprintf("采集名单排除 %d 个标的（%s）：%s", len(subjects), marketLabel(market), reason),
+		log.Field{Key: "space_id", Value: spaceID}, log.Field{Key: "action", Value: "exclude"},
+		log.Field{Key: "market_type", Value: market}, log.Field{Key: "subjects", Value: strings.Join(subjects, ",")},
+		log.Field{Key: "requested", Value: len(subjects)},
+		log.Field{Key: "reason", Value: reason}, log.Field{Key: "operator", Value: operator},
+		log.Field{Key: "expires_at", Value: expiresText})
+	exclusions, err := s.activeExclusions(ctx, spaceID)
+	if err != nil {
+		return &pb.SetSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+	}
+	return &pb.SetSubjectExclusionsRsp{RetInfo: retOK(), Exclusions: exclusions}, nil
+}
+
+// ClearSubjectExclusions 按空间与标的移除排除：标的从下一份计划起回到采集（期间的历史需要时用补采）。
+func (s *Service) ClearSubjectExclusions(ctx context.Context, req *pb.ClearSubjectExclusionsReq) (*pb.ClearSubjectExclusionsRsp, error) {
+	spaceID := normalizeSpace(req.GetSpaceId())
+	subjects, err := exclusionSubjects(spaceID, req.GetSubjectIds())
+	if err != nil {
+		return &pb.ClearSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+	}
+	removed, err := s.persistence.SubjectExclusions().Clear(ctx, spaceID, subjects, req.GetMarketType())
+	if err != nil {
+		return &pb.ClearSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+	}
+	if removed > 0 {
+		market := strings.ToLower(strings.TrimSpace(req.GetMarketType()))
+		logsink.Event(ctx, fetchplan.EventSubjectChange,
+			fmt.Sprintf("采集名单解除排除 %d 个标的（%s）", len(subjects), marketLabel(market)),
+			log.Field{Key: "space_id", Value: spaceID}, log.Field{Key: "action", Value: "include"},
+			log.Field{Key: "market_type", Value: market}, log.Field{Key: "subjects", Value: strings.Join(subjects, ",")},
+			log.Field{Key: "requested", Value: len(subjects)},
+			log.Field{Key: "operator", Value: exclusionOperator(req.GetOperator())},
+			log.Field{Key: "removed", Value: removed})
+	}
+	return &pb.ClearSubjectExclusionsRsp{RetInfo: retOK(), Removed: removed}, nil
+}
+
+// ListSubjectExclusions 列出空间当前生效的排除。
+func (s *Service) ListSubjectExclusions(ctx context.Context, req *pb.ListSubjectExclusionsReq) (*pb.ListSubjectExclusionsRsp, error) {
+	spaceID := normalizeSpace(req.GetSpaceId())
+	if spaceID == "" {
+		return &pb.ListSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id 必填")}, nil
+	}
+	exclusions, err := s.activeExclusions(ctx, spaceID)
+	if err != nil {
+		return &pb.ListSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+	}
+	return &pb.ListSubjectExclusionsRsp{RetInfo: retOK(), Exclusions: exclusions}, nil
+}
+
+func (s *Service) activeExclusions(ctx context.Context, spaceID string) ([]*pb.SubjectExclusion, error) {
+	items, err := s.persistence.SubjectExclusions().Active(ctx, spaceID, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	result := make([]*pb.SubjectExclusion, 0, len(items))
+	for _, item := range items {
+		entry := &pb.SubjectExclusion{SpaceId: item.SpaceID, SubjectId: item.SubjectID, MarketType: item.MarketType, Reason: item.Reason, Operator: item.Caller, CreatedAt: unixMillis(item.CreatedAt), ExpiresAt: unixMillis(item.ExpiresAt)}
+		result = append(result, entry)
+	}
+	return result, nil
+}
+
+func exclusionSubjects(spaceID string, raw []string) ([]string, error) {
+	if spaceID == "" {
+		return nil, fmt.Errorf("space_id 必填")
+	}
+	seen := map[string]bool{}
+	subjects := make([]string, 0, len(raw))
+	for _, value := range raw {
+		value = strings.ToUpper(strings.TrimSpace(value))
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		subjects = append(subjects, value)
+	}
+	if len(subjects) == 0 {
+		return nil, fmt.Errorf("subject_ids 至少一个")
+	}
+	if len(subjects) > maxExclusionSubjects {
+		return nil, fmt.Errorf("一次最多 %d 个标的", maxExclusionSubjects)
+	}
+	return subjects, nil
+}
+
+func exclusionOperator(value string) string {
+	if value = strings.TrimSpace(value); value != "" {
+		return value
+	}
+	return "unknown"
+}
+
+func marketLabel(market string) string {
+	if market == "" {
+		return "全部市场"
+	}
+	return market
+}

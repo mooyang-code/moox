@@ -1,0 +1,365 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
+	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
+	"github.com/mooyang-code/moox/modules/collector/internal/storageio"
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/gatewayauth"
+	"github.com/mooyang-code/moox/packages/gatewayauth/authtest"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
+	directorypb "github.com/mooyang-code/moox/packages/gatewayclient/directorypb"
+	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"trpc.group/trpc-go/trpc-go/client"
+	"trpc.group/trpc-go/trpc-go/codec"
+	"trpc.group/trpc-go/trpc-go/errs"
+	"trpc.group/trpc-go/trpc-go/server"
+	"trpc.group/trpc-go/trpc-go/transport"
+)
+
+// collectorGatewayWire 同时充当本机网关的目录服务与本机上的 Storage、Admin 服务：采集器和它们同机，直连各自的服务端口。
+type collectorGatewayWire struct {
+	adminpb.UnimplementedSecretMgr
+	storagepb.UnimplementedMetadata
+	storagepb.UnimplementedPrimaryStore
+	directorypb.UnimplementedDirectory
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+const collectorDirectoryVersion = "v1"
+
+// GetDirectory 只下发主机与部署，采集器按内嵌的服务目录自己展开。
+func (w *collectorGatewayWire) GetDirectory(_ context.Context, req *directorypb.GetDirectoryReq) (*directorypb.GetDirectoryRsp, error) {
+	if req.GetCurrentVersion() == collectorDirectoryVersion {
+		return &directorypb.GetDirectoryRsp{Version: collectorDirectoryVersion}, nil
+	}
+	rsp := &directorypb.GetDirectoryRsp{Changed: true, Version: collectorDirectoryVersion,
+		Hosts: []*directorypb.DirectoryHost{{HostId: "control", Address: "control.example.test", Reachability: "direct", Enabled: true}}}
+	for _, component := range []string{"admin", "collector", "storage-primary", "storage-view"} {
+		rsp.Deployments = append(rsp.Deployments, &directorypb.DirectoryDeployment{HostId: "control", ComponentId: component, Enabled: true})
+	}
+	return rsp, nil
+}
+
+// verify 核对本机直连的请求：不带任何签名头。
+func (w *collectorGatewayWire) verify(ctx context.Context, _, method string, _ proto.Message) error {
+	headers := http.Header{}
+	for key, value := range codec.Message(ctx).ServerMetaData() {
+		headers.Set(key, string(value))
+	}
+	for name := range headers {
+		if strings.HasPrefix(strings.ToLower(name), "x-moox-") {
+			return fmt.Errorf("direct local call carries signature header %s", name)
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls[method]++
+	if method == "GetDataset" && w.calls[method] == 1 || method == "ApplyTagSnapshot" {
+		return errs.NewFrameError(errs.RetServerNoService, "refresh read; never retry write")
+	}
+	return nil
+}
+
+func (w *collectorGatewayWire) GetTag(ctx context.Context, request *storagepb.GetTagReq) (*storagepb.GetTagRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "GetTag", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.GetTagRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) GetDataset(ctx context.Context, request *storagepb.GetDatasetReq) (*storagepb.GetDatasetRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "GetDataset", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.GetDatasetRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) UpsertDataset(ctx context.Context, request *storagepb.UpsertDatasetReq) (*storagepb.UpsertDatasetRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "UpsertDataset", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.UpsertDatasetRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) DeleteDataset(ctx context.Context, request *storagepb.DeleteDatasetReq) (*storagepb.DeleteDatasetRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "DeleteDataset", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.DeleteDatasetRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) UpsertDatasetColumn(ctx context.Context, request *storagepb.UpsertDatasetColumnReq) (*storagepb.UpsertDatasetColumnRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "UpsertDatasetColumn", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.UpsertDatasetColumnRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) ResolveSubjects(ctx context.Context, request *storagepb.ResolveSubjectsReq) (*storagepb.ResolveSubjectsRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "ResolveSubjects", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.ResolveSubjectsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) ListDatasetColumns(ctx context.Context, request *storagepb.ListDatasetColumnsReq) (*storagepb.ListDatasetColumnsRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "ListDatasetColumns", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.ListDatasetColumnsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) ListTags(ctx context.Context, request *storagepb.ListTagsReq) (*storagepb.ListTagsRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "ListTags", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.ListTagsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) ApplyTagSnapshot(ctx context.Context, request *storagepb.ApplyTagSnapshotReq) (*storagepb.ApplyTagSnapshotRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "ApplyTagSnapshot", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.ApplyTagSnapshotRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) UpdateSubjectAttributes(ctx context.Context, request *storagepb.UpdateSubjectAttributesReq) (*storagepb.UpdateSubjectAttributesRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "UpdateSubjectAttributes", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.UpdateSubjectAttributesRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) ListSubjects(ctx context.Context, request *storagepb.ListSubjectsReq) (*storagepb.ListSubjectsRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "ListSubjects", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.ListSubjectsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) CommitTimeSeriesBatch(ctx context.Context, request *storagepb.PrimaryCommitTimeSeriesBatchReq) (*storagepb.PrimaryCommitTimeSeriesBatchRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.PrimaryStore", "CommitTimeSeriesBatch", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.PrimaryCommitTimeSeriesBatchRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) UpsertFields(ctx context.Context, request *storagepb.PrimaryUpsertFieldsReq) (*storagepb.PrimaryUpsertFieldsRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.PrimaryStore", "UpsertFields", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.PrimaryUpsertFieldsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) ReadRows(ctx context.Context, request *storagepb.PrimaryReadRowsReq) (*storagepb.PrimaryReadRowsRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.PrimaryStore", "ReadRows", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.PrimaryReadRowsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) ReportDatasetPeriodCompleted(ctx context.Context, request *storagepb.ReportDatasetPeriodCompletedReq) (*storagepb.ReportDatasetPeriodCompletedRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.PrimaryStore", "ReportDatasetPeriodCompleted", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.ReportDatasetPeriodCompletedRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) GetDatasetPeriodCompleted(ctx context.Context, request *storagepb.GetDatasetPeriodCompletedReq) (*storagepb.GetDatasetPeriodCompletedRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.PrimaryStore", "GetDatasetPeriodCompleted", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.GetDatasetPeriodCompletedRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+// collectorDataViewWire 实现 DataView 的 GetViewState，调用记在同一个 wire 上。
+type collectorDataViewWire struct {
+	storagepb.UnimplementedDataView
+	wire *collectorGatewayWire
+}
+
+func (w collectorDataViewWire) GetViewState(ctx context.Context, request *storagepb.GetViewStateReq) (*storagepb.GetViewStateRsp, error) {
+	if err := w.wire.verify(ctx, "trpc.moox.storage.DataView", "GetViewState", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.GetViewStateRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "collector", "config", "app.yaml")
+	keyPath := filepath.Join(root, "secrets", "host.key")
+	caPath := filepath.Join(root, "pki", "ca.crt")
+	for _, path := range []string{configPath, keyPath, caPath} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	}
+	credentials := authtest.Component("collector", "control")
+	require.NoError(t, os.WriteFile(keyPath, []byte(gatewayauth.EncodeSigningKey(credentials.Key)+"\n"), 0600))
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, ca, ca, &key.PublicKey, key)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	wire := &collectorGatewayWire{calls: map[string]int{}}
+	// 采集器与 Storage、Admin 同机：直连服务目录里各服务的回环端口，这里把它们都指到同一个假服务上。
+	catalog, err := servicecatalog.LoadEmbedded()
+	require.NoError(t, err)
+	servicePorts := map[int]bool{}
+	for _, path := range []string{"trpc.moox.storage.Metadata", "trpc.moox.storage.PrimaryStore", "trpc.moox.storage.DataView", "trpc.moox.ops.SecretMgr"} {
+		spec, ok := catalog.Service(path)
+		require.True(t, ok, path)
+		servicePorts[spec.Port] = true
+	}
+	var dialed sync.Map
+	t.Cleanup(gatewayclient.SetLocalServiceAddressForTest(func(port int) string {
+		if !servicePorts[port] {
+			return "127.0.0.1:1"
+		}
+		dialed.Store(port, true)
+		return listener.Addr().String()
+	}))
+	svc := server.New(server.WithTransport(transport.NewServerTransport()), server.WithListener(listener), server.WithAddress(listener.Addr().String()), server.WithNetwork("tcp"), server.WithProtocol("trpc"))
+	storagepb.RegisterMetadataService(svc, wire)
+	storagepb.RegisterPrimaryStoreService(svc, wire)
+	storagepb.RegisterDataViewService(svc, &collectorDataViewWire{wire: wire})
+	adminpb.RegisterSecretMgrService(svc, wire)
+	directorypb.RegisterDirectoryService(svc, wire)
+	go func() { _ = svc.Serve() }()
+	t.Cleanup(func() { _ = svc.Close(nil) })
+	data := filepath.Join(root, "data", "collector")
+	raw := "database:\n  path: " + filepath.Join(data, "collector.db") + "\ngateway_client:\n  caller: collector\n  key_file: ../../secrets/host.key\n  host_id: control\n  local_address: " + listener.Addr().String() + "\n  ca_file: " + caPath + "\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(raw), 0600))
+	cfg, err := Load(configPath)
+	require.NoError(t, err)
+	gateway, err := cfg.OpenGateway(nil)
+	require.NoError(t, err)
+	runtime := newRuntime(context.Background(), nil)
+	runtime.gateway = gateway
+	t.Cleanup(func() { require.NoError(t, runtime.Close()) })
+	adapter := storageio.NewGatewayClient(gateway)
+	t.Run("GetTag", func(t *testing.T) {
+		_, err := adapter.GetTag(t.Context(), &storagepb.GetTagReq{})
+		require.NoError(t, err)
+	})
+	t.Run("GetDataset", func(t *testing.T) {
+		_, err := adapter.GetDataset(t.Context(), &storagepb.GetDatasetReq{})
+		require.NoError(t, err)
+	})
+	t.Run("UpsertDataset", func(t *testing.T) {
+		_, err := adapter.UpsertDataset(t.Context(), &storagepb.UpsertDatasetReq{})
+		require.NoError(t, err)
+	})
+	t.Run("DeleteDataset", func(t *testing.T) {
+		_, err := adapter.DeleteDataset(t.Context(), &storagepb.DeleteDatasetReq{})
+		require.NoError(t, err)
+	})
+	t.Run("UpsertDatasetColumn", func(t *testing.T) {
+		_, err := adapter.UpsertDatasetColumn(t.Context(), &storagepb.UpsertDatasetColumnReq{})
+		require.NoError(t, err)
+	})
+	t.Run("ResolveSubjects", func(t *testing.T) {
+		_, err := adapter.ResolveSubjects(t.Context(), &storagepb.ResolveSubjectsReq{})
+		require.NoError(t, err)
+	})
+	t.Run("ListDatasetColumns", func(t *testing.T) {
+		_, err := adapter.ListDatasetColumns(t.Context(), &storagepb.ListDatasetColumnsReq{})
+		require.NoError(t, err)
+	})
+	t.Run("ListTags", func(t *testing.T) {
+		_, err := adapter.ListTags(t.Context(), &storagepb.ListTagsReq{})
+		require.NoError(t, err)
+	})
+	t.Run("ApplyTagSnapshot", func(t *testing.T) {
+		_, err := adapter.ApplyTagSnapshot(t.Context(), &storagepb.ApplyTagSnapshotReq{})
+		require.Error(t, err)
+	})
+	t.Run("UpdateSubjectAttributes", func(t *testing.T) {
+		_, err := adapter.UpdateSubjectAttributes(t.Context(), &storagepb.UpdateSubjectAttributesReq{})
+		require.NoError(t, err)
+	})
+	// 直采（标的名称查询与周期提交）只由 collector-stream 和云函数做，collector 主进程调用在本地就被拒绝。
+	t.Run("ListSubjects", func(t *testing.T) {
+		_, err := adapter.ListSubjects(t.Context(), &storagepb.ListSubjectsReq{})
+		require.Error(t, err)
+	})
+	t.Run("CommitTimeSeriesBatch", func(t *testing.T) {
+		_, err := adapter.CommitTimeSeriesBatch(t.Context(), &storagepb.PrimaryCommitTimeSeriesBatchReq{})
+		require.Error(t, err)
+	})
+	t.Run("UpsertFields", func(t *testing.T) {
+		_, err := adapter.UpsertFields(t.Context(), &storagepb.PrimaryUpsertFieldsReq{})
+		require.NoError(t, err)
+	})
+	t.Run("ReadRows", func(t *testing.T) {
+		_, err := adapter.ReadRows(t.Context(), &storagepb.PrimaryReadRowsReq{})
+		require.NoError(t, err)
+	})
+	t.Run("ReportDatasetPeriodCompleted", func(t *testing.T) {
+		_, err := adapter.ReportDatasetPeriodCompleted(t.Context(), &storagepb.ReportDatasetPeriodCompletedReq{})
+		require.NoError(t, err)
+	})
+	t.Run("GetDatasetPeriodCompleted", func(t *testing.T) {
+		_, err := adapter.GetDatasetPeriodCompleted(t.Context(), &storagepb.GetDatasetPeriodCompletedReq{})
+		require.NoError(t, err)
+	})
+	t.Run("GetViewState", func(t *testing.T) {
+		_, err := adapter.GetViewState(t.Context(), &storagepb.GetViewStateReq{})
+		require.NoError(t, err)
+	})
+	wire.mu.Lock()
+	require.Equal(t, 2, wire.calls["GetDataset"])
+	require.Equal(t, 1, wire.calls["ApplyTagSnapshot"])
+	require.Len(t, wire.calls, 15)
+	wire.mu.Unlock()
+	// 云账号密钥经网关读 Admin 的专用方法 GetCloudCredential。
+	credential, err := (&cloud.GatewayCredentials{Gateway: gateway}).Resolve(t.Context(), cloud.Account{AccountID: "account-a", CredentialSecretID: "secret-1"})
+	require.NoError(t, err)
+	require.Equal(t, cloud.Credential{AccountID: "account-a", SecretID: "AKID-fixture", SecretKey: "fixture-secret-value"}, credential)
+	wire.mu.Lock()
+	require.Equal(t, 1, wire.calls["GetCloudCredential"])
+	wire.mu.Unlock()
+	for port := range servicePorts {
+		_, ok := dialed.Load(port)
+		require.True(t, ok, "服务端口 %d 应被直连", port)
+	}
+	_, err = adapter.GetDataset(t.Context(), &storagepb.GetDatasetReq{}, client.WithTarget("ip://192.0.2.99:1"))
+	require.Error(t, err)
+	cache := filepath.Join(data, "gatewayclient", "directory.json")
+	info, err := os.Stat(cache)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	require.NoError(t, runtime.Close())
+	_, err = adapter.GetDataset(t.Context(), &storagepb.GetDatasetReq{})
+	require.Error(t, err)
+}
+
+func (w *collectorGatewayWire) GetCloudCredential(ctx context.Context, req *adminpb.GetCloudCredentialReq) (*adminpb.GetCloudCredentialRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.ops.SecretMgr", "GetCloudCredential", req); err != nil {
+		return nil, err
+	}
+	return &adminpb.GetCloudCredentialRsp{RetInfo: &adminpb.RetInfo{}, Credential: &adminpb.CloudCredential{SecretId: req.GetSecretId(), KeyId: "AKID-fixture", SecretValue: "fixture-secret-value"}}, nil
+}

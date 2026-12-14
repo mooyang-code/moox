@@ -1,0 +1,14 @@
+provider:
+  id: sina_money_flow
+  market: stockcn
+  # 只提供日线的附加字段（个股四档及合计资金净流入额），不取 K 线、不进路由配置。每只股票一次请求。
+  enabled_feeds: []
+  hosts: [vip.stock.finance.sina.com.cn]
+  rate_limit:
+    scope: egress_ip
+    # 2026-12-02 实测：实时 num=5 均耗 0.148s、并发 8 吞吐 43.7 req/s（32/32 成功）；补历史 num=1500 均耗 0.427s。
+    requests_per_second: 25
+    burst: 10
+    max_concurrent: 8
+    cooldown: 1s
+    request_timeout: 10s

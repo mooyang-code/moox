@@ -1,0 +1,232 @@
+package rpc
+
+import (
+	"context"
+	"strings"
+
+	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
+	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
+	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
+	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+)
+
+// CloudDeps 是代码包、云函数相关方法用到的能力（Collector 直接调腾讯云，见 internal/cloud）。
+// 云账号只有配置里那一份（scf_plan.cloud_account），没有接口读写。
+type CloudDeps struct {
+	Packages *cloud.Packages
+	// Reconcilers 按空间找到采集计划对账器：列出、删除、探测云函数都经它（删除经操作表）。
+	Reconcilers *fetchplan.Reconcilers
+}
+
+// SetCloud 注入代码包与云函数相关方法用到的能力。
+func (s *Service) SetCloud(deps CloudDeps) { s.cloud = deps }
+
+const (
+	errNoCloudPackages = "Collector 没有配置代码包管理"
+	errNoReconcilers   = "Collector 没有配置采集计划对账器"
+)
+
+// ----- 代码包 -----
+
+// InitPackageUpload 登记一个待上传的代码包并返回 COS 预签名上传地址。
+func (s *Service) InitPackageUpload(ctx context.Context, req *pb.InitPackageUploadReq) (*pb.InitPackageUploadRsp, error) {
+	if s.cloud.Packages == nil {
+		return &pb.InitPackageUploadRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, errNoCloudPackages)}, nil
+	}
+	for name, value := range map[string]string{"package_name": req.GetPackageName(), "version": req.GetVersion(), "runtime": req.GetRuntime()} {
+		if strings.TrimSpace(value) == "" {
+			return &pb.InitPackageUploadRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, name+" 不能为空")}, nil
+		}
+	}
+	upload, err := s.cloud.Packages.InitUpload(ctx, cloud.UploadRequest{
+		PackageName: req.GetPackageName(), Version: req.GetVersion(), Runtime: req.GetRuntime(), Filename: req.GetFilename(),
+	})
+	if err != nil {
+		return &pb.InitPackageUploadRsp{RetInfo: retErrFrom(err)}, nil
+	}
+	return &pb.InitPackageUploadRsp{RetInfo: retOK(), Package: functionPackageToPB(upload.Package), UploadUrl: upload.UploadURL, ExpiresAt: unixMillis(upload.ExpiresAt)}, nil
+}
+
+// CompletePackageUpload 核对 COS 里的对象（大小与 MD5）后把代码包标成可用。
+func (s *Service) CompletePackageUpload(ctx context.Context, req *pb.CompletePackageUploadReq) (*pb.CompletePackageUploadRsp, error) {
+	if s.cloud.Packages == nil {
+		return &pb.CompletePackageUploadRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, errNoCloudPackages)}, nil
+	}
+	if strings.TrimSpace(req.GetPackageId()) == "" || req.GetFileSize() <= 0 || strings.TrimSpace(req.GetFileMd5()) == "" {
+		return &pb.CompletePackageUploadRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "package_id、file_size、file_md5 都不能为空")}, nil
+	}
+	pkg, err := s.cloud.Packages.CompleteUpload(ctx, strings.TrimSpace(req.GetPackageId()), req.GetFileSize(), req.GetFileMd5())
+	if err != nil {
+		return &pb.CompletePackageUploadRsp{RetInfo: retErrFrom(err)}, nil
+	}
+	return &pb.CompletePackageUploadRsp{RetInfo: retOK(), Package: functionPackageToPB(pkg)}, nil
+}
+
+// ListFunctionPackages 返回全部代码包。
+func (s *Service) ListFunctionPackages(ctx context.Context, _ *pb.ListFunctionPackagesReq) (*pb.ListFunctionPackagesRsp, error) {
+	if s.cloud.Packages == nil {
+		return &pb.ListFunctionPackagesRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, errNoCloudPackages)}, nil
+	}
+	packages, err := s.cloud.Packages.List(ctx)
+	if err != nil {
+		return &pb.ListFunctionPackagesRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+	}
+	rsp := &pb.ListFunctionPackagesRsp{RetInfo: retOK()}
+	for _, pkg := range packages {
+		rsp.Packages = append(rsp.Packages, functionPackageToPB(pkg))
+	}
+	return rsp, nil
+}
+
+// DeleteFunctionPackage 删除代码包：先删 COS 对象再删记录。
+func (s *Service) DeleteFunctionPackage(ctx context.Context, req *pb.DeleteFunctionPackageReq) (*pb.DeleteFunctionPackageRsp, error) {
+	if s.cloud.Packages == nil {
+		return &pb.DeleteFunctionPackageRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, errNoCloudPackages)}, nil
+	}
+	if strings.TrimSpace(req.GetPackageId()) == "" {
+		return &pb.DeleteFunctionPackageRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "package_id 不能为空")}, nil
+	}
+	if err := s.cloud.Packages.Delete(ctx, strings.TrimSpace(req.GetPackageId())); err != nil {
+		return &pb.DeleteFunctionPackageRsp{RetInfo: retErrFrom(err)}, nil
+	}
+	return &pb.DeleteFunctionPackageRsp{RetInfo: retOK()}, nil
+}
+
+func functionPackageToPB(pkg store.FunctionPackage) *pb.FunctionPackage {
+	return &pb.FunctionPackage{
+		PackageId: pkg.PackageID, PackageName: pkg.PackageName, Version: pkg.Version, Runtime: pkg.Runtime,
+		FileSize: pkg.FileSize, FileMd5: pkg.FileMD5,
+		CosPath: pkg.COSPath, Status: pkg.Status, CreatedAt: unixMillis(pkg.CreateTime), UpdatedAt: unixMillis(pkg.ModifyTime),
+	}
+}
+
+// ----- 云函数 -----
+
+// reconcilerFor 返回空间的对账器；没有时返回错误码与原因。
+func (s *Service) reconcilerFor(spaceID string) (*fetchplan.PlanReconciler, pb.ErrorCode, string) {
+	if strings.TrimSpace(spaceID) == "" {
+		return nil, pb.ErrorCode_INVALID_PARAM, "space_id 不能为空"
+	}
+	if s.cloud.Reconcilers == nil {
+		return nil, pb.ErrorCode_INNER_ERR, errNoReconcilers
+	}
+	reconciler, err := s.cloud.Reconcilers.Require(strings.TrimSpace(spaceID))
+	if err != nil {
+		return nil, pb.ErrorCode_NOT_FOUND, err.Error()
+	}
+	return reconciler, pb.ErrorCode_SUCCESS, ""
+}
+
+// ListCloudFunctions 读回空间计划里的函数与计划外的同前缀函数，返回期望与实际的对照。
+func (s *Service) ListCloudFunctions(ctx context.Context, req *pb.ListCloudFunctionsReq) (*pb.ListCloudFunctionsRsp, error) {
+	reconciler, code, msg := s.reconcilerFor(req.GetSpaceId())
+	if reconciler == nil {
+		return &pb.ListCloudFunctionsRsp{RetInfo: retErr(code, msg)}, nil
+	}
+	views, err := reconciler.ListCloudFunctions(ctx)
+	if err != nil {
+		return &pb.ListCloudFunctionsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+	}
+	rsp := &pb.ListCloudFunctionsRsp{RetInfo: retOK()}
+	for _, view := range views {
+		rsp.Functions = append(rsp.Functions, cloudFunctionToPB(view))
+	}
+	return rsp, nil
+}
+
+func cloudFunctionToPB(view fetchplan.CloudFunctionView) *pb.CloudFunction {
+	out := &pb.CloudFunction{
+		Name: view.Name, Region: view.Region, Namespace: view.Namespace, Kind: view.Kind, Unplanned: view.Unplanned,
+		ExpectedCron: view.ExpectedCron, ExpectedAssignmentHash: view.ExpectedAssignmentHash, ExpectedPackageId: view.ExpectedPackageID,
+		Operation: view.Operation, TimerMatches: view.TimerMatches, PackageLatest: view.PackageLatest, EnvironmentMatches: view.EnvironmentMatches,
+	}
+	readback := view.Readback
+	out.ReadAt, out.ReadError = unixMillis(readback.ReadAt), readback.Error
+	if readback.Error == "" && readback.Exists {
+		out.Exists, out.Status, out.PackageId = true, readback.Status, readback.PackageID
+		out.AssignmentHash = readback.Environment["MOOX_MARKET_FETCH_ASSIGNMENT_HASH"]
+		if timer := readback.Timer; timer != nil {
+			out.TimerCron, out.TimerEnabled, out.TimerAvailableStatus = timer.Cron, timer.Enabled, timer.AvailableStatus
+		}
+	}
+	return out
+}
+
+// DeleteCloudFunctions 按名字或前缀删除空间的云函数（经操作表）；dry_run 只返回会删哪些。
+func (s *Service) DeleteCloudFunctions(ctx context.Context, req *pb.DeleteCloudFunctionsReq) (*pb.DeleteCloudFunctionsRsp, error) {
+	reconciler, code, msg := s.reconcilerFor(req.GetSpaceId())
+	if reconciler == nil {
+		return &pb.DeleteCloudFunctionsRsp{RetInfo: retErr(code, msg)}, nil
+	}
+	if len(req.GetNames()) == 0 && strings.TrimSpace(req.GetPrefix()) == "" {
+		return &pb.DeleteCloudFunctionsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "names 与 prefix 至少给一个")}, nil
+	}
+	results, err := reconciler.DeleteCloudFunctions(ctx, fetchplan.DeleteCloudFunctionsRequest{
+		Names: req.GetNames(), Prefix: req.GetPrefix(), Namespace: req.GetNamespace(), Region: req.GetRegion(), DryRun: req.GetDryRun(),
+	})
+	if err != nil {
+		return &pb.DeleteCloudFunctionsRsp{RetInfo: retErrFrom(err)}, nil
+	}
+	rsp := &pb.DeleteCloudFunctionsRsp{RetInfo: retOK()}
+	for _, result := range results {
+		rsp.Results = append(rsp.Results, &pb.CloudFunctionDeletion{Name: result.Name, Region: result.Region, Namespace: result.Namespace, Done: result.Done, Error: result.Error})
+	}
+	return rsp, nil
+}
+
+// ProbeFunctionEgress 探测空间已生效计划里各采集函数此刻的公网出口 IP。
+func (s *Service) ProbeFunctionEgress(ctx context.Context, req *pb.ProbeFunctionEgressReq) (*pb.ProbeFunctionEgressRsp, error) {
+	reconciler, code, msg := s.reconcilerFor(req.GetSpaceId())
+	if reconciler == nil {
+		return &pb.ProbeFunctionEgressRsp{RetInfo: retErr(code, msg)}, nil
+	}
+	probes, err := reconciler.ProbeFunctionEgress(ctx, req.GetNames())
+	if err != nil {
+		return &pb.ProbeFunctionEgressRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+	}
+	rsp := &pb.ProbeFunctionEgressRsp{RetInfo: retOK()}
+	for _, probe := range probes {
+		rsp.Probes = append(rsp.Probes, &pb.FunctionEgress{Name: probe.Name, Ip: probe.IP, Error: probe.Error})
+	}
+	return rsp, nil
+}
+
+// ----- 运行状态页的“云上状态” -----
+
+// fillCloudReadbacks 给运行状态填上内存里最近一次读回（不发起新的读回）：计划里的云函数填“云上状态”，另附计划外的函数。
+// 没有对账器或没有读回时不填。代码包是否最新：与对账器最近一次解析出的最新可用包比较。
+func (s *Service) fillCloudReadbacks(spaceID string, rsp *pb.GetCollectorStatusRsp) {
+	if s.cloud.Reconcilers == nil {
+		return
+	}
+	reconciler := s.cloud.Reconcilers.Get(spaceID)
+	if reconciler == nil {
+		return
+	}
+	for _, ref := range reconciler.UnplannedFunctions() {
+		rsp.UnplannedFunctions = append(rsp.UnplannedFunctions, &pb.CollectorUnplannedFunction{Name: ref.Name, Region: ref.Region, Namespace: ref.Namespace})
+	}
+	functions := rsp.GetFunctions()
+	latest := strings.TrimSpace(reconciler.LatestPackageID())
+	packageLatest := func(packageID string) bool { return latest != "" && packageID == latest }
+	for _, function := range functions {
+		if function.GetExecutor() != marketfetch.PlanExecutorSCF {
+			continue
+		}
+		if readback, ok := reconciler.TimerReadback(function.GetName(), function.GetRegion()); ok {
+			applyCloudReadback(function, readback, packageLatest)
+		}
+	}
+}
+
+// applyCloudReadback 把一次读回填进函数状态：读回出错或云上没有函数时只填读回时间；只读了代码包（没有定时器读回）时定时器算不一致。
+func applyCloudReadback(function *pb.CollectorFunctionStatus, readback fetchplan.FunctionReadback, packageLatest func(string) bool) {
+	function.CloudReadAt = unixMillis(readback.ReadAt)
+	if readback.Error != "" || !readback.Exists {
+		return
+	}
+	function.CloudExists = true
+	function.CloudTimerMatches = !readback.CodeOnly && fetchplan.TimerMatches(readback.Timer, function.GetCron())
+	function.CloudPackageLatest = packageLatest(readback.PackageID)
+}

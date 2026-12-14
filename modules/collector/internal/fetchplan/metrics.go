@@ -1,0 +1,209 @@
+package fetchplan
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// ControlMetrics 是 Collector 主进程的采集控制面指标：对账健康度、库与维护任务的运维统计。
+// 执行面（云函数程序、collector-stream）不注册这些指标。
+type ControlMetrics struct {
+	storeBytes             *prometheus.GaugeVec
+	storeRows              *prometheus.GaugeVec
+	storeRowsCapped        *prometheus.GaugeVec
+	storeStatsHealthy      *prometheus.GaugeVec
+	storeStatsLastSuccess  *prometheus.GaugeVec
+	maintenanceDeleted     *prometheus.GaugeVec
+	maintenanceDuration    *prometheus.GaugeVec
+	maintenancePasses      *prometheus.CounterVec
+	maintenanceLastSuccess *prometheus.GaugeVec
+	// coordination 是各空间的采集计划协调状态，判断关注项 fetch_coordination_failing 用（见 coordination_attention.go）。
+	coordination     coordinationStates
+	assignmentErrors *prometheus.CounterVec
+}
+
+func NewControlMetrics(reg prometheus.Registerer) *ControlMetrics {
+	metrics := &ControlMetrics{
+		storeBytes:             prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_database_bytes", Help: "Collector SQLite database and WAL file bytes."}, []string{"kind"}),
+		storeRows:              prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_rows", Help: "Space-scoped Collector table rows; lower bound when store_rows_capped is one."}, []string{"space_id", "table"}),
+		storeRowsCapped:        prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_rows_capped", Help: "Whether the row observation exceeded its bounded scan limit."}, []string{"space_id", "table"}),
+		storeStatsHealthy:      prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_stats_healthy", Help: "Whether the latest complete store statistics observation succeeded."}, []string{"space_id"}),
+		storeStatsLastSuccess:  prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_stats_last_success_timestamp_seconds", Help: "Last complete store statistics observation timestamp."}, []string{"space_id"}),
+		maintenanceDeleted:     prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_deleted_rows", Help: "Committed physical deletes per table in the latest maintenance pass."}, []string{"space_id", "table"}),
+		maintenanceDuration:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_duration_seconds", Help: "Elapsed duration of the latest process-level maintenance pass."}, nil),
+		maintenancePasses:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_collector_maintenance_passes_total", Help: "Process-level maintenance passes by bounded outcome."}, []string{"status"}),
+		maintenanceLastSuccess: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_last_success_timestamp_seconds", Help: "Last fully successful process-level maintenance pass timestamp."}, nil),
+		assignmentErrors:       prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_collector_market_fetch_assignment_errors_total", Help: "Timer assignment reconciliation errors."}, []string{"space_id", "reason"}),
+	}
+	metrics.storeBytes = registerGaugeVec(reg, metrics.storeBytes)
+	metrics.storeRows = registerGaugeVec(reg, metrics.storeRows)
+	metrics.storeRowsCapped = registerGaugeVec(reg, metrics.storeRowsCapped)
+	metrics.storeStatsHealthy = registerGaugeVec(reg, metrics.storeStatsHealthy)
+	metrics.storeStatsLastSuccess = registerGaugeVec(reg, metrics.storeStatsLastSuccess)
+	metrics.maintenanceDeleted = registerGaugeVec(reg, metrics.maintenanceDeleted)
+	metrics.maintenanceDuration = registerGaugeVec(reg, metrics.maintenanceDuration)
+	metrics.maintenancePasses = registerCounterVec(reg, metrics.maintenancePasses)
+	metrics.maintenanceLastSuccess = registerGaugeVec(reg, metrics.maintenanceLastSuccess)
+	metrics.assignmentErrors = registerCounterVec(reg, metrics.assignmentErrors)
+	return metrics
+}
+
+type operationalStatsSource interface {
+	OperationalStats(context.Context, string, int) (store.OperationalStats, error)
+}
+
+var operationalTableKinds = store.OperationalTableKinds
+var maintenanceTableKinds = []string{"backfill_notices", "backfill_jobs", "resample_jobs", "subject_exclusions", "source_absences", "series_timeline"}
+
+// RefreshOperationalStats publishes only a complete observation. On failure it
+// retains last-good values and marks them stale rather than inventing zeros.
+func (m *ControlMetrics) RefreshOperationalStats(ctx context.Context, source operationalStatsSource, spaceID string, now time.Time) error {
+	if m == nil {
+		return nil
+	}
+	stats, err := source.OperationalStats(ctx, spaceID, store.MaxOperationalStatsRows)
+	if err != nil {
+		m.storeStatsHealthy.WithLabelValues(spaceID).Set(0)
+		return err
+	}
+	m.storeBytes.WithLabelValues("db").Set(float64(stats.DBBytes))
+	m.storeBytes.WithLabelValues("wal").Set(float64(stats.WALBytes))
+	for _, kind := range operationalTableKinds {
+		row := stats.Rows[kind]
+		m.storeRows.WithLabelValues(spaceID, kind).Set(float64(row.Count))
+		capped := 0.0
+		if row.Capped {
+			capped = 1
+		}
+		m.storeRowsCapped.WithLabelValues(spaceID, kind).Set(capped)
+	}
+	m.storeStatsHealthy.WithLabelValues(spaceID).Set(1)
+	m.storeStatsLastSuccess.WithLabelValues(spaceID).Set(float64(now.Unix()))
+	return nil
+}
+
+func (m *ControlMetrics) ObserveMaintenanceDeletes(spaceID string, deleted map[string]int64) {
+	if m == nil {
+		return
+	}
+	for _, kind := range maintenanceTableKinds {
+		m.maintenanceDeleted.WithLabelValues(spaceID, kind).Set(float64(max(0, deleted[kind])))
+	}
+}
+
+func (m *ControlMetrics) ObserveMaintenancePass(duration time.Duration, err error) {
+	if m == nil {
+		return
+	}
+	m.maintenanceDuration.WithLabelValues().Set(duration.Seconds())
+	status := "success"
+	if err != nil {
+		status = "error"
+	} else {
+		m.maintenanceLastSuccess.WithLabelValues().Set(float64(time.Now().Unix()))
+	}
+	m.maintenancePasses.WithLabelValues(status).Inc()
+}
+
+func registerCounterVec(reg prometheus.Registerer, collector *prometheus.CounterVec) *prometheus.CounterVec {
+	if err := reg.Register(collector); err != nil {
+		if existing, ok := err.(prometheus.AlreadyRegisteredError); ok {
+			if typed, ok := existing.ExistingCollector.(*prometheus.CounterVec); ok {
+				return typed
+			}
+		}
+	}
+	return collector
+}
+
+func registerGaugeVec(reg prometheus.Registerer, collector *prometheus.GaugeVec) *prometheus.GaugeVec {
+	if err := reg.Register(collector); err != nil {
+		if existing, ok := err.(prometheus.AlreadyRegisteredError); ok {
+			if typed, ok := existing.ExistingCollector.(*prometheus.GaugeVec); ok {
+				return typed
+			}
+		}
+	}
+	return collector
+}
+
+func (m *ControlMetrics) ObserveAssignmentSuccess(spaceID string, reconciledAt int64) {
+	if m == nil || reconciledAt <= 0 {
+		return
+	}
+	m.coordination.update(spaceID, func(state *coordinationState) {
+		state.lastSuccess = time.Unix(reconciledAt, 0).UTC()
+		state.failure = ""
+	})
+}
+
+// ObserveAssignmentPending 上报本空间的协调是否还在进行：有未生效的计划（since 是计划的创建时间），
+// 或有云端操作在跑（since 是最早一个在跑操作的开始时间）。据此区分“还在进行”和“协调失败”。
+func (m *ControlMetrics) ObserveAssignmentPending(spaceID string, pending bool, since time.Time) {
+	if m == nil || strings.TrimSpace(spaceID) == "" {
+		return
+	}
+	m.coordination.update(spaceID, func(state *coordinationState) {
+		state.pending = pending
+		switch {
+		case !pending:
+			state.pendingSince = time.Time{}
+		case !since.IsZero():
+			state.pendingSince = since.UTC()
+		}
+	})
+}
+
+func (m *ControlMetrics) ObserveAssignmentFailure(spaceID, reason string) {
+	if m == nil {
+		return
+	}
+	reason = normalizeAssignmentFailureReason(reason)
+	m.coordination.update(spaceID, func(state *coordinationState) { state.failure = reason })
+	m.ObserveAssignmentError(spaceID, reason)
+}
+
+// ObserveAssignmentRoundOK 在一轮对账没有任何失败时调用：协调恢复为健康并清除上一轮遗留的失败原因。
+// 它不更新「最近一次对账成功」时间：计划仍在进行或云端作业仍在途时，该时间保持不动。
+func (m *ControlMetrics) ObserveAssignmentRoundOK(spaceID string) {
+	if m == nil || strings.TrimSpace(spaceID) == "" {
+		return
+	}
+	m.coordination.update(spaceID, func(state *coordinationState) { state.failure = "" })
+}
+
+// ClearAssignmentFailure 清除本空间上一轮的协调失败原因。
+func (m *ControlMetrics) ClearAssignmentFailure(spaceID string) {
+	if m == nil || strings.TrimSpace(spaceID) == "" {
+		return
+	}
+	m.coordination.update(spaceID, func(state *coordinationState) { state.failure = "" })
+}
+
+// assignmentFailureReasons 是协调失败原因的白名单，与 fail 的调用点一一对应；白名单之外的一律按 cloud 上报。
+// cloud 是调腾讯云失败，quota 是腾讯云的函数个数或命名空间配额超限。
+// coordinationFailureTexts 为每个原因给出告警文案，新增原因时一起加。
+var assignmentFailureReasons = []string{
+	"cloud", "quota", "environment", "rules", "store", "storage", "package", "dataset", "preflight", "capacity",
+}
+
+func normalizeAssignmentFailureReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	for _, allowed := range assignmentFailureReasons {
+		if reason == allowed {
+			return reason
+		}
+	}
+	return "cloud"
+}
+
+func (m *ControlMetrics) ObserveAssignmentError(spaceID, reason string) {
+	if m == nil {
+		return
+	}
+	m.assignmentErrors.WithLabelValues(spaceID, normalizeAssignmentFailureReason(reason)).Inc()
+}

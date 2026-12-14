@@ -1,0 +1,151 @@
+[
+ {
+  "name": "disable_all",
+  "dispatches": [
+   {
+    "at": "2026-10-12T08:37:20Z",
+    "kind": "runtime_config",
+    "runtime_configs": [
+     {
+      "instance_id": "moox-fetch-plan-crypto-spot-nanjing-000",
+      "managed_environment": {},
+      "timer_enabled": false,
+      "timer_cron": "0 * * * * * *"
+     },
+     {
+      "instance_id": "moox-fetch-plan-crypto-spot-nanjing-001",
+      "managed_environment": {},
+      "timer_enabled": false,
+      "timer_cron": "0 * * * * * *"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "upgrade_code",
+  "dispatches": [
+   {
+    "at": "2026-10-12T10:37:20Z",
+    "kind": "deploy",
+    "functions": [
+     "moox-fetch-plan-crypto-spot-nanjing-000",
+     "moox-fetch-plan-crypto-spot-nanjing-001"
+    ],
+    "package_id": "pkg-new"
+   }
+  ]
+ },
+ {
+  "name": "backfill_function",
+  "dispatches": [
+   {
+    "at": "2026-10-12T08:30:20Z",
+    "kind": "create",
+    "creates": [
+     {
+      "name": "moox-fetch-plan-backfill-crypto-spot-nanjing",
+      "cloud_account_id": "acct",
+      "function_type": "scf-event",
+      "trigger_type": "invoke",
+      "runtime": "Go1",
+      "handler": "main",
+      "namespace": "default",
+      "region": "ap-nanjing",
+      "package_id": "pkg",
+      "environment": {
+       "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+       "MOOX_ENTRY_HOST": "storage",
+       "MOOX_CALLER": "scf-collector",
+       "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+       "MOOX_CALLER_KEY_ID": "assigned-scf-key-17",
+       "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+       "MOOX_MARKET_FETCH_MODE": "backfill",
+       "MOOX_SPACE_ID": "crypto"
+      },
+      "config": {
+       "max_instance_concurrency": "1",
+       "memory_size": "64",
+       "public_net_status": "ENABLE",
+       "reserved_concurrency_mem": "320",
+       "subnet_id": "subnet-1",
+       "timeout": "60",
+       "vpc_id": "vpc-1"
+      },
+      "metadata": {
+       "access_fingerprint": "043084e2aa45bfff5c6d9843a9691dd4",
+       "function_mode": "kline",
+       "function_name": "moox-fetch-plan-backfill-crypto-spot-nanjing",
+       "instance_id": "moox-fetch-plan-backfill-crypto-spot-nanjing",
+       "memory_size": 64,
+       "timeout_seconds": 60,
+       "workload_type": "market_fetcher"
+      },
+      "create_reservation_id": "0758a606ed6885878237a30f61ed434d"
+     }
+    ]
+   },
+   {
+    "at": "2026-10-12T08:31:20Z",
+    "kind": "deploy",
+    "functions": [
+     "moox-fetch-plan-backfill-crypto-spot-nanjing"
+    ],
+    "package_id": "pkg-new"
+   },
+   {
+    "at": "2026-10-12T08:32:20Z",
+    "kind": "delete",
+    "functions": [
+     "moox-fetch-plan-backfill-crypto-spot-nanjing"
+    ]
+   },
+   {
+    "at": "2026-10-12T08:32:20Z",
+    "kind": "create",
+    "creates": [
+     {
+      "name": "moox-fetch-plan-backfill-crypto-spot-nanjing",
+      "cloud_account_id": "acct",
+      "function_type": "scf-event",
+      "trigger_type": "invoke",
+      "runtime": "Go1",
+      "handler": "main",
+      "namespace": "default",
+      "region": "ap-nanjing",
+      "package_id": "pkg-new",
+      "environment": {
+       "MOOX_ENTRY_ADDRESS": "storage.example:11004",
+       "MOOX_ENTRY_HOST": "storage",
+       "MOOX_CALLER": "scf-collector",
+       "MOOX_CALLER_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+       "MOOX_CALLER_KEY_ID": "assigned-scf-key-18",
+       "MOOX_FETCH_TIMEOUT_SECONDS": "60",
+       "MOOX_MARKET_FETCH_MODE": "backfill",
+       "MOOX_SPACE_ID": "crypto"
+      },
+      "config": {
+       "max_instance_concurrency": "1",
+       "memory_size": "64",
+       "public_net_status": "ENABLE",
+       "reserved_concurrency_mem": "320",
+       "subnet_id": "subnet-1",
+       "timeout": "60",
+       "vpc_id": "vpc-1"
+      },
+      "metadata": {
+       "access_fingerprint": "d9d87a1af746bb42098a608ad7417cbd",
+       "function_mode": "kline",
+       "function_name": "moox-fetch-plan-backfill-crypto-spot-nanjing",
+       "instance_id": "moox-fetch-plan-backfill-crypto-spot-nanjing",
+       "memory_size": 64,
+       "timeout_seconds": 60,
+       "workload_type": "market_fetcher"
+      },
+      "create_reservation_id": "0758a606ed6885878237a30f61ed434d"
+     }
+    ]
+   }
+  ]
+ }
+]

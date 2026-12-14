@@ -1,0 +1,841 @@
+package marketfetch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/collector/internal/domain"
+	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
+	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"trpc.group/trpc-go/trpc-go/log"
+)
+
+// Each provider gets three attempts before the next provider in the route.
+const klineProviderAttemptBudget = 3
+
+// KlinePipeline 是与数据源无关的 K 线写入边界：数据源返回完整的 K 线，流水线把每根写成一行。
+// K 线来源有两种装配：按路由分配（AutoBindSource 为真，CandidateChain 是路由的候选链，每只标的在 PrimarySources 之间
+// 分到一个主源、失败沿链回落），或单一来源（SourceID 绑定任务或标签指定的那一个数据源）。
+type KlinePipeline struct {
+	Router         *marketdata.Router
+	Storage        Storage
+	CandidateChain []string
+	// RouteID：按路由分配的流水线是该频率的路由 ID（<市场>_<品种>_kline_<频率>），同时是按标的分配来源的哈希种子；
+	// 单一来源流水线是自带的 <市场>_<品种>_kline，只有市场有路由文件、而这个品种不归路由管时才用到，见 klineRouteID。
+	RouteID string
+	// PrimarySources 是按路由分配的流水线参与按标的分配的来源（装配时选定的那条候选链里的 primary）。
+	PrimarySources []RouteSource
+	SpaceID        string
+	MarketID       string
+	InstrumentType marketdata.InstrumentType
+	DatasetID      string
+	SourceID       string
+	AutoBindSource bool
+	SeriesTag      string
+	// SettleDelay 是结算延迟（路由文件的 settle_delay_ms）：实时批只写“收盘时刻 + 结算延迟”已经过去的 K 线。
+	SettleDelay time.Duration
+	Now         func() time.Time
+	// Reporter 非空时，把失败项、批次摘要、慢项与提交记成运行记录（发往日志中心）；FunctionName 是记录里的函数名。
+	Reporter     ItemReporter
+	FunctionName string
+	// Fields 是这条管线的（市场, 品种）下提供附加字段的来源，与 K 线的来源分配无关；只在写入目标选了它们的字段时取数。
+	Fields []marketdata.FieldSource
+	// ExtraFieldIDs 是行情源目录里这个市场登记的全部附加字段 ID：选了其中某个而 Fields 里没有来源时判为配置错误。
+	ExtraFieldIDs []string
+}
+
+func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchCompleted, error) {
+	if p == nil || p.Router == nil || p.Storage == nil {
+		return nil, fmt.Errorf("K 线流水线没有初始化")
+	}
+	if err := req.validate(); err != nil {
+		return nil, err
+	}
+	spaceID := firstNonEmptyString(p.SpaceID, req.SpaceID)
+	datasetID := firstNonEmptyString(p.DatasetID, req.DatasetID)
+	frequency, frequencyErr := marketdata.ParseFrequency(req.Frequency)
+	if frequencyErr != nil {
+		return nil, frequencyErr
+	}
+	if req.SpaceID != spaceID || req.DatasetID != datasetID {
+		return nil, fmt.Errorf("K 线流水线绑定的是 %s/%s，请求是 %s/%s", spaceID, datasetID, req.SpaceID, req.DatasetID)
+	}
+	marketID := firstNonEmptyString(p.MarketID, req.SpaceID)
+	// 流水线没绑定品种时用市场的默认品种。
+	instrumentType := p.InstrumentType
+	if instrumentType == "" {
+		fallback, err := DefaultInstrumentType(marketID, "")
+		if err != nil {
+			return nil, err
+		}
+		instrumentType = fallback
+	}
+	sourceID := firstNonEmptyString(p.SourceID, req.SourceID)
+	if p.SourceID != "" && req.SourceID != "" && !strings.EqualFold(strings.TrimSpace(p.SourceID), strings.TrimSpace(req.SourceID)) {
+		return nil, fmt.Errorf("kline pipeline source binding differs: pipeline=%s request=%s", p.SourceID, req.SourceID)
+	}
+	chain := normalizeCandidateChain(p.CandidateChain, req.Provider)
+	if len(chain) == 0 {
+		return nil, fmt.Errorf("kline pipeline requires at least one candidate provider")
+	}
+	// routeID 是写进行与指标的路由 ID，一次调用里只算一次。按路由分配来源时它取装配时定好的，同时是哈希种子：
+	// 每只标的按（路由 ID，标的）分到一个主源。
+	routeID := p.RouteID
+	assignSource := p.AutoBindSource && sourceID == ""
+	if assignSource {
+		if routeID == "" || len(p.PrimarySources) == 0 {
+			return nil, fmt.Errorf("按路由分配来源的流水线缺少路由 ID 或 primary 来源")
+		}
+	} else {
+		var routeErr error
+		if routeID, routeErr = klineRouteID(marketID, instrumentType, chain[0], p.RouteID, req.Frequency); routeErr != nil {
+			return nil, routeErr
+		}
+	}
+	if req.CompleteOnly {
+		if chain = completeChain(p.Router.NewSession(), chain); len(chain) == 0 {
+			return nil, fmt.Errorf("kline pipeline has no candidate provider with complete OHLCV")
+		}
+	}
+	if p.SourceID != "" {
+		if req.Provider != "" && !strings.EqualFold(strings.TrimSpace(req.Provider), strings.TrimSpace(chain[0])) {
+			return nil, fmt.Errorf("kline pipeline provider binding differs: pipeline=%s request=%s", chain[0], req.Provider)
+		}
+		chain = []string{chain[0]}
+	}
+	started := time.Now()
+	if p.Now != nil {
+		started = p.Now()
+	}
+	// 股票行带标的名称，其余品种的行没有这一项。
+	instrumentNames := map[string]string(nil)
+	if instrumentType == marketdata.InstrumentEquity {
+		instrumentNames = loadInstrumentNames(ctx, p.Storage, spaceID, req.Items)
+	}
+	results := make([]domain.ItemResult, len(req.Items))
+	rows := make([]*storagepb.Row, 0, len(req.Items)*MaxRealtimeRows)
+	// 附加字段里全市场一份的那几个来源（大盘资金流、货币供应量、行业分类、巨潮股票对照表）在批次开始时各取一次，
+	// 这一批全部标的复用；取数项等它取完再取自己的字段。
+	realtimeBatch := req.BatchKind == "" || req.BatchKind == domain.BatchKindRealtime
+	fieldLoads := startBatchFields(ctx, realtimeBatch, itemSubjectIDs(req.Items), p.batchFieldSources(req))
+	routerSession := p.Router.NewSession()
+	marketdata.TakeUsedWeight() // 丢弃上一批次残留，批次结束时读到的就是本批次内的最大值
+	timeoutFloor := attemptTimeoutFloor(req.FetchLimits)
+	if deadline, ok := ctx.Deadline(); ok {
+		// 记录本次取数窗口，便于判断行情源延迟尖峰是否吃光了预算。
+		log.InfoContextf(ctx, "market_fetch_pipeline_budget frequency=%s items=%d window_ms=%d chain=%d attempts_per_provider=%d request_timeout_ms=%d",
+			req.Frequency, len(req.Items), time.Until(deadline).Milliseconds(), len(chain), klineProviderAttemptBudget, timeoutFloor.Milliseconds())
+	}
+	concurrency := req.Concurrency
+	if concurrency <= 0 {
+		concurrency = DefaultConcurrency
+	}
+	if concurrency > len(req.Items) {
+		concurrency = len(req.Items)
+	}
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	var rowsMu sync.Mutex
+	// 阶段耗时：每个取数项只写自己下标的一格，不需要加锁；收盘时刻用来换算相对收盘的偏移（周期提交请求才有）。
+	timings := make([]itemTiming, len(req.Items))
+	invocationSeq.Add(1)
+	probe := startSchedProbe()
+	closeAt := periodCloseTime(req, frequency)
+	for index, item := range req.Items {
+		index, item := index, item
+		wg.Add(1)
+		queueStarted := time.Now()
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				results[index] = failureResult(item, domain.ItemOutcomeNetworkError, "deadline_exhausted", ctx.Err())
+				return
+			}
+			// 传给数据源的代码与交易所由市场的标的规则从标的 ID 得出。按数据源换写法的市场（crypto）是单一来源，链上只有这一家；
+			// 按路由分配来源的市场写法与数据源无关。
+			subject, symbolErr := parseSubject(marketID, chain[0], instrumentType, item.SubjectID)
+			if symbolErr != nil {
+				results[index] = failureResult(item, domain.ItemOutcomeInvalid, "symbol", symbolErr)
+				return
+			}
+			providerSymbol, exchangeID := subject.Code, marketdata.ExchangeID(subject.Exchange)
+			if providerSymbol == "" {
+				results[index] = failureResult(item, domain.ItemOutcomeInvalid, "symbol", fmt.Errorf("provider symbol is required"))
+				return
+			}
+			itemSourceID := firstNonEmptyString(item.SourceID, sourceID)
+			itemChain := chain
+			if assignSource && itemSourceID == "" {
+				selectedSource, ok := assignedSource(p.PrimarySources, routeID, item.SubjectID)
+				if !ok {
+					results[index] = failureResult(item, domain.ItemOutcomeInvalid, "source_binding", fmt.Errorf("%s 没有给标的 %s 分配到来源", marketID, item.SubjectID))
+					return
+				}
+				// 分到的来源在前，其余按候选链（其余 primary，再 fallback）依次回落。
+				itemSourceID = selectedSource.SourceID
+				itemChain = normalizeCandidateChain(chain, selectedSource.Provider)
+			}
+			limit := item.BarLimit
+			if limit <= 0 {
+				limit = MaxRealtimeRows
+			}
+			coverageStart := parseOptionalTime(item.StartTime)
+			coverageEnd := parseOptionalTime(item.EndTime)
+			requiredTarget := time.Time{}
+			if req.RequirePeriodCommit {
+				var targetErr error
+				requiredTarget, targetErr = parseRequestTime(item.TargetDataTime)
+				if targetErr != nil || requiredTarget.IsZero() {
+					results[index] = failureResult(item, domain.ItemOutcomeInvalid, "period_identity", fmt.Errorf("period commit target_data_time is required"))
+					return
+				}
+				coverageStart = requiredTarget.UTC()
+				coverageEnd = frequency.BarEnd(coverageStart)
+				limit = 1
+			}
+			// 附加字段在批次开始时与 K 线并行取；区间未知（取最近若干根）时等 K 线取完按它们的范围再取。
+			// 取数用这一项自己的子 ctx：K 线失败等提前返回时撤销，不白占限速配额。
+			fieldFetches, failedFields := p.wantedFields(req, item)
+			fieldCtx, cancelFields := context.WithCancel(ctx)
+			defer cancelFields()
+			fieldReq := marketdata.FieldRequest{
+				MarketID: marketdata.MarketID(marketID), InstrumentType: instrumentType, SubjectID: item.SubjectID, ProviderSymbol: providerSymbol,
+				Frequency: req.Frequency, Start: coverageStart, End: coverageEnd,
+				Realtime:     realtimeBatch,
+				NoticeGroups: selectedNoticeGroups(req, item),
+			}
+			var fieldResult func() fieldOutcome
+			if len(fieldFetches) > 0 && !coverageStart.IsZero() && !coverageEnd.IsZero() {
+				fieldResult = startFields(fieldCtx, fieldReq, fieldFetches, fieldLoads)
+			}
+			fetchStarted := time.Now()
+			trace := &httpclient.Trace{}
+			fetched, selectedProvider, nextCandidateIndex, attempts, err := fetchKlinesFromChain(httpclient.WithTrace(ctx, trace), routerSession, marketdata.KlineRequest{MarketID: marketdata.MarketID(marketID), ExchangeID: exchangeID, InstrumentType: instrumentType, SubjectID: item.SubjectID, ProviderSymbol: providerSymbol, SourceID: itemSourceID, Frequency: req.Frequency, Limit: limit, StartTime: coverageStart, EndTime: coverageEnd, Now: started.UTC(), RequestID: firstNonEmptyString(req.RequestID, req.BatchID), Adaptive: adaptiveBatch(req.BatchKind)}, itemChain, item.CandidateIndex, timeoutFloor)
+			timings[index] = itemTiming{
+				Recorded: true, Subject: item.SubjectID, Symbol: providerSymbol, Provider: selectedProvider,
+				Queue: fetchStarted.Sub(queueStarted), Fetch: time.Since(fetchStarted), StartedAt: fetchStarted,
+				Attempts: attempts, HTTP: trace.Snapshot(), Outcome: domain.ItemOutcomeSuccess,
+			}
+			if err != nil {
+				timings[index].Outcome = classifyError(err)
+				item.CandidateIndex = nextCandidateIndex
+				results[index] = failureResult(item, classifyError(err), errorType(err), err)
+				p.reportItemFailure(req, results[index], providerSymbol, selectedProvider, attempts, time.Since(fetchStarted), coverageStart, coverageEnd, err)
+				return
+			}
+			if len(fieldFetches) > 0 {
+				if fieldResult == nil {
+					fieldReq.Start, fieldReq.End = klineSpan(fetched)
+					fieldResult = startFields(fieldCtx, fieldReq, fieldFetches, fieldLoads)
+				}
+				outcome := fieldResult()
+				deriveFields(fetched, outcome.values, fieldFetches)
+				fillExtraFields(fetched, outcome.values)
+				maps.Copy(failedFields, outcome.failed)
+			}
+			extraFields := fetchedFieldIDs(fieldFetches)
+			itemRows := make([]*storagepb.Row, 0, len(fetched))
+			for _, bar := range fetched {
+				if req.RequirePeriodCommit && !bar.BarStart.UTC().Equal(requiredTarget.UTC()) {
+					continue
+				}
+				// The scheduler normally selects a settled target bar, but the
+				// provider response is still an untrusted boundary. Realtime rows
+				// must remain outside the settle window even when a feed returns a
+				// newer, just-closed bar or ignores the requested range.
+				if req.BatchKind == domain.BatchKindRealtime && p.SettleDelay > 0 && bar.BarEnd.Add(p.SettleDelay).After(started.UTC()) {
+					continue
+				}
+				if !coverageStart.IsZero() && bar.BarStart.Before(coverageStart) {
+					continue
+				}
+				// Some public feeds ignore range parameters and return their
+				// latest page. Enforce the half-open requested interval at the
+				// common write boundary so GapRepair cannot write the wrong bar.
+				if !coverageEnd.IsZero() && !bar.BarStart.Before(coverageEnd) {
+					continue
+				}
+				rank := providerRank(itemChain, bar.ProviderID)
+				row, rowErr := p.rowFor(bar, req, routeID, rank, instrumentNames[bar.SubjectID])
+				if rowErr != nil {
+					results[index] = failureResult(item, domain.ItemOutcomeInvalid, "normalize", rowErr)
+					return
+				}
+				itemRows = append(itemRows, row)
+			}
+			if len(itemRows) == 0 {
+				outcome := domain.ItemOutcomeInvalid
+				errorValue := error(fmt.Errorf("provider returned no bars inside the requested coverage"))
+				if req.RequirePeriodCommit {
+					outcome = domain.ItemOutcomeProviderError
+					errorValue = marketdata.ErrHistoryCoverage
+				}
+				results[index] = failureResult(item, outcome, "coverage", errorValue)
+				return
+			}
+			expanded, missingTargets, failedTargets := expandTargetRows(req, item, itemRows, extraFields, failedFields)
+			rowsMu.Lock()
+			rows = append(rows, expanded...)
+			rowsMu.Unlock()
+			if len(failedTargets) > 0 {
+				// 只让选了没取到的附加字段的目标的这一项失败，其他目标照常写入。
+				fieldID, cause := failedField(slices.Collect(maps.Keys(failedFields)), failedFields)
+				results[index] = fieldFailure(item, fieldID, cause)
+				p.reportItemFailure(req, results[index], providerSymbol, selectedProvider, attempts, time.Since(fetchStarted), coverageStart, coverageEnd, cause)
+				for position := range failedTargets {
+					failedTargets[position].ErrorSummary = results[index].ErrorSummary
+				}
+				results[index].TargetResults = append(failedTargets, missingTargets...)
+			} else if len(missingTargets) > 0 {
+				results[index] = failureResult(item, domain.ItemOutcomeInvalid, "output_fields", fmt.Errorf("required period target has no supported output rows"))
+				results[index].TargetResults = missingTargets
+			} else {
+				results[index] = successResult(item)
+			}
+		}()
+	}
+	wg.Wait()
+	probed := probe.finish()
+	if deadline, ok := ctx.Deadline(); ok {
+		failed := 0
+		for _, result := range results {
+			if result.Outcome != domain.ItemOutcomeSuccess {
+				failed++
+			}
+		}
+		log.InfoContextf(ctx, "market_fetch_pipeline_fetched frequency=%s items=%d failed=%d fetch_ms=%d window_left_ms=%d", req.Frequency, len(req.Items), failed, time.Since(started).Milliseconds(), time.Until(deadline).Milliseconds())
+		p.reportBatch(req, len(req.Items), failed, time.Since(started), time.Until(deadline), batchTimingFields(timings, started, time.Now(), closeAt), runtimeFields(req, started, probed))
+		p.reportSlowItems(req, timings, closeAt)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		left, right := rows[i].GetKey().GetTimeSeries(), rows[j].GetKey().GetTimeSeries()
+		if left.GetSubjectId() == right.GetSubjectId() {
+			return left.GetDataTime() < right.GetDataTime()
+		}
+		return left.GetSubjectId() < right.GetSubjectId()
+	})
+	if len(rows) > 0 {
+		// Write each destination independently. A failed target must not prevent
+		// successful targets of the same shared acquisition from committing.
+		targetRows := make(map[string][]*storagepb.Row)
+		for _, row := range rows {
+			if row.GetKey() != nil {
+				targetRows[row.GetKey().GetDatasetId()] = append(targetRows[row.GetKey().GetDatasetId()], row)
+			}
+		}
+		commitStarted := time.Now()
+		targetStatus, writeSuccesses, writeErr := p.committer().writeDatasets(ctx, req, targetRows)
+		commitDone := time.Now()
+		p.reportCommit(req, len(rows), len(targetRows), commitDone.Sub(commitStarted), commitDone, closeAt, writeErr)
+		for index := range results {
+			if results[index].Outcome != domain.ItemOutcomeSuccess && len(results[index].TargetResults) == 0 {
+				continue
+			}
+			for _, target := range req.Targets {
+				if target.InstanceID != "" && target.InstanceID != results[index].InstanceID {
+					continue
+				}
+				alreadyFailed := false
+				for _, prior := range results[index].TargetResults {
+					if prior.WriteTargetID == target.ID {
+						alreadyFailed = true
+						break
+					}
+				}
+				if alreadyFailed {
+					continue
+				}
+				if status, ok := targetStatus[target.DatasetID]; ok {
+					status.WriteTargetID = target.ID
+					results[index].TargetResults = append(results[index].TargetResults, status)
+					if req.RequirePeriodCommit && status.Status != "succeeded" {
+						results[index].Outcome = domain.ItemOutcomeStorageError
+						results[index].ErrorType = "storage"
+						results[index].ErrorSummary = status.ErrorSummary
+					}
+				}
+			}
+		}
+		if writeErr != nil && writeSuccesses == 0 {
+			for index := range results {
+				if results[index].Outcome == domain.ItemOutcomeSuccess {
+					results[index] = failureResult(results[index].CollectionItem, domain.ItemOutcomeStorageError, "storage", writeErr)
+				}
+			}
+		}
+	}
+	completed := time.Now()
+	if p.Now != nil {
+		completed = p.Now()
+	}
+	return buildCompletion(req, results, completed, completed.Sub(started)), nil
+}
+
+func periodCommitForDataset(req Request, datasetID string, rows []*storagepb.Row) (*storagepb.DatasetPeriodExpectation, []*storagepb.TimeSeriesBatchRow, bool, error) {
+	if !req.RequirePeriodCommit {
+		return nil, nil, false, nil
+	}
+	type binding struct {
+		index      uint32
+		hash       string
+		count      uint32
+		targetTime string
+	}
+	bindings := make(map[string]binding)
+	for _, item := range req.Items {
+		seriesTag := CollectionItemSeriesTag(req.SpaceID, item)
+		for _, target := range req.Targets {
+			if target.DatasetID != datasetID || target.SeriesHash == "" || target.ExpectedCount == 0 {
+				continue
+			}
+			if target.InstanceID != "" && item.InstanceID != "" && target.InstanceID != item.InstanceID {
+				continue
+			}
+			bindings[periodRowBindingKey(datasetID, item.SubjectID, seriesTag)] = binding{index: target.SeriesIndex, hash: target.SeriesHash, count: target.ExpectedCount, targetTime: item.TargetDataTime}
+		}
+	}
+	if len(bindings) == 0 {
+		return nil, nil, false, fmt.Errorf("dataset %s requires period bindings but none are available", datasetID)
+	}
+	items := make([]*storagepb.TimeSeriesBatchRow, 0, len(rows))
+	var expectation *storagepb.DatasetPeriodExpectation
+	for _, row := range rows {
+		if row == nil || row.GetKey() == nil || row.GetKey().GetTimeSeries() == nil {
+			return nil, nil, false, fmt.Errorf("period commit row is not time-series")
+		}
+		ts := row.GetKey().GetTimeSeries()
+		binding, ok := bindings[periodRowBindingKey(datasetID, ts.GetSubjectId(), ts.GetSeriesTag())]
+		if !ok {
+			return nil, nil, false, fmt.Errorf("dataset %s row %s/%s has no series_index binding", datasetID, ts.GetSubjectId(), ts.GetSeriesTag())
+		}
+		target, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(binding.targetTime))
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("dataset %s target_data_time is invalid: %w", datasetID, err)
+		}
+		rowTime, timeErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(ts.GetDataTime()))
+		if timeErr != nil || !rowTime.UTC().Equal(target.UTC()) {
+			return nil, nil, false, fmt.Errorf("dataset %s row %s does not cover target_data_time", datasetID, ts.GetDataTime())
+		}
+		if expectation == nil {
+			if _, err := marketdata.ParseFrequency(req.Frequency); err != nil {
+				return nil, nil, false, fmt.Errorf("dataset %s period frequency is invalid: %w", datasetID, err)
+			}
+			expectation = &storagepb.DatasetPeriodExpectation{SpaceId: req.SpaceID, DatasetId: datasetID, Frequency: strings.TrimSpace(req.Frequency), PeriodTime: target.UTC().Unix(), SeriesHash: binding.hash, ExpectedCount: binding.count}
+		} else if expectation.GetSeriesHash() != binding.hash || expectation.GetExpectedCount() != binding.count || expectation.GetPeriodTime() != target.UTC().Unix() {
+			return nil, nil, false, fmt.Errorf("dataset %s has mixed period expectation in one SCF request", datasetID)
+		}
+		items = append(items, &storagepb.TimeSeriesBatchRow{SeriesIndex: binding.index, Row: row})
+	}
+	if expectation == nil || len(items) == 0 {
+		return nil, nil, false, nil
+	}
+	return expectation, items, true, nil
+}
+
+func periodRowBindingKey(datasetID, subjectID, seriesTag string) string {
+	return strings.Join([]string{strings.TrimSpace(datasetID), strings.ToUpper(strings.TrimSpace(subjectID)), strings.TrimSpace(seriesTag)}, "\x00")
+}
+
+// 链上某个来源只是取不了这个区间（没登记、超出回看、返回证明不了覆盖）时，它的错误不盖掉前面来源的错误：
+// 补采按最终错误判断“行情源确认没有这根”（ErrNoClosedBar），主源确认没有、而只能取当天的备源（港股腾讯）取不了时，
+// 要保留主源的结论，否则这类分块每轮都记失败，自动补采的水位停住。
+func fetchKlinesFromChain(ctx context.Context, session *marketdata.RouterSession, req marketdata.KlineRequest, chain []string, startIndex int, timeoutFloor time.Duration) ([]marketdata.NormalizedKline, string, int, int, error) {
+	var lastErr error
+	// noteRangeErr 记下“取不了这个区间”的错误，前面已经有错误时不覆盖。
+	noteRangeErr := func(err error) {
+		if lastErr == nil {
+			lastErr = err
+		}
+	}
+	lastProvider := "none"
+	if len(chain) == 0 {
+		return nil, lastProvider, 0, 0, fmt.Errorf("kline candidate chain is empty")
+	}
+	startIndex %= len(chain)
+	if startIndex < 0 {
+		startIndex += len(chain)
+	}
+	attempts := 0
+	attemptBudget := klineProviderAttemptBudget
+	for index := 0; index < len(chain); index++ {
+		chainIndex := (startIndex + index) % len(chain)
+		provider := chain[chainIndex]
+		lastProvider = provider
+		for retry := 0; retry < attemptBudget; retry++ {
+			attemptCtx := ctx
+			cancel := func() {}
+			if deadline, ok := ctx.Deadline(); ok {
+				remaining := time.Until(deadline)
+				attemptsLeft := (len(chain)-index-1)*attemptBudget + attemptBudget - retry
+				if remaining <= 0 {
+					return nil, provider, (startIndex + attempts) % len(chain), attempts, ctx.Err()
+				}
+				// 每次尝试至少有一个完整的请求超时：行情源在整分钟、整五分钟前后常有数百毫秒到数秒的延迟尖峰，
+				// 按剩余预算平均切成零点几秒会把本来能成功的慢响应全部掐断。
+				attemptTimeout := remaining / time.Duration(attemptsLeft)
+				if floor := min(remaining, timeoutFloor); attemptTimeout < floor {
+					attemptTimeout = floor
+				}
+				attemptCtx, cancel = context.WithTimeout(ctx, attemptTimeout)
+			}
+			rows, err := session.FetchKlines(attemptCtx, req, []string{provider})
+			cancel()
+			attempts++
+			if err == nil {
+				spec, specErr := session.KlineSpec(provider)
+				if specErr != nil {
+					lastErr = specErr
+					break
+				}
+				if coverageErr := spec.HistoryFor(req.Frequency).ValidateCoverage(rows, req.StartTime); coverageErr != nil {
+					noteRangeErr(coverageErr)
+					break
+				}
+				if !hasRowsWithinCoverage(rows, req.StartTime, req.EndTime) {
+					noteRangeErr(fmt.Errorf("%w: provider %s returned no bars inside requested interval", marketdata.ErrHistoryCoverage, provider))
+					break
+				}
+				return rows, provider, startIndex, attempts, nil
+			}
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				err = fmt.Errorf("%w: provider %s attempt budget exhausted", marketdata.ErrTimeout, provider)
+			}
+			if errors.Is(err, marketdata.ErrProviderNotFound) || errors.Is(err, marketdata.ErrHistoryOutOfRange) || errors.Is(err, marketdata.ErrHistoryCoverage) {
+				noteRangeErr(err)
+				break
+			}
+			if !marketdata.CanFallback(ctx, err) {
+				return nil, provider, (startIndex + attempts) % len(chain), attempts, err
+			}
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("kline provider chain exhausted")
+	}
+	return nil, lastProvider, (startIndex + attempts) % len(chain), attempts, lastErr
+}
+
+// selectOutputFields 按规范的字段顺序保留任务选中的字段。选择为空时保留全部默认字段；
+// extra 里的附加字段只在显式选中时写入。
+func selectOutputFields(fields []*storagepb.FieldValue, selected []string, extra map[string]marketdata.FieldValue) []*storagepb.FieldValue {
+	if len(selected) == 0 {
+		if len(extra) == 0 {
+			return fields
+		}
+		kept := make([]*storagepb.FieldValue, 0, len(fields))
+		for _, field := range fields {
+			if _, isExtra := extra[field.GetFieldId()]; !isExtra {
+				kept = append(kept, field)
+			}
+		}
+		return kept
+	}
+	wanted := make(map[string]struct{}, len(selected))
+	for _, fieldID := range selected {
+		if fieldID = strings.TrimSpace(fieldID); fieldID != "" {
+			wanted[fieldID] = struct{}{}
+		}
+	}
+	filtered := make([]*storagepb.FieldValue, 0, len(wanted))
+	for _, field := range fields {
+		if field == nil {
+			continue
+		}
+		if _, ok := wanted[field.GetFieldId()]; ok {
+			filtered = append(filtered, field)
+		}
+	}
+	return filtered
+}
+
+func hasRowsWithinCoverage(rows []marketdata.NormalizedKline, start, end time.Time) bool {
+	if start.IsZero() && end.IsZero() {
+		return len(rows) > 0
+	}
+	for _, row := range rows {
+		if !start.IsZero() && row.BarStart.Before(start) {
+			continue
+		}
+		if !end.IsZero() && !row.BarStart.Before(end) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// klineRouteID 返回写进行（股票行的 route_id）与指标标签的 K 线路由 ID。三条规则，取值都不许变：
+//  1. 来源按路由分配的（市场，品种）：<市场>_<品种>_kline_<频率>（见 KlineRouteID），它同时是按标的分配来源的哈希种子；
+//  2. 市场没有路由文件：<数据源>_<品种>_kline_<频率>，频率只规范化；
+//  3. 市场有路由文件、但路由管的是别的品种：流水线自带的 fixed（<市场>_<品种>_kline，不带频率）；推送路径没有流水线，是空串。
+//
+// instrumentType 为空时按市场的默认品种；provider 是单一来源的数据源名。
+func klineRouteID(marketID string, instrumentType marketdata.InstrumentType, provider, fixed, frequency string) (string, error) {
+	route, found, err := LoadRoute(marketID)
+	if err != nil {
+		return "", err
+	}
+	if instrumentType == "" {
+		if instrumentType, err = DefaultInstrumentType(marketID, ""); err != nil {
+			return "", err
+		}
+	}
+	if !found {
+		if parsed, err := marketdata.ParseFrequency(frequency); err == nil {
+			frequency = string(parsed)
+		} else {
+			frequency = strings.ToLower(strings.TrimSpace(frequency))
+		}
+		return strings.ToLower(strings.TrimSpace(provider)) + "_" + string(instrumentType) + "_kline_" + frequency, nil
+	}
+	if route.Instrument() == instrumentType {
+		return KlineRouteID(marketID, instrumentType, frequency), nil
+	}
+	return fixed, nil
+}
+
+// adaptiveBatch 报告这类批次是否使用自适应速率：补采是持续几分钟到几小时的请求，能边跑边学出安全的速率；
+// 实时采集每 5 分钟只有 1～2 秒的突发，用配置里的固定上限。
+func adaptiveBatch(kind domain.BatchKind) bool {
+	return kind == domain.BatchKindBackfill
+}
+
+func (p *KlinePipeline) rowFor(bar marketdata.NormalizedKline, req Request, routeID string, routeRank int, instrumentName ...string) (*storagepb.Row, error) {
+	return p.committer().rowFor(bar, req, routeID, routeRank, instrumentName...)
+}
+
+// committer 返回与本流水线行身份一致的提交器：行构造与写入只在 KlineCommitter 里。
+func (p *KlinePipeline) committer() *KlineCommitter {
+	return &KlineCommitter{Storage: p.Storage, SpaceID: p.SpaceID, MarketID: p.MarketID, InstrumentType: p.InstrumentType, SeriesTag: p.SeriesTag, DatasetID: p.DatasetID}
+}
+
+// defaultMarketSeriesTag builds the storage-series identity for Provider data.
+// The long-standing venue:<provider> form is retained for the common spot route
+// where source == provider. Non-default market/source dimensions are appended so
+// rows from one task-owned Dataset cannot overwrite each other when a task spans
+// multiple market routes. Storage treats this value as opaque.
+func defaultMarketSeriesTag(provider, source, market string) string {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	source = strings.ToLower(strings.TrimSpace(source))
+	market = strings.ToLower(strings.TrimSpace(market))
+	if provider == "" {
+		provider = source
+	}
+	if source == "" {
+		source = provider
+	}
+	base := "venue:" + provider
+	if (market == "" || market == "spot") && source == provider {
+		return base
+	}
+	parts := []string{base}
+	if market != "" {
+		parts = append(parts, "market:"+market)
+	}
+	if source != "" && source != provider {
+		parts = append(parts, "source:"+source)
+	}
+	return strings.Join(parts, "|")
+}
+
+// equityRowKey 是股票行的行键与所属市场：成交额单位、交易日期的时区按 MarketID 从市场取。
+type equityRowKey struct {
+	SpaceID   string
+	MarketID  string
+	DatasetID string
+	SeriesTag string
+}
+
+// equityKlineRow 构造股票（equity）的 K 线行，各股票市场共用。
+func equityKlineRow(bar marketdata.NormalizedKline, key equityRowKey, routeID string, routeRank int, instrumentName string) (*storagepb.Row, error) {
+	if strings.TrimSpace(key.DatasetID) == "" {
+		return nil, fmt.Errorf("股票 K 线行缺少目标数据集")
+	}
+	if err := marketdata.ValidateNormalizedKline(bar); err != nil {
+		return nil, err
+	}
+	market, err := markets.ConfigFor(key.MarketID)
+	if err != nil {
+		return nil, err
+	}
+	qualityStatus := "accepted"
+	if routeRank > 1 {
+		qualityStatus = "fallback"
+	}
+	amountQuality := "reported"
+	if bar.AmountEstimated {
+		amountQuality = "estimated"
+	}
+	instrumentName = strings.TrimSpace(instrumentName)
+	if instrumentName == "" {
+		instrumentName = bar.SubjectID
+	}
+	tradeDate, err := tradeDateUTC(key.MarketID, bar.BarStart)
+	if err != nil {
+		return nil, err
+	}
+	fields := []*storagepb.FieldValue{
+		doubleValue("open", bar.Open), doubleValue("high", bar.High), doubleValue("low", bar.Low), doubleValue("close", bar.Close),
+		doubleValue("volume", bar.Volume),
+		stringValue("instrument_name", instrumentName),
+		timeValue("trade_date", tradeDate), timeValue("close_time", bar.BarEnd),
+		stringValue("volume_unit", "shares"), stringValue("amount_unit", market.AmountUnit()),
+		stringValue("provider_symbol", bar.ProviderSymbol), timeValue("provider_timestamp", bar.ProviderTimestamp),
+		timeValue("fetched_at", bar.FetchedAt), stringValue("request_id", bar.RequestID),
+		stringValue("route_id", routeID), intValue("route_rank", int64(routeRank)),
+		stringValue("source_provider", bar.ProviderID),
+		stringValue("quality_status", qualityStatus), stringValue("amount_quality", amountQuality),
+	}
+	// 上游缺成交额（A 股腾讯、美股 CNBC）时写入数据源估算的值，amount_quality=estimated 标明是估算值，各来源的算法见数据源的注释。
+	fields = append(fields, doubleValue("amount", bar.Amount))
+	if strings.TrimSpace(bar.SourceID) != "" {
+		fields = append(fields, stringValue("provider_id", bar.ProviderID), stringValue("source_id", bar.SourceID))
+	}
+	fields = append(fields, extraFieldValues(bar.Extra)...)
+	return &storagepb.Row{
+		Key: &storagepb.RowKey{
+			SpaceId: key.SpaceID, DatasetId: strings.TrimSpace(key.DatasetID),
+			Kind: &storagepb.RowKey_TimeSeries{TimeSeries: &storagepb.TimeSeriesRowKey{
+				SubjectId: bar.SubjectID, Frequency: bar.Frequency, DataTime: bar.BarStart.UTC().Format(time.RFC3339Nano), SeriesTag: key.SeriesTag,
+			}},
+		},
+		Fields: fields,
+	}, nil
+}
+
+type instrumentNameReader interface {
+	ListInstrumentNames(context.Context, string, []string) (map[string]string, error)
+}
+
+func loadInstrumentNames(ctx context.Context, storage Storage, spaceID string, items []domain.CollectionItem) map[string]string {
+	reader, ok := storage.(instrumentNameReader)
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(items))
+	subjectIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		subjectID := strings.TrimSpace(item.SubjectID)
+		if subjectID == "" {
+			continue
+		}
+		if _, exists := seen[subjectID]; exists {
+			continue
+		}
+		seen[subjectID] = struct{}{}
+		subjectIDs = append(subjectIDs, subjectID)
+	}
+	if len(subjectIDs) == 0 {
+		return nil
+	}
+	names, err := reader.ListInstrumentNames(ctx, spaceID, subjectIDs)
+	if err != nil {
+		// 标的名称只用于展示：查不到不丢行，stockKlineRow 退回用标的代码；每批记一条日志，免得名称长期退化无人察觉。
+		log.WarnContextf(ctx, "查询标的名称失败，本批股票行的 instrument_name 用标的代码代替 space=%s subjects=%d: %v", spaceID, len(subjectIDs), err)
+		return nil
+	}
+	return names
+}
+
+// completeChain 从候选链里只留开高低收完整的来源，顺序不变。
+func completeChain(session *marketdata.RouterSession, chain []string) []string {
+	out := make([]string, 0, len(chain))
+	for _, provider := range chain {
+		if spec, err := session.KlineSpec(provider); err == nil && spec.CompleteOHLCV {
+			out = append(out, provider)
+		}
+	}
+	return out
+}
+
+func normalizeCandidateChain(configured []string, primary string) []string {
+	seen := make(map[string]struct{})
+	result := make([]string, 0, len(configured)+1)
+	for _, provider := range append([]string{primary}, configured...) {
+		provider = strings.ToLower(strings.TrimSpace(provider))
+		if provider == "" {
+			continue
+		}
+		if _, ok := seen[provider]; ok {
+			continue
+		}
+		seen[provider] = struct{}{}
+		result = append(result, provider)
+	}
+	return result
+}
+
+func providerRank(chain []string, provider string) int {
+	for index, candidate := range chain {
+		if candidate == provider {
+			return index + 1
+		}
+	}
+	return len(chain) + 1
+}
+
+func parseOptionalTime(raw string) time.Time {
+	parsed, _ := time.Parse(time.RFC3339, strings.TrimSpace(raw))
+	return parsed.UTC()
+}
+
+// tradeDateUTC 返回 K 线所属交易日（市场时区的自然日）零点的 UTC 时刻。
+func tradeDateUTC(marketID string, value time.Time) (time.Time, error) {
+	location, err := markets.Location(marketID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	local := value.In(location)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, location).UTC(), nil
+}
+
+func doubleValue(field string, value float64) *storagepb.FieldValue {
+	return &storagepb.FieldValue{FieldId: field, Value: &storagepb.TypedValue{Value: &storagepb.TypedValue_DoubleValue{DoubleValue: value}}}
+}
+
+func intValue(field string, value int64) *storagepb.FieldValue {
+	return &storagepb.FieldValue{FieldId: field, Value: &storagepb.TypedValue{Value: &storagepb.TypedValue_IntValue{IntValue: value}}}
+}
+
+func stringValue(field, value string) *storagepb.FieldValue {
+	return &storagepb.FieldValue{FieldId: field, Value: &storagepb.TypedValue{Value: &storagepb.TypedValue_StringValue{StringValue: value}}}
+}
+
+func timeValue(field string, value time.Time) *storagepb.FieldValue {
+	return &storagepb.FieldValue{FieldId: field, Value: &storagepb.TypedValue{Value: &storagepb.TypedValue_TimeValue{TimeValue: value.UTC().Format(time.RFC3339Nano)}}}
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// periodCloseTime 返回周期提交请求所对应周期的收盘时刻，用来把耗时换算成“收盘后多少毫秒”；
+// 不是周期提交请求（补采、手动调用）或目标时间无法解析时返回零值，相关字段不上报。
+func periodCloseTime(req Request, frequency marketdata.Frequency) time.Time {
+	if !req.RequirePeriodCommit || len(req.Items) == 0 {
+		return time.Time{}
+	}
+	target, err := parseRequestTime(req.Items[0].TargetDataTime)
+	if err != nil || target.IsZero() {
+		return time.Time{}
+	}
+	return frequency.BarEnd(target.UTC())
+}

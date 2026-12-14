@@ -1,0 +1,174 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// 代码包的两种状态：已发上传地址、COS 对象已核对。
+const (
+	FunctionPackagePending   = "pending"
+	FunctionPackageAvailable = "available"
+)
+
+// FunctionPackage 是一次上传的云函数代码包（全局共享，不区分空间）。桶与地域不入库：只有一份云配置（scf_plan.cloud_account），
+// 用到时现取。
+type FunctionPackage struct {
+	ID          int64
+	PackageID   string
+	PackageName string
+	Version     string
+	Runtime     string
+	FileSize    int64
+	FileMD5     string
+	COSPath     string
+	Status      string
+	CreateTime  time.Time
+	ModifyTime  time.Time
+}
+
+type functionPackageRow struct {
+	ID          int64  `gorm:"column:c_id;primaryKey;autoIncrement"`
+	PackageID   string `gorm:"column:c_package_id"`
+	PackageName string `gorm:"column:c_package_name"`
+	Version     string `gorm:"column:c_version"`
+	Runtime     string `gorm:"column:c_runtime"`
+	FileSize    int64  `gorm:"column:c_file_size"`
+	FileMD5     string `gorm:"column:c_file_md5"`
+	COSPath     string `gorm:"column:c_cos_path"`
+	Status      string `gorm:"column:c_status"`
+	CreateTime  int64  `gorm:"column:c_ctime"`
+	ModifyTime  int64  `gorm:"column:c_mtime"`
+}
+
+func (functionPackageRow) TableName() string { return "t_collector_function_packages" }
+
+func (row functionPackageRow) pkg() FunctionPackage {
+	return FunctionPackage{
+		ID:          row.ID,
+		PackageID:   row.PackageID,
+		PackageName: row.PackageName,
+		Version:     row.Version,
+		Runtime:     row.Runtime,
+		FileSize:    row.FileSize,
+		FileMD5:     row.FileMD5,
+		COSPath:     row.COSPath,
+		Status:      row.Status,
+		CreateTime:  fromUnixMilli(row.CreateTime),
+		ModifyTime:  fromUnixMilli(row.ModifyTime),
+	}
+}
+
+// FunctionPackageRepository 保存云函数代码包。
+type FunctionPackageRepository struct{ db *gorm.DB }
+
+func NewFunctionPackageRepository(db *gorm.DB) *FunctionPackageRepository {
+	return &FunctionPackageRepository{db: db}
+}
+
+func (r *FunctionPackageRepository) ready() error {
+	if r == nil || r.db == nil {
+		return fmt.Errorf("代码包仓库未初始化")
+	}
+	return nil
+}
+
+// Get 返回一个代码包；不存在时返回 nil。
+func (r *FunctionPackageRepository) Get(ctx context.Context, packageID string) (*FunctionPackage, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	var row functionPackageRow
+	err := r.db.WithContext(ctx).Where("c_package_id = ?", strings.TrimSpace(packageID)).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	pkg := row.pkg()
+	return &pkg, nil
+}
+
+// Latest 返回某个包名最新的可用代码包；没有时返回 nil。
+func (r *FunctionPackageRepository) Latest(ctx context.Context, packageName string) (*FunctionPackage, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	var row functionPackageRow
+	err := r.db.WithContext(ctx).
+		Where("c_package_name = ? AND c_status = ?", strings.TrimSpace(packageName), FunctionPackageAvailable).
+		Order("c_id DESC").First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	pkg := row.pkg()
+	return &pkg, nil
+}
+
+// List 按上传先后倒序返回全部代码包。
+func (r *FunctionPackageRepository) List(ctx context.Context) ([]FunctionPackage, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	var rows []functionPackageRow
+	if err := r.db.WithContext(ctx).Model(&functionPackageRow{}).Order("c_id DESC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	packages := make([]FunctionPackage, len(rows))
+	for i, row := range rows {
+		packages[i] = row.pkg()
+	}
+	return packages, nil
+}
+
+// Upsert 按包 ID 新建或更新一个代码包。
+func (r *FunctionPackageRepository) Upsert(ctx context.Context, pkg FunctionPackage) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	now := nowUnixMilli()
+	createTime := toUnixMilli(pkg.CreateTime)
+	if createTime == 0 {
+		createTime = now
+	}
+	status := pkg.Status
+	if status == "" {
+		status = FunctionPackagePending
+	}
+	row := functionPackageRow{
+		PackageID:   pkg.PackageID,
+		PackageName: pkg.PackageName,
+		Version:     pkg.Version,
+		Runtime:     pkg.Runtime,
+		FileSize:    pkg.FileSize,
+		FileMD5:     pkg.FileMD5,
+		COSPath:     pkg.COSPath,
+		Status:      status,
+		CreateTime:  createTime,
+		ModifyTime:  now,
+	}
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "c_package_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"c_package_name", "c_version", "c_runtime", "c_file_size", "c_file_md5", "c_cos_path", "c_status", "c_mtime",
+		}),
+	}).Create(&row).Error
+}
+
+// Delete 删除一个代码包记录；记录不存在时不报错。
+func (r *FunctionPackageRepository) Delete(ctx context.Context, packageID string) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).Where("c_package_id = ?", strings.TrimSpace(packageID)).Delete(&functionPackageRow{}).Error
+}

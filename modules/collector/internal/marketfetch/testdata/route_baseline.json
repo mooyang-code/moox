@@ -1,0 +1,1807 @@
+{
+  "route_ids": {
+    "crypto/spot/ 1D ": "binance_spot_kline_1d",
+    "crypto/spot/1d": "binance_spot_kline_1d",
+    "crypto/spot/1h": "binance_spot_kline_1h",
+    "crypto/spot/1m": "binance_spot_kline_1m",
+    "crypto/spot/5M": "binance_spot_kline_5m",
+    "crypto/spot/5m": "binance_spot_kline_5m",
+    "crypto/spot/bogus": "binance_spot_kline_bogus",
+    "crypto/swap/ 1D ": "binance_swap_kline_1d",
+    "crypto/swap/1d": "binance_swap_kline_1d",
+    "crypto/swap/1h": "binance_swap_kline_1h",
+    "crypto/swap/1m": "binance_swap_kline_1m",
+    "crypto/swap/5M": "binance_swap_kline_5m",
+    "crypto/swap/5m": "binance_swap_kline_5m",
+    "crypto/swap/bogus": "binance_swap_kline_bogus",
+    "crypto/swap/推送/ 1D ": "binance_swap_kline_1d",
+    "crypto/swap/推送/1d": "binance_swap_kline_1d",
+    "crypto/swap/推送/1h": "binance_swap_kline_1h",
+    "crypto/swap/推送/1m": "binance_swap_kline_1m",
+    "crypto/swap/推送/5M": "binance_swap_kline_5m",
+    "crypto/swap/推送/5m": "binance_swap_kline_5m",
+    "crypto/swap/推送/bogus": "binance_swap_kline_bogus",
+    "stockcn/(未写品种)/ 1D ": "stockcn_equity_kline_1d",
+    "stockcn/(未写品种)/1d": "stockcn_equity_kline_1d",
+    "stockcn/(未写品种)/1h": "stockcn_equity_kline_1h",
+    "stockcn/(未写品种)/1m": "stockcn_equity_kline_1m",
+    "stockcn/(未写品种)/5M": "stockcn_equity_kline_5m",
+    "stockcn/(未写品种)/5m": "stockcn_equity_kline_5m",
+    "stockcn/(未写品种)/bogus": "stockcn_equity_kline_bogus",
+    "stockcn/equity/ 1D ": "stockcn_equity_kline_1d",
+    "stockcn/equity/1d": "stockcn_equity_kline_1d",
+    "stockcn/equity/1h": "stockcn_equity_kline_1h",
+    "stockcn/equity/1m": "stockcn_equity_kline_1m",
+    "stockcn/equity/5M": "stockcn_equity_kline_5m",
+    "stockcn/equity/5m": "stockcn_equity_kline_5m",
+    "stockcn/equity/bogus": "stockcn_equity_kline_bogus"
+  },
+  "assignments": {
+    "1d": {
+      "000001.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "000002.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "000333.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "000651.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "000858.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "002415.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "002594.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "300059.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "300750.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "301236.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "430047.XBSE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600000.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600036.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600100.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600107.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600114.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600121.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600128.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600135.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600142.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600149.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600156.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600163.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600170.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600177.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600184.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600191.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600198.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600205.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600212.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600219.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600226.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600233.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600519.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600900.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "601318.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "601398.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "601899.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "603259.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "688041.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "688981.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "832735.XBSE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "920118.XBSE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney"
+        ]
+      }
+    },
+    "1m": {
+      "000001.XSHE": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "000002.XSHE": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "000333.XSHE": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "000651.XSHE": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "000858.XSHE": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "002415.XSHE": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "002594.XSHE": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "300059.XSHE": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "300750.XSHE": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "301236.XSHE": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "430047.XBSE": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600000.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600036.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600100.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600107.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600114.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600121.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600128.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600135.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600142.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600149.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600156.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600163.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600170.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600177.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600184.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600191.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600198.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600205.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600212.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600219.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600226.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600233.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600519.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "600900.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "601318.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "601398.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "601899.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "603259.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "688041.XSHG": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "688981.XSHG": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "832735.XBSE": {
+        "provider": "tencent",
+        "source_id": "stockcn_http",
+        "chain": [
+          "tencent",
+          "sina",
+          "tdx",
+          "eastmoney"
+        ]
+      },
+      "920118.XBSE": {
+        "provider": "sina",
+        "source_id": "stockcn_minute_http",
+        "chain": [
+          "sina",
+          "tencent",
+          "tdx",
+          "eastmoney"
+        ]
+      }
+    },
+    "5m": {
+      "000001.XSHE": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "000002.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "000333.XSHE": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "000651.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "000858.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "002415.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "002594.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "300059.XSHE": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "300750.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "301236.XSHE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "430047.XBSE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600000.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600036.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600100.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600107.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600114.XSHG": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600121.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600128.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600135.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600142.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600149.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600156.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600163.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600170.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600177.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600184.XSHG": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600191.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600198.XSHG": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600205.XSHG": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600212.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600219.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600226.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600233.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600519.XSHG": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "600900.XSHG": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "601318.XSHG": {
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "chain": [
+          "eastmoney",
+          "tdx",
+          "sina",
+          "tencent"
+        ]
+      },
+      "601398.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "601899.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "603259.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "688041.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "688981.XSHG": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "832735.XBSE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      },
+      "920118.XBSE": {
+        "provider": "tdx",
+        "source_id": "normal_7709",
+        "chain": [
+          "tdx",
+          "eastmoney",
+          "sina",
+          "tencent"
+        ]
+      }
+    }
+  },
+  "fleet_sizes": {
+    "15m/1000": 0,
+    "15m/300": 0,
+    "15m/50": 0,
+    "15m/5400": 0,
+    "1d/1000": 53,
+    "1d/300": 38,
+    "1d/50": 7,
+    "1d/5400": 53,
+    "1m/1000": 6,
+    "1m/300": 6,
+    "1m/50": 6,
+    "1m/5400": 6,
+    "5m/1000": 80,
+    "5m/300": 38,
+    "5m/50": 7,
+    "5m/5400": 80
+  },
+  "fetch_limits": {
+    "15m": {
+      "concurrency": 50,
+      "rps": 50,
+      "burst": 50,
+      "feed_concurrency": 50,
+      "request_timeout_ms": 3000,
+      "storage_timeout_ms": 2000,
+      "not_before_ms": 800
+    },
+    "1d": {
+      "concurrency": 16,
+      "rps": 0,
+      "burst": 0,
+      "feed_concurrency": 16,
+      "request_timeout_ms": 3000,
+      "storage_timeout_ms": 2000,
+      "not_before_ms": 800
+    },
+    "1m": {
+      "concurrency": 17,
+      "rps": 0,
+      "burst": 0,
+      "feed_concurrency": 16,
+      "request_timeout_ms": 3000,
+      "storage_timeout_ms": 2000,
+      "not_before_ms": 800
+    },
+    "5m": {
+      "concurrency": 32,
+      "rps": 0,
+      "burst": 0,
+      "feed_concurrency": 16,
+      "request_timeout_ms": 3000,
+      "storage_timeout_ms": 2000,
+      "not_before_ms": 800
+    },
+    "5m/指数分组": {
+      "concurrency": 32,
+      "rps": 0,
+      "burst": 0,
+      "feed_concurrency": 16,
+      "request_timeout_ms": 3000,
+      "storage_timeout_ms": 2000,
+      "not_before_ms": 800
+    }
+  },
+  "datasets": {
+    "crypto/ds_spot_1m|1m": {
+      "dataset_id": "ds_spot_1m",
+      "frequency": "1m",
+      "hash": "343ef947415fcd45b1f1a8a548d9dbeeccab55d294d6e73995b584076b7deb14",
+      "count": 5,
+      "lateness_s": 15,
+      "ingest": "scf"
+    },
+    "crypto/ds_swap_1h|1h": {
+      "dataset_id": "ds_swap_1h",
+      "frequency": "1h",
+      "hash": "97c5741b1c3434126925d80aa036f95b33a276d3ab1988f933c84748cf473e55",
+      "count": 3,
+      "lateness_s": 20,
+      "ingest": "scf"
+    },
+    "crypto/ds_swap_1m|1m": {
+      "dataset_id": "ds_swap_1m",
+      "frequency": "1m",
+      "hash": "4a1626c88b63296c1b234f5c54e382e39bd304fecfa70bd4f85729d689c0015e",
+      "count": 5,
+      "lateness_s": 20,
+      "ingest": "scf"
+    },
+    "stockcn/ds_cn_1d|1d": {
+      "dataset_id": "ds_cn_1d",
+      "frequency": "1d",
+      "hash": "51006078c3ad3d2301d9d13b781c67b0c1c05127e2594b46edea07708012767d",
+      "count": 300,
+      "lateness_s": 90,
+      "output_fields": [
+        "amount",
+        "close",
+        "open",
+        "volume"
+      ],
+      "ingest": "scf"
+    },
+    "stockcn/ds_cn_5m|5m": {
+      "dataset_id": "ds_cn_5m",
+      "frequency": "5m",
+      "hash": "51006078c3ad3d2301d9d13b781c67b0c1c05127e2594b46edea07708012767d",
+      "count": 300,
+      "lateness_s": 90,
+      "ingest": "scf"
+    },
+    "stockcn/ds_cn_index_5m|5m": {
+      "dataset_id": "ds_cn_index_5m",
+      "frequency": "5m",
+      "hash": "a057579c60f09826e11d0aa6918af9f9d0ec5e0dc8587290b7956f8f7af1b514",
+      "count": 3,
+      "lateness_s": 90,
+      "ingest": "scf"
+    }
+  },
+  "functions": {
+    "moox-crypto-binance-spot-hongkong-000": {
+      "region": "ap-hongkong",
+      "executor": "scf",
+      "cron": "0 * * * * * *",
+      "market": {
+        "market_id": "crypto",
+        "instrument_type": "spot",
+        "provider": "binance",
+        "source_id": "spot_http",
+        "market_type": "spot"
+      },
+      "fetch": {
+        "concurrency": 20,
+        "rps": 40,
+        "burst": 80,
+        "feed_concurrency": 10,
+        "request_timeout_ms": 2000,
+        "not_before_ms": 3000
+      },
+      "subjects": 2,
+      "plan_sha256": "64a84339e960225eac5380dd2073199c52aac2c83161fb678bf11b7238b77812",
+      "requests": [
+        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=2 first=1000PEPE-USDT deadline=2026-11-11T00:00:15Z sha=4150f0cc67ee8f6f6070c5819a63b1f1bf25ab2a6b2c5e224d4d272bf6b8c402"
+      ]
+    },
+    "moox-crypto-binance-spot-hongkong-001": {
+      "region": "ap-hongkong",
+      "executor": "scf",
+      "cron": "0 * * * * * *",
+      "market": {
+        "market_id": "crypto",
+        "instrument_type": "spot",
+        "provider": "binance",
+        "source_id": "spot_http",
+        "market_type": "spot"
+      },
+      "fetch": {
+        "concurrency": 20,
+        "rps": 40,
+        "burst": 80,
+        "feed_concurrency": 10,
+        "request_timeout_ms": 2000,
+        "not_before_ms": 3000
+      },
+      "subjects": 2,
+      "plan_sha256": "4f5a9b454f10a7fad92e30e15ab05daf33477d7d33abef1a5c718dd5483ce144",
+      "requests": [
+        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=2 first=DOGE-USDT deadline=2026-11-11T00:00:15Z sha=58909c56ab92ef83aac6642043fac82ca5f701c31b2e435c0b96c03a013479a1"
+      ]
+    },
+    "moox-crypto-binance-spot-hongkong-002": {
+      "region": "ap-hongkong",
+      "executor": "scf",
+      "cron": "0 * * * * * *",
+      "market": {
+        "market_id": "crypto",
+        "instrument_type": "spot",
+        "provider": "binance",
+        "source_id": "spot_http",
+        "market_type": "spot"
+      },
+      "fetch": {
+        "concurrency": 20,
+        "rps": 40,
+        "burst": 80,
+        "feed_concurrency": 10,
+        "request_timeout_ms": 2000,
+        "not_before_ms": 3000
+      },
+      "subjects": 1,
+      "plan_sha256": "8c9a2dd51cfeeb1823e0331df3c89459f252cd96432c82accf9982d03eedecdf",
+      "requests": [
+        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=1 first=SOL-USDT deadline=2026-11-11T00:00:15Z sha=6f2299f7da81a878991cdfdc3af77f39bb3d0b70fdc98b92bddad78df113ff7e"
+      ]
+    },
+    "moox-crypto-binance-swap-hongkong-000": {
+      "region": "ap-hongkong",
+      "executor": "scf",
+      "cron": "0 * * * * * *",
+      "market": {
+        "market_id": "crypto",
+        "instrument_type": "swap",
+        "provider": "binance",
+        "source_id": "swap_http",
+        "market_type": "swap"
+      },
+      "fetch": {
+        "concurrency": 20,
+        "rps": 40,
+        "burst": 80,
+        "feed_concurrency": 10,
+        "request_timeout_ms": 2000,
+        "not_before_ms": 8000
+      },
+      "subjects": 2,
+      "plan_sha256": "9a1ceea815487379544491fa62142f133689eea9fe6b7cebe01234e9c3a2fe4c",
+      "requests": [
+        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=BTC-USDT deadline=2026-11-11T00:00:20Z sha=37516685f9b42b7c2298136aa2ae156712da29a1f36974d59a2111f4667c4f7a",
+        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=2 first=1000PEPE-USDT deadline=2026-11-11T00:00:20Z sha=3f3cf71e3285e92e6586668169a6f192a9bb4b53b832e9f66fe6e7f245997ccd"
+      ]
+    },
+    "moox-crypto-binance-swap-hongkong-002": {
+      "region": "ap-hongkong",
+      "executor": "scf",
+      "cron": "0 * * * * * *",
+      "market": {
+        "market_id": "crypto",
+        "instrument_type": "swap",
+        "provider": "binance",
+        "source_id": "swap_http",
+        "market_type": "swap"
+      },
+      "fetch": {
+        "concurrency": 20,
+        "rps": 40,
+        "burst": 80,
+        "feed_concurrency": 10,
+        "request_timeout_ms": 2000,
+        "not_before_ms": 8000
+      },
+      "subjects": 1,
+      "plan_sha256": "e664d12255c33bf28802766bca0c347ff2b089cdb401016391d94213fbfbceed",
+      "requests": [
+        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=SOL-USDT deadline=2026-11-11T00:00:20Z sha=b2011fe5720dd5c560fee3b3bae6cad186d383608f0ba0c671bce63b2c5523e6",
+        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=SOL-USDT deadline=2026-11-11T00:00:20Z sha=750483adb24ab260941aca87d5b21936532a2ae4ccf8a3564b5c703c556b50d9"
+      ]
+    },
+    "moox-crypto-binance-swap-singapore-001": {
+      "region": "ap-singapore",
+      "executor": "scf",
+      "cron": "0 * * * * * *",
+      "market": {
+        "market_id": "crypto",
+        "instrument_type": "swap",
+        "provider": "binance",
+        "source_id": "swap_http",
+        "market_type": "swap"
+      },
+      "fetch": {
+        "concurrency": 20,
+        "rps": 40,
+        "burst": 80,
+        "feed_concurrency": 10,
+        "request_timeout_ms": 2000,
+        "not_before_ms": 8000
+      },
+      "subjects": 2,
+      "plan_sha256": "d40f98b17d6ef3b9b1b370937159e304bef4d85a18a5e065c4b65a069cf3ddc2",
+      "requests": [
+        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=ETH-USDT deadline=2026-11-11T00:00:20Z sha=e420392a675b88447aa75368f07d1343380c451aebccc634053e7c3d0fcdf26a",
+        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=2 first=DOGE-USDT deadline=2026-11-11T00:00:20Z sha=02e955fcb484249b632f1c770a9e50ecd5dd4c7fc16a9cd389e38854b4b57eda"
+      ]
+    },
+    "moox-stockcn-eastmoney-equity-nanjing-000": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "equity",
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "market_type": "equity"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 38,
+      "plan_sha256": "80041239f8875e5419dbc26b43007c3beb4e90a7d19959ae5bf75dd7c842bb17",
+      "requests": [
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600000.XSHG deadline=2026-11-11T00:01:30Z sha=41e95fdc902d095af845dfd96b515fedaa01ff6ece2584d5972ac2c284117526"
+      ]
+    },
+    "moox-stockcn-eastmoney-equity-nanjing-001": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "equity",
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "market_type": "equity"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 38,
+      "plan_sha256": "cdb9f60867d28f904f7a2795b885edb328fa3e24eaaa2ff714cf71edbb537b50",
+      "requests": [
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600038.XSHG deadline=2026-11-11T00:01:30Z sha=d592e07c794f560c381c35d30842344ff6af5baacaf06624ab366414f7f2d1a9"
+      ]
+    },
+    "moox-stockcn-eastmoney-equity-nanjing-002": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "equity",
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "market_type": "equity"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 38,
+      "plan_sha256": "ec3ed6f5c9b7f588ce2934ceab03effeaa2d62b4c52764b6f98dcc3d1d9f80c9",
+      "requests": [
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600076.XSHG deadline=2026-11-11T00:01:30Z sha=f9ef80afb8b73c9d00511dd01b92ff941a7a1eb3436501bdc7c09e5ce730b336"
+      ]
+    },
+    "moox-stockcn-eastmoney-equity-nanjing-003": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "equity",
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "market_type": "equity"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 38,
+      "plan_sha256": "e341bd33a356cf8b931cdc3c43fd67822a74170b34e339e20dd13c16aec2386f",
+      "requests": [
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600114.XSHG deadline=2026-11-11T00:01:30Z sha=11ae851c35bf93bd6fa37bfd4fa113251d9e2943d69e6b2369a8ea21086df730"
+      ]
+    },
+    "moox-stockcn-eastmoney-equity-nanjing-004": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "equity",
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "market_type": "equity"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 38,
+      "plan_sha256": "104db4482087d37e69536f9c77dd6aca7f7ae04671ffffc7f129cbdfdb351f30",
+      "requests": [
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600152.XSHG deadline=2026-11-11T00:01:30Z sha=d99ef197eb137f990947037914a3cc7a46e053b7177f9f1e813839b015c915c8"
+      ]
+    },
+    "moox-stockcn-eastmoney-equity-nanjing-005": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "equity",
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "market_type": "equity"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 38,
+      "plan_sha256": "b46770a8d7c5f7749101bb273b208f13e97ff20afe3356a4a5be8bd97bc6d099",
+      "requests": [
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600190.XSHG deadline=2026-11-11T00:01:30Z sha=439f3e3289e6ae91d7660bb4f5bca03c15d4ac02b9175a920ba5ba5d0b19856e"
+      ]
+    },
+    "moox-stockcn-eastmoney-equity-nanjing-006": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "equity",
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "market_type": "equity"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 38,
+      "plan_sha256": "9e471c2993014bbd771de41645fbecc597e06c8d79a326ba3aa982672089f633",
+      "requests": [
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600228.XSHG deadline=2026-11-11T00:01:30Z sha=17277d7a4e6325dbbd52a48a6249359abcb88ff5a16fa83b3c96c45cce5cac3d"
+      ]
+    },
+    "moox-stockcn-eastmoney-equity-nanjing-007": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "equity",
+        "provider": "eastmoney",
+        "source_id": "stockcn_http",
+        "market_type": "equity"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 34,
+      "plan_sha256": "7a47e42445da9dd2fe609abaecf5aad8c9cb2dc15d547c2e485920b5771da367",
+      "requests": [
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=34 first=600266.XSHG deadline=2026-11-11T00:01:30Z sha=5c15adcb3e3efc33abb6de334c0e4fb63101d6f0ea2df30ba6075d19e72fc45e"
+      ]
+    },
+    "moox-stockcn-eastmoney-index-nanjing-000": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "index",
+        "provider": "eastmoney",
+        "source_id": "index_http",
+        "market_type": "index"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 1,
+      "plan_sha256": "8713505ae6afb78c59e6f239c20ef88ed7aef49a162ee8dede21b5bb20901545",
+      "requests": []
+    },
+    "moox-stockcn-eastmoney-index-nanjing-001": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "index",
+        "provider": "eastmoney",
+        "source_id": "index_http",
+        "market_type": "index"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 1,
+      "plan_sha256": "c27fe38df9aa427c2db5070f56da9db227b9e4d15866ee3c8e62417f1e75ef6f",
+      "requests": []
+    },
+    "moox-stockcn-eastmoney-index-nanjing-002": {
+      "region": "ap-nanjing",
+      "executor": "scf",
+      "cron": "0 */5 * * * * *",
+      "market": {
+        "market_id": "stockcn",
+        "instrument_type": "index",
+        "provider": "eastmoney",
+        "source_id": "index_http",
+        "market_type": "index"
+      },
+      "fetch": {
+        "concurrency": 32,
+        "rps": 0,
+        "burst": 0,
+        "feed_concurrency": 16,
+        "request_timeout_ms": 3000,
+        "storage_timeout_ms": 2000,
+        "not_before_ms": 800
+      },
+      "subjects": 1,
+      "plan_sha256": "c928dae393400194b87674b3a3ee2a3e79bfaa06b1e65c39ffbf614375a04940",
+      "requests": []
+    }
+  }
+}
