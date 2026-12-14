@@ -1,0 +1,152 @@
+syntax = "proto3";
+
+package trpc.moox.storage;
+
+option go_package = "github.com/mooyang-code/moox/modules/storage/proto/storagegen;storagepb";
+
+// SortOrder 表示范围读取的返回顺序。
+enum SortOrder {
+  // SORT_ORDER_ASC 表示按 version/time 从小到大返回。
+  SORT_ORDER_ASC = 0;
+  // SORT_ORDER_DESC 表示按 version/time 从大到小返回。
+  SORT_ORDER_DESC = 1;
+}
+
+// TimeRange 表示左闭右开时间条件：[start_time, end_time)。
+// start_time / end_time 为空时表示对应方向无界。
+// 对外请求必须使用 RFC3339 / RFC3339Nano 时间格式，例如：
+//   2025-03-03T00:05:00Z
+//   2025-03-03T08:05:00+08:00
+//   2025-03-03T00:05:00.123456789Z
+// 服务端会统一归一化为 UTC + 固定 9 位纳秒格式：
+//   2006-01-02T15:04:05.000000000Z
+message TimeRange {
+  // start_time 是左闭下界，必须为 RFC3339/RFC3339Nano；为空表示无下界。
+  string start_time = 1;
+  // end_time 是右开上界，必须为 RFC3339/RFC3339Nano；为空表示无上界。
+  string end_time = 2;
+}
+
+// VersionRange 表示闭区间版本条件：[start_version, end_version]。
+// start_version / end_version 为空时表示对应方向无界。
+message VersionRange {
+  // start_version 是闭区间版本下界；为空表示无下界。
+  string start_version = 1;
+  // end_version 是闭区间版本上界；为空表示无上界。
+  string end_version = 2;
+}
+
+// ValueList 表示有序类型值列表。
+message ValueList {
+  // values 是列表中的值。
+  repeated TypedValue values = 1;
+}
+
+// TypedValue 是通用类型值容器，用于数据列、过滤参数和查询结果。
+message TypedValue {
+  oneof value {
+    // string_value 表示字符串值。
+    string string_value = 1;
+    // int_value 表示整数值。
+    int64 int_value = 2;
+    // double_value 表示浮点数值。
+    double double_value = 3;
+    // bool_value 表示布尔值。
+    bool bool_value = 4;
+    // time_value 表示时间值，使用项目统一时间字符串格式。
+    string time_value = 5;
+    // json_value 表示 JSON 文本值。
+    string json_value = 6;
+    // bytes_value 表示二进制值。
+    bytes bytes_value = 7;
+    // list_value 表示列表值。
+    ValueList list_value = 8;
+    // null_value 表示调用方明确要求清除该列值。
+    NullValue null_value = 9;
+  }
+}
+
+// NullValue 是字段级显式空值标记，与未提供 FieldValue 区分。
+enum NullValue {
+  NULL_VALUE_UNSPECIFIED = 0;
+  NULL_VALUE_NULL = 1;
+}
+
+// SortSpec 表示排序条件。
+message SortSpec {
+  // field_name 是排序字段名。
+  string field_name = 1;
+  // desc 为 true 时按降序排序，为 false 时按升序排序。
+  bool desc = 2;
+}
+
+// FilterOp 是结构化过滤条件的操作符。
+enum FilterOp {
+  FILTER_OP_UNSPECIFIED = 0;
+  FILTER_OP_EQ = 1;
+  FILTER_OP_NE = 2;
+  FILTER_OP_GT = 3;
+  FILTER_OP_GTE = 4;
+  FILTER_OP_LT = 5;
+  FILTER_OP_LTE = 6;
+  FILTER_OP_IN = 7;
+  FILTER_OP_NOT_IN = 8;
+  FILTER_OP_LIKE = 9;
+  FILTER_OP_BETWEEN = 10;
+  FILTER_OP_NOT_LIKE = 11;
+}
+
+// FilterLogical 是条件组内或条件组之间的布尔关系。
+enum FilterLogical {
+  FILTER_LOGICAL_AND = 0;
+  FILTER_LOGICAL_OR = 1;
+}
+
+// FilterCond 是一个列白名单约束下的参数化条件。
+message FilterCond {
+  string column = 1;
+  FilterOp op = 2;
+  repeated TypedValue values = 3;
+}
+
+// FilterGroup 是一组按 logical 组合的条件。
+message FilterGroup {
+  repeated FilterCond conds = 1;
+  FilterLogical logical = 2;
+}
+
+// FilterSpec 是顶层条件组合。暂不支持文本表达式逃生舱。
+message FilterSpec {
+  repeated FilterGroup groups = 1;
+  FilterLogical group_logical = 2;
+}
+
+// DataKind 表示 Dataset 的结构形态。
+enum DataKind {
+  // DATA_KIND_UNSPECIFIED 表示未指定结构形态。
+  DATA_KIND_UNSPECIFIED = 0;
+  // DATA_KIND_RECORD 表示记录型数据，例如公司资料、新闻、研报或榜单。
+  DATA_KIND_RECORD = 1;
+  // DATA_KIND_TIME_SERIES 表示时序数据，例如 K 线或 tick。
+  DATA_KIND_TIME_SERIES = 2;
+}
+
+// FieldValueType 表示字段、因子和查询列的逻辑值类型。
+enum FieldValueType {
+  // FIELD_VALUE_TYPE_UNSPECIFIED 表示未指定值类型。
+  FIELD_VALUE_TYPE_UNSPECIFIED = 0;
+  // FIELD_VALUE_TYPE_STRING 表示字符串类型。
+  FIELD_VALUE_TYPE_STRING = 1;
+  // FIELD_VALUE_TYPE_INT 表示整数类型。
+  FIELD_VALUE_TYPE_INT = 2;
+  // FIELD_VALUE_TYPE_DOUBLE 表示浮点数类型。
+  FIELD_VALUE_TYPE_DOUBLE = 3;
+  // FIELD_VALUE_TYPE_BOOL 表示布尔类型。
+  FIELD_VALUE_TYPE_BOOL = 4;
+  // FIELD_VALUE_TYPE_TIME 表示时间类型。
+  FIELD_VALUE_TYPE_TIME = 5;
+  // FIELD_VALUE_TYPE_JSON 表示 JSON 文本类型。
+  FIELD_VALUE_TYPE_JSON = 6;
+  // FIELD_VALUE_TYPE_BYTES 表示二进制类型。
+  FIELD_VALUE_TYPE_BYTES = 7;
+}

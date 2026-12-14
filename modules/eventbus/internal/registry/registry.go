@@ -1,0 +1,211 @@
+// Package registry reconciles the declarative EventBus topology before readiness.
+package registry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/mooyang-code/moox/modules/eventbus/internal/config"
+	"github.com/mooyang-code/moox/packages/events"
+	nats "github.com/nats-io/nats.go"
+	trpc "trpc.group/trpc-go/trpc-go"
+)
+
+type Registry struct {
+	js  nats.JetStreamContext
+	cfg *config.Config
+}
+
+type Result struct {
+	Streams int
+	Topics  int
+}
+
+func New(js nats.JetStreamContext, cfg *config.Config) (*Registry, error) {
+	if js == nil {
+		return nil, fmt.Errorf("jetstream context is nil")
+	}
+	if cfg == nil {
+		return nil, fmt.Errorf("registry config is nil")
+	}
+	return &Registry{js: js, cfg: cfg}, nil
+}
+
+func (r *Registry) Reconcile(ctx context.Context) (Result, error) {
+	if ctx == nil {
+		ctx = trpc.BackgroundContext()
+	}
+	for i := range r.cfg.Streams {
+		if err := reconcileStream(ctx, r.js, &r.cfg.Streams[i]); err != nil {
+			return Result{}, err
+		}
+	}
+	if err := r.rejectOverlappingUnmanagedStreams(ctx); err != nil {
+		return Result{}, err
+	}
+
+	return Result{Streams: len(r.cfg.Streams), Topics: enabledTopics()}, nil
+}
+
+func (r *Registry) rejectOverlappingUnmanagedStreams(ctx context.Context) error {
+	configured := make(map[string]struct{}, len(r.cfg.Streams))
+	for _, stream := range r.cfg.Streams {
+		configured[stream.Name] = struct{}{}
+	}
+	for name := range r.js.StreamNames(nats.Context(ctx)) {
+		if _, ok := configured[name]; ok {
+			continue
+		}
+		info, err := r.js.StreamInfo(name, nats.Context(ctx))
+		if err != nil {
+			return fmt.Errorf("inspect unmanaged stream %q: %w", name, err)
+		}
+		for _, unmanaged := range info.Config.Subjects {
+			for _, stream := range r.cfg.Streams {
+				for _, managed := range stream.Subjects {
+					if subjectPatternsOverlap(unmanaged, managed) {
+						return fmt.Errorf("unmanaged stream %q overlaps managed stream %q subject %q", name, stream.Name, managed)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func subjectPatternsOverlap(a, b string) bool {
+	aa, bb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; ; i++ {
+		if i >= len(aa) || i >= len(bb) {
+			return i >= len(aa) && i >= len(bb)
+		}
+		if aa[i] == ">" || bb[i] == ">" {
+			return true
+		}
+		if aa[i] != "*" && bb[i] != "*" && aa[i] != bb[i] {
+			return false
+		}
+	}
+}
+
+func (r *Registry) JS() nats.JetStreamContext {
+	if r == nil {
+		return nil
+	}
+	return r.js
+}
+func enabledTopics() int {
+	registry, err := events.DefaultRegistry()
+	if err != nil {
+		return 0
+	}
+	return len(registry.Events())
+}
+
+// streamConfig 把拓扑声明换成 JetStream 的 Stream 配置：存储一律是文件、满了丢最旧的、单副本。
+func streamConfig(s *events.StreamSpec) *nats.StreamConfig {
+	retention := nats.LimitsPolicy
+	if s.WorkQueue {
+		retention = nats.WorkQueuePolicy
+	}
+	return &nats.StreamConfig{Name: s.Name, Description: s.Description, Subjects: append([]string(nil), s.Subjects...), Retention: retention, Storage: nats.FileStorage, Replicas: 1, MaxAge: s.MaxAge, MaxBytes: s.MaxBytes, Discard: nats.DiscardOld, Duplicates: events.StreamDuplicates}
+}
+
+func reconcileStream(ctx context.Context, js nats.JetStreamContext, spec *events.StreamSpec) error {
+	want := streamConfig(spec)
+	got, err := js.StreamInfo(spec.Name, nats.Context(ctx))
+	if errors.Is(err, nats.ErrStreamNotFound) {
+		_, err = js.AddStream(want, nats.Context(ctx))
+		if err != nil {
+			return fmt.Errorf("create stream %q: %w", spec.Name, err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect stream %q: %w", spec.Name, err)
+	}
+	if got == nil {
+		return fmt.Errorf("stream %q info is empty", spec.Name)
+	}
+	if got.Config.Retention != want.Retention {
+		return fmt.Errorf("stream %q retention change is forbidden", spec.Name)
+	}
+	if got.Config.Storage != want.Storage {
+		return fmt.Errorf("stream %q storage change is forbidden", spec.Name)
+	}
+	if removed := removedSubjects(got.Config.Subjects, want.Subjects); len(removed) > 0 {
+		// Removing a subject strands the messages stored under it, so it is
+		// allowed only once none remain; other subjects' messages are kept.
+		stored, err := storedSubjectMessages(ctx, js, spec.Name, removed)
+		if err != nil {
+			return fmt.Errorf("count stored messages of removed subjects of stream %q: %w", spec.Name, err)
+		}
+		if stored > 0 {
+			return fmt.Errorf("stream %q subject removal of %v with %d stored messages is forbidden", spec.Name, removed, stored)
+		}
+	}
+	if equalStreamConfig(&got.Config, want) {
+		return nil
+	}
+	if _, err := js.UpdateStream(want, nats.Context(ctx)); err != nil {
+		return fmt.Errorf("update stream %q: %w", spec.Name, err)
+	}
+	return nil
+}
+
+func equalStreamConfig(a, b *nats.StreamConfig) bool {
+	if a.Name != b.Name || a.Description != b.Description || a.Retention != b.Retention || a.Storage != b.Storage || a.Replicas != b.Replicas || a.MaxAge != b.MaxAge || a.MaxBytes != b.MaxBytes || a.MaxMsgs != b.MaxMsgs || a.Discard != b.Discard || a.Duplicates != b.Duplicates {
+		return false
+	}
+	return sameStrings(a.Subjects, b.Subjects)
+}
+func sameStrings(a, b []string) bool {
+	aa, bb := append([]string(nil), a...), append([]string(nil), b...)
+	sort.Strings(aa)
+	sort.Strings(bb)
+	if len(aa) != len(bb) {
+		return false
+	}
+	for i := range aa {
+		if aa[i] != bb[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// removedSubjects lists the subjects in old that next no longer has.
+func removedSubjects(old, next []string) []string {
+	var removed []string
+	for _, value := range old {
+		found := false
+		for _, candidate := range next {
+			if value == candidate {
+				found = true
+				break
+			}
+		}
+		if !found {
+			removed = append(removed, value)
+		}
+	}
+	return removed
+}
+
+// storedSubjectMessages counts a stream's messages stored under subjects.
+func storedSubjectMessages(ctx context.Context, js nats.JetStreamContext, stream string, subjects []string) (uint64, error) {
+	var total uint64
+	for _, subject := range subjects {
+		info, err := js.StreamInfo(stream, &nats.StreamInfoRequest{SubjectsFilter: subject}, nats.Context(ctx))
+		if err != nil {
+			return 0, err
+		}
+		for _, count := range info.State.Subjects {
+			total += count
+		}
+	}
+	return total, nil
+}

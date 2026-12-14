@@ -1,0 +1,148 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mooyang-code/moox/modules/storage/internal/bootstrap/metadata"
+	storageconfig "github.com/mooyang-code/moox/modules/storage/internal/config"
+	trpc "trpc.group/trpc-go/trpc-go"
+)
+
+type cliResult struct {
+	Module string `json:"module"`
+	Action string `json:"action"`
+	Status string `json:"status"`
+	DBPath string `json:"db_path"`
+}
+
+type operationResult struct {
+	Module  string      `json:"module"`
+	Action  string      `json:"action"`
+	Status  string      `json:"status"`
+	Summary interface{} `json:"summary"`
+}
+
+func main() {
+	if err := runCommand(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		printError(os.Stderr, err)
+		os.Exit(exitCode(err))
+	}
+}
+
+func runCommand(args []string, stdout io.Writer, stderr io.Writer) error {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	if len(args) == 0 {
+		return fmt.Errorf("expected command: init or repair-view")
+	}
+	switch args[0] {
+	case "init":
+		return runInit(args[1:], stdout, stderr)
+	case "repair-view":
+		return runRepairView(args[1:], stdout, stderr)
+	default:
+		return fmt.Errorf("unknown command %q: use init or repair-view", args[0])
+	}
+}
+
+func writeOperationResult(stdout io.Writer, result operationResult) error {
+	return json.NewEncoder(stdout).Encode(result)
+}
+
+func runInit(args []string, stdout io.Writer, stderr io.Writer) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	opts := commandOptions{}
+	registerCommonFlags(fs, &opts)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected init arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	storage, err := loadStorage(opts.storageConf)
+	if err != nil {
+		return err
+	}
+	if err := metadata.InitSchema(trpc.BackgroundContext(), metadata.SchemaOptions{
+		Storage: storage,
+	}); err != nil {
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(cliResult{
+		Module: "storage",
+		Action: "init",
+		Status: "ok",
+		DBPath: metadataDBPath(storage),
+	})
+}
+
+type commandOptions struct {
+	storageConf string
+}
+
+func registerCommonFlags(fs *flag.FlagSet, opts *commandOptions) {
+	fs.StringVar(&opts.storageConf, "storage-conf", defaultStorageConfigPath(), "storage business config path")
+}
+
+func loadStorage(configPath string) (storageconfig.StorageConfig, error) {
+	loaded, err := storageconfig.Load(configPath)
+	if err != nil {
+		return storageconfig.StorageConfig{}, err
+	}
+	if root := os.Getenv("MOOX_STORAGE_HOME"); root != "" {
+		loaded.Storage.ApplyHomeRoot(root)
+	}
+	return loaded.Storage, nil
+}
+
+func metadataDBPath(storage storageconfig.StorageConfig) string {
+	root := storage.Root
+	if root == "" {
+		root = "var/storage"
+	}
+	if storage.Metadata.Path != "" {
+		return storage.Metadata.Path
+	}
+	return filepath.Join(root, "metadata", "storage_metadata.db")
+}
+
+func defaultStorageConfigPath() string {
+	if path := os.Getenv("MOOX_STORAGE_CONFIG"); path != "" {
+		return path
+	}
+	if path := os.Getenv("STORAGE_APP_CONFIG"); path != "" {
+		return path
+	}
+	if dir := os.Getenv("STORAGE_CONFIG_PATH"); dir != "" {
+		return filepath.Join(dir, "storage.yaml")
+	}
+	return filepath.Join("config", "storage.yaml")
+}
+
+func printError(stderr io.Writer, err error) {
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	_ = json.NewEncoder(stderr).Encode(map[string]string{
+		"error":   "storage_cli_failed",
+		"message": err.Error(),
+	})
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	return 1
+}

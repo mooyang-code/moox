@@ -1,0 +1,10 @@
+storage:
+  root: ./var/storage
+  # Dataset retention and View limits rendered by moox-cli from moox.toml.
+  policy_file: config/storage-policy.json
+  metadata:
+    path: ./var/storage/metadata/storage_metadata.db
+  devices:
+    pebble_path: ./var/storage/pebble
+  eventbus:
+    credential_file: ~/.config/moox/eventbus/storage-eventbus.yaml

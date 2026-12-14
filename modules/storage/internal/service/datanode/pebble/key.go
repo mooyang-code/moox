@@ -1,0 +1,194 @@
+package pebble
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/storage/internal/rowidentity"
+	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"google.golang.org/protobuf/proto"
+)
+
+// 首字节是物理命名空间：字段值、按时间排序的历史索引、按序列排序的历史索引。没有单独的行存在标记。
+const (
+	fieldNamespace         byte = 0x01
+	historyNamespace       byte = 0x03
+	seriesHistoryNamespace byte = 0x04
+	timeSeriesKind         byte = 0x01
+	recordKind             byte = 0x02
+	canonicalTimeLayout         = "2006-01-02T15:04:05.000000000Z"
+)
+
+// BucketDuration 是时序行键的时间桶宽度。它是物理键的一部分，固定为 24 小时：改动后已有的行按键读不到。
+const BucketDuration = 24 * time.Hour
+
+func appendPart(dst []byte, value string) []byte {
+	return appendRawPart(dst, []byte(value))
+}
+
+func appendRawPart(dst []byte, value []byte) []byte {
+	for _, b := range value {
+		if b == 0 {
+			dst = append(dst, 0, 0xff)
+			continue
+		}
+		dst = append(dst, b)
+	}
+	return append(dst, 0, 0)
+}
+
+func rowParts(key *pb.RowKey) (kind byte, parts [][]byte, err error) {
+	if key == nil || key.GetSpaceId() == "" || key.GetDatasetId() == "" {
+		return 0, nil, invalid("row key space_id and dataset_id are required")
+	}
+	base := [][]byte{[]byte(key.GetSpaceId()), []byte(key.GetDatasetId())}
+	switch value := key.GetKind().(type) {
+	case *pb.RowKey_TimeSeries:
+		row := value.TimeSeries
+		if row == nil || row.GetSubjectId() == "" || row.GetFrequency() == "" || row.GetDataTime() == "" {
+			return 0, nil, invalid("time-series row key requires subject_id, freq and data_time")
+		}
+		at, parseErr := time.Parse(time.RFC3339Nano, row.GetDataTime())
+		if parseErr != nil {
+			return 0, nil, invalidf("invalid data_time: %w", parseErr)
+		}
+		at = at.UTC()
+		bucket := at.Truncate(BucketDuration).Format(canonicalTimeLayout)
+		dataTime := at.Format(canonicalTimeLayout)
+		if tagErr := rowidentity.ValidateSeriesTag(row.GetSeriesTag()); tagErr != nil {
+			return 0, nil, invalidf("invalid series_tag: %w", tagErr)
+		}
+		return timeSeriesKind, append(base, []byte(bucket), []byte(row.GetSubjectId()), []byte(row.GetFrequency()), []byte(dataTime), []byte(row.GetSeriesTag())), nil
+	case *pb.RowKey_Record:
+		row := value.Record
+		if row == nil || row.GetRecordId() == "" || row.GetVersion() == "" {
+			return 0, nil, invalid("record row key requires record_id and version")
+		}
+		return recordKind, append(base, []byte(row.GetRecordId()), []byte(row.GetVersion())), nil
+	default:
+		return 0, nil, invalid("row key kind is required")
+	}
+}
+
+func NormalizeRowKey(key *pb.RowKey) (*pb.RowKey, error) {
+	if key == nil {
+		return nil, invalid("row key is required")
+	}
+	normalized := proto.Clone(key).(*pb.RowKey)
+	if row := normalized.GetTimeSeries(); row != nil {
+		at, err := time.Parse(time.RFC3339Nano, row.GetDataTime())
+		if err != nil {
+			return nil, invalidf("invalid data_time: %w", err)
+		}
+		row.DataTime = at.UTC().Format(canonicalTimeLayout)
+	}
+	if _, _, err := rowParts(normalized); err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
+func encodeRowPrefix(key *pb.RowKey) ([]byte, error) {
+	kind, parts, err := rowParts(key)
+	if err != nil {
+		return nil, err
+	}
+	out := []byte{kind}
+	for _, part := range parts {
+		out = appendRawPart(out, part)
+	}
+	return out, nil
+}
+
+func encodeFieldKey(key *pb.RowKey, fieldID string) ([]byte, error) {
+	if fieldID == "" {
+		return nil, invalid("field_id is required")
+	}
+	prefix, err := encodeRowPrefix(key)
+	if err != nil {
+		return nil, err
+	}
+	out := append([]byte{fieldNamespace}, prefix...)
+	return appendPart(out, fieldID), nil
+}
+
+func encodeNamespacePrefix(namespace byte, key *pb.RowKey) ([]byte, error) {
+	prefix, err := encodeRowPrefix(key)
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte{namespace}, prefix...), nil
+}
+
+// encodeHistoryKey is a dedicated logical row index. Unlike field keys, it
+// orders data_time before subject/frequency so a backfill cursor can seek
+// directly to the next logical row instead of rescanning a subject-first day
+// bucket on every page.
+func encodeHistoryKey(key *pb.RowKey) ([]byte, error) {
+	kind, parts, err := rowParts(key)
+	if err != nil {
+		return nil, err
+	}
+	if kind != timeSeriesKind {
+		return nil, invalid("history index requires a time-series row key")
+	}
+	out := []byte{historyNamespace, timeSeriesKind}
+	for _, index := range []int{0, 1, 5, 3, 4, 6} {
+		out = appendRawPart(out, parts[index])
+	}
+	return out, nil
+}
+
+// encodeSeriesHistoryKey stores the same logical row in a subject-first
+// namespace. It complements the time-first history index: rebuilds can seek
+// directly to one subject/frequency and read only its recent rows instead of
+// walking the entire dataset history.
+func encodeSeriesHistoryKey(key *pb.RowKey) ([]byte, error) {
+	kind, parts, err := rowParts(key)
+	if err != nil {
+		return nil, err
+	}
+	if kind != timeSeriesKind {
+		return nil, invalid("series history index requires a time-series row key")
+	}
+	out := []byte{seriesHistoryNamespace, timeSeriesKind}
+	for _, index := range []int{0, 1, 3, 4, 6, 5} {
+		out = appendRawPart(out, parts[index])
+	}
+	return out, nil
+}
+
+func decodePart(data []byte) (string, []byte, error) {
+	value := make([]byte, 0, len(data))
+	for i := 0; i < len(data); {
+		if data[i] != 0 {
+			value = append(value, data[i])
+			i++
+			continue
+		}
+		if i+1 >= len(data) {
+			return "", nil, fmt.Errorf("invalid key component")
+		}
+		switch data[i+1] {
+		case 0:
+			return string(value), data[i+2:], nil
+		case 0xff:
+			value = append(value, 0)
+			i += 2
+		default:
+			return "", nil, fmt.Errorf("invalid key component")
+		}
+	}
+	return "", nil, fmt.Errorf("invalid key component")
+}
+
+func nextPrefix(prefix []byte) []byte {
+	result := append([]byte(nil), prefix...)
+	for i := len(result) - 1; i >= 0; i-- {
+		if result[i] != 0xff {
+			result[i]++
+			return result[:i+1]
+		}
+	}
+	return nil
+}

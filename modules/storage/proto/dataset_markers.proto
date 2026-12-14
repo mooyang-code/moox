@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package trpc.moox.storage;
+
+option go_package = "github.com/mooyang-code/moox/modules/storage/proto/storagegen;storagepb";
+
+// DatasetPeriodCompletedMarker 是 producer 来源的周期完成报告（Storage RPC 形态），在结果行都已提交之后追加。
+// space_id 由外层请求携带；detail 是写入方自定义的明细，Storage 原样保存并透传。
+message DatasetPeriodCompletedMarker {
+  string dataset_id = 1;
+  string frequency = 2;
+  int64 period_time = 3;
+  string status = 4; // complete | degraded
+  repeated string universe_subject_ids = 5;
+  repeated string failed_subjects = 6;
+  string cause_event_id = 7;
+  // completed_at 是写入方判定完成的时刻（Unix 毫秒）。
+  int64 completed_at = 8;
+  string detail_type = 9;
+  bytes detail = 10;
+}

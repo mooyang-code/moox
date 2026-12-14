@@ -1,0 +1,167 @@
+package primarystore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/storage/internal/retinfo"
+	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+)
+
+// 区间读取与计数对所有调用方的限制。
+const (
+	maxReadSelectors   = 100
+	maxCountSelectors  = 2000
+	maxRangePageSize   = 2000
+	maxLatestPageSize  = 20000
+	maxLatestPerSeries = 10000
+)
+
+// ReadTimeSeriesRows 读取时序事实：所有调用方的请求都由 Pebble 回答，结果一致。
+// 两种形态二选一：time_range（左闭右开，起止都必须给出）或 latest_per_series（每个序列最近 N 根）。
+// 不带 selector 表示数据集的全部标的。分页只用 page.size 与 page.cursor，不能跳页。
+func (s *Service) ReadTimeSeriesRows(ctx context.Context, req *pb.ReadTimeSeriesRowsReq) (*pb.ReadTimeSeriesRowsRsp, error) {
+	if req == nil {
+		return &pb.ReadTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("request is required"))}, nil
+	}
+	if err := validateTimeSeriesRead(req); err != nil {
+		return &pb.ReadTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, err)}, nil
+	}
+	dataset, err := activeDataset(s.datasets.Snapshot(), req.GetSpaceId(), req.GetDatasetId())
+	if err != nil {
+		return &pb.ReadTimeSeriesRowsRsp{RetInfo: retinfo.FromError(err)}, nil
+	}
+	if err := validateSelectorFreqs(req.GetSelectors(), dataset.GetFrequency()); err != nil {
+		return &pb.ReadTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, err)}, nil
+	}
+	rsp, err := s.store.ReadTimeSeriesRows(ctx, req)
+	if err != nil {
+		return &pb.ReadTimeSeriesRowsRsp{RetInfo: retinfo.FromError(err)}, nil
+	}
+	rsp.RetInfo = retinfo.Success("success")
+	return rsp, nil
+}
+
+// CountTimeSeriesRows 按标的统计时间范围内已存在的时间点数，只回传计数。
+func (s *Service) CountTimeSeriesRows(ctx context.Context, req *pb.CountTimeSeriesRowsReq) (*pb.CountTimeSeriesRowsRsp, error) {
+	if req == nil || len(req.GetSelectors()) == 0 || req.GetTimeRange() == nil {
+		return &pb.CountTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("selectors and time_range are required"))}, nil
+	}
+	if req.GetSpaceId() == "" || req.GetDatasetId() == "" {
+		return &pb.CountTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("space_id and dataset_id are required"))}, nil
+	}
+	if err := validateSelectors(req.GetSelectors(), maxCountSelectors, false); err != nil {
+		return &pb.CountTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, err)}, nil
+	}
+	if _, _, err := parseRequiredRange(req.GetTimeRange()); err != nil {
+		return &pb.CountTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, err)}, nil
+	}
+	dataset, err := activeDataset(s.datasets.Snapshot(), req.GetSpaceId(), req.GetDatasetId())
+	if err != nil {
+		return &pb.CountTimeSeriesRowsRsp{RetInfo: retinfo.FromError(err)}, nil
+	}
+	if err := validateSelectorFreqs(req.GetSelectors(), dataset.GetFrequency()); err != nil {
+		return &pb.CountTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, err)}, nil
+	}
+	counts, err := s.store.CountTimeSeriesRows(ctx, req)
+	if err != nil {
+		return &pb.CountTimeSeriesRowsRsp{RetInfo: retinfo.FromError(err)}, nil
+	}
+	return &pb.CountTimeSeriesRowsRsp{RetInfo: retinfo.Success("success"), Counts: counts}, nil
+}
+
+// ReadDatasetChanges 读取持久化的变更日志（行条目与完成标记条目）：from_head 取基线位点，否则从游标之后按序读，wait_ms 见 pebble.Store.ReadDatasetChanges。
+// 游标的 store_id 对不上、早于日志保留起点或比头部还新时响应里 gap 为真，调用方重建基线。
+func (s *Service) ReadDatasetChanges(ctx context.Context, req *pb.ReadDatasetChangesReq) (*pb.ReadDatasetChangesRsp, error) {
+	if req == nil || req.GetSpaceId() == "" || req.GetDatasetId() == "" {
+		return &pb.ReadDatasetChangesRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("space_id and dataset_id are required"))}, nil
+	}
+	if !req.GetFromHead() && req.GetCursor() == nil {
+		return &pb.ReadDatasetChangesRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("cursor is required unless from_head is set"))}, nil
+	}
+	if _, err := activeDataset(s.datasets.Snapshot(), req.GetSpaceId(), req.GetDatasetId()); err != nil {
+		return &pb.ReadDatasetChangesRsp{RetInfo: retinfo.FromError(err)}, nil
+	}
+	rsp, err := s.store.ReadDatasetChanges(ctx, req)
+	if err != nil {
+		return &pb.ReadDatasetChangesRsp{RetInfo: retinfo.FromError(err)}, nil
+	}
+	rsp.RetInfo = retinfo.Success("success")
+	return rsp, nil
+}
+
+// validateTimeSeriesRead 是所有调用方共用的请求校验（不依赖元数据快照）。
+func validateTimeSeriesRead(req *pb.ReadTimeSeriesRowsReq) error {
+	if req.GetSpaceId() == "" || req.GetDatasetId() == "" {
+		return errors.New("space_id and dataset_id are required")
+	}
+	if len(req.GetColumnNames()) == 0 {
+		return errors.New("column_names are required")
+	}
+	if req.GetPage().GetPage() != 0 {
+		return errors.New("page numbers are not supported; use page.cursor")
+	}
+	if err := validateSelectors(req.GetSelectors(), maxReadSelectors, false); err != nil {
+		return err
+	}
+	latest := req.GetLatestPerSeries()
+	if (latest > 0) == (req.GetTimeRange() != nil) {
+		return errors.New("provide exactly one of time_range or latest_per_series")
+	}
+	size := req.GetPage().GetSize()
+	if latest > 0 {
+		if latest > maxLatestPerSeries {
+			return fmt.Errorf("latest_per_series must be between 1 and %d", maxLatestPerSeries)
+		}
+		if size > maxLatestPageSize {
+			return fmt.Errorf("page.size must be at most %d for latest_per_series reads", maxLatestPageSize)
+		}
+		return nil
+	}
+	if size > maxRangePageSize {
+		return fmt.Errorf("page.size must be between 1 and %d for range reads", maxRangePageSize)
+	}
+	_, _, err := parseRequiredRange(req.GetTimeRange())
+	return err
+}
+
+func validateSelectors(selectors []*pb.TimeSeriesSelector, limit int, required bool) error {
+	if required && len(selectors) == 0 {
+		return errors.New("selectors are required")
+	}
+	if len(selectors) > limit {
+		return fmt.Errorf("selectors exceed the limit of %d", limit)
+	}
+	for _, selector := range selectors {
+		if selector == nil || selector.GetSubjectId() == "" || selector.GetFrequency() == "" {
+			return errors.New("selector subject_id and freq are required")
+		}
+	}
+	return nil
+}
+
+func validateSelectorFreqs(selectors []*pb.TimeSeriesSelector, freq string) error {
+	if freq == "" {
+		return nil
+	}
+	for _, selector := range selectors {
+		if selector.GetFrequency() != freq {
+			return fmt.Errorf("selector frequency %q does not match the dataset frequency %q", selector.GetFrequency(), freq)
+		}
+	}
+	return nil
+}
+
+func parseRequiredRange(tr *pb.TimeRange) (time.Time, time.Time, error) {
+	start, err := time.Parse(time.RFC3339Nano, tr.GetStartTime())
+	if err != nil {
+		return start, start, errors.New("time_range.start_time must be RFC3339")
+	}
+	end, err := time.Parse(time.RFC3339Nano, tr.GetEndTime())
+	if err != nil || !start.Before(end) {
+		return start, end, errors.New("time_range.end_time must be RFC3339 and after start_time")
+	}
+	return start, end, nil
+}

@@ -1,0 +1,267 @@
+package pebble
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+)
+
+func TestCleanupExpiredBucketsRemovesOnlyOldTimeSeries(t *testing.T) {
+	s, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old := "2026-07-18T00:00:00Z"
+	newer := "2026-07-19T00:00:00Z"
+	rows := []*pb.Row{
+		{Key: &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{SubjectId: "x", Frequency: "1d", DataTime: old}}}, Fields: []*pb.FieldValue{{FieldId: "f", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1}}}}},
+		{Key: &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{SubjectId: "x", Frequency: "1d", DataTime: old, SeriesTag: "venue:okx"}}}, Fields: []*pb.FieldValue{{FieldId: "f", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1}}}}},
+		{Key: &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{SubjectId: "x", Frequency: "1d", DataTime: newer}}}, Fields: []*pb.FieldValue{{FieldId: "f", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1}}}}},
+	}
+	if err := upsertTestRows(s, context.Background(), rows); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := s.CleanupExpiredBuckets(context.Background(), "s", "d", time.Date(2026, 7, 19, 0, 0, 0, 0, time.UTC))
+	if err != nil || deleted == 0 {
+		t.Fatalf("cleanup deleted_ranges=%d err=%v", deleted, err)
+	}
+	removed, err := s.ReadRows(context.Background(), []*pb.RowKey{rows[0].GetKey(), rows[1].GetKey()}, []string{"f"})
+	if err != nil || len(removed) != 0 {
+		t.Fatalf("old bucket series were not removed: rows=%v err=%v", removed, err)
+	}
+	remaining, err := s.ReadRows(context.Background(), []*pb.RowKey{rows[2].GetKey()}, []string{"f"})
+	if err != nil || len(remaining) != 1 || len(remaining[0].GetFields()) != 1 {
+		t.Fatalf("newer bucket was removed: rows=%v err=%v", remaining, err)
+	}
+}
+
+// 过期清理不产生完成标记，也就不会有事件发出去。
+func TestCleanupExpiredBucketsDoesNotCreateMarker(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	row := &pb.Row{
+		Key: &pb.RowKey{
+			SpaceId: "s", DatasetId: "d",
+			Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
+				SubjectId: "x", Frequency: "1d", DataTime: "2026-07-18T00:00:00Z",
+			}},
+		},
+		Fields: []*pb.FieldValue{{FieldId: "close", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1}}}},
+	}
+	if err := upsertTestRows(store, ctx, []*pb.Row{row}); err != nil {
+		t.Fatal(err)
+	}
+	before := listMarkerChanges(t, store)
+	if len(before) != 0 {
+		t.Fatalf("清理前的完成标记 = %v", before)
+	}
+
+	deleted, err := store.CleanupExpiredBuckets(ctx, "s", "d", time.Date(2026, 7, 19, 0, 0, 0, 0, time.UTC))
+	if err != nil || deleted == 0 {
+		t.Fatalf("cleanup deleted_ranges=%d err=%v", deleted, err)
+	}
+	if after := listMarkerChanges(t, store); len(after) != len(before) {
+		t.Fatalf("清理后完成标记条数变了: before=%d after=%d", len(before), len(after))
+	}
+}
+
+func TestCleanupExpiredBucketsIsolatedBySpace(t *testing.T) {
+	s, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	row := func(space string) *pb.Row {
+		return &pb.Row{
+			Key:    &pb.RowKey{SpaceId: space, DatasetId: "shared", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{SubjectId: "x", Frequency: "1d", DataTime: "2026-07-18T00:00:00Z"}}},
+			Fields: []*pb.FieldValue{{FieldId: "f", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: space}}}},
+		}
+	}
+	if err := upsertTestRows(s, context.Background(), []*pb.Row{row("a"), row("b")}); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := s.CleanupExpiredBuckets(context.Background(), "a", "shared", time.Date(2026, 7, 19, 0, 0, 0, 0, time.UTC))
+	if err != nil || deleted == 0 {
+		t.Fatalf("cleanup deleted_ranges=%d err=%v", deleted, err)
+	}
+	rows, err := s.ReadRows(context.Background(), []*pb.RowKey{row("b").GetKey()}, []string{"f"})
+	if err != nil || len(rows) != 1 || len(rows[0].GetFields()) != 1 {
+		t.Fatalf("space b row removed: rows=%v err=%v", rows, err)
+	}
+}
+
+func TestUpsertFieldsUpsertsIndependentlyAndReadsOnlyRequestedFields(t *testing.T) {
+	store, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	key := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{SubjectId: "x", Frequency: "1m", DataTime: "2026-07-19T10:00:00Z"}}}
+	row := &pb.Row{Key: key, Fields: []*pb.FieldValue{{FieldId: "close", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1}}}}}
+	if err := upsertTestRows(store, context.Background(), []*pb.Row{row}); err != nil {
+		t.Fatal(err)
+	}
+	row = &pb.Row{Key: key, Fields: []*pb.FieldValue{{FieldId: "volume", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 10}}}}}
+	if err := upsertTestRows(store, context.Background(), []*pb.Row{row}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close", "volume", "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || len(rows[0].GetFields()) != 2 {
+		t.Fatalf("rows=%v", rows)
+	}
+	row = &pb.Row{Key: key, Fields: []*pb.FieldValue{{FieldId: "close", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 2}}}}}
+	if err := upsertTestRows(store, context.Background(), []*pb.Row{row}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close"})
+	if err != nil || len(rows) != 1 || rows[0].GetFields()[0].GetValue().GetDoubleValue() != 2 {
+		t.Fatalf("updated rows=%v err=%v", rows, err)
+	}
+}
+
+func TestUpsertFieldsExplicitNullReplacesStoredValue(t *testing.T) {
+	store, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	key := &pb.RowKey{
+		SpaceId: "s", DatasetId: "d",
+		Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
+			SubjectId: "x", Frequency: "1m", DataTime: "2026-07-19T10:00:00Z",
+		}},
+	}
+	write := func(value *pb.TypedValue) {
+		t.Helper()
+		if err := upsertTestRows(store, context.Background(), []*pb.Row{{
+			Key: key, Fields: []*pb.FieldValue{{FieldId: "close", Value: value}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(&pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1}})
+	write(&pb.TypedValue{Value: &pb.TypedValue_NullValue{NullValue: pb.NullValue_NULL_VALUE_NULL}})
+
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || len(rows[0].GetFields()) != 1 {
+		t.Fatalf("rows=%v", rows)
+	}
+	if got := rows[0].GetFields()[0].GetValue().GetNullValue(); got != pb.NullValue_NULL_VALUE_NULL {
+		t.Fatalf("null marker = %s; rows=%v", got, rows)
+	}
+}
+
+func TestSeriesTagsKeepSameTimestampRowsDistinct(t *testing.T) {
+	store, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	key := func(tag string) *pb.RowKey {
+		return &pb.RowKey{
+			SpaceId:   "crypto",
+			DatasetId: "prices",
+			Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
+				SubjectId: "BTC-USDT",
+				Frequency: "1m",
+				DataTime:  "2026-07-26T01:02:00Z",
+				SeriesTag: tag,
+			}},
+		}
+	}
+	rows := []*pb.Row{
+		{Key: key(""), Fields: []*pb.FieldValue{{FieldId: "venue", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "default"}}}}},
+		{Key: key("venue:binance"), Fields: []*pb.FieldValue{{FieldId: "venue", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "binance"}}}}},
+		{Key: key("venue:okx"), Fields: []*pb.FieldValue{{FieldId: "venue", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "okx"}}}}},
+	}
+	if err := upsertTestRows(store, context.Background(), rows); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ReadRows(context.Background(), []*pb.RowKey{key(""), key("venue:binance"), key("venue:okx")}, []string{"venue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 ||
+		got[0].GetFields()[0].GetValue().GetStringValue() != "default" ||
+		got[1].GetFields()[0].GetValue().GetStringValue() != "binance" ||
+		got[2].GetFields()[0].GetValue().GetStringValue() != "okx" {
+		t.Fatalf("series-tagged rows collided: %v", got)
+	}
+}
+
+func TestSeriesTagSymbolsRoundTripWithoutRewriting(t *testing.T) {
+	store, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	for _, tag := range []string{"市场:现货", "venue/binance@spot+v2"} {
+		key := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
+			SubjectId: "BTC-USDT", Frequency: "1m", DataTime: "2026-07-26T01:02:00Z", SeriesTag: tag,
+		}}}
+		if err := upsertTestRows(store, context.Background(), []*pb.Row{{
+			Key: key, Fields: []*pb.FieldValue{{FieldId: "tag", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: tag}}}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"tag"})
+		if err != nil || len(got) != 1 || got[0].GetKey().GetTimeSeries().GetSeriesTag() != tag ||
+			got[0].GetFields()[0].GetValue().GetStringValue() != tag {
+			t.Fatalf("tag %q round trip: rows=%v err=%v", tag, got, err)
+		}
+	}
+}
+
+func TestReadRowsReturnsOnlyExistingRowsEvenWithoutRequestedField(t *testing.T) {
+	store, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	present := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_Record{Record: &pb.RecordRowKey{RecordId: "present", Version: "1"}}}
+	missing := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_Record{Record: &pb.RecordRowKey{RecordId: "missing", Version: "1"}}}
+	if err := upsertTestRows(store, context.Background(), []*pb.Row{{Key: present, Fields: []*pb.FieldValue{{FieldId: "stored", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "v"}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{present, missing}, []string{"not_stored"})
+	if err != nil || len(rows) != 1 || rows[0].GetKey().GetRecord().GetRecordId() != "present" || len(rows[0].GetFields()) != 0 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+}
+
+func TestRecordEmptyVersionResolvesCharacterMaximum(t *testing.T) {
+	store, err := Open(Options{Path: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, version := range []string{"1", "2", "10"} {
+		key := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_Record{Record: &pb.RecordRowKey{RecordId: "r", Version: version}}}
+		row := &pb.Row{Key: key, Fields: []*pb.FieldValue{{FieldId: "value", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: version}}}}}
+		if err := upsertTestRows(store, context.Background(), []*pb.Row{row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_Record{Record: &pb.RecordRowKey{RecordId: "r"}}}
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"value"})
+	if err != nil || len(rows) != 1 || rows[0].GetKey().GetRecord().GetVersion() != "2" {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+}

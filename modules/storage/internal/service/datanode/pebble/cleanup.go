@@ -1,0 +1,282 @@
+package pebble
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	cpebble "github.com/cockroachdb/pebble"
+	"trpc.group/trpc-go/trpc-go/log"
+)
+
+// CleanupExpiredBuckets 删除一个数据集早于 beforeBucket 的时序行、历史行索引、周期账本与完成标记，返回删除的键范围数。
+// 记录型行的版本不在这里删除。
+func (s *Store) CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID string, beforeBucket time.Time) (uint64, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("pebble store is closed")
+	}
+	if spaceID == "" || datasetID == "" {
+		return 0, invalid("space_id and dataset_id are required")
+	}
+	if beforeBucket.IsZero() {
+		return 0, invalid("before bucket is required")
+	}
+	s.datasetWriteMu.Lock()
+	lockedAt := time.Now()
+	defer func() {
+		held := time.Since(lockedAt)
+		s.datasetWriteMu.Unlock()
+		log.Infof("storage pebble 清理过期桶持锁结束 space=%s dataset=%s 持锁=%s", spaceID, datasetID, held.Round(time.Millisecond))
+	}()
+	before := beforeBucket.UTC().Format(canonicalTimeLayout)
+	batch := s.db.NewBatch()
+	defer batch.Close()
+	ranges := make([][2][]byte, 0, 3)
+	// 字段键以天桶开头，一段区间就能删掉全部过期的桶，不用读键。
+	fieldPrefix := []byte{fieldNamespace, timeSeriesKind}
+	fieldPrefix = appendRawPart(fieldPrefix, []byte(spaceID))
+	fieldPrefix = appendRawPart(fieldPrefix, []byte(datasetID))
+	fieldUpper := appendPart(append([]byte(nil), fieldPrefix...), before)
+	if err := batch.DeleteRange(fieldPrefix, fieldUpper, s.writeOptions); err != nil {
+		return 0, err
+	}
+	ranges = append(ranges, [2][]byte{fieldPrefix, fieldUpper})
+	// History markers are ordered by logical data time, so they can be
+	// removed with one bounded range instead of scanning every field key.
+	historyPrefix := []byte{historyNamespace, timeSeriesKind}
+	historyPrefix = appendRawPart(historyPrefix, []byte(spaceID))
+	historyPrefix = appendRawPart(historyPrefix, []byte(datasetID))
+	historyUpper := appendPart(append([]byte(nil), historyPrefix...), before)
+	if !bytes.Equal(historyPrefix, historyUpper) {
+		if err := batch.DeleteRange(historyPrefix, historyUpper, s.writeOptions); err != nil {
+			return 0, err
+		}
+		ranges = append(ranges, [2][]byte{historyPrefix, historyUpper})
+	}
+	// The subject-first index has tag before data_time, so one dataset-wide
+	// DeleteRange cannot express the TTL boundary. Walk one key per
+	// (subject,freq,tag) group and seek directly to the next tag prefix. The
+	// first key in a group is its oldest row, so this avoids rescanning every
+	// marker on every hourly cleanup tick.
+	seriesDatasetPrefix := []byte{seriesHistoryNamespace, timeSeriesKind}
+	seriesDatasetPrefix = appendRawPart(seriesDatasetPrefix, []byte(spaceID))
+	seriesDatasetPrefix = appendRawPart(seriesDatasetPrefix, []byte(datasetID))
+	iter, err := s.db.NewIter(&cpebble.IterOptions{LowerBound: seriesDatasetPrefix, UpperBound: nextPrefix(seriesDatasetPrefix)})
+	if err != nil {
+		return 0, err
+	}
+	for valid := iter.First(); valid; {
+		if err := ctx.Err(); err != nil {
+			_ = iter.Close()
+			return 0, err
+		}
+		key, ok := parseSeriesHistoryKey(iter.Key())
+		if !ok || key.GetTimeSeries() == nil {
+			valid = iter.Next()
+			continue
+		}
+		series := key.GetTimeSeries()
+		tagPrefix := seriesHistoryPrefix(spaceID, datasetID, seriesSelector{
+			subject: series.GetSubjectId(),
+			freq:    series.GetFrequency(),
+			tag:     series.GetSeriesTag(),
+			hasTag:  true,
+		})
+		nextTagPrefix := nextPrefix(tagPrefix)
+		// Keys inside a tag prefix are ordered by canonical data_time. A
+		// malformed timestamp is left untouched rather than causing a broad
+		// delete; the next cleanup can retry after repair.
+		if _, parseErr := time.Parse(canonicalTimeLayout, series.GetDataTime()); parseErr == nil && series.GetDataTime() < before {
+			upper := appendPart(append([]byte(nil), tagPrefix...), before)
+			if err := batch.DeleteRange(tagPrefix, upper, s.writeOptions); err != nil {
+				_ = iter.Close()
+				return 0, err
+			}
+			ranges = append(ranges, [2][]byte{tagPrefix, upper})
+		}
+		if nextTagPrefix == nil {
+			break
+		}
+		valid = iter.SeekGE(nextTagPrefix)
+	}
+	iterErr := iter.Error()
+	_ = iter.Close()
+	if iterErr != nil {
+		return 0, iterErr
+	}
+	// 周期账本与完成标记用同一个截止时间：周期早于截止时间的一并删除。
+	for _, prefix := range []string{periodDatasetPrefix(spaceID, datasetID), markerDatasetPrefix(spaceID, datasetID)} {
+		periodRanges, err := s.stageDeleteBeforePeriod(batch, prefix, beforeBucket.UTC().Unix())
+		if err != nil {
+			return 0, err
+		}
+		ranges = append(ranges, periodRanges...)
+	}
+	if err := s.stageTrimSeriesSnapshots(batch, spaceID, datasetID, beforeBucket.UTC().Unix()); err != nil {
+		return 0, err
+	}
+	if err := batch.Commit(s.writeOptions); err != nil {
+		return 0, err
+	}
+	// 不在这里手动压缩，删掉的范围由引擎的自动压缩回收（整文件被覆盖时只删文件）。
+	// 2026-11-30 每小时清理后对约 50 段范围各起一个手动压缩，手动压缩优先占满压缩并发，自动压缩被挤住，
+	// 大量写入（因子追赶）期间 L0 堆到上限停写约 1 分钟：采集那一分钟的 K 线过截止被拒，因子补算写超时从头重来。
+	return uint64(len(ranges)), nil
+}
+
+// stageTrimSeriesSnapshots 删掉只覆盖截止时间之前周期的生效条目，以及不再被剩余条目引用的快照。
+// 生效条目覆盖从它的起点到下一条起点之前的周期：下一条起点不晚于 before 时，它覆盖的周期都随账本一起删了。
+// 每个频率的最后一条总是保留。调用方持有 datasetWriteMu 的写锁，登记快照与按快照建周期不会穿插。
+func (s *Store) stageTrimSeriesSnapshots(batch *cpebble.Batch, spaceID, datasetID string, before int64) error {
+	return s.eachFrequencyPrefix(seriesEffectivePrefix+datasetScope(spaceID, datasetID), func(effectivePrefix string) error {
+		type effective struct {
+			key  []byte
+			from int64
+			hash string
+		}
+		iter, err := s.db.NewIter(&cpebble.IterOptions{LowerBound: []byte(effectivePrefix), UpperBound: prefixUpperBound(effectivePrefix)})
+		if err != nil {
+			return err
+		}
+		var entries []effective
+		for valid := iter.First(); valid; valid = iter.Next() {
+			from, err := strconv.ParseInt(strings.TrimPrefix(string(iter.Key()), effectivePrefix), 10, 64)
+			if err != nil {
+				_ = iter.Close()
+				return fmt.Errorf("解析生效条目 %q：%w", iter.Key(), err)
+			}
+			entries = append(entries, effective{key: append([]byte(nil), iter.Key()...), from: from, hash: string(iter.Value())})
+		}
+		if err := errors.Join(iter.Error(), iter.Close()); err != nil {
+			return err
+		}
+		expired := 0
+		for expired+1 < len(entries) && entries[expired+1].from <= before {
+			expired++
+		}
+		if expired == 0 {
+			return nil
+		}
+		referenced := make(map[string]struct{}, len(entries)-expired)
+		for _, entry := range entries[expired:] {
+			referenced[entry.hash] = struct{}{}
+		}
+		// 快照与生效条目在同一个（空间, 数据集, 频率）范围下，只是前缀不同。
+		snapshotPrefix := seriesSnapshotPrefix + strings.TrimPrefix(effectivePrefix, seriesEffectivePrefix)
+		for _, entry := range entries[:expired] {
+			if err := batch.Delete(entry.key, s.writeOptions); err != nil {
+				return err
+			}
+			if _, ok := referenced[entry.hash]; ok {
+				continue
+			}
+			// 同一个快照可能被多条过期条目引用，删一次后记为已处理。
+			referenced[entry.hash] = struct{}{}
+			if err := batch.Delete([]byte(snapshotPrefix+entry.hash), s.writeOptions); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// DeleteDatasetRows physically removes every row and materialized history
+// index belonging to one Dataset. Metadata deletion alone is insufficient:
+// Pebble keys are intentionally independent from the metadata SQLite store.
+func (s *Store) DeleteDatasetRows(ctx context.Context, spaceID, datasetID string) (uint64, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("pebble store is closed")
+	}
+	if strings.TrimSpace(spaceID) == "" || strings.TrimSpace(datasetID) == "" {
+		return 0, invalid("space_id and dataset_id are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	// Stop all writes while the dataset ranges are
+	// removed. Otherwise a concurrent write could repopulate the result after
+	// the metadata object has been deleted.
+	s.datasetWriteMu.Lock()
+	defer s.datasetWriteMu.Unlock()
+	s.periodMu.Lock()
+	defer s.periodMu.Unlock()
+	s.changeMu.Lock()
+	defer s.changeMu.Unlock()
+	// 取得全部锁后再确认请求仍然有效：等待期间到期的删除不能继续物理清理
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	batch := s.db.NewBatch()
+	defer batch.Close()
+	ranges := make([][2][]byte, 0, 8)
+	for _, rowKind := range []byte{timeSeriesKind, recordKind} {
+		prefix := []byte{fieldNamespace, rowKind}
+		prefix = appendRawPart(prefix, []byte(spaceID))
+		prefix = appendRawPart(prefix, []byte(datasetID))
+		upper := nextPrefix(prefix)
+		if err := batch.DeleteRange(prefix, upper, s.writeOptions); err != nil {
+			return 0, err
+		}
+		ranges = append(ranges, [2][]byte{prefix, upper})
+	}
+	for _, namespace := range []byte{historyNamespace, seriesHistoryNamespace} {
+		prefix := []byte{namespace, timeSeriesKind}
+		prefix = appendRawPart(prefix, []byte(spaceID))
+		prefix = appendRawPart(prefix, []byte(datasetID))
+		upper := nextPrefix(prefix)
+		if err := batch.DeleteRange(prefix, upper, s.writeOptions); err != nil {
+			return 0, err
+		}
+		ranges = append(ranges, [2][]byte{prefix, upper})
+	}
+	// 周期账本、完成标记、序列快照与生效表按数据集前缀整段删除，重建同名数据集后从头登记快照。
+	// 变更日志里这个数据集还没转发的完成标记条目不用删：转发前会确认标记本体还在，见 MarkerPublishable。
+	for _, prefix := range []string{
+		periodDatasetPrefix(spaceID, datasetID), markerDatasetPrefix(spaceID, datasetID),
+		seriesSnapshotPrefix + datasetScope(spaceID, datasetID), seriesEffectivePrefix + datasetScope(spaceID, datasetID),
+	} {
+		lower, upper := []byte(prefix), nextPrefix([]byte(prefix))
+		if err := batch.DeleteRange(lower, upper, s.writeOptions); err != nil {
+			return 0, err
+		}
+		ranges = append(ranges, [2][]byte{lower, upper})
+	}
+	// 提交前最后一次检查：批次尚未落盘时取消仍可完整放弃
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if err := batch.Commit(s.writeOptions); err != nil {
+		return 0, err
+	}
+	for _, bounds := range ranges {
+		s.compactAsync(bounds[0], bounds[1])
+	}
+	return uint64(len(ranges)), nil
+}
+
+// requireDataset 在持有数据集读锁时确认数据集仍在元数据里。删除先删元数据、再在写锁里删行，
+// 所以拿到读锁之后这里还查得到的写入一定早于删行，写入的行会被一并删掉。
+func (s *Store) requireDataset(spaceID, datasetID string) error {
+	if s.datasetExists != nil && !s.datasetExists(spaceID, datasetID) {
+		return ErrDatasetDeleted
+	}
+	return nil
+}
+
+func decodePhysicalParts(data []byte) ([]string, bool) {
+	parts := make([]string, 0, 8)
+	for len(data) > 0 {
+		part, rest, err := decodePart(data)
+		if err != nil {
+			return nil, false
+		}
+		parts = append(parts, part)
+		data = rest
+	}
+	return parts, len(parts) > 0
+}

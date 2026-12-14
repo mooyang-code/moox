@@ -1,0 +1,129 @@
+syntax = "proto3";
+
+package trpc.moox.storage;
+
+option go_package = "github.com/mooyang-code/moox/modules/storage/proto/storagegen;storagepb";
+
+import "moox_common.proto";
+import "common.proto";
+import "rows.proto";
+import "dataset_markers.proto";
+
+message DatasetPeriodExpectation {
+  string space_id = 1;
+  string dataset_id = 2;
+  string frequency = 3;
+  int64 period_time = 4;
+  string series_hash = 5;
+  uint32 expected_count = 6;
+}
+
+// SeriesSnapshotEntry 是快照中一条序列的身份（标的加 series_tag），Storage 用它重算 series_hash。
+message SeriesSnapshotEntry {
+  string subject_id = 1;
+  string series_tag = 2;
+}
+
+message TimeSeriesBatchRow {
+  uint32 series_index = 1;
+  Row row = 2;
+}
+
+// RowsCursor 是 ReadTimeSeriesRows 游标的内容，只在服务端编码与解码，不出现在公开请求中。
+message RowsCursor {
+  // 区间读取：最后一行的键。
+  TimeSeriesRowKey last = 1;
+  // 最近 N 根：当前序列（subject_id、frequency、series_tag）、续读位置（该序列已返回的最早一根的 data_time）及该序列已返回的根数。
+  string subject_id = 2;
+  string frequency = 3;
+  string series_tag = 4;
+  string resume_before = 5;
+  uint32 returned = 6;
+}
+
+
+message PrimaryRegisterSeriesSnapshotReq {
+  string space_id = 2;
+  string dataset_id = 3;
+  string frequency = 4;
+  repeated SeriesSnapshotEntry series = 5;
+  int64 effective_from = 6;
+}
+
+message PrimaryRegisterSeriesSnapshotRsp {
+  common.RetInfo ret_info = 1;
+  string series_hash = 2;
+  uint32 expected_count = 3;
+  bool already_registered = 4;
+}
+
+message PrimaryCommitTimeSeriesBatchReq {
+  DatasetPeriodExpectation expectation = 2;
+  repeated TimeSeriesBatchRow items = 3;
+}
+
+message PrimaryCommitTimeSeriesBatchRsp {
+  common.RetInfo ret_info = 1;
+  string period_status = 3;
+  repeated uint32 accepted_series_indexes = 4;
+}
+
+// PrimaryUpsertFieldsReq 写入一个数据集的行：每行的数据集必须与 space_id、dataset_id 一致；一次写入在变更日志里记一条行条目。
+message PrimaryUpsertFieldsReq {
+  string space_id = 2;
+  string dataset_id = 3;
+  repeated Row rows = 4;
+}
+
+message PrimaryUpsertFieldsRsp {
+  common.RetInfo ret_info = 1;
+  repeated RowKey keys = 2;
+}
+
+// PrimaryReadRowsReq 按精确键读取，是唯一的精确读取入口。keys 最多 1 万个。
+message PrimaryReadRowsReq {
+  repeated RowKey keys = 2;
+  repeated string column_names = 3;
+}
+
+// PrimaryReadRowsRsp 只返回存在的行（有任意字段）：存在但请求的列都没有值时返回只有键的行，
+// 不存在的键不返回；顺序与请求一致，调用方按键匹配。
+message PrimaryReadRowsRsp {
+  common.RetInfo ret_info = 1;
+  repeated Row rows = 2;
+}
+
+message ReportDatasetPeriodCompletedReq {
+  string space_id = 2;
+  DatasetPeriodCompletedMarker marker = 3;
+}
+message ReportDatasetPeriodCompletedRsp {
+  common.RetInfo ret_info = 1;
+  string event_id = 2;
+}
+message GetDatasetPeriodCompletedReq {
+  string space_id = 2;
+  string dataset_id = 3;
+  string cause_event_id = 4;
+  int64 period_time = 5;
+}
+message GetDatasetPeriodCompletedRsp {
+  common.RetInfo ret_info = 1;
+  bool found = 2;
+  string event_id = 3;
+  DatasetPeriodCompletedMarker marker = 4;
+}
+// PrimaryStore 是带元数据校验的读写入口，直接读写同进程的 Pebble 存储。
+service PrimaryStore {
+  // UpsertFields 按字段增量写入：请求里没有的字段保持不变。
+  rpc UpsertFields(PrimaryUpsertFieldsReq) returns (PrimaryUpsertFieldsRsp);
+  rpc RegisterSeriesSnapshot(PrimaryRegisterSeriesSnapshotReq) returns (PrimaryRegisterSeriesSnapshotRsp);
+  rpc CommitTimeSeriesBatch(PrimaryCommitTimeSeriesBatchReq) returns (PrimaryCommitTimeSeriesBatchRsp);
+  rpc ReadRows(PrimaryReadRowsReq) returns (PrimaryReadRowsRsp);
+  rpc ReadTimeSeriesRows(ReadTimeSeriesRowsReq) returns (ReadTimeSeriesRowsRsp);
+  rpc CountTimeSeriesRows(CountTimeSeriesRowsReq) returns (CountTimeSeriesRowsRsp);
+  // ReadDatasetChanges 按序读取持久化的变更日志（行写入与完成标记）：因子机的本地副本据此同步修正，View 据此跟随写入。
+  rpc ReadDatasetChanges(ReadDatasetChangesReq) returns (ReadDatasetChangesRsp);
+  rpc ReportDatasetPeriodCompleted(ReportDatasetPeriodCompletedReq) returns (ReportDatasetPeriodCompletedRsp);
+  rpc GetDatasetPeriodCompleted(GetDatasetPeriodCompletedReq) returns (GetDatasetPeriodCompletedRsp);
+}

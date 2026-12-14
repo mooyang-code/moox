@@ -1,0 +1,20 @@
+# MooX EventBus 只负责单机 NATS JetStream 运行时；Stream 由 packages/events 的拓扑声明推出，不在这里配置。
+broker:
+  host: 127.0.0.1
+  port: 4222
+  client_advertise: ""
+  server_name: eventbus-dev-1
+  store_dir: ./data/eventbus/jetstream
+  startup_timeout: 10s
+  max_payload_bytes: 8388608
+  auth:
+    enabled: false
+    users_file: ""
+  tls:
+    enabled: false
+    cert_file: ""
+    key_file: ""
+    ca_file: ""
+
+internal_client:
+  credential_file: ""

@@ -1,0 +1,62 @@
+global:
+  namespace: Development
+  env_name: test
+
+server:
+  filter:
+    - recovery
+    - tracectx
+    - validation
+    - prometheus
+  # History backfill requests are key-only and bounded by the configured
+  # lookback, but a cold history index can take several minutes. The view
+  # client applies its own 5-minute timeout for this path.
+  timeout: 300000
+  service:
+    - name: trpc.moox.storage.Health
+      ip: 127.0.0.1
+      port: 20210
+      network: tcp
+      protocol: http_no_protocol
+      timeout: 3000
+    - name: trpc.moox.storage.PrimaryStore.trpc
+      ip: 127.0.0.1
+      port: 20102
+      network: tcp
+      protocol: trpc
+      transport: go-net
+    - name: trpc.moox.storage.Metadata.trpc
+      ip: 127.0.0.1
+      port: 20100
+      network: tcp
+      protocol: trpc
+      transport: go-net
+    - name: trpc.moox.storage.primary.metrics.timer
+      port: 20303
+      network: "*/30 * * * * *"
+      protocol: timer
+      timeout: 60000
+plugins:
+  metrics:
+    prometheus:
+      ip: 127.0.0.1
+      port: 12960
+      path: /metrics
+      enablepush: false
+  auth:
+    validation:
+      enable_error_log: false
+      server_validate_err_code: 100101
+      client_validate_err_code: 100102
+  log:
+    default:
+      - writer: file
+        level: info
+        writer_config:
+          log_path: ./logs
+          filename: trpc.log
+          roll_type: size
+          max_age: 3
+          max_size: 50
+          max_backups: 10
+          compress: false
