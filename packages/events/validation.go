@@ -1,0 +1,251 @@
+package events
+
+import (
+	"fmt"
+	"math/big"
+	"regexp"
+	"strings"
+
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"google.golang.org/protobuf/proto"
+)
+
+type EventValidator func(*eventpb.EventMessage, proto.Message) error
+
+func validateDatasetPeriodCompleted(message *eventpb.EventMessage, value proto.Message) error {
+	payload, ok := value.(*eventpb.DatasetPeriodCompleted)
+	if !ok {
+		return fmt.Errorf("dataset period completed payload has type %T", value)
+	}
+	const label = "dataset period completed"
+	if err := validateStoragePeriod(message, payload.GetDatasetId(), payload.GetFrequency(), payload.GetPeriodTime(), payload.GetStatus(), payload.GetCompletedAt(), label); err != nil {
+		return err
+	}
+	switch payload.GetSource() {
+	case "ledger":
+		if !validRequiredToken(payload.GetSnapshotRef()) {
+			return fmt.Errorf("%s snapshot_ref is required for source ledger", label)
+		}
+	case "producer":
+		if !validRequiredToken(payload.GetCauseEventId()) {
+			return fmt.Errorf("%s cause_event_id is required for source producer", label)
+		}
+	default:
+		return fmt.Errorf("%s source %q is invalid", label, payload.GetSource())
+	}
+	subjects, err := validateUniqueTokens(payload.GetUniverseSubjectIds(), false, label+" universe_subject_ids")
+	if err != nil {
+		return err
+	}
+	failed, err := validateUniqueTokens(payload.GetFailedSubjects(), false, label+" failed_subjects")
+	if err != nil {
+		return err
+	}
+	for subject := range failed {
+		if _, ok := subjects[subject]; !ok {
+			return fmt.Errorf("%s failed_subject %q is not in universe_subject_ids", label, subject)
+		}
+	}
+	if payload.GetStatus() == "complete" && len(failed) != 0 {
+		return fmt.Errorf("%s complete status has failed_subjects", label)
+	}
+	// 明细对 Storage 是不透明字节：只要求有明细就有类型，不解析内容。
+	if (len(payload.GetDetail()) != 0) != (payload.GetDetailType() != "") || (payload.GetDetailType() != "" && !validRequiredToken(payload.GetDetailType())) {
+		return fmt.Errorf("%s detail and detail_type must be provided together", label)
+	}
+	return nil
+}
+
+func validateViewDataReady(message *eventpb.EventMessage, value proto.Message) error {
+	payload, ok := value.(*eventpb.ViewDataReady)
+	if !ok {
+		return fmt.Errorf("view data ready payload has type %T", value)
+	}
+	if err := validateStoragePeriod(message, payload.GetDatasetId(), payload.GetFrequency(), payload.GetPeriodTime(), payload.GetStatus(), payload.GetReadyAt(), "view data ready"); err != nil {
+		return err
+	}
+	if !validRequiredToken(payload.GetCompletionEventId()) {
+		return fmt.Errorf("view data ready completion_event_id is required")
+	}
+	if (len(payload.GetDetail()) != 0) != (payload.GetDetailType() != "") {
+		return fmt.Errorf("view data ready detail and detail_type must be provided together")
+	}
+	universe, err := validateUniqueTokens(payload.GetUniverseSubjectIds(), false, "view data ready universe_subject_ids")
+	if err != nil {
+		return err
+	}
+	// failed_subjects 原样取自周期完成事件：是全集的子集，complete 时为空；degraded 时可以为空（降级但说不出具体标的）。
+	failed, err := validateUniqueTokens(payload.GetFailedSubjects(), false, "view data ready failed_subjects")
+	if err != nil {
+		return err
+	}
+	if payload.GetStatus() == "complete" && len(failed) != 0 {
+		return fmt.Errorf("view data ready complete status has failed_subjects")
+	}
+	for subject := range failed {
+		if _, ok := universe[subject]; !ok {
+			return fmt.Errorf("view data ready failed_subject %q is not in universe_subject_ids", subject)
+		}
+	}
+	return nil
+}
+
+func validateCollectorKlineBackfilled(message *eventpb.EventMessage, value proto.Message) error {
+	payload, ok := value.(*eventpb.CollectorKlineBackfilled)
+	if !ok {
+		return fmt.Errorf("collector kline backfilled payload has type %T", value)
+	}
+	if !validRequiredToken(payload.GetDatasetId()) || message == nil || payload.GetDatasetId() != message.GetSubjectId() {
+		return fmt.Errorf("collector kline backfilled dataset_id does not match subject_id")
+	}
+	if !validRequiredToken(payload.GetFrequency()) {
+		return fmt.Errorf("collector kline backfilled frequency is required")
+	}
+	if len(payload.GetSubjectIds()) == 0 {
+		return fmt.Errorf("collector kline backfilled subject_ids are required")
+	}
+	for _, subject := range payload.GetSubjectIds() {
+		if !validRequiredToken(subject) {
+			return fmt.Errorf("collector kline backfilled subject_id %q is invalid", subject)
+		}
+	}
+	// start、end 是 Unix 秒（数据坐标），都要为正且 end 晚于 start。
+	if start, end := payload.GetStart(), payload.GetEnd(); start <= 0 || end <= start {
+		return fmt.Errorf("K 线补写事件的 start、end 必须是正的 Unix 秒且 end 晚于 start")
+	}
+	if payload.GetConfirmedAt() <= 0 {
+		return fmt.Errorf("K 线补写事件的 confirmed_at 必须是正的 Unix 毫秒")
+	}
+	for _, absent := range payload.GetAbsent() {
+		if !validRequiredToken(absent.GetSubjectId()) {
+			return fmt.Errorf("collector kline backfilled absent subject_id %q is invalid", absent.GetSubjectId())
+		}
+		if from, to := absent.GetStart(), absent.GetEnd(); from <= 0 || to <= from {
+			return fmt.Errorf("K 线补写事件 absent 的 start、end 必须是正的 Unix 秒且 end 晚于 start")
+		}
+	}
+	switch payload.GetOrigin() {
+	case "auto", "manual", "force", "resample", "seed", "catchup", "close_refetch", "funding_fix":
+		return nil
+	default:
+		return fmt.Errorf("collector kline backfilled origin %q is invalid", payload.GetOrigin())
+	}
+}
+
+// validateStoragePeriod 校验周期事件的公共部分；at 是事件里的时刻（Unix 毫秒），必须为正。
+func validateStoragePeriod(message *eventpb.EventMessage, routeID, frequency string, periodTime int64, status string, at int64, label string) error {
+	if !validRequiredToken(routeID) || message == nil || routeID != message.GetSubjectId() {
+		return fmt.Errorf("%s route identity does not match subject_id", label)
+	}
+	if !validRequiredToken(frequency) || periodTime <= 0 {
+		return fmt.Errorf("%s frequency and period_time are required", label)
+	}
+	if !validCompletionStatus(status) {
+		return fmt.Errorf("%s status %q is invalid", label, status)
+	}
+	if at <= 0 {
+		return fmt.Errorf("%s 的时刻必须是正的 Unix 毫秒", label)
+	}
+	return nil
+}
+
+func validateUniqueTokens(values []string, requireNonEmpty bool, label string) (map[string]struct{}, error) {
+	if requireNonEmpty && len(values) == 0 {
+		return nil, fmt.Errorf("%s are required", label)
+	}
+	seen := make(map[string]struct{}, len(values))
+	for i, value := range values {
+		if !validRequiredToken(value) {
+			return nil, fmt.Errorf("%s item %d is invalid", label, i)
+		}
+		if _, ok := seen[value]; ok {
+			return nil, fmt.Errorf("%s item %q is duplicated", label, value)
+		}
+		seen[value] = struct{}{}
+	}
+	return seen, nil
+}
+
+func validRequiredToken(value string) bool {
+	return strings.TrimSpace(value) != "" && strings.TrimSpace(value) == value
+}
+
+func validCompletionStatus(status string) bool {
+	return status == "complete" || status == "degraded"
+}
+
+const maxTargetWeightLength = 256
+const maxSingleTargetWeight = 10
+const maxGrossTargetWeight = 20
+
+var decimalTargetWeightPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
+
+func validateLogicalAccountTargetWeightRequested(message *eventpb.EventMessage, value proto.Message) error {
+	payload, ok := value.(*eventpb.LogicalAccountTargetWeightRequested)
+	if !ok {
+		return fmt.Errorf("trade target weight payload has type %T", value)
+	}
+	if strings.TrimSpace(payload.GetTargetId()) == "" || strings.TrimSpace(payload.GetLogicalAccountId()) == "" {
+		return fmt.Errorf("trade target weight identity is incomplete")
+	}
+	if strings.TrimSpace(payload.GetInstanceId()) == "" || strings.TrimSpace(payload.GetSessionId()) == "" || strings.TrimSpace(payload.GetStrategyId()) == "" {
+		return fmt.Errorf("trade target weight session identity is incomplete")
+	}
+	if payload.GetSessionStartedAt() <= 0 {
+		return fmt.Errorf("trade target weight session_started_at must be positive")
+	}
+	if payload.GetBarEndTime() <= 0 {
+		return fmt.Errorf("目标权重事件的 bar_end_time 必须是正的 Unix 毫秒")
+	}
+	if payload.GetValidUntil() <= payload.GetBarEndTime() {
+		return fmt.Errorf("目标权重事件的 valid_until 必须晚于 bar_end_time")
+	}
+	type instrumentKey struct{ instrumentID, marketType string }
+	seenInstruments := make(map[instrumentKey]struct{}, len(payload.GetTargets()))
+	gross := new(big.Rat)
+	for i, target := range payload.GetTargets() {
+		if target == nil {
+			return fmt.Errorf("trade target weight %d is nil", i)
+		}
+		instrumentID := target.GetInstrumentId()
+		if strings.TrimSpace(instrumentID) == "" || strings.TrimSpace(instrumentID) != instrumentID {
+			return fmt.Errorf("trade target weight %d instrument_id is empty", i)
+		}
+		marketType := target.GetMarketType()
+		if !validTargetMarketType(marketType) {
+			return fmt.Errorf("trade target weight %d market_type %q must be spot, swap or equity", i, marketType)
+		}
+		key := instrumentKey{instrumentID: instrumentID, marketType: marketType}
+		if _, exists := seenInstruments[key]; exists {
+			return fmt.Errorf("trade target weight instrument_id %q market_type %s is duplicated", instrumentID, marketType)
+		}
+		seenInstruments[key] = struct{}{}
+		targetWeight := target.GetTargetWeight()
+		if len(targetWeight) > maxTargetWeightLength || !decimalTargetWeightPattern.MatchString(targetWeight) {
+			return fmt.Errorf("trade target weight %d target_weight is not decimal", i)
+		}
+		if _, ok := new(big.Rat).SetString(targetWeight); !ok {
+			return fmt.Errorf("trade target weight %d target_weight is not decimal", i)
+		}
+		value, _ := new(big.Rat).SetString(targetWeight)
+		if new(big.Rat).Abs(value).Cmp(new(big.Rat).SetInt64(maxSingleTargetWeight)) > 0 {
+			return fmt.Errorf("trade target weight %d exceeds maximum single exposure", i)
+		}
+		gross.Add(gross, new(big.Rat).Abs(value))
+	}
+	if gross.Cmp(new(big.Rat).SetInt64(maxGrossTargetWeight)) > 0 {
+		return fmt.Errorf("trade target gross exposure exceeds maximum")
+	}
+	if payload.GetTargetId() != message.GetEventId() {
+		return fmt.Errorf("trade target weight target_id does not match event_id")
+	}
+	if payload.GetLogicalAccountId() != message.GetSubjectId() {
+		return fmt.Errorf("trade target weight logical_account_id does not match subject_id")
+	}
+	return nil
+}
+
+// validTargetMarketType 判断目标里的市场是否是 Trade 认识的三种市场之一。
+func validTargetMarketType(value string) bool {
+	return value == "spot" || value == "swap" || value == "equity"
+}

@@ -1,0 +1,1188 @@
+# 组件、公开 RPC 与调用权限、Doctor 的共同事实源；不包含地址或凭据。
+# 每个方法只写一遍：callers 是能调它的机器身份（组件 ID、identities 里的外部身份；host-gateway 指每台主机的网关），
+# 省略表示没有机器能调；operators 收窄人操作的 console 与 moox-cli，省略表示两者都能调，写 [] 表示都不能调。
+# space_policy 声明带 console_name 的控制台空间策略（global / space_optional / space_required），省略即 space_required。
+version: 2
+identities:
+  - id: scf-collector
+components:
+  - id: host-gateway
+    name: 主机网关
+    binary: moox-host-gateway
+    scope: host
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    tools: [moox-host-gateway-cli]
+    config_files:
+      - from: modules/hostgateway/config/trpc_go.yaml
+    after: [admin]
+    ports:
+      - 11002
+      - 11003
+      - 11004
+    health:
+      port: 11012
+    doctor:
+      transport: reporter
+      functional_observability: not_applicable
+  - id: host-agent
+    name: 主机采集器
+    binary: moox-host-agent
+    scope: host
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/hostagent/config/app.yaml
+      - from: modules/hostagent/config/trpc_go.yaml
+    after: [host-gateway]
+    health:
+      port: 11425
+    services:
+      - path: trpc.moox.hostagent.HostAgentMgr
+        port: 11426
+        timeout_ms: 30000
+        methods:
+          - name: GetStatus
+            read_only: true
+            operators: [moox-cli]
+          - name: RunOnce
+            operators: [moox-cli]
+    doctor:
+      transport: host_snapshot
+      functional_observability: not_applicable
+  - id: admin
+    name: 管理后台
+    binary: moox-admin
+    scope: control
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    tools: [moox-admin-cli]
+    config_files:
+      - from: modules/admin/config/app.yaml
+      - from: modules/admin/config/trpc_go.yaml
+    # 9527 是浏览器入口（HTTPS、静态页面与根证书下载），由 Admin 自己监听。
+    ports:
+      - 9527
+    health:
+      port: 11010
+    services:
+      - path: trpc.moox.infra.Auth
+        port: 0
+        console_name: auth
+        space_policy: global
+        methods:
+          - name: Login
+            operators: [console]
+          - name: Logout
+            operators: [console]
+          - name: GetUserInfo
+            read_only: true
+            operators: [console]
+      - path: trpc.moox.ops.Ssh
+        port: 0
+        console_name: ssh
+        space_policy: global
+        methods:
+          - name: CreateSession
+            operators: [console]
+          - name: DisconnectSession
+            operators: [console]
+          - name: ResizeWindow
+            operators: [console]
+          - name: SftpList
+            operators: [console]
+          - name: SftpMkdir
+            operators: [console]
+          - name: SftpDelete
+            operators: [console]
+      - path: trpc.moox.ops.SecretMgr
+        port: 11108
+        console_name: secret
+        space_policy: global
+        methods:
+          - name: ListSecrets
+            read_only: true
+          - name: GetSecret
+            read_only: true
+          # 只留给 moox-cli 在进程内读取明文（如 setup 命令）；业务组件各自走专用方法。
+          - name: GetSecretValue
+            read_only: true
+            operators: [moox-cli]
+          - name: CreateSecret
+            operators: [console]
+          - name: UpdateSecret
+            operators: [console]
+          - name: DeleteSecret
+            operators: [console]
+          - name: ToggleSecretStatus
+            operators: [console]
+          - name: ExportSecrets
+          - name: ImportSecrets
+          # Collector 按属性（类别 exchange、提供方相符、状态 active、extra_config 标记 readonly 且生产环境）读只读 Key 的公开标识：
+          # 用专用方法授权，Collector 拿不到 Trade 的交易密钥。
+          - name: GetReadonlyExchangeKey
+            read_only: true
+            callers: [collector]
+            operators: []
+          # Collector 调腾讯云只能读云账号密钥：SecretMgr 在服务端校验类别 cloud、厂商 tencent、状态 active，
+          # 不满足就拒绝，Collector 因此拿不到交易所等其他类别的密钥。
+          - name: GetCloudCredential
+            read_only: true
+            callers: [collector]
+            operators: []
+          # Trade 读交易所密钥的专用方法：SecretMgr 在服务端校验类别 exchange、状态 active，
+          # 不满足就拒绝，Trade 因此拿不到云账号等其他类别的密钥。
+          - name: GetExchangeCredential
+            read_only: true
+            callers: [trade]
+            operators: []
+          # 按固定 secret_id 只建不改地写入初始密钥（仅供 moox-cli setup init 写入默认云账号密钥）。
+          - name: EnsureInitialSecret
+            operators: [moox-cli]
+      - path: trpc.moox.ops.SysDeploy
+        port: 11109
+        console_name: sysdeploy
+        space_policy: global
+        methods:
+          # 只给管理台部署页与 moox-cli：组件目录编译在每个二进制里，组件自己读内嵌的那份。
+          - name: GetCatalog
+            read_only: true
+          - name: ListHosts
+            read_only: true
+            callers: [monitor]
+          - name: ListDeployments
+            read_only: true
+            callers: [monitor]
+          - name: GetHostRoutes
+            read_only: true
+          # 按 moox.toml 整份覆盖主机与部署的登记（setup deploy、setup install 部署每台主机前调用）。
+          - name: SyncTopology
+            operators: [moox-cli]
+      - path: trpc.moox.admin.GatewayControl
+        port: 11112
+        methods:
+          - name: PullSnapshot
+            callers: [host-gateway]
+            operators: []
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: eventbus
+    name: 消息总线
+    binary: moox-eventbus
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/eventbus/config/app.yaml
+      - from: modules/eventbus/config/trpc_go.yaml
+    credentials: ["eventbus:internal-admin"]
+    ports:
+      - 4222
+    health:
+      port: 11419
+    services:
+      - path: trpc.moox.eventbus.EventBusMgr
+        port: 11420
+        methods:
+          - name: GetOverview
+            operators: [moox-cli]
+            read_only: true
+          - name: ListEvents
+            operators: [moox-cli]
+            read_only: true
+          - name: ListStreams
+            operators: [moox-cli]
+            read_only: true
+          - name: ListConsumers
+            operators: [moox-cli]
+            read_only: true
+          - name: GetConsumer
+            operators: [moox-cli]
+            read_only: true
+    doctor:
+      transport: reporter
+      functional_observability: not_applicable
+  - id: monitor
+    name: 监控服务
+    binary: moox-monitor
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/monitor/config/app.yaml
+      - from: modules/monitor/config/trpc_go.yaml
+    after: [host-gateway]
+    health:
+      port: 11409
+    services:
+      - path: trpc.moox.monitor.MonitorMgr
+        port: 11410
+        console_name: monitor
+        space_policy: global
+        # 指标上报（ReportMetrics）的快照上限是 16 MiB（packages/report 的 MaxUncompressedBytes），另留 1 MiB 给上报里的其他字段。
+        max_body_bytes: 17825792
+        methods:
+          - name: GetHealthOverview
+            read_only: true
+          - name: ListNotificationChannels
+            read_only: true
+          # 卸载前备份导出告警渠道（含完整 Webhook URL 与签名密钥），只给 moox-cli。
+          - name: ExportNotificationChannels
+            read_only: true
+            operators: [moox-cli]
+          # 重装后按 webhook_url 幂等覆盖导入告警渠道（含完整 Webhook URL 与签名密钥），只给 moox-cli。
+          - name: ImportNotificationChannels
+            idempotent: true
+            operators: [moox-cli]
+          - name: AddNotificationChannel
+            operators: [console]
+          - name: UpdateNotificationChannel
+            operators: [console]
+          - name: DeleteNotificationChannel
+            operators: [console]
+          # 仅允许 trade 服务发送资产日报到用途为 digest 或 all 的渠道，不写入检查和告警事件表。
+          - name: SendDigest
+            callers: [trade]
+            operators: []
+            timeout_ms: 15000
+          - name: ListHostAgents
+            read_only: true
+          - name: QueryHostMetricHistory
+            read_only: true
+          - name: QueryPipelineArrivalHistory
+            read_only: true
+          - name: SyncHostAgent
+            # 带着主机快照写入 Monitor 并拉回告警渠道；按上报 ID 去重，重发安全。
+            idempotent: true
+            callers: [host-agent]
+            operators: []
+          # 全部常驻组件经 packages/report 每 30 秒上报一次指标（Monitor 自己也是调用方；因子引擎、归档 worker 由管理端代报，
+          # 云函数不上报）。各项按键写入，重发安全；时限与上报方每一轮的 10 秒对齐，留给带宽小的主机。
+          - name: ReportMetrics
+            idempotent: true
+            timeout_ms: 10000
+            callers:
+              - host-gateway
+              - admin
+              - eventbus
+              - monitor
+              - logcenter
+              - collector
+              - collector-stream
+              - factor-mgr
+              - archive-mgr
+              - strategy
+              - storage-primary
+              - storage-view
+              - egress-proxy
+              - trade
+            operators: []
+          - name: MuteAlerts
+            operators: [moox-cli]
+          - name: UnmuteAlerts
+            operators: [moox-cli]
+          - name: GetAlertMute
+            read_only: true
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: collector
+    name: 行情采集服务
+    binary: moox-collector
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    tools: [moox-collector-cli]
+    config_files:
+      - from: modules/collector/config/app.yaml
+      - from: modules/collector/config/trpc_go.yaml
+      - from: config/setup/collection-tasks.yaml
+    after: [host-gateway, admin, eventbus, storage-primary]
+    credentials: ["eventbus:collector-eventbus"]
+    health:
+      port: 11412
+    services:
+      - path: trpc.moox.collector.CollectMgr
+        port: 11402
+        console_name: collector
+        methods:
+          - name: GetTaskList
+            read_only: true
+          - name: GetTaskDetail
+            read_only: true
+          - name: GetTaskResultInventory
+            read_only: true
+            callers: [monitor]
+          - name: CreateTask
+          - name: UpdateTask
+          - name: DisableTask
+          - name: DeleteTask
+          - name: GetDataTypeConfigs
+            space_policy: global
+            read_only: true
+          - name: SubmitKlineResampleJob
+          - name: GetKlineResampleJob
+            read_only: true
+          - name: ListKlineResampleJobs
+            read_only: true
+          - name: CancelKlineResampleJob
+          - name: PreviewKlineResampleSource
+            read_only: true
+          # SyncSubjects 在服务端最多等 170 秒（交易所标的清单约 17MB），路由预算要大于它。
+          # 空间取请求头（X-Space-Id）与请求体 space_id 的合并，都不带时同步全部空间。
+          - name: SyncSubjects
+            space_policy: space_optional
+            operators: [moox-cli]
+            timeout_ms: 180000
+          # 标签同步的运行状态：管理台的标签页与 moox-cli 读（内置标签的巡检在 Collector 自己进程里，不经这个接口），空间同样合并请求头与请求体；
+          # 可选的（来源，市场类型）组合给管理台新建自动标签用。
+          - name: ListTagSyncStatus
+            read_only: true
+          - name: ListSubjectListers
+            space_policy: global
+            read_only: true
+          - name: CheckKline
+            read_only: true
+            timeout_ms: 310000
+          - name: SubmitKlineBackfill
+            timeout_ms: 310000
+          - name: GetKlineBackfill
+            read_only: true
+          - name: ListKlineBackfills
+            read_only: true
+          - name: CancelKlineBackfill
+          - name: RetryKlineBackfill
+          - name: ClearSourceAbsences
+          - name: GetCollectorStatus
+            read_only: true
+          # 历史补齐：factor-mgr 与 strategy 据此判断数据集是否在补齐中（补齐期间不计算、不求值）。
+          # 服务端只认请求体的 space_id（留空列全部空间），不读空间头，所以标 global，管理台不注入空间头。
+          - name: ListHistorySeeds
+            space_policy: global
+            read_only: true
+            callers: [factor-mgr, strategy]
+          - name: SkipHistorySeed
+            operators: [moox-cli]
+          - name: ReregisterFetchPlan
+            operators: [moox-cli]
+          - name: TriggerFetchPlan
+            operators: [moox-cli]
+          - name: SetFetchPlanPaused
+            operators: [moox-cli]
+          - name: SetIngestMode
+            operators: [moox-cli]
+          # 采集名单干预：控制台、moox-cli。
+          - name: SetSubjectExclusions
+          - name: ClearSubjectExclusions
+          - name: ListSubjectExclusions
+            read_only: true
+          # 手工登记标的下架（补漏报和演练）：交易的下架名单页（经控制台）和 moox-cli。
+          - name: RegisterDelistNotice
+            space_policy: global
+          # 代码包（管理台运行状态页“函数”区的对话框、moox-cli）；列出云函数的期望与读回。
+          # 云账号不在这里：全系统只有 moox.toml 的 [scf_plan.cloud_account] 那一份云配置，改完重新部署。
+          # 可用地域也没有接口：它是编在二进制里的静态表（packages/tencentenv），要用的进程直接读。
+          - name: InitPackageUpload
+            space_policy: global
+          - name: CompletePackageUpload
+            space_policy: global
+          - name: ListFunctionPackages
+            space_policy: global
+            read_only: true
+          - name: DeleteFunctionPackage
+            space_policy: global
+          # 读回、删除、探测云函数要逐个调腾讯云（限频 20 次/秒），几十个函数要几十秒。
+          - name: ListCloudFunctions
+            read_only: true
+            timeout_ms: 120000
+          # 删云函数、探测出口 IP 只给命令行。
+          - name: DeleteCloudFunctions
+            operators: [moox-cli]
+            timeout_ms: 120000
+          - name: ProbeFunctionEgress
+            operators: [moox-cli]
+            timeout_ms: 120000
+          # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行（moox-cli lifecycle、system）。
+          # 读状态只回报内存里的快照，用默认超时；恢复与放行要跑一遍 K 线核对，暂停还要等 SCF 定时器停用确认
+          # 与在途补采分块结束（最长 5 分钟），所以 ControlLifecycle 给 330 秒。
+          - name: GetLifecycle
+            space_policy: global
+            read_only: true
+          - name: ControlLifecycle
+            space_policy: global
+            operators: [moox-cli]
+            timeout_ms: 330000
+      # collector-stream 的心跳、拉计划与周期统计上报；不设租约，计划里的份就是唯一的授权。
+      - path: trpc.moox.collector.StreamCollector
+        port: 11422
+        timeout_ms: 10000
+        methods:
+          - name: StreamHeartbeat
+            callers: [collector-stream]
+            operators: []
+          - name: PullStreamPlan
+            read_only: true
+            callers: [collector-stream]
+            operators: []
+          - name: ReportStreamPeriods
+            callers: [collector-stream]
+            operators: []
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: collector-stream
+    name: 行情推送采集
+    binary: moox-collector-stream
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/collector/config/stream/app.yaml
+      - from: modules/collector/config/stream/trpc_go.yaml
+    after: [host-gateway, collector, storage-primary]
+    health:
+      port: 11451
+    services:
+      # 拉取与补采的本地执行端，处理代码与 SCF 函数相同；补采分块单次调用最长 90 秒。
+      - path: trpc.moox.collector.MarketFetchExecutor
+        port: 11450
+        timeout_ms: 95000
+        methods:
+          - name: Invoke
+            callers: [collector]
+            operators: []
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: factor-mgr
+    name: 因子管理服务
+    binary: moox-factor-mgr
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/factor/config/app.yaml
+      - from: modules/factor/config/trpc_go.yaml
+    after: [host-gateway, storage-primary]
+    health:
+      port: 11414
+    services:
+      - path: trpc.moox.factor.FactorMgr
+        port: 11403
+        console_name: factor-mgr
+        timeout_ms: 120000
+        methods:
+          - name: CreateFactorTask
+          - name: SetFactorTaskStatus
+          - name: DeleteFactorTask
+          # 策略实例与因子任务的关联、参数提交（因子动态调参）和随实例删除任务：只有策略服务是参数写入方。
+          - name: GetFactorTask
+            read_only: true
+            callers: [strategy]
+          - name: ListFactorTasks
+            space_policy: space_optional
+            read_only: true
+            callers: [strategy]
+          - name: CreateFactor
+            space_policy: global
+          # 整批导入因子库与清孤立结果数据集只给命令行（管理台没有对应页面）。
+          - name: ImportFactorCatalog
+            space_policy: global
+            operators: [moox-cli]
+          - name: PurgeResultDataset
+            operators: [moox-cli]
+          - name: UpdateFactor
+            space_policy: global
+          - name: DeleteFactor
+            space_policy: global
+          # 因子定义不分空间，引用（usages）一律返回全部空间的、每条带空间。
+          - name: GetFactor
+            space_policy: global
+            read_only: true
+            callers: [strategy]
+          - name: AddTaskMember
+          - name: RemoveTaskMember
+          - name: SetTaskMemberStatus
+          - name: ListFactors
+            space_policy: space_optional
+            read_only: true
+          - name: RecalcFactors
+          - name: ListRecalcJobs
+            read_only: true
+          - name: GetRecalcJob
+            read_only: true
+          - name: CancelRecalcJob
+          - name: GetStatus
+            space_policy: global
+            read_only: true
+          - name: ValidateFactorSpec
+            space_policy: global
+            read_only: true
+          - name: PreviewFactor
+            read_only: true
+          - name: ListFactorFunctions
+            space_policy: global
+            read_only: true
+          - name: ListFactorCategories
+            space_policy: global
+            read_only: true
+          - name: UpsertFactorCategory
+            space_policy: global
+          - name: DeleteFactorCategory
+            space_policy: global
+          - name: SetFactorCategory
+            space_policy: global
+          - name: BindFactorTask
+            callers: [strategy]
+            operators: []
+          - name: DeleteBoundTask
+            callers: [strategy]
+            operators: []
+          - name: SubmitFactorParams
+            callers: [strategy]
+            operators: []
+          - name: GetFactorParams
+            read_only: true
+          - name: PublishUdf
+            space_policy: global
+          - name: ListUdfs
+            space_policy: global
+            read_only: true
+          - name: GetUdf
+            space_policy: global
+            read_only: true
+          - name: ActivateUdf
+            space_policy: global
+      - path: trpc.moox.factor.FactorEngine
+        port: 11405
+        timeout_ms: 120000
+        methods:
+          - name: SyncEngineCatalog
+            callers: [factor-engine]
+            operators: []
+          - name: EngineHeartbeat
+            callers: [factor-engine]
+            operators: []
+          - name: PullRecalcJob
+            callers: [factor-engine]
+            operators: []
+          - name: ReportRecalcProgress
+            callers: [factor-engine]
+            operators: []
+          - name: GetTaskParams
+            callers: [factor-engine]
+            operators: []
+          - name: GetUdfModule
+            callers: [factor-engine]
+            operators: []
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: archive-mgr
+    name: 数据归档管理服务
+    binary: moox-archive-mgr
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/archive/config/app.yaml
+      - from: modules/archive/config/trpc_go.yaml
+    after: [host-gateway, storage-primary, collector]
+    health:
+      port: 11416
+    services:
+      - path: trpc.moox.archive.ArchiveMgr
+        port: 11406
+        console_name: archive
+        timeout_ms: 30000
+        methods:
+          # 概览、任务列表、运行列表与单个运行的查看、取消：不带空间时看全部空间，带空间时只看该空间。
+          - name: GetArchiveOverview
+            space_policy: space_optional
+            read_only: true
+          - name: ListArchiveTasks
+            space_policy: space_optional
+            read_only: true
+          - name: PrepareArchiveTask
+            read_only: true
+          - name: CreateArchiveTask
+          - name: UpdateArchiveTask
+          - name: DeleteArchiveTask
+          - name: RunArchiveTaskNow
+          - name: BackfillArchiveRange
+          - name: CancelArchiveRun
+            space_policy: space_optional
+          - name: ListArchiveRuns
+            space_policy: space_optional
+            read_only: true
+          - name: GetArchiveRun
+            space_policy: space_optional
+            read_only: true
+          - name: ListArchivePartitions
+            read_only: true
+          - name: GetArchivePartition
+            read_only: true
+          # moox-cli import 的归档目标建导入运行（行经 worker 数据端口写入）：只给 moox-cli。
+          - name: StartArchiveImport
+            operators: [moox-cli]
+          - name: ClearArchiveUnrecoverable
+      - path: trpc.moox.archive.ArchiveWorker
+        port: 11408
+        timeout_ms: 60000
+        methods:
+          - name: ArchiveWorkerHeartbeat
+            callers: [archive-worker]
+            operators: []
+          - name: ListFollowTasks
+            callers: [archive-worker]
+            operators: []
+          - name: ReportFollowResult
+            callers: [archive-worker]
+            operators: []
+          - name: PullArchiveRun
+            callers: [archive-worker]
+            operators: []
+          - name: ReportArchiveRunProgress
+            callers: [archive-worker]
+            operators: []
+          - name: CompleteArchiveRun
+            callers: [archive-worker]
+            operators: []
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: strategy
+    name: 策略服务
+    binary: moox-strategy
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/strategy/config/app.yaml
+      - from: modules/strategy/config/trpc_go.yaml
+    after: [host-gateway, factor-mgr, storage-view, eventbus]
+    credentials: ["eventbus:strategy-eventbus"]
+    health:
+      port: 11431
+    services:
+      - path: trpc.moox.strategy.StrategyMgr
+        port: 11430
+        console_name: strategy
+        methods:
+          - name: CreateStrategy
+            space_policy: global
+          - name: UpdateStrategy
+            space_policy: global
+          - name: GetStrategy
+            space_policy: global
+            read_only: true
+          - name: ListStrategies
+            space_policy: global
+            read_only: true
+          - name: DeleteStrategy
+            space_policy: global
+          - name: ValidateStrategy
+            space_policy: space_optional
+            read_only: true
+          - name: CreateStrategyInstance
+          - name: UpdateStrategyInstance
+          - name: GetStrategyInstance
+            read_only: true
+          - name: ListStrategyInstances
+            read_only: true
+            # Collector 每分钟读启用的实例与最近一期目标，算首次接入补历史要避让的策略收线时刻。
+            callers: [collector]
+          - name: SetStrategyInstanceEnabled
+          - name: ConfirmStrategyInstance
+          # 删除实例要删因子任务和结果数据集，比默认的 5 秒久：给 30 秒，在 StrategyMgr 服务端时限（trpc_go.yaml 60 秒）之内。
+          - name: DeleteStrategyInstance
+            timeout_ms: 30000
+          - name: ListStrategyResults
+            read_only: true
+          - name: GetStrategyResult
+            read_only: true
+          - name: ListStrategyTargets
+            read_only: true
+            callers: [collector]
+          - name: StartReplay
+          - name: GetReplay
+            read_only: true
+          - name: ListReplays
+            read_only: true
+          - name: ListReplayBars
+            read_only: true
+          - name: ListReplayInstrumentEvents
+            read_only: true
+          - name: CancelReplay
+          - name: GetStrategyDisplaySettings
+            read_only: true
+          - name: SetStrategyDisplaySettings
+          # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途求值结束、目标发布完（最长 30 秒）。
+          # 读状态只回报内存里的快照，用默认超时。
+          - name: GetLifecycle
+            space_policy: global
+            read_only: true
+          - name: ControlLifecycle
+            space_policy: global
+            operators: [moox-cli]
+            timeout_ms: 60000
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: storage-primary
+    name: 存储主服务
+    binary: moox-storage-primary
+    scope: any
+    args: ["-conf={config}/trpc_go.yaml"]
+    tools: [moox-storage-cli]
+    config_files:
+      - {from: modules/storage/config/trpc_go.primary.yaml, to: trpc_go.yaml}
+      - {from: modules/storage/config/storage.primary.yaml, to: storage.yaml}
+    after: [host-gateway, eventbus]
+    credentials: ["eventbus:storage-eventbus"]
+    health:
+      port: 20210
+    services:
+      - path: trpc.moox.storage.Metadata
+        port: 20100
+        console_name: storage
+        max_body_bytes: 33554432
+        # 写方法的机器调用方按各模块实际的调用点放行：Collector 建改删数据集与列；factor-mgr 建删结果数据集与列（每个数据集的查询索引由 storage-view 随数据集自动建删）。
+        methods:
+          - name: CreateSpace
+            space_policy: global
+          - name: UpdateSpace
+            space_policy: global
+          - name: DeleteSpace
+            space_policy: global
+          - name: GetSpace
+            read_only: true
+            callers: [archive-mgr]
+          - name: ListSpaces
+            space_policy: global
+            read_only: true
+            callers: [collector]
+          - name: UpsertDataSource
+          - name: DeleteDataSource
+          - name: GetDataSource
+            read_only: true
+          - name: ListDataSources
+            read_only: true
+          - name: UpsertSubject
+          - name: GetSubject
+            read_only: true
+          # 云函数（scf-collector）与 collector-stream 写股票 K 线时按标的查名称，填进 K 线行的 instrument_name。
+          - name: ListSubjects
+            read_only: true
+            callers: [collector-stream, scf-collector, strategy]
+          - name: UpsertTag
+          - name: GetTag
+            read_only: true
+            callers: [collector, strategy]
+          - name: ListTags
+            read_only: true
+            callers: [collector]
+          - name: DeleteTag
+          # Trade 读三个股票标签（cn_a_share、hk_hsi、us_spx）的启用成员做 A 股、港股、美股模拟盘的标的表，与策略目标同一个来源。
+          - name: ListTagMembers
+            read_only: true
+            callers: [collector, strategy, trade]
+          - name: AddTagMembers
+          - name: RemoveTagMembers
+          - name: SetTagMemberStatus
+          - name: ApplyTagSnapshot
+            callers: [collector]
+            operators: []
+          - name: UpdateSubjectAttributes
+            callers: [collector]
+            operators: []
+          - name: SetTagMemberTradingStatus
+            callers: [collector]
+            operators: []
+          - name: ResolveSubjects
+            read_only: true
+            callers: [collector]
+          - name: UpsertDataset
+            callers: [collector, factor-mgr]
+          - name: DeleteDataset
+            callers: [collector, factor-mgr]
+          - name: GetDataset
+            read_only: true
+            callers: [archive-mgr, collector, factor-engine, factor-mgr, strategy]
+          - name: ListDatasets
+            read_only: true
+            callers: [archive-mgr, monitor]
+          - name: ListDatasetSubjects
+            read_only: true
+            callers: [factor-engine, factor-mgr, monitor, strategy]
+          - name: UpsertDatasetColumn
+            callers: [collector, factor-mgr]
+          - name: ListDatasetColumns
+            read_only: true
+            callers: [archive-worker, collector, factor-engine, factor-mgr, strategy]
+      - path: trpc.moox.storage.PrimaryStore
+        port: 20102
+        console_name: storage
+        # max_body_bytes 是网关侧逐方法的请求/响应上限（32 MiB）；Storage 与 HostGateway 的 tRPC 帧上限
+        # 已统一提升至 64 MiB（nativewire.DefaultMaxFrameSize）以覆盖 32 MiB 业务体与协议帧开销。
+        # 读取接口仍按合理分片返回（例如变更日志单页约 4 MiB），避免单次响应占用过多内存。
+        max_body_bytes: 33554432
+        methods:
+          - name: UpsertFields
+            callers: [collector, collector-stream, factor-engine, scf-collector]
+          - name: RegisterSeriesSnapshot
+            callers: [collector]
+            operators: []
+          # 周期提交按（数据集，周期，序列）覆盖行并幂等置位完成位图，周期封口后返回回执而不再写入，重复提交安全。
+          - name: CommitTimeSeriesBatch
+            idempotent: true
+            callers: [collector-stream, scf-collector]
+            operators: []
+          - name: ReadRows
+            read_only: true
+            callers: [collector]
+            operators: [moox-cli]
+          - name: ReadTimeSeriesRows
+            read_only: true
+            callers: [archive-worker, collector, factor-engine, factor-mgr]
+            operators: [moox-cli]
+          - name: CountTimeSeriesRows
+            read_only: true
+            callers: [collector]
+            operators: [moox-cli]
+          - name: ReadDatasetChanges
+            read_only: true
+            callers: [archive-worker, factor-engine]
+            operators: [moox-cli]
+          - name: ReportDatasetPeriodCompleted
+            callers: [collector, factor-engine]
+            operators: []
+          - name: GetDatasetPeriodCompleted
+            read_only: true
+            callers: [collector, factor-engine]
+            operators: [moox-cli]
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: storage-view
+    name: 存储视图服务
+    binary: moox-storage-view
+    scope: any
+    args: ["-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/storage/config/storage_view/trpc_go.yaml
+      - from: modules/storage/config/storage.yaml
+    after: [host-gateway, eventbus, storage-primary]
+    credentials: ["eventbus:storage-eventbus"]
+    health:
+      port: 20211
+    services:
+      - path: trpc.moox.storage.DataView
+        port: 20103
+        console_name: storage
+        timeout_ms: 25000
+        max_body_bytes: 33554432
+        methods:
+          - name: QueryTimeSeriesRows
+            read_only: true
+            callers: [strategy]
+          - name: SearchRecordRows
+            read_only: true
+          - name: GetViewState
+            read_only: true
+            callers: [collector, strategy]
+          # WaitViewApplied 服务端最多等待 30 秒，路由预算要大于它并留出传输余量。
+          - name: WaitViewApplied
+            read_only: true
+            timeout_ms: 35000
+    doctor:
+      transport: reporter
+      functional_observability: active
+  - id: egress-proxy
+    name: 出口代理
+    binary: moox-egress-proxy
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/egressproxy/config/app.yaml
+      - from: modules/egressproxy/config/trpc_go.yaml
+    after: [host-gateway]
+    health:
+      port: 11441
+    services:
+      - path: trpc.moox.egress.Proxy
+        port: 11440
+        timeout_ms: 120000
+        # 32 MiB decoded HTTP body plus PB/JSON framing and bounded headers.
+        max_body_bytes: 50331648
+        methods:
+          - name: Do
+            callers: [collector]
+            operators: []
+    doctor:
+      transport: reporter
+      functional_observability: not_applicable
+  - id: trade
+    name: 交易服务
+    binary: moox-trade
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/trade/config/app.yaml
+      - from: modules/trade/config/trpc_go.yaml
+    after: [host-gateway, eventbus, admin]
+    credentials: ["eventbus:trade-eventbus"]
+    health:
+      port: 11210
+    services:
+      - path: trpc.moox.trade.TradeConsoleService
+        port: 11200
+        console_name: trade
+        methods:
+          - name: CreateTradingAccount
+          - name: UpdateTradingAccount
+          - name: GetTradingAccount
+            read_only: true
+          - name: ListTradingAccounts
+            read_only: true
+          - name: SetLeverage
+          - name: SyncTradingAccount
+          - name: InspectExchangeCredential
+            space_policy: global
+            read_only: true
+            timeout_ms: 15000
+          - name: ReinspectTradingAccount
+            timeout_ms: 15000
+          - name: ResolveWalletTransfer
+          - name: CreateLogicalAccount
+          - name: GetLogicalAccount
+            read_only: true
+            callers: [strategy]
+          - name: ListLogicalAccounts
+            read_only: true
+          - name: UpdateLogicalAccount
+          - name: UpdateLogicalAccountOrderSettings
+          - name: UpdateLogicalAccountFundSettings
+          - name: AddLogicalAccountMember
+          - name: RemoveLogicalAccountMember
+          - name: CloseTargetSession
+            callers: [strategy]
+            operators: []
+          - name: PauseLogicalAccount
+          - name: ResumeLogicalAccount
+          - name: FlattenLogicalAccount
+            timeout_ms: 12000
+          - name: SubmitOrder
+          - name: CancelOrder
+          - name: GetOperatorAction
+            read_only: true
+          - name: GetLogicalAccountTarget
+            read_only: true
+          - name: ListShadowTargets
+            read_only: true
+          - name: GetOrder
+            read_only: true
+          - name: ListOrders
+            read_only: true
+          - name: ListFills
+            read_only: true
+          - name: ListPositions
+            read_only: true
+          - name: GetExecutionCapabilities
+            read_only: true
+          - name: ListTradableInstruments
+            read_only: true
+          - name: ListAccountLedger
+            read_only: true
+            timeout_ms: 15000
+          - name: FlattenTradingAccount
+            timeout_ms: 12000
+          # 下架名单与下架记录（全局，不分空间）：管理台与 moox-cli 均可解除（解除会一并取消进行中的下架处理，CLI 须预览并确认）。
+          - name: UnblockInstrument
+            space_policy: global
+          - name: ListBlockedInstruments
+            space_policy: global
+            read_only: true
+          - name: ListInstrumentHolders
+            space_policy: global
+            read_only: true
+          - name: ListDelists
+            space_policy: global
+            read_only: true
+          - name: SummarizeAccountPnl
+            read_only: true
+            timeout_ms: 15000
+          - name: ListOperatorActions
+            read_only: true
+          # 组合绩效与现金流管理。
+          - name: GetPortfolioPerformance
+            read_only: true
+            timeout_ms: 15000
+          - name: ListCashflows
+            read_only: true
+          - name: CreateManualCashflow
+          - name: UpdateCashflow
+          # 组合标签与跨账户净敞口。
+          - name: ListPortfolioTags
+            read_only: true
+          - name: CreatePortfolioTag
+          - name: UpdatePortfolioTag
+          - name: DeletePortfolioTag
+          - name: SetPortfolioTagMembers
+          - name: QueryCrossAccountExposure
+            read_only: true
+            timeout_ms: 10000
+          # 加密货币盈亏贡献榜与单标的 K 线复盘。
+          - name: QueryPositionPnlLeaders
+            read_only: true
+            timeout_ms: 15000
+          # 长窗口复盘要翻多页 K 线，主源超时后还要留出回退备源的时间。
+          - name: GetPositionAssetDetail
+            read_only: true
+            timeout_ms: 25000
+          # 资产日报计划管理与立即试发。
+          - name: ListDigestSchedules
+            read_only: true
+          - name: UpsertDigestSchedule
+          - name: DeleteDigestSchedule
+          - name: TriggerDigestNow
+            timeout_ms: 25000
+          # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
+          # 读状态只回报内存里的快照，用默认超时。
+          - name: GetLifecycle
+            space_policy: global
+            read_only: true
+          - name: ControlLifecycle
+            space_policy: global
+            operators: [moox-cli]
+            timeout_ms: 60000
+    doctor:
+      transport: reporter
+      functional_observability: active
+  # 外部程序：运行在登记主机上（通常是只能出站的因子机），和别的组件一样用所在主机的密钥、以自己的组件 ID 签名，直连存储机与控制机的主机网关；
+  # 由 systemd 用户服务托管；健康由管理端按心跳代报给 Monitor（doctor.transport: delegated），Monitor 不探测健康端口。
+  # 外部程序可以声明只监听本机的服务，由所在主机的网关路由（出站主机经 control 中转）。
+  - id: factor-engine
+    name: 因子引擎
+    binary: moox-factor-engine
+    scope: any
+    args: ["serve", "-config={config}/engine.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/factor/config/engine.yaml
+      - {from: modules/factor/config/trpc_go.engine.yaml, to: trpc_go.yaml}
+    after: [host-gateway, factor-mgr]
+    credentials: ["eventbus:factor-eventbus"]
+    external_program: true
+    health:
+      port: 11417
+    services:
+      # 回放“因子现算”：策略服务逐步调用，引擎按因子机本地快照现算。单步响应由引擎控制在 3 MiB 以内，包体上限用默认值。
+      # 本地写入（导入）的一批默认一万行，40 个数值列按 protobuf 编码实测约 3.67 MB，离默认上限 4 MiB（4.19 MB）不远；
+      # 列更多时超出，由导入命令提示减小 --batch-rows。
+      # 生命周期、任务检查与本地写入只给命令行，管理台不能调（这个服务没有 console_name）。
+      - path: trpc.moox.factor.EngineControl
+        port: 11423
+        timeout_ms: 120000
+        methods:
+          # OpenReplay 要读整段本地快照、预留内存，与引擎侧的建会话超时（10 分钟）一致。
+          - name: OpenReplay
+            callers: [strategy]
+            operators: []
+            timeout_ms: 600000
+          - name: StepReplay
+            callers: [strategy]
+            operators: []
+          - name: CloseReplay
+            callers: [strategy]
+            operators: []
+          - name: GetLifecycle
+            read_only: true
+            operators: [moox-cli]
+          - name: ControlLifecycle
+            operators: [moox-cli]
+          - name: CheckTask
+            read_only: true
+            operators: [moox-cli]
+          - name: WriteSeries
+            operators: [moox-cli]
+          - name: GetSeriesFields
+            read_only: true
+            operators: [moox-cli]
+          - name: CheckSeriesSubject
+            read_only: true
+            operators: [moox-cli]
+          - name: GetSeriesBounds
+            read_only: true
+            operators: [moox-cli]
+    doctor:
+      transport: delegated
+      functional_observability: not_applicable
+  - id: archive-worker
+    name: 数据归档执行器
+    binary: moox-archive-worker
+    scope: any
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/archive/config/worker/app.yaml
+      - from: modules/archive/config/worker/trpc_go.yaml
+    after: [host-gateway, archive-mgr]
+    external_program: true
+    health:
+      port: 11418
+    # 数据端口只听 127.0.0.1（只出站主机上经 control 中转）：分区下载与最新数据预览给控制台（经 Admin），导入写入给 moox-cli。
+    relay_http:
+      port: 11428
+      callers:
+        - console
+        - moox-cli
+    doctor:
+      transport: delegated
+      functional_observability: not_applicable
+  - id: logcenter
+    name: 日志中心
+    binary: moox-logcenter
+    scope: control
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/logcenter/config/app.yaml
+      - from: modules/logcenter/config/trpc_go.yaml
+    after: [host-gateway]
+    health:
+      port: 11461
+    services:
+      - path: trpc.moox.logcenter.LogCenter
+        port: 11460
+        console_name: logcenter
+        space_policy: global
+        methods:
+          # 全部常驻组件经 logship 上报自己的日志（host-gateway 也是调用方）；批次带“启动号 + 批次序号”，重发安全。
+          # 云函数（外部身份 scf-collector）经入口网关上报，批次带 no_wait，放进缓冲就回复。
+          - name: Ingest
+            idempotent: true
+            timeout_ms: 10000
+            callers:
+              - scf-collector
+              - host-gateway
+              - host-agent
+              - admin
+              - eventbus
+              - monitor
+              - collector
+              - collector-stream
+              - factor-mgr
+              - archive-mgr
+              - strategy
+              - storage-primary
+              - storage-view
+              - egress-proxy
+              - trade
+              - factor-engine
+              - archive-worker
+            operators: []
+          # 查询的时限是 30 秒（含排队），这里留出余量。
+          - name: Query
+            read_only: true
+            timeout_ms: 35000
+            operators: [console, moox-cli]
+          - name: Hits
+            read_only: true
+            timeout_ms: 35000
+            operators: [console, moox-cli]
+          - name: Facets
+            read_only: true
+            timeout_ms: 35000
+            operators: [console, moox-cli]
+    doctor:
+      transport: reporter
+      functional_observability: not_applicable

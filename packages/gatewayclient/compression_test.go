@@ -1,0 +1,110 @@
+package gatewayclient
+
+import (
+	"context"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mooyang-code/moox/packages/gatewayauth/authtest"
+	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/wirecompress"
+	"github.com/stretchr/testify/require"
+	"trpc.group/trpc-go/trpc-go/codec"
+	"trpc.group/trpc-go/trpc-go/server"
+	"trpc.group/trpc-go/trpc-go/transport"
+)
+
+// 跨主机调用恒定压缩：远端网关、经 control 中转、SSH 隧道、外部入口都压缩；本机回环从不压缩。
+func TestCrossHostEndpointsAlwaysCompress(t *testing.T) {
+	directory := testDirectory(t, "a", "b")
+
+	// Tunnel：每个目标主机经 SSH 本地转发。
+	c := newTestClient(t, tunnelConfig(&sourceStub{directory: directory}))
+	ep, err := c.endpoint(context.Background(), secretService, "")
+	require.NoError(t, err)
+	require.True(t, ep.compress, "SSH 隧道经公网到达目标主机")
+
+	// External：经外部入口。
+	external := newTestClient(t, Config{Mode: External, Credentials: authtest.Identity("scf-collector"),
+		EntryAddress: "entry.example.test:11004", EntryHost: "storage"})
+	ep, err = external.endpoint(context.Background(), secretService, "")
+	require.NoError(t, err)
+	require.True(t, ep.compress, "经外部入口的调用")
+
+	// Internal：本机服务直连不压缩，远端主机与中转压缩。
+	internal := newTestClient(t, internalConfig(t, &sourceStub{directory: directory}, "a"))
+	ep, err = internal.endpoint(context.Background(), secretService, "")
+	require.NoError(t, err)
+	require.Equal(t, "a", ep.target)
+	require.False(t, ep.compress, "本机服务直连从不压缩")
+	ep, err = internal.endpoint(context.Background(), secretService, "a")
+	require.NoError(t, err)
+	require.Equal(t, "b", ep.target)
+	require.True(t, ep.compress, "远端主机网关")
+
+	// b 只能出站，由控制机 a 中转。
+	relayed := versioned(t, DirectoryUpdate{
+		Hosts: []servicecatalog.Host{
+			{ID: "a", Address: "a.example.test", Status: servicecatalog.Enabled},
+			{ID: "b", Address: "b.example.test", Status: servicecatalog.Enabled, Reachability: servicecatalog.ReachabilityOutbound},
+		},
+		Deployments: []servicecatalog.Deployment{
+			{HostID: "a", ComponentID: "admin", Status: servicecatalog.Enabled},
+			{HostID: "b", ComponentID: "monitor", Status: servicecatalog.Enabled},
+		},
+	})
+	internal = newTestClient(t, internalConfig(t, &sourceStub{directory: relayed}, "a"))
+	ep, err = internal.endpoint(context.Background(), monitorService, "")
+	require.NoError(t, err)
+	require.NotNil(t, ep.relay)
+	require.True(t, ep.compress, "经 control 中转")
+}
+
+// 压缩类型的选择：沿用入站类型，否则用当前字典版本。
+func TestCompressTypeSelection(t *testing.T) {
+	defaultType := wirecompress.CompressType()
+	require.Equal(t, defaultType, compressTypeFor(context.Background()))
+	require.Equal(t, defaultType, compressTypeFor(WithCompressType(context.Background(), 0)), "未压缩类型不能沿用")
+	require.Equal(t, defaultType, compressTypeFor(WithCompressType(context.Background(), codec.CompressTypeGzip)), "非本包注册的类型不能沿用")
+	require.Equal(t, defaultType, compressTypeFor(WithCompressType(context.Background(), 200)), "未注册的类型号不能沿用")
+	require.Equal(t, defaultType, compressTypeFor(WithCompressType(context.Background(), defaultType)))
+}
+
+// 读接口的请求很小、响应很大：服务端按请求的压缩方式压缩响应，所以小请求也必须标记压缩，响应才会被压缩。
+func TestTinyRequestStillGetsACompressedResponse(t *testing.T) {
+	response := []byte(`{"rows":"` + strings.Repeat("kline-row-0123456789,", 4000) + `"}`)
+	run := func(compress bool) int64 {
+		base, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		listener := &byteCountingListener{Listener: base}
+		svc := server.New(server.WithTransport(transport.NewServerTransport()), server.WithListener(listener), server.WithAddress(base.Addr().String()),
+			server.WithNetwork("tcp"), server.WithProtocol("trpc"), server.WithCurrentSerializationType(codec.SerializationTypeNoop), server.WithServiceName("trpc.moox.test.Reader"))
+		desc := &server.ServiceDesc{ServiceName: "trpc.moox.test.Reader", HandlerType: ((*interface{})(nil)), Methods: []server.Method{{Name: "*", Func: func(_ interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+			request := &codec.Body{}
+			filters, err := f(request)
+			if err != nil {
+				return nil, err
+			}
+			return filters.Filter(ctx, request, func(context.Context, interface{}) (interface{}, error) { return &codec.Body{Data: response}, nil })
+		}}}}
+		require.NoError(t, svc.Register(desc, struct{}{}))
+		go func() { _ = svc.Serve() }()
+		t.Cleanup(func() { _ = svc.Close(nil) })
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		pool := newRPCPool()
+		defer pool.Close()
+		for _, request := range [][]byte{nil, {}, []byte(`{}`)} {
+			rsp, err := pool.invoke(ctx, endpoint{address: base.Addr().String(), target: "storage", compress: compress}, secretService, "GetSecret", codec.SerializationTypeJSON, request, nil)
+			require.NoError(t, err, "空请求体与极小请求体在压缩时也要能完整往返")
+			require.Equal(t, response, rsp)
+		}
+		return listener.written.Load()
+	}
+	plain := run(false)
+	compressed := run(true)
+	require.Less(t, compressed*5, plain, "空请求和两字节的请求也要标记压缩，大响应才会被压缩")
+}

@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package trpc.moox.events;
+
+option go_package = "github.com/mooyang-code/moox/packages/events/eventpb;eventpb";
+
+// EventMessage is the small, explicit outer contract shared by all business
+// events. NATS subjects remain infrastructure routing and are not business
+// metadata sources.
+message EventMessage {
+  string event_id = 1;
+  string event_name = 2;
+  uint32 event_version = 3;
+  string space_id = 4;
+  string subject_id = 5;
+  // occurred_at 是事件发生的时刻（Unix 毫秒，必须为正）。
+  int64 occurred_at = 6;
+  bytes payload = 7;
+  // trace_id 是发布这条事件的那次请求、那一轮的链路号（日志中心设计 5.7），可以为空；
+  // 发布时同时写进 NATS 消息头 X-Trace-Id，消费方按它给这条消息的处理建上下文。
+  string trace_id = 8;
+}

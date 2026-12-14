@@ -1,0 +1,123 @@
+package events
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"google.golang.org/protobuf/proto"
+)
+
+// PayloadValidationError distinguishes a decoded but invalid business payload
+// from malformed envelope or transport metadata.
+type PayloadValidationError struct {
+	EventName string
+	Cause     error
+}
+
+func (e *PayloadValidationError) Error() string {
+	return fmt.Sprintf("validate %s payload: %v", e.EventName, e.Cause)
+}
+
+func (e *PayloadValidationError) Unwrap() error { return e.Cause }
+
+// DecodeRaw is the single envelope decoder for governed EventMessage values.
+// It validates broker metadata, registry membership, rendered subject, and the
+// registered protobuf payload type before returning the typed payload.
+func DecodeRaw(registry *Registry, raw []byte, subject, messageID, contentType string) (*eventpb.EventMessage, proto.Message, error) {
+	if registry == nil {
+		return nil, nil, fmt.Errorf("event registry is nil")
+	}
+	if contentType == ContentTypeZstd {
+		var err error
+		if raw, err = inflateBody(raw); err != nil {
+			return nil, nil, err
+		}
+		contentType = ContentType
+	}
+	if contentType != ContentType {
+		return nil, nil, fmt.Errorf("unexpected event content type %q", contentType)
+	}
+	message := new(eventpb.EventMessage)
+	if err := proto.Unmarshal(raw, message); err != nil {
+		return nil, nil, fmt.Errorf("decode event message: %w", err)
+	}
+	if strings.TrimSpace(message.GetEventId()) == "" || strings.TrimSpace(message.GetEventName()) == "" || message.GetEventVersion() == 0 {
+		return message, nil, fmt.Errorf("event message metadata is incomplete")
+	}
+	if strings.TrimSpace(messageID) == "" || message.GetEventId() != messageID {
+		return message, nil, fmt.Errorf("event_id %q does not match NATS message id %q", message.GetEventId(), messageID)
+	}
+	if message.GetOccurredAt() <= 0 {
+		return message, nil, fmt.Errorf("事件信封的 occurred_at 必须是正的 Unix 毫秒")
+	}
+	if len(message.GetPayload()) == 0 {
+		return message, nil, fmt.Errorf("event message payload is required")
+	}
+	event, ok := registry.Lookup(message.GetEventName(), message.GetEventVersion())
+	if !ok {
+		return message, nil, fmt.Errorf("event %s is not registered", eventKeyParts(message.GetEventName(), message.GetEventVersion()))
+	}
+	expected, err := registry.RenderSubject(event, message.GetSpaceId(), message.GetSubjectId())
+	if err != nil {
+		return message, nil, err
+	}
+	if subject != expected {
+		return message, nil, fmt.Errorf("event subject mismatch: got %q, want %q", subject, expected)
+	}
+	payload := event.NewPayload()
+	if err := proto.Unmarshal(message.GetPayload(), payload); err != nil {
+		return message, nil, fmt.Errorf("decode %s payload: %w", event.Name(), err)
+	}
+	if err := event.Validate(message, payload); err != nil {
+		return message, nil, &PayloadValidationError{EventName: event.Name(), Cause: err}
+	}
+	return message, payload, nil
+}
+
+// DecodeDatasetPeriodCompleted validates and decodes a dataset period completion event.
+func DecodeDatasetPeriodCompleted(registry *Registry, raw []byte, subject, messageID string) (*eventpb.EventMessage, *eventpb.DatasetPeriodCompleted, error) {
+	return DecodeDatasetPeriodCompletedWithContentType(registry, raw, subject, messageID, ContentType)
+}
+
+// DecodeDatasetPeriodCompletedWithContentType also validates broker content type.
+func DecodeDatasetPeriodCompletedWithContentType(registry *Registry, raw []byte, subject, messageID, contentType string) (*eventpb.EventMessage, *eventpb.DatasetPeriodCompleted, error) {
+	message, payload, err := decodeStorageEvent(registry, raw, subject, messageID, contentType, DatasetPeriodCompleted)
+	if err != nil {
+		return message, nil, err
+	}
+	storagePayload, ok := payload.(*eventpb.DatasetPeriodCompleted)
+	if !ok {
+		return message, nil, fmt.Errorf("dataset period completed payload has type %T", payload)
+	}
+	return message, storagePayload, nil
+}
+
+// DecodeViewDataReady validates and decodes a View readiness event.
+func DecodeViewDataReady(registry *Registry, raw []byte, subject, messageID string) (*eventpb.EventMessage, *eventpb.ViewDataReady, error) {
+	return DecodeViewDataReadyWithContentType(registry, raw, subject, messageID, ContentType)
+}
+
+// DecodeViewDataReadyWithContentType also validates broker content type.
+func DecodeViewDataReadyWithContentType(registry *Registry, raw []byte, subject, messageID, contentType string) (*eventpb.EventMessage, *eventpb.ViewDataReady, error) {
+	message, payload, err := decodeStorageEvent(registry, raw, subject, messageID, contentType, ViewDataReady)
+	if err != nil {
+		return message, nil, err
+	}
+	ready, ok := payload.(*eventpb.ViewDataReady)
+	if !ok {
+		return message, nil, fmt.Errorf("view data ready payload has type %T", payload)
+	}
+	return message, ready, nil
+}
+
+func decodeStorageEvent(registry *Registry, raw []byte, subject, messageID, contentType string, event Event) (*eventpb.EventMessage, proto.Message, error) {
+	message, payload, err := DecodeRaw(registry, raw, subject, messageID, contentType)
+	if err != nil {
+		return message, nil, err
+	}
+	if message.GetEventName() != event.Name() || message.GetEventVersion() != event.Version() {
+		return message, nil, fmt.Errorf("unexpected storage event name/version")
+	}
+	return message, payload, nil
+}

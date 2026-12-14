@@ -1,0 +1,189 @@
+package events
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+)
+
+// Event 表示一个由代码声明的业务事件契约。
+type Event struct {
+	name       string
+	version    uint32
+	stream     string
+	owner      string
+	newPayload func() proto.Message
+	validate   EventValidator
+}
+
+func (e Event) Name() string    { return e.name }
+func (e Event) Version() uint32 { return e.version }
+func (e Event) Stream() string  { return e.stream }
+func (e Event) Owner() string   { return e.owner }
+func (e Event) NewPayload() proto.Message {
+	if e.newPayload == nil {
+		return nil
+	}
+	return e.newPayload()
+}
+func (e Event) PayloadFullName() protoreflect.FullName {
+	if payload := e.NewPayload(); payload != nil {
+		return payload.ProtoReflect().Descriptor().FullName()
+	}
+	return ""
+}
+func (e Event) Validate(message *eventpb.EventMessage, payload proto.Message) error {
+	if e.validate == nil {
+		return fmt.Errorf("event %s validator is nil", eventKey(e))
+	}
+	return e.validate(message, payload)
+}
+
+var builtInEvents []Event
+
+func declareEvent(name string, version uint32, stream, owner string, newPayload func() proto.Message, validate EventValidator) Event {
+	event := Event{name: name, version: version, stream: stream, owner: owner, newPayload: newPayload, validate: validate}
+	builtInEvents = append(builtInEvents, event)
+	return event
+}
+
+var (
+	// DatasetPeriodCompleted 是数据集一期完成的统一事件：来源（ledger 账本判定 / producer 写入方报告）只描述怎么判定的，不是业务分类。
+	DatasetPeriodCompleted = declareEvent("event.storage.dataset.period.completed", 1, StreamStorage, "storage", func() proto.Message {
+		return &eventpb.DatasetPeriodCompleted{}
+	}, validateDatasetPeriodCompleted)
+	// CollectorKlineBackfilled 在 K 线于周期结束后被补写（补采分块读回确认、合成的补写）时由 Collector 发布，只带元数据，不带行情数据。
+	CollectorKlineBackfilled = declareEvent("event.collector.kline.backfilled", 1, StreamCollector, "collector", func() proto.Message {
+		return &eventpb.CollectorKlineBackfilled{}
+	}, validateCollectorKlineBackfilled)
+	// InstrumentDelistScheduled 在 Collector 的下架检测发现标的即将下架（或手工登记）时发布，只带元数据；
+	// 信封 subject 是“交易所:市场:交易所代码”，空间固定为系统空间。
+	InstrumentDelistScheduled = declareEvent("event.collector.instrument.delist_scheduled", 1, StreamCollector, "collector", func() proto.Message {
+		return &eventpb.InstrumentDelistScheduled{}
+	}, validateInstrumentDelistScheduled)
+	ViewDataReady = declareEvent("event.storage.view.data.ready", 2, StreamStorage, "storage", func() proto.Message {
+		return &eventpb.ViewDataReady{}
+	}, validateViewDataReady)
+	LogicalAccountTargetWeightRequested = declareEvent("event.trade.target.weight_requested", 1, StreamTrade, "strategy", func() proto.Message {
+		return &eventpb.LogicalAccountTargetWeightRequested{}
+	}, validateLogicalAccountTargetWeightRequested)
+)
+
+type Registry struct {
+	byKey map[string]Event
+}
+
+var defaultRegistry struct {
+	once sync.Once
+	reg  *Registry
+	err  error
+}
+
+func DefaultRegistry() (*Registry, error) {
+	defaultRegistry.once.Do(func() {
+		defaultRegistry.reg, defaultRegistry.err = newRegistry(builtInEvents)
+	})
+	return defaultRegistry.reg, defaultRegistry.err
+}
+
+func newRegistry(events []Event) (*Registry, error) {
+	r := &Registry{byKey: make(map[string]Event, len(events))}
+	payloads := make(map[protoreflect.FullName]string, len(events))
+	subjects := make(map[string]string, len(events))
+	for _, event := range events {
+		if strings.TrimSpace(event.Name()) == "" || event.Version() == 0 || strings.TrimSpace(event.Stream()) == "" || strings.TrimSpace(event.Owner()) == "" || event.NewPayload() == nil || event.validate == nil {
+			return nil, fmt.Errorf("event declaration %q is incomplete", eventKey(event))
+		}
+		if !strings.HasPrefix(event.Name(), "event.") {
+			return nil, fmt.Errorf("event name %q must start with event.", event.Name())
+		}
+		key := eventKey(event)
+		if _, exists := r.byKey[key]; exists {
+			return nil, fmt.Errorf("duplicate event %s", key)
+		}
+		payloadName := event.PayloadFullName()
+		if previous, exists := payloads[payloadName]; exists {
+			return nil, fmt.Errorf("events %s and %s share payload %s", previous, key, payloadName)
+		}
+		family := eventFamily(event)
+		if previous, exists := subjects[family]; exists {
+			return nil, fmt.Errorf("events %s and %s share subject %s", previous, key, family)
+		}
+		r.byKey[key] = event
+		payloads[payloadName] = key
+		subjects[family] = key
+	}
+	return r, nil
+}
+
+func (r *Registry) Validate() error {
+	if r == nil || len(r.byKey) == 0 {
+		return fmt.Errorf("event registry is empty")
+	}
+	_, err := newRegistry(r.Events())
+	return err
+}
+
+func (r *Registry) Lookup(name string, version uint32) (Event, bool) {
+	if r == nil {
+		return Event{}, false
+	}
+	event, ok := r.byKey[eventKeyParts(name, version)]
+	return event, ok
+}
+
+func (r *Registry) Events() []Event {
+	if r == nil {
+		return nil
+	}
+	out := make([]Event, 0, len(r.byKey))
+	for _, event := range r.byKey {
+		out = append(out, event)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name() != out[j].Name() {
+			return out[i].Name() < out[j].Name()
+		}
+		return out[i].Version() < out[j].Version()
+	})
+	return out
+}
+
+func (r *Registry) RenderSubject(event Event, spaceID, subjectID string) (string, error) {
+	if _, ok := r.Lookup(event.Name(), event.Version()); !ok {
+		return "", fmt.Errorf("event %s is not registered", eventKey(event))
+	}
+	template, err := NewSubjectTemplate(eventSubject(event))
+	if err != nil {
+		return "", err
+	}
+	return template.Render(spaceID, subjectID)
+}
+
+func (r *Registry) FamilyPattern(event Event) (string, error) {
+	if _, ok := r.Lookup(event.Name(), event.Version()); !ok {
+		return "", fmt.Errorf("event %s is not registered", eventKey(event))
+	}
+	return eventFamily(event), nil
+}
+
+func eventSubject(event Event) string {
+	return fmt.Sprintf("moox.%s.v%d.<space>.<subject>", event.Name(), event.Version())
+}
+
+func eventFamily(event Event) string {
+	return fmt.Sprintf("moox.%s.v%d.>", event.Name(), event.Version())
+}
+
+func eventKey(event Event) string {
+	return eventKeyParts(event.Name(), event.Version())
+}
+
+func eventKeyParts(name string, version uint32) string {
+	return fmt.Sprintf("%s@%d", name, version)
+}

@@ -1,0 +1,164 @@
+package events
+
+import (
+	"slices"
+	"time"
+)
+
+// 本文件是 EventBus 拓扑的唯一声明：有哪些 Stream、每个角色（EventBus 账号）发布哪些事件、用哪些持久消费者消费。
+// EventBus 按 Streams() 建 Stream，Admin 按 Roles 生成账号与权限，各模块按这里的消费者声明取 durable 名，
+// 三处不再各记一份。
+
+// Stream 名。
+const (
+	StreamStorage   = "MOOX_STORAGE"
+	StreamTrade     = "MOOX_TRADE"
+	StreamCollector = "MOOX_COLLECTOR"
+)
+
+// StreamSpec 是一个 Stream 的参数。存储一律是文件、满了丢最旧的、去重窗口 2 分钟，这几项不再逐个声明。
+type StreamSpec struct {
+	Name string
+	// WorkQueue 为真时消息被确认后即删除（只能有一个消费者）；否则按 MaxAge、MaxBytes 保留。
+	WorkQueue   bool
+	MaxAge      time.Duration
+	MaxBytes    int64
+	Description string
+	// Subjects 由登记在这个 Stream 下的事件推出（每个事件一个 moox.<事件名>.v<版本>.> 主题族）。
+	Subjects []string
+}
+
+// StreamDuplicates 是所有 Stream 的去重窗口。
+const StreamDuplicates = 2 * time.Minute
+
+var streamSpecs = []StreamSpec{
+	{
+		Name: StreamStorage, MaxAge: 72 * time.Hour, MaxBytes: 2 << 30,
+		// 只有周期完成与 View 就绪两种事件：每条带标的全集，几 KB 到十几 KB（发布时压缩），
+		// 按每天几万条估，72 小时在几百 MB 量级；上限 2 GiB 留足余量。
+		Description: "Storage 的周期完成与 View 就绪事件",
+	},
+	// 自动交易只消费按会话限定的目标权重；工作队列保证一条目标只被 Trade 处理一次。
+	{Name: StreamTrade, WorkQueue: true, MaxAge: 168 * time.Hour, MaxBytes: 128 << 20, Description: "策略发给 Trade 的目标权重"},
+	// Collector 发布的元数据事件（不带行情数据）：K 线于周期结束后被补写、标的即将下架。
+	{Name: StreamCollector, MaxAge: 72 * time.Hour, MaxBytes: 128 << 20, Description: "Collector 的 K 线补写与标的下架事件"},
+}
+
+// Streams 返回全部 Stream 声明，主题已按事件推出。
+func Streams() []StreamSpec {
+	out := make([]StreamSpec, 0, len(streamSpecs))
+	for _, spec := range streamSpecs {
+		spec.Subjects = nil
+		for _, event := range builtInEvents {
+			if event.Stream() == spec.Name {
+				spec.Subjects = append(spec.Subjects, eventFamily(event))
+			}
+		}
+		slices.Sort(spec.Subjects)
+		out = append(out, spec)
+	}
+	return out
+}
+
+// DurableConsumer 是一个持久消费者的声明：名字、所在 Stream 与消费的事件。
+type DurableConsumer struct {
+	name   string
+	events []Event
+}
+
+func declareConsumer(name string, events ...Event) DurableConsumer {
+	return DurableConsumer{name: name, events: events}
+}
+
+// Name 返回消费者名。
+func (c DurableConsumer) Name() string {
+	return c.name
+}
+
+// WithName 返回替换了 durable 名称的副本；name 为空时原样返回。
+func (c DurableConsumer) WithName(name string) DurableConsumer {
+	if name == "" {
+		return c
+	}
+	c.name = name
+	return c
+}
+
+func (c DurableConsumer) Events() []Event { return append([]Event(nil), c.events...) }
+
+// Stream 返回消费者所在的 Stream（声明的事件必须同属一个 Stream）。
+func (c DurableConsumer) Stream() string {
+	if len(c.events) == 0 {
+		return ""
+	}
+	return c.events[0].Stream()
+}
+
+// FilterSubjects 返回消费者过滤的主题族。
+func (c DurableConsumer) FilterSubjects() []string {
+	out := make([]string, 0, len(c.events))
+	for _, event := range c.events {
+		out = append(out, eventFamily(event))
+	}
+	return out
+}
+
+// 各模块的持久消费者。观测数据不走 EventBus：服务指标由各组件经网关调 Monitor 的 ReportMetrics，
+// 主机快照随 HostAgent 拉取主机策略那次 RPC 报给 Monitor，日志直接上报日志中心。
+var (
+	FactorPeriodConsumer      = declareConsumer("factor_collector_period_v1", DatasetPeriodCompleted)
+	FactorBackfilledConsumer  = declareConsumer("factor_kline_backfilled_v1", CollectorKlineBackfilled)
+	StrategyViewReadyConsumer = declareConsumer("strategy_view_data_ready_v1", ViewDataReady)
+	TradeTargetConsumer       = declareConsumer("trade_target_weight_v1", LogicalAccountTargetWeightRequested)
+	// TradeDelistConsumer 是 Trade 收 Collector 下架事件的消费者（在 MOOX_COLLECTOR 上）。
+	TradeDelistConsumer = declareConsumer("trade_instrument_delist_v1", InstrumentDelistScheduled)
+	// Collector 的 K 线合成跨空间消费源周期完成与补采完成事件，领域层按信封里的 space_id 匹配任务。
+	CollectorResamplePeriodConsumer     = declareConsumer("collector_resample_period_v1", DatasetPeriodCompleted)
+	CollectorResampleBackfilledConsumer = declareConsumer("collector_resample_backfilled_v1", CollectorKlineBackfilled)
+)
+
+// Role 是一个 EventBus 账号。
+type Role struct {
+	// Username 是 NATS 用户名。
+	Username string
+	// File 是凭据文件名（不带 .yaml）；服务目录里写作 eventbus:<File>。
+	File string
+	// SecretKey 是令牌在 Admin 的 t_eventbus_tokens 表里的键（c_role_key）。
+	SecretKey string
+	// Admin 为真时拥有全部 JetStream 接口，只给 EventBus 自己建 Stream 用。
+	Admin bool
+	// Publishes 是可以发布的事件。
+	Publishes []Event
+	// Consumers 是可以创建与消费的持久消费者。
+	Consumers []DurableConsumer
+}
+
+// Roles 是全部 EventBus 账号。
+var Roles = []Role{
+	{Username: "eventbus-internal-admin", File: "internal-admin", SecretKey: "eventbus_internal_admin", Admin: true},
+	{Username: "storage-eventbus", File: "storage-eventbus", SecretKey: "eventbus_storage", Publishes: []Event{DatasetPeriodCompleted, ViewDataReady}},
+	{Username: "factor-eventbus", File: "factor-eventbus", SecretKey: "eventbus_factor", Consumers: []DurableConsumer{FactorPeriodConsumer, FactorBackfilledConsumer}},
+	{Username: "strategy-eventbus", File: "strategy-eventbus", SecretKey: "eventbus_strategy", Publishes: []Event{LogicalAccountTargetWeightRequested}, Consumers: []DurableConsumer{StrategyViewReadyConsumer}},
+	{Username: "trade-eventbus", File: "trade-eventbus", SecretKey: "eventbus_trade", Consumers: []DurableConsumer{TradeTargetConsumer, TradeDelistConsumer}},
+	{Username: "collector-eventbus", File: "collector-eventbus", SecretKey: "eventbus_collector", Publishes: []Event{CollectorKlineBackfilled, InstrumentDelistScheduled}, Consumers: []DurableConsumer{CollectorResamplePeriodConsumer, CollectorResampleBackfilledConsumer}},
+}
+
+// RoleByFile 按凭据文件名（服务目录里 eventbus:<File> 的 <File>）找账号。
+func RoleByFile(file string) (Role, bool) {
+	for _, role := range Roles {
+		if role.File == file {
+			return role, true
+		}
+	}
+	return Role{}, false
+}
+
+// RoleByUsername 按 NATS 用户名找账号。
+func RoleByUsername(username string) (Role, bool) {
+	for _, role := range Roles {
+		if role.Username == username {
+			return role, true
+		}
+	}
+	return Role{}, false
+}
