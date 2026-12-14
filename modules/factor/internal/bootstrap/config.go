@@ -1,0 +1,114 @@
+// Package bootstrap loads configuration and wires the moox-factor-mgr process.
+package bootstrap
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/factor/internal/enginehub"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"gopkg.in/yaml.v3"
+)
+
+type Config struct {
+	GatewayClient gatewayclient.FileConfig `yaml:"gateway_client"`
+	sourcePath    string                   `yaml:"-"`
+	Database      DatabaseConfig           `yaml:"database"`
+	Engine        EngineConfig             `yaml:"engine"`
+}
+
+type DatabaseConfig struct {
+	Path string `yaml:"path"`
+}
+
+// EngineConfig 是计算引擎登记的参数：lease_ttl 是心跳的新鲜期，超过它没有心跳，引擎显示为离线，别的 engine_id 也可以登记。
+type EngineConfig struct {
+	LeaseTTL time.Duration `yaml:"lease_ttl"`
+}
+
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read factor config %s: %w", path, err)
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve factor config: %w", err)
+	}
+	cfg := Default()
+	cfg.sourcePath = absolute
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(cfg); err != nil {
+		return nil, fmt.Errorf("parse factor config %s: %w", path, err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("factor config must contain exactly one YAML document")
+	}
+	cfg.applyDefaults()
+	cfg.applyEnv()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func Default() *Config {
+	return &Config{
+		Database:      DatabaseConfig{Path: "./data/factor/factor.db"},
+		GatewayClient: gatewayclient.FileConfig{Caller: "factor-mgr", KeyFile: "../../secrets/host.key"},
+		Engine:        EngineConfig{LeaseTTL: enginehub.DefaultEngineLeaseTTL},
+	}
+}
+
+func (c *Config) applyDefaults() {
+	defaults := Default()
+	if c.Database.Path == "" {
+		c.Database.Path = defaults.Database.Path
+	}
+	if c.Engine.LeaseTTL == 0 {
+		c.Engine.LeaseTTL = defaults.Engine.LeaseTTL
+	}
+}
+
+func (c *Config) applyEnv() {
+	if value := strings.TrimSpace(os.Getenv("MOOX_FACTOR_DB_PATH")); value != "" {
+		c.Database.Path = value
+	}
+}
+
+func (c *Config) Validate() error {
+	if c == nil {
+		return fmt.Errorf("factor config is required")
+	}
+	if strings.TrimSpace(c.Database.Path) == "" {
+		return fmt.Errorf("database.path is required")
+	}
+	if c.GatewayClient.Caller != "factor-mgr" {
+		return fmt.Errorf("gateway_client.caller must be factor-mgr")
+	}
+	if err := c.GatewayClient.Validate(); err != nil {
+		return err
+	}
+	if c.Engine.LeaseTTL < 10*time.Second {
+		return fmt.Errorf("engine.lease_ttl must be at least 10s")
+	}
+	return nil
+}
+
+// OpenGateway loads the Manager's process-scoped signing identity and directory.
+func (c *Config) OpenGateway(onRefreshError func(error)) (*gatewayclient.Client, error) {
+	if c == nil || c.sourcePath == "" {
+		return nil, fmt.Errorf("factor gateway client requires a loaded module configuration")
+	}
+	if c.GatewayClient.Caller != "factor-mgr" {
+		return nil, fmt.Errorf("gateway_client.caller must be factor-mgr")
+	}
+	return c.GatewayClient.OpenInternal(c.sourcePath, filepath.Dir(c.Database.Path), onRefreshError)
+}

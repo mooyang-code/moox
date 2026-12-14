@@ -1,0 +1,273 @@
+package pipeline
+
+import (
+	"context"
+	"sort"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/factor/internal/domain"
+	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
+	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/stretchr/testify/require"
+)
+
+// memoryStorage 是内存里的 Storage：与 UpsertFields 一样，重复写入同一行时后写覆盖先写。
+type memoryStorage struct {
+	mu      sync.Mutex
+	source  map[string][]time.Time
+	closes  map[string]float64
+	result  map[string]storageio.ResultRow
+	markers []storageio.PeriodMarker
+	// writtenDatasets 记录写入过的结果数据集。
+	writtenDatasets map[string]struct{}
+	reads           int
+}
+
+func newMemoryStorage(subjects []string, target time.Time, periods int) *memoryStorage {
+	store := &memoryStorage{
+		source: map[string][]time.Time{}, closes: map[string]float64{},
+		result:          map[string]storageio.ResultRow{},
+		writtenDatasets: map[string]struct{}{},
+	}
+	for index, subject := range subjects {
+		for offset := periods - 1; offset >= 0; offset-- {
+			ts := target.Add(-time.Duration(offset) * time.Minute)
+			store.source[subject] = append(store.source[subject], ts)
+			store.closes[subject+ts.Format(time.RFC3339)] = float64(100*(index+1) + (periods - offset))
+		}
+	}
+	return store
+}
+
+// data 把内存里的源数据适配成管线的数据层（每次 Load 计一次读取）。
+func (s *memoryStorage) data() Data {
+	return &frameData{read: func(ctx context.Context, plan Plan, start time.Time) (map[string]*storageio.Frame, error) {
+		return s.ReadWindow(ctx, storageio.ReadRequest{Subjects: plan.Available, Start: start, End: plan.TargetEnd, Columns: plan.CarryColumns})
+	}}
+}
+
+func (*memoryStorage) DatasetColumns(context.Context, string, string) ([]string, error) {
+	return nil, nil
+}
+
+func (s *memoryStorage) ReadWindow(_ context.Context, req storageio.ReadRequest) (map[string]*storageio.Frame, error) {
+	s.mu.Lock()
+	s.reads++
+	s.mu.Unlock()
+	frames := make(map[string]*storageio.Frame, len(req.Subjects))
+	for _, subject := range req.Subjects {
+		frame := &storageio.Frame{SubjectID: subject, Columns: append([]string{"data_time", "series_tag"}, req.Columns...)}
+		for _, ts := range s.source[subject] {
+			if ts.Before(req.Start) || !ts.Before(req.End) {
+				continue
+			}
+			frame.Rows = append(frame.Rows, []any{ts, "venue:binance", s.closes[subject+ts.Format(time.RFC3339)]})
+		}
+		frames[subject] = frame
+	}
+	return frames, nil
+}
+
+func (s *memoryStorage) WriteRows(_ context.Context, _, datasetID string, rows []storageio.ResultRow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writtenDatasets[datasetID] = struct{}{}
+	for _, row := range rows {
+		s.result[row.SubjectID+row.DataTime.Format(time.RFC3339)+row.SeriesTag] = row
+	}
+	return nil
+}
+
+func (s *memoryStorage) ReportComputed(_ context.Context, marker storageio.PeriodMarker) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.markers = append(s.markers, marker)
+	return nil
+}
+
+func (*memoryStorage) ComputedExists(context.Context, string, string, int64) (bool, error) {
+	return false, nil
+}
+
+// e2eMean 是三期均值；e2eBroken 模拟 mgr 与引擎 expr 版本不一致：派生字段来自 mgr，引擎编译不了 spec。
+func e2eMean() domain.FactorDef {
+	return domain.MustDefinition("mean", "mean", "output: ts_mean(close, 3)\n")
+}
+
+func e2eBroken() domain.FactorDef {
+	return domain.FactorDef{FactorID: "broken", Name: "broken", Spec: "output: newer_function(close)\n",
+		FactorType: domain.FactorTypeTimeSeries, InputColumns: []string{"close"}, Outputs: []string{"broken"}, LookbackPeriods: 3}
+}
+
+func e2eLiveInput(target time.Time, subjects []string, factors []domain.FactorDef) LiveInput {
+	return LiveInput{
+		Set: domain.FactorTask{
+			TaskID: "task_e2e", SpaceID: "crypto", SourceDatasetID: "dataset_bars", Freq: "1m",
+			ResultDatasetID: "dataset_factor_bars_1m", Status: domain.TaskStatusEnabled,
+		},
+		Members: domain.AsMembers(factors...), PeriodTime: target, UniverseSubjects: subjects, CarryColumns: []string{"close"},
+	}
+}
+
+func sortedRows(store *memoryStorage) []storageio.ResultRow {
+	rows := make([]storageio.ResultRow, 0, len(store.result))
+	for _, row := range store.result {
+		rows = append(rows, row)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].SubjectID < rows[j].SubjectID })
+	return rows
+}
+
+// TestLivePeriodEndToEnd drives plan -> load -> expression compute -> assemble
+// -> write -> report for one live period against in-memory Storage.
+func TestLivePeriodEndToEnd(t *testing.T) {
+	target := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
+	subjects := []string{"BTC", "ETH", "SOL"}
+	mean, broken := e2eMean(), e2eBroken()
+	clock := periodclock.Continuous{}
+
+	t.Run("writes result rows and complete marker", func(t *testing.T) {
+		store := newMemoryStorage(subjects, target, 10)
+		runner := NewRunner(store, store.data(), clock, Config{ComputeWorkers: 2})
+		plan, err := BuildLivePlan(clock, e2eLiveInput(target, subjects, []domain.FactorDef{mean}))
+		require.NoError(t, err)
+
+		outcome, err := runner.Run(context.Background(), plan)
+		require.NoError(t, err)
+		require.Equal(t, "complete", outcome.Status)
+		require.Equal(t, 3, outcome.RowsWritten)
+
+		rows := sortedRows(store)
+		require.Len(t, rows, 3)
+		for index, row := range rows {
+			closes := []float64{
+				float64(100*(index+1) + 8), float64(100*(index+1) + 9), float64(100*(index+1) + 10),
+			}
+			require.Equal(t, target, row.DataTime)
+			require.InDelta(t, closes[2], row.Fields["close"], 1e-9)
+			require.InDelta(t, (closes[0]+closes[1]+closes[2])/3, row.Fields["mean"], 1e-9)
+		}
+		require.Len(t, store.markers, 1)
+		marker := store.markers[0]
+		require.Equal(t, target.Unix(), marker.PeriodTime)
+		require.Equal(t, "dataset_factor_bars_1m", marker.ResultDatasetID)
+		require.Equal(t, "complete", marker.Status)
+		require.Empty(t, marker.FailedSubjects)
+		require.Equal(t, []string{"BTC", "ETH", "SOL"}, marker.UniverseSubjects)
+		require.Len(t, marker.Factors, 1)
+		require.Equal(t, "complete", marker.Factors[0].Status)
+	})
+
+	t.Run("duplicate delivery is idempotent", func(t *testing.T) {
+		store := newMemoryStorage(subjects, target, 10)
+		runner := NewRunner(store, store.data(), clock, Config{ComputeWorkers: 2})
+		plan, err := BuildLivePlan(clock, e2eLiveInput(target, subjects, []domain.FactorDef{mean}))
+		require.NoError(t, err)
+
+		_, err = runner.Run(context.Background(), plan)
+		require.NoError(t, err)
+		_, err = runner.Run(context.Background(), plan)
+		require.NoError(t, err)
+
+		require.Len(t, store.result, 3, "重复投递覆盖同样的行")
+	})
+
+	t.Run("upstream failed subject degrades the period", func(t *testing.T) {
+		store := newMemoryStorage(subjects, target, 10)
+		runner := NewRunner(store, store.data(), clock, Config{ComputeWorkers: 2})
+		input := e2eLiveInput(target, subjects, []domain.FactorDef{mean})
+		input.UpstreamFailed = []string{"SOL"}
+		plan, err := BuildLivePlan(clock, input)
+		require.NoError(t, err)
+
+		outcome, err := runner.Run(context.Background(), plan)
+		require.NoError(t, err)
+		require.Equal(t, "degraded", outcome.Status)
+		require.Equal(t, []string{"SOL"}, outcome.FailedSubjects)
+		require.Len(t, store.result, 2)
+		require.Equal(t, "degraded", store.markers[0].Status)
+		require.Equal(t, []string{"SOL"}, store.markers[0].FailedSubjects)
+		// 本地已有 SOL 本期的行，但上游判为失败：不进面板、不写出有值的结果。
+		for _, row := range store.result {
+			if row.SubjectID == "SOL" {
+				require.Nil(t, row.Fields["mean"], "上游失败的标的不能算出值")
+			}
+		}
+		// 周期有失败标的时，每个成员的完整名单都含这些标的、状态不是 complete（周期明细只记多出部分，靠这一点还原）。
+		for _, state := range store.markers[0].Factors {
+			require.NotEqual(t, "complete", state.Status, state.MemberKey)
+			require.Subset(t, state.FailedSubjects, store.markers[0].FailedSubjects, state.MemberKey)
+		}
+		require.Equal(t, store.markers[0].Factors, outcome.Factors, "心跳摘要取的 Outcome.Factors 是完整名单")
+	})
+
+	t.Run("failing factor writes null column and degrades", func(t *testing.T) {
+		store := newMemoryStorage(subjects, target, 10)
+		runner := NewRunner(store, store.data(), clock, Config{ComputeWorkers: 2})
+		plan, err := BuildLivePlan(clock, e2eLiveInput(target, subjects, []domain.FactorDef{broken, mean}))
+		require.NoError(t, err)
+
+		outcome, err := runner.Run(context.Background(), plan)
+		require.NoError(t, err)
+		require.Equal(t, "degraded", outcome.Status)
+		states := map[string]string{}
+		for _, state := range store.markers[0].Factors {
+			states[state.FactorID] = state.Status
+		}
+		require.Equal(t, "complete", states["mean"])
+		require.NotEqual(t, "complete", states["broken"])
+		for _, row := range store.result {
+			require.Contains(t, row.Fields, "broken")
+			require.Nil(t, row.Fields["broken"])
+			require.NotNil(t, row.Fields["mean"])
+		}
+	})
+
+	t.Run("no enabled member still reports the period", func(t *testing.T) {
+		store := newMemoryStorage(subjects, target, 10)
+		runner := NewRunner(store, store.data(), clock, Config{ComputeWorkers: 2})
+		plan, err := BuildLivePlan(clock, e2eLiveInput(target, subjects, []domain.FactorDef{}))
+		require.NoError(t, err)
+
+		outcome, err := runner.Run(context.Background(), plan)
+		require.NoError(t, err)
+		require.Equal(t, "complete", outcome.Status)
+		require.Empty(t, store.result, "a set without enabled members must not compute or write rows")
+		require.Len(t, store.markers, 1)
+	})
+}
+
+// TestSameDefinitionInTwoSetsComputesIntoEachResultDataset verifies that one
+// definition used by two sets is written to each set's own result dataset with
+// its own commit id and marker.
+func TestSameDefinitionInTwoSetsComputesIntoEachResultDataset(t *testing.T) {
+	target := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
+	subjects := []string{"BTC", "ETH"}
+	mean := e2eMean()
+	clock := periodclock.Continuous{}
+	store := newMemoryStorage(subjects, target, 10)
+	runner := NewRunner(store, store.data(), clock, Config{ComputeWorkers: 2})
+
+	for _, set := range []domain.FactorTask{
+		{TaskID: "task_1m", ResultDatasetID: "dataset_factor_bars_1m"},
+		{TaskID: "task_other", ResultDatasetID: "dataset_factor_bars_other"},
+	} {
+		input := e2eLiveInput(target, subjects, []domain.FactorDef{mean})
+		input.Set.TaskID, input.Set.ResultDatasetID = set.TaskID, set.ResultDatasetID
+		plan, err := BuildLivePlan(clock, input)
+		require.NoError(t, err)
+		outcome, err := runner.Run(context.Background(), plan)
+		require.NoError(t, err)
+		require.Equal(t, "complete", outcome.Status)
+	}
+
+	datasets := make([]string, 0, 2)
+	for datasetID := range store.writtenDatasets {
+		datasets = append(datasets, datasetID)
+	}
+	require.ElementsMatch(t, []string{"dataset_factor_bars_1m", "dataset_factor_bars_other"}, datasets)
+	require.Len(t, store.markers, 2)
+	require.NotEqual(t, store.markers[0].ResultDatasetID, store.markers[1].ResultDatasetID)
+}
