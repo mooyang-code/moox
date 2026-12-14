@@ -1,0 +1,570 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"github.com/mooyang-code/moox/modules/admin/internal/service/sysdeploy"
+	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
+	adminschema "github.com/mooyang-code/moox/modules/admin/schema"
+	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
+	natsserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	yamlv3 "gopkg.in/yaml.v3"
+	"gorm.io/gorm"
+)
+
+func TestEventBusCredentialsEnsureIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "admin.db")
+	keyPath := filepath.Join(dir, "key")
+	if err := os.WriteFile(keyPath, []byte("test-encryption-key-for-eventbus"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := applySchema(dbPath, adminschema.AdminSQL()); err != nil {
+		t.Fatal(err)
+	}
+	seedEventBusDeployment(t, dbPath)
+	args := []string{"eventbus-credentials", "ensure", "--db-path", dbPath, "--encryption-key-file", keyPath, "--node-id", "gateway-node-1"}
+	var out bytes.Buffer
+	if err := runEventBusCredentialsCommand(args, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	first := out.String()
+	out.Reset()
+	if err := runEventBusCredentialsCommand(args, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if first != out.String() {
+		t.Fatalf("ensure metadata changed: %q vs %q", first, out.String())
+	}
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Table("t_eventbus_tokens").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != int64(len(eventBusRoles)) {
+		t.Fatalf("eventbus tokens=%d, want %d（只有角色令牌，没有证书）", count, len(eventBusRoles))
+	}
+	// 令牌不进用户秘钥表，管理台的秘钥接口看不到它们。
+	if err := db.Table("t_secrets").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("t_secrets rows=%d, want 0", count)
+	}
+}
+
+func TestEventbusCredentialsFactorConsumer(t *testing.T) {
+	tokens := make(map[string]string, len(eventBusRoles))
+	for _, role := range eventBusRoles {
+		tokens[role] = "token"
+	}
+	yaml := usersYAML(tokens)
+	factorACL := eventBusACLBlock(yaml, "factor-eventbus")
+	// 拉取消费只订阅自己的收件箱，不订阅事件主题。
+	require.Equal(t, `subscribe: {allow: ["_INBOX.>"]}`, strings.TrimSpace(aclLine(factorACL, "subscribe:")))
+	for _, permission := range []string{
+		"$JS.API.CONSUMER.INFO.*.factor_collector_period_v1",
+		"$JS.API.CONSUMER.CREATE.MOOX_STORAGE.factor_collector_period_v1",
+		"$JS.API.CONSUMER.DURABLE.CREATE.MOOX_STORAGE.factor_collector_period_v1",
+		"$JS.API.CONSUMER.MSG.NEXT.MOOX_STORAGE.factor_collector_period_v1",
+		"$JS.ACK.MOOX_STORAGE.factor_collector_period_v1.>",
+		// K 线补写事件的消费者在 MOOX_COLLECTOR 上。
+		"$JS.API.CONSUMER.INFO.*.factor_kline_backfilled_v1",
+		"$JS.API.CONSUMER.CREATE.MOOX_COLLECTOR.factor_kline_backfilled_v1",
+		"$JS.API.CONSUMER.DURABLE.CREATE.MOOX_COLLECTOR.factor_kline_backfilled_v1",
+		"$JS.API.CONSUMER.MSG.NEXT.MOOX_COLLECTOR.factor_kline_backfilled_v1",
+		"$JS.ACK.MOOX_COLLECTOR.factor_kline_backfilled_v1.>",
+	} {
+		require.Contains(t, aclLine(factorACL, "publish:"), permission)
+	}
+	require.Equal(t, []string{
+		"eventbus-internal-admin", "storage-eventbus",
+		"factor-eventbus", "strategy-eventbus", "trade-eventbus", "collector-eventbus",
+	}, eventBusRoles)
+	collectorACL := eventBusACLBlock(yaml, "collector-eventbus")
+	for _, permission := range []string{
+		"moox.event.collector.kline.backfilled.v1.>",
+		"moox.event.collector.instrument.delist_scheduled.v1.>",
+		"$JS.API.CONSUMER.CREATE.MOOX_STORAGE.collector_resample_period_v1",
+		"$JS.API.CONSUMER.MSG.NEXT.MOOX_COLLECTOR.collector_resample_backfilled_v1",
+		"$JS.ACK.MOOX_COLLECTOR.collector_resample_backfilled_v1.>",
+	} {
+		require.Contains(t, aclLine(collectorACL, "publish:"), permission)
+	}
+}
+
+func TestEventbusCredentialsTradeConsumesTargetsAndDelists(t *testing.T) {
+	tokens := make(map[string]string, len(eventBusRoles))
+	for _, role := range eventBusRoles {
+		tokens[role] = "token"
+	}
+	acl := eventBusACLBlock(usersYAML(tokens), "trade-eventbus")
+	publish := aclLine(acl, "publish:")
+	// Trade 只消费，不发布任何事件主题。
+	require.NotContains(t, publish, `"moox.event.`)
+	for _, consumer := range []struct{ stream, name string }{
+		{events.StreamTrade, events.TradeTargetConsumer.Name()},
+		{events.StreamCollector, events.TradeDelistConsumer.Name()},
+	} {
+		for _, permission := range []string{
+			"$JS.API.CONSUMER.CREATE." + consumer.stream + "." + consumer.name,
+			"$JS.API.CONSUMER.DURABLE.CREATE." + consumer.stream + "." + consumer.name,
+			"$JS.API.CONSUMER.MSG.NEXT." + consumer.stream + "." + consumer.name,
+			"$JS.ACK." + consumer.stream + "." + consumer.name + ".>",
+		} {
+			require.Contains(t, publish, `"`+permission+`"`)
+		}
+	}
+}
+
+func TestEventBusCredentialsExportAndRotate(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "admin.db")
+	keyPath := filepath.Join(dir, "key")
+	require.NoError(t, os.WriteFile(keyPath, []byte("test-encryption-key-for-eventbus"), 0o600))
+	require.NoError(t, applySchema(dbPath, adminschema.AdminSQL()))
+	seedEventBusDeployment(t, dbPath)
+
+	ensureArgs := []string{"eventbus-credentials", "ensure", "--db-path", dbPath, "--encryption-key-file", keyPath, "--node-id", "gateway-node-1"}
+	var out bytes.Buffer
+	require.NoError(t, runEventBusCredentialsCommand(ensureArgs, &out, &bytes.Buffer{}))
+
+	exportDir := filepath.Join(dir, "out")
+	exportArgs := []string{"eventbus-credentials", "export", "--db-path", dbPath, "--encryption-key-file", keyPath, "--output-dir", exportDir, "--node-id", "gateway-node-1"}
+	out.Reset()
+	require.NoError(t, runEventBusCredentialsCommand(exportArgs, &out, &bytes.Buffer{}))
+	assert.FileExists(t, filepath.Join(exportDir, "users.yaml"))
+	// 导出里没有任何证书：服务端用所在主机的主机证书，角色文件指向身份包里的 MooX CA 根证书。
+	for _, name := range []string{"ca.pem", "server.pem", "server-key.pem"} {
+		assert.NoFileExists(t, filepath.Join(exportDir, name))
+	}
+	assert.FileExists(t, filepath.Join(exportDir, "trade-eventbus.yaml"))
+	assert.FileExists(t, filepath.Join(exportDir, "factor-eventbus.yaml"))
+	for _, filename := range eventBusRoleFiles() {
+		assert.FileExists(t, filepath.Join(exportDir, filename))
+	}
+	strategyCredential := filepath.Join(exportDir, "strategy-eventbus.yaml")
+	assert.FileExists(t, strategyCredential)
+	info, err := os.Stat(strategyCredential)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	// 导出一律写对外地址；各单元安装时再按"与 EventBus 是否同机"改写成实际连接地址。
+	for name, wantURL := range map[string]string{
+		"internal-admin.yaml":   "tls://203.0.113.10:4222",
+		"storage-eventbus.yaml": "tls://203.0.113.10:4222",
+		"factor-eventbus.yaml":  "tls://203.0.113.10:4222",
+	} {
+		credential, loadErr := jetstream.LoadCredentialFile(filepath.Join(exportDir, name))
+		require.NoError(t, loadErr, name)
+		require.Equal(t, []string{wantURL}, credential.URLs, name)
+		require.Equal(t, "../moox-ca.crt", credential.CAFile, name)
+	}
+
+	yaml := usersYAML(map[string]string{
+		"eventbus-internal-admin": "a",
+		"storage-eventbus":        "f",
+		"factor-eventbus":         "h",
+		"strategy-eventbus":       "i",
+		"trade-eventbus":          "k",
+	})
+	assert.Contains(t, yaml, "eventbus-internal-admin")
+	assert.Contains(t, yaml, "factor-eventbus")
+	internalAdminACL := eventBusACLBlock(yaml, "eventbus-internal-admin")
+	assert.Equal(t, `subscribe: {allow: ["_INBOX.>", "$JS.EVENT.ADVISORY.API"]}`, aclLine(internalAdminACL, "subscribe:"))
+	assert.NotContains(t, aclLine(internalAdminACL, "subscribe:"), "$JS.EVENT.ADVISORY.API.>")
+	for role, password := range map[string]string{
+		"eventbus-internal-admin": "a",
+		"storage-eventbus":        "f",
+		"factor-eventbus":         "h",
+		"strategy-eventbus":       "i",
+		"trade-eventbus":          "k",
+	} {
+		assert.Contains(t, eventBusACLBlock(yaml, role), "password: "+password)
+	}
+	// 没有任何账号能删消费者：配置冲突时由 EventBus 管理账号处理。
+	assert.NotContains(t, yaml, "$JS.API.CONSUMER.DELETE.")
+	assert.Contains(t, yaml, "moox.event.trade.target.weight_requested.v1.>")
+	strategyACL := eventBusACLBlock(yaml, "strategy-eventbus")
+	assert.NotContains(t, strategyACL, "$JS.API.>")
+	assert.Contains(t, strategyACL, `subscribe: {allow: ["_INBOX.>"]}`)
+	tradeACL := eventBusACLBlock(yaml, "trade-eventbus")
+	assert.Contains(t, tradeACL, "$JS.API.CONSUMER.CREATE.MOOX_TRADE.trade_target_weight_v1")
+	assert.Contains(t, tradeACL, "$JS.API.CONSUMER.INFO.*.trade_target_weight_v1")
+	assert.Contains(t, tradeACL, "$JS.API.CONSUMER.MSG.NEXT.MOOX_TRADE.trade_target_weight_v1")
+	assert.Contains(t, tradeACL, "$JS.ACK.MOOX_TRADE.trade_target_weight_v1.>")
+	storageACL := eventBusACLBlock(yaml, "storage-eventbus")
+	// Storage 只发布周期完成（Outbox 转发）与 View 就绪；不消费任何事件，没有 JetStream 消费者接口。
+	assert.Contains(t, aclLine(storageACL, "publish:"), `["moox.event.storage.dataset.period.completed.v1.>", "moox.event.storage.view.data.ready.v2.>"]`)
+	assert.NotContains(t, storageACL, "moox.dlq.")
+	assert.NotContains(t, storageACL, "moox.event.storage.rows_committed")
+	assert.NotContains(t, storageACL, "$JS.API")
+	assert.NotContains(t, storageACL, "$JS.ACK")
+	assert.NotContains(t, storageACL, "storage_view_period_v1")
+	assert.Contains(t, storageACL, `subscribe: {allow: ["_INBOX.>"]}`)
+	assert.NotContains(t, aclLine(storageACL, "subscribe:"), "$JS.API")
+	assert.NotContains(t, aclLine(storageACL, "subscribe:"), "$JS.ACK")
+	assert.NotContains(t, storageACL, "storage_view_rows_committed_v1")
+	assert.NotContains(t, yaml, "archive-eventbus")
+	factorACL := eventBusACLBlock(yaml, "factor-eventbus")
+	assert.Contains(t, aclLine(factorACL, "publish:"), "$JS.API.CONSUMER.CREATE.MOOX_STORAGE.factor_collector_period_v1")
+	assert.Empty(t, aclLine(factorACL, "responses:"))
+	for _, role := range eventBusRoles {
+		if role == "eventbus-internal-admin" {
+			continue
+		}
+		acl := eventBusACLBlock(yaml, role)
+		assert.NotContains(t, aclLine(acl, "subscribe:"), "$JS.API")
+		assert.NotContains(t, aclLine(acl, "subscribe:"), "$JS.ACK")
+		assert.Contains(t, acl, `subscribe: {allow: ["_INBOX.>"]}`)
+	}
+
+	rotateArgs := []string{"eventbus-credentials", "rotate", "--db-path", dbPath, "--encryption-key-file", keyPath, "--credential", "trade-eventbus"}
+	err = runEventBusCredentialsCommand(rotateArgs, &bytes.Buffer{}, &bytes.Buffer{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--confirm")
+
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	require.NoError(t, err)
+	encryptionKey, err := loadCLIKey(keyPath)
+	require.NoError(t, err)
+	before, err := loadEventBusTokens(db, encryptionKey)
+	require.NoError(t, err)
+
+	rotateArgs = append(rotateArgs, "--confirm")
+	out.Reset()
+	require.NoError(t, runEventBusCredentialsCommand(rotateArgs, &out, &bytes.Buffer{}))
+	storageRotateArgs := []string{"eventbus-credentials", "rotate", "--db-path", dbPath, "--encryption-key-file", keyPath, "--credential", "storage-eventbus", "--confirm"}
+	out.Reset()
+	require.NoError(t, runEventBusCredentialsCommand(storageRotateArgs, &out, &bytes.Buffer{}))
+	assert.Contains(t, out.String(), `"rotated":"storage-eventbus"`)
+	unknownArgs := []string{"eventbus-credentials", "rotate", "--db-path", dbPath, "--encryption-key-file", keyPath, "--credential", "nobody", "--confirm"}
+	require.Error(t, runEventBusCredentialsCommand(unknownArgs, &bytes.Buffer{}, &bytes.Buffer{}))
+
+	// 只换了指定的两个角色，其余令牌原样保留，行数不变。
+	after, err := loadEventBusTokens(db, encryptionKey)
+	require.NoError(t, err)
+	require.Len(t, after, len(eventBusRoles))
+	for _, role := range eventBusRoles {
+		key := eventBusKeys[role]
+		if role == "trade-eventbus" || role == "storage-eventbus" {
+			assert.NotEqual(t, before[key], after[key], role)
+		} else {
+			assert.Equal(t, before[key], after[key], role)
+		}
+	}
+}
+
+func seedEventBusDeployment(t *testing.T, dbPath string) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	require.NoError(t, err)
+	defer closeAdminCLIDB(db)
+	dao, err := sysdeploy.NewTopologyDAO(db, "gateway-node-1")
+	require.NoError(t, err)
+	_, err = dao.ReplaceTopology(t.Context(), &pb.SyncTopologyReq{Hosts: []*pb.SyncTopologyHost{
+		{HostId: "gateway-node-1", Enabled: true, Address: "203.0.113.10", ComponentIds: []string{"admin", "eventbus"}},
+	}})
+	require.NoError(t, err)
+}
+
+func eventBusACLBlock(yaml, username string) string {
+	start := strings.Index(yaml, "  - username: "+username)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(yaml[start+1:], "  - username: ")
+	if end < 0 {
+		return yaml[start:]
+	}
+	return yaml[start : start+1+end]
+}
+
+func aclLine(block, prefix string) string {
+	start := strings.Index(block, prefix)
+	if start < 0 {
+		return ""
+	}
+	end := strings.IndexByte(block[start:], '\n')
+	if end < 0 {
+		return block[start:]
+	}
+	return block[start : start+end]
+}
+
+func TestEventBusCredentialsHelpers(t *testing.T) {
+	assert.False(t, isEventBusCredentialsCommand(nil))
+	assert.False(t, isEventBusCredentialsCommand([]string{"moox-admin"}))
+	assert.True(t, isEventBusCredentialsCommand([]string{"moox-admin", "eventbus-credentials"}))
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.txt")
+	require.NoError(t, atomicSecretFile(path, []byte("secret-data")))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "secret-data", string(data))
+
+	var buf bytes.Buffer
+	require.NoError(t, writeJSON(&buf, map[string]string{"ok": "1"}))
+	assert.Contains(t, buf.String(), `"ok"`)
+}
+
+func TestGeneratedACLAllowsOwnedConsumerCreationAndStrategyPublish(t *testing.T) {
+	tokens := map[string]string{}
+	for index, role := range eventBusRoles {
+		tokens[role] = fmt.Sprintf("token-%d", index)
+	}
+	var parsed struct {
+		Users []struct {
+			Username    string `yaml:"username"`
+			Password    string `yaml:"password"`
+			Permissions struct {
+				Publish struct {
+					Allow []string `yaml:"allow"`
+					Deny  []string `yaml:"deny"`
+				} `yaml:"publish"`
+				Subscribe struct {
+					Allow []string `yaml:"allow"`
+					Deny  []string `yaml:"deny"`
+				} `yaml:"subscribe"`
+				Responses struct {
+					MaxMessages int           `yaml:"max_messages"`
+					Expires     time.Duration `yaml:"expires"`
+				} `yaml:"responses"`
+			} `yaml:"permissions"`
+		} `yaml:"users"`
+	}
+	require.NoError(t, yamlv3.Unmarshal([]byte(usersYAML(tokens)), &parsed))
+	users := make([]*natsserver.User, 0, len(parsed.Users))
+	for _, item := range parsed.Users {
+		publishAllow := append([]string(nil), item.Permissions.Publish.Allow...)
+		var responses *natsserver.ResponsePermission
+		if item.Permissions.Responses.MaxMessages > 0 && item.Permissions.Responses.Expires > 0 {
+			responses = &natsserver.ResponsePermission{
+				MaxMsgs: item.Permissions.Responses.MaxMessages,
+				Expires: item.Permissions.Responses.Expires,
+			}
+			if len(publishAllow) == 0 {
+				publishAllow = []string{}
+			}
+		}
+		users = append(users, &natsserver.User{
+			Username: item.Username,
+			Password: item.Password,
+			Permissions: &natsserver.Permissions{
+				Response: responses,
+				Publish: &natsserver.SubjectPermission{
+					Allow: publishAllow,
+					Deny:  item.Permissions.Publish.Deny,
+				},
+				Subscribe: &natsserver.SubjectPermission{
+					Allow: item.Permissions.Subscribe.Allow,
+					Deny:  item.Permissions.Subscribe.Deny,
+				},
+			},
+		})
+	}
+	storeDir := t.TempDir()
+	server, err := natsserver.NewServer(&natsserver.Options{
+		Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: storeDir, Users: users,
+	})
+	require.NoError(t, err)
+	server.Start()
+	t.Cleanup(func() { testkit.ShutdownServer(server, storeDir) })
+	require.True(t, server.ReadyForConnections(5*time.Second))
+
+	admin, err := nats.Connect(
+		server.ClientURL(),
+		nats.UserInfo("eventbus-internal-admin", tokens["eventbus-internal-admin"]),
+	)
+	require.NoError(t, err)
+	t.Cleanup(admin.Close)
+	adminJS, err := admin.JetStream()
+	require.NoError(t, err)
+	_, err = adminJS.AddStream(&nats.StreamConfig{
+		Name: "MOOX_TRADE", Subjects: []string{"moox.event.trade.target.weight_requested.v1.>"},
+	})
+	require.NoError(t, err)
+	_, err = adminJS.AddStream(&nats.StreamConfig{
+		Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.>"},
+	})
+	require.NoError(t, err)
+
+	strategy, err := nats.Connect(
+		server.ClientURL(),
+		nats.UserInfo("strategy-eventbus", tokens["strategy-eventbus"]),
+	)
+	require.NoError(t, err)
+	t.Cleanup(strategy.Close)
+	strategyJS, err := strategy.JetStream()
+	require.NoError(t, err)
+	_, err = strategyJS.Publish("moox.event.trade.target.weight_requested.v1.space.binding", []byte("payload"))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	trade, err := jetstream.Connect(ctx, jetstream.Config{
+		URLs: []string{server.ClientURL()}, Name: "trade-auth-e2e",
+		Username: "trade-eventbus", Password: tokens["trade-eventbus"],
+	})
+	require.NoError(t, err)
+	defer trade.Close()
+	cfg := jetstream.ConsumerConfig{
+		Stream: "MOOX_TRADE", Durable: "trade_target_weight_v1",
+		FilterSubject: "moox.event.trade.target.weight_requested.v1.>",
+		AckWait:       time.Second, MaxDeliver: 3, MaxAckPending: 8,
+		FetchMaxWait: time.Second, DeliverPolicy: nats.DeliverAllPolicy,
+	}
+	consumer, err := trade.NewConsumer(ctx, cfg)
+	require.NoError(t, err)
+	require.NoError(t, consumer.Close())
+	cfg.AckWait = 2 * time.Second
+	consumer, err = trade.NewConsumer(ctx, cfg)
+	require.NoError(t, err)
+	defer consumer.Close()
+
+	cfg.Durable = "not_owned"
+	_, err = trade.NewConsumer(ctx, cfg)
+	require.Error(t, err)
+
+	storage, err := nats.Connect(
+		server.ClientURL(),
+		nats.UserInfo("storage-eventbus", tokens["storage-eventbus"]),
+	)
+	require.NoError(t, err)
+	t.Cleanup(storage.Close)
+	storageJS, err := storage.JetStream()
+	require.NoError(t, err)
+	_, err = storageJS.Publish("moox.event.storage.view.data.ready.v2.crypto.view", []byte("ready"))
+	require.NoError(t, err)
+	_, err = storageJS.Publish("moox.event.storage.dataset.period.completed.v1.crypto.dataset_binance_kline_1m", []byte("period"))
+	require.NoError(t, err)
+
+	factorCtx, factorCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer factorCancel()
+	factorJS, err := jetstream.Connect(factorCtx, jetstream.Config{
+		URLs: []string{server.ClientURL()}, Name: "factor-period-auth-e2e",
+		Username: "factor-eventbus", Password: tokens["factor-eventbus"],
+	})
+	require.NoError(t, err)
+	defer factorJS.Close()
+	factorConsumer, err := factorJS.NewConsumer(factorCtx, jetstream.ConsumerConfig{
+		Stream: "MOOX_STORAGE", Durable: "factor_collector_period_v1",
+		FilterSubject: "moox.event.storage.dataset.period.completed.v1.>",
+		AckWait:       time.Second, MaxDeliver: 3, MaxAckPending: 8,
+		FetchMaxWait: time.Second, DeliverPolicy: nats.DeliverAllPolicy, DeliverDecodeErrors: true,
+	})
+	require.NoError(t, err)
+	// 只订阅收件箱也能拉到并确认消息：拉取消费不需要订阅事件主题。测试消息不是信封格式，解码错误不影响这里要验证的权限。
+	fetched, _ := factorConsumer.Fetch(factorCtx, 1)
+	require.Len(t, fetched, 1)
+	require.NoError(t, fetched[0].Ack(factorCtx))
+	require.NoError(t, factorConsumer.Close())
+
+	strategyPull, err := jetstream.Connect(factorCtx, jetstream.Config{
+		URLs: []string{server.ClientURL()}, Name: "strategy-view-auth-e2e",
+		Username: "strategy-eventbus", Password: tokens["strategy-eventbus"],
+	})
+	require.NoError(t, err)
+	defer strategyPull.Close()
+	strategyConsumer, err := strategyPull.NewConsumer(factorCtx, jetstream.ConsumerConfig{
+		Stream: "MOOX_STORAGE", Durable: "strategy_view_data_ready_v1",
+		FilterSubject: "moox.event.storage.view.data.ready.v2.>",
+		AckWait:       time.Second, MaxDeliver: 3, MaxAckPending: 8,
+		FetchMaxWait: time.Second, DeliverPolicy: nats.DeliverAllPolicy, DeliverDecodeErrors: true,
+	})
+	require.NoError(t, err)
+	fetched, _ = strategyConsumer.Fetch(factorCtx, 1)
+	require.Len(t, fetched, 1)
+	require.NoError(t, fetched[0].Ack(factorCtx))
+	require.NoError(t, strategyConsumer.Close())
+}
+
+func TestEventBusURLFollowsRemoteDeploymentAndRejectsDisabledHost(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "admin.db")), &gorm.Config{})
+	require.NoError(t, err)
+	defer closeAdminCLIDB(db)
+	require.NoError(t, db.Exec(adminschema.AdminSQL()).Error)
+	dao, err := sysdeploy.NewTopologyDAO(db, "control")
+	require.NoError(t, err)
+	specs := []*pb.SyncTopologyHost{
+		{HostId: "control", Enabled: true, Address: "control.example.test", ComponentIds: []string{"admin"}},
+		{HostId: "bus", Enabled: true, Address: "bus.example.test", ComponentIds: []string{"eventbus"}},
+	}
+	_, err = dao.ReplaceTopology(t.Context(), &pb.SyncTopologyReq{Hosts: specs})
+	require.NoError(t, err)
+	address, err := eventBusNATSURL(db, "control")
+	require.NoError(t, err)
+	require.Equal(t, "tls://bus.example.test:4222", address)
+	specs[1].Enabled = false
+	_, err = dao.ReplaceTopology(t.Context(), &pb.SyncTopologyReq{Hosts: specs})
+	require.NoError(t, err)
+	_, err = eventBusNATSURL(db, "control")
+	require.ErrorContains(t, err, "active EventBus deployment not found")
+}
+
+// EventBus 换主机之后不用轮换任何东西：它没有自己的证书（用新主机的主机证书），导出的地址跟着部署记录走，角色令牌不变。
+func TestEventBusExportFollowsEventBusMoveWithoutRotation(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "admin.db")
+	keyPath := filepath.Join(dir, "key")
+	require.NoError(t, os.WriteFile(keyPath, []byte("test-encryption-key-for-eventbus"), 0o600))
+	require.NoError(t, applySchema(dbPath, adminschema.AdminSQL()))
+	seedEventBusDeployment(t, dbPath)
+
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		full := append([]string{"eventbus-credentials", args[0], "--db-path", dbPath, "--encryption-key-file", keyPath, "--node-id", "gateway-node-1"}, args[1:]...)
+		err := runEventBusCredentialsCommand(full, &out, &bytes.Buffer{})
+		return out.String(), err
+	}
+	_, err := run("ensure")
+	require.NoError(t, err)
+	oldDir := filepath.Join(dir, "old")
+	_, err = run("export", "--output-dir", oldDir)
+	require.NoError(t, err)
+	oldUsers, err := os.ReadFile(filepath.Join(oldDir, "users.yaml"))
+	require.NoError(t, err)
+
+	// EventBus 从控制机搬到存储机。
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	require.NoError(t, err)
+	topology, err := sysdeploy.NewTopologyDAO(db, "gateway-node-1")
+	require.NoError(t, err)
+	_, err = topology.ReplaceTopology(t.Context(), &pb.SyncTopologyReq{Hosts: []*pb.SyncTopologyHost{
+		{HostId: "gateway-node-1", Enabled: true, Address: "203.0.113.10", ComponentIds: []string{"admin"}},
+		{HostId: "storage-1", Enabled: true, Address: "203.0.113.20", ComponentIds: []string{"eventbus"}},
+	}})
+	require.NoError(t, err)
+	closeAdminCLIDB(db)
+
+	_, err = run("ensure")
+	require.NoError(t, err)
+	newDir := filepath.Join(dir, "new")
+	_, err = run("export", "--output-dir", newDir)
+	require.NoError(t, err)
+	newUsers, err := os.ReadFile(filepath.Join(newDir, "users.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, string(oldUsers), string(newUsers), "角色令牌不变")
+	credential, err := jetstream.LoadCredentialFile(filepath.Join(newDir, "strategy-eventbus.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tls://203.0.113.20:4222"}, credential.URLs)
+
+	_, err = run("rotate-tls", "--confirm")
+	require.ErrorContains(t, err, "unknown eventbus-credentials subcommand")
+}

@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package trpc.moox.ops;
+
+import "moox_common.proto";
+
+option go_package = "github.com/mooyang-code/moox/modules/admin/proto/admingen;adminpb";
+
+// Ops 域合并 SSH 终端与文件（Ssh）与监控（Monitor）。主机的 SSH 登录信息随主机登记，只能由 moox-cli 维护。
+// 由主机网关转发原生 tRPC；控制台通过生成的 handler 在 Admin 进程内调用。
+//
+// 响应设计参考 storage/access：每个响应首字段 common.RetInfo（code/msg），
+// code=SUCCESS(0) 表示成功，非 0 均为错误码；网关直接返回 PB JSON 不加工。
+// 鉴权由控制台按浏览器会话 Cookie 完成。
+//
+// 注意：WebSocket 终端、SFTP 流式上传/下载（multipart）不经本 RPC 服务，
+// 由控制台的裸 HTTP 路由分派（同样按会话 Cookie 鉴权），见 ssh/rpc/rawhandler。
+
+// ========== SSH 会话 ==========
+
+message CreateSessionReq {
+  // 登记主机的 ID（t_hosts.c_host_id）。
+  string host_id = 1;
+}
+
+message CreateSessionRsp {
+  common.RetInfo ret_info = 1;
+  string session_id = 2;
+}
+
+message DisconnectSessionReq {
+  string session_id = 1;
+}
+
+message DisconnectSessionRsp {
+  common.RetInfo ret_info = 1;
+}
+
+message ResizeWindowReq {
+  string session_id = 1;
+  int32 w = 2;
+  int32 h = 3;
+}
+
+message ResizeWindowRsp {
+  common.RetInfo ret_info = 1;
+}
+
+// ========== SFTP 操作 ==========
+
+// SftpFileItem SFTP 目录条目。
+message SftpFileItem {
+  string path = 1;
+  string name = 2;
+  string mode = 3;
+  int64 size = 4;
+  int64 modified_at = 5;  // 修改时刻（Unix 毫秒）
+  string type = 6;  // d | f
+}
+
+// PathBreadcrumb 路径面包屑。
+message PathBreadcrumb {
+  string name = 1;
+  string dir = 2;
+}
+
+message SftpListReq {
+  string session_id = 1;
+  string path = 2;
+}
+
+message SftpListRsp {
+  common.RetInfo ret_info = 1;
+  repeated SftpFileItem files = 2;
+  int32 file_count = 3;
+  int32 dir_count = 4;
+  repeated PathBreadcrumb paths = 5;
+  string current_dir = 6;
+}
+
+message SftpMkdirReq {
+  string session_id = 1;
+  string path = 2;
+}
+
+message SftpMkdirRsp {
+  common.RetInfo ret_info = 1;
+}
+
+message SftpDeleteReq {
+  string session_id = 1;
+  string path = 2;
+}
+
+message SftpDeleteRsp {
+  common.RetInfo ret_info = 1;
+}
+
+// ========== Services ==========
+
+service Ssh {
+  // SSH 会话
+  rpc CreateSession(CreateSessionReq) returns (CreateSessionRsp);
+  rpc DisconnectSession(DisconnectSessionReq) returns (DisconnectSessionRsp);
+  rpc ResizeWindow(ResizeWindowReq) returns (ResizeWindowRsp);
+
+  // SFTP 操作
+  rpc SftpList(SftpListReq) returns (SftpListRsp);
+  rpc SftpMkdir(SftpMkdirReq) returns (SftpMkdirRsp);
+  rpc SftpDelete(SftpDeleteReq) returns (SftpDeleteRsp);
+}

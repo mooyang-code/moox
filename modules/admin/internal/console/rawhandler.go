@@ -1,0 +1,55 @@
+package console
+
+import (
+	"context"
+	"net/http"
+	"sync"
+
+	"trpc.group/trpc-go/trpc-go/log"
+)
+
+// RawHandler 是经统一网关分派的裸 HTTP 处理器（用于 multipart/流式等不适合 PB RPC 的场景）。
+// 会话 Cookie、Origin 与 trace 由控制台前置统一完成，
+// handler 自行从 r 读取请求（含 multipart）、自行向 w 写响应。
+type RawHandler http.HandlerFunc
+
+var (
+	rawHandlers      = make(map[string]map[string]RawHandler)
+	rawHandlersMutex sync.RWMutex
+)
+
+// RegisterRawHandler 注册某 service 的某 method 为裸 HTTP 处理器。
+// 控制台只允许 rawRoutes 里的固定路由（SSH 流式与归档下载、最新数据）进入此分派器，并先按会话 Cookie 鉴权。
+func RegisterRawHandler(serviceID, method string, h RawHandler) {
+	rawHandlersMutex.Lock()
+	defer rawHandlersMutex.Unlock()
+	if _, ok := rawHandlers[serviceID]; !ok {
+		rawHandlers[serviceID] = make(map[string]RawHandler)
+	}
+	rawHandlers[serviceID][method] = h
+	log.Infof("[console] 已注册 raw handler: service=%s method=%s", serviceID, method)
+}
+
+// LookupRawHandler 查找 (serviceID, method) 的裸处理器。
+func LookupRawHandler(serviceID, method string) (RawHandler, bool) {
+	rawHandlersMutex.RLock()
+	defer rawHandlersMutex.RUnlock()
+	if methods, ok := rawHandlers[serviceID]; ok {
+		if h, ok := methods[method]; ok {
+			return h, true
+		}
+	}
+	return nil, false
+}
+
+// rawAndServe 分派裸 HTTP 处理器。
+// 返回 true 表示已处理（命中裸处理器），false 表示未命中。
+// 注意：调用方应在读取请求体之前调用本函数，避免 multipart body 被网关读干。
+func rawAndServe(ctx context.Context, w http.ResponseWriter, r *http.Request, serviceID, method string) bool {
+	h, ok := LookupRawHandler(serviceID, method)
+	if !ok {
+		return false
+	}
+	h(w, r.WithContext(ctx))
+	return true
+}
