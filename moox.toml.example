@@ -1,0 +1,260 @@
+# moox.toml：拓扑与部署参数，明文保存，可以放进自己的私有仓库；不写任何秘密。
+# 秘密（管理员、腾讯云密钥）写在同目录加密保存的 moox.secrets.toml 里（见 moox.secrets.toml.example）。
+# 两份文件都由 moox-cli config init 生成；拓扑直接编辑这份文件，改完重新部署对应主机生效。
+# 业务初值不在配置文件里：默认因子任务在 config/setup/factor-tasks.yaml（setup start-space 导入），自己的任务用 moox-cli factor task apply --file 导入。
+
+# 每台主机的部署根，放在挂载到 /data 的云盘上。
+[paths]
+deploy_root = "/data/moox"
+
+# EventBus 部署在哪台主机看 [deployments]，总是走 TLS。
+[eventbus]
+port = 4222
+
+# View 只按根数保留：每个时序序列保留最近 view_rows_per_series 根已完成 K 线，历史不足时用已有数据激活，
+# 后续由实时事件补齐。
+# Dataset 原始数据按 (空间, 频率) 保留：空间配置优先，没有时用 defaults；defaults 必须覆盖全部频率。
+# 取值为 <n>h、<n>d 或 forever。保留期缩短会删除数据。改完重新部署存储机生效。
+[storage_retention]
+view_rows_per_series = 10000  # 每个序列 View 保留最近 N 根；更旧的行每 2 分钟定时删除
+
+# 7×24 小时交易的空间（crypto 等，以及没有单独配置的空间）
+[storage_retention.defaults]
+"30s" = "90h"
+"1m" = "35d"  # 要装得下默认因子 EMA 的最大回看 49995 根（约 34.7 天）
+"5m" = "35d"
+"15m" = "105d"
+"30m" = "210d"
+"1h" = "420d"
+"4h" = "1700d"
+"1d" = "forever"
+"1w" = "forever"
+"1mo" = "forever"
+
+# 有交易时段的市场同样根数需要更多自然日
+[storage_retention.spaces.stockcn]
+"1m" = "60d"
+"5m" = "300d"
+"15m" = "900d"
+"30m" = "forever"
+"1h" = "forever"
+"4h" = "forever"
+
+[storage_retention.spaces.stockhk]
+"1m" = "45d"
+"5m" = "300d"
+"15m" = "900d"
+"30m" = "forever"
+"1h" = "forever"
+"4h" = "forever"
+
+[storage_retention.spaces.stockus]
+"1m" = "40d"
+"5m" = "300d"
+"15m" = "900d"
+"30m" = "forever"
+"1h" = "forever"
+"4h" = "forever"
+
+# View 维护的检查节奏与单个 View 文件的告警线（超过只告警，不动数据）。
+[storage_view]
+maintenance_check_interval = "1m"
+max_view_file_bytes = 4294967296
+
+# View 按空间 × 频率限制最长历史：data_time 早于“当前时间 − 期限”的行不写入 View，
+# 补采、导入、因子历史重算带来的旧行同样丢弃（Dataset 与因子本地存储照常保留全部历史）。
+# 默认无需配置：7×24 等无交易时段空间按 view_rows_per_series × 周期向上取整到整天自动推导（日线及以上永久），
+# 有交易时段的空间（stockcn、stockhk、stockus）直接取对应数据集保留期（[storage_retention]）。
+# 只在需要例外覆盖时填写 [storage_view.max_age.defaults] 或 [storage_view.max_age.spaces.<空间>]；
+# 期限写法同 [storage_retention]，默认覆盖仍须装得下 view_rows_per_series 根。
+# 已在 View 里的旧行由定时删除按每序列根数删掉。
+# [storage_view.max_age.spaces.mooxsys]
+# "1m" = "2d"
+
+# Collector 的旧执行明细、terminal retry 和 period snapshot 按独立期限回收。
+# 活动工作以及未获 Storage complete/degraded 确认的 K 线目标不会被删除。
+# 清理在每个周期的 maintenance_offset 处开始，且必须在下一个整点前结束
+# （offset + timeout <= interval），避免与整点的 K 线调度争用 SQLite 连接。
+[collector_retention]
+maintenance_interval = "1m"
+maintenance_offset = "35s"
+maintenance_timeout = "20s"
+max_rows_per_pass = 50000
+
+# 归档对象存储（可选）：不写这一段时，归档 worker 仅在执行器本机磁盘保存 .csv.gz 分区文件，管理台可直接做 SHA-256 校验下载。
+# 需要异机/云上副本（COS、R2 等标准 S3 接口）时再填写这一段。这里不写密钥：secret_id 是管理台“系统设置 › 密钥管理”里那条（分类 其他、提供方 s3、类型 API 密钥对）的 ID，
+# 部署 archive-worker 时由 moox-cli 取出并投影成 worker 的凭据文件。第一次加这一段直接编辑 moox.toml（moox.toml 是明文，config set 只改已有的单值键）。
+# [archive_object_store]
+# endpoint = "cos.ap-nanjing.myqcloud.com"
+# region = "ap-nanjing"
+# bucket = "moox-archive-1250000000"     # COS 桶名带 APPID
+# prefix = "moox-archive/"
+# url_style = "virtual"                   # virtual 或 path；COS 新建的桶只接受 virtual
+# use_tls = true
+# storage_class = "STANDARD_IA"           # 低频；留空用桶的默认（标准）
+# secret_id = "<管理台密钥的 secret_id>"
+
+# SCF 定时触发采集（Timer 模式）：声明哪些空间、市场在哪些地域运行，以及这些地域的函数网络。
+# 部署据此渲染 Collector 的 scf_regions / scf_markets / scf_plan；各空间共用一个代码包，setup init 与 setup install --keep 全局检查并上传一次。
+# 函数的数量、标的分配与定时器由 Collector 按任务与标签成员自动创建和维护，
+# 代码包按名称取最新版本：升级时 setup install --keep 自动上传新版本（也可手工 `moox-cli collector function upload`），不需要改配置或重启。
+# 云配置全系统只有这一份，在 [scf_plan.cloud_account] 声明（account_id、credential_secret_id、cos_region、cos_bucket）：
+# credential_secret_id 引用管理台里那把腾讯云密钥的 ID（setup init 写入的是 tencent-default），这里不写密钥。
+[scf_plan]
+enabled = false
+# memory_mb = 128               # 每个函数内存，默认 128
+# symbols_per_function = 50     # 每个函数负责的标的数，默认 50
+# backfill_reserved_concurrency = 5  # 补采函数的最大并发实例数，默认 5，补齐与补缺口共用；首次接入的历史补齐并发是 地域数 ×（它 − 1），留 1 个给实时缺口的补采，要更快可调到 10（账号预留并发总额够用时）
+
+# [scf_plan.cloud_account]
+# account_id = "tencent-scf"
+# credential_secret_id = "tencent-default"
+# cos_region = "ap-guangzhou"
+# cos_bucket = "moox-scf-guangzhou-<app_id>"
+
+# 函数在地域 VPC 内运行，通过同地域主机的私网地址访问外部入口（主机网关的 11004）：
+# 该地域必须有一台 [hosts.<id>] 配置了 region 与 private_address，并写了 external_entry = true。
+# [scf_plan.regions.ap-hongkong]
+# vpc_id = "vpc-xxxxxxxx"
+# subnet_id = "subnet-xxxxxxxx"
+# entry_host = "trading"   # 同地域有多台带私网地址的入口主机时必须指定
+#
+# 没有 MooX 主机的地域（例如上海）用公网方式：函数不绑 VPC，写入时经公网连 entry_host 的外部入口（公网地址加 11004），
+# 入口主机的安全组要对公网放行 11004。network 按地域生效，各空间共用；不写时是 vpc。
+# 撤掉一个地域：先从市场里去掉、保留这一段并部署；新计划生效后到腾讯云控制台删掉那里的函数和命名空间；最后再删这一段。
+# [scf_plan.regions.ap-shanghai]
+# network = "public"
+# entry_host = "storage"
+
+# [[scf_plan.spaces]]
+# space_id = "crypto"
+# # 代码包名由顶层 scf_plan.package_name 统一指定（默认全局共用 moox-collector-plan）；命名空间固定为 moox-<space>-plan，不能配置
+# # 采集方式不在这里配置：它记在采集任务上（stream / scf / local），建任务不写时用市场默认值（crypto 是 stream，其余是 scf），
+# # 之后用 moox-cli collector ingest-mode set 切换。
+# [scf_plan.spaces.markets]
+# spot = ["ap-hongkong"]
+# swap = ["ap-hongkong"]
+
+# 加速 crypto 首次接入的历史补齐：crypto 默认走 collector-stream，补历史若经交易机（带宽很小），几千万行要十几个小时。
+# 市场配了直达存储机的公网云函数地域后，补历史按地域轮流走各地域的补采函数（经公网直写存储机 11004，不经交易机），一两个小时补完。
+# config init 在配了交易机时会自动生成首尔、东京这套配置，setup firewall 会自动为存储机放行 11004。
+# 实测首尔与东京直连币安现货/合约 REST 均无地域拦截、且直写大陆存储机 11004 零超时；平时的缺口补采仍走本地执行端，这些地域只会有补采函数，没有定时函数。
+# [scf_plan.regions.ap-seoul]
+# network = "public"
+# entry_host = "storage"
+# [scf_plan.regions.ap-tokyo]
+# network = "public"
+# entry_host = "storage"
+# [[scf_plan.spaces]]
+# space_id = "crypto"
+# [scf_plan.spaces.markets]
+# spot = ["ap-seoul", "ap-tokyo"]
+# swap = ["ap-seoul", "ap-tokyo"]
+
+# config init 会按第一步密钥的 AppId 与入口主机的 VPC、子网、私网 IP 自动生成下面 A 股这一套（美股放同一地域）：入口优先选存储服务器所在地域（同地域走内网），
+# 存储服务器没有可用的私有网络时退而选其他开了外部入口的主机（如交易服务器）。
+# 交易机是带私有网络的云服务器时，config init 还会把它当所在地域的 VPC 入口、生成港股这一套（地域跟着交易机走，不固定香港）。
+# 空间不启动时不建函数，写着不花钱。
+# A 股：沪深 300 成分股 5m K 线，函数优先放在存储机所在地域（该地域要有写了 external_entry = true、配了 private_address 的主机），
+# 每 5 分钟触发一次，午休、收盘后、非交易日函数直接返回不采集。
+# [scf_plan.regions.ap-nanjing]
+# vpc_id = "vpc-xxxxxxxx"
+# subnet_id = "subnet-xxxxxxxx"
+# entry_host = "storage"
+# [[scf_plan.spaces]]
+# space_id = "stockcn"
+# [scf_plan.spaces.markets]
+# equity = ["ap-nanjing"]
+
+# 港股：恒生指数成分股 5m K 线（东方财富）。交易机是带私有网络的云服务器时，config init 生成下面这套：
+# 定时函数放交易机所在地域（这里以香港为例），经交易机的私网地址接入；交易机是轻量服务器时改为与 A 股共用南京（equity = ["ap-nanjing"]、不写 backfill_region）。
+# 命名空间固定为 moox-stockhk-plan，代码包默认共用 moox-collector-plan；固定每函数 25 只标的（95 只共 4 个函数），
+# 每 5 分钟触发一次，午休、收市后、非交易日函数直接返回不采集。
+# backfill_region（可选）：补采函数单独放的地域，不写时与定时函数同在市场的第一个地域；写了要有对应的 [scf_plan.regions.<地域>]。
+# 补采留在南京时，补采的重发不占定时函数那批出口地址。
+# [scf_plan.regions.ap-hongkong]
+# vpc_id = "vpc-xxxxxxxx"
+# subnet_id = "subnet-xxxxxxxx"
+# entry_host = "trading"
+# [[scf_plan.spaces]]
+# space_id = "stockhk"
+# backfill_region = "ap-nanjing"
+# [scf_plan.spaces.markets]
+# equity = ["ap-hongkong"]
+
+# 美股：标普 500 或纳斯达克 100 成分股 5m K 线（CNBC），与 A 股共用南京的 [scf_plan.regions.ap-nanjing]。
+# 命名空间固定为 moox-stockus-plan，代码包默认共用 moox-collector-plan；固定每函数 50 只标的（标普 500 共 11 个函数），
+# 每 5 分钟触发一次，盘前、收市后、非交易日（含半日市 13:00 之后）函数直接返回不采集。
+# [[scf_plan.spaces]]
+# space_id = "stockus"
+# [scf_plan.spaces.markets]
+# equity = ["ap-nanjing"]
+
+# 主机命名：英文 ID 全小写、按角色命名（control 控制机、storage 存储机、trading 交易机、factor 因子机），
+# 同一角色有多台时才加序号（trading-2）；label 是中文名，登记到管理台用于界面展示，不写时按 ID 生成（trading-2 → 交易机 2）。
+# 机器的新增、部署、启停都通过 moox skill 完成，管理台只展示。
+# ssh 段：只支持免密的密钥登录。private_key_file 是这台电脑上的私钥（config init 生成 ~/.ssh/moox_ed25519 并装到各服务器上），
+# 不写时用 ssh-agent 与 ~/.ssh 下的默认私钥；私钥不带口令（带口令的私钥交给 ssh-agent）。
+# 腾讯云接口的默认地域取控制机的 region。
+# enabled = false 停用这台主机（不写为启用）：Admin 里记为停用，各网关只认它的 host-gateway，部署时只留 host-gateway 在跑；
+# 控制机不能停用。改了之后 setup deploy 这台主机（连不上也照常写登记）。
+[hosts.control]
+label = "控制机"
+address = "203.0.113.10"
+region = "ap-guangzhou"
+provider = "tencent"
+ssh = { port = 22, username = "ubuntu", private_key_file = "~/.ssh/moox_ed25519" }
+
+# external_entry = true：这台主机的网关多开外部入口（11004，明文加签名），云函数、Skill、采集名单工具从这里进来；
+# 目标服务不在这台主机上时由网关转给目标主机。只能出站的主机不能开。
+[hosts.storage]
+label = "存储机"
+address = "203.0.113.11"
+region = "ap-nanjing"
+provider = "tencent"
+external_entry = true
+ssh = { port = 22, username = "ubuntu", private_key_file = "~/.ssh/moox_ed25519" }
+
+# 交易机：运行交易执行、出口代理与 collector-stream，要直连币安、OKX，必须放在中国大陆以外（建议香港），放在大陆地域时校验报错。
+[hosts.trading]
+label = "交易机"
+address = "203.0.113.12"
+region = "ap-hongkong"
+provider = "tencent"
+external_entry = true
+ssh = { port = 22, username = "ubuntu", private_key_file = "~/.ssh/moox_ed25519" }
+
+# 因子机：运行因子引擎与归档 worker，只支持 Linux，可以是局域网或家里的机器。
+# 它只能出站连接，控制台与监控经管理台服务器的网关中转（reachability = "outbound"）；
+# 控制台不能 SSH 到只能出站的主机，所以不会同步它的 SSH 登录信息。
+[hosts.factor]
+label = "因子机"
+address = "192.0.2.30"
+reachability = "outbound"
+ssh = { port = 22, username = "builder", private_key_file = "~/.ssh/moox_ed25519" }
+
+# host-gateway 与 host-agent 由代码为每台部署主机自动补齐，无需手工列出。
+[deployments]
+control = ["admin", "monitor", "collector", "factor-mgr", "archive-mgr", "strategy", "logcenter"]
+# eventbus 可以放在任意一台直达主机上；放在存储机上时 Storage 的周期完成与就绪事件走回环。
+# 客户端与它同机时连回环地址，否则连它所在主机的对外地址。
+storage = ["storage-primary", "storage-view", "eventbus"]
+# collector-stream 接收交易所 WS 推送并提供本地执行端，必须放在能直连交易所的交易机。
+trading = ["trade", "egress-proxy", "collector-stream"]
+# factor-engine 与 archive-worker 是外部程序组件，以 systemd 用户服务运行。
+factor = ["factor-engine", "archive-worker"]
+
+# 与 [deployments] 同形的停用清单：列出的组件仍装文件，但 Admin 里记为停用（网关撤销路由、Monitor 停掉检查），systemd 单元停掉。
+# 每台主机的列表必须是它在 [deployments] 里那份的子集；受保护组件（admin 等）不能停用。改了之后 setup deploy 那台主机。
+# [deployments_disabled]
+# factor = ["archive-worker"]
+
+[egress_proxy]
+http_domains = ["*.binance.com", "data-api.binance.vision", "openapi.okx.com"]
+
+# 手工调过的组件配置：[overrides."<组件>"."<配置文件名>"] 下每行“键路径 = 值”，部署渲染组件配置之后逐项覆盖，
+# 键路径不存在就报错；重新部署不会丢。值只能是字符串、整数、小数或布尔，不支持删键和数组元素。
+# 因子引擎的 tune 会打印建议值，照抄到这里即可。
+# [overrides."factor-engine"."engine.yaml"]
+# "window.lookback" = 50000
+# "compute.max_memory" = "8GiB"
