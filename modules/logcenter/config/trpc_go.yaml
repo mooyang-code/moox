@@ -1,0 +1,48 @@
+global:
+  namespace: Production
+  env_name: logcenter
+
+server:
+  # 停止时等待已接纳的请求完成（毫秒）：查询最长 30 秒，写入最长等一次落盘。
+  max_close_wait_time: 35000
+  filter:
+    - recovery
+    - tracectx
+    - prometheus
+  timeout: 35000
+  service:
+    - name: trpc.moox.logcenter.LogCenter
+      ip: 127.0.0.1
+      port: 11460
+      network: tcp
+      protocol: trpc
+      transport: go-net
+      # 查询的时限是 30 秒（含排队），这里留出余量。
+      timeout: 35000
+    - name: trpc.moox.logcenter.Health
+      ip: 127.0.0.1
+      port: 11461
+      network: tcp
+      protocol: http_no_protocol
+      timeout: 3000
+
+plugins:
+  metrics:
+    prometheus:
+      ip: 127.0.0.1
+      port: 12980
+      path: /metrics
+      enablepush: false
+  log:
+    default:
+      - writer: file
+        level: info
+        writer_config:
+          # 框架日志按大小轮转：单个文件 50MB、保留 10 份、最多 3 天。标准输出与标准错误（崩溃信息）交给 journald。
+          log_path: ./logs
+          filename: trpc.log
+          roll_type: size
+          max_age: 3
+          max_size: 50
+          max_backups: 10
+          compress: false

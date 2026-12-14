@@ -1,0 +1,296 @@
+{
+  "alerts": [
+    {
+      "dataset": null,
+      "id": "/host:offline:cpu",
+      "last_checked_at": "1791547200000",
+      "object": {
+        "attention_kind": "",
+        "component_id": "",
+        "dataset_id": "",
+        "frequency": "",
+        "host_id": "offline",
+        "kind": "cpu",
+        "producer": "",
+        "space_id": "",
+        "type": "host"
+      },
+      "processes": [],
+      "raw_error": "",
+      "reason": "监控项持续异常",
+      "recovering": false,
+      "severity": "warning",
+      "title": "主机 offline · CPU 使用率",
+      "triggered_at": "1791547200000"
+    }
+  ],
+  "business_checks": [],
+  "components": [
+    {
+      "component_id": "archive-mgr",
+      "host_id": "control",
+      "instances": [],
+      "lifecycle": null,
+      "name": "数据归档管理服务",
+      "not_ready_reason": "",
+      "readiness": "",
+      "reason": "部署已停用",
+      "reporter": {
+        "checked_at": "0",
+        "raw_error": "",
+        "reason": "从未收到监控上报",
+        "status": "unknown"
+      },
+      "status": "disabled",
+      "status_since": "0"
+    },
+    {
+      "component_id": "egress-proxy",
+      "host_id": "control",
+      "instances": [
+        {
+          "boot_id": "boot-1",
+          "instance_id": "egress-1",
+          "last_reported_at": "1791547200000",
+          "status": "healthy",
+          "version": "v2"
+        }
+      ],
+      "lifecycle": null,
+      "name": "目录中的出口代理",
+      "not_ready_reason": "",
+      "readiness": "ready",
+      "reason": "监控上报正常",
+      "reporter": {
+        "checked_at": "1791547200000",
+        "raw_error": "",
+        "reason": "监控上报正常",
+        "status": "healthy"
+      },
+      "status": "healthy",
+      "status_since": "0"
+    },
+    {
+      "component_id": "eventbus",
+      "host_id": "control",
+      "instances": [],
+      "lifecycle": null,
+      "name": "消息总线",
+      "not_ready_reason": "",
+      "readiness": "",
+      "reason": "从未收到监控上报",
+      "reporter": {
+        "checked_at": "0",
+        "raw_error": "",
+        "reason": "从未收到监控上报",
+        "status": "unknown"
+      },
+      "status": "unknown",
+      "status_since": "0"
+    },
+    {
+      "component_id": "monitor",
+      "host_id": "control",
+      "instances": [],
+      "lifecycle": null,
+      "name": "监控服务",
+      "not_ready_reason": "上游连不上",
+      "readiness": "not_ready",
+      "reason": "未就绪：上游连不上",
+      "reporter": {
+        "checked_at": "1791547200000",
+        "raw_error": "",
+        "reason": "监控上报正常",
+        "status": "healthy"
+      },
+      "status": "down",
+      "status_since": "0"
+    },
+    {
+      "component_id": "monitor",
+      "host_id": "offline",
+      "instances": [],
+      "lifecycle": null,
+      "name": "监控服务",
+      "not_ready_reason": "",
+      "readiness": "",
+      "reason": "已停止上报",
+      "reporter": {
+        "checked_at": "1791546600000",
+        "raw_error": "",
+        "reason": "监控上报已中断",
+        "status": "degraded"
+      },
+      "status": "degraded",
+      "status_since": "0"
+    }
+  ],
+  "generated_at": "1791547200000",
+  "hosts": [
+    {
+      "address": "control.test",
+      "cpu_available": false,
+      "cpu_cores": 0,
+      "cpu_percent": 0,
+      "cpu_threshold": 0,
+      "disk_available": false,
+      "disk_mountpoint": "",
+      "disk_percent": 0,
+      "disk_threshold": 0,
+      "disk_total_bytes": "0",
+      "disk_used_bytes": "0",
+      "host_id": "control",
+      "hostname": "",
+      "last_reported_at": "0",
+      "memory_available": false,
+      "memory_percent": 0,
+      "memory_threshold": 0,
+      "memory_total_bytes": "0",
+      "memory_used_bytes": "0",
+      "metrics_available": false,
+      "reason": "尚未收到主机指标",
+      "status": "unknown"
+    },
+    {
+      "address": "offline.test",
+      "cpu_available": false,
+      "cpu_cores": 0,
+      "cpu_percent": 0,
+      "cpu_threshold": 80,
+      "disk_available": false,
+      "disk_mountpoint": "",
+      "disk_percent": 0,
+      "disk_threshold": 80,
+      "disk_total_bytes": "0",
+      "disk_used_bytes": "0",
+      "host_id": "offline",
+      "hostname": "offline-host",
+      "last_reported_at": "1791546600000",
+      "memory_available": false,
+      "memory_percent": 0,
+      "memory_threshold": 90,
+      "memory_total_bytes": "0",
+      "memory_used_bytes": "0",
+      "metrics_available": false,
+      "reason": "主机采集代理超过 3 分钟没有上报，这台主机没有登记主机网关的上报，主机可能宕机、断网，或采集代理已停止",
+      "status": "down"
+    }
+  ],
+  "incident_window_hours": 0,
+  "incidents": [],
+  "notification": {
+    "channel_count": 0,
+    "channel_types": []
+  },
+  "pipeline": [
+    {
+      "datasets": [],
+      "id": "collection",
+      "name": "行情采集服务",
+      "status": "disabled"
+    },
+    {
+      "datasets": [
+        {
+          "arrived_at": "1791547143000",
+          "clock_issue": "",
+          "dataset_id": "bars",
+          "delay_known": true,
+          "delay_seconds": "3",
+          "display_name": "",
+          "expected_bar_at": "2026-10-09T11:58:00Z",
+          "expected_bar_close_at": "1791547140000",
+          "frequency": "1m",
+          "input_watermark_at": "2026-10-09T12:00:00Z",
+          "last_reported_at": "1791547200000",
+          "last_run_at": "1791547200000",
+          "last_success_at": "1791547140000",
+          "late_confirmed": false,
+          "lateness_limit_seconds": "600",
+          "latest_bar_close_at": "1791547140000",
+          "output_watermark_at": "2026-10-09T11:58:00Z",
+          "overdue_seconds": "0",
+          "producer": "storage",
+          "raw_error": "",
+          "reason": "输出水位已落后",
+          "space_id": "crypto",
+          "status": "degraded",
+          "timezone": "UTC",
+          "waiting_bars": 0,
+          "waiting_since": "0"
+        }
+      ],
+      "id": "storage",
+      "name": "存储主服务",
+      "status": "disabled"
+    },
+    {
+      "datasets": [],
+      "id": "view",
+      "name": "存储视图服务",
+      "status": "disabled"
+    },
+    {
+      "datasets": [],
+      "id": "factor",
+      "name": "因子管理服务",
+      "status": "disabled"
+    },
+    {
+      "datasets": [],
+      "id": "strategy",
+      "name": "策略服务",
+      "status": "disabled"
+    },
+    {
+      "datasets": [],
+      "id": "trade",
+      "name": "交易服务",
+      "status": "disabled"
+    }
+  ],
+  "summary": {
+    "alert_count": 1,
+    "attention_count": 5,
+    "components": {
+      "attention_count": 2,
+      "disabled_count": 1,
+      "healthy_count": 1,
+      "unchecked_count": 0,
+      "unknown_count": 1
+    },
+    "healthy_count": 1,
+    "unknown_count": 2,
+    "unregistered_count": 1
+  },
+  "system": null,
+  "topology_known": true,
+  "unregistered": [
+    {
+      "component_id": "unknown-collector-name",
+      "host_id": "control",
+      "instances": [
+        {
+          "boot_id": "",
+          "instance_id": "orphan",
+          "last_reported_at": "1791547200000",
+          "status": "healthy",
+          "version": "dev"
+        }
+      ],
+      "lifecycle": null,
+      "name": "unknown-collector-name",
+      "not_ready_reason": "",
+      "readiness": "",
+      "reason": "进程在上报，但没有部署记录",
+      "reporter": {
+        "checked_at": "0",
+        "raw_error": "",
+        "reason": "未配置指标上报",
+        "status": "unchecked"
+      },
+      "status": "degraded",
+      "status_since": "0"
+    }
+  ]
+}

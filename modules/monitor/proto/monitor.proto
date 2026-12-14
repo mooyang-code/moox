@@ -1,0 +1,483 @@
+syntax = "proto3";
+
+package trpc.moox.monitor;
+
+import "moox_common.proto";
+import "host_metric.proto";
+import "metrics.proto";
+
+option go_package = "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen;monitorpb";
+
+// 本文件的墙钟时刻（*_at、since 等 int64 字段）都是 Unix 纪元起算的毫秒，0 表示没有；
+// 例外是 HealthDataset 的 input_watermark_at、output_watermark_at、expected_bar_at：它们是 data_time（开盘时间）文本，与 Storage 行键同一口径。
+
+// Health overview v2: identities are explicit; status has six canonical values.
+message HealthObject {
+  string type = 1;
+  string host_id = 2;
+  string component_id = 3;
+  string dataset_id = 4;
+  string frequency = 5;
+  string kind = 7;
+  string space_id = 8;
+  string producer = 9;
+  // attention_kind 是关注项检查（kind 为 attention，检查 ID 形如 attention:<服务名>:<种类>）的种类，例如 delist_readonly_key_missing；
+  // 服务名填在 component_id。前端据此决定处理入口。
+  string attention_kind = 10;
+}
+// severity：critical 表示服务不可用或数据中断，warning 表示资源吃紧、指标上报中断等需要关注的风险。
+message HealthAlert {
+  string id = 1;
+  string severity = 2;
+  HealthObject object = 3;
+  string title = 4;
+  string reason = 5;
+  string raw_error = 6;
+  int64 triggered_at = 7;
+  int64 last_checked_at = 8;
+  // 最近一次检查已经通过，正在等待连续成功确认恢复。
+  bool recovering = 9;
+  // 数据集告警对应的数据集事实（水位、最近成功、允许落后）。
+  HealthDataset dataset = 10;
+  // 主机 CPU、内存告警最近一次触发或提醒时占用最高的进程；其他告警为空。
+  repeated AlertProcess processes = 11;
+}
+// AlertProcess 是告警事件里记下的一个进程：进程事后退出或被杀掉，仍能查到当时是谁占的。
+message AlertProcess {
+  int32 pid = 1;
+  string name = 2;
+  // cpu_percent 按单核计（两个核跑满是 200）；cpu_available 为 false 表示当时没有取到。
+  double cpu_percent = 3;
+  bool cpu_available = 4;
+  uint64 rss_bytes = 5;
+}
+message HealthSignal {
+  string status = 1;
+  string reason = 2;
+  string raw_error = 3;
+  int64 checked_at = 4;
+}
+message HealthReporter {
+  string instance_id = 1;
+  string boot_id = 2;
+  string version = 3;
+  string status = 4;
+  int64 last_reported_at = 5;
+}
+message HealthComponent {
+  string host_id = 1;
+  string component_id = 2;
+  string name = 3;
+  string status = 4;
+  string reason = 5;
+  // reporter 是组件上报的新鲜度：组件健康只看上报（设计 3.8）。
+  HealthSignal reporter = 7;
+  repeated HealthReporter instances = 8;
+  int64 status_since = 9;
+  // 模块自己的生命周期状态（设计 3.8），取最近一次新鲜的上报；模块没有生命周期或已停止上报时为空。
+  common.LifecycleSnapshot lifecycle = 12;
+  // readiness 是最近一次上报的就绪判断：ready、not_ready，空表示上报里没有；not_ready_reason 是未就绪的原因。
+  string readiness = 13;
+  string not_ready_reason = 14;
+}
+// HealthSystem 是系统状态：健康面（有生命周期的模块是否都在上报、都已就绪）与运行阶段（只由用户命令推进）两个维度。
+message HealthSystem {
+  // 健康面：healthy | attention（有带生命周期的模块停止上报或未就绪）。
+  string health = 1;
+  // 运行阶段：running | paused | partially_paused | resuming。
+  string phase = 2;
+  // 首页圆点的颜色：红（有模块停止上报或未就绪）> 青（恢复追赶）> 橙（暂停）> 绿（运行）。
+  string color = 3;
+  // 受影响的模块与原因，形如「策略：系统暂停：切换行情源」。
+  repeated string issues = 4;
+  int32 module_count = 5;
+  // 暂停的模块按类型计数：manual | system。
+  map<string, int32> pause_kinds = 6;
+  // 最早的暂停时刻（毫秒）。
+  int64 paused_since = 7;
+  // 恢复追赶中的模块数与其中已追平（待放行）的模块数。
+  int32 resuming_modules = 8;
+  int32 caught_up_modules = 9;
+  // 恢复追赶的进度文字，形如「strategy 被 factor-engine 阻塞」「collector 补采 6/10」。
+  repeated string catchup_notes = 10;
+  // 带生命周期的模块里上报了未就绪的个数、停止上报（或从未上报）的个数。
+  int32 not_ready_modules = 11;
+  int32 silent_modules = 12;
+}
+message HealthDataset {
+  string producer = 1;
+  string space_id = 2;
+  string dataset_id = 3;
+  string frequency = 4;
+  string status = 5;
+  string reason = 6;
+  string raw_error = 7;
+  // 两个水位是 data_time 文本（开盘时间，与 Storage 行键同一口径），不是毫秒；下面三个 *_at 是墙钟时刻（毫秒）。
+  string input_watermark_at = 8;
+  string output_watermark_at = 9;
+  int64 last_success_at = 10;
+  int64 last_run_at = 11;
+  int64 last_reported_at = 12;
+  // 数据集名称，组装时填好：优先生产者随期望清单上报的名称（例如策略实例名），其次 Storage 里登记的名称；
+  // 两边都没有时为空，由页面退回数据集 ID。
+  string display_name = 13;
+  // 最新一根 K 线：output_watermark_at 是它的 data_time（开盘时间），latest_bar_close_at 是按市场交易日历算出的收线时刻（毫秒），
+  // arrived_at 是生产者写完它的时刻（毫秒）。延迟 = 到达 − 收线，到达那一刻定值；生产者没上报到达时间时 delay_known 为 false。
+  int64 latest_bar_close_at = 14;
+  int64 arrived_at = 15;
+  int64 delay_seconds = 16;
+  bool delay_known = 17;
+  // 此刻应已收线却还没到的根数；waiting_since 是其中最早一根的收线时刻（应到时间，毫秒），overdue_seconds 是它已晚多久
+  // （当前时间 − 应到时间，持续增长）。
+  int32 waiting_bars = 18;
+  int64 waiting_since = 19;
+  int64 overdue_seconds = 20;
+  // 允许迟到的秒数：生产者的上报确认应到的那根超过它仍未到时判为过期并告警（生产者每 30 秒上报一次，最多晚一次上报才判定）；
+  // 已到的根延迟超过它只标为迟到，不影响当前状态。
+  int64 lateness_limit_seconds = 21;
+  // 无法按交易日历判断的原因，例如“日历未覆盖”“周期对齐未确认”；为空表示已按日历判断。
+  string clock_issue = 22;
+  // 预期 K 线：按市场交易日历此刻应已收线的最新一根。expected_bar_at 是它的 data_time（开盘时间，与 output_watermark_at 同一口径，
+  // 两者相同即已到；文本），expected_bar_close_at 是收线时刻（毫秒）；无法按交易日历判断时两者分别为空与 0。
+  string expected_bar_at = 23;
+  int64 expected_bar_close_at = 24;
+  // 应到的那根已由生产者的上报确认迟到：上报那一刻它已晚超过允许迟到仍没有，数据集据此判为过期并告警。
+  bool late_confirmed = 25;
+  // 市场时区（IANA 名称）：加密货币 UTC，A 股 Asia/Shanghai；没有交易日历的系统数据为 UTC。页面按它显示 K 线时间并标注时区。
+  string timezone = 26;
+}
+message HealthPipelineStage {
+  string id = 1;
+  string name = 2;
+  string status = 3;
+  repeated HealthDataset datasets = 4;
+}
+message HealthBusinessCheck {
+  string check_id = 1;
+  string kind = 2;
+  string module = 3;
+  string space_id = 4;
+  string status = 5;
+  string reason = 6;
+  string raw_error = 7;
+  int64 checked_at = 8;
+  // 检查名称，与推送标题一致。
+  string name = 9;
+}
+message HealthHost {
+  string host_id = 1;
+  string hostname = 3;
+  string address = 4;
+  string status = 5;
+  string reason = 6;
+  double cpu_percent = 7;
+  double memory_percent = 8;
+  double disk_percent = 9;
+  bool metrics_available = 10;
+  bool cpu_available = 11;
+  int64 last_reported_at = 12;
+  bool memory_available = 14;
+  bool disk_available = 15;
+  // 告警阈值（百分比）；0 表示没有对应的告警规则。
+  double cpu_threshold = 16;
+  double memory_threshold = 17;
+  double disk_threshold = 18;
+  // 资源总量：CPU 逻辑核数、内存总量与已用量；磁盘取使用率最高的那个文件系统（与 disk_percent 同一个）。
+  uint32 cpu_cores = 19;
+  uint64 memory_total_bytes = 20;
+  uint64 memory_used_bytes = 21;
+  uint64 disk_total_bytes = 22;
+  uint64 disk_used_bytes = 23;
+  string disk_mountpoint = 24;
+}
+message HealthCounts {
+  int32 healthy_count = 1;
+  int32 attention_count = 2;
+  int32 unknown_count = 3;
+  int32 disabled_count = 4;
+  int32 unchecked_count = 5;
+}
+message HealthSummary {
+  int32 alert_count = 1;
+  int32 healthy_count = 2;
+  int32 attention_count = 3;
+  int32 unknown_count = 4;
+  int32 unregistered_count = 5;
+  HealthCounts components = 6;
+}
+message HealthOverview {
+  int64 generated_at = 1;
+  bool topology_known = 2;
+  HealthSummary summary = 3;
+  repeated HealthAlert alerts = 4;
+  repeated HealthComponent components = 5;
+  repeated HealthPipelineStage pipeline = 6;
+  repeated HealthBusinessCheck business_checks = 7;
+  repeated HealthHost hosts = 8;
+  repeated HealthComponent unregistered = 9;
+  // 概览对所有登录用户可见，只带渠道数量和平台；完整 Webhook URL 只由仅管理员可调的 ListNotificationChannels 返回。
+  NotificationSummary notification = 10;
+  // 最近 incident_window_hours 小时内的告警经过（触发到恢复为一条），按触发时间倒序。
+  repeated AlertIncident incidents = 11;
+  int32 incident_window_hours = 12;
+  // 系统状态：由各模块上报的生命周期状态汇总；没有任何模块上报时为空。
+  HealthSystem system = 13;
+}
+message AlertIncident {
+  string id = 1;
+  string severity = 2;
+  HealthObject object = 3;
+  string title = 4;
+  string reason = 5;
+  // 触发时间早于窗口且找不到触发记录时为空。
+  int64 triggered_at = 6;
+  // 为空表示尚未收到恢复记录。
+  int64 resolved_at = 7;
+  // 告警是否仍在进行；检查不再产出（对象停用或删除）时会写一条恢复记录，active 为 false。
+  bool active = 8;
+  int32 reminder_count = 9;
+  bool notify_failed = 10;
+  // 主机 CPU、内存告警触发时占用最高的进程；其他告警、或找不到触发记录时为空。
+  repeated AlertProcess processes = 11;
+}
+message GetHealthOverviewReq { string space_id = 1; }
+message GetHealthOverviewRsp { common.RetInfo ret_info = 1; HealthOverview overview = 2; }
+
+// NotificationSummary 是告警推送的概况：配置了几个渠道、各是什么平台（按添加顺序，可重复）。
+message NotificationSummary {
+  int32 channel_count = 1;
+  repeated string channel_types = 2;
+}
+// NotificationChannel 是一个通知推送渠道，按 purpose 分流故障告警（alert）与资产日报（digest）。
+// channel_type：wecom（企业微信）、feishu（飞书）、dingtalk（钉钉）、webhook（通用 Webhook）。
+// purpose：alert（只收故障告警）、digest（只收资产日报）、all（两者都收，默认）。
+// Webhook URL 本身就是推送凭据，控制台只允许全局管理员列出渠道。密钥不返回，has_secret 只说明是否设置。
+message NotificationChannel {
+  string channel_id = 1;
+  string channel_type = 2;
+  string webhook_url = 3;
+  int64 created_at = 4;
+  bool has_secret = 5;
+  string purpose = 6;
+}
+message ListNotificationChannelsReq {}
+message ListNotificationChannelsRsp { common.RetInfo ret_info = 1; repeated NotificationChannel channels = 2; }
+// ExportedNotificationChannel 是备份导出用的通知渠道，含完整 Webhook URL、签名密钥（未设置时为空）与用途，只给 moox-cli 使用。
+message ExportedNotificationChannel {
+  string channel_id = 1;
+  string channel_type = 2;
+  string webhook_url = 3;
+  string secret = 4;
+  int64 created_at = 5;
+  string purpose = 6;
+}
+message ExportNotificationChannelsReq {}
+message ExportNotificationChannelsRsp { common.RetInfo ret_info = 1; repeated ExportedNotificationChannel channels = 2; }
+// ImportNotificationChannel 是重装后恢复用的一条通知渠道，按 webhook_url 幂等覆盖（存在则更新 channel_type、secret 与 purpose，不存在则新建）。
+message ImportNotificationChannel {
+  string channel_type = 1;
+  string webhook_url = 2;
+  string secret = 3;
+  string purpose = 4;
+}
+// ImportNotificationChannelsReq 批量导入通知渠道，按 webhook_url 幂等覆盖，只给 moox-cli 重装恢复使用。
+message ImportNotificationChannelsReq {
+  repeated ImportNotificationChannel channels = 1;
+}
+message ImportNotificationChannelsRsp {
+  common.RetInfo ret_info = 1;
+  int32 created = 2;
+  int32 updated = 3;
+}
+// secret 选填：飞书机器人的签名校验密钥、钉钉机器人的加签密钥，或通用 Webhook 的签名密钥；企业微信不接受。
+// purpose 选填：alert / digest / all，默认 all。
+message AddNotificationChannelReq {
+  string channel_type = 1;
+  string webhook_url = 2;
+  string secret = 3;
+  string purpose = 4;
+}
+message AddNotificationChannelRsp { common.RetInfo ret_info = 1; NotificationChannel channel = 2; }
+message UpdateNotificationChannelReq {
+  string channel_id = 1;
+  string purpose = 2;
+}
+message UpdateNotificationChannelRsp { common.RetInfo ret_info = 1; NotificationChannel channel = 2; }
+message DeleteNotificationChannelReq { string channel_id = 1; }
+message DeleteNotificationChannelRsp { common.RetInfo ret_info = 1; }
+
+// SendDigestReq 向用途为 digest 或 all 的通知渠道推送资产日报（Markdown 正文）；不写检查表与告警事件表。只允许 trade 调用。
+message SendDigestReq {
+  string title = 1;
+  string markdown_body = 2;
+  string space_id = 3;
+}
+message DigestChannelResult {
+  string channel_id = 1;
+  string channel_type = 2;
+  bool success = 3;
+  string error_message = 4;
+}
+message SendDigestRsp {
+  common.RetInfo ret_info = 1;
+  int32 attempted = 2;
+  int32 succeeded = 3;
+  repeated DigestChannelResult results = 4;
+}
+
+// SyncHostAgentReq 由每台主机的 HostAgent 每分钟调用一次：带上这一分钟采到的主机快照，拉回全部告警渠道缓存到
+// <部署根>/data/host-agent/host-policy.json，供非控制机在控制机或 Monitor 不可达、Monitor 反复重启时直接推送告警。只允许调用方 host-agent。
+message SyncHostAgentReq {
+  // 这次采集的主机快照；采集失败时为空，告警渠道照常返回。
+  HostReport host = 1;
+}
+// HostReport 是一次主机快照上报。
+message HostReport {
+  // UUIDv7，Monitor 按它与采集时间去重。
+  string report_id = 1;
+  // 采集时刻（毫秒）。
+  int64 collected_at = 2;
+  trpc.moox.hostagent.HostMetric metric = 3;
+}
+// HostNotificationChannel 是一个告警渠道；Webhook URL 本身就是推送凭据。secret 是渠道密钥（没有时为空）。
+message HostNotificationChannel {
+  string channel_type = 1;
+  string webhook_url = 2;
+  string secret = 3;
+}
+message SyncHostAgentRsp {
+  common.RetInfo ret_info = 1;
+  repeated HostNotificationChannel channels = 2;
+  // monitor_started_at 是 Monitor 进程的启动时刻（毫秒）：各主机采集器按它的变化发现 Monitor 反复重启。
+  int64 monitor_started_at = 3;
+}
+
+message HostAgentInfo {
+  // host_id 是 Admin 登记的主机 ID，每台主机一行。
+  string host_id = 1;
+  string hostname = 2;
+  string boot_id = 3;
+  int64 last_seen_at = 4;
+  trpc.moox.hostagent.HostSnapshot snapshot = 5;
+  bool reachable = 6;
+  int64 stale_seconds = 7;
+}
+message ListHostAgentsReq {}
+message ListHostAgentsRsp {
+  common.RetInfo ret_info = 1;
+  repeated HostAgentInfo agents = 2;
+}
+message HostMetricHistoryPoint {
+  string host_id = 1;
+  int64 observed_at = 2;
+  trpc.moox.hostagent.HostSnapshot snapshot = 3;
+}
+message QueryHostMetricHistoryReq { string host_id = 1; int64 start_at = 2; int64 end_at = 3; uint32 limit = 4; }
+// data_gap：所请求的范围超出可查的最近 7 天被截掉了一部分，或这段时间没有快照。
+message QueryHostMetricHistoryRsp { common.RetInfo ret_info = 1; repeated HostMetricHistoryPoint points = 2; bool data_gap = 3; }
+
+// 数据链路逐根到达历史：一条链路（源数据集 + 周期）某一天每个环节每一根 K 线的到达延迟。
+message QueryPipelineArrivalHistoryReq {
+  string space_id = 1;
+  // 链路的源数据集（入库的数据集）与周期。
+  string dataset_id = 2;
+  string frequency = 3;
+  // YYYY-MM-DD，按市场时区（加密货币 UTC，A 股 Asia/Shanghai）的自然日；为空取市场时区的今天。
+  string day = 4;
+  // 因子任务 ID：给了就查它的结果数据集；没给且源数据集上只有一个任务，就查这个任务；有多个任务时只返回任务列表和源数据集这一段。
+  string task_id = 5;
+}
+// ArrivalTask 是源数据集上的一个因子任务（任务 ID 由结果数据集 ID 反解，名称就是结果数据集的名称）。
+message ArrivalTask {
+  string task_id = 1;
+  string name = 2;
+  string result_dataset_id = 3;
+}
+message ArrivalHistoryPoint {
+  // 收线时刻（毫秒）。
+  int64 close_at = 1;
+  // 到达 − 收线（秒），在到达那一刻定值。
+  int64 delay_seconds = 2;
+  // 和上一份快照里的水位之间跳过的根数：补数据时一批写完，中间几根不单独记录；0 表示连续。
+  int32 skipped_bars = 3;
+}
+message ArrivalHistorySeries {
+  // 环节：storage（入库）、view（视图）、factor（因子）、factor_view（因子视图）、strategy（策略计算，按同空间同周期列出）。
+  string stage = 1;
+  string producer = 2;
+  // 数据集 ID；primary_dataset_id 只对 View 填写，等于它所属的数据集（每个数据集恰好一个 View）。
+  string dataset_id = 3;
+  string primary_dataset_id = 4;
+  int64 lateness_limit_seconds = 5;
+  repeated ArrivalHistoryPoint points = 6;
+  // 数据集名称，组装时按 Storage 里的登记填好（曲线看的是过去的记录，任务暂停、实例停用后名称照样有）；
+  // 读不到时为空，由页面退回数据集 ID。
+  string display_name = 7;
+}
+message QueryPipelineArrivalHistoryRsp {
+  common.RetInfo ret_info = 1;
+  // 市场时区（IANA 名称），day 按它切分。
+  string timezone = 2;
+  string day = 3;
+  // 这一天的起止时刻（毫秒，左闭右开），时间点按收线时间落在其中。
+  int64 start_at = 4;
+  int64 end_at = 5;
+  repeated ArrivalHistorySeries series = 6;
+  // 记录只保留 7 天：这一天的开头早于保留期时为 true，曲线可能不完整。
+  bool retention_truncated = 7;
+  // 记录超过一次查询的上限，曲线只含这一天前面的部分。
+  bool truncated = 8;
+  // 这个源数据集 + 周期上的全部因子任务，由页面选择任务后再查。
+  repeated ArrivalTask tasks = 9;
+}
+
+// AlertMuteState 是告警屏蔽的当前状态。屏蔽只停推送：入库、告警评估与记录照常，到期自动恢复。
+message AlertMuteState {
+  bool muted = 1;
+  // since 与 expires_at 是毫秒；未屏蔽时为 0。
+  int64 since = 2;
+  int64 expires_at = 3;
+  string reason = 4;
+  string by = 5;
+}
+// MuteAlertsReq 屏蔽告警推送一段时间，用于初始数据导入等会让数据链路告警暂时失真的操作。
+message MuteAlertsReq {
+  // duration_seconds 取 1～86400（最长 24 小时，防止忘记恢复）。
+  uint32 duration_seconds = 1;
+  string reason = 2;
+}
+message MuteAlertsRsp {
+  common.RetInfo ret_info = 1;
+  AlertMuteState state = 2;
+}
+// UnmuteAlertsReq 提前结束屏蔽；结束时补发一条汇总（仍未恢复的告警，以及屏蔽期间触发后又恢复的）。
+message UnmuteAlertsReq {}
+message UnmuteAlertsRsp {
+  common.RetInfo ret_info = 1;
+  AlertMuteState state = 2;
+}
+message GetAlertMuteReq {}
+message GetAlertMuteRsp {
+  common.RetInfo ret_info = 1;
+  AlertMuteState state = 2;
+}
+
+service MonitorMgr {
+  rpc GetHealthOverview(GetHealthOverviewReq) returns (GetHealthOverviewRsp);
+  rpc ListNotificationChannels(ListNotificationChannelsReq) returns (ListNotificationChannelsRsp);
+  rpc ExportNotificationChannels(ExportNotificationChannelsReq) returns (ExportNotificationChannelsRsp);
+  rpc ImportNotificationChannels(ImportNotificationChannelsReq) returns (ImportNotificationChannelsRsp);
+  rpc AddNotificationChannel(AddNotificationChannelReq) returns (AddNotificationChannelRsp);
+  rpc UpdateNotificationChannel(UpdateNotificationChannelReq) returns (UpdateNotificationChannelRsp);
+  rpc DeleteNotificationChannel(DeleteNotificationChannelReq) returns (DeleteNotificationChannelRsp);
+  rpc SendDigest(SendDigestReq) returns (SendDigestRsp);
+  rpc ListHostAgents(ListHostAgentsReq) returns (ListHostAgentsRsp);
+  rpc QueryHostMetricHistory(QueryHostMetricHistoryReq) returns (QueryHostMetricHistoryRsp);
+  rpc QueryPipelineArrivalHistory(QueryPipelineArrivalHistoryReq) returns (QueryPipelineArrivalHistoryRsp);
+  rpc SyncHostAgent(SyncHostAgentReq) returns (SyncHostAgentRsp);
+  // ReportMetrics 收各常驻组件经 packages/report 每 30 秒一次的指标上报（经网关），只保存最新值。
+  rpc ReportMetrics(trpc.moox.metrics.MetricReport) returns (trpc.moox.metrics.ReportMetricsRsp);
+  rpc MuteAlerts(MuteAlertsReq) returns (MuteAlertsRsp);
+  rpc UnmuteAlerts(UnmuteAlertsReq) returns (UnmuteAlertsRsp);
+  rpc GetAlertMute(GetAlertMuteReq) returns (GetAlertMuteRsp);
+}

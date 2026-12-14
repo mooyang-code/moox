@@ -1,0 +1,37 @@
+// Package storagegateway provides Monitor's typed Storage calls through the shared gateway.
+package storagegateway
+
+import (
+	"context"
+	"errors"
+
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"trpc.group/trpc-go/trpc-go/client"
+)
+
+type Client struct{ gateway gatewayclient.Invoker }
+
+func New(gateway gatewayclient.Invoker) *Client { return &Client{gateway: gateway} }
+
+func invoke[T any](ctx context.Context, c *Client, service, method string, request any, options []client.Option) (*T, error) {
+	if c == nil || c.gateway == nil {
+		return nil, errors.New("monitor Storage gateway client is unavailable")
+	}
+	if len(options) != 0 {
+		return nil, errors.New("Storage gateway calls use context and catalog settings instead of tRPC client options")
+	}
+	response := new(T)
+	if err := c.gateway.Invoke(ctx, "trpc.moox.storage."+service, method, request, response); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func (c *Client) ListDatasetSubjects(ctx context.Context, request *storagepb.ListDatasetSubjectsReq, options ...client.Option) (*storagepb.ListDatasetSubjectsRsp, error) {
+	return invoke[storagepb.ListDatasetSubjectsRsp](ctx, c, "Metadata", "ListDatasetSubjects", request, options)
+}
+
+func (c *Client) ListDatasets(ctx context.Context, request *storagepb.ListDatasetsReq, options ...client.Option) (*storagepb.ListDatasetsRsp, error) {
+	return invoke[storagepb.ListDatasetsRsp](ctx, c, "Metadata", "ListDatasets", request, options)
+}

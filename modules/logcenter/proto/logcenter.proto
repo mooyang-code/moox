@@ -1,0 +1,157 @@
+syntax = "proto3";
+
+package trpc.moox.logcenter;
+
+option go_package = "github.com/mooyang-code/moox/modules/logcenter/proto/logcentergen;logcenterpb";
+
+import "moox_common.proto";
+import "logship.proto";
+
+// Filter 是结构化条件（日志中心设计 6.5 的对应表）：各项之间是 AND，同一项里的多个取值是 OR；都为空表示不过滤。
+message Filter {
+  // components、hosts 是组件、主机，可多选。
+  repeated string components = 1;
+  repeated string hosts = 2;
+  // levels 是级别，可多选：info、warn、error、fatal。
+  repeated string levels = 3;
+  // important 为真时只看错误与关键事件：级别为 error、fatal，或带事件名。
+  bool important = 4;
+  // keyword 是消息子串，区分大小写。
+  string keyword = 5;
+  // caller 是调用位置子串。
+  string caller = 6;
+  // event 是事件名，精确匹配。
+  string event = 7;
+  // trace_id 是链路号，精确匹配。
+  string trace_id = 8;
+  // fields 是“字段等于”：键为字段名，值精确匹配。
+  map<string, string> fields = 9;
+}
+
+// QueryReq 按条件取日志。纯过滤（可以带 fields 管道）的查询按游标翻页，一页最多 limit 行且编码后不超过 3MB；
+// 带其他管道的查询不翻页，整个结果一次返回：行结果最多 1000 行，统计结果表最多 1 万行，编码后都不超过 3MB。
+message QueryReq {
+  // start_at、end_at 是时间范围 [start_at, end_at)（Unix 毫秒），必填。
+  int64 start_at = 1;
+  int64 end_at = 2;
+  Filter filter = 3;
+  // limit 是每页最多的行数：默认 100，最多 1000。
+  uint32 limit = 4;
+  // cursor 是上一页的 next_cursor 或某一行的 cursor：从它之后接着取；为空从头取。
+  string cursor = 5;
+  // order 是方向：desc（默认，新的在前）或 asc（按链路号查、实时模式用）。
+  string order = 6;
+  // logsql 是 LogsQL 查询（日志中心设计 6.5），与 filter 二选一，都没有就查全部；_time 只能在请求的时间范围里再收窄。
+  string logsql = 7;
+}
+
+// LogRow 是一行日志。
+message LogRow {
+  // logged_at 是上报端的日志时间（Unix 毫秒）。
+  int64 logged_at = 1;
+  string level = 2;
+  string component = 3;
+  string host = 4;
+  // boot 是上报进程的启动号，seq 是启动号内的序号。
+  string boot = 5;
+  uint64 seq = 6;
+  string trace_id = 7;
+  string caller = 8;
+  string event = 9;
+  string message = 10;
+  // fields 是其余字段。
+  map<string, string> fields = 11;
+  // cursor 指向这一行，作为请求的 cursor 时从它之后接着取。
+  string cursor = 12;
+}
+
+// QueryRsp 是一页结果：纯过滤的查询按（时间、流、启动号、序号）排好；带管道的查询一次返回，
+// 行结果在 rows（不带游标），统计结果（stats、top、uniq）在 columns 与 table。
+message QueryRsp {
+  common.RetInfo ret_info = 1;
+  repeated LogRow rows = 2;
+  // next_cursor 是本页最后一行的游标；本页没有行时原样返回请求的 cursor；带管道的查询为空。
+  string next_cursor = 3;
+  // has_more 表示同一方向上还有更多的行；带管道的查询总为假。
+  bool has_more = 4;
+  // logsql 是条件对应的规范化 LogsQL 文本，供界面显示。
+  string logsql = 5;
+  // columns 是统计结果表的列名，table 是它的行（值都是文本，与 columns 一一对应）。
+  repeated string columns = 6;
+  repeated TableRow table = 7;
+}
+
+// TableRow 是统计结果表的一行。
+message TableRow {
+  repeated string values = 1;
+}
+
+// HitsReq 按时间自动分桶（约 60 个），每桶按级别计数，用于柱状图。
+message HitsReq {
+  // start_at、end_at 是时间范围 [start_at, end_at)（Unix 毫秒），必填。
+  int64 start_at = 1;
+  int64 end_at = 2;
+  Filter filter = 3;
+  // logsql 与 filter 二选一，只用它的过滤部分，忽略管道（管理台把同一段 LogsQL 同时发给 Query 与 Hits）。
+  string logsql = 4;
+}
+
+// HitBucket 是 [start_at, start_at + step) 里各级别的条数。
+message HitBucket {
+  // start_at 是桶的起点（Unix 毫秒）。
+  int64 start_at = 1;
+  uint32 info = 2;
+  uint32 warn = 3;
+  uint32 error = 4;
+  uint32 fatal = 5;
+  uint32 total = 6;
+}
+
+// HitsRsp 覆盖整个时间范围，按时间升序，含条数为 0 的桶；各桶之和等于同条件、不带管道的 Query 翻完的总行数。
+message HitsRsp {
+  common.RetInfo ret_info = 1;
+  // step 是桶宽（毫秒）。
+  int64 step = 2;
+  repeated HitBucket buckets = 3;
+  uint32 total = 4;
+  // logsql 是条件对应的规范化 LogsQL 文本。
+  string logsql = 5;
+}
+
+// FacetsReq 统计各字段的常见取值，条件同 HitsReq。
+message FacetsReq {
+  // start_at、end_at 是时间范围 [start_at, end_at)（Unix 毫秒），必填。
+  int64 start_at = 1;
+  int64 end_at = 2;
+  Filter filter = 3;
+  // logsql 与 filter 二选一，只用它的过滤部分。
+  string logsql = 4;
+}
+
+// FacetValue 是一个取值与它的条数。
+message FacetValue {
+  string value = 1;
+  uint64 hits = 2;
+}
+
+// Facet 是一个字段出现最多的取值（最多 10 个）：条数多的在前，条数相同按取值升序；空值不算。
+message Facet {
+  string field = 1;
+  repeated FacetValue values = 2;
+}
+
+// FacetsRsp 依次是 component、host、level、caller、event 的常见取值。
+message FacetsRsp {
+  common.RetInfo ret_info = 1;
+  repeated Facet facets = 2;
+  // logsql 是条件对应的规范化 LogsQL 文本。
+  string logsql = 3;
+}
+
+// LogCenter 是日志中心：Ingest 收各组件上报的日志，Query、Hits、Facets 给管理台与 moox-cli 检索。
+service LogCenter {
+  rpc Ingest(trpc.moox.logship.IngestReq) returns (trpc.moox.logship.IngestRsp);
+  rpc Query(QueryReq) returns (QueryRsp);
+  rpc Hits(HitsReq) returns (HitsRsp);
+  rpc Facets(FacetsReq) returns (FacetsRsp);
+}

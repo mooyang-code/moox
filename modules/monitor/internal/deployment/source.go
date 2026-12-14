@@ -1,0 +1,112 @@
+// Package deployment 从共享目录与 SysDeploy v2 同步部署拓扑（每台主机应该有哪些组件）。所有 RPC 借用进程的网关客户端。
+package deployment
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
+
+	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
+	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/servicecatalog"
+)
+
+const pageSize = 100
+
+// 与 SysDeploy 的规模上限一致：最多 1024 台主机，每台最多部署全部组件。
+const (
+	maxHosts       = domain.MaxTopologyHosts
+	maxDeployments = domain.MaxTopologyDeployments
+)
+
+type Snapshot struct {
+	Catalog     servicecatalog.Catalog
+	Hosts       []*adminpb.DeploymentHost
+	Deployments []*adminpb.ComponentDeployment
+}
+
+type Source interface {
+	Snapshot(context.Context) (Snapshot, error)
+}
+
+type ClientSource struct{ gateway gatewayclient.Invoker }
+
+func NewClientSource(gateway gatewayclient.Invoker) *ClientSource {
+	return &ClientSource{gateway: gateway}
+}
+
+func (s *ClientSource) invoke(ctx context.Context, method string, request, response any) error {
+	if s == nil || s.gateway == nil {
+		return fmt.Errorf("deployment discovery requires the process gateway client")
+	}
+	return s.gateway.Invoke(ctx, "trpc.moox.ops.SysDeploy", method, request, response)
+}
+
+func responseError(info *commonpb.RetInfo) error {
+	if info == nil || info.GetCode() != commonpb.ErrorCode_SUCCESS {
+		return fmt.Errorf("SysDeploy v2 unavailable: %s", info.GetMsg())
+	}
+	return nil
+}
+
+// Snapshot 用 Monitor 自己内嵌的服务目录，不向 Admin 要目录：组件目录是编译进每个二进制的单一来源，
+// 两边逐字节比对只会让单个组件先升级时整次同步失败。内嵌目录里没有的组件照网关 Compile 的做法忽略。
+func (s *ClientSource) Snapshot(ctx context.Context) (Snapshot, error) {
+	catalog, err := servicecatalog.LoadEmbedded()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	hosts, err := s.hosts(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	deployments, err := s.deployments(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{Catalog: catalog, Hosts: hosts, Deployments: deployments}, nil
+}
+
+func (s *ClientSource) hosts(ctx context.Context) ([]*adminpb.DeploymentHost, error) {
+	var rows []*adminpb.DeploymentHost
+	for page := uint32(1); page <= (maxHosts+pageSize-1)/pageSize+1; page++ {
+		var response adminpb.ListDeploymentHostsRsp
+		if err := s.invoke(ctx, "ListHosts", &adminpb.ListDeploymentHostsReq{Page: &commonpb.Page{Page: page, Size: pageSize}}, &response); err != nil {
+			return nil, err
+		}
+		if err := responseError(response.GetRetInfo()); err != nil {
+			return nil, err
+		}
+		rows = append(rows, response.GetHosts()...)
+		if len(rows) > maxHosts {
+			break
+		}
+		if !response.GetPageResult().GetHasMore() {
+			return rows, nil
+		}
+	}
+	return nil, fmt.Errorf("deployment hosts exceed limit %d", maxHosts)
+}
+
+func (s *ClientSource) deployments(ctx context.Context) ([]*adminpb.ComponentDeployment, error) {
+	var rows []*adminpb.ComponentDeployment
+	for page := uint32(1); page <= (maxDeployments+pageSize-1)/pageSize+1; page++ {
+		var response adminpb.ListDeploymentsRsp
+		if err := s.invoke(ctx, "ListDeployments", &adminpb.ListDeploymentsReq{Page: &commonpb.Page{Page: page, Size: pageSize}}, &response); err != nil {
+			return nil, err
+		}
+		if err := responseError(response.GetRetInfo()); err != nil {
+			return nil, err
+		}
+		rows = append(rows, response.GetDeployments()...)
+		if len(rows) > maxDeployments {
+			break
+		}
+		if !response.GetPageResult().GetHasMore() {
+			return rows, nil
+		}
+	}
+	return nil, fmt.Errorf("component deployments exceed limit %d", maxDeployments)
+}

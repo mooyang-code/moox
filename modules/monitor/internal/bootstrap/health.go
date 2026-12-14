@@ -1,0 +1,131 @@
+package bootstrap
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
+	"github.com/mooyang-code/moox/packages/healthz"
+	"github.com/mooyang-code/moox/packages/lifecycle"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"trpc.group/trpc-go/trpc-go/server"
+)
+
+func registerHealth(ctx context.Context, s *server.Server, cfg *config.Config, runtime *Runtime) error {
+	if cfg == nil {
+		return nil
+	}
+	state := healthz.NewState("monitor", cfg.Instance.InstanceID, "", "")
+	state.SetReady(true)
+	state.SnapshotFunc = monitorHealthSnapshot(cfg, runtime)
+	var life *lifecycle.Controller
+	if runtime != nil && runtime.Store != nil {
+		var err error
+		if life, err = newMonitorLifecycle(cfg.Database.Path, runtime.onLifecycleChange); err != nil {
+			return fmt.Errorf("monitor lifecycle state failed to open: %w", err)
+		}
+		runtime.life.Store(life)
+		runtime.Go(func() { life.Run(ctx, monitorLifecycleRefresh) })
+	}
+	if runtime != nil {
+		// 上报带给 Monitor 自己的就绪与 /readyz 是同一个判断。
+		runtime.readiness = healthz.Readiness(state.Snapshot)
+	}
+	if s == nil {
+		return fmt.Errorf("monitor health service is unavailable")
+	}
+	if err := healthz.RegisterNoProtocolServiceMux(s.Service("trpc.moox.monitor.Health"), healthz.StandardMux(state.Snapshot, promhttp.Handler())); err != nil {
+		return fmt.Errorf("monitor health server failed to start: %w", err)
+	}
+	return nil
+}
+
+func monitorHealthSnapshot(cfg *config.Config, runtime *Runtime) healthz.SnapshotFunc {
+	return func(ctx context.Context) healthz.Response {
+		var activeChecks int64
+		var checksErr error
+		if runtime != nil && runtime.Store != nil && runtime.Store.Ping(ctx) == nil && runtime.Repositories != nil {
+			activeChecks, checksErr = runtime.Repositories.Checks.Count(ctx)
+		}
+		databaseReady := runtime != nil && runtime.Store != nil && runtime.Store.Ping(ctx) == nil && runtime.Repositories != nil && checksErr == nil
+		ready := databaseReady
+		startedAt := time.Time{}
+		if runtime != nil {
+			startedAt = runtime.StartedAt
+		}
+		rsp := healthz.Base("monitor", cfg.Instance.InstanceID, "", "", startedAt, ready)
+		rsp.Details = map[string]any{
+			"database":           map[bool]string{true: "ok", false: "error"}[databaseReady],
+			"active_checks":      activeChecks,
+			"deployment_enabled": cfg.Deployment.Enabled,
+		}
+		reporterReady := !cfg.Metrics.Enabled || (runtime != nil && runtime.MetricsReporterReady.Load())
+		rsp.Details["metrics_reporter_ready"] = reporterReady
+		if runtime != nil && runtime.metricsReporterErrorMessage() != "" {
+			rsp.Details["metrics_reporter_error"] = runtime.metricsReporterErrorMessage()
+		}
+		// 收到的服务指标与主机快照写库：最近一次写入失败、之后还没成功过时未就绪。
+		writeReady, writeReason := runtime.observabilityWriteReady(time.Now().UTC())
+		rsp.Details["metrics_write_ready"] = writeReady
+		if writeReason != "" {
+			rsp.Details["metrics_write_error"] = writeReason
+		}
+		evaluationReady, evaluationReason := evaluationFresh(runtime, time.Now().UTC())
+		rsp.Details["evaluation_ready"] = evaluationReady
+		if evaluationReason != "" {
+			rsp.Details["evaluation_error"] = evaluationReason
+		}
+		ready = databaseReady && writeReady && reporterReady && evaluationReady
+		rsp.Ready = ready
+		if ready {
+			rsp.Status = "ok"
+		} else {
+			rsp.Status = "degraded"
+		}
+		rsp.Details["database_ready"] = databaseReady
+		if checksErr != nil {
+			rsp.Details["database_checks_error"] = checksErr.Error()
+		}
+		return rsp
+	}
+}
+
+// evaluationStaleAfter 内没有一次完整成功的评估（检查结果写库失败、检查定时器卡住，或业务评估一直失败），就判为未就绪：
+// 这时 Monitor 进程活着、/healthz 正常，但所有告警都会静默失效。除了就绪位，SyncHostAgent 也据此返回失败，
+// 各主机 HostAgent 连续 3 次同步失败后直推“控制机或 Monitor 不可达”。
+// 检查定时器每 30 秒一轮，3 分钟相当于连续 6 轮失败；刚启动的 3 分钟内不判断。
+const evaluationStaleAfter = 3 * time.Minute
+
+func evaluationFresh(runtime *Runtime, now time.Time) (bool, string) {
+	if runtime == nil {
+		return false, "check timer is not running"
+	}
+	if now.Sub(runtime.StartedAt) < evaluationStaleAfter {
+		return true, ""
+	}
+	nanos := runtime.checkRoundAt.Load()
+	if nanos == 0 {
+		return false, "no check evaluation has completed since startup"
+	}
+	if age := now.Sub(time.Unix(0, nanos)); age > evaluationStaleAfter {
+		return false, fmt.Sprintf("last complete check evaluation was %s ago", age.Truncate(time.Second))
+	}
+	return businessEvaluationFresh(runtime, now)
+}
+
+// businessEvaluationFresh 判断业务评估（数据集、网关、上报方等检查）最近是否成功过：它连续失败时这些检查都不产生结果、
+// 不告警，同样判为未就绪（并经 SyncHostAgent 失败由 HostAgent 直推告警）。没有业务评估时不判断。
+func businessEvaluationFresh(runtime *Runtime, now time.Time) (bool, string) {
+	if !runtime.businessEvaluation {
+		return true, ""
+	}
+	nanos := runtime.businessEvaluatedAt.Load()
+	if nanos == 0 {
+		return false, "no business evaluation has completed since startup"
+	}
+	if age := now.Sub(time.Unix(0, nanos)); age > evaluationStaleAfter {
+		return false, fmt.Sprintf("last complete business evaluation was %s ago", age.Truncate(time.Second))
+	}
+	return true, ""
+}

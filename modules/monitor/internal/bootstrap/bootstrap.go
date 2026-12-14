@@ -1,0 +1,198 @@
+// Package bootstrap wires the independent moox-monitor service process.
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/monitor/internal/checks"
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
+	"github.com/mooyang-code/moox/modules/monitor/internal/healthview"
+	"github.com/mooyang-code/moox/modules/monitor/internal/hostmetrics"
+	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
+	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
+	monitorobservability "github.com/mooyang-code/moox/modules/monitor/internal/observability"
+	"github.com/mooyang-code/moox/modules/monitor/internal/storagegateway"
+	"github.com/mooyang-code/moox/modules/monitor/internal/store"
+	"github.com/mooyang-code/moox/modules/monitor/schema"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
+	trpc "trpc.group/trpc-go/trpc-go"
+	"trpc.group/trpc-go/trpc-go/log"
+	"trpc.group/trpc-go/trpc-go/server"
+)
+
+// Initialize 读 configPath 指向的业务配置（-config，部署时是 config/monitor/app.yaml 的绝对路径）并装配服务。
+func Initialize(ctx context.Context, s *server.Server, configPath string) (*server.Server, error) {
+	if ctx == nil {
+		ctx = trpc.BackgroundContext()
+	}
+	log.InfoContextf(ctx, "开始初始化 moox-monitor...")
+
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		log.ErrorContextf(ctx, "加载 monitor 配置失败: %v", err)
+		return nil, err
+	}
+	mgr, err := store.OpenFromConfig(cfg.Database)
+	if err != nil {
+		log.ErrorContextf(ctx, "初始化 monitor 数据库失败: %v", err)
+		return nil, err
+	}
+	if err := mgr.ApplySchema(schema.SQL()); err != nil {
+		_ = mgr.Close()
+		log.ErrorContextf(ctx, "初始化 monitor schema 失败: %v", err)
+		return nil, err
+	}
+	runtimeCtx, cancelRuntime := context.WithCancel(ctx)
+	runtime := &Runtime{StartedAt: time.Now(), cancel: cancelRuntime, Store: mgr, Repositories: mgr.Repositories()}
+	runtime.Gateway, err = cfg.OpenGateway(func(err error) { log.WarnContextf(ctx, "monitor gateway directory refresh: %v", err) })
+	if err != nil {
+		_ = runtime.Close()
+		return nil, err
+	}
+	runtime.StorageGateway = storagegateway.New(runtime.Gateway)
+
+	hostRegistry, err := store.WithDatabase(mgr, hostmetrics.NewRegistry)
+	if err != nil {
+		_ = runtime.Close()
+		return nil, err
+	}
+	hostSamples, err := store.WithDatabase(mgr, hostmetrics.NewSampleStore)
+	if err != nil {
+		_ = runtime.Close()
+		return nil, err
+	}
+	runtime.HostSamples = hostSamples
+	hostStore := hostmetrics.NewStore(hostSamples)
+	hostStore.SetRegistry(hostRegistry)
+
+	storageMetadata := monmetrics.NewStorageAdapter(runtime.StorageGateway)
+	var metricsQuery *monmetrics.QueryService
+	if cfg.Metrics.Enabled {
+		metricStores, err := store.WithDatabase(mgr, monmetrics.NewStores)
+		if err != nil {
+			_ = runtime.Close()
+			return nil, err
+		}
+		runtime.MetricStores = metricStores
+		metricStores.Messages.SetSeriesLimits(monmetrics.SeriesLimits{
+			MaxNewPerHour: cfg.Metrics.MaxNewSeriesPerHour, MaxNewPerDay: cfg.Metrics.MaxNewSeriesPerDay,
+		})
+		metricsQuery = monmetrics.NewQueryService(metricStores.Messages, storageMetadata)
+		metricsQuery.Catalog().SetNoDataAfter(time.Duration(maxInt(cfg.Metrics.NoDataIntervals, 1)) * monmetrics.ServiceReportInterval)
+	}
+	if err := registerHealth(runtimeCtx, s, cfg, runtime); err != nil {
+		_ = runtime.Close()
+		return nil, err
+	}
+	// 三个评估域（主机、常驻巡检、业务）共用一个推进器：在检查定时器的同一个 goroutine 里顺序执行，互不删除对方的检查。
+	applier := &checks.Applier{Checks: runtime.Repositories.Checks, Sender: runtime.alertSender, KlineInterval: cfg.KlineFreshness.EvaluationInterval}
+	inspection, err := buildMonitorInspection(applier)
+	if err != nil {
+		_ = runtime.Close()
+		return nil, err
+	}
+	monitorSyncFunc(runtimeCtx, s, cfg, runtime)
+	datasetHealthPolicy := cfg.Metrics.DatasetHealth
+	klineInventory, err := buildTaskResultInventory(cfg, runtime.Gateway)
+	if err != nil {
+		_ = runtime.Close()
+		return nil, err
+	}
+	if klineInventory != nil {
+		// 最后一份有效的任务清单持久化：采集服务不可用或重启后仍可检查新鲜度。
+		klineInventory.SetStore(store.NewInventoryRepository(runtime.Store))
+	}
+	klineFreshness := buildKlineFreshnessEvaluator(metricsQuery, cfg, klineInventory, datasetHealthPolicy)
+	if klineFreshness != nil {
+		// 新上线对象的首次出现时间持久化：Monitor 重启后宽限期不重新计时，部署前的存量对象不给宽限。
+		klineFreshness.SetSubjectFirstSeenStore(store.NewSubjectFirstSeenRepository(runtime.Store))
+	}
+	// 两个 Builder 与 K 线新鲜度共用一份“历史补齐空间”记忆：补齐中与结束后 24 小时内，storage-view 的“View 跟随数据变更落后”
+	// 不告警，K 线结果视图落后于已完成的一期也不告警（采集侧已完成的一期过期照样报）。记忆在 Builder 构建概览时记下。
+	seedingMemory := &monitorobservability.SeedingMemory{}
+	klineFreshness.SetSeeding(seedingMemory.Active)
+	factsBuilder := &monitorobservability.Builder{
+		Seeding: seedingMemory,
+		Metrics: metricsQuery, Hosts: hostStore,
+		Topology:  runtime.Repositories.Topology,
+		Policy:    datasetHealthPolicy,
+		Inventory: inventorySource(klineInventory),
+	}
+	// Monitor 刚启动的几分钟内（startupFreeze）库里的最后上报时间都是停机前的旧值：主机类与业务检查冻结，等各上报方重新报过再判定。
+	businessFreshness := checks.NewBusinessReporter(factsBuilder, runtime.Repositories, applier, runtime.startupFrozen, cfg.KlineFreshness.EvaluationInterval, klineFreshness)
+	// 主机类检查在检查定时器每一轮的最前面执行（见 checkRound），先于常驻巡检和业务评估。
+	hostChecksRun := checks.NewHostReporter(factsBuilder, applier, runtime.startupFrozen)
+	runtime.businessEvaluation = businessFreshness != nil
+	periodicChecksRun := func(checkCtx context.Context) error {
+		var inspectionErr, freshnessErr error
+		if inspection != nil {
+			inspectionErr = inspection(checkCtx)
+		}
+		if businessFreshness != nil {
+			if freshnessErr = businessFreshness(checkCtx); freshnessErr == nil {
+				runtime.businessEvaluatedAt.Store(time.Now().UnixNano())
+			}
+		}
+		// 定时触发的行情云函数不按批发完成事件，它们的健康由数据集新鲜度与 Collector 协调检查推出，没有“缺少完成事件”这类检查。
+		return errors.Join(inspectionErr, freshnessErr)
+	}
+	health := &healthview.Builder{ComponentHealth: runtime.Repositories.ComponentHealth, Facts: &monitorobservability.Builder{Metrics: metricsQuery, Hosts: hostStore, Topology: runtime.Repositories.Topology, Policy: datasetHealthPolicy, Inventory: inventorySource(klineInventory), Seeding: seedingMemory}, Checks: runtime.Repositories.Checks, Alerts: runtime.Repositories.Alerts, Notifications: runtime.Repositories.Notifications}
+	registerMetricsReporter(s, runtime)
+	registerMonitorService(s, cfg, runtime, hostStore, health)
+	if err := registerMonitorDataCleanupTimer(s, cfg, runtime); err != nil {
+		_ = runtime.Close()
+		return nil, err
+	}
+	if err := registerMonitorScheduleTimers(s, cfg, runtime, hostChecksRun, periodicChecksRun); err != nil {
+		_ = runtime.Close()
+		return nil, err
+	}
+	if done := ctx.Done(); done != nil {
+		go func() {
+			<-done
+			_ = runtime.Close()
+		}()
+	}
+
+	log.InfoContextf(ctx, "moox-monitor 初始化完成")
+	return s, nil
+}
+
+// buildTaskResultInventory 构造采集任务清单缓存。清单声明了每个空间的市场交易日历和采集结果数据集，
+// 供 K 线新鲜度评估、数据集检查分工和概览按交易日历判断使用。
+func buildTaskResultInventory(cfg *config.Config, gateway gatewayclient.Invoker) (*kline.TaskResultInventoryCache, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+	client, err := kline.NewCollectorInventoryGatewayClient(gateway)
+	if err != nil {
+		return nil, err
+	}
+	source, err := kline.NewCollectorTaskResultInventorySource(client, cfg.KlineFreshness.SpaceIDs, cfg.KlineFreshness.InventoryMaxEntries)
+	if err != nil {
+		return nil, fmt.Errorf("monitor collector inventory source: %w", err)
+	}
+	cache, err := kline.NewTaskResultInventoryCache(source, cfg.KlineFreshness.InventoryRefreshInterval, cfg.KlineFreshness.InventoryMaxEntries)
+	if err != nil {
+		return nil, fmt.Errorf("monitor collector inventory cache: %w", err)
+	}
+	return cache, nil
+}
+
+// inventorySource 把可能为空的清单缓存转成接口：没有启用 K 线新鲜度时返回 nil，概览不按交易日历判断。
+func inventorySource(cache *kline.TaskResultInventoryCache) monitorobservability.InventorySource {
+	if cache == nil {
+		return nil
+	}
+	return cache
+}
+
+func buildKlineFreshnessEvaluator(query *monmetrics.QueryService, cfg *config.Config, inventory *kline.TaskResultInventoryCache, policy config.RealtimeTimeSeriesPolicy) *kline.KlineFreshnessEvaluator {
+	if query == nil || cfg == nil {
+		return nil
+	}
+	return kline.NewKlineFreshnessEvaluatorWithInventory(query, inventory, policy, cfg.KlineFreshness.MaxSubjectsPerAlert)
+}

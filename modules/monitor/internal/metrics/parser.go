@@ -1,0 +1,307 @@
+package metrics
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"time"
+	"unicode/utf8"
+
+	metricspb "github.com/mooyang-code/moox/packages/metricspb"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
+)
+
+const (
+	// Keep metric snapshots bounded while retaining enough headroom for the
+	// A-share universe. Kline freshness is scoped later to enabled View output.
+	DefaultMaxUncompressedBytes int64 = 16 << 20
+	DefaultMaxMetricFamilies          = 2000
+	DefaultMaxSamples                 = 100000
+	DefaultMaxLabelsPerSample         = 20
+	DefaultMaxLabelNameBytes          = 128
+	DefaultMaxLabelValueBytes         = 512
+)
+
+type Limits struct {
+	MaxUncompressedBytes int64
+	MaxMetricFamilies    int
+	MaxSamples           int
+	MaxLabelsPerSample   int
+	MaxLabelNameBytes    int
+	MaxLabelValueBytes   int
+}
+
+func DefaultLimits() Limits {
+	return Limits{DefaultMaxUncompressedBytes, DefaultMaxMetricFamilies, DefaultMaxSamples, DefaultMaxLabelsPerSample, DefaultMaxLabelNameBytes, DefaultMaxLabelValueBytes}
+}
+
+func (l Limits) normalized() Limits {
+	d := DefaultLimits()
+	if l.MaxUncompressedBytes <= 0 {
+		l.MaxUncompressedBytes = d.MaxUncompressedBytes
+	}
+	if l.MaxMetricFamilies <= 0 {
+		l.MaxMetricFamilies = d.MaxMetricFamilies
+	}
+	if l.MaxSamples <= 0 {
+		l.MaxSamples = d.MaxSamples
+	}
+	if l.MaxLabelsPerSample <= 0 {
+		l.MaxLabelsPerSample = d.MaxLabelsPerSample
+	}
+	if l.MaxLabelNameBytes <= 0 {
+		l.MaxLabelNameBytes = d.MaxLabelNameBytes
+	}
+	if l.MaxLabelValueBytes <= 0 {
+		l.MaxLabelValueBytes = d.MaxLabelValueBytes
+	}
+	return l
+}
+
+// Envelope 是一份上报里样本共用的身份：上报方、上报标识（ReportMessageID）与观测时刻（Monitor 收到这份上报的时刻）。
+type Envelope struct {
+	ServiceName string
+	InstanceID  string
+	MessageID   string
+	ObservedAt  time.Time
+}
+
+// ReportMessageID 是一份上报的标识：启动标识加上报序号。它记在这份上报写入的每条序列上（c_message_id），
+// 概览按前缀判断序列的最新值是不是上报方当前这次启动报的。
+func ReportMessageID(bootID string, sequence uint64) string {
+	return fmt.Sprintf("%s-%020d", bootID, sequence)
+}
+
+type Sample struct {
+	SeriesID    string
+	ServiceName string
+	InstanceID  string
+	MetricName  string
+	MetricType  string
+	Labels      map[string]string
+	LabelsJSON  string
+	Value       float64
+	ObservedAt  time.Time
+	Interval    time.Duration
+	MessageID   string
+}
+
+// 快照被拒收的原因，用于入库拒收计数与诊断；没有专门归类的解析失败都算 RejectParse。
+const (
+	RejectChecksum      = "checksum"
+	RejectLimitExceeded = "limit_exceeded"
+	RejectParse         = "parse"
+)
+
+type rejectError struct {
+	reason string
+	err    error
+}
+
+func (e *rejectError) Error() string { return e.err.Error() }
+func (e *rejectError) Unwrap() error { return e.err }
+
+func rejected(reason string, err error) error { return &rejectError{reason: reason, err: err} }
+
+// RejectReason 返回快照被拒收的原因分类。
+func RejectReason(err error) string {
+	var target *rejectError
+	if errors.As(err, &target) {
+		return target.reason
+	}
+	return RejectParse
+}
+
+// DecodeSnapshot verifies a bounded snapshot payload.
+func DecodeSnapshot(snapshot *metricspb.MetricSnapshot, limits Limits) ([]byte, error) {
+	if snapshot == nil {
+		return nil, errors.New("metric snapshot is nil")
+	}
+	if snapshot.GetSchemaVersion() != 1 {
+		return nil, fmt.Errorf("unsupported metric snapshot schema_version %d", snapshot.GetSchemaVersion())
+	}
+	limits = limits.normalized()
+	// 上报方不压缩快照（跨主机时由网关客户端压缩），快照里的 Data 恒为 Prometheus 文本原文。
+	if int64(len(snapshot.GetData())) > limits.MaxUncompressedBytes {
+		return nil, rejected(RejectLimitExceeded, fmt.Errorf("snapshot exceeds %d bytes", limits.MaxUncompressedBytes))
+	}
+	raw := append([]byte(nil), snapshot.GetData()...)
+	if len(snapshot.GetDataSha256()) > 0 {
+		sum := sha256.Sum256(raw)
+		if !bytes.Equal(sum[:], snapshot.GetDataSha256()) {
+			return nil, rejected(RejectChecksum, fmt.Errorf("snapshot checksum mismatch: got %s", hex.EncodeToString(sum[:])))
+		}
+	}
+	return raw, nil
+}
+
+// ParseSnapshot decodes, validates, and flattens a snapshot into Storage rows.
+func ParseSnapshot(snapshot *metricspb.MetricSnapshot, env Envelope, limits Limits) ([]Sample, error) {
+	if snapshot == nil {
+		return nil, errors.New("metric snapshot is nil")
+	}
+	if snapshot.GetFormat() != metricspb.ExpositionFormat_EXPOSITION_FORMAT_PROMETHEUS_TEXT {
+		return nil, fmt.Errorf("unsupported exposition format %s", snapshot.GetFormat().String())
+	}
+	raw, err := DecodeSnapshot(snapshot, limits)
+	if err != nil {
+		return nil, err
+	}
+	limits = limits.normalized()
+	if !utf8.Valid(raw) {
+		return nil, errors.New("snapshot contains invalid UTF-8")
+	}
+	p := expfmt.NewTextParser(model.UTF8Validation)
+	families, err := p.TextToMetricFamilies(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("parse prometheus exposition: %w", err)
+	}
+	if len(families) > limits.MaxMetricFamilies {
+		return nil, rejected(RejectLimitExceeded, fmt.Errorf("metric family limit exceeded: %d > %d", len(families), limits.MaxMetricFamilies))
+	}
+	if snapshot.GetMetricFamilyCount() != 0 && int(snapshot.GetMetricFamilyCount()) != len(families) {
+		return nil, fmt.Errorf("metric family count mismatch: declared %d got %d", snapshot.GetMetricFamilyCount(), len(families))
+	}
+	interval := time.Duration(snapshot.GetCollectionIntervalSeconds()) * time.Second
+	if env.ObservedAt.IsZero() {
+		env.ObservedAt = time.Now().UTC()
+	}
+	var out []Sample
+	for name, family := range families {
+		if name == "" || family == nil {
+			continue
+		}
+		typeName := metricTypeName(family.GetType())
+		for _, metric := range family.GetMetric() {
+			if metric == nil {
+				continue
+			}
+			labels := make(map[string]string, len(metric.GetLabel()))
+			for _, pair := range metric.GetLabel() {
+				if pair == nil || pair.GetName() == "" {
+					return nil, fmt.Errorf("metric %s has empty label name", name)
+				}
+				if _, exists := labels[pair.GetName()]; exists {
+					return nil, fmt.Errorf("metric %s has duplicate label %q", name, pair.GetName())
+				}
+				if len(pair.GetName()) > limits.MaxLabelNameBytes || len(pair.GetValue()) > limits.MaxLabelValueBytes {
+					return nil, rejected(RejectLimitExceeded, fmt.Errorf("metric %s label exceeds size limit", name))
+				}
+				labels[pair.GetName()] = pair.GetValue()
+			}
+			if len(labels) > limits.MaxLabelsPerSample {
+				return nil, rejected(RejectLimitExceeded, fmt.Errorf("metric %s label limit exceeded", name))
+			}
+			if err := appendMetricSamples(&out, family, metric, name, typeName, labels, env, interval, limits.MaxSamples, limits.MaxLabelsPerSample); err != nil {
+				return nil, err
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].MetricName != out[j].MetricName {
+			return out[i].MetricName < out[j].MetricName
+		}
+		return out[i].SeriesID < out[j].SeriesID
+	})
+	if snapshot.GetSampleCount() != 0 && int(snapshot.GetSampleCount()) != len(out) {
+		return nil, fmt.Errorf("sample count mismatch: declared %d got %d", snapshot.GetSampleCount(), len(out))
+	}
+	return out, nil
+}
+
+func metricTypeName(t dto.MetricType) string {
+	switch t {
+	case dto.MetricType_COUNTER:
+		return "counter"
+	case dto.MetricType_GAUGE:
+		return "gauge"
+	case dto.MetricType_HISTOGRAM:
+		return "histogram"
+	case dto.MetricType_SUMMARY:
+		return "summary"
+	case dto.MetricType_UNTYPED:
+		return "untyped"
+	default:
+		return "unknown"
+	}
+}
+
+func appendMetricSamples(out *[]Sample, family *dto.MetricFamily, metric *dto.Metric, name, typeName string, labels map[string]string, env Envelope, interval time.Duration, max, maxLabels int) error {
+	add := func(value float64, suffix string, extra map[string]string) error {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return fmt.Errorf("metric %s contains non-finite value", name)
+		}
+		merged := make(map[string]string, len(labels)+len(extra))
+		for k, v := range labels {
+			merged[k] = v
+		}
+		for k, v := range extra {
+			if _, ok := merged[k]; ok {
+				return fmt.Errorf("metric %s duplicate generated label %q", name, k)
+			}
+			merged[k] = v
+		}
+		if len(merged) > maxLabels {
+			return rejected(RejectLimitExceeded, fmt.Errorf("metric %s label limit exceeded", name))
+		}
+		lj, err := CanonicalLabelsJSON(merged)
+		if err != nil {
+			return err
+		}
+		*out = append(*out, Sample{SeriesID: SeriesID(env.ServiceName, env.InstanceID, name+suffix, merged), ServiceName: env.ServiceName, InstanceID: env.InstanceID, MetricName: name + suffix, MetricType: typeName, Labels: merged, LabelsJSON: lj, Value: value, ObservedAt: env.ObservedAt, Interval: interval, MessageID: env.MessageID})
+		if len(*out) > max {
+			return rejected(RejectLimitExceeded, fmt.Errorf("sample limit exceeded: %d > %d", len(*out), max))
+		}
+		return nil
+	}
+	switch family.GetType() {
+	case dto.MetricType_COUNTER:
+		return add(metric.GetCounter().GetValue(), "", nil)
+	case dto.MetricType_GAUGE:
+		return add(metric.GetGauge().GetValue(), "", nil)
+	case dto.MetricType_UNTYPED:
+		return add(metric.GetUntyped().GetValue(), "", nil)
+	case dto.MetricType_HISTOGRAM:
+		h := metric.GetHistogram()
+		if err := add(h.GetSampleSum(), "_sum", nil); err != nil {
+			return err
+		}
+		if err := add(float64(h.GetSampleCount()), "_count", nil); err != nil {
+			return err
+		}
+		for _, bucket := range h.GetBucket() {
+			if bucket == nil {
+				continue
+			}
+			if err := add(float64(bucket.GetCumulativeCount()), "_bucket", map[string]string{"le": fmt.Sprintf("%g", bucket.GetUpperBound())}); err != nil {
+				return err
+			}
+		}
+		return nil
+	case dto.MetricType_SUMMARY:
+		s := metric.GetSummary()
+		if err := add(s.GetSampleSum(), "_sum", nil); err != nil {
+			return err
+		}
+		if err := add(float64(s.GetSampleCount()), "_count", nil); err != nil {
+			return err
+		}
+		for _, q := range s.GetQuantile() {
+			if q == nil {
+				continue
+			}
+			if err := add(q.GetValue(), "", map[string]string{"quantile": fmt.Sprintf("%g", q.GetQuantile())}); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported metric type %s", family.GetType().String())
+	}
+}

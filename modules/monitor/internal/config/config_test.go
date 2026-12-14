@@ -1,0 +1,351 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// 探测删除后部署段只剩是否同步拓扑：旧的 https、local_host_id 键会被严格解码拒绝。
+func TestDeploymentConfigRejectsRemovedProbeKeys(t *testing.T) {
+	directory := t.TempDir()
+	for _, raw := range []string{"deployment:\n  enabled: false\n  https: {}\n", "deployment:\n  enabled: false\n  local_host_id: control\n"} {
+		path := filepath.Join(directory, "app.yaml")
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "not found") {
+			t.Fatalf("removed probe key accepted: %q, err=%v", raw, err)
+		}
+	}
+}
+
+func TestMonitorConfigDefaults(t *testing.T) {
+	cfg := Default()
+
+	if cfg.Database.Path != "./data/monitor/monitor.db" {
+		t.Fatalf("database path = %q", cfg.Database.Path)
+	}
+	if cfg.Instance.InstanceID == "" {
+		t.Fatal("instance id must not be empty")
+	}
+	if cfg.Scheduler.AlertEventRetentionDays != 14 {
+		t.Fatalf("retention days = %d", cfg.Scheduler.AlertEventRetentionDays)
+	}
+	if !cfg.Deployment.Enabled {
+		t.Fatalf("deployment = %+v", cfg.Deployment)
+	}
+	if cfg.Metrics.MaxNewSeriesPerHour != 2000 || cfg.Metrics.MaxNewSeriesPerDay != 10000 {
+		t.Fatalf("new series limits = %d/%d", cfg.Metrics.MaxNewSeriesPerHour, cfg.Metrics.MaxNewSeriesPerDay)
+	}
+}
+
+func TestMonitorConfigTRPCPort(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "trpc_go.yaml"))
+	if err != nil {
+		t.Fatalf("read trpc config: %v", err)
+	}
+	var cfg struct {
+		Server struct {
+			Service []struct {
+				Name     string `yaml:"name"`
+				Protocol string `yaml:"protocol"`
+				IP       string `yaml:"ip"`
+				Port     int    `yaml:"port"`
+			} `yaml:"service"`
+		} `yaml:"server"`
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("parse trpc config: %v", err)
+	}
+	if len(cfg.Server.Service) != 6 {
+		t.Fatalf("service count = %d", len(cfg.Server.Service))
+	}
+	if cfg.Server.Service[0].Name != "trpc.moox.monitor.MonitorMgr" || cfg.Server.Service[0].Port != 11410 || cfg.Server.Service[0].Protocol != "trpc" || cfg.Server.Service[0].IP != "127.0.0.1" {
+		t.Fatalf("service = %+v", cfg.Server.Service[0])
+	}
+	if cfg.Server.Service[1].Name != "trpc.moox.monitor.Health" || cfg.Server.Service[1].Port != 11409 {
+		t.Fatalf("health service = %+v", cfg.Server.Service[1])
+	}
+	if cfg.Server.Service[2].Name != "trpc.moox.monitor.metrics.timer" || cfg.Server.Service[2].Port != 11415 {
+		t.Fatalf("metrics timer service = %+v", cfg.Server.Service[2])
+	}
+	if cfg.Server.Service[3].Name != "trpc.moox.monitor.deployment.timer" || cfg.Server.Service[3].Port != 11416 {
+		t.Fatalf("deployment timer service = %+v", cfg.Server.Service[3])
+	}
+}
+
+func TestMonitorConfigEnvOverride(t *testing.T) {
+	t.Setenv("MOOX_MONITOR_DB_PATH", "/tmp/moox-monitor.db")
+
+	cfg, err := Load(writeConfig(t, `
+instance:
+  instance_id: monitor-test
+`))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Database.Path != "/tmp/moox-monitor.db" {
+		t.Fatalf("database path = %q", cfg.Database.Path)
+	}
+}
+
+func TestMonitorStorageUsesConfiguredIdentityInsteadOfLegacyEnvironment(t *testing.T) {
+	t.Setenv("MOOX_GATEWAY_NODE_ID", "control")
+	t.Setenv("MOOX_MONITOR_STORAGE_GATEWAY_TARGET", "ip://192.0.2.99:11003")
+	t.Setenv("MOOX_MONITOR_STORAGE_GATEWAY_NODE_ID", "wrong-host")
+	cfg, err := Load(writeConfig(t, `gateway_client:
+  caller: monitor
+  host_id: control
+  key_file: ../../secrets/host.key
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GatewayClient.Caller != "monitor" || cfg.GatewayClient.HostID != "control" || cfg.GatewayClient.KeyFile != "../../secrets/host.key" {
+		t.Fatalf("gateway identity was overridden: %+v", cfg.GatewayClient)
+	}
+
+}
+
+func TestMonitorRejectsOldAndInvalidGatewayConfiguration(t *testing.T) {
+	for _, raw := range []string{
+		"metrics:\n  storage:\n    gateway_target: ip://127.0.0.1:11003\n",
+		"metrics:\n  host_storage:\n    hmac_key_file: legacy.key\n",
+		"gateway_client:\n  target: ip://127.0.0.1:11003\n",
+		"gateway_client:\n  host_id: first\n  host_id: second\n",
+		"gateway_client:\n  caller: archive\n",
+		"gateway_client:\n  caller: monitor\n---\ngateway_client:\n  caller: archive\n",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := Load(writeConfig(t, raw)); err == nil {
+				t.Fatal("invalid gateway configuration was accepted")
+			}
+		})
+	}
+	if _, err := Default().OpenGateway(nil); err == nil {
+		t.Fatal("opening without a loaded config must fail")
+	}
+}
+
+func TestMonitorRejectsOldCollectorGatewayConfiguration(t *testing.T) {
+	for _, old := range []string{"collector_gateway_url: http://127.0.0.1:11002", "collector_gateway_node_id: control"} {
+		if _, err := Load(writeConfig(t, "kline_freshness:\n  "+old+"\n")); err == nil {
+			t.Fatalf("old Collector route was accepted: %s", old)
+		}
+	}
+}
+
+func TestMonitorConfigValidatesInstanceID(t *testing.T) {
+	cfg := Default()
+	cfg.Instance.InstanceID = ""
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() error = nil, want instance_id error")
+	}
+}
+
+func TestMonitorAppConfigHasNoProcessOwnedScheduleIntervals(t *testing.T) {
+	raw, err := os.ReadFile("../../config/app.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	// 指标经网关直达 Monitor 的 ReportMetrics，Monitor 不再连 EventBus。
+	for _, retired := range []string{
+		"observability:", "eventbus:", "credential_file:",
+		"stream:", "consumer:", "filter_subject:",
+	} {
+		if strings.Contains(text, retired) {
+			t.Fatalf("monitor app config contains retired field %q", retired)
+		}
+	}
+	for _, oldKey := range []string{"reload_interval_seconds", "pull_interval_seconds"} {
+		if strings.Contains(text, oldKey) {
+			t.Fatalf("app config still contains %q", oldKey)
+		}
+	}
+}
+
+func TestMonitorAppConfigLoadsDynamicKlineFreshnessInventory(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "app.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app map[string]any
+	if err := yaml.Unmarshal(raw, &app); err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := yaml.Marshal(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "app.yaml")
+	if err := os.WriteFile(configPath, fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load(app.yaml) error = %v", err)
+	}
+	freshness, ok := app["kline_freshness"].(map[string]any)
+	if !ok {
+		t.Fatal("kline freshness configuration is missing")
+	}
+	if _, exists := freshness["collector_gateway_url"]; exists {
+		t.Fatal("obsolete Collector HTTP route remains")
+	}
+	if cfg.KlineFreshness.InventoryRefreshInterval != time.Minute ||
+		cfg.KlineFreshness.InventoryMaxEntries != 1000 {
+		t.Fatalf("dynamic kline freshness inventory = %+v", cfg.KlineFreshness)
+	}
+	if !reflect.DeepEqual(cfg.KlineFreshness.SpaceIDs, registeredMarketIDs()) {
+		t.Fatalf("loaded kline freshness Space IDs = %v", cfg.KlineFreshness.SpaceIDs)
+	}
+	if strings.Contains(string(raw), "view_binance_kline_1m") || strings.Contains(string(raw), "  rules:") {
+		t.Fatal("Monitor app config still pins a static K-line View")
+	}
+	if strings.Contains(string(raw), "dataset_id") || strings.Contains(string(raw), "market_canary") {
+		t.Fatal("Monitor app config must not hardcode dataset_id or market_canary")
+	}
+}
+
+func TestMonitorConfigDatasetHealthPolicyDefaultsAndRejection(t *testing.T) {
+	cfg := Default()
+	if cfg.Metrics.DatasetHealth.Defaults.RunMissedIntervals != 2 ||
+		cfg.Metrics.DatasetHealth.Defaults.SuccessMissedIntervals != 3 ||
+		cfg.Metrics.DatasetHealth.Defaults.MinuteLateness != 10*time.Second ||
+		cfg.Metrics.DatasetHealth.Defaults.HourLateness != 20*time.Second {
+		t.Fatalf("默认数据集健康策略不符：%+v", cfg.Metrics.DatasetHealth.Defaults)
+	}
+	if _, err := Load(writeConfig(t, "metrics:\n  dataset_health_policy_path: old.yaml\n")); err == nil {
+		t.Fatal("已删除的 dataset_health_policy_path 不应被接受")
+	}
+	if _, err := Load(writeConfig(t, "metrics:\n  dataset_health:\n    defaults:\n      minute_lateness: 0s\n")); err == nil {
+		t.Fatal("非法数据集健康阈值不应被接受")
+	}
+	loaded, err := Load(writeConfig(t, "metrics:\n  dataset_health:\n    overrides:\n      - space_id: crypto\n        dataset_id: ds_1m\n        frequency: 1m\n        lateness: 30s\n"))
+	if err != nil {
+		t.Fatalf("合法 frequency 覆盖项应被接受：%v", err)
+	}
+	if len(loaded.Metrics.DatasetHealth.Overrides) != 1 || loaded.Metrics.DatasetHealth.Overrides[0].Frequency != "1m" {
+		t.Fatalf("overrides = %+v", loaded.Metrics.DatasetHealth.Overrides)
+	}
+	if _, err := Load(writeConfig(t, "metrics:\n  dataset_health:\n    overrides:\n      - space_id: crypto\n        dataset_id: ds_1m\n        freq: 1m\n        lateness: 30s\n")); err == nil {
+		t.Fatal("旧字段 freq 不应被接受")
+	}
+}
+
+// 观测消费者随 MO1 删除：observability、eventbus 两段不再存在，严格解码下再写就报错。
+func TestMonitorConfigRejectsRemovedEventBusSections(t *testing.T) {
+	for _, content := range []string{
+		"observability:\n  enabled: true\n",
+		"eventbus:\n  urls:\n    - nats://127.0.0.1:4222\n",
+		"metrics:\n  eventbus_url: nats://old:4222\n",
+	} {
+		if _, err := Load(writeConfig(t, content)); err == nil {
+			t.Fatalf("Load() accepted retired config: %s", content)
+		}
+	}
+}
+
+func TestMonitorConfigRejectsRemovedMarketCanary(t *testing.T) {
+	if _, err := Load(writeConfig(t, "market_canary:\n  enabled: true\n")); err == nil || !strings.Contains(err.Error(), "field market_canary not found") {
+		t.Fatalf("Load() error = %v, want removed market_canary rejection", err)
+	}
+}
+
+func TestMonitorConfigKlineFreshnessDefaultsAndValidation(t *testing.T) {
+	cfg := Default()
+	if cfg.KlineFreshness.EvaluationInterval != 30*time.Second || cfg.KlineFreshness.MaxSubjectsPerAlert != 20 ||
+		cfg.KlineFreshness.InventoryRefreshInterval != time.Minute ||
+		cfg.KlineFreshness.InventoryMaxEntries != 1000 ||
+		!reflect.DeepEqual(cfg.KlineFreshness.SpaceIDs, registeredMarketIDs()) {
+		t.Fatalf("kline freshness defaults = %+v", cfg.KlineFreshness)
+	}
+	cfg.Deployment.Enabled = false
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid kline freshness config rejected: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		edit func(*Config)
+	}{
+		{"refresh interval too short", func(c *Config) { c.KlineFreshness.InventoryRefreshInterval = 0 }},
+		{"empty Space ID", func(c *Config) { c.KlineFreshness.SpaceIDs = []string{""} }},
+		{"duplicate Space ID", func(c *Config) { c.KlineFreshness.SpaceIDs = []string{"crypto", " crypto "} }},
+		{"refresh interval unbounded", func(c *Config) { c.KlineFreshness.InventoryRefreshInterval = 11 * time.Minute }},
+		{"inventory cap out of range", func(c *Config) { c.KlineFreshness.InventoryMaxEntries = 1001 }},
+		{"subjects out of range", func(c *Config) { c.KlineFreshness.MaxSubjectsPerAlert = 101 }},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			copy := *cfg
+			test.edit(&copy)
+			if err := copy.Validate(); err == nil {
+				t.Fatal("Validate() error = nil")
+			}
+		})
+	}
+}
+
+func TestMonitorConfigRejectsUnknownKlineFields(t *testing.T) {
+	for _, raw := range []string{
+		"kline_freshness:\n  typo_interval: 30s\n",
+		"kline_freshness:\n  enabled: true\n",
+		"kline_freshness:\n  inventory_page_size: 100\n",
+	} {
+		if _, err := Load(writeConfig(t, raw)); err == nil {
+			t.Fatalf("Load(%q) accepted unknown or removed kline freshness field", raw)
+		}
+	}
+}
+
+// 采集计划协调与余额同步的告警线已交给 Collector、Trade 自己判断，market_health 段与余额差异上限随之删除；严格解码下再写就报错。
+func TestMonitorConfigRejectsRemovedThresholds(t *testing.T) {
+	for _, raw := range []string{"market_health:\n  timer_coordination_stale_after: 15m\n", "observability:\n  balance_difference_threshold: 0.05\n"} {
+		if _, err := Load(writeConfig(t, raw)); err == nil {
+			t.Fatalf("Load(%q) 应拒绝已删除的配置项", raw)
+		}
+	}
+}
+
+// 主机快照已改存 Monitor 自己的库，写 Storage 的 host_storage 配置段整段删除，再写就报错。
+func TestMonitorConfigRejectsRemovedHostStorage(t *testing.T) {
+	_, err := Load(writeConfig(t, "metrics:\n  host_storage:\n    enabled: true\n"))
+	if err == nil {
+		t.Fatal("Load() error = nil, want unknown host_storage field")
+	}
+}
+
+func TestMonitorConfigRejectsRemovedPeerConfiguration(t *testing.T) {
+	_, err := Load(writeConfig(t, "peer:\n  enabled: false\n"))
+	if err == nil || !strings.Contains(err.Error(), "field peer not found") {
+		t.Fatalf("Load() error = %v, want removed peer field rejection", err)
+	}
+}
+
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "app.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return path
+}
+
+func TestMonitorNewSeriesLimitsCanBeTunedOrDisabled(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "metrics:\n  max_new_series_per_hour: 50\n  max_new_series_per_day: -1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Metrics.MaxNewSeriesPerHour != 50 || cfg.Metrics.MaxNewSeriesPerDay != -1 {
+		t.Fatalf("limits = %d/%d, want 50/-1 (negative means unlimited)", cfg.Metrics.MaxNewSeriesPerHour, cfg.Metrics.MaxNewSeriesPerDay)
+	}
+}
