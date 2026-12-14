@@ -1,0 +1,196 @@
+package dsl
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
+	"gopkg.in/yaml.v3"
+)
+
+// 市场取值。select 可以是 spot、swap、both，prefer 可以是 spot、swap；equity 只由绑定解析写入（股票不允许在 DSL 里写 market）。
+const (
+	MarketSpot   = "spot"
+	MarketSwap   = "swap"
+	MarketBoth   = "both"
+	MarketEquity = "equity"
+)
+
+// Market 是策略的市场模式：Select 决定从哪个市场的币里选，Prefer 决定一个币在两个市场都可用时优先在哪个市场下单。
+type Market struct {
+	Select string `json:"select"`
+	Prefer string `json:"prefer"`
+}
+
+// SingleMarket 返回只在一个市场（spot、swap 或 equity）里选币、下单的模式。
+func SingleMarket(market string) Market { return Market{Select: market, Prefer: market} }
+
+// IsZero 报告模式还没有确定（DSL 没写 market，也还没有按绑定的任务填入默认值）。
+func (m Market) IsZero() bool { return m.Select == "" && m.Prefer == "" }
+
+// Markets 返回模式涉及的市场（输出可能落在这些市场，也需要这些市场的 View），现货在前、永续在后。
+func (m Market) Markets() []string {
+	switch {
+	case m.Select == MarketEquity:
+		return []string{MarketEquity}
+	case m.Select == MarketBoth || m.Select != m.Prefer:
+		return []string{MarketSpot, MarketSwap}
+	default:
+		return []string{m.Select}
+	}
+}
+
+// Has 报告模式是否涉及某个市场。
+func (m Market) Has(market string) bool {
+	for _, item := range m.Markets() {
+		if item == market {
+			return true
+		}
+	}
+	return false
+}
+
+// Single 报告模式只涉及一个市场。
+func (m Market) Single() bool { return len(m.Markets()) == 1 }
+
+// SpotLike 报告市场按现货规则约束：现货与股票都不能做空、不能加杠杆。
+func SpotLike(market string) bool { return market == MarketSpot || market == MarketEquity }
+
+// CanOutputSpotLike 报告模式可能输出现货（或股票）目标。
+func (m Market) CanOutputSpotLike() bool { return m.Has(MarketSpot) || m.Has(MarketEquity) }
+
+// String 返回 select/prefer 的简写，用在错误提示里。
+func (m Market) String() string {
+	if m.Select == m.Prefer {
+		return m.Select
+	}
+	return "select=" + m.Select + ", prefer=" + m.Prefer
+}
+
+// decodeMarket 解析 market 段：只有 select 与 prefer 两个字段。
+func decodeMarket(node *yaml.Node) (Market, error) {
+	fields, err := mappingFields(node, "market")
+	if err != nil {
+		return Market{}, err
+	}
+	var market Market
+	for _, f := range fields {
+		path := "market." + f.key
+		switch f.key {
+		case "select":
+			market.Select, err = scalarRequiredText(f.value, path)
+		case "prefer":
+			market.Prefer, err = scalarRequiredText(f.value, path)
+		default:
+			return Market{}, fmt.Errorf("market 包含未知字段 %q", f.key)
+		}
+		if err != nil {
+			return Market{}, err
+		}
+	}
+	return market, nil
+}
+
+// validateMarketCombination 校验 market 的写法只能是 5 种组合之一：spot/spot、swap/swap、both/spot、both/swap、spot/swap。
+// select 为 spot 或 swap 时可以省略 prefer（取同一个市场）；select 为 both 时必须写 prefer。
+func validateMarketCombination(market *Market) error {
+	switch market.Select {
+	case MarketSpot, MarketSwap:
+		if market.Prefer == "" {
+			market.Prefer = market.Select
+		}
+	case MarketBoth:
+		if market.Prefer == "" {
+			return errors.New("market.select 为 both 时必须写 market.prefer（spot 或 swap）")
+		}
+	case "":
+		return errors.New("market 必须写 select（spot、swap 或 both）")
+	case MarketEquity:
+		return errors.New("股票（equity）不需要也不允许写 market")
+	default:
+		return fmt.Errorf("market.select %q 不受支持，可选：spot、swap、both", market.Select)
+	}
+	if market.Prefer != MarketSpot && market.Prefer != MarketSwap {
+		return fmt.Errorf("market.prefer %q 不受支持，可选：spot、swap", market.Prefer)
+	}
+	if market.Select == MarketSwap && market.Prefer == MarketSpot {
+		return errors.New("market 的组合不受支持：只从永续里选币时只能在永续下单（select: swap 必须配 prefer: swap）；" +
+			"支持的组合：spot/spot、swap/swap、both/spot、both/swap、spot/swap")
+	}
+	return nil
+}
+
+// ValidateMode 校验策略与有效市场模式（DSL 写出的，或没写时按绑定任务的市场取的默认值）能否同时成立：
+// 纯现货与股票不能做空、不能加杠杆。
+// 绑定了任务之后、启用与试算之前调用。
+func ValidateMode(s Strategy, mode Market) error {
+	if mode.IsZero() {
+		return errors.New("策略的市场模式未确定")
+	}
+	for _, rule := range s.Rules {
+		if rule.Market != "" && mode.Single() && rule.Market != mode.Select {
+			return fmt.Errorf("规则 %s 写了 market: %s，与%s策略不一致：只有策略涉及现货、永续两个市场时，规则才能另选市场，单市场策略的规则 market 必须与策略相同", rule.ID, rule.Market, modeLabel(mode))
+		}
+	}
+	if !mode.Has(MarketSwap) {
+		if s.Portfolio.Leverage.Cmp(quant.One()) > 0 {
+			return fmt.Errorf("%s 策略不允许 portfolio.leverage 大于 1（当前 %s），加杠杆需要永续市场", modeLabel(mode), s.Portfolio.Leverage.String())
+		}
+		for _, rule := range s.Rules {
+			if rule.Side == SideShort {
+				return fmt.Errorf("%s 策略不允许规则 %s 做空，空头只能在永续市场", modeLabel(mode), rule.ID)
+			}
+		}
+	}
+	return nil
+}
+
+// validateRuleMarket 校验规则级市场的写法（与模式无关的部分）：只能是 spot 或 swap；写了它的策略必须显式写 market（模式在保存时就要确定，
+// 单市场策略的一致性检查才能在保存时做）；现货规则不能做空。
+func validateRuleMarket(s *Strategy, rule *Rule) error {
+	if rule.Market == "" {
+		return nil
+	}
+	prefix := "规则 " + rule.ID
+	switch {
+	case rule.Market != MarketSpot && rule.Market != MarketSwap:
+		return fmt.Errorf("%s 的 market %q 不受支持，规则级 market 只能是 spot 或 swap", prefix, rule.Market)
+	case !s.MarketDeclared:
+		return fmt.Errorf("%s 写了 market，策略也必须显式写 market（规则级市场只在策略涉及现货、永续两个市场时可以另选；股票策略不支持）", prefix)
+	case rule.Market == MarketSpot && rule.Side == SideShort:
+		return fmt.Errorf("%s 是现货规则（market: spot），不能做空：空头只能在永续市场", prefix)
+	}
+	return nil
+}
+
+// HasRuleMarket 报告是否有规则写了规则级 market。
+func (s Strategy) HasRuleMarket() bool {
+	for _, rule := range s.Rules {
+		if rule.Market != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// RuleMarket 返回规则在模式 mode 下实际使用的规则级市场：只有模式涉及两个市场时才生效，单市场模式下（规则 market 只能与策略相同）返回空串，
+// 与没写相同。
+func RuleMarket(mode Market, rule Rule) string {
+	if mode.Single() {
+		return ""
+	}
+	return rule.Market
+}
+
+func modeLabel(mode Market) string {
+	switch {
+	case mode.Select == MarketEquity:
+		return "股票"
+	case mode.Single() && mode.Select == MarketSpot:
+		return "现货"
+	case mode.Single():
+		return "永续"
+	default:
+		return "混合市场（" + mode.String() + "）"
+	}
+}
