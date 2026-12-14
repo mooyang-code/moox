@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>MooX 初始化</title>
+<style nonce="{{.Nonce}}">
+:root {
+  color-scheme: dark;
+  --bg: #121212; --panel: #1a1a1a; --ink: #f5f5f4; --ink-2: #d6d3d1; --muted: #a8a29e; --faint: #78716c;
+  --line: #2a2a2a; --line-2: #3a3a3a; --field: #141414; --hover: #222222;
+  --brand: #6b8cff; --brand-ink: #0b0b0b; --brand-tint: #1b2238;
+  --ok: #4ade80; --warn: #fbbf24; --err: #f87171; --err-tint: #2a1515; --warn-tint: #2a2210;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+[hidden] { display: none !important; }
+
+.topbar { height: 56px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; align-items: center; padding: 0 28px; gap: 12px; position: sticky; top: 0; z-index: 10; }
+.brand { font-weight: 650; letter-spacing: .3px; font-size: 15px; }
+.topbar .sep { color: var(--line-2); }
+.topbar .title { color: var(--muted); }
+.timer { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.timer b { color: var(--ink-2); font-weight: 600; }
+.timer.warn, .timer.warn b { color: var(--warn); }
+.timer.urgent, .timer.urgent b { color: var(--err); }
+
+.layout { max-width: 1040px; margin: 0 auto; padding: 40px 28px 120px; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 56px; }
+@media (max-width: 820px) {
+  .layout { grid-template-columns: 1fr; gap: 24px; padding: 24px 16px 120px; }
+  .steps { display: flex; gap: 18px; overflow-x: auto; position: static; }
+  .steps li { padding-bottom: 0; }
+  .steps li::after, .steps .sub { display: none; }
+}
+.steps { list-style: none; margin: 0; padding: 0; position: sticky; top: 96px; align-self: start; }
+.steps li { position: relative; display: flex; gap: 12px; padding: 0 0 26px; white-space: nowrap; }
+.steps li::after { content: ""; position: absolute; left: 11px; top: 26px; bottom: 4px; width: 1px; background: var(--line-2); }
+.steps li:last-child::after { display: none; }
+.steps li.done { cursor: pointer; }
+.dot { flex: none; width: 23px; height: 23px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--panel);
+  display: grid; place-items: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.steps .label { font-size: 14px; color: var(--muted); line-height: 23px; }
+.steps .sub { display: block; font-size: 12px; color: var(--faint); line-height: 1.4; }
+.steps li.done .dot { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.steps li.done .label { color: var(--ink-2); }
+.steps li.current .dot { border-color: var(--brand); color: var(--brand); box-shadow: 0 0 0 3px var(--brand-tint); }
+.steps li.current .label { color: var(--ink); font-weight: 600; }
+
+h1 { font-size: 22px; font-weight: 650; margin: 0 0 6px; letter-spacing: -.2px; }
+.lede { color: var(--muted); margin: 0 0 32px; max-width: 620px; }
+.alert { margin: 0 0 24px; padding: 10px 12px; border-radius: 6px; background: var(--err-tint); color: var(--err); font-size: 13.5px; }
+
+.block { border-top: 1px solid var(--line); padding: 28px 0; display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 32px; }
+.page > .block:first-of-type { border-top: none; padding-top: 0; }
+@media (max-width: 980px) { .block { grid-template-columns: 1fr; gap: 14px; } }
+.block h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.opt { font-size: 12px; font-weight: 400; color: var(--muted); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 5px; line-height: 18px; }
+.block p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.meta { font-size: 12.5px; margin: 0; }
+.meta dt { color: var(--faint); margin-top: 10px; }
+.meta dd { margin: 2px 0 0; color: var(--ink-2); }
+
+.fields { display: grid; grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr); gap: 16px; }
+.fields.two { grid-template-columns: 1fr 1fr; }
+.fields .full { grid-column: 1 / -1; }
+@media (max-width: 560px) { .fields, .fields.two { grid-template-columns: 1fr; } }
+label.f { display: block; min-width: 0; }
+label.f > span { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; font-weight: 500; }
+label.f > small { display: block; font-size: 12px; color: var(--faint); margin-top: 6px; }
+input[type=text], input[type=password], input[type=number], select {
+  width: 100%; height: 36px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--field);
+  color: var(--ink); font: inherit; transition: border-color .12s, box-shadow .12s; }
+input:hover, select:hover { border-color: var(--faint); }
+input:focus, select:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-tint); }
+input.bad { border-color: var(--err); }
+.withbtn, label.f > span.withbtn { display: flex; gap: 8px; margin-bottom: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+.withbtn input, .withbtn .pw { flex: 1; min-width: 0; }
+/* 密码、密钥框：“显示/隐藏”放在框内右端，不挤占输入宽度 */
+.pw, label.f > span.pw { display: block; position: relative; margin-bottom: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+.pw input { padding-right: 56px; }
+button.reveal { position: absolute; top: 4px; right: 4px; height: 28px; padding: 0 10px; border: 0; background: transparent; color: var(--muted); font-size: 12.5px; }
+button.reveal:hover { color: var(--ink); }
+
+a { color: var(--brand); text-decoration: none; }
+a:hover { text-decoration: underline; }
+ol.guide { margin: 0 0 12px; padding: 0 0 0 20px; color: var(--ink-2); font-size: 13.5px; }
+ol.guide li { margin-bottom: 6px; padding-left: 2px; }
+ol.guide b { font-weight: 700; color: var(--ink); }
+ol.guide figure { margin: 8px 0 4px; }
+ol.guide figure img { display: block; width: 100%; max-width: 560px; border: 1px solid var(--line); border-radius: 4px; }
+ol.guide figcaption { margin-top: 4px; color: var(--faint); font-size: 12.5px; }
+table.policies { width: 100%; border-collapse: collapse; margin: 8px 0 8px; font-size: 12.5px; }
+.cost-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--muted); }
+.cost-note b { font-weight: 600; color: inherit; }
+table.policies th { text-align: left; font-weight: 500; color: var(--faint); padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); }
+table.policies td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); color: var(--muted); vertical-align: top; }
+table.policies td:nth-child(2) { color: var(--ink-2); white-space: nowrap; }
+table.policies code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); }
+button.small { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.copied { color: var(--ok); font-size: 12.5px; margin-left: 6px; }
+.aside { margin: 0 0 20px; color: var(--faint); font-size: 12.5px; }
+.found { grid-column: 1 / -1; display: flex; gap: 10px; align-items: baseline; font-size: 13px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--hover); color: var(--ink-2); }
+.found .k { color: var(--ok); font-weight: 600; flex: none; }
+.found .v span + span::before { content: "·"; margin: 0 6px; color: var(--faint); }
+.found .low { color: var(--warn); }
+.review td.warn { color: var(--warn); }
+.found.err { background: var(--err-tint); border-color: transparent; }
+.found.err .k { color: var(--err); }
+.found.wait .k { color: var(--muted); }
+
+.choices { display: grid; gap: 8px; margin-bottom: 18px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line-2); border-radius: 6px; padding: 10px 12px; cursor: pointer; background: var(--field); }
+.choice:hover { border-color: var(--faint); }
+.choice input { margin: 3px 0 0; accent-color: var(--brand); }
+.choice b { font-weight: 500; display: block; }
+.choice small { color: var(--muted); font-size: 12.5px; }
+.choice.on { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand) inset; }
+.choice.off { opacity: .45; cursor: not-allowed; }
+.choices.row { grid-template-columns: 1fr 1fr; }
+@media (max-width: 560px) { .choices.row { grid-template-columns: 1fr; } }
+.toggle { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 16px; cursor: pointer; }
+.toggle input { margin: 3px 0 0; accent-color: var(--brand); }
+.toggle b { font-weight: 500; }
+.toggle small { display: block; color: var(--muted); font-size: 12.5px; }
+
+.checks { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.checks .row { display: grid; grid-template-columns: 22px 80px minmax(0, 1fr); gap: 8px; padding: 8px 12px; font-size: 13px; }
+.checks .row + .row { border-top: 1px solid var(--line); }
+.checks .s-ok { color: var(--ok); } .checks .s-warn { color: var(--warn); } .checks .s-fail { color: var(--err); }
+.checks .name { color: var(--ink-2); font-weight: 500; }
+.checks .detail { color: var(--muted); }
+.trust { grid-column: 1 / -1; padding: 12px; border-radius: 6px; background: var(--warn-tint); font-size: 13px; color: var(--ink-2); }
+.trust code { display: block; margin: 6px 0 10px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; color: var(--ink); }
+.actions-inline { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
+.actions-inline .hint { color: var(--faint); font-size: 12.5px; }
+.keybox { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); }
+.keybox code, .copyid code { display: block; margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: var(--hover); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; color: var(--ink); }
+.copyid { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+.login-state { grid-column: 1 / -1; }
+.reach { grid-column: 1 / -1; display: flex; gap: 12px; align-items: baseline; font-size: 13px; }
+.reach-result { color: var(--muted); }
+.reach-result.ok { color: var(--ok); }
+.reach-result.err { color: var(--err); }
+
+table.review { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.review th { text-align: left; font-weight: 500; color: var(--muted); width: 160px; padding: 11px 0; vertical-align: top; }
+table.review td { padding: 11px 0; color: var(--ink); }
+table.review tr + tr th, table.review tr + tr td { border-top: 1px solid var(--line); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; margin-right: 12px; }
+.muted { color: var(--muted); }
+
+.footer { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); z-index: 10; }
+.footer-in { max-width: 1040px; margin: 0 auto; padding: 14px 28px; display: flex; align-items: center; gap: 12px; }
+.footer .note { color: var(--muted); font-size: 12.5px; margin-right: auto; }
+.privacy { display: flex; gap: 8px; align-items: flex-start; max-width: 640px; line-height: 1.5; }
+.privacy svg { flex: none; width: 15px; height: 15px; margin-top: 1px; color: var(--ok); }
+.privacy b { font-weight: 600; color: var(--err); }
+.env { margin: 0 0 16px; padding: 14px 18px; max-width: 760px; border-left: 3px solid var(--warn); border-radius: 0 6px 6px 0; background: var(--warn-tint); font-size: 13px; color: var(--ink-2); }
+.env p { margin: 0 0 6px; }
+.env p:last-child { margin-bottom: 0; }
+.env .lead { font-size: 14px; color: var(--ink); }
+.env .lead b { font-weight: 700; }
+.safe { display: flex; gap: 14px; align-items: flex-start; margin: 0 0 28px; padding: 16px 18px; max-width: 760px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel); }
+.safe > svg { flex: none; width: 20px; height: 20px; margin-top: 2px; color: var(--ok); }
+.safe .vow { margin: 0 0 12px; font-size: 15px; line-height: 1.5; color: var(--ink); }
+.safe .vow b { font-weight: 700; color: var(--err); }
+.safe dl { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; }
+.safe dt { color: var(--ink); font-weight: 600; }
+.safe dd { margin: 0; color: var(--muted); }
+@media (max-width: 720px) { .safe dl { grid-template-columns: 1fr; gap: 2px; } .safe dd { margin-bottom: 8px; } }
+@media (max-width: 720px) { .privacy { font-size: 12px; } }
+button { font: inherit; height: 36px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); cursor: pointer; white-space: nowrap; }
+button:hover { background: var(--hover); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); font-weight: 600; padding: 0 20px; }
+button.primary:hover { filter: brightness(1.08); background: var(--brand); }
+button.ghost { border-color: transparent; color: var(--muted); }
+button.ghost.away { visibility: hidden; }
+
+.layout.solo { grid-template-columns: minmax(0, 560px); justify-content: center; }
+.finish { max-width: 520px; margin: 0 auto; padding-top: 12vh; text-align: center; }
+.finish .lede { margin: 0 auto 14px; }
+.finish .mark { width: 48px; height: 48px; border-radius: 50%; border: 1.5px solid var(--ok); color: var(--ok); display: grid; place-items: center; margin: 0 auto 20px; font-size: 24px; }
+
+/* 欢迎屏：先说明要填什么、填的内容去哪，点「开始设置」进入第 1 步 */
+.welcome { min-height: calc(100vh - 56px); display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 1fr); align-items: center; gap: 48px; padding: 48px 0 48px max(28px, 6vw); overflow: hidden; }
+.welcome h1 { font-size: 34px; font-weight: 600; letter-spacing: .3px; margin: 0 0 20px; }
+.welcome .lede { font-size: 16px; line-height: 1.9; color: var(--ink-2); margin: 0 0 16px; }
+.welcome .privacy { font-size: 13.5px; color: var(--muted); margin: 0 0 36px; }
+.welcome .start { height: 46px; width: 200px; border: 0; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 15px; font-weight: 600; }
+.welcome .start:hover { background: var(--ink-2); }
+.welcome .plan { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 26px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
+.welcome .plan li { display: flex; gap: 8px; align-items: center; }
+.welcome .plan .dot { width: 20px; height: 20px; font-size: 11px; }
+.shots { position: relative; height: 560px; }
+.shot { position: absolute; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 30px 70px rgba(0, 0, 0, .6); }
+.shot .bar { height: 28px; background: var(--line); display: flex; gap: 7px; align-items: center; padding: 0 12px; }
+.shot .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); }
+.shot img { display: block; width: 100%; }
+.shot.a { left: 80px; top: 0; width: 860px; }
+.shot.b { left: 0; top: 300px; width: 540px; }
+@media (max-width: 1000px) { .welcome { grid-template-columns: 1fr; padding: 40px 24px; } .shots { display: none; } }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <span class="brand">MooX</span><span class="sep">/</span><span class="title">初始化</span>
+  <span class="timer" id="timer"></span>
+</div>
+
+<section class="welcome" id="welcome" aria-label="欢迎">
+  <div>
+    <h1>欢迎使用 MooX</h1>
+    <p class="lede">接下来填写四项内容，确认后回到 Agent，它会按这份配置完成部署。</p>
+    <p class="privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>填写的内容只加密保存在这台电脑上，<b>不会发给 AI，也不会发给 MooX 开发者</b>。</span></p>
+    <button type="button" class="start" id="start">开始设置</button>
+    <ol class="plan"><li><span class="dot">1</span>腾讯云账号</li><li><span class="dot">2</span>服务器</li><li><span class="dot">3</span>免密登录</li><li><span class="dot">4</span>管理员与告警渠道</li></ol>
+  </div>
+  <div class="shots" aria-hidden="true">
+    <div class="shot a"><div class="bar"><i></i><i></i><i></i></div><img src="assets/welcome-home.webp" alt=""></div>
+    <div class="shot b"><div class="bar"><i></i><i></i><i></i></div><img src="assets/welcome-strategy.webp" alt=""></div>
+  </div>
+</section>
+
+<div class="layout" id="layout" hidden>
+  <ol class="steps" id="steps"></ol>
+  <main>
+    <div class="alert" id="alert" role="alert" hidden></div>
+
+    <section class="page" id="page-1">
+      <h1>腾讯云账号</h1>
+      <p class="lede">MooX 部署在你自己的腾讯云账号里：行情采集用云函数，服务器也要在这个账号下。填好密钥后，下一步会自动识别服务器的地域和规格。</p>
+      <section class="env" aria-label="适用范围">
+        <p class="lead"><b>当前所有服务器需要部署在腾讯云上</b>（轻量应用服务器或云服务器 CVM），只有因子机例外：它可以是家里或局域网里的 Linux 机器。</p>
+        <p>其他云厂商正在支持中。如果你用的是小众云厂商，可以手动部署：参考 <a href="https://github.com/mooyang-code/moox" target="_blank" rel="noopener noreferrer">GitHub 源码</a>里的 <code>docs/部署与运维.md</code>，自行初始化各个模块的配置。</p>
+      </section>
+      <section class="safe" aria-label="数据安全说明">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+        <div>
+          <p class="vow">你在这里填写的所有内容，<b>不会发给 AI，也不会发给 MooX 开发者</b>。</p>
+          <dl>
+            <dt>只留在这台电脑</dt><dd>配置分成两份文件：服务器与部署设置一份，不含秘密；密码和密钥单独一份，用 AES-256 加密后保存，只有你本人能读。解密密钥放在<span id="key-store">系统钥匙串</span>，不写进配置文件。</dd>
+            <dt>SSH 密码不保存</dt><dd>只用来第一次开通免密登录，用完即丢。</dd>
+            <dt>自己验证登录</dt><dd>MooX 用专用密钥，要写 <code>ssh -i ~/.ssh/moox_ed25519 用户@IP</code>；普通 ssh 询问密码不代表没开通。</dd>
+            <dt>换电脑</dt><dd>把这两份文件一起拷到新电脑，再带上解密密钥（系统钥匙串里的，或 <code>~/.config/moox/config.key</code>）。</dd>
+          </dl>
+        </div>
+      </section>
+      <div class="block">
+        <div><h2>访问密钥</h2><p>一对 SecretId 和 SecretKey。建议给 MooX 单独建一个子用户，不要用主账号的密钥。</p>
+          <p><a href="https://cloud.tencent.com/document/product/598/37140" target="_blank" rel="noopener noreferrer">查看腾讯云的官方说明</a></p></div>
+        <div>
+        <ol class="guide">
+          <li>打开腾讯云控制台的 <a href="https://console.cloud.tencent.com/cam" target="_blank" rel="noopener noreferrer">访问管理 → 用户列表</a>，新建一个子用户（已有的话直接用）：选<b>「快捷创建」</b>，填好用户名后，点<b>「访问方式」</b>那一栏的编辑图标，<b>只勾选「编程访问」</b>后确定。
+            <figure><img src="assets/cam-create-user.webp" alt="腾讯云创建子用户页面，标出了访问方式和用户权限两处编辑入口" loading="lazy"><figcaption>快捷创建子用户：需要改的是红框里的<b>「访问方式」</b>和<b>「用户权限」</b>。</figcaption></figure>
+            <figure><img src="assets/cam-access-type.webp" alt="选择访问方式弹窗，勾选编程访问" loading="lazy"><figcaption>访问方式<b>只勾「编程访问」</b>，不要勾「腾讯云控制台访问」。</figcaption></figure></li>
+          <li>给它授权：点<b>「用户权限」</b>那一栏的编辑图标，在弹窗里搜索并勾选下面<b>全部 5 个预设策略</b>（可以点「复制全部策略名」后逐个粘贴搜索）；右侧「已选择」里出现 <b>5 条</b>后点确定，再点<b>「创建用户」</b>。
+            <figure><img src="assets/cam-select-policy.webp" alt="选择策略弹窗，右侧是已选择的预设策略" loading="lazy"><figcaption>右侧红框是已选的策略，应当正好是下表这 <b>5 个</b>，缺一个都可能导致后面部署失败。</figcaption></figure>
+            <table class="policies">
+              <thead><tr><th>预设策略</th><th>腾讯云服务</th><th>MooX 用来做什么</th></tr></thead>
+              <tbody>
+                <tr><td><code>QcloudSCFFullAccess</code></td><td>云函数 SCF</td><td>部署和更新行情采集函数、定时触发器</td></tr>
+                <tr><td><code>QcloudCOSFullAccess</code></td><td>对象存储 COS</td><td>上传采集函数的代码包</td></tr>
+                <tr><td><code>QcloudLighthouseFullAccess</code></td><td>轻量应用服务器</td><td>识别服务器、开放防火墙端口、接入云联网、故障时重启</td></tr>
+                <tr><td><code>QcloudCVMFullAccess</code></td><td>云服务器 CVM</td><td>识别服务器、故障时重启（用的是 CVM 时需要）</td></tr>
+                <tr><td><code>QcloudVPCFullAccess</code></td><td>私有网络 VPC</td><td>识别弹性公网 IP、安全组放行、私有网络与云联网打通</td></tr>
+              </tbody>
+            </table>
+            <button type="button" id="copy-policies" class="small">复制全部策略名</button> <span class="copied" id="copied" hidden>已复制</span>
+          </li>
+          <li>点进这个子用户，切到<b>「API 密钥」</b>页签，点<b>「新建密钥」</b>。</li>
+          <li>把弹窗里的 SecretId 和 SecretKey 复制到下面。<b>SecretKey 只在创建时显示一次</b>，关掉弹窗后就查不到了，请先保存好。</li>
+        </ol>
+        <p class="aside">也可以用主账号在 <a href="https://console.cloud.tencent.com/cam/capi" target="_blank" rel="noopener noreferrer">API 密钥管理</a> 里创建，但主账号密钥权限过大，不推荐。</p>
+        <div class="fields two">
+          <label class="f full"><span>SecretId</span><input type="text" id="secret-id" autocomplete="off" spellcheck="false"></label>
+          <label class="f full"><span>SecretKey</span><span class="pw"><input type="password" id="secret-key" data-secret autocomplete="new-password" spellcheck="false"><button type="button" class="reveal" data-reveal="secret-key">显示</button></span></label>
+          <div class="found" id="account" hidden></div>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-2" hidden>
+      <h1>服务器</h1>
+      <p class="lede">填写每台服务器的公网 IP 和 SSH 用户名，地域和规格会自动从腾讯云识别（因子机以外的服务器必须是第一步这个腾讯云账号下的）。服务会按用途自动装到对应的服务器上；下一步为它们开通免密登录。</p>
+      <div id="servers"></div>
+    </section>
+
+    <section class="page" id="page-3" hidden>
+      <h1>免密登录</h1>
+      <p class="lede">MooX 用本机的一把专用密钥登录各台服务器，每台只需开通一次：先确认主机指纹，再输入一次 SSH 密码装上公钥。密码只用这一次，不保存，也不会发给 AI。</p>
+      <div class="block">
+        <div><h2>MooX 密钥</h2><p>只给 MooX 使用，没有就自动生成。管理台的网页终端也用它登录服务器。</p></div>
+        <div class="fields two"><div class="keybox" id="ssh-key">正在读取…</div></div>
+      </div>
+      <div id="logins"></div>
+    </section>
+
+    <section class="page" id="page-4" hidden>
+      <h1>管理员与告警渠道</h1>
+      <p class="lede">登录管理台的超级管理员账号，以及系统出故障时接收通知的群机器人（可选）。交易所密钥不在这里配置，请在安装完成后打开管理台页面录入。</p>
+      <div class="block">
+        <div><h2>管理员账号</h2><p>登录管理台的超级管理员，部署控制机时按这里建好。</p></div>
+        <div class="fields two">
+          <label class="f"><span>用户名</span><input type="text" id="admin-username" value="admin" autocomplete="off"></label>
+          <label class="f full"><span>密码</span><span class="withbtn"><span class="pw"><input type="password" id="admin-password" data-secret autocomplete="new-password"><button type="button" class="reveal" data-reveal="admin-password">显示</button></span><button type="button" id="generate">随机生成</button></span><small>请记好，登录管理台要用。建议 12 位以上，生成后会直接显示，也可以点“显示”查看。</small></label>
+        </div>
+      </div>
+      <div class="block">
+        <div><h2>告警渠道（可选）</h2><p>系统出故障时往这个群机器人推送通知。不填也能装完，之后随时可以在管理台「资源与运维 › 监控告警」添加；这里填的只在安装时写入（管理台里已有渠道就不写），以后增删改都在管理台。</p></div>
+        <div class="fields two">
+          <label class="f"><span>类型</span><select id="notify-type"><option value="wecom">企业微信</option><option value="feishu">飞书</option><option value="dingtalk">钉钉</option><option value="webhook">通用 Webhook</option></select></label>
+          <label class="f full"><span>机器人 Webhook 地址</span><input type="text" id="notify-url" data-secret autocomplete="off" spellcheck="false" placeholder="留空表示不配置"><small>地址里带着令牌，只加密保存在这台电脑上，不会发给 AI。</small></label>
+          <label class="f full" id="notify-secret-row" hidden><span>签名密钥（选填）</span><span class="pw"><input type="password" id="notify-secret" data-secret autocomplete="off" spellcheck="false"><button type="button" class="reveal" data-reveal="notify-secret">显示</button></span><small id="notify-secret-note"></small></label>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-5" hidden>
+      <h1>确认</h1>
+      <p class="lede">检查一遍，确认后回到 Agent 开始部署。密码和密钥不会在这里显示。</p>
+      <div class="block"><div><h2>服务器</h2></div><table class="review" id="review-servers"></table></div>
+      <div class="block"><div><h2>账号</h2></div><table class="review" id="review-account"></table></div>
+    </section>
+
+    <section class="page finish" id="page-6" hidden>
+      <div class="mark">✓</div>
+      <h1>配置完成</h1>
+      <p class="lede">配置已保存在这台电脑上（密码和密钥加密保存），可以关闭这个页面，回到 Agent 继续部署。</p>
+      <p class="lede">以后想查看或修改配置，对 Agent 说「看一下配置」或「改一下配置」，它用 <code>moox-cli config</code> 的命令处理。交易所密钥请在安装完成后到管理台页面录入；告警渠道没在这里填的，也可以到管理台添加。</p>
+    </section>
+  </main>
+</div>
+
+<div class="footer" id="footer" hidden>
+  <div class="footer-in">
+    <span class="note privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>所有数据加密保存在这台电脑上，<b>不会发给 AI，也不会发给 MooX 开发者</b>。</span></span>
+    <button type="button" class="ghost" id="back">上一步</button>
+    <button type="button" class="primary" id="next">下一步</button>
+  </div>
+</div>
+
+<script type="application/json" id="boot">{{.Boot}}</script>
+<script nonce="{{.Nonce}}">
+(function () {
+  'use strict';
+  var boot = JSON.parse(document.getElementById('boot').textContent);
+  var STEPS = ['腾讯云账号', '服务器', '免密登录', '管理员与告警', '确认'];
+  var STEP_REVIEW = 5, STEP_DONE = 6;
+  var state = { step: 1, account: null, found: {}, login: {}, report: null, finished: false };
+  var blocks = {};
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (key) {
+      if (key === 'class') node.className = attrs[key];
+      else if (key === 'text') node.textContent = attrs[key];
+      else node.setAttribute(key, attrs[key]);
+    });
+    (children || []).forEach(function (child) { if (child) node.append(typeof child === 'string' ? document.createTextNode(child) : child); });
+    return node;
+  }
+  // 账号 UIN 与 AppId 不同：云函数的代码包桶与云函数账号登记用 AppId，生成配置时自动写入。
+  function accountText(account) { return '账号 ' + account.account_id + (account.app_id ? ' · AppId ' + account.app_id : ' · 未取到 AppId（子用户缺 CAM 读权限），股票云函数需以后手工配置'); }
+  function role(key) { for (var i = 0; i < boot.roles.length; i++) if (boot.roles[i].key === key) return boot.roles[i]; }
+  function keys() { return { secret_id: $('secret-id').value.trim(), secret_key: $('secret-key').value }; }
+  function post(path, body) {
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          if (!response.ok || !data.ok) {
+            var failure = new Error(data.message || '请求失败（HTTP ' + response.status + '）');
+            failure.resettable = !!data.resettable;
+            throw failure;
+          }
+          return data;
+        });
+      }, function () { throw new Error('连不上本机的配置服务：页面可能已超时关闭，请回到 Agent 重新开始。'); });
+  }
+  function showAlert(message) { var box = $('alert'); box.textContent = message; box.hidden = !message; if (message) window.scrollTo(0, 0); }
+
+  // ---------- 步骤条 ----------
+  function renderSteps() {
+    var list = $('steps');
+    list.replaceChildren();
+    STEPS.forEach(function (label, i) {
+      var n = i + 1;
+      var cls = n < state.step ? 'done' : n === state.step ? 'current' : '';
+      var sub = n === 1 && state.account ? '已验证' : n === 2 && n < state.step ? serverCount() + ' 台' : '';
+      var li = el('li', { class: cls }, [el('span', { class: 'dot', text: n < state.step ? '✓' : String(n) }),
+        el('span', { class: 'label' }, [label, sub ? el('span', { class: 'sub', text: sub }) : null])]);
+      if (n < state.step) li.addEventListener('click', function () { go(n); });
+      list.append(li);
+    });
+  }
+  function go(n) {
+    state.step = n;
+    for (var i = 1; i <= STEP_DONE; i++) $('page-' + i).hidden = i !== n;
+    $('back').classList.toggle('away', n === 1);
+    $('next').textContent = n === STEP_REVIEW ? '确认并完成' : '下一步';
+    if (n === 3) renderLogins();
+    if (n === STEP_REVIEW) renderReview();
+    showAlert('');
+    renderSteps();
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- 服务器 ----------
+  function field(label, attrs, note) {
+    var input = el('input', Object.assign({ type: 'text', autocomplete: 'off', spellcheck: 'false' }, attrs));
+    if (attrs.type === 'password') input.setAttribute('data-secret', '');
+    return { label: el('label', { class: 'f' + (attrs['data-full'] ? ' full' : '') }, [el('span', { text: label }), input, note ? el('small', { text: note }) : null]), input: input };
+  }
+  function sshFields(r) {
+    var ip = field(r.key === 'factor' ? 'IP 地址' : '公网 IP', { 'data-full': '1', placeholder: r.key === 'factor' ? '局域网地址也可以，例如 192.168.1.20' : '例如 106.53.10.20' });
+    var user = field('SSH 用户名', { value: r.ssh_user || '' });
+    var port = field('端口', { type: 'number', value: '22', min: '1', max: '65535' });
+    var reach = reachRow(r.key);
+    var wrap = el('div', { class: 'fields' }, [ip.label, user.label, port.label, reach.row]);
+    [ip, user, port].forEach(function (f) { f.input.addEventListener('input', reach.clear); });
+    return { ip: ip, user: user, port: port, wrap: wrap };
+  }
+  // 「测试连接」只测网络（IP、端口、防火墙），不要密码；用户名和免密登录在下一步验证。
+  function reachRow(key) {
+    var button = el('button', { type: 'button', class: 'small', text: '测试连接' });
+    var result = el('span', { class: 'reach-result' });
+    var seq = 0;
+    function clear() { seq++; result.className = 'reach-result'; result.textContent = ''; }
+    button.addEventListener('click', function () {
+      var target = targetOf(key);
+      var mine = ++seq;
+      if (!target.address) { result.className = 'reach-result err'; result.textContent = '请先填写 IP'; return; }
+      button.disabled = true;
+      result.className = 'reach-result'; result.textContent = '测试中…';
+      post('ssh/reach', target).then(function (data) {
+        if (mine !== seq) return;
+        result.className = 'reach-result ok'; result.textContent = data.message;
+      }, function (err) {
+        if (mine !== seq) return;
+        result.className = 'reach-result err'; result.textContent = err.message;
+      }).then(function () { button.disabled = false; });
+    });
+    return { row: el('div', { class: 'reach' }, [button, result]), clear: clear };
+  }
+  function specText(inst) {
+    var parts = [];
+    if (inst.cpu) parts.push(inst.cpu + ' 核');
+    if (inst.memory_gb) parts.push(inst.memory_gb + ' GB 内存');
+    if (inst.disk_gb) parts.push(inst.disk_gb + ' GB 磁盘');
+    return parts.join(' / ');
+  }
+  function belowRecommend(r, inst) {
+    var rec = r.recommend || {};
+    return (inst.cpu && rec.cpu && inst.cpu < rec.cpu) || (inst.memory_gb && rec.memory_gb && inst.memory_gb < rec.memory_gb - 1) || (inst.disk_gb && rec.disk_gb && inst.disk_gb < rec.disk_gb);
+  }
+  function lookup(r, b) {
+    var address = b.ssh.ip.input.value.trim();
+    delete state.found[r.key];
+    b.ssh.ip.input.classList.remove('bad');
+    if (!address) { b.found.hidden = true; return; }
+    b.found.hidden = false;
+    b.found.className = 'found wait';
+    b.found.replaceChildren(el('span', { class: 'k', text: '识别中…' }), el('span', { class: 'v', text: '正在腾讯云各地域中查找' }));
+    var seq = (b.seq || 0) + 1; b.seq = seq;
+    post('tencent/lookup', { tencent: keys(), address: address }).then(function (data) {
+      if (b.seq !== seq) return;
+      var inst = data.instance;
+      state.found[r.key] = { address: address, instance: inst };
+      var v = el('span', { class: 'v' }, [el('span', { text: inst.kind_name }), el('span', { text: inst.zone_name || inst.region_name })]);
+      if (inst.name) v.append(el('span', { text: inst.name }));
+      var spec = specText(inst);
+      if (spec) v.append(el('span', { class: belowRecommend(r, inst) ? 'low' : '', text: spec + (belowRecommend(r, inst) ? '，低于建议配置' : '') }));
+      b.found.className = 'found';
+      b.found.replaceChildren(el('span', { class: 'k', text: '已识别' }), v);
+    }, function (err) {
+      if (b.seq !== seq) return;
+      b.ssh.ip.input.classList.add('bad');
+      b.found.className = 'found err';
+      b.found.replaceChildren(el('span', { class: 'k', text: '未找到' }), el('span', { class: 'v', text: err.message }));
+    });
+  }
+  function cloudBlock(r) {
+    var b = { role: r };
+    b.ssh = sshFields(r);
+    b.found = el('div', { class: 'found' }); b.found.hidden = true;
+    b.ssh.wrap.insertBefore(b.found, b.ssh.ip.label.nextSibling);
+    b.ssh.ip.input.addEventListener('change', function () { lookup(r, b); });
+    var right = el('div');
+    if (r.toggle) {
+      b.toggle = el('input', { type: 'checkbox' }); b.toggle.checked = true;
+      right.append(el('label', { class: 'toggle' }, [b.toggle, el('span', {}, [el('b', { text: r.toggle.label }), el('small', { text: r.toggle.hint })])]));
+      b.toggle.addEventListener('change', function () { b.ssh.wrap.hidden = !b.toggle.checked; syncShare(); });
+    }
+    if (r.share) {
+      b.share = el('div', { class: 'choices' });
+      r.share.forEach(function (option, i) {
+        var radio = el('input', { type: 'radio', name: 'share-' + r.key, value: option.value }); radio.checked = i === 0;
+        var choice = el('label', { class: 'choice' + (i === 0 ? ' on' : ''), 'data-value': option.value }, [radio, el('span', {}, [el('b', { text: option.label }), el('small', { text: option.hint })])]);
+        radio.addEventListener('change', function () { syncShare(); });
+        b.share.append(choice);
+      });
+      right.append(b.share);
+    }
+    right.append(b.ssh.wrap);
+    blocks[r.key] = b;
+    return right;
+  }
+  function syncShare() {
+    var c = blocks.control, tradingOn = blocks.trading && blocks.trading.toggle.checked;
+    Array.prototype.forEach.call(c.share.querySelectorAll('.choice'), function (choice) {
+      var radio = choice.querySelector('input');
+      var disabled = choice.getAttribute('data-value') === 'trading' && !tradingOn;
+      radio.disabled = disabled;
+      if (disabled && radio.checked) c.share.querySelector('input[value=""]').checked = true;
+      choice.classList.toggle('off', disabled);
+    });
+    Array.prototype.forEach.call(c.share.querySelectorAll('.choice'), function (choice) { choice.classList.toggle('on', choice.querySelector('input').checked); });
+    c.ssh.wrap.hidden = sharedWith() !== '';
+  }
+  function sharedWith() { var checked = blocks.control.share.querySelector('input:checked'); return checked ? checked.value : ''; }
+
+  function renderChecks(container, report) {
+    container.replaceChildren();
+    var marks = { ok: '✓', warn: '!', fail: '✕' };
+    report.items.forEach(function (item) {
+      container.append(el('div', { class: 'row' }, [el('span', { class: 's-' + item.status, text: marks[item.status] }), el('span', { class: 'name', text: item.name }), el('span', { class: 'detail', text: item.detail })]));
+    });
+    container.hidden = false;
+  }
+  function factorBlock(r) {
+    var b = { role: r };
+    var right = el('div');
+    b.toggle = el('input', { type: 'checkbox' }); b.toggle.checked = true;
+    right.append(el('label', { class: 'toggle' }, [b.toggle, el('span', {}, [el('b', { text: r.toggle.label }), el('small', { text: r.toggle.hint })])]));
+    b.ssh = sshFields(r);
+    right.append(b.ssh.wrap);
+    b.toggle.addEventListener('change', function () { b.ssh.wrap.hidden = !b.toggle.checked; });
+    blocks.factor = b;
+    return right;
+  }
+  function targetOf(key) {
+    var b = blocks[key];
+    return { address: b.ssh.ip.input.value.trim(), ssh_port: parseInt(b.ssh.port.input.value, 10) || 22, ssh_user: b.ssh.user.input.value.trim() };
+  }
+  function factorTarget() { return targetOf('factor'); }
+
+  // ---------- 免密登录 ----------
+  function loginTargets() {
+    var list = [];
+    ['storage', 'control', 'trading'].forEach(function (key) { if (cloudEnabled(key)) list.push(key); });
+    if (blocks.factor.toggle.checked) list.push('factor');
+    return list;
+  }
+  function renderLogins() {
+    var box = $('ssh-key');
+    post('ssh/key', {}).then(function (data) {
+      box.replaceChildren('私钥保存在 ', el('b', { text: data.key.path }), '，公钥：', el('code', { text: data.key.public_key }));
+    }, function (err) { box.replaceChildren(el('span', { class: 'low', text: err.message })); });
+    var list = $('logins');
+    list.replaceChildren();
+    state.login = {};
+    state.report = null;
+    loginTargets().forEach(function (key) {
+      var r = role(key), target = targetOf(key);
+      var ui = { state: el('div', { class: 'login-state' }), action: el('div', { class: 'fields two' }) };
+      if (key === 'factor') { ui.checks = el('div', { class: 'checks' }); ui.checks.hidden = true; }
+      ui.target = el('span', { class: 'mono', text: target.ssh_user + '@' + target.address + ':' + target.ssh_port });
+      var left = el('div', {}, [el('h2', { text: r.title }), el('p', {}, [ui.target])]);
+      var right = el('div', {}, [ui.state, ui.action, ui.checks]);
+      list.append(el('div', { class: 'block' }, [left, right]));
+      login(key, ui, 'ssh/check', target);
+    });
+  }
+  function setState(ui, cls, label, detail) {
+    ui.state.replaceChildren(el('div', { class: 'found ' + cls }, [el('span', { class: 'k', text: label }), el('span', { class: 'v', text: detail })]));
+  }
+  function login(key, ui, path, body) {
+    state.login[key] = false;
+    setState(ui, 'wait', '检测中…', '正在用 MooX 密钥登录');
+    ui.action.replaceChildren();
+    post(path, body).then(function (data) { showLogin(key, ui, data.login); }, function (err) {
+      setState(ui, 'err', '失败', err.message);
+      // 密码登录没成功：用户名或密码填错了，直接回到填写表单，不用先点「重新检测」。
+      if (path === 'ssh/authorize') {
+        credentialForm(key, ui, '');
+        // 再取一次手动命令（用户名可能刚改过）；用户已经开始重填时只追加，不打断。
+        var form = ui.action.firstChild;
+        post('ssh/check', targetOf(key)).then(function (data) {
+          if (ui.action.firstChild === form && data.login.copy_id) ui.action.append(copyIDBlock(key, ui, data.login.copy_id));
+        }, function () {});
+        return;
+      }
+      var retry = el('button', { type: 'button', text: '重新检测' });
+      retry.addEventListener('click', function () { login(key, ui, 'ssh/check', targetOf(key)); });
+      var buttons = [retry];
+      if (err.resettable) {
+        // 指纹记录出了问题：清掉这台机器的记录，重新获取指纹并让用户核对。
+        var reset = el('button', { type: 'button', class: 'primary', text: '重置并重新获取指纹' });
+        reset.addEventListener('click', function () { login(key, ui, 'ssh/reset-host', targetOf(key)); });
+        buttons.unshift(reset);
+      }
+      ui.action.replaceChildren(el('div', { class: 'actions-inline' }, buttons));
+    });
+  }
+  function showLogin(key, ui, result) {
+    var target = targetOf(key);
+    if (result.ready) {
+      state.login[key] = true;
+      setState(ui, '', '已开通', '可以免密登录');
+      ui.action.replaceChildren();
+      if (key === 'factor') factorCheck(ui);
+      return;
+    }
+    if (result.host_key) {
+      setState(ui, 'wait', '待确认', '第一次连接这台机器，请核对主机指纹');
+      var confirm = el('button', { type: 'button', text: '是我的机器，继续' });
+      confirm.addEventListener('click', function () { login(key, ui, 'ssh/trust', { target: target, fingerprint: result.host_key }); });
+      ui.action.replaceChildren(el('div', { class: 'trust' }, ['主机指纹（可以在腾讯云控制台登录这台机器，运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 对照）：', el('code', { text: result.host_key }), confirm]));
+      return;
+    }
+    setState(ui, 'wait', '未开通', '这台服务器还没有装上 MooX 公钥');
+    credentialForm(key, ui, result.copy_id);
+  }
+  // 填写 SSH 用户名和一次性密码来装公钥；用户名改了会同步回「服务器」一步的填写。IP 或端口填错要回上一步改。
+  function credentialForm(key, ui, copyID) {
+    var current = targetOf(key);
+    var user = field('SSH 用户名', { value: current.ssh_user }, 'IP 或端口填错了，请回到上一步修改');
+    var pass = field('SSH 密码', { type: 'password', autocomplete: 'new-password' }, '只用这一次，不保存');
+    var install = el('button', { type: 'button', class: 'primary', text: '安装公钥' });
+    install.addEventListener('click', function () {
+      var name = user.input.value.trim(), password = pass.input.value;
+      user.input.classList.toggle('bad', !name);
+      pass.input.classList.toggle('bad', !password);
+      if (!name || !password) return;
+      pass.input.value = '';
+      blocks[key].ssh.user.input.value = name;
+      var target = targetOf(key);
+      ui.target.textContent = target.ssh_user + '@' + target.address + ':' + target.ssh_port;
+      login(key, ui, 'ssh/authorize', { target: target, password: password });
+    });
+    var parts = [user.label, pass.label, el('div', { class: 'actions-inline' }, [install])];
+    if (copyID) parts.push(copyIDBlock(key, ui, copyID));
+    ui.action.replaceChildren.apply(ui.action, parts);
+  }
+  function copyIDBlock(key, ui, copyID) {
+    var again = el('button', { type: 'button', text: '我已执行，重新检测' });
+    again.addEventListener('click', function () { login(key, ui, 'ssh/check', targetOf(key)); });
+    return el('div', { class: 'copyid' }, ['不想在页面里输密码，也可以在这台电脑的终端里执行下面的命令，再点「重新检测」：', el('code', { text: copyID }), again]);
+  }
+  function factorCheck(ui) {
+    setState(ui, 'wait', '检测中…', '已开通免密登录，正在检测系统、CPU、内存和磁盘');
+    post('factor/check', factorTarget()).then(function (data) {
+      state.report = data.report;
+      setState(ui, data.report.ok ? '' : 'err', data.report.ok ? '已开通' : '不满足', data.report.ok ? '可以免密登录，环境检测通过' : '环境检测没有通过');
+      renderChecks(ui.checks, data.report);
+    }, function (err) {
+      state.report = null;
+      setState(ui, 'err', '失败', err.message);
+      if (err.resettable) {
+        var reset = el('button', { type: 'button', class: 'primary', text: '重置并重新获取指纹' });
+        reset.addEventListener('click', function () { login('factor', ui, 'ssh/reset-host', targetOf('factor')); });
+        ui.action.replaceChildren(el('div', { class: 'actions-inline' }, [reset]));
+      }
+    });
+  }
+  function checkLogins() {
+    var keys = loginTargets();
+    for (var i = 0; i < keys.length; i++) {
+      if (!state.login[keys[i]]) return role(keys[i]).title + '还没有开通免密登录';
+    }
+    if (blocks.factor.toggle.checked) {
+      if (!state.report) return '因子机的环境检测还没有完成';
+      if (!state.report.ok) return '因子机的环境检测没有通过';
+    }
+    return '';
+  }
+
+  function renderServers() {
+    var list = $('servers');
+    boot.roles.forEach(function (r) {
+      var left = el('div', {}, [el('h2', {}, [r.title, r.optional ? el('span', { class: 'opt', text: '可选' }) : null]), el('p', { text: r.purpose }),
+        el('dl', { class: 'meta' }, [
+          r.machine ? el('dt', { text: '推荐机型' }) : null, r.machine ? el('dd', { text: r.machine }) : null,
+          el('dt', { text: '建议配置' }), el('dd', {}, r.specs.reduce(function (acc, line, i) { if (i) acc.push(el('br')); acc.push(line); return acc; }, []))])]);
+      list.append(el('div', { class: 'block' }, [left, r.key === 'factor' ? factorBlock(r) : cloudBlock(r)]));
+    });
+    syncShare();
+  }
+
+  // ---------- 每一步的检查 ----------
+  function cloudEnabled(key) {
+    var b = blocks[key];
+    if (key === 'control') return sharedWith() === '';
+    return !b.toggle || b.toggle.checked;
+  }
+  function serverCount() {
+    var n = 0;
+    ['storage', 'control', 'trading'].forEach(function (k) { if (cloudEnabled(k)) n++; });
+    if (blocks.factor.toggle.checked) n++;
+    return n;
+  }
+  function checkServers() {
+    var problems = [];
+    ['storage', 'control', 'trading'].forEach(function (key) {
+      if (!cloudEnabled(key)) return;
+      var b = blocks[key], r = b.role, f = state.found[key];
+      if (!b.ssh.ip.input.value.trim()) problems.push('请填写' + r.title + '的公网 IP');
+      else if (!f || f.address !== b.ssh.ip.input.value.trim()) problems.push(r.title + '还没有识别成功');
+      if (!b.ssh.user.input.value.trim()) problems.push('请填写' + r.title + '的 SSH 用户名');
+    });
+    if (blocks.factor.toggle.checked) {
+      var f = factorTarget();
+      if (!f.address || !f.ssh_user) problems.push('请填写因子机的 IP 地址和 SSH 用户名');
+    }
+    return problems[0] || '';
+  }
+  function serverPayload(key) {
+    var b = blocks[key];
+    if (key === 'control' && sharedWith()) return { shared_with: sharedWith(), address: '', ssh_port: 0, ssh_user: '' };
+    if (!cloudEnabled(key)) return null;
+    return Object.assign({ shared_with: '' }, targetOf(key));
+  }
+  // 告警渠道：没填地址就当没配，类型与密钥也不带上。
+  function notificationPayload() {
+    var url = $('notify-url').value.trim();
+    if (!url) return { channel_type: '', webhook_url: '', secret: '' };
+    var type = $('notify-type').value;
+    return { channel_type: type, webhook_url: url, secret: $('notify-secret-row').hidden ? '' : $('notify-secret').value.trim() };
+  }
+  var NOTIFY_SECRET_NOTES = { feishu: '机器人开了“签名校验”时填它的密钥，没开就留空。', dingtalk: '机器人启用了“加签”时填它的密钥，没启用就留空。', webhook: '接收端要校验签名时填，否则留空。' };
+  function syncNotifyType() {
+    var type = $('notify-type').value, note = NOTIFY_SECRET_NOTES[type];
+    $('notify-secret-row').hidden = !note;
+    $('notify-secret-note').textContent = note || '';
+    if (!note) $('notify-secret').value = '';
+  }
+  $('notify-type').addEventListener('change', syncNotifyType);
+  syncNotifyType();
+  function gather() {
+    return {
+      admin: { username: $('admin-username').value.trim(), password: $('admin-password').value },
+      tencent: keys(),
+      notification: notificationPayload(),
+      servers: { storage: serverPayload('storage'), control: serverPayload('control'), trading: serverPayload('trading'), factor: blocks.factor.toggle.checked ? factorTarget() : null }
+    };
+  }
+
+  function renderReview() {
+    var t = $('review-servers');
+    t.replaceChildren();
+    ['storage', 'control', 'trading'].forEach(function (key) {
+      var r = role(key), cell;
+      if (key === 'control' && sharedWith()) cell = el('td', { class: 'muted', text: '和' + role(sharedWith()).title + '共用' });
+      else if (!cloudEnabled(key)) cell = el('td', { class: 'muted', text: '不配置' });
+      else {
+        var f = state.found[key];
+        cell = el('td', {}, [el('span', { class: 'mono', text: f.address }), f.instance.region_name + ' · ' + f.instance.kind_name]);
+      }
+      t.append(el('tr', {}, [el('th', { text: r.title }), cell]));
+    });
+    vpcWarnings().forEach(function (text) { t.append(el('tr', {}, [el('th', { text: '私有网络' }), el('td', { class: 'warn', text: text })])); });
+    var factor = blocks.factor.toggle.checked ? el('td', {}, [el('span', { class: 'mono', text: factorTarget().address }), osName(state.report)]) : el('td', { class: 'muted', text: '暂不配置' });
+    t.append(el('tr', {}, [el('th', { text: role('factor').title }), factor]));
+    var a = $('review-account');
+    a.replaceChildren(
+      el('tr', {}, [el('th', { text: '腾讯云' }), el('td', { text: state.account ? accountText(state.account) : '' })]),
+      el('tr', {}, [el('th', { text: '管理员' }), el('td', { text: $('admin-username').value.trim() })]),
+      el('tr', {}, [el('th', { text: '告警渠道' }), $('notify-url').value.trim()
+        ? el('td', { text: $('notify-type').selectedOptions[0].textContent + '（安装时写入）' })
+        : el('td', { class: 'muted', text: '不配置，安装完成后到管理台添加' })]),
+      el('tr', {}, [el('th', { text: '交易所密钥' }), el('td', { class: 'muted', text: '安装完成后到管理台页面录入' })]));
+  }
+  // 同地域的服务器不在同一个私有网络（VPC，轻量应用服务器没有 VPC）时，那个地域不会生成股票云函数入口（规则见 render.go 的 usableVPCEntry）。
+  // 只提示不拦：只采加密货币时没有影响。
+  function vpcWarnings() {
+    var byRegion = {};
+    ['storage', 'control', 'trading'].forEach(function (key) {
+      if ((key === 'control' && sharedWith()) || !cloudEnabled(key) || !state.found[key]) return;
+      var inst = state.found[key].instance;
+      (byRegion[inst.region] = byRegion[inst.region] || []).push({ title: role(key).title, inst: inst });
+    });
+    var out = [];
+    Object.keys(byRegion).forEach(function (region) {
+      var hosts = byRegion[region], vpcs = {};
+      hosts.forEach(function (h) { vpcs[h.inst.vpc_id || ''] = true; });
+      if (Object.keys(vpcs).length < 2) return;
+      var lighthouse = hosts.some(function (h) { return !h.inst.vpc_id; });
+      out.push(hosts[0].inst.region_name + '的' + hosts.map(function (h) { return h.title; }).join('、') +
+        '不在同一个私有网络（VPC），这个地域不会生成股票行情云函数的入口，只采加密货币不受影响。要自动生成：在腾讯云控制台把它们放进同一个 VPC' +
+        (lighthouse ? '（轻量应用服务器不能加入 VPC，可换成云服务器，或放到别的地域）' : '') + '，再回到第 2 步重新识别。');
+    });
+    return out;
+  }
+  function osName(report) {
+    var names = { linux: 'Linux', darwin: 'macOS', windows: 'Windows' };
+    return report && report.os ? names[report.os] || report.os : '';
+  }
+
+  // ---------- 翻页 ----------
+  $('back').addEventListener('click', function () { if (state.step > 1) go(state.step - 1); });
+  $('next').addEventListener('click', function () {
+    var button = $('next');
+    showAlert('');
+    if (state.step === 1) {
+      var k = keys();
+      if (!k.secret_id || !k.secret_key) { showAlert('请填写 SecretId 和 SecretKey'); return; }
+      button.disabled = true;
+      post('tencent/verify', k).then(function (data) {
+        state.account = data.account;
+        $('account').replaceChildren(el('span', { class: 'k', text: '已验证' }), el('span', { class: 'v' }, [el('span', { text: accountText(data.account) })]));
+        $('account').hidden = false;
+        go(2);
+      }, function (err) { showAlert(err.message); }).finally(function () { button.disabled = false; });
+      return;
+    }
+    if (state.step === 2) {
+      var problem = checkServers();
+      if (problem) { showAlert(problem); return; }
+      go(3);
+      return;
+    }
+    if (state.step === 3) {
+      var pending = checkLogins();
+      if (pending) { showAlert(pending); return; }
+      go(4);
+      return;
+    }
+    if (state.step === 4) {
+      if (!$('admin-username').value.trim() || !$('admin-password').value) { showAlert('请填写管理员用户名和密码'); return; }
+      go(STEP_REVIEW);
+      return;
+    }
+    if (state.step === STEP_REVIEW) {
+      button.disabled = true; button.textContent = '正在完成…';
+      post('submit', gather()).then(function () {
+        state.finished = true;
+        go(STEP_DONE);
+        $('footer').hidden = true; $('steps').hidden = true; $('timer').hidden = true; $('layout').classList.add('solo');
+      }, function (err) { showAlert(err.message); button.textContent = '确认并完成'; }).finally(function () { button.disabled = false; });
+    }
+  });
+  // 密钥变了，之前的识别结果作废。
+  ['secret-id', 'secret-key'].forEach(function (id) { $(id).addEventListener('input', function () { state.account = null; state.found = {}; $('account').hidden = true; }); });
+
+  $('copy-policies').addEventListener('click', function () {
+    var names = Array.prototype.map.call(document.querySelectorAll('table.policies code'), function (code) { return code.textContent; }).join('\n');
+    var done = function () { $('copied').hidden = false; setTimeout(function () { $('copied').hidden = true; }, 2000); };
+    if (navigator.clipboard) navigator.clipboard.writeText(names).then(done, function () {});
+  });
+  $('generate').addEventListener('click', function () {
+    var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_@#%+=';
+    var random = new Uint32Array(20);
+    crypto.getRandomValues(random);
+    var password = '';
+    for (var i = 0; i < random.length; i++) password += alphabet.charAt(random[i] % alphabet.length);
+    $('admin-password').value = password;
+    reveal('admin-password', true);
+  });
+
+  // 密码、密钥框旁的“显示/隐藏”按钮：不依赖浏览器自带的小眼睛（Edge 只在刚输入时出现，失焦后就没了）。
+  function reveal(id, show) {
+    $(id).type = show ? 'text' : 'password';
+    document.querySelector('[data-reveal="' + id + '"]').textContent = show ? '隐藏' : '显示';
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-reveal]'), function (button) {
+    var id = button.getAttribute('data-reveal');
+    button.addEventListener('click', function () { reveal(id, $(id).type === 'password'); });
+  });
+
+  $('key-store').textContent = boot.key_store;
+
+  // ---------- 有效期 ----------
+  function pad(n) { return n < 10 ? '0' + n : String(n); }
+  function tick() {
+    if (state.finished) return;
+    var left = boot.deadline - Date.now(), timer = $('timer');
+    if (left <= 0) { timer.className = 'timer urgent'; timer.textContent = '页面已过期，请回到 Agent 重新开始'; return; }
+    var total = Math.ceil(left / 1000), h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = total % 60;
+    timer.className = 'timer' + (left <= 2 * 60000 ? ' urgent' : left <= 10 * 60000 ? ' warn' : '');
+    timer.replaceChildren('页面有效期还剩 ', el('b', { text: (h ? h + ':' + pad(m) : pad(m)) + ':' + pad(s) }));
+  }
+  tick();
+  setInterval(tick, 1000);
+
+  renderServers();
+  go(1);
+
+  // ---------- 欢迎屏 ----------
+  $('start').addEventListener('click', function () {
+    $('welcome').hidden = true;
+    $('layout').hidden = false;
+    $('footer').hidden = false;
+    window.scrollTo(0, 0);
+    $('secret-id').focus({ preventScroll: true });
+  });
+})();
+</script>
+</body>
+</html>

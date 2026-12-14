@@ -1,0 +1,131 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/spf13/cobra"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+var (
+	dataManifest   string
+	dataSpaceID    string
+	dataDatasetID  string
+	dataSubjectID  string
+	dataFreq       string
+	dataSeriesTag  string
+	dataOutputFile string
+	dataStartTime  string
+	dataEndTime    string
+	dataPageSize   uint32
+	dataColumns    []string
+)
+
+var dataCmd = &cobra.Command{
+	Use:   "data",
+	Short: "量化数据读写工具",
+}
+
+var dataRowsCmd = &cobra.Command{
+	Use:   "rows",
+	Short: "Dataset 行读取工具",
+}
+
+var dataRowsExportCmd = &cobra.Command{
+	Use:   "export",
+	Short: "导出 Dataset 行为 JSON",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		spaceID, err := requiredFlagValue(dataSpaceID, "--space-id")
+		if err != nil {
+			return err
+		}
+		datasetID, err := requiredFlagValue(dataDatasetID, "--dataset-id")
+		if err != nil {
+			return err
+		}
+		gateway, err := openCommandGateway(cmd.Context(), dataManifest, nil)
+		if err != nil {
+			return err
+		}
+		defer gateway.Close()
+		if len(dataColumns) == 0 {
+			return fmt.Errorf("必须用 --columns 指定要导出的列")
+		}
+		if dataStartTime == "" || dataEndTime == "" {
+			return fmt.Errorf("必须同时指定 --from 与 --to")
+		}
+		selector := timeSeriesSelectorForExport(cmd.Flags().Changed("series-tag"))
+		rsp, err := exportRowsPaged(cmd.Context(), gateway, &pb.ReadTimeSeriesRowsReq{
+			SpaceId: spaceID, DatasetId: datasetID,
+			Selectors:   []*pb.TimeSeriesSelector{selector},
+			TimeRange:   &pb.TimeRange{StartTime: dataStartTime, EndTime: dataEndTime},
+			ColumnNames: dataColumns,
+		}, dataPageSize)
+		if err != nil {
+			return err
+		}
+		return writeRowsExport(rsp, dataOutputFile, accessServiceName, datasetID, dataSubjectID)
+	},
+}
+
+func timeSeriesSelectorForExport(exactSeriesTag bool) *pb.TimeSeriesSelector {
+	selector := &pb.TimeSeriesSelector{
+		SubjectId: dataSubjectID, Frequency: dataFreq,
+	}
+	if exactSeriesTag {
+		selector.SeriesTag = &dataSeriesTag
+	}
+	return selector
+}
+
+func init() {
+	rootCmd.AddCommand(dataCmd)
+	dataCmd.AddCommand(dataRowsCmd)
+	dataRowsCmd.AddCommand(dataRowsExportCmd)
+
+	dataRowsExportCmd.Flags().StringVar(&dataManifest, "file", defaultSetupFile, "操作员 SSH 网关使用的部署配置文件")
+	dataRowsExportCmd.Flags().StringVar(&dataSpaceID, "space-id", "", "空间 ID（必填）")
+	dataRowsExportCmd.Flags().StringVar(&dataDatasetID, "dataset-id", "", "Dataset ID")
+	dataRowsExportCmd.Flags().StringVar(&dataSubjectID, "subject", "", "Subject ID")
+	dataRowsExportCmd.Flags().StringVar(&dataFreq, "frequency", "1m", "K 线频率")
+	dataRowsExportCmd.Flags().StringVar(&dataSeriesTag, "series-tag", "", "精确序列标签；省略表示全部序列，显式空值表示默认序列")
+	dataRowsExportCmd.Flags().StringVar(&dataStartTime, "from", "", "起始时间")
+	dataRowsExportCmd.Flags().StringVar(&dataEndTime, "to", "", "结束时间")
+	dataRowsExportCmd.Flags().Uint32Var(&dataPageSize, "page-size", 1000, "最多导出行数；达到上限时停止并提示")
+	dataRowsExportCmd.Flags().StringSliceVar(&dataColumns, "columns", nil, "要导出的列，逗号分隔（必填）")
+	dataRowsExportCmd.Flags().StringVar(&dataOutputFile, "output", "", "输出 JSON 文件；为空则输出到 stdout")
+}
+
+func writeRowsExport(rsp *pb.ReadTimeSeriesRowsRsp, outputFile string, source string, datasetID string, subjectID string) error {
+	raw, err := protojson.MarshalOptions{UseProtoNames: true, Multiline: true}.Marshal(rsp)
+	if err != nil {
+		return err
+	}
+	if outputFile == "" {
+		fmt.Println(string(raw))
+		return nil
+	}
+	if err := os.WriteFile(outputFile, raw, 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("exported dataset=%s subject=%s rows=%d source=%s output=%s\n", datasetID, subjectID, len(rsp.GetRows()), source, outputFile)
+	return nil
+}
+
+func defaultFlag(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
+}
+
+func requiredFlagValue(value string, flagName string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", fmt.Errorf("必须指定 %s", flagName)
+	}
+	return trimmed, nil
+}

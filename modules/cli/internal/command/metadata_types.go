@@ -1,0 +1,182 @@
+package command
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	accessServiceName   = "trpc.moox.storage.PrimaryStore"
+	metadataServiceName = "trpc.moox.storage.Metadata"
+)
+
+var (
+	metadataSpacesFile    string
+	metadataApplyFile     string
+	metadataApplyManifest string
+	metadataApplyDryRun   bool
+	metadataApplySpaces   []string
+)
+
+var metadataCmd = &cobra.Command{
+	Use:   "metadata",
+	Short: "存储元数据管理工具",
+}
+
+var metadataSpacesCmd = &cobra.Command{
+	Use:   "spaces",
+	Short: "列出 metadata seed 可导入的业务空间",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		if strings.TrimSpace(metadataSpacesFile) == "" {
+			return fmt.Errorf("必须指定 --seed")
+		}
+		seed, err := loadMetadataSeed(metadataSpacesFile)
+		if err != nil {
+			return err
+		}
+		return writeSetupJSON(cmd, map[string]any{"spaces": metadataSpaceCatalog(seed)})
+	},
+}
+
+var metadataApplyCmd = &cobra.Command{
+	Use:   "apply",
+	Short: "导入元数据种子：缺的建上，已有的核对一致（空间、标签以管理台为准不比对），可重复运行",
+	Long: `按依赖顺序导入元数据种子（空间、数据来源、标签、数据集、列；每个数据集的查询索引由 Storage 自动建）：缺的建上，已有的核对与种子一致，
+不一致时报错不改写；空间与标签在管理台可改，已有的以管理台为准不比对。引用是否成立由 Storage 校验。
+
+示例:
+  moox-cli metadata apply --seed config/setup/metadata.yaml --spaces stockcn --dry-run
+  moox-cli metadata apply --seed config/setup/metadata.yaml --spaces stockcn`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if strings.TrimSpace(metadataApplyFile) == "" {
+			return fmt.Errorf("必须指定 --seed")
+		}
+		seed, err := loadMetadataSeed(metadataApplyFile)
+		if err != nil {
+			return err
+		}
+		seed, err = selectMetadataSpaces(seed, metadataApplySpaces)
+		if err != nil {
+			return err
+		}
+		calls, err := buildMetadataImportCalls(seed)
+		if err != nil {
+			return err
+		}
+		if metadataApplyDryRun {
+			return writeMetadataImportSummary(metadataImportSummary{Status: "dry_run", DryRun: true, Service: metadataServiceName, Planned: len(calls), Resources: countMetadataCalls(calls)})
+		}
+		gateway, err := openCommandGateway(cmd.Context(), metadataApplyManifest, nil)
+		if err != nil {
+			return err
+		}
+		defer gateway.Close()
+		summary, err := runMetadataApply(cmd.Context(), gateway, calls)
+		if err != nil {
+			return err
+		}
+		return writeMetadataImportSummary(summary)
+	},
+}
+
+type metadataSeed struct {
+	Spaces         []seedSpace         `yaml:"spaces"`
+	DataSources    []seedDataSource    `yaml:"data_sources"`
+	Subjects       []seedSubject       `yaml:"subjects"`
+	Tags           []seedTag           `yaml:"tags"`
+	Datasets       []seedDataset       `yaml:"datasets"`
+	DatasetColumns []seedDatasetColumn `yaml:"dataset_columns"`
+}
+
+type seedCommon struct {
+	Status     string            `yaml:"status"`
+	Attributes map[string]string `yaml:"attributes"`
+}
+
+type seedSpace struct {
+	SpaceID     string `yaml:"space_id"`
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	Market      string `yaml:"market"`
+	Timezone    string `yaml:"timezone"`
+	seedCommon  `yaml:",inline"`
+}
+
+type seedDataSource struct {
+	SpaceID      string `yaml:"space_id"`
+	DataSourceID string `yaml:"data_source_id"`
+	Name         string `yaml:"name"`
+	seedCommon   `yaml:",inline"`
+}
+
+type seedSubject struct {
+	SpaceID    string `yaml:"space_id"`
+	SubjectID  string `yaml:"subject_id"`
+	Name       string `yaml:"name"`
+	Timezone   string `yaml:"timezone"`
+	seedCommon `yaml:",inline"`
+}
+
+type seedTag struct {
+	SpaceID     string `yaml:"space_id"`
+	TagID       string `yaml:"tag_id"`
+	TagName     string `yaml:"tag_name"`
+	Description string `yaml:"description"`
+	Mode        string `yaml:"mode"`
+	Builtin     bool   `yaml:"builtin"`
+	// Attributes 是写入方维护的业务含义（市场类型、同步配置等），Storage 原样保存。
+	Attributes map[string]string `yaml:"attributes"`
+}
+
+type seedDataset struct {
+	SpaceID      string   `yaml:"space_id"`
+	DatasetID    string   `yaml:"dataset_id"`
+	DataSourceID string   `yaml:"data_source_id"`
+	Name         string   `yaml:"name"`
+	Description  string   `yaml:"description"`
+	DataKind     string   `yaml:"data_kind"`
+	Freq         string   `yaml:"frequency"`
+	SubjectTags  []string `yaml:"subject_tags"`
+	seedCommon   `yaml:",inline"`
+}
+
+type seedDatasetColumn struct {
+	SpaceID    string `yaml:"space_id"`
+	DatasetID  string `yaml:"dataset_id"`
+	ColumnName string `yaml:"column_name"`
+	ValueType  string `yaml:"value_type"`
+	// DisplayName、Group 是列的中文显示名与分组（一级），列自描述，不再引用字段目录。
+	DisplayName string   `yaml:"display_name"`
+	Group       string   `yaml:"group"`
+	Required    bool     `yaml:"required"`
+	Aliases     []string `yaml:"aliases"`
+	seedCommon  `yaml:",inline"`
+}
+
+type metadataImportCall struct {
+	Resource string
+	Method   string
+	Request  proto.Message
+	Response proto.Message
+	Exists   *metadataExistsProbe
+}
+
+type metadataExistsProbe struct {
+	Method   string
+	Request  proto.Message
+	Response proto.Message
+}
+
+type metadataImportSummary struct {
+	Status    string         `json:"status"`
+	DryRun    bool           `json:"dry_run,omitempty"`
+	Service   string         `json:"service"`
+	Planned   int            `json:"planned"`
+	Applied   int            `json:"applied"`
+	Skipped   int            `json:"skipped"`
+	Unchanged int            `json:"unchanged,omitempty"`
+	Resources map[string]int `json:"resources"`
+}

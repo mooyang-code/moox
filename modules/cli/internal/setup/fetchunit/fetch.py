@@ -1,0 +1,221 @@
+"""Download release artifacts (one package per component) on the target host. Reads JSON on stdin, prints JSON progress lines.
+
+Source choice: keep the order of the request (CNB first). Each address is probed for up to 3 seconds and skipped only
+when nothing arrives; the measured speed does not change the order.
+Download: at most `connections` ranged connections into a temporary file, 3 retries per segment, next source on failure.
+Finish: verify SHA256, sync, rename to <staging dir>/<digest>/<name>; the staging dir comes from the request.
+An interrupted process downloads again.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+PROBE_BYTES = 1 << 20
+PROBE_SECONDS = 3
+SEGMENT_BYTES = 16 << 20
+RETRIES = 3
+TIMEOUT = 30
+KEEP_RELEASES = 2
+
+
+def emit(event, **fields):
+    fields['event'] = event
+    sys.stdout.write(json.dumps(fields) + '\n')
+    sys.stdout.flush()
+
+
+def address(template, name):
+    return template.replace('{file}', name)
+
+
+def probe(url):
+    """Bytes received within the time limit; zero means the source is unusable."""
+    received = 0
+    deadline = time.monotonic() + PROBE_SECONDS
+    request = urllib.request.Request(url, headers={'Range': 'bytes=0-%d' % (PROBE_BYTES - 1)})
+    try:
+        with urllib.request.urlopen(request, timeout=PROBE_SECONDS) as response:
+            while received < PROBE_BYTES and time.monotonic() < deadline:
+                block = response.read(1 << 16)
+                if not block:
+                    break
+                received += len(block)
+    except (OSError, ValueError):
+        pass
+    return received
+
+
+def rank(templates, name):
+    scores = {}
+
+    def run(template):
+        scores[template] = probe(address(template, name))
+
+    workers = [threading.Thread(target=run, args=(template,), daemon=True) for template in templates]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(PROBE_SECONDS + TIMEOUT)
+    return [template for template in templates if scores.get(template, 0) > 0], scores
+
+
+def fetch_range(url, descriptor, start, end):
+    request = urllib.request.Request(url, headers={'Range': 'bytes=%d-%d' % (start, end)})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        if response.status != 206:
+            raise ValueError('range')
+        offset = start
+        while offset <= end:
+            block = response.read(min(1 << 20, end - offset + 1))
+            if not block:
+                raise ValueError('short')
+            os.pwrite(descriptor, block, offset)
+            offset += len(block)
+
+
+def fetch_segments(url, descriptor, size, connections):
+    pending = [(start, min(start + SEGMENT_BYTES, size) - 1) for start in range(0, size, SEGMENT_BYTES)]
+    pending.reverse()
+    lock = threading.Lock()
+    failures = []
+
+    def run():
+        while True:
+            with lock:
+                if not pending or failures:
+                    return
+                start, end = pending.pop()
+            for attempt in range(RETRIES):
+                try:
+                    fetch_range(url, descriptor, start, end)
+                    break
+                except (OSError, ValueError) as error:
+                    if attempt == RETRIES - 1:
+                        with lock:
+                            failures.append(str(error))
+                        return
+                    time.sleep(attempt + 1)
+
+    workers = [threading.Thread(target=run, daemon=True) for _ in range(max(1, connections))]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    if failures:
+        raise ValueError(failures[0])
+
+
+def digest_of(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for block in iter(lambda: stream.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def present(path, size, sha256):
+    try:
+        return os.path.getsize(path) == size and digest_of(path) == sha256
+    except OSError:
+        return False
+
+
+def download(item, staging, request):
+    directory = os.path.join(staging, item['sha256'])
+    final = os.path.join(directory, item['name'])
+    if present(final, item['size'], item['sha256']):
+        emit('present', file=item['name'])
+        return
+    os.makedirs(directory, 0o700, exist_ok=True)
+    temporary = '%s.part-%d' % (final, os.getpid())
+    candidates, scores = rank(request['urls'], item['name'])
+    emit('sources', file=item['name'], scores=dict((re.sub(r'/[^/]*$', '', key), value) for key, value in scores.items()))
+    if not candidates:
+        raise ValueError('no_source')
+    last = 'no_source'
+    for template in candidates:
+        url = address(template, item['name'])
+        started = time.monotonic()
+        descriptor = os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        try:
+            os.ftruncate(descriptor, item['size'])
+            fetch_segments(url, descriptor, item['size'], request.get('connections') or 4)
+            os.fsync(descriptor)
+        except (OSError, ValueError) as error:
+            last = str(error)
+            emit('source_failed', file=item['name'], reason=last)
+            continue
+        finally:
+            os.close(descriptor)
+        if digest_of(temporary) != item['sha256']:
+            last = 'digest'
+            emit('source_failed', file=item['name'], reason=last)
+            continue
+        os.replace(temporary, final)
+        sync_directory(directory)
+        emit('done', file=item['name'], seconds=round(time.monotonic() - started, 2))
+        return
+    try:
+        os.unlink(temporary)
+    except OSError:
+        pass
+    raise ValueError(last)
+
+
+def prune(staging, release):
+    """Keep the artifacts of this release and the one before it. Markers name the release of each directory."""
+    releases = {}
+    entries = []
+    for name in os.listdir(staging):
+        marker = os.path.join(staging, name, '.release')
+        try:
+            with open(marker) as stream:
+                owner = stream.read().strip()
+            modified = os.path.getmtime(marker)
+        except OSError:
+            continue
+        entries.append((name, owner))
+        releases[owner] = max(releases.get(owner, 0), modified)
+    keep = set(sorted(releases, key=lambda owner: -releases[owner])[:KEEP_RELEASES]) | {release}
+    for name, owner in entries:
+        if owner not in keep:
+            shutil.rmtree(os.path.join(staging, name), ignore_errors=True)
+
+
+def main():
+    os.umask(0o077)
+    request = json.load(sys.stdin)
+    staging = request.get('staging_dir') or ''
+    if not os.path.isabs(staging):
+        emit('failed', reason='staging_dir must be absolute')
+        return 3
+    try:
+        os.makedirs(staging, 0o700, exist_ok=True)
+        for item in request['files']:
+            download(item, staging, request)
+            with open(os.path.join(staging, item['sha256'], '.release'), 'w') as stream:
+                stream.write(request['release'])
+    except (OSError, ValueError) as error:
+        emit('failed', reason=str(error))
+        return 3
+    prune(staging, request['release'])
+    emit('finished')
+    return 0
+
+
+sys.exit(main())

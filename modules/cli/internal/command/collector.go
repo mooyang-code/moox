@@ -1,0 +1,183 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/cli/internal/collectorpackager"
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/bundle"
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/fetchunit"
+	"github.com/spf13/cobra"
+)
+
+type collectorPackageOptions struct {
+	CollectorRoot string
+	Version       string
+	Out           string
+	Entrypoint    string
+}
+
+var collectorPackageFlags collectorPackageOptions
+
+var collectorCmd = &cobra.Command{
+	Use:   "collector",
+	Short: "采集：任务、运行状态、补采与合成、标的、采集方式、云函数与代码包",
+	Run: func(cmd *cobra.Command, args []string) {
+		_ = cmd.Help()
+	},
+}
+
+var collectorFunctionCmd = &cobra.Command{
+	Use:   "function",
+	Short: "采集云函数：代码包构建与上传、云上状态、删除、出口探测与直调诊断",
+	Run: func(cmd *cobra.Command, args []string) {
+		_ = cmd.Help()
+	},
+}
+
+var collectorFunctionPackageCmd = &cobra.Command{
+	Use:   "package",
+	Short: "构建数据采集器 SCF zip 包",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		result, err := packageCollectorFunction(cmd.Context(), collectorPackageFlags)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "package=%s\n", result.Path)
+		return nil
+	},
+}
+
+func init() {
+	rootCmd.AddCommand(collectorCmd)
+	collectorCmd.AddCommand(collectorFunctionCmd)
+	collectorFunctionCmd.AddCommand(collectorFunctionPackageCmd)
+	addCollectorPackageFlags(collectorFunctionPackageCmd, &collectorPackageFlags)
+}
+
+func addCollectorPackageFlags(cmd *cobra.Command, opts *collectorPackageOptions) {
+	cmd.Flags().StringVar(&opts.CollectorRoot, "collector-root", "", "collector module root")
+	cmd.Flags().StringVar(&opts.Version, "version", "dev", "collector package version")
+	cmd.Flags().StringVar(&opts.Out, "out", "", "output zip path")
+}
+
+func packageCollectorFunction(ctx context.Context, opts collectorPackageOptions) (*collectorpackager.BuildSCFPackageResult, error) {
+	collectorRoot, fromCache, err := resolveCollectorRootWithContext(ctx, opts.CollectorRoot, os.Stderr)
+	if err != nil {
+		return nil, err
+	}
+	version := opts.Version
+	if version == "" {
+		version = "dev"
+	}
+	outPath := opts.Out
+	if outPath == "" {
+		outDir := collectorRoot
+		if fromCache {
+			cwd, cwdErr := os.Getwd()
+			if cwdErr != nil {
+				return nil, cwdErr
+			}
+			outDir = cwd
+		}
+		outPath = filepath.Join(outDir, fmt.Sprintf("collector-scf-%s.zip", version))
+	}
+	binaryPath := filepath.Join(os.TempDir(), fmt.Sprintf("moox-collector-scf-%d", time.Now().UnixNano()), "main")
+	if err := os.MkdirAll(filepath.Dir(binaryPath), 0o755); err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(filepath.Dir(binaryPath))
+
+	entrypoint := defaultFlag(opts.Entrypoint, "market_data")
+	if err := buildCollectorLinuxBinary(ctx, collectorRoot, binaryPath, version, entrypoint); err != nil {
+		return nil, err
+	}
+	return collectorpackager.BuildSCFPackage(collectorpackager.BuildSCFPackageOptions{
+		BinaryPath: binaryPath,
+		OutPath:    outPath,
+	})
+}
+
+func buildCollectorLinuxBinary(ctx context.Context, collectorRoot, outPath, version, entrypoint string) error {
+	if entrypoint != "market_data" {
+		return fmt.Errorf("unsupported collector SCF entrypoint %q", entrypoint)
+	}
+	// 产物包目录里按清单下载预编译的函数程序，不需要本机 Go。
+	root := filepath.Join(collectorRoot, "..", "..")
+	if manifest, ok, err := bundle.Load(root); err != nil {
+		return err
+	} else if ok {
+		artifact := manifest.CollectorSCF
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			return err
+		}
+		local, err := fetchunit.Local(ctx, fetchunit.Sources(manifest.Release), fetchunit.File{Name: artifact.File, SHA256: artifact.SHA256, Size: artifact.Size}, filepath.Join(cache, "moox", "downloads"))
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(local)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(outPath, raw, 0o755)
+	}
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", fmt.Sprintf("-s -w -X github.com/mooyang-code/moox/packages/buildinfo.Version=%s", version), "-o", outPath, "./cmd/scf/"+entrypoint)
+	cmd.Dir = collectorRoot
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("build collector linux/amd64 binary: %w\n%s", err, output)
+	}
+	return nil
+}
+
+func resolveCollectorRootWithContext(ctx context.Context, explicit string, log io.Writer) (root string, fromCache bool, err error) {
+	if found, resolveErr := resolveCollectorRoot(explicit); resolveErr == nil || strings.TrimSpace(explicit) != "" {
+		return found, false, resolveErr
+	}
+	if !bundle.IsReleaseVersion(Version) {
+		found, resolveErr := resolveCollectorRoot(explicit)
+		return found, false, resolveErr
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cachedRoot, _, _, err := ensureCachedBundle(ctx, bundle.EnsureOptions{
+		Release:       Version,
+		CatalogSHA256: bundle.CatalogSHA256(),
+		Log:           log,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	found, err := resolveCollectorRoot(filepath.Join(cachedRoot, "modules", "collector"))
+	return found, err == nil, err
+}
+
+func resolveCollectorRoot(explicit string) (string, error) {
+	var candidates []string
+	if explicit != "" {
+		candidates = append(candidates, explicit)
+	} else if cwd, err := os.Getwd(); err == nil {
+		candidates = append(candidates, cwd, filepath.Join(cwd, "modules", "collector"), filepath.Join(cwd, "..", "collector"))
+	}
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(candidate, "cmd", "scf", "market_data", "main.go")); err == nil {
+			return filepath.Abs(candidate)
+		}
+	}
+	if explicit != "" {
+		return "", fmt.Errorf("collector root not found：%s 下没有 cmd/scf/market_data/main.go，核对 --source-dir 或 --collector-root", explicit)
+	}
+	return "", fmt.Errorf("collector root not found：当前目录不是仓库根或 Collector 模块目录，带 --collector-root（setup 命令带 --source-dir）")
+}
