@@ -1,0 +1,440 @@
+/**
+ * 数据归档页的纯函数：文案、校验、筛选、URL 状态。规则与 modules/archive 的后端实现同口径，见 docs/模块/归档.md。
+ */
+import type { LocationQuery, LocationQueryRaw } from "vue-router";
+import type {
+  ArchiveHealth,
+  ArchiveObjectStore,
+  ArchivePartition,
+  ArchivePartitionStatus,
+  ArchiveRemoteState,
+  ArchiveRun,
+  ArchiveRunKind,
+  ArchiveRunStatus,
+  ArchiveTask,
+  ArchiveWorkerInfo
+} from "@/api/archive";
+import { formatBytes } from "@/utils/bytes";
+import { DataKind, type Dataset } from "@/api/storage/types";
+import { formatInstant, toInstantMs } from "@/utils/time-zone";
+import { durationText } from "@/utils/duration";
+
+/** uint64 是数字字符串：统一转成数字，读不出时为 0。 */
+export function toNum(value: number | string | undefined | null): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+// ---- 文案 ----
+
+const KIND_LABELS: Record<ArchiveRunKind, string> = {
+  manual: "整段重读",
+  range: "补拉区间",
+  import: "导入"
+};
+export const kindLabel = (kind?: string) => KIND_LABELS[kind as ArchiveRunKind] ?? (kind || "—");
+
+const RUN_STATUS_LABELS: Record<ArchiveRunStatus, string> = {
+  queued: "排队中",
+  running: "运行中",
+  succeeded: "成功",
+  failed: "失败",
+  cancelled: "已取消"
+};
+export const RUN_STATUSES = Object.keys(RUN_STATUS_LABELS) as ArchiveRunStatus[];
+export const runStatusLabel = (status?: string) => RUN_STATUS_LABELS[status as ArchiveRunStatus] ?? (status || "—");
+export const runActive = (run?: ArchiveRun) => run?.status === "queued" || run?.status === "running";
+
+const HEALTH_LABELS: Record<ArchiveHealth, string> = { ok: "正常", warning: "需关注", error: "异常", disabled: "已停用" };
+export const healthLabel = (health?: string) => HEALTH_LABELS[health as ArchiveHealth] ?? (health || "—");
+
+/** 状态文字的着色：和交易页 status-mark 一样只给文字上色。 */
+export type Tone = "ok" | "warn" | "bad" | "muted";
+export function healthTone(health?: string): Tone {
+  if (health === "ok") return "ok";
+  if (health === "warning") return "warn";
+  if (health === "error") return "bad";
+  return "muted";
+}
+export function runTone(status?: string): Tone {
+  if (status === "succeeded") return "ok";
+  if (status === "failed") return "bad";
+  if (status === "queued" || status === "running") return "warn";
+  return "muted";
+}
+
+const PARTITION_LABELS: Record<ArchivePartitionStatus, string> = { open: "暂存中", exported: "已导出", final: "已定稿" };
+export const partitionStatusLabel = (status?: string) => PARTITION_LABELS[status as ArchivePartitionStatus] ?? (status || "—");
+
+/** 远端副本状态；off 表示没启用对象存储，不显示。 */
+export function remoteStateLabel(state?: ArchiveRemoteState | string, remoteKey?: string): string {
+  switch (state) {
+    case "verified":
+      return "已校验";
+    case "pending":
+      return remoteKey ? "待上传（远端只有旧版本）" : "待上传";
+    case "failed":
+      return "失败";
+    case "none":
+      return "—";
+    default:
+      return "";
+  }
+}
+
+export function partitionUnitText(unit?: string): string {
+  if (unit === "day") return "按空间本地日";
+  if (unit === "month") return "按月（data_time + 12 小时归月）";
+  return unit || "—";
+}
+
+/** “跟随”列第一行：停用写“已停用”，否则写“每分钟跟随变更日志”。 */
+export function followText(task: ArchiveTask): string {
+  return task.status === "disabled" ? "已停用" : "每分钟跟随变更日志";
+}
+
+/** “跟随”列第二行：最近一次成功的跟随（或整段重读）时刻，到分钟。 */
+export function lastFollowText(task: ArchiveTask, zone: string): string {
+  return toInstantMs(task.last_success_at) !== null
+    ? `最近成功 ${formatInstant(task.last_success_at, zone, "minute")}`
+    : "还没有成功的跟随";
+}
+
+/** 整段重读进度（来自任务的 rescan_from / rescan_until 显式字段），不在重读时为空串。 */
+export function rescanProgressText(task: Pick<ArchiveTask, "rescan_from" | "rescan_until">, zone: string): string {
+  if (!task.rescan_from || !task.rescan_until) return "";
+  return `整段重读：已读到 ${formatInstant(task.rescan_from, zone, "minute")}，截止 ${formatInstant(task.rescan_until, zone, "minute")}`;
+}
+
+/** 一次运行的耗时：结束了用结束 − 开始，运行中用现在 − 开始；没开始为 “—”。 */
+export function runDurationText(run: ArchiveRun | undefined, nowMs: number): string {
+  const start = toInstantMs(run?.started_at);
+  if (start === null) return "—";
+  const end = toInstantMs(run?.finished_at) ?? (run?.status === "running" ? nowMs : null);
+  return end === null ? "—" : durationText((end - start) / 1000);
+}
+
+/** 运行消息超过这么多字符时折叠，完整内容点开看（导入校验失败时最多带 20 条带行号的错误）。 */
+export const RUN_MESSAGE_FOLD_CHARS = 120;
+
+/** 折叠显示的运行消息：不超过上限时原样返回，folded 为假。 */
+export function foldRunMessage(message?: string): { text: string; folded: boolean } {
+  const chars = Array.from(message || "");
+  if (chars.length <= RUN_MESSAGE_FOLD_CHARS) return { text: message || "", folded: false };
+  return { text: `${chars.slice(0, RUN_MESSAGE_FOLD_CHARS).join("")}…`, folded: true };
+}
+
+/**
+ * 完整运行消息按条分行：worker 用“；”连接多条错误与附加说明；
+ * 导入校验失败的消息是“导入文件有 N 处错误，……：第 x 行：…；第 y 行：…”，开头的总述单独成行。
+ */
+export function runMessageLines(message?: string): string[] {
+  const text = (message || "").replace(/^(导入文件有 \d+ 处错误[^：]*)：/, "$1\n");
+  return text
+    .split(/[；\n]/)
+    .map(line => line.trim())
+    .filter(Boolean);
+}
+
+/** 读取失败像是 archive-mgr 没部署（路由不存在、连接被拒）时的补充说明。 */
+export function archiveUnavailableHint(error: string): string {
+  return /404|not found|no route|unknown service|connection refused|econnrefused|不存在|找不到/i.test(error)
+    ? "archive-mgr 是可选组件，没有部署时这里不可用"
+    : "";
+}
+
+/**
+ * 分区“下载”按钮：
+ * - 启用对象存储时，只有远端副本是当前版本且已校验（verified）可下载；
+ * - 未启用对象存储（off）时，本地分区已导出（file_path 非空）即可校验下载。
+ */
+export function downloadBlockedReason(
+  partition: Pick<ArchivePartition, "remote_state" | "remote_error" | "remote_key" | "file_path">
+): string {
+  const state: string | undefined = partition.remote_state;
+  switch (state) {
+    case "verified":
+      return "";
+    case "pending":
+      return partition.remote_key ? "远端只有旧版本，当前版本还没有上传或校验" : "远端副本还没有上传或校验";
+    case "failed":
+      return `远端副本上传失败${partition.remote_error ? `：${partition.remote_error}` : ""}`;
+    case "none":
+      return "分区还没有导出文件";
+    case "off":
+    case "":
+    case undefined:
+      return partition.file_path ? "" : "分区还没有导出文件";
+    default:
+      return "当前状态不可下载";
+  }
+}
+
+// ---- 执行器与存放位置 ----
+
+export interface DiskStatus {
+  /** “已用 137 GB / 共 1.8 TB，可用 1.6 TB” */
+  text: string;
+  /** worker 自报已暂停领取新运行（可用量低于下限） */
+  insufficient: boolean;
+  /** insufficient 时的说明 */
+  warning: string;
+  /** 悬停说明：已用 + 可用小于总量的差额是 root 保留空间 */
+  title: string;
+}
+
+/** 磁盘状态。是否暂停领取以 worker 心跳自报的 claim_paused 为准，页面不按下限自己推算。 */
+export function diskStatus(worker: ArchiveWorkerInfo | undefined): DiskStatus | null {
+  const total = toNum(worker?.disk_total_bytes);
+  if (!worker || total <= 0) return null;
+  const used = toNum(worker.disk_used_bytes);
+  const free = toNum(worker.disk_free_bytes);
+  const minFree = toNum(worker.min_free_bytes);
+  const insufficient = Boolean(worker.claim_paused);
+  const floor = minFree > 0 ? ` ${formatBytes(minFree)}` : "";
+  const reserved = total - used - free;
+  const title = [
+    `总量 ${formatBytes(total)}，已用 ${formatBytes(used)}，可用 ${formatBytes(free)}`,
+    reserved > 0 ? `已用 + 可用比总量少 ${formatBytes(reserved)}，是文件系统给 root 的保留空间，普通进程用不了` : "",
+    minFree > 0 ? `可用低于 ${formatBytes(minFree)} 时执行器暂停领取新运行` : ""
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return {
+    text: `已用 ${formatBytes(used)} / 共 ${formatBytes(total)}，可用 ${formatBytes(free)}`,
+    insufficient,
+    warning: insufficient ? `磁盘空间不足（可用低于下限${floor}），已暂停领取新运行` : "",
+    title
+  };
+}
+
+export function storageClassText(store: Pick<ArchiveObjectStore, "storage_class">): string {
+  if (!store.storage_class) return "默认";
+  return store.storage_class === "STANDARD_IA" ? "低频（STANDARD_IA）" : store.storage_class;
+}
+
+// ---- 跟随说明 ----
+
+/** 新建抽屉里的说明：避让的两个窗口写死在 worker 里（见 docs/模块/归档.md 第 3 节）。 */
+export const ARCHIVE_SCHEDULE_NOTE =
+  "创建后由执行器每分钟按 Storage 的变更日志本地跟随；首次运行从回补起点整段读到现在，数据量大时要几个小时，进度见任务行的跟随列。执行器每分钟只在第 25～55 秒读取 Storage，每小时 :58～:04 只做导出与定稿。";
+
+// ---- 目录名 ----
+
+const DIR_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** 目录名：小写字母、数字，用单个连字符分隔，最长 64 个字符；和后端同一规则。 */
+export function dirNameError(name: string): string {
+  if (!name) return "请填写目录名";
+  if (name.length > 64) return "目录名最长 64 个字符";
+  if (!DIR_NAME_PATTERN.test(name)) return "只能用小写字母、数字和单个连字符，不能以连字符开头或结尾";
+  return "";
+}
+
+/**
+ * 分区文件的路径预览：<空间>/<用途>/<目录名>/<年>/<年月日>.csv.gz（按月分区时文件名是年月），和 worker 的 RelPath 一致；
+ * 给了归档根目录时写成绝对路径。
+ */
+export function partitionPathPreview(
+  space: string,
+  purpose: string,
+  dirName: string,
+  partitionUnit?: string,
+  rootDir = ""
+): string {
+  const file = partitionUnit === "month" ? "<yyyymm>.csv.gz" : "<yyyymmdd>.csv.gz";
+  const rel = [space || "<空间>", purpose || "<用途>", dirName || "<目录名>", "<yyyy>", file].join("/");
+  const root = rootDir.replace(/\/+$/, "");
+  return root ? `${root}/${rel}` : rel;
+}
+
+/** 占用这个目录名的已有任务（同空间、同用途、同目录名）。 */
+export function dirNameOwner(tasks: ArchiveTask[], purpose: string, dirName: string): ArchiveTask | undefined {
+  return tasks.find(task => task.purpose === purpose && task.dir_name === dirName);
+}
+
+// ---- 最新数据 ----
+
+/** 最新数据的单元格：缺失值（null）与空字符串分开显示，时间按空间时区。 */
+export function recentCellText(value: string | null, type: string, zone: string): string {
+  if (value === null) return "—";
+  if (value === "") return '""';
+  return type === "time" ? formatInstant(value, zone) : value;
+}
+
+// ---- 数据集 ----
+
+/** 时序数据集（用于手工新建归档任务的数据集下拉筛选）。 */
+export function isTimeSeriesDataset(dataset: Pick<Dataset, "data_kind">): boolean {
+  return dataset.data_kind === DataKind.TIME_SERIES;
+}
+
+/**
+ * 状态行下方的提醒：和某个任务的健康原因完全相同的（“<dataset_id>：<health_reason>”）任务表已经显示，过滤掉；
+ * 其余照常显示，例如“归档 worker 不在线”不在健康原因里。
+ */
+export function systemAlerts(alerts: string[] | undefined, tasks: Pick<ArchiveTask, "dataset_id" | "health_reason">[]): string[] {
+  const shown = new Set(tasks.filter(task => task.health_reason).map(task => `${task.dataset_id}：${task.health_reason}`));
+  return (alerts || []).filter(alert => !shown.has(alert));
+}
+
+// ---- 校验 ----
+
+/** 回补起点：不能早于线上还保留的最早时刻，不能晚于现在；为空表示不指定。提示里的时间按空间时区。 */
+export function backfillFromError(value: number | null, earliestMs: number | null, nowMs: number, zone: string): string {
+  if (value === null) return "";
+  if (earliestMs !== null && value < earliestMs)
+    return `不能早于 ${formatInstant(earliestMs, zone, "minute")}（线上还保留的最早数据）`;
+  if (value > nowMs) return "不能晚于现在";
+  return "";
+}
+
+/** 补拉区间：起点早于终点，不早于下界（今天 − 线上保留期 + 1 天），终点不晚于现在。提示里的时间按空间时区。 */
+export function backfillRangeError(
+  range: [number, number] | null,
+  earliestMs: number | null,
+  nowMs: number,
+  zone: string
+): string {
+  if (!range) return "请选择补拉区间";
+  const [start, end] = range;
+  if (end <= start) return "结束时间必须晚于开始时间";
+  if (earliestMs !== null && start < earliestMs)
+    return `开始不能早于 ${formatInstant(earliestMs, zone, "minute")}（线上还保留的最早数据）`;
+  if (end > nowMs) return "结束不能晚于现在";
+  return "";
+}
+
+/**
+ * 停用多少天以内不会漏数据：和健康等级异常门槛同一公式（modules/archive/internal/service/health.go 的 evaluateHealth），
+ * max(保留期 − 48 小时, 保留期 / 2)，向下取整到天；永久保留或读不出保留期时为 null。
+ */
+export function pauseSafeDays(retention?: string): number | null {
+  const match = /^(\d+)h$/.exec((retention || "").trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  return Math.floor(Math.max(hours - 48, hours / 2) / 24);
+}
+
+/** 整段重读的确认文案：会重读线上保留期内的全部数据，之后每分钟的本地跟随分段读完。 */
+export function rescanConfirmText(retentionText?: string): string {
+  return `会把线上保留期（${retentionText || "—"}）内的全部数据从 Storage 重读一遍，与归档比对后有变化的分区重新导出；之后每分钟的本地跟随分段读完，数据量大时要几个小时（crypto 1m 约十几个小时），进度见任务行的跟随列。`;
+}
+
+export function pauseConfirmText(retention?: string, retentionText?: string): string {
+  const days = pauseSafeDays(retention);
+  const base = "停用后不再跟随 Storage 的写入。";
+  const risk =
+    days === null
+      ? ""
+      : `线上只保留 ${retentionText || retention}：停用超过约 ${days} 天，最早的数据会在归档前被删除、无法补齐。`;
+  return `${base}${risk}重新启用后从原位点继续跟随（变更日志保留 7 天，停用更久会整段重读）。`;
+}
+
+// ---- 分区预览 ----
+
+/** 解析分区预览（表头加前 20 行的 CSV，RFC 4180：引号、引号内的逗号与换行、"" 转义）。不是完整的 CSV 时返回 null。 */
+export function parsePreviewCsv(text: string): { header: string[]; rows: string[][] } | null {
+  if (!text.trim()) return null;
+  const records: string[][] = [];
+  let field = "";
+  let record: string[] = [];
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else quoted = false;
+      } else field += c;
+      continue;
+    }
+    if (c === '"' && field === "") quoted = true;
+    else if (c === ",") {
+      record.push(field);
+      field = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i += 1;
+      record.push(field);
+      records.push(record);
+      record = [];
+      field = "";
+    } else field += c;
+  }
+  if (quoted) return null;
+  if (field !== "" || record.length) {
+    record.push(field);
+    records.push(record);
+  }
+  const [header, ...rows] = records;
+  if (!header?.length) return null;
+  return { header, rows: rows.filter(row => row.length === header.length) };
+}
+
+// ---- URL 状态 ----
+
+export type DetailTab = "runs" | "partitions" | "recent";
+const DETAIL_TABS: DetailTab[] = ["runs", "partitions", "recent"];
+
+export interface ArchiveQuery {
+  /** 任务详情的 dataset_id */
+  task: string;
+  tab: DetailTab;
+  /** 运行记录的状态筛选，空表示全部 */
+  status: ArchiveRunStatus | "";
+  rpage: number;
+  ppage: number;
+  /** 分区起止月 YYYY-MM */
+  from: string;
+  to: string;
+  /** 预览的分区键 */
+  partition: string;
+  /** 最新数据的标的 */
+  subject: string;
+  /** 打开新建抽屉并预选的数据集 */
+  create: string;
+}
+
+const first = (value: LocationQuery[string]) => (Array.isArray(value) ? value[0] : value) ?? "";
+const month = (value: string) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : "");
+const pageNo = (value: string) => (/^[1-9]\d*$/.test(value) ? Number(value) : 1);
+
+export function parseArchiveQuery(query: LocationQuery): ArchiveQuery {
+  const status = first(query.status);
+  return {
+    task: first(query.task),
+    tab: (DETAIL_TABS as string[]).includes(first(query.tab)) ? (first(query.tab) as DetailTab) : "runs",
+    status: (RUN_STATUSES as string[]).includes(status) ? (status as ArchiveRunStatus) : "",
+    rpage: pageNo(first(query.rpage)),
+    ppage: pageNo(first(query.ppage)),
+    from: month(first(query.from)),
+    to: month(first(query.to)),
+    partition: first(query.partition),
+    subject: first(query.subject),
+    create: first(query.create)
+  };
+}
+
+/** 序列化：默认值不写进 URL；没有打开任务详情时详情相关的参数都不写。 */
+export function archiveQueryFor(state: Partial<ArchiveQuery>): LocationQueryRaw {
+  const out: LocationQueryRaw = {};
+  if (state.create) out.create = state.create;
+  if (!state.task) return out;
+  out.task = state.task;
+  if (state.tab === "partitions") {
+    out.tab = "partitions";
+    if (state.from) out.from = state.from;
+    if (state.to) out.to = state.to;
+    if (state.ppage && state.ppage > 1) out.ppage = String(state.ppage);
+    if (state.partition) out.partition = state.partition;
+  } else if (state.tab === "recent") {
+    out.tab = "recent";
+    if (state.subject) out.subject = state.subject;
+  } else {
+    if (state.status) out.status = state.status;
+    if (state.rpage && state.rpage > 1) out.rpage = String(state.rpage);
+  }
+  return out;
+}

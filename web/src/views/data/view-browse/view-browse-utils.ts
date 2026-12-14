@@ -1,0 +1,499 @@
+import {
+  DataKind,
+  FieldValueType,
+  FilterLogical,
+  FilterOp,
+  NullValue,
+  type Dataset,
+  type DatasetColumn,
+  type FieldValue,
+  type FilterCond,
+  type FilterSpec,
+  type Row,
+  type SortSpec,
+  type TypedValue
+} from "@/api/storage/types";
+import { barSeconds, parseBar } from "@/utils/frequency";
+import { formatInstant, toInstantMs, wallClockToMs } from "@/utils/time-zone";
+
+export type ViewBrowseMode = "none" | "time_series" | "record" | "missing";
+export type ViewSortDirection = "" | "asc" | "desc";
+export type ViewFilterOperator =
+  | "like"
+  | "prefix"
+  | "suffix"
+  | "eq"
+  | "neq"
+  | "contains"
+  | "not_contains"
+  | "range"
+  | "empty"
+  | "not_empty"
+  // 数值比较只供调用方附加的条件使用（例如因子条件），通用页的算子下拉不提供。
+  | "gt"
+  | "gte"
+  | "lt"
+  | "lte";
+
+export interface ViewSortState {
+  fieldName: string;
+  direction: ViewSortDirection;
+}
+
+export interface ViewFilterState {
+  fieldName: string;
+  operator: ViewFilterOperator;
+  value?: string;
+  startValue?: string;
+  endValue?: string;
+  valueType?: FieldValueType;
+}
+
+export interface KlineTableRow {
+  key: string;
+  version: string;
+  freq?: string;
+  seriesTag?: string;
+  values: Record<string, string>;
+}
+
+export interface KlineChartRecord {
+  timestamp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+export const DEFAULT_KLINE_LIMIT = 200;
+export const MIN_KLINE_LIMIT = 1;
+export const MAX_KLINE_LIMIT = 5000;
+
+/**
+ * 时序预览窗至少覆盖的周期根数，窗口天数按它折算：1 分钟线 1 天（和原来的窗口一样）、5 分钟线 5 天、日线约 4 年。
+ * 未指定标的时，24 小时连续交易的数据每个序列最多扫 1440 行，扫描的总行数约为“序列数 × 1440”，日线几乎是整张表。
+ * 股票只在交易时段有数据，同样的天数行数更少；但还有 SESSION_PREVIEW_MIN_DAYS 的下限：12 天约 8～10 个交易日，
+ * 股票 1 分钟线每个序列约 2000～4000 行（每天 A 股 240 根、港股 330 根、美股 390 根），多于 1440。
+ */
+export const PREVIEW_MIN_BARS = 1440;
+/**
+ * 按交易时段开市的数据集（股票）预览窗至少的天数：春节、国庆连同前后周末，从收盘到开盘最长十天出头，12 天留出余量。
+ * 指定标的时也不少于它，免得指定标的反而查不到长假前的数据。
+ */
+export const SESSION_PREVIEW_MIN_DAYS = 12;
+const SECONDS_PER_DAY = 24 * 60 * 60;
+
+/**
+ * 没按数据时间筛选时预览窗的天数：未指定标的 1 天、指定标的（scoped）7 天，且至少覆盖 PREVIEW_MIN_BARS 根周期；
+ * 按交易时段开市的数据集（session）再至少 SESSION_PREVIEW_MIN_DAYS 天。
+ * 行键 data_time 是周期开始时刻：日线最新一根要到次日才写入，股票分钟线周末和长假停更，只看固定的 1 天会查不到数据。
+ * 周线按 7 天、月线按 31 天算一根；频率为空或解析不了时只用前面的下限。
+ */
+export function previewWindowDays(
+  frequency: string | undefined,
+  { scoped = false, session = false }: { scoped?: boolean; session?: boolean } = {}
+): number {
+  const raw = frequency || "";
+  const parsed = parseBar(raw);
+  const seconds = parsed?.base === "1mo" ? 31 * SECONDS_PER_DAY : barSeconds(raw);
+  const floor = Math.max(scoped ? 7 : 1, session ? SESSION_PREVIEW_MIN_DAYS : 0);
+  return Math.max(floor, Math.ceil((PREVIEW_MIN_BARS * seconds) / SECONDS_PER_DAY));
+}
+
+const systemViewLabels: Record<string, string> = {
+  subject_id: "数据ID",
+  record_id: "记录ID",
+  freq: "频率",
+  data_time: "时间",
+  version: "版本"
+};
+
+export type ViewFilterFieldOption = {
+  value: string;
+  label: string;
+  valueType: FieldValueType;
+};
+
+/** 逐列搜索项：系统键加业务列；传了 onlyColumns 时业务列只取其中的列（系统键始终保留）。 */
+export function buildViewFilterFieldOptions(
+  mode: ViewBrowseMode,
+  columns: Array<Pick<DatasetColumn, "column_name" | "value_type">>,
+  labels: Record<string, string> = {},
+  onlyColumns?: string[]
+): ViewFilterFieldOption[] {
+  const options: ViewFilterFieldOption[] = [];
+  const seen = new Set<string>();
+  const push = (value: string, label: string, valueType: FieldValueType) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    options.push({ value, label, valueType });
+  };
+  if (mode === "time_series") {
+    push("subject_id", "数据ID", FieldValueType.STRING);
+    push("freq", "频率", FieldValueType.STRING);
+    push("series_tag", "序列标签", FieldValueType.STRING);
+    push("data_time", "时间", FieldValueType.TIME);
+  } else if (mode === "record") {
+    push("record_id", "记录ID", FieldValueType.STRING);
+    push("version", "版本", FieldValueType.STRING);
+  }
+  const only = onlyColumns ? new Set(onlyColumns) : undefined;
+  for (const column of columns) {
+    if (!column.column_name || (only && !only.has(column.column_name))) continue;
+    push(column.column_name, labels[column.column_name] || column.column_name, column.value_type || FieldValueType.STRING);
+  }
+  return options;
+}
+
+export function datasetDisplayName(dataset?: Pick<Dataset, "dataset_id" | "name"> | null) {
+  if (!dataset) return "";
+  return dataset.name || dataset.dataset_id || "";
+}
+
+// 新加“序列标签”筛选时的默认值：当前结果里只有一种序列标签时用它（例如 A 股恒为 default），有多种或还没有结果时不填。
+export function defaultSeriesTag(rows: Array<{ seriesTag?: string }>) {
+  const tags = new Set(rows.map(row => row.seriesTag ?? ""));
+  return tags.size === 1 ? [...tags][0] : "";
+}
+
+export function viewModeFromDataset(dataset?: Pick<Dataset, "data_kind"> | null): ViewBrowseMode {
+  if (!dataset) return "missing";
+  return dataset.data_kind === DataKind.TIME_SERIES ? "time_series" : "record";
+}
+
+/** 列标题：因子输出列用技术列名（成员键），其余用列自己的显示名，没有时用列名。 */
+export function buildColumnLabels(columns: Array<Pick<DatasetColumn, "column_name" | "display_name" | "attributes">>) {
+  const labels: Record<string, string> = {};
+  for (const column of columns) {
+    if (!column.column_name) continue;
+    labels[column.column_name] =
+      factorOutputName(column.attributes, column.column_name) ||
+      column.display_name?.trim() ||
+      readableColumnLabel(column.column_name);
+  }
+  return labels;
+}
+
+export function buildViewSorts(sort: ViewSortState): SortSpec[] {
+  const fieldName = sort.fieldName.trim();
+  if (!fieldName || !sort.direction) return [];
+  return [{ field_name: fieldName, desc: sort.direction === "desc" }];
+}
+
+export function buildKlineQuerySorts(): SortSpec[] {
+  return [{ field_name: "data_time", desc: true }];
+}
+
+export function normalizeKlineLimit(value: unknown) {
+  const parsed = Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_KLINE_LIMIT;
+  return Math.min(MAX_KLINE_LIMIT, Math.max(MIN_KLINE_LIMIT, parsed));
+}
+
+const compareOps: Partial<Record<ViewFilterOperator, FilterCond["op"]>> = {
+  gt: FilterOp.GT,
+  gte: FilterOp.GTE,
+  lt: FilterOp.LT,
+  lte: FilterOp.LTE
+};
+
+/** zone 是 TIME 类型筛选值的输入时区：墙钟按它解析成 UTC 时刻再提交。 */
+export function buildViewFilterExprs(filters: ViewFilterState[], zone = "UTC"): FilterSpec | undefined {
+  const out: FilterCond[] = [];
+  for (const filter of filters) {
+    const fieldName = filter.fieldName.trim();
+    if (!fieldName) continue;
+    const valueType = filter.valueType || FieldValueType.STRING;
+    const push = (op: FilterCond["op"], raw: string) => {
+      const typed = typedFilterValue(raw, valueType, zone);
+      if (typed) out.push({ column: fieldName, op, values: [typed] });
+    };
+
+    if (filter.operator === "empty") {
+      out.push({
+        column: fieldName,
+        op: FilterOp.EQ,
+        values: [fieldName === "series_tag" ? { string_value: "" } : { null_value: NullValue.NULL }]
+      });
+      continue;
+    }
+    if (filter.operator === "not_empty") {
+      out.push({
+        column: fieldName,
+        op: FilterOp.NE,
+        values: [fieldName === "series_tag" ? { string_value: "" } : { null_value: NullValue.NULL }]
+      });
+      continue;
+    }
+    if (filter.operator === "range") {
+      const startValue = (filter.startValue || "").trim();
+      const endValue = (filter.endValue || "").trim();
+      if (startValue) push(FilterOp.GTE, startValue);
+      if (endValue) push(FilterOp.LTE, endValue);
+      continue;
+    }
+
+    const value = (filter.value || "").trim();
+    if (!value) continue;
+    const compareOp = compareOps[filter.operator];
+    if (compareOp) {
+      push(compareOp, value);
+      continue;
+    }
+    if (filter.operator === "prefix") {
+      out.push({ column: fieldName, op: FilterOp.LIKE, values: [{ string_value: `${value}%` }] });
+      continue;
+    }
+    if (filter.operator === "suffix") {
+      out.push({ column: fieldName, op: FilterOp.LIKE, values: [{ string_value: `%${value}` }] });
+      continue;
+    }
+    if (filter.operator === "not_contains") {
+      out.push({ column: fieldName, op: FilterOp.NOT_LIKE, values: [{ string_value: `%${value}%` }] });
+      continue;
+    }
+    if (filter.operator === "eq") {
+      push(FilterOp.EQ, value);
+      continue;
+    }
+    if (filter.operator === "neq") {
+      push(FilterOp.NE, value);
+      continue;
+    }
+    out.push({ column: fieldName, op: FilterOp.LIKE, values: [{ string_value: `%${value}%` }] });
+  }
+  return out.length === 0
+    ? undefined
+    : { groups: [{ conds: out, logical: FilterLogical.AND }], group_logical: FilterLogical.AND };
+}
+
+export function klineSubjectIdFromFilters(filters: ViewFilterState[]) {
+  const filter = filters.find(item => item.fieldName.trim() === "subject_id");
+  if (!filter || filter.operator === "empty" || filter.operator === "not_empty" || filter.operator === "range") {
+    return "";
+  }
+  return (filter.value || "").trim();
+}
+
+export function buildKlineChartRecords(rows: KlineTableRow[], subjectId: string, seriesTag: string): KlineChartRecord[] {
+  return buildKlineRecords(rows, subjectId, seriesTag).map(item => item.record);
+}
+
+export function exactSeriesTagFromFilters(filters: ViewFilterState[]) {
+  const filter = filters.find(item => item.fieldName.trim() === "series_tag");
+  if (!filter) return undefined;
+  if (filter.operator === "empty") return "";
+  if (filter.operator !== "eq") return undefined;
+  const value = (filter.value || "").trim();
+  return value || undefined;
+}
+
+function readableColumnLabel(columnName: string) {
+  return systemViewLabels[columnName] || columnName;
+}
+
+/** 因子输出列（column_kind=output）的标签就是它的技术列名（成员键 [__输出名]）。 */
+function factorOutputName(attributes: Record<string, string> | undefined, columnName: string) {
+  return attributes?.column_kind === "output" ? columnName : "";
+}
+
+/** 按列类型转换检索值；数值列的值不是完整的有限数字时返回 undefined，条件整条丢弃。 */
+function typedFilterValue(value: string, valueType: FieldValueType, zone: string): TypedValue | undefined {
+  if (valueType === FieldValueType.INT) {
+    // 纯整数原样发送，超过 2^53 的 int64 也不丢精度；其余写法（如 1e3）再按数字解析
+    const text = value.trim();
+    if (/^-?\d+$/.test(text)) return { int_value: text };
+    const parsed = Number(value);
+    return Number.isInteger(parsed) ? { int_value: String(parsed) } : undefined;
+  }
+  if (valueType === FieldValueType.DOUBLE) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? { double_value: parsed } : undefined;
+  }
+  if (valueType === FieldValueType.BOOL) {
+    return { bool_value: value === "true" || value === "1" || value === "是" };
+  }
+  if (valueType === FieldValueType.TIME) {
+    // 墙钟（YYYY-MM-DD[ HH:mm[:ss]]）按输入时区解析；带 Z 或数字偏移的 RFC3339 按它自己的偏移换算；
+    // 都不是（例如纯数字）时不加这个条件，不能把 20261107 当成毫秒
+    const withOffset = /T.*(Z|[+-]\d{2}:?\d{2})$/i.test(value.trim());
+    const ms = wallClockToMs(value, zone) ?? (withOffset ? toInstantMs(value) : null);
+    return ms === null ? undefined : { time_value: new Date(ms).toISOString().replace(/\.000Z$/, "Z") };
+  }
+  return { string_value: value };
+}
+
+function isMeaningfulKlineText(value?: string) {
+  const text = (value || "").trim();
+  return Boolean(text && text !== "-");
+}
+
+function parseKlineTimestamp(value: string) {
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? timestamp : undefined;
+}
+
+function buildKlineRecords(rows: KlineTableRow[], subjectId: string, seriesTag: string) {
+  const taggedRows = rows.filter(row => row.seriesTag === seriesTag);
+  const exactRows = subjectId ? taggedRows.filter(row => row.key === subjectId) : [];
+  const fuzzyRows = subjectId ? taggedRows.filter(row => row.key.includes(subjectId)) : [];
+  const sourceRows = exactRows.length > 0 ? exactRows : fuzzyRows.length > 0 ? fuzzyRows : taggedRows;
+  const recordsByTime = new Map<number, { record: KlineChartRecord }>();
+
+  for (const row of sourceRows) {
+    const timestamp = parseKlineTimestamp(row.version);
+    if (timestamp === undefined) continue;
+    const open = klineFieldNumber(row.values, "open");
+    const high = klineFieldNumber(row.values, "high");
+    const low = klineFieldNumber(row.values, "low");
+    const close = klineFieldNumber(row.values, "close");
+    if (open === undefined || high === undefined || low === undefined || close === undefined) continue;
+
+    const volume = klineFieldNumber(row.values, "volume");
+    recordsByTime.set(timestamp, {
+      record: {
+        timestamp,
+        open,
+        high,
+        low,
+        close,
+        ...(volume === undefined ? {} : { volume })
+      }
+    });
+  }
+
+  return Array.from(recordsByTime.values()).sort((a, b) => a.record.timestamp - b.record.timestamp);
+}
+
+function klineFieldNumber(values: Record<string, string>, fieldName: "open" | "high" | "low" | "close" | "volume") {
+  const raw = klineFieldValue(values, fieldName);
+  if (!isMeaningfulKlineText(raw)) return undefined;
+  const parsed = Number.parseFloat(String(raw).replace(/,/g, ""));
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function klineFieldValue(values: Record<string, string>, fieldName: "open" | "high" | "low" | "close" | "volume") {
+  const aliases = fieldName === "volume" ? ["volume", "vol"] : [fieldName];
+  for (const alias of aliases) {
+    const exact = values[alias];
+    if (exact !== undefined) return exact;
+
+    const lowerAlias = alias.toLowerCase();
+    const entry = Object.entries(values).find(([name]) => name.toLowerCase() === lowerAlias);
+    if (entry) return entry[1];
+  }
+  return undefined;
+}
+
+// ---- 表格行转换：把时序行、记录行转成表格行，并估算列宽 ----
+
+export interface BrowseTableRow {
+  id: string;
+  key: string;
+  version: string;
+  seriesTag?: string;
+  values: Record<string, string>;
+}
+
+const minAdaptiveColumnWidth = 112;
+const maxAdaptiveColumnWidth = 320;
+
+export function adaptiveColumnWidth(columnName: string, label: string, rows: Array<Pick<BrowseTableRow, "values">>) {
+  const headerWidth = visualTextWidth(label || columnName);
+  const valueWidth = rows.reduce((maxWidth, row) => {
+    const value = row.values?.[columnName];
+    return Math.max(maxWidth, visualTextWidth(value || ""));
+  }, 0);
+  const rawWidth = Math.max(headerWidth, valueWidth) + 48;
+  return clamp(roundUp(rawWidth, 8), minAdaptiveColumnWidth, maxAdaptiveColumnWidth);
+}
+
+function containsCJK(value: string) {
+  return /[\u3400-\u9fff]/.test(value);
+}
+
+function visualTextWidth(value: string) {
+  return Array.from(value).reduce((sum, char) => sum + (containsCJK(char) ? 14 : 8), 0);
+}
+
+function roundUp(value: number, step: number) {
+  return Math.ceil(value / step) * step;
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+/** zone 给出时，TIME 类型的值按这个时区显示并带后缀；不给时原样显示。 */
+function fieldValueText(field?: FieldValue, zone?: string) {
+  if (!field?.value) return "-";
+  return typedValueText(field.value, zone);
+}
+
+export function typedValueText(value?: TypedValue, zone?: string): string {
+  if (!value) return "-";
+  if (value.string_value !== undefined) return value.string_value;
+  if (value.int_value !== undefined) return String(value.int_value);
+  if (value.double_value !== undefined) return String(value.double_value);
+  if (value.bool_value !== undefined) return value.bool_value ? "true" : "false";
+  if (value.time_value !== undefined) return zone ? formatInstant(value.time_value, zone) : value.time_value;
+  if (value.json_value !== undefined) return value.json_value;
+  if (value.bytes_value !== undefined) return value.bytes_value;
+  if (value.list_value?.values) return value.list_value.values.map(item => typedValueText(item, zone)).join(", ");
+  return "-";
+}
+
+export function rowsToColumnNames(rows: Row[], preferred: string[] = []) {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of preferred) {
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  // 声明过的 View/Dataset 投影就是表结构：不再追加实时索引里残留的字段（例如已下线的因子输出）。
+  if (out.length > 0) return out;
+  for (const row of rows) {
+    for (const field of row.fields || []) {
+      if (!field.field_id || seen.has(field.field_id)) continue;
+      seen.add(field.field_id);
+      out.push(field.field_id);
+    }
+  }
+  return out;
+}
+
+/** version 保留原始的 data_time（排序、K 线要用），显示时再按时区格式化；zone 只用于 TIME 类型的字段值。 */
+export function timeSeriesRowsToTableRows(rows: Row[], zone?: string): BrowseTableRow[] {
+  return rows.map(row => {
+    const ts = row.key?.time_series;
+    return {
+      id: `ts-${ts?.subject_id || ""}-${ts?.frequency || ""}-${ts?.series_tag || ""}-${ts?.data_time || ""}`,
+      key: ts?.subject_id || "-",
+      version: ts?.data_time || "-",
+      seriesTag: ts?.series_tag || "",
+      values: fieldsToValueMap(row.fields || [], zone)
+    };
+  });
+}
+
+export function recordRowsToTableRows(rows: Row[], zone?: string): BrowseTableRow[] {
+  return rows.map((row, index) => {
+    const rec = row.key?.record;
+    return {
+      id: `record-${index}-${rec?.record_id || ""}-${rec?.version || ""}`,
+      key: rec?.record_id || "-",
+      version: rec?.version || "-",
+      values: fieldsToValueMap(row.fields || [], zone)
+    };
+  });
+}
+
+function fieldsToValueMap(fields: FieldValue[], zone?: string) {
+  const out: Record<string, string> = {};
+  for (const field of fields) {
+    out[field.field_id] = fieldValueText(field, zone);
+  }
+  return out;
+}

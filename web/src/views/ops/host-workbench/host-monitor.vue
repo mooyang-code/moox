@@ -1,0 +1,231 @@
+<template>
+  <div class="host-monitor-page">
+    <div class="monitor-toolbar">
+      <div class="refresh-status">
+        <strong>资源状态</strong>
+      </div>
+      <div class="toolbar-actions">
+        <a-tooltip content="刷新实时与历史数据">
+          <a-button type="text" shape="circle" :loading="loading" aria-label="刷新主机监控" @click="manualRefresh">
+            <template #icon><icon-refresh /></template>
+          </a-button>
+        </a-tooltip>
+        <span class="auto-label">自动刷新</span>
+        <a-switch v-model="autoRefresh" size="small" aria-label="自动刷新" />
+        <a-radio-group v-model="viewMode" type="button" size="small" aria-label="监控视图">
+          <a-radio value="cards"><icon-apps /> 卡片视图</a-radio>
+          <a-radio value="master"><icon-list /> 主从视图</a-radio>
+        </a-radio-group>
+      </div>
+    </div>
+
+    <section class="monitor-summary" aria-label="主机监控总览">
+      <div>
+        <span>主机</span><strong>{{ hosts.length }}</strong>
+      </div>
+      <div>
+        <span>正常</span><strong class="healthy">{{ healthyCount }}</strong>
+      </div>
+      <div>
+        <span>需关注</span><strong :class="{ danger: attentionCount > 0 }">{{ attentionCount }}</strong>
+      </div>
+      <div>
+        <span>未上报</span><strong :class="{ warning: unmonitoredCount > 0 }">{{ unmonitoredCount }}</strong>
+      </div>
+    </section>
+
+    <a-alert v-if="loadError" type="warning" show-icon class="monitor-alert">{{ loadError }}</a-alert>
+
+    <div v-if="!rows.length && loading" class="monitor-empty"><a-spin /></div>
+    <a-empty v-else-if="!rows.length" description="还没有登记主机，请通过 moox skill 初始化部署" class="monitor-empty" />
+    <template v-else>
+      <template v-if="viewMode === 'cards'">
+        <HostMonitorCardGrid :rows="rows" :selected-key="selectedKey" @select="selectedKey = $event" />
+        <HostMonitorDetail :row="selectedRow" :refresh-key="historyRefreshKey" />
+      </template>
+      <HostMonitorMasterDetail
+        v-else
+        :rows="rows"
+        :selected-key="selectedKey"
+        :selected-row="selectedRow"
+        :refresh-key="historyRefreshKey"
+        @select="selectedKey = $event"
+      />
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+import { usePolling } from "@/hooks/usePolling";
+import { getCurrentMetrics, getHostHealth, type HostMetrics } from "@/api/monitor/host-metrics";
+import type { HealthHost } from "@/api/monitor";
+import { listAllDeploymentHosts } from "@/api/admin/sysdeploy";
+import type { DeploymentHost } from "@/api/admin/types";
+import HostMonitorCardGrid from "./host-monitor-card-grid.vue";
+import HostMonitorMasterDetail from "./host-monitor-master-detail.vue";
+import HostMonitorDetail from "./host-monitor-detail.vue";
+import { buildHostMonitorRows, normalizeMonitorViewMode, type MonitorViewMode } from "./host-monitor-mapping";
+
+const route = useRoute();
+const requestedHostID = computed(() => (typeof route.query.host_id === "string" ? route.query.host_id : ""));
+const AUTO_REFRESH_MS = 15_000;
+const VIEW_MODE_KEY = "moox.host-monitor.view-mode";
+const loading = ref(false);
+const autoRefresh = ref(true);
+const monitors = ref<HostMetrics[]>([]);
+const healthHosts = ref<HealthHost[]>([]);
+const hosts = ref<DeploymentHost[]>([]);
+const loadError = ref("");
+const selectedKey = ref("");
+const historyRefreshKey = ref(0);
+const viewMode = ref<MonitorViewMode>(normalizeMonitorViewMode(localStorage.getItem(VIEW_MODE_KEY)));
+let requestID = 0;
+
+const rows = computed(() => buildHostMonitorRows(hosts.value, monitors.value, healthHosts.value));
+const selectedRow = computed(() => rows.value.find(row => row.key === selectedKey.value) || null);
+// 计数按 Monitor 给出的主机状态：正常、需关注（需关注与异常）；未上报是没有资源明细的主机。
+const healthyCount = computed(() => rows.value.filter(row => row.tone === "ok").length);
+const attentionCount = computed(() => rows.value.filter(row => row.attention).length);
+const unmonitoredCount = computed(() => rows.value.filter(row => !row.monitor).length);
+
+/** 自动刷新与手动刷新共用：失败写在页面上并保留上次的数据。 */
+async function refreshData(refreshHistory = false) {
+  const currentRequestID = ++requestID;
+  loading.value = true;
+  const results = await Promise.allSettled([getCurrentMetrics(), listAllDeploymentHosts(), getHostHealth()]);
+  if (currentRequestID !== requestID) return;
+  const [monitorResult, hostResult, healthResult] = results;
+  const errors: string[] = [];
+  if (monitorResult.status === "fulfilled") {
+    monitors.value = monitorResult.value;
+  } else {
+    errors.push("Monitor 实时数据加载失败，继续显示上次成功结果");
+  }
+  if (healthResult.status === "fulfilled") {
+    healthHosts.value = healthResult.value;
+  } else {
+    errors.push("Monitor 主机状态加载失败，继续显示上次成功结果");
+  }
+  if (hostResult.status === "fulfilled") {
+    hosts.value = hostResult.value;
+  } else {
+    errors.push("登记主机清单加载失败，继续显示上次成功结果");
+  }
+  loadError.value = errors.join("；");
+  if (refreshHistory) historyRefreshKey.value++;
+  loading.value = false;
+}
+
+// 自动刷新：开关打开且页面可见时轮询，不叠加
+usePolling(() => refreshData(false), AUTO_REFRESH_MS, autoRefresh);
+function manualRefresh() {
+  return refreshData(true);
+}
+let appliedHostId = "";
+watch([rows, requestedHostID], ([value, hostID]) => {
+  if (hostID !== appliedHostId) {
+    const requested = hostID ? value.find(row => row.hostId === hostID) : undefined;
+    if (requested) {
+      selectedKey.value = requested.key;
+      appliedHostId = hostID;
+      return;
+    }
+    if (!hostID) {
+      appliedHostId = "";
+    } else {
+      selectedKey.value = "";
+      return;
+    }
+  }
+  if (!value.length) selectedKey.value = "";
+  else if (!value.some(row => row.key === selectedKey.value)) selectedKey.value = value[0].key;
+});
+watch(viewMode, value => localStorage.setItem(VIEW_MODE_KEY, value));
+onMounted(() => refreshData(false));
+onUnmounted(() => {
+  requestID++;
+});
+</script>
+
+<style scoped lang="scss">
+.host-monitor-page {
+  min-height: 0;
+  padding: 0 0 var(--moox-space-5);
+}
+.monitor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--moox-space-4);
+  margin-bottom: var(--moox-space-2);
+}
+.refresh-status strong {
+  display: block;
+  font-size: 14px;
+}
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--moox-space-2);
+}
+.auto-label {
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+.monitor-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 30px;
+  padding: 11px 0;
+  margin-bottom: var(--moox-space-2);
+  border-top: 1px solid var(--color-border-2);
+  border-bottom: 1px solid var(--color-border-2);
+}
+.monitor-summary div {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 90px;
+}
+.monitor-summary span {
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+.monitor-summary strong {
+  font-size: 16px;
+}
+/* 汇总行的颜色用主题变量，暗色模式下也清楚 */
+.healthy {
+  color: rgb(var(--success-6));
+}
+.warning {
+  color: rgb(var(--warning-6));
+}
+.danger {
+  color: rgb(var(--danger-6));
+}
+.monitor-alert {
+  margin-bottom: var(--moox-space-2);
+}
+.monitor-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+}
+@media (max-width: 760px) {
+  .monitor-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .toolbar-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .monitor-summary {
+    gap: 10px 18px;
+  }
+}
+</style>

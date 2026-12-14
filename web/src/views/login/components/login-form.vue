@@ -1,0 +1,188 @@
+<template>
+  <div>
+    <div class="login_form_box">
+      <a-form ref="formRef" :rules="rules" :model="form" layout="vertical" @submit="onSubmit">
+        <a-form-item field="username" :hide-asterisk="true" validate-trigger="input">
+          <a-input v-model="form.username" allow-clear placeholder="请输入账号">
+            <template #prefix>
+              <icon-user />
+            </template>
+          </a-input>
+        </a-form-item>
+        <a-form-item field="password" :hide-asterisk="true" validate-trigger="input">
+          <a-input-password v-model="form.password" allow-clear placeholder="请输入密码">
+            <template #prefix>
+              <icon-lock />
+            </template>
+          </a-input-password>
+        </a-form-item>
+        <a-form-item>
+          <a-button long type="primary" html-type="submit" :loading="loginLoading">
+            {{ loginLoading ? "登录中..." : "登录" }}
+          </a-button>
+        </a-form-item>
+      </a-form>
+    </div>
+    <div class="ca-entry">浏览器提示证书不安全？<a class="ca-link" @click="rootCaVisible = true">下载并安装根证书</a></div>
+    <root-ca-dialog v-model:visible="rootCaVisible" />
+    <div class="register">Powered by Moo</div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { validatePasswordInput, validateUsernameInput } from "./login-validation";
+import { useRoute, useRouter } from "vue-router";
+import { safeRedirect } from "@/utils/safe-redirect";
+import { useUserInfoStore } from "@/store/modules/user-info";
+import { loginAPI } from "@/api/auth";
+import { Message } from "@arco-design/web-vue";
+import { errorMessage } from "@/api/http";
+import RootCaDialog from "@/components/root-ca/root-ca-dialog.vue";
+
+const userStores = useUserInfoStore();
+const router = useRouter();
+const route = useRoute();
+
+// 表单引用
+const formRef = ref();
+
+// 移除写死的账号密码，提高安全性
+const form = ref({
+  username: "",
+  password: ""
+});
+
+const rules = ref({
+  username: [
+    {
+      required: true,
+      message: "请输入账号"
+    },
+    {
+      validator: (value: string, callback: (error?: string) => void) => {
+        if (!value || value.trim().length === 0) {
+          callback();
+          return;
+        }
+
+        const usernameError = validateUsernameInput(value);
+        if (usernameError) {
+          callback(usernameError);
+          return;
+        }
+
+        callback();
+      }
+    }
+  ],
+  password: [
+    {
+      required: true,
+      message: "请输入密码"
+    },
+    {
+      validator: (value: string, callback: (error?: string) => void) => {
+        if (!value || value.trim().length === 0) {
+          callback();
+          return;
+        }
+
+        const passwordError = validatePasswordInput(value);
+        if (passwordError) {
+          callback(passwordError);
+          return;
+        }
+
+        callback();
+      }
+    }
+  ]
+});
+
+// 添加登录状态
+const loginLoading = ref(false);
+const rootCaVisible = ref(false);
+
+// 提交表单
+const onSubmit = async ({ errors, values }: any) => {
+  if (errors) {
+    Message.error("请修正表单中的错误后重试");
+    return;
+  }
+
+  // 额外的安全检查
+  if (!values.username || !values.password) {
+    Message.error("请填写完整的登录信息");
+    return;
+  }
+
+  onLogin();
+};
+
+// 登录
+const onLogin = async () => {
+  if (loginLoading.value) return;
+
+  try {
+    loginLoading.value = true;
+
+    // 首先进行表单验证
+    const validateResult = await formRef.value?.validate();
+    if (validateResult) {
+      Message.error("请修正输入格式错误");
+      return;
+    }
+
+    // 账号与密码用与表单规则同一套校验：账号的规则和首次录入页写进 moox.toml 的一致
+    const formatError = validateUsernameInput(form.value.username) ?? validatePasswordInput(form.value.password);
+    if (formatError) {
+      Message.error(formatError);
+      return;
+    }
+
+    // 登录成功后会话在 HttpOnly Cookie 里，之后的请求由浏览器自动带上
+    await loginAPI({
+      username: form.value.username,
+      password: form.value.password
+    });
+
+    // 加载用户信息
+    await userStores.setAccount();
+
+    Message.success("登录成功");
+
+    // 会话过期被带到登录页时回到原页面，否则回首页
+    void router.replace(safeRedirect(route.query.redirect) || "/home");
+  } catch (error: unknown) {
+    console.error("登录失败:", error);
+    userStores.clearAccount();
+
+    const loginErrorMessage = errorMessage(error, "登录失败");
+    Message.error(loginErrorMessage);
+  } finally {
+    loginLoading.value = false;
+  }
+};
+</script>
+
+<style lang="scss" scoped>
+.login_form_box {
+  margin-top: 28px;
+}
+.ca-entry {
+  margin-bottom: 8px;
+  font-size: $font-size-body-1;
+  color: $color-text-3;
+  text-align: center;
+  .ca-link {
+    color: $color-primary;
+    cursor: pointer;
+  }
+}
+.register {
+  font-size: $font-size-body-1;
+  color: $color-text-3;
+  text-align: center;
+  cursor: pointer;
+}
+</style>

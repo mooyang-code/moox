@@ -1,0 +1,213 @@
+<template>
+  <div class="moox-page">
+    <div class="moox-inner">
+      <div class="page-head">
+        <h2>归档存储</h2>
+      </div>
+
+      <div v-if="!loaded && !error" class="muted">读取中…</div>
+      <div v-else-if="!loaded && error" class="is-bad">
+        无法读取归档服务：{{ error }}<template v-if="unavailableHint">。{{ unavailableHint }}</template> ·
+        <a-link @click="load">重试</a-link>
+      </div>
+      <template v-else-if="overview">
+        <div v-if="error" class="is-bad stale">
+          读取失败 · 上次成功 {{ lastOkAt ? formatInstant(lastOkAt, "UTC", "clock") : "—" }} ·
+          <a-link @click="load">重试</a-link>
+        </div>
+
+        <section class="block" aria-label="归档执行器">
+          <h3>执行器</h3>
+          <div v-if="!worker" class="is-warn">
+            还没有归档执行器登记。在因子机部署 archive-worker：<code
+              >moox-cli setup deploy --host &lt;主机&gt; --component archive-worker</code
+            >
+          </div>
+          <a-descriptions v-else :column="{ xs: 1, sm: 1, md: 2 }" size="small" bordered>
+            <a-descriptions-item label="状态">
+              <span v-if="worker.active" class="is-ok">在线</span>
+              <span v-else class="is-bad">离线</span>
+              <span v-if="worker.maintaining" class="is-warn"> · 维护中</span>
+            </a-descriptions-item>
+            <a-descriptions-item label="所在主机">
+              <span class="mono">{{ worker.host_id || "—" }}</span>
+            </a-descriptions-item>
+            <a-descriptions-item label="归档根目录">
+              <span class="mono">{{ worker.root_dir || "—" }}</span>
+            </a-descriptions-item>
+            <a-descriptions-item label="磁盘">
+              <template v-if="disk">
+                <span :title="disk.title">{{ disk.text }}</span>
+                <div v-if="disk.insufficient" class="is-bad">{{ disk.warning }}</div>
+              </template>
+              <template v-else>—</template>
+            </a-descriptions-item>
+            <a-descriptions-item label="暂存库">{{ formatBytes(toNum(worker.staging_bytes)) }}</a-descriptions-item>
+            <a-descriptions-item label="最近心跳">
+              {{ formatInstant(worker.last_heartbeat_at, "UTC") }}（{{ relativeTime(worker.last_heartbeat_at, nowMs) }}）
+            </a-descriptions-item>
+            <a-descriptions-item label="执行器 ID">
+              <span class="mono">{{ worker.worker_id || "—" }}</span>
+            </a-descriptions-item>
+            <a-descriptions-item label="版本">
+              <span class="mono">{{ worker.version || "—" }}</span>
+            </a-descriptions-item>
+          </a-descriptions>
+        </section>
+
+        <section class="block" aria-label="对象存储">
+          <h3>对象存储</h3>
+          <div v-if="!store?.endpoint" class="muted">
+            未配置外部对象存储：分区文件保存在执行器本机磁盘，可在页面直接做 SHA-256 校验下载；需要异机容灾时可接入 COS、R2 等 S3
+            兼容存储。
+          </div>
+          <a-descriptions v-else :column="{ xs: 1, sm: 1, md: 2 }" size="small" bordered>
+            <a-descriptions-item label="类型">外部 S3 兼容存储</a-descriptions-item>
+            <a-descriptions-item label="地址"
+              ><span class="mono">{{ store.endpoint }}</span></a-descriptions-item
+            >
+            <a-descriptions-item label="桶"
+              ><span class="mono">{{ store.bucket || "—" }}</span></a-descriptions-item
+            >
+            <a-descriptions-item label="前缀"
+              ><span class="mono">{{ store.prefix || "—" }}</span></a-descriptions-item
+            >
+            <a-descriptions-item label="存储类型">{{ storageClassText(store) }}</a-descriptions-item>
+            <a-descriptions-item label="探测">
+              <span v-if="!store.probe_error" class="is-ok">正常</span>
+              <template v-else>
+                <span class="is-bad">失败：{{ store.probe_error }}</span>
+                <div v-if="toInstantMs(store.unavailable_since) !== null" class="muted">
+                  自 {{ formatInstant(store.unavailable_since, "UTC") }} 起连不上
+                </div>
+              </template>
+            </a-descriptions-item>
+          </a-descriptions>
+        </section>
+
+        <section class="block" aria-label="目录对照表">
+          <h3>目录对照表</h3>
+          <div class="text">
+            分区文件在
+            <span class="mono">{{ rootDir }}/&lt;空间&gt;/&lt;用途&gt;/&lt;目录名&gt;/&lt;年&gt;/</span>
+            下，用途是 collect（采集结果）、factor（因子结果）或 data（其他）。根目录下的
+            <span class="mono">datasets.csv</span>
+            列出每个目录对应的数据集（列：space_id、purpose、dir_name、dataset_id、name、freq），每次写数据集说明后刷新；它只在执行器本机，不上传对象存储。
+          </div>
+        </section>
+      </template>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { getArchiveOverview, type GetArchiveOverviewRsp } from "@/api/archive";
+import { formatBytes } from "@/utils/bytes";
+import { usePolling } from "@/hooks/usePolling";
+import { useSpaceStore } from "@/store/modules/space";
+import { createLatestRequestGuard } from "@/utils/latest-request";
+import { formatInstant, relativeTime, toInstantMs } from "@/utils/time-zone";
+import { archiveUnavailableHint, diskStatus, storageClassText, toNum } from "../shared/archive-model";
+
+/**
+ * 数据归档 › 归档存储：归档放在哪（执行器所在主机、根目录、对象存储）、磁盘用量与目录对照表；所在主机与是否暂停领取都取 worker 心跳自报。
+ * 执行器与空间无关，时间按 UTC；概览接口要带空间请求头，所以等拿到空间再读，30 秒轮询。
+ */
+const spaceStore = useSpaceStore();
+const spaceId = computed(() => spaceStore.selectedSpaceId || "");
+
+const overview = ref<GetArchiveOverviewRsp | null>(null);
+const loaded = ref(false);
+const error = ref("");
+const lastOkAt = ref<number | null>(null);
+const nowMs = ref(Date.now());
+const gate = createLatestRequestGuard();
+
+async function load() {
+  if (!spaceId.value) return;
+  const token = gate.begin();
+  try {
+    const rsp = await getArchiveOverview();
+    if (!token.isLatest()) return;
+    overview.value = rsp;
+    loaded.value = true;
+    error.value = "";
+    lastOkAt.value = Date.now();
+  } catch (cause) {
+    if (!token.isLatest()) return;
+    error.value = cause instanceof Error && cause.message ? cause.message : "请稍后重试";
+  } finally {
+    if (token.isLatest()) nowMs.value = Date.now();
+  }
+}
+
+usePolling(load, 30_000, () => Boolean(spaceId.value));
+onMounted(() => void load());
+onBeforeUnmount(() => gate.invalidate());
+
+const worker = computed(() => overview.value?.worker);
+const store = computed(() => worker.value?.object_store);
+const disk = computed(() => diskStatus(worker.value));
+const rootDir = computed(() => worker.value?.root_dir || "<归档根目录>");
+const unavailableHint = computed(() => archiveUnavailableHint(error.value));
+</script>
+
+<style scoped>
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--moox-space-2);
+}
+
+.page-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.block {
+  margin-bottom: var(--moox-space-4);
+}
+
+h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.text {
+  max-width: 880px;
+  line-height: 24px;
+}
+
+.stale {
+  margin-bottom: var(--moox-space-2);
+}
+
+.muted {
+  color: var(--color-text-3);
+}
+
+.mono,
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+code {
+  font-size: 12px;
+}
+
+.is-ok {
+  color: rgb(var(--green-6));
+}
+
+.is-warn {
+  color: rgb(var(--orange-6));
+}
+
+.is-bad {
+  color: rgb(var(--red-6));
+}
+</style>

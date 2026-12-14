@@ -1,0 +1,252 @@
+<template>
+  <a-form layout="vertical">
+    <a-form-item v-if="form.instance_id" label="回放对象">
+      <a-alert type="info" class="instance-alert"
+        >按实例 <span class="mono">{{ form.instance_id }}</span>
+        当前会话（停用时为最近一次会话）固化的 DSL 版本回放；重新启用实例会按定义的当前版本重新解析。
+        <template #action
+          ><a-button size="mini" type="text" @click="form.instance_id = ''">改为选择定义</a-button></template
+        ></a-alert
+      >
+    </a-form-item>
+    <template v-else>
+      <a-form-item label="回放对象">
+        <a-radio-group v-model="form.source" type="button" size="small">
+          <a-radio value="definition">已保存的定义</a-radio>
+          <a-radio value="dsl">DSL 文本（草稿）</a-radio>
+        </a-radio-group>
+      </a-form-item>
+      <a-form-item v-if="form.source === 'definition'" label="策略定义" required>
+        <a-select v-model="form.strategy_id" allow-search placeholder="选择定义">
+          <a-option v-for="item in strategies" :key="item.strategy_id" :value="item.strategy_id"
+            >{{ item.name }}（{{ item.strategy_id }}）</a-option
+          >
+        </a-select>
+      </a-form-item>
+      <a-form-item v-else label="DSL 文本" required>
+        <a-textarea
+          v-model="form.dsl_yaml"
+          aria-label="回放用的 DSL 文本"
+          :auto-size="{ minRows: 6, maxRows: 16 }"
+          placeholder="粘贴未保存的策略 DSL，直接回放"
+        />
+      </a-form-item>
+    </template>
+    <a-form-item v-if="form.instance_id" label="计算任务">
+      <span class="mono">{{ tasksText(form.tasks) || "读取实例关联的计算任务" }}</span>
+      <span class="muted task-note">（按实例关联的任务，不能更改）</span>
+    </a-form-item>
+    <template v-else>
+      <a-alert v-if="requirementError" type="error" show-icon class="pool-alert"
+        >读取策略要绑定的计算任务失败：{{ requirementError }}<a-link @click="reloadRequirement">重试</a-link></a-alert
+      >
+      <a-alert v-if="pool?.problems.length" type="warning" show-icon class="pool-alert"
+        ><div v-for="item in pool.problems" :key="item">{{ item }}</div></a-alert
+      >
+      <a-form-item v-if="!requirementError && !declared" label="任务所属的市场" required>
+        <a-radio-group v-model="form.single_market" type="button" size="small">
+          <a-radio v-for="item in MARKET_ORDER" :key="item" :value="item">{{ marketLabel(item) }}</a-radio>
+        </a-radio-group>
+        <template #extra>策略没有写 market，只读一个计算任务：先选任务的数据所属的市场（要与任务源数据集的市场一致）。</template>
+      </a-form-item>
+      <a-form-item v-for="market in markets" :key="market" :label="`${taskLabel(market)}计算任务`" required>
+        <a-select
+          v-model="form.tasks[market]"
+          allow-search
+          :loading="tasksLoading"
+          :placeholder="`选择${marketLabel(market)}计算任务`"
+        >
+          <a-option v-for="task in taskChoices(market)" :key="task.task_id" :value="task.task_id"
+            >{{ task.name || task.task_id }}（{{ task.task_id }} ·
+            {{ task.frequency ? formatBar(task.frequency) : "无周期" }}）</a-option
+          >
+        </a-select>
+        <template v-if="market === markets[0]" #extra
+          ><template v-if="pool">策略池按成员所需市场的并集读任务。</template
+          ><template v-if="mainMarkets.length > 1">现货、永续各选一个，两个任务的周期、日历和用到的列要一致。</template></template
+        >
+      </a-form-item>
+    </template>
+    <a-form-item label="因子数据来源">
+      <a-radio-group v-model="form.input" type="button" size="small">
+        <a-radio value="view" :disabled="tuned">结果 View</a-radio>
+        <a-radio value="compute" :disabled="pooled">因子现算</a-radio>
+      </a-radio-group>
+      <template #extra>{{ inputHint }}</template>
+    </a-form-item>
+    <a-form-item label="区间" required>
+      <!-- 表单项内容区是横向 flex：包一层纵向容器，选择器与说明上下排列。 -->
+      <div class="range-block">
+        <ZonedRangePicker
+          v-model="form.range"
+          :zone="zone"
+          :show-time="!dateOnly"
+          :quick-ranges="quickRanges"
+          style="width: 100%"
+        />
+        <div class="muted range-hint">
+          {{
+            dateOnly ? "日线任务按日期回放：起止两天都含在内。" : "含开始时刻、不含结束时刻。A 股日线任务按日期回放（只选日期）。"
+          }}
+        </div>
+        <div v-if="driftHint" class="muted range-hint">{{ driftHint }}</div>
+      </div>
+    </a-form-item>
+    <a-form-item :label="usesSwap ? '现货单边手续费（bps）' : '单边手续费（bps）'">
+      <a-input-number v-model="form.spot_fee_bps" :min="0" :max="1000" :step="1" />
+    </a-form-item>
+    <a-form-item v-if="usesSwap" label="永续单边手续费（bps）">
+      <a-input-number v-model="form.swap_fee_bps" :min="0" :max="1000" :step="1" />
+      <template #extra
+        >模拟曲线未计强平；永续按收盘价逐期结算盈亏，{{
+          pooled ? "资金费按池 DSL 的 fees.funding_column 结算。" : "资金费要在下面写资金费列才计入。"
+        }}</template
+      >
+    </a-form-item>
+    <a-form-item label="滑点（bps）">
+      <a-input-number v-model="form.slippage_bps" :min="0" :max="200" :step="1" />
+      <template #extra>成交价在收盘价上按方向加减这个比例：买入上浮、卖出下浮；0 表示按收盘价成交。</template>
+    </a-form-item>
+    <a-form-item v-if="usesSwap && !pooled" label="资金费列（可选）">
+      <a-input v-model="form.funding_column" placeholder="funding_rate" allow-clear />
+      <template #extra>写了就按这一列（本根累计的资金费率）给永续持仓结算资金费：上一根收盘调仓之前的持仓乘本根费率。</template>
+    </a-form-item>
+  </a-form>
+</template>
+
+<script setup lang="ts">
+import { computed, watch } from "vue";
+import { formatBar } from "@/utils/frequency";
+import type { Strategy } from "@/api/strategy/types";
+import type { FactorTask } from "@/api/factor/types";
+import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
+import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { recentRange } from "@/views/strategy/replay/model";
+import {
+  type ReplayFormState,
+  replayDateOnly,
+  replayDeclared,
+  replayDriftHint,
+  replayIsPool,
+  replayMarkets,
+  replayMainMarkets,
+  replayPool,
+  replayTuned,
+  wholeDays
+} from "@/views/strategy/replay/replay-form-model";
+import { MARKET_ORDER, marketLabel, tasksText } from "@/views/strategy/market-mode";
+import { useTaskRequirement } from "@/views/strategy/use-task-requirement";
+
+// 表单状态由页面持有（提交与预填都在页面里），这里直接编辑同一个响应式对象。
+const form = defineModel<ReplayFormState>({ required: true });
+const props = defineProps<{ strategies: Strategy[]; tasks: FactorTask[]; tasksLoading: boolean }>();
+// 区间按当前空间登记的时区选择
+const zone = useDisplayZone();
+
+// 要读哪些市场的任务由后端按定义或 DSL 草稿推出（策略池取成员市场的并集）；没写 market 时只读一个，市场由用户选。
+// 从实例发起时任务已预填。
+const {
+  requirement,
+  error: requirementError,
+  reload: reloadRequirement
+} = useTaskRequirement(
+  computed(() =>
+    form.value.instance_id
+      ? { strategyId: form.value.instance_strategy_id }
+      : form.value.source === "dsl"
+        ? { dsl: form.value.dsl_yaml }
+        : { strategyId: form.value.strategy_id }
+  )
+);
+watch(
+  requirement,
+  next => {
+    form.value.requirement = next;
+  },
+  { immediate: true }
+);
+watch(
+  requirementError,
+  next => {
+    form.value.requirement_error = next;
+  },
+  { immediate: true }
+);
+const pool = computed(() => replayPool(form.value));
+// 资金费列与说明看回放对象是不是策略池（读后端 requirement.pool）：池的资金费写在池 DSL 里。
+const pooled = computed(() => replayIsPool(form.value));
+const declared = computed(() => replayDeclared(form.value));
+const driftHint = computed(() => replayDriftHint(form.value));
+const markets = computed(() => replayMarkets(form.value));
+// 声明了 factor_params 的策略只能用因子现算（可变成员的参数随策略逐期变化）：选中这种策略时自动切过去；策略池只能读结果 View。
+const tuned = computed(() => replayTuned(form.value));
+watch(
+  [tuned, pooled],
+  ([isTuned, isPool]) => {
+    if (isTuned) form.value.input = "compute";
+    else if (isPool) form.value.input = "view";
+  },
+  { immediate: true }
+);
+const inputHint = computed(() => {
+  if (tuned.value) return "策略声明了 factor_params：因子按回放中逐期求出的参数现算，只能用因子现算。";
+  if (form.value.input === "compute")
+    return "经主机网关调因子引擎，按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制；附加来源仍读 View。不支持策略池与股票。";
+  return "读计算任务的结果 View：区间受 View 保留的根数限制。";
+});
+// 永续手续费只在主帧读永续时用到
+const mainMarkets = computed(() => replayMainMarkets(form.value));
+const usesSwap = computed(() => mainMarkets.value.includes("swap"));
+function taskLabel(market: string) {
+  return marketLabel(market);
+}
+
+/** 一个市场可选的任务：已被别的市场选走的不再出现。 */
+function taskChoices(market: string) {
+  const taken = new Set(markets.value.filter(item => item !== market).map(item => form.value.tasks[item]));
+  return props.tasks.filter(task => !taken.has(task.task_id));
+}
+
+// 选的任务都是日线时只选日期（按空间时区的整天）
+const dateOnly = computed(() => replayDateOnly(form.value, props.tasks));
+// 换成日线任务时，把已有的区间（默认的整点区间，或先按分钟选好的）吸附成显示的那几个整天
+watch(
+  [dateOnly, () => form.value.range, zone],
+  () => {
+    const range = form.value.range;
+    if (!dateOnly.value || !range) return;
+    const snapped = wholeDays(range, zone.value);
+    if (snapped[0] !== range[0] || snapped[1] !== range[1]) form.value.range = snapped;
+  },
+  { immediate: true }
+);
+const quickRanges = [1, 7, 30].map(days => ({ label: `近 ${days} 天`, range: () => recentRange(days) }));
+</script>
+
+<style scoped>
+.instance-alert {
+  width: 100%;
+}
+.pool-alert {
+  margin-bottom: 12px;
+}
+.range-block {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+.range-hint {
+  font-size: 12px;
+}
+.muted {
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+.task-note {
+  margin-left: 6px;
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+</style>
