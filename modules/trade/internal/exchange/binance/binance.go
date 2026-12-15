@@ -38,28 +38,30 @@ const (
 // 编译期确认币安适配器（普通账户与统一账户）实现了会话按类型断言使用的各个可选能力：
 // 签名一旦漂移就编译失败，不会在运行时悄悄退化成“不支持”。
 var (
-	_ execution.ExecutionAdapter      = (*Adapter)(nil)
-	_ execution.ExchangeIdentity      = (*Adapter)(nil)
-	_ execution.SymbolConfigurer      = (*Adapter)(nil)
-	_ execution.AccountEventSource    = (*Adapter)(nil)
-	_ execution.LedgerSource          = (*Adapter)(nil)
-	_ execution.CapabilityProbe       = (*Adapter)(nil)
-	_ execution.WalletTransferer      = (*Adapter)(nil)
-	_ execution.FeeDiscountConfigurer = (*Adapter)(nil)
-	_ execution.DustConverter         = (*Adapter)(nil)
-	_ execution.FundingRateSource     = (*Adapter)(nil)
-	_ exchange.RateStatusSource       = (*Adapter)(nil)
+	_ execution.ExecutionAdapter              = (*Adapter)(nil)
+	_ execution.ExchangeIdentity              = (*Adapter)(nil)
+	_ execution.SymbolConfigurer              = (*Adapter)(nil)
+	_ execution.AccountEventSource            = (*Adapter)(nil)
+	_ execution.LedgerSource                  = (*Adapter)(nil)
+	_ execution.CapabilityProbe               = (*Adapter)(nil)
+	_ execution.WalletTransferer              = (*Adapter)(nil)
+	_ execution.FeeDiscountConfigurer         = (*Adapter)(nil)
+	_ execution.DustConverter                 = (*Adapter)(nil)
+	_ execution.FundingRateSource             = (*Adapter)(nil)
+	_ execution.PartialInstrumentMarketSource = (*Adapter)(nil)
+	_ exchange.RateStatusSource               = (*Adapter)(nil)
 
-	_ execution.ExecutionAdapter      = (*PortfolioMargin)(nil)
-	_ execution.ExchangeIdentity      = (*PortfolioMargin)(nil)
-	_ execution.SymbolConfigurer      = (*PortfolioMargin)(nil)
-	_ execution.AccountEventSource    = (*PortfolioMargin)(nil)
-	_ execution.LedgerSource          = (*PortfolioMargin)(nil)
-	_ execution.ScopedOpenOrderSource = (*PortfolioMargin)(nil)
-	_ execution.CapabilityProbe       = (*PortfolioMargin)(nil)
-	_ execution.FeeDiscountConfigurer = (*PortfolioMargin)(nil)
-	_ execution.DustConverter         = (*PortfolioMargin)(nil)
-	_ exchange.RateStatusSource       = (*PortfolioMargin)(nil)
+	_ execution.ExecutionAdapter              = (*PortfolioMargin)(nil)
+	_ execution.ExchangeIdentity              = (*PortfolioMargin)(nil)
+	_ execution.SymbolConfigurer              = (*PortfolioMargin)(nil)
+	_ execution.AccountEventSource            = (*PortfolioMargin)(nil)
+	_ execution.LedgerSource                  = (*PortfolioMargin)(nil)
+	_ execution.ScopedOpenOrderSource         = (*PortfolioMargin)(nil)
+	_ execution.CapabilityProbe               = (*PortfolioMargin)(nil)
+	_ execution.FeeDiscountConfigurer         = (*PortfolioMargin)(nil)
+	_ execution.DustConverter                 = (*PortfolioMargin)(nil)
+	_ execution.PartialInstrumentMarketSource = (*PortfolioMargin)(nil)
+	_ exchange.RateStatusSource               = (*PortfolioMargin)(nil)
 )
 
 type Adapter struct {
@@ -307,6 +309,12 @@ type exchangeInfo struct {
 			AskMultiplierDown string `json:"askMultiplierDown"`
 		} `json:"filters"`
 	} `json:"symbols"`
+}
+
+// IsPartialInstrumentMarket 报告币安统一账户的现货标的列表按 isMarginTradingAllowed 过滤、仅返回子集，
+// 会话持久化时不得据此把共享标的表里的非杠杆现货标成已下架。
+func (a *Adapter) IsPartialInstrumentMarket(market exchange.MarketType) bool {
+	return a.papi != nil && market == exchange.MarketTypeSpot
 }
 
 func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, error) {

@@ -206,3 +206,16 @@ func TestManagedSwapPositionsSkipsZeroAndArbitrageBase(t *testing.T) {
 		t.Fatalf("positions[1] = %+v", positions[1])
 	}
 }
+
+func TestSuspendedSpotExcludesDelistedStatus(t *testing.T) {
+	index := Index([]store.InstrumentRecord{
+		{InstrumentID: "HALT-USDT-SPOT", MarketType: "spot", ExchangeSymbol: "HALTUSDT", BaseAsset: "HALT", QuoteAsset: "USDT", SettlementAsset: "USDT", Status: "BREAK"},
+		{InstrumentID: "DEAD-USDT-SPOT", MarketType: "spot", ExchangeSymbol: "DEADUSDT", BaseAsset: "DEAD", QuoteAsset: "USDT", SettlementAsset: "USDT", Status: "DELISTED"},
+	}, "USDT")
+	if _, ok := index.SuspendedSpot("HALT"); !ok {
+		t.Fatal("BREAK 应被识别为暂不可交易（suspended）")
+	}
+	if _, ok := index.SuspendedSpot("DEAD"); ok {
+		t.Fatal("已确认下架（DELISTED）不得被识别为暂不可交易")
+	}
+}

@@ -154,41 +154,89 @@ func (r *WeightResolver) Resolve(ctx context.Context, request *eventpb.LogicalAc
 	evidence := make([]ReferencePriceEvidence, 0, len(orderedWeights))
 	quantities := make([]store.InstrumentQuantity, 0, len(orderedWeights))
 	quotes := make(map[string]resolvedQuote, len(orderedWeights))
-	// 先定每个标的由哪个成员报价，再按账户批量预取（A 股腾讯快照一次 60 只），之后逐个取价命中缓存。
+	candidates := make(map[string][]resolvedQuote, len(orderedWeights))
+	// 一次性读取组合内成员账户快照与全部就绪状态，避免多标的循环内重复读库及并发就绪变化导致的判定不一致。
+	readyMembers, scopes, allEnabledReady, err := r.loadReadyMembers(ctx, members)
+	if err != nil {
+		return WeightConversion{}, err
+	}
+	// 先按优先级列出每个标的全部就绪候选成员，对首选成员按账户批量预取（A 股腾讯快照一次 60 只），
+	// 之后逐个取价；若首选成员报标的不存在（如 OKX 51001、币安 -1121），立即将该成员陈旧标的表置为 DELISTED 并回退下一个成员。
 	for _, weight := range orderedWeights {
 		if weight.Hold {
 			continue
 		}
-		instrument, tradingAccountID, err := r.instrumentForMembers(ctx, spaceID, members, weight.InstrumentID)
+		list, err := r.instrumentsForReadyMembers(ctx, spaceID, readyMembers, scopes, weight.InstrumentID)
 		if err != nil {
 			return WeightConversion{}, err
 		}
-		quotes[weight.InstrumentID] = resolvedQuote{instrument: instrument, tradingAccountID: tradingAccountID}
+		candidates[weight.InstrumentID] = list
 	}
 	if prefetcher, ok := r.Prices.(QuotePrefetchSource); ok {
 		byAccount := make(map[string][]exchange.SymbolKey)
-		for _, resolved := range quotes {
-			byAccount[resolved.tradingAccountID] = append(byAccount[resolved.tradingAccountID],
-				exchange.NewSymbolKey(resolved.instrument.MarketType, resolved.instrument.ExchangeSymbol))
+		for _, list := range candidates {
+			primary := list[0]
+			byAccount[primary.tradingAccountID] = append(byAccount[primary.tradingAccountID],
+				exchange.NewSymbolKey(primary.instrument.MarketType, primary.instrument.ExchangeSymbol))
 		}
 		for tradingAccountID, keys := range byAccount {
 			prefetcher.PrefetchQuotes(ctx, tradingAccountID, keys)
 		}
 	}
-	for _, weight := range orderedWeights {
-		if weight.Hold {
+	var blockedSet store.BlockedSet
+	blockedLoaded := false
+	for i := range orderedWeights {
+		if orderedWeights[i].Hold {
 			continue
 		}
-		resolved := quotes[weight.InstrumentID]
-		quote, err := r.Prices.LatestPrice(ctx, resolved.tradingAccountID, exchange.NewSymbolKey(resolved.instrument.MarketType, resolved.instrument.ExchangeSymbol))
-		if err != nil {
-			return WeightConversion{}, err
+		instrumentID := orderedWeights[i].InstrumentID
+		list := candidates[instrumentID]
+		var (
+			quoted          bool
+			lastNotFoundErr error
+		)
+		for _, cand := range list {
+			quote, err := r.Prices.LatestPrice(ctx, cand.tradingAccountID, exchange.NewSymbolKey(cand.instrument.MarketType, cand.instrument.ExchangeSymbol))
+			if err != nil {
+				if exchange.IsInstrumentNotFound(err) {
+					retireGoneInstrument(ctx, r.Store, cand.instrument, r.now(), "目标换算")
+					lastNotFoundErr = err
+					continue
+				}
+				return WeightConversion{}, err
+			}
+			if quote.Price.Cmp(shared.Zero()) <= 0 || quote.UpdatedAt.IsZero() || !r.priceFresh(cand.instrument.Exchange, quote.UpdatedAt) {
+				return WeightConversion{}, fmt.Errorf("target weight resolver: invalid reference price for %s", instrumentID)
+			}
+			cand.quote = quote
+			quotes[instrumentID] = cand
+			quoted = true
+			break
 		}
-		if quote.Price.Cmp(shared.Zero()) <= 0 || quote.UpdatedAt.IsZero() || !r.priceFresh(resolved.instrument.Exchange, quote.UpdatedAt) {
-			return WeightConversion{}, fmt.Errorf("target weight resolver: invalid reference price for %s", weight.InstrumentID)
+		if quoted {
+			continue
 		}
-		resolved.quote = quote
-		quotes[weight.InstrumentID] = resolved
+		// 全部候选成员均确认标的不存在：所有启用成员均已就绪且该标的命中下架名单时，按保持跳过（与入口 checkTargetInstruments 口径一致），
+		// 否则返回原错误交给消费者重投（未就绪成员待就绪，或下一轮由 checkTargetInstruments 按不受支持终止）。
+		if allEnabledReady {
+			if !blockedLoaded {
+				loaded, err := r.Store.LoadBlockedSet(ctx)
+				if err != nil {
+					return WeightConversion{}, err
+				}
+				blockedSet, blockedLoaded = loaded, true
+			}
+			if candidatesInBlockedSet(blockedSet, list) {
+				orderedWeights[i].Hold = true
+				log.WarnContextf(ctx, "目标换算跳过已下架标的：logical=%s instrument=%s（所有就绪成员均返回标的不存在且在下架名单中），按保持处理",
+					request.GetLogicalAccountId(), instrumentID)
+				continue
+			}
+		}
+		return WeightConversion{}, lastNotFoundErr
+	}
+	if allHold(orderedWeights) {
+		return heldConversion(requestHash, signalTime, weightsJSON, orderedWeights), nil
 	}
 	unmanaged, err := r.unmanagedTargetValue(ctx, spaceID, members, quotes)
 	if err != nil {
@@ -244,6 +292,7 @@ func (r *WeightResolver) Resolve(ctx context.Context, request *eventpb.LogicalAc
 }
 
 type resolvedQuote struct {
+	account          store.TradingAccountRecord
 	instrument       store.InstrumentRecord
 	tradingAccountID string
 	quote            Quote
@@ -434,23 +483,60 @@ func validateWeightRisk(weights []orderedWeight) error {
 	return nil
 }
 
-func (r *WeightResolver) instrumentForMembers(ctx context.Context, spaceID string, members []store.LogicalAccountMemberRecord, instrumentID string) (store.InstrumentRecord, string, error) {
-	// 读库出错的成员和不支持该标的的成员一样跳过（行为不变），只是都没找到时消息要区分，不能把读库错误说成“不支持”。
-	var readErr error
+func (r *WeightResolver) loadReadyMembers(
+	ctx context.Context,
+	members []store.LogicalAccountMemberRecord,
+) ([]store.TradingAccountRecord, []string, bool, error) {
 	// scopes 是就绪成员所在场所的标的范围说明（港股模拟盘只收录恒生指数成分里取得到每手股数的标的），都没找到时写进原因。
 	var scopes []string
+	ready := make([]store.TradingAccountRecord, 0, len(members))
+	enabledCount := 0
 	for _, member := range members {
 		account, accountErr := r.Store.GetTradingAccountByID(ctx, member.TradingAccountID)
 		if accountErr != nil {
-			return store.InstrumentRecord{}, "", accountErr
+			return nil, nil, false, accountErr
 		}
-		if account.Status != string(exchange.AccountStatusEnabled) || !account.Ready {
+		if account.Status != string(exchange.AccountStatusEnabled) {
+			continue
+		}
+		enabledCount++
+		if !account.Ready {
 			continue
 		}
 		if scope := execution.InstrumentScope(r.Exchanges, account.Exchange); scope != "" && !slices.Contains(scopes, scope) {
 			scopes = append(scopes, scope)
 		}
-		instrument, err := r.Store.GetInstrumentByIDForAccount(ctx, spaceID, member.TradingAccountID, instrumentID)
+		ready = append(ready, account)
+	}
+	return ready, scopes, enabledCount > 0 && len(ready) == enabledCount, nil
+}
+
+func (r *WeightResolver) instrumentsForMembers(
+	ctx context.Context,
+	spaceID string,
+	members []store.LogicalAccountMemberRecord,
+	instrumentID string,
+) ([]resolvedQuote, bool, error) {
+	ready, scopes, allEnabledReady, err := r.loadReadyMembers(ctx, members)
+	if err != nil {
+		return nil, false, err
+	}
+	candidates, err := r.instrumentsForReadyMembers(ctx, spaceID, ready, scopes, instrumentID)
+	return candidates, allEnabledReady, err
+}
+
+func (r *WeightResolver) instrumentsForReadyMembers(
+	ctx context.Context,
+	spaceID string,
+	ready []store.TradingAccountRecord,
+	scopes []string,
+	instrumentID string,
+) ([]resolvedQuote, error) {
+	// 读库出错的成员和不支持该标的的成员一样跳过（行为不变），只是都没找到时消息要区分，不能把读库错误说成“不支持”。
+	var readErr error
+	var candidates []resolvedQuote
+	for _, account := range ready {
+		instrument, err := r.Store.GetInstrumentByIDForAccount(ctx, spaceID, account.TradingAccountID, instrumentID)
 		if err == nil {
 			if !exchange.StatusTradable(instrument.Status) {
 				continue
@@ -458,19 +544,52 @@ func (r *WeightResolver) instrumentForMembers(ctx context.Context, spaceID strin
 			if instrument.SettlementAsset != "" && instrument.SettlementAsset != account.SettlementAsset {
 				continue
 			}
-			return instrument, member.TradingAccountID, nil
+			candidates = append(candidates, resolvedQuote{
+				account:          account,
+				instrument:       instrument,
+				tradingAccountID: account.TradingAccountID,
+			})
+			continue
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			readErr = err
 		}
 	}
+	if len(candidates) > 0 {
+		return candidates, nil
+	}
 	if readErr != nil {
-		return store.InstrumentRecord{}, "", fmt.Errorf("读取标的失败：%s：%w", instrumentID, readErr)
+		return nil, fmt.Errorf("读取标的失败：%s：%w", instrumentID, readErr)
 	}
 	if len(scopes) > 0 {
-		return store.InstrumentRecord{}, "", fmt.Errorf("没有就绪的组合成员支持标的 %s（%s）", instrumentID, strings.Join(scopes, "；"))
+		return nil, fmt.Errorf("没有就绪的组合成员支持标的 %s（%s）", instrumentID, strings.Join(scopes, "；"))
 	}
-	return store.InstrumentRecord{}, "", fmt.Errorf("没有就绪的组合成员支持标的 %s", instrumentID)
+	return nil, fmt.Errorf("没有就绪的组合成员支持标的 %s", instrumentID)
+}
+
+// retireGoneInstrument 在取价收到交易所明确“标的不存在”（币安 -1121、OKX 51001）时，立即收敛标的表为 DELISTED。
+func retireGoneInstrument(ctx context.Context, tradeStore *store.Store, instrument store.InstrumentRecord, now time.Time, caller string) {
+	marked, err := tradeStore.MarkInstrumentDelisted(
+		ctx, instrument.Exchange, instrument.Environment, instrument.MarketType, instrument.ExchangeSymbol, now.UnixMilli(),
+	)
+	if err != nil {
+		log.WarnContextf(ctx, "%s标记已下架标的失败：exchange=%s environment=%s market=%s symbol=%s err=%v",
+			caller, instrument.Exchange, instrument.Environment, instrument.MarketType, instrument.ExchangeSymbol, err)
+		return
+	}
+	if marked {
+		log.WarnContextf(ctx, "%s取价确认标的已下架，标的表已更新为 DELISTED：exchange=%s environment=%s market=%s symbol=%s",
+			caller, instrument.Exchange, instrument.Environment, instrument.MarketType, instrument.ExchangeSymbol)
+	}
+}
+
+func candidatesInBlockedSet(blocked store.BlockedSet, candidates []resolvedQuote) bool {
+	for _, cand := range candidates {
+		if blocked.ContainsInstrument(cand.account, cand.instrument) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *WeightResolver) now() time.Time {

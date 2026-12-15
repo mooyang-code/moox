@@ -252,3 +252,31 @@ func TestResolveLogicalAccountEquityKeepsQuoteNotCachedInChain(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, exchange.ErrQuoteNotCached, "err = %v", err)
 }
+
+// 标的表已确认下架（DELISTED）且不在下架名单中：无论有没有历史成交价，都按 ValuationInstrumentGone 降级归零，
+// 既不会因为没有成交记录而让整个账户/组合估值永久报错，也不会拿过时历史成交价虚高净值。
+func TestSampleAccountTreatsDelistedInstrumentStatusAsGone(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		withFill bool
+	}{
+		{name: "无历史成交记录不报错且归零", withFill: false},
+		{name: "有历史成交记录不虚高且归零", withFill: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tradeStore := seedDelistingAccount(t, exchange.StatusDelisted)
+			if tc.withFill {
+				haltFill(t, tradeStore)
+			}
+			adapter := &delistingPriceAdapter{at: time.UnixMilli(sourceMillisDegraded + 1)}
+			service := &Service{
+				Store: tradeStore, Adapters: equityTestAdapters{adapter: adapter},
+				Now: func() time.Time { return time.UnixMilli(sourceMillisDegraded + 2) },
+			}
+			require.NoError(t, service.SampleAccount(context.Background(), "account-1"))
+			// USDT 500 + BTC 0.01*50000 (500) + DEAD 3*2 (6) + HALT 4*0 (0) = 1006
+			require.Equal(t, "1006", latestEquity(t, tradeStore))
+			require.NotContains(t, adapter.seen, "HALTUSDT", "DELISTED 标的不再向交易所发报价请求")
+		})
+	}
+}

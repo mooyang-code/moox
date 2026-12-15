@@ -247,3 +247,34 @@ func TestMultiMarketDropsPartialEquity(t *testing.T) {
 	require.Len(t, snapshot.Balances, 2, "余额照常合并")
 	require.Empty(t, store.SnapshotFromExchange(snapshot).Equity)
 }
+
+type partialMarketDataStub struct {
+	marketStub
+	partial exchange.MarketType
+}
+
+func (s *partialMarketDataStub) IsPartialInstrumentMarket(market exchange.MarketType) bool {
+	return market == s.partial
+}
+
+func TestMultiMarketForwardsPartialInstrumentMarket(t *testing.T) {
+	spot := &partialMarketDataStub{marketStub: marketStub{market: exchange.MarketTypeSpot}, partial: exchange.MarketTypeSpot}
+	swap := &partialMarketDataStub{marketStub: marketStub{market: exchange.MarketTypeSwap}, partial: exchange.MarketTypeSpot}
+	router, err := NewMultiMarket(exchange.ExchangeBinance,
+		[]exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+		map[exchange.MarketType]ExecutionAdapter{exchange.MarketTypeSpot: spot, exchange.MarketTypeSwap: swap},
+	)
+	require.NoError(t, err)
+	require.True(t, IsPartialInstrumentMarket(router, exchange.MarketTypeSpot))
+	require.False(t, IsPartialInstrumentMarket(router, exchange.MarketTypeSwap))
+	require.False(t, IsPartialInstrumentMarket(router, exchange.MarketTypeEquity))
+
+	data, err := NewMultiMarketData(exchange.ExchangeBinance,
+		[]exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+		map[exchange.MarketType]PublicMarketData{exchange.MarketTypeSpot: spot, exchange.MarketTypeSwap: swap},
+	)
+	require.NoError(t, err)
+	require.True(t, IsPartialInstrumentMarket(data, exchange.MarketTypeSpot))
+	require.False(t, IsPartialInstrumentMarket(data, exchange.MarketTypeSwap))
+	require.False(t, IsPartialInstrumentMarket(data, exchange.MarketTypeEquity))
+}

@@ -159,6 +159,106 @@ const execUpsertInstrument = `INSERT INTO t_trade_instruments (
 			c_exchange_updated_at = excluded.c_exchange_updated_at,
 			c_mtime = ` + sqlUnixMilliNow
 
+// RetireMissingInstruments 将同一场所（exchange, environment, marketType）下仍标为可交易、但不在本次全量列表
+// presentSymbols 中的标的置为 DELISTED；保留标的行本身不删除，供历史订单、持仓估值与下架名单匹配继续引用。
+// presentSymbols 为空时不做任何变更，防止接口异常返回空列表误杀整张市场标的表。
+func (tx *Tx) RetireMissingInstruments(
+	exchangeName, environment, marketType string,
+	presentSymbols map[string]struct{},
+	updatedAt int64,
+) ([]string, error) {
+	if environment == "" {
+		environment = "PRODUCTION"
+	}
+	if exchangeName == "" || marketType == "" {
+		return nil, fmt.Errorf("%w: incomplete instrument scope", ErrInvalidRecord)
+	}
+	if len(presentSymbols) == 0 {
+		return nil, nil
+	}
+	tradableStatuses := exchange.TradableStatuses()
+	var tradable []string
+	if err := tx.db.Table("t_trade_instruments").
+		Where("c_exchange = ? AND c_environment = ? AND c_market_type = ? AND c_status IN ?",
+			exchangeName, environment, marketType, tradableStatuses).
+		Order("c_exchange_symbol").
+		Pluck("c_exchange_symbol", &tradable).Error; err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, symbol := range tradable {
+		if _, ok := presentSymbols[symbol]; !ok {
+			missing = append(missing, symbol)
+		}
+	}
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	tx.instrumentsWritten = true
+	if tx.store != nil {
+		tx.store.instrumentSets.Invalidate()
+	}
+	updates := map[string]any{
+		"c_status": exchange.StatusDelisted,
+		"c_mtime":  gorm.Expr(sqlUnixMilliNow),
+	}
+	if updatedAt > 0 {
+		updates["c_exchange_updated_at"] = updatedAt
+	}
+	const chunkSize = 200
+	for start := 0; start < len(missing); start += chunkSize {
+		end := min(start+chunkSize, len(missing))
+		if err := writeError(tx.db.Table("t_trade_instruments").
+			Where("c_exchange = ? AND c_environment = ? AND c_market_type = ? AND c_exchange_symbol IN ? AND c_status IN ?",
+				exchangeName, environment, marketType, missing[start:end], tradableStatuses).
+			Updates(updates).Error); err != nil {
+			return nil, err
+		}
+	}
+	return missing, nil
+}
+
+// MarkInstrumentDelisted 在交易所接口明确返回“标的不存在”（如币安 -1121、OKX 51001）时，立即将该标的从可交易状态
+// 更新为 DELISTED 并失效标的缓存，不等下一次定时全量刷新；保留标的行本身不删除。
+func (s *Store) MarkInstrumentDelisted(
+	ctx context.Context,
+	exchangeName, environment, marketType, exchangeSymbol string,
+	updatedAt int64,
+) (bool, error) {
+	if environment == "" {
+		environment = "PRODUCTION"
+	}
+	if exchangeName == "" || marketType == "" || exchangeSymbol == "" {
+		return false, fmt.Errorf("%w: incomplete instrument identity", ErrInvalidRecord)
+	}
+	var updated bool
+	err := s.Transaction(ctx, func(tx *Tx) error {
+		updates := map[string]any{
+			"c_status": exchange.StatusDelisted,
+			"c_mtime":  gorm.Expr(sqlUnixMilliNow),
+		}
+		if updatedAt > 0 {
+			updates["c_exchange_updated_at"] = updatedAt
+		}
+		result := tx.db.Table("t_trade_instruments").
+			Where("c_exchange = ? AND c_environment = ? AND c_market_type = ? AND c_exchange_symbol = ? AND c_status IN ?",
+				exchangeName, environment, marketType, exchangeSymbol, exchange.TradableStatuses()).
+			Updates(updates)
+		if result.Error != nil {
+			return writeError(result.Error)
+		}
+		if result.RowsAffected > 0 {
+			updated = true
+			tx.instrumentsWritten = true
+			if tx.store != nil {
+				tx.store.instrumentSets.Invalidate()
+			}
+		}
+		return nil
+	})
+	return updated, err
+}
+
 func (s *Store) GetInstrument(
 	ctx context.Context,
 	exchange string,

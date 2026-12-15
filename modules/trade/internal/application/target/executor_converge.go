@@ -610,7 +610,7 @@ func (e *Executor) runStages(
 			if placement.tooSmall && laneFinished(desired[instrumentID], members, instrumentID) {
 				continue
 			}
-			if placement.belowConfiguredMin {
+			if placement.belowConfiguredMin || placement.delistedSkipped {
 				continue
 			}
 			if _, waiting := run.t1Selling[action.member.account.TradingAccountID]; waiting &&
