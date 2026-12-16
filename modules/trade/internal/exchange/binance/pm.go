@@ -101,6 +101,14 @@ func (p *PortfolioMargin) LoadInstruments(ctx context.Context) ([]exchange.Instr
 	return all, nil
 }
 
+// IsPartialInstrumentMarket 透传到各市场子适配器：统一账户的现货列表经过杠杆过滤，仅合约是全量列表。
+func (p *PortfolioMargin) IsPartialInstrumentMarket(market exchange.MarketType) bool {
+	if sub := p.markets[market]; sub != nil {
+		return sub.IsPartialInstrumentMarket(market)
+	}
+	return false
+}
+
 func (p *PortfolioMargin) GetQuote(ctx context.Context, key exchange.SymbolKey) (execution.MarketQuote, error) {
 	sub, err := p.route(key.Market)
 	if err != nil {

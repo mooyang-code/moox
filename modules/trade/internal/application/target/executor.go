@@ -155,6 +155,8 @@ type placement struct {
 	// deferReason 非空表示按市场规则只能顺延（停牌、涨停、跌停、当日买入次日可卖，见 deferralReason）：
 	// 写进 blocked_targets 但不算阻塞，不告警。
 	deferReason string
+	// delistedSkipped 表示全部候选成员取价均确认标的已下架且该标的已在下架名单中，按跳过处理，不记阻塞。
+	delistedSkipped bool
 }
 
 type laneAction struct {
@@ -395,6 +397,24 @@ func (e *Executor) spotBuyPrecheck(
 	quote, err := e.Prices.LatestPrice(ctx, action.member.account.TradingAccountID,
 		exchange.NewSymbolKey(action.instrument.MarketType, action.instrument.ExchangeSymbol))
 	if err != nil {
+		if exchange.IsInstrumentNotFound(err) {
+			retireGoneInstrument(ctx, e.Store, action.instrument, e.now(), "执行器")
+			probe, probeErr := e.dryRunPlacement(ctx, spaceID, target, action, members, env)
+			if probeErr != nil {
+				return spotBuyVerdict{}, probeErr
+			}
+			finished := laneFinished(desired[action.instrument.InstrumentID], members, action.instrument.InstrumentID)
+			switch {
+			case probe.delistedSkipped, probe.belowConfiguredMin, probe.tooSmall && finished:
+				return spotBuyVerdict{satisfied: true}, nil
+			case probe.capDeferred:
+				return spotBuyVerdict{capDeferred: true}, nil
+			case probe.viable || probe.deferred || probe.placed:
+				return spotBuyVerdict{noTransfer: true}, nil
+			default:
+				return spotBuyVerdict{blockedReason: probe.reason, blockedReasonCode: probe.reasonCode}, nil
+			}
+		}
 		if execution.IsInfrastructureError(err) {
 			return spotBuyVerdict{}, err
 		}
@@ -432,7 +452,7 @@ func (e *Executor) spotBuyPrecheck(
 			}
 		}
 		return spotBuyVerdict{}, nil
-	case probe.belowConfiguredMin, probe.tooSmall && finished:
+	case probe.delistedSkipped, probe.belowConfiguredMin, probe.tooSmall && finished:
 		return spotBuyVerdict{satisfied: true}, nil
 	}
 	return spotBuyVerdict{blockedReason: probe.reason, blockedReasonCode: probe.reasonCode}, nil
@@ -551,7 +571,9 @@ func (e *Executor) loadMembers(
 				symbols[key] = instrument.InstrumentID
 				continue
 			}
-			if blockedSet.ContainsInstrument(account, instrument) {
+			// 已确认下架（DELISTED）且不在下架名单里的标的不算“暂不可交易”：保留给持仓/目标检查按不可交易暴露给人工；
+			// 在下架名单里的由下方循环统一置入 skip 跳过。
+			if instrument.Status == exchange.StatusDelisted || blockedSet.ContainsInstrument(account, instrument) {
 				continue
 			}
 			skip[instrument.InstrumentID] = true
@@ -947,9 +969,24 @@ func (e *Executor) placeActionMode(
 			return out, err
 		}
 	}
+	if len(candidates) > 0 && tally.instrumentUnavailable == len(candidates) {
+		if tally.delistedBlocked == len(candidates) {
+			return placement{delistedSkipped: true}, nil
+		}
+		return placement{
+			reason:     "标的已下架：" + strings.Join(tally.capacityErrors, "; "),
+			reasonCode: store.BlockedReasonInstrumentUnavailable,
+		}, nil
+	}
+	// 加仓时刚下架的成员不承接开仓，减仓时仅命中下架名单的成员可跳过（不在名单的减仓成员有真实残留仓位，不能剔除）。
+	skippableUnavailable := tally.delistedBlocked
+	if !action.reducing {
+		skippableUnavailable = tally.instrumentUnavailable
+	}
+	effectiveCandidates := len(candidates) - skippableUnavailable
 	result := placement{
-		tooSmall:           len(candidates) > 0 && tally.tooSmall == len(candidates),
-		belowConfiguredMin: tally.configuredSmall > 0 && tally.tooSmall == len(candidates),
+		tooSmall:           effectiveCandidates > 0 && tally.tooSmall == effectiveCandidates,
+		belowConfiguredMin: tally.configuredSmall > 0 && effectiveCandidates > 0 && tally.tooSmall == effectiveCandidates,
 	}
 	if tally.t1Deferred && len(tally.capacityErrors) == 0 {
 		result.deferReason = reasonT1
@@ -969,6 +1006,8 @@ func (e *Executor) placeActionMode(
 		result.reasonCode = store.BlockedReasonExchangeRejected
 	case tally.insufficientFunds:
 		result.reasonCode = store.BlockedReasonInsufficientFunds
+	case tally.instrumentUnavailable > 0:
+		result.reasonCode = store.BlockedReasonInstrumentUnavailable
 	default:
 		result.reasonCode = store.BlockedReasonOrderRule
 	}
@@ -982,6 +1021,10 @@ type candidateTally struct {
 	tooSmall int
 	// configuredSmall 统计因为低于设置的最小下单额而下不了单的成员。
 	configuredSmall int
+	// instrumentUnavailable 统计取价时交易所明确确认标的不存在（已下架）的成员数。
+	instrumentUnavailable int
+	// delistedBlocked 统计因标的不存在被跳过且本身已命中下架名单的候选成员数。
+	delistedBlocked int
 	// unfilled 表示有成员的伪市价单用满了尝试次数。
 	unfilled bool
 	// exchangeRejected 表示有成员在本目标上已被交易所拒单而排除。
@@ -1032,6 +1075,15 @@ func (e *Executor) checkCandidate(
 		exchange.NewSymbolKey(candidate.instrument.MarketType, candidate.instrument.ExchangeSymbol),
 	)
 	if err != nil {
+		if exchange.IsInstrumentNotFound(err) {
+			retireGoneInstrument(ctx, e.Store, candidate.instrument, e.now(), "执行器")
+			tally.instrumentUnavailable++
+			if candidate.member.reduceOnly[candidate.instrument.InstrumentID] {
+				tally.delistedBlocked++
+			}
+			tally.capacityErrors = append(tally.capacityErrors, accountID+": 标的已下架")
+			return candidateCheck{skip: true}, placement{}, false, nil
+		}
 		if execution.IsInfrastructureError(err) {
 			return candidateCheck{}, placement{}, true, err
 		}

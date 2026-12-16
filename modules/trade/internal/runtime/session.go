@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -127,7 +128,6 @@ func (s *ExchangeSession) Run(ctx context.Context) error {
 		return err
 	}
 	s.Account = account
-	marketData := s.marketData()
 	if exchange.ExecutionMode(account.ExecutionMode) == exchange.ExecutionModePaper {
 		return s.runPaper(ctx)
 	}
@@ -145,7 +145,7 @@ func (s *ExchangeSession) Run(ctx context.Context) error {
 	// Public metadata must be durable before private events are accepted. The
 	// handler only starts buffering once Subscribe begins, so the later REST
 	// snapshot can safely replay the buffered stream against canonical facts.
-	instruments, err := marketData.LoadInstruments(ctx)
+	instruments, err := s.loadInstruments(ctx)
 	if err != nil {
 		return s.disconnect(ctx, err)
 	}
@@ -363,8 +363,8 @@ func (s *ExchangeSession) runPaper(ctx context.Context) error {
 		return ErrSessionConfig
 	}
 	generation := s.paperAccountGeneration()
-	// 模拟适配器保存标的到原生代码的映射，所以从它加载。
-	instruments, err := s.Adapter.LoadInstruments(ctx)
+	// 模拟适配器保存标的到原生代码的映射，启动和定时刷新都经 loadInstruments 从它加载。
+	instruments, err := s.loadInstruments(ctx)
 	if err != nil {
 		return s.disconnect(ctx, err)
 	}
@@ -587,7 +587,7 @@ func (s *ExchangeSession) runPaperFunding(ctx context.Context) {
 
 // runPolling 给没有私有流的场所用：短周期同步代替事件推送。
 func (s *ExchangeSession) runPolling(ctx context.Context) error {
-	instruments, err := s.marketData().LoadInstruments(ctx)
+	instruments, err := s.loadInstruments(ctx)
 	if err != nil {
 		return s.disconnect(ctx, err)
 	}
@@ -627,13 +627,30 @@ func (s *ExchangeSession) runPolling(ctx context.Context) error {
 
 // refreshInstruments 让新上市、下架的标的不必重启会话就能生效。失败时沿用旧数据，下一轮重试。
 func (s *ExchangeSession) refreshInstruments(ctx context.Context) {
-	instruments, err := s.marketData().LoadInstruments(ctx)
+	instruments, err := s.loadInstruments(ctx)
 	if err == nil {
 		err = s.persistInstruments(ctx, instruments)
 	}
 	if err != nil {
 		log.ErrorContextf(ctx, "刷新标的失败：account=%s err=%v", s.Account.TradingAccountID, err)
 	}
+}
+
+// instrumentSource 返回本会话加载标的列表所用的来源：模拟盘统一经过 Adapter，确保内存符号映射与数据库同步刷新。
+func (s *ExchangeSession) instrumentSource() execution.MarketDataSource {
+	if s.Account.ExecutionMode == string(exchange.ExecutionModePaper) && s.Adapter != nil {
+		return s.Adapter
+	}
+	return s.marketData()
+}
+
+// loadInstruments 加载交易所标的列表。
+func (s *ExchangeSession) loadInstruments(ctx context.Context) ([]exchange.Instrument, error) {
+	return s.instrumentSource().LoadInstruments(ctx)
+}
+
+func (s *ExchangeSession) isPartialInstrumentMarket(market exchange.MarketType) bool {
+	return execution.IsPartialInstrumentMarket(s.instrumentSource(), market)
 }
 
 // EnsureSymbolConfig 把全仓和杠杆设置到交易所，结果记在会话内存里，同一标的只设置一次。
@@ -759,20 +776,28 @@ func (s *ExchangeSession) persistInstruments(
 	ctx context.Context,
 	instruments []exchange.Instrument,
 ) error {
-	return s.Sync.Store.Transaction(ctx, func(tx *store.Tx) error {
-		environment := s.Account.Environment
-		if s.Account.ExecutionMode == "PAPER" || environment == "" {
-			environment = "PRODUCTION"
-		}
+	environment := s.Account.Environment
+	if s.Account.ExecutionMode == "PAPER" || environment == "" {
+		environment = "PRODUCTION"
+	}
+	var (
+		retiredMarkets  []string
+		retiredByMarket map[string][]string
+	)
+	if err := s.Sync.Store.Transaction(ctx, func(tx *store.Tx) error {
+		presentByMarket := make(map[string]map[string]struct{})
+		updatedAtByMarket := make(map[string]int64)
 		for _, instrument := range instruments {
 			if instrument.Exchange != exchange.Exchange(s.Account.Exchange) ||
 				!s.Account.SupportsMarket(string(instrument.MarketType)) {
 				return fmt.Errorf("trade runtime: conflicting instrument identity")
 			}
+			market := string(instrument.MarketType)
+			updatedAt := shared.UnixMilli(instrument.ExchangeUpdatedAt)
 			if err := tx.UpsertInstrument(store.InstrumentRecord{
 				Exchange:       string(instrument.Exchange),
 				Environment:    environment,
-				MarketType:     string(instrument.MarketType),
+				MarketType:     market,
 				ExchangeSymbol: instrument.ExchangeSymbol, InstrumentID: instrument.InstrumentID,
 				BaseAsset: instrument.BaseAsset, QuoteAsset: instrument.QuoteAsset,
 				SettlementAsset: instrument.SettlementAsset, Linear: instrument.Linear,
@@ -784,13 +809,60 @@ func (s *ExchangeSession) persistInstruments(
 				MinNotional:          instrument.MinNotional.String(), Status: instrument.Status,
 				MaxBuyPriceRatio:  instrument.MaxBuyPriceRatio.String(),
 				MinSellPriceRatio: instrument.MinSellPriceRatio.String(),
-				ExchangeUpdatedAt: shared.UnixMilli(instrument.ExchangeUpdatedAt),
+				ExchangeUpdatedAt: updatedAt,
 			}); err != nil {
 				return err
 			}
+			symbols := presentByMarket[market]
+			if symbols == nil {
+				symbols = make(map[string]struct{})
+				presentByMarket[market] = symbols
+			}
+			symbols[instrument.ExchangeSymbol] = struct{}{}
+			if updatedAt > updatedAtByMarket[market] {
+				updatedAtByMarket[market] = updatedAt
+			}
+		}
+		markets := make([]string, 0, len(presentByMarket))
+		for market := range presentByMarket {
+			markets = append(markets, market)
+		}
+		slices.Sort(markets)
+		for _, market := range markets {
+			if s.isPartialInstrumentMarket(exchange.MarketType(market)) {
+				continue
+			}
+			retired, err := tx.RetireMissingInstruments(
+				s.Account.Exchange, environment, market, presentByMarket[market], updatedAtByMarket[market],
+			)
+			if err != nil {
+				return err
+			}
+			if len(retired) > 0 {
+				if retiredByMarket == nil {
+					retiredByMarket = make(map[string][]string)
+				}
+				retiredMarkets = append(retiredMarkets, market)
+				retiredByMarket[market] = retired
+			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	const maxLoggedSymbols = 20
+	for _, market := range retiredMarkets {
+		symbols := retiredByMarket[market]
+		preview := symbols
+		suffix := ""
+		if len(preview) > maxLoggedSymbols {
+			preview = preview[:maxLoggedSymbols]
+			suffix = " ..."
+		}
+		log.WarnContextf(ctx, "标的表刷新收敛已下架标的：account=%s exchange=%s environment=%s market=%s count=%d symbols=%v%s",
+			s.Account.TradingAccountID, s.Account.Exchange, environment, market, len(symbols), preview, suffix)
+	}
+	return nil
 }
 
 func (s *ExchangeSession) applyEvent(ctx context.Context, event privateEvent) error {

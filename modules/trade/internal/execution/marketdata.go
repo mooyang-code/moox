@@ -33,6 +33,19 @@ func PrefetchQuotes(ctx context.Context, source any, keys []exchange.SymbolKey) 
 	}
 }
 
+// PartialInstrumentMarketSource 由“标的列表按账户模式过滤、仅返回该市场子集”的适配器实现
+// （例如币安统一账户的现货跳过不允许杠杆交易的标的）。会话在持久化标的列表时不对这些市场把未出现的行标成已下架，
+// 避免在共享的 t_trade_instruments 表里误伤同交易所其他普通账户或模拟账户。
+type PartialInstrumentMarketSource interface {
+	IsPartialInstrumentMarket(market exchange.MarketType) bool
+}
+
+// IsPartialInstrumentMarket 报告来源在指定市场上是否只返回子集标的列表。
+func IsPartialInstrumentMarket(source any, market exchange.MarketType) bool {
+	partial, ok := source.(PartialInstrumentMarketSource)
+	return ok && partial.IsPartialInstrumentMarket(market)
+}
+
 type MarketDataSource interface {
 	LoadInstruments(context.Context) ([]exchange.Instrument, error)
 	GetQuote(context.Context, exchange.SymbolKey) (MarketQuote, error)

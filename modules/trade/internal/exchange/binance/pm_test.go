@@ -604,13 +604,17 @@ func TestPortfolioMarginSpotInstrumentsSkipNonMarginSymbols(t *testing.T) {
 	_, server := newPMServer(t, map[string]string{"GET /api/v3/exchangeInfo": string(raw)})
 
 	pm := testPM(server, exchange.MarketTypeSpot)
+	require.True(t, pm.IsPartialInstrumentMarket(exchange.MarketTypeSpot), "统一账户现货列表经过杠杆过滤，属于子集市场")
+	require.False(t, pm.IsPartialInstrumentMarket(exchange.MarketTypeSwap), "统一账户永续列表是全量市场")
 	instruments, err := pm.LoadInstruments(context.Background())
 	require.NoError(t, err)
 	require.Len(t, instruments, len(symbols)-1)
 	for _, instrument := range instruments {
 		require.NotEqual(t, blocked, instrument.ExchangeSymbol)
 	}
-	standard, err := testAdapter(exchange.MarketTypeSpot, server.URL).LoadInstruments(context.Background())
+	standardAdapter := testAdapter(exchange.MarketTypeSpot, server.URL)
+	require.False(t, standardAdapter.IsPartialInstrumentMarket(exchange.MarketTypeSpot), "普通账户现货返回全量列表")
+	standard, err := standardAdapter.LoadInstruments(context.Background())
 	require.NoError(t, err)
 	require.Len(t, standard, len(symbols), "普通账户的现货不看 isMarginTradingAllowed")
 }

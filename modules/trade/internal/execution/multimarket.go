@@ -71,6 +71,13 @@ func (m *MultiMarket) LoadInstruments(ctx context.Context) ([]exchange.Instrumen
 	return all, nil
 }
 
+func (m *MultiMarket) IsPartialInstrumentMarket(market exchange.MarketType) bool {
+	if adapter := m.adapters[market]; adapter != nil {
+		return IsPartialInstrumentMarket(adapter, market)
+	}
+	return false
+}
+
 func (m *MultiMarket) GetQuote(ctx context.Context, key exchange.SymbolKey) (MarketQuote, error) {
 	adapter, err := m.route(key.Market)
 	if err != nil {
@@ -504,6 +511,13 @@ func (m *MultiMarketData) LoadInstruments(ctx context.Context) ([]exchange.Instr
 		all = append(all, items...)
 	}
 	return all, nil
+}
+
+func (m *MultiMarketData) IsPartialInstrumentMarket(market exchange.MarketType) bool {
+	if source := m.sources[market]; source != nil {
+		return IsPartialInstrumentMarket(source, market)
+	}
+	return false
 }
 
 func (m *MultiMarketData) GetQuote(ctx context.Context, key exchange.SymbolKey) (MarketQuote, error) {

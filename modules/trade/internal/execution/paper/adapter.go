@@ -215,6 +215,10 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 	return instruments, nil
 }
 
+func (a *Adapter) IsPartialInstrumentMarket(market exchange.MarketType) bool {
+	return execution.IsPartialInstrumentMarket(a.MarketData, market)
+}
+
 // nativeSymbol 把内部标的 ID 或交易所代码换成交易所代码；同名代码按市场区分。
 func (a *Adapter) nativeSymbol(ctx context.Context, key exchange.SymbolKey) (string, error) {
 	a.mu.RLock()

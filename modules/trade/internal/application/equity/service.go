@@ -731,6 +731,10 @@ func (s *Service) heldPrice(
 		return s.degradedPrice(ctx, account, asset, nil, execution.ValuationMissingInstrument,
 			fmt.Errorf("没有 %s/%s 现货标的", asset, account.SettlementAsset))
 	}
+	if instrument.Status == exchange.StatusDelisted {
+		return s.degradedPrice(ctx, account, asset, &instrument, execution.ValuationInstrumentGone,
+			fmt.Errorf("所在标的 %s 已确认下架", instrument.ExchangeSymbol))
+	}
 	if instrument.Status != "" && !exchange.StatusTradable(instrument.Status) {
 		return s.degradedPrice(ctx, account, asset, &instrument, execution.ValuationNotTrading,
 			fmt.Errorf("所在标的 %s 状态为 %s", instrument.ExchangeSymbol, instrument.Status))

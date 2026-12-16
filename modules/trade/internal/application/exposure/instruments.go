@@ -73,11 +73,12 @@ func (i Instruments) TradableSpot(asset string) (store.InstrumentRecord, bool) {
 }
 
 // SuspendedSpot 返回资产对应的、只是暂时不可交易的现货卖出标的：标的本身能用来卖这个资产
-// （计价资产和结算资产都对得上），只是状态不可交易（例如币安 BREAK）。这种持仓等它恢复就行，
-// 调用方可以跳过而不阻断组合。结算资产对不上的不算——那是真的没有能卖的标的。
+// （计价资产和结算资产都对得上），只是状态暂不可交易（例如币安 BREAK，不含已确认下架的 DELISTED）。
+// 这种持仓等它恢复就行，调用方可以跳过而不阻断组合。结算资产对不上的或已确认下架的不算——那是真的没有能卖的标的。
 func (i Instruments) SuspendedSpot(asset string) (store.InstrumentRecord, bool) {
 	instrument, found := i.Spot(asset)
 	if !found || exchange.StatusTradable(instrument.Status) ||
+		instrument.Status == exchange.StatusDelisted ||
 		!settlementMatches(instrument, i.settlement) {
 		return store.InstrumentRecord{}, false
 	}

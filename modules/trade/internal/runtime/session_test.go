@@ -660,3 +660,209 @@ func TestPersistInstrumentsGuardsZeroExchangeUpdatedAt(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, rec.ExchangeUpdatedAt, "零值 ExchangeUpdatedAt 不得写成 -62135596800000")
 }
+
+// OKX 下架合约后会直接从全量列表移除：persistInstruments 必须将其标为 DELISTED（保留行不删）；
+// 若未来重新上市回到列表，再自动恢复为 live。
+func TestPersistInstrumentsRetiresDisappearedOKXInstrumentsAndRecoversOnRelist(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openRuntimeStore(t)
+	account := store.TradingAccountRecord{
+		SpaceID: "space-1", TradingAccountID: "acc-okx-paper", Name: "okx-paper",
+		Exchange: "okx", Markets: []string{"swap"}, ExecutionMode: "PAPER",
+		Environment: "PAPER", SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED",
+	}
+	session := &ExchangeSession{Account: account, Sync: &accountsync.Service{Store: tradeStore}}
+	makeSwap := func(symbol, base string, at time.Time) exchange.Instrument {
+		return exchange.Instrument{
+			Exchange: exchange.ExchangeOKX, MarketType: exchange.MarketTypeSwap,
+			ExchangeSymbol: symbol, InstrumentID: symbol,
+			BaseAsset: base, QuoteAsset: "USDT", SettlementAsset: "USDT",
+			Linear: true, ContractValue: shared.MustDecimal("10"), ContractValueAsset: base,
+			ExchangeQuantityStep: shared.MustDecimal("1"), MinExchangeQuantity: shared.MustDecimal("1"),
+			PriceTick: shared.MustDecimal("0.0001"), Status: exchange.StatusLive,
+			ExchangeUpdatedAt: at,
+		}
+	}
+
+	t1 := time.UnixMilli(10_000).UTC()
+	require.NoError(t, session.persistInstruments(ctx, []exchange.Instrument{
+		makeSwap("BTC-USDT-SWAP", "BTC", t1),
+		makeSwap("PNUT-USDT-SWAP", "PNUT", t1),
+	}))
+
+	// 下一轮全量刷新不再返回 PNUT-USDT-SWAP。
+	t2 := time.UnixMilli(20_000).UTC()
+	require.NoError(t, session.persistInstruments(ctx, []exchange.Instrument{
+		makeSwap("BTC-USDT-SWAP", "BTC", t2),
+	}))
+
+	pnut, err := tradeStore.GetInstrumentInEnvironment(ctx, "okx", "PRODUCTION", "swap", "PNUT-USDT-SWAP")
+	require.NoError(t, err)
+	require.Equal(t, exchange.StatusDelisted, pnut.Status)
+	require.Equal(t, t2.UnixMilli(), pnut.ExchangeUpdatedAt)
+
+	btc, err := tradeStore.GetInstrumentInEnvironment(ctx, "okx", "PRODUCTION", "swap", "BTC-USDT-SWAP")
+	require.NoError(t, err)
+	require.Equal(t, exchange.StatusLive, btc.Status)
+
+	// 重新出现在全量列表里时自动恢复为 live。
+	t3 := time.UnixMilli(30_000).UTC()
+	require.NoError(t, session.persistInstruments(ctx, []exchange.Instrument{
+		makeSwap("BTC-USDT-SWAP", "BTC", t3),
+		makeSwap("PNUT-USDT-SWAP", "PNUT", t3),
+	}))
+	pnut, err = tradeStore.GetInstrumentInEnvironment(ctx, "okx", "PRODUCTION", "swap", "PNUT-USDT-SWAP")
+	require.NoError(t, err)
+	require.Equal(t, exchange.StatusLive, pnut.Status)
+}
+
+type partialMarketStub struct {
+	scriptedSessionAdapter
+	partial exchange.MarketType
+}
+
+func (p *partialMarketStub) IsPartialInstrumentMarket(market exchange.MarketType) bool {
+	return market == p.partial
+}
+
+// 币安统一账户现货只返回支持杠杆的子集：持久化时不对该子集市场把缺失标的标成 DELISTED，
+// 但对同账户的全量永续市场仍正常收敛下架标的。
+func TestPersistInstrumentsSkipsRetirementForPartialMarketAdapter(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openRuntimeStore(t)
+	account := store.TradingAccountRecord{
+		SpaceID: "space-1", TradingAccountID: "acc-pm", Name: "binance-pm",
+		Exchange: "binance", Markets: []string{"spot", "swap"}, ExecutionMode: "LIVE",
+		Environment: "PRODUCTION", AccountMode: string(exchange.AccountModeBinancePortfolioMargin),
+		SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED",
+	}
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		for _, rec := range []store.InstrumentRecord{
+			{
+				Exchange: "binance", Environment: "PRODUCTION", MarketType: "spot",
+				ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SPOT",
+				BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+				ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001", PriceTick: "0.1", Status: exchange.StatusTrading,
+			},
+			{
+				Exchange: "binance", Environment: "PRODUCTION", MarketType: "spot",
+				ExchangeSymbol: "NONMARGINUSDT", InstrumentID: "NONMARGIN-USDT-SPOT",
+				BaseAsset: "NONMARGIN", QuoteAsset: "USDT", SettlementAsset: "USDT",
+				ExchangeQuantityStep: "1", MinExchangeQuantity: "1", PriceTick: "0.01", Status: exchange.StatusTrading,
+			},
+			{
+				Exchange: "binance", Environment: "PRODUCTION", MarketType: "swap",
+				ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SWAP",
+				BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+				Linear: true, ContractValue: "1", ContractValueAsset: "BTC",
+				ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001", PriceTick: "0.1", Status: exchange.StatusTrading,
+			},
+			{
+				Exchange: "binance", Environment: "PRODUCTION", MarketType: "swap",
+				ExchangeSymbol: "GONEUSDT", InstrumentID: "GONE-USDT-SWAP",
+				BaseAsset: "GONE", QuoteAsset: "USDT", SettlementAsset: "USDT",
+				Linear: true, ContractValue: "1", ContractValueAsset: "GONE",
+				ExchangeQuantityStep: "1", MinExchangeQuantity: "1", PriceTick: "0.01", Status: exchange.StatusTrading,
+			},
+		} {
+			if err := tx.UpsertInstrument(rec); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+
+	session := &ExchangeSession{
+		Account: account,
+		Adapter: &partialMarketStub{partial: exchange.MarketTypeSpot},
+		Sync:    &accountsync.Service{Store: tradeStore},
+	}
+	now := time.UnixMilli(50_000).UTC()
+	require.NoError(t, session.persistInstruments(ctx, []exchange.Instrument{
+		{
+			Exchange: exchange.ExchangeBinance, MarketType: exchange.MarketTypeSpot,
+			ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SPOT",
+			BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+			ExchangeQuantityStep: shared.MustDecimal("0.001"), MinExchangeQuantity: shared.MustDecimal("0.001"),
+			PriceTick: shared.MustDecimal("0.1"), Status: exchange.StatusTrading, ExchangeUpdatedAt: now,
+		},
+		{
+			Exchange: exchange.ExchangeBinance, MarketType: exchange.MarketTypeSwap,
+			ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SWAP",
+			BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+			Linear: true, ContractValue: shared.MustDecimal("1"), ContractValueAsset: "BTC",
+			ExchangeQuantityStep: shared.MustDecimal("0.001"), MinExchangeQuantity: shared.MustDecimal("0.001"),
+			PriceTick: shared.MustDecimal("0.1"), Status: exchange.StatusTrading, ExchangeUpdatedAt: now,
+		},
+	}))
+
+	nonMargin, err := tradeStore.GetInstrumentInEnvironment(ctx, "binance", "PRODUCTION", "spot", "NONMARGINUSDT")
+	require.NoError(t, err)
+	require.Equal(t, exchange.StatusTrading, nonMargin.Status, "子集现货市场不得误标缺失标的为 DELISTED")
+
+	goneSwap, err := tradeStore.GetInstrumentInEnvironment(ctx, "binance", "PRODUCTION", "swap", "GONEUSDT")
+	require.NoError(t, err)
+	require.Equal(t, exchange.StatusDelisted, goneSwap.Status, "全量永续市场照常收敛消失标的")
+}
+
+type paperRefreshAdapterStub struct {
+	scriptedSessionAdapter
+	adapterCalls int
+	instruments  []exchange.Instrument
+}
+
+func (a *paperRefreshAdapterStub) LoadInstruments(context.Context) ([]exchange.Instrument, error) {
+	a.adapterCalls++
+	return a.instruments, nil
+}
+
+type marketDataCountStub struct {
+	calls int
+}
+
+func (m *marketDataCountStub) LoadInstruments(context.Context) ([]exchange.Instrument, error) {
+	m.calls++
+	return nil, nil
+}
+
+func (m *marketDataCountStub) GetQuote(context.Context, exchange.SymbolKey) (execution.MarketQuote, error) {
+	return execution.MarketQuote{}, nil
+}
+
+// 模拟盘定时刷新标的也必须经过 Adapter.LoadInstruments（而非绕过它直接调 MarketData），
+// 确保模拟适配器内存符号映射表与数据库标的表同步刷新。
+func TestRefreshInstrumentsPaperUsesAdapter(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openRuntimeStore(t)
+	account := store.TradingAccountRecord{
+		SpaceID: "space-1", TradingAccountID: "acc-paper-refresh", Name: "okx-paper",
+		Exchange: "okx", Markets: []string{"swap"}, ExecutionMode: "PAPER",
+		Environment: "PAPER", SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED",
+	}
+	adapter := &paperRefreshAdapterStub{
+		instruments: []exchange.Instrument{{
+			Exchange: exchange.ExchangeOKX, MarketType: exchange.MarketTypeSwap,
+			ExchangeSymbol: "BTC-USDT-SWAP", InstrumentID: "BTC-USDT-SWAP",
+			BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+			Linear: true, ContractValue: shared.MustDecimal("1"), ContractValueAsset: "BTC",
+			ExchangeQuantityStep: shared.MustDecimal("1"), MinExchangeQuantity: shared.MustDecimal("1"),
+			PriceTick: shared.MustDecimal("0.1"), Status: exchange.StatusLive,
+			ExchangeUpdatedAt: time.UnixMilli(10_000).UTC(),
+		}},
+	}
+	rawMarket := &marketDataCountStub{}
+	session := &ExchangeSession{
+		Account:    account,
+		Adapter:    adapter,
+		MarketData: rawMarket,
+		Sync:       &accountsync.Service{Store: tradeStore},
+	}
+
+	session.refreshInstruments(ctx)
+	require.Equal(t, 1, adapter.adapterCalls)
+	require.Zero(t, rawMarket.calls)
+
+	rec, err := tradeStore.GetInstrumentInEnvironment(ctx, "okx", "PRODUCTION", "swap", "BTC-USDT-SWAP")
+	require.NoError(t, err)
+	require.Equal(t, exchange.StatusLive, rec.Status)
+}

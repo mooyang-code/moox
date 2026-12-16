@@ -107,3 +107,18 @@ func TestPaperAdapterRoutesQuotesByMarket(t *testing.T) {
 	require.Equal(t, 1, market.seen[exchange.SymbolKey{Market: exchange.MarketTypeSpot, Symbol: "BTCUSDT"}])
 	require.Equal(t, 1, market.seen[exchange.SymbolKey{Market: exchange.MarketTypeSwap, Symbol: "BTCUSDT"}])
 }
+
+type partialPaperMarketStub struct {
+	execution.PublicMarketData
+	partial exchange.MarketType
+}
+
+func (p partialPaperMarketStub) IsPartialInstrumentMarket(market exchange.MarketType) bool {
+	return market == p.partial
+}
+
+func TestPaperAdapterForwardsPartialInstrumentMarket(t *testing.T) {
+	adapter := &Adapter{MarketData: partialPaperMarketStub{partial: exchange.MarketTypeSpot}}
+	require.True(t, execution.IsPartialInstrumentMarket(adapter, exchange.MarketTypeSpot))
+	require.False(t, execution.IsPartialInstrumentMarket(adapter, exchange.MarketTypeSwap))
+}

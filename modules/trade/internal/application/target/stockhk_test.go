@@ -175,12 +175,14 @@ func TestHKUnknownInstrumentNamesExchangeScope(t *testing.T) {
 	members, err := fixture.store.ListLogicalAccountMembers(context.Background(), "space-1", "logical-1", false)
 	require.NoError(t, err)
 
-	_, _, err = resolver.instrumentForMembers(context.Background(), "space-1", members, "09988.XHKG")
+	_, _, err = resolver.instrumentsForMembers(context.Background(), "space-1", members, "09988.XHKG")
 	require.ErrorContains(t, err, "没有就绪的组合成员支持标的 09988.XHKG")
 	require.ErrorContains(t, err, "港股模拟盘只收录恒生指数成分里取得到每手股数的标的")
 
-	instrument, accountID, err := resolver.instrumentForMembers(context.Background(), "space-1", members, "00005.XHKG")
+	candidates, allReady, err := resolver.instrumentsForMembers(context.Background(), "space-1", members, "00005.XHKG")
 	require.NoError(t, err)
-	require.Equal(t, "stock-a", accountID)
-	require.Equal(t, "400", instrument.ExchangeQuantityStep)
+	require.True(t, allReady)
+	require.Len(t, candidates, 1)
+	require.Equal(t, "stock-a", candidates[0].tradingAccountID)
+	require.Equal(t, "400", candidates[0].instrument.ExchangeQuantityStep)
 }
