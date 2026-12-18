@@ -72,8 +72,9 @@ func TestFetchIndexConstituentsReadsRecordedNDX(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, requests, 1)
 	require.Equal(t, "/api/quote/list-type/nasdaq100", requests[0].URL.Path)
-	require.Equal(t, "Mozilla/5.0", requests[0].Header.Get("User-Agent"))
-	require.Equal(t, "application/json", requests[0].Header.Get("Accept"))
+	for name, value := range requestHeaders {
+		require.Equal(t, value, requests[0].Header.Get(name), name)
+	}
 
 	require.Len(t, snapshot.Instruments, 101)
 	require.Equal(t, 1, snapshot.PageCount)

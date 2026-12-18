@@ -15,6 +15,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets/stockus"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 const (
@@ -132,10 +133,24 @@ func (p *Provider) FetchIndexConstituents(ctx context.Context, indexCode string)
 	return snapshot, nil
 }
 
+// requestHeaders 是浏览器在纳斯达克官网页面里调这个接口时带的请求头。接口前面的风控按整组请求头判断：
+// 2026-12-18 起只带简写 User-Agent 和 Accept 的请求会被直接断开（HTTP/2 INTERNAL_ERROR），
+// 控制机实测要带上 Accept-Language、Origin、Referer 和 Sec-Fetch-* 才稳定返回。
+var requestHeaders = map[string]string{
+	"User-Agent":      stockquote.BrowserUserAgent,
+	"Accept":          "application/json, text/plain, */*",
+	"Accept-Language": "en-US,en;q=0.9",
+	"Origin":          "https://www.nasdaq.com",
+	"Referer":         "https://www.nasdaq.com/",
+	"Sec-Fetch-Site":  "same-site",
+	"Sec-Fetch-Mode":  "cors",
+	"Sec-Fetch-Dest":  "empty",
+}
+
 // fetchRows 请求接口并校验行数；返回的行已经满足行数等于 totalrecords 且在 95～110 之间。
 func (p *Provider) fetchRows(ctx context.Context) ([]row, error) {
 	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{
-		URL: p.baseURL + listPath, Headers: map[string]string{"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, MaxBody: maxBodyBytes,
+		URL: p.baseURL + listPath, Headers: requestHeaders, MaxBody: maxBodyBytes,
 	})
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
