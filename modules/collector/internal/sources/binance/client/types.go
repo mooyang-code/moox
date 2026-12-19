@@ -180,14 +180,14 @@ type ExchangeInfoResponse struct {
 // permission and filter arrays for every market. Decoding the symbols array
 // one object at a time avoids retaining the complete response in a 64MB SCF.
 type exchangeInfoSymbolRaw struct {
-	Symbol         string       `json:"symbol"`
-	Status         string       `json:"status"`
-	BaseAsset      string       `json:"baseAsset"`
-	QuoteAsset     string       `json:"quoteAsset"`
-	ContractType   string       `json:"contractType"`
-	Pair           string       `json:"pair"`
-	Filters        []FilterInfo `json:"filters"`
-	PermissionSets [][]string   `json:"permissionSets"`
+	Symbol         string         `json:"symbol"`
+	Status         string         `json:"status"`
+	BaseAsset      string         `json:"baseAsset"`
+	QuoteAsset     string         `json:"quoteAsset"`
+	ContractType   string         `json:"contractType"`
+	Pair           string         `json:"pair"`
+	Filters        []FilterInfo   `json:"filters"`
+	PermissionSets PermissionSets `json:"permissionSets"`
 }
 
 func (s *exchangeInfoSymbolRaw) toSymbolInfo() *SymbolInfo {
@@ -276,18 +276,18 @@ func decodeExchangeInfo(reader io.Reader, keep func(*exchangeInfoSymbolRaw) bool
 
 // SymbolInfoRaw 交易对原始信息（币安格式）
 type SymbolInfoRaw struct {
-	Symbol             string       `json:"symbol"`
-	Status             string       `json:"status"`
-	BaseAsset          string       `json:"baseAsset"`
-	BaseAssetPrecision int          `json:"baseAssetPrecision"`
-	QuoteAsset         string       `json:"quoteAsset"`
-	QuotePrecision     int          `json:"quotePrecision"`
-	OrderTypes         []string     `json:"orderTypes"`
-	Filters            []FilterInfo `json:"filters"`
-	Permissions        []string     `json:"permissions"`
-	PermissionSets     [][]string   `json:"permissionSets"`
-	ContractType       string       `json:"contractType"`
-	Pair               string       `json:"pair"`
+	Symbol             string         `json:"symbol"`
+	Status             string         `json:"status"`
+	BaseAsset          string         `json:"baseAsset"`
+	BaseAssetPrecision int            `json:"baseAssetPrecision"`
+	QuoteAsset         string         `json:"quoteAsset"`
+	QuotePrecision     int            `json:"quotePrecision"`
+	OrderTypes         []string       `json:"orderTypes"`
+	Filters            []FilterInfo   `json:"filters"`
+	Permissions        []string       `json:"permissions"`
+	PermissionSets     PermissionSets `json:"permissionSets"`
+	ContractType       string         `json:"contractType"`
+	Pair               string         `json:"pair"`
 }
 
 // FilterInfo 交易规则过滤器
@@ -302,7 +302,30 @@ type FilterInfo struct {
 	MinNotional string `json:"minNotional"`
 }
 
-func hasPreMarketPermission(permissionSets [][]string) bool {
+// PermissionSets 是币安交易对的权限组。现货返回二维数组 [["SPOT","PRE_MARKET"]]；
+// 永续自 2026-12-18 起返回一维数组 ["GRID","COPY"]，一维时整体视为一组。
+type PermissionSets [][]string
+
+// UnmarshalJSON 同时接受二维与一维两种格式。
+func (p *PermissionSets) UnmarshalJSON(data []byte) error {
+	var groups [][]string
+	if err := json.Unmarshal(data, &groups); err == nil {
+		*p = groups
+		return nil
+	}
+	var flat []string
+	if err := json.Unmarshal(data, &flat); err != nil {
+		return fmt.Errorf("permissionSets 既不是二维也不是一维字符串数组: %w", err)
+	}
+	if len(flat) == 0 {
+		*p = nil
+		return nil
+	}
+	*p = PermissionSets{flat}
+	return nil
+}
+
+func hasPreMarketPermission(permissionSets PermissionSets) bool {
 	for _, group := range permissionSets {
 		for _, permission := range group {
 			if strings.EqualFold(strings.TrimSpace(permission), tradingStatusPreMarket) {
