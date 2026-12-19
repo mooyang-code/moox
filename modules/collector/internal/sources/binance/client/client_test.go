@@ -105,6 +105,22 @@ func TestDecodeExchangeInfoStreamsOnlySelectedSymbolFields(t *testing.T) {
 	assert.Equal(t, "0.001", symbols[0].MinQty)
 }
 
+// 永续 exchangeInfo 自 2026-12-18 起 permissionSets 为一维数组，解析不能失败；一维里带 PRE_MARKET 仍按盘前处理。
+func TestDecodeExchangeInfoAcceptsFlatPermissionSets(t *testing.T) {
+	payload := `{"symbols":[` +
+		`{"symbol":"BTCUSDT","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT","contractType":"PERPETUAL","pair":"BTCUSDT","permissionSets":["GRID","COPY","DCA","PSB"],"filters":[]},` +
+		`{"symbol":"NEWUSDT","status":"TRADING","baseAsset":"NEW","quoteAsset":"USDT","contractType":"PERPETUAL","pair":"NEWUSDT","permissionSets":["PRE_MARKET"],"filters":[]},` +
+		`{"symbol":"EMPTYUSDT","status":"TRADING","baseAsset":"EMPTY","quoteAsset":"USDT","contractType":"PERPETUAL","pair":"EMPTYUSDT","permissionSets":[],"filters":[]}]}`
+
+	total, symbols, err := decodeExchangeInfo(strings.NewReader(payload), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, total)
+	require.Len(t, symbols, 3)
+	assert.Equal(t, "TRADING", symbols[0].TradingStatus)
+	assert.Equal(t, "PRE_MARKET", symbols[1].TradingStatus)
+	assert.Equal(t, "TRADING", symbols[2].TradingStatus)
+}
+
 func TestSymbolInfoRaw_ToSymbolInfo_PreMarketPermissionSets(t *testing.T) {
 	cases := []struct {
 		name              string
