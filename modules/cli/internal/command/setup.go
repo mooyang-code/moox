@@ -329,6 +329,10 @@ func loadSetupSnapshot(path string) (*setupSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.NeedsTencentCloud() && !secrets.HasTencentCloud() {
+		secrets.Clear()
+		return nil, errors.New("config_invalid: 部署里有腾讯云服务器或开了云函数采集，moox.secrets.toml 要填 tencent_cloud.secret_id 和 secret_key")
+	}
 	return &setupSnapshot{Manifest: cfg, Secrets: secrets}, nil
 }
 
@@ -389,6 +393,9 @@ func defaultSetupPreflightRender(snapshot *setupSnapshot, sourceRoot string) err
 }
 
 func defaultSetupValidate(ctx context.Context, snapshot *setupSnapshot) (setupvalidate.Result, error) {
+	if !snapshot.Manifest.NeedsTencentCloud() {
+		return setupvalidate.Run(ctx, snapshot.Manifest, setupvalidate.Dependencies{SSH: commandSSHChecker{}})
+	}
 	identity, err := cloudtencent.NewIdentityValidator(cloudtencent.IdentityOptions{Credentials: cloudtencent.Credentials{
 		SecretID: snapshot.Secrets.TencentCloud.SecretID, SecretKey: snapshot.Secrets.TencentCloud.SecretKey,
 	}})
@@ -591,6 +598,10 @@ func manualBrowserTrustCommandWithRoot(sourceDir, caPath string) string {
 var refreshSetupConsoleCA = configinit.RefreshConsoleCA
 
 func defaultSetupApplySecrets(ctx context.Context, snapshot *setupSnapshot) (setupclient.ApplyResult, error) {
+	// 没填腾讯云密钥（部署不用腾讯云）时没有要写入的默认密钥。
+	if !snapshot.Secrets.HasTencentCloud() {
+		return setupclient.ApplyResult{Action: "skipped"}, nil
+	}
 	gateway, err := openCommandGateway(ctx, "", snapshot.Manifest)
 	if err != nil {
 		return setupclient.ApplyResult{}, err
