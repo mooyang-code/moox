@@ -17,11 +17,11 @@ func writeStreamConfig(t *testing.T, body string) string {
 }
 
 func TestLoadStreamConfigIsStrictAndResolvesRelativePaths(t *testing.T) {
-	t.Setenv("MOOX_SPACE_ID", "Crypto")
+	t.Setenv("MOOX_SPACE_IDS", "Crypto, stockcn,crypto,")
 	path := writeStreamConfig(t, "gateway_client: {caller: collector-stream, key_file: k}\n")
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	require.Equal(t, "crypto", cfg.SpaceID, "空间可由部署环境给出")
+	require.Equal(t, []string{"crypto", "stockcn"}, cfg.SpaceIDs, "空间可由部署环境给出，规整并去重")
 	require.Equal(t, 4, cfg.LocalExecutor.Concurrency)
 	require.NotEmpty(t, cfg.InstanceID)
 
@@ -33,10 +33,10 @@ func TestLoadStreamConfigIsStrictAndResolvesRelativePaths(t *testing.T) {
 	require.Error(t, err, "未知字段拒绝")
 	_, err = Load(writeStreamConfig(t, "gateway_client: {caller: collector}\n"))
 	require.ErrorContains(t, err, "collector-stream")
-	t.Setenv("MOOX_SPACE_ID", "")
+	t.Setenv("MOOX_SPACE_IDS", "")
 	_, err = Load(writeStreamConfig(t, "gateway_client: {caller: collector-stream, key_file: k}\n"))
-	require.ErrorContains(t, err, "space_id")
-	_, err = Load(writeStreamConfig(t, "gateway_client: {caller: collector-stream, key_file: k}\nspace_id: crypto\nlocal_executor: {concurrency: 0}\n"))
+	require.ErrorContains(t, err, "space_ids")
+	_, err = Load(writeStreamConfig(t, "gateway_client: {caller: collector-stream, key_file: k}\nspace_ids: [crypto]\nlocal_executor: {concurrency: 0}\n"))
 	require.Error(t, err)
 }
 
@@ -44,7 +44,7 @@ func TestLoadStreamConfigIsStrictAndResolvesRelativePaths(t *testing.T) {
 func TestStreamConfigTemplateParses(t *testing.T) {
 	raw, err := os.ReadFile("../../config/stream/app.yaml")
 	require.NoError(t, err)
-	t.Setenv("MOOX_SPACE_ID", "crypto")
+	t.Setenv("MOOX_SPACE_IDS", "crypto")
 	_, err = Load(writeStreamConfig(t, string(raw)))
 	require.NoError(t, err)
 }

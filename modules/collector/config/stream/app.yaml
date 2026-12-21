@@ -9,8 +9,8 @@ gateway_client:
   local_address: 127.0.0.1:11002
   ca_file: ../../secrets/moox-ca.crt
 
-# 服务的空间；部署时由 MOOX_SPACE_ID 给出时可以留空。
-space_id: ""
+# 服务的空间（可以多个，各空间共用本地执行端）；部署时由 MOOX_SPACE_IDS（逗号分隔）给出时可以留空。
+space_ids: []
 instance_id: ""
 data_dir: ../data
 storage_timeout_ms: 4000

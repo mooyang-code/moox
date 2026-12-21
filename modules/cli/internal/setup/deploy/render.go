@@ -29,8 +29,14 @@ const UnitTemplatePath = "deploy/systemd/user/moox-component.service.tmpl"
 // objectStoreEnvFile 是归档 worker 使用外部对象存储时在 secrets/ 下存放的凭据文件名。
 const objectStoreEnvFile = "archive-object-store.env"
 
-// defaultStreamSpace 是 collector-stream 实例服务的空间（同一空间只部署一个实例）。
-const defaultStreamSpace = "crypto"
+// streamSpaces 是 collector-stream 服务的空间（同一空间只部署一个实例）：开了云函数采集时只有 crypto 走它（推送）；
+// 没开云函数时股票空间也由它在本机定时拉取，各市场空间都交给它，没启动的空间拉到的是空计划。
+func streamSpaces(cfg *topology.Config) string {
+	if cfg.SCFEnabled() {
+		return "crypto"
+	}
+	return "crypto,stockcn,stockhk,stockus"
+}
 
 // localGatewayAddress 是本机主机网关给同机组件用的入口。
 const localGatewayAddress = "127.0.0.1:11002"
@@ -289,7 +295,7 @@ func (r *renderer) environment(component servicecatalog.Component, values map[st
 		// 浏览器入口由 Admin 自己监听：证书用 MooX CA 签，Host 必须等于控制机地址。
 		values["MOOX_ADMIN_WEB_LISTEN"], values["MOOX_ADMIN_WEB_ADDRESS"] = "0.0.0.0:9527", r.Host.Address
 	case "collector-stream":
-		values["MOOX_SPACE_ID"] = defaultStreamSpace
+		values["MOOX_SPACE_IDS"] = streamSpaces(r.Config)
 	case "storage-primary", "storage-view":
 		values["MOOX_STORAGE_ROLE"] = strings.TrimPrefix(id, "storage-")
 		values["MOOX_STORAGE_HOME"] = layout.Data(id)

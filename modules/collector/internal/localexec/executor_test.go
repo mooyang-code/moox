@@ -22,12 +22,17 @@ func (nopStorage) UpsertFields(context.Context, []*storagepb.Row) error { return
 
 func backfillEvent(t *testing.T) []byte {
 	t.Helper()
+	return backfillEventFor(t, "crypto")
+}
+
+func backfillEventFor(t *testing.T, space string) []byte {
+	t.Helper()
 	from := time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
 	item := domain.CollectionItem{InstanceID: "backfill|1m|BTC-USDT", SubjectID: "BTC-USDT", StartTime: from.Format(time.RFC3339), EndTime: from.Add(10 * time.Minute).Format(time.RFC3339), BarLimit: 10,
 		Provider: "binance", SourceID: "spot_http", MarketID: "crypto", InstrumentType: "spot", MarketType: "spot", DataType: "kline", DatasetID: "bars_1m", Frequency: "1m"}
-	request := marketfetch.Request{BatchID: "bf|1", BatchKind: domain.BatchKindBackfill, SpaceID: "crypto", MarketID: "crypto", InstrumentType: "spot", DatasetID: "bars_1m", Frequency: "1m",
+	request := marketfetch.Request{BatchID: "bf|1", BatchKind: domain.BatchKindBackfill, SpaceID: space, MarketID: "crypto", InstrumentType: "spot", DatasetID: "bars_1m", Frequency: "1m",
 		Provider: "binance", SourceID: "spot_http", MarketType: "spot", FunctionName: "n", RequestID: "bf|1", Concurrency: 1,
-		Items: []domain.CollectionItem{item}, Targets: []domain.WriteTarget{{ID: "bars_1m|1m|BTC-USDT", SpaceID: "crypto", InstanceID: item.InstanceID, TaskID: "bars_1m", DatasetID: "bars_1m", Frequency: "1m"}}}
+		Items: []domain.CollectionItem{item}, Targets: []domain.WriteTarget{{ID: "bars_1m|1m|BTC-USDT", SpaceID: space, InstanceID: item.InstanceID, TaskID: "bars_1m", DatasetID: "bars_1m", Frequency: "1m"}}}
 	event, err := marketfetch.MarketFetchEvent(request)
 	require.NoError(t, err)
 	raw, err := json.Marshal(event)
@@ -59,7 +64,7 @@ func TestLocalEntryMatchesTheCloudFunctionEntry(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Setenv("MOOX_SPACE_ID", "") // 本地执行端不依赖进程环境
-	executor := New("crypto", 2, recordingHandler(&local, &mu))
+	executor := New([]string{"crypto"}, 2, recordingHandler(&local, &mu))
 	rsp, err := executor.Invoke(context.Background(), &pb.InvokeMarketFetchReq{SpaceId: "crypto", Event: backfillEvent(t)})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
@@ -88,7 +93,7 @@ func TestLocalEntryMatchesTheCloudFunctionEntry(t *testing.T) {
 func TestLocalExecutorLimitsConcurrency(t *testing.T) {
 	release := make(chan struct{})
 	var running, peak atomic.Int32
-	executor := New("crypto", 2, func() *marketfetch.Handler {
+	executor := New([]string{"crypto"}, 2, func() *marketfetch.Handler {
 		return &marketfetch.Handler{
 			NewStorage: func() (marketfetch.Storage, error) { return nopStorage{}, nil },
 			Execute: func(context.Context, marketfetch.Request, marketfetch.Storage) (*marketfetch.BatchCompleted, error) {
@@ -121,11 +126,41 @@ func TestLocalExecutorLimitsConcurrency(t *testing.T) {
 	require.EqualValues(t, 2, peak.Load())
 
 	// 排队等待超过调用方期限时直接返回繁忙。
-	blocked := New("crypto", 1, func() *marketfetch.Handler { return nil })
+	blocked := New([]string{"crypto"}, 1, func() *marketfetch.Handler { return nil })
 	blocked.slots <- struct{}{}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	rsp, err := blocked.Invoke(ctx, &pb.InvokeMarketFetchReq{SpaceId: "crypto", Event: backfillEvent(t)})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_INNER_ERR, rsp.GetRetInfo().GetCode())
+}
+
+// 一个执行端服务多个空间：按请求的空间设置处理器，不服务的空间拒绝；定时拉取同样按空间校验。
+func TestLocalExecutorServesSeveralSpaces(t *testing.T) {
+	var mu sync.Mutex
+	var spaces []string
+	executor := New([]string{"crypto", " StockCN "}, 2, func() *marketfetch.Handler {
+		handler := &marketfetch.Handler{NewStorage: func() (marketfetch.Storage, error) { return nopStorage{}, nil }}
+		handler.Execute = func(context.Context, marketfetch.Request, marketfetch.Storage) (*marketfetch.BatchCompleted, error) {
+			mu.Lock()
+			spaces = append(spaces, handler.SpaceID)
+			mu.Unlock()
+			return &marketfetch.BatchCompleted{Status: "succeeded"}, nil
+		}
+		return handler
+	})
+	require.True(t, executor.Serves("stockcn"))
+	require.False(t, executor.Serves("stockhk"))
+	for _, space := range []string{"crypto", "stockcn"} {
+		rsp, err := executor.Invoke(context.Background(), &pb.InvokeMarketFetchReq{SpaceId: space, Event: backfillEventFor(t, space)})
+		require.NoError(t, err)
+		require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+	}
+	require.Equal(t, []string{"crypto", "stockcn"}, spaces)
+
+	rsp, err := executor.Invoke(context.Background(), &pb.InvokeMarketFetchReq{SpaceId: "stockhk", Event: backfillEvent(t)})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode())
+	_, err = executor.RunPlan(context.Background(), "stockhk", &marketfetch.Plan{}, marketfetch.PlanRun{})
+	require.ErrorContains(t, err, "不服务空间 stockhk")
 }

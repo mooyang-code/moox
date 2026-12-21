@@ -41,7 +41,7 @@ func TestMarketFetchEntriesKeepUpstreamTraceThenUseRequestID(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Setenv("MOOX_SPACE_ID", "")
-	executor := New("crypto", 2, traceHandler(&traces, &mu))
+	executor := New([]string{"crypto"}, 2, traceHandler(&traces, &mu))
 	rsp, err := executor.Invoke(tracecontext.Start(context.Background(), "bf|1"), &pb.InvokeMarketFetchReq{SpaceId: "crypto", Event: backfillEvent(t)})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
@@ -52,7 +52,7 @@ func TestMarketFetchEntriesKeepUpstreamTraceThenUseRequestID(t *testing.T) {
 func TestSchedulerRunUsesRequestIDAsTraceID(t *testing.T) {
 	var mu sync.Mutex
 	var traces []string
-	executor := New("crypto", 2, traceHandler(&traces, &mu))
+	executor := New([]string{"crypto"}, 2, traceHandler(&traces, &mu))
 	subjects := make([]marketfetch.PlanSubject, 0, 250)
 	for i := 0; i < 250; i++ {
 		subjects = append(subjects, marketfetch.PlanSubject{ID: "S" + string(rune('A'+i/26%26)) + string(rune('A'+i%26)) + "-USDT", Index: uint32(i)})
@@ -62,7 +62,7 @@ func TestSchedulerRunUsesRequestIDAsTraceID(t *testing.T) {
 		Datasets: []marketfetch.PlanDataset{{DatasetID: "bars_1m", Frequency: "1m", LatenessS: 600, Copies: []marketfetch.PlanCopy{{From: 1000, Hash: "h", Count: 250, Subjects: subjects}}}}}
 	require.NoError(t, plan.Validate())
 	scheduled := time.Now().UTC().Truncate(time.Minute)
-	NewScheduler(executor).run(context.Background(), "local-crypto-binance-spot", plan, scheduled)
+	NewScheduler(executor, "crypto").run(context.Background(), "local-crypto-binance-spot", plan, scheduled)
 	want := "local-crypto-binance-spot-" + scheduled.Format("200601021504")
 	require.Equal(t, []string{want, want}, traces, "250 个标的切成两次请求，共用这一轮的号")
 }

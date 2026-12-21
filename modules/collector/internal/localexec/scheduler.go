@@ -15,13 +15,14 @@ import (
 // 计划从 PullStreamPlan 取（与推送分配同一条下发通道），不经过云定时器与函数环境变量。
 type Scheduler struct {
 	executor *Executor
+	spaceID  string
 	mu       sync.Mutex
 	plans    map[string]*marketfetch.Plan
 }
 
-// NewScheduler 构造定时拉取；执行占用本地执行端的并发名额。
-func NewScheduler(executor *Executor) *Scheduler {
-	return &Scheduler{executor: executor, plans: map[string]*marketfetch.Plan{}}
+// NewScheduler 构造空间 spaceID 的定时拉取（每个空间一个，计划由该空间的 Agent 下发）；执行占用本地执行端的并发名额。
+func NewScheduler(executor *Executor, spaceID string) *Scheduler {
+	return &Scheduler{executor: executor, spaceID: normalizeSpace(spaceID), plans: map[string]*marketfetch.Plan{}}
 }
 
 // Apply 换成新的本地拉取计划（只取执行端为 local 的项）。按计划项名字区分：项改名交接期间同一个市场键有新旧两项，
@@ -73,7 +74,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 func (s *Scheduler) run(ctx context.Context, name string, plan *marketfetch.Plan, scheduled time.Time) {
 	requestID := name + "-" + scheduled.UTC().Format("200601021504")
 	ctx = tracecontext.Start(ctx, requestID)
-	response, err := s.executor.RunPlan(ctx, plan, marketfetch.PlanRun{RequestID: requestID, FunctionName: name, Scheduled: scheduled, Entry: time.Now()})
+	response, err := s.executor.RunPlan(ctx, s.spaceID, plan, marketfetch.PlanRun{RequestID: requestID, FunctionName: name, Scheduled: scheduled, Entry: time.Now()})
 	switch {
 	case err != nil:
 		log.WarnContextf(ctx, "local executor pull item=%s scheduled=%s failed: %v", name, scheduled.Format(time.RFC3339), err)

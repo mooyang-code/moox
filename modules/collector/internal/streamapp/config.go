@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mooyang-code/moox/packages/gatewayclient"
@@ -16,8 +17,9 @@ import (
 // Config 是 collector-stream 的应用配置（严格解析，未知字段拒绝）。
 type Config struct {
 	GatewayClient gatewayclient.FileConfig `yaml:"gateway_client"`
-	// SpaceID 是本实例服务的空间（同一空间只部署一个实例）；为空时读 MOOX_SPACE_ID。
-	SpaceID string `yaml:"space_id"`
+	// SpaceIDs 是本实例服务的空间（同一空间只部署一个实例）；为空时读 MOOX_SPACE_IDS（逗号分隔）。
+	// 每个空间各有一套推送运行时、定时拉取与计划同步，本地执行端各空间共用。
+	SpaceIDs []string `yaml:"space_ids"`
 	// InstanceID 为空时取主机名。
 	InstanceID string `yaml:"instance_id"`
 	// DataDir 保存网关目录缓存等本地状态。
@@ -57,12 +59,11 @@ func Load(path string) (*Config, error) {
 	if err := cfg.GatewayClient.Validate(); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.SpaceID) == "" {
-		cfg.SpaceID = os.Getenv("MOOX_SPACE_ID")
+	if len(cfg.SpaceIDs) == 0 {
+		cfg.SpaceIDs = strings.Split(os.Getenv("MOOX_SPACE_IDS"), ",")
 	}
-	cfg.SpaceID = strings.ToLower(strings.TrimSpace(cfg.SpaceID))
-	if cfg.SpaceID == "" {
-		return nil, fmt.Errorf("space_id (or MOOX_SPACE_ID) is required")
+	if cfg.SpaceIDs, err = normalizeSpaceIDs(cfg.SpaceIDs); err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(cfg.InstanceID) == "" {
 		host, _ := os.Hostname()
@@ -73,6 +74,21 @@ func Load(path string) (*Config, error) {
 	}
 	cfg.DataDir = cfg.resolve(cfg.DataDir)
 	return cfg, nil
+}
+
+// normalizeSpaceIDs 去空白、转小写、去重；至少要有一个。
+func normalizeSpaceIDs(raw []string) ([]string, error) {
+	var out []string
+	for _, id := range raw {
+		id = strings.ToLower(strings.TrimSpace(id))
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("space_ids (or MOOX_SPACE_IDS) is required")
+	}
+	return out, nil
 }
 
 func (c *Config) resolve(path string) string {
