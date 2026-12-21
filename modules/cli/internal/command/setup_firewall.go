@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -123,6 +124,10 @@ func setupRelayFirewallTargets(manifest *topology.Config) []setupFirewallTarget 
 }
 
 func ensureFirewallTargets(ctx context.Context, snapshot *setupSnapshot, targets []setupFirewallTarget) (setupFirewallSummary, error) {
+	targets = slices.DeleteFunc(targets, func(target setupFirewallTarget) bool { return !target.Host.IsTencent() })
+	if len(targets) == 0 {
+		return setupFirewallSummary{Status: "ready"}, nil
+	}
 	tencent, err := cloudtencent.NewClient(cloudtencent.ClientOptions{
 		SecretID:  snapshot.Secrets.TencentCloud.SecretID,
 		SecretKey: snapshot.Secrets.TencentCloud.SecretKey,
@@ -247,8 +252,9 @@ func setupFirewallTargets(manifest *topology.Config) ([]setupFirewallTarget, err
 	byAddress := make(map[string]int)
 	targets := make([]setupFirewallTarget, 0, len(manifest.Hosts()))
 	add := func(host topology.Host, rules []cloudtencent.CreateFirewallRulesOptions) {
-		// 只能出站的主机不接受入站连接，它的地址也不是可放行的公网地址；停用的主机只写登记，不碰它的防火墙。
-		if strings.TrimSpace(host.Address) == "" || len(rules) == 0 || host.Reachability == servicecatalog.ReachabilityOutbound || !host.Enabled {
+		// 只能出站的主机不接受入站连接，它的地址也不是可放行的公网地址；停用的主机只写登记，不碰它的防火墙；
+		// 不是腾讯云的主机没有可调用的防火墙接口，由用户自己放行。
+		if strings.TrimSpace(host.Address) == "" || len(rules) == 0 || host.Reachability == servicecatalog.ReachabilityOutbound || !host.Enabled || !host.IsTencent() {
 			return
 		}
 		key := strings.ToLower(strings.TrimSpace(host.Address))

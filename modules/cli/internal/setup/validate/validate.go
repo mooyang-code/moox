@@ -44,16 +44,20 @@ type Dependencies struct {
 
 func Run(ctx context.Context, cfg *topology.Config, deps Dependencies) (Result, error) {
 	result := Result{}
-	if cfg == nil || deps.Identity == nil || deps.SSH == nil {
+	if cfg == nil || deps.SSH == nil || (deps.Identity == nil && cfg.NeedsTencentCloud()) {
 		return result, fmt.Errorf("%w: dependencies_invalid", ErrValidationFailed)
 	}
 	result.Checks = append(result.Checks, Check{Name: "config", Status: "valid"})
 
-	if _, err := deps.Identity.GetCallerIdentity(ctx); err != nil {
+	// 部署不用腾讯云（没有腾讯云服务器、没开云函数）时不校验密钥。
+	if !cfg.NeedsTencentCloud() {
+		result.Checks = append(result.Checks, Check{Name: "tencent_cloud", Status: "skipped"})
+	} else if _, err := deps.Identity.GetCallerIdentity(ctx); err != nil {
 		result.Checks = append(result.Checks, Check{Name: "tencent_cloud", Status: "invalid", Code: "tencent_auth_failed"})
 		return result, fmt.Errorf("%w: tencent_auth_failed", ErrValidationFailed)
+	} else {
+		result.Checks = append(result.Checks, Check{Name: "tencent_cloud", Status: "valid"})
 	}
-	result.Checks = append(result.Checks, Check{Name: "tencent_cloud", Status: "valid"})
 	// 停用的主机只写登记、可能连不上，不检查 SSH。
 	hosts := slices.DeleteFunc(cfg.Hosts(), func(host topology.Host) bool { return !host.Enabled })
 	return appendHostChecks(ctx, deps.SSH, result, hosts)

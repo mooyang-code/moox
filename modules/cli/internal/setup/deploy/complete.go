@@ -16,10 +16,10 @@ import (
 
 // InstallCompleteMarker 记录一次完整的 setup install 验收通过后的完成标记，单独保存在控制机部署根下。
 type InstallCompleteMarker struct {
-	CompletedAt string `json:"completed_at"`
-	SpaceID     string `json:"space_id,omitempty"`
-	Version     string `json:"version,omitempty"`
-	Commit      string `json:"commit,omitempty"`
+	CompletedAt string   `json:"completed_at"`
+	SpaceIDs    []string `json:"space_ids,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	Commit      string   `json:"commit,omitempty"`
 }
 
 // WriteInstallComplete 在控制机部署根下原子写出 install-complete.json（0600），

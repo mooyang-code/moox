@@ -74,6 +74,9 @@ type Host struct {
 	PrivateKeyFile string
 }
 
+// IsTencent 表示这台主机是腾讯云服务器（provider = "tencent"）：防火墙、故障重启等云接口只对它调用。
+func (h Host) IsTencent() bool { return h.Provider == "tencent" }
+
 // IdentityFiles 是 SSH 登录用的私钥文件：配了 private_key_file 就只用它（加上 ssh-agent），没配时返回 nil，用默认私钥。
 func (h Host) IdentityFiles() []string {
 	if h.PrivateKeyFile == "" {
@@ -159,6 +162,15 @@ func (c *Config) StorageHost() Host  { return c.HostByID(c.ComponentHost("storag
 
 // HasEgressProxy 报告拓扑里有没有出口代理：配了交易机才有。没有时 Collector 连不上币安、OKX，下架自动检测要关掉。
 func (c *Config) HasEgressProxy() bool { return c.ComponentHost("egress-proxy") != "" }
+
+// NeedsTencentCloud 表示部署要用腾讯云接口：有启用的腾讯云主机，或开了云函数采集。
+// 都没有时（例如只有一台自备机器的极速体验部署）不要求腾讯云密钥，安装全流程不调用腾讯云接口。
+func (c *Config) NeedsTencentCloud() bool {
+	if c.SCFEnabled() {
+		return true
+	}
+	return slices.ContainsFunc(c.Hosts(), func(host Host) bool { return host.Enabled && host.IsTencent() })
+}
 
 // CloudRegion 是腾讯云接口的默认地域：取控制机的 region，没写时用 ap-guangzhou。
 func (c *Config) CloudRegion() string {

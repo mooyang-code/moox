@@ -52,6 +52,32 @@ type TagRunner struct {
 	// RetryDelays 是快照取数失败或校验不通过时在本次同步内重试前的等待（默认 2 秒、4 秒，共 3 次）；
 	// 都失败就保持原成员不变并上报失败，绝不用一份残缺的快照更新成员。
 	RetryDelays []time.Duration
+	// ActiveSpaces 返回有启用采集任务的空间：定时同步与关注项只处理这些空间的标签（没启动的空间不定时拉外网、不报问题，
+	// 启动空间时由 setup start-space 显式同步）。为空时处理全部标签；读失败时本轮也处理全部标签。
+	ActiveSpaces func(context.Context) ([]string, error)
+}
+
+// activeTags 只留下有启用采集任务的空间的标签。
+func (r *TagRunner) activeTags(ctx context.Context, tags []*pb.Tag) []*pb.Tag {
+	if r.ActiveSpaces == nil {
+		return tags
+	}
+	spaces, err := r.ActiveSpaces(ctx)
+	if err != nil {
+		log.WarnContextf(ctx, "list spaces with enabled tasks: %v", err)
+		return tags
+	}
+	active := make(map[string]bool, len(spaces))
+	for _, space := range spaces {
+		active[strings.ToLower(space)] = true
+	}
+	out := make([]*pb.Tag, 0, len(tags))
+	for _, tag := range tags {
+		if active[strings.ToLower(tag.GetSpaceId())] {
+			out = append(out, tag)
+		}
+	}
+	return out
 }
 
 var defaultSnapshotRetryDelays = []time.Duration{2 * time.Second, 4 * time.Second}
@@ -92,6 +118,7 @@ func (r *TagRunner) RunOnce(ctx context.Context) error {
 		log.ErrorContextf(ctx, "list tags: %v", err)
 		return err
 	}
+	tags = r.activeTags(ctx, tags)
 	now := r.clock()
 	runs, err := r.runsByTag(ctx)
 	if err != nil {
@@ -158,6 +185,7 @@ func (r *TagRunner) tagState(ctx context.Context) ([]*pb.Tag, map[string]*domain
 	if err != nil {
 		return nil, nil, err
 	}
+	tags = r.activeTags(ctx, tags)
 	runs, err := r.runsByTag(ctx)
 	if err != nil {
 		return nil, nil, err

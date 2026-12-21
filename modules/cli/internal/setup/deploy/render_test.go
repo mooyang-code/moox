@@ -472,3 +472,11 @@ func TestPreflightRenderChecksAllHostsAndRejectsObsoleteOverrides(t *testing.T) 
 		})
 	}
 }
+
+// 开了云函数采集时 collector-stream 只服务 crypto（推送）；没开时股票空间也由它本机拉取。
+func TestStreamSpacesFollowSCFPlan(t *testing.T) {
+	cfg := &topology.Config{}
+	require.Equal(t, "crypto,stockcn,stockhk,stockus", streamSpaces(cfg))
+	cfg.SCFPlan.Enabled = true
+	require.Equal(t, "crypto", streamSpaces(cfg))
+}

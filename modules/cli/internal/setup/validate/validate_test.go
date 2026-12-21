@@ -51,10 +51,12 @@ func validationSnapshot(t *testing.T) *topology.Config {
 	t.Helper()
 	cfg, err := topology.Parse([]byte(`[hosts.control]
 address = "eventbus.example.test"
+provider = "tencent"
 ssh = { port = 22, username = "ubuntu" }
 
 [hosts.trading]
 address = "192.0.2.11"
+provider = "tencent"
 ssh = { port = 22, username = "ubuntu" }
 
 [deployments]
@@ -136,4 +138,24 @@ trading = []
 	_, err = Run(context.Background(), &cfg, Dependencies{Identity: &fakeIdentity{}, SSH: sshChecker})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"control"}, sshChecker.calls)
+}
+
+func TestRunSkipsTencentCloudWithoutTencentHosts(t *testing.T) {
+	cfg, err := topology.Parse([]byte(`[hosts.control]
+address = "192.168.1.20"
+ssh = { port = 22, username = "ubuntu" }
+
+[deployments]
+control = ["admin", "eventbus", "collector", "factor-mgr", "archive-mgr", "storage-primary"]
+`))
+	require.NoError(t, err)
+	sshChecker := &fakeSSHChecker{errs: map[string]error{}}
+
+	result, err := Run(context.Background(), &cfg, Dependencies{SSH: sshChecker})
+	require.NoError(t, err)
+	assert.Equal(t, []Check{
+		{Name: "config", Status: "valid"},
+		{Name: "tencent_cloud", Status: "skipped"},
+		{Name: "host:control", Status: "valid"},
+	}, result.Checks)
 }

@@ -18,7 +18,7 @@ func TestWriteInstallCompleteAtomicAndSurvivesDeploy(t *testing.T) {
 
 	marker := InstallCompleteMarker{
 		CompletedAt: "2026-11-28T00:00:00Z",
-		SpaceID:     "crypto",
+		SpaceIDs:    []string{"crypto", "stockcn"},
 		Version:     "v0.1.0",
 		Commit:      "abcdef1",
 	}

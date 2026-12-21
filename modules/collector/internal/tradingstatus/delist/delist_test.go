@@ -426,3 +426,24 @@ func TestCaseVariantsAreDedupedToEarliest(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "只发布下架时间最早的一条")
 }
+
+// crypto 空间没有启用的采集任务时不检测：不请求来源，之前的失败关注项也清掉。
+func TestDetectorSkipsWhenInactive(t *testing.T) {
+	ctx := context.Background()
+	db := openStore(t)
+	registrar, _ := newRegistrar(t, db)
+	attn := attention.New(prometheus.NewRegistry())
+	failing := &scriptedSource{name: "OKX", results: []sourceResult{{err: errors.New("超时")}, {err: errors.New("超时")}, {err: errors.New("超时")}}}
+	active := true
+	detector := &Detector{Sources: []Source{failing}, Registrar: registrar, Attention: attn,
+		Active: func(context.Context) (bool, error) { return active, nil }}
+	for range 3 {
+		detector.RunOnce(ctx)
+	}
+	require.Equal(t, 1.0, attention.Value(attn, attention.KindSourceFailed, "OKX 连续 3 次以上失败：超时"))
+
+	active = false
+	detector.RunOnce(ctx)
+	require.Equal(t, 3, failing.calls, "不检测的轮次不请求来源")
+	require.Equal(t, 0.0, attention.Value(attn, attention.KindSourceFailed, ""), "不检测的轮次清掉之前的失败")
+}

@@ -101,6 +101,9 @@ func LoadSecrets(configPath string) (*Secrets, error) {
 	return &secrets, nil
 }
 
+// HasTencentCloud 表示秘密文件里填了腾讯云密钥。
+func (s *Secrets) HasTencentCloud() bool { return s != nil && s.TencentCloud.SecretID != "" }
+
 // ParseSecrets 严格解码并校验秘密文件的明文。错误信息只有键名和行号，不含任何值。
 func ParseSecrets(plain []byte) (Secrets, error) {
 	if len(plain) > maxFileSize {
@@ -125,10 +128,11 @@ func (s *Secrets) validate() error {
 		return err
 	}
 	s.TencentCloud.SecretID = strings.TrimSpace(s.TencentCloud.SecretID)
-	if s.TencentCloud.SecretID == "" {
+	// 密钥可以整对留空（部署不用腾讯云时），是否必填由 Config.NeedsTencentCloud 在读配置时判断。
+	if s.TencentCloud.SecretID == "" && s.TencentCloud.SecretKey != "" {
 		return errors.New("config_invalid: tencent_cloud.secret_id is required")
 	}
-	if s.TencentCloud.SecretKey == "" {
+	if s.TencentCloud.SecretID != "" && s.TencentCloud.SecretKey == "" {
 		return errors.New("config_invalid: tencent_cloud.secret_key is required")
 	}
 	return s.Notification.Validate()

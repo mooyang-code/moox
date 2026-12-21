@@ -52,6 +52,11 @@ https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
 
 ### 环境要求
 
+配置页一开始选部署方式：
+
+- **极速体验**：只需一台 Linux `x86_64` 机器（Ubuntu 24.04 / 26.04，建议 8 核 16 GB），不需要腾讯云账号，家里、局域网或任意云厂商的机器均可。全部模块装在这一台上，股票行情由本机定时拉取，提供行情采集、因子计算、策略与模拟盘；配置页会检测这台机器并测试各市场行情源，可选采集 A 股（沪深 300 · 5 分钟线）、港股、美股，能直连币安与 OKX 时还可选加密货币。
+- **标准部署**：多台腾讯云服务器，股票行情由云函数分片拉取，适合长期运行，要求如下。
+
 - **云平台凭据**：云资源编排当前基于腾讯云 API 实现。需准备腾讯云子用户 API 密钥，并授予 `QcloudSCFFullAccess`、`QcloudCOSFullAccess`、`QcloudLighthouseFullAccess`、`QcloudCVMFullAccess`、`QcloudVPCFullAccess` 五项策略。
 - **目标服务器**：标准 Linux `x86_64` 主机，仅依赖系统自带的 `python3`（仅用标准库）、`bash`、`tar`、`flock`。除因子机外，控制机、存储机与交易机须为上述腾讯云账号下的云服务器（CVM）或轻量应用服务器，用于自动识别地域规格与配置防火墙。启用股票云函数采集时，云函数所在地域须有一台 CVM 作为内网入口（通常为存储机）；轻量应用服务器因网络隔离无法作为云函数入口，适合部署管理台（详见 [安装与初始化](skills/moox/references/install.md)）。
 

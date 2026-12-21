@@ -11,11 +11,20 @@
 
 用户要安装时，准备好 `moox-cli`（第 1 节）后**直接运行 `config init`**（第 2 节）弹出配置页，**不要先逐项问“云账号、服务器、管理员账号准备好了吗”**。配置页的欢迎屏、云厂商说明、腾讯云子用户创建指引、服务器与免密登录步骤都已经写明了要准备什么，用户在页面里边看边填，缺什么当场补；Agent 先问一遍只是重复，还会让用户多等一轮。
 
+配置页的欢迎屏先让用户选部署方式，Agent 不用替用户选，也不用提前问：
+
+- **标准部署**：多台腾讯云服务器，股票行情用云函数采集，适合长期运行。下面的云厂商、云账号、服务器要求都是说它的。
+- **极速体验**：只要一台 Linux 机器（x86_64、Ubuntu 24.04/26.04，建议 8 核 16 GB、部署目录所在分区 100 GB），**不需要腾讯云账号**，家里、局域网里或任意云厂商的机器都行，只要这台电脑能直接连到它。
+  全部组件装在这台机器上（主机 ID `control`，名字“一体机”），只做行情采集、因子、策略和模拟盘；不开云函数采集，股票行情由这台机器自己定时拉取。
+  页面会登录这台机器检测系统（不满足的项给出要执行的 `sudo` 命令）并测各市场行情源能不能连上，连不上的市场不能勾；大陆机器一般连不上币安、OKX，只能选股票市场。
+  用户说“没有腾讯云”“想先试试”“只有一台机器”时，就告诉用户在配置页选极速体验。
+
 只有用户主动提问（“要什么配置的服务器”“轻量还是 CVM”“云厂商不是腾讯云行不行”）时，才按下面的内容回答：
 
 - **云厂商**：**当前所有服务器必须部署在腾讯云上**（轻量应用服务器或 CVM），只有因子机例外（可以是家里或局域网的 Linux 机器）。配置页第一步已经有这条说明，不用 Agent 提前确认。
   - 用户说他用其他主流云厂商：如实告诉用户其他云厂商正在支持中，现在不能用 `config init` 自动初始化，不要硬跑。
-  - 用户用小众云厂商，或不想用腾讯云：告诉用户可以手动部署，参考 GitHub 源码（<https://github.com/mooyang-code/moox>）里的 `docs/部署与运维.md` 和 `moox.toml.example`，自行初始化各模块配置；不要代为猜测配置。
+  - 用户只是想试用，或只有一台机器：在配置页选**极速体验**，不需要腾讯云。
+  - 用户用小众云厂商，或不想用腾讯云、又要多台机器：告诉用户可以手动部署，参考 GitHub 源码（<https://github.com/mooyang-code/moox>）里的 `docs/部署与运维.md` 和 `moox.toml.example`，自行初始化各模块配置；不要代为猜测配置。
 
 - **云账号**：需要调用云厂商接口的操作（识别服务器、防火墙、采集云函数）目前对接腾讯云 API，其他云厂商后续接入。需要一个腾讯云子用户的 API 密钥，授权 5 个预设策略：
   `QcloudSCFFullAccess`、`QcloudCOSFullAccess`、`QcloudLighthouseFullAccess`、`QcloudCVMFullAccess`、`QcloudVPCFullAccess`。
@@ -164,18 +173,20 @@ source ./skills/moox/find_bin.sh
 "$MOOX_CLI" config init
 ```
 
-命令在本机起一个一次性页面并打开系统浏览器。页面先显示欢迎屏，用户点「开始设置」后按页面分步填写：
+命令在本机起一个一次性页面并打开系统浏览器。页面先显示欢迎屏，用户选好部署方式（标准部署或极速体验）、点「开始设置」后按页面分步填写。标准部署：
 
 1. 腾讯云密钥（先验证）；
 2. 各台服务器的 IP、SSH 端口和用户名（地域、规格按 IP 自动识别）；
 3. **免密登录**：页面在本机生成 MooX 专用密钥 `~/.ssh/moox_ed25519`，逐台确认主机指纹，用户输入一次 SSH 密码装上公钥（密码不保存），
    密码或用户名填错时，页面直接让用户重新填写用户名和密码；也可以按页面给出的 `ssh-copy-id` 命令自己在终端执行；因子机在免密开通后自动做环境检测；
 4. 管理员账号（管理台登录用）与可选的告警渠道（类型、机器人 Webhook 地址、选填的签名密钥；留空表示不配）；
-5. 确认后默认在 **`~/.config/moox/`**（权限 `0700`）写出两份文件（权限 `0600`）：明文的 `moox.toml`（主机、部署和部署参数，没有秘密）与加密的 `moox.secrets.toml`（仅含管理员与腾讯云密钥；解密密钥在系统钥匙串）。后续任何目录下运行 `"$MOOX_CLI"` 都会自动找到它们（查看当前生效路径用 `"$MOOX_CLI" config path`；如需写到其他路径可传 `--output <路径>`）。
+5. 极速体验没有第 1 步，第 2、3 步换成一台服务器的地址与免密登录，之后多一步“检测与市场”：检测系统（x86_64、systemd、linger、部署目录可写，以及 CPU、内存、磁盘是否低于建议）和各市场行情源，勾选要采集的市场；
+6. 确认后默认在 **`~/.config/moox/`**（权限 `0700`）写出两份文件（权限 `0600`）：明文的 `moox.toml`（主机、部署和部署参数，没有秘密）与加密的 `moox.secrets.toml`（仅含管理员与腾讯云密钥；解密密钥在系统钥匙串）。后续任何目录下运行 `"$MOOX_CLI"` 都会自动找到它们（查看当前生效路径用 `"$MOOX_CLI" config path`；如需写到其他路径可传 `--output <路径>`）。
 
 规则：
 
 - 命令结束后立即告诉用户：配置已保存，页面可以关，之后不用重填。
+- 命令输出里的 `mode` 是部署方式（`standard` 或 `express`）。极速体验时 `spaces` 是用户勾选的市场空间，第 4 步安装时用逗号拼成 `--space-id`（例如 `spaces` 为 `["stockcn","stockus"]` 时写 `--space-id stockcn,stockus`），不用再问用户启动哪个空间。
 - Agent **不打开、不填写、不读取**这个页面和 `moox.secrets.toml`；页面地址没能自动打开时，把命令打印的地址原样转给用户。`moox.toml` 是明文拓扑，可以直接看和改。
 - 之后看配置用 `"$MOOX_CLI" config get`，看秘密用 `"$MOOX_CLI" config get --secrets`，改单个值用 `config set`（见 [`config-access.md`](config-access.md)）；`moox.toml` 也可以直接编辑。秘密值由用户自己跑 `config set --secrets <表.键> --yes`（终端提示输入、不回显），Agent 不代填。
 - 交易所密钥不在配置文件里填写，安装完成后把 `setup install` / `setup init` 输出的 `console` 入口地址交给用户在管理台页面录入；告警通知渠道可以在配置页第 4 步填（存进加密的 `moox.secrets.toml`，只在 `setup init` 时、Monitor 里一条渠道都没有的情况下写入），没填的也在管理台录入：
@@ -286,6 +297,8 @@ source ./skills/moox/find_bin.sh
 ./bin/moox-cli setup install --keep --yes                                         # 已装好（installed）：保留数据更新（不要求 --space-id）
 ./bin/moox-cli setup install --space-id <空间> --wipe <wipe.digest> --yes         # 装过：自动备份 → 清空全部主机 → 全新安装 → 自动覆盖导入备份
 ```
+
+`--space-id` 可以用逗号写多个空间（例如 `--space-id stockcn,stockus`）：逐个核对，启动空间与验收两步逐个空间执行，完成标记与最终输出记下全部空间（`space_ids`）。极速体验时直接用 `config init` 输出的 `spaces`。
 
 ### 全新安装 / 没装完续装 / `--wipe` 全部覆盖
 
@@ -409,7 +422,7 @@ Windows PowerShell 下也可直接导入当前用户根证书库：`Import-Certi
    `setup verify` 把补历史中的因子任务算通过，因子检查的 `detail` 写“因子任务 … 补历史中，下游待生效”，交付时如实告诉用户这些任务要等补齐结束才开始计算；
    不想等用 `moox-cli collector history-seed skip --space-id <空间>`。美股、港股几十分钟，A 股、crypto 要几小时。要加快 crypto：在 `moox.toml` 给 crypto 配几个境外 public 地域（见 `moox.toml.example`）。
    **有交易时段的空间（stockcn、stockhk、stockus）自动放行只接上后续的实时期数**：因子任务从放行后的第一根实时 K 线起连续计算，补进来的那段历史要用补算作业才会算。
-   `setup install` 的最终输出里带 `recalc`：`submitted` 表示补算已经提交（进度看 `moox-cli factor recalc list --space-id <空间> --task-id <任务>`）；
+   `setup install` 的最终输出里带 `recalc`（按空间给出，例如 `{"stockcn": "submitted"}`）：`submitted` 表示补算已经提交（进度看 `moox-cli factor recalc list --space-id <空间> --task-id <任务>`）；
    `waiting` 表示补历史还没结束，`start_notes` 里逐条写了待办——**补齐结束后重跑一次 `moox-cli setup start-space --space-id <空间>`** 即可（不用填参数），这一步要交付给用户。
    crypto 是 7×24 的市场，不需要补算。
 4. 把 `setup install` / `setup init` 输出的管理台入口地址交给用户：

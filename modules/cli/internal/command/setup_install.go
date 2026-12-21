@@ -32,9 +32,11 @@ const (
 // setupInstallOptions 是一次 setup install 的参数。
 type setupInstallOptions struct {
 	file, configDir, spaceID, wipe string
-	yes, keep, noBackup            bool
-	acceptRegistry                 bool
-	source                         setupSource
+	// spaceIDs 是 --space-id 按逗号拆开、去重后的空间列表；spaceID 是它重新用逗号拼起来的写法，用于命令与提示。
+	spaceIDs            []string
+	yes, keep, noBackup bool
+	acceptRegistry      bool
+	source              setupSource
 }
 
 // 安装步骤的种类。
@@ -95,7 +97,8 @@ type setupInstallState struct {
 	restoreBackup *setupRestoreBackupSummary
 	initSummary   *setupInitSummary
 	scfPlan       *setupSCFPlanSummary
-	start         *setupStartSummary
+	// starts 是启动空间那一步逐个空间的结果，按 --space-id 的顺序。
+	starts []setupStartSummary
 }
 
 // dependencyComponents 是控制机上其余组件启动前就要在的组件：Collector 等启动时要连 EventBus 与 Storage 核对元数据。
@@ -114,9 +117,17 @@ func hostHasAny(manifest *topology.Config, host string, components []string) boo
 // 统一等一次全部就绪；本机有 moox.backup 就按地址导入其中的告警渠道（没有备份则跳过并提示）；完整初始化（默认云密钥、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
 // 两步导入在新装与 --wipe 重装时覆盖已有条目，续装时只补缺（见 executeSetupInstallStep）。
 func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstallStep {
-	spaceLabel := strings.TrimSpace(spaceID)
-	if spaceLabel == "" {
-		spaceLabel = "<空间>"
+	// start-space 与 verify 一次只认一个空间：多个空间时每个空间一条命令，用 && 连起来，单独重跑时可以照抄。
+	spaceLabels := parseSetupSpaceIDs(spaceID)
+	if len(spaceLabels) == 0 {
+		spaceLabels = []string{"<空间>"}
+	}
+	perSpace := func(command string) string {
+		commands := make([]string, len(spaceLabels))
+		for i, label := range spaceLabels {
+			commands[i] = command + " --space-id " + label
+		}
+		return strings.Join(commands, " && ")
 	}
 	control := manifest.ControlHost().Name
 	first := []string{"admin", "host-gateway", "host-agent"}
@@ -159,9 +170,9 @@ func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstall
 		setupInstallStep{Kind: installReady, Command: "moox-cli setup status"},
 		setupInstallStep{Kind: installRestoreChannels, Command: "导入本机备份里的告警渠道（moox.backup，按地址覆盖导入，续装时只补缺；没有备份就跳过）"},
 		setupInstallStep{Kind: installInit, Command: "moox-cli setup init --storage-host " + storage},
-		setupInstallStep{Kind: installStart, Command: "moox-cli setup start-space --space-id " + spaceLabel},
+		setupInstallStep{Kind: installStart, Command: perSpace("moox-cli setup start-space")},
 		setupInstallStep{Kind: installDoctor, Command: setupDoctorStepCommand(manifest)},
-		setupInstallStep{Kind: installVerify, Command: "moox-cli setup verify --space-id " + spaceLabel},
+		setupInstallStep{Kind: installVerify, Command: perSpace("moox-cli setup verify")},
 	)
 }
 
@@ -236,7 +247,7 @@ func setupUpdateMissingCore(manifest *topology.Config, statuses []deploy.HostSta
 	return missing
 }
 
-func defaultSetupMarkInstallComplete(ctx context.Context, snapshot *setupSnapshot, spaceID string) error {
+func defaultSetupMarkInstallComplete(ctx context.Context, snapshot *setupSnapshot, spaceIDs []string) error {
 	host := snapshot.Manifest.ControlHost()
 	target, err := dialSetupHost(ctx, host)
 	if err != nil {
@@ -245,7 +256,7 @@ func defaultSetupMarkInstallComplete(ctx context.Context, snapshot *setupSnapsho
 	defer target.Close()
 	return deploy.WriteInstallComplete(ctx, target, deploy.Layout{Root: snapshot.Manifest.Paths.DeployRoot}, deploy.InstallCompleteMarker{
 		CompletedAt: time.Now().UTC().Format(time.RFC3339),
-		SpaceID:     spaceID,
+		SpaceIDs:    spaceIDs,
 		Version:     Version,
 		Commit:      GitCommit,
 	})
@@ -257,7 +268,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 		Use:   "install",
 		Short: "统一部署入口：新安装、续装、保留数据更新与全部覆盖重装（默认只预检）",
 		Long: `统一部署入口，按控制机上的完成标记（install-complete.json）与各主机 version.json 区分三种状态：
-1. 没装过（fresh）：直接执行全新安装（需带 --space-id），验收通过后在控制机写入完成标记。
+1. 没装过（fresh）：直接执行全新安装（需带 --space-id，可用逗号写多个空间，如 crypto,stockcn），验收通过后在控制机写入完成标记。
 2. 没装完（incomplete）：预检并排列出 --keep（保留数据接着装完）与 --wipe <摘要>（全部覆盖重装），并附带数据格式比对结果；带 --yes 时必须明确二选一。
 3. 已装好（installed）：预检并排列出 --keep（保留数据更新二进制与配置，不重新初始化、不重新启用手工停掉的任务，不要求 --space-id）与 --wipe <摘要>（全部覆盖重装）；带 --yes 时必须明确二选一。
 数据格式有变化或未知时，--keep 会被拒绝并列出不兼容的组件。
@@ -267,7 +278,8 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 配置模板、云函数代码包、元数据种子、默认因子任务和默认策略都从 --source-dir（默认当前目录）取；进度逐行输出到标准错误。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			options.spaceID = strings.TrimSpace(options.spaceID)
+			options.spaceIDs = parseSetupSpaceIDs(options.spaceID)
+			options.spaceID = strings.Join(options.spaceIDs, ",")
 			options.wipe = strings.TrimSpace(options.wipe)
 			if options.keep && options.wipe != "" {
 				return errors.New("install_choice_conflict: --keep 与 --wipe 不能同时指定，请明确二选一")
@@ -289,7 +301,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&options.file, "file", defaultSetupFile, "moox.toml 的路径（同目录要有 moox.secrets.toml）")
 	cmd.Flags().StringVar(&options.configDir, "config-dir", defaultSetupConfigDir, "元数据等种子目录（不写时取 --source-dir 下的 config/setup）")
-	cmd.Flags().StringVar(&options.spaceID, "space-id", "", "安装后启动的空间，比如 crypto（已装好并选 --keep 时不需要）")
+	cmd.Flags().StringVar(&options.spaceID, "space-id", "", "安装后启动的空间，比如 crypto；多个用逗号分隔，如 crypto,stockcn（已装好并选 --keep 时不需要）")
 	cmd.Flags().BoolVar(&options.yes, "yes", false, "确认执行，不加只预检")
 	cmd.Flags().BoolVar(&options.keep, "keep", false, "目标机装过时保留数据：没装完则接着装完；已装好则只更新程序与配置（格式变化时拒绝）")
 	cmd.Flags().StringVar(&options.wipe, "wipe", "", "目标机装过时全部覆盖：传入预检输出的 wipe.digest，先备份再清空重装并自动导入，范围变了会拒绝")
@@ -311,18 +323,43 @@ func (w *lockedWriter) Write(raw []byte) (int, error) {
 	return w.out.Write(raw)
 }
 
-// setupInstallCheckSpace 核对 --space-id：先按本机种子 metadata.yaml 查这个空间存不存在（纯存在性校验，
-// 拼错的空间名在这里就拒掉），再查它有没有采集的去处，并把推断出的去处返回给调用方显示。
+// parseSetupSpaceIDs 把 --space-id 按逗号拆成空间列表：去掉空白与空项，保持顺序去重。
+func parseSetupSpaceIDs(raw string) []string {
+	var spaceIDs []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" && !slices.Contains(spaceIDs, part) {
+			spaceIDs = append(spaceIDs, part)
+		}
+	}
+	return spaceIDs
+}
+
+// setupInstallCheckSpace 逐个核对 --space-id 里的空间：先按本机种子 metadata.yaml 查空间存不存在（纯存在性校验，
+// 拼错的空间名在这里就拒掉），再查它有没有采集的去处，并把推断出的去处返回给调用方显示（多个空间写成“空间：去处”，用分号隔开）。
 func setupInstallCheckSpace(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot, options setupInstallOptions) (string, error) {
 	bundle, err := deps.loadInitBundle(options.source.configDir(cmd, options.configDir))
 	if err != nil {
 		return "", err
 	}
-	if !slices.Contains(bundle.SpaceIDs, options.spaceID) {
-		return "", fmt.Errorf("unknown_space: 种子 metadata.yaml 里没有空间 %q，没有动任何主机；可选的空间：%s",
-			options.spaceID, strings.Join(bundle.SpaceIDs, "、"))
+	routes := make([]string, 0, len(options.spaceIDs))
+	for _, spaceID := range options.spaceIDs {
+		if !slices.Contains(bundle.SpaceIDs, spaceID) {
+			return "", fmt.Errorf("unknown_space: 种子 metadata.yaml 里没有空间 %q，没有动任何主机；可选的空间：%s",
+				spaceID, strings.Join(bundle.SpaceIDs, "、"))
+		}
+		route, err := setupInstallSpaceRoute(snapshot.Manifest, spaceID)
+		if err != nil {
+			return "", err
+		}
+		routes = append(routes, route)
 	}
-	return setupInstallSpaceRoute(snapshot.Manifest, options.spaceID)
+	if len(routes) == 1 {
+		return routes[0], nil
+	}
+	for i, spaceID := range options.spaceIDs {
+		routes[i] = spaceID + "：" + routes[i]
+	}
+	return strings.Join(routes, "；"), nil
 }
 
 func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot, options setupInstallOptions) error {
@@ -689,15 +726,15 @@ func executeFullInstall(
 	if err := runSetupSteps(cmd, deps, snapshot, options, steps, len(steps), "install_step_failed", state); err != nil {
 		return err
 	}
-	if err := deps.markInstallComplete(cmd.Context(), snapshot, options.spaceID); err != nil {
+	if err := deps.markInstallComplete(cmd.Context(), snapshot, options.spaceIDs); err != nil {
 		return fmt.Errorf("install_complete_marker_failed: 安装与验收已通过，但写控制机完成标记失败：%w", err)
 	}
 	console := describeSetupConsoleLinks(snapshot)
 	output := map[string]any{
-		"status":   "installed",
-		"mode":     mode,
-		"space_id": options.spaceID,
-		"seconds":  time.Since(started).Round(time.Second).Seconds(),
+		"status":    "installed",
+		"mode":      mode,
+		"space_ids": options.spaceIDs,
+		"seconds":   time.Since(started).Round(time.Second).Seconds(),
 	}
 	if console != nil {
 		output["console"] = console
@@ -713,13 +750,19 @@ func executeFullInstall(
 	}
 	// 启动空间那一步的待办（补算历史）要透出到最终结果：它在第 10 步，后面还有自检与验收两步，
 	// 那时打的提示已经被淹掉，而自检与验收对补历史中的因子判通过，看不出还有一步要做。
-	if state.start != nil {
-		if state.start.Recalc != "" {
-			output["recalc"] = state.start.Recalc
+	recalc := map[string]string{}
+	var startNotes []string
+	for _, start := range state.starts {
+		if start.Recalc != "" {
+			recalc[start.SpaceID] = start.Recalc
 		}
-		if len(state.start.Notes) != 0 {
-			output["start_notes"] = state.start.Notes
-		}
+		startNotes = append(startNotes, start.Notes...)
+	}
+	if len(recalc) != 0 {
+		output["recalc"] = recalc
+	}
+	if len(startNotes) != 0 {
+		output["start_notes"] = startNotes
 	}
 	if console != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "安装完成。管理台入口：%s\n", console.URL)
@@ -729,10 +772,8 @@ func executeFullInstall(
 	if state.initSummary != nil && state.initSummary.Notification != nil && state.initSummary.Notification.Warning != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), "提示：", state.initSummary.Notification.Warning)
 	}
-	if state.start != nil {
-		for _, note := range state.start.Notes {
-			fmt.Fprintln(cmd.ErrOrStderr(), "启动空间提示：", note)
-		}
+	for _, note := range startNotes {
+		fmt.Fprintln(cmd.ErrOrStderr(), "启动空间提示：", note)
 	}
 	return writeSetupJSON(cmd, output)
 }
@@ -820,19 +861,30 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 			return err
 		}
 		defer closeClient()
-		summary, err := runSetupStart(ctx, deps, client, snapshot, options.source.root, options.spaceID, setupStartPollDefault)
-		for _, note := range summary.Notes {
-			fmt.Fprintln(cmd.ErrOrStderr(), note)
+		// 逐个空间启动，前一个失败就停下；重跑这一步时已启动的空间按原样跳过已做的部分。
+		for _, spaceID := range options.spaceIDs {
+			summary, err := runSetupStart(ctx, deps, client, snapshot, options.source.root, spaceID, setupStartPollDefault)
+			for _, note := range summary.Notes {
+				fmt.Fprintln(cmd.ErrOrStderr(), note)
+			}
+			// 留着给最终输出：后面还有自检与验收两步，这里打的提示会被它们的输出淹掉。
+			if state != nil {
+				state.starts = append(state.starts, summary)
+			}
+			if err != nil {
+				return fmt.Errorf("空间 %s：%w", spaceID, err)
+			}
 		}
-		// 留着给最终输出：后面还有自检与验收两步，这里打的提示会被它们的输出淹掉。
-		if state != nil {
-			state.start = &summary
-		}
-		return err
+		return nil
 	case installDoctor:
 		return deps.runDoctor(ctx, options.file, snapshot)
 	case installVerify:
-		return deps.verifySpace(ctx, options.file, snapshot, options.spaceID)
+		for _, spaceID := range options.spaceIDs {
+			if err := deps.verifySpace(ctx, options.file, snapshot, spaceID); err != nil {
+				return fmt.Errorf("空间 %s：%w", spaceID, err)
+			}
+		}
+		return nil
 	case installSCFPackage:
 		summary, err := deps.ensureSCFPlan(ctx, snapshot, options.source.root)
 		if err != nil {

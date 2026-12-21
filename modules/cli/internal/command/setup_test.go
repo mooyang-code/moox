@@ -276,7 +276,7 @@ func TestSetupRuntimeFirewallRulesAreServicePortsAndEventBusRuleIsSeparate(t *te
 
 func TestSetupFirewallTargetsCoverRuntimeHosts(t *testing.T) {
 	manifest := &topology.Config{
-		HostCatalog: map[string]topology.HostDefinition{"control": {Address: "203.0.113.8"}, "storage": {Address: "203.0.113.10"}, "compute": {Address: "203.0.113.9"}},
+		HostCatalog: map[string]topology.HostDefinition{"control": {Provider: "tencent", Address: "203.0.113.8"}, "storage": {Provider: "tencent", Address: "203.0.113.10"}, "compute": {Provider: "tencent", Address: "203.0.113.9"}},
 		EventBus:    topology.EventBus{Port: 4222},
 		Deployments: map[string][]string{"control": {"admin", "eventbus"}, "storage": {"storage-primary"}, "compute": {"trade"}},
 	}
@@ -327,9 +327,9 @@ func TestSetupFirewallTargetsCoverRuntimeHosts(t *testing.T) {
 func TestSetupFirewallTargetsOpenExternalEntryForPublicSCFRegions(t *testing.T) {
 	manifest := &topology.Config{
 		HostCatalog: map[string]topology.HostDefinition{
-			"control": {Address: "203.0.113.8", Region: "ap-guangzhou"},
-			"storage": {Address: "203.0.113.10", Region: "ap-nanjing", ExternalEntry: true},
-			"trading": {Address: "203.0.113.12", Region: "ap-hongkong", ExternalEntry: true},
+			"control": {Provider: "tencent", Address: "203.0.113.8", Region: "ap-guangzhou"},
+			"storage": {Provider: "tencent", Address: "203.0.113.10", Region: "ap-nanjing", ExternalEntry: true},
+			"trading": {Provider: "tencent", Address: "203.0.113.12", Region: "ap-hongkong", ExternalEntry: true},
 		},
 		EventBus:    topology.EventBus{Port: 4222},
 		Deployments: map[string][]string{"control": {"admin"}, "storage": {"storage-primary", "eventbus"}, "trading": {"trade"}},
@@ -376,9 +376,9 @@ func mustFirewallTargets(t *testing.T, manifest *topology.Config) []setupFirewal
 func TestSetupFirewallOpensNoHealthPort(t *testing.T) {
 	manifest := &topology.Config{
 		HostCatalog: map[string]topology.HostDefinition{
-			"control": {Address: "203.0.113.8", Region: "ap-shanghai"},
-			"storage": {Address: "203.0.113.10", Region: "ap-guangzhou"},
-			"edge":    {Address: "203.0.113.11", Region: "ap-hongkong"},
+			"control": {Provider: "tencent", Address: "203.0.113.8", Region: "ap-shanghai"},
+			"storage": {Provider: "tencent", Address: "203.0.113.10", Region: "ap-guangzhou"},
+			"edge":    {Provider: "tencent", Address: "203.0.113.11", Region: "ap-hongkong"},
 		},
 		EventBus:    topology.EventBus{Port: 4222},
 		Deployments: map[string][]string{"control": {"admin", "monitor"}, "storage": {"storage-primary", "eventbus"}, "edge": {"trade"}},
@@ -402,7 +402,7 @@ func TestSetupFirewallOpensNoHealthPort(t *testing.T) {
 // EventBus 部署在存储机：4222 只在存储机上放行，控制机不再放行；出站主机接入需要的规则也跟着分到两台主机上。
 func TestSetupFirewallTargetsFollowEventBusPlacement(t *testing.T) {
 	manifest := &topology.Config{
-		HostCatalog: map[string]topology.HostDefinition{"control": {Address: "203.0.113.8"}, "storage": {Address: "203.0.113.10"}, "factor": {Address: "192.168.0.103", Reachability: "outbound"}},
+		HostCatalog: map[string]topology.HostDefinition{"control": {Provider: "tencent", Address: "203.0.113.8"}, "storage": {Provider: "tencent", Address: "203.0.113.10"}, "factor": {Provider: "tencent", Address: "192.168.0.103", Reachability: "outbound"}},
 		EventBus:    topology.EventBus{Port: 4222},
 		Deployments: map[string][]string{"control": {"admin"}, "storage": {"storage-primary", "eventbus"}, "factor": {"factor-engine"}},
 	}
@@ -437,10 +437,12 @@ port = 4333
 
 [hosts.control]
 address = "203.0.113.8"
+provider = "tencent"
 ssh = { port = 22, username = "ubuntu" }
 
 [hosts.compute]
 address = "203.0.113.9"
+provider = "tencent"
 ssh = { port = 22, username = "ubuntu" }
 
 [deployments]
@@ -506,9 +508,9 @@ readonly = true
 func TestSetupFirewallTargetsIncludeDirectNonTradeHosts(t *testing.T) {
 	manifest := &topology.Config{
 		HostCatalog: map[string]topology.HostDefinition{
-			"control": {Address: "203.0.113.8"},
-			"stream":  {Address: "203.0.113.11"},
-			"factor":  {Address: "203.0.113.12"},
+			"control": {Provider: "tencent", Address: "203.0.113.8"},
+			"stream":  {Provider: "tencent", Address: "203.0.113.11"},
+			"factor":  {Provider: "tencent", Address: "203.0.113.12"},
 		},
 		EventBus: topology.EventBus{Port: 4222},
 		Deployments: map[string][]string{
@@ -598,4 +600,43 @@ func TestSetupWipeIgnoresMismatchedBundleInWorkingDirectory(t *testing.T) {
 	cmd.SetArgs([]string{"wipe", "--file", "moox.toml"})
 	require.NoError(t, cmd.Execute())
 	require.Contains(t, out.String(), `"action": "wipe"`)
+}
+
+// 一台自备机器（不是腾讯云）时：不要求腾讯云密钥，防火墙与默认云密钥都跳过，且不建腾讯云客户端。
+func TestSetupWithoutTencentCloud(t *testing.T) {
+	restore := configcrypt.SetDefaultForTest(&configcrypt.MemoryStore{})
+	t.Cleanup(restore)
+	writeConfig := func(dir, provider string) string {
+		t.Helper()
+		cfgPath := filepath.Join(dir, "moox.toml")
+		require.NoError(t, os.WriteFile(cfgPath, []byte(`[hosts.control]
+address = "192.168.1.20"
+`+provider+`ssh = { port = 22, username = "ubuntu" }
+
+[deployments]
+control = ["admin", "eventbus", "storage-primary", "storage-view", "monitor"]
+`), 0o600))
+		sealed, err := configcrypt.Encrypt([]byte("[admin]\nusername = \"admin\"\npassword = \"admin-test-password\"\n"), configcrypt.Default())
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, topology.SecretsFileName), sealed, 0o600))
+		return cfgPath
+	}
+
+	snapshot, err := loadSetupSnapshot(writeConfig(t.TempDir(), ""))
+	require.NoError(t, err)
+	assert.False(t, snapshot.Manifest.NeedsTencentCloud())
+
+	targets, err := setupFirewallTargets(snapshot.Manifest)
+	require.NoError(t, err)
+	assert.Empty(t, targets, "非腾讯云主机没有可调用的防火墙接口")
+	summary, err := ensureFirewallTargets(context.Background(), snapshot, setupRelayFirewallTargets(snapshot.Manifest))
+	require.NoError(t, err, "没有腾讯云目标时不建客户端，空密钥也不报错")
+	assert.Equal(t, "ready", summary.Status)
+
+	applied, err := defaultSetupApplySecrets(context.Background(), snapshot)
+	require.NoError(t, err, "没填腾讯云密钥时不连管理台")
+	assert.Equal(t, "skipped", applied.Action)
+
+	_, err = loadSetupSnapshot(writeConfig(t.TempDir(), "provider = \"tencent\"\n"))
+	require.ErrorContains(t, err, "要填 tencent_cloud.secret_id")
 }

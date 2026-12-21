@@ -14,6 +14,8 @@ import (
 
 // Request 是录入页提交的内容。其中的密码和密钥只用来渲染 moox.secrets.toml，不写日志、不回显、不出现在错误信息里。
 type Request struct {
+	// Mode 是部署模式：空或 standard 是标准部署，express 是极速体验（一台机器、不要腾讯云密钥）。
+	Mode  string `json:"mode"`
 	Admin struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -27,7 +29,11 @@ type Request struct {
 		Control *Server    `json:"control"`
 		Trading *Server    `json:"trading"`
 		Factor  *SSHTarget `json:"factor"`
+		// Single 是极速体验的那一台机器。
+		Single *SSHTarget `json:"single"`
 	} `json:"servers"`
+	// Spaces 是极速体验勾选的市场空间（不是秘密，随结果交回，由 Agent 带到 setup install --space-id）。
+	Spaces []string `json:"spaces"`
 
 	// 以下由 normalize 算出，供渲染使用。
 	hosts  []Host
@@ -53,7 +59,9 @@ type Server struct {
 
 // Host 是渲染进 moox.toml 的一台主机。
 type Host struct {
-	ID       string
+	ID string
+	// Label 为空时用主机 ID 对应的默认中文名。
+	Label    string
 	Address  string
 	Region   string
 	Provider string
@@ -78,6 +86,8 @@ type Environment struct {
 	Lookup func(ctx context.Context, keys Keys, address string) (Instance, error)
 	Login  func(ctx context.Context, target SSHTarget) (LoginReport, error)
 	Probe  func(ctx context.Context, target SSHTarget) (ProbeReport, error)
+	// Express 检测一体机的拦截项与建议配置（不测行情源），极速体验提交时用。
+	Express func(ctx context.Context, target SSHTarget) (ExpressReport, error)
 }
 
 // requireLogin 确认这台服务器已经能用 MooX 密钥免密登录。
@@ -108,21 +118,45 @@ func (r *Request) normalize(ctx context.Context, env Environment) error {
 			return err
 		}
 	}
+	if err := r.Notification.normalize(); err != nil {
+		return err
+	}
+	switch r.Mode {
+	case "", ModeStandard:
+		r.Mode = ModeStandard
+		r.Spaces = nil
+	case ModeExpress:
+		return r.normalizeExpress(ctx, env)
+	default:
+		return fmt.Errorf("不认识的部署模式 %q", r.Mode)
+	}
 	keys, err := r.Tencent.normalize()
 	if err != nil {
 		return err
 	}
 	r.Tencent = keys
-	// 先于云接口校验：格式不对本机就能报出来，不必等联网识别。规则与 Monitor 添加渠道时相同，错误文本不含地址和密钥。
-	if err := r.Notification.normalize(); err != nil {
-		return err
-	}
 	account, err := env.Verify(ctx, keys)
 	if err != nil {
 		return err
 	}
 	r.appID = account.AppID
 	return r.buildTopology(ctx, env)
+}
+
+// normalizeExpress 处理极速体验：不用腾讯云（不识别服务器、不生成云函数计划），只换算那一台机器和勾选的市场。
+func (r *Request) normalizeExpress(ctx context.Context, env Environment) error {
+	r.Tencent, r.appID, r.region = Keys{}, "", ""
+	spaces, err := normalizeSpaces(r.Spaces)
+	if err != nil {
+		return err
+	}
+	r.Spaces = spaces
+	host, err := r.expressHost(ctx, env)
+	if err != nil {
+		return err
+	}
+	r.hosts = []Host{host}
+	return nil
 }
 
 // normalize 规整并校验初始告警渠道；没填地址就当没配。

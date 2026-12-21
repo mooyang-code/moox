@@ -144,7 +144,7 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			}
 			return 0
 		},
-		Executor: backfillExecutor(dbm.Tasks(), markets.DefaultIngest),
+		Executor: backfillExecutor(dbm.Tasks(), cfg.DefaultIngest),
 		Local:    &fetchplan.LocalExecutorClient{Gateway: process.gateway},
 		Seed:     historySeedOptions(cfg, source, reconcilers),
 		// 收市后整天重取：时刻取各市场 market.yaml 的 refetch_after_close_minutes，没配的市场不做。
