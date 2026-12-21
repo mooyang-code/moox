@@ -117,9 +117,17 @@ func hostHasAny(manifest *topology.Config, host string, components []string) boo
 // 统一等一次全部就绪；本机有 moox.backup 就按地址导入其中的告警渠道（没有备份则跳过并提示）；完整初始化（默认云密钥、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
 // 两步导入在新装与 --wipe 重装时覆盖已有条目，续装时只补缺（见 executeSetupInstallStep）。
 func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstallStep {
-	spaceLabel := strings.TrimSpace(spaceID)
-	if spaceLabel == "" {
-		spaceLabel = "<空间>"
+	// start-space 与 verify 一次只认一个空间：多个空间时每个空间一条命令，用 && 连起来，单独重跑时可以照抄。
+	spaceLabels := parseSetupSpaceIDs(spaceID)
+	if len(spaceLabels) == 0 {
+		spaceLabels = []string{"<空间>"}
+	}
+	perSpace := func(command string) string {
+		commands := make([]string, len(spaceLabels))
+		for i, label := range spaceLabels {
+			commands[i] = command + " --space-id " + label
+		}
+		return strings.Join(commands, " && ")
 	}
 	control := manifest.ControlHost().Name
 	first := []string{"admin", "host-gateway", "host-agent"}
@@ -162,9 +170,9 @@ func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstall
 		setupInstallStep{Kind: installReady, Command: "moox-cli setup status"},
 		setupInstallStep{Kind: installRestoreChannels, Command: "导入本机备份里的告警渠道（moox.backup，按地址覆盖导入，续装时只补缺；没有备份就跳过）"},
 		setupInstallStep{Kind: installInit, Command: "moox-cli setup init --storage-host " + storage},
-		setupInstallStep{Kind: installStart, Command: "moox-cli setup start-space --space-id " + spaceLabel},
+		setupInstallStep{Kind: installStart, Command: perSpace("moox-cli setup start-space")},
 		setupInstallStep{Kind: installDoctor, Command: setupDoctorStepCommand(manifest)},
-		setupInstallStep{Kind: installVerify, Command: "moox-cli setup verify --space-id " + spaceLabel},
+		setupInstallStep{Kind: installVerify, Command: perSpace("moox-cli setup verify")},
 	)
 }
 

@@ -1496,7 +1496,8 @@ func TestSetupInstallStartsAndVerifiesSeveralSpaces(t *testing.T) {
 	require.Equal(t, []string{"crypto", "stockcn"}, verified)
 	require.Equal(t, []string{"crypto", "stockcn"}, started.spaces)
 	require.Contains(t, out, `"space_ids":["crypto","stockcn"]`)
-	require.Contains(t, h.stderr, "setup start-space --space-id crypto,stockcn")
+	require.Contains(t, h.stderr, "moox-cli setup start-space --space-id crypto && moox-cli setup start-space --space-id stockcn")
+	require.Contains(t, h.stderr, "moox-cli setup verify --space-id crypto && moox-cli setup verify --space-id stockcn")
 
 	fresh := newInstallHarness(t)
 	_, err = fresh.run("install", "--space-id", "crypto,stock_hk", "--yes")
