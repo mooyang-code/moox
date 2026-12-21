@@ -217,7 +217,7 @@ func newInstallHarness(t *testing.T) *installHarness {
 			}
 			return &setupSCFPlanSummary{Enabled: true, Status: "ready", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: "uploaded", Version: "v0.0.7-1d303518"}}}, nil
 		},
-		markInstallComplete: func(_ context.Context, _ *setupSnapshot, _ string) error {
+		markInstallComplete: func(_ context.Context, _ *setupSnapshot, _ []string) error {
 			if err := record("mark-complete"); err != nil {
 				return err
 			}
@@ -1476,4 +1476,44 @@ func TestSetupInstallSurfacesStartNotes(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, `"start_notes"`)
 	require.Contains(t, out, "历史正在自动补")
+}
+
+// --space-id 可以用逗号写多个空间：逐个启动、逐个验收，完成标记与输出记下全部空间；拼错任何一个都在动主机前拒掉。
+func TestSetupInstallStartsAndVerifiesSeveralSpaces(t *testing.T) {
+	h := newInstallHarness(t)
+	started := &spaceRecordingStartClient{fakeStartClient: startClient()}
+	started.tasks = []*collectorpb.CollectionTask{{TaskId: "a"}}
+	h.deps.openStart = func(context.Context, string, *setupSnapshot) (setupStartClient, func(), error) {
+		return started, func() {}, nil
+	}
+	var verified []string
+	h.deps.verifySpace = func(_ context.Context, _ string, _ *setupSnapshot, spaceID string) error {
+		verified = append(verified, spaceID)
+		return nil
+	}
+	out, err := h.run("install", "--space-id", " crypto, stockcn ,crypto", "--yes")
+	require.NoError(t, err)
+	require.Equal(t, []string{"crypto", "stockcn"}, verified)
+	require.Equal(t, []string{"crypto", "stockcn"}, started.spaces)
+	require.Contains(t, out, `"space_ids":["crypto","stockcn"]`)
+	require.Contains(t, h.stderr, "setup start-space --space-id crypto,stockcn")
+
+	fresh := newInstallHarness(t)
+	_, err = fresh.run("install", "--space-id", "crypto,stock_hk", "--yes")
+	require.ErrorContains(t, err, `"stock_hk"`)
+	require.Empty(t, fresh.calls, "拒绝时不得动任何主机")
+}
+
+// spaceRecordingStartClient 记下启动空间时按顺序读任务的空间；假客户端只模拟一个空间，换空间时清掉上一个空间触发过的计数。
+type spaceRecordingStartClient struct {
+	*fakeStartClient
+	spaces []string
+}
+
+func (c *spaceRecordingStartClient) Tasks(ctx context.Context, spaceID string) ([]*collectorpb.CollectionTask, error) {
+	if !slices.Contains(c.spaces, spaceID) {
+		c.spaces = append(c.spaces, spaceID)
+		c.triggers = 0
+	}
+	return c.fakeStartClient.Tasks(ctx, spaceID)
 }

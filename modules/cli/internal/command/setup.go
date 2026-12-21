@@ -85,7 +85,7 @@ type setupDeps struct {
 	// verifySpace 是 setup install 的最后一步，测试里替换。
 	verifySpace func(context.Context, string, *setupSnapshot, string) error
 	// markInstallComplete 在安装验收全部通过后，在控制机部署根下单独写完成标记文件。
-	markInstallComplete func(context.Context, *setupSnapshot, string) error
+	markInstallComplete func(context.Context, *setupSnapshot, []string) error
 	// previewBackup 只读统计清空前将备份的密钥与告警渠道条数（不落盘、不解密）。
 	previewBackup func(context.Context, string, *setupSnapshot) (int, int, error)
 	// backupBeforeWipe 在清空已装好的系统前自动导出密钥与告警渠道，原子覆盖写入 moox.backup。
