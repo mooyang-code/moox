@@ -107,3 +107,14 @@ func TestSyncTagsRefreshesTagAttention(t *testing.T) {
 	require.Equal(t, StatusSuccess, results[0].Status)
 	require.Empty(t, attn.Active()[attention.KindSubjectTagUnhealthy])
 }
+
+// 没有启用采集任务的空间：标签不定时同步，也不报关注项（否则从不刷新的标签会一直挂“长时间没有刷新”）。
+func TestRunOnceSkipsSpacesWithoutEnabledTasks(t *testing.T) {
+	now := time.Date(2026, 9, 25, 10, 0, 0, 0, time.UTC)
+	runner, store, _, attn := tagAttentionRunner(now, builtinTag("crypto", "binance_spot", 0), builtinTag("stockcn", "cn_hs300", 0))
+	runner.ActiveSpaces = func(context.Context) ([]string, error) { return []string{"stockcn"}, nil }
+
+	_ = runner.RunOnce(context.Background())
+	require.Zero(t, store.applied["binance_spot"], "crypto 没有启用任务，不定时同步")
+	require.NotContains(t, attn.Active()[attention.KindSubjectTagUnhealthy], "crypto/binance_spot")
+}

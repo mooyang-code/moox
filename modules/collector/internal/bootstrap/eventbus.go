@@ -1,7 +1,9 @@
 package bootstrap
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/attention"
@@ -89,6 +91,11 @@ func registerDelistDetection(cfg *Config, dbm *store.Store, process *Runtime, bu
 		},
 		Registrar: registrar,
 		Attention: bus.attention,
+		// 来源都是加密货币交易所：crypto 空间没有启用的采集任务（例如只装股票的一体机）时不检测。
+		Active: func(ctx context.Context) (bool, error) {
+			spaces, err := dbm.Tasks().EnabledSpaces(ctx)
+			return slices.Contains(spaces, "crypto"), err
+		},
 	}
 	process.launch(func() { _ = detector.Run(process.ctx) })
 	return nil

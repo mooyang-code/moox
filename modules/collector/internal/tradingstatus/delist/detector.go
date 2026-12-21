@@ -32,6 +32,9 @@ type Detector struct {
 	// FetchTimeout 是单个来源一次请求的时限，默认 30 秒。
 	FetchTimeout time.Duration
 	Now          func() time.Time
+	// Active 表示这一轮要不要检测（来源都是加密货币交易所：crypto 空间有启用的采集任务才检测）；为空时一直检测。
+	// 不检测的轮次清掉之前的失败与关注项。
+	Active func(context.Context) (bool, error)
 
 	mu       sync.Mutex
 	failures map[string]int
@@ -65,6 +68,19 @@ func (d *Detector) RunOnce(ctx context.Context) {
 	defer d.mu.Unlock()
 	if d.failures == nil {
 		d.failures, d.lastErr, d.keyGone, d.rejected = map[string]int{}, map[string]string{}, map[string]bool{}, map[string]string{}
+	}
+	if d.Active != nil {
+		active, err := d.Active(ctx)
+		if err != nil {
+			log.WarnContextf(ctx, "[Collector] 下架检测判断是否启用失败，本轮照常检测: %v", err)
+		} else if !active {
+			clear(d.failures)
+			clear(d.lastErr)
+			clear(d.keyGone)
+			clear(d.rejected)
+			d.publishLocked()
+			return
+		}
 	}
 	timeout := d.FetchTimeout
 	if timeout <= 0 {
