@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 本地定时拉取只取 local 项，按计划构造与 SCF 相同的周期提交请求；一个市场的全部标的超过单次上限时切开执行。
+// 本地定时拉取只取 local 项，按计划构造与 SCF 相同的周期提交请求；一个市场的全部标的超过单次上限时切开执行；不占补采的并发名额。
 func TestSchedulerRunsLocalPlansWithoutProcessEnvironment(t *testing.T) {
 	var mu sync.Mutex
 	var observed []marketfetch.Request
@@ -29,6 +29,10 @@ func TestSchedulerRunsLocalPlansWithoutProcessEnvironment(t *testing.T) {
 	require.Len(t, scheduler.plans, 1)
 
 	t.Setenv("MOOX_SPACE_ID", "")
+	// 补采占满全部名额时，定时拉取照样执行，不排在补采后面。
+	for range cap(executor.slots) {
+		executor.slots <- struct{}{}
+	}
 	scheduled := time.Now().UTC().Truncate(time.Minute)
 	response, err := executor.RunPlan(context.Background(), "crypto", plan, marketfetch.PlanRun{RequestID: "r", FunctionName: FunctionName("crypto") + "-spot", Scheduled: scheduled, Entry: scheduled})
 	require.NoError(t, err)
