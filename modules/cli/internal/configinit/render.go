@@ -112,7 +112,7 @@ func renderTopology(request *Request) []string {
 
 func renderHost(host Host) []string {
 	out := []string{"[hosts." + host.ID + "]"}
-	if label := topology.DefaultHostLabel(host.ID); label != "" {
+	if label := firstNonEmpty(host.Label, topology.DefaultHostLabel(host.ID)); label != "" {
 		out = append(out, "label = "+tomlString(label))
 	}
 	out = append(out, "address = "+tomlString(host.Address))

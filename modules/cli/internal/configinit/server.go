@@ -60,6 +60,10 @@ type Result struct {
 	Path        string   `json:"path"`
 	SecretsPath string   `json:"secrets_path"`
 	Hosts       []string `json:"hosts"`
+	// Mode 是部署模式（standard 或 express）。
+	Mode string `json:"mode"`
+	// Spaces 是极速体验勾选的市场空间，安装时拼成 setup install --space-id；标准部署为空。
+	Spaces []string `json:"spaces,omitempty"`
 	// Backups 是 Replace 时已有配置改名后的备份路径；没有已有配置时为空。
 	Backups []string `json:"backups,omitempty"`
 }
@@ -209,6 +213,7 @@ func newSession(addr, output string, deadline time.Time, keys configcrypt.KeySto
 		"ssh/reset-host": s.resetHost,
 		"ssh/authorize":  s.authorize,
 		"factor/check":   s.checkFactor,
+		"express/check":  s.checkExpress,
 	}
 	return s, nil
 }
@@ -366,6 +371,30 @@ func (s *session) checkFactor(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, response{OK: true, Report: &report})
 }
 
+// checkExpress 检测一体机：拦截项、建议配置与各市场的行情源。
+func (s *session) checkExpress(w http.ResponseWriter, r *http.Request) {
+	var target SSHTarget
+	if !s.decode(w, r, &target) {
+		return
+	}
+	target, err := target.normalize("服务器")
+	var report ExpressReport
+	if err == nil {
+		report, err = s.prober.Express(r.Context(), target, true)
+	}
+	if err != nil {
+		var fixable *resettableError
+		reply(w, http.StatusUnprocessableEntity, response{Message: err.Error(), Resettable: errors.As(err, &fixable)})
+		return
+	}
+	reply(w, http.StatusOK, response{OK: true, Express: &report})
+}
+
+// expressCheck 是提交时的一体机检测：只看拦截项，不测行情源。
+func (s *session) expressCheck(ctx context.Context, target SSHTarget) (ExpressReport, error) {
+	return s.prober.Express(ctx, target, false)
+}
+
 func (s *session) probe(ctx context.Context, target SSHTarget) (ProbeReport, error) {
 	target, err := target.normalize("因子机")
 	if err != nil {
@@ -383,7 +412,7 @@ func (s *session) submit(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &request) {
 		return
 	}
-	rendered, err := Render(r.Context(), &request, Environment{Verify: s.cloud.verify, Lookup: s.cloud.lookup, Login: s.login, Probe: s.probe})
+	rendered, err := Render(r.Context(), &request, Environment{Verify: s.cloud.verify, Lookup: s.cloud.lookup, Login: s.login, Probe: s.probe, Express: s.expressCheck})
 	if err != nil {
 		// 校验没过不消耗令牌：用户改完可以直接再提交。
 		reply(w, http.StatusUnprocessableEntity, response{Message: err.Error()})
@@ -419,7 +448,7 @@ func (s *session) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.done = true
-	result := Result{Path: s.output, SecretsPath: secretsPath}
+	result := Result{Path: s.output, SecretsPath: secretsPath, Mode: request.Mode, Spaces: request.Spaces}
 	for _, move := range backups {
 		result.Backups = append(result.Backups, move.to)
 	}

@@ -73,6 +73,8 @@ type Prober interface {
 	Authorize(ctx context.Context, target SSHTarget, password string) error
 	// Probe 用 MooX 密钥登录因子机，检测环境。
 	Probe(ctx context.Context, target SSHTarget) (ProbeReport, error)
+	// Express 用 MooX 密钥登录一体机检测；sources 为 true 时同时测各市场的行情源。
+	Express(ctx context.Context, target SSHTarget, sources bool) (ExpressReport, error)
 }
 
 type systemProber struct{}

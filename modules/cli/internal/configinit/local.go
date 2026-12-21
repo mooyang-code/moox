@@ -161,12 +161,13 @@ type response struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message,omitempty"`
 	// Resettable 表示这个错误可以靠“重置并重新获取指纹”解决，页面据此显示按钮。
-	Resettable bool         `json:"resettable,omitempty"`
-	Account    *Account     `json:"account,omitempty"`
-	Instance   *Instance    `json:"instance,omitempty"`
-	Report     *ProbeReport `json:"report,omitempty"`
-	Key        *SSHKey      `json:"key,omitempty"`
-	Login      *loginReply  `json:"login,omitempty"`
+	Resettable bool           `json:"resettable,omitempty"`
+	Account    *Account       `json:"account,omitempty"`
+	Instance   *Instance      `json:"instance,omitempty"`
+	Report     *ProbeReport   `json:"report,omitempty"`
+	Express    *ExpressReport `json:"express,omitempty"`
+	Key        *SSHKey        `json:"key,omitempty"`
+	Login      *loginReply    `json:"login,omitempty"`
 	// Fingerprint 是待用户核对的管理台证书指纹（证书不被这台电脑信任时）。
 	Fingerprint string `json:"fingerprint,omitempty"`
 }

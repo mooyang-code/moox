@@ -65,6 +65,10 @@ type fakeProber struct {
 	reachErr   error
 	resets     []string
 	resetErr   error
+	// express 是一体机检测的结果；没设时按全部通过、不带行情源。
+	express *ExpressReport
+	// expressSources 记下每次一体机检测是否测了行情源。
+	expressSources []bool
 }
 
 func linuxReport() ProbeReport {
@@ -124,6 +128,20 @@ func (p *fakeProber) Probe(_ context.Context, target SSHTarget) (ProbeReport, er
 	return p.report, nil
 }
 
+func (p *fakeProber) Express(_ context.Context, target SSHTarget, sources bool) (ExpressReport, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.targets = append(p.targets, target)
+	p.expressSources = append(p.expressSources, sources)
+	if p.err != nil {
+		return ExpressReport{}, p.err
+	}
+	if p.express != nil {
+		return *p.express, nil
+	}
+	return ExpressReport{OK: true, Items: []CheckItem{{Name: "系统", Status: CheckOK, Detail: "Ubuntu 26.04 · x86_64"}}}, nil
+}
+
 func (p *fakeProber) Trust(_ context.Context, _ SSHTarget, fingerprint string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -146,6 +164,9 @@ func testEnv(cloud Cloud, prober Prober) Environment {
 				return ProbeReport{}, err
 			}
 			return prober.Probe(ctx, target)
+		},
+		Express: func(ctx context.Context, target SSHTarget) (ExpressReport, error) {
+			return prober.Express(ctx, target, false)
 		},
 	}
 }
