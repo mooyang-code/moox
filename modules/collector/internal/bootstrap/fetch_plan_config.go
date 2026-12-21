@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
+	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/egressbalance"
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
@@ -340,6 +341,17 @@ func mergeSpaces(lists ...[]string) []string {
 	}
 	sort.Strings(all)
 	return all
+}
+
+// DefaultIngest 是任务默认采集方式的取法（注入任务仓库与补采执行端选择）：没开云函数采集（部署未渲染 scf_markets）时，
+// 市场默认走云函数的空间改为 local，由 collector-stream 在本机定时拉取；开了云函数时按市场默认值，
+// 漏配的股票空间照旧在启动空间时报错，不会悄悄改成本机拉取。
+func (c *Config) DefaultIngest(spaceID string) string {
+	ingest := markets.DefaultIngest(spaceID)
+	if ingest == domain.IngestSCF && len(c.SCFMarkets) == 0 {
+		return domain.IngestLocal
+	}
+	return ingest
 }
 
 // validateSCFPlan 检查采集计划配置：用到的每个地域要有合法的网络（见 PlanNetwork.Check）与入口路由。

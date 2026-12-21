@@ -602,3 +602,17 @@ func TestScfPlanAutoSizeOverrides(t *testing.T) {
 	require.Equal(t, 500, sizing.RequestMS)
 	require.Nil(t, defaults.autoSizing("crypto"), "加密货币不估算")
 }
+
+// 没开云函数采集时，市场默认走云函数的股票空间改为本机拉取；开了时按市场默认值（漏配照旧报错）。
+func TestDefaultIngestFollowsSCFPlan(t *testing.T) {
+	without := &Config{}
+	require.Equal(t, "local", without.DefaultIngest("stockcn"))
+	require.Equal(t, "local", without.DefaultIngest("stockus"))
+	require.Equal(t, "stream", without.DefaultIngest("crypto"))
+	require.Equal(t, "", without.DefaultIngest("unknown"))
+
+	with := &Config{SCFMarkets: map[string]map[string][]string{"stockcn": {"equity": {"ap-nanjing"}}}}
+	require.Equal(t, "scf", with.DefaultIngest("stockcn"))
+	require.Equal(t, "scf", with.DefaultIngest("stockhk"), "开了云函数时漏配的空间不改成本机拉取")
+	require.Equal(t, "stream", with.DefaultIngest("crypto"))
+}
