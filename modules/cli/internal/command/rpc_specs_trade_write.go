@@ -31,12 +31,21 @@ func mergeLogicalSettings(key string) rpcMerge {
 	})
 }
 
-// mergeRiskSettings 只改给出的规则：取回本范围（空间默认或组合单独设置）现有的设置，按规则名整条替换；
-// follow_default 删掉这一条（组合改回跟随默认，空间默认里就是关闭）。接口本身按范围整组替换，不合并会清掉没给的规则。
+// mergeRiskSettings 只改给出的规则和上限：取回本范围（空间默认或组合单独设置）现有的设置，规则按规则名整条替换，
+// 上限按字段替换（空串或 {} 删掉这个字段）。follow_default 删掉这一条规则（组合改回跟随默认，空间默认改回内置默认）。
+// 接口本身按范围整组替换，不合并会清掉没给的部分。
 func mergeRiskSettings(ctx context.Context, inv rpcInvocation, request map[string]any) error {
-	given, ok := request["rules"].([]any)
-	if !ok || len(given) == 0 {
-		return fmt.Errorf("--rules 要写成非空的 JSON 数组")
+	var given []any
+	if raw, present := request["rules"]; present {
+		list, ok := raw.([]any)
+		if !ok {
+			return fmt.Errorf("--rules 要写成 JSON 数组")
+		}
+		given = list
+	}
+	limits, _ := request["limits"].(map[string]any)
+	if len(given) == 0 && len(limits) == 0 {
+		return fmt.Errorf("至少给出 --rules 或一个下单前上限参数")
 	}
 	get, scope := map[string]any{}, "defaults"
 	if id, ok := lookupRequestString(request, "logical_account_id"); ok {
@@ -51,7 +60,42 @@ func mergeRiskSettings(ctx context.Context, inv rpcInvocation, request map[strin
 		return err
 	}
 	request["rules"] = merged
+	request["limits"] = mergeRiskLimits(settings, scope, limits)
 	return nil
+}
+
+// mergeRiskLimits 把给出的上限字段合进本范围现有的上限；空串、空对象表示删掉这个字段。
+func mergeRiskLimits(settings map[string]any, scope string, given map[string]any) map[string]any {
+	key := "default_limits"
+	if scope == "overrides" {
+		key = "override_limits"
+	}
+	empty := func(value any) bool {
+		switch v := value.(type) {
+		case nil:
+			return true
+		case string:
+			return v == ""
+		case map[string]any:
+			return len(v) == 0
+		}
+		return false
+	}
+	merged := map[string]any{}
+	existing, _ := settings[key].(map[string]any)
+	for field, value := range existing {
+		if !empty(value) {
+			merged[field] = value
+		}
+	}
+	for field, value := range given {
+		if empty(value) {
+			delete(merged, field)
+			continue
+		}
+		merged[field] = value
+	}
+	return merged
 }
 
 // mergeRiskRules 把给出的规则合进 settings[scope]；返回顺序与生效设置一致。
@@ -131,8 +175,6 @@ func init() {
 				strFlag("min-notional-swap", "settings.min_notional_swap", "永续最小下单金额"), strFlag("max-child-notional", "settings.max_child_notional", "单笔子单金额上限（默认 100000，范围 (0, 1000000]）"),
 				strFlag("order-mode", "settings.order_mode", "下单方式：MARKET 或 PSEUDO_MARKET"), strFlag("slippage-step", "settings.slippage_step", "伪市价单每次加的滑点（默认 0.015，范围 (0, 0.5)）"),
 				strFlag("slippage-max", "settings.slippage_max", "伪市价单滑点上限（默认 0.06，须 >= slippage-step 且 < 0.5）"), intFlag("batch-interval-seconds", "settings.batch_interval_seconds", "分批下单间隔秒数（0 用默认，范围 0～3600）"),
-				jsonFlag("hourly-cap-spot", "settings.hourly_cap_spot", `现货单币每小时下单上限 JSON 映射（键为 "*"、-SPOT 标的或股票代码），如 '{"*":"50000"}'`),
-				jsonFlag("hourly-cap-swap", "settings.hourly_cap_swap", `永续单币每小时下单上限 JSON 映射（键为 "*" 或 -SWAP 标的），如 '{"*":"50000"}'`),
 				boolFlag("randomize-split", "settings.randomize_split", "是否随机拆单金额"),
 				intFlag("max-attempts", "settings.max_attempts", "伪市价最大尝试次数（默认 4，范围 1～10）"),
 				strFlag("resting-ratio", "settings.resting_ratio", "挂单比例（默认 0，范围 [0, 1]）"),
@@ -144,11 +186,7 @@ func init() {
 				intFlag("dust-convert-interval-days", "settings.dust_convert_interval_days", "小额零头兑 BNB 间隔天数（默认 15，范围 1～365）"),
 				jsonFlag("stablecoin-margin", "settings.stablecoin_margin", `稳定币保证金目标比例 JSON（须含结算币且和为 1），如 '{"USDT":"0.7","USDC":"0.3"}'`),
 				jsonFlag("margin-coins", "settings.margin_coins", `保证金币固定 U 值映射 JSON（不含结算币、非负），如 '{"WBETH":"5000"}'`),
-				listFlag("arbitrage-base-assets", "settings.arbitrage_base_assets", "套利底仓资产列表，逗号分隔或可重复"),
-				strFlag("margin-ratio-threshold", "settings.margin_ratio_threshold", "普通账户保证金率风控阈值（默认 0.5，范围 (0, 10]）"),
-				strFlag("unified-mmr-threshold", "settings.unified_mmr_threshold", "统一账户 uniMMR 风控阈值（默认 1.5，范围 (1, 100]）"),
-				strFlag("margin-reduce-ratio", "settings.margin_reduce_ratio", "保证金率触发后每次减仓比例（默认 0.1，范围 (0, 1)）"),
-				boolFlag("margin-monitor-disabled", "settings.margin_monitor_disabled", "关闭保证金率风控监控（默认 false 开启）")}},
+				listFlag("arbitrage-base-assets", "settings.arbitrage_base_assets", "套利底仓资产列表，逗号分隔或可重复")}},
 		rpcSpec{Path: []string{"trade", "logical", "add-member"}, Destructive: true, Short: "把交易账户加进组合，或修改已有成员：每次整条覆盖，--enabled 与 --priority 都要给（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "AddLogicalAccountMember",
 			Flags: []rpcFlag{logicalID, accountID, {Name: "enabled", Field: "enabled", Kind: rpcBool, Required: true, Usage: "参与执行（--enabled=false 表示停用）"},
 				{Name: "priority", Field: "priority", Kind: rpcInt, Required: true, Usage: "优先级（小的先下单）"},
@@ -194,10 +232,15 @@ func init() {
 		rpcSpec{Path: []string{"trade", "cashflow", "update"}, Destructive: true, Short: "确认、忽略或修改现金流备注（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "UpdateCashflow",
 			Flags: []rpcFlag{reqFlag("cashflow-id", "cashflow_id", "现金流 ID"),
 				strFlag("status", "status", "目标状态（CONFIRMED、IGNORED）"), strFlag("note", "note", "新备注")}},
-		// ---- 亏损风控 ----
-		rpcSpec{Path: []string{"trade", "risk", "settings", "set"}, Destructive: true, Merge: mergeRiskSettings, Short: "修改风控设置：只改给出的规则，整条替换（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "UpdateRiskSettings",
+		// ---- 风控 ----
+		rpcSpec{Path: []string{"trade", "risk", "settings", "set"}, Destructive: true, Merge: mergeRiskSettings, Short: "修改风控设置：只改给出的规则和上限（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "UpdateRiskSettings",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID（不给时改空间默认）"),
-				{Name: "rules", Field: "rules", Kind: rpcJSON, Required: true, Usage: `规则 JSON 数组，如 '[{"rule":"daily_loss_ratio","enabled":true,"limit":"0.05","action":"PAUSE"}]'；规则有 daily_loss_ratio、daily_loss_amount、drawdown，动作有 ALERT、PAUSE、PAUSE_FLATTEN；写 {"rule":"drawdown","follow_default":true} 删掉这一条`}}},
+				jsonFlag("rules", "rules", `规则 JSON 数组，每条整条替换，如 '[{"rule":"daily_loss_ratio","enabled":true,"limit":"0.05","action":"PAUSE"}]'；规则有 daily_loss_ratio、daily_loss_amount、drawdown、margin_ratio、unified_mmr，动作有 ALERT、PAUSE、PAUSE_REDUCE（只用于保证金规则，配 reduce_ratio 减仓比例）、PAUSE_FLATTEN；写 {"rule":"drawdown","follow_default":true} 删掉这一条`),
+				strFlag("max-symbol-weight", "limits.max_symbol_weight", "单标的权重上限（权益的倍数，不超过 10；传空串删掉）"),
+				strFlag("max-gross-weight", "limits.max_gross_weight", "总敞口上限（权益的倍数，不超过 20；传空串删掉）"),
+				strFlag("max-leverage", "limits.max_leverage", "账户杠杆上限（不超过 20；传空串删掉）"),
+				jsonFlag("hourly-cap-spot", "limits.hourly_cap_spot", `现货和股票单标的每小时下单金额上限 JSON 映射（键为 "*"、-SPOT 标的或股票代码），如 '{"*":"50000"}'；传 {} 删掉`),
+				jsonFlag("hourly-cap-swap", "limits.hourly_cap_swap", `永续单标的每小时下单金额上限 JSON 映射（键为 "*" 或 -SWAP 标的），如 '{"*":"50000"}'；传 {} 删掉`)}},
 		rpcSpec{Path: []string{"trade", "risk", "release"}, Destructive: true, Short: "解除风控触发记录：自主下单组合解除开仓限制，只告警记录表示已知晓；策略组合恢复自动执行用 trade logical resume（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "ReleaseRiskEvents",
 			Flags: []rpcFlag{logicalID, {Name: "event-ids", Field: "event_ids", Kind: rpcStrings, Required: true, Usage: "要解除的记录 ID，逗号分隔或可重复"}, reqFlag("note", "note", "解除原因（记进触发记录）")}},
 

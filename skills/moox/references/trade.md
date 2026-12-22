@@ -1,6 +1,6 @@
 # 交易运维与操作指南（Trade）
 
-本指南覆盖 MooX 交易模块（`trade`）的完整操作：核心概念、多市场模拟盘（加密 / A 股 / 港股 / 美股）、实盘与测试网接入、下单与资金风控设置、人工下单/撤单/清仓、下架与钱包划转处理，以及组合绩效/现金流/标签/敞口/日报全套命令。
+本指南覆盖 MooX 交易模块（`trade`）的完整操作：核心概念、多市场模拟盘（加密 / A 股 / 港股 / 美股）、实盘与测试网接入、下单、资金与风控设置、人工下单/撤单/清仓、下架与钱包划转处理，以及组合绩效/现金流/标签/敞口/日报全套命令。
 
 > **安全边界与铁律**
 > - 凡会改动账户、组合、设置或产生订单的写命令默认**只预览**，加 `--yes` 才真正执行。
@@ -172,11 +172,11 @@
 
 ---
 
-## 4. 下单设置与资金风控设置
+## 4. 下单、资金与风控设置
 
 `trade logical order-settings` 和 `trade logical fund-settings` **内置 Merge 机制**：仅修改传入的 Flag，其余已存配置原样保留；修改前均默认预览，加 `--yes` 保存并立即对后续收敛生效。
 
-### 4.1 下单设置（`trade logical order-settings`，全部 15 项）
+### 4.1 下单设置（`trade logical order-settings`，全部 13 项）
 
 | Flag | 默认值 | 范围 / 可选值 | 说明 |
 | --- | --- | --- | --- |
@@ -191,18 +191,16 @@
 | `--slippage-step` | `0.015` | `(0, 0.5)` | 伪市价单每次追加的滑点步长 |
 | `--slippage-max` | `0.06` | `>= slippage-step` 且 `< 0.5` | 伪市价单滑点上限 |
 | `--max-attempts` | `4` | `1`～`10` | 伪市价连续未完全成交的最大尝试次数 |
-| `--hourly-cap-spot` | 无上限 | JSON 映射 | 现货单币每自然小时（UTC）加仓/建仓上限，如 `'{"*":"50000"}'`（减仓不受限，超额顺延不算阻塞） |
-| `--hourly-cap-swap` | 无上限 | JSON 映射 | 永续单币每自然小时（UTC）加仓/建仓上限，如 `'{"*":"50000","BTC-USDT-SWAP":"100000"}'` |
 | `--resting-ratio` | `0` | `[0, 1]` | 限价 GTC 挂单金额占比（仅对调仓/加减仓生效，建仓/清仓不挂） |
 | `--resting-ttl-seconds` | `0` | `0`～`604800` | 挂单寿命秒数（0 表示保留到下份目标到达或过期） |
 
 ```bash
 ./bin/moox-cli trade logical order-settings --space-id crypto --logical-account-id <组合ID> \
   --rebalance-threshold-mode TARGET_RATIO --rebalance-threshold-ratio 0.05 \
-  --hourly-cap-swap '{"*":"50000"}' --max-attempts 4 --yes
+  --max-attempts 4 --yes
 ```
 
-### 4.2 资金设置与保证金率风控（`trade logical fund-settings`，全部 12 项）
+### 4.2 资金设置（`trade logical fund-settings`，全部 8 项）
 
 | Flag | 默认值 | 范围 / 格式 | 说明 |
 | --- | --- | --- | --- |
@@ -214,32 +212,41 @@
 | `--stablecoin-margin` | 空 | JSON 映射 | 稳定币保证金目标比例（仅币安生产统一账户；须含结算币且和为 1），如 `'{"USDT":"0.7","USDC":"0.3"}'` |
 | `--margin-coins` | 空 | JSON 映射 | 保证金币固定 U 值映射（不含结算币、非负），如 `'{"WBETH":"5000"}'` |
 | `--arbitrage-base-assets` | 空 | 逗号分隔或重复 | 套利底仓资产列表（不纳入策略调仓与整组清仓） |
-| `--margin-ratio-threshold` | `0.5` | `(0, 10]` | **保证金率风控**：币安普通账户阈值，跌破后自动暂停组合并按比例减仓 |
-| `--unified-mmr-threshold` | `1.5` | `(1, 100]` | **保证金率风控**：币安统一账户 `uniMMR` / OKX 统一账户 `mgnRatio` 阈值 |
-| `--margin-reduce-ratio` | `0.1` | `(0, 1)` | **保证金率风控**：触发后每次现货与合约同比例减仓比例（0.1 表示减 10%） |
-| `--margin-monitor-disabled` | `false` | bool | 是否关闭保证金率风控（默认 `false` 开启；仅在币安/OKX 生产实盘永续组合生效） |
 
 ```bash
 ./bin/moox-cli trade logical fund-settings --space-id crypto --logical-account-id <组合ID> \
-  --reserve-ratio 0.05 --bnb-reserve-amount 50 --bnb-discount \
-  --unified-mmr-threshold 2.0 --margin-reduce-ratio 0.15 --yes
+  --reserve-ratio 0.05 --bnb-reserve-amount 50 --bnb-discount --yes
 ```
 
-> **风控触发后的恢复**：保证金率跌破阈值后，Trade 会自动暂停组合并发起 `REDUCE` 减仓（`margin_ratio_low` 与 `auto_paused` 告警持续亮起）。待用户核对保证金安全后，手动执行 `trade logical resume` 才会恢复自动执行。
+### 4.3 风控（`trade risk`）
 
-### 4.3 亏损风控（`trade risk`）
+风控设置分空间默认和组合单独设置两级，口径与已知差别见仓库 `docs/模块/交易.md` 5.5 节。
 
-按分钟权益点判断当日亏损比例（`daily_loss_ratio`）、当日亏损金额（`daily_loss_amount`，结算币）与最大回撤（`drawdown`），超限后按规则的动作记录告警（`ALERT`）、限制开仓并暂停（`PAUSE`）或再清仓（`PAUSE_FLATTEN`）。设置分空间默认和组合按规则覆盖两级，出厂全部关闭；口径与已知差别见仓库 `docs/模块/交易.md` 5.5 节。
+**触发规则**（组合按规则整条覆盖默认）：
+
+| 规则 | 判断 | 默认 |
+| --- | --- | --- |
+| `daily_loss_ratio` / `daily_loss_amount` | 分钟权益点的当日亏损比例 / 金额（结算币） | 关闭 |
+| `drawdown` | 分钟权益点的最大回撤 | 关闭 |
+| `margin_ratio` | 币安普通账户的 总权益 ÷ 合约持仓名义，不高于阈值触发 | 开启，阈值 0.5 |
+| `unified_mmr` | 币安 / OKX 统一账户 `uniMMR`（OKX 为 `mgnRatio`），低于阈值触发 | 开启，阈值 1.5 |
+
+动作：`ALERT` 只告警；`PAUSE` 限制开仓并暂停；`PAUSE_REDUCE`（只用于两条保证金规则，保证金规则的默认动作）再按 `reduce_ratio`（默认 0.1）同比例减仓；`PAUSE_FLATTEN` 再清仓。保证金规则只对生产环境的实盘永续账户判断。
+
+**下单前上限**（组合按字段覆盖默认）：`--max-symbol-weight` 单标的权重、`--max-gross-weight` 总敞口（权益的倍数）、`--max-leverage` 账户杠杆、`--hourly-cap-spot` / `--hourly-cap-swap` 单标的每自然小时（UTC）加仓建仓金额（JSON 映射，键为标的或 `*`；减仓不受限，超额顺延不算阻塞）。超过权重上限的策略目标整份拒绝（只减仓的目标除外）；总敞口上限同时拦人工开仓单；杠杆超过上限的开仓单被拒。
 
 ```bash
 # 各组合读数、上限、是否限制开仓与清仓进度
 ./bin/moox-cli trade risk status --space-id crypto
 # 触发记录（记录 ID 用于解除）
 ./bin/moox-cli trade risk events --space-id crypto --active-only
-# 查看与修改设置（不带组合 ID 是空间默认；settings set 只改给出的规则，整条替换）
+# 查看与修改设置（不带组合 ID 是空间默认；settings set 只改给出的规则和上限，规则整条替换、上限按字段替换）
 ./bin/moox-cli trade risk settings show --space-id crypto --logical-account-id <组合ID>
 ./bin/moox-cli trade risk settings set --space-id crypto \
   --rules '[{"rule":"daily_loss_ratio","enabled":true,"limit":"0.05","action":"PAUSE"}]' --yes
+./bin/moox-cli trade risk settings set --space-id crypto --logical-account-id <组合ID> \
+  --rules '[{"rule":"unified_mmr","enabled":true,"limit":"2","action":"PAUSE_REDUCE","reduce_ratio":"0.15"}]' \
+  --max-symbol-weight 0.5 --max-gross-weight 1.5 --max-leverage 3 --hourly-cap-swap '{"*":"50000"}' --yes
 # 组合改回跟随默认
 ./bin/moox-cli trade risk settings set --space-id crypto --logical-account-id <组合ID> \
   --rules '[{"rule":"daily_loss_ratio","follow_default":true}]' --yes
@@ -250,7 +257,7 @@
 - 策略驱动组合：`trade logical resume --space-id crypto --logical-account-id <组合ID> --risk-event-ids <全部未解除记录 ID> --yes`，记录 ID 要与库里完全一致（含只告警）。
 - 自主下单组合解除开仓限制、或对只告警记录表示已知晓：`trade risk release --space-id crypto --logical-account-id <组合ID> --event-ids <记录 ID> --note "<原因>" --yes`。
 
-限制开仓期间只能平仓（合约只减仓、现货与股票只能卖出）；清仓进行中不能解除。解除后当日亏损和回撤从现在起重新计算。实盘组合开了清仓动作时，出入金前先把动作改为 `ALERT`，到账后按实际时间补录（8.2 节），10 分钟后再改回。
+保证金减仓沿用暂停来源 `MARGIN`：减仓完成、核对保证金安全后用 `trade logical resume`（带记录 ID）恢复，恢复后保证金仍低才会再次触发。限制开仓期间只能平仓（合约只减仓、现货与股票只能卖出）；清仓进行中不能解除。解除后当日亏损和回撤从现在起重新计算。实盘组合开了清仓动作时，出入金前先把动作改为 `ALERT`，到账后按实际时间补录（8.2 节），10 分钟后再改回。
 
 ---
 

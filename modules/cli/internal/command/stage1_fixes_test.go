@@ -138,15 +138,14 @@ func TestTradeUnblockTransferAndSettingsFlags(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"transfer_id":"tx-1","result":"COMPLETED","note":"已核对"}`, string(gateway.bodies["ResolveWalletTransfer"]))
 
-	// trade logical fund-settings 保证金率监控新参数与 BNB 金额说明。
+	// trade logical fund-settings 的资金参数与 BNB 金额说明。
 	fundSpec := specByPath(t, "trade", "logical", "fund-settings")
 	bnbFlag := buildRPCCommand(fundSpec).Flags().Lookup("bnb-reserve-amount")
 	require.NotNil(t, bnbFlag)
 	assert.Contains(t, bnbFlag.Usage, "USDT")
 	assert.Contains(t, bnbFlag.Usage, "10")
 	_, _, err = runSpecCommand(t, fundSpec, "--space-id", "crypto", "--logical-account-id", "la-1",
-		"--margin-ratio-threshold", "0.6", "--unified-mmr-threshold", "1.8", "--margin-reduce-ratio", "0.15",
-		"--margin-monitor-disabled=false", "--dust-convert-interval-days", "7",
+		"--dust-convert-interval-days", "7",
 		"--stablecoin-margin", `{"USDT":"0.8","USDC":"0.2"}`, "--margin-coins", `{"WBETH":"3000"}`,
 		"--arbitrage-base-assets", "BTC,ETH", "--yes")
 	require.NoError(t, err)
@@ -155,16 +154,11 @@ func TestTradeUnblockTransferAndSettingsFlags(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(gateway.bodies["UpdateLogicalAccountFundSettings"], &fundReq))
 	assert.Equal(t, "0.05", fundReq.Settings["reserve_ratio"])
-	assert.Equal(t, "0.6", fundReq.Settings["margin_ratio_threshold"])
-	assert.Equal(t, "1.8", fundReq.Settings["unified_mmr_threshold"])
-	assert.Equal(t, "0.15", fundReq.Settings["margin_reduce_ratio"])
-	assert.Equal(t, false, fundReq.Settings["margin_monitor_disabled"])
 	assert.Equal(t, float64(7), fundReq.Settings["dust_convert_interval_days"])
 	assert.Equal(t, []any{"BTC", "ETH"}, fundReq.Settings["arbitrage_base_assets"])
 
-	// trade logical order-settings 新增 6 个参数。
+	// trade logical order-settings 的下单参数。
 	_, _, err = runSpecCommand(t, specByPath(t, "trade", "logical", "order-settings"), "--space-id", "crypto", "--logical-account-id", "la-1",
-		"--hourly-cap-spot", `{"*":"50000"}`, "--hourly-cap-swap", `{"BTC-USDT-SWAP":"80000"}`,
 		"--randomize-split", "--max-attempts", "6", "--resting-ratio", "0.3", "--resting-ttl-seconds", "120", "--yes")
 	require.NoError(t, err)
 	var orderReq struct {

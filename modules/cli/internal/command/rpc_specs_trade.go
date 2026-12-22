@@ -17,7 +17,7 @@ func init() {
 	rpcGroupShort["trade tag"] = "组合标签"
 	rpcGroupShort["trade digest"] = "资产日报计划"
 	rpcGroupShort["trade transfer"] = "钱包划转人工处理"
-	rpcGroupShort["trade risk"] = "亏损风控：当日亏损与回撤的设置、当前读数和触发记录"
+	rpcGroupShort["trade risk"] = "风控：亏损、回撤、保证金率与下单前上限的设置、当前读数和触发记录"
 	rpcGroupShort["trade risk settings"] = "风控设置：空间默认与组合单独设置"
 
 	registerRPCSpecs(

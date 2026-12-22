@@ -24,7 +24,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 - **本机已有配置先问用户**：运行 `config init` 之前先跑 `"$MOOX_CLI" config path`。`exists` 为 `true` 时不要直接沿用，也不要直接重填：把 `config_path` 和 `"$MOOX_CLI" config get hosts` 列出的主机给用户看，问清是**沿用这份配置**（跳过 `config init`，直接做第 3 节的检测与预检）还是**重新填写**（`"$MOOX_CLI" config init --replace --output <config_path>`：用户提交后旧的两份自动改名为 `.bak-<时间>` 备份，没提交则原样不动）。用户没回答前不往下走（[`references/install.md`](references/install.md) 第 2 节）。
 - **安装不先问前置条件**：用户要安装时，`moox-cli` 就绪后直接运行 `config init` 弹出配置页，不先问云账号、服务器、管理员账号是否准备好；页面里有完整说明，缺什么当场补（[`references/install.md`](references/install.md) 第 0 节）。
 - **部署方式由检测决定**：`config init` 填完机器后立即 `setup validate`，再跑不带 `--yes` 的 `setup install` 预检。目标机没装过（`fresh`）直接走新安装；装过（`incomplete` 没装完或 `installed` 已装好）就把预检里的部署状态、数据格式比对结果、`--keep`（保留数据）与 `--wipe`（全部覆盖）两个选项各自会做什么给用户看，问清保留还是覆盖后再执行（[`references/install.md`](references/install.md) 第 3 节），不替用户选。
-- **交易操作边界**：交易模块已支持加密（现货/永续）与 A 股/港股/美股模拟盘执行，写操作均由 `trade …` 命令覆盖（含账户/组合/成员、杠杆、下单与资金风控设置、暂停/恢复、人工下单/撤单/清仓、模拟账户开关、下架解除 `trade blocked unblock`、超时钱包划转人工处理 `trade transfer resolve`），全部默认只预览、`--yes` 才执行。**实盘账户上的写操作、解除下架禁止以及钱包划转人工结束，执行前必须由用户在对话里明确同意**（钱包划转须先由用户到交易所核对是否到账）；模拟账户可直接协助配置（详见 [`references/trade.md`](references/trade.md)）。实盘前须由用户本人完成测试网或小额实测（源码仓脚本 `modules/trade/scripts/testnet-smoke.sh` 仅由人跑，Agent 不执行）。
+- **交易操作边界**：交易模块已支持加密（现货/永续）与 A 股/港股/美股模拟盘执行，写操作均由 `trade …` 命令覆盖（含账户/组合/成员、杠杆、下单、资金与风控设置、暂停/恢复、人工下单/撤单/清仓、模拟账户开关、下架解除 `trade blocked unblock`、超时钱包划转人工处理 `trade transfer resolve`），全部默认只预览、`--yes` 才执行。**实盘账户上的写操作、解除下架禁止以及钱包划转人工结束，执行前必须由用户在对话里明确同意**（钱包划转须先由用户到交易所核对是否到账）；模拟账户可直接协助配置（详见 [`references/trade.md`](references/trade.md)）。实盘前须由用户本人完成测试网或小额实测（源码仓脚本 `modules/trade/scripts/testnet-smoke.sh` 仅由人跑，Agent 不执行）。
 
 ## 按场景找文档
 
@@ -36,7 +36,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | 了解各模块职责、日常管理命令速查 | [`references/modules.md`](references/modules.md) |
 | 全部 `moox-cli` 命令一览（含低频命令，每个命令一行） | [`references/command-index.md`](references/command-index.md) |
 | 管理台页面到命令行对照表（含 `console open` 弹页与少数 `gateway call` 兜底） | [`references/api-recipes.md`](references/api-recipes.md) |
-| 交易全流程：模拟盘（加密/A/港/美股）、实盘与测试网接入、下单与保证金风控设置、人工下单/撤单/清仓、下架解除、钱包划转、绩效/现金流/敞口/日报 | [`references/trade.md`](references/trade.md) |
+| 交易全流程：模拟盘（加密/A/港/美股）、实盘与测试网接入、下单、资金与风控设置、人工下单/撤单/清仓、下架解除、钱包划转、绩效/现金流/敞口/日报 | [`references/trade.md`](references/trade.md) |
 | 全市场采集运维：crypto/stockcn/stockhk/stockus 接入、采集方式切换（stream/scf/local）、K 线合成（含偏移 K 线如 `1h@15m` 的建法）、SCF 云函数与代码包、采集计划与东方财富限流 | [`references/collector.md`](references/collector.md) |
 | 打开 A 股日线与 1h 及其 118 项附加数据（复权因子、申万行业、财务、资金流、公告），在策略里按行业、财务选股 | [`references/ashare-daily.md`](references/ashare-daily.md) |
 | 数据归档与对象存储：任务管理、分区下载（SHA-256 校验）、暂存近期行、归档导入、外部 S3/COS/R2 配置与冒烟、告警与清库重建 | [`references/archive.md`](references/archive.md) |
