@@ -400,6 +400,9 @@ func TestMarginIgnoresPaperAndUnknownTypeAccounts(t *testing.T) {
 	f.exec(`UPDATE t_trading_accounts SET c_account_mode = ''`)
 	f.run()
 	require.Empty(t, f.reduces, "账户类型还没有检测写入：不监控（只告警一次）")
+	statuses, err := f.service.Statuses(context.Background(), StatusQuery{SpaceID: marginSpace})
+	require.NoError(t, err)
+	require.False(t, statuses[0].MarginApplicable, "账户类型未知：保证金率风控不生效")
 }
 
 // 整组清仓、减仓在跑时它们自己会暂停组合，这一轮不叠加；人工单这类动作不挡监控。
@@ -977,6 +980,7 @@ func TestMarginAttentionAndStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, statuses, 1)
 	require.True(t, statuses[0].Restricted)
+	require.True(t, statuses[0].MarginApplicable)
 	var found bool
 	for _, rule := range statuses[0].Rules {
 		if rule.Effective.Rule == risksettings.RuleMarginRatio {

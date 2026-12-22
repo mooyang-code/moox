@@ -37,6 +37,8 @@ type Status struct {
 	SettingsError string
 	// DataError 是开着规则却读不到数据的原因，和 risk_unreadable 告警同一判断；正常时为空。
 	DataError string
+	// MarginApplicable 报告保证金率风控对这个组合是否生效。
+	MarginApplicable bool
 }
 
 // StatusQuery 过滤风控状况查询。
@@ -114,11 +116,11 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 		return Status{}, err
 	}
 	evaluation := Evaluate(input)
-	marginReadings, err := s.marginReadings(ctx, logical, now)
+	marginReadings, applicable, err := s.marginReadings(ctx, logical, now)
 	if err != nil {
 		return Status{}, err
 	}
-	status.Latest = evaluation.Latest
+	status.Latest, status.MarginApplicable = evaluation.Latest, applicable
 	if status.SettingsError == "" {
 		if status.DataError, err = s.unreadable(ctx, logical, now); err != nil {
 			return Status{}, err
@@ -142,22 +144,23 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 	return status, nil
 }
 
-// marginReadings 返回实盘组合各条保证金规则当前最低的读数；账户快照过期或未就绪的不算。
-func (s *Service) marginReadings(ctx context.Context, logical store.LogicalAccountRecord, now time.Time) (map[risksettings.Rule]margin.Reading, error) {
+// marginReadings 返回实盘组合各条保证金规则当前最低的读数（账户快照过期或未就绪的不算），以及保证金率风控对这个组合是否生效。
+func (s *Service) marginReadings(ctx context.Context, logical store.LogicalAccountRecord, now time.Time) (map[risksettings.Rule]margin.Reading, bool, error) {
 	if logical.ExecutionMode() != string(exchange.ExecutionModeLive) {
-		return nil, nil
+		return nil, false, nil
 	}
 	accounts, err := s.enabledAccounts(ctx, logical)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	applicable := slices.ContainsFunc(accounts, store.TradingAccountRecord.MarginMonitored)
 	maxAge := margin.DefaultMaxSnapshotAge
 	if s.Margin != nil {
 		maxAge = s.Margin.SnapshotAge()
 	}
 	readings, _, err := margin.Readings(ctx, s.Store, accounts, now, maxAge)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	lowest := make(map[risksettings.Rule]margin.Reading, len(readings))
 	for _, reading := range readings {
@@ -165,7 +168,7 @@ func (s *Service) marginReadings(ctx context.Context, logical store.LogicalAccou
 			lowest[reading.Rule] = reading
 		}
 	}
-	return lowest, nil
+	return lowest, applicable, nil
 }
 
 // EventStatus 给清仓规则的未解除记录补上清仓动作状态。

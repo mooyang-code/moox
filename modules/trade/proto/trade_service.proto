@@ -995,6 +995,9 @@ message RiskStatus {
   string settings_error = 12;
   // 开着规则却超过 10 分钟没有新权益数据（股票只在交易时段内）时的说明，和 risk_unreadable 告警同一判断；正常时为空。
   string data_error = 13;
+  // 保证金率风控对这个组合是否生效：实盘组合，且有启用成员是生产实盘、已启用、开通永续的币安普通账户、
+  // 币安统一账户或 OKX 统一账户。和组合详情里的 margin_monitor_applicable 同一口径。
+  bool margin_applicable = 14;
 }
 
 message ListRiskStatusReq {
