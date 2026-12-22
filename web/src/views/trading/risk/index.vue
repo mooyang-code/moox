@@ -8,7 +8,7 @@
           <span class="list-count">
             共 {{ statuses.length }} 个组合<template v-if="restrictedCount">，限制开仓 {{ restrictedCount }} 个</template>
             <InfoTip
-              text="当日亏损按空间时区的零点起算（股票空间用市场时区，其余用北京时间）；回撤从最高净值起算，和绩效页按日收盘点算的回撤不同。"
+              text="当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间）；回撤从最高净值起算，和绩效页按日收盘点算的回撤不同。"
             />
           </span>
           <span class="spacer" />
@@ -180,7 +180,8 @@ function limitText(status: RiskStatus, rule: string): string {
 function stateOf(status: RiskStatus): { text: string; tone: "ok" | "warn" | "bad" | "" } {
   if (status.settings_error) return { text: status.settings_error, tone: "bad" };
   const events = status.active_events || [];
-  const restricting = events.find(event => event.action !== "ALERT");
+  // 清仓记录优先：后触发的只暂停记录不能盖掉“清仓中”“清仓未完成”
+  const restricting = events.find(event => event.action === "PAUSE_FLATTEN") ?? events.find(event => event.action !== "ALERT");
   if (restricting) return riskEventState(restricting);
   if (events.length) return { text: "只告警", tone: "warn" };
   if (status.data_error) return { text: "数据停更，暂不判断", tone: "bad" };

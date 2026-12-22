@@ -545,7 +545,10 @@ const tracker = useActionTracker({
   // 动作状态变了（开始、完成）：订单、成交等页签按 dataVersion 重读，组合和持仓跟着刷新
   onChanged: () => afterAction()
 });
-const flattenRunning = computed(() => isFlattenRunning(tracker.action.value));
+// 页面开着时后台触发的风控清仓不经过本页的动作跟踪，按触发记录里的清仓状态一起置灰
+const flattenRunning = computed(
+  () => isFlattenRunning(tracker.action.value) || riskEvents.value.some(event => event.flatten_status === "RUNNING")
+);
 const flattenAccountStatuses = computed(() => tracker.action.value?.result?.account_statuses ?? []);
 const actionTitle = computed(() => {
   const action = tracker.action.value;

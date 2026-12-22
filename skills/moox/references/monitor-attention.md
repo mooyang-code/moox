@@ -144,7 +144,7 @@
 | `delist_failed` | critical | 下架清仓失败/部分完成、超 30 分钟未发起、下架事件消费者停摆超 3 分钟、或下架后核对仍有残留。 | `trade delist list` 与 `trade action` 查清仓动作；消费者停摆查 `logs query --component trade --keyword "delist"` 与 EventBus；核对失败将残留标的汇报用户处置。 |
 | `rebalance_failed` | critical | 某组合的目标收敛过程本身出错（取价、下单、落库报错），下一次成功收敛或 1 小时无新失败后消除。 | `trade logical target` 与 `logs query --component trade --important` 定位报错根因。 |
 | `risk_limit_breached` | critical | 组合有未解除的亏损风控触发记录（当日亏损比例、当日亏损金额或最大回撤达到上限，含只告警）。 | `trade risk status --space-id <空间>` 看读数、限制开仓与清仓进度，`trade risk events --space-id <空间> --active-only` 取记录 ID；向用户汇报亏损事实，由用户决定：策略组合确认后 `trade logical resume --risk-event-ids <全部 ID> --yes`，自主下单组合或只告警记录用 `trade risk release --event-ids <ID> --note <原因> --yes`。“清仓未完成”要到交易所核对剩余持仓。 |
-| `risk_unreadable` | critical | 开着风控规则的组合超过 10 分钟没有新的权益数据（股票只在交易时段内），或风控设置读不出来：这期间不判断亏损。 | `trade logical show` 与 `trade account show` 看同步与就绪原因，排查 `logs query --component trade --important`；设置读不出来只会在库里的内容被手工改坏时出现，这时 `trade risk settings` 读写都会报错，要在 Trade 库删掉 `t_risk_settings` 里对应的行后重新设置。 |
+| `risk_unreadable` | critical | 开着风控规则的组合超过 10 分钟没有新的权益数据（股票只在交易时段内），或风控设置读不出来：这期间不判断亏损。 | `trade logical show` 与 `trade account show` 看同步与就绪原因，排查 `logs query --component trade --important`；设置读不出来只会在库里的内容被手工改坏时出现，这时 `trade risk settings` 读写都会报错：先清掉这一级（空间默认传空规则；组合单独设置再带上 `logical_account_id`），`gateway call trpc.moox.trade.TradeConsoleService UpdateRiskSettings --space-id <空间> --data '{"rules":[]}' --yes`，再重新设置。 |
 
 ---
 

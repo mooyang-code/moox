@@ -2,9 +2,9 @@
   <div class="risk-tab">
     <SectionBlock title="当前读数" flush>
       <template #sub>
-        当日亏损按空间时区零点起算（股票空间用市场时区，其余用北京时间），回撤从最高净值起算
-        <template v-if="status?.latest_time">
-          · 数据时间 <TimeText :value="status.latest_time" :zone="displayZone" precision="minute" />
+        当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间），回撤从最高净值起算
+        <template v-if="hasInt64(status?.latest_time)">
+          · 数据时间 <TimeText :value="status?.latest_time" :zone="displayZone" precision="minute" />
         </template>
       </template>
       <template #extra><a-button size="small" :loading="statusLoading" @click="loadStatus">刷新</a-button></template>
@@ -98,6 +98,7 @@ import { Message } from "@arco-design/web-vue";
 import TimeText from "@/components/time-text/index.vue";
 import { usePolling } from "@/hooks/usePolling";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { hasInt64 } from "@/utils/int64";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { listRiskEvents, listRiskStatus, releaseRiskEvents, type RiskEvent, type RiskStatus } from "@/api/trade";
 import { fmtMoney, fmtSigned } from "../shared/format";
