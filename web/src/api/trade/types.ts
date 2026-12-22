@@ -1042,6 +1042,8 @@ export interface RiskStatus {
   latest_time?: string;
   degraded?: boolean;
   settings_error?: string;
+  /** 开着规则却读不到数据时的说明 */
+  data_error?: string;
 }
 
 export interface ListRiskStatusReq {

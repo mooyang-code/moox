@@ -80,9 +80,11 @@ describe("risk-model", () => {
     ]);
     // 改组合单独设置
     expect(immediateTriggers([status()], rules, [], "la1").map(item => item.rule)).toEqual(["daily_loss_ratio", "drawdown"]);
-    // 已有未解除记录的规则不再列出
-    const active = status({ active_events: [{ rule: "daily_loss_ratio" } as RiskEvent] });
-    expect(immediateTriggers([active], rules, [])).toEqual([]);
+    // 已经限制开仓的规则不再列出；只告警记录保存时会结束、按新动作重新判断，仍要列出
+    const restricted = status({ active_events: [{ rule: "daily_loss_ratio", action: "PAUSE" } as RiskEvent] });
+    expect(immediateTriggers([restricted], rules, [])).toEqual([]);
+    const alerted = status({ active_events: [{ rule: "daily_loss_ratio", action: "ALERT" } as RiskEvent] });
+    expect(immediateTriggers([alerted], rules, []).map(item => item.action)).toEqual(["PAUSE_FLATTEN"]);
     expect(needsTransferWarning([status()], rules, [])).toBe(true);
     expect(needsTransferWarning([status({ environment: AccountEnvironment.PAPER })], rules, [])).toBe(false);
   });

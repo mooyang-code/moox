@@ -183,6 +183,7 @@ function stateOf(status: RiskStatus): { text: string; tone: "ok" | "warn" | "bad
   const restricting = events.find(event => event.action !== "ALERT");
   if (restricting) return riskEventState(restricting);
   if (events.length) return { text: "只告警", tone: "warn" };
+  if (status.data_error) return { text: "数据停更，暂不判断", tone: "bad" };
   if (!status.rules?.some(item => item.setting.enabled)) return { text: "未开启", tone: "" };
   return { text: "正常", tone: "ok" };
 }

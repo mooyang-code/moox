@@ -564,6 +564,10 @@ func TestAttentionReportsBreachedAndUnreadable(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, breached)
 	require.Equal(t, []string{"组合甲：超过 10 分钟没有新的权益数据"}, unreadable)
+	// 页面状态用同一判断
+	statuses, err := f.service.Statuses(f.ctx, StatusQuery{SpaceID: testSpace})
+	require.NoError(t, err)
+	require.Equal(t, "超过 10 分钟没有新的权益数据", statuses[0].DataError)
 
 	f.points("00:01", "100")
 	f.points("09:58", "90", "90")
@@ -574,6 +578,9 @@ func TestAttentionReportsBreachedAndUnreadable(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"组合甲：当日亏损比例达到上限（已限制开仓，等待清仓）"}, breached)
 	require.Empty(t, unreadable)
+	statuses, err = f.service.Statuses(f.ctx, StatusQuery{SpaceID: testSpace})
+	require.NoError(t, err)
+	require.Empty(t, statuses[0].DataError)
 
 	for status, want := range map[string]string{
 		store.ActionStatusRunning:   "清仓中",

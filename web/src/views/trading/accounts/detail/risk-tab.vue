@@ -10,8 +10,11 @@
       <template #extra><a-button size="small" :loading="statusLoading" @click="loadStatus">刷新</a-button></template>
       <a-alert v-if="statusError" type="error" class="alert" :show-icon="false">{{ statusError }}</a-alert>
       <a-alert v-if="status?.settings_error" type="error" class="alert" :show-icon="false">{{ status.settings_error }}</a-alert>
+      <a-alert v-if="status?.data_error" type="error" class="alert" :show-icon="false"
+        >{{ status.data_error }}，暂不判断亏损。</a-alert
+      >
       <a-alert v-if="status?.degraded" type="warning" class="alert" :show-icon="false">
-        最新权益点里有持仓取不到价，读数可能偏大；这种情况下不会自动清仓。
+        最新权益点里有持仓取不到价，读数可能偏大。如果今天零点时还取得到价，触发时只暂停、不自动清仓；长期取不到价的仍按设置清仓。
       </a-alert>
       <a-table
         :bordered="false"
@@ -72,7 +75,7 @@
       <a-alert v-if="eventsError" type="error" class="alert" :show-icon="false">{{ eventsError }}</a-alert>
       <RiskEventsTable
         :events="events"
-        :loading="eventsLoading"
+        :loading="eventsLoading && events.length === 0"
         :asset="asset"
         :acknowledging="acknowledging"
         @ack="acknowledge"
@@ -132,7 +135,8 @@ async function loadStatus() {
     if (request.isLatest()) statusLoading.value = false;
   }
 }
-usePolling(loadStatus, 30_000);
+// 触发记录也跟着刷新：停在这个页签时触发了新规则，或改设置后后端结束了旧的只告警记录，表格要能看到。
+usePolling(() => Promise.all([loadStatus(), loadEvents()]), 30_000);
 const readingRows = computed(() => (status.value?.rules || []).map(item => ({ ...item, name: item.setting.rule })));
 
 // ---- 触发记录 ----
@@ -185,6 +189,7 @@ async function acknowledge(event: RiskEvent) {
     void reload().catch(() => undefined);
   } catch (cause) {
     Message.error(cause instanceof Error ? cause.message : "操作失败");
+    void loadEvents();
   } finally {
     acknowledging.value = "";
   }
@@ -192,6 +197,7 @@ async function acknowledge(event: RiskEvent) {
 
 function onSaved() {
   void loadStatus();
+  void loadEvents();
   void reload().catch(() => undefined);
 }
 

@@ -32,6 +32,8 @@ type Status struct {
 	// Latest 是最后一个权益点；还没有权益点时为 nil。
 	Latest        *Point
 	SettingsError string
+	// DataError 是开着规则却读不到数据的原因，和 risk_unreadable 告警同一判断；正常时为空。
+	DataError string
 }
 
 // StatusQuery 过滤风控状况查询。
@@ -110,6 +112,11 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 	}
 	evaluation := Evaluate(input)
 	status.Latest = evaluation.Latest
+	if status.SettingsError == "" {
+		if status.DataError, err = s.unreadable(ctx, logical, now); err != nil {
+			return Status{}, err
+		}
+	}
 	for _, item := range effective {
 		readings, _ := evaluation.Readings(item.Rule)
 		status.Rules = append(status.Rules, RuleStatus{Effective: item, Readings: readings})

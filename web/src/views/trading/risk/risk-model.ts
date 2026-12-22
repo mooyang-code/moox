@@ -151,7 +151,10 @@ export interface ImmediateTrigger {
   asset: string;
 }
 
-/** 保存后会马上触发的组合与动作：改动过的规则当前读数已经达到新上限、且这条规则没有未解除记录。 */
+/**
+ * 保存后会马上触发的组合与动作：改动过的规则当前读数已经达到新上限、且这条规则没有未解除的限制开仓记录。
+ * 只告警记录在保存时会结束、下一轮按新设置重新判断，所以不能因为有它就不列。
+ */
 export function immediateTriggers(
   statuses: readonly RiskStatus[],
   rules: readonly RiskRule[],
@@ -165,7 +168,7 @@ export function immediateTriggers(
       if (!next?.enabled || !next.limit || !item.current) continue;
       const unchanged = item.setting.enabled && item.setting.limit === next.limit && item.setting.action === next.action;
       if (unchanged || Number(item.current) < Number(next.limit)) continue;
-      if (status.active_events?.some(event => event.rule === rule)) continue;
+      if (status.active_events?.some(event => event.rule === rule && isRestricting(event))) continue;
       triggers.push({
         name: status.name,
         rule,

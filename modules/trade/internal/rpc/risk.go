@@ -188,6 +188,7 @@ func riskStatusToPB(status riskapp.Status) *tradepb.RiskStatus {
 		LogicalAccountId: status.Logical.LogicalAccountID, Name: status.Logical.Name,
 		Environment: environmentToPB(status.Logical.Environment), ControlMode: controlModeToPB(status.Logical.ControlMode),
 		SettlementAsset: status.Logical.SettlementAsset, Restricted: status.Restricted, SettingsError: status.SettingsError,
+		DataError: status.DataError,
 	}
 	if status.Latest != nil {
 		value.LatestEquity, value.LatestTime = status.Latest.Equity.String(), status.Latest.BucketTime

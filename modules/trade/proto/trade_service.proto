@@ -983,6 +983,8 @@ message RiskStatus {
   bool degraded = 11;
   // 风控设置读不出来时的说明。
   string settings_error = 12;
+  // 开着规则却超过 10 分钟没有新权益数据（股票只在交易时段内）时的说明，和 risk_unreadable 告警同一判断；正常时为空。
+  string data_error = 13;
 }
 
 message ListRiskStatusReq {
