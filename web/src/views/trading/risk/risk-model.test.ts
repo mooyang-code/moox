@@ -4,6 +4,7 @@ import {
   draftsOf,
   immediateTriggers,
   needsTransferWarning,
+  primaryRestriction,
   riskEventState,
   riskEventSummary,
   rulesOfDrafts,
@@ -103,5 +104,17 @@ describe("risk-model", () => {
     expect(riskEventState({ ...event, flatten_status: "PARTIAL" }).text).toBe("清仓未完成，需要人工处理");
     expect(riskEventState({ ...event, released_at: "2", release_source: "DAY_ROLL" }).text).toBe("跨日结束");
     expect(riskEventSummary(event, "USDT")).toBe("当日亏损比例 10.00%（上限 5%）");
+  });
+
+  it("picks the restriction that matters most", () => {
+    const event = (id: string, action: RiskEvent["action"], flatten_status?: string) =>
+      ({ event_id: id, action, flatten_status }) as RiskEvent;
+    expect(primaryRestriction([event("a", "ALERT")])).toBeUndefined();
+    expect(primaryRestriction([event("a", "ALERT"), event("b", "PAUSE")])?.event_id).toBe("b");
+    expect(primaryRestriction([event("b", "PAUSE"), event("c", "PAUSE_FLATTEN")])?.event_id).toBe("c");
+    const pair = [event("waiting", "PAUSE_FLATTEN", ""), event("running", "PAUSE_FLATTEN", "RUNNING")];
+    expect(primaryRestriction(pair)?.event_id).toBe("running");
+    const failed = [event("done", "PAUSE_FLATTEN", "COMPLETED"), event("partial", "PAUSE_FLATTEN", "PARTIAL")];
+    expect(primaryRestriction([...failed, event("waiting", "PAUSE_FLATTEN", "")])?.event_id).toBe("partial");
   });
 });

@@ -208,6 +208,18 @@ export function isRestricting(event: RiskEvent): boolean {
   return isActiveEvent(event) && event.action !== "ALERT";
 }
 
+/** 清仓记录展示状态的先后：在清仓的最要紧，其次是没清完、还没发起，最后是已清完。 */
+const flattenStatusOrder: Record<string, number> = { RUNNING: 0, PARTIAL: 1, FAILED: 1, "": 2, COMPLETED: 3 };
+
+/** 挑出代表组合当前状态的那条限制开仓记录：清仓记录优先于只暂停记录，多条清仓记录按清仓进度挑。没有限制开仓时返回 undefined。 */
+export function primaryRestriction(events: RiskEvent[]): RiskEvent | undefined {
+  const restricting = events.filter(isRestricting);
+  const flattening = restricting.filter(event => event.action === "PAUSE_FLATTEN");
+  if (!flattening.length) return restricting[0];
+  const rank = (event: RiskEvent) => flattenStatusOrder[event.flatten_status || ""] ?? 2;
+  return [...flattening].sort((a, b) => rank(a) - rank(b))[0];
+}
+
 /** 记录现状的文字与色调；和告警里的说法一致。 */
 export function riskEventState(event: RiskEvent): { text: string; tone: "ok" | "warn" | "bad" | "" } {
   if (!isActiveEvent(event)) return { text: riskReleaseLabels[event.release_source || ""] || "已解除", tone: "" };

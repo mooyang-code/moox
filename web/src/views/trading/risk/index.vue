@@ -47,6 +47,7 @@
               <template #cell="{ record }">
                 <StatusMark :tone="stateOf(record).tone">{{ stateOf(record).text }}</StatusMark>
                 <div v-if="record.degraded" class="tx-muted sub">有持仓取不到价</div>
+                <div v-if="record.data_error && record.restricted" class="tx-muted sub">数据停更，暂不判断</div>
               </template>
             </a-table-column>
             <a-table-column title="数据时间" :width="150">
@@ -123,7 +124,7 @@ import { tradingAccountDetailLink } from "@/router/links";
 import StatusMark from "../accounts/shared/status-mark.vue";
 import RiskEventsTable from "./risk-events-table.vue";
 import RiskSettingsPanel from "./risk-settings-panel.vue";
-import { fmtRiskLimit, fmtRiskValue, riskEventState, riskRuleLabels, riskRuleNames } from "./risk-model";
+import { fmtRiskLimit, fmtRiskValue, primaryRestriction, riskEventState, riskRuleLabels, riskRuleNames } from "./risk-model";
 
 defineOptions({ name: "trading-risk" });
 
@@ -180,11 +181,11 @@ function limitText(status: RiskStatus, rule: string): string {
 function stateOf(status: RiskStatus): { text: string; tone: "ok" | "warn" | "bad" | "" } {
   if (status.settings_error) return { text: status.settings_error, tone: "bad" };
   const events = status.active_events || [];
-  // 清仓记录优先：后触发的只暂停记录不能盖掉“清仓中”“清仓未完成”
-  const restricting = events.find(event => event.action === "PAUSE_FLATTEN") ?? events.find(event => event.action !== "ALERT");
+  const restricting = primaryRestriction(events);
   if (restricting) return riskEventState(restricting);
-  if (events.length) return { text: "只告警", tone: "warn" };
+  // 停更时只告警记录不能盖掉它：更严的规则这时已经不判断了
   if (status.data_error) return { text: "数据停更，暂不判断", tone: "bad" };
+  if (events.length) return { text: "只告警", tone: "warn" };
   if (!status.rules?.some(item => item.setting.enabled)) return { text: "未开启", tone: "" };
   return { text: "正常", tone: "ok" };
 }
