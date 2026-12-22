@@ -24,11 +24,9 @@
           :settings="settingsOf.fund_settings"
           :error="settingsOf.fund_settings_error"
           :paper="logical.execution_mode === ExecutionMode.PAPER"
-          :margin-monitor-applicable="logical.margin_monitor_applicable === true"
           :non-binance="nonBinance"
           :standard-account="hasStandardAccount"
           :settlement-asset="logical.settlement_asset"
-          :control-mode="logical.control_mode"
           :saving="savingFund"
           @save="saveFundSettings"
           @refresh="reload"
@@ -174,21 +172,6 @@
         >
       </a-descriptions>
     </ConfirmDialog>
-
-    <ConfirmDialog
-      v-model:visible="marginOffVisible"
-      title="关闭保证金率监控"
-      :env="env"
-      :combo-name="logical.name"
-      :need-reason="false"
-      danger
-      confirm-text="关闭并保存"
-      :submit="submitMarginOff"
-    >
-      <p class="dialog-text">
-        关闭后不再监控这个组合的保证金率，即使行情剧烈波动、保证金不足，也不会自动暂停组合或减仓，可能导致爆仓。资金设置里的其他修改会一起保存。
-      </p>
-    </ConfirmDialog>
   </div>
 </template>
 
@@ -216,7 +199,6 @@ import {
   type OrderSettings
 } from "@/api/trade/settings";
 import FundSettingsForm from "../../settings/fund-settings-form.vue";
-import { turnsOffMarginMonitor } from "../../settings/fund-settings-form";
 import OrderSettingsForm from "../../settings/order-settings-form.vue";
 import ConfirmDialog from "@/components/trade-confirm/confirm-dialog.vue";
 import { environmentMenus } from "@/components/trade-confirm/environment";
@@ -242,8 +224,6 @@ const renaming = ref(false);
 const removeVisible = ref(false);
 const savingOrder = ref(false);
 const savingFund = ref(false);
-const marginOffVisible = ref(false);
-const pendingFund = ref<Partial<FundSettings> | null>(null);
 const removeTarget = ref<TradingAccount | null>(null);
 
 const rows = computed(() =>
@@ -262,7 +242,7 @@ const hasStandardAccount = computed(() =>
   rows.value.some(item => item.account.exchange === "binance" && item.account.account_mode === "BINANCE_STANDARD")
 );
 const candidates = computed(() => eligibleAccounts(allAccounts.value, allLogicals.value, logical.value));
-/** 保存条：有改动的段各自校验、各自提交；资金设置关闭保证金率监控时仍会单独弹确认。 */
+/** 保存条：有改动的段各自校验、各自提交。 */
 function saveAll() {
   const failed: { label: string; id: string }[] = [];
   if (orderDirty.value && orderForm.value?.submit() === false) failed.push({ label: "下单设置", id: "settings-order" });
@@ -356,26 +336,7 @@ async function saveOrderSettings(settings: Partial<OrderSettings>) {
   }
 }
 
-// 关闭保证金率监控会让组合失去自动减仓的保护，单独确认；其他设置照常直接保存。
-function saveFundSettings(settings: Partial<FundSettings>) {
-  if (turnsOffMarginMonitor(settingsOf.value.fund_settings, settings, env.value === "paper")) {
-    pendingFund.value = settings;
-    marginOffVisible.value = true;
-    return;
-  }
-  void persistFundSettings(settings);
-}
-
-async function submitMarginOff() {
-  if (!pendingFund.value) return false;
-  await updateLogicalAccountFundSettings(logical.value.logical_account_id, pendingFund.value);
-  Message.success("资金设置已保存");
-  bumpDataVersion?.();
-  await reload();
-  return true;
-}
-
-async function persistFundSettings(settings: Partial<FundSettings>) {
+async function saveFundSettings(settings: Partial<FundSettings>) {
   savingFund.value = true;
   try {
     await updateLogicalAccountFundSettings(logical.value.logical_account_id, settings);

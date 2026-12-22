@@ -27,11 +27,7 @@ const servedFund = (): FundSettings => ({
   bnb_discount: false,
   bnb_reserve_amount: "0",
   dust_convert_enabled: false,
-  dust_convert_interval_days: 15,
-  margin_ratio_threshold: "0.5",
-  unified_mmr_threshold: "1.5",
-  margin_reduce_ratio: "0.1",
-  margin_monitor_disabled: false
+  dust_convert_interval_days: 15
 });
 
 Object.defineProperty(window, "matchMedia", {

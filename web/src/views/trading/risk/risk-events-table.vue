@@ -29,10 +29,13 @@
       </a-table-column>
       <a-table-column title="计算依据" :width="230">
         <template #cell="{ record }">
-          <div class="tx-muted tx-num sub">
-            起点 {{ fmtMoney(record.base_equity) }} · 净流入 {{ fmtSigned(record.net_cashflow) }}
-          </div>
-          <div class="tx-muted tx-num sub">触发时权益 {{ fmtMoney(record.equity) }}</div>
+          <div v-if="isMarginRule(record.rule)" class="tx-muted sub">按账户保证金快照判断</div>
+          <template v-else>
+            <div class="tx-muted tx-num sub">
+              起点 {{ fmtMoney(record.base_equity) }} · 净流入 {{ fmtSigned(record.net_cashflow) }}
+            </div>
+            <div class="tx-muted tx-num sub">触发时权益 {{ fmtMoney(record.equity) }}</div>
+          </template>
         </template>
       </a-table-column>
       <a-table-column title="现状">
@@ -69,7 +72,7 @@ import { tradingAccountDetailLink } from "@/router/links";
 import { msToWallClock, zoneSuffix } from "@/utils/time-zone";
 import { fmtMoney, fmtSigned } from "../accounts/shared/format";
 import StatusMark from "../accounts/shared/status-mark.vue";
-import { isActiveEvent, riskActionLabels, riskEventState, riskEventSummary } from "./risk-model";
+import { isActiveEvent, isMarginRule, riskActionLabels, riskEventState, riskEventSummary } from "./risk-model";
 
 const props = defineProps<{
   events: RiskEvent[];

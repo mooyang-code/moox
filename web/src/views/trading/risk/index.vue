@@ -8,7 +8,7 @@
           <span class="list-count">
             共 {{ statuses.length }} 个组合<template v-if="restrictedCount">，限制开仓 {{ restrictedCount }} 个</template>
             <InfoTip
-              text="当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间）；回撤从最高净值起算，和绩效页按日收盘点算的回撤不同。"
+              text="当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间）；回撤从最高净值起算，和绩效页按日收盘点算的回撤不同。保证金率按账户快照判断，只对实盘账户生效。"
             />
           </span>
           <span class="spacer" />
@@ -25,7 +25,7 @@
           :data="statuses"
           :loading="statusLoading && !statuses.length"
           :pagination="false"
-          :scroll="{ x: 1100 }"
+          :scroll="{ x: 1280 }"
         >
           <template #columns>
             <a-table-column title="组合" :width="220">
@@ -37,10 +37,23 @@
                 </div>
               </template>
             </a-table-column>
-            <a-table-column v-for="rule in riskRuleNames" :key="rule" :title="riskRuleLabels[rule]" :width="190">
+            <a-table-column v-for="rule in lossRuleNames" :key="rule" :title="riskRuleLabels[rule]" :width="180">
               <template #cell="{ record }">
                 <span class="tx-num">{{ fmtRiskValue(rule, ruleOf(record, rule)?.current, record.settlement_asset) }}</span>
                 <div class="tx-muted tx-num sub">{{ limitText(record, rule) }}</div>
+              </template>
+            </a-table-column>
+            <a-table-column title="保证金率" :width="200">
+              <template #cell="{ record }">
+                <template v-if="marginReadingsOf(record).length">
+                  <template v-for="item in marginReadingsOf(record)" :key="item.setting.rule">
+                    <span class="tx-num">{{ fmtRiskValue(item.setting.rule, item.current, record.settlement_asset) }}</span>
+                    <div class="tx-muted tx-num sub">
+                      {{ item.setting.rule === "unified_mmr" ? "统一账户 " : "" }}{{ limitText(record, item.setting.rule) }}
+                    </div>
+                  </template>
+                </template>
+                <span v-else class="tx-muted sub">{{ marginBasisText(record, undefined) }}</span>
               </template>
             </a-table-column>
             <a-table-column title="状态" :width="220">
@@ -124,7 +137,17 @@ import { tradingAccountDetailLink } from "@/router/links";
 import StatusMark from "../accounts/shared/status-mark.vue";
 import RiskEventsTable from "./risk-events-table.vue";
 import RiskSettingsPanel from "./risk-settings-panel.vue";
-import { fmtRiskLimit, fmtRiskValue, primaryRestriction, riskEventState, riskRuleLabels, riskRuleNames } from "./risk-model";
+import {
+  fmtRiskLimit,
+  fmtRiskValue,
+  isMarginRule,
+  lossRuleNames,
+  marginBasisText,
+  marginRuleNames,
+  primaryRestriction,
+  riskEventState,
+  riskRuleLabels
+} from "./risk-model";
 
 defineOptions({ name: "trading-risk" });
 
@@ -176,7 +199,12 @@ function ruleOf(status: RiskStatus, rule: string): RiskRuleStatus | undefined {
 function limitText(status: RiskStatus, rule: string): string {
   const setting = ruleOf(status, rule)?.setting;
   if (!setting?.enabled) return setting?.overridden ? "单独关闭" : "未开启";
-  return `上限 ${fmtRiskLimit(rule, setting.limit, status.settlement_asset)}${setting.overridden ? " · 单独设置" : ""}`;
+  const name = isMarginRule(rule) ? "阈值" : "上限";
+  return `${name} ${fmtRiskLimit(rule, setting.limit, status.settlement_asset)}${setting.overridden ? " · 单独设置" : ""}`;
+}
+/** 有读数的保证金规则：普通账户和统一账户各一条。 */
+function marginReadingsOf(status: RiskStatus): RiskRuleStatus[] {
+  return marginRuleNames.map(rule => ruleOf(status, rule)).filter((item): item is RiskRuleStatus => Boolean(item?.current));
 }
 function stateOf(status: RiskStatus): { text: string; tone: "ok" | "warn" | "bad" | "" } {
   if (status.settings_error) return { text: status.settings_error, tone: "bad" };
@@ -186,7 +214,9 @@ function stateOf(status: RiskStatus): { text: string; tone: "ok" | "warn" | "bad
   // 停更时只告警记录不能盖掉它：更严的规则这时已经不判断了
   if (status.data_error) return { text: "数据停更，暂不判断", tone: "bad" };
   if (events.length) return { text: "只告警", tone: "warn" };
-  if (!status.rules?.some(item => item.setting.enabled)) return { text: "未开启", tone: "" };
+  // 不在保证金率风控范围内的组合，默认开启的保证金规则不算开启
+  const relevant = status.rules?.filter(item => status.margin_applicable || !isMarginRule(item.setting.rule));
+  if (!relevant?.some(item => item.setting.enabled)) return { text: "未开启", tone: "" };
   return { text: "正常", tone: "ok" };
 }
 function riskDetailLink(logicalAccountId: string) {

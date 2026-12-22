@@ -24,22 +24,6 @@
     </section>
 
     <section class="settings-group">
-      <h4>{{ stockOnly ? "单只股票每小时上限" : "单币每小时上限" }}</h4>
-      <p class="settings-hint">
-        每个标的每个自然小时累计下单金额的上限，超出的部分留到下一个整点；标的写 * 表示默认值，不填表示不限。
-      </p>
-      <div v-for="market in capMarkets" :key="market.key" class="cap-block">
-        <div v-if="market.label" class="cap-title">{{ market.label }}</div>
-        <div v-for="(row, index) in model[market.key]" :key="index" class="cap-row">
-          <a-input v-model="row.key" :placeholder="market.placeholder" />
-          <a-input v-model="row.value" placeholder="金额" :suffix="unit" />
-          <a-button type="text" status="danger" @click="model[market.key].splice(index, 1)">删除</a-button>
-        </div>
-        <a-button type="text" @click="model[market.key].push({ key: '', value: '' })">增加{{ market.label }}上限</a-button>
-      </div>
-    </section>
-
-    <section class="settings-group">
       <h4>拆单与节奏</h4>
       <a-form-item label="单笔上限" extra="拆单时每笔的名义金额上限">
         <a-input v-model="model.max_child_notional" :suffix="unit" />
@@ -80,7 +64,6 @@
       </a-form-item>
     </section>
 
-    <a-alert v-if="formError" type="error" class="settings-error">{{ formError }}</a-alert>
     <a-alert v-if="props.error" type="error" class="settings-error">
       已保存的下单设置读不出来（{{ props.error }}），先修好再保存，否则会覆盖原来的设置。
     </a-alert>
@@ -97,18 +80,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, watch } from "vue";
 import type { OrderSettings } from "@/api/trade/settings";
-import {
-  buildOrderSettingsRequest,
-  orderModeOptions,
-  orderSettingsToModel,
-  thresholdModeOptions,
-  validateOrderSettingsModel
-} from "./order-settings-form";
+import { buildOrderSettingsRequest, orderModeOptions, orderSettingsToModel, thresholdModeOptions } from "./order-settings-form";
 
 /**
- * 下单设置表单，可以独立挂载：当前设置由父组件传入，点保存只发出 save 事件（带校验过的设置），
+ * 下单设置表单，可以独立挂载：当前设置由父组件传入，点保存只发出 save 事件（取值区间由 Trade 校验），
  * 由父组件调用 updateLogicalAccountOrderSettings 并重新取组合账户；点还原发出 refresh，让父组件重新取数。
  */
 const props = defineProps<{
@@ -125,23 +102,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ save: [settings: Partial<OrderSettings>]; refresh: []; dirty: [value: boolean] }>();
 
-// A 股组合只有一组上限（走 hourly_cap_spot），标的写股票代码
-const capMarkets = computed(() =>
-  props.stockOnly
-    ? ([{ key: "hourly_cap_spot", label: "", placeholder: "600519.XSHG 或 *" }] as const)
-    : ([
-        { key: "hourly_cap_spot", label: "现货", placeholder: "BTC-USDT-SPOT 或 *" },
-        { key: "hourly_cap_swap", label: "合约", placeholder: "BTC-USDT-SWAP 或 *" }
-      ] as const)
-);
-
 const model = reactive(orderSettingsToModel(props.settings));
-const formError = ref("");
 const unit = computed(() => (props.settlementAsset || "USDT").toUpperCase());
 
 function reset() {
   Object.assign(model, orderSettingsToModel(props.settings));
-  formError.value = "";
 }
 
 // 详情页每 5 秒整体换一次组合对象：只有保存的设置内容真的变了才重置表单，否则正在改的内容会被悄悄还原。
@@ -157,12 +122,10 @@ function restore() {
   emit("refresh");
 }
 
-/** 校验通过时发出 save 并返回 true；页面统一的保存条用返回值判断这一段有没有提交。 */
+/** 能提交时发出 save 并返回 true；页面统一的保存条用返回值判断这一段有没有提交。 */
 function submit(): boolean {
   // 已保存的设置读不出来时表单是空的，不能拿它覆盖原设置；出路只有“按默认值重置”
   if (props.error) return false;
-  formError.value = validateOrderSettingsModel(model, props.stockOnly);
-  if (formError.value) return false;
   emit("save", buildOrderSettingsRequest(model));
   return true;
 }
@@ -188,21 +151,6 @@ defineExpose({ submit, reset });
   margin: 0 0 8px;
   color: var(--color-text-3);
   font-size: 12px;
-}
-
-.cap-block {
-  margin-bottom: 8px;
-}
-
-.cap-title {
-  margin-bottom: 4px;
-  font-size: 13px;
-}
-
-.cap-row {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 6px;
 }
 
 .settings-error {

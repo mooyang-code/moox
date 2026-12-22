@@ -34,7 +34,6 @@ vi.mock("@/api/trade/settings", async () => ({
   updateLogicalAccountOrderSettings: mocks.updateOrder
 }));
 import { detailContextKey, type DetailContext } from "./context";
-import ConfirmDialog from "@/components/trade-confirm/confirm-dialog.vue";
 import FundSettingsForm from "../../settings/fund-settings-form.vue";
 import SettingsTab from "./settings-tab.vue";
 
@@ -51,7 +50,7 @@ function mountTab(
   env: Environment,
   stored: Partial<FundSettings> = {},
   accountMode?: string,
-  opts: { exchange?: string; markets?: string[]; marginMonitorApplicable?: boolean } = {}
+  opts: { exchange?: string; markets?: string[] } = {}
 ) {
   // 带 accountMode 时组合里有一个实盘成员，交易所与市场可按需覆盖
   const members = accountMode ? [{ trading_account_id: "t-1", enabled: true, priority: 1 }] : [];
@@ -72,8 +71,7 @@ function mountTab(
     execution_mode: env === "paper" ? 1 : 2,
     settlement_asset: "USDT",
     members,
-    fund_settings: { ...saved, ...stored },
-    margin_monitor_applicable: opts.marginMonitorApplicable
+    fund_settings: { ...saved, ...stored }
   } as unknown as LogicalAccount);
   wrapper = mount(
     defineComponent({
@@ -100,14 +98,6 @@ async function saveFund(settings: Partial<FundSettings>) {
   await flushPromises();
 }
 
-// 只在弹出的确认框里找，不会误中页面上同名的表单项
-const dialogTitle = () =>
-  [...document.querySelectorAll(".arco-modal")].some(item => item.textContent?.includes("关闭保证金率监控"));
-function dialogButton(text: string) {
-  return [...document.querySelectorAll<HTMLButtonElement>(".arco-modal button")].find(item => item.textContent?.trim() === text);
-}
-const marginDialog = () => wrapper.findAllComponents(ConfirmDialog).find(item => item.props("title") === "关闭保证金率监控");
-
 beforeEach(() => {
   mocks.listAllLogicalAccounts.mockReset().mockResolvedValue([]);
   mocks.listPortfolioTags.mockReset().mockResolvedValue({ tags: [] });
@@ -126,72 +116,12 @@ afterEach(() => {
 });
 
 describe("设置页保存资金设置", () => {
-  it("把保证金率监控从开着改成关闭：先弹确认，取消不保存", async () => {
-    mountTab("testnet", { margin_monitor_disabled: false });
-    await saveFund({ margin_monitor_disabled: true });
-    expect(dialogTitle()).toBe(true);
-    expect(mocks.updateFund).not.toHaveBeenCalled();
-    const cancel = dialogButton("取消");
-    expect(cancel).toBeTruthy();
-    cancel?.click();
-    await flushPromises();
-    expect(marginDialog()?.props("visible")).toBe(false);
-    expect(mocks.updateFund).not.toHaveBeenCalled();
-  });
-
-  it("确认后只保存一次，带上整份设置", async () => {
-    mountTab("testnet", { margin_monitor_disabled: false });
-    await saveFund({ margin_monitor_disabled: true, reserve_ratio: "0.1" });
-    dialogButton("关闭并保存")?.click();
-    await flushPromises();
+  it("直接保存并重读组合", async () => {
+    mountTab("testnet");
+    await saveFund({ reserve_ratio: "0.2" });
     expect(mocks.updateFund).toHaveBeenCalledTimes(1);
-    expect(mocks.updateFund).toHaveBeenCalledWith(
-      "l-1",
-      expect.objectContaining({ margin_monitor_disabled: true, reserve_ratio: "0.1" })
-    );
+    expect(mocks.updateFund).toHaveBeenCalledWith("l-1", expect.objectContaining({ reserve_ratio: "0.2" }));
     expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it("生产环境要先输入组合名称才能确认，输入后保存一次", async () => {
-    mountTab("prod", { margin_monitor_disabled: false });
-    await saveFund({ margin_monitor_disabled: true });
-    expect(dialogTitle()).toBe(true);
-    const ok = dialogButton("关闭并保存");
-    expect(ok?.disabled).toBe(true);
-    ok?.click();
-    await flushPromises();
-    expect(mocks.updateFund).not.toHaveBeenCalled();
-    const input = document.querySelector<HTMLInputElement>(".arco-modal input");
-    expect(input).toBeTruthy();
-    input!.value = "组合";
-    input!.dispatchEvent(new Event("input"));
-    await flushPromises();
-    expect(dialogButton("关闭并保存")?.disabled).toBe(false);
-    dialogButton("关闭并保存")?.click();
-    await flushPromises();
-    expect(mocks.updateFund).toHaveBeenCalledTimes(1);
-    expect(marginDialog()?.props("visible")).toBe(false);
-  });
-
-  it("不涉及关闭监控（保持开着、本来就是关的）时直接保存，不弹确认", async () => {
-    mountTab("testnet", { margin_monitor_disabled: false });
-    await saveFund({ margin_monitor_disabled: false, reserve_ratio: "0.2" });
-    expect(dialogTitle()).toBe(false);
-    expect(mocks.updateFund).toHaveBeenCalledTimes(1);
-    wrapper.unmount();
-    document.body.innerHTML = "";
-    mocks.updateFund.mockClear();
-    mountTab("testnet", { margin_monitor_disabled: true });
-    await saveFund({ margin_monitor_disabled: true });
-    expect(dialogTitle()).toBe(false);
-    expect(mocks.updateFund).toHaveBeenCalledTimes(1);
-  });
-
-  it("模拟盘不监控保证金率，不弹确认", async () => {
-    mountTab("paper", { margin_monitor_disabled: false });
-    await saveFund({ margin_monitor_disabled: true });
-    expect(dialogTitle()).toBe(false);
-    expect(mocks.updateFund).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -265,22 +195,12 @@ describe("设置页资产日报读取失败与并发互斥防护", () => {
   });
 });
 
-describe("设置页的保证金率监控按 Trade 给出的适用范围显示", () => {
-  it("纯 OKX 组合在范围内时显示保证金率监控设置，同时隐藏仅币安生效的 BNB 与稳定币区块", async () => {
-    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot", "swap"], marginMonitorApplicable: true });
+describe("设置页按交易所显示资金设置", () => {
+  it("纯 OKX 组合不显示仅币安生效的 BNB 与稳定币区块", async () => {
+    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot", "swap"] });
     await flushPromises();
-    expect(wrapper.text()).toContain("保证金率监控");
-    expect(wrapper.text()).toContain("统一账户触发阈值（uniMMR）");
-    expect(wrapper.text()).toContain("OKX 账户的维持保证金率（mgnRatio）");
+    expect(wrapper.text()).toContain("资金预留比例");
     expect(wrapper.text()).not.toContain("BNB 保留金额");
     expect(wrapper.text()).not.toContain("稳定币保证金（币安统一账户）");
-  });
-
-  it("不在范围内（或 Trade 没给出）时不显示保证金率监控表单，前端不再按成员自己推算", async () => {
-    // 成员看起来满足条件（生产实盘、开通永续），但以 Trade 的结论为准
-    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot", "swap"], marginMonitorApplicable: false });
-    await flushPromises();
-    expect(wrapper.text()).not.toContain("统一账户触发阈值（uniMMR）");
-    expect(wrapper.text()).toContain("这个组合不在保证金率监控的范围内");
   });
 });

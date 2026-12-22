@@ -9,19 +9,35 @@ import {
 import { isStrictPositiveDecimal } from "../accounts/detail/cashflows-model";
 import { fmtMoney } from "../accounts/shared/format";
 
-export const riskRuleNames: readonly RiskRuleName[] = ["daily_loss_ratio", "daily_loss_amount", "drawdown"];
+/** 按权益判断亏损的规则。 */
+export const lossRuleNames: readonly RiskRuleName[] = ["daily_loss_ratio", "daily_loss_amount", "drawdown"];
+/** 按账户保证金率判断的规则，只对实盘账户生效。 */
+export const marginRuleNames: readonly RiskRuleName[] = ["margin_ratio", "unified_mmr"];
+export const riskRuleNames: readonly RiskRuleName[] = [...lossRuleNames, ...marginRuleNames];
+
+export function isMarginRule(rule: string): boolean {
+  return (marginRuleNames as readonly string[]).includes(rule);
+}
 
 export const riskRuleLabels: Record<string, string> = {
   daily_loss_ratio: "当日亏损比例",
   daily_loss_amount: "当日亏损金额",
-  drawdown: "最大回撤"
+  drawdown: "最大回撤",
+  margin_ratio: "保证金率",
+  unified_mmr: "统一账户维持保证金率"
 };
 
 export const riskActionLabels: Record<string, string> = {
   ALERT: "只告警",
   PAUSE: "暂停",
+  PAUSE_REDUCE: "暂停并减仓",
   PAUSE_FLATTEN: "暂停并清仓"
 };
+
+/** 一条规则可选的动作：减仓只用于保证金规则。 */
+export function actionsFor(rule: string): RiskAction[] {
+  return isMarginRule(rule) ? ["ALERT", "PAUSE", "PAUSE_REDUCE", "PAUSE_FLATTEN"] : ["ALERT", "PAUSE", "PAUSE_FLATTEN"];
+}
 
 export const riskReleaseLabels: Record<string, string> = {
   USER: "人工解除",
@@ -30,10 +46,16 @@ export const riskReleaseLabels: Record<string, string> = {
 };
 
 /** 打开开关时预填的建议上限（接口里的小数）；金额不预填。 */
-const suggestedLimits: Partial<Record<RiskRuleName, string>> = { daily_loss_ratio: "0.05", drawdown: "0.2" };
+const suggestedLimits: Partial<Record<RiskRuleName, string>> = {
+  daily_loss_ratio: "0.05",
+  drawdown: "0.2",
+  margin_ratio: "0.5",
+  unified_mmr: "1.5"
+};
 
+/** 上限按百分数填和显示的规则；保证金阈值按小数原样，金额按结算币。 */
 export function isRatioRule(rule: string): boolean {
-  return rule !== "daily_loss_amount";
+  return rule === "daily_loss_ratio" || rule === "drawdown";
 }
 
 /** 把十进制字符串的小数点移动 places 位（正数向右），按字符串处理，不经过浮点数。 */
@@ -51,7 +73,7 @@ export function shiftDecimal(value: string, places: number): string {
   return tail ? `${head}.${tail}` : head;
 }
 
-/** 上限在表单里的写法：比例按百分数（0.05 → 5），金额原样。 */
+/** 上限在表单里的写法：比例按百分数（0.05 → 5），金额和保证金阈值原样。 */
 export function limitToInput(rule: string, limit: string | undefined): string {
   if (!limit) return "";
   return isRatioRule(rule) ? shiftDecimal(limit, 2) : limit;
@@ -59,12 +81,14 @@ export function limitToInput(rule: string, limit: string | undefined): string {
 
 export function fmtRiskLimit(rule: string, limit: string | undefined, asset: string): string {
   if (!limit) return "—";
+  if (isMarginRule(rule)) return limit;
   return isRatioRule(rule) ? `${shiftDecimal(limit, 2)}%` : `${fmtMoney(limit)} ${asset}`;
 }
 
-/** 当前读数：比例保留两位百分数；负数表示没有亏损。 */
+/** 当前读数：比例保留两位百分数（负数表示没有亏损），保证金读数保留四位小数。 */
 export function fmtRiskValue(rule: string, value: string | undefined, asset: string): string {
   if (!value) return "—";
+  if (isMarginRule(rule)) return String(Number(Number(value).toFixed(4)));
   return isRatioRule(rule) ? `${(Number(value) * 100).toFixed(2)}%` : `${fmtMoney(value)} ${asset}`;
 }
 
@@ -73,9 +97,11 @@ export interface RuleDraft {
   /** 只用于组合单独设置：跟随空间默认 */
   follow: boolean;
   enabled: boolean;
-  /** 比例按百分数填 */
+  /** 亏损比例按百分数填，保证金阈值按小数填 */
   limit: string;
   action: RiskAction | "";
+  /** 减仓比例按百分数填，只在“暂停并减仓”时提交，空表示默认 10 */
+  reduceRatio: string;
 }
 
 /** 由本范围（空间默认或组合单独设置）已有的规则生成表单；没写的规则算跟随默认、关闭。 */
@@ -87,19 +113,20 @@ export function draftsOf(rules: readonly RiskRule[] | undefined): RuleDraft[] {
       follow: !found,
       enabled: Boolean(found?.enabled),
       limit: limitToInput(rule, found?.limit),
-      action: (found?.action as RiskAction) || ""
+      action: (found?.action as RiskAction) || "",
+      reduceRatio: found?.reduce_ratio ? shiftDecimal(found.reduce_ratio, 2) : ""
     };
   });
 }
 
-/** 打开开关时补建议值：没填上限的比例规则填建议值，动作默认“暂停”。 */
+/** 打开开关时补建议值：没填上限的比例和保证金规则填建议值，动作默认“暂停”，保证金规则默认“暂停并减仓”。 */
 export function withSuggestion(draft: RuleDraft): RuleDraft {
   if (!draft.enabled) return draft;
   const suggested = suggestedLimits[draft.rule];
   return {
     ...draft,
-    limit: draft.limit || (suggested ? shiftDecimal(suggested, 2) : ""),
-    action: draft.action || "PAUSE"
+    limit: draft.limit || limitToInput(draft.rule, suggested),
+    action: draft.action || (isMarginRule(draft.rule) ? "PAUSE_REDUCE" : "PAUSE")
   };
 }
 
@@ -109,20 +136,38 @@ export function rulesOfDrafts(drafts: readonly RuleDraft[], overrideScope: boole
   for (const draft of drafts) {
     if (overrideScope && draft.follow) continue;
     const text = draft.limit.trim();
-    if (!overrideScope && !draft.enabled && !text && !draft.action) continue;
+    // 空间默认里没写、也没动过的规则不写进去，用内置默认
+    if (!overrideScope && draft.follow && !draft.enabled && !text && !draft.action) continue;
     const label = riskRuleLabels[draft.rule];
-    if (text && !isStrictPositiveDecimal(text)) return { rules: [], error: `${label}的上限要填大于 0 的数` };
-    if (text && isRatioRule(draft.rule) && Number(text) >= 100) return { rules: [], error: `${label}的上限是百分数，要小于 100` };
-    if (draft.enabled && !text) return { rules: [], error: `${label}已开启，请填写上限` };
+    const name = isMarginRule(draft.rule) ? "阈值" : "上限";
+    const invalid = limitError(draft.rule, text);
+    if (invalid) return { rules: [], error: invalid };
+    if (draft.enabled && !text) return { rules: [], error: `${label}已开启，请填写${name}` };
     if (draft.enabled && !draft.action) return { rules: [], error: `${label}已开启，请选择触发后的动作` };
+    const ratio = draft.action === "PAUSE_REDUCE" ? draft.reduceRatio.trim() : "";
+    if (ratio && (!isStrictPositiveDecimal(ratio) || Number(ratio) >= 100)) {
+      return { rules: [], error: `${label}的减仓比例是百分数，要大于 0、小于 100` };
+    }
     rules.push({
       rule: draft.rule,
       enabled: draft.enabled,
       ...(text ? { limit: isRatioRule(draft.rule) ? shiftDecimal(text, -2) : text } : {}),
-      ...(draft.action ? { action: draft.action } : {})
+      ...(draft.action ? { action: draft.action } : {}),
+      ...(ratio ? { reduce_ratio: shiftDecimal(ratio, -2) } : {})
     });
   }
   return { rules };
+}
+
+/** 上限或阈值的取值范围，和 Trade 的校验一致；空串不查。 */
+function limitError(rule: string, text: string): string {
+  if (!text) return "";
+  const label = riskRuleLabels[rule];
+  if (!isStrictPositiveDecimal(text)) return `${label}的${isMarginRule(rule) ? "阈值" : "上限"}要填大于 0 的数`;
+  if (isRatioRule(rule) && Number(text) >= 100) return `${label}的上限是百分数，要小于 100`;
+  if (rule === "margin_ratio" && Number(text) > 10) return `${label}的阈值不超过 10`;
+  if (rule === "unified_mmr" && (Number(text) <= 1 || Number(text) > 100)) return `${label}的阈值要大于 1、不超过 100`;
+  return "";
 }
 
 /** 保存后一个组合每条规则的生效设置：rules 是本范围的新内容，defaults 是空间默认（改组合单独设置时用）。 */
@@ -140,6 +185,13 @@ function nextEffective(status: RiskStatus, rules: readonly RiskRule[], defaults:
 /** 这次改动影响到的组合：scopeId 为空是空间默认（影响没单独设置的组合），否则只有这个组合。 */
 function affected(statuses: readonly RiskStatus[], scopeId: string) {
   return statuses.filter(status => !scopeId || status.logical_account_id === scopeId);
+}
+
+/** 读数是否触发：亏损规则达到上限，保证金率不高于阈值，维持保证金率低于阈值。 */
+function breaches(rule: string, current: number, limit: number): boolean {
+  if (rule === "margin_ratio") return current <= limit;
+  if (rule === "unified_mmr") return current < limit;
+  return current >= limit;
 }
 
 export interface ImmediateTrigger {
@@ -167,7 +219,7 @@ export function immediateTriggers(
       const rule = item.setting.rule;
       if (!next?.enabled || !next.limit || !item.current) continue;
       const unchanged = item.setting.enabled && item.setting.limit === next.limit && item.setting.action === next.action;
-      if (unchanged || Number(item.current) < Number(next.limit)) continue;
+      if (unchanged || !breaches(rule, Number(item.current), Number(next.limit))) continue;
       if (status.active_events?.some(event => event.rule === rule && isRestricting(event))) continue;
       triggers.push({
         name: status.name,
@@ -182,7 +234,30 @@ export function immediateTriggers(
   return triggers;
 }
 
-/** 实盘组合开了“暂停并清仓”：要提醒交易所直接充值、提现不会自动记录，提现会被算成亏损。 */
+/** 保存后不再按保证金率自动限制开仓或减仓的组合：原来有效的保证金规则被关掉，或改成只告警。 */
+export function marginProtectionLoss(
+  statuses: readonly RiskStatus[],
+  rules: readonly RiskRule[],
+  defaults: readonly RiskRule[],
+  scopeId = ""
+): string[] {
+  return affected(statuses, scopeId)
+    .filter(
+      status =>
+        status.margin_applicable &&
+        nextEffective(status, rules, defaults, scopeId).some(
+          ({ item, next }) =>
+            isMarginRule(item.setting.rule) &&
+            Boolean(item.setting.enabled) &&
+            item.setting.action !== "ALERT" &&
+            next !== undefined &&
+            (!next.enabled || next.action === "ALERT")
+        )
+    )
+    .map(status => status.name);
+}
+
+/** 实盘组合的亏损规则开了“暂停并清仓”：要提醒交易所直接充值、提现不会自动记录，提现会被算成亏损。 */
 export function needsTransferWarning(
   statuses: readonly RiskStatus[],
   rules: readonly RiskRule[],
@@ -192,12 +267,21 @@ export function needsTransferWarning(
   return affected(statuses, scopeId).some(
     status =>
       status.environment === AccountEnvironment.PRODUCTION &&
-      nextEffective(status, rules, defaults, scopeId).some(({ next }) => next?.enabled && next.action === "PAUSE_FLATTEN")
+      nextEffective(status, rules, defaults, scopeId).some(
+        ({ item, next }) => !isMarginRule(item.setting.rule) && next?.enabled && next.action === "PAUSE_FLATTEN"
+      )
   );
 }
 
 export const transferWarning =
   "在交易所直接充值、提现不会自动记录，提现会被算成亏损。出入金前先把动作改为只告警，到账后按实际时间补录，10 分钟后再改回。";
+
+/** 保证金规则在组合风控页“计算依据”里的说明；有读数时返回空串，由页面显示快照时间。 */
+export function marginBasisText(status: RiskStatus, current: string | undefined): string {
+  if (status.environment === AccountEnvironment.PAPER) return "模拟盘不判断保证金率";
+  if (!status.margin_applicable) return "不在保证金率风控范围内";
+  return current ? "" : "没有可用读数（没有合约持仓，或账户快照过期）";
+}
 
 export function isActiveEvent(event: RiskEvent): boolean {
   return !Number(event.released_at || 0);
@@ -211,11 +295,14 @@ export function isRestricting(event: RiskEvent): boolean {
 /** 清仓记录展示状态的先后：在清仓的最要紧，其次是没清完、还没发起，最后是已清完。 */
 const flattenStatusOrder: Record<string, number> = { RUNNING: 0, PARTIAL: 1, FAILED: 1, "": 2, COMPLETED: 3 };
 
-/** 挑出代表组合当前状态的那条限制开仓记录：清仓记录优先于只暂停记录，多条清仓记录按清仓进度挑。没有限制开仓时返回 undefined。 */
+/**
+ * 挑出代表组合当前状态的那条限制开仓记录：清仓记录优先于减仓记录、减仓优先于只暂停，多条清仓记录按清仓进度挑。
+ * 没有限制开仓时返回 undefined。
+ */
 export function primaryRestriction(events: RiskEvent[]): RiskEvent | undefined {
   const restricting = events.filter(isRestricting);
   const flattening = restricting.filter(event => event.action === "PAUSE_FLATTEN");
-  if (!flattening.length) return restricting[0];
+  if (!flattening.length) return restricting.find(event => event.action === "PAUSE_REDUCE") ?? restricting[0];
   const rank = (event: RiskEvent) => flattenStatusOrder[event.flatten_status || ""] ?? 2;
   return [...flattening].sort((a, b) => rank(a) - rank(b))[0];
 }
@@ -226,6 +313,7 @@ export function riskEventState(event: RiskEvent): { text: string; tone: "ok" | "
   if (event.action === "ALERT") {
     return { text: event.degraded ? "只告警，有持仓取不到价，读数可能偏大" : "只告警", tone: "warn" };
   }
+  if (event.action === "PAUSE_REDUCE") return { text: "已限制开仓，超限时按比例减仓", tone: "bad" };
   if (event.action !== "PAUSE_FLATTEN") {
     return {
       text: event.degraded ? "已限制开仓，没有自动清仓；有持仓取不到价，请人工确认" : "已限制开仓",
@@ -245,7 +333,16 @@ export function riskEventState(event: RiskEvent): { text: string; tone: "ok" | "
   }
 }
 
-/** 一条记录的一句话：“当日亏损比例 10.00%（上限 5%）”。 */
+/** 一条记录的一句话：“当日亏损比例 10.00%（上限 5%）”“保证金率 0.42（阈值 0.5）”。 */
 export function riskEventSummary(event: RiskEvent, asset: string): string {
-  return `${riskRuleLabels[event.rule] || event.rule} ${fmtRiskValue(event.rule, event.observed, asset)}（上限 ${fmtRiskLimit(event.rule, event.limit, asset)}）`;
+  const name = isMarginRule(event.rule) ? "阈值" : "上限";
+  return `${riskRuleLabels[event.rule] || event.rule} ${fmtRiskValue(event.rule, event.observed, asset)}（${name} ${fmtRiskLimit(event.rule, event.limit, asset)}）`;
+}
+
+/** 解除这些记录后会怎样：亏损规则从现在起重新计算；保证金率是即时读数，仍超限会很快再次触发。 */
+export function releaseHint(events: readonly RiskEvent[]): string {
+  const parts: string[] = [];
+  if (events.some(event => !isMarginRule(event.rule))) parts.push("当日亏损和回撤从现在起重新计算");
+  if (events.some(event => isMarginRule(event.rule))) parts.push("保证金率仍超过阈值时一分钟内会再次触发");
+  return parts.join("；");
 }
