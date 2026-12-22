@@ -13,6 +13,7 @@ import (
 
 // CancelOpeningOrders 撤掉组合里开仓方向的人工单和系统单（风控限制开仓时每轮调用）。平仓方向的挂单保留，
 // 策略目标单由执行器的暂停流程撤。组合锁被占用时返回 ErrLogicalAccountBusy，下一轮再撤。
+// 总时长和清仓一样有上限，交易所超时时撤不完的下一轮继续，免得拖住整轮风控。
 func (s *Service) CancelOpeningOrders(ctx context.Context, spaceID, logicalAccountID string) error {
 	if err := s.validate(); err != nil {
 		return err
@@ -24,6 +25,8 @@ func (s *Service) CancelOpeningOrders(ctx context.Context, spaceID, logicalAccou
 		return ErrLogicalAccountBusy
 	}
 	defer unlock()
+	ctx, cancel := context.WithTimeout(ctx, s.flattenTimeout())
+	defer cancel()
 	orders, _, err := s.Store.ListOrders(ctx, spaceID, store.OrderQuery{LogicalAccountID: logicalAccountID, OnlyOpen: true, Limit: 1000})
 	if err != nil {
 		return err
@@ -35,6 +38,10 @@ func (s *Service) CancelOpeningOrders(ctx context.Context, spaceID, logicalAccou
 		}
 		if !orderapp.OpensPosition(exchange.MarketType(current.MarketType), exchange.Side(current.Side), current.ReduceOnly) {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, fmt.Errorf("撤单超过期限，剩下的下一轮再撤：%w", err))
+			break
 		}
 		if err := s.stopOrder(ctx, current); err != nil {
 			errs = append(errs, fmt.Errorf("撤单 %s：%w", current.OrderID, err))

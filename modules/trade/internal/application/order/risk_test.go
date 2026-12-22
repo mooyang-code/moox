@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
@@ -52,6 +53,27 @@ func TestSubmitRejectsPendingOpeningOrderAfterRiskRestriction(t *testing.T) {
 	record, err := tradeStore.GetOrder(context.Background(), "space-1", string(pending.ID))
 	require.NoError(t, err)
 	require.Equal(t, string(orderdomain.RejectCodeRiskRestricted), record.RejectCode)
+}
+
+// 限制开仓期间平仓单照常受理和提交（合约只减仓由持仓推导）。
+func TestPlaceAndSubmitAllowReducingOrderWhileRiskRestricted(t *testing.T) {
+	service, tradeStore, adapter := newTestServiceForMarket(t, exchange.MarketTypeSwap)
+	restrict(t, tradeStore)
+	service.Validator.Positions = positionSourceStub{
+		position: exchange.Position{Market: exchange.MarketTypeSwap, SignedQuantity: shared.MustDecimal("2")},
+	}
+	spec := testSpec(service.now())
+	spec.PositionSide, spec.InstrumentID = exchange.PositionSideNet, "BTC-USDT-SWAP"
+	spec.Side = exchange.SideSell
+	setTestOwner(&spec, orderdomain.OwnerOperator)
+
+	pending, err := service.Place(context.Background(), "space-1", spec)
+	require.NoError(t, err)
+	require.True(t, pending.Spec.ReducePositionOnly)
+	_, err = service.Submit(context.Background(), "space-1", string(pending.ID))
+
+	require.NoError(t, err)
+	require.True(t, adapter.placed.ReduceOnly)
 }
 
 func TestOpensPosition(t *testing.T) {

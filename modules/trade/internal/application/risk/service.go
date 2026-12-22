@@ -54,7 +54,8 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// Run 跑一轮。单个组合出错不影响其他组合。
+// Run 跑一轮。先对所有组合判断和触发（只读写库），再逐个清仓、撤开仓单（要等交易所，单个组合最长十几秒），
+// 排在后面的组合不会因此迟迟不被暂停。单个组合出错不影响其他组合。
 func (s *Service) Run(ctx context.Context) error {
 	if s == nil || s.Store == nil {
 		return errors.New("亏损风控服务未配置")
@@ -64,26 +65,28 @@ func (s *Service) Run(ctx context.Context) error {
 		return err
 	}
 	var errs []error
-	for _, logical := range logicals {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(errs, err)...)
-		}
-		if err := s.runAccount(ctx, logical); err != nil {
-			errs = append(errs, fmt.Errorf("组合 %s：%w", logical.Name, err))
+	for _, step := range []func(context.Context, store.LogicalAccountRecord) error{s.check, s.enforce} {
+		for _, logical := range logicals {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(errs, err)...)
+			}
+			if err := step(ctx, logical); err != nil {
+				errs = append(errs, fmt.Errorf("组合 %s：%w", logical.Name, err))
+			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Service) runAccount(ctx context.Context, logical store.LogicalAccountRecord) error {
+// check 结束前一天的当日只告警记录，判断各条规则并触发。只读写库。
+func (s *Service) check(ctx context.Context, logical store.LogicalAccountRecord) error {
 	now := s.now()
 	active, err := s.activeEvents(ctx, logical)
 	if err != nil {
 		return err
 	}
 	active, rollErr := s.rollDay(ctx, logical, active, now)
-	triggered, judgeErr := s.judge(ctx, logical, active, now)
-	return errors.Join(rollErr, judgeErr, s.enforce(ctx, logical, append(active, triggered...), now))
+	return errors.Join(rollErr, s.judge(ctx, logical, active, now))
 }
 
 func (s *Service) activeEvents(ctx context.Context, logical store.LogicalAccountRecord) ([]store.RiskEventRecord, error) {
@@ -205,11 +208,11 @@ func (b basis) equal(other basis) bool {
 // errBasisChanged 表示计算之后设置、解除时刻或手工现金流有变化，这一轮放弃触发。
 var errBasisChanged = errors.New("风控判断依据已变化")
 
-// judge 判断开启而且没有未解除记录的规则，超限就触发；返回新写入的记录。
-func (s *Service) judge(ctx context.Context, logical store.LogicalAccountRecord, active []store.RiskEventRecord, now time.Time) ([]store.RiskEventRecord, error) {
+// judge 判断开启而且没有未解除记录的规则，超限就触发。
+func (s *Service) judge(ctx context.Context, logical store.LogicalAccountRecord, active []store.RiskEventRecord, now time.Time) error {
 	settings, err := s.effectiveSettings(ctx, logical)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	pending := make([]risksettings.Effective, 0, len(settings.effective))
 	for _, item := range risksettings.Enabled(settings.effective) {
@@ -218,19 +221,19 @@ func (s *Service) judge(ctx context.Context, logical store.LogicalAccountRecord,
 		}
 	}
 	if len(pending) == 0 {
-		return nil, nil
+		return nil
 	}
 	accounts, err := s.enabledAccounts(ctx, logical)
 	if err != nil || len(accounts) == 0 || !s.inSession(accounts, now) {
-		return nil, err
+		return err
 	}
 	released, err := s.Store.LastRiskReleaseTimes(ctx, logical.SpaceID, logical.LogicalAccountID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	manualAt, err := s.Store.LatestManualCashflowAt(ctx, logical.SpaceID, logical.LogicalAccountID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	rules := make([]risksettings.Rule, 0, len(pending))
 	for _, item := range pending {
@@ -238,27 +241,19 @@ func (s *Service) judge(ctx context.Context, logical store.LogicalAccountRecord,
 	}
 	input, err := s.input(ctx, logical, rules, released, manualAt, now)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	evaluation := Evaluate(input)
 	seen := basis{defaults: settings.defaults, overrides: settings.overrides, released: released, manualAt: manualAt}
-	var triggered []store.RiskEventRecord
 	var errs []error
 	for _, item := range pending {
 		readings, ok := evaluation.Readings(item.Rule)
 		if !ok || !readings.Breached(item.Setting.Limit, now) {
 			continue
 		}
-		event, inserted, err := s.trigger(ctx, logical, item, evaluation, *readings.Current, seen, now)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if inserted {
-			triggered = append(triggered, event)
-		}
+		errs = append(errs, s.trigger(ctx, logical, item, evaluation, *readings.Current, seen, now))
 	}
-	return triggered, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // dayLocation 返回空间“当日”的时区：股票空间取市场时区（美股是纽约时间），其余取北京时间。
@@ -335,7 +330,7 @@ func (s *Service) input(ctx context.Context, logical store.LogicalAccountRecord,
 // 每笔目标单提交前都会重查暂停状态，暂停立即生效。同一规则已有未解除记录、或判断依据变了时不写。
 func (s *Service) trigger(ctx context.Context, logical store.LogicalAccountRecord, item risksettings.Effective,
 	evaluation Evaluation, reading Reading, seen basis, now time.Time,
-) (store.RiskEventRecord, bool, error) {
+) error {
 	action := item.Setting.Action
 	// 当天才出现的估值降级可能让亏损是假的，不自动清仓。
 	degraded := evaluation.Latest != nil && evaluation.Latest.Degraded && !evaluation.DayStartDegraded
@@ -379,18 +374,15 @@ func (s *Service) trigger(ctx context.Context, logical store.LogicalAccountRecor
 		return err
 	})
 	if errors.Is(err, errBasisChanged) || errors.Is(err, store.ErrConflict) {
-		return store.RiskEventRecord{}, false, nil
+		return nil
 	}
 	if err != nil {
-		return store.RiskEventRecord{}, false, err
+		return err
 	}
 	log.WarnContextf(ctx, "亏损风控触发：组合 %s（%s）%s 读数 %s（上限 %s），起点权益 %s、净流入 %s、当前权益 %s，动作 %s",
 		logical.Name, logical.LogicalAccountID, item.Rule.Label(), event.Observed, event.Limit,
 		event.BaseEquity, event.NetCashflow, event.Equity, event.Action)
-	if action.Restricts() && logical.ControlMode == string(store.ControlStrategy) {
-		s.wake(logical)
-	}
-	return event, true, nil
+	return nil
 }
 
 func (s *Service) wake(logical store.LogicalAccountRecord) {
@@ -399,8 +391,12 @@ func (s *Service) wake(logical store.LogicalAccountRecord) {
 	}
 }
 
-// enforce 对限制开仓中的组合撤开仓挂单，清仓规则发起或续做清仓。
-func (s *Service) enforce(ctx context.Context, logical store.LogicalAccountRecord, active []store.RiskEventRecord, now time.Time) error {
+// enforce 对限制开仓中的组合发起或续做清仓、撤开仓挂单。记录在这里重新读，判断之后被解除的不再处理。
+func (s *Service) enforce(ctx context.Context, logical store.LogicalAccountRecord) error {
+	active, err := s.activeEvents(ctx, logical)
+	if err != nil {
+		return err
+	}
 	restricted := false
 	var flattens []store.RiskEventRecord
 	for _, event := range active {
@@ -415,10 +411,13 @@ func (s *Service) enforce(ctx context.Context, logical store.LogicalAccountRecor
 	if !restricted {
 		return nil
 	}
-	errs := []error{s.cancelOpeningOrders(ctx, logical)}
+	// 先清仓再撤开仓单：清仓本身会撤掉全部挂单，先唤醒执行器反而会和清仓抢组合锁。
+	now := s.now()
+	var errs []error
 	for _, event := range flattens {
 		errs = append(errs, s.continueFlatten(ctx, logical, event, now))
 	}
+	errs = append(errs, s.cancelOpeningOrders(ctx, logical))
 	return errors.Join(errs...)
 }
 

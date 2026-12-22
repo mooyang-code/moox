@@ -35,9 +35,11 @@ const flattenMaxUnfilled = 20
 type flattenChildHistory struct {
 	// finished 是本动作在这个标的上已结束的子单总数（不分起点）：并进子单号的哈希，保证每笔的号不同。
 	finished int
-	// zeroFilled 是其中一股都没成交的笔数（不分起点）：加密市场清仓、减仓的尝试序号只数它，
-	// 有成交的终态子单不换号——持仓还没同步时按旧数量再下，会命中原号而不下单，避免重复减仓。
-	zeroFilled int
+	// zeroFilled 是其中一股都没成交的笔数（不分起点）；earlierFilled 是本轮起点之前就已结束且有成交的笔数。加密市场
+	// 清仓、减仓的尝试序号是两者之和：本轮里结束的有成交子单不换号——持仓还没同步时按旧数量再下，会命中原号而不下单，
+	// 避免重复减仓；同一个动作号重试的新一轮开头已经重新同步过，之前成交过的单要换号，否则相同数量永远下不出去。
+	zeroFilled    int
+	earlierFilled int
 	// lastRejected、rejectReason 说明这一轮（起点之后）最近一笔是否被交易所拒绝；unfilled 是这一轮最近连续一股都没成交的笔数。
 	lastRejected bool
 	rejectReason string
@@ -73,6 +75,8 @@ func (s *Service) loadFlattenChildHistory(ctx context.Context, plan *flattenPlan
 	for _, current := range finished {
 		if filled, parseErr := decimalOrZero(current.FilledQuantity); parseErr == nil && filled.Cmp(shared.Zero()) <= 0 {
 			history.zeroFilled++
+		} else if current.FinishedAt > 0 && current.FinishedAt < plan.attemptStart {
+			history.earlierFilled++
 		}
 		at := current.CreatedAt
 		if current.FinishedAt > 0 {
@@ -419,7 +423,7 @@ func (s *Service) placeOrContinueFlattenChildWithQuote(
 	if err != nil {
 		return err
 	}
-	attempt := history.zeroFilled
+	attempt := history.zeroFilled + history.earlierFilled
 	if plan.orderPolicy.countAllFinished || rule.QuoteGuards {
 		attempt = history.finished
 	}

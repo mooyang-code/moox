@@ -609,6 +609,29 @@ func TestSnapshotStaleGuardsNonPositiveLastSyncAt(t *testing.T) {
 }
 
 // 恢复时要带上页面看到的全部未解除风控记录：不带或对不上都拒绝，对上了在同一事务里解除。
+func TestResumeRejectsWhileRiskFlattenRunning(t *testing.T) {
+	service, tradeStore := logicalAccountServiceFixture(t)
+	acceptSessionTarget(t, tradeStore, "target-1")
+	require.NoError(t, tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertRiskEvent(store.RiskEventRecord{
+			SpaceID: "space-1", EventID: "risk-1", LogicalAccountID: "logical-1", Rule: "drawdown", Action: "PAUSE_FLATTEN",
+			Limit: "0.1", Observed: "0.2", BaseEquity: "100", NetCashflow: "0", Equity: "80", TriggeredAt: 1,
+		})
+	}))
+	_, _, err := tradeStore.CreateOperatorAction(context.Background(), store.OperatorActionRecord{
+		SpaceID: "space-1", ActionID: "risk-risk-1", LogicalAccountID: "logical-1", ActionType: store.ActionFlatten,
+		Source: store.ActionSourceRisk, Reason: "亏损风控清仓：回撤", RequestJSON: `{}`, Status: store.ActionStatusRunning,
+	})
+	require.NoError(t, err)
+
+	_, _, err = service.Resume(context.Background(), "space-1", "logical-1", []string{"risk-1"})
+
+	require.ErrorIs(t, err, ErrNotReady)
+	event, err := tradeStore.GetRiskEvent(context.Background(), "space-1", "risk-1")
+	require.NoError(t, err)
+	require.True(t, event.Active(), "清仓没结束时记录保持不变")
+}
+
 func TestResumeReleasesExactlySeenRiskEvents(t *testing.T) {
 	service, tradeStore := logicalAccountServiceFixture(t)
 	acceptSessionTarget(t, tradeStore, "target-1")

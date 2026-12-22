@@ -3,7 +3,9 @@ package operator
 import (
 	"context"
 	"testing"
+	"time"
 
+	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
@@ -91,4 +93,32 @@ func TestCancelOpeningOrdersOnlyCancelsManualAndSystemOpenings(t *testing.T) {
 	require.Contains(t, fixture.trace, "cancel:manual-open")
 	require.NotContains(t, fixture.trace, "cancel:manual-reduce")
 	require.NotContains(t, fixture.trace, "cancel:target-open")
+}
+
+// hangingCancel 模拟交易所撤单一直没有回应。
+type hangingCancel struct {
+	*operatorOrderStub
+	calls *int
+}
+
+func (h hangingCancel) Cancel(ctx context.Context, _, _ string) (orderdomain.Order, error) {
+	*h.calls++
+	<-ctx.Done()
+	return orderdomain.Order{}, ctx.Err()
+}
+
+func TestCancelOpeningOrdersStopsAtDeadline(t *testing.T) {
+	fixture := newOperatorFixture(t, exchange.MarketTypeSwap)
+	fixture.order(t, activeOrder(fixture, "manual-1", "OPERATOR"))
+	fixture.order(t, activeOrder(fixture, "manual-2", "OPERATOR"))
+	service := fixture.service()
+	calls := 0
+	service.Orders = hangingCancel{operatorOrderStub: fixture.orders, calls: &calls}
+	service.FlattenTimeout = 50 * time.Millisecond
+
+	err := service.CancelOpeningOrders(context.Background(), "space-1", "logical-1")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "下一轮再撤")
+	require.Equal(t, 1, calls, "超过期限后不再继续撤")
 }

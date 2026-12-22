@@ -175,6 +175,7 @@ func TestRunTriggersAndPausesStrategyAccount(t *testing.T) {
 	f := newRiskFixture(t, store.ControlStrategy)
 	f.rules(lossRule("0.05", risksettings.ActionPause))
 	f.lossPoints()
+	f.order("open-target", "TARGET", "BUY", false)
 
 	f.run()
 
@@ -283,11 +284,16 @@ func TestTriggerAbortsWhenBasisChanged(t *testing.T) {
 	require.NoError(t, err)
 	stale := basis{defaults: settings.defaults, overrides: settings.overrides, released: map[string]int64{}, manualAt: 1}
 
-	_, inserted, err := f.service.trigger(f.ctx, logical, item, Evaluation{}, reading, stale, f.now)
+	require.NoError(t, f.service.trigger(f.ctx, logical, item, Evaluation{}, reading, stale, f.now))
+	require.Empty(t, f.events(false), "计算之后手工现金流时刻变了，放弃本轮")
 
-	require.NoError(t, err)
-	require.False(t, inserted, "计算之后手工现金流时刻变了，放弃本轮")
-	require.Empty(t, f.events(false))
+	stale = basis{defaults: "{}", overrides: settings.overrides, released: map[string]int64{}}
+	require.NoError(t, f.service.trigger(f.ctx, logical, item, Evaluation{}, reading, stale, f.now))
+	require.Empty(t, f.events(false), "设置改过，放弃本轮")
+
+	stale = basis{defaults: settings.defaults, overrides: settings.overrides, released: map[string]int64{"daily_loss_ratio": 1}}
+	require.NoError(t, f.service.trigger(f.ctx, logical, item, Evaluation{}, reading, stale, f.now))
+	require.Empty(t, f.events(false), "解除时刻变了，放弃本轮")
 	require.False(t, f.logical().Pause().Auto())
 }
 
@@ -346,6 +352,97 @@ func TestRunFlattenLifecycle(t *testing.T) {
 	f.saveFlatten(event.EventID, store.ActionStatusPartial, f.now.Add(-2*time.Hour))
 	f.run()
 	require.Empty(t, f.flattened)
+}
+
+// 执行器整轮收敛都持有组合锁，触发和暂停不能等它。
+func TestRunTriggersWhileCompositeLockHeld(t *testing.T) {
+	f := newRiskFixture(t, store.ControlStrategy)
+	f.rules(lossRule("0.05", risksettings.ActionPause))
+	f.lossPoints()
+	unlock, err := f.store.LockLogicalAccountContext(f.ctx, testSpace, testLogical)
+	require.NoError(t, err)
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+	defer cancel()
+	require.NoError(t, f.service.Run(ctx))
+
+	require.Len(t, f.events(true), 1)
+	require.True(t, store.IsRiskPause(f.logical().Pause()))
+}
+
+// 清仓和撤单要等交易所：轮到它们之前，所有组合都已经判断并暂停。
+func TestRunJudgesAllAccountsBeforeFlattening(t *testing.T) {
+	f := newRiskFixture(t, store.ControlStrategy)
+	f.rules(lossRule("0.05", risksettings.ActionPauseFlatten))
+	f.lossPoints()
+	f.secondAccount()
+	var secondPaused []bool
+	f.service.Flatten = func(_ context.Context, _, _, logicalAccountID, _, _ string) error {
+		record, err := f.store.GetLogicalAccount(f.ctx, testSpace, "logical-2")
+		require.NoError(t, err)
+		secondPaused = append(secondPaused, store.IsRiskPause(record.Pause()))
+		return nil
+	}
+
+	f.run()
+
+	require.Equal(t, []bool{true, true}, secondPaused)
+}
+
+func TestRunStartsFlattenOnceVenueOpens(t *testing.T) {
+	f := newRiskFixture(t, store.ControlStrategy)
+	event := f.insertEvent(risksettings.RuleDailyLossRatio, risksettings.ActionPauseFlatten, f.now)
+
+	f.service.Exchanges = sessionCatalog{session: false}
+	f.run()
+	require.Empty(t, f.flattened, "休市时先保持限制开仓")
+
+	f.service.Exchanges = nil
+	f.run()
+	require.Equal(t, []string{"risk-" + event.EventID + "|" + testLogical + "|" + event.EventID + "|亏损风控清仓：当日亏损比例"}, f.flattened)
+}
+
+// secondAccount 再建一个同样亏了 10% 的策略组合 logical-2（名称排在组合甲之后）。
+func (f *riskFixture) secondAccount() {
+	f.t.Helper()
+	f.tx(func(tx *store.Tx) error {
+		if err := tx.CreateTradingAccount(store.TradingAccountRecord{
+			SpaceID: testSpace, TradingAccountID: "account-b", Name: "account-b", Exchange: "binance",
+			Markets: []string{"swap"}, ExecutionMode: "PAPER", Environment: "PAPER", SettlementAsset: "USDT",
+			MarginMode: "CROSS", Status: "ENABLED", Ready: true,
+		}); err != nil {
+			return err
+		}
+		if err := tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: testSpace, LogicalAccountID: "logical-2", Name: "组合甲2", ControlMode: string(store.ControlStrategy),
+			Environment: "PAPER", SettlementAsset: "USDT", PauseReason: "configure",
+		}); err != nil {
+			return err
+		}
+		if err := tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+			SpaceID: testSpace, LogicalAccountID: "logical-2", TradingAccountID: "account-b", Enabled: true, Priority: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.ResumeLogicalAccount(testSpace, "logical-2"); err != nil {
+			return err
+		}
+		start := clock(f.t, location(f.t, "Asia/Shanghai"), "2026-12-21 00:00").UnixMilli()
+		later := clock(f.t, location(f.t, "Asia/Shanghai"), "2026-12-21 09:58").UnixMilli()
+		for _, point := range []struct {
+			bucket int64
+			equity string
+		}{{start, "100"}, {start + 60_000, "100"}, {later, "90"}, {later + 60_000, "90"}} {
+			if err := tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+				SpaceID: testSpace, LogicalAccountID: "logical-2", BucketTime: point.bucket, Equity: point.equity,
+				AvailableFunds: "0", UsedMargin: "0", SourceTime: point.bucket,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // saveFlatten 写入或改写清仓动作记录，UpdatedAt 按给定时间。
@@ -495,4 +592,24 @@ func TestAttentionReportsBreachedAndUnreadable(t *testing.T) {
 	_, unreadable, err = f.service.Attention(f.ctx, f.now)
 	require.NoError(t, err)
 	require.Equal(t, []string{"组合甲：风控设置读不出来"}, unreadable)
+}
+
+// 解除后当日亏损从解除时刻重新起算：同一水位不再触发，之后继续亏到上限才再触发。
+func TestRunRetriggersOnlyAfterFurtherLossSinceRelease(t *testing.T) {
+	f := newRiskFixture(t, store.ControlStrategy)
+	f.rules(lossRule("0.05", risksettings.ActionPause))
+	f.lossPoints()
+	f.run()
+	require.Len(t, f.events(true), 1)
+	require.NoError(t, f.service.Release(f.ctx, testSpace, testLogical, []string{f.events(true)[0].EventID}, "解除"))
+
+	f.points("10:01", "90", "90")
+	f.now = f.now.Add(3 * time.Minute)
+	f.run()
+	require.Empty(t, f.events(true), "解除后同样的权益不再触发")
+
+	f.points("10:04", "84", "84")
+	f.now = f.now.Add(2 * time.Minute)
+	f.run()
+	require.Len(t, f.events(true), 1)
 }

@@ -245,6 +245,30 @@ func TestFlattenRetriesSameActionWithoutDuplicateChildren(t *testing.T) {
 	require.Contains(t, fixture.trace, "submit:existing-child")
 }
 
+// 同一个动作号在部分完成之后重试（风控清仓每小时一次）：上一轮成交过的单要换号，否则相同数量会命中旧单而不下单。
+func TestFlattenRetryAfterPartialPlacesNewChild(t *testing.T) {
+	fixture := newOperatorFixture(t, exchange.MarketTypeSwap)
+	fixture.orders.nextID = ""
+	fixture.now = time.Now().UTC()
+	fixture.position(t, "account-a", "BTCUSDT", "2")
+	command := FlattenCommand{SpaceID: "space-1", ActionID: "flatten-1", LogicalAccountID: "logical-1", Reason: "close risk"}
+	first, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	require.NoError(t, err)
+	require.Len(t, fixture.orders.specs, 1)
+
+	action := first.Action
+	action.Status = store.ActionStatusPartial
+	require.NoError(t, fixture.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.UpdateOperatorAction(action)
+	}))
+	// 一小时后重试，仓位仍是同样的数量（例如又成交进来一份）。
+	fixture.now = fixture.now.Add(time.Hour)
+	_, err = fixture.service().FlattenLogicalAccount(context.Background(), command)
+	require.NoError(t, err)
+	require.Len(t, fixture.orders.specs, 2)
+	require.NotEqual(t, fixture.orders.specs[0].ClientOrderID, fixture.orders.specs[1].ClientOrderID)
+}
+
 func TestFlattenIncludesDisabledMembersAndKeepsSpotSettlementCash(t *testing.T) {
 	fixture := newOperatorFixture(t, exchange.MarketTypeSpot)
 	fixture.orders.nextID = ""
