@@ -34,6 +34,17 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("操作跟踪", () => {
+  it("操作结束后不再算跟踪中", async () => {
+    const { tracker, wrapper } = setup();
+    mocks.getOperatorAction.mockResolvedValue({ action: { ...running.action, status: "COMPLETED" } });
+    expect(tracker.isPolling()).toBe(false);
+    tracker.start("a1");
+    expect(tracker.isPolling()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(tracker.isPolling()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("查询失败显示错误，下一轮查询成功后错误清除", async () => {
     const { tracker, wrapper } = setup();
     mocks.getOperatorAction.mockRejectedValueOnce(new Error("网络中断")).mockResolvedValue(running);

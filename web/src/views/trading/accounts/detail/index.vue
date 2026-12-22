@@ -378,6 +378,7 @@ import type {
   GetPortfolioPerformanceRsp,
   LogicalAccount,
   LogicalAccountTarget,
+  OperatorActionType,
   Order,
   RiskEvent,
   TargetLane,
@@ -604,24 +605,26 @@ async function reload() {
   targetLanes.value = targetRsp.lanes || [];
   allAccounts.value = accountList;
   if (riskRsp) riskEvents.value = riskRsp.events || [];
-  // 全部组合的清仓不在本组合的触发记录里，限制开仓期间按操作记录接回它的进度
-  if (totalRestricted.value) void resumeRunningAction("FLATTEN");
+  // 后台发起的风控清仓按操作记录接回进度（全部组合的清仓不在本组合的触发记录里）
+  if (totalRestricted.value || riskEvents.value.some(event => event.flatten_status === "RUNNING"))
+    void resumeRunningAction("FLATTEN");
   const next = await loadPositionSnapshot(logicalRsp.logical_account).catch(() => null);
   if (next && request.isLatest() && id === logicalId.value) snapshot.value = next;
 }
 
 /**
  * 接回进行中的操作（例如清仓）：页头继续显示进度，结束后订单、成交跟着刷新。已经结束的旧提示条会被换掉；
- * 给了 actionType 时只接回这一类，免得抢走下单弹窗正在等结果的跟踪。
+ * 正在跟踪别的操作（含下单弹窗等结果、限价单跟踪成交）时不抢。给了 actionType 时只找这一类。
  */
-async function resumeRunningAction(actionType?: string) {
+async function resumeRunningAction(actionType?: OperatorActionType) {
   const id = logicalId.value;
-  if (!id || tracker.action.value?.status === "RUNNING") return;
+  if (!id || tracker.isPolling()) return;
   try {
-    const rsp = await listOperatorActions({ logical_account_id: id, page: { page: 1, size: 20 } });
-    if (id !== logicalId.value || tracker.action.value?.status === "RUNNING") return;
+    const rsp = await listOperatorActions({ logical_account_id: id, action_type: actionType, page: { page: 1, size: 20 } });
+    if (id !== logicalId.value || tracker.isPolling()) return;
     const running = runningAction(rsp.actions);
-    if (!running || (actionType && running.action_type !== actionType)) return;
+    if (!running) return;
+    tracker.submittedOrder.value = null;
     tracker.action.value = running;
     tracker.start(running.action_id);
   } catch {

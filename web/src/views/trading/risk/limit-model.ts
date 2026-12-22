@@ -41,14 +41,15 @@ export function limitDraftOf(limits?: RiskLimits): LimitDraft {
   };
 }
 
-/** 两项都没填的行忽略；重复的标的提交成对象时后一行会悄悄盖掉前一行，所以先查。标的写法和金额由 Trade 校验。 */
+/** 两项都没填的行忽略，只填一项或金额不大于 0 的行报错；重复的标的提交成对象时后一行会悄悄盖掉前一行，所以先查。标的写法由 Trade 校验。 */
 function capsOf(rows: CapRow[], label: string): { caps?: Record<string, string>; error?: string } {
   const caps: Record<string, string> = {};
   for (const row of rows) {
     const key = row.key.trim().toUpperCase();
     const value = row.value.trim();
     if (!key && !value) continue;
-    if (key in caps) return { error: `${label}每小时上限的标的 ${key || "（空）"} 重复` };
+    if (!key || !isStrictPositiveDecimal(value)) return { error: `${label}每小时上限要同时填标的和大于 0 的金额` };
+    if (key in caps) return { error: `${label}每小时上限的标的 ${key} 重复` };
     caps[key] = value;
   }
   return Object.keys(caps).length ? { caps } : {};
@@ -67,7 +68,8 @@ export function limitsOfDraft(draft: LimitDraft, stockOnly = false): { limits: R
   }
   // 股票组合只有一组上限（走 hourly_cap_spot），提示里不带市场名
   const spot = capsOf(draft.hourly_cap_spot, stockOnly ? "" : "现货");
-  const swap = capsOf(draft.hourly_cap_swap, "合约");
+  // 股票组合没有合约，合约额度不提交
+  const swap = capsOf(stockOnly ? [] : draft.hourly_cap_swap, "合约");
   const error = spot.error || swap.error;
   if (error) return { limits: {}, error };
   if (spot.caps) limits.hourly_cap_spot = spot.caps;

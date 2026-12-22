@@ -77,7 +77,7 @@
       </template>
 
       <div v-else-if="tab === 'defaults'" class="defaults">
-        <RiskSettingsPanel @saved="loadStatuses" />
+        <RiskSettingsPanel :stock-only="Boolean(stockCurrency)" :asset="stockCurrency" @saved="loadStatuses" />
       </div>
 
       <TotalRiskPanel v-else-if="tab === 'total'" />
@@ -125,6 +125,7 @@ import InfoTip from "@/components/info-tip/index.vue";
 import TimeText from "@/components/time-text/index.vue";
 import { usePolling } from "@/hooks/usePolling";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import {
   ControlMode,
@@ -167,6 +168,10 @@ type Tab = (typeof TABS)[number]["key"];
 const route = useRoute();
 const router = useRouter();
 const displayZone = useDisplayZone();
+// 股票空间的计价币固定，下单前上限也只有一组每小时额度
+const STOCK_CURRENCIES: Record<string, string> = { CN: "CNY", HK: "HKD", US: "USD" };
+const spaceStore = useSpaceStore();
+const stockCurrency = computed(() => STOCK_CURRENCIES[spaceStore.selectedSpace?.market ?? ""] ?? "");
 const tab = computed<Tab>(() => TABS.find(item => item.key === route.query.tab)?.key ?? "accounts");
 function setTab(key: string) {
   void router.replace({ query: { ...route.query, tab: key === "accounts" ? undefined : key } });

@@ -78,8 +78,11 @@ export function useActionTracker(options: ActionTrackerOptions) {
     error.value = "";
   }
 
+  /** 是否正在跟踪（操作进行中，或下单类操作还在等订单结束）。 */
+  const isPolling = () => timer !== null;
+
   onUnmounted(stop);
-  return { action, submittedOrder, error, start, stop, reset };
+  return { action, submittedOrder, error, start, stop, reset, isPolling };
 }
 
 export type ActionTracker = ReturnType<typeof useActionTracker>;

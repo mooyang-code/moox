@@ -48,7 +48,7 @@ func TestUpdateRiskSettingsSavesEveryRule(t *testing.T) {
 	require.Equal(t, "0.5", read.GetSettings().GetEffectiveLimits().GetMaxSymbolWeight())
 }
 
-// 全部组合接口不分空间；请求校验放行的规则要和领域里的全部组合规则一致。
+// 全部组合接口按空间隔离；请求校验放行的规则要和领域里的全部组合规则一致。
 func TestTotalRiskEndpoints(t *testing.T) {
 	tradeStore := openRPCStore(t)
 	server := &ConsoleServer{Store: tradeStore, Risk: &riskapp.Service{Store: tradeStore}}
