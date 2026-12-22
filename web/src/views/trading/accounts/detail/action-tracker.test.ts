@@ -98,6 +98,10 @@ describe("操作跟踪", () => {
     expect(mocks.getOperatorAction).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(3000);
     expect(mocks.getOperatorAction).toHaveBeenCalledTimes(1);
+
+    // 接着跟踪别的操作时，上一次的提示不再显示
+    tracker.start("a3");
+    expect(tracker.error.value).toBe("");
     wrapper.unmount();
   });
 });

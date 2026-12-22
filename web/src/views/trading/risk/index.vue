@@ -168,10 +168,10 @@ type Tab = (typeof TABS)[number]["key"];
 const route = useRoute();
 const router = useRouter();
 const displayZone = useDisplayZone();
-// 股票空间的计价币固定，下单前上限也只有一组每小时额度
-const STOCK_CURRENCIES: Record<string, string> = { CN: "CNY", HK: "HKD", US: "USD" };
+// 股票空间的计价币固定，下单前上限也只有一组每小时额度；与后端一样按空间 ID 判定
+const STOCK_CURRENCIES: Record<string, string> = { stockcn: "CNY", stockhk: "HKD", stockus: "USD" };
 const spaceStore = useSpaceStore();
-const stockCurrency = computed(() => STOCK_CURRENCIES[spaceStore.selectedSpace?.market ?? ""] ?? "");
+const stockCurrency = computed(() => STOCK_CURRENCIES[spaceStore.selectedSpaceId] ?? "");
 const tab = computed<Tab>(() => TABS.find(item => item.key === route.query.tab)?.key ?? "accounts");
 function setTab(key: string) {
   void router.replace({ query: { ...route.query, tab: key === "accounts" ? undefined : key } });
