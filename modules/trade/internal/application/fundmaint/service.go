@@ -251,11 +251,15 @@ func (s *Service) runDiscount(ctx context.Context, logical store.LogicalAccountR
 	return errs
 }
 
-// tradingAllowed 判断能不能做会下单的维护：组合没暂停，且没有运行中的清仓、减仓、下架清仓。
-// 自主下单组合不带暂停状态（IsPaused 恒为假），只看有没有运行中的清仓、减仓、下架清仓。
+// tradingAllowed 判断能不能做会下单的维护：组合没暂停、没被风控限制开仓，且没有运行中的清仓、减仓、下架清仓。
+// 自主下单组合不带暂停状态（IsPaused 恒为假），只看风控限制和运行中的清仓、减仓、下架清仓。
 func (s *Service) tradingAllowed(ctx context.Context, logical store.LogicalAccountRecord) (bool, error) {
 	if logical.IsPaused() {
 		return false, nil
+	}
+	restricted, err := s.Store.HasRiskRestriction(ctx, logical.SpaceID, logical.LogicalAccountID)
+	if err != nil || restricted {
+		return false, err
 	}
 	running, err := s.Store.ListRunningOperatorActions(ctx, logical.SpaceID, logical.LogicalAccountID)
 	if err != nil {

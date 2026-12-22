@@ -64,6 +64,10 @@ const (
 	// AttentionDelistFailed 是下架处理需要人看：当前轮清仓失败或只平了一部分、30 分钟还没能发起、
 	// 下架事件消费者没有运行、核对失败的记录在结束后 24 小时内。
 	AttentionDelistFailed = "delist_failed"
+	// AttentionRiskLimitBreached 是组合触发了亏损风控上限（含只告警），解除后消除。
+	AttentionRiskLimitBreached = "risk_limit_breached"
+	// AttentionRiskUnreadable 是开着风控规则的组合超过 10 分钟没有新的权益数据，或风控设置读不出来。
+	AttentionRiskUnreadable = "risk_unreadable"
 )
 
 // attentionKinds 是 Trade 声明的全部关注项：名称是告警标题，全部是故障级。每种都要上报，恢复后 Monitor 才能看到值回到 0。
@@ -93,6 +97,8 @@ var attentionKinds = []report.AttentionKind{
 	{Kind: AttentionDelistDetected, Name: "发现标的即将下架", Severity: report.AttentionCritical},
 	{Kind: AttentionDelistFailed, Name: "下架处理需人工处理", Severity: report.AttentionCritical},
 	{Kind: AttentionRebalanceFailed, Name: "调仓运行失败", Severity: report.AttentionCritical},
+	{Kind: AttentionRiskLimitBreached, Name: "组合触发风控上限", Severity: report.AttentionCritical},
+	{Kind: AttentionRiskUnreadable, Name: "风控读不到数据", Severity: report.AttentionCritical},
 }
 
 // Attention 是 Trade 的关注项指标（moox_attention_active）。

@@ -130,19 +130,24 @@ func Canonical(document Document) (Settings, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	normalized := make(Document, len(settings))
-	for rule, setting := range settings {
-		item := RuleDocument{Enabled: setting.Enabled, Action: setting.Action}
-		if setting.Limit.Cmp(shared.Zero()) > 0 {
-			item.Limit = setting.Limit.String()
-		}
-		normalized[rule] = item
-	}
-	encoded, err := json.Marshal(normalized)
+	encoded, err := json.Marshal(settings.Document())
 	if err != nil {
 		return nil, "", err
 	}
 	return settings, string(encoded), nil
+}
+
+// Document 返回设置的 JSON 形态，没填的上限留空。
+func (s Settings) Document() Document {
+	document := make(Document, len(s))
+	for rule, setting := range s {
+		item := RuleDocument{Enabled: setting.Enabled, Action: setting.Action}
+		if setting.Limit.Cmp(shared.Zero()) > 0 {
+			item.Limit = setting.Limit.String()
+		}
+		document[rule] = item
+	}
+	return document
 }
 
 func (d Document) settings() (Settings, error) {

@@ -1,5 +1,7 @@
 package store
 
+import "strings"
+
 // PauseSource 是组合暂停的来源，存在 t_logical_accounts.c_pause_source；运行中为空。
 type PauseSource string
 
@@ -68,6 +70,19 @@ func UserPause(reason string) Pause {
 // SystemPause 是系统自动暂停，原因加上“自动暂停：”前缀展示。
 func SystemPause(reason string) Pause {
 	return Pause{Source: PauseSourceSystem, Reason: autoPausePrefix + reason}
+}
+
+// riskPauseText 是亏损风控暂停原因的开头，告警按它区分风控造成的暂停。
+const riskPauseText = "亏损风控："
+
+// RiskPause 是亏损风控触发时对策略组合的暂停，来源按系统暂停，原因带上触发的规则。
+func RiskPause(ruleLabel string) Pause {
+	return SystemPause(riskPauseText + ruleLabel + "达到上限，限制开仓")
+}
+
+// IsRiskPause 报告暂停是否由亏损风控写入。
+func IsRiskPause(p Pause) bool {
+	return p.Source == PauseSourceSystem && strings.HasPrefix(p.Reason, autoPausePrefix+riskPauseText)
 }
 
 // MarginPause 是保证金率风控暂停，原因按减仓状态取固定文字。

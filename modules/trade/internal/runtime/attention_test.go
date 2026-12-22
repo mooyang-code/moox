@@ -307,3 +307,47 @@ func TestAttentionScanKeepsGoingPastAFailingLogicalAccount(t *testing.T) {
 	require.NotContains(t, err.Error(), "no enabled members")
 	require.Contains(t, telemetry.Attention.Active()[telemetry.AttentionAutoPaused], "C 自动暂停的组合")
 }
+
+type riskAttentionStub struct{}
+
+func (riskAttentionStub) Attention(context.Context, time.Time) ([]string, []string, error) {
+	return []string{"风控组合：当日亏损比例达到上限（已限制开仓）"}, []string{"风控组合：超过 10 分钟没有新的权益数据"}, nil
+}
+
+// 风控造成的暂停只报 risk_limit_breached，不同时报 auto_paused；记录解除后组合仍暂停时照常报 auto_paused。
+func TestAttentionReportsRiskPauseOnce(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openAttentionStore(t)
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: "space-1", LogicalAccountID: "risk", Name: "风控组合", Environment: "PAPER",
+			SettlementAsset: "USDT", PauseReason: "配置中",
+		}); err != nil {
+			return err
+		}
+		if err := tx.PauseLogicalAccount("space-1", "risk", store.RiskPause("当日亏损比例")); err != nil {
+			return err
+		}
+		return tx.InsertRiskEvent(store.RiskEventRecord{
+			SpaceID: "space-1", EventID: "risk-1", LogicalAccountID: "risk", Rule: "daily_loss_ratio", Action: "PAUSE",
+			Limit: "0.05", Observed: "0.1", BaseEquity: "100", NetCashflow: "0", Equity: "90", TriggeredAt: 1,
+		})
+	}))
+	// 扫描需要至少一个交易账户所在的空间才会遍历组合。
+	seedExpiredTarget(t, tradeStore, "retired", "已停用的组合", "account-1", "")
+	t.Cleanup(func() { telemetry.Attention.Set("runtime", nil) })
+	worker := &AttentionWorker{Store: tradeStore, Executor: &targetapp.Executor{Store: tradeStore}, Risk: riskAttentionStub{}}
+
+	require.NoError(t, worker.Scan(ctx))
+	active := telemetry.Attention.Active()
+	require.NotContains(t, active[telemetry.AttentionAutoPaused], "风控组合")
+	require.Contains(t, active[telemetry.AttentionRiskLimitBreached], "风控组合")
+	require.Contains(t, active[telemetry.AttentionRiskUnreadable], "超过 10 分钟")
+
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		_, err := tx.ReleaseRiskEvents("space-1", "risk", []string{"risk-1"}, store.RiskReleaseUser, "知道了", 2)
+		return err
+	}))
+	require.NoError(t, worker.Scan(ctx))
+	require.Contains(t, telemetry.Attention.Active()[telemetry.AttentionAutoPaused], "风控组合")
+}

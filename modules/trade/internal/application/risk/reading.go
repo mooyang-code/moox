@@ -189,14 +189,14 @@ func dailyReadings(in Input, flows flowIndex, rule risksettings.Rule, dayStart i
 }
 
 // dailyBase 返回起点权益，以及它是否是降级估值。取起点和它后一个点的较小值，一次偏高的报价落在起点上
-// 就不会让之后每一分钟都显示亏损。后一个点不可比时只用起点：没有后一个点、相隔超过 3 分钟，或两点之间有现金流
-// （补录时刻可能早于实际到账时刻，减掉净流入会把起点压低）。只有一个点是降级估值时取没降级的那个：
-// 按 0 或旧成交价计的点会把起点压低，当天的亏损就一直少算。
+// 就不会让之后每一分钟都显示亏损。后一个点不可比时只用起点：没有后一个点、相隔超过 3 分钟，或两点之间以及
+// 后一个点之后 10 分钟内有现金流（补录时刻与实际到账、扣款时刻不一致，拿后一个点当起点会把这笔钱算两次）。
+// 只有一个点是降级估值时取没降级的那个：按 0 或旧成交价计的点会把起点压低，当天的亏损就一直少算。
 func dailyBase(points []Point, base int, flows flowIndex) (shared.Decimal, bool) {
 	first := points[base]
 	next := base + 1
 	if next >= len(points) || points[next].BucketTime-first.BucketTime > adjacentWindow.Milliseconds() ||
-		!flows.between(first.BucketTime, points[next].BucketTime).IsZero() {
+		!flows.between(first.BucketTime, points[next].BucketTime+cashflowGrace.Milliseconds()).IsZero() {
 		return first.Equity, first.Degraded
 	}
 	second := points[next]
@@ -212,12 +212,18 @@ func dailyBase(points []Point, base int, flows flowIndex) (shared.Decimal, bool)
 	return first.Equity, first.Degraded
 }
 
-// drawdownReadings 计算回撤。起算时刻是本规则最近一次人工解除时刻与手工现金流（加 10 分钟）的较晚者。
-func drawdownReadings(in Input, flows flowIndex) RuleReadings {
-	since := in.ReleasedAt[risksettings.RuleDrawdown]
-	if in.ManualCashflowAt > 0 {
-		since = max(since, in.ManualCashflowAt+cashflowGrace.Milliseconds())
+// drawdownSince 返回回撤的起算时刻：本规则最近一次人工解除时刻与手工现金流（加 10 分钟）的较晚者；0 表示从第一个权益点起。
+func drawdownSince(released map[risksettings.Rule]int64, manualAt int64) int64 {
+	since := released[risksettings.RuleDrawdown]
+	if manualAt > 0 {
+		since = max(since, manualAt+cashflowGrace.Milliseconds())
 	}
+	return since
+}
+
+// drawdownReadings 计算回撤。
+func drawdownReadings(in Input, flows flowIndex) RuleReadings {
+	since := drawdownSince(in.ReleasedAt, in.ManualCashflowAt)
 	readings := RuleReadings{Rule: risksettings.RuleDrawdown, Since: since}
 	start := sort.Search(len(in.Points), func(i int) bool { return in.Points[i].BucketTime >= since })
 	points := in.Points[start:]

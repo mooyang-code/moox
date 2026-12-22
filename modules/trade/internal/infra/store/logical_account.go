@@ -275,6 +275,19 @@ func (s *Store) ListLogicalAccounts(
 	return records, nil
 }
 
+// ListAllLogicalAccounts 列出全部空间的组合账户，按空间和名称排序。
+func (s *Store) ListAllLogicalAccounts(ctx context.Context) ([]LogicalAccountRecord, error) {
+	var rows []logicalAccountRow
+	if err := s.db.WithContext(ctx).Order("c_space_id, c_name, c_logical_account_id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	records := make([]LogicalAccountRecord, 0, len(rows))
+	for _, row := range rows {
+		records = append(records, logicalAccountRecord(row))
+	}
+	return records, nil
+}
+
 func (tx *Tx) SetLogicalAccountName(
 	spaceID string,
 	logicalAccountID string,

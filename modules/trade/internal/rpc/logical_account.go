@@ -326,6 +326,7 @@ func (h *LogicalAccountServer) ResumeLogicalAccount(
 		ctx,
 		spaceID,
 		req.GetLogicalAccountId(),
+		nil,
 	)
 	return &tradepb.ResumeLogicalAccountRsp{
 		RetInfo: errorInfo(err), LogicalAccount: h.logicalAccount(ctx, h.Store, record),

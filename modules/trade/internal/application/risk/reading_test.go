@@ -355,6 +355,37 @@ func TestDailyBaseIgnoresNextPointAcrossCashflow(t *testing.T) {
 	require.Equal(t, "100", current(t, result, risksettings.RuleDailyLossAmount).BaseEquity.String())
 }
 
+// 提现在起点后一分钟内扣款、补录时刻填晚了几分钟：不能既拿扣款后的点当起点、又再减一次提现。
+func TestDailyBaseIgnoresNextPointBeforeLateCashflow(t *testing.T) {
+	loc := location(t, "Asia/Shanghai")
+	day := clock(t, loc, "2026-12-21 00:00")
+	s := scenario{now: day.Add(6 * time.Minute), loc: loc,
+		points: series(day, "100", "50", "50", "50", "50", "50", "50"),
+		flows:  []performance.CashflowSample{flow(day.Add(5*time.Minute), "-50")}}
+	result := s.evaluate()
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "0")
+	require.Equal(t, "100", current(t, result, risksettings.RuleDailyLossAmount).BaseEquity.String())
+}
+
+// 两点都降级时起点记降级；解除后的起点降级、后一个点正常时取正常的那个。
+func TestDailyBaseDegradedCombinations(t *testing.T) {
+	loc := location(t, "Asia/Shanghai")
+	day := clock(t, loc, "2026-12-21 00:00")
+
+	both := series(day, "100", "80", "70", "70")
+	both[0].Degraded, both[1].Degraded = true, true
+	result := scenario{now: day.Add(3 * time.Minute), loc: loc, points: both}.evaluate()
+	require.True(t, result.DayStartDegraded)
+	require.Equal(t, "80", current(t, result, risksettings.RuleDailyLossAmount).BaseEquity.String())
+
+	released := series(day, "100", "100", "60", "100", "90", "90")
+	released[2].Degraded = true
+	result = scenario{now: day.Add(5 * time.Minute), loc: loc, points: released,
+		released: map[risksettings.Rule]int64{risksettings.RuleDailyLossAmount: day.Add(2 * time.Minute).UnixMilli()}}.evaluate()
+	require.Equal(t, "100", current(t, result, risksettings.RuleDailyLossAmount).BaseEquity.String())
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "10")
+}
+
 // 充值先到账、后补录：补录后当日亏损为 0；回撤停判 10 分钟，之后从到账后的点起算。
 func TestBackfilledDepositDoesNotLookLikeLoss(t *testing.T) {
 	loc := location(t, "Asia/Shanghai")

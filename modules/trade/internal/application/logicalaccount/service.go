@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -741,10 +742,13 @@ func (s *Service) PauseIf(ctx context.Context, spaceID, logicalAccountID string,
 	return paused, err
 }
 
+// Resume 恢复策略组合的自动执行。riskEventIDs 是调用方看到的未解除风控触发记录，必须与库里一致，
+// 在同一事务里一并解除：确认框打开期间可能又触发了一条，不能在用户没看到时解除。
 func (s *Service) Resume(
 	ctx context.Context,
 	spaceID string,
 	logicalAccountID string,
+	riskEventIDs []string,
 ) (store.LogicalAccountRecord, string, error) {
 	if s == nil || s.Store == nil {
 		return store.LogicalAccountRecord{}, "", ErrServiceConfig
@@ -796,12 +800,45 @@ func (s *Service) Resume(
 			fmt.Errorf("%w：还有人工操作在执行", ErrNotReady)
 	}
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		if err := releaseSeenRiskEvents(tx, spaceID, logicalAccountID, riskEventIDs, s.now()); err != nil {
+			return err
+		}
 		return tx.ResumeLogicalAccount(spaceID, logicalAccountID)
 	}); err != nil {
 		return store.LogicalAccountRecord{}, "", err
 	}
 	current, err = s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
 	return current, "恢复后会按最新目标重新收敛，人工清仓后的仓位可能重新开仓", err
+}
+
+// releaseSeenRiskEvents 在恢复的事务里解除风控触发记录：传入的记录 ID 要与未解除的记录完全一致。
+func releaseSeenRiskEvents(tx *store.Tx, spaceID, logicalAccountID string, seen []string, now time.Time) error {
+	active, err := tx.ListRiskEvents(store.RiskEventQuery{SpaceID: spaceID, LogicalAccountID: logicalAccountID, ActiveOnly: true})
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(active))
+	for _, event := range active {
+		ids = append(ids, event.EventID)
+	}
+	if !sameIDSet(ids, seen) {
+		if len(seen) == 0 {
+			return fmt.Errorf("%w：组合有未解除的风控触发记录，请在组合详情页确认后恢复", ErrNotReady)
+		}
+		return fmt.Errorf("%w：风控触发记录有变化，请刷新页面后重试", ErrNotReady)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err = tx.ReleaseRiskEvents(spaceID, logicalAccountID, ids, store.RiskReleaseUser, "恢复自动执行", now.UnixMilli())
+	return err
+}
+
+func sameIDSet(left, right []string) bool {
+	a, b := slices.Clone(left), slices.Clone(right)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }
 
 // Readiness 判断组合账户能否恢复自动执行，从 st 读库：管理台的查询接口传只读视图，写接口返回结果时传读写连接上的 Store。
