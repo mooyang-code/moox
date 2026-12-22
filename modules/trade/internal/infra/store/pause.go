@@ -72,15 +72,16 @@ func SystemPause(reason string) Pause {
 	return Pause{Source: PauseSourceSystem, Reason: autoPausePrefix + reason}
 }
 
-// riskPauseText 是亏损风控暂停原因的开头，告警按它区分风控造成的暂停。
-const riskPauseText = "亏损风控："
+// riskPauseText 是风控暂停原因的开头，告警按它区分风控造成的暂停。
+const riskPauseText = "风控："
 
-// RiskPause 是亏损风控触发时对策略组合的暂停，来源按系统暂停，原因带上触发的规则。
-func RiskPause(ruleLabel string) Pause {
-	return SystemPause(riskPauseText + ruleLabel + "达到上限，限制开仓")
+// RiskPause 是风控触发时对策略组合的暂停，来源按系统暂停；breach 是规则超限的说法，如“当日亏损比例达到上限”。
+// 保证金率减仓另用 MarginPause。
+func RiskPause(breach string) Pause {
+	return SystemPause(riskPauseText + breach + "，限制开仓")
 }
 
-// IsRiskPause 报告暂停是否由亏损风控写入。
+// IsRiskPause 报告暂停是否由风控按 RiskPause 写入。
 func IsRiskPause(p Pause) bool {
 	return p.Source == PauseSourceSystem && strings.HasPrefix(p.Reason, autoPausePrefix+riskPauseText)
 }

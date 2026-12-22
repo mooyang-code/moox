@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"gorm.io/gorm"
 )
 
@@ -19,11 +20,12 @@ const (
 // riskActionAlert 是“只告警”的动作名（同 risksettings.ActionAlert）：只告警的记录不限制开仓。
 const riskActionAlert = "ALERT"
 
-// RiskSettingsRecord 是一行风控设置；LogicalAccountID 为空表示空间默认。
+// RiskSettingsRecord 是一行风控设置；LogicalAccountID 为空表示空间默认。LimitsJSON 是下单前上限，没写过为 {}。
 type RiskSettingsRecord struct {
 	SpaceID          string
 	LogicalAccountID string
 	RulesJSON        string
+	LimitsJSON       string
 }
 
 // RiskEventRecord 是一条风控触发记录；时间为 Unix 毫秒，ReleasedAt 为 0 表示未解除。
@@ -65,6 +67,7 @@ type riskSettingsRow struct {
 	SpaceID          string `gorm:"column:c_space_id"`
 	LogicalAccountID string `gorm:"column:c_logical_account_id"`
 	RulesJSON        string `gorm:"column:c_rules_json"`
+	LimitsJSON       string `gorm:"column:c_limits_json"`
 }
 
 type riskEventRow struct {
@@ -137,12 +140,47 @@ func (s *Store) ListRiskSettings(ctx context.Context, spaceID string) ([]RiskSet
 	return records, nil
 }
 
-// PutRiskSettings 写一行风控设置（不存在就新建）。
+// PutRiskSettings 写一行风控设置（不存在就新建）；LimitsJSON 为空按 {} 写。
 func (tx *Tx) PutRiskSettings(record RiskSettingsRecord) error {
 	if blank(record.SpaceID) || blank(record.RulesJSON) {
 		return fmt.Errorf("%w: 风控设置缺少空间或内容", ErrInvalidRecord)
 	}
-	return writeError(tx.db.Exec(execPutRiskSettings, record.SpaceID, record.LogicalAccountID, record.RulesJSON).Error)
+	limits := record.LimitsJSON
+	if blank(limits) {
+		limits = "{}"
+	}
+	return writeError(tx.db.Exec(execPutRiskSettings, record.SpaceID, record.LogicalAccountID, record.RulesJSON, limits).Error)
+}
+
+// ErrRiskLimitsUnreadable 表示库里的下单前上限读不出来：不能当成没设置，开仓、目标换算和下单都要报错。
+var ErrRiskLimitsUnreadable = errors.New("风控的下单前上限读不出来")
+
+// ResolveRiskLimits 返回一个组合生效的下单前上限：组合覆盖按字段盖住空间默认。
+func (s *Store) ResolveRiskLimits(ctx context.Context, spaceID, logicalAccountID string) (risksettings.Limits, error) {
+	defaults, _, err := s.GetRiskSettings(ctx, spaceID, "")
+	if err != nil {
+		return risksettings.Limits{}, err
+	}
+	overrides := RiskSettingsRecord{}
+	if logicalAccountID != "" {
+		if overrides, _, err = s.GetRiskSettings(ctx, spaceID, logicalAccountID); err != nil {
+			return risksettings.Limits{}, err
+		}
+	}
+	return MergeRiskLimits(defaults, overrides)
+}
+
+// MergeRiskLimits 解析并按字段合并两行设置里的下单前上限。
+func MergeRiskLimits(defaults, overrides RiskSettingsRecord) (risksettings.Limits, error) {
+	base, err := risksettings.ParseLimits(defaults.LimitsJSON)
+	if err != nil {
+		return risksettings.Limits{}, fmt.Errorf("%w（空间默认）：%w", ErrRiskLimitsUnreadable, err)
+	}
+	override, err := risksettings.ParseLimits(overrides.LimitsJSON)
+	if err != nil {
+		return risksettings.Limits{}, fmt.Errorf("%w（组合覆盖）：%w", ErrRiskLimitsUnreadable, err)
+	}
+	return risksettings.MergeLimits(base, override), nil
 }
 
 // DeleteRiskSettings 删掉一行风控设置：组合的全部规则都改回跟随默认时用。
@@ -336,13 +374,14 @@ func (s *Store) ListLogicalAccountEquityPointsLatest(ctx context.Context, spaceI
 }
 
 const (
-	queryRiskSettings = `SELECT c_space_id, c_logical_account_id, c_rules_json
+	queryRiskSettings = `SELECT c_space_id, c_logical_account_id, c_rules_json, c_limits_json
 		FROM t_risk_settings
 		WHERE c_space_id = ? AND c_logical_account_id = ?`
-	execPutRiskSettings = `INSERT INTO t_risk_settings (c_space_id, c_logical_account_id, c_rules_json)
-		VALUES (?, ?, ?)
+	execPutRiskSettings = `INSERT INTO t_risk_settings (c_space_id, c_logical_account_id, c_rules_json, c_limits_json)
+		VALUES (?, ?, ?, ?)
 		ON CONFLICT(c_space_id, c_logical_account_id) DO UPDATE SET
 			c_rules_json = excluded.c_rules_json,
+			c_limits_json = excluded.c_limits_json,
 			c_mtime = ` + sqlUnixMilliNow
 	execDeleteRiskSettings = `DELETE FROM t_risk_settings WHERE c_space_id = ? AND c_logical_account_id = ?`
 	execInsertRiskEvent    = `INSERT INTO t_risk_events (

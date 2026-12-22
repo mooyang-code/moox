@@ -306,6 +306,11 @@ func acceptTarget(
 // 换算失败的目标不进目标表，过期后就消失了，页面看不到。偶发失败重投就好，投递满 conversionAttentionDeliveries 次才提醒人；
 // prefix 区分正式目标和试运行目标。
 func conversionFailure(delivery *jetstream.Delivery, accountName, prefix string, err error, now time.Time) jetstream.HandlerResult {
+	// 超过风控下单前上限不会因为重投而通过，直接终止并把原因写进关注项。
+	if errors.Is(err, targetapp.ErrRiskLimit) {
+		telemetry.NoteTargetRejection(accountName, prefix+telemetry.StableReason(err.Error()), now)
+		return jetstream.HandlerResult{Decision: jetstream.TERM, Err: err}
+	}
 	if errors.Is(err, targetapp.ErrPermanent) {
 		return jetstream.HandlerResult{Decision: jetstream.TERM, Err: err}
 	}

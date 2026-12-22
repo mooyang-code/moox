@@ -174,6 +174,9 @@ func targetErrorCode(result jetstream.HandlerResult) string {
 		return "not_found"
 	case errors.Is(result.Err, store.ErrInvalidRecord):
 		return "invalid_record"
+	// 超过下单前上限的拒绝已经在换算处带原因记了关注项，这里不归进 permanent_rejection。
+	case errors.Is(result.Err, targetapp.ErrRiskLimit):
+		return "risk_limit"
 	case errors.Is(result.Err, targetapp.ErrPermanent):
 		return "permanent_rejection"
 	case errors.Is(result.Err, context.Canceled):

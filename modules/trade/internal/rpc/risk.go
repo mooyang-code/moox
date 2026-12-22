@@ -10,7 +10,7 @@ import (
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 )
 
-// 亏损风控接口：设置、各组合当前读数、触发记录与人工解除。恢复策略组合走 ResumeLogicalAccount。
+// 风控接口：设置、各组合当前读数、触发记录与人工解除。恢复策略组合走 ResumeLogicalAccount。
 
 // riskReader 是读接口用的风控服务：只读连接，读数与后台判断用同一套计算。
 func (s *ConsoleServer) riskReader() (*riskapp.Service, error) {
@@ -56,10 +56,11 @@ func (s *ConsoleServer) UpdateRiskSettings(ctx context.Context, req *tradepb.Upd
 	for _, rule := range req.GetRules() {
 		document[risksettings.Rule(rule.GetRule())] = risksettings.RuleDocument{
 			Enabled: rule.GetEnabled(), Limit: strings.TrimSpace(rule.GetLimit()), Action: risksettings.Action(rule.GetAction()),
+			ReduceRatio: strings.TrimSpace(rule.GetReduceRatio()),
 		}
 	}
 	logicalAccountID := strings.TrimSpace(req.GetLogicalAccountId())
-	if err := s.Risk.UpdateSettings(ctx, spaceID, logicalAccountID, document); err != nil {
+	if err := s.Risk.UpdateSettings(ctx, spaceID, logicalAccountID, document, riskLimitsFromPB(req.GetLimits())); err != nil {
 		return &tradepb.UpdateRiskSettingsRsp{RetInfo: errorInfo(err)}, nil
 	}
 	view, err := s.Risk.Settings(ctx, spaceID, logicalAccountID)
@@ -151,7 +152,28 @@ func riskRuleToPB(rule risksettings.Rule, setting risksettings.Setting, overridd
 	if !setting.Limit.IsZero() {
 		value.Limit = setting.Limit.String()
 	}
+	if !setting.ReduceRatio.IsZero() {
+		value.ReduceRatio = setting.ReduceRatio.String()
+	}
 	return value
+}
+
+func riskLimitsFromPB(value *tradepb.RiskLimits) risksettings.LimitsDocument {
+	return risksettings.LimitsDocument{
+		MaxSymbolWeight: strings.TrimSpace(value.GetMaxSymbolWeight()),
+		MaxGrossWeight:  strings.TrimSpace(value.GetMaxGrossWeight()),
+		MaxLeverage:     strings.TrimSpace(value.GetMaxLeverage()),
+		HourlyCapSpot:   value.GetHourlyCapSpot(),
+		HourlyCapSwap:   value.GetHourlyCapSwap(),
+	}
+}
+
+func riskLimitsToPB(limits risksettings.Limits) *tradepb.RiskLimits {
+	value := limits.Document()
+	return &tradepb.RiskLimits{
+		MaxSymbolWeight: value.MaxSymbolWeight, MaxGrossWeight: value.MaxGrossWeight, MaxLeverage: value.MaxLeverage,
+		HourlyCapSpot: value.HourlyCapSpot, HourlyCapSwap: value.HourlyCapSwap,
+	}
 }
 
 // riskRulesToPB 按固定顺序列出设置里写了的规则。
@@ -170,7 +192,11 @@ func riskSettingsToPB(view riskapp.SettingsView) *tradepb.RiskSettings {
 	for _, item := range view.Effective {
 		effective = append(effective, riskRuleToPB(item.Rule, item.Setting, item.Overridden))
 	}
-	return &tradepb.RiskSettings{Defaults: riskRulesToPB(view.Defaults), Overrides: riskRulesToPB(view.Overrides), Effective: effective}
+	return &tradepb.RiskSettings{
+		Defaults: riskRulesToPB(view.Defaults), Overrides: riskRulesToPB(view.Overrides), Effective: effective,
+		DefaultLimits: riskLimitsToPB(view.DefaultLimits), OverrideLimits: riskLimitsToPB(view.OverrideLimits),
+		EffectiveLimits: riskLimitsToPB(view.EffectiveLimits),
+	}
 }
 
 func riskEventToPB(entry riskapp.EventStatus) *tradepb.RiskEvent {
@@ -188,7 +214,7 @@ func riskStatusToPB(status riskapp.Status) *tradepb.RiskStatus {
 		LogicalAccountId: status.Logical.LogicalAccountID, Name: status.Logical.Name,
 		Environment: environmentToPB(status.Logical.Environment), ControlMode: controlModeToPB(status.Logical.ControlMode),
 		SettlementAsset: status.Logical.SettlementAsset, Restricted: status.Restricted, SettingsError: status.SettingsError,
-		DataError: status.DataError,
+		DataError: status.DataError, MarginApplicable: status.MarginApplicable,
 	}
 	if status.Latest != nil {
 		value.LatestEquity, value.LatestTime = status.Latest.Equity.String(), status.Latest.BucketTime

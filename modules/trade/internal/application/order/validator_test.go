@@ -7,6 +7,7 @@ import (
 	"time"
 
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -374,6 +375,41 @@ func TestValidatorRejectsFillPolicyForMarket(t *testing.T) {
 		testInstrument(exchange.MarketTypeSpot),
 	).Validate(context.Background(), "space-1", spec)
 	require.ErrorIs(t, err, orderdomain.ErrInvalidSpec)
+}
+
+// limitSourceStub 给出固定的组合上限。
+type limitSourceStub struct {
+	limits risksettings.Limits
+	err    error
+}
+
+func (s limitSourceStub) ResolveRiskLimits(context.Context, string, string) (risksettings.Limits, error) {
+	return s.limits, s.err
+}
+
+// 组合设置的杠杆上限只拦开仓单，只减仓单照常通过；上限读不出来时开仓单报错。
+func TestValidatorAppliesPortfolioLeverageLimit(t *testing.T) {
+	now := time.UnixMilli(10_000)
+	account := executableAccount(exchange.MarketTypeSwap)
+	instrument := testInstrument(exchange.MarketTypeSwap)
+	spec := testSpec(now)
+	spec.PositionSide, spec.InstrumentID = exchange.PositionSideNet, instrument.InstrumentID
+	validator := testValidator(now, account, instrument)
+	validator.RiskLimits = limitSourceStub{limits: risksettings.Limits{MaxLeverage: shared.MustDecimal("3")}}
+
+	_, err := validator.Validate(context.Background(), "space-1", spec)
+	require.ErrorIs(t, err, ErrLeverageLimit)
+	require.Contains(t, err.Error(), "账户杠杆 5 超过上限 3")
+
+	reduce := spec
+	reduce.Side, reduce.ReducePositionOnly = exchange.SideSell, true
+	validator.Positions = positionSourceStub{position: exchange.Position{SignedQuantity: shared.MustDecimal("2")}}
+	_, err = validator.Validate(context.Background(), "space-1", reduce)
+	require.NoError(t, err)
+
+	validator.RiskLimits = limitSourceStub{err: store.ErrRiskLimitsUnreadable}
+	_, err = validator.Validate(context.Background(), "space-1", spec)
+	require.ErrorIs(t, err, store.ErrRiskLimitsUnreadable)
 }
 
 func testValidator(

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/marginmonitor"
-	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/risk/margin"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -80,10 +80,10 @@ func runFactsPhase(ctx context.Context, options smokeOptions, credential exchang
 			MarkPrice:      pos.MarkPrice.String(),
 		})
 	}
-	settings, _, _ := fundsettings.ParseLenient("")
-	if reading, ok := marginmonitor.Evaluate(storedAccount, storedPositions, settings); ok {
+	if reading, ok := margin.Read(storedAccount, storedPositions); ok {
+		threshold := risksettings.Builtin(reading.Rule).Limit
 		fmt.Printf("保证金率读数 unified=%t value=%s from_exchange=%t computed=%s threshold=%s triggered=%t\n",
-			reading.Unified, reading.Value, reading.FromUniMMR, reading.Computed, reading.Threshold, reading.Triggered)
+			reading.Rule.Unified(), reading.Value, reading.FromUniMMR, reading.Computed, threshold, reading.Breached(threshold))
 	} else {
 		fmt.Printf("保证金率读数 无有效读数（当前无持仓或维持保证金为零）\n")
 	}

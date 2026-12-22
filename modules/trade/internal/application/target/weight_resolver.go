@@ -17,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fundmaint"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -71,13 +72,22 @@ type WeightResolver struct {
 // redelivering them forever.
 var ErrPermanent = errors.New("permanent target weight request")
 
-// These are Trade-owned safety ceilings. Strategy is free to emit partial
-// gross exposure, but a malformed or compromised producer must not be able to
-// turn one message into an unbounded position request.
+// 目标权重的硬上限。策略可以只用一部分总权重，但格式错误或被篡改的生产方不能用一条消息换出无限大的持仓。
 var (
-	defaultMaxSingleWeight = shared.MustDecimal("10")
-	defaultMaxGrossWeight  = shared.MustDecimal("20")
+	hardMaxSymbolWeight = shared.MustDecimal(risksettings.HardMaxSymbolWeight)
+	hardMaxGrossWeight  = shared.MustDecimal(risksettings.HardMaxGrossWeight)
 )
+
+// ErrRiskLimit 表示目标超过组合设置的下单前上限（风控设置），整份拒绝；它同时是 ErrPermanent。
+var ErrRiskLimit = errors.New("超过风控下单前上限")
+
+type riskLimitError struct{ reason string }
+
+func (e riskLimitError) Error() string { return ErrRiskLimit.Error() + "：" + e.reason }
+
+func (e riskLimitError) Is(target error) bool {
+	return target == ErrRiskLimit || target == ErrPermanent
+}
 
 // heldConversion 是全部标的都保持时的换算结果：不换算任何数量，不带权益和报价。
 func heldConversion(requestHash string, signalTime int64, weightsJSON string, orderedWeights []orderedWeight) WeightConversion {
@@ -288,6 +298,9 @@ func (r *WeightResolver) Resolve(ctx context.Context, request *eventpb.LogicalAc
 			InstrumentID: weight.InstrumentID, Quantity: quantity.String(),
 		})
 	}
+	if err := r.checkRiskLimits(ctx, spaceID, request.GetLogicalAccountId(), settings, members, orderedWeights, quantities); err != nil {
+		return WeightConversion{}, err
+	}
 	return WeightConversion{RequestHash: requestHash, SignalTime: signalTime, Equity: equity, EquitySourceTime: equityTime, ReferencePrices: prices, ReferencePriceEvidence: evidence, WeightsJSON: weightsJSON, QuantityTargets: quantities}, nil
 }
 
@@ -472,15 +485,137 @@ func validateWeightRisk(weights []orderedWeight) error {
 		if err != nil {
 			return fmt.Errorf("target weight resolver: invalid weight for %s", weight.InstrumentID)
 		}
-		if value.Abs().Cmp(defaultMaxSingleWeight) > 0 {
-			return fmt.Errorf("target weight resolver: single target weight exceeds %s for %s", defaultMaxSingleWeight.String(), weight.InstrumentID)
+		if value.Abs().Cmp(hardMaxSymbolWeight) > 0 {
+			return fmt.Errorf("target weight resolver: single target weight exceeds %s for %s", hardMaxSymbolWeight.String(), weight.InstrumentID)
 		}
 		gross = gross.Add(value.Abs())
 	}
-	if gross.Cmp(defaultMaxGrossWeight) > 0 {
-		return fmt.Errorf("target weight resolver: gross target weight exceeds %s", defaultMaxGrossWeight.String())
+	if gross.Cmp(hardMaxGrossWeight) > 0 {
+		return fmt.Errorf("target weight resolver: gross target weight exceeds %s", hardMaxGrossWeight.String())
 	}
 	return nil
+}
+
+// checkRiskLimits 按组合的下单前上限检查换算结果：单标的权重只看要换算的标的，总权重连保持标的预留的权重一起算。
+// 超过上限时只放行只减仓的目标，否则整份拒绝；上限读不出来时返回普通错误（重投），不能当成没设置。
+func (r *WeightResolver) checkRiskLimits(
+	ctx context.Context,
+	spaceID, logicalAccountID string,
+	settings fundsettings.Settings,
+	members []store.LogicalAccountMemberRecord,
+	weights []orderedWeight,
+	quantities []store.InstrumentQuantity,
+) error {
+	limits, err := r.Store.ResolveRiskLimits(ctx, spaceID, logicalAccountID)
+	if err != nil {
+		return err
+	}
+	reason, detail := limitViolation(weights, limits)
+	if reason == "" {
+		return nil
+	}
+	current, err := r.managedQuantities(ctx, spaceID, members, settings)
+	if err != nil {
+		return err
+	}
+	if onlyReduces(quantities, current) {
+		return nil
+	}
+	log.WarnContextf(ctx, "交易目标超过风控下单前上限：logical=%s %s", logicalAccountID, detail)
+	return riskLimitError{reason: reason}
+}
+
+// limitViolation 返回超过上限的原因（不带标的和权重，关注项按它去重）和写日志的详情；没超过返回空串。
+func limitViolation(weights []orderedWeight, limits risksettings.Limits) (string, string) {
+	gross := shared.Zero()
+	for _, weight := range weights {
+		value, _ := shared.ParseDecimal(weight.TargetWeight)
+		gross = gross.Add(value.Abs())
+		if !weight.Hold && value.Abs().Cmp(limits.SymbolWeight()) > 0 {
+			reason := "单标的权重超过上限 " + limits.SymbolWeight().String()
+			return reason, fmt.Sprintf("%s（%s=%s）", reason, weight.InstrumentID, weight.TargetWeight)
+		}
+	}
+	if gross.Cmp(limits.GrossWeight()) > 0 {
+		reason := "总权重超过上限 " + limits.GrossWeight().String()
+		return reason, fmt.Sprintf("%s（本次 %s）", reason, gross.String())
+	}
+	return "", ""
+}
+
+// onlyReduces 报告换算后的目标是不是只减仓：每个要换算的标的数量都不超过现有持仓、方向不变（清到 0 也算）。
+// 目标是全量的，没列出的标的本来就按清掉处理。
+func onlyReduces(quantities []store.InstrumentQuantity, current map[string]shared.Decimal) bool {
+	for _, item := range quantities {
+		if item.Hold {
+			continue
+		}
+		target, err := shared.ParseDecimal(item.Quantity)
+		if err != nil {
+			return false
+		}
+		if target.IsZero() {
+			continue
+		}
+		held := current[item.InstrumentID]
+		if target.Abs().Cmp(held.Abs()) > 0 || target.IsNegative() != held.IsNegative() {
+			return false
+		}
+	}
+	return true
+}
+
+// managedQuantities 按内部标的 ID 汇总组合成员当前归策略管的持仓，口径同执行器（见 exposure 包）。
+func (r *WeightResolver) managedQuantities(
+	ctx context.Context,
+	spaceID string,
+	members []store.LogicalAccountMemberRecord,
+	settings fundsettings.Settings,
+) (map[string]shared.Decimal, error) {
+	total := make(map[string]shared.Decimal)
+	for _, member := range members {
+		account, err := r.Store.GetTradingAccountByID(ctx, member.TradingAccountID)
+		if err != nil {
+			return nil, err
+		}
+		instruments, err := r.Store.ListInstrumentsForAccount(ctx, account.TradingAccountID)
+		if err != nil {
+			return nil, err
+		}
+		index := exposure.Index(instruments, account.SettlementAsset)
+		if account.HasBalanceMarket() {
+			managed, err := r.Store.ManagedAssets(ctx, spaceID, account.TradingAccountID)
+			if err != nil {
+				return nil, err
+			}
+			holdings, err := exposure.ManagedSpotHoldings(account, managed)
+			if err != nil {
+				return nil, err
+			}
+			for _, holding := range holdings {
+				if instrument, ok := index.TradableSpot(holding.Asset); ok {
+					total[instrument.InstrumentID] = total[instrument.InstrumentID].Add(holding.Total)
+				}
+			}
+		}
+		if account.HasPositionMarket() {
+			records, err := r.Store.ListPositions(ctx, spaceID, account.TradingAccountID, exchange.SymbolKey{})
+			if err != nil {
+				return nil, err
+			}
+			positions, err := exposure.ManagedSwapPositions(records, index, settings)
+			if err != nil {
+				return nil, err
+			}
+			for _, position := range positions {
+				if position.Found {
+					id := position.Instrument.InstrumentID
+					total[id] = total[id].Add(position.Quantity)
+				}
+			}
+		}
+	}
+	return total, nil
 }
 
 func (r *WeightResolver) loadReadyMembers(

@@ -55,6 +55,35 @@ func TestSpaceUpdateMergesExistingSpaceInsteadOfClearingFields(t *testing.T) {
 	}, request.Space, "只改名称：其余字段原样带回，停用状态不能被重置成 active，时间戳不回传")
 }
 
+func TestRiskSettingsSetMergesRulesAndLimits(t *testing.T) {
+	gateway := &rpcFakeGateway{responses: map[string]string{
+		"GetRiskSettings": `{"ret_info":{"code":0},"settings":{
+			"overrides":[{"rule":"drawdown","enabled":true,"limit":"0.2","action":"ALERT","overridden":true}],
+			"effective":[{"rule":"daily_loss_ratio"},{"rule":"drawdown"},{"rule":"margin_ratio"}],
+			"override_limits":{"max_gross_weight":"3","max_symbol_weight":"1","hourly_cap_spot":{"*":"100"},"hourly_cap_swap":{}}}}`,
+		"UpdateRiskSettings": `{"ret_info":{"code":0}}`,
+	}}
+	useRPCGateway(t, gateway)
+	_, _, err := runSpecCommand(t, specByPath(t, "trade", "risk", "settings", "set"), "--space-id", "crypto", "--logical-account-id", "p1",
+		"--rules", `[{"rule":"margin_ratio","enabled":true,"limit":"0.6","action":"PAUSE_REDUCE","reduce_ratio":"0.2"}]`,
+		"--max-gross-weight", "", "--max-leverage", "3", "--yes")
+	require.NoError(t, err)
+	var get map[string]any
+	require.NoError(t, json.Unmarshal(gateway.bodies["GetRiskSettings"], &get))
+	assert.Equal(t, "p1", get["logical_account_id"])
+	var request struct {
+		Rules  []map[string]any `json:"rules"`
+		Limits map[string]any   `json:"limits"`
+	}
+	require.NoError(t, json.Unmarshal(gateway.bodies["UpdateRiskSettings"], &request))
+	assert.Equal(t, []map[string]any{
+		{"rule": "drawdown", "enabled": true, "limit": "0.2", "action": "ALERT"},
+		{"rule": "margin_ratio", "enabled": true, "limit": "0.6", "action": "PAUSE_REDUCE", "reduce_ratio": "0.2"},
+	}, request.Rules, "组合已单独设置的规则原样带回，给出的规则追加")
+	assert.Equal(t, map[string]any{"max_symbol_weight": "1", "max_leverage": "3", "hourly_cap_spot": map[string]any{"*": "100"}}, request.Limits,
+		"传空串删掉总敞口上限，空映射不带回，其余上限原样保留")
+}
+
 func TestCollectorTaskUpdateKeepsNameAndDescriptionWhenOnlyTogglingEnabled(t *testing.T) {
 	gateway := &rpcFakeGateway{responses: map[string]string{
 		"GetTaskDetail": `{"ret_info":{"code":0},"task":{"space_id":"crypto","task_id":"t1","task_name":"合约 5m","description":"说明","enabled":true,"creator":"x","created_at":"1767225600000","definition_hash":"h"}}`,

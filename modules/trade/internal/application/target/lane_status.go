@@ -76,7 +76,11 @@ func (e *Executor) loadLaneInputs(ctx context.Context, target store.LogicalAccou
 	if err != nil {
 		return laneInputs{}, err
 	}
-	env := e.newLaneEnv(ctx, target.SpaceID, target.LogicalAccountID, orderSettings, members, desired)
+	limits, err := e.Store.ResolveRiskLimits(ctx, target.SpaceID, target.LogicalAccountID)
+	if err != nil {
+		return laneInputs{}, err
+	}
+	env := e.newLaneEnv(ctx, target.SpaceID, target.LogicalAccountID, orderSettings, limits, members, desired)
 	return laneInputs{members: members, desired: desired, env: env}, nil
 }
 

@@ -10,6 +10,7 @@ import (
 
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/ordersettings"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -22,6 +23,8 @@ type laneEnv struct {
 	spaceID          string
 	logicalAccountID string
 	settings         ordersettings.Settings
+	// limits 是组合生效的下单前上限，这里只用每小时额度。
+	limits risksettings.Limits
 	// quotes 是按需预取的标的报价（键：内部标的 ID）；阈值模式要用金额时才取，取不到的标的没有条目。
 	quotes map[string]Quote
 	// equity 是现算的组合受管权益（严格口径）；equityKnown 为假表示取不到，EQUITY_RATIO 阈值不生效。
@@ -55,10 +58,11 @@ func (e *Executor) newLaneEnv(
 	spaceID string,
 	logicalAccountID string,
 	settings ordersettings.Settings,
+	limits risksettings.Limits,
 	members []memberState,
 	desired map[string]desiredTarget,
 ) *laneEnv {
-	env := &laneEnv{executor: e, spaceID: spaceID, logicalAccountID: logicalAccountID, settings: settings, quotes: make(map[string]Quote)}
+	env := &laneEnv{executor: e, spaceID: spaceID, logicalAccountID: logicalAccountID, settings: settings, limits: limits, quotes: make(map[string]Quote)}
 	needsValue := settings.ThresholdMode == ordersettings.ThresholdPositionRatio ||
 		settings.ThresholdMode == ordersettings.ThresholdEquityRatio
 	if !needsValue {
@@ -250,7 +254,7 @@ func (env *laneEnv) applyHourlyCap(
 	if candidate.reducing {
 		return quantity, false, nil
 	}
-	limit, capped := env.settings.HourlyCap(candidate.instrument.MarketType, candidate.instrument.InstrumentID)
+	limit, capped := env.limits.HourlyCap(candidate.instrument.MarketType, candidate.instrument.InstrumentID)
 	if !capped {
 		return quantity, false, nil
 	}

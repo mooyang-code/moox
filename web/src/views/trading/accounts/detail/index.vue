@@ -256,7 +256,7 @@
           <a-alert v-if="seenEvents.length" type="warning" class="dialog-block" :show-icon="false">
             <template #title>同时解除这些风控记录</template>
             <div v-for="event in seenEvents" :key="event.event_id" class="tx-num">{{ riskEventLine(event) }}</div>
-            <div class="banner-line">解除后当日亏损和回撤从现在起重新计算。</div>
+            <div class="banner-line">解除后{{ releaseHint(seenEvents) }}。</div>
           </a-alert>
           <a-alert v-if="env !== 'paper'" type="warning" class="dialog-block">恢复后会向交易所发送真实订单。</a-alert>
         </ConfirmDialog>
@@ -274,7 +274,7 @@
             <div v-for="event in seenEvents" :key="event.event_id" class="tx-num">{{ riskEventLine(event) }}</div>
           </div>
           <p class="dialog-text">
-            解除后可以重新开仓，当日亏损和回撤从现在起重新计算。{{
+            解除后可以重新开仓，{{ releaseHint(seenEvents) }}。{{
               logical.control_mode === ControlMode.STRATEGY ? "自动执行不会因此恢复。" : ""
             }}
           </p>
@@ -410,7 +410,7 @@ import OrderDialog from "./order-dialog.vue";
 import OverviewTab from "./overview-tab.vue";
 import PositionsTab from "./positions-tab.vue";
 import RiskTab from "./risk-tab.vue";
-import { isRestricting, riskEventState, riskEventSummary } from "../../risk/risk-model";
+import { isRestricting, releaseHint, riskEventState, riskEventSummary } from "../../risk/risk-model";
 import { buildCoinRows, targetCoinCount } from "./positions-model";
 import SettingsTab from "./settings-tab.vue";
 import TradesTab from "./trades-tab.vue";

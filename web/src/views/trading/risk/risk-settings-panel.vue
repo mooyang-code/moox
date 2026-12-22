@@ -10,37 +10,64 @@
         :override-scope="Boolean(logicalAccountId)"
         :defaults="defaults"
         :asset="asset"
+        :margin-note="marginNote"
+        :disabled="saving || Boolean(loadError)"
+      />
+      <div class="limit-head">
+        <strong>下单前上限</strong>
+        <span class="tx-muted panel-note"
+          >超过权重上限时整份策略目标被拒绝（只减仓的目标照常执行）；不设置时只按硬上限（单标的 10 倍、总敞口和杠杆 20
+          倍）拦异常数据。</span
+        >
+      </div>
+      <LimitSettingsForm
+        v-model:draft="limitDraft"
+        :override-scope="Boolean(logicalAccountId)"
+        :defaults="defaultLimits"
+        :asset="asset"
+        :stock-only="stockOnly"
         :disabled="saving || Boolean(loadError)"
       />
     </a-spin>
     <a-alert v-if="warnTransfer" type="warning" :show-icon="false">{{ transferWarning }}</a-alert>
     <a-alert v-if="hasRestricted" type="info" :show-icon="false">
-      {{ logicalAccountId ? "这个组合" : "有组合" }}正在限制开仓：改设置不会解除限制，也不会补做清仓；需要清仓请自行操作。
+      {{
+        logicalAccountId ? "这个组合" : "有组合"
+      }}正在限制开仓：改设置不会解除限制，已触发的记录也不会换成更重的动作（解除后再次触发时按新设置执行）；需要清仓请自行操作。
     </a-alert>
     <div class="panel-actions">
       <a-button type="primary" :loading="saving" :disabled="loading || Boolean(loadError)" @click="save">保存</a-button>
       <span class="tx-muted panel-note">
         {{
-          logicalAccountId ? "单独设置按规则整条覆盖空间默认。" : "对本空间所有没单独设置的组合生效（模拟盘、测试网、实盘相同）。"
+          logicalAccountId
+            ? "单独设置按规则整条覆盖空间默认，下单前上限按项覆盖。"
+            : "对本空间所有没单独设置的组合生效（模拟盘、测试网、实盘相同）。"
         }}
-        每分钟检查一次，连续两个权益点超过上限才触发，最坏约 3 分钟后动作。
+        亏损规则连续两个权益点超过上限才触发，最坏约 3 分钟后动作；保证金率每分钟判断一次。
       </span>
     </div>
 
     <a-modal
       v-model:visible="confirmVisible"
-      title="保存后会马上触发"
+      :title="pending.triggers.length ? '保存后会马上触发' : '关闭保证金保护'"
       ok-text="仍然保存"
       :ok-loading="saving"
       :on-before-ok="confirmSave"
     >
-      <p class="dialog-text">下面这些组合当前读数已经达到新上限，保存后下一轮检查就会触发：</p>
-      <ul class="trigger-list">
-        <li v-for="item in pending.triggers" :key="`${item.name}-${item.rule}`">
-          {{ item.name }}：{{ riskRuleLabels[item.rule] }} {{ fmtRiskValue(item.rule, item.current, item.asset) }}（上限
-          {{ fmtRiskLimit(item.rule, item.limit, item.asset) }}），{{ riskActionLabels[item.action] || item.action }}
-        </li>
-      </ul>
+      <template v-if="pending.triggers.length">
+        <p class="dialog-text">下面这些组合当前读数已经达到新上限，保存后下一轮检查就会触发：</p>
+        <ul class="trigger-list">
+          <li v-for="item in pending.triggers" :key="`${item.name}-${item.rule}`">
+            {{ item.name }}：{{ riskRuleLabels[item.rule] }} {{ fmtRiskValue(item.rule, item.current, item.asset) }}（{{
+              isMarginRule(item.rule) ? "阈值" : "上限"
+            }}
+            {{ fmtRiskLimit(item.rule, item.limit, item.asset) }}），{{ riskActionLabels[item.action] || item.action }}
+          </li>
+        </ul>
+      </template>
+      <p v-if="pending.unprotected.length" class="dialog-text">
+        下面这些实盘组合保存后不再按保证金率自动限制开仓或减仓，保证金不足时可能爆仓：{{ pending.unprotected.join("、") }}。
+      </p>
     </a-modal>
   </div>
 </template>
@@ -48,14 +75,25 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { getRiskSettings, listRiskStatus, updateRiskSettings, type RiskRule, type RiskStatus } from "@/api/trade";
+import {
+  getRiskSettings,
+  listRiskStatus,
+  updateRiskSettings,
+  type RiskLimits,
+  type RiskRule,
+  type RiskStatus
+} from "@/api/trade";
 import { createLatestRequestGuard } from "@/utils/latest-request";
+import LimitSettingsForm from "./limit-settings-form.vue";
+import { limitDraftOf, limitsOfDraft, type LimitDraft } from "./limit-model";
 import RuleSettingsForm from "./rule-settings-form.vue";
 import {
   draftsOf,
   fmtRiskLimit,
   fmtRiskValue,
   immediateTriggers,
+  isMarginRule,
+  marginProtectionLoss,
   needsTransferWarning,
   riskActionLabels,
   riskRuleLabels,
@@ -69,17 +107,29 @@ const props = defineProps<{
   /** 组合单独设置时给组合编号；空间默认不给 */
   logicalAccountId?: string;
   asset?: string;
+  /** 股票组合只有一组每小时上限 */
+  stockOnly?: boolean;
 }>();
 const emit = defineEmits<{ saved: [] }>();
 
+interface Pending {
+  rules: RiskRule[];
+  limits: RiskLimits;
+  triggers: ImmediateTrigger[];
+  unprotected: string[];
+}
+
 const drafts = ref<RuleDraft[]>(draftsOf([]));
+const limitDraft = ref<LimitDraft>(limitDraftOf());
+/** 空间默认的生效规则（含内置默认）与下单前上限，跟随默认时显示 */
 const defaults = ref<RiskRule[]>([]);
+const defaultLimits = ref<RiskLimits>({});
 const statuses = ref<RiskStatus[]>([]);
 const loading = ref(false);
 const saving = ref(false);
 const loadError = ref("");
 const confirmVisible = ref(false);
-const pending = ref<{ rules: RiskRule[]; triggers: ImmediateTrigger[] }>({ rules: [], triggers: [] });
+const pending = ref<Pending>({ rules: [], limits: {}, triggers: [], unprotected: [] });
 const requests = createLatestRequestGuard();
 
 const statusQuery = () => (props.logicalAccountId ? { logical_account_id: props.logicalAccountId } : {});
@@ -89,11 +139,20 @@ async function load() {
   loading.value = true;
   loadError.value = "";
   try {
-    const [settingsRsp, statusRsp] = await Promise.all([getRiskSettings(props.logicalAccountId), listRiskStatus(statusQuery())]);
+    const scopeId = props.logicalAccountId;
+    const [settingsRsp, spaceRsp, statusRsp] = await Promise.all([
+      getRiskSettings(scopeId),
+      scopeId ? getRiskSettings() : undefined,
+      listRiskStatus(statusQuery())
+    ]);
     if (!request.isLatest()) return;
     const settings = settingsRsp.settings || {};
-    defaults.value = settings.defaults || [];
-    drafts.value = draftsOf(props.logicalAccountId ? settings.overrides : settings.defaults);
+    const space = (spaceRsp ?? settingsRsp).settings || {};
+    defaults.value = space.effective || [];
+    defaultLimits.value = space.default_limits || {};
+    // 空间默认按生效值填（含内置默认开启的保证金规则），组合单独设置只填组合写了的
+    drafts.value = draftsOf(scopeId ? settings.overrides : settings.effective);
+    limitDraft.value = limitDraftOf(scopeId ? settings.override_limits : settings.default_limits);
     statuses.value = statusRsp.statuses || [];
   } catch (cause) {
     if (request.isLatest()) loadError.value = cause instanceof Error ? cause.message : "风控设置读取失败";
@@ -113,7 +172,15 @@ watch(
 
 const hasRestricted = computed(() => statuses.value.some(status => status.restricted));
 
-/** 实盘组合选了“暂停并清仓”时的提醒，随表单即时更新。 */
+const marginNote = computed(() => {
+  if (!props.logicalAccountId) return "";
+  const status = statuses.value[0];
+  return status && !status.margin_applicable
+    ? "这个组合不在保证金率风控范围内（只判断生产环境实盘的永续账户），设置暂不起作用"
+    : "";
+});
+
+/** 实盘组合的亏损规则选了“暂停并清仓”时的提醒，随表单即时更新。 */
 const warnTransfer = computed(() => {
   const { rules, error } = rulesOfDrafts(drafts.value, Boolean(props.logicalAccountId));
   return !error && needsTransferWarning(statuses.value, rules, defaults.value, props.logicalAccountId);
@@ -121,8 +188,9 @@ const warnTransfer = computed(() => {
 
 async function save() {
   const { rules, error } = rulesOfDrafts(drafts.value, Boolean(props.logicalAccountId));
-  if (error) {
-    Message.warning(error);
+  const { limits, error: limitError } = limitsOfDraft(limitDraft.value, props.stockOnly);
+  if (error || limitError) {
+    Message.warning(error || limitError || "");
     return;
   }
   saving.value = true;
@@ -130,12 +198,13 @@ async function save() {
     // 按保存前最新的读数判断会不会马上触发
     statuses.value = (await listRiskStatus(statusQuery())).statuses || [];
     const triggers = immediateTriggers(statuses.value, rules, defaults.value, props.logicalAccountId);
-    if (triggers.length) {
-      pending.value = { rules, triggers };
+    const unprotected = marginProtectionLoss(statuses.value, rules, defaults.value, props.logicalAccountId);
+    if (triggers.length || unprotected.length) {
+      pending.value = { rules, limits, triggers, unprotected };
       confirmVisible.value = true;
       return;
     }
-    await submit(rules);
+    await submit(rules, limits);
   } catch (cause) {
     Message.error(cause instanceof Error ? cause.message : "保存失败");
   } finally {
@@ -143,10 +212,11 @@ async function save() {
   }
 }
 
-async function submit(rules: RiskRule[]) {
+async function submit(rules: RiskRule[], limits: RiskLimits) {
   await updateRiskSettings({
     ...(props.logicalAccountId ? { logical_account_id: props.logicalAccountId } : {}),
-    rules
+    rules,
+    limits
   });
   Message.success("风控设置已保存");
   emit("saved");
@@ -156,7 +226,7 @@ async function submit(rules: RiskRule[]) {
 async function confirmSave() {
   saving.value = true;
   try {
-    await submit(pending.value.rules);
+    await submit(pending.value.rules, pending.value.limits);
     return true;
   } catch (cause) {
     Message.error(cause instanceof Error ? cause.message : "保存失败");
@@ -180,6 +250,16 @@ defineExpose({ reload: load });
   display: block;
 }
 
+.limit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--moox-space-2);
+  margin: var(--moox-space-4) 0 var(--moox-space-3);
+  padding-top: var(--moox-space-3);
+  border-top: 1px solid var(--color-border-1);
+}
+
 .panel-actions {
   display: flex;
   flex-wrap: wrap;
@@ -196,7 +276,7 @@ defineExpose({ reload: load });
 }
 
 .trigger-list {
-  margin: 0;
+  margin: 0 0 var(--moox-space-3);
   padding-left: 18px;
 }
 </style>

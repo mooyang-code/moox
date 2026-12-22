@@ -3,10 +3,13 @@ package risk
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/risk/margin"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"gorm.io/gorm"
 )
@@ -34,6 +37,8 @@ type Status struct {
 	SettingsError string
 	// DataError 是开着规则却读不到数据的原因，和 risk_unreadable 告警同一判断；正常时为空。
 	DataError string
+	// MarginApplicable 报告保证金率风控对这个组合是否生效。
+	MarginApplicable bool
 }
 
 // StatusQuery 过滤风控状况查询。
@@ -43,11 +48,11 @@ type StatusQuery struct {
 	Environment string
 }
 
-// Statuses 返回各组合当前的读数、未解除记录与清仓进度。读数和后台判断用同一个计算函数；三条规则都算，
-// 没开启的规则也给出当前值。
+// Statuses 返回各组合当前的读数、未解除记录与清仓进度。读数和后台判断用同一个计算函数；全部规则都给出当前值，
+// 没开启的也算。保证金规则只有实盘组合有读数。
 func (s *Service) Statuses(ctx context.Context, query StatusQuery) ([]Status, error) {
 	if s == nil || s.Store == nil {
-		return nil, errors.New("亏损风控服务未配置")
+		return nil, errors.New("风控服务未配置")
 	}
 	var logicals []store.LogicalAccountRecord
 	if query.LogicalAccountID != "" {
@@ -93,6 +98,10 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 	switch {
 	case err == nil:
 		effective = settings.effective
+		// 规则读得出、下单前上限读不出时同样按设置读不出来上报，不能当成数据停更。
+		if _, limitsErr := settings.rows.limits(); limitsErr != nil {
+			status.SettingsError = limitsErr.Error()
+		}
 	case errors.Is(err, ErrSettingsUnreadable):
 		status.SettingsError = err.Error()
 	default:
@@ -106,12 +115,16 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 	if err != nil {
 		return Status{}, err
 	}
-	input, err := s.input(ctx, logical, risksettings.Rules(), released, manualAt, now)
+	input, err := s.input(ctx, logical, risksettings.LossRules(), released, manualAt, now)
 	if err != nil {
 		return Status{}, err
 	}
 	evaluation := Evaluate(input)
-	status.Latest = evaluation.Latest
+	marginReadings, applicable, err := s.marginReadings(ctx, logical, now)
+	if err != nil {
+		return Status{}, err
+	}
+	status.Latest, status.MarginApplicable = evaluation.Latest, applicable
 	if status.SettingsError == "" {
 		if status.DataError, err = s.unreadable(ctx, logical, now); err != nil {
 			return Status{}, err
@@ -119,6 +132,9 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 	}
 	for _, item := range effective {
 		readings, _ := evaluation.Readings(item.Rule)
+		if reading, ok := marginReadings[item.Rule]; ok {
+			readings = RuleReadings{Rule: item.Rule, Current: &Reading{PointTime: reading.PointTime, Value: reading.Value}}
+		}
 		status.Rules = append(status.Rules, RuleStatus{Effective: item, Readings: readings})
 	}
 	for _, event := range active {
@@ -130,6 +146,33 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 		status.Events = append(status.Events, entry)
 	}
 	return status, nil
+}
+
+// marginReadings 返回实盘组合各条保证金规则当前最低的读数（账户快照过期或未就绪的不算），以及保证金率风控对这个组合是否生效。
+func (s *Service) marginReadings(ctx context.Context, logical store.LogicalAccountRecord, now time.Time) (map[risksettings.Rule]margin.Reading, bool, error) {
+	if logical.ExecutionMode() != string(exchange.ExecutionModeLive) {
+		return nil, false, nil
+	}
+	accounts, err := s.enabledAccounts(ctx, logical)
+	if err != nil {
+		return nil, false, err
+	}
+	applicable := slices.ContainsFunc(accounts, store.TradingAccountRecord.MarginMonitored)
+	maxAge := margin.DefaultMaxSnapshotAge
+	if s.Margin != nil {
+		maxAge = s.Margin.SnapshotAge()
+	}
+	readings, _, err := margin.Readings(ctx, s.Store, accounts, now, maxAge)
+	if err != nil {
+		return nil, false, err
+	}
+	lowest := make(map[risksettings.Rule]margin.Reading, len(readings))
+	for _, reading := range readings {
+		if current, ok := lowest[reading.Rule]; !ok || reading.Value.Cmp(current.Value) < 0 {
+			lowest[reading.Rule] = reading
+		}
+	}
+	return lowest, applicable, nil
 }
 
 // EventStatus 给清仓规则的未解除记录补上清仓动作状态。
@@ -151,17 +194,30 @@ func (s *Service) EventStatus(ctx context.Context, event store.RiskEventRecord) 
 
 // RestrictionReason 是组合限制开仓的一句话原因；没有限制开仓时返回空串。events 是组合的未解除记录。
 func RestrictionReason(events []store.RiskEventRecord) string {
-	var labels []string
+	var reached, below []string
 	for _, rule := range risksettings.Rules() {
-		for _, event := range events {
-			if event.Restricting() && event.Rule == string(rule) {
-				labels = append(labels, rule.Label())
-				break
-			}
+		if !slices.ContainsFunc(events, func(event store.RiskEventRecord) bool {
+			return event.Restricting() && event.Rule == string(rule)
+		}) {
+			continue
+		}
+		if rule.Margin() {
+			below = append(below, rule.Label())
+		} else {
+			reached = append(reached, rule.Label())
 		}
 	}
-	if len(labels) == 0 {
+	var parts []string
+	for _, group := range []struct {
+		labels []string
+		breach string
+	}{{reached, "达到上限"}, {below, "低于阈值"}} {
+		if len(group.labels) > 0 {
+			parts = append(parts, strings.Join(group.labels, "、")+group.breach)
+		}
+	}
+	if len(parts) == 0 {
 		return ""
 	}
-	return strings.Join(labels, "、") + "达到上限，限制开仓"
+	return strings.Join(parts, "，") + "，限制开仓"
 }

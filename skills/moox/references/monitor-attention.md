@@ -120,7 +120,7 @@
 | --- | :---: | --- | --- |
 | `balance_sync_failing` | critical | 执行账户余额同步连续失败 3 次、超 15 分钟未成功或余额差异超阈值（默认 5%）。 | `trade account show` 查错误，`logs query --component trade --important` 看同步失败原因，修复网络/密钥后 `trade account sync`。 |
 | `target_rejected` | critical | 策略发来的目标被 Trade 拒绝（市场不支持、标的不在允许范围、换算失败、控制模式冲突等）。 | `logs query --component trade --keyword "target" --since 1h` 与 `trade logical show` 核对成员市场、标的范围与控制模式。 |
-| `auto_paused` | critical | 组合账户被系统自动暂停（外部订单/成交、逐仓持仓、保证金率风控、复查阻断项等；亏损风控触发的暂停只报 `risk_limit_breached`）。 | `trade logical show` 查暂停原因；排除根因并经用户确认安全后由 `trade logical resume --yes` 恢复。 |
+| `auto_paused` | critical | 组合账户被系统自动暂停（外部订单/成交、逐仓持仓、保证金率风控、复查阻断项等；其余风控触发的暂停只报 `risk_limit_breached`）。 | `trade logical show` 查暂停原因；排除根因并经用户确认安全后由 `trade logical resume --yes` 恢复。 |
 | `target_blocked` | warning | 组合目标持续阻塞超过 1 根 K 线（资金不足、拒单、可卖量不足等）。 | `trade logical target` 看 `blocked_targets` 逐标的阻塞原因（注意 `deferred` 顺延不算阻塞）。 |
 | `account_not_ready` | critical | 执行账户持续未就绪超过 2 分钟（私有流断开、待余额确认、会话启动失败等）。 | `trade account show` 看就绪原因，排查日志与交易所连通性，必要时 `trade account sync`。 |
 | `target_expired` | warning | 连续 3 个目标过期时仍存在未收敛差额。 | 结合 `trade logical target`、`trade order list` 检查滑点、限流、单笔上限或流动性不足原因。 |
@@ -128,7 +128,7 @@
 | `rate_limited` | warning | 触发交易所接口限流（429/418/-1003/OKX 50011），下单或请求被本地暂缓。 | 查 `logs query --component trade --keyword "rate"`，减少高频无必要手动查询或调大 `batch_interval_seconds`。 |
 | `turnover_high` | warning | 1 小时目标单成交额超过目标变化所需成交额的 1.5 倍加权益 5%。 | 查 `trade fills` 与策略结果，排查策略目标频繁抖动或参数异常。 |
 | `unknown_results` | critical | 1 分钟内提交结果未知（`SUBMIT_UNKNOWN`）订单超过 5 笔。 | 排查交易机到交易所网络稳定性，`trade order list --space-id <空间> --only-open` 跟踪查单认领进度。 |
-| `margin_ratio_low` | critical | 币安/OKX 生产实盘永续账户保证金率跌破阈值，风控已暂停组合并发起 `REDUCE` 减仓。 | `trade logical show --space-id <空间>` 与 `trade actions --space-id <空间> --logical-account-id <组合ID> --action-type REDUCE` 查看减仓状态；向用户汇报并待用户确认安全后再 `trade logical resume --yes`。 |
+| `margin_ratio_low` | critical | 币安/OKX 生产实盘永续账户保证金率跌破阈值且保证金规则动作是 `PAUSE_REDUCE`：风控已限制开仓、暂停组合并发起 `REDUCE` 减仓。 | `trade logical show --space-id <空间>` 与 `trade actions --space-id <空间> --logical-account-id <组合ID> --action-type REDUCE` 查看减仓状态，`trade risk events --space-id <空间> --active-only` 取记录 ID；向用户汇报并待用户确认安全后再 `trade logical resume --risk-event-ids <全部 ID> --yes`。 |
 | `inspection_blocked` | critical | 实盘账户每小时密钥复查发现阻断项（提现权限、双向持仓、时钟超 3s 等），已暂停所在组合。 | `trade account show` 看 `inspection` 阻断项，按提示在交易所/密钥管理修复后跑 `trade account reinspect --yes`。 |
 | `inspection_failing` | warning | 实盘账户每小时密钥复查连续 6 次因网络/限流/5xx 未检测成功。 | 排查交易机网络与交易所状态，恢复后可手动 `trade account reinspect --yes` 复核。 |
 | `transfer_shortfall` | warning | 币安普通账户合约钱包可划转 USDT 不足，现货买单被按比例缩小或阻塞。 | `trade logical target` 看缺口；提示用户检查合约保证金占用或补充资金。 |
@@ -143,8 +143,8 @@
 | `delist_detected` | warning | Trade 收到新的下架通知且有组合持有或无法判断是否持有（约 3 分钟通知型告警）。 | `trade delist list --active-only` 查看规划的 T−24h / T−2h 清仓轮次，必要时提前人工介入。 |
 | `delist_failed` | critical | 下架清仓失败/部分完成、超 30 分钟未发起、下架事件消费者停摆超 3 分钟、或下架后核对仍有残留。 | `trade delist list` 与 `trade action` 查清仓动作；消费者停摆查 `logs query --component trade --keyword "delist"` 与 EventBus；核对失败将残留标的汇报用户处置。 |
 | `rebalance_failed` | critical | 某组合的目标收敛过程本身出错（取价、下单、落库报错），下一次成功收敛或 1 小时无新失败后消除。 | `trade logical target` 与 `logs query --component trade --important` 定位报错根因。 |
-| `risk_limit_breached` | critical | 组合有未解除的亏损风控触发记录（当日亏损比例、当日亏损金额或最大回撤达到上限，含只告警）。 | `trade risk status --space-id <空间>` 看读数、限制开仓与清仓进度，`trade risk events --space-id <空间> --active-only` 取记录 ID；向用户汇报亏损事实，由用户决定：策略组合确认后 `trade logical resume --risk-event-ids <全部 ID> --yes`，自主下单组合或只告警记录用 `trade risk release --event-ids <ID> --note <原因> --yes`。“清仓未完成”要到交易所核对剩余持仓。 |
-| `risk_unreadable` | critical | 开着风控规则的组合超过 10 分钟没有新的权益数据（股票只在交易时段内），或风控设置读不出来：这期间不判断亏损。 | `trade logical show` 与 `trade account show` 看同步与就绪原因，排查 `logs query --component trade --important`；设置读不出来只会在库里的内容被手工改坏时出现，这时 `trade risk settings` 读写都会报错：先清掉这一级（空间默认传空规则；组合单独设置再带上 `logical_account_id`），`gateway call trpc.moox.trade.TradeConsoleService UpdateRiskSettings --space-id <空间> --data '{"rules":[]}' --yes`，再重新设置。 |
+| `risk_limit_breached` | critical | 组合有未解除的风控触发记录（当日亏损比例、当日亏损金额、最大回撤达到上限，或保证金率低于阈值，含只告警；已由 `margin_ratio_low` 上报的减仓记录不重复列）。 | `trade risk status --space-id <空间>` 看读数、限制开仓与清仓进度，`trade risk events --space-id <空间> --active-only` 取记录 ID；向用户汇报事实，由用户决定：策略组合确认后 `trade logical resume --risk-event-ids <全部 ID> --yes`，自主下单组合或只告警记录用 `trade risk release --event-ids <ID> --note <原因> --yes`。“清仓未完成”要到交易所核对剩余持仓。 |
+| `risk_unreadable` | critical | 开着亏损规则的组合超过 10 分钟没有新的权益数据（股票只在交易时段内），或风控设置读不出来：这期间不判断亏损（保证金规则按内置默认照常保护），读不出上限时开仓、目标换算和下单报错。 | `trade logical show` 与 `trade account show` 看同步与就绪原因，排查 `logs query --component trade --important`；设置读不出来只会在库里的内容被手工改坏时出现，这时 `trade risk settings` 读写都会报错：先清掉这一级的规则和上限（空间默认传空规则；组合单独设置再带上 `logical_account_id`），`gateway call trpc.moox.trade.TradeConsoleService UpdateRiskSettings --space-id <空间> --data '{"rules":[]}' --yes`，再重新设置。 |
 
 ---
 

@@ -39,7 +39,9 @@
               <template v-if="record.setting.enabled">
                 <span class="tx-num">{{ fmtRiskLimit(record.name, record.setting.limit, asset) }}</span>
                 <div class="tx-muted sub">
-                  {{ riskActionLabels[record.setting.action || ""] }}{{ record.setting.overridden ? " · 单独设置" : "" }}
+                  {{ riskActionLabels[record.setting.action || ""]
+                  }}{{ record.setting.reduce_ratio ? ` ${shiftDecimal(record.setting.reduce_ratio, 2)}%` : ""
+                  }}{{ record.setting.overridden ? " · 单独设置" : "" }}
                 </div>
               </template>
               <span v-else class="tx-muted">{{ record.setting.overridden ? "单独关闭" : "未开启" }}</span>
@@ -47,7 +49,15 @@
           </a-table-column>
           <a-table-column title="计算依据">
             <template #cell="{ record }">
-              <template v-if="record.current">
+              <template v-if="isMarginRule(record.name)">
+                <span v-if="status && marginBasisText(status, record.current)" class="tx-muted sub">{{
+                  marginBasisText(status, record.current)
+                }}</span>
+                <div v-else class="tx-muted sub">
+                  账户快照读数最低的账户（<TimeText :value="record.point_time" :zone="displayZone" precision="minute" />）
+                </div>
+              </template>
+              <template v-else-if="record.current">
                 <div class="sub tx-num">
                   {{ record.name === "drawdown" ? "最高点" : "起点" }} {{ fmtMoney(record.base_equity) }}（<TimeText
                     :value="record.base_time"
@@ -67,8 +77,13 @@
     </SectionBlock>
 
     <SectionBlock title="风控设置">
-      <template #sub>三条规则各自选择跟随空间默认或单独设置</template>
-      <RiskSettingsPanel :logical-account-id="logical.logical_account_id" :asset="asset" @saved="onSaved" />
+      <template #sub>规则和下单前上限分别选择跟随空间默认或单独设置</template>
+      <RiskSettingsPanel
+        :logical-account-id="logical.logical_account_id"
+        :asset="asset"
+        :stock-only="isStockLogical(logical)"
+        @saved="onSaved"
+      />
     </SectionBlock>
 
     <SectionBlock title="触发记录" flush>
@@ -105,7 +120,16 @@ import { fmtMoney, fmtSigned } from "../shared/format";
 import SectionBlock from "../shared/section-block.vue";
 import RiskEventsTable from "../../risk/risk-events-table.vue";
 import RiskSettingsPanel from "../../risk/risk-settings-panel.vue";
-import { fmtRiskLimit, fmtRiskValue, riskActionLabels, riskRuleLabels } from "../../risk/risk-model";
+import {
+  fmtRiskLimit,
+  fmtRiskValue,
+  isMarginRule,
+  marginBasisText,
+  riskActionLabels,
+  riskRuleLabels,
+  shiftDecimal
+} from "../../risk/risk-model";
+import { isStockLogical } from "../shared/markets";
 import { detailContextKey } from "./context";
 
 const PAGE_SIZE = 20;

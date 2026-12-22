@@ -13,11 +13,10 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/marginmonitor"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/risk/margin"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
-	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -683,8 +682,7 @@ func logMarginReading(ctx context.Context, harness *liveHarness, exchangeName ex
 	if err != nil {
 		return err
 	}
-	settings, _, _ := fundsettings.ParseLenient("")
-	reading, ok := marginmonitor.Evaluate(account, positions, settings)
+	reading, ok := margin.Read(account, positions)
 	if !ok {
 		if requireReading {
 			return fmt.Errorf(
@@ -700,7 +698,7 @@ func logMarginReading(ctx context.Context, harness *liveHarness, exchangeName ex
 		return fmt.Errorf("%s expected positive margin ratio reading, got %s", exchangeName, reading.Value)
 	}
 	fmt.Printf("%s PASS margin_reading unified=%t value=%s from_exchange=%t computed=%s equity=%s maintenance_margin=%s\n",
-		exchangeName, reading.Unified, reading.Value, reading.FromUniMMR, reading.Computed,
+		exchangeName, reading.Rule.Unified(), reading.Value, reading.FromUniMMR, reading.Computed,
 		account.Snapshot.ExchangeEquity, account.Snapshot.MaintenanceMargin)
 	return nil
 }

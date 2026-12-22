@@ -318,7 +318,7 @@ func TestPortfolioMarginAccountSnapshotUsesOfficialSamples(t *testing.T) {
 	require.NotContains(t, byWallet, exchange.WalletUnified, "UM 钱包余额为 0 时不记条目")
 	require.Equal(t, "-7.5", snapshot.UnrealizedPnL.String(), "未实现盈亏取持仓接口，不取余额行里的 umUnrealizedPNL")
 	require.Equal(t, "73.47428058", snapshot.ExchangeEquity.String())
-	// 保证金率监控的统一账户读数：总权益 accountEquity、维持保证金 accountMaintMargin（官方 papi account 样例）。
+	// 保证金率风控的统一账户读数：总权益 accountEquity、维持保证金 accountMaintMargin（官方 papi account 样例）。
 	require.Equal(t, "23.72469206", snapshot.MaintenanceMargin.String())
 	require.True(t, snapshot.Present.MaintenanceMargin && snapshot.Present.Equity)
 	// 交易所给的 uniMMR（官方样例 5167.92171923）一并进快照，监控直接用它。

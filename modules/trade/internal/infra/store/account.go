@@ -249,7 +249,7 @@ func (r TradingAccountRecord) FundMaintenanceApplies() bool {
 		r.Environment == string(exchange.AccountEnvironmentProduction)
 }
 
-// MarginMonitorScope 报告保证金率监控会不会看这个账户：生产环境、已启用、开通了永续的实盘账户。
+// MarginMonitorScope 报告保证金率风控会不会看这个账户：生产环境、已启用、开通了永续的实盘账户。
 // 测试网和模拟盘不监控。
 func (r TradingAccountRecord) MarginMonitorScope() bool {
 	return r.ExecutionMode == string(exchange.ExecutionModeLive) &&
@@ -258,7 +258,7 @@ func (r TradingAccountRecord) MarginMonitorScope() bool {
 		r.SupportsMarket(string(exchange.MarketTypeSwap))
 }
 
-// MarginMonitored 报告保证金率监控对这个账户是否生效（不管是否就绪：没就绪的账户这一轮不判断，
+// MarginMonitored 报告保证金率风控对这个账户是否生效（不管是否就绪：没就绪的账户这一轮不判断，
 // 但快照太久没更新的告警照发）：在监控范围内，且账户类型已检测出是币安普通账户、币安统一账户或 OKX 统一账户。
 func (r TradingAccountRecord) MarginMonitored() bool {
 	if !r.MarginMonitorScope() {

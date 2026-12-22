@@ -50,8 +50,6 @@ func orderSettingsFromPB(value *tradepb.OrderSettings) ordersettings.Document {
 		RebalanceThresholdRatio: value.GetRebalanceThresholdRatio(),
 		MinNotionalSpot:         value.GetMinNotionalSpot(),
 		MinNotionalSwap:         value.GetMinNotionalSwap(),
-		HourlyCapSpot:           value.GetHourlyCapSpot(),
-		HourlyCapSwap:           value.GetHourlyCapSwap(),
 		MaxChildNotional:        value.GetMaxChildNotional(),
 		RandomizeSplit:          value.GetRandomizeSplit(),
 		BatchIntervalSeconds:    int(value.GetBatchIntervalSeconds()),
@@ -77,8 +75,6 @@ func orderSettingsToPB(stored string) (*tradepb.OrderSettings, string) {
 		RebalanceThresholdRatio: value.RebalanceThresholdRatio,
 		MinNotionalSpot:         value.MinNotionalSpot,
 		MinNotionalSwap:         value.MinNotionalSwap,
-		HourlyCapSpot:           value.HourlyCapSpot,
-		HourlyCapSwap:           value.HourlyCapSwap,
 		MaxChildNotional:        value.MaxChildNotional,
 		RandomizeSplit:          value.RandomizeSplit,
 		BatchIntervalSeconds:    int32(value.BatchIntervalSeconds),
@@ -101,10 +97,6 @@ func fundSettingsFromPB(value *tradepb.FundSettings) fundsettings.Document {
 		StablecoinMargin:        value.GetStablecoinMargin(),
 		MarginCoins:             value.GetMarginCoins(),
 		ArbitrageBaseAssets:     value.GetArbitrageBaseAssets(),
-		MarginRatioThreshold:    value.GetMarginRatioThreshold(),
-		UnifiedMMRThreshold:     value.GetUnifiedMmrThreshold(),
-		MarginReduceRatio:       value.GetMarginReduceRatio(),
-		MarginMonitorDisabled:   value.GetMarginMonitorDisabled(),
 	}
 }
 
@@ -131,9 +123,5 @@ func fundSettingsToPB(stored string) (*tradepb.FundSettings, string) {
 		StablecoinMargin:        value.StablecoinMargin,
 		MarginCoins:             value.MarginCoins,
 		ArbitrageBaseAssets:     value.ArbitrageBaseAssets,
-		MarginRatioThreshold:    value.MarginRatioThreshold,
-		UnifiedMmrThreshold:     value.UnifiedMMRThreshold,
-		MarginReduceRatio:       value.MarginReduceRatio,
-		MarginMonitorDisabled:   value.MarginMonitorDisabled,
 	}, message
 }

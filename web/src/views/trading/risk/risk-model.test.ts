@@ -3,14 +3,18 @@ import { AccountEnvironment, ControlMode, type RiskEvent, type RiskStatus } from
 import {
   draftsOf,
   immediateTriggers,
+  marginBasisText,
+  marginProtectionLoss,
   needsTransferWarning,
   primaryRestriction,
+  releaseHint,
   riskEventState,
   riskEventSummary,
   rulesOfDrafts,
   shiftDecimal,
   withSuggestion
 } from "./risk-model";
+import { limitDraftOf, limitsOfDraft } from "./limit-model";
 
 function status(patch: Partial<RiskStatus> = {}): RiskStatus {
   return {
@@ -116,5 +120,98 @@ describe("risk-model", () => {
     expect(primaryRestriction(pair)?.event_id).toBe("running");
     const failed = [event("done", "PAUSE_FLATTEN", "COMPLETED"), event("partial", "PAUSE_FLATTEN", "PARTIAL")];
     expect(primaryRestriction([...failed, event("waiting", "PAUSE_FLATTEN", "")])?.event_id).toBe("partial");
+  });
+
+  it("handles margin rules: suggestions, reduce ratio and ranges", () => {
+    const drafts = draftsOf([
+      { rule: "margin_ratio", enabled: true, limit: "0.5", action: "PAUSE_REDUCE", reduce_ratio: "0.1" },
+      { rule: "unified_mmr", enabled: false }
+    ]);
+    const margin = drafts.find(draft => draft.rule === "margin_ratio")!;
+    expect(margin).toMatchObject({ follow: false, enabled: true, limit: "0.5", action: "PAUSE_REDUCE", reduceRatio: "10" });
+    // 空间默认：写了的保证金规则（包括关掉的）原样写回，不能悄悄回到内置默认
+    expect(rulesOfDrafts(drafts, false).rules).toEqual([
+      { rule: "margin_ratio", enabled: true, limit: "0.5", action: "PAUSE_REDUCE", reduce_ratio: "0.1" },
+      { rule: "unified_mmr", enabled: false }
+    ]);
+    expect(withSuggestion({ ...draftsOf([])[4], enabled: true })).toMatchObject({ limit: "1.5", action: "PAUSE_REDUCE" });
+    // 改成只告警后减仓比例不再提交
+    margin.action = "ALERT";
+    expect(rulesOfDrafts(drafts, false).rules[0]).toEqual({ rule: "margin_ratio", enabled: true, limit: "0.5", action: "ALERT" });
+    margin.action = "PAUSE_REDUCE";
+    margin.reduceRatio = "100";
+    expect(rulesOfDrafts(drafts, false).error).toContain("减仓比例");
+    margin.reduceRatio = "";
+    margin.limit = "11";
+    expect(rulesOfDrafts(drafts, false).error).toContain("不超过 10");
+    margin.limit = "0.5";
+    const mmr = drafts.find(draft => draft.rule === "unified_mmr")!;
+    Object.assign(mmr, { enabled: true, limit: "1", action: "PAUSE" });
+    expect(rulesOfDrafts(drafts, false).error).toContain("大于 1");
+  });
+
+  it("warns when margin protection is switched off and judges margin triggers by direction", () => {
+    const protectedStatus = status({
+      margin_applicable: true,
+      rules: [
+        { setting: { rule: "margin_ratio", enabled: true, limit: "0.5", action: "PAUSE_REDUCE" }, current: "0.6" },
+        { setting: { rule: "unified_mmr", enabled: true, limit: "1.5", action: "PAUSE_REDUCE" } }
+      ]
+    });
+    const off = [{ rule: "margin_ratio", enabled: false }];
+    expect(marginProtectionLoss([protectedStatus], off, [])).toEqual(["组合甲"]);
+    expect(marginProtectionLoss([{ ...protectedStatus, margin_applicable: false }], off, [])).toEqual([]);
+    const alert = [{ rule: "margin_ratio", enabled: true, limit: "0.5", action: "ALERT" }];
+    expect(marginProtectionLoss([protectedStatus], alert, [])).toEqual(["组合甲"]);
+    // 保证金率不高于阈值才触发
+    const lower = [{ rule: "margin_ratio", enabled: true, limit: "0.6", action: "PAUSE_REDUCE" }];
+    expect(immediateTriggers([protectedStatus], lower, []).map(item => item.rule)).toEqual(["margin_ratio"]);
+    const higher = [{ rule: "margin_ratio", enabled: true, limit: "0.4", action: "PAUSE_REDUCE" }];
+    expect(immediateTriggers([protectedStatus], higher, [])).toEqual([]);
+    // 保证金规则的清仓不提示出入金
+    const flatten = [{ rule: "margin_ratio", enabled: true, limit: "0.5", action: "PAUSE_FLATTEN" }];
+    expect(needsTransferWarning([protectedStatus], flatten, [])).toBe(false);
+  });
+
+  it("describes margin events and basis", () => {
+    const event: RiskEvent = {
+      event_id: "e2",
+      logical_account_id: "la1",
+      rule: "margin_ratio",
+      action: "PAUSE_REDUCE",
+      limit: "0.5",
+      observed: "0.42345678",
+      triggered_at: "1"
+    };
+    expect(riskEventSummary(event, "USDT")).toBe("保证金率 0.4235（阈值 0.5）");
+    expect(riskEventState(event).text).toBe("已限制开仓，超限时按比例减仓");
+    expect(releaseHint([event])).toBe("保证金率仍超过阈值时一分钟内会再次触发");
+    expect(releaseHint([event, { ...event, rule: "drawdown" }])).toContain("重新计算");
+    const pause = { ...event, event_id: "e3", rule: "drawdown", action: "PAUSE" };
+    expect(primaryRestriction([pause, event])?.event_id).toBe("e2");
+    expect(marginBasisText(status({ environment: AccountEnvironment.PAPER }), undefined)).toBe("模拟盘不判断保证金率");
+    expect(marginBasisText(status(), undefined)).toBe("不在保证金率风控范围内");
+    expect(marginBasisText(status({ margin_applicable: true }), "0.6")).toBe("");
+  });
+
+  it("collects pre-trade limits and rejects values over the hard ceilings", () => {
+    const draft = limitDraftOf({ max_gross_weight: "3", hourly_cap_spot: { "*": "100" } });
+    draft.max_leverage = " 5 ";
+    draft.hourly_cap_swap = [
+      { key: "btc-usdt-swap", value: "1000" },
+      { key: "", value: "" }
+    ];
+    expect(limitsOfDraft(draft).limits).toEqual({
+      max_gross_weight: "3",
+      max_leverage: "5",
+      hourly_cap_spot: { "*": "100" },
+      hourly_cap_swap: { "BTC-USDT-SWAP": "1000" }
+    });
+    expect(limitsOfDraft(limitDraftOf()).limits).toEqual({});
+    draft.max_symbol_weight = "11";
+    expect(limitsOfDraft(draft).error).toContain("不超过 10");
+    draft.max_symbol_weight = "";
+    draft.hourly_cap_swap.push({ key: "BTC-USDT-SWAP", value: "1" });
+    expect(limitsOfDraft(draft).error).toBe("合约每小时上限的标的 BTC-USDT-SWAP 重复");
   });
 });

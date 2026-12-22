@@ -172,8 +172,7 @@ export interface LogicalAccount {
   nav_sparkline?: string[];
   /** 距成立以来历史高点的当前回撤（非负小数，0.12 表示回撤 12%）；只在列表接口里返回 */
   current_drawdown?: string;
-  /** 保证金率监控是否适用于这个组合（只读，由 Trade 按成员判断）；资金设置据此显示监控区块 */
-  margin_monitor_applicable?: boolean;
+  /** 保证金率风控是否适用于这个组合（只读，由 Trade 按成员判断） */
   /** 只读：风控是否限制开仓（有未解除、动作不是只告警的触发记录）与原因 */
   risk_restricted?: boolean;
   risk_restricted_reason?: string;
@@ -966,34 +965,51 @@ export interface TriggerDigestNowRsp {
   results?: DigestDeliveryTarget[];
 }
 
-// ===== 亏损风控 =====
+// ===== 风控 =====
 
-export type RiskRuleName = "daily_loss_ratio" | "daily_loss_amount" | "drawdown";
+export type RiskRuleName = "daily_loss_ratio" | "daily_loss_amount" | "drawdown" | "margin_ratio" | "unified_mmr";
 
-export type RiskAction = "ALERT" | "PAUSE" | "PAUSE_FLATTEN";
+export type RiskAction = "ALERT" | "PAUSE" | "PAUSE_REDUCE" | "PAUSE_FLATTEN";
 
 export interface RiskRule {
   rule: RiskRuleName | string;
   enabled?: boolean;
-  /** 比例写小数（0.05 即 5%），金额按组合结算币 */
+  /** 亏损比例与回撤写小数（0.05 即 5%），金额按组合结算币；保证金规则是阈值本身 */
   limit?: string;
   action?: RiskAction | "" | string;
   /** 只在生效设置里：取的是组合单独设置 */
   overridden?: boolean;
+  /** 只有 PAUSE_REDUCE 能填：减仓比例小数（0.1 即 10%） */
+  reduce_ratio?: string;
+}
+
+/** 下单前上限：权重与杠杆是权益的倍数，空表示没设置；每小时额度的键是标的 ID 或 *，没有条目表示不限。 */
+export interface RiskLimits {
+  max_symbol_weight?: string;
+  max_gross_weight?: string;
+  max_leverage?: string;
+  hourly_cap_spot?: Record<string, string>;
+  hourly_cap_swap?: Record<string, string>;
 }
 
 export interface RiskSettings {
+  /** 空间默认里写了的规则；没写的用内置默认（亏损规则关闭，保证金规则开启） */
   defaults?: RiskRule[];
   overrides?: RiskRule[];
-  /** 三条规则的最终生效值 */
+  /** 全部规则的最终生效值 */
   effective?: RiskRule[];
+  default_limits?: RiskLimits;
+  override_limits?: RiskLimits;
+  effective_limits?: RiskLimits;
 }
 
 export interface UpdateRiskSettingsReq {
   /** 不传时改空间默认 */
   logical_account_id?: string;
-  /** 本范围的全部规则：没列出的规则在组合上跟随默认、在空间默认里关闭 */
+  /** 本范围的全部规则：没列出的规则在组合上跟随默认、在空间默认里用内置默认 */
   rules: RiskRule[];
+  /** 本范围的全部下单前上限，和规则一样整份替换：不传等于清空 */
+  limits: RiskLimits;
 }
 
 export interface RiskRuleStatus {
@@ -1044,6 +1060,8 @@ export interface RiskStatus {
   settings_error?: string;
   /** 开着规则却读不到数据时的说明 */
   data_error?: string;
+  /** 保证金率风控是否对这个组合生效（实盘、有生产环境的永续账户） */
+  margin_applicable?: boolean;
 }
 
 export interface ListRiskStatusReq {

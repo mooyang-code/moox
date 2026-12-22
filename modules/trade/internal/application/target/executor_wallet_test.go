@@ -234,7 +234,8 @@ func TestWalletHourlyCapUsedUpNeitherTransfersNorCollects(t *testing.T) {
 	f, fake, newExecutor := newWalletIntegration(t)
 	// 现货 510、合约 600：没有顺延保护时现货钱包多出的 509 够归集。
 	fake.Set(func(e *wallettest.Exchange) { e.Spot = "510"; e.Futures = "600" })
-	f.setOrderSettings(t, `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0","hourly_cap_spot":{"BTC-USDT-SPOT":"1000"}}`)
+	f.setOrderSettings(t, legacyOrderSettings)
+	f.setRiskLimits(t, `{"hourly_cap_spot":{"BTC-USDT-SPOT":"1000"}}`)
 	hourStart := time.Now().UTC().Truncate(time.Hour).Add(time.Second).UnixMilli()
 	f.order(t, store.OrderRecord{
 		SpaceID: "space-1", OrderID: "used", TradingAccountID: "account-a", LogicalAccountID: "logical-1", InstanceID: "runner-1",
@@ -263,7 +264,8 @@ func TestWalletHourlyCapUsedUpNeitherTransfersNorCollects(t *testing.T) {
 func TestWalletCollectDoesNotTakeBackFundsForDeferredBuy(t *testing.T) {
 	f, fake, newExecutor := newWalletIntegration(t)
 	fake.Set(func(e *wallettest.Exchange) { e.Futures = "600" })
-	f.setOrderSettings(t, `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0","hourly_cap_spot":{"BTC-USDT-SPOT":"1000"}}`)
+	f.setOrderSettings(t, legacyOrderSettings)
+	f.setRiskLimits(t, `{"hourly_cap_spot":{"BTC-USDT-SPOT":"1000"}}`)
 	ctx := context.Background()
 	executor := newExecutor()
 

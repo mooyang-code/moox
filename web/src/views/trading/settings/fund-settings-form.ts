@@ -16,24 +16,14 @@ export interface FundSettingsModel {
   margin_coins: AssetRow[];
   /** 套利底仓，逗号或空格分隔 */
   arbitrage_base_assets: string;
-  /** 以下三项空表示由 Trade 取默认值 */
-  margin_ratio_threshold: string;
-  unified_mmr_threshold: string;
-  margin_reduce_ratio: string;
-  margin_monitor_disabled: boolean;
 }
 
-/**
- * 哪些项在表单里显示：BNB、小额兑换、稳定币保证金只对币安实盘组合生效，模拟盘和含非币安成员的组合不显示；
- * 保证金率监控是否适用由 Trade 在 LogicalAccount.margin_monitor_applicable 上给出，前端不另判。
- */
+/** 哪些项在表单里显示：BNB、小额兑换、稳定币保证金只对币安实盘组合生效，模拟盘和含非币安成员的组合不显示。 */
 export interface FundFormScope {
   /** 模拟盘组合没有资金维护任务 */
   paper?: boolean;
   /** 含非币安成员：BNB 与稳定币相关项只适用于币安 */
   nonBinance?: boolean;
-  /** LogicalAccount.margin_monitor_applicable：只有明确为 true 时显示保证金率监控 */
-  marginMonitorApplicable?: boolean;
   /** 组合里有币安普通账户（现货、合约两个钱包；统一账户不算）：BNB 保留金额旁要说明补买只到现货钱包 */
   standardAccount?: boolean;
 }
@@ -55,39 +45,6 @@ export function showsLiveOnlyFields(scope: FundFormScope = {}): boolean {
   return !scope.paper && !scope.nonBinance;
 }
 
-/** 保证金率监控是否显示：只看 Trade 给出的适用范围。 */
-export function showsMarginMonitor(scope: FundFormScope = {}): boolean {
-  return scope.marginMonitorApplicable === true;
-}
-
-/** 保证金率监控不显示时给用户的说明；显示时返回空串。模拟盘的整体说明由表单另给，这里也返回空串。 */
-export function marginMonitorHiddenNote(scope: FundFormScope = {}): string {
-  if (showsMarginMonitor(scope) || scope.paper) return "";
-  return "这个组合不在保证金率监控的范围内";
-}
-
-/** 监控区块不显示时，这四项不可编辑也不校验，提交时沿用库里已存的值，不能用默认值把它们悄悄重置。 */
-export function withStoredMarginMonitor(
-  model: FundSettingsModel,
-  stored: FundSettings | undefined,
-  scope: FundFormScope = {}
-): FundSettingsModel {
-  if (showsMarginMonitor(scope)) return model;
-  const saved = fundSettingsToModel(stored);
-  return {
-    ...model,
-    margin_ratio_threshold: saved.margin_ratio_threshold,
-    unified_mmr_threshold: saved.unified_mmr_threshold,
-    margin_reduce_ratio: saved.margin_reduce_ratio,
-    margin_monitor_disabled: saved.margin_monitor_disabled
-  };
-}
-
-/** 这次保存会把保证金率监控从开着改成关闭：生产、测试网组合要先确认；模拟盘不监控，不用确认。 */
-export function turnsOffMarginMonitor(stored: FundSettings | undefined, next: Partial<FundSettings>, paper: boolean): boolean {
-  return !paper && Boolean(next.margin_monitor_disabled) && !stored?.margin_monitor_disabled;
-}
-
 function rows(values?: Record<string, string>): AssetRow[] {
   return Object.entries(values || {})
     .sort(([left], [right]) => left.localeCompare(right))
@@ -105,11 +62,7 @@ export function fundSettingsToModel(settings?: Partial<FundSettings>): FundSetti
     dust_convert_interval_days: value.dust_convert_interval_days ?? 0,
     stablecoin_margin: rows(value.stablecoin_margin),
     margin_coins: rows(value.margin_coins),
-    arbitrage_base_assets: (value.arbitrage_base_assets || []).join(", "),
-    margin_ratio_threshold: value.margin_ratio_threshold ?? "",
-    unified_mmr_threshold: value.unified_mmr_threshold ?? "",
-    margin_reduce_ratio: value.margin_reduce_ratio ?? "",
-    margin_monitor_disabled: Boolean(value.margin_monitor_disabled)
+    arbitrage_base_assets: (value.arbitrage_base_assets || []).join(", ")
   };
 }
 
@@ -145,13 +98,7 @@ function recordOf(list: AssetRow[]): Record<string, string> | undefined {
   return Object.fromEntries(list.map(row => [row.asset.trim().toUpperCase(), row.value.trim()]));
 }
 
-/** 空串不带这个字段，由 Trade 取默认值。 */
-const orUndefined = (value: string): string | undefined => value.trim() || undefined;
-
-/**
- * 币安实盘专属项（BNB、小额兑换、稳定币保证金）不显示时不带（Trade 对缺省项按默认值生效），不带过期的旧值；
- * 保证金率监控四项一律按 model 提交，不显示时调用方先用 withStoredMarginMonitor 换成库里已存的值。
- */
+/** 币安实盘专属项（BNB、小额兑换、稳定币保证金）不显示时不带（Trade 对缺省项按默认值生效），不带过期的旧值。 */
 export function buildFundSettingsRequest(model: FundSettingsModel, scope: FundFormScope = {}): FundSettings {
   const base = parseAssetList(model.arbitrage_base_assets);
   const liveOnly = showsLiveOnlyFields(scope);
@@ -163,10 +110,6 @@ export function buildFundSettingsRequest(model: FundSettingsModel, scope: FundFo
     dust_convert_interval_days: liveOnly ? model.dust_convert_interval_days : 0,
     stablecoin_margin: liveOnly ? recordOf(model.stablecoin_margin) : undefined,
     margin_coins: recordOf(model.margin_coins),
-    arbitrage_base_assets: base.length > 0 ? base : undefined,
-    margin_ratio_threshold: orUndefined(model.margin_ratio_threshold),
-    unified_mmr_threshold: orUndefined(model.unified_mmr_threshold),
-    margin_reduce_ratio: orUndefined(model.margin_reduce_ratio),
-    margin_monitor_disabled: model.margin_monitor_disabled
+    arbitrage_base_assets: base.length > 0 ? base : undefined
   };
 }

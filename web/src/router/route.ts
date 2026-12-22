@@ -157,7 +157,7 @@ export const layoutRoutes = [
       ...tradingAccountRoutes("trading-paper", "/trading/paper", "模拟账户", "paper"),
       ...tradingAccountRoutes("trading-testnet", "/trading/testnet", "测试账户", "testnet"),
       ...tradingAccountRoutes("trading-live", "/trading/live", "实盘账户", "prod"),
-      // 亏损风控：默认设置、各组合当前读数与触发记录。
+      // 风控：默认设置、各组合当前读数与触发记录。
       {
         path: "/trading/risk",
         name: "trading-risk",

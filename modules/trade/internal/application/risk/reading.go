@@ -1,4 +1,5 @@
-// Package risk 是 Trade 的亏损风控：按分钟权益点计算当日亏损与回撤，触发后限制开仓、暂停或清仓。
+// Package risk 是 Trade 的风控：当日亏损与回撤按分钟权益点计算，保证金率按账户快照判断（读数、减仓与归集在
+// margin 子包）；超限后告警，或限制开仓并暂停、减仓、清仓。
 package risk
 
 import (

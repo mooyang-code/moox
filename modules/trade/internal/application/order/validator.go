@@ -8,6 +8,7 @@ import (
 	"time"
 
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -56,6 +57,11 @@ type AccountPositionSource interface {
 	GetPositionForAccount(context.Context, string, string) (exchange.Position, error)
 }
 
+// RiskLimitSource 给出组合生效的下单前上限（风控设置）。
+type RiskLimitSource interface {
+	ResolveRiskLimits(ctx context.Context, spaceID, logicalAccountID string) (risksettings.Limits, error)
+}
+
 type Validation struct {
 	Account           store.TradingAccountRecord
 	Instrument        exchange.Instrument
@@ -79,6 +85,8 @@ type Validator struct {
 	MaxChildNotional shared.Decimal
 	MaxLeverage      shared.Decimal
 	FeeBufferRate    shared.Decimal
+	// RiskLimits 给出组合设置的杠杆上限；为空时只用 MaxLeverage（只在单元测试里）。
+	RiskLimits RiskLimitSource
 	// Quotes 为空时不检查停牌和涨跌停（只在单元测试里）。
 	Quotes QuoteSource
 }
@@ -202,15 +210,14 @@ func (v Validator) validateOptions(ctx context.Context, spaceID string, spec ord
 		if !found || leverage.Cmp(shared.Zero()) <= 0 {
 			return Validation{}, fmt.Errorf("%w：该标的没有配置杠杆", ErrLeverageLimit)
 		}
-		if v.MaxLeverage.Cmp(shared.Zero()) > 0 && leverage.Cmp(v.MaxLeverage) > 0 {
-			return Validation{}, ErrLeverageLimit
-		}
 		result.Leverage = leverage
 		if spec.ReducePositionOnly {
 			if err := v.validateReduceOnly(ctx, spec); err != nil {
 				return Validation{}, err
 			}
 			result.ReduceOnly = true
+		} else if err := v.checkLeverage(ctx, spaceID, spec.Owner.LogicalAccountID, leverage); err != nil {
+			return Validation{}, err
 		}
 	}
 	reservation, err := policy.ComputeReservation(execution.ReservationRequest{
@@ -238,6 +245,24 @@ func (v Validator) validateOptions(ctx context.Context, spaceID string, spec ord
 		return Validation{}, ErrInsufficientFunds
 	}
 	return result, nil
+}
+
+// checkLeverage 拦住账户杠杆超过上限的开仓单：上限取硬上限和组合设置里较小的一个。只减仓单不查。
+func (v Validator) checkLeverage(ctx context.Context, spaceID, logicalAccountID string, leverage shared.Decimal) error {
+	limit := v.MaxLeverage
+	if v.RiskLimits != nil {
+		limits, err := v.RiskLimits.ResolveRiskLimits(ctx, spaceID, logicalAccountID)
+		if err != nil {
+			return err
+		}
+		if limit.IsZero() || limits.Leverage().Cmp(limit) < 0 {
+			limit = limits.Leverage()
+		}
+	}
+	if !limit.IsZero() && leverage.Cmp(limit) > 0 {
+		return fmt.Errorf("%w：账户杠杆 %s 超过上限 %s", ErrLeverageLimit, leverage, limit)
+	}
+	return nil
 }
 
 func (v Validator) validateReduceOnly(ctx context.Context, spec orderdomain.OrderSpec) error {

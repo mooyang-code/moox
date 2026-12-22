@@ -64,7 +64,7 @@ const (
 	// AttentionDelistFailed 是下架处理需要人看：当前轮清仓失败或只平了一部分、30 分钟还没能发起、
 	// 下架事件消费者没有运行、核对失败的记录在结束后 24 小时内。
 	AttentionDelistFailed = "delist_failed"
-	// AttentionRiskLimitBreached 是组合触发了亏损风控上限（含只告警），解除后消除。
+	// AttentionRiskLimitBreached 是组合触发了风控规则（含只告警），解除后消除。
 	AttentionRiskLimitBreached = "risk_limit_breached"
 	// AttentionRiskUnreadable 是开着风控规则的组合超过 10 分钟没有新的权益数据，或风控设置读不出来。
 	AttentionRiskUnreadable = "risk_unreadable"

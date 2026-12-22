@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
@@ -19,7 +20,7 @@ const staleAfter = 10 * time.Minute
 // 部分组合读取失败时返回已得到的结果和错误。
 func (s *Service) Attention(ctx context.Context, now time.Time) (breached, unreadable []string, err error) {
 	if s == nil || s.Store == nil {
-		return nil, nil, errors.New("亏损风控服务未配置")
+		return nil, nil, errors.New("风控服务未配置")
 	}
 	logicals, err := s.Store.ListAllLogicalAccounts(ctx)
 	if err != nil {
@@ -37,11 +38,16 @@ func (s *Service) Attention(ctx context.Context, now time.Time) (breached, unrea
 	var errs []error
 	for _, logical := range logicals {
 		for _, event := range active[logical.SpaceID+"\x00"+logical.LogicalAccountID] {
+			rule := risksettings.Rule(event.Rule)
+			// 策略组合因保证金减仓暂停时，这条记录已经由带减仓状态的 margin_ratio_low 上报。
+			if rule.Margin() && event.Action == string(risksettings.ActionPauseReduce) && logical.Pause().Margin() {
+				continue
+			}
 			status, statusErr := s.eventStatus(ctx, event)
 			if statusErr != nil {
 				errs = append(errs, fmt.Errorf("组合 %s：%w", logical.Name, statusErr))
 			}
-			breached = append(breached, logical.Name+"："+risksettings.Rule(event.Rule).Label()+"达到上限（"+status+"）")
+			breached = append(breached, logical.Name+"："+rule.Label()+rule.Breach()+"（"+status+"）")
 		}
 		problem, readErr := s.unreadable(ctx, logical, now)
 		if readErr != nil {
@@ -62,6 +68,8 @@ func (s *Service) eventStatus(ctx context.Context, event store.RiskEventRecord) 
 			return "只告警，有持仓取不到价，读数可能偏大", nil
 		}
 		return "只告警", nil
+	case event.Action == string(risksettings.ActionPauseReduce):
+		return "已限制开仓，按设置减仓", nil
 	case event.Action != string(risksettings.ActionPauseFlatten):
 		if event.Degraded {
 			return "已限制开仓，没有自动清仓；有持仓取不到价，请人工确认", nil
@@ -83,17 +91,21 @@ func (s *Service) eventStatus(ctx context.Context, event store.RiskEventRecord) 
 	}
 }
 
-// unreadable 返回开着规则的组合读不到数据的原因；没有问题返回空串。没有启用成员、不在交易时段的组合不报。
+// unreadable 返回风控读不到数据的原因；没有问题返回空串。设置读不出来总是上报；权益数据只对开着亏损规则的组合看
+// （保证金规则按账户快照判断，快照过期另有日志告警），没有启用成员、不在交易时段的组合不报。
 func (s *Service) unreadable(ctx context.Context, logical store.LogicalAccountRecord, now time.Time) (string, error) {
-	settings, err := s.effectiveSettings(ctx, logical)
+	rows, err := readRows(func(id string) (store.RiskSettingsRecord, bool, error) {
+		return s.Store.GetRiskSettings(ctx, logical.SpaceID, id)
+	}, logical.LogicalAccountID)
 	if err != nil {
 		// 读库出错与内容读不出来分开：前者下一轮重试，后者要人改设置。
-		if errors.Is(err, ErrSettingsUnreadable) {
-			return "风控设置读不出来", nil
-		}
 		return "", err
 	}
-	if len(risksettings.Enabled(settings.effective)) == 0 {
+	effective, rulesErr := rows.merge()
+	if _, limitsErr := rows.limits(); rulesErr != nil || limitsErr != nil {
+		return "风控设置读不出来", nil
+	}
+	if !slices.ContainsFunc(risksettings.Enabled(effective), func(item risksettings.Effective) bool { return !item.Rule.Margin() }) {
 		return "", nil
 	}
 	accounts, err := s.enabledAccounts(ctx, logical)

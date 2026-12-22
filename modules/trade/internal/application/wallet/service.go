@@ -765,7 +765,7 @@ func (s *Service) Collect(ctx context.Context, spaceID string, targetRecord stor
 	return s.collect(ctx, spaceID, targetRecord, "", accounts)
 }
 
-// CollectForRisk 是风控（保证金率监控）触发后的归集：没有目标，TargetID 为空串，一次风控事件由幂等键标识
+// CollectForRisk 是保证金率风控触发后的归集：没有目标，TargetID 为空串，一次风控事件由幂等键标识
 // （风控减仓的动作号 margin-<组合>-<时间>）。同一个幂等键最多归集一次（按引用号查全部记录，不限时间），未结的记录对账到完成；
 // 不同幂等键是不同的风控事件，各自归集，不会被上一次的记录当成“已经做过”。每一轮都会调用，实现幂等。
 //
