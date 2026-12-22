@@ -1048,6 +1048,16 @@ components:
           - name: ListRiskEvents
             read_only: true
           - name: ReleaseRiskEvents
+          # 全部组合风控：同一空间、同一环境的组合合计。
+          - name: GetTotalRiskSettings
+            read_only: true
+          - name: UpdateTotalRiskSettings
+          - name: ListTotalRiskStatus
+            read_only: true
+            timeout_ms: 10000
+          - name: ListTotalRiskEvents
+            read_only: true
+          - name: ReleaseTotalRiskEvents
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
           # 读状态只回报内存里的快照，用默认超时。
           - name: GetLifecycle

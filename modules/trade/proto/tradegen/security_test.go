@@ -34,6 +34,7 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"ListDigestSchedules", "UpsertDigestSchedule", "DeleteDigestSchedule", "TriggerDigestNow",
 			"GetLifecycle", "ControlLifecycle",
 			"GetRiskSettings", "UpdateRiskSettings", "ListRiskStatus", "ListRiskEvents", "ReleaseRiskEvents",
+			"GetTotalRiskSettings", "UpdateTotalRiskSettings", "ListTotalRiskStatus", "ListTotalRiskEvents", "ReleaseTotalRiskEvents",
 		},
 	}
 	services := File_trade_service_proto.Services()

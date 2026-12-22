@@ -64,6 +64,65 @@ func mergeRiskSettings(ctx context.Context, inv rpcInvocation, request map[strin
 	return nil
 }
 
+// totalRiskEnvironments 是全部组合风控命令的环境取值说明。
+const totalRiskEnvironments = "ACCOUNT_ENVIRONMENT_PAPER、ACCOUNT_ENVIRONMENT_TESTNET 或 ACCOUNT_ENVIRONMENT_PRODUCTION"
+
+// mergeTotalRiskSettings 只改给出的全部组合规则：取回本空间该环境现有设置，规则按规则名整条替换。
+// 接口本身整份替换，不合并会清掉没给的规则。
+func mergeTotalRiskSettings(ctx context.Context, inv rpcInvocation, request map[string]any) error {
+	var rules []any
+	if raw, present := request["rules"]; present {
+		list, ok := raw.([]any)
+		if !ok {
+			return fmt.Errorf("--rules 要写成 JSON 数组")
+		}
+		rules = list
+	}
+	if len(rules) == 0 {
+		return fmt.Errorf("请用 --rules 给出要改的规则")
+	}
+	settings, err := fetchObject(ctx, inv, "GetTotalRiskSettings", map[string]any{"environment": request["environment"]}, "settings")
+	if err != nil {
+		return fmt.Errorf("取回现有全部组合风控设置失败：%w", err)
+	}
+	merged, err := mergeTotalRiskRules(settings, rules)
+	if err != nil {
+		return err
+	}
+	request["rules"] = merged
+	return nil
+}
+
+// mergeTotalRiskRules 按规则名替换现有设置里的规则；返回顺序与服务端一致。
+func mergeTotalRiskRules(settings map[string]any, given []any) ([]any, error) {
+	var order []string
+	current := map[string]map[string]any{}
+	existing, _ := settings["rules"].([]any)
+	for _, item := range existing {
+		object, _ := item.(map[string]any)
+		name, _ := object["rule"].(string)
+		delete(object, "overridden")
+		order = append(order, name)
+		current[name] = object
+	}
+	for _, item := range given {
+		object, _ := item.(map[string]any)
+		name, _ := object["rule"].(string)
+		if !slices.Contains(order, name) {
+			return nil, fmt.Errorf("不认识的规则 %q，可用：%s", name, strings.Join(order, "、"))
+		}
+		if _, follow := object["follow_default"]; follow {
+			return nil, fmt.Errorf("全部组合没有默认设置，关掉一条规则写 \"enabled\":false")
+		}
+		current[name] = object
+	}
+	merged := make([]any, 0, len(order))
+	for _, name := range order {
+		merged = append(merged, current[name])
+	}
+	return merged, nil
+}
+
 // mergeRiskLimits 把给出的上限字段合进本范围现有的上限；空串、空对象表示删掉这个字段。
 func mergeRiskLimits(settings map[string]any, scope string, given map[string]any) map[string]any {
 	key := "default_limits"
@@ -123,11 +182,18 @@ func mergeRiskRules(settings map[string]any, scope string, given []any) ([]any, 
 		if !slices.Contains(order, name) {
 			return nil, fmt.Errorf("不认识的规则 %q，可用：%s", name, strings.Join(order, "、"))
 		}
-		if follow, _ := object["follow_default"].(bool); follow {
-			delete(current, name)
-			continue
+		if raw, exists := object["follow_default"]; exists {
+			// 写成字符串或数字时不能当成 false：那会把这条规则保存成单独关闭。
+			follow, ok := raw.(bool)
+			if !ok {
+				return nil, fmt.Errorf("规则 %s 的 follow_default 只能是 true 或 false", name)
+			}
+			if follow {
+				delete(current, name)
+				continue
+			}
+			delete(object, "follow_default")
 		}
-		delete(object, "follow_default")
 		current[name] = object
 	}
 	merged := make([]any, 0, len(current))
@@ -243,6 +309,11 @@ func init() {
 				jsonFlag("hourly-cap-swap", "limits.hourly_cap_swap", `永续单标的每小时下单金额上限 JSON 映射（键为 "*" 或 -SWAP 标的），如 '{"*":"50000"}'；传 {} 删掉`)}},
 		rpcSpec{Path: []string{"trade", "risk", "release"}, Destructive: true, Short: "解除风控触发记录：自主下单组合解除开仓限制，只告警记录表示已知晓；策略组合恢复自动执行用 trade logical resume（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "ReleaseRiskEvents",
 			Flags: []rpcFlag{logicalID, {Name: "event-ids", Field: "event_ids", Kind: rpcStrings, Required: true, Usage: "要解除的记录 ID，逗号分隔或可重复"}, reqFlag("note", "note", "解除原因（记进触发记录）")}},
+		rpcSpec{Path: []string{"trade", "risk", "total", "settings", "set"}, Destructive: true, Merge: mergeTotalRiskSettings, Short: "修改本空间一个环境全部组合的风控设置：只改给出的规则（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "UpdateTotalRiskSettings",
+			Flags: []rpcFlag{reqFlag("environment", "environment", "账户环境（"+totalRiskEnvironments+"）"),
+				jsonFlag("rules", "rules", `规则 JSON 数组，每条整条替换，如 '[{"rule":"daily_loss_amount","enabled":true,"limit":"1000","action":"PAUSE"}]'；只支持 daily_loss_ratio、daily_loss_amount（金额按空间的计价币：crypto 为 USDT，stockcn 为 CNY，stockhk 为 HKD，stockus 为 USD），动作有 ALERT、PAUSE、PAUSE_FLATTEN；关掉一条写 {"rule":"daily_loss_ratio","enabled":false}`)}},
+		rpcSpec{Path: []string{"trade", "risk", "total", "release"}, Destructive: true, Short: "解除本空间全部组合的风控记录，之后用 trade logical resume 分别恢复策略组合（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "ReleaseTotalRiskEvents",
+			Flags: []rpcFlag{reqFlag("environment", "environment", "账户环境（"+totalRiskEnvironments+"）"), {Name: "event-ids", Field: "event_ids", Kind: rpcStrings, Required: true, Usage: "要解除的记录 ID，逗号分隔或可重复"}, reqFlag("note", "note", "解除原因（记进触发记录）")}},
 
 		rpcSpec{Path: []string{"trade", "tag", "create"}, Destructive: true, Short: "新建组合标签（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "CreatePortfolioTag",
 			Flags: []rpcFlag{reqFlag("name", "name", "标签名称"), strFlag("description", "description", "说明"),

@@ -59,6 +59,7 @@
             <a-table-column title="状态" :width="220">
               <template #cell="{ record }">
                 <StatusMark :tone="stateOf(record).tone">{{ stateOf(record).text }}</StatusMark>
+                <div v-if="record.total_restriction" class="tx-muted sub">{{ record.total_restriction }}</div>
                 <div v-if="record.degraded" class="tx-muted sub">有持仓取不到价</div>
                 <div v-if="record.data_error && record.restricted" class="tx-muted sub">数据停更，暂不判断</div>
               </template>
@@ -76,8 +77,10 @@
       </template>
 
       <div v-else-if="tab === 'defaults'" class="defaults">
-        <RiskSettingsPanel @saved="loadStatuses" />
+        <RiskSettingsPanel :stock-only="Boolean(stockCurrency)" :asset="stockCurrency" @saved="loadStatuses" />
       </div>
+
+      <TotalRiskPanel v-else-if="tab === 'total'" />
 
       <template v-else>
         <div class="list-toolbar">
@@ -122,6 +125,7 @@ import InfoTip from "@/components/info-tip/index.vue";
 import TimeText from "@/components/time-text/index.vue";
 import { usePolling } from "@/hooks/usePolling";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import {
   ControlMode,
@@ -137,6 +141,7 @@ import { tradingAccountDetailLink } from "@/router/links";
 import StatusMark from "../accounts/shared/status-mark.vue";
 import RiskEventsTable from "./risk-events-table.vue";
 import RiskSettingsPanel from "./risk-settings-panel.vue";
+import TotalRiskPanel from "./total-risk-panel.vue";
 import {
   fmtRiskLimit,
   fmtRiskValue,
@@ -155,13 +160,18 @@ const PAGE_SIZE = 20;
 const TABS = [
   { key: "accounts", label: "组合" },
   { key: "defaults", label: "默认设置" },
-  { key: "events", label: "触发记录" }
+  { key: "events", label: "触发记录" },
+  { key: "total", label: "全部组合" }
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
 const route = useRoute();
 const router = useRouter();
 const displayZone = useDisplayZone();
+// 股票空间的计价币固定，下单前上限也只有一组每小时额度；与后端一样按空间 ID 判定
+const STOCK_CURRENCIES: Record<string, string> = { stockcn: "CNY", stockhk: "HKD", stockus: "USD" };
+const spaceStore = useSpaceStore();
+const stockCurrency = computed(() => STOCK_CURRENCIES[spaceStore.selectedSpaceId] ?? "");
 const tab = computed<Tab>(() => TABS.find(item => item.key === route.query.tab)?.key ?? "accounts");
 function setTab(key: string) {
   void router.replace({ query: { ...route.query, tab: key === "accounts" ? undefined : key } });
@@ -211,6 +221,7 @@ function stateOf(status: RiskStatus): { text: string; tone: "ok" | "warn" | "bad
   const events = status.active_events || [];
   const restricting = primaryRestriction(events);
   if (restricting) return riskEventState(restricting);
+  if (status.total_restriction) return { text: "全部组合限制开仓", tone: "bad" };
   // 停更时只告警记录不能盖掉它：更严的规则这时已经不判断了
   if (status.data_error) return { text: "数据停更，暂不判断", tone: "bad" };
   if (events.length) return { text: "只告警", tone: "warn" };

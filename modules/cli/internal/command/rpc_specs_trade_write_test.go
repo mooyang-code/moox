@@ -40,4 +40,6 @@ func TestMergeRiskRulesKeepsOtherRules(t *testing.T) {
 
 	_, err = mergeRiskRules(settings, "overrides", []any{map[string]any{"rule": "daily_loss"}})
 	require.ErrorContains(t, err, "不认识的规则")
+	_, err = mergeRiskRules(settings, "overrides", []any{map[string]any{"rule": "drawdown", "follow_default": "true"}})
+	require.ErrorContains(t, err, "只能是 true 或 false")
 }

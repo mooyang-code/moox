@@ -84,6 +84,45 @@ func TestRiskSettingsSetMergesRulesAndLimits(t *testing.T) {
 		"传空串删掉总敞口上限，空映射不带回，其余上限原样保留")
 }
 
+func TestTotalRiskSettingsSetMergesRules(t *testing.T) {
+	gateway := &rpcFakeGateway{responses: map[string]string{
+		"GetTotalRiskSettings": `{"ret_info":{"code":0},"settings":{"environment":"ACCOUNT_ENVIRONMENT_PAPER",
+			"rules":[{"rule":"daily_loss_ratio","enabled":true,"limit":"0.05","action":"PAUSE"},{"rule":"daily_loss_amount"}]}}`,
+		"UpdateTotalRiskSettings": `{"ret_info":{"code":0}}`,
+	}}
+	useRPCGateway(t, gateway)
+	spec := specByPath(t, "trade", "risk", "total", "settings", "set")
+	args := []string{"--space-id", "stockcn", "--environment", "ACCOUNT_ENVIRONMENT_PAPER",
+		"--rules", `[{"rule":"daily_loss_amount","enabled":true,"limit":"1000","action":"PAUSE_FLATTEN"}]`}
+	preview, _, err := runSpecCommand(t, spec, args...)
+	require.NoError(t, err)
+	assert.Equal(t, "UpdateTotalRiskSettings", parsePreview(t, preview)["method"])
+	assert.NotContains(t, gateway.methods, "UpdateTotalRiskSettings", "没加 --yes 只预览")
+
+	_, _, err = runSpecCommand(t, spec, append(args, "--yes")...)
+	require.NoError(t, err)
+	assert.Equal(t, "stockcn", gateway.spaceID, "全部组合按空间")
+	var get map[string]any
+	require.NoError(t, json.Unmarshal(gateway.bodies["GetTotalRiskSettings"], &get))
+	assert.Equal(t, "ACCOUNT_ENVIRONMENT_PAPER", get["environment"])
+	var request struct {
+		Environment string           `json:"environment"`
+		Rules       []map[string]any `json:"rules"`
+	}
+	require.NoError(t, json.Unmarshal(gateway.bodies["UpdateTotalRiskSettings"], &request))
+	assert.Equal(t, "ACCOUNT_ENVIRONMENT_PAPER", request.Environment)
+	assert.Equal(t, []map[string]any{
+		{"rule": "daily_loss_ratio", "enabled": true, "limit": "0.05", "action": "PAUSE"},
+		{"rule": "daily_loss_amount", "enabled": true, "limit": "1000", "action": "PAUSE_FLATTEN"},
+	}, request.Rules, "没给的规则原样带回")
+
+	_, _, err = runSpecCommand(t, spec, "--space-id", "stockcn", "--environment", "ACCOUNT_ENVIRONMENT_PAPER")
+	require.ErrorContains(t, err, "--rules")
+	_, _, err = runSpecCommand(t, spec, "--space-id", "stockcn", "--environment", "ACCOUNT_ENVIRONMENT_PAPER",
+		"--rules", `[{"rule":"drawdown"}]`)
+	require.ErrorContains(t, err, "不认识的规则")
+}
+
 func TestCollectorTaskUpdateKeepsNameAndDescriptionWhenOnlyTogglingEnabled(t *testing.T) {
 	gateway := &rpcFakeGateway{responses: map[string]string{
 		"GetTaskDetail": `{"ret_info":{"code":0},"task":{"space_id":"crypto","task_id":"t1","task_name":"合约 5m","description":"说明","enabled":true,"creator":"x","created_at":"1767225600000","definition_hash":"h"}}`,

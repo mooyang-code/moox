@@ -69,15 +69,24 @@ func (s *Service) Run(ctx context.Context) error {
 		return err
 	}
 	var errs []error
-	for _, step := range []func(context.Context, store.LogicalAccountRecord) error{s.check, s.enforce} {
+	each := func(step func(context.Context, store.LogicalAccountRecord) error) error {
 		for _, logical := range logicals {
 			if err := ctx.Err(); err != nil {
-				return errors.Join(append(errs, err)...)
+				return err
 			}
 			if err := step(ctx, logical); err != nil {
 				errs = append(errs, fmt.Errorf("组合 %s：%w", logical.Name, err))
 			}
 		}
+		return nil
+	}
+	if err := each(s.check); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	// 全部组合在单个组合之后判断，清仓和撤单放在最后一起做。
+	errs = append(errs, s.checkTotals(ctx, logicals))
+	if err := each(s.enforce); err != nil {
+		return errors.Join(append(errs, err)...)
 	}
 	return errors.Join(errs...)
 }
@@ -453,15 +462,36 @@ func (s *Service) enforce(ctx context.Context, logical store.LogicalAccountRecor
 	if err != nil {
 		return err
 	}
+	totals, err := s.Store.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
+		SpaceID: logical.SpaceID, Environment: logical.Environment, ActiveOnly: true,
+	})
+	if err != nil {
+		return err
+	}
 	restricted := false
-	var flattens []store.RiskEventRecord
+	var flattens []riskFlatten
 	for _, event := range active {
 		if !event.Restricting() {
 			continue
 		}
 		restricted = true
 		if event.Action == string(risksettings.ActionPauseFlatten) {
-			flattens = append(flattens, event)
+			flattens = append(flattens, riskFlatten{
+				actionID: flattenActionID(event.EventID), eventID: event.EventID,
+				reason: "风控清仓：" + risksettings.Rule(event.Rule).Label(),
+			})
+		}
+	}
+	for _, event := range totals {
+		if !event.Restricting() {
+			continue
+		}
+		restricted = true
+		if event.Action == string(risksettings.ActionPauseFlatten) {
+			flattens = append(flattens, riskFlatten{
+				actionID: totalFlattenActionID(event.EventID, logical.LogicalAccountID), eventID: event.EventID,
+				reason: "风控清仓：" + totalScope + risksettings.Rule(event.Rule).Label(),
+			})
 		}
 	}
 	if !restricted {
@@ -470,8 +500,8 @@ func (s *Service) enforce(ctx context.Context, logical store.LogicalAccountRecor
 	// 先清仓再撤开仓单：清仓本身会撤掉全部挂单，先唤醒执行器反而会和清仓抢组合锁。
 	now := s.now()
 	var errs []error
-	for _, event := range flattens {
-		errs = append(errs, s.continueFlatten(ctx, logical, event, now))
+	for _, flatten := range flattens {
+		errs = append(errs, s.continueFlatten(ctx, logical, flatten, now))
 	}
 	errs = append(errs, s.cancelOpeningOrders(ctx, logical))
 	return errors.Join(errs...)
@@ -509,11 +539,13 @@ func (s *Service) cancelOpeningOrders(ctx context.Context, logical store.Logical
 // flattenActionID 是触发记录对应的清仓动作号。
 func flattenActionID(eventID string) string { return flattenActionPrefix + eventID }
 
+// riskFlatten 是一条清仓记录要对一个组合做的清仓。
+type riskFlatten struct{ actionID, eventID, reason string }
+
 // continueFlatten 按清仓动作的状态处理一条清仓记录：还没有就发起；部分完成或失败满 1 小时后用同一个动作号再做。
 // 股票休市时先保持限制开仓，开盘后再清。
-func (s *Service) continueFlatten(ctx context.Context, logical store.LogicalAccountRecord, event store.RiskEventRecord, now time.Time) error {
-	actionID := flattenActionID(event.EventID)
-	action, err := s.Store.GetOperatorAction(ctx, logical.SpaceID, actionID)
+func (s *Service) continueFlatten(ctx context.Context, logical store.LogicalAccountRecord, flatten riskFlatten, now time.Time) error {
+	action, err := s.Store.GetOperatorAction(ctx, logical.SpaceID, flatten.actionID)
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 	case err != nil:
@@ -534,6 +566,5 @@ func (s *Service) continueFlatten(ctx context.Context, logical store.LogicalAcco
 	if !canOrder || s.Flatten == nil {
 		return nil
 	}
-	return s.Flatten(ctx, logical.SpaceID, actionID, logical.LogicalAccountID, event.EventID,
-		"风控清仓："+risksettings.Rule(event.Rule).Label())
+	return s.Flatten(ctx, logical.SpaceID, flatten.actionID, logical.LogicalAccountID, flatten.eventID, flatten.reason)
 }

@@ -257,7 +257,23 @@
 - 策略驱动组合：`trade logical resume --space-id crypto --logical-account-id <组合ID> --risk-event-ids <全部未解除记录 ID> --yes`，记录 ID 要与库里完全一致（含只告警）。
 - 自主下单组合解除开仓限制、或对只告警记录表示已知晓：`trade risk release --space-id crypto --logical-account-id <组合ID> --event-ids <记录 ID> --note "<原因>" --yes`。
 
-保证金减仓沿用暂停来源 `MARGIN`：减仓完成、核对保证金安全后用 `trade logical resume`（带记录 ID）恢复，恢复后保证金仍低才会再次触发。限制开仓期间只能平仓（合约只减仓、现货与股票只能卖出）；清仓进行中不能解除。解除后当日亏损和回撤从现在起重新计算。实盘组合开了清仓动作时，出入金前先把动作改为 `ALERT`，到账后按实际时间补录（8.2 节），10 分钟后再改回。
+保证金减仓沿用暂停来源 `MARGIN`：减仓完成、核对保证金安全后用 `trade logical resume`（带记录 ID）恢复，恢复后保证金仍低才会再次触发。限制开仓期间只能平仓（合约只减仓、现货与股票只能卖出）；清仓进行中不能解除。解除后当日亏损和回撤从现在起重新计算。实盘组合开了清仓动作（含全部组合规则的 `PAUSE_FLATTEN`）时，出入金前先把动作改为 `ALERT`，到账后按实际时间补录（8.2 节），10 分钟后再改回。
+
+**全部组合当日总亏损**（`trade risk total`，按空间）：同一空间、同一环境的组合合计，金额按空间交易所的计价币（crypto 为 USDT，stockcn 为 CNY，stockhk 为 HKD，stockus 为 USD），不跨空间、不换算汇率；按别的币种结算的组合不计入合计。只有 `daily_loss_ratio`、`daily_loss_amount` 两条规则，动作 `ALERT`、`PAUSE`、`PAUSE_FLATTEN`，默认关闭，当日起点与单组合规则一致，股票只在交易时段内判断。`settings set` 只改给出的规则（整条替换），关掉一条规则写 `"enabled":false`。
+
+```bash
+# 本空间三个环境的合计读数、计价币、状态、不计入合计与停更的组合
+./bin/moox-cli trade risk total status --space-id crypto
+./bin/moox-cli trade risk total settings show --space-id crypto --environment ACCOUNT_ENVIRONMENT_PRODUCTION
+./bin/moox-cli trade risk total settings set --space-id crypto --environment ACCOUNT_ENVIRONMENT_PRODUCTION \
+  --rules '[{"rule":"daily_loss_amount","enabled":true,"limit":"1000","action":"PAUSE"}]' --yes
+./bin/moox-cli trade risk total events --space-id crypto --environment ACCOUNT_ENVIRONMENT_PRODUCTION --active-only
+# 解除后各策略组合还要分别恢复自动执行
+./bin/moox-cli trade risk total release --space-id crypto --environment ACCOUNT_ENVIRONMENT_PRODUCTION \
+  --event-ids <记录 ID> --note "<原因>" --yes
+```
+
+触发后本空间本环境全部组合限制开仓（策略组合同时暂停），`PAUSE_FLATTEN` 对每个组合清仓；有未解除的限制开仓记录时那里的任何组合都不能恢复。解除同样须先向用户汇报事实、由用户决定。
 
 ---
 

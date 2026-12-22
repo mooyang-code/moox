@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 23,
-    "methods": 308,
-    "read_only_methods": 140,
-    "retryable_methods": 145,
+    "methods": 313,
+    "read_only_methods": 143,
+    "retryable_methods": 148,
     "callers": 20,
     "principals": 1
   },
@@ -1757,6 +1757,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "GetTotalRiskSettings",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 5000
+        },
+        {
           "name": "GetTradingAccount",
           "read_only": true,
           "retryable": true,
@@ -1859,6 +1865,18 @@
           "timeout_ms": 5000
         },
         {
+          "name": "ListTotalRiskEvents",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 5000
+        },
+        {
+          "name": "ListTotalRiskStatus",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 10000
+        },
+        {
           "name": "ListTradableInstruments",
           "read_only": true,
           "retryable": true,
@@ -1896,6 +1914,12 @@
         },
         {
           "name": "ReleaseRiskEvents",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 5000
+        },
+        {
+          "name": "ReleaseTotalRiskEvents",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
@@ -1992,6 +2016,12 @@
         },
         {
           "name": "UpdateRiskSettings",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 5000
+        },
+        {
+          "name": "UpdateTotalRiskSettings",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
@@ -2265,6 +2295,7 @@
       "trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
       "trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail",
       "trpc.moox.trade.TradeConsoleService/GetRiskSettings",
+      "trpc.moox.trade.TradeConsoleService/GetTotalRiskSettings",
       "trpc.moox.trade.TradeConsoleService/GetTradingAccount",
       "trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
       "trpc.moox.trade.TradeConsoleService/ListAccountLedger",
@@ -2282,6 +2313,8 @@
       "trpc.moox.trade.TradeConsoleService/ListRiskEvents",
       "trpc.moox.trade.TradeConsoleService/ListRiskStatus",
       "trpc.moox.trade.TradeConsoleService/ListShadowTargets",
+      "trpc.moox.trade.TradeConsoleService/ListTotalRiskEvents",
+      "trpc.moox.trade.TradeConsoleService/ListTotalRiskStatus",
       "trpc.moox.trade.TradeConsoleService/ListTradableInstruments",
       "trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
@@ -2289,6 +2322,7 @@
       "trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/ReleaseRiskEvents",
+      "trpc.moox.trade.TradeConsoleService/ReleaseTotalRiskEvents",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
       "trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer",
       "trpc.moox.trade.TradeConsoleService/ResumeLogicalAccount",
@@ -2305,6 +2339,7 @@
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountOrderSettings",
       "trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag",
       "trpc.moox.trade.TradeConsoleService/UpdateRiskSettings",
+      "trpc.moox.trade.TradeConsoleService/UpdateTotalRiskSettings",
       "trpc.moox.trade.TradeConsoleService/UpdateTradingAccount",
       "trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule"
     ],
@@ -2579,6 +2614,7 @@
       "trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
       "trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail",
       "trpc.moox.trade.TradeConsoleService/GetRiskSettings",
+      "trpc.moox.trade.TradeConsoleService/GetTotalRiskSettings",
       "trpc.moox.trade.TradeConsoleService/GetTradingAccount",
       "trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
       "trpc.moox.trade.TradeConsoleService/ListAccountLedger",
@@ -2596,6 +2632,8 @@
       "trpc.moox.trade.TradeConsoleService/ListRiskEvents",
       "trpc.moox.trade.TradeConsoleService/ListRiskStatus",
       "trpc.moox.trade.TradeConsoleService/ListShadowTargets",
+      "trpc.moox.trade.TradeConsoleService/ListTotalRiskEvents",
+      "trpc.moox.trade.TradeConsoleService/ListTotalRiskStatus",
       "trpc.moox.trade.TradeConsoleService/ListTradableInstruments",
       "trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
@@ -2603,6 +2641,7 @@
       "trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/ReleaseRiskEvents",
+      "trpc.moox.trade.TradeConsoleService/ReleaseTotalRiskEvents",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
       "trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer",
       "trpc.moox.trade.TradeConsoleService/ResumeLogicalAccount",
@@ -2619,6 +2658,7 @@
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountOrderSettings",
       "trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag",
       "trpc.moox.trade.TradeConsoleService/UpdateRiskSettings",
+      "trpc.moox.trade.TradeConsoleService/UpdateTotalRiskSettings",
       "trpc.moox.trade.TradeConsoleService/UpdateTradingAccount",
       "trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule"
     ],

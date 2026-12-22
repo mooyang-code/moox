@@ -172,7 +172,6 @@ export interface LogicalAccount {
   nav_sparkline?: string[];
   /** 距成立以来历史高点的当前回撤（非负小数，0.12 表示回撤 12%）；只在列表接口里返回 */
   current_drawdown?: string;
-  /** 保证金率风控是否适用于这个组合（只读，由 Trade 按成员判断） */
   /** 只读：风控是否限制开仓（有未解除、动作不是只告警的触发记录）与原因 */
   risk_restricted?: boolean;
   risk_restricted_reason?: string;
@@ -1062,6 +1061,58 @@ export interface RiskStatus {
   data_error?: string;
   /** 保证金率风控是否对这个组合生效（实盘、有生产环境的永续账户） */
   margin_applicable?: boolean;
+  /** 因全部组合风控记录限制开仓时的原因，空表示没有 */
+  total_restriction?: string;
+}
+
+/** 全部组合风控：本空间同一环境下的组合合计，只看当日亏损；金额按空间的计价币。 */
+export interface TotalRiskSettings {
+  environment: AccountEnvironment;
+  /** 固定两条：当日亏损比例、当日亏损金额（空间计价币） */
+  rules?: RiskRule[];
+}
+
+export interface UpdateTotalRiskSettingsReq {
+  environment: AccountEnvironment;
+  /** 整份替换 */
+  rules: RiskRule[];
+}
+
+export interface TotalRiskEvent {
+  environment: AccountEnvironment;
+  /** logical_account_id 为空，金额单位是空间计价币；flatten_status 是各组合清仓进度的汇总 */
+  event: RiskEvent;
+  /** 清仓部分完成或失败的组合名 */
+  flatten_incomplete?: string[];
+}
+
+export interface TotalRiskStatus {
+  environment: AccountEnvironment;
+  restricted?: boolean;
+  /** 合计与上限金额的计价币 */
+  currency?: string;
+  rules?: RiskRuleStatus[];
+  active_events?: TotalRiskEvent[];
+  latest_equity?: string;
+  latest_time?: string;
+  degraded?: boolean;
+  account_count?: number;
+  /** 按别的币种结算、不计入合计的组合 */
+  excluded_accounts?: string[];
+  stale_accounts?: string[];
+  settings_error?: string;
+}
+
+export interface ListTotalRiskEventsReq {
+  environment?: AccountEnvironment;
+  active_only?: boolean;
+  page?: Page;
+}
+
+export interface ReleaseTotalRiskEventsReq {
+  environment: AccountEnvironment;
+  event_ids: string[];
+  note: string;
 }
 
 export interface ListRiskStatusReq {

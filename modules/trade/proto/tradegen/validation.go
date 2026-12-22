@@ -1045,3 +1045,81 @@ func (r *ReleaseRiskEventsReq) Validate() error {
 	}
 	return validateRiskEventIDs(r.EventIds)
 }
+
+// validTotalRiskRules 要和 internal/domain/risksettings 的 TotalRules 一致（rpc 包的测试校对）。
+var validTotalRiskRules = map[string]struct{}{"daily_loss_ratio": {}, "daily_loss_amount": {}}
+
+// requireEnvironment 要求指定模拟盘、测试网或实盘之一。
+func requireEnvironment(value AccountEnvironment) error {
+	if _, ok := AccountEnvironment_name[int32(value)]; !ok || value == AccountEnvironment_ACCOUNT_ENVIRONMENT_UNSPECIFIED {
+		return fmt.Errorf("environment is required")
+	}
+	return nil
+}
+
+func optionalEnvironment(value AccountEnvironment) error {
+	if _, ok := AccountEnvironment_name[int32(value)]; !ok {
+		return fmt.Errorf("environment is invalid")
+	}
+	return nil
+}
+
+func (r *GetTotalRiskSettingsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	return requireEnvironment(r.Environment)
+}
+
+func (r *UpdateTotalRiskSettingsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if err := requireEnvironment(r.Environment); err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(r.Rules))
+	for _, rule := range r.Rules {
+		if _, ok := validTotalRiskRules[rule.GetRule()]; !ok {
+			return fmt.Errorf("全部组合风控规则 %q 不支持", rule.GetRule())
+		}
+		if _, duplicated := seen[rule.GetRule()]; duplicated {
+			return fmt.Errorf("风控规则 %q 重复", rule.GetRule())
+		}
+		seen[rule.GetRule()] = struct{}{}
+	}
+	return nil
+}
+
+func (r *ListTotalRiskStatusReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	return optionalEnvironment(r.Environment)
+}
+
+func (r *ListTotalRiskEventsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if err := optionalEnvironment(r.Environment); err != nil {
+		return err
+	}
+	return validatePage(r.Page)
+}
+
+func (r *ReleaseTotalRiskEventsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if err := requireEnvironment(r.Environment); err != nil {
+		return err
+	}
+	if len(r.EventIds) == 0 {
+		return fmt.Errorf("没有指定要解除的记录")
+	}
+	if strings.TrimSpace(r.Note) == "" || len([]rune(r.Note)) > maxRiskNoteLen {
+		return fmt.Errorf("解除说明必填，最多 %d 个字", maxRiskNoteLen)
+	}
+	return validateRiskEventIDs(r.EventIds)
+}

@@ -45,8 +45,8 @@
               >
                 暂停自动执行
               </a-button>
-              <a-tooltip v-else :content="logical.ready ? '' : logical.readiness_reasons?.join('；')" :disabled="logical.ready">
-                <a-button type="primary" :disabled="!logical.ready || flattenRunning" @click="openResume">
+              <a-tooltip v-else :content="resumeBlockedReason" :disabled="!resumeBlockedReason">
+                <a-button type="primary" :disabled="Boolean(resumeBlockedReason) || flattenRunning" @click="openResume">
                   恢复自动执行
                 </a-button>
               </a-tooltip>
@@ -150,13 +150,19 @@
                 v-if="resumable"
                 size="mini"
                 type="primary"
-                :disabled="!logical.ready || flattenRunning"
+                :disabled="Boolean(resumeBlockedReason) || flattenRunning"
                 @click="openResume"
               >
                 恢复自动执行
               </a-button>
               <a-button v-else size="mini" :disabled="flattenRunning" @click="openRelease">解除限制</a-button>
             </template>
+          </a-alert>
+          <a-alert v-if="totalRestricted" type="error" class="banner" :show-icon="false">
+            <template #title>全部组合风控限制开仓</template>
+            {{ logical.risk_restricted_reason }}。解除前只能平仓，请到
+            <router-link :to="{ path: '/trading/risk', query: { tab: 'total' } }">风控页“全部组合”</router-link>
+            查看并解除。
           </a-alert>
           <a-alert v-if="alertOnlyEvents.length" type="warning" class="banner" :show-icon="false">
             <template #title>风控告警</template>
@@ -372,6 +378,7 @@ import type {
   GetPortfolioPerformanceRsp,
   LogicalAccount,
   LogicalAccountTarget,
+  OperatorActionType,
   Order,
   RiskEvent,
   TargetLane,
@@ -480,6 +487,14 @@ const coinRows = computed(() =>
 );
 const snapshotCount = computed(() => positionCount(snapshot.value));
 const restrictingEvents = computed(() => riskEvents.value.filter(isRestricting));
+// 全部组合记录造成的限制不在本组合的触发记录里，原因里带“全部组合”
+const totalRestricted = computed(() => Boolean(logical.value?.risk_restricted_reason?.includes("全部组合")));
+// 不能恢复自动执行的原因：全部组合记录未解除时后端会拒绝，其次是账户未就绪
+const resumeBlockedReason = computed(() => {
+  if (totalRestricted.value) return "全部组合风控限制开仓，先到风控页“全部组合”解除";
+  if (logical.value && !logical.value.ready) return logical.value.readiness_reasons?.join("；") || "账户未就绪";
+  return "";
+});
 const alertOnlyEvents = computed(() => riskEvents.value.filter(event => !isRestricting(event)));
 // 暂停中的策略组合走“恢复自动执行”（同时解除记录）；其他情况走“解除限制”
 const resumable = computed(
@@ -545,7 +560,7 @@ const tracker = useActionTracker({
   // 动作状态变了（开始、完成）：订单、成交等页签按 dataVersion 重读，组合和持仓跟着刷新
   onChanged: () => afterAction()
 });
-// 页面开着时后台触发的风控清仓不经过本页的动作跟踪，按触发记录里的清仓状态一起置灰
+// 后台触发的风控清仓要到下一次刷新才接回跟踪，本页正在跟踪别的操作时接不回，所以同时按触发记录里的清仓状态置灰
 const flattenRunning = computed(
   () => isFlattenRunning(tracker.action.value) || riskEvents.value.some(event => event.flatten_status === "RUNNING")
 );
@@ -590,19 +605,26 @@ async function reload() {
   targetLanes.value = targetRsp.lanes || [];
   allAccounts.value = accountList;
   if (riskRsp) riskEvents.value = riskRsp.events || [];
+  // 后台发起的风控清仓按操作记录接回进度（全部组合的清仓不在本组合的触发记录里）
+  if (totalRestricted.value || riskEvents.value.some(event => event.flatten_status === "RUNNING"))
+    void resumeRunningAction("FLATTEN");
   const next = await loadPositionSnapshot(logicalRsp.logical_account).catch(() => null);
   if (next && request.isLatest() && id === logicalId.value) snapshot.value = next;
 }
 
-/** 刷新页面后接回进行中的操作（例如清仓）：页头继续显示进度，结束后订单、成交跟着刷新。 */
-async function resumeRunningAction() {
+/**
+ * 接回进行中的操作（例如清仓）：页头继续显示进度，结束后订单、成交跟着刷新。已经结束的旧提示条会被换掉；
+ * 正在跟踪别的操作（含下单弹窗等结果、限价单跟踪成交）时不抢。给了 actionType 时只找这一类。
+ */
+async function resumeRunningAction(actionType?: OperatorActionType) {
   const id = logicalId.value;
-  if (!id) return;
+  if (!id || tracker.isPolling()) return;
   try {
-    const rsp = await listOperatorActions({ logical_account_id: id, page: { page: 1, size: 20 } });
-    if (id !== logicalId.value || tracker.action.value) return;
+    const rsp = await listOperatorActions({ logical_account_id: id, action_type: actionType, page: { page: 1, size: 20 } });
+    if (id !== logicalId.value || tracker.isPolling()) return;
     const running = runningAction(rsp.actions);
     if (!running) return;
+    tracker.submittedOrder.value = null;
     tracker.action.value = running;
     tracker.start(running.action_id);
   } catch {

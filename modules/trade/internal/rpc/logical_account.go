@@ -156,6 +156,10 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 	for _, event := range restrictions {
 		restrictionsByLogical[event.LogicalAccountID] = append(restrictionsByLogical[event.LogicalAccountID], event)
 	}
+	totalRestrictions, err := st.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{SpaceID: spaceID, ActiveOnly: true})
+	if err != nil {
+		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(err)}, nil
+	}
 	marketsByLogical, readinessByLogical, batchErr := h.LogicalAccounts.ReadinessBatch(ctx, st, slice, membersByLogical)
 	values := make([]*tradepb.LogicalAccount, 0, len(slice))
 	for _, record := range slice {
@@ -169,7 +173,7 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 			readiness = readinessByLogical[record.LogicalAccountID]
 		}
 		pb := logicalAccountToPB(record, members, markets, readiness)
-		applyRiskRestriction(pb, restrictionsByLogical[record.LogicalAccountID])
+		applyRiskRestriction(pb, restrictionsByLogical[record.LogicalAccountID], riskapp.TotalEventsOf(totalRestrictions, record.SpaceID, record.Environment))
 		pb.PositionCount = counts[record.LogicalAccountID]
 		pb.TotalEquity = h.totalEquity(ctx, spaceID, record.LogicalAccountID)
 		applyLogicalAccountPerformance(pb, perfSummaries[record.LogicalAccountID])
@@ -415,13 +419,19 @@ func (h *LogicalAccountServer) logicalAccount(
 	if err != nil {
 		log.WarnContextf(ctx, "组合 %s 的风控记录读取失败：%v", record.LogicalAccountID, err)
 	}
-	applyRiskRestriction(pb, events)
+	totals, err := st.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
+		SpaceID: record.SpaceID, Environment: record.Environment, ActiveOnly: true,
+	})
+	if err != nil {
+		log.WarnContextf(ctx, "组合 %s 的全部组合风控记录读取失败：%v", record.LogicalAccountID, err)
+	}
+	applyRiskRestriction(pb, events, totals)
 	return pb
 }
 
 // applyRiskRestriction 填组合是否被风控限制开仓以及原因。
-func applyRiskRestriction(pb *tradepb.LogicalAccount, events []store.RiskEventRecord) {
-	if reason := riskapp.RestrictionReason(events); pb != nil && reason != "" {
+func applyRiskRestriction(pb *tradepb.LogicalAccount, events []store.RiskEventRecord, totals []store.RiskTotalEventRecord) {
+	if reason := riskapp.RestrictionReason(events, totals); pb != nil && reason != "" {
 		pb.RiskRestricted, pb.RiskRestrictedReason = true, reason
 	}
 }

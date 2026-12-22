@@ -31,6 +31,8 @@ export function useActionTracker(options: ActionTrackerOptions) {
   /** onObserved：每次成功查到操作后调用，下单弹窗用它确认“结果不明”的请求已经落地。 */
   function start(actionId: string, onObserved?: (action: OperatorAction) => void) {
     stop();
+    // 上一次跟踪留下的提示（例如查不到操作）不带到这次
+    error.value = "";
     const request = polling.begin();
     const logicalAccountId = options.logicalAccountId();
     let busy = false;
@@ -78,8 +80,11 @@ export function useActionTracker(options: ActionTrackerOptions) {
     error.value = "";
   }
 
+  /** 是否正在跟踪（操作进行中，或下单类操作还在等订单结束）。 */
+  const isPolling = () => timer !== null;
+
   onUnmounted(stop);
-  return { action, submittedOrder, error, start, stop, reset };
+  return { action, submittedOrder, error, start, stop, reset, isPolling };
 }
 
 export type ActionTracker = ReturnType<typeof useActionTracker>;

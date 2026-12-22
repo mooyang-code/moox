@@ -214,26 +214,30 @@ func riskStatusToPB(status riskapp.Status) *tradepb.RiskStatus {
 		LogicalAccountId: status.Logical.LogicalAccountID, Name: status.Logical.Name,
 		Environment: environmentToPB(status.Logical.Environment), ControlMode: controlModeToPB(status.Logical.ControlMode),
 		SettlementAsset: status.Logical.SettlementAsset, Restricted: status.Restricted, SettingsError: status.SettingsError,
-		DataError: status.DataError, MarginApplicable: status.MarginApplicable,
+		DataError: status.DataError, MarginApplicable: status.MarginApplicable, TotalRestriction: status.TotalRestriction,
 	}
 	if status.Latest != nil {
 		value.LatestEquity, value.LatestTime = status.Latest.Equity.String(), status.Latest.BucketTime
 		value.Degraded = status.Latest.Degraded
 	}
 	for _, rule := range status.Rules {
-		entry := &tradepb.RiskRuleStatus{
-			Setting: riskRuleToPB(rule.Effective.Rule, rule.Effective.Setting, rule.Effective.Overridden),
-			Since:   rule.Readings.Since,
-		}
-		if reading := rule.Readings.Current; reading != nil {
-			entry.Current, entry.PointTime = reading.Value.String(), reading.PointTime
-			entry.BaseTime, entry.BaseEquity = reading.BaseTime, reading.BaseEquity.String()
-			entry.NetCashflow, entry.Equity = reading.NetCashflow.String(), reading.Equity.String()
-		}
-		value.Rules = append(value.Rules, entry)
+		value.Rules = append(value.Rules, riskRuleStatusToPB(rule))
 	}
 	for _, event := range status.Events {
 		value.ActiveEvents = append(value.ActiveEvents, riskEventToPB(event))
 	}
 	return value
+}
+
+func riskRuleStatusToPB(rule riskapp.RuleStatus) *tradepb.RiskRuleStatus {
+	entry := &tradepb.RiskRuleStatus{
+		Setting: riskRuleToPB(rule.Effective.Rule, rule.Effective.Setting, rule.Effective.Overridden),
+		Since:   rule.Readings.Since,
+	}
+	if reading := rule.Readings.Current; reading != nil {
+		entry.Current, entry.PointTime = reading.Value.String(), reading.PointTime
+		entry.BaseTime, entry.BaseEquity = reading.BaseTime, reading.BaseEquity.String()
+		entry.NetCashflow, entry.Equity = reading.NetCashflow.String(), reading.Equity.String()
+	}
+	return entry
 }
