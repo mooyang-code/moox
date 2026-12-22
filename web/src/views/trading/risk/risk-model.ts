@@ -4,7 +4,8 @@ import {
   type RiskEvent,
   type RiskRule,
   type RiskRuleName,
-  type RiskStatus
+  type RiskStatus,
+  type TotalRiskStatus
 } from "@/api/trade";
 import { isStrictPositiveDecimal } from "../accounts/detail/cashflows-model";
 import { fmtMoney } from "../accounts/shared/format";
@@ -14,6 +15,8 @@ export const lossRuleNames: readonly RiskRuleName[] = ["daily_loss_ratio", "dail
 /** 按账户保证金率判断的规则，只对实盘账户生效。 */
 export const marginRuleNames: readonly RiskRuleName[] = ["margin_ratio", "unified_mmr"];
 export const riskRuleNames: readonly RiskRuleName[] = [...lossRuleNames, ...marginRuleNames];
+/** 全部组合（本空间同一环境合计）只支持当日亏损。 */
+export const totalRuleNames: readonly RiskRuleName[] = ["daily_loss_ratio", "daily_loss_amount"];
 
 export function isMarginRule(rule: string): boolean {
   return (marginRuleNames as readonly string[]).includes(rule);
@@ -117,6 +120,36 @@ export function draftsOf(rules: readonly RiskRule[] | undefined): RuleDraft[] {
       reduceRatio: found?.reduce_ratio ? shiftDecimal(found.reduce_ratio, 2) : ""
     };
   });
+}
+
+/** 全部组合的表单：两条当日亏损规则。 */
+export function totalDraftsOf(rules: readonly RiskRule[] | undefined): RuleDraft[] {
+  return draftsOf(rules).filter(draft => totalRuleNames.includes(draft.rule));
+}
+
+/**
+ * 全部组合设置保存后下一轮就会触发的规则：开启、当前读数已经达到上限，且这条规则没有未解除的限制开仓记录
+ * （只告警记录在设置变了时会结束、下一轮重新判断）。
+ */
+export function totalImmediateTriggers(status: TotalRiskStatus | undefined, rules: readonly RiskRule[]): ImmediateTrigger[] {
+  const triggers: ImmediateTrigger[] = [];
+  for (const item of status?.rules || []) {
+    const rule = item.setting.rule;
+    const next = rules.find(value => value.rule === rule);
+    if (!next?.enabled || !next.limit || !item.current) continue;
+    const unchanged = item.setting.enabled && item.setting.limit === next.limit && item.setting.action === next.action;
+    if (unchanged || !breaches(rule, Number(item.current), Number(next.limit))) continue;
+    if (status?.active_events?.some(entry => entry.event.rule === rule && isRestricting(entry.event))) continue;
+    triggers.push({
+      name: "全部组合",
+      rule,
+      current: item.current,
+      limit: next.limit,
+      action: next.action || "",
+      asset: status?.currency || ""
+    });
+  }
+  return triggers;
 }
 
 /** 打开开关时补建议值：没填上限的比例和保证金规则填建议值，动作默认“暂停”，保证金规则默认“暂停并减仓”。 */
@@ -331,6 +364,28 @@ export function riskEventState(event: RiskEvent): { text: string; tone: "ok" | "
     default:
       return { text: "已限制开仓，等待清仓", tone: "bad" };
   }
+}
+
+/** 全部组合一个环境的状态文字：优先看限制开仓的记录。 */
+export function totalRiskState(status: TotalRiskStatus): { text: string; tone: "ok" | "warn" | "bad" | "" } {
+  if (status.settings_error) return { text: status.settings_error, tone: "bad" };
+  const events = (status.active_events || []).map(item => item.event);
+  const restricting = primaryRestriction(events);
+  if (restricting) return riskEventState(restricting);
+  if (events.length) return { text: "只告警", tone: "warn" };
+  if (!status.rules?.some(item => item.setting.enabled)) return { text: "未开启", tone: "" };
+  if (status.stale_accounts?.length) return { text: "有组合数据停更", tone: "warn" };
+  return { text: "正常", tone: "ok" };
+}
+
+/** 状态下面的补充说明：币种不同没计入、数据停更、清仓没做完的组合。 */
+export function totalRiskNotes(status: TotalRiskStatus): string[] {
+  const notes: string[] = [];
+  if (status.excluded_accounts?.length) notes.push(`结算币不同、不计入合计：${status.excluded_accounts.join("、")}`);
+  if (status.stale_accounts?.length) notes.push(`超过 10 分钟没有新数据（按最后一个点计）：${status.stale_accounts.join("、")}`);
+  const incomplete = (status.active_events || []).flatMap(item => item.flatten_incomplete || []);
+  if (incomplete.length) notes.push(`清仓未完成：${[...new Set(incomplete)].join("、")}`);
+  return notes;
 }
 
 /** 一条记录的一句话：“当日亏损比例 10.00%（上限 5%）”“保证金率 0.42（阈值 0.5）”。 */

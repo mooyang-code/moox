@@ -19,6 +19,8 @@ func init() {
 	rpcGroupShort["trade transfer"] = "钱包划转人工处理"
 	rpcGroupShort["trade risk"] = "风控：亏损、回撤、保证金率与下单前上限的设置、当前读数和触发记录"
 	rpcGroupShort["trade risk settings"] = "风控设置：空间默认与组合单独设置"
+	rpcGroupShort["trade risk total"] = "全部组合风控：本空间同一环境合计的当日总亏损"
+	rpcGroupShort["trade risk total settings"] = "全部组合风控设置：按环境分别保存的规则"
 
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"trade", "account", "list"}, Short: "列出交易账户", Service: tradeConsole, Method: "ListTradingAccounts", Page: rpcPageSize,
@@ -86,6 +88,12 @@ func init() {
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "只看这个组合"), boolFlag("active-only", "active_only", "只列未解除的记录")}},
 		rpcSpec{Path: []string{"trade", "risk", "settings", "show"}, Short: "查看风控设置：不给组合时是空间默认，给组合时还有单独设置与最终生效值", Service: tradeConsole, Method: "GetRiskSettings",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID")}},
+		rpcSpec{Path: []string{"trade", "risk", "total", "status"}, Short: "查看本空间全部组合（同一环境合计，空间计价币）的当日亏损读数、上限与未解除记录", Service: tradeConsole, Method: "ListTotalRiskStatus",
+			Flags: []rpcFlag{strFlag("environment", "environment", "只看一个环境（"+totalRiskEnvironments+"；不给时三个都看）")}},
+		rpcSpec{Path: []string{"trade", "risk", "total", "events"}, Short: "列出本空间全部组合的风控触发记录（从新到旧）", Service: tradeConsole, Method: "ListTotalRiskEvents", Page: rpcPageSize,
+			Flags: []rpcFlag{strFlag("environment", "environment", "只看一个环境（"+totalRiskEnvironments+"）"), boolFlag("active-only", "active_only", "只列未解除的记录")}},
+		rpcSpec{Path: []string{"trade", "risk", "total", "settings", "show"}, Short: "查看本空间一个环境全部组合的风控设置", Service: tradeConsole, Method: "GetTotalRiskSettings",
+			Flags: []rpcFlag{reqFlag("environment", "environment", "账户环境（"+totalRiskEnvironments+"）")}},
 		rpcSpec{Path: []string{"trade", "exposure"}, Short: "查询某环境或标签下跨组合的净敞口与集中度占比", Service: tradeConsole, Method: "QueryCrossAccountExposure",
 			Flags: []rpcFlag{strFlag("environment", "environment", "账户环境（ACCOUNT_ENVIRONMENT_PAPER/TESTNET/PRODUCTION，与 --tag-id 二选一）"),
 				strFlag("tag-id", "tag_id", "标签 ID（与 --environment 二选一）"),

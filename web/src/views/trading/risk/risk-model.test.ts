@@ -12,6 +12,10 @@ import {
   riskEventSummary,
   rulesOfDrafts,
   shiftDecimal,
+  totalDraftsOf,
+  totalImmediateTriggers,
+  totalRiskNotes,
+  totalRiskState,
   withSuggestion
 } from "./risk-model";
 import { limitDraftOf, limitsOfDraft } from "./limit-model";
@@ -213,5 +217,67 @@ describe("risk-model", () => {
     draft.max_symbol_weight = "";
     draft.hourly_cap_swap.push({ key: "BTC-USDT-SWAP", value: "1" });
     expect(limitsOfDraft(draft).error).toBe("合约每小时上限的标的 BTC-USDT-SWAP 重复");
+  });
+
+  it("builds the whole-environment settings form and flags immediate triggers", () => {
+    expect(totalDraftsOf([{ rule: "daily_loss_ratio", enabled: true, limit: "0.05", action: "PAUSE" }]).map(d => d.rule)).toEqual(
+      ["daily_loss_ratio", "daily_loss_amount"]
+    );
+    const total = {
+      environment: AccountEnvironment.PAPER,
+      rules: [
+        { setting: { rule: "daily_loss_ratio" }, current: "0.04" },
+        { setting: { rule: "daily_loss_amount", enabled: true, limit: "500", action: "PAUSE" }, current: "600" }
+      ]
+    };
+    const rules = [
+      { rule: "daily_loss_ratio", enabled: true, limit: "0.03", action: "PAUSE_FLATTEN" },
+      { rule: "daily_loss_amount", enabled: true, limit: "500", action: "PAUSE" }
+    ];
+    expect(totalImmediateTriggers({ ...total, currency: "CNY" }, rules).map(item => [item.rule, item.asset])).toEqual([
+      ["daily_loss_ratio", "CNY"]
+    ]);
+    const active = {
+      environment: AccountEnvironment.PAPER,
+      event: {
+        event_id: "e1",
+        logical_account_id: "",
+        rule: "daily_loss_ratio",
+        action: "PAUSE",
+        limit: "0.02",
+        observed: "0.04",
+        triggered_at: "1"
+      }
+    };
+    expect(totalImmediateTriggers({ ...total, active_events: [active] }, rules)).toEqual([]);
+  });
+
+  it("summarizes a whole-environment state", () => {
+    const rules = [{ setting: { rule: "daily_loss_ratio", enabled: true, limit: "0.05", action: "PAUSE_FLATTEN" } }];
+    const event = {
+      event_id: "e1",
+      logical_account_id: "",
+      rule: "daily_loss_ratio",
+      action: "PAUSE_FLATTEN",
+      limit: "0.05",
+      observed: "0.06",
+      triggered_at: "1",
+      flatten_status: "PARTIAL"
+    };
+    const total = { environment: AccountEnvironment.PRODUCTION, rules };
+    expect(totalRiskState({ environment: AccountEnvironment.PAPER }).text).toBe("未开启");
+    expect(totalRiskState(total).text).toBe("正常");
+    // 按别的币种结算的组合只作说明，不算异常；停更的要留意。
+    const excluded = { ...total, excluded_accounts: ["甲（USDC）"] };
+    expect(totalRiskState(excluded).text).toBe("正常");
+    expect(totalRiskNotes(excluded)).toEqual(["结算币不同、不计入合计：甲（USDC）"]);
+    expect(totalRiskState({ ...total, stale_accounts: ["组合乙"] }).tone).toBe("warn");
+    const restricted = {
+      ...total,
+      active_events: [{ environment: AccountEnvironment.PRODUCTION, event, flatten_incomplete: ["组合甲"] }],
+      stale_accounts: ["组合乙"]
+    };
+    expect(totalRiskState(restricted).text).toBe("清仓未完成，需要人工处理");
+    expect(totalRiskNotes(restricted)).toEqual(["超过 10 分钟没有新数据（按最后一个点计）：组合乙", "清仓未完成：组合甲"]);
   });
 });

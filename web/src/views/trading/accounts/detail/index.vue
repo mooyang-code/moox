@@ -158,6 +158,12 @@
               <a-button v-else size="mini" :disabled="flattenRunning" @click="openRelease">解除限制</a-button>
             </template>
           </a-alert>
+          <a-alert v-if="totalRestricted" type="error" class="banner" :show-icon="false">
+            <template #title>全部组合风控限制开仓</template>
+            {{ logical.risk_restricted_reason }}。解除前只能平仓，请到
+            <router-link :to="{ path: '/trading/risk', query: { tab: 'total' } }">风控页“全部组合”</router-link>
+            查看并解除。
+          </a-alert>
           <a-alert v-if="alertOnlyEvents.length" type="warning" class="banner" :show-icon="false">
             <template #title>风控告警</template>
             <div v-for="event in alertOnlyEvents" :key="event.event_id" class="banner-line tx-num">
@@ -480,6 +486,8 @@ const coinRows = computed(() =>
 );
 const snapshotCount = computed(() => positionCount(snapshot.value));
 const restrictingEvents = computed(() => riskEvents.value.filter(isRestricting));
+// 全部组合记录造成的限制不在本组合的触发记录里，原因里带“全部组合”
+const totalRestricted = computed(() => Boolean(logical.value?.risk_restricted_reason?.includes("全部组合")));
 const alertOnlyEvents = computed(() => riskEvents.value.filter(event => !isRestricting(event)));
 // 暂停中的策略组合走“恢复自动执行”（同时解除记录）；其他情况走“解除限制”
 const resumable = computed(

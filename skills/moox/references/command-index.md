@@ -424,6 +424,11 @@
 | `trade risk settings set` | 修改风控设置：只改给出的规则和上限（默认只预览，--yes 才执行） |
 | `trade risk settings show` | 查看风控设置：不给组合时是空间默认，给组合时还有单独设置与最终生效值 |
 | `trade risk status` | 查看各组合的风控读数、上限、是否限制开仓与清仓进度 |
+| `trade risk total events` | 列出本空间全部组合的风控触发记录（从新到旧） |
+| `trade risk total release` | 解除本空间全部组合的风控记录，之后用 trade logical resume 分别恢复策略组合（默认只预览，--yes 才执行） |
+| `trade risk total settings set` | 修改本空间一个环境全部组合的风控设置：只改给出的规则（默认只预览，--yes 才执行） |
+| `trade risk total settings show` | 查看本空间一个环境全部组合的风控设置 |
+| `trade risk total status` | 查看本空间全部组合（同一环境合计，空间计价币）的当日亏损读数、上限与未解除记录 |
 | `trade shadow list` | 列出试运行中的策略实例最近的影子目标（权重、换算出的数量，从新到旧） |
 | `trade tag create` | 新建组合标签（默认只预览，--yes 才执行） |
 | `trade tag delete` | 删除组合标签（默认只预览，--yes 才执行） |

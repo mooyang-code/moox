@@ -375,6 +375,16 @@ func (tx *Tx) PauseLogicalAccountIf(spaceID, logicalAccountID string, expected, 
 	return result.RowsAffected == 1, nil
 }
 
+// PauseActiveStrategyLogicalAccounts 暂停一个空间、环境里仍在自动执行的全部策略组合。已经暂停的保持原来的原因。
+func (tx *Tx) PauseActiveStrategyLogicalAccounts(spaceID, environment string, pause Pause) error {
+	if blank(spaceID) || blank(environment) || !validPause(pause) {
+		return fmt.Errorf("%w: 整批暂停缺少空间、环境或原因", ErrInvalidRecord)
+	}
+	return writeError(tx.db.Exec(execPauseActiveStrategyLogicalAccounts,
+		pause.Reason, string(pause.Source), string(pause.MarginReduce), spaceID, environment,
+	).Error)
+}
+
 // LogicalAccountMarkets 返回组合账户可交易的市场：启用成员已开通市场的并集，按固定顺序排列。
 // 这个集合不存储，每次由成员算出，成员变动后立刻反映在目标校验和 markets 只读字段上。
 func (s *Store) LogicalAccountMarkets(ctx context.Context, spaceID, logicalAccountID string) ([]string, error) {
@@ -632,6 +642,11 @@ const (
 			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_control_mode = 'STRATEGY'
 			AND c_pause_source = ? AND c_margin_reduce_state = ?`
+	execPauseActiveStrategyLogicalAccounts = `UPDATE t_logical_accounts
+		SET c_pause_reason = ?, c_pause_source = ?, c_margin_reduce_state = ?,
+			c_mtime = ` + sqlUnixMilliNow + `
+		WHERE c_space_id = ? AND c_environment = ? AND c_control_mode = 'STRATEGY'
+			AND c_pause_source = '' AND c_margin_reduce_state = ''`
 	queryLogicalAccountMemberMarkets = `SELECT a.c_markets
 		FROM t_logical_account_members AS m
 		JOIN t_trading_accounts AS a

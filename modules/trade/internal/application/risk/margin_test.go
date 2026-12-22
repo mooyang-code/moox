@@ -990,7 +990,7 @@ func TestMarginAttentionAndStatus(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-	require.Equal(t, "保证金率低于阈值，限制开仓", RestrictionReason(f.events(true)))
+	require.Equal(t, "保证金率低于阈值，限制开仓", RestrictionReason(f.events(true), nil))
 
 	// 用户把暂停改成人工后，记录照列。
 	require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {

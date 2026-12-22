@@ -9,6 +9,11 @@
       </template>
       <template #extra><a-button size="small" :loading="statusLoading" @click="loadStatus">刷新</a-button></template>
       <a-alert v-if="statusError" type="error" class="alert" :show-icon="false">{{ statusError }}</a-alert>
+      <a-alert v-if="status?.total_restriction" type="warning" class="alert" :show-icon="false">
+        {{ status.total_restriction }}。请到
+        <router-link :to="{ path: '/trading/risk', query: { tab: 'total' } }">风控页“全部组合”</router-link>
+        查看并解除。
+      </a-alert>
       <a-alert v-if="status?.settings_error" type="error" class="alert" :show-icon="false">{{ status.settings_error }}</a-alert>
       <a-alert v-if="status?.data_error" type="error" class="alert" :show-icon="false"
         >{{ status.data_error }}，暂不判断亏损。</a-alert

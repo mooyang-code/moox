@@ -305,12 +305,12 @@ func (s *Service) newManualFlattenPlan(command FlattenCommand) (*flattenPlan, er
 	return plan, nil
 }
 
-// riskEventActive 确认风控清仓对应的触发记录仍属于这个组合且未解除。
+// riskEventActive 确认风控清仓对应的触发记录仍未解除：组合自己的记录，或组合所在环境的全部组合记录。
 func riskEventActive(spaceID, logicalAccountID, eventID string) func(tx *store.Tx) error {
 	return func(tx *store.Tx) error {
 		event, err := tx.GetRiskEvent(spaceID, eventID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrRiskEventReleased
+			return totalRiskEventActive(tx, spaceID, logicalAccountID, eventID)
 		}
 		if err != nil {
 			return err
@@ -320,6 +320,24 @@ func riskEventActive(spaceID, logicalAccountID, eventID string) func(tx *store.T
 		}
 		return nil
 	}
+}
+
+func totalRiskEventActive(tx *store.Tx, spaceID, logicalAccountID, eventID string) error {
+	event, err := tx.GetRiskTotalEvent(eventID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrRiskEventReleased
+	}
+	if err != nil {
+		return err
+	}
+	logical, err := tx.GetLogicalAccount(spaceID, logicalAccountID)
+	if err != nil {
+		return err
+	}
+	if event.SpaceID != logical.SpaceID || event.Environment != logical.Environment || !event.Active() {
+		return ErrRiskEventReleased
+	}
+	return nil
 }
 
 func (s *Service) runFlatten(

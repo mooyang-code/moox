@@ -265,7 +265,7 @@ func getRiskEvent(db *gorm.DB, spaceID, eventID string) (RiskEventRecord, error)
 	return riskEventRecord(row), nil
 }
 
-// HasRiskRestriction 报告组合当前是否处于风控限制开仓。
+// HasRiskRestriction 报告组合当前是否处于风控限制开仓：组合自己的记录或本环境全部组合的记录。
 func (s *Store) HasRiskRestriction(ctx context.Context, spaceID, logicalAccountID string) (bool, error) {
 	return hasRiskRestriction(s.db.WithContext(ctx), spaceID, logicalAccountID)
 }
@@ -276,7 +276,8 @@ func (tx *Tx) HasRiskRestriction(spaceID, logicalAccountID string) (bool, error)
 
 func hasRiskRestriction(db *gorm.DB, spaceID, logicalAccountID string) (bool, error) {
 	var count int64
-	if err := db.Raw(queryRiskRestrictionCount, spaceID, logicalAccountID, riskActionAlert).Scan(&count).Error; err != nil {
+	if err := db.Raw(queryRiskRestrictionCount, spaceID, logicalAccountID, riskActionAlert,
+		spaceID, logicalAccountID, riskActionAlert).Scan(&count).Error; err != nil {
 		return false, err
 	}
 	return count > 0, nil
@@ -389,8 +390,14 @@ const (
 			c_limit, c_observed, c_base_time, c_base_equity, c_net_cashflow, c_equity,
 			c_degraded, c_triggered_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	queryRiskRestrictionCount = `SELECT COUNT(*) FROM t_risk_events
-		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_released_at IS NULL AND c_action <> ?`
+	queryRiskRestrictionCount = `SELECT (
+			SELECT COUNT(*) FROM t_risk_events
+			WHERE c_space_id = ? AND c_logical_account_id = ? AND c_released_at IS NULL AND c_action <> ?
+		) + (
+			SELECT COUNT(*) FROM t_risk_total_events e
+			JOIN t_logical_accounts a ON a.c_space_id = e.c_space_id AND a.c_environment = e.c_environment
+			WHERE a.c_space_id = ? AND a.c_logical_account_id = ? AND e.c_released_at IS NULL AND e.c_action <> ?
+		)`
 	queryLastRiskReleaseTimes = `SELECT c_rule, MAX(c_released_at) AS released_at FROM t_risk_events
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_release_source = ?
 		GROUP BY c_rule`

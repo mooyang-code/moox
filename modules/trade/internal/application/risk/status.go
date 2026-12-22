@@ -39,6 +39,8 @@ type Status struct {
 	DataError string
 	// MarginApplicable 报告保证金率风控对这个组合是否生效。
 	MarginApplicable bool
+	// TotalRestriction 是本空间该环境全部组合风控限制开仓的原因；没有时为空。
+	TotalRestriction string
 }
 
 // StatusQuery 过滤风控状况查询。
@@ -76,6 +78,10 @@ func (s *Service) Statuses(ctx context.Context, query StatusQuery) ([]Status, er
 	for _, event := range events {
 		active[event.LogicalAccountID] = append(active[event.LogicalAccountID], event)
 	}
+	totals, err := s.Store.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{SpaceID: query.SpaceID, ActiveOnly: true})
+	if err != nil {
+		return nil, err
+	}
 	now := s.now()
 	statuses := make([]Status, 0, len(logicals))
 	for _, logical := range logicals {
@@ -85,6 +91,9 @@ func (s *Service) Statuses(ctx context.Context, query StatusQuery) ([]Status, er
 		status, err := s.status(ctx, logical, active[logical.LogicalAccountID], now)
 		if err != nil {
 			return nil, err
+		}
+		if reason := RestrictionReason(nil, TotalEventsOf(totals, logical.SpaceID, logical.Environment)); reason != "" {
+			status.Restricted, status.TotalRestriction = true, reason
 		}
 		statuses = append(statuses, status)
 	}
@@ -192,8 +201,20 @@ func (s *Service) EventStatus(ctx context.Context, event store.RiskEventRecord) 
 	return entry, nil
 }
 
-// RestrictionReason 是组合限制开仓的一句话原因；没有限制开仓时返回空串。events 是组合的未解除记录。
-func RestrictionReason(events []store.RiskEventRecord) string {
+// TotalEventsOf 返回一个空间、环境的全部组合记录。
+func TotalEventsOf(events []store.RiskTotalEventRecord, spaceID, environment string) []store.RiskTotalEventRecord {
+	var result []store.RiskTotalEventRecord
+	for _, event := range events {
+		if event.SpaceID == spaceID && event.Environment == environment {
+			result = append(result, event)
+		}
+	}
+	return result
+}
+
+// RestrictionReason 是组合限制开仓的一句话原因；没有限制开仓时返回空串。events 是组合的未解除记录，
+// totals 是组合所在空间、环境的全部组合未解除记录。
+func RestrictionReason(events []store.RiskEventRecord, totals []store.RiskTotalEventRecord) string {
 	var reached, below []string
 	for _, rule := range risksettings.Rules() {
 		if !slices.ContainsFunc(events, func(event store.RiskEventRecord) bool {
@@ -205,6 +226,13 @@ func RestrictionReason(events []store.RiskEventRecord) string {
 			below = append(below, rule.Label())
 		} else {
 			reached = append(reached, rule.Label())
+		}
+	}
+	for _, rule := range risksettings.TotalRules() {
+		if slices.ContainsFunc(totals, func(event store.RiskTotalEventRecord) bool {
+			return event.Restricting() && event.Rule == string(rule)
+		}) {
+			reached = append(reached, totalScope+rule.Label())
 		}
 	}
 	var parts []string

@@ -995,6 +995,8 @@ message RiskStatus {
   // 保证金率风控对这个组合是否生效：实盘组合，且有启用成员是生产实盘、已启用、开通永续的币安普通账户、
   // 币安统一账户或 OKX 统一账户。
   bool margin_applicable = 14;
+  // 本空间该环境全部组合风控限制开仓的原因；没有时为空。
+  string total_restriction = 15;
 }
 
 message ListRiskStatusReq {
@@ -1026,6 +1028,90 @@ message ReleaseRiskEventsReq {
   string note = 3;
 }
 message ReleaseRiskEventsRsp {
+  common.RetInfo ret_info = 1;
+}
+
+// 全部组合风控：同一空间、同一环境的组合合计，金额按空间交易所的计价币，只有当日亏损比例与金额两条规则；
+// “当日”、交易时段和单个组合一样。接口按请求的空间。
+message TotalRiskSettings {
+  AccountEnvironment environment = 1;
+  // 固定两条：当日亏损比例、当日亏损金额（空间的计价币）；没开启的规则可以不填上限与动作。
+  repeated RiskRule rules = 2;
+}
+
+message GetTotalRiskSettingsReq {
+  AccountEnvironment environment = 1;
+}
+message GetTotalRiskSettingsRsp {
+  common.RetInfo ret_info = 1;
+  TotalRiskSettings settings = 2;
+}
+
+message UpdateTotalRiskSettingsReq {
+  AccountEnvironment environment = 1;
+  // 整份替换：没列出的规则表示关闭。
+  repeated RiskRule rules = 2;
+}
+message UpdateTotalRiskSettingsRsp {
+  common.RetInfo ret_info = 1;
+  TotalRiskSettings settings = 2;
+}
+
+message TotalRiskEvent {
+  AccountEnvironment environment = 1;
+  // logical_account_id 为空；金额单位是空间的计价币；flatten_status 是各组合清仓进度的汇总。
+  RiskEvent event = 2;
+  // 清仓部分完成或失败的组合名。
+  repeated string flatten_incomplete = 3;
+}
+
+message TotalRiskStatus {
+  AccountEnvironment environment = 1;
+  bool restricted = 2;
+  // 合计与上限金额的计价币，按空间：USDT、CNY、HKD 或 USD。
+  string currency = 3;
+  // 读数单位是 currency；没开启的规则也给当前值。
+  repeated RiskRuleStatus rules = 4;
+  repeated TotalRiskEvent active_events = 5;
+  // 最近一次合计的权益与时刻；没有数据时为空和 0。
+  string latest_equity = 6;
+  int64 latest_time = 7;
+  bool degraded = 8;
+  // 计入合计的组合数。
+  int32 account_count = 9;
+  // 按别的币种结算、没有计入合计的组合，超过 10 分钟没有新权益数据的组合。
+  repeated string excluded_accounts = 10;
+  repeated string stale_accounts = 11;
+  string settings_error = 12;
+}
+
+message ListTotalRiskStatusReq {
+  // 不填为三个环境。
+  AccountEnvironment environment = 1;
+}
+message ListTotalRiskStatusRsp {
+  common.RetInfo ret_info = 1;
+  repeated TotalRiskStatus statuses = 2;
+}
+
+message ListTotalRiskEventsReq {
+  // 不填为全部环境。
+  AccountEnvironment environment = 1;
+  bool active_only = 2;
+  common.Page page = 3;
+}
+message ListTotalRiskEventsRsp {
+  common.RetInfo ret_info = 1;
+  repeated TotalRiskEvent events = 2;
+  common.PageResult page_result = 3;
+}
+
+message ReleaseTotalRiskEventsReq {
+  AccountEnvironment environment = 1;
+  repeated string event_ids = 2;
+  string note = 3;
+}
+message ReleaseTotalRiskEventsRsp {
   common.RetInfo ret_info = 1;
 }
 
@@ -1096,6 +1182,11 @@ service TradeConsoleService {
   rpc ListRiskStatus(ListRiskStatusReq) returns (ListRiskStatusRsp);
   rpc ListRiskEvents(ListRiskEventsReq) returns (ListRiskEventsRsp);
   rpc ReleaseRiskEvents(ReleaseRiskEventsReq) returns (ReleaseRiskEventsRsp);
+  rpc GetTotalRiskSettings(GetTotalRiskSettingsReq) returns (GetTotalRiskSettingsRsp);
+  rpc UpdateTotalRiskSettings(UpdateTotalRiskSettingsReq) returns (UpdateTotalRiskSettingsRsp);
+  rpc ListTotalRiskStatus(ListTotalRiskStatusReq) returns (ListTotalRiskStatusRsp);
+  rpc ListTotalRiskEvents(ListTotalRiskEventsReq) returns (ListTotalRiskEventsRsp);
+  rpc ReleaseTotalRiskEvents(ReleaseTotalRiskEventsReq) returns (ReleaseTotalRiskEventsRsp);
   // GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
   rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
   // ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。

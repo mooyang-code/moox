@@ -63,6 +63,12 @@ import type {
   RiskSettings,
   RiskStatus,
   UpdateRiskSettingsReq,
+  ListTotalRiskEventsReq,
+  ReleaseTotalRiskEventsReq,
+  TotalRiskEvent,
+  TotalRiskSettings,
+  TotalRiskStatus,
+  UpdateTotalRiskSettingsReq,
   SetPortfolioTagMembersReq,
   SubmitOrderReq,
   Position,
@@ -278,6 +284,40 @@ export function listRiskEvents(req: ListRiskEventsReq = {}) {
 
 export function releaseRiskEvents(req: ReleaseRiskEventsReq) {
   return call<ReleaseRiskEventsReq, { ret_info: RetInfo }>("trade", "ReleaseRiskEvents", req);
+}
+
+// ===== 全部组合风控（按当前空间） =====
+
+export function getTotalRiskSettings(environment: TotalRiskSettings["environment"]) {
+  return call<{ environment: TotalRiskSettings["environment"] }, { ret_info: RetInfo; settings?: TotalRiskSettings }>(
+    "trade",
+    "GetTotalRiskSettings",
+    { environment }
+  );
+}
+
+export function updateTotalRiskSettings(req: UpdateTotalRiskSettingsReq) {
+  return call<UpdateTotalRiskSettingsReq, { ret_info: RetInfo; settings?: TotalRiskSettings }>(
+    "trade",
+    "UpdateTotalRiskSettings",
+    req
+  );
+}
+
+export function listTotalRiskStatus() {
+  return call<Record<string, never>, { ret_info: RetInfo; statuses?: TotalRiskStatus[] }>("trade", "ListTotalRiskStatus", {});
+}
+
+export function listTotalRiskEvents(req: ListTotalRiskEventsReq = {}) {
+  return call<ListTotalRiskEventsReq, { ret_info: RetInfo; events?: TotalRiskEvent[]; page_result?: PageResult }>(
+    "trade",
+    "ListTotalRiskEvents",
+    req
+  );
+}
+
+export function releaseTotalRiskEvents(req: ReleaseTotalRiskEventsReq) {
+  return call<ReleaseTotalRiskEventsReq, { ret_info: RetInfo }>("trade", "ReleaseTotalRiskEvents", req);
 }
 
 export function flattenLogicalAccount(action_id: string, logical_account_id: string, reason: string) {

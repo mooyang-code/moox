@@ -52,6 +52,8 @@ func TestAllSQLCreatesLogicalAccountTargetAndOperatorTablesWithoutLedger(t *test
 		"t_portfolio_digest_schedules",
 		"t_risk_settings",
 		"t_risk_events",
+		"t_risk_total_settings",
+		"t_risk_total_events",
 	}
 	sort.Strings(want)
 	require.Equal(t, want, tables)
@@ -395,6 +397,8 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 		"trg_t_portfolio_tags_mtime",
 		"trg_t_risk_events_mtime",
 		"trg_t_risk_settings_mtime",
+		"trg_t_risk_total_events_mtime",
+		"trg_t_risk_total_settings_mtime",
 		"trg_t_trade_instruments_mtime",
 		"trg_t_trade_orders_mtime",
 		"trg_t_trade_wallet_transfers_mtime",
@@ -414,7 +418,9 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 			'uk_cashflows_exchange_ref',
 			'idx_portfolio_tag_members_logical',
 			'ux_t_risk_events_active',
-			'idx_t_risk_events_account'
+			'idx_t_risk_events_account',
+			'ux_t_risk_total_events_active',
+			'idx_t_risk_total_events_scope'
 		)
 		ORDER BY name
 	`).Scan(&indexes).Error)
@@ -423,9 +429,11 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 		"idx_operator_actions_logical_source",
 		"idx_portfolio_tag_members_logical",
 		"idx_t_risk_events_account",
+		"idx_t_risk_total_events_scope",
 		"idx_target_history_valid_until",
 		"uk_cashflows_exchange_ref",
 		"ux_t_risk_events_active",
+		"ux_t_risk_total_events_active",
 	}, indexes)
 
 	sql := AllSQL()

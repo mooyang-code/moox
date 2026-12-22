@@ -591,3 +591,33 @@ func TestResumeReleasesExactlySeenRiskEvents(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.RiskReleaseUser, event.ReleaseSource)
 }
+
+// 全部组合还限制开仓时拒绝恢复单个组合；解除后，只被全部组合记录暂停（自己没有记录）的组合不带记录 ID 就能恢复。
+func TestResumeWaitsForTotalRiskRelease(t *testing.T) {
+	service, tradeStore := logicalAccountServiceFixture(t)
+	acceptSessionTarget(t, tradeStore, "target-1")
+	require.NoError(t, tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
+		// 别的空间的全部组合记录不挡本空间的恢复。
+		for id, space := range map[string]string{"total-1": "space-1", "total-2": "space-2"} {
+			if err := tx.InsertRiskTotalEvent(store.RiskTotalEventRecord{
+				EventID: id, SpaceID: space, Environment: "TESTNET", Rule: "daily_loss_ratio", Action: "PAUSE",
+				Limit: "0.1", Observed: "0.2", BaseEquity: "100", NetCashflow: "0", Equity: "80", TriggeredAt: 1,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+
+	_, _, err := service.Resume(context.Background(), "space-1", "logical-1", nil)
+	require.ErrorIs(t, err, ErrNotReady)
+	require.Contains(t, err.Error(), "全部组合风控记录还没解除")
+
+	require.NoError(t, tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.ReleaseRiskTotalEvents("space-1", "TESTNET", []string{"total-1"}, store.RiskReleaseUser, "已核对", 2)
+		return err
+	}))
+	account, _, err := service.Resume(context.Background(), "space-1", "logical-1", nil)
+	require.NoError(t, err)
+	require.Equal(t, "ACTIVE", account.AutomationState())
+}

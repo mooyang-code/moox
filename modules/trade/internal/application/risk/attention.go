@@ -15,9 +15,9 @@ import (
 // staleAfter 是开着规则的组合权益点多久没更新算读不到数据。
 const staleAfter = 10 * time.Minute
 
-// Attention 返回告警要用的两组明细：breached 是有未解除触发记录的组合（含只告警），unreadable 是开着规则却读不到
-// 数据或设置读不出来的组合。明细只写组合名、规则和状态，不带亏损数字：带变化的数字会让指标序列不断增长。
-// 部分组合读取失败时返回已得到的结果和错误。
+// Attention 返回告警要用的两组明细：breached 是未解除的触发记录（组合与全部组合，含只告警），unreadable 是开着规则
+// 却读不到数据或设置读不出来的情况。明细只写名称、规则和状态，不带亏损数字：带变化的数字会让指标序列不断
+// 增长。部分组合读取失败时返回已得到的结果和错误。
 func (s *Service) Attention(ctx context.Context, now time.Time) (breached, unreadable []string, err error) {
 	if s == nil || s.Store == nil {
 		return nil, nil, errors.New("风控服务未配置")
@@ -36,6 +36,7 @@ func (s *Service) Attention(ctx context.Context, now time.Time) (breached, unrea
 		active[key] = append(active[key], event)
 	}
 	var errs []error
+	staleReported := make(map[string]bool)
 	for _, logical := range logicals {
 		for _, event := range active[logical.SpaceID+"\x00"+logical.LogicalAccountID] {
 			rule := risksettings.Rule(event.Rule)
@@ -55,9 +56,102 @@ func (s *Service) Attention(ctx context.Context, now time.Time) (breached, unrea
 		}
 		if problem != "" {
 			unreadable = append(unreadable, logical.Name+"："+problem)
+			staleReported[logical.SpaceID+"\x00"+logical.LogicalAccountID] = problem == staleEquityText
+		}
+	}
+	for _, key := range totalKeys(logicals) {
+		totalBreached, totalUnreadable, err := s.totalAttention(ctx, logicals, key, staleReported, now)
+		breached, unreadable = append(breached, totalBreached...), append(unreadable, totalUnreadable...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s：%w", totalScopeLabel(key.spaceID, key.environment), err))
 		}
 	}
 	return breached, unreadable, errors.Join(errs...)
+}
+
+// totalAttention 是一个空间、环境全部组合风控的告警明细；组合自己已经报过停更的不重复报。
+func (s *Service) totalAttention(ctx context.Context, logicals []store.LogicalAccountRecord, key totalKey,
+	staleReported map[string]bool, now time.Time,
+) (breached, unreadable []string, err error) {
+	prefix := totalScopeLabel(key.spaceID, key.environment) + "："
+	events, err := s.Store.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
+		SpaceID: key.spaceID, Environment: key.environment, ActiveOnly: true,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	var errs []error
+	for _, event := range events {
+		status, statusErr := s.totalEventText(ctx, logicals, event)
+		if statusErr != nil {
+			errs = append(errs, statusErr)
+		}
+		rule := risksettings.Rule(event.Rule)
+		breached = append(breached, prefix+rule.Label()+rule.Breach()+"（"+status+"）")
+	}
+	settings, err := s.totalSettings(ctx, key.spaceID, key.environment)
+	if errors.Is(err, ErrSettingsUnreadable) {
+		return breached, []string{prefix + "风控设置读不出来"}, errors.Join(errs...)
+	}
+	if err != nil {
+		return breached, nil, errors.Join(append(errs, err)...)
+	}
+	if len(risksettings.Enabled(settings.effective)) == 0 {
+		return breached, nil, errors.Join(errs...)
+	}
+	_, currency := totalMarket(key.spaceID)
+	for _, logical := range logicals {
+		if logical.SpaceID != key.spaceID || logical.Environment != key.environment || logical.SettlementAsset != currency {
+			continue
+		}
+		if staleReported[logical.SpaceID+"\x00"+logical.LogicalAccountID] {
+			continue
+		}
+		accounts, err := s.enabledAccounts(ctx, logical)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		stale, err := s.staleEquity(ctx, logical, accounts, now)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if stale {
+			unreadable = append(unreadable, prefix+logical.Name+staleEquityText)
+		}
+	}
+	return breached, unreadable, errors.Join(errs...)
+}
+
+// totalEventText 是一条全部组合未解除记录的现状。
+func (s *Service) totalEventText(ctx context.Context, logicals []store.LogicalAccountRecord, event store.RiskTotalEventRecord) (string, error) {
+	switch {
+	case event.Action == string(risksettings.ActionAlert):
+		if event.Degraded {
+			return "只告警，有持仓取不到价，读数可能偏大", nil
+		}
+		return "只告警", nil
+	case event.Action != string(risksettings.ActionPauseFlatten):
+		if event.Degraded {
+			return "已限制开仓，没有自动清仓；有持仓取不到价，请人工确认", nil
+		}
+		return "已限制开仓", nil
+	}
+	entry, err := s.TotalEventStatus(ctx, logicals, event)
+	if err != nil {
+		return "已限制开仓", err
+	}
+	switch entry.FlattenStatus {
+	case store.ActionStatusRunning:
+		return "清仓中", nil
+	case store.ActionStatusPartial:
+		return "清仓未完成，需要人工处理", nil
+	case store.ActionStatusCompleted:
+		return "已清仓，限制开仓中", nil
+	default:
+		return "已限制开仓，等待清仓", nil
+	}
 }
 
 // eventStatus 是一条未解除记录的现状。
@@ -109,19 +203,30 @@ func (s *Service) unreadable(ctx context.Context, logical store.LogicalAccountRe
 		return "", nil
 	}
 	accounts, err := s.enabledAccounts(ctx, logical)
-	if err != nil || len(accounts) == 0 || !s.inSession(accounts, now) {
+	if err != nil {
 		return "", err
+	}
+	stale, err := s.staleEquity(ctx, logical, accounts, now)
+	if err != nil || !stale {
+		return "", err
+	}
+	return staleEquityText, nil
+}
+
+const staleEquityText = "超过 10 分钟没有新的权益数据"
+
+// staleEquity 报告组合的权益数据是否停更：没有启用成员、不在交易时段的组合不算。
+func (s *Service) staleEquity(ctx context.Context, logical store.LogicalAccountRecord, accounts []store.TradingAccountRecord, now time.Time) (bool, error) {
+	if len(accounts) == 0 || !s.inSession(accounts, now) {
+		return false, nil
 	}
 	latest, found, err := s.Store.LatestEquityPointAtOrBefore(ctx, logical.SpaceID, logical.LogicalAccountID, now.UnixMilli())
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	since := logical.CreatedAt
 	if found {
 		since = time.UnixMilli(latest.BucketTime)
 	}
-	if now.Sub(since) <= staleAfter {
-		return "", nil
-	}
-	return "超过 10 分钟没有新的权益数据", nil
+	return now.Sub(since) > staleAfter, nil
 }

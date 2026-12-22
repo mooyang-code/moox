@@ -6,7 +6,7 @@
     :data="events"
     :loading="loading"
     :pagination="false"
-    :scroll="{ x: showName ? 1080 : 900 }"
+    :scroll="{ x: showName || scopes ? 1080 : 900 }"
   >
     <template #columns>
       <a-table-column :title="`触发时间（${zoneLabel}）`" :width="170">
@@ -20,6 +20,9 @@
             {{ names?.[record.logical_account_id] || record.logical_account_id }}
           </router-link>
         </template>
+      </a-table-column>
+      <a-table-column v-if="scopes" title="范围" :width="180">
+        <template #cell="{ record }">{{ scopes?.[record.event_id] }}</template>
       </a-table-column>
       <a-table-column title="规则与读数" :width="260">
         <template #cell="{ record }">
@@ -41,6 +44,7 @@
       <a-table-column title="现状">
         <template #cell="{ record }">
           <StatusMark :tone="riskEventState(record).tone">{{ riskEventState(record).text }}</StatusMark>
+          <div v-if="isActiveEvent(record) && notes?.[record.event_id]" class="tx-muted sub">{{ notes[record.event_id] }}</div>
           <div v-if="!isActiveEvent(record)" class="tx-muted sub">
             {{ wallClock(record.released_at) }}{{ record.release_note ? ` · ${record.release_note}` : "" }}
           </div>
@@ -84,6 +88,10 @@ const props = defineProps<{
   asset?: string;
   assets?: Record<string, string>;
   acknowledging?: string;
+  /** 全部组合记录没有单个组合，按记录 ID 给出“范围”列的文字 */
+  scopes?: Record<string, string>;
+  /** 按记录 ID 给未解除记录的补充说明（例如清仓没做完的组合） */
+  notes?: Record<string, string>;
 }>();
 const emit = defineEmits<{ ack: [event: RiskEvent] }>();
 
