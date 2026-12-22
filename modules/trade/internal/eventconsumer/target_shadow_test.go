@@ -174,3 +174,26 @@ func TestTargetActionReportMarksShadowRejection(t *testing.T) {
 	require.False(t, emitted.Shadow)
 	require.True(t, noted("logical-shadow-report：unsupported_instrument"))
 }
+
+// 超过风控下单前上限的目标第一次投递就终止并记关注项，投递报告归为 risk_limit。
+func TestHandleShadowTargetRejectsRiskLimitAtOnce(t *testing.T) {
+	tradeStore := openTargetStore(t)
+	seedLogicalTargetAccount(t, tradeStore, true, true)
+	now := time.Now().UTC()
+	opts := targetOptions(tradeStore, now)
+	// 关注项是进程内全局记录，原因带上本次的时间，重复运行（-count）时互不影响。
+	rejection := fmt.Errorf("%w：总权重超过上限 %d（%w）", targetapp.ErrRiskLimit, now.UnixNano(), targetapp.ErrPermanent)
+	opts.WeightResolver = targetResolverFunc(func(context.Context, *eventpb.LogicalAccountTargetWeightRequested, string) (targetapp.WeightConversion, error) {
+		return targetapp.WeightConversion{}, rejection
+	})
+
+	result := HandleTarget(context.Background(), shadowDelivery(t, now, "shadow-limit", []*eventpb.InstrumentWeightTarget{
+		{InstrumentId: "BTC-USDT-SPOT", MarketType: "spot", TargetWeight: "1"},
+	}), opts)
+
+	require.Equal(t, jetstream.TERM, result.Decision)
+	require.Equal(t, "risk_limit", targetErrorCode(result))
+	require.False(t, attentionCode("risk_limit"), "原因已经在换算处记过，投递报告不再另记一条")
+	require.Contains(t, telemetry.Recent(telemetry.AttentionTargetRejected, time.Now(), time.Minute),
+		"logical：试运行目标换算失败："+telemetry.StableReason(rejection.Error()))
+}

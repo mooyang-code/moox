@@ -67,10 +67,12 @@ type OrderService interface {
 }
 
 type Service struct {
-	Store              *store.Store
-	Orders             OrderService
-	Syncer             AccountSyncer
-	Prices             PriceSource
+	Store  *store.Store
+	Orders OrderService
+	Syncer AccountSyncer
+	Prices PriceSource
+	// Equity 给总敞口上限取组合权益；组合设置了总敞口上限时人工开仓单要查它。
+	Equity             EquitySource
 	Exchanges          execution.ExchangeCatalog
 	Now                func() time.Time
 	ManualSubmitWindow time.Duration
@@ -155,6 +157,7 @@ var manualFailureCodes = []struct {
 	{"REDUCE_ONLY", orderapp.ErrReduceOnly},
 	{"CROSS_ZERO", orderapp.ErrCrossZero},
 	{"RISK_RESTRICTED", orderapp.ErrRiskRestricted},
+	{"EXPOSURE_LIMIT", ErrExposureLimit},
 }
 
 type manualFailureError struct {
@@ -341,6 +344,12 @@ func (s *Service) placeOrder(
 	}
 	quote, err := s.Prices.LatestPrice(ctx, command.TradingAccountID, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
 	if err != nil {
+		return s.deferSubmission(ctx, action, err)
+	}
+	if err := s.checkExposureLimit(ctx, command, instrument, quote); err != nil {
+		if errors.Is(err, ErrExposureLimit) {
+			return s.failManualAction(ctx, action, err, nil)
+		}
 		return s.deferSubmission(ctx, action, err)
 	}
 	placed, err := s.Orders.Place(ctx, command.SpaceID, orderdomain.OrderSpec{

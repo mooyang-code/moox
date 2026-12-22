@@ -103,6 +103,7 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, orderapp.ErrExternalConflict),
 		errors.Is(err, orderapp.ErrAutomationPaused),
 		errors.Is(err, orderapp.ErrRiskRestricted),
+		errors.Is(err, operatorapp.ErrExposureLimit),
 		errors.Is(err, riskapp.ErrReleaseRejected),
 		errors.Is(err, orderapp.ErrAccountNotReady),
 		errors.Is(err, equityapp.ErrMemberValuationFailed),

@@ -150,6 +150,7 @@ func initialize(
 			MaxLeverage:      shared.MustDecimal("20"),
 			FeeBufferRate:    shared.MustDecimal("0.002"),
 			Quotes:           manager,
+			RiskLimits:       tradeStore,
 		},
 	}
 	balanceMetrics, err := telemetry.DefaultBalanceMetrics()
@@ -239,6 +240,7 @@ func initialize(
 		Store: tradeStore, Orders: orderService,
 		Syncer: syncer,
 		Prices: targetapp.ExchangePriceSource{Adapters: manager, Exchanges: registry},
+		Equity: equityService,
 	}
 	// 保证金率风控触发后的减仓与归集。
 	marginService := &margin.Service{
