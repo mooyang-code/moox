@@ -388,6 +388,32 @@ func TestMarginFlattenActionFlattensInsteadOfReducing(t *testing.T) {
 	require.True(t, store.IsRiskPause(f.logical().Pause()))
 }
 
+// 本组合别的规则或全部组合要求清仓时不按比例减仓：清仓覆盖减仓，先减仓会占住组合的动作，清仓要等减仓结束。
+func TestMarginDoesNotReduceWhileAnotherRecordRequiresFlatten(t *testing.T) {
+	f := newMarginFixture(t, "", "400")
+	require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertRiskEvent(store.RiskEventRecord{
+			SpaceID: marginSpace, EventID: "drawdown-1", LogicalAccountID: marginLogical, Rule: "drawdown",
+			Action: "PAUSE_FLATTEN", Limit: "0.2", Observed: "0.25", TriggeredAt: time.Now().UnixMilli(),
+		})
+	}))
+	f.run()
+	require.Empty(t, f.reduces)
+	require.Equal(t, []string{"risk-drawdown-1|logical-1|风控清仓：最大回撤"}, f.flattened)
+	require.Len(t, f.events(true), 2, "保证金记录照写")
+
+	f = newMarginFixture(t, "", "400")
+	require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertRiskTotalEvent(store.RiskTotalEventRecord{
+			EventID: "total-1", SpaceID: marginSpace, Environment: "PRODUCTION", Rule: "daily_loss_ratio",
+			Action: "PAUSE_FLATTEN", Limit: "0.05", Observed: "0.06", TriggeredAt: time.Now().UnixMilli(),
+		})
+	}))
+	f.run()
+	require.Empty(t, f.reduces)
+	require.Equal(t, []string{"risk-total-1-logical-1|logical-1|风控清仓：全部组合当日亏损比例"}, f.flattened)
+}
+
 // 模拟盘、测试网、账户类型未知的账户不监控。
 func TestMarginIgnoresPaperAndUnknownTypeAccounts(t *testing.T) {
 	f := newMarginFixture(t, "", "400")

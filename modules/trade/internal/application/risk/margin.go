@@ -107,7 +107,13 @@ func (s *Service) checkMargin(ctx context.Context, logical store.LogicalAccountR
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	if ratio := reduceRatio(breached, active); ratio.Cmp(shared.Zero()) > 0 {
+	// 有清仓记录时不按比例减仓：清仓覆盖减仓，先减仓会占住组合的动作，清仓要等减仓结束才能发起。
+	// 读不到全部组合的记录时照常减仓（朝降低风险的方向）。
+	flattening, err := s.hasFlattenRecord(ctx, logical, active)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if ratio := reduceRatio(breached, active); !flattening && ratio.Cmp(shared.Zero()) > 0 {
 		details := make([]string, 0, len(breached))
 		for _, breach := range breached {
 			details = append(details, breach.detail)
@@ -165,23 +171,36 @@ func activeEvent(active []store.RiskEventRecord, rule risksettings.Rule) (store.
 	return active[index], true
 }
 
-// reduceRatio 返回这一轮要减仓的比例：超限规则的记录和当前设置都是“暂停并减仓”时取比例最大的一个；任一超限规则的
-// 记录是清仓时不减仓（清仓已经覆盖）。改设置不会让已有记录换一种更重的动作。不减仓时返回 0。
+// hasFlattenRecord 报告组合有没有未解除的清仓记录：自己任一规则的，或所在空间、环境全部组合的。
+func (s *Service) hasFlattenRecord(ctx context.Context, logical store.LogicalAccountRecord, active []store.RiskEventRecord) (bool, error) {
+	if slices.ContainsFunc(active, func(event store.RiskEventRecord) bool {
+		return event.Action == string(risksettings.ActionPauseFlatten)
+	}) {
+		return true, nil
+	}
+	totals, err := s.Store.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
+		SpaceID: logical.SpaceID, Environment: logical.Environment, ActiveOnly: true,
+	})
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(totals, func(event store.RiskTotalEventRecord) bool {
+		return event.Action == string(risksettings.ActionPauseFlatten)
+	}), nil
+}
+
+// reduceRatio 返回这一轮要减仓的比例：超限规则的记录和当前设置都是“暂停并减仓”时取比例最大的一个。改设置不会让
+// 已有记录换一种更重的动作。不减仓时返回 0。
 func reduceRatio(breached []marginBreach, active []store.RiskEventRecord) shared.Decimal {
 	ratio := shared.Zero()
 	for _, breach := range breached {
 		event, ok := activeEvent(active, breach.item.Rule)
-		if !ok {
+		if !ok || risksettings.Action(event.Action) != risksettings.ActionPauseReduce {
 			continue
 		}
-		switch risksettings.Action(event.Action) {
-		case risksettings.ActionPauseFlatten:
-			return shared.Zero()
-		case risksettings.ActionPauseReduce:
-			setting := breach.item.Setting
-			if setting.Action == risksettings.ActionPauseReduce && setting.ReduceRatio.Cmp(ratio) > 0 {
-				ratio = setting.ReduceRatio
-			}
+		setting := breach.item.Setting
+		if setting.Action == risksettings.ActionPauseReduce && setting.ReduceRatio.Cmp(ratio) > 0 {
+			ratio = setting.ReduceRatio
 		}
 	}
 	return ratio
