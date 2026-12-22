@@ -342,6 +342,8 @@ type LogicalValuation struct {
 	UsedMargin     shared.Decimal
 	UnrealizedPnL  *shared.Decimal
 	SourceTime     int64
+	// Degraded 表示这次估值里有持仓取不到价、按 0 或最近一笔成交价计。
+	Degraded bool
 }
 
 // ChangeValuationRequest 描述一次结构性变更（成员变更或资金设置变更）前后的成对估值参数。
@@ -431,6 +433,7 @@ func (s *Service) sumMembers(
 	usedSum := shared.Zero()
 	unrealizedSum := shared.Zero()
 	allPnl := true
+	degraded := false
 	var sourceTime int64
 
 	for _, accountID := range memberIDs {
@@ -444,7 +447,7 @@ func (s *Service) sumMembers(
 		if cached := priceCaches[accountID]; cached != nil {
 			prices = cached
 		}
-		valued, valueErr := s.unifiedSnapshotCore(ctx, account, snap, settings, managed, prices)
+		valued, estimated, valueErr := s.unifiedSnapshotCore(ctx, account, snap, settings, managed, prices)
 		if valueErr != nil {
 			if !allowDegradedFallback {
 				// 只读缓存的查询（持仓页的“是否到位”）也走严格口径，报价不在缓存里一样是常态，不刷 WARN。
@@ -467,10 +470,12 @@ func (s *Service) sumMembers(
 				// 快照尚无已确认权益（如 OKX/币安现货首次 ValueEquity 未成功，或停用/移除凭证失效账户）时绝不报错，
 				// 改用快照内的结算币净额 + 稳定币余额 + 未实现盈亏计算退化估值。
 				valued = s.degradedSnapshot(ctx, account, snap, settings, prices)
+				estimated = true
 				log.WarnContextf(ctx, "组合权益触发快照退化估值：组合 %s 成员 %s 现货估值失败且无已确认快照权益，按结算币净额、稳定币余额与未实现盈亏估算为 %s：%v",
 					logicalAccountID, accountID, valued.Equity, valueErr)
 			}
 		}
+		degraded = degraded || estimated
 		equitySum = equitySum.Add(decimal(valued.Equity))
 		availableSum = availableSum.Add(decimal(valued.AvailableFunds))
 		usedSum = usedSum.Add(decimal(valued.UsedMargin))
@@ -490,6 +495,7 @@ func (s *Service) sumMembers(
 		AvailableFunds: availableSum,
 		UsedMargin:     usedSum,
 		SourceTime:     sourceTime,
+		Degraded:       degraded,
 	}
 	if allPnl {
 		pnl := unrealizedSum
@@ -570,7 +576,8 @@ func (s *Service) unifiedSnapshot(ctx context.Context, account store.TradingAcco
 	if err != nil {
 		return store.TradingAccountSnapshot{}, err
 	}
-	return s.unifiedSnapshotCore(ctx, account, snapshot, settings, managed, prices)
+	valued, _, err := s.unifiedSnapshotCore(ctx, account, snapshot, settings, managed, prices)
+	return valued, err
 }
 
 type snapshotBalanceSummary struct {
@@ -649,7 +656,7 @@ func (s *Service) unifiedSnapshotCore(
 	settings fundsettings.Settings,
 	managed map[string]struct{},
 	prices execution.ReferencePriceSource,
-) (store.TradingAccountSnapshot, error) {
+) (store.TradingAccountSnapshot, bool, error) {
 	settlement := account.SettlementAsset
 	unrealized := decimal(snapshot.UnrealizedPnL)
 	summary := s.scanSnapshotBalances(ctx, account, snapshot, settings, managed, prices)
@@ -661,20 +668,21 @@ func (s *Service) unifiedSnapshotCore(
 	}
 	// 保证金币的配置值是组合层的数，在组合层只加一次，不在每个成员里各加一遍。
 	heldValues := shared.Zero()
+	degraded := false
 	if len(summary.held) > 0 {
 		if prices == nil {
 			if s.Adapters == nil {
-				return store.TradingAccountSnapshot{}, fmt.Errorf("equity: spot quote adapter is not configured")
+				return store.TradingAccountSnapshot{}, false, fmt.Errorf("equity: spot quote adapter is not configured")
 			}
 			adapter, err := s.Adapters.Adapter(account.TradingAccountID)
 			if err != nil {
-				return store.TradingAccountSnapshot{}, err
+				return store.TradingAccountSnapshot{}, false, err
 			}
 			prices = adapter
 		}
 		instruments, err := s.Store.ListInstrumentsForAccount(ctx, account.TradingAccountID)
 		if err != nil {
-			return store.TradingAccountSnapshot{}, err
+			return store.TradingAccountSnapshot{}, false, err
 		}
 		// 资产卖哪个标的（也就是按哪个标的的报价估值）与执行器、清仓同一份口径：只有现货标的给持有的币估值，
 		// 同名的合约标的有自己的报价，不能顶替现货价。
@@ -688,10 +696,11 @@ func (s *Service) unifiedSnapshotCore(
 		}
 		execution.PrefetchQuotes(ctx, prices, keys)
 		for _, balance := range summary.held {
-			price, quoteTime, err := s.heldPrice(ctx, prices, account, index, balance.Asset)
+			price, quoteTime, estimated, err := s.heldPrice(ctx, prices, account, index, balance.Asset)
 			if err != nil {
-				return store.TradingAccountSnapshot{}, err
+				return store.TradingAccountSnapshot{}, false, err
 			}
+			degraded = degraded || estimated
 			heldValues = heldValues.Add(decimal(balance.Total).Mul(price))
 			// 新鲜度取决于最旧的输入：新报价不能让旧余额看起来是最新的。降级估值（quoteTime 为 0）不参与，
 			// 否则一个下架零头会让整个组合的权益一直判为过期。时段外（A 股夜里、午休、周末）有效的收盘价也不参与：
@@ -711,10 +720,10 @@ func (s *Service) unifiedSnapshotCore(
 	if !account.HasPositionMarket() {
 		snapshot.AvailableFunds = summary.settlementAvailable.String()
 	}
-	return snapshot, nil
+	return snapshot, degraded, nil
 }
 
-// heldPrice 给一笔受管现货余额取估值价格，quoteTime 是报价时间（降级估值时为 0）。
+// heldPrice 给一笔受管现货余额取估值价格，quoteTime 是报价时间（降级估值时为 0），estimated 表示价格不是市价。
 //
 // 取不到新鲜报价时按 execution.DegradedPrice 的统一规则降级：不超龄的最后已知价；标的表里没有、在下架名单里、
 // 交易所确认不存在的按 0 计；其余不在交易状态的退回最近一笔成交价；标的仍在交易只是暂时取价失败的照旧报错。
@@ -725,7 +734,7 @@ func (s *Service) heldPrice(
 	account store.TradingAccountRecord,
 	index exposure.Instruments,
 	asset string,
-) (shared.Decimal, int64, error) {
+) (shared.Decimal, int64, bool, error) {
 	instrument, found := index.Spot(asset)
 	if !found {
 		return s.degradedPrice(ctx, account, asset, nil, execution.ValuationMissingInstrument,
@@ -755,7 +764,7 @@ func (s *Service) heldPrice(
 		return s.degradedPrice(ctx, account, asset, &instrument, failure, quoteErr)
 	}
 	s.rememberPrice(account.TradingAccountID, asset, quote.Price, quote.UpdatedAt)
-	return quote.Price, quote.UpdatedAt.UnixMilli(), nil
+	return quote.Price, quote.UpdatedAt.UnixMilli(), false, nil
 }
 
 // degradedPrice 按统一规则给取不到新鲜报价的受管现货定价，用上降级估值时记关注项。标的已经不可交易（状态不是 TRADING）
@@ -767,12 +776,12 @@ func (s *Service) degradedPrice(
 	instrument *store.InstrumentRecord,
 	failure execution.ValuationFailure,
 	cause error,
-) (shared.Decimal, int64, error) {
+) (shared.Decimal, int64, bool, error) {
 	reason := degradeReason(cause)
 	if instrument != nil && failure == execution.ValuationNotTrading {
 		blocked, err := s.Store.LoadBlockedSet(ctx)
 		if err != nil {
-			return shared.Zero(), 0, err
+			return shared.Zero(), 0, false, err
 		}
 		if blocked.ContainsInstrument(account, *instrument) {
 			failure, reason = execution.ValuationDelisted, "所在标的 "+instrument.ExchangeSymbol+" 在下架名单里"
@@ -786,10 +795,10 @@ func (s *Service) degradedPrice(
 	}
 	value, err := execution.DegradedPrice(ctx, failure, s.lastPrice(account.TradingAccountID, asset), s.quoteFresh(account), lastFill, cause)
 	if err != nil {
-		return shared.Zero(), 0, err
+		return shared.Zero(), 0, false, err
 	}
 	s.noteDegraded(ctx, account, asset, reason, value, cause)
-	return value.Price, 0, nil
+	return value.Price, 0, value.Estimated, nil
 }
 
 // degradeReason 是写进日志的取不到价的原因：交易所错误只给类别和错误码（原文可能带请求串），本地的原因原样给出。
@@ -867,6 +876,7 @@ func (s *Service) sampleLogicalAccount(ctx context.Context, logical store.Logica
 		SpaceID: logical.SpaceID, LogicalAccountID: logical.LogicalAccountID, BucketTime: MinuteBucket(s.now()),
 		Equity: valuation.Equity.String(), AvailableFunds: valuation.AvailableFunds.String(),
 		UsedMargin: valuation.UsedMargin.String(), UnrealizedPnL: pnl, SourceTime: valuation.SourceTime,
+		Degraded: valuation.Degraded,
 	}
 	return s.Store.Transaction(ctx, func(tx *store.Tx) error {
 		// 事务内复核启用成员与资金设置没在取价期间变过：变更自己已经把这一分钟桶刷成了变更后的权益，

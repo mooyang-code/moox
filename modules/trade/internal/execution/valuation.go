@@ -59,6 +59,8 @@ type DegradedValue struct {
 	// 调用方只记日志、不发关注项。A 股腾讯快照偶尔晚到 10 秒以上，按严重关注项上报一天要误报好几次
 	// （2026-12-02～03 实测 5 次，每次 4 分钟后自动恢复）。持续取不到价时最后已知价超龄，照旧报错。
 	Transient bool
+	// Estimated 为真表示这个价不是市价：按 0 计或退回最近一笔成交价。权益点据此记降级，风控不按降级值自动清仓。
+	Estimated bool
 }
 
 // LastFillPrice 返回这个资产在本账户最近一笔成交的价格；没有成交时 found 为假。
@@ -79,7 +81,7 @@ func DegradedPrice(
 		return DegradedValue{Price: last.Price, How: "按最后已知价计", Transient: failure == ValuationQuoteFailed}, nil
 	}
 	if failure.ZeroAllowed() {
-		return DegradedValue{Price: shared.Zero(), How: "按 0 计"}, nil
+		return DegradedValue{Price: shared.Zero(), How: "按 0 计", Estimated: true}, nil
 	}
 	if failure == ValuationNotTrading && lastFill != nil {
 		price, found, err := lastFill(ctx)
@@ -87,7 +89,7 @@ func DegradedPrice(
 			return DegradedValue{}, err
 		}
 		if found && price.Cmp(shared.Zero()) > 0 {
-			return DegradedValue{Price: price, How: "按最近一笔成交价计"}, nil
+			return DegradedValue{Price: price, How: "按最近一笔成交价计", Estimated: true}, nil
 		}
 		return DegradedValue{}, fmt.Errorf("无法估值：%w，没有最后已知价，也没有成交记录", cause)
 	}

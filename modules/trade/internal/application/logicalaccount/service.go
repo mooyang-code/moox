@@ -1280,6 +1280,7 @@ func (s *Service) writeStructuralCashflowAndPoint(
 		UsedMargin:       afterVal.UsedMargin.String(),
 		UnrealizedPnL:    pnlPtr,
 		SourceTime:       sourceTime,
+		Degraded:         afterVal.Degraded,
 	})
 }
 

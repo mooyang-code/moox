@@ -50,6 +50,8 @@ func TestAllSQLCreatesLogicalAccountTargetAndOperatorTablesWithoutLedger(t *test
 		"t_portfolio_tags",
 		"t_portfolio_tag_members",
 		"t_portfolio_digest_schedules",
+		"t_risk_settings",
+		"t_risk_events",
 	}
 	sort.Strings(want)
 	require.Equal(t, want, tables)
@@ -61,7 +63,7 @@ func TestEachSQLLoadsIntoEmptyDatabase(t *testing.T) {
 		"logical_account.sql": logicalAccountSQL, "paper.sql": paperSQL, "equity.sql": equitySQL,
 		"target_history.sql": targetHistorySQL, "execution.sql": executionSQL,
 		"wallet_transfer.sql": walletTransferSQL, "delist.sql": delistSQL,
-		"cashflow.sql": cashflowSQL, "portfolio.sql": portfolioSQL,
+		"cashflow.sql": cashflowSQL, "portfolio.sql": portfolioSQL, "risk.sql": riskSQL,
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -391,6 +393,8 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 		"trg_t_logical_accounts_mtime",
 		"trg_t_portfolio_digest_schedules_mtime",
 		"trg_t_portfolio_tags_mtime",
+		"trg_t_risk_events_mtime",
+		"trg_t_risk_settings_mtime",
 		"trg_t_trade_instruments_mtime",
 		"trg_t_trade_orders_mtime",
 		"trg_t_trade_wallet_transfers_mtime",
@@ -408,7 +412,9 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 			'idx_operator_actions_logical_source',
 			'idx_cashflows_logical_time',
 			'uk_cashflows_exchange_ref',
-			'idx_portfolio_tag_members_logical'
+			'idx_portfolio_tag_members_logical',
+			'ux_t_risk_events_active',
+			'idx_t_risk_events_account'
 		)
 		ORDER BY name
 	`).Scan(&indexes).Error)
@@ -416,8 +422,10 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 		"idx_cashflows_logical_time",
 		"idx_operator_actions_logical_source",
 		"idx_portfolio_tag_members_logical",
+		"idx_t_risk_events_account",
 		"idx_target_history_valid_until",
 		"uk_cashflows_exchange_ref",
+		"ux_t_risk_events_active",
 	}, indexes)
 
 	sql := AllSQL()
@@ -566,4 +574,39 @@ func hasUniqueIndex(t *testing.T, db *gorm.DB, table string, want []string) bool
 		}
 	}
 	return false
+}
+
+// 风控触发记录：同一组合同一规则最多一条未解除记录；解除时间与来源必须成对出现。
+func TestRiskSchemaConstraints(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(`PRAGMA foreign_keys = ON`).Error)
+	require.NoError(t, db.Exec(AllSQL()).Error)
+	require.NoError(t, db.Exec(`
+		INSERT INTO t_logical_accounts (c_space_id, c_logical_account_id, c_name, c_environment, c_settlement_asset)
+		VALUES ('crypto', 'la-1', '组合一', 'PAPER', 'USDT')
+	`).Error)
+	insert := func(id, rule, action string) error {
+		return db.Exec(`
+			INSERT INTO t_risk_events (
+				c_space_id, c_event_id, c_logical_account_id, c_rule, c_action, c_limit, c_observed,
+				c_base_time, c_base_equity, c_net_cashflow, c_equity, c_triggered_at
+			) VALUES ('crypto', ?, 'la-1', ?, ?, '0.05', '0.06', 1, '100', '0', '94', 2)
+		`, id, rule, action).Error
+	}
+	require.NoError(t, insert("e1", "daily_loss_ratio", "PAUSE"))
+	require.Error(t, insert("e2", "daily_loss_ratio", "ALERT"), "同一规则只能有一条未解除记录")
+	require.NoError(t, insert("e3", "drawdown", "PAUSE_FLATTEN"), "其他规则不受影响")
+	require.Error(t, insert("e4", "daily_loss_amount", "STOP"), "动作不在取值范围内")
+	require.Error(t, db.Exec(`UPDATE t_risk_events SET c_released_at = 3 WHERE c_event_id = 'e1'`).Error, "解除时间与来源要成对")
+	require.NoError(t, db.Exec(`UPDATE t_risk_events SET c_released_at = 3, c_release_source = 'USER' WHERE c_event_id = 'e1'`).Error)
+	require.NoError(t, insert("e5", "daily_loss_ratio", "ALERT"), "解除后可以再记一条")
+	require.Error(t, db.Exec(`
+		INSERT INTO t_risk_events (
+			c_space_id, c_event_id, c_logical_account_id, c_rule, c_action, c_limit, c_observed,
+			c_base_time, c_base_equity, c_net_cashflow, c_equity, c_triggered_at
+		) VALUES ('crypto', 'e6', 'missing', 'drawdown', 'PAUSE', '0.2', '0.3', 1, '100', '0', '70', 2)
+	`).Error, "组合必须存在")
+	require.Error(t, db.Exec(`INSERT INTO t_risk_settings (c_space_id, c_rules_json) VALUES ('crypto', '[]')`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO t_risk_settings (c_space_id, c_rules_json) VALUES ('crypto', '{}')`).Error)
 }

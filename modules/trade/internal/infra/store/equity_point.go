@@ -17,6 +17,28 @@ type EquityPointRecord struct {
 	UnrealizedPnL    *string
 	// SourceTime 是这个点的估值时间（成员余额快照里最旧的那个来源时间），只用于排查，不参与同桶取舍。
 	SourceTime int64
+	// Degraded 表示这一分钟有持仓取不到价、按 0 或最近一笔成交价估值。
+	Degraded bool
+}
+
+type equityPointRow struct {
+	SpaceID          string  `gorm:"column:c_space_id"`
+	LogicalAccountID string  `gorm:"column:c_logical_account_id"`
+	BucketTime       int64   `gorm:"column:c_bucket_time"`
+	Equity           string  `gorm:"column:c_equity"`
+	AvailableFunds   string  `gorm:"column:c_available_funds"`
+	UsedMargin       string  `gorm:"column:c_used_margin"`
+	UnrealizedPnL    *string `gorm:"column:c_unrealized_pnl"`
+	SourceTime       int64   `gorm:"column:c_source_time"`
+	Degraded         bool    `gorm:"column:c_degraded"`
+}
+
+func equityPointRecords(rows []equityPointRow) []EquityPointRecord {
+	points := make([]EquityPointRecord, 0, len(rows))
+	for _, row := range rows {
+		points = append(points, EquityPointRecord(row))
+	}
+	return points
 }
 
 // EquityRetentionTier 描述一段历史时间窗的降采样粒度：
@@ -44,21 +66,12 @@ func (tx *Tx) UpsertLogicalAccountEquityPoint(record EquityPointRecord) error {
 		return fmt.Errorf("%w: incomplete logical equity point", ErrInvalidRecord)
 	}
 	return writeError(tx.db.Exec(execUpsertLogicalAccountEquityPoint, record.SpaceID, record.LogicalAccountID, record.BucketTime, record.Equity,
-		record.AvailableFunds, record.UsedMargin, record.UnrealizedPnL, record.SourceTime).Error)
+		record.AvailableFunds, record.UsedMargin, record.UnrealizedPnL, record.SourceTime, record.Degraded).Error)
 }
 
 // ListLogicalAccountEquityPoints 列出组合账户在 [fromBucket, toBucket] 范围内的净值点（升序）。
 func (s *Store) ListLogicalAccountEquityPoints(ctx context.Context, spaceID, logicalAccountID string, fromBucket, toBucket int64) ([]EquityPointRecord, error) {
-	var rows []struct {
-		SpaceID          string  `gorm:"column:c_space_id"`
-		LogicalAccountID string  `gorm:"column:c_logical_account_id"`
-		BucketTime       int64   `gorm:"column:c_bucket_time"`
-		Equity           string  `gorm:"column:c_equity"`
-		AvailableFunds   string  `gorm:"column:c_available_funds"`
-		UsedMargin       string  `gorm:"column:c_used_margin"`
-		UnrealizedPnL    *string `gorm:"column:c_unrealized_pnl"`
-		SourceTime       int64   `gorm:"column:c_source_time"`
-	}
+	var rows []equityPointRow
 	db := s.db.WithContext(ctx).Table("t_logical_account_equity_points").Where("c_space_id = ? AND c_logical_account_id = ?", spaceID, logicalAccountID)
 	if fromBucket > 0 {
 		db = db.Where("c_bucket_time >= ?", fromBucket)
@@ -69,11 +82,7 @@ func (s *Store) ListLogicalAccountEquityPoints(ctx context.Context, spaceID, log
 	if err := db.Order("c_bucket_time").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	points := make([]EquityPointRecord, 0, len(rows))
-	for _, row := range rows {
-		points = append(points, EquityPointRecord{SpaceID: row.SpaceID, LogicalAccountID: row.LogicalAccountID, BucketTime: row.BucketTime, Equity: row.Equity, AvailableFunds: row.AvailableFunds, UsedMargin: row.UsedMargin, UnrealizedPnL: row.UnrealizedPnL, SourceTime: row.SourceTime})
-	}
-	return points, nil
+	return equityPointRecords(rows), nil
 }
 
 // ListLogicalAccountEquityPointsBatch 批量读取多个组合账户在 [fromBucket, toBucket] 内的净值点（各自按时间升序）。
@@ -85,16 +94,7 @@ func (s *Store) ListLogicalAccountEquityPointsBatch(ctx context.Context, spaceID
 	}
 	ids := dedupeNonEmptyStrings(logicalAccountIDs)
 	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
-		var rows []struct {
-			SpaceID          string  `gorm:"column:c_space_id"`
-			LogicalAccountID string  `gorm:"column:c_logical_account_id"`
-			BucketTime       int64   `gorm:"column:c_bucket_time"`
-			Equity           string  `gorm:"column:c_equity"`
-			AvailableFunds   string  `gorm:"column:c_available_funds"`
-			UsedMargin       string  `gorm:"column:c_used_margin"`
-			UnrealizedPnL    *string `gorm:"column:c_unrealized_pnl"`
-			SourceTime       int64   `gorm:"column:c_source_time"`
-		}
+		var rows []equityPointRow
 		db := s.db.WithContext(ctx).Table("t_logical_account_equity_points").
 			Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, chunk)
 		if fromBucket > 0 {
@@ -106,17 +106,8 @@ func (s *Store) ListLogicalAccountEquityPointsBatch(ctx context.Context, spaceID
 		if err := db.Order("c_logical_account_id ASC, c_bucket_time ASC").Find(&rows).Error; err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			result[row.LogicalAccountID] = append(result[row.LogicalAccountID], EquityPointRecord{
-				SpaceID:          row.SpaceID,
-				LogicalAccountID: row.LogicalAccountID,
-				BucketTime:       row.BucketTime,
-				Equity:           row.Equity,
-				AvailableFunds:   row.AvailableFunds,
-				UsedMargin:       row.UsedMargin,
-				UnrealizedPnL:    row.UnrealizedPnL,
-				SourceTime:       row.SourceTime,
-			})
+		for _, record := range equityPointRecords(rows) {
+			result[record.LogicalAccountID] = append(result[record.LogicalAccountID], record)
 		}
 	}
 	return result, nil
@@ -169,14 +160,15 @@ const (
 	// 旧口径的采样不会盖掉结构性变更写的那个点。c_source_time 只记这个点的估值时间，不参与取舍。
 	execUpsertLogicalAccountEquityPoint = `INSERT INTO t_logical_account_equity_points (
 			c_space_id, c_logical_account_id, c_bucket_time, c_equity,
-			c_available_funds, c_used_margin, c_unrealized_pnl, c_source_time
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			c_available_funds, c_used_margin, c_unrealized_pnl, c_source_time, c_degraded
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(c_space_id, c_logical_account_id, c_bucket_time) DO UPDATE SET
 			c_equity = excluded.c_equity,
 			c_available_funds = excluded.c_available_funds,
 			c_used_margin = excluded.c_used_margin,
 			c_unrealized_pnl = excluded.c_unrealized_pnl,
 			c_source_time = excluded.c_source_time,
+			c_degraded = excluded.c_degraded,
 			c_mtime = ` + sqlUnixMilliNow + ``
 	// 按桶宽对 [lowerBound, upperBound) 内的历史净值点降采样：保留每桶最后一个点（也自然保留窗口内账户最新一点），分批删除其余点。
 	execDownsampleLogicalEquityPoints = `DELETE FROM t_logical_account_equity_points

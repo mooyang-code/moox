@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS t_operator_actions (
     c_action_id TEXT NOT NULL,
     c_logical_account_id TEXT NOT NULL,
     c_action_type TEXT NOT NULL,
-    -- 动作来源：USER 人工操作、MARGIN 保证金率风控、DELIST 下架清仓
+    -- 动作来源：USER 人工操作、MARGIN 保证金率风控、DELIST 下架清仓、RISK 亏损上限风控
     c_source TEXT NOT NULL DEFAULT 'USER',
     c_reason TEXT NOT NULL,
     c_request_json TEXT NOT NULL,
@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS t_operator_actions (
             'DELIST_FLATTEN'
         )
     ),
-    CHECK (c_source IN ('USER', 'MARGIN', 'DELIST')),
+    CHECK (c_source IN ('USER', 'MARGIN', 'DELIST', 'RISK')),
     CHECK (c_status IN ('RUNNING', 'COMPLETED', 'PARTIAL', 'FAILED')),
     CHECK (json_valid(c_request_json)),
     CHECK (c_result_json IS NULL OR json_valid(c_result_json)),
