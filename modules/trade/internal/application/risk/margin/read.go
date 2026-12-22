@@ -69,7 +69,7 @@ func UnsupportedNote(account store.TradingAccountRecord) string {
 		return ""
 	}
 	if exchange.AccountMode(account.AccountMode) == exchange.AccountModeUnspecified {
-		return "账户类型还没有检测写入（依赖交易所检测），保证金率监控对这个账户不生效"
+		return "账户类型还没有检测写入（依赖交易所检测），保证金率风控对这个账户不生效"
 	}
 	return ""
 }

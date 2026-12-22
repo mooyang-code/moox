@@ -586,7 +586,7 @@ func useAccountLevelMargin(acctLv string, row balanceEnvelope) bool {
 // balanceSnapshot 把 REST 余额和私有流 account 推送统一转成账户快照。
 //   - 余额数量取 cashBal（不含未实现盈亏），未实现盈亏取结算币明细的 upl；
 //   - 不在适配器里用单币种 details[结算币].cashBal 填充局部 snapshot.Equity，落库权益统一交由 ValueEquity 计算；
-//   - 保证金监控所需字段按 OKX 账户模式读取，绝不用未按抵押率打折的 totalEq 作为自算保证金率分子：
+//   - 保证金率风控所需字段按 OKX 账户模式读取，绝不用未按抵押率打折的 totalEq 作为自算保证金率分子：
 //   - 跨币种/组合保证金（acctLv=3/4）：ExchangeEquity 取顶层折算后有效保证金权益 adjEq，
 //     UsedMargin/MaintenanceMargin/UniMMR 取顶层 imr/mmr/mgnRatio；
 //   - 合约/单币种保证金（acctLv=2）：ExchangeEquity 取结算币全仓权益（details[结算币].eq - isoEq），

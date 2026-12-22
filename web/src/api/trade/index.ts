@@ -250,7 +250,7 @@ export function resumeLogicalAccount(logical_account_id: string, risk_event_ids?
   );
 }
 
-// ===== 亏损风控 =====
+// ===== 风控 =====
 
 export function getRiskSettings(logical_account_id?: string) {
   return call<{ logical_account_id?: string }, { ret_info: RetInfo; settings?: RiskSettings }>(

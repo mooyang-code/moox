@@ -425,7 +425,7 @@ func TestMarginSkipsReduceOnlyWhileFlattenOrReduceIsRunning(t *testing.T) {
 		f := newMarginFixture(t, "", "400")
 		create(f, "manual-"+actionType, actionType)
 		f.run()
-		require.Len(t, f.reduces, 1, actionType+" 不挡保证金率监控")
+		require.Len(t, f.reduces, 1, actionType+" 不挡保证金率风控")
 	}
 }
 

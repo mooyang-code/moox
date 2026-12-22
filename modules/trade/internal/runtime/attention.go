@@ -42,7 +42,7 @@ type DelistAttention interface {
 	Attention(ctx context.Context, now time.Time) ([]string, error)
 }
 
-// RiskAttention 推出亏损风控的两类关注项：超过上限的组合、读不到数据的组合（*risk.Service 实现）。
+// RiskAttention 推出风控的两类关注项：触发了规则的组合、读不到数据的组合（*risk.Service 实现）。
 type RiskAttention interface {
 	Attention(ctx context.Context, now time.Time) (breached, unreadable []string, err error)
 }
@@ -54,7 +54,7 @@ type AttentionWorker struct {
 	Now      func() time.Time
 	// Delist 推出清仓失败、迟迟发不出、核对失败的下架记录；为空时不扫。
 	Delist DelistAttention
-	// Risk 推出亏损风控的关注项；为空时不扫。
+	// Risk 推出风控的关注项；为空时不扫。
 	Risk RiskAttention
 	// DelistConsumer 返回下架事件消费者是否在运行、从何时起处于这个状态；为空表示没启用 EventBus，不上报。
 	DelistConsumer func() (running bool, since time.Time)
@@ -239,7 +239,7 @@ func (w *AttentionWorker) scanLogicalAccount(
 	return w.noteTarget(ctx, logical, target, now, items, blocked)
 }
 
-// reportedByRisk 报告自动暂停是否已经由亏损风控的关注项报过：一件事只发一条告警。记录解除后暂停还在（没有恢复
+// reportedByRisk 报告自动暂停是否已经由风控的关注项报过：一件事只发一条告警。记录解除后暂停还在（没有恢复
 // 自动执行），仍按自动暂停报。
 func (w *AttentionWorker) reportedByRisk(ctx context.Context, logical store.LogicalAccountRecord, pause store.Pause) bool {
 	if w.Risk == nil || !store.IsRiskPause(pause) {

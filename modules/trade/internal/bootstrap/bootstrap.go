@@ -286,7 +286,7 @@ func initialize(
 	}
 	riskWorker := &traderuntime.PeriodicWorker{Name: "亏损风控", Task: riskService.Run, Interval: time.Minute, Gate: lifeGate.Open}
 	// 保证金率分开定时：减仓要快，不排在亏损规则的清仓后面。
-	marginWorker := &traderuntime.PeriodicWorker{Name: "保证金率监控", Task: riskService.RunMargin, Interval: time.Minute, Gate: lifeGate.Open}
+	marginWorker := &traderuntime.PeriodicWorker{Name: "保证金率风控", Task: riskService.RunMargin, Interval: time.Minute, Gate: lifeGate.Open}
 	// 目标回执与影子目标的清理：启动时一次，之后每 6 小时一次。清理不是交易行为，不受暂停影响。
 	targetHistoryWorker := &traderuntime.PeriodicWorker{
 		Name: "目标回执与影子目标清理", Task: (&traderuntime.TargetHistoryPruner{Store: tradeStore}).RunAll, Interval: 6 * time.Hour,

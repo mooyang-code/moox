@@ -145,7 +145,7 @@ func (s *Service) Readings(ctx context.Context, accounts []store.TradingAccountR
 		return nil, err
 	}
 	for _, account := range stale {
-		s.WarnOnce("stale|"+account.TradingAccountID, fmt.Sprintf("执行账户 %s 的快照太久没有更新，保证金率监控这一轮跳过", account.Name))
+		s.WarnOnce("stale|"+account.TradingAccountID, fmt.Sprintf("执行账户 %s 的快照太久没有更新，保证金率风控这一轮跳过", account.Name))
 	}
 	for _, reading := range readings {
 		if reading.Rule.Unified() {
