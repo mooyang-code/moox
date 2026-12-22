@@ -5,8 +5,6 @@ package ordersettings
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -55,14 +53,12 @@ const (
 // Document 是设置的 JSON 形态：字段全是字符串、布尔、整数和字符串映射，没写的键取默认值。
 // 前端、RPC、数据库用同一组键名；写入时用 shared.DecodeStrictObject 拒绝未知键和大小写不规范的键。
 type Document struct {
-	RebalanceThresholdMode  string            `json:"rebalance_threshold_mode,omitempty"`
-	RebalanceThresholdRatio string            `json:"rebalance_threshold_ratio,omitempty"`
-	MinNotionalSpot         string            `json:"min_notional_spot,omitempty"`
-	MinNotionalSwap         string            `json:"min_notional_swap,omitempty"`
-	HourlyCapSpot           map[string]string `json:"hourly_cap_spot,omitempty"`
-	HourlyCapSwap           map[string]string `json:"hourly_cap_swap,omitempty"`
-	MaxChildNotional        string            `json:"max_child_notional,omitempty"`
-	RandomizeSplit          bool              `json:"randomize_split,omitempty"`
+	RebalanceThresholdMode  string `json:"rebalance_threshold_mode,omitempty"`
+	RebalanceThresholdRatio string `json:"rebalance_threshold_ratio,omitempty"`
+	MinNotionalSpot         string `json:"min_notional_spot,omitempty"`
+	MinNotionalSwap         string `json:"min_notional_swap,omitempty"`
+	MaxChildNotional        string `json:"max_child_notional,omitempty"`
+	RandomizeSplit          bool   `json:"randomize_split,omitempty"`
 	// BatchIntervalSeconds 为 0 表示用执行器的默认批间隔（实盘 1 秒，模拟盘 0.3 秒）。
 	BatchIntervalSeconds int    `json:"batch_interval_seconds,omitempty"`
 	OrderMode            string `json:"order_mode,omitempty"`
@@ -76,13 +72,10 @@ type Document struct {
 
 // Settings 是校验后的有效设置，没写的项已经填上默认值。
 type Settings struct {
-	ThresholdMode   ThresholdMode
-	ThresholdRatio  shared.Decimal
-	MinNotionalSpot shared.Decimal
-	MinNotionalSwap shared.Decimal
-	// HourlyCapSpot、HourlyCapSwap：键是内部标的 ID 或 "*"（默认值），值是每个自然小时累计下单金额的上限；没有条目表示不限。
-	HourlyCapSpot    map[string]shared.Decimal
-	HourlyCapSwap    map[string]shared.Decimal
+	ThresholdMode    ThresholdMode
+	ThresholdRatio   shared.Decimal
+	MinNotionalSpot  shared.Decimal
+	MinNotionalSwap  shared.Decimal
 	MaxChildNotional shared.Decimal
 	RandomizeSplit   bool
 	// BatchInterval 在 BatchIntervalSet 为真时覆盖执行器的默认批间隔。
@@ -137,12 +130,6 @@ func (d Document) Validate() (Settings, error) {
 		return Settings{}, err
 	}
 	if settings.MinNotionalSwap, err = nonNegative(d.MinNotionalSwap, defaultMinNotionalSwap, "合约最小下单额"); err != nil {
-		return Settings{}, err
-	}
-	if settings.HourlyCapSpot, err = hourlyCaps(d.HourlyCapSpot, exchange.SuffixSpot, "现货", true); err != nil {
-		return Settings{}, err
-	}
-	if settings.HourlyCapSwap, err = hourlyCaps(d.HourlyCapSwap, exchange.SuffixSwap, "合约", false); err != nil {
 		return Settings{}, err
 	}
 	if settings.MaxChildNotional, err = decimalOr(d.MaxChildNotional, defaultMaxChildNotional, "单笔上限"); err != nil {
@@ -200,14 +187,12 @@ func (d Document) Validate() (Settings, error) {
 	return settings, nil
 }
 
-// Canonical 返回写进数据库的规范 JSON：按固定顺序，标的键大写，只含写了的项。
+// Canonical 返回写进数据库的规范 JSON：按固定顺序，只含写了的项。
 func (d Document) Canonical() (string, error) {
 	if _, err := d.Validate(); err != nil {
 		return "", err
 	}
 	normalized := d
-	normalized.HourlyCapSpot = upperKeys(d.HourlyCapSpot)
-	normalized.HourlyCapSwap = upperKeys(d.HourlyCapSwap)
 	// 小数规范化（"0.050" 存成 "0.05"），和资金设置一致。
 	for _, field := range []*string{
 		&normalized.RebalanceThresholdRatio, &normalized.MinNotionalSpot, &normalized.MinNotionalSwap,
@@ -231,8 +216,6 @@ func (s Settings) Document() Document {
 		RebalanceThresholdRatio: s.ThresholdRatio.String(),
 		MinNotionalSpot:         s.MinNotionalSpot.String(),
 		MinNotionalSwap:         s.MinNotionalSwap.String(),
-		HourlyCapSpot:           capsDocument(s.HourlyCapSpot),
-		HourlyCapSwap:           capsDocument(s.HourlyCapSwap),
 		MaxChildNotional:        s.MaxChildNotional.String(),
 		RandomizeSplit:          s.RandomizeSplit,
 		OrderMode:               string(s.OrderMode),
@@ -251,25 +234,6 @@ func (s Settings) Document() Document {
 // usesSpotItems 报告市场用设置里的“现货”项：持仓来自余额的市场（现货、A 股股票）；合约用“合约”项。
 func usesSpotItems(market string) bool {
 	return exchange.RuleFor(market).PositionFromBalance
-}
-
-// HourlyCap 返回标的的每小时累计下单金额上限：先找标的自己的设置，再找 "*"；没有设置返回 false（不限）。
-// 现货和股票用现货项，合约用合约项。
-func (s Settings) HourlyCap(market, instrumentID string) (shared.Decimal, bool) {
-	caps := s.HourlyCapSwap
-	if usesSpotItems(market) {
-		caps = s.HourlyCapSpot
-	}
-	if limit, ok := caps[strings.ToUpper(instrumentID)]; ok {
-		return limit, true
-	}
-	limit, ok := caps["*"]
-	return limit, ok
-}
-
-// HasHourlyCaps 报告是否配置了任何每小时上限；没配置时调用方不必查订单表。
-func (s Settings) HasHourlyCaps() bool {
-	return len(s.HourlyCapSpot) > 0 || len(s.HourlyCapSwap) > 0
 }
 
 // MinNotional 返回市场的最小下单额配置值：现货和股票用现货项，合约用合约项。
@@ -309,64 +273,4 @@ func nonNegative(raw, fallback, name string) (shared.Decimal, error) {
 		return shared.Zero(), fmt.Errorf("%s不能为负", name)
 	}
 	return value, nil
-}
-
-// stockCode 是股票内部标的 ID 的格式：代码加四个字母的交易所 MIC，如 600519.XSHG、00700.XHKG、AAPL.XNAS；美股代码可以带点（BRK.B.XNYS）。
-var stockCode = regexp.MustCompile(`^[0-9A-Z][0-9A-Z.]*\.[A-Z]{4}$`)
-
-// hourlyCaps 校验每小时上限：键必须是 "*" 或以 -suffix（标的 ID 后缀 SPOT、SWAP）结尾的内部标的 ID（大小写不限，统一转大写后不能重复），值大于 0。
-// allowStock 为真时（现货那一组，股票也用它）还接受股票代码格式的键。
-func hourlyCaps(raw map[string]string, suffix, label string, allowStock bool) (map[string]shared.Decimal, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	caps := make(map[string]shared.Decimal, len(raw))
-	for key, value := range raw {
-		normalized := strings.ToUpper(strings.TrimSpace(key))
-		validKey := normalized == "*" || strings.HasSuffix(normalized, "-"+suffix) || allowStock && stockCode.MatchString(normalized)
-		if !validKey {
-			hint := "BTC-USDT-" + suffix
-			if allowStock {
-				hint += " 或 600519.XSHG"
-			}
-			return nil, fmt.Errorf("%s每小时上限的键 %q 必须是 * 或形如 %s 的内部标的 ID", label, key, hint)
-		}
-		if _, duplicated := caps[normalized]; duplicated {
-			return nil, fmt.Errorf("%s每小时上限的键 %q 重复（标的 ID 不区分大小写）", label, key)
-		}
-		limit, err := shared.ParseDecimal(value)
-		if err != nil || limit.Cmp(shared.Zero()) <= 0 {
-			return nil, fmt.Errorf("%s每小时上限 %s 必须是大于 0 的数字", label, key)
-		}
-		caps[normalized] = limit
-	}
-	return caps, nil
-}
-
-func upperKeys(raw map[string]string) map[string]string {
-	if len(raw) == 0 {
-		return nil
-	}
-	normalized := make(map[string]string, len(raw))
-	for key, value := range raw {
-		decimal, _ := shared.ParseDecimal(value)
-		normalized[strings.ToUpper(strings.TrimSpace(key))] = decimal.String()
-	}
-	return normalized
-}
-
-func capsDocument(caps map[string]shared.Decimal) map[string]string {
-	if len(caps) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(caps))
-	for key := range caps {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	document := make(map[string]string, len(caps))
-	for _, key := range keys {
-		document[key] = caps[key].String()
-	}
-	return document
 }

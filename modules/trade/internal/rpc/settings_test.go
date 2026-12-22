@@ -43,14 +43,13 @@ func TestUpdateOrderSettingsStoresAndReturnsEffectiveValues(t *testing.T) {
 		LogicalAccountId: "logical-1",
 		Settings: &tradepb.OrderSettings{
 			RebalanceThresholdMode: "EQUITY_RATIO", RebalanceThresholdRatio: "0.02",
-			HourlyCapSwap: map[string]string{"btc-usdt-swap": "5000"}, RestingRatio: "0.3", RestingTtlSeconds: 600,
+			RestingRatio: "0.3", RestingTtlSeconds: 600,
 		},
 	})
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_SUCCESS, response.GetRetInfo().GetCode(), response.GetRetInfo().GetMsg())
 	settings := response.GetLogicalAccount().GetOrderSettings()
 	require.Equal(t, "EQUITY_RATIO", settings.GetRebalanceThresholdMode())
-	require.Equal(t, "5000", settings.GetHourlyCapSwap()["BTC-USDT-SWAP"], "标的键存成大写")
 	require.Equal(t, "0.3", settings.GetRestingRatio())
 	require.Equal(t, "100000", settings.GetMaxChildNotional(), "没写的项显示默认值")
 	got, err := handler.GetLogicalAccount(ctx, &tradepb.GetLogicalAccountReq{LogicalAccountId: "logical-1"})
@@ -64,7 +63,6 @@ func TestUpdateOrderSettingsRejectsInvalidValues(t *testing.T) {
 		"挂单比例大于 1": {RestingRatio: "1.5"},
 		"未知阈值模式":   {RebalanceThresholdMode: "SOMETIMES"},
 		"空设置里的坏数字": {MinNotionalSpot: "abc"},
-		"重复标的键":    {HourlyCapSpot: map[string]string{"btc-usdt-spot": "1", "BTC-USDT-SPOT": "2"}},
 	} {
 		response, err := handler.UpdateLogicalAccountOrderSettings(ctx, &tradepb.UpdateLogicalAccountOrderSettingsReq{
 			LogicalAccountId: "logical-1", Settings: settings,

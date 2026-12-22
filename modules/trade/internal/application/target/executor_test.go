@@ -883,6 +883,16 @@ func TestTargetExecutorReducesBeforeAddingAcrossInstruments(t *testing.T) {
 // legacyOrderSettings 让下单行为和下单设置出现之前一致：市价单、不设配置的最小下单额。
 const legacyOrderSettings = `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0"}`
 
+// setRiskLimits 改写组合覆盖的下单前上限（JSON 原文，不经校验）。
+func (f *targetFixture) setRiskLimits(t *testing.T, document string) {
+	t.Helper()
+	require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.PutRiskSettings(store.RiskSettingsRecord{
+			SpaceID: "space-1", LogicalAccountID: "logical-1", RulesJSON: "{}", LimitsJSON: document,
+		})
+	}))
+}
+
 // setOrderSettings 改写组合账户的下单设置（JSON 原文，不经校验）。
 func (f *targetFixture) setOrderSettings(t *testing.T, document string) {
 	t.Helper()

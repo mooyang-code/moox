@@ -13,6 +13,7 @@ import (
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/ordersettings"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -272,8 +273,15 @@ func (e *Executor) Converge(
 	}
 
 	orderSettings, err := loadOrderSettings(logicalAccount)
+	var limits risksettings.Limits
+	if err == nil {
+		limits, err = e.Store.ResolveRiskLimits(ctx, spaceID, logicalAccountID)
+		if err != nil && !errors.Is(err, store.ErrRiskLimitsUnreadable) {
+			return Result{}, err
+		}
+	}
 	if err != nil {
-		// 下单设置读不出来：这个组合不下单，原因写进目标。
+		// 下单设置或风控上限读不出来：这个组合不下单，原因写进目标。
 		target.LastError = err.Error()
 		if updateErr := e.updateTarget(ctx, &target, StatusPending); updateErr != nil {
 			return Result{}, updateErr
@@ -342,7 +350,7 @@ func (e *Executor) Converge(
 		original[instrumentID] = want
 	}
 	truncated := constrainDesired(desired, members)
-	env := e.newLaneEnv(ctx, spaceID, logicalAccountID, orderSettings, members, desired)
+	env := e.newLaneEnv(ctx, spaceID, logicalAccountID, orderSettings, limits, members, desired)
 	e.warnReduceOnly(ctx, env, logicalAccountID, original, truncated, members)
 	// 规则：有在途子单（待提交、提交中、结果未知、挂单中）时本轮只处理这些单，不发新批。
 	resting, early, handled, err := e.handleTargetChildren(ctx, spaceID, logicalAccount, &target, orders, desired, members, env, orderSettings)

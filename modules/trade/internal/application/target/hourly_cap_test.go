@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store/storetest"
@@ -24,10 +25,16 @@ func (f *targetFixture) submittedChild(t *testing.T, orderID, state, quantity, f
 	})
 }
 
-const capSettings = `{"order_mode":"MARKET","min_notional_swap":"0","hourly_cap_swap":{"BTC-USDT-SWAP":"1000"}}`
+// capFixture 建合约两成员组合：市价单、不设最小下单额，下单前上限给 BTC 合约每小时 1000。
+func capFixture(t *testing.T) *targetFixture {
+	t.Helper()
+	f := swapPolicyFixture(t, `{"order_mode":"MARKET","min_notional_swap":"0"}`)
+	f.setRiskLimits(t, `{"hourly_cap_swap":{"BTC-USDT-SWAP":"1000"}}`)
+	return f
+}
 
 func TestHourlyCapClipsTheSliceToTheRemainingAllowance(t *testing.T) {
-	f := swapPolicyFixture(t, capSettings)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	f.converge(t)
@@ -36,7 +43,7 @@ func TestHourlyCapClipsTheSliceToTheRemainingAllowance(t *testing.T) {
 }
 
 func TestHourlyCapCountsOnlyWhatWasActuallySubmittedThisHour(t *testing.T) {
-	f := swapPolicyFixture(t, capSettings)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	hour := f.now.Truncate(time.Hour)
@@ -54,7 +61,7 @@ func TestHourlyCapCountsOnlyWhatWasActuallySubmittedThisHour(t *testing.T) {
 }
 
 func TestHourlyCapCountsInFlightOrdersAtFullSize(t *testing.T) {
-	f := swapPolicyFixture(t, capSettings)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	// 还没结束的单按全部数量算，不能等它成交了才扣额度。
@@ -72,7 +79,7 @@ func TestHourlyCapCountsInFlightOrdersAtFullSize(t *testing.T) {
 
 // 额度用完：这个标的顺延到下一个整点，目标定为已收敛并设好唤醒时间，不再每秒重算。
 func TestHourlyCapExhaustedDefersToNextHour(t *testing.T) {
-	f := swapPolicyFixture(t, capSettings)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	f.submittedChild(t, "used", "FILLED", "10", "10", "100", f.now.Truncate(time.Hour).Add(time.Second))
@@ -93,7 +100,7 @@ func TestHourlyCapExhaustedDefersToNextHour(t *testing.T) {
 
 // 下一个整点继续下顺延的部分：新的一小时里已用额度为 0。
 func TestHourlyCapAllowanceResetsAtTheNextHour(t *testing.T) {
-	f := swapPolicyFixture(t, capSettings)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	f.submittedChild(t, "used", "FILLED", "10", "10", "100", f.now.Truncate(time.Hour).Add(time.Second))
@@ -108,7 +115,8 @@ func TestHourlyCapAllowanceResetsAtTheNextHour(t *testing.T) {
 
 // 剩下的额度不够下一单（低于配置的最小下单额）也算顺延，不是“下不了单”的阻塞。
 func TestHourlyCapRemainderBelowMinimumIsDeferredNotBlocked(t *testing.T) {
-	f := swapPolicyFixture(t, `{"order_mode":"MARKET","min_notional_swap":"50","hourly_cap_swap":{"*":"1000"}}`)
+	f := swapPolicyFixture(t, `{"order_mode":"MARKET","min_notional_swap":"50"}`)
+	f.setRiskLimits(t, `{"hourly_cap_swap":{"*":"1000"}}`)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	f.submittedChild(t, "used", "FILLED", "9.7", "9.7", "100", f.now.Truncate(time.Hour).Add(time.Second))
@@ -121,7 +129,8 @@ func TestHourlyCapRemainderBelowMinimumIsDeferredNotBlocked(t *testing.T) {
 // 顺延的标的不卡后面的阶段：合约加仓被每小时上限顺延时，现货买入照常下。
 func TestHourlyCapDeferredLaneDoesNotStallLaterStages(t *testing.T) {
 	f := newMixedExecutorFixture(t)
-	f.setOrderSettings(t, `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0","hourly_cap_swap":{"*":"1000"}}`)
+	f.setOrderSettings(t, legacyOrderSettings)
+	f.setRiskLimits(t, `{"hourly_cap_swap":{"*":"1000"}}`)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{
 		{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"},
@@ -137,8 +146,8 @@ func TestHourlyCapIsOnlyQueriedWhenConfigured(t *testing.T) {
 	f := swapPolicyFixture(t, legacyOrderSettings)
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	executor := f.executor()
-	env := executor.newLaneEnv(context.Background(), "space-1", "logical-1", mustSettings(t, legacyOrderSettings), nil, nil)
-	require.False(t, env.settings.HasHourlyCaps())
+	env := executor.newLaneEnv(context.Background(), "space-1", "logical-1", mustSettings(t, legacyOrderSettings), risksettings.Limits{}, nil, nil)
+	require.False(t, env.limits.HasHourlyCaps())
 	require.False(t, env.hourlyLoaded)
 	_, clipped, err := env.applyHourlyCap(context.Background(), laneAction{instrument: store.InstrumentRecord{MarketType: string(exchange.MarketTypeSwap), InstrumentID: "BTC-USDT-SWAP", ExchangeQuantityStep: "1"}}, mustDecimal("5"), mustDecimal("100"))
 	require.NoError(t, err)
@@ -148,7 +157,8 @@ func TestHourlyCapIsOnlyQueriedWhenConfigured(t *testing.T) {
 
 // 上限只限制加仓和建仓：本小时先买满额度后，目标改成 0 的清仓、减到更小目标的减仓照常下，金额照常计入汇总。
 func TestHourlyCapNeverBlocksReductions(t *testing.T) {
-	f := swapPolicyFixture(t, `{"order_mode":"MARKET","min_notional_swap":"0","rebalance_threshold_mode":"ALWAYS","hourly_cap_swap":{"BTC-USDT-SWAP":"1000"}}`)
+	f := swapPolicyFixture(t, `{"order_mode":"MARKET","min_notional_swap":"0","rebalance_threshold_mode":"ALWAYS"}`)
+	f.setRiskLimits(t, `{"hourly_cap_swap":{"BTC-USDT-SWAP":"1000"}}`)
 	f.now = time.Now().UTC()
 	f.position(t, "account-a", "BTCUSDT", "10")
 	f.target(t, nil)
@@ -160,7 +170,8 @@ func TestHourlyCapNeverBlocksReductions(t *testing.T) {
 	require.Equal(t, "10", f.orders.specs[0].Quantity.String(), "整笔清掉，不被额度收窄")
 	require.Equal(t, StatusConverging, result.Status)
 
-	reducing := swapPolicyFixture(t, `{"order_mode":"MARKET","min_notional_swap":"0","rebalance_threshold_mode":"ALWAYS","hourly_cap_swap":{"BTC-USDT-SWAP":"1000"}}`)
+	reducing := swapPolicyFixture(t, `{"order_mode":"MARKET","min_notional_swap":"0","rebalance_threshold_mode":"ALWAYS"}`)
+	reducing.setRiskLimits(t, `{"hourly_cap_swap":{"BTC-USDT-SWAP":"1000"}}`)
 	reducing.now = time.Now().UTC()
 	reducing.position(t, "account-a", "BTCUSDT", "10")
 	reducing.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "4"}})
@@ -172,7 +183,7 @@ func TestHourlyCapNeverBlocksReductions(t *testing.T) {
 
 // 减仓的金额照常计入汇总：本小时的买入加卖出都占额度，之后的加仓只能用剩下的。
 func TestHourlyCapStillCountsReductionNotional(t *testing.T) {
-	f := swapPolicyFixture(t, `{"order_mode":"MARKET","min_notional_swap":"0","hourly_cap_swap":{"BTC-USDT-SWAP":"1000"}}`)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	hour := f.now.Truncate(time.Hour)
 	f.submittedChild(t, "sold", "FILLED", "4", "4", "100", hour.Add(time.Second))
@@ -185,7 +196,8 @@ func TestHourlyCapStillCountsReductionNotional(t *testing.T) {
 // 有真实阻塞又有顺延：目标定为 BLOCKED，真实原因排在前面（监控关注项只取第一条），顺延的在后。
 func TestHourlyCapDeferralAfterARealBlockKeepsTheRealReasonFirst(t *testing.T) {
 	f := newMixedExecutorFixture(t)
-	f.setOrderSettings(t, `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0","hourly_cap_swap":{"*":"1000"}}`)
+	f.setOrderSettings(t, legacyOrderSettings)
+	f.setRiskLimits(t, `{"hourly_cap_swap":{"*":"1000"}}`)
 	f.now = time.Now().UTC()
 	// BTC 现货买单金额低于交易所最小名义金额，下不了单（真实阻塞）；BTC 合约额度用满（顺延）。
 	require.NoError(t, f.store.DBForTest().Exec("UPDATE t_trade_instruments SET c_min_notional = '100000' WHERE c_instrument_id = 'BTC-USDT-SPOT'").Error)
@@ -208,7 +220,7 @@ func TestHourlyCapDeferralAfterARealBlockKeepsTheRealReasonFirst(t *testing.T) {
 
 // 顺延期间过了整点：定时唤醒后自动恢复，下顺延的部分，blocked_targets 里的顺延项清掉。
 func TestHourlyCapDeferralRecoversAfterTheHourAndClearsTheList(t *testing.T) {
-	f := swapPolicyFixture(t, capSettings)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	f.submittedChild(t, "used", "FILLED", "10", "10", "100", f.now.Truncate(time.Hour).Add(time.Second))
@@ -231,7 +243,7 @@ func TestHourlyCapDeferralRecoversAfterTheHourAndClearsTheList(t *testing.T) {
 
 // 顺延期间来了新目标：额度按组合累计，不因为换了目标就重新给；新目标是减仓时照常下，不受顺延影响。
 func TestHourlyCapDeferralSurvivesANewTargetAndNeverBlocksItsReductions(t *testing.T) {
-	f := swapPolicyFixture(t, capSettings)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	f.submittedChild(t, "used", "FILLED", "10", "10", "100", f.now.Truncate(time.Hour).Add(time.Second))

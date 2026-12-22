@@ -33,7 +33,7 @@ func TestRiskFlattenKeepsPauseAndRecordsSource(t *testing.T) {
 	fixture.position(t, "account-a", "BTCUSDT", "2")
 	riskEvent(t, fixture, "event-1")
 	require.NoError(t, fixture.store.Transaction(context.Background(), func(tx *store.Tx) error {
-		return tx.PauseLogicalAccount("space-1", "logical-1", store.RiskPause("当日亏损比例"))
+		return tx.PauseLogicalAccount("space-1", "logical-1", store.RiskPause("当日亏损比例达到上限"))
 	}))
 
 	result, err := fixture.service().FlattenLogicalAccount(context.Background(), riskFlattenCommand())
@@ -42,7 +42,7 @@ func TestRiskFlattenKeepsPauseAndRecordsSource(t *testing.T) {
 	require.Equal(t, store.ActionSourceRisk, result.Action.Source)
 	logical, err := fixture.store.GetLogicalAccount(context.Background(), "space-1", "logical-1")
 	require.NoError(t, err)
-	require.Equal(t, store.RiskPause("当日亏损比例"), logical.Pause(), "风控清仓不改暂停来源")
+	require.Equal(t, store.RiskPause("当日亏损比例达到上限"), logical.Pause(), "风控清仓不改暂停来源")
 
 	// 工作线程续跑运行中的动作同样不写暂停。
 	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
@@ -51,7 +51,7 @@ func TestRiskFlattenKeepsPauseAndRecordsSource(t *testing.T) {
 	require.NoError(t, fixture.service().ResumeOperatorAction(context.Background(), action))
 	logical, err = fixture.store.GetLogicalAccount(context.Background(), "space-1", "logical-1")
 	require.NoError(t, err)
-	require.Equal(t, store.RiskPause("当日亏损比例"), logical.Pause())
+	require.Equal(t, store.RiskPause("当日亏损比例达到上限"), logical.Pause())
 }
 
 func TestRiskFlattenStopsWhenEventReleasedOrBusy(t *testing.T) {

@@ -115,7 +115,7 @@ func (f *riskFixture) lossPoints() {
 
 func (f *riskFixture) rules(document risksettings.Document) {
 	f.t.Helper()
-	require.NoError(f.t, f.service.UpdateSettings(f.ctx, testSpace, "", document))
+	require.NoError(f.t, f.service.UpdateSettings(f.ctx, testSpace, "", document, risksettings.LimitsDocument{}))
 }
 
 func lossRule(limit string, action risksettings.Action) risksettings.Document {
@@ -282,16 +282,18 @@ func TestTriggerAbortsWhenBasisChanged(t *testing.T) {
 	reading := Reading{Value: shared.MustDecimal("0.1")}
 	settings, err := f.service.effectiveSettings(f.ctx, logical)
 	require.NoError(t, err)
-	stale := basis{defaults: settings.defaults, overrides: settings.overrides, released: map[string]int64{}, manualAt: 1}
+	stale := basis{rows: settings.rows, released: map[string]int64{}, manualAt: 1}
 
 	require.NoError(t, f.service.trigger(f.ctx, logical, item, Evaluation{}, reading, stale, f.now))
 	require.Empty(t, f.events(false), "计算之后手工现金流时刻变了，放弃本轮")
 
-	stale = basis{defaults: "{}", overrides: settings.overrides, released: map[string]int64{}}
+	changed := settings.rows
+	changed.defaults.RulesJSON = "{}"
+	stale = basis{rows: changed, released: map[string]int64{}}
 	require.NoError(t, f.service.trigger(f.ctx, logical, item, Evaluation{}, reading, stale, f.now))
 	require.Empty(t, f.events(false), "设置改过，放弃本轮")
 
-	stale = basis{defaults: settings.defaults, overrides: settings.overrides, released: map[string]int64{"daily_loss_ratio": 1}}
+	stale = basis{rows: settings.rows, released: map[string]int64{"daily_loss_ratio": 1}}
 	require.NoError(t, f.service.trigger(f.ctx, logical, item, Evaluation{}, reading, stale, f.now))
 	require.Empty(t, f.events(false), "解除时刻变了，放弃本轮")
 	require.False(t, f.logical().Pause().Auto())
@@ -326,7 +328,7 @@ func TestRunFlattenLifecycle(t *testing.T) {
 	f.run()
 
 	event := f.events(true)[0]
-	require.Equal(t, []string{"risk-" + event.EventID + "|" + testLogical + "|" + event.EventID + "|亏损风控清仓：当日亏损比例"}, f.flattened)
+	require.Equal(t, []string{"risk-" + event.EventID + "|" + testLogical + "|" + event.EventID + "|风控清仓：当日亏损比例"}, f.flattened)
 
 	// 进行中和已完成不再发起；部分完成要满 1 小时。
 	for _, step := range []struct {
@@ -400,7 +402,7 @@ func TestRunStartsFlattenOnceVenueOpens(t *testing.T) {
 
 	f.service.Exchanges = nil
 	f.run()
-	require.Equal(t, []string{"risk-" + event.EventID + "|" + testLogical + "|" + event.EventID + "|亏损风控清仓：当日亏损比例"}, f.flattened)
+	require.Equal(t, []string{"risk-" + event.EventID + "|" + testLogical + "|" + event.EventID + "|风控清仓：当日亏损比例"}, f.flattened)
 }
 
 // secondAccount 再建一个同样亏了 10% 的策略组合 logical-2（名称排在组合甲之后）。
@@ -451,7 +453,7 @@ func (f *riskFixture) saveFlatten(eventID, status string, updatedAt time.Time) {
 	f.tx(func(tx *store.Tx) error {
 		record := store.OperatorActionRecord{
 			SpaceID: testSpace, ActionID: flattenActionID(eventID), LogicalAccountID: testLogical, ActionType: store.ActionFlatten,
-			Source: store.ActionSourceRisk, Reason: "亏损风控清仓：当日亏损比例", RequestJSON: `{}`, Status: status,
+			Source: store.ActionSourceRisk, Reason: "风控清仓：当日亏损比例", RequestJSON: `{}`, Status: status,
 			CreatedAt: updatedAt, UpdatedAt: updatedAt,
 		}
 		if _, created, err := tx.EnsureOperatorAction(record); err != nil || created {
@@ -509,7 +511,7 @@ func TestUpdateSettingsEndsStaleAlertsOnly(t *testing.T) {
 	restricting := f.insertEvent(risksettings.RuleDailyLossAmount, risksettings.ActionPause, f.now)
 
 	// 组合覆盖改当日亏损比例的上限，回撤沿用默认。
-	require.NoError(t, f.service.UpdateSettings(f.ctx, testSpace, testLogical, lossRule("0.2", risksettings.ActionAlert)))
+	require.NoError(t, f.service.UpdateSettings(f.ctx, testSpace, testLogical, lossRule("0.2", risksettings.ActionAlert), risksettings.LimitsDocument{}))
 
 	events := map[string]store.RiskEventRecord{}
 	for _, event := range f.events(false) {
@@ -525,13 +527,13 @@ func TestUpdateSettingsEndsStaleAlertsOnly(t *testing.T) {
 	require.True(t, view.Effective[0].Overridden)
 	require.False(t, view.Effective[2].Overridden)
 
-	require.NoError(t, f.service.UpdateSettings(f.ctx, testSpace, testLogical, risksettings.Document{}))
+	require.NoError(t, f.service.UpdateSettings(f.ctx, testSpace, testLogical, risksettings.Document{}, risksettings.LimitsDocument{}))
 	_, found, err := f.store.GetRiskSettings(f.ctx, testSpace, testLogical)
 	require.NoError(t, err)
 	require.False(t, found, "覆盖清空后删掉这一行")
 
-	require.ErrorIs(t, f.service.UpdateSettings(f.ctx, testSpace, "", lossRule("2", risksettings.ActionPause)), store.ErrInvalidRecord)
-	require.Error(t, f.service.UpdateSettings(f.ctx, testSpace, "missing", risksettings.Document{}))
+	require.ErrorIs(t, f.service.UpdateSettings(f.ctx, testSpace, "", lossRule("2", risksettings.ActionPause), risksettings.LimitsDocument{}), store.ErrInvalidRecord)
+	require.Error(t, f.service.UpdateSettings(f.ctx, testSpace, "missing", risksettings.Document{}, risksettings.LimitsDocument{}))
 }
 
 func TestReleaseChecksIDsAndRunningFlatten(t *testing.T) {

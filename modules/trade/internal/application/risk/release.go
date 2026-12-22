@@ -17,7 +17,7 @@ var ErrReleaseRejected = errors.New("解除失败")
 // 不会恢复自动执行（恢复走“恢复自动执行”）。解除限制开仓记录时清仓还在进行就拒绝。
 func (s *Service) Release(ctx context.Context, spaceID, logicalAccountID string, eventIDs []string, note string) error {
 	if s == nil || s.Store == nil {
-		return errors.New("亏损风控服务未配置")
+		return errors.New("风控服务未配置")
 	}
 	note = strings.TrimSpace(note)
 	if note == "" {

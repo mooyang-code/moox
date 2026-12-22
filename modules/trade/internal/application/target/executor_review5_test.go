@@ -8,6 +8,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/wallet"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/wallet/wallettest"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
@@ -111,7 +112,7 @@ func TestDryRunPassesTargetLevelErrorsThrough(t *testing.T) {
 	require.NoError(t, err)
 	settings, err := loadOrderSettings(logical)
 	require.NoError(t, err)
-	env := executor.newLaneEnv(ctx, "space-1", "logical-1", settings, members, desired)
+	env := executor.newLaneEnv(ctx, "space-1", "logical-1", settings, risksettings.Limits{}, members, desired)
 	action, complete, _, _, err := nextLaneAction("BTC-USDT-SPOT", desired["BTC-USDT-SPOT"], members)
 	require.NoError(t, err)
 	require.False(t, complete)

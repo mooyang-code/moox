@@ -161,7 +161,8 @@ func TestBelowConfiguredMinimumBuyIsSatisfiedAndNeverTransfersOrBlocks(t *testin
 // 每小时上限把现货买单顺延到下一个整点：整点之前不归集，顺延的买单到整点还要用这笔资金。
 func TestCollectSkippedWhileSpotBuyIsDeferredByHourlyCap(t *testing.T) {
 	f := liveStandardFixture(t)
-	f.setOrderSettings(t, `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0","hourly_cap_spot":{"BTC-USDT-SPOT":"1000"}}`)
+	f.setOrderSettings(t, legacyOrderSettings)
+	f.setRiskLimits(t, `{"hourly_cap_spot":{"BTC-USDT-SPOT":"1000"}}`)
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SPOT", Quantity: "30"}})
 	at := f.now.Truncate(time.Hour).Add(time.Second).UnixMilli()
 	f.order(t, store.OrderRecord{

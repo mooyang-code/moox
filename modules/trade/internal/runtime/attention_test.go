@@ -325,7 +325,7 @@ func TestAttentionReportsRiskPauseOnce(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		if err := tx.PauseLogicalAccount("space-1", "risk", store.RiskPause("当日亏损比例")); err != nil {
+		if err := tx.PauseLogicalAccount("space-1", "risk", store.RiskPause("当日亏损比例达到上限")); err != nil {
 			return err
 		}
 		return tx.InsertRiskEvent(store.RiskEventRecord{

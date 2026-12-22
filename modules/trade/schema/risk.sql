@@ -1,13 +1,18 @@
--- 风控设置：组合 ID 为空串的行是空间默认，其余是组合对单条规则的覆盖。空串对应不到组合，所以不建外键
+-- 风控设置：组合 ID 为空串的行是空间默认，其余是组合对单条规则和单个上限字段的覆盖。空串对应不到组合，所以不建外键
 CREATE TABLE IF NOT EXISTS t_risk_settings (
     c_space_id TEXT NOT NULL,
     c_logical_account_id TEXT NOT NULL DEFAULT '',
-    -- 键是规则名，值是 {enabled, limit, action}；没有的键表示跟随空间默认
+    -- 键是规则名，值是 {enabled, limit, action, reduce_ratio}；没有的键表示跟随空间默认
     c_rules_json TEXT NOT NULL DEFAULT '{}',
+    -- 下单前上限：max_symbol_weight、max_gross_weight、max_leverage、hourly_cap_spot、hourly_cap_swap；
+    -- 组合覆盖里没有的字段跟随空间默认
+    c_limits_json TEXT NOT NULL DEFAULT '{}',
     c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (json_valid(c_rules_json)),
     CHECK (json_type(c_rules_json) = 'object'),
+    CHECK (json_valid(c_limits_json)),
+    CHECK (json_type(c_limits_json) = 'object'),
     PRIMARY KEY (c_space_id, c_logical_account_id)
 );
 
@@ -29,10 +34,11 @@ CREATE TABLE IF NOT EXISTS t_risk_events (
     c_rule TEXT NOT NULL,
     -- 实际采取的动作；估值降级时 PAUSE_FLATTEN 会记成 PAUSE
     c_action TEXT NOT NULL,
-    -- 触发时的上限与读数
+    -- 触发时的上限（保证金规则是阈值）与读数
     c_limit TEXT NOT NULL,
     c_observed TEXT NOT NULL,
-    -- 计算依据：当日规则是起点的时刻与权益，回撤规则是最高点的时刻与权益；另有其后的净流入、触发时权益
+    -- 计算依据：当日规则是起点的时刻与权益，回撤规则是最高点的时刻与权益；另有其后的净流入、触发时权益。
+    -- 保证金规则按账户快照判断，没有这些依据，记 0 和空串
     c_base_time INTEGER NOT NULL,
     c_base_equity TEXT NOT NULL,
     c_net_cashflow TEXT NOT NULL,
@@ -45,8 +51,8 @@ CREATE TABLE IF NOT EXISTS t_risk_events (
     c_release_source TEXT NOT NULL DEFAULT '',
     c_release_note TEXT NOT NULL DEFAULT '',
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
-    CHECK (c_rule IN ('daily_loss_ratio', 'daily_loss_amount', 'drawdown')),
-    CHECK (c_action IN ('ALERT', 'PAUSE', 'PAUSE_FLATTEN')),
+    CHECK (c_rule IN ('daily_loss_ratio', 'daily_loss_amount', 'drawdown', 'margin_ratio', 'unified_mmr')),
+    CHECK (c_action IN ('ALERT', 'PAUSE', 'PAUSE_REDUCE', 'PAUSE_FLATTEN')),
     CHECK (c_degraded IN (0, 1)),
     CHECK (c_triggered_at > 0),
     CHECK (c_released_at IS NULL OR c_released_at > 0),

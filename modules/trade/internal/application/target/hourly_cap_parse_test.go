@@ -12,7 +12,7 @@ import (
 
 // 每小时上限汇总时，已提交子单的金额解析不了：返回错误、本轮不下单，不能按 0 计把上限静默放宽。
 func TestHourlyCapFailsWhenSubmittedNotionalCannotBeParsed(t *testing.T) {
-	f := swapPolicyFixture(t, capSettings)
+	f := capFixture(t)
 	f.now = time.Now().UTC()
 	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "100"}})
 	hour := f.now.Truncate(time.Hour)

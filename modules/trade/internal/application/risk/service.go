@@ -10,6 +10,7 @@ import (
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/risk/margin"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -35,9 +36,12 @@ type Flatten func(ctx context.Context, spaceID, actionID, logicalAccountID, even
 // CancelOpenings 撤掉组合里开仓方向的人工单和系统单；组合正忙时返回 nil，下一轮再撤。
 type CancelOpenings func(ctx context.Context, spaceID, logicalAccountID string) error
 
-// Service 每分钟跑一轮亏损风控：结束过期的只告警记录、判断规则并触发、撤开仓挂单、续做清仓。
+// Service 每分钟跑一轮风控：Run 按权益判断亏损与回撤（并结束过期的只告警记录、撤开仓挂单、续做清仓），
+// RunMargin 按账户快照判断保证金率。
 type Service struct {
 	Store *store.Store
+	// Margin 执行保证金率触发后的减仓与归集。
+	Margin *margin.Service
 	// Exchanges 用来判断股票场所的交易时段与能否下单。
 	Exchanges      execution.ExchangeCatalog
 	Flatten        Flatten
@@ -58,7 +62,7 @@ func (s *Service) now() time.Time {
 // 排在后面的组合不会因此迟迟不被暂停。单个组合出错不影响其他组合。
 func (s *Service) Run(ctx context.Context) error {
 	if s == nil || s.Store == nil {
-		return errors.New("亏损风控服务未配置")
+		return errors.New("风控服务未配置")
 	}
 	logicals, err := s.Store.ListAllLogicalAccounts(ctx)
 	if err != nil {
@@ -124,8 +128,8 @@ func (s *Service) rollDay(ctx context.Context, logical store.LogicalAccountRecor
 
 // accountSettings 是一个组合的生效设置，以及它来自的两份原文（触发事务里用来确认设置没改过）。
 type accountSettings struct {
-	defaults, overrides string
-	effective           []risksettings.Effective
+	rows      settingsRows
+	effective []risksettings.Effective
 }
 
 type settingsReader func(logicalAccountID string) (store.RiskSettingsRecord, bool, error)
@@ -133,27 +137,58 @@ type settingsReader func(logicalAccountID string) (store.RiskSettingsRecord, boo
 // ErrSettingsUnreadable 表示库里的风控设置内容读不出来（区别于读库出错），要上报让人改。
 var ErrSettingsUnreadable = errors.New("风控设置读不出来")
 
+// settingsRows 是空间默认与组合覆盖两份设置的原文。
+type settingsRows struct{ defaults, overrides store.RiskSettingsRecord }
+
+func readRows(read settingsReader, logicalAccountID string) (settingsRows, error) {
+	defaults, _, err := read("")
+	if err != nil {
+		return settingsRows{}, err
+	}
+	overrides, _, err := read(logicalAccountID)
+	if err != nil {
+		return settingsRows{}, err
+	}
+	return settingsRows{defaults: defaults, overrides: overrides}, nil
+}
+
+// merge 解析并合并两级规则设置。
+func (r settingsRows) merge() ([]risksettings.Effective, error) {
+	defaults, err := risksettings.Parse(r.defaults.RulesJSON)
+	if err != nil {
+		return nil, fmt.Errorf("%w（空间默认）：%w", ErrSettingsUnreadable, err)
+	}
+	overrides, err := risksettings.Parse(r.overrides.RulesJSON)
+	if err != nil {
+		return nil, fmt.Errorf("%w（组合覆盖）：%w", ErrSettingsUnreadable, err)
+	}
+	return risksettings.Merge(defaults, overrides), nil
+}
+
+// limits 解析并按字段合并两级下单前上限。
+func (r settingsRows) limits() (risksettings.Limits, error) {
+	limits, err := store.MergeRiskLimits(r.defaults, r.overrides)
+	if err != nil {
+		return risksettings.Limits{}, fmt.Errorf("%w：%w", ErrSettingsUnreadable, err)
+	}
+	return limits, nil
+}
+
+// sameRules 报告两次读到的规则原文是否一致。
+func (r settingsRows) sameRules(other settingsRows) bool {
+	return r.defaults.RulesJSON == other.defaults.RulesJSON && r.overrides.RulesJSON == other.overrides.RulesJSON
+}
+
 func readSettings(read settingsReader, logicalAccountID string) (accountSettings, error) {
-	defaultsRow, _, err := read("")
+	rows, err := readRows(read, logicalAccountID)
 	if err != nil {
 		return accountSettings{}, err
 	}
-	overrideRow, _, err := read(logicalAccountID)
+	effective, err := rows.merge()
 	if err != nil {
 		return accountSettings{}, err
 	}
-	defaults, err := risksettings.Parse(defaultsRow.RulesJSON)
-	if err != nil {
-		return accountSettings{}, fmt.Errorf("%w（空间默认）：%w", ErrSettingsUnreadable, err)
-	}
-	overrides, err := risksettings.Parse(overrideRow.RulesJSON)
-	if err != nil {
-		return accountSettings{}, fmt.Errorf("%w（组合覆盖）：%w", ErrSettingsUnreadable, err)
-	}
-	return accountSettings{
-		defaults: defaultsRow.RulesJSON, overrides: overrideRow.RulesJSON,
-		effective: risksettings.Merge(defaults, overrides),
-	}, nil
+	return accountSettings{rows: rows, effective: effective}, nil
 }
 
 func (s *Service) effectiveSettings(ctx context.Context, logical store.LogicalAccountRecord) (accountSettings, error) {
@@ -193,20 +228,30 @@ func (s *Service) inSession(accounts []store.TradingAccountRecord, now time.Time
 	})
 }
 
-// basis 是一次判断依据的、用户可能同时改动的数据：触发事务里重读，变了就放弃本轮。
+// basis 是一次亏损判断依据的、用户可能同时改动的数据：触发事务里重读，变了就放弃本轮。
 type basis struct {
-	defaults, overrides string
-	released            map[string]int64
-	manualAt            int64
-}
-
-func (b basis) equal(other basis) bool {
-	return b.defaults == other.defaults && b.overrides == other.overrides && b.manualAt == other.manualAt &&
-		maps.Equal(b.released, other.released)
+	rows     settingsRows
+	released map[string]int64
+	manualAt int64
 }
 
 // errBasisChanged 表示计算之后设置、解除时刻或手工现金流有变化，这一轮放弃触发。
 var errBasisChanged = errors.New("风控判断依据已变化")
+
+// unchangedSince 在事务里确认规则设置和解除时刻与判断时一致。
+func unchangedSince(tx *store.Tx, logical store.LogicalAccountRecord, seen settingsRows, released map[string]int64) (bool, error) {
+	rows, err := readRows(func(id string) (store.RiskSettingsRecord, bool, error) {
+		return tx.GetRiskSettings(logical.SpaceID, id)
+	}, logical.LogicalAccountID)
+	if err != nil {
+		return false, err
+	}
+	current, err := tx.LastRiskReleaseTimes(logical.SpaceID, logical.LogicalAccountID)
+	if err != nil {
+		return false, err
+	}
+	return seen.sameRules(rows) && maps.Equal(released, current), nil
+}
 
 // judge 判断开启而且没有未解除记录的规则，超限就触发。
 func (s *Service) judge(ctx context.Context, logical store.LogicalAccountRecord, active []store.RiskEventRecord, now time.Time) error {
@@ -216,7 +261,7 @@ func (s *Service) judge(ctx context.Context, logical store.LogicalAccountRecord,
 	}
 	pending := make([]risksettings.Effective, 0, len(settings.effective))
 	for _, item := range risksettings.Enabled(settings.effective) {
-		if !slices.ContainsFunc(active, func(event store.RiskEventRecord) bool { return event.Rule == string(item.Rule) }) {
+		if _, triggered := activeEvent(active, item.Rule); !item.Rule.Margin() && !triggered {
 			pending = append(pending, item)
 		}
 	}
@@ -244,7 +289,7 @@ func (s *Service) judge(ctx context.Context, logical store.LogicalAccountRecord,
 		return err
 	}
 	evaluation := Evaluate(input)
-	seen := basis{defaults: settings.defaults, overrides: settings.overrides, released: released, manualAt: manualAt}
+	seen := basis{rows: settings.rows, released: released, manualAt: manualAt}
 	var errs []error
 	for _, item := range pending {
 		readings, ok := evaluation.Readings(item.Rule)
@@ -326,8 +371,7 @@ func (s *Service) input(ctx context.Context, logical store.LogicalAccountRecord,
 	return in, nil
 }
 
-// trigger 在一个事务里写触发记录并暂停策略组合。不拿组合锁：执行器整轮收敛都持有它，大跌时等锁会让暂停推迟几分钟；
-// 每笔目标单提交前都会重查暂停状态，暂停立即生效。同一规则已有未解除记录、或判断依据变了时不写。
+// trigger 写一条亏损规则的触发记录；动作限制开仓时同时暂停策略组合。
 func (s *Service) trigger(ctx context.Context, logical store.LogicalAccountRecord, item risksettings.Effective,
 	evaluation Evaluation, reading Reading, seen basis, now time.Time,
 ) error {
@@ -345,44 +389,56 @@ func (s *Service) trigger(ctx context.Context, logical store.LogicalAccountRecor
 		NetCashflow: reading.NetCashflow.String(), Equity: reading.Equity.String(),
 		Degraded: degraded, TriggeredAt: now.UnixMilli(),
 	}
-	err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		current, err := readSettings(func(id string) (store.RiskSettingsRecord, bool, error) {
-			return tx.GetRiskSettings(logical.SpaceID, id)
-		}, logical.LogicalAccountID)
-		if err != nil {
-			return err
-		}
-		released, err := tx.LastRiskReleaseTimes(logical.SpaceID, logical.LogicalAccountID)
-		if err != nil {
-			return err
+	var pause store.Pause
+	if action.Restricts() {
+		pause = store.RiskPause(item.Rule.Label() + item.Rule.Breach())
+	}
+	written, err := s.record(ctx, logical, event, pause, func(tx *store.Tx) (bool, error) {
+		unchanged, err := unchangedSince(tx, logical, seen.rows, seen.released)
+		if err != nil || !unchanged {
+			return false, err
 		}
 		manualAt, err := tx.LatestManualCashflowAt(logical.SpaceID, logical.LogicalAccountID)
 		if err != nil {
+			return false, err
+		}
+		return manualAt == seen.manualAt, nil
+	})
+	if written {
+		log.WarnContextf(ctx, "风控触发：组合 %s（%s）%s 读数 %s（上限 %s），起点权益 %s、净流入 %s、当前权益 %s，动作 %s",
+			logical.Name, logical.LogicalAccountID, item.Rule.Label(), event.Observed, event.Limit,
+			event.BaseEquity, event.NetCashflow, event.Equity, event.Action)
+	}
+	return err
+}
+
+// record 在一个事务里写触发记录，pause 非零时暂停仍在自动执行的策略组合（不覆盖已有的暂停来源）。不拿组合锁：执行器整轮
+// 收敛都持有它，大跌时等锁会让暂停推迟几分钟；每笔目标单提交前都会重查暂停状态，暂停立即生效。
+// 同一规则已有未解除记录、或 unchanged 认为判断依据变了时不写，返回 false。
+func (s *Service) record(ctx context.Context, logical store.LogicalAccountRecord, event store.RiskEventRecord,
+	pause store.Pause, unchanged func(*store.Tx) (bool, error),
+) (bool, error) {
+	err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		ok, err := unchanged(tx)
+		if err != nil {
 			return err
 		}
-		if !seen.equal(basis{defaults: current.defaults, overrides: current.overrides, released: released, manualAt: manualAt}) {
+		if !ok {
 			return errBasisChanged
 		}
 		if err := tx.InsertRiskEvent(event); err != nil {
 			return err
 		}
-		if !action.Restricts() || logical.ControlMode != string(store.ControlStrategy) {
+		if pause.Source == "" || logical.ControlMode != string(store.ControlStrategy) {
 			return nil
 		}
-		// 已经暂停的组合（人工或其他原因）不覆盖它的暂停来源。
-		_, err = tx.PauseLogicalAccountIf(logical.SpaceID, logical.LogicalAccountID, store.Pause{}, store.RiskPause(item.Rule.Label()))
+		_, err = tx.PauseLogicalAccountIf(logical.SpaceID, logical.LogicalAccountID, store.Pause{}, pause)
 		return err
 	})
 	if errors.Is(err, errBasisChanged) || errors.Is(err, store.ErrConflict) {
-		return nil
+		return false, nil
 	}
-	if err != nil {
-		return err
-	}
-	log.WarnContextf(ctx, "亏损风控触发：组合 %s（%s）%s 读数 %s（上限 %s），起点权益 %s、净流入 %s、当前权益 %s，动作 %s",
-		logical.Name, logical.LogicalAccountID, item.Rule.Label(), event.Observed, event.Limit,
-		event.BaseEquity, event.NetCashflow, event.Equity, event.Action)
-	return nil
+	return err == nil, err
 }
 
 func (s *Service) wake(logical store.LogicalAccountRecord) {
@@ -479,5 +535,5 @@ func (s *Service) continueFlatten(ctx context.Context, logical store.LogicalAcco
 		return nil
 	}
 	return s.Flatten(ctx, logical.SpaceID, actionID, logical.LogicalAccountID, event.EventID,
-		"亏损风控清仓："+risksettings.Rule(event.Rule).Label())
+		"风控清仓："+risksettings.Rule(event.Rule).Label())
 }

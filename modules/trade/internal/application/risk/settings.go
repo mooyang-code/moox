@@ -15,52 +15,65 @@ type SettingsView struct {
 	Defaults, Overrides risksettings.Settings
 	// Effective 是按规则合并后的生效设置，按 risksettings.Rules() 的顺序。
 	Effective []risksettings.Effective
+	// 下单前上限：空间默认、组合覆盖与按字段合并后的生效值。
+	DefaultLimits, OverrideLimits, EffectiveLimits risksettings.Limits
 }
 
 // Settings 读风控设置；logicalAccountID 为空时只返回空间默认。
 func (s *Service) Settings(ctx context.Context, spaceID, logicalAccountID string) (SettingsView, error) {
 	if s == nil || s.Store == nil {
-		return SettingsView{}, errors.New("亏损风控服务未配置")
+		return SettingsView{}, errors.New("风控服务未配置")
 	}
 	if logicalAccountID != "" {
 		if _, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID); err != nil {
 			return SettingsView{}, err
 		}
 	}
-	defaults, err := s.parsedSettings(ctx, spaceID, "")
-	if err != nil {
+	view := SettingsView{Overrides: risksettings.Settings{}}
+	var err error
+	if view.Defaults, view.DefaultLimits, err = s.parsedSettings(ctx, spaceID, ""); err != nil {
 		return SettingsView{}, fmt.Errorf("空间默认%w", err)
 	}
-	overrides := risksettings.Settings{}
 	if logicalAccountID != "" {
-		overrides, err = s.parsedSettings(ctx, spaceID, logicalAccountID)
-		if err != nil {
+		if view.Overrides, view.OverrideLimits, err = s.parsedSettings(ctx, spaceID, logicalAccountID); err != nil {
 			return SettingsView{}, fmt.Errorf("组合覆盖%w", err)
 		}
 	}
-	return SettingsView{Defaults: defaults, Overrides: overrides, Effective: risksettings.Merge(defaults, overrides)}, nil
+	view.Effective = risksettings.Merge(view.Defaults, view.Overrides)
+	view.EffectiveLimits = risksettings.MergeLimits(view.DefaultLimits, view.OverrideLimits)
+	return view, nil
 }
 
-func (s *Service) parsedSettings(ctx context.Context, spaceID, logicalAccountID string) (risksettings.Settings, error) {
+func (s *Service) parsedSettings(ctx context.Context, spaceID, logicalAccountID string) (risksettings.Settings, risksettings.Limits, error) {
 	row, _, err := s.Store.GetRiskSettings(ctx, spaceID, logicalAccountID)
 	if err != nil {
-		return nil, err
+		return nil, risksettings.Limits{}, err
 	}
 	settings, err := risksettings.Parse(row.RulesJSON)
 	if err != nil {
-		return nil, fmt.Errorf("%w：%w", ErrSettingsUnreadable, err)
+		return nil, risksettings.Limits{}, fmt.Errorf("%w：%w", ErrSettingsUnreadable, err)
 	}
-	return settings, nil
+	limits, err := risksettings.ParseLimits(row.LimitsJSON)
+	if err != nil {
+		return nil, risksettings.Limits{}, fmt.Errorf("%w：%w", ErrSettingsUnreadable, err)
+	}
+	return settings, limits, nil
 }
 
-// UpdateSettings 改空间默认（logicalAccountID 为空）或一个组合的覆盖。文档里没有的规则：默认里表示关闭，覆盖里表示
-// 跟随默认；覆盖全部清空时删掉这一行。生效设置变了的规则，它未解除的只告警记录结束，下一轮按新设置重新判断；
-// 已经限制开仓的记录不受改设置影响。
-func (s *Service) UpdateSettings(ctx context.Context, spaceID, logicalAccountID string, document risksettings.Document) error {
+// UpdateSettings 按整份文档改空间默认（logicalAccountID 为空）或一个组合的覆盖，规则与下单前上限一起替换。文档里
+// 没有的规则与上限字段：默认里表示用内置值，覆盖里表示跟随默认；两份都空时删掉这一行。生效设置变了的规则，它未解除的
+// 只告警记录结束，下一轮按新设置重新判断；已经限制开仓的记录不受改设置影响。
+func (s *Service) UpdateSettings(ctx context.Context, spaceID, logicalAccountID string,
+	document risksettings.Document, limits risksettings.LimitsDocument,
+) error {
 	if s == nil || s.Store == nil {
-		return errors.New("亏损风控服务未配置")
+		return errors.New("风控服务未配置")
 	}
 	settings, encoded, err := risksettings.Canonical(document)
+	if err != nil {
+		return fmt.Errorf("%w: %s", store.ErrInvalidRecord, err.Error())
+	}
+	parsedLimits, encodedLimits, err := risksettings.CanonicalLimits(limits)
 	if err != nil {
 		return fmt.Errorf("%w: %s", store.ErrInvalidRecord, err.Error())
 	}
@@ -87,12 +100,12 @@ func (s *Service) UpdateSettings(ctx context.Context, spaceID, logicalAccountID 
 		for _, id := range affected {
 			before[id] = effectiveInTx(tx, spaceID, id)
 		}
-		if len(settings) == 0 {
+		if len(settings) == 0 && parsedLimits.Empty() {
 			if err := tx.DeleteRiskSettings(spaceID, logicalAccountID); err != nil {
 				return err
 			}
 		} else if err := tx.PutRiskSettings(store.RiskSettingsRecord{
-			SpaceID: spaceID, LogicalAccountID: logicalAccountID, RulesJSON: encoded,
+			SpaceID: spaceID, LogicalAccountID: logicalAccountID, RulesJSON: encoded, LimitsJSON: encodedLimits,
 		}); err != nil {
 			return err
 		}
