@@ -10,7 +10,7 @@ import (
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 )
 
-// 亏损风控接口：设置、各组合当前读数、触发记录与人工解除。恢复策略组合走 ResumeLogicalAccount。
+// 风控接口：设置、各组合当前读数、触发记录与人工解除。恢复策略组合走 ResumeLogicalAccount。
 
 // riskReader 是读接口用的风控服务：只读连接，读数与后台判断用同一套计算。
 func (s *ConsoleServer) riskReader() (*riskapp.Service, error) {

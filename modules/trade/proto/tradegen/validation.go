@@ -970,13 +970,13 @@ func (r *TriggerDigestNowReq) Validate() error {
 }
 
 const (
-	maxRiskEventIDs  = 100
-	maxRiskNoteLen   = 200
-	maxRiskRuleCount = 3
+	maxRiskEventIDs = 100
+	maxRiskNoteLen  = 200
 )
 
+// validRiskRules 要和 internal/domain/risksettings 的规则名一致（rpc 包的测试校对）。
 var validRiskRules = map[string]struct{}{
-	"daily_loss_ratio": {}, "daily_loss_amount": {}, "drawdown": {},
+	"daily_loss_ratio": {}, "daily_loss_amount": {}, "drawdown": {}, "margin_ratio": {}, "unified_mmr": {},
 }
 
 func validateRiskEventIDs(ids []string) error {
@@ -1002,9 +1002,6 @@ func (r *GetRiskSettingsReq) Validate() error {
 func (r *UpdateRiskSettingsReq) Validate() error {
 	if r == nil {
 		return fmt.Errorf("request is required")
-	}
-	if len(r.Rules) > maxRiskRuleCount {
-		return fmt.Errorf("风控规则最多 %d 条", maxRiskRuleCount)
 	}
 	seen := map[string]bool{}
 	for _, rule := range r.Rules {
