@@ -98,6 +98,10 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 	switch {
 	case err == nil:
 		effective = settings.effective
+		// 规则读得出、下单前上限读不出时同样按设置读不出来上报，不能当成数据停更。
+		if _, limitsErr := settings.rows.limits(); limitsErr != nil {
+			status.SettingsError = limitsErr.Error()
+		}
 	case errors.Is(err, ErrSettingsUnreadable):
 		status.SettingsError = err.Error()
 	default:

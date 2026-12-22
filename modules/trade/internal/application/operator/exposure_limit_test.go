@@ -116,3 +116,39 @@ func TestManualSpotOrderExposureUsesManagedBalances(t *testing.T) {
 	_, err = service.PlaceOrder(context.Background(), sell)
 	require.NoError(t, err)
 }
+
+// 上限读不出来时：减仓单照常提交，开仓单报错暂缓、不建子单。
+func TestManualOrderWithUnreadableLimits(t *testing.T) {
+	for _, item := range []struct {
+		name   string
+		side   exchange.Side
+		blocks bool
+	}{
+		{name: "减仓照常提交", side: exchange.SideSell},
+		{name: "开仓暂缓", side: exchange.SideBuy, blocks: true},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			f := newOperatorFixture(t, exchange.MarketTypeSwap)
+			setControlMode(t, f, "MANUAL")
+			f.position(t, "account-a", "BTCUSDT", "1")
+			require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
+				return tx.PutRiskSettings(store.RiskSettingsRecord{
+					SpaceID: "space-1", LogicalAccountID: "logical-1", RulesJSON: "{}", LimitsJSON: `{"unknown":"1"}`,
+				})
+			}))
+			command := submissionCommand(f)
+			command.Side = item.side
+
+			result, err := f.service().PlaceOrder(context.Background(), command)
+
+			if item.blocks {
+				require.ErrorIs(t, err, store.ErrRiskLimitsUnreadable)
+				require.Equal(t, store.ActionStatusRunning, result.Action.Status, "暂缓提交，稍后重试")
+				require.Empty(t, f.orders.specs)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, f.orders.specs, 1)
+		})
+	}
+}

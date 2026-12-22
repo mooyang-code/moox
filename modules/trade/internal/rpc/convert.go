@@ -78,6 +78,7 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, digestapp.ErrDigestDeliveryFailed),
 		errors.Is(err, store.ErrFundSettingsUnreadable),
 		errors.Is(err, riskapp.ErrSettingsUnreadable),
+		errors.Is(err, store.ErrRiskLimitsUnreadable),
 		errors.Is(err, cashflowapp.ErrServiceConfig),
 		errors.Is(err, errServiceUnavailable),
 		// 从库里还原的操作失败（撤单、人工单重放）：文案是当时落库的原因。

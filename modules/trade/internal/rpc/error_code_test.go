@@ -31,6 +31,7 @@ func TestErrorInfoDedicatedTradeCodes(t *testing.T) {
 		{"需要接管", logicalapp.ErrAdoptionRequired, tradepb.ErrorCode_TRADE_ADOPTION_REQUIRED},
 		{"有持仓不能停用", logicalapp.ErrMemberHasExposure, tradepb.ErrorCode_INVALID_PARAM},
 		{"有持仓不能移出", logicalapp.ErrRemovalHasExposure, tradepb.ErrorCode_INVALID_PARAM},
+		{"下单前上限读不出来时回原因", fmt.Errorf("%w（空间默认）：字段无效", store.ErrRiskLimitsUnreadable), tradepb.ErrorCode_INNER_ERR},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info := errorInfo(tc.err)

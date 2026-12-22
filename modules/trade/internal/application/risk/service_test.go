@@ -601,6 +601,15 @@ func TestAttentionReportsBreachedAndUnreadable(t *testing.T) {
 	_, unreadable, err = f.service.Attention(f.ctx, f.now)
 	require.NoError(t, err)
 	require.Equal(t, []string{"组合甲：风控设置读不出来"}, unreadable)
+
+	// 只有下单前上限读不出来时，页面状态报设置错误，不当成数据停更。
+	f.tx(func(tx *store.Tx) error {
+		return tx.PutRiskSettings(store.RiskSettingsRecord{SpaceID: testSpace, RulesJSON: `{}`, LimitsJSON: `{"unknown":"1"}`})
+	})
+	statuses, err = f.service.Statuses(f.ctx, StatusQuery{SpaceID: testSpace})
+	require.NoError(t, err)
+	require.Contains(t, statuses[0].SettingsError, "下单前上限读不出来")
+	require.Empty(t, statuses[0].DataError)
 }
 
 // 解除后当日亏损从解除时刻重新起算：同一水位不再触发，之后继续亏到上限才再触发。

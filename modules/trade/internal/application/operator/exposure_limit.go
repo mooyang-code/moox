@@ -21,19 +21,19 @@ type EquitySource interface {
 }
 
 // checkExposureLimit 在组合设置了总敞口上限时检查人工开仓单：受管持仓市值 + 未成交开仓单 + 本单 ≤ 上限 × 权益。
-// 减仓方向的单（合约反向、现货卖出）不查。调用方持有组合锁，同一组合的人工单不会并发通过。
+// 先看方向：减仓方向的单（合约反向、现货卖出）不查，上限读不出来时也照常提交。调用方持有组合锁，同一组合的人工单不会并发通过。
 func (s *Service) checkExposureLimit(
 	ctx context.Context,
 	command ManualOrderCommand,
 	instrument store.InstrumentRecord,
 	quote Quote,
 ) error {
-	limits, err := s.Store.ResolveRiskLimits(ctx, command.SpaceID, command.LogicalAccountID)
-	if err != nil || limits.MaxGrossWeight.IsZero() {
-		return err
-	}
 	opening, err := s.manualOrderOpens(ctx, command, instrument)
 	if err != nil || !opening {
+		return err
+	}
+	limits, err := s.Store.ResolveRiskLimits(ctx, command.SpaceID, command.LogicalAccountID)
+	if err != nil || limits.MaxGrossWeight.IsZero() {
 		return err
 	}
 	if s.Equity == nil {
