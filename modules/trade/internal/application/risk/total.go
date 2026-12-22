@@ -159,7 +159,7 @@ func (s *Service) loadTotal(ctx context.Context, logicals []store.LogicalAccount
 		if stale {
 			data.stale = append(data.stale, logical.Name)
 		}
-		input, err := s.inputAt(ctx, logical, location, []risksettings.Rule{risksettings.RuleDailyLossAmount}, nil, 0, now)
+		input, err := s.input(ctx, logical, []risksettings.Rule{risksettings.RuleDailyLossAmount}, nil, 0, now)
 		if err != nil {
 			return totalData{}, fmt.Errorf("组合 %s：%w", logical.Name, err)
 		}
@@ -191,8 +191,9 @@ func (m memberReading) degraded(bucket int64) bool {
 }
 
 // evaluate 合计一条规则的读数；releasedAt 是这条规则最近一次人工解除时刻。当前值取各组合最新的读数，上一次值取
-// 各组合自己的上一个读数（只有一个读数的沿用当前值）：每个组合都要连续两个点超限才算数，某个组合一次异常读数之后
-// 没有新点时不会被两次都计进去。两次值的时刻取全部读数里最近的两个，超限要求它们都在确认窗口内。
+// 各组合自己的上一个读数（只有一个读数的沿用当前值）：某个组合一次异常读数、之后没有新点时不会被两次都计进去。
+// 两点确认看的是合计而不是每个组合，两个组合在相邻两分钟各出一次异常读数时仍可能触发。两次值的时刻取全部读数里
+// 最近的两个，超限要求它们都在确认窗口内。
 func (d totalData) evaluate(rule risksettings.Rule, releasedAt int64, now time.Time) totalRule {
 	dayStart := DayStart(now, d.location)
 	result := totalRule{RuleReadings: RuleReadings{Rule: rule, Since: max(dayStart, releasedAt)}}

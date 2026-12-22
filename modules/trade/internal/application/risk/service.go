@@ -319,7 +319,7 @@ func dayLocation(spaceID string) (*time.Location, error) {
 	return time.LoadLocation(name)
 }
 
-// input 读出计算要用的权益点和现金流，当日按组合所在空间的时区。
+// input 读出计算要用的权益点和现金流：权益点从当日零点的起点读起，开了回撤时再往前读到回撤的起算时刻。
 func (s *Service) input(ctx context.Context, logical store.LogicalAccountRecord, rules []risksettings.Rule,
 	released map[string]int64, manualAt int64, now time.Time,
 ) (Input, error) {
@@ -327,13 +327,6 @@ func (s *Service) input(ctx context.Context, logical store.LogicalAccountRecord,
 	if err != nil {
 		return Input{}, err
 	}
-	return s.inputAt(ctx, logical, location, rules, released, manualAt, now)
-}
-
-// inputAt 按给定时区的当日读出权益点和现金流：权益点从当日零点的起点读起，开了回撤时再往前读到回撤的起算时刻。
-func (s *Service) inputAt(ctx context.Context, logical store.LogicalAccountRecord, location *time.Location,
-	rules []risksettings.Rule, released map[string]int64, manualAt int64, now time.Time,
-) (Input, error) {
 	in := Input{
 		Now: now, Location: location, Rules: rules, ManualCashflowAt: manualAt,
 		ReleasedAt: make(map[risksettings.Rule]int64, len(released)),

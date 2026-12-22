@@ -45,8 +45,8 @@
               >
                 暂停自动执行
               </a-button>
-              <a-tooltip v-else :content="logical.ready ? '' : logical.readiness_reasons?.join('；')" :disabled="logical.ready">
-                <a-button type="primary" :disabled="!logical.ready || flattenRunning" @click="openResume">
+              <a-tooltip v-else :content="resumeBlockedReason" :disabled="!resumeBlockedReason">
+                <a-button type="primary" :disabled="Boolean(resumeBlockedReason) || flattenRunning" @click="openResume">
                   恢复自动执行
                 </a-button>
               </a-tooltip>
@@ -150,7 +150,7 @@
                 v-if="resumable"
                 size="mini"
                 type="primary"
-                :disabled="!logical.ready || flattenRunning"
+                :disabled="Boolean(resumeBlockedReason) || flattenRunning"
                 @click="openResume"
               >
                 恢复自动执行
@@ -488,6 +488,12 @@ const snapshotCount = computed(() => positionCount(snapshot.value));
 const restrictingEvents = computed(() => riskEvents.value.filter(isRestricting));
 // 全部组合记录造成的限制不在本组合的触发记录里，原因里带“全部组合”
 const totalRestricted = computed(() => Boolean(logical.value?.risk_restricted_reason?.includes("全部组合")));
+// 不能恢复自动执行的原因：全部组合记录未解除时后端会拒绝，其次是账户未就绪
+const resumeBlockedReason = computed(() => {
+  if (totalRestricted.value) return "全部组合风控限制开仓，先到风控页“全部组合”解除";
+  if (logical.value && !logical.value.ready) return logical.value.readiness_reasons?.join("；") || "账户未就绪";
+  return "";
+});
 const alertOnlyEvents = computed(() => riskEvents.value.filter(event => !isRestricting(event)));
 // 暂停中的策略组合走“恢复自动执行”（同时解除记录）；其他情况走“解除限制”
 const resumable = computed(
