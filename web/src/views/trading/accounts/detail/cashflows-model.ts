@@ -20,11 +20,15 @@ export function isStrictPositiveDecimal(raw: string): boolean {
   return Number.isFinite(n) && n > 0;
 }
 
+/** 发生时间允许比当前时刻晚这么多（时钟误差），与后端一致。 */
+const OCCURRED_AT_SKEW_MS = 60_000;
+
 /** 校验并构造手工补录现金流请求参数（返回错误字符串或合法请求体）。 */
 export function buildManualCashflowReq(
   logicalAccountId: string,
   settlementAsset: string,
-  draft: ManualCashflowDraft
+  draft: ManualCashflowDraft,
+  now = Date.now()
 ): { req?: CreateManualCashflowReq; error?: string } {
   const rawValue = draft.valueInput.trim();
   if (!isStrictPositiveDecimal(rawValue)) {
@@ -45,6 +49,10 @@ export function buildManualCashflowReq(
   }
   // 结算币现金流不再发送可能残留的隐藏 amountInput，交由后端自动按 amount = value 处理。
 
+  // 发生时间必填：默认取当前时间的话，跨日补录或补录较早的出入金会被风控算成亏损
+  if (!draft.occurredAt || draft.occurredAt <= 0) return { error: "请填写发生时间（实际到账或转出的时间）" };
+  if (draft.occurredAt > now + OCCURRED_AT_SKEW_MS) return { error: "发生时间不能晚于当前时间" };
+
   return {
     req: {
       logical_account_id: logicalAccountId,
@@ -52,7 +60,7 @@ export function buildManualCashflowReq(
       asset,
       ...(signedAmount ? { amount: signedAmount } : {}),
       value: signedValue,
-      ...(draft.occurredAt && draft.occurredAt > 0 ? { occurred_at: String(draft.occurredAt) } : {}),
+      occurred_at: String(draft.occurredAt),
       ...(draft.note.trim() ? { note: draft.note.trim() } : {})
     }
   };

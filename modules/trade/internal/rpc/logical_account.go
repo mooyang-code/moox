@@ -11,6 +11,7 @@ import (
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
+	riskapp "github.com/mooyang-code/moox/modules/trade/internal/application/risk"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -147,6 +148,14 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 	if membersErr != nil {
 		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(membersErr)}, nil
 	}
+	restrictions, err := st.ListRiskEvents(ctx, store.RiskEventQuery{SpaceID: spaceID, ActiveOnly: true})
+	if err != nil {
+		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(err)}, nil
+	}
+	restrictionsByLogical := make(map[string][]store.RiskEventRecord, len(restrictions))
+	for _, event := range restrictions {
+		restrictionsByLogical[event.LogicalAccountID] = append(restrictionsByLogical[event.LogicalAccountID], event)
+	}
 	marketsByLogical, readinessByLogical, batchErr := h.LogicalAccounts.ReadinessBatch(ctx, st, slice, membersByLogical)
 	values := make([]*tradepb.LogicalAccount, 0, len(slice))
 	for _, record := range slice {
@@ -160,6 +169,7 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 			readiness = readinessByLogical[record.LogicalAccountID]
 		}
 		pb := logicalAccountToPB(record, members, markets, readiness)
+		applyRiskRestriction(pb, restrictionsByLogical[record.LogicalAccountID])
 		pb.PositionCount = counts[record.LogicalAccountID]
 		pb.TotalEquity = h.totalEquity(ctx, spaceID, record.LogicalAccountID)
 		applyLogicalAccountPerformance(pb, perfSummaries[record.LogicalAccountID])
@@ -326,7 +336,7 @@ func (h *LogicalAccountServer) ResumeLogicalAccount(
 		ctx,
 		spaceID,
 		req.GetLogicalAccountId(),
-		nil,
+		req.GetRiskEventIds(),
 	)
 	return &tradepb.ResumeLogicalAccountRsp{
 		RetInfo: errorInfo(err), LogicalAccount: h.logicalAccount(ctx, h.Store, record),
@@ -400,7 +410,20 @@ func (h *LogicalAccountServer) logicalAccount(
 	if err != nil {
 		readiness = logicalapp.Readiness{Reasons: []string{err.Error()}}
 	}
-	return logicalAccountToPB(record, members, markets, readiness)
+	pb := logicalAccountToPB(record, members, markets, readiness)
+	events, err := st.ListRiskEvents(ctx, store.RiskEventQuery{SpaceID: record.SpaceID, LogicalAccountID: record.LogicalAccountID, ActiveOnly: true})
+	if err != nil {
+		log.WarnContextf(ctx, "组合 %s 的风控记录读取失败：%v", record.LogicalAccountID, err)
+	}
+	applyRiskRestriction(pb, events)
+	return pb
+}
+
+// applyRiskRestriction 填组合是否被风控限制开仓以及原因。
+func applyRiskRestriction(pb *tradepb.LogicalAccount, events []store.RiskEventRecord) {
+	if reason := riskapp.RestrictionReason(events); pb != nil && reason != "" {
+		pb.RiskRestricted, pb.RiskRestrictedReason = true, reason
+	}
 }
 
 func (h *LogicalAccountServer) now() time.Time {

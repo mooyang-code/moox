@@ -419,6 +419,11 @@
 | `trade pnl` | 收益拆解：手续费、已实现盈亏（成交表汇总）与资金费（交易所流水，时间范围最长 90 天，取不全时标明截断） |
 | `trade pnl-leaders` | 查询加密货币持仓过去 X 小时估算盈亏贡献榜（盈利前十与亏损前十） |
 | `trade positions` | 列出持仓（统一含永续合约与现货/股票余额） |
+| `trade risk events` | 列出风控触发记录（从新到旧） |
+| `trade risk release` | 解除风控触发记录：自主下单组合解除开仓限制，只告警记录表示已知晓；策略组合恢复自动执行用 trade logical resume（默认只预览，--yes 才执行） |
+| `trade risk settings set` | 修改风控设置：只改给出的规则，整条替换（默认只预览，--yes 才执行） |
+| `trade risk settings show` | 查看风控设置：不给组合时是空间默认，给组合时还有单独设置与最终生效值 |
+| `trade risk status` | 查看各组合的风控读数、上限、是否限制开仓与清仓进度 |
 | `trade shadow list` | 列出试运行中的策略实例最近的影子目标（权重、换算出的数量，从新到旧） |
 | `trade tag create` | 新建组合标签（默认只预览，--yes 才执行） |
 | `trade tag delete` | 删除组合标签（默认只预览，--yes 才执行） |

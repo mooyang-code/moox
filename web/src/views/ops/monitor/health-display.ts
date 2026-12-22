@@ -9,7 +9,8 @@ import {
   settingsSecretsPath,
   strategyTasksPath,
   tradingAccountsPath,
-  tradingBlockedPath
+  tradingBlockedPath,
+  tradingRiskPath
 } from "@/router/links";
 
 /** 健康状态的统一色调：正常、需要关注、异常、无观测（未知、停用、不检查）。首页、监控页、主机工作台共用。 */
@@ -172,6 +173,9 @@ export function alertLink(object?: HealthObject): AlertLink {
       // 下架处理的两种关注项去下架名单页（上段是下架处理记录）
       if (object.component_id === "trade" && object.attention_kind?.startsWith("delist_"))
         return { href: hashHref(tradingBlockedPath()), label: "查看下架处理" };
+      // 风控的两种关注项去风控页
+      if (object.component_id === "trade" && object.attention_kind?.startsWith("risk_"))
+        return { href: hashHref(tradingRiskPath()), label: "查看风控" };
       if (object.component_id === "trade") return { href: hashHref(tradingAccountsPath("live")), label: "查看交易账户" };
       break;
   }

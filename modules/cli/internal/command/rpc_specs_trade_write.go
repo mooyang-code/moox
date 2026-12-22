@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +29,70 @@ func mergeLogicalSettings(key string) rpcMerge {
 		}
 		return settings, nil
 	})
+}
+
+// mergeRiskSettings 只改给出的规则：取回本范围（空间默认或组合单独设置）现有的设置，按规则名整条替换；
+// follow_default 删掉这一条（组合改回跟随默认，空间默认里就是关闭）。接口本身按范围整组替换，不合并会清掉没给的规则。
+func mergeRiskSettings(ctx context.Context, inv rpcInvocation, request map[string]any) error {
+	given, ok := request["rules"].([]any)
+	if !ok || len(given) == 0 {
+		return fmt.Errorf("--rules 要写成非空的 JSON 数组")
+	}
+	get, scope := map[string]any{}, "defaults"
+	if id, ok := lookupRequestString(request, "logical_account_id"); ok {
+		get["logical_account_id"], scope = id, "overrides"
+	}
+	settings, err := fetchObject(ctx, inv, "GetRiskSettings", get, "settings")
+	if err != nil {
+		return fmt.Errorf("取回现有风控设置失败：%w", err)
+	}
+	merged, err := mergeRiskRules(settings, scope, given)
+	if err != nil {
+		return err
+	}
+	request["rules"] = merged
+	return nil
+}
+
+// mergeRiskRules 把给出的规则合进 settings[scope]；返回顺序与生效设置一致。
+func mergeRiskRules(settings map[string]any, scope string, given []any) ([]any, error) {
+	ruleName := func(item any) string {
+		object, _ := item.(map[string]any)
+		name, _ := object["rule"].(string)
+		return name
+	}
+	var order []string
+	effective, _ := settings["effective"].([]any)
+	for _, item := range effective {
+		order = append(order, ruleName(item))
+	}
+	current := map[string]map[string]any{}
+	existing, _ := settings[scope].([]any)
+	for _, item := range existing {
+		object, _ := item.(map[string]any)
+		delete(object, "overridden")
+		current[ruleName(item)] = object
+	}
+	for _, item := range given {
+		object, _ := item.(map[string]any)
+		name := ruleName(item)
+		if !slices.Contains(order, name) {
+			return nil, fmt.Errorf("不认识的规则 %q，可用：%s", name, strings.Join(order, "、"))
+		}
+		if follow, _ := object["follow_default"].(bool); follow {
+			delete(current, name)
+			continue
+		}
+		delete(object, "follow_default")
+		current[name] = object
+	}
+	merged := make([]any, 0, len(current))
+	for _, name := range order {
+		if object, ok := current[name]; ok {
+			merged = append(merged, object)
+		}
+	}
+	return merged, nil
 }
 
 func init() {
@@ -93,7 +158,7 @@ func init() {
 		rpcSpec{Path: []string{"trade", "logical", "pause"}, Destructive: true, Short: "暂停组合的自动执行（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "PauseLogicalAccount",
 			Flags: []rpcFlag{logicalID, reason}},
 		rpcSpec{Path: []string{"trade", "logical", "resume"}, Destructive: true, Short: "恢复组合的自动执行（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "ResumeLogicalAccount",
-			Flags: []rpcFlag{logicalID}},
+			Flags: []rpcFlag{logicalID, listFlag("risk-event-ids", "risk_event_ids", "组合有未解除的风控记录时必须带上全部记录 ID（trade risk events --active-only 查看），恢复时一并解除")}},
 		rpcSpec{Path: []string{"trade", "logical", "flatten"}, Destructive: true, AutoIDs: []string{"action_id"}, Short: "清仓整个组合（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "FlattenLogicalAccount",
 			Flags: []rpcFlag{logicalID, reason}},
 
@@ -124,11 +189,18 @@ func init() {
 		rpcSpec{Path: []string{"trade", "cashflow", "create"}, Destructive: true, Short: "手工补录一笔组合现金流（正数转入、负数转出；默认只预览，--yes 才执行）", Service: tradeConsole, Method: "CreateManualCashflow",
 			Flags: []rpcFlag{logicalID, strFlag("account-id", "trading_account_id", "关联的执行账户 ID（可选）"), reqFlag("value", "value", "结算币折算金额（正数转入、负数转出）"),
 				strFlag("asset", "asset", "资产代码（留空默认结算币）"), strFlag("amount", "amount", "原始资产数量（留空默认等于 value）"),
-				instantFlag("occurred-at", "occurred_at", "发生时刻（RFC3339，留空默认当前时刻）", false),
+				instantFlag("occurred-at", "occurred_at", "实际到账或扣款时刻（RFC3339），不能晚于现在", true),
 				strFlag("note", "note", "备注说明")}},
 		rpcSpec{Path: []string{"trade", "cashflow", "update"}, Destructive: true, Short: "确认、忽略或修改现金流备注（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "UpdateCashflow",
 			Flags: []rpcFlag{reqFlag("cashflow-id", "cashflow_id", "现金流 ID"),
 				strFlag("status", "status", "目标状态（CONFIRMED、IGNORED）"), strFlag("note", "note", "新备注")}},
+		// ---- 亏损风控 ----
+		rpcSpec{Path: []string{"trade", "risk", "settings", "set"}, Destructive: true, Merge: mergeRiskSettings, Short: "修改风控设置：只改给出的规则，整条替换（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "UpdateRiskSettings",
+			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID（不给时改空间默认）"),
+				{Name: "rules", Field: "rules", Kind: rpcJSON, Required: true, Usage: `规则 JSON 数组，如 '[{"rule":"daily_loss_ratio","enabled":true,"limit":"0.05","action":"PAUSE"}]'；规则有 daily_loss_ratio、daily_loss_amount、drawdown，动作有 ALERT、PAUSE、PAUSE_FLATTEN；写 {"rule":"drawdown","follow_default":true} 删掉这一条`}}},
+		rpcSpec{Path: []string{"trade", "risk", "release"}, Destructive: true, Short: "解除风控触发记录：自主下单组合解除开仓限制，只告警记录表示已知晓；策略组合恢复自动执行用 trade logical resume（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "ReleaseRiskEvents",
+			Flags: []rpcFlag{logicalID, {Name: "event-ids", Field: "event_ids", Kind: rpcStrings, Required: true, Usage: "要解除的记录 ID，逗号分隔或可重复"}, reqFlag("note", "note", "解除原因（记进触发记录）")}},
+
 		rpcSpec{Path: []string{"trade", "tag", "create"}, Destructive: true, Short: "新建组合标签（默认只预览，--yes 才执行）", Service: tradeConsole, Method: "CreatePortfolioTag",
 			Flags: []rpcFlag{reqFlag("name", "name", "标签名称"), strFlag("description", "description", "说明"),
 				strFlag("color", "color", "颜色标记"), jsonFlag("logical-account-ids", "logical_account_ids", "初始成员组合 ID 列表（JSON 数组）")}},

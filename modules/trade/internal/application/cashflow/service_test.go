@@ -53,12 +53,13 @@ func TestCashflowServiceCreateListAndUpdate(t *testing.T) {
 	ctx := context.Background()
 	svc, s := openCashflowFixture(t)
 
-	// 手工补录：默认结算币、默认数量=折算值、默认发生时间=now。
+	// 手工补录：默认结算币、默认数量=折算值；发生时间必填。
 	cf1, err := svc.CreateManual(ctx, CreateManualCommand{
 		SpaceID:          "crypto",
 		LogicalAccountID: "la-1",
 		TradingAccountID: "ta-1",
 		Value:            "1500.5",
+		OccurredAt:       time.Date(2026, 12, 1, 10, 0, 30, 0, time.UTC).UnixMilli(),
 		Note:             "手工入金",
 	})
 	require.NoError(t, err)
@@ -77,7 +78,7 @@ func TestCashflowServiceCreateListAndUpdate(t *testing.T) {
 		Asset:            "btc",
 		Amount:           "-0.1",
 		Value:            "-9000",
-		OccurredAt:       time.Date(2026, 12, 1, 10, 5, 0, 0, time.UTC).UnixMilli(),
+		OccurredAt:       time.Date(2026, 12, 1, 9, 55, 0, 0, time.UTC).UnixMilli(),
 		Note:             "提币 BTC",
 	})
 	require.NoError(t, err)
@@ -100,6 +101,11 @@ func TestCashflowServiceCreateListAndUpdate(t *testing.T) {
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	_, err = svc.CreateManual(ctx, CreateManualCommand{SpaceID: "crypto", LogicalAccountID: "la-1", Value: "10", OccurredAt: -1})
 	require.ErrorIs(t, err, store.ErrInvalidRecord)
+	_, err = svc.CreateManual(ctx, CreateManualCommand{SpaceID: "crypto", LogicalAccountID: "la-1", Value: "10"})
+	require.ErrorIs(t, err, store.ErrInvalidRecord, "不填发生时间要拒绝")
+	future := time.Date(2026, 12, 1, 10, 2, 0, 0, time.UTC).UnixMilli()
+	_, err = svc.CreateManual(ctx, CreateManualCommand{SpaceID: "crypto", LogicalAccountID: "la-1", Value: "10", OccurredAt: future})
+	require.ErrorIs(t, err, store.ErrInvalidRecord, "发生时间晚于当前时刻要拒绝")
 
 	// 按组合与按标签列出（倒序）。
 	byLogical, err := svc.List(ctx, ListQuery{SpaceID: "crypto", LogicalAccountID: "la-1"})
@@ -110,7 +116,7 @@ func TestCashflowServiceCreateListAndUpdate(t *testing.T) {
 	byTag, err := svc.List(ctx, ListQuery{SpaceID: "crypto", TagID: "tag-1"})
 	require.NoError(t, err)
 	require.Len(t, byTag, 2)
-	require.Equal(t, []string{cf2.CashflowID, cf1.CashflowID}, []string{byTag[0].CashflowID, byTag[1].CashflowID})
+	require.Equal(t, []string{cf1.CashflowID, cf2.CashflowID}, []string{byTag[0].CashflowID, byTag[1].CashflowID})
 
 	// 空标签返回空列表，不报错；不存在的标签报错。
 	emptyTag, err := svc.List(ctx, ListQuery{SpaceID: "crypto", TagID: "tag-empty"})
@@ -137,7 +143,7 @@ func TestCashflowServiceCreateListAndUpdate(t *testing.T) {
 	limited, err := svc.List(ctx, ListQuery{SpaceID: "crypto", TagID: "tag-1", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, limited, 1)
-	require.Equal(t, cf2.CashflowID, limited[0].CashflowID)
+	require.Equal(t, cf1.CashflowID, limited[0].CashflowID)
 
 	// Status 与 Note 都为 nil 时拒绝。
 	_, err = svc.Update(ctx, UpdateCommand{SpaceID: "crypto", CashflowID: cf1.CashflowID})

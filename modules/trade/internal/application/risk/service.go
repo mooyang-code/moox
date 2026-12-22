@@ -130,8 +130,8 @@ type accountSettings struct {
 
 type settingsReader func(logicalAccountID string) (store.RiskSettingsRecord, bool, error)
 
-// errSettingsUnreadable 表示库里的风控设置内容读不出来（区别于读库出错），要上报让人改。
-var errSettingsUnreadable = errors.New("风控设置读不出来")
+// ErrSettingsUnreadable 表示库里的风控设置内容读不出来（区别于读库出错），要上报让人改。
+var ErrSettingsUnreadable = errors.New("风控设置读不出来")
 
 func readSettings(read settingsReader, logicalAccountID string) (accountSettings, error) {
 	defaultsRow, _, err := read("")
@@ -144,11 +144,11 @@ func readSettings(read settingsReader, logicalAccountID string) (accountSettings
 	}
 	defaults, err := risksettings.Parse(defaultsRow.RulesJSON)
 	if err != nil {
-		return accountSettings{}, fmt.Errorf("%w（空间默认）：%w", errSettingsUnreadable, err)
+		return accountSettings{}, fmt.Errorf("%w（空间默认）：%w", ErrSettingsUnreadable, err)
 	}
 	overrides, err := risksettings.Parse(overrideRow.RulesJSON)
 	if err != nil {
-		return accountSettings{}, fmt.Errorf("%w（组合覆盖）：%w", errSettingsUnreadable, err)
+		return accountSettings{}, fmt.Errorf("%w（组合覆盖）：%w", ErrSettingsUnreadable, err)
 	}
 	return accountSettings{
 		defaults: defaultsRow.RulesJSON, overrides: overrideRow.RulesJSON,

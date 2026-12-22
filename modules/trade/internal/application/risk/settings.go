@@ -29,13 +29,13 @@ func (s *Service) Settings(ctx context.Context, spaceID, logicalAccountID string
 	}
 	defaults, err := s.parsedSettings(ctx, spaceID, "")
 	if err != nil {
-		return SettingsView{}, fmt.Errorf("空间默认风控设置读不出来：%w", err)
+		return SettingsView{}, fmt.Errorf("空间默认%w", err)
 	}
 	overrides := risksettings.Settings{}
 	if logicalAccountID != "" {
 		overrides, err = s.parsedSettings(ctx, spaceID, logicalAccountID)
 		if err != nil {
-			return SettingsView{}, fmt.Errorf("组合风控设置读不出来：%w", err)
+			return SettingsView{}, fmt.Errorf("组合覆盖%w", err)
 		}
 	}
 	return SettingsView{Defaults: defaults, Overrides: overrides, Effective: risksettings.Merge(defaults, overrides)}, nil
@@ -46,7 +46,11 @@ func (s *Service) parsedSettings(ctx context.Context, spaceID, logicalAccountID 
 	if err != nil {
 		return nil, err
 	}
-	return risksettings.Parse(row.RulesJSON)
+	settings, err := risksettings.Parse(row.RulesJSON)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%w", ErrSettingsUnreadable, err)
+	}
+	return settings, nil
 }
 
 // UpdateSettings 改空间默认（logicalAccountID 为空）或一个组合的覆盖。文档里没有的规则：默认里表示关闭，覆盖里表示

@@ -157,6 +157,13 @@ export const layoutRoutes = [
       ...tradingAccountRoutes("trading-paper", "/trading/paper", "模拟账户", "paper"),
       ...tradingAccountRoutes("trading-testnet", "/trading/testnet", "测试账户", "testnet"),
       ...tradingAccountRoutes("trading-live", "/trading/live", "实盘账户", "prod"),
+      // 亏损风控：默认设置、各组合当前读数与触发记录。
+      {
+        path: "/trading/risk",
+        name: "trading-risk",
+        component: () => import("@/views/trading/risk/index.vue"),
+        meta: { title: "风控", scope: "space" as RouteScope }
+      },
       // 下架名单是全局的，不分环境和空间，单独一个菜单。
       {
         path: "/trading/blocked",

@@ -173,6 +173,9 @@ message LogicalAccount {
   // 只读：保证金率监控对这个组合是否生效（实盘组合，且有启用成员是生产实盘、已启用、开通永续的币安普通账户、
   // 币安统一账户或 OKX 统一账户）。设置页按它决定是否显示保证金率监控那一组，不要自己推导。
   bool margin_monitor_applicable = 38;
+  // 只读：组合是否处于亏损风控的限制开仓（有未解除、动作不是只告警的触发记录），以及一句话原因。
+  bool risk_restricted = 39;
+  string risk_restricted_reason = 40;
 }
 
 // 组合账户的下单设置，数值用字符串；写入时的校验见 domain/ordersettings。
@@ -644,6 +647,8 @@ message PauseLogicalAccountRsp {
 
 message ResumeLogicalAccountReq {
   string logical_account_id = 1;
+  // 页面上看到的全部未解除风控触发记录 ID：组合有未解除记录时必须带齐，恢复时一并解除。
+  repeated string risk_event_ids = 2;
 }
 message ResumeLogicalAccountRsp {
   common.RetInfo ret_info = 1;
@@ -883,6 +888,135 @@ message ListTradableInstrumentsRsp {
   repeated TradableInstrument instruments = 2;
 }
 
+// 一条亏损风控规则的设置。rule 取 daily_loss_ratio、daily_loss_amount、drawdown；action 取 ALERT、PAUSE、PAUSE_FLATTEN。
+message RiskRule {
+  string rule = 1;
+  bool enabled = 2;
+  // 比例规则是 0 到 1 之间的小数（0.05 表示 5%），金额规则是组合结算币金额；没开启时可以留空。
+  string limit = 3;
+  string action = 4;
+  // 只读：生效设置里取的是组合覆盖。
+  bool overridden = 5;
+}
+
+message RiskSettings {
+  // 空间默认；没写的规则表示关闭。
+  repeated RiskRule defaults = 1;
+  // 组合覆盖；没写的规则跟随默认。只查空间默认时为空。
+  repeated RiskRule overrides = 2;
+  // 按规则合并后的生效设置，固定三条：当日亏损比例、当日亏损金额、最大回撤。
+  repeated RiskRule effective = 3;
+}
+
+message GetRiskSettingsReq {
+  // 空表示只查空间默认。
+  string logical_account_id = 1;
+}
+message GetRiskSettingsRsp {
+  common.RetInfo ret_info = 1;
+  RiskSettings settings = 2;
+}
+
+message UpdateRiskSettingsReq {
+  // 空表示改空间默认。
+  string logical_account_id = 1;
+  // 整份替换：改默认时没列出的规则表示关闭；改组合覆盖时没列出的规则表示跟随默认。
+  repeated RiskRule rules = 2;
+}
+message UpdateRiskSettingsRsp {
+  common.RetInfo ret_info = 1;
+  RiskSettings settings = 2;
+}
+
+// 一条规则当前的读数；算不出时 current 为空。
+message RiskRuleStatus {
+  RiskRule setting = 1;
+  // 当日亏损金额（结算币）、当日亏损比例或回撤比例。
+  string current = 2;
+  // 起算时刻（Unix 毫秒）；回撤规则为 0 表示从第一个权益点起。
+  int64 since = 3;
+  // 读数所在权益点的时刻。
+  int64 point_time = 4;
+  // 计算依据：当日规则是起点，回撤规则是最高点。
+  int64 base_time = 5;
+  string base_equity = 6;
+  string net_cashflow = 7;
+  string equity = 8;
+}
+
+message RiskEvent {
+  string event_id = 1;
+  string logical_account_id = 2;
+  string rule = 3;
+  // 实际采取的动作：估值降级时清仓规则记成 PAUSE。
+  string action = 4;
+  string limit = 5;
+  string observed = 6;
+  int64 base_time = 7;
+  string base_equity = 8;
+  string net_cashflow = 9;
+  string equity = 10;
+  bool degraded = 11;
+  int64 triggered_at = 12;
+  // 0 表示未解除。
+  int64 released_at = 13;
+  // USER、DAY_ROLL、SETTINGS。
+  string release_source = 14;
+  string release_note = 15;
+  // 清仓动作的状态（RUNNING、COMPLETED、PARTIAL、FAILED），只在清仓规则的未解除记录上填，还没发起为空。
+  string flatten_status = 16;
+}
+
+message RiskStatus {
+  string logical_account_id = 1;
+  string name = 2;
+  AccountEnvironment environment = 3;
+  ControlMode control_mode = 4;
+  string settlement_asset = 5;
+  bool restricted = 6;
+  repeated RiskRuleStatus rules = 7;
+  repeated RiskEvent active_events = 8;
+  // 最后一个权益点；还没有权益点时为空和 0。
+  string latest_equity = 9;
+  int64 latest_time = 10;
+  // 最后一个权益点是降级估值（有持仓取不到价）。
+  bool degraded = 11;
+  // 风控设置读不出来时的说明。
+  string settings_error = 12;
+}
+
+message ListRiskStatusReq {
+  // 按环境过滤；不填为全部。
+  AccountEnvironment environment = 1;
+  // 只看一个组合。
+  string logical_account_id = 2;
+}
+message ListRiskStatusRsp {
+  common.RetInfo ret_info = 1;
+  repeated RiskStatus statuses = 2;
+}
+
+message ListRiskEventsReq {
+  // 空表示当前空间全部组合。
+  string logical_account_id = 1;
+  bool active_only = 2;
+  common.Page page = 3;
+}
+message ListRiskEventsRsp {
+  common.RetInfo ret_info = 1;
+  repeated RiskEvent events = 2;
+  common.PageResult page_result = 3;
+}
+
+message ReleaseRiskEventsReq {
+  string logical_account_id = 1;
+  repeated string event_ids = 2;
+  string note = 3;
+}
+message ReleaseRiskEventsRsp {
+  common.RetInfo ret_info = 1;
+}
+
 service TradeConsoleService {
   rpc CreateTradingAccount(CreateTradingAccountReq) returns (CreateTradingAccountRsp);
   rpc UpdateTradingAccount(UpdateTradingAccountReq) returns (UpdateTradingAccountRsp);
@@ -944,6 +1078,12 @@ service TradeConsoleService {
   rpc UpsertDigestSchedule(UpsertDigestScheduleReq) returns (UpsertDigestScheduleRsp);
   rpc DeleteDigestSchedule(DeleteDigestScheduleReq) returns (DeleteDigestScheduleRsp);
   rpc TriggerDigestNow(TriggerDigestNowReq) returns (TriggerDigestNowRsp);
+  // 亏损风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+  rpc GetRiskSettings(GetRiskSettingsReq) returns (GetRiskSettingsRsp);
+  rpc UpdateRiskSettings(UpdateRiskSettingsReq) returns (UpdateRiskSettingsRsp);
+  rpc ListRiskStatus(ListRiskStatusReq) returns (ListRiskStatusRsp);
+  rpc ListRiskEvents(ListRiskEventsReq) returns (ListRiskEventsRsp);
+  rpc ReleaseRiskEvents(ReleaseRiskEventsReq) returns (ReleaseRiskEventsRsp);
   // GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
   rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
   // ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1204,7 +1344,7 @@ message CreateManualCashflowReq {
   string amount = 4;
   // 折算为结算币的带符号金额：转入为正，转出为负。
   string value = 5;
-  // 现金流发生时刻（Unix 毫秒）；为 0 时默认取当前时间。
+  // 现金流发生时刻（Unix 毫秒），必填且不能晚于当前时刻：补录时刻填错会让风控把出入金算成盈亏。
   int64 occurred_at = 6;
   string note = 7;
 }

@@ -590,6 +590,7 @@ func initialize(
 			Portfolio:          portfolioService,
 			Digest:             digestService,
 			Lifecycle:          life,
+			Risk:               riskService,
 			FlattenAccount: func(
 				callCtx context.Context, spaceID, actionID, tradingAccountID, reason string,
 			) (store.OperatorActionRecord, error) {

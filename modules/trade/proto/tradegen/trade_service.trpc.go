@@ -131,6 +131,16 @@ type TradeConsoleServiceService interface {
 	DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq) (*DeleteDigestScheduleRsp, error)
 
 	TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq) (*TriggerDigestNowRsp, error)
+	// GetRiskSettings 亏损风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+	GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq) (*GetRiskSettingsRsp, error)
+
+	UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq) (*UpdateRiskSettingsRsp, error)
+
+	ListRiskStatus(ctx context.Context, req *ListRiskStatusReq) (*ListRiskStatusRsp, error)
+
+	ListRiskEvents(ctx context.Context, req *ListRiskEventsReq) (*ListRiskEventsRsp, error)
+
+	ReleaseRiskEvents(ctx context.Context, req *ReleaseRiskEventsReq) (*ReleaseRiskEventsRsp, error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1145,6 +1155,96 @@ func TradeConsoleServiceService_TriggerDigestNow_Handler(svr interface{}, ctx co
 	return rsp, nil
 }
 
+func TradeConsoleServiceService_GetRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &GetRiskSettingsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).GetRiskSettings(ctx, reqbody.(*GetRiskSettingsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_UpdateRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &UpdateRiskSettingsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).UpdateRiskSettings(ctx, reqbody.(*UpdateRiskSettingsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_ListRiskStatus_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListRiskStatusReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListRiskStatus(ctx, reqbody.(*ListRiskStatusReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_ListRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListRiskEventsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListRiskEvents(ctx, reqbody.(*ListRiskEventsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_ReleaseRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ReleaseRiskEventsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ReleaseRiskEvents(ctx, reqbody.(*ReleaseRiskEventsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func TradeConsoleServiceService_GetLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &commonpb.GetLifecycleReq{}
 	filters, err := f(req)
@@ -1411,6 +1511,26 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_TriggerDigestNow_Handler,
 		},
 		{
+			Name: "/trpc.moox.trade.TradeConsoleService/GetRiskSettings",
+			Func: TradeConsoleServiceService_GetRiskSettings_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/UpdateRiskSettings",
+			Func: TradeConsoleServiceService_UpdateRiskSettings_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListRiskStatus",
+			Func: TradeConsoleServiceService_ListRiskStatus_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListRiskEvents",
+			Func: TradeConsoleServiceService_ListRiskEvents_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ReleaseRiskEvents",
+			Func: TradeConsoleServiceService_ReleaseRiskEvents_Handler,
+		},
+		{
 			Name: "/trpc.moox.trade.TradeConsoleService/GetLifecycle",
 			Func: TradeConsoleServiceService_GetLifecycle_Handler,
 		},
@@ -1609,6 +1729,23 @@ func (s *UnimplementedTradeConsoleService) TriggerDigestNow(ctx context.Context,
 	return nil, errors.New("rpc TriggerDigestNow of service TradeConsoleService is not implemented")
 }
 
+// GetRiskSettings 亏损风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+func (s *UnimplementedTradeConsoleService) GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq) (*GetRiskSettingsRsp, error) {
+	return nil, errors.New("rpc GetRiskSettings of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq) (*UpdateRiskSettingsRsp, error) {
+	return nil, errors.New("rpc UpdateRiskSettings of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) ListRiskStatus(ctx context.Context, req *ListRiskStatusReq) (*ListRiskStatusRsp, error) {
+	return nil, errors.New("rpc ListRiskStatus of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) ListRiskEvents(ctx context.Context, req *ListRiskEventsReq) (*ListRiskEventsRsp, error) {
+	return nil, errors.New("rpc ListRiskEvents of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) ReleaseRiskEvents(ctx context.Context, req *ReleaseRiskEventsReq) (*ReleaseRiskEventsRsp, error) {
+	return nil, errors.New("rpc ReleaseRiskEvents of service TradeConsoleService is not implemented")
+}
+
 // GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 func (s *UnimplementedTradeConsoleService) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
 	return nil, errors.New("rpc GetLifecycle of service TradeConsoleService is not implemented")
@@ -1738,6 +1875,16 @@ type TradeConsoleServiceClientProxy interface {
 	DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq, opts ...client.Option) (rsp *DeleteDigestScheduleRsp, err error)
 
 	TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq, opts ...client.Option) (rsp *TriggerDigestNowRsp, err error)
+	// GetRiskSettings 亏损风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+	GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq, opts ...client.Option) (rsp *GetRiskSettingsRsp, err error)
+
+	UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq, opts ...client.Option) (rsp *UpdateRiskSettingsRsp, err error)
+
+	ListRiskStatus(ctx context.Context, req *ListRiskStatusReq, opts ...client.Option) (rsp *ListRiskStatusRsp, err error)
+
+	ListRiskEvents(ctx context.Context, req *ListRiskEventsReq, opts ...client.Option) (rsp *ListRiskEventsRsp, err error)
+
+	ReleaseRiskEvents(ctx context.Context, req *ReleaseRiskEventsReq, opts ...client.Option) (rsp *ReleaseRiskEventsRsp, err error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq, opts ...client.Option) (rsp *commonpb.GetLifecycleRsp, err error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -2867,6 +3014,106 @@ func (c *TradeConsoleServiceClientProxyImpl) TriggerDigestNow(ctx context.Contex
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &TriggerDigestNowRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq, opts ...client.Option) (*GetRiskSettingsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetRiskSettings")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("GetRiskSettings")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &GetRiskSettingsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq, opts ...client.Option) (*UpdateRiskSettingsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateRiskSettings")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("UpdateRiskSettings")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &UpdateRiskSettingsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListRiskStatus(ctx context.Context, req *ListRiskStatusReq, opts ...client.Option) (*ListRiskStatusRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListRiskStatus")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListRiskStatus")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListRiskStatusRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListRiskEvents(ctx context.Context, req *ListRiskEventsReq, opts ...client.Option) (*ListRiskEventsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListRiskEvents")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListRiskEvents")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListRiskEventsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ReleaseRiskEvents(ctx context.Context, req *ReleaseRiskEventsReq, opts ...client.Option) (*ReleaseRiskEventsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ReleaseRiskEvents")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ReleaseRiskEvents")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ReleaseRiskEventsRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

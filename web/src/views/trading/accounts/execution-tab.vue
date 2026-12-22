@@ -29,6 +29,7 @@
           <template v-if="record.logical">
             <a-link @click="openCombo(record.logical.logical_account_id)">{{ record.logical.name }}</a-link>
             <div class="tx-muted">优先级 {{ record.priority }}{{ record.enabled ? "" : " · 成员已停用" }}</div>
+            <div v-if="record.logical.risk_restricted"><StatusMark tone="bad">风控限制开仓</StatusMark></div>
           </template>
           <span v-else class="tx-muted">未加入</span>
         </template>

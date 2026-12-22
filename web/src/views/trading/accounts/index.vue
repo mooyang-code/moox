@@ -136,6 +136,9 @@
                 <StatusMark tone="warn">已暂停</StatusMark>
               </a-tooltip>
               <StatusMark v-else tone="run">运行中</StatusMark>
+              <a-tooltip v-if="record.logical.risk_restricted" :content="record.logical.risk_restricted_reason">
+                <div><StatusMark tone="bad">风控限制开仓</StatusMark></div>
+              </a-tooltip>
               <a-tooltip v-if="!record.logical.ready" :content="(record.logical.readiness_reasons || []).join('；')">
                 <div>
                   <StatusMark tone="bad">未就绪 · {{ record.logical.readiness_reasons?.length || 0 }} 项</StatusMark>

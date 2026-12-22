@@ -46,7 +46,7 @@
                 暂停自动执行
               </a-button>
               <a-tooltip v-else :content="logical.ready ? '' : logical.readiness_reasons?.join('；')" :disabled="logical.ready">
-                <a-button type="primary" :disabled="!logical.ready || flattenRunning" @click="resumeVisible = true">
+                <a-button type="primary" :disabled="!logical.ready || flattenRunning" @click="openResume">
                   恢复自动执行
                 </a-button>
               </a-tooltip>
@@ -139,6 +139,34 @@
               <a-button size="mini" @click="tracker.reset()">知道了</a-button>
             </template>
           </a-alert>
+          <a-alert v-if="restrictingEvents.length" type="error" class="banner" :show-icon="false">
+            <template #title>风控限制开仓</template>
+            <div v-for="event in restrictingEvents" :key="event.event_id" class="tx-num">
+              {{ riskEventLine(event) }}
+            </div>
+            <div class="banner-line">解除前只能平仓。</div>
+            <template #action>
+              <a-button
+                v-if="resumable"
+                size="mini"
+                type="primary"
+                :disabled="!logical.ready || flattenRunning"
+                @click="openResume"
+              >
+                恢复自动执行
+              </a-button>
+              <a-button v-else size="mini" :disabled="flattenRunning" @click="openRelease">解除限制</a-button>
+            </template>
+          </a-alert>
+          <a-alert v-if="alertOnlyEvents.length" type="warning" class="banner" :show-icon="false">
+            <template #title>风控告警</template>
+            <div v-for="event in alertOnlyEvents" :key="event.event_id" class="banner-line tx-num">
+              {{ riskEventLine(event) }}
+              <a-button size="mini" type="text" :loading="acknowledging === event.event_id" @click="acknowledge(event)">
+                知道了
+              </a-button>
+            </div>
+          </a-alert>
           <a-alert
             v-if="logical.control_mode === ControlMode.STRATEGY && logical.automation_state === 'PAUSED'"
             type="warning"
@@ -174,6 +202,7 @@
         <PositionsTab v-else-if="tab === 'positions'" />
         <TradesTab v-else-if="tab === 'trades'" />
         <CashflowsTab v-else-if="tab === 'cashflows'" />
+        <RiskTab v-else-if="tab === 'risk'" />
         <SettingsTab v-else />
 
         <OrderDialog
@@ -224,7 +253,31 @@
               target && !targetExpiredNow ? "恢复后马上按这个目标继续调整持仓。" : "目标已过期，恢复后等策略下一期目标再下单。"
             }}
           </p>
+          <a-alert v-if="seenEvents.length" type="warning" class="dialog-block" :show-icon="false">
+            <template #title>同时解除这些风控记录</template>
+            <div v-for="event in seenEvents" :key="event.event_id" class="tx-num">{{ riskEventLine(event) }}</div>
+            <div class="banner-line">解除后当日亏损和回撤从现在起重新计算。</div>
+          </a-alert>
           <a-alert v-if="env !== 'paper'" type="warning" class="dialog-block">恢复后会向交易所发送真实订单。</a-alert>
+        </ConfirmDialog>
+
+        <ConfirmDialog
+          v-model:visible="releaseVisible"
+          title="解除限制"
+          :env="env"
+          :combo-name="logical.name"
+          confirm-text="解除"
+          reason-placeholder="例如：已核对仓位，继续交易"
+          :submit="submitRelease"
+        >
+          <div class="dialog-block">
+            <div v-for="event in seenEvents" :key="event.event_id" class="tx-num">{{ riskEventLine(event) }}</div>
+          </div>
+          <p class="dialog-text">
+            解除后可以重新开仓，当日亏损和回撤从现在起重新计算。{{
+              logical.control_mode === ControlMode.STRATEGY ? "自动执行不会因此恢复。" : ""
+            }}
+          </p>
         </ConfirmDialog>
 
         <ConfirmDialog
@@ -307,9 +360,11 @@ import {
   listOperatorActions,
   listOrders,
   listAllTradingAccounts,
+  listRiskEvents,
   orderOwnerLabels,
   orderStateLabels,
   pauseLogicalAccount,
+  releaseRiskEvents,
   resumeLogicalAccount,
   syncTradingAccount
 } from "@/api/trade";
@@ -318,6 +373,7 @@ import type {
   LogicalAccount,
   LogicalAccountTarget,
   Order,
+  RiskEvent,
   TargetLane,
   TradingAccount
 } from "@/api/trade";
@@ -353,6 +409,8 @@ import CashflowsTab from "./cashflows-tab.vue";
 import OrderDialog from "./order-dialog.vue";
 import OverviewTab from "./overview-tab.vue";
 import PositionsTab from "./positions-tab.vue";
+import RiskTab from "./risk-tab.vue";
+import { isRestricting, riskEventState, riskEventSummary } from "../../risk/risk-model";
 import { buildCoinRows, targetCoinCount } from "./positions-model";
 import SettingsTab from "./settings-tab.vue";
 import TradesTab from "./trades-tab.vue";
@@ -379,6 +437,8 @@ const snapshot = ref<PositionSnapshot>({ swapPositions: [], spotHoldings: [] });
 const strategy = ref<StrategyLink | null>(null);
 // 关联策略读取失败：页头既没有关联策略也没有实例编号时写“策略读取失败”
 const strategiesFailed = ref(false);
+// 未解除的风控触发记录：提示条与恢复、解除确认框用
+const riskEvents = ref<RiskEvent[]>([]);
 const dataVersion = ref(0);
 const syncing = ref(false);
 const orderDialog = ref<InstanceType<typeof OrderDialog>>();
@@ -419,6 +479,17 @@ const coinRows = computed(() =>
   })
 );
 const snapshotCount = computed(() => positionCount(snapshot.value));
+const restrictingEvents = computed(() => riskEvents.value.filter(isRestricting));
+const alertOnlyEvents = computed(() => riskEvents.value.filter(event => !isRestricting(event)));
+// 暂停中的策略组合走“恢复自动执行”（同时解除记录）；其他情况走“解除限制”
+const resumable = computed(
+  () => logical.value?.control_mode === ControlMode.STRATEGY && logical.value.automation_state === "PAUSED"
+);
+function riskEventLine(event: RiskEvent): string {
+  const triggered = formatInstant(event.triggered_at, displayZone.value, "minute");
+  const summary = riskEventSummary(event, logical.value?.settlement_asset ?? "");
+  return `${triggered} 触发：${summary}，${riskEventState(event).text}`;
+}
 // 成员全停用时市场并集为空，按结算币判断是不是股票组合（A 股、港股）；都判断不了就不显示
 const positionTotalText = computed(() => {
   const current = logical.value;
@@ -502,10 +573,12 @@ async function reload() {
   const id = logicalId.value;
   if (!id) return;
   const request = reloads.begin();
-  const [logicalRsp, targetRsp, accountList] = await Promise.all([
+  const [logicalRsp, targetRsp, accountList, riskRsp] = await Promise.all([
     getLogicalAccount(id),
     getLogicalAccountTarget(id).catch(() => ({ target: undefined, lanes: undefined })),
-    listAllTradingAccounts()
+    listAllTradingAccounts(),
+    // 读不到时保留上一次的记录：恢复、解除时记录 ID 对不上后端会拒绝
+    listRiskEvents({ logical_account_id: id, active_only: true }).catch(() => null)
   ]);
   if (!request.isLatest() || id !== logicalId.value) return;
   loadError.value = "";
@@ -513,6 +586,7 @@ async function reload() {
   target.value = targetRsp.target || null;
   targetLanes.value = targetRsp.lanes || [];
   allAccounts.value = accountList;
+  if (riskRsp) riskEvents.value = riskRsp.events || [];
   const next = await loadPositionSnapshot(logicalRsp.logical_account).catch(() => null);
   if (next && request.isLatest() && id === logicalId.value) snapshot.value = next;
 }
@@ -570,6 +644,7 @@ watch(
     target.value = null;
     targetLanes.value = [];
     strategy.value = null;
+    riskEvents.value = [];
     snapshot.value = { swapPositions: [], spotHoldings: [] };
     performanceRequests.invalidate();
     performance.value = null;
@@ -644,11 +719,50 @@ async function submitPause(reason: string) {
   if (!abandoned(id)) await reload();
 }
 
+const releaseVisible = ref(false);
+// 确认框打开时看到的未解除记录；提交时原样带上，期间又触发了新记录后端会拒绝
+const seenEvents = ref<RiskEvent[]>([]);
+const acknowledging = ref("");
+
+function openResume() {
+  seenEvents.value = [...riskEvents.value];
+  resumeVisible.value = true;
+}
+
 async function submitResume() {
   const id = logicalId.value;
-  const rsp = await resumeLogicalAccount(id);
+  const rsp = await resumeLogicalAccount(
+    id,
+    seenEvents.value.map(event => event.event_id)
+  );
   if (rsp.warning) Message.warning(rsp.warning);
-  if (!abandoned(id)) await reload();
+  if (!abandoned(id)) {
+    afterAction();
+  }
+}
+
+function openRelease() {
+  seenEvents.value = [...riskEvents.value];
+  releaseVisible.value = true;
+}
+
+async function submitRelease(reason: string) {
+  const id = logicalId.value;
+  await releaseRiskEvents({ logical_account_id: id, event_ids: seenEvents.value.map(event => event.event_id), note: reason });
+  if (!abandoned(id)) afterAction();
+}
+
+async function acknowledge(event: RiskEvent) {
+  const id = logicalId.value;
+  acknowledging.value = event.event_id;
+  try {
+    await releaseRiskEvents({ logical_account_id: id, event_ids: [event.event_id], note: "已知晓" });
+    if (!abandoned(id)) afterAction();
+  } catch (cause) {
+    Message.error(cause instanceof Error ? cause.message : "操作失败");
+  } finally {
+    acknowledging.value = "";
+  }
 }
 
 function openFlatten(account?: TradingAccount) {

@@ -164,8 +164,12 @@
             <a-option v-for="member in memberOptions" :key="member.id" :value="member.id">{{ member.label }}</a-option>
           </a-select>
         </a-form-item>
-        <a-form-item label="发生时间" extra="留空默认取当前时间；补录 7 天以前的记录时，那段权益点已经变稀，净值是近似值">
-          <ZonedDatePicker v-model="draft.occurredAt" :zone="displayZone" show-time placeholder="默认当前时间" />
+        <a-form-item
+          label="发生时间"
+          required
+          extra="按实际到账或转出的时间填写，填错会被风控算成亏损；补录 7 天以前的记录时，那段权益点已经变稀，净值是近似值"
+        >
+          <ZonedDatePicker v-model="draft.occurredAt" :zone="displayZone" show-time placeholder="实际到账或转出时间" />
         </a-form-item>
         <a-form-item label="备注">
           <a-input v-model="draft.note" :max-length="200" placeholder="例如：手工补充一笔转入记录" />

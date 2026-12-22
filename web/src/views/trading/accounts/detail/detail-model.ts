@@ -6,6 +6,7 @@ export const detailTabs = [
   { key: "positions", label: "持仓与目标" },
   { key: "trades", label: "交易记录" },
   { key: "cashflows", label: "出入金" },
+  { key: "risk", label: "风控" },
   { key: "settings", label: "成员与设置" }
 ] as const;
 

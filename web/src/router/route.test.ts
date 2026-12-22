@@ -27,7 +27,7 @@ describe("菜单由路由表生成", () => {
     expect(children("compute-collector")).toEqual(["数据源", "数据对象", "采集运行"]);
     expect(children("factor-compute")).toEqual(["因子定义", "计算任务"]);
     expect(children("strategy")).toEqual(["策略定义", "策略运行"]);
-    expect(children("trading")).toEqual(["模拟账户", "测试账户", "实盘账户", "下架名单"]);
+    expect(children("trading")).toEqual(["模拟账户", "测试账户", "实盘账户", "风控", "下架名单"]);
     expect(children("archive")).toEqual(["归档任务", "归档存储"]);
     expect(children("ops")).toEqual(["监控告警", "服务管理", "主机工作台", "日志中心"]);
     expect(children("settings")).toEqual(["空间管理", "密钥管理"]);

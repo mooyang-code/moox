@@ -43,7 +43,7 @@ describe("cashflows-model", () => {
       asset: "btc",
       amountInput: "0.08",
       tradingAccountId: "ta1",
-      occurredAt: null,
+      occurredAt: 1_700_000_000_000,
       note: ""
     });
     expect(outflowNonSettlement.req).toEqual({
@@ -51,7 +51,8 @@ describe("cashflows-model", () => {
       trading_account_id: "ta1",
       asset: "BTC",
       amount: "-0.08",
-      value: "-5000"
+      value: "-5000",
+      occurred_at: "1700000000000"
     });
 
     const missingAmount = buildManualCashflowReq("la1", "USDT", {
@@ -75,6 +76,22 @@ describe("cashflows-model", () => {
       note: ""
     });
     expect(sciNotation.error).toContain("规范十进制");
+  });
+
+  it("requires the occurred time and rejects future times", () => {
+    const draft = {
+      direction: "in" as const,
+      valueInput: "100",
+      asset: "",
+      amountInput: "",
+      tradingAccountId: "",
+      note: ""
+    };
+    expect(buildManualCashflowReq("la1", "USDT", { ...draft, occurredAt: null }).error).toContain("发生时间");
+    expect(buildManualCashflowReq("la1", "USDT", { ...draft, occurredAt: 2_000_000 }, 1_000_000).error).toContain("不能晚于");
+    expect(buildManualCashflowReq("la1", "USDT", { ...draft, occurredAt: 1_030_000 }, 1_000_000).req?.occurred_at).toBe(
+      "1030000"
+    );
   });
 
   it("filters compatible tags for a logical account and validates HH:MM send_time", () => {

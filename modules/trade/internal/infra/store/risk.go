@@ -170,7 +170,7 @@ func (tx *Tx) ListRiskEvents(query RiskEventQuery) ([]RiskEventRecord, error) {
 	return listRiskEvents(tx.db, query)
 }
 
-func listRiskEvents(db *gorm.DB, query RiskEventQuery) ([]RiskEventRecord, error) {
+func riskEventFilter(db *gorm.DB, query RiskEventQuery) *gorm.DB {
 	db = db.Table("t_risk_events")
 	if query.SpaceID != "" {
 		db = db.Where("c_space_id = ?", query.SpaceID)
@@ -181,7 +181,11 @@ func listRiskEvents(db *gorm.DB, query RiskEventQuery) ([]RiskEventRecord, error
 	if query.ActiveOnly {
 		db = db.Where("c_released_at IS NULL")
 	}
-	db = db.Order("c_triggered_at DESC, c_event_id DESC")
+	return db
+}
+
+func listRiskEvents(db *gorm.DB, query RiskEventQuery) ([]RiskEventRecord, error) {
+	db = riskEventFilter(db, query).Order("c_triggered_at DESC, c_event_id DESC")
 	if query.Limit > 0 {
 		db = db.Limit(query.Limit)
 	}
@@ -197,6 +201,13 @@ func listRiskEvents(db *gorm.DB, query RiskEventQuery) ([]RiskEventRecord, error
 		records = append(records, riskEventRecord(row))
 	}
 	return records, nil
+}
+
+// CountRiskEvents 返回符合条件（不计分页）的触发记录条数。
+func (s *Store) CountRiskEvents(ctx context.Context, query RiskEventQuery) (int64, error) {
+	var count int64
+	err := riskEventFilter(s.db.WithContext(ctx), query).Count(&count).Error
+	return count, err
 }
 
 // GetRiskEvent 按记录 ID 读一条触发记录。

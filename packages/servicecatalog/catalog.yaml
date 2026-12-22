@@ -1038,6 +1038,16 @@ components:
           - name: DeleteDigestSchedule
           - name: TriggerDigestNow
             timeout_ms: 25000
+          # 亏损风控：设置、各组合当前读数、触发记录与人工解除。
+          - name: GetRiskSettings
+            read_only: true
+          - name: UpdateRiskSettings
+          - name: ListRiskStatus
+            read_only: true
+            timeout_ms: 10000
+          - name: ListRiskEvents
+            read_only: true
+          - name: ReleaseRiskEvents
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
           # 读状态只回报内存里的快照，用默认超时。
           - name: GetLifecycle

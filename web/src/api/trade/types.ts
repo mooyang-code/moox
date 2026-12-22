@@ -174,6 +174,9 @@ export interface LogicalAccount {
   current_drawdown?: string;
   /** 保证金率监控是否适用于这个组合（只读，由 Trade 按成员判断）；资金设置据此显示监控区块 */
   margin_monitor_applicable?: boolean;
+  /** 只读：风控是否限制开仓（有未解除、动作不是只告警的触发记录）与原因 */
+  risk_restricted?: boolean;
+  risk_restricted_reason?: string;
   /** 只读：当前生效的下单设置和资金设置（没写的项已填上默认值），父组件取到后传给设置表单 */
   order_settings?: OrderSettings;
   fund_settings?: FundSettings;
@@ -658,8 +661,8 @@ export interface CreateManualCashflowReq {
   amount?: string;
   /** 折算为结算币的带符号金额：转入为正，转出为负 */
   value: string;
-  /** Unix 毫秒字符串；省略或 "0" 时后端默认当前时间 */
-  occurred_at?: string;
+  /** Unix 毫秒字符串：实际到账或扣款时刻，必填且不能晚于当前时刻 */
+  occurred_at: string;
   note?: string;
 }
 
@@ -961,4 +964,99 @@ export interface TriggerDigestNowRsp {
   attempted?: number;
   succeeded?: number;
   results?: DigestDeliveryTarget[];
+}
+
+// ===== 亏损风控 =====
+
+export type RiskRuleName = "daily_loss_ratio" | "daily_loss_amount" | "drawdown";
+
+export type RiskAction = "ALERT" | "PAUSE" | "PAUSE_FLATTEN";
+
+export interface RiskRule {
+  rule: RiskRuleName | string;
+  enabled?: boolean;
+  /** 比例写小数（0.05 即 5%），金额按组合结算币 */
+  limit?: string;
+  action?: RiskAction | "" | string;
+  /** 只在生效设置里：取的是组合单独设置 */
+  overridden?: boolean;
+}
+
+export interface RiskSettings {
+  defaults?: RiskRule[];
+  overrides?: RiskRule[];
+  /** 三条规则的最终生效值 */
+  effective?: RiskRule[];
+}
+
+export interface UpdateRiskSettingsReq {
+  /** 不传时改空间默认 */
+  logical_account_id?: string;
+  /** 本范围的全部规则：没列出的规则在组合上跟随默认、在空间默认里关闭 */
+  rules: RiskRule[];
+}
+
+export interface RiskRuleStatus {
+  setting: RiskRule;
+  /** 当前读数；算不出时为空 */
+  current?: string;
+  /** 以下时刻都是 Unix 毫秒字符串 */
+  since?: string;
+  point_time?: string;
+  base_time?: string;
+  base_equity?: string;
+  net_cashflow?: string;
+  equity?: string;
+}
+
+export interface RiskEvent {
+  event_id: string;
+  logical_account_id: string;
+  rule: RiskRuleName | string;
+  action: RiskAction | string;
+  limit: string;
+  observed: string;
+  base_time?: string;
+  base_equity?: string;
+  net_cashflow?: string;
+  equity?: string;
+  degraded?: boolean;
+  triggered_at: string;
+  released_at?: string;
+  release_source?: string;
+  release_note?: string;
+  /** 清仓动作状态：还没发起或不需要清仓时为空 */
+  flatten_status?: string;
+}
+
+export interface RiskStatus {
+  logical_account_id: string;
+  name: string;
+  environment: AccountEnvironment;
+  control_mode: ControlMode;
+  settlement_asset: string;
+  restricted?: boolean;
+  rules?: RiskRuleStatus[];
+  active_events?: RiskEvent[];
+  latest_equity?: string;
+  latest_time?: string;
+  degraded?: boolean;
+  settings_error?: string;
+}
+
+export interface ListRiskStatusReq {
+  environment?: AccountEnvironment;
+  logical_account_id?: string;
+}
+
+export interface ListRiskEventsReq {
+  logical_account_id?: string;
+  active_only?: boolean;
+  page?: Page;
+}
+
+export interface ReleaseRiskEventsReq {
+  logical_account_id: string;
+  event_ids: string[];
+  note: string;
 }

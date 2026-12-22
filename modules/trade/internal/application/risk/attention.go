@@ -88,7 +88,7 @@ func (s *Service) unreadable(ctx context.Context, logical store.LogicalAccountRe
 	settings, err := s.effectiveSettings(ctx, logical)
 	if err != nil {
 		// 读库出错与内容读不出来分开：前者下一轮重试，后者要人改设置。
-		if errors.Is(err, errSettingsUnreadable) {
+		if errors.Is(err, ErrSettingsUnreadable) {
 			return "风控设置读不出来", nil
 		}
 		return "", err
