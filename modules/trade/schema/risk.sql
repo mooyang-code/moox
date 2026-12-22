@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS t_risk_events (
     CHECK (c_rule IN ('daily_loss_ratio', 'daily_loss_amount', 'drawdown')),
     CHECK (c_action IN ('ALERT', 'PAUSE', 'PAUSE_FLATTEN')),
     CHECK (c_degraded IN (0, 1)),
+    CHECK (c_triggered_at > 0),
+    CHECK (c_released_at IS NULL OR c_released_at > 0),
     CHECK (c_release_source IN ('', 'USER', 'DAY_ROLL', 'SETTINGS')),
     CHECK ((c_released_at IS NULL) = (c_release_source = '')),
     FOREIGN KEY (c_space_id, c_logical_account_id)

@@ -42,7 +42,8 @@ type Input struct {
 	Location *time.Location
 	// Rules 是要计算的规则。
 	Rules []risksettings.Rule
-	// Points 按时间升序。当日规则要有当日零点之前的最后一个点及之后的点；回撤要有起算时刻之后的全部点。
+	// Points 按时间升序，同一分钟只有一个点。无论开哪条规则，都要有当日零点之前的最后一个点（库里有的话）和之后的全部点
+	//（降级判断和最新点都要用）；开了回撤规则时还要有起算时刻之后的全部点。
 	Points []Point
 	// Cashflows 是已确认的现金流，顺序不限。
 	Cashflows []performance.CashflowSample
@@ -93,7 +94,7 @@ type Evaluation struct {
 	Rules []RuleReadings
 	// Latest 是最后一个权益点；没有权益点时为 nil。
 	Latest *Point
-	// DayStartDegraded 表示当日零点的那个权益点是降级估值的（长期降级，不算当天新出现）。
+	// DayStartDegraded 表示当日零点的起点是降级估值的（长期降级，不算当天新出现）。
 	DayStartDegraded bool
 }
 
@@ -123,7 +124,7 @@ func Evaluate(in Input) Evaluation {
 	flows := newFlowIndex(in.Cashflows)
 	dayStart := DayStart(in.Now, in.Location)
 	if index, ok := dayBaseIndex(in.Points, dayStart); ok {
-		result.DayStartDegraded = in.Points[index].Degraded
+		_, result.DayStartDegraded = dailyBase(in.Points, index, flows)
 	}
 	for _, rule := range in.Rules {
 		var readings RuleReadings
@@ -159,7 +160,7 @@ func dailyReadings(in Input, flows flowIndex, rule risksettings.Rule, dayStart i
 	if !ok {
 		return readings
 	}
-	baseEquity := dailyBaseEquity(in.Points, base, flows)
+	baseEquity, _ := dailyBase(in.Points, base, flows)
 	at := func(index int) *Reading {
 		if index < base {
 			return nil
@@ -187,19 +188,28 @@ func dailyReadings(in Input, flows flowIndex, rule risksettings.Rule, dayStart i
 	return readings
 }
 
-// dailyBaseEquity 是起点权益：取起点和它后一个点的较小值（后一个点先减去两点之间的净流入），
-// 一次偏高的报价落在起点上就不会让之后每一分钟都显示亏损。没有后一个点或相隔超过 3 分钟时只用起点。
-func dailyBaseEquity(points []Point, base int, flows flowIndex) shared.Decimal {
-	equity := points[base].Equity
+// dailyBase 返回起点权益，以及它是否是降级估值。取起点和它后一个点的较小值，一次偏高的报价落在起点上
+// 就不会让之后每一分钟都显示亏损。后一个点不可比时只用起点：没有后一个点、相隔超过 3 分钟，或两点之间有现金流
+// （补录时刻可能早于实际到账时刻，减掉净流入会把起点压低）。只有一个点是降级估值时取没降级的那个：
+// 按 0 或旧成交价计的点会把起点压低，当天的亏损就一直少算。
+func dailyBase(points []Point, base int, flows flowIndex) (shared.Decimal, bool) {
+	first := points[base]
 	next := base + 1
-	if next >= len(points) || points[next].BucketTime-points[base].BucketTime > adjacentWindow.Milliseconds() {
-		return equity
+	if next >= len(points) || points[next].BucketTime-first.BucketTime > adjacentWindow.Milliseconds() ||
+		!flows.between(first.BucketTime, points[next].BucketTime).IsZero() {
+		return first.Equity, first.Degraded
 	}
-	adjusted := points[next].Equity.Sub(flows.between(points[base].BucketTime, points[next].BucketTime))
-	if adjusted.Cmp(equity) < 0 {
-		return adjusted
+	second := points[next]
+	if first.Degraded != second.Degraded {
+		if first.Degraded {
+			return second.Equity, false
+		}
+		return first.Equity, false
 	}
-	return equity
+	if second.Equity.Cmp(first.Equity) < 0 {
+		return second.Equity, first.Degraded
+	}
+	return first.Equity, first.Degraded
 }
 
 // drawdownReadings 计算回撤。起算时刻是本规则最近一次人工解除时刻与手工现金流（加 10 分钟）的较晚者。
@@ -276,6 +286,10 @@ func newDrawdownSeries(points []Point, flows flowIndex) drawdownSeries {
 			denominator = denominator.Add(net)
 		}
 		loss := base.Equity.Add(net).Sub(point.Equity)
+		if loss.IsNegative() {
+			// 转出后剩下的零头上涨不算盈利：折算净值不能高过最后一个有效点，否则会被当成新的最高点
+			loss = shared.Zero()
+		}
 		value := series.nav[live].Mul(shared.MustDecimal("1").Sub(loss.Div(denominator)))
 		if value.IsNegative() {
 			value = shared.Zero()

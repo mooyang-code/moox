@@ -466,6 +466,8 @@ func (s *Service) sumMembers(
 					log.WarnContextf(ctx, "组合权益估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
 				}
 				valued = snap
+				// 沿用的是以前算出来的权益，这一分钟没有按现价估值
+				estimated = true
 			} else {
 				// 快照尚无已确认权益（如 OKX/币安现货首次 ValueEquity 未成功，或停用/移除凭证失效账户）时绝不报错，
 				// 改用快照内的结算币净额 + 稳定币余额 + 未实现盈亏计算退化估值。

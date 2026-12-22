@@ -282,7 +282,7 @@ func (tx *Tx) ReleaseRiskEvents(spaceID, logicalAccountID string, eventIDs []str
 }
 
 // LatestManualCashflowAt 返回组合最近一次手工现金流的新增或修改时刻（毫秒），没有时为 0。
-// 人工改过状态或备注的其他现金流也算：它同样会让净值出现一段人为的变化。
+// 人工改过状态或备注的其他现金流也算：改状态会让历史净值出现人为的变化（只改备注不会，但不为区分它另加字段）。
 func (s *Store) LatestManualCashflowAt(ctx context.Context, spaceID, logicalAccountID string) (int64, error) {
 	return latestManualCashflowAt(s.db.WithContext(ctx), spaceID, logicalAccountID)
 }

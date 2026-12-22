@@ -322,3 +322,94 @@ func TestEvaluateWithoutPoints(t *testing.T) {
 		require.Nil(t, readings.Previous)
 	}
 }
+
+// 起点与后一个点只有一个是降级估值时取没降级的那个：按 0 计的点不能把起点压低，零点处的临时降级也不算长期降级。
+func TestDailyBaseSkipsOneOffDegradedPoint(t *testing.T) {
+	loc := location(t, "Asia/Shanghai")
+	day := clock(t, loc, "2026-12-21 00:00")
+
+	after := join(series(day, "100", "60", "100", "80", "80"))
+	after[1].Degraded = true
+	s := scenario{now: day.Add(4 * time.Minute), loc: loc, points: after}
+	result := s.evaluate()
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "20")
+	require.False(t, result.DayStartDegraded)
+	require.True(t, breached(t, s, risksettings.RuleDailyLossRatio, "0.2"))
+
+	atBase := join(series(day, "60", "100", "80", "80"))
+	atBase[0].Degraded = true
+	result = scenario{now: day.Add(3 * time.Minute), loc: loc, points: atBase}.evaluate()
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "20")
+	require.False(t, result.DayStartDegraded, "零点只有一个点降级，不算长期降级")
+}
+
+// 补录时刻早于实际到账时刻时，不能用减掉净流入后的后一个点当起点。
+func TestDailyBaseIgnoresNextPointAcrossCashflow(t *testing.T) {
+	loc := location(t, "Asia/Shanghai")
+	day := clock(t, loc, "2026-12-21 00:00")
+	s := scenario{now: day.Add(4 * time.Minute), loc: loc,
+		points: series(day, "100", "100", "150", "100", "100"),
+		flows:  []performance.CashflowSample{flow(day.Add(time.Minute), "50")}}
+	result := s.evaluate()
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "50")
+	require.Equal(t, "100", current(t, result, risksettings.RuleDailyLossAmount).BaseEquity.String())
+}
+
+// 充值先到账、后补录：补录后当日亏损为 0；回撤停判 10 分钟，之后从到账后的点起算。
+func TestBackfilledDepositDoesNotLookLikeLoss(t *testing.T) {
+	loc := location(t, "Asia/Shanghai")
+	day := clock(t, loc, "2026-12-21 00:00")
+	nine := clock(t, loc, "2026-12-21 09:00")
+	recordedAt := nine.Add(8 * time.Minute)
+	deposited := make([]string, 25)
+	for i := range deposited {
+		deposited[i] = "150"
+	}
+	points := join(series(day, "100", "100"), series(nine.Add(-2*time.Minute), "100", "100"), series(nine, deposited...))
+	flows := []performance.CashflowSample{flow(nine, "50")}
+
+	early := scenario{now: nine.Add(11 * time.Minute), loc: loc, points: points[:len(points)-13], flows: flows, manualAt: recordedAt.UnixMilli()}
+	result := early.evaluate()
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "0")
+	drawdown, _ := result.Readings(risksettings.RuleDrawdown)
+	require.Nil(t, drawdown.Current)
+
+	later := scenario{now: nine.Add(24*time.Minute + 30*time.Second), loc: loc, points: points, flows: flows, manualAt: recordedAt.UnixMilli()}
+	result = later.evaluate()
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "0")
+	requireValue(t, result, risksettings.RuleDrawdown, "0")
+}
+
+// 跨过零点后以零点前最后一个点为起点；夏令时切换日按当天零点切分。
+func TestDailyBaseAcrossMidnight(t *testing.T) {
+	shanghai := location(t, "Asia/Shanghai")
+	day := clock(t, shanghai, "2026-12-21 00:00")
+	s := scenario{now: day.Add(4 * time.Minute), loc: shanghai,
+		points: series(day.Add(-3*time.Minute), "110", "100", "100", "100", "100", "95", "95")}
+	result := s.evaluate()
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "5")
+	require.Equal(t, day.UnixMilli(), current(t, result, risksettings.RuleDailyLossAmount).BaseTime)
+
+	newYork := location(t, "America/New_York")
+	// 2026-03-09 是切换夏令时后的周一，零点是 UTC 04:00。
+	monday := time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC)
+	s = scenario{now: monday.Add(4 * time.Minute), loc: newYork,
+		points: series(monday.Add(-time.Minute), "100", "100", "100", "96", "96")}
+	result = s.evaluate()
+	requireValue(t, result, risksettings.RuleDailyLossAmount, "4")
+	require.Equal(t, monday.UnixMilli(), current(t, result, risksettings.RuleDailyLossAmount).BaseTime)
+}
+
+// 转出后剩下的零头上涨不能被当成新的最高点。
+func TestDustGainAfterWithdrawalIsNotAPeak(t *testing.T) {
+	loc := location(t, "Asia/Shanghai")
+	day := clock(t, loc, "2026-12-21 00:00")
+	s := scenario{now: day.Add(5 * time.Minute), loc: loc,
+		points: series(day, "1.2", "1.2", "0.7", "0.7", "1000.7", "1000.7"),
+		flows: []performance.CashflowSample{
+			flow(day.Add(2*time.Minute), "-1"), flow(day.Add(4*time.Minute), "1000"),
+		}}
+	result := s.evaluate()
+	requireValue(t, result, risksettings.RuleDrawdown, "0")
+	require.False(t, breached(t, s, risksettings.RuleDrawdown, "0.2"))
+}
