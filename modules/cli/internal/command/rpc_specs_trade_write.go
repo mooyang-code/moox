@@ -182,11 +182,18 @@ func mergeRiskRules(settings map[string]any, scope string, given []any) ([]any, 
 		if !slices.Contains(order, name) {
 			return nil, fmt.Errorf("不认识的规则 %q，可用：%s", name, strings.Join(order, "、"))
 		}
-		if follow, _ := object["follow_default"].(bool); follow {
-			delete(current, name)
-			continue
+		if raw, exists := object["follow_default"]; exists {
+			// 写成字符串或数字时不能当成 false：那会把这条规则保存成单独关闭。
+			follow, ok := raw.(bool)
+			if !ok {
+				return nil, fmt.Errorf("规则 %s 的 follow_default 只能是 true 或 false", name)
+			}
+			if follow {
+				delete(current, name)
+				continue
+			}
+			delete(object, "follow_default")
 		}
-		delete(object, "follow_default")
 		current[name] = object
 	}
 	merged := make([]any, 0, len(current))
