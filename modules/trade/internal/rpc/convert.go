@@ -19,6 +19,7 @@ import (
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
+	riskapp "github.com/mooyang-code/moox/modules/trade/internal/application/risk"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -76,6 +77,7 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, digestapp.ErrNoDigestChannels),
 		errors.Is(err, digestapp.ErrDigestDeliveryFailed),
 		errors.Is(err, store.ErrFundSettingsUnreadable),
+		errors.Is(err, riskapp.ErrSettingsUnreadable),
 		errors.Is(err, cashflowapp.ErrServiceConfig),
 		errors.Is(err, errServiceUnavailable),
 		// 从库里还原的操作失败（撤单、人工单重放）：文案是当时落库的原因。
@@ -100,6 +102,8 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, operatorapp.ErrCancelUnconfirmed),
 		errors.Is(err, orderapp.ErrExternalConflict),
 		errors.Is(err, orderapp.ErrAutomationPaused),
+		errors.Is(err, orderapp.ErrRiskRestricted),
+		errors.Is(err, riskapp.ErrReleaseRejected),
 		errors.Is(err, orderapp.ErrAccountNotReady),
 		errors.Is(err, equityapp.ErrMemberValuationFailed),
 		errors.Is(err, tradingaccount.ErrAccountNotExecutable),

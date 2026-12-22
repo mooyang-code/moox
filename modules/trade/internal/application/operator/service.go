@@ -154,6 +154,7 @@ var manualFailureCodes = []struct {
 	{"LEVERAGE_LIMIT", orderapp.ErrLeverageLimit},
 	{"REDUCE_ONLY", orderapp.ErrReduceOnly},
 	{"CROSS_ZERO", orderapp.ErrCrossZero},
+	{"RISK_RESTRICTED", orderapp.ErrRiskRestricted},
 }
 
 type manualFailureError struct {

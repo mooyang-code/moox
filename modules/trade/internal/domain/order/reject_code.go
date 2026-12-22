@@ -18,11 +18,13 @@ const (
 	RejectCodeInvalidSpec        RejectCode = "INVALID_SPEC"
 	RejectCodeCrossZero          RejectCode = "CROSS_ZERO"
 	RejectCodeAccountOwnership   RejectCode = "ACCOUNT_OWNERSHIP"
-	RejectCodeExchangeRejected   RejectCode = "EXCHANGE_REJECTED"
-	RejectCodeSessionClose       RejectCode = "SESSION_CLOSE"
-	RejectCodePaperClosed        RejectCode = "PAPER_CLOSED"
-	RejectCodeManualExpire       RejectCode = "MANUAL_EXPIRE"
-	RejectCodeUnknown            RejectCode = "UNKNOWN"
+	// RejectCodeRiskRestricted：组合被亏损风控限制开仓。
+	RejectCodeRiskRestricted   RejectCode = "RISK_RESTRICTED"
+	RejectCodeExchangeRejected RejectCode = "EXCHANGE_REJECTED"
+	RejectCodeSessionClose     RejectCode = "SESSION_CLOSE"
+	RejectCodePaperClosed      RejectCode = "PAPER_CLOSED"
+	RejectCodeManualExpire     RejectCode = "MANUAL_EXPIRE"
+	RejectCodeUnknown          RejectCode = "UNKNOWN"
 )
 
 // ValidRejectCode 报告错误码是否在约定集合内。
@@ -41,6 +43,7 @@ func ValidRejectCode(code RejectCode) bool {
 		RejectCodeInvalidSpec,
 		RejectCodeCrossZero,
 		RejectCodeAccountOwnership,
+		RejectCodeRiskRestricted,
 		RejectCodeExchangeRejected,
 		RejectCodeSessionClose,
 		RejectCodePaperClosed,

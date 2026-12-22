@@ -115,6 +115,11 @@ export function tradingAccountDetailPath(logicalAccountId: string): string {
   return `/trading/accounts/${encodeURIComponent(logicalAccountId)}`;
 }
 
+/** 亏损风控页。 */
+export function tradingRiskPath(): string {
+  return "/trading/risk";
+}
+
 /** 交易下架名单与处理页。 */
 export function tradingBlockedPath(): string {
   return "/trading/blocked";

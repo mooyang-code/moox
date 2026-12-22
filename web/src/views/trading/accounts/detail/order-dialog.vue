@@ -19,6 +19,9 @@
     <a-alert v-if="logical.control_mode === ControlMode.STRATEGY" type="warning" class="section">
       这是策略驱动的组合，提交前会暂停整个组合账户并取消活动目标订单，恢复前策略目标不会执行。
     </a-alert>
+    <a-alert v-if="logical.risk_restricted" type="warning" class="section">
+      {{ logical.risk_restricted_reason || "风控限制开仓" }}：只能平仓（合约减仓、现货卖出），开仓会被拒绝。
+    </a-alert>
     <a-alert v-if="submissionError" type="warning" class="section">{{ submissionError }}</a-alert>
     <a-alert v-if="memberLoadError" type="error" class="section">
       读取这个执行账户的下单能力失败：{{ memberLoadError }}

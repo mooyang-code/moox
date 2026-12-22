@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS t_trade_orders (
             'INVALID_SPEC',
             'CROSS_ZERO',
             'ACCOUNT_OWNERSHIP',
+            'RISK_RESTRICTED',
             'EXCHANGE_REJECTED',
             'SESSION_CLOSE',
             'PAPER_CLOSED',

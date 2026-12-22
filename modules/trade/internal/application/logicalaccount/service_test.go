@@ -44,7 +44,7 @@ func TestManualControlRejectsResume(t *testing.T) {
 	s, db := logicalAccountServiceFixture(t)
 	ctx := context.Background()
 	require.NoError(t, db.DBForTest().Exec("UPDATE t_logical_accounts SET c_control_mode = 'MANUAL', c_pause_source = '', c_pause_reason = '', c_margin_reduce_state = '' WHERE c_logical_account_id = 'logical-1'").Error)
-	_, _, err := s.Resume(ctx, "space-1", "logical-1")
+	_, _, err := s.Resume(ctx, "space-1", "logical-1", nil)
 	require.Error(t, err)
 }
 
@@ -191,7 +191,7 @@ func TestResumeRequiresReadyNoConflictAndWarnsAboutReopen(t *testing.T) {
 	acceptSessionTarget(t, tradeStore, "target-1")
 
 	account, warning, err := service.Resume(
-		context.Background(), "space-1", "logical-1",
+		context.Background(), "space-1", "logical-1", nil,
 	)
 	require.NoError(t, err)
 	require.Equal(t, "ACTIVE", account.AutomationState())
@@ -213,7 +213,7 @@ func TestResumeRequiresReadyNoConflictAndWarnsAboutReopen(t *testing.T) {
 		return err
 	}))
 	_, _, err = service.Resume(
-		context.Background(), "space-1", "logical-1",
+		context.Background(), "space-1", "logical-1", nil,
 	)
 	require.ErrorIs(t, err, ErrNotReady)
 }
@@ -221,14 +221,14 @@ func TestResumeRequiresReadyNoConflictAndWarnsAboutReopen(t *testing.T) {
 func TestModernSessionTargetCanResume(t *testing.T) {
 	service, tradeStore := modernSessionFixture(t)
 	acceptModernSessionTarget(t, tradeStore, "session-1")
-	account, _, err := service.Resume(context.Background(), "space-1", "logical-1")
+	account, _, err := service.Resume(context.Background(), "space-1", "logical-1", nil)
 	require.NoError(t, err)
 	require.Equal(t, "ACTIVE", account.AutomationState())
 }
 
 func TestModernResumeWithoutTargetWaitsForNextTarget(t *testing.T) {
 	service, tradeStore := modernSessionFixture(t)
-	account, _, err := service.Resume(context.Background(), "space-1", "logical-1")
+	account, _, err := service.Resume(context.Background(), "space-1", "logical-1", nil)
 	require.NoError(t, err)
 	require.Equal(t, "ACTIVE", account.AutomationState())
 	_, err = tradeStore.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
@@ -249,7 +249,7 @@ func TestModernResumeIgnoresExpiredTargetMetadata(t *testing.T) {
 			MinExchangeQuantity: "1", PriceTick: "0.1", Status: "TRADING",
 		})
 	}))
-	account, _, err := service.Resume(context.Background(), "space-1", "logical-1")
+	account, _, err := service.Resume(context.Background(), "space-1", "logical-1", nil)
 	require.NoError(t, err)
 	require.Equal(t, "ACTIVE", account.AutomationState())
 	got, err := tradeStore.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
@@ -503,7 +503,7 @@ func TestLogicalAccountOperationsHonorDeadlineWhileLocksAreHeld(t *testing.T) {
 			return addMember(ctx, service, AddMemberCommand{SpaceID: "space-1", LogicalAccountID: "logical-1", TradingAccountID: "account-b", Enabled: true})
 		},
 		"Resume": func(ctx context.Context) error {
-			_, _, err := service.Resume(ctx, "space-1", "logical-1")
+			_, _, err := service.Resume(ctx, "space-1", "logical-1", nil)
 			return err
 		},
 	} {
@@ -606,4 +606,54 @@ func TestSnapshotStaleGuardsNonPositiveLastSyncAt(t *testing.T) {
 	require.True(t, svc.snapshotStale(earlyNow, 0), "lastSyncAt=0 在任何时钟下都必须视为过期")
 	require.True(t, svc.snapshotStale(earlyNow, -1), "lastSyncAt<0 在任何时钟下都必须视为过期")
 	require.False(t, svc.snapshotStale(earlyNow, 500))
+}
+
+// 风控清仓还在进行时不能恢复自动执行，记录保持不变。
+func TestResumeRejectsWhileRiskFlattenRunning(t *testing.T) {
+	service, tradeStore := logicalAccountServiceFixture(t)
+	acceptSessionTarget(t, tradeStore, "target-1")
+	require.NoError(t, tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertRiskEvent(store.RiskEventRecord{
+			SpaceID: "space-1", EventID: "risk-1", LogicalAccountID: "logical-1", Rule: "drawdown", Action: "PAUSE_FLATTEN",
+			Limit: "0.1", Observed: "0.2", BaseEquity: "100", NetCashflow: "0", Equity: "80", TriggeredAt: 1,
+		})
+	}))
+	_, _, err := tradeStore.CreateOperatorAction(context.Background(), store.OperatorActionRecord{
+		SpaceID: "space-1", ActionID: "risk-risk-1", LogicalAccountID: "logical-1", ActionType: store.ActionFlatten,
+		Source: store.ActionSourceRisk, Reason: "亏损风控清仓：回撤", RequestJSON: `{}`, Status: store.ActionStatusRunning,
+	})
+	require.NoError(t, err)
+
+	_, _, err = service.Resume(context.Background(), "space-1", "logical-1", []string{"risk-1"})
+
+	require.ErrorIs(t, err, ErrNotReady)
+	event, err := tradeStore.GetRiskEvent(context.Background(), "space-1", "risk-1")
+	require.NoError(t, err)
+	require.True(t, event.Active(), "清仓没结束时记录保持不变")
+}
+
+// 恢复时要带上页面看到的全部未解除风控记录：不带或对不上都拒绝，对上了在同一事务里解除。
+func TestResumeReleasesExactlySeenRiskEvents(t *testing.T) {
+	service, tradeStore := logicalAccountServiceFixture(t)
+	acceptSessionTarget(t, tradeStore, "target-1")
+	require.NoError(t, tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertRiskEvent(store.RiskEventRecord{
+			SpaceID: "space-1", EventID: "risk-1", LogicalAccountID: "logical-1", Rule: "drawdown", Action: "PAUSE",
+			Limit: "0.1", Observed: "0.2", BaseEquity: "100", NetCashflow: "0", Equity: "80", TriggeredAt: 1,
+		})
+	}))
+
+	_, _, err := service.Resume(context.Background(), "space-1", "logical-1", nil)
+	require.ErrorIs(t, err, ErrNotReady)
+	require.Contains(t, err.Error(), "未解除的风控触发记录")
+	_, _, err = service.Resume(context.Background(), "space-1", "logical-1", []string{"risk-0"})
+	require.ErrorIs(t, err, ErrNotReady)
+	require.Contains(t, err.Error(), "有变化")
+
+	account, _, err := service.Resume(context.Background(), "space-1", "logical-1", []string{"risk-1"})
+	require.NoError(t, err)
+	require.Equal(t, "ACTIVE", account.AutomationState())
+	event, err := tradeStore.GetRiskEvent(context.Background(), "space-1", "risk-1")
+	require.NoError(t, err)
+	require.Equal(t, store.RiskReleaseUser, event.ReleaseSource)
 }

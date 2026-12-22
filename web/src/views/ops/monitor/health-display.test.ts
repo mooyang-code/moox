@@ -32,6 +32,8 @@ describe("health display", () => {
       alertLink({ type: "business", kind: "attention", component_id: "trade", attention_kind });
     expect(tradeAttention("delist_detected")).toEqual({ href: "#/trading/blocked", label: "查看下架处理" });
     expect(tradeAttention("delist_failed").href).toBe("#/trading/blocked");
+    expect(tradeAttention("risk_limit_breached")).toEqual({ href: "#/trading/risk", label: "查看风控" });
+    expect(tradeAttention("risk_unreadable").href).toBe("#/trading/risk");
     // 缺币安只读 Key：首页跳监控页看说明；说明直接引导在密钥管理页启用或新建
     const readonlyMissing = {
       type: "business",

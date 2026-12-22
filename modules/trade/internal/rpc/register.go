@@ -6,6 +6,7 @@ import (
 	digestapp "github.com/mooyang-code/moox/modules/trade/internal/application/digest"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
+	riskapp "github.com/mooyang-code/moox/modules/trade/internal/application/risk"
 	executionport "github.com/mooyang-code/moox/modules/trade/internal/execution"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"github.com/mooyang-code/moox/packages/lifecycle"
@@ -40,6 +41,10 @@ func RegisterAll(
 	console.Portfolio = options.Portfolio
 	console.Digest = options.Digest
 	console.Lifecycle = options.Lifecycle
+	console.Risk = options.Risk
+	if console.Risk == nil && console.Store != nil {
+		console.Risk = &riskapp.Service{Store: console.Store, Exchanges: options.Exchanges}
+	}
 	if console.Cashflows == nil && console.Store != nil {
 		console.Cashflows = &cashflowapp.Service{Store: console.Store}
 	}
@@ -79,4 +84,5 @@ type ConsoleOptions struct {
 	Portfolio          *portfolioapp.Service
 	Digest             *digestapp.Service
 	Lifecycle          *lifecycle.Controller
+	Risk               *riskapp.Service
 }

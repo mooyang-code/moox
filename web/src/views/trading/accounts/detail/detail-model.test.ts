@@ -19,6 +19,7 @@ describe("详情页模型", () => {
   it("页签取自查询参数，未知值回到概览", () => {
     expect(tabFromQuery("positions")).toBe("positions");
     expect(tabFromQuery("cashflows")).toBe("cashflows");
+    expect(tabFromQuery("risk")).toBe("risk");
     expect(tabFromQuery("settings")).toBe("settings");
     expect(tabFromQuery("nope")).toBe("overview");
     expect(tabFromQuery(undefined)).toBe("overview");

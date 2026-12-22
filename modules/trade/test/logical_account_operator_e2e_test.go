@@ -78,7 +78,7 @@ func TestManualFlattenThenResumeCanReopenLatestTarget(t *testing.T) {
 		MaxSnapshotAge: time.Minute,
 	}
 	resumed, _, err := logicalService.Resume(
-		ctx, testSpace, testLogicalAccount,
+		ctx, testSpace, testLogicalAccount, nil,
 	)
 	require.NoError(t, err)
 	require.Equal(t, "ACTIVE", resumed.AutomationState())

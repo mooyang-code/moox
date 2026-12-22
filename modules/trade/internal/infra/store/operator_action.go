@@ -28,6 +28,7 @@ const (
 	ActionSourceUser   = "USER"
 	ActionSourceMargin = "MARGIN"
 	ActionSourceDelist = "DELIST"
+	ActionSourceRisk   = "RISK"
 )
 
 const (
@@ -42,7 +43,7 @@ type OperatorActionRecord struct {
 	ActionID         string
 	LogicalAccountID string
 	ActionType       string
-	// Source 标识操作来源：USER 人工、MARGIN 保证金率风控、DELIST 下架清仓。
+	// Source 标识操作来源：USER 人工、MARGIN 保证金率风控、DELIST 下架清仓、RISK 亏损上限风控。
 	Source      string
 	Reason      string
 	RequestJSON string
@@ -74,7 +75,7 @@ func validOperatorActionType(value string) bool {
 
 func validOperatorActionSource(value string) bool {
 	switch value {
-	case ActionSourceUser, ActionSourceMargin, ActionSourceDelist:
+	case ActionSourceUser, ActionSourceMargin, ActionSourceDelist, ActionSourceRisk:
 		return true
 	default:
 		return false

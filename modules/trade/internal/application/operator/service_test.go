@@ -28,7 +28,7 @@ func (s rejectedManualPlace) Place(context.Context, string, orderdomain.OrderSpe
 }
 
 func TestManualPermanentFailureIdentitySurvivesReplay(t *testing.T) {
-	for _, cause := range []error{orderapp.ErrInsufficientFunds, orderapp.ErrQuantityRule, orderdomain.ErrInvalidSpec} {
+	for _, cause := range []error{orderapp.ErrInsufficientFunds, orderapp.ErrQuantityRule, orderdomain.ErrInvalidSpec, orderapp.ErrRiskRestricted} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			f := newOperatorFixture(t, exchange.MarketTypeSpot)
 			s := f.service()

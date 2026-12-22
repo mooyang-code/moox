@@ -56,6 +56,13 @@ import type {
   QueryCrossAccountExposureRsp,
   QueryPositionPnlLeadersReq,
   QueryPositionPnlLeadersRsp,
+  ListRiskEventsReq,
+  ListRiskStatusReq,
+  ReleaseRiskEventsReq,
+  RiskEvent,
+  RiskSettings,
+  RiskStatus,
+  UpdateRiskSettingsReq,
   SetPortfolioTagMembersReq,
   SubmitOrderReq,
   Position,
@@ -234,10 +241,43 @@ export function pauseLogicalAccount(logical_account_id: string, reason: string) 
   });
 }
 
-export function resumeLogicalAccount(logical_account_id: string) {
-  return call<{ logical_account_id: string }, LogicalAccountResponse & { warning?: string }>("trade", "ResumeLogicalAccount", {
-    logical_account_id
-  });
+/** 组合有未解除的风控触发记录时，risk_event_ids 要传页面上看到的全部记录 ID，恢复时一并解除。 */
+export function resumeLogicalAccount(logical_account_id: string, risk_event_ids?: string[]) {
+  return call<{ logical_account_id: string; risk_event_ids?: string[] }, LogicalAccountResponse & { warning?: string }>(
+    "trade",
+    "ResumeLogicalAccount",
+    { logical_account_id, ...(risk_event_ids?.length ? { risk_event_ids } : {}) }
+  );
+}
+
+// ===== 亏损风控 =====
+
+export function getRiskSettings(logical_account_id?: string) {
+  return call<{ logical_account_id?: string }, { ret_info: RetInfo; settings?: RiskSettings }>(
+    "trade",
+    "GetRiskSettings",
+    logical_account_id ? { logical_account_id } : {}
+  );
+}
+
+export function updateRiskSettings(req: UpdateRiskSettingsReq) {
+  return call<UpdateRiskSettingsReq, { ret_info: RetInfo; settings?: RiskSettings }>("trade", "UpdateRiskSettings", req);
+}
+
+export function listRiskStatus(req: ListRiskStatusReq = {}) {
+  return call<ListRiskStatusReq, { ret_info: RetInfo; statuses?: RiskStatus[] }>("trade", "ListRiskStatus", req);
+}
+
+export function listRiskEvents(req: ListRiskEventsReq = {}) {
+  return call<ListRiskEventsReq, { ret_info: RetInfo; events?: RiskEvent[]; page_result?: PageResult }>(
+    "trade",
+    "ListRiskEvents",
+    req
+  );
+}
+
+export function releaseRiskEvents(req: ReleaseRiskEventsReq) {
+  return call<ReleaseRiskEventsReq, { ret_info: RetInfo }>("trade", "ReleaseRiskEvents", req);
 }
 
 export function flattenLogicalAccount(action_id: string, logical_account_id: string, reason: string) {

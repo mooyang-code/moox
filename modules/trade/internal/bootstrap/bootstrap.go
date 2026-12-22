@@ -23,6 +23,7 @@ import (
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
+	riskapp "github.com/mooyang-code/moox/modules/trade/internal/application/risk"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	walletapp "github.com/mooyang-code/moox/modules/trade/internal/application/wallet"
 	"github.com/mooyang-code/moox/modules/trade/internal/config"
@@ -261,6 +262,27 @@ func initialize(
 		Pause: logicalAccounts.PauseIf,
 	}
 	marginWorker := &traderuntime.PeriodicWorker{Name: "保证金率监控", Task: marginService.RunAll, Interval: time.Minute, Gate: lifeGate.Open}
+	// 亏损风控：每分钟判断各组合的当日亏损与回撤，触发后限制开仓、暂停或清仓。清仓、撤单在组合正忙时下一轮再做。
+	riskService := &riskapp.Service{
+		Store: tradeStore, Exchanges: registry, Wake: targetWorker.WakeTarget,
+		Flatten: func(callCtx context.Context, spaceID, actionID, logicalAccountID, eventID, reason string) error {
+			_, err := operatorService.FlattenLogicalAccount(callCtx, operatorapp.FlattenCommand{
+				SpaceID: spaceID, ActionID: actionID, LogicalAccountID: logicalAccountID, Reason: reason, RiskEventID: eventID,
+			})
+			if errors.Is(err, operatorapp.ErrLogicalAccountBusy) || errors.Is(err, operatorapp.ErrRiskEventReleased) {
+				return nil
+			}
+			return err
+		},
+		CancelOpenings: func(callCtx context.Context, spaceID, logicalAccountID string) error {
+			err := operatorService.CancelOpeningOrders(callCtx, spaceID, logicalAccountID)
+			if errors.Is(err, operatorapp.ErrLogicalAccountBusy) {
+				return nil
+			}
+			return err
+		},
+	}
+	riskWorker := &traderuntime.PeriodicWorker{Name: "亏损风控", Task: riskService.Run, Interval: time.Minute, Gate: lifeGate.Open}
 	// 目标回执与影子目标的清理：启动时一次，之后每 6 小时一次。清理不是交易行为，不受暂停影响。
 	targetHistoryWorker := &traderuntime.PeriodicWorker{
 		Name: "目标回执与影子目标清理", Task: (&traderuntime.TargetHistoryPruner{Store: tradeStore}).RunAll, Interval: 6 * time.Hour,
@@ -428,11 +450,12 @@ func initialize(
 	runWorker(inspectionWorker.Run)
 	runWorker(fundWorker.Run)
 	runWorker(marginWorker.Run)
+	runWorker(riskWorker.Run)
 	runWorker(targetHistoryWorker.Run)
 	runWorker(orderHistoryWorker.Run)
 	runWorker(equityHistoryWorker.Run)
 	runWorker(delistWorker.Run)
-	attentionWorker := &traderuntime.AttentionWorker{Store: tradeStore, Executor: targetExecutor, Delist: delistService}
+	attentionWorker := &traderuntime.AttentionWorker{Store: tradeStore, Executor: targetExecutor, Delist: delistService, Risk: riskService}
 	if eventBus != nil {
 		attentionWorker.DelistConsumer = delistConsumerState.Status
 	}
@@ -567,6 +590,7 @@ func initialize(
 			Portfolio:          portfolioService,
 			Digest:             digestService,
 			Lifecycle:          life,
+			Risk:               riskService,
 			FlattenAccount: func(
 				callCtx context.Context, spaceID, actionID, tradingAccountID, reason string,
 			) (store.OperatorActionRecord, error) {

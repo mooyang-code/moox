@@ -270,7 +270,7 @@ func (r *ResumeLogicalAccountReq) Validate() error {
 	if r == nil || strings.TrimSpace(r.LogicalAccountId) == "" {
 		return fmt.Errorf("logical_account_id is required")
 	}
-	return nil
+	return validateRiskEventIDs(r.RiskEventIds)
 }
 
 func (r *FlattenLogicalAccountReq) Validate() error {
@@ -719,8 +719,8 @@ func (r *CreateManualCashflowReq) Validate() error {
 	if len([]rune(r.Note)) > maxCashflowNoteLen {
 		return fmt.Errorf("note is too long")
 	}
-	if r.OccurredAt < 0 {
-		return fmt.Errorf("occurred_at must not be negative")
+	if r.OccurredAt <= 0 {
+		return fmt.Errorf("必须填写现金流发生时间")
 	}
 	return nil
 }
@@ -967,4 +967,84 @@ func (r *TriggerDigestNowReq) Validate() error {
 		return fmt.Errorf("schedule_id is required")
 	}
 	return nil
+}
+
+const (
+	maxRiskEventIDs  = 100
+	maxRiskNoteLen   = 200
+	maxRiskRuleCount = 3
+)
+
+var validRiskRules = map[string]struct{}{
+	"daily_loss_ratio": {}, "daily_loss_amount": {}, "drawdown": {},
+}
+
+func validateRiskEventIDs(ids []string) error {
+	if len(ids) > maxRiskEventIDs {
+		return fmt.Errorf("一次最多处理 %d 条风控记录", maxRiskEventIDs)
+	}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("风控记录 ID 不能为空")
+		}
+	}
+	return nil
+}
+
+func (r *GetRiskSettingsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	return nil
+}
+
+// Validate 只拦结构错误（未知或重复的规则）；上限与动作的取值由 domain/risksettings 严格校验。
+func (r *UpdateRiskSettingsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if len(r.Rules) > maxRiskRuleCount {
+		return fmt.Errorf("风控规则最多 %d 条", maxRiskRuleCount)
+	}
+	seen := map[string]bool{}
+	for _, rule := range r.Rules {
+		if _, ok := validRiskRules[rule.GetRule()]; !ok {
+			return fmt.Errorf("未知的风控规则 %q", rule.GetRule())
+		}
+		if seen[rule.GetRule()] {
+			return fmt.Errorf("风控规则 %q 重复", rule.GetRule())
+		}
+		seen[rule.GetRule()] = true
+	}
+	return nil
+}
+
+func (r *ListRiskStatusReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if _, ok := AccountEnvironment_name[int32(r.Environment)]; !ok {
+		return fmt.Errorf("environment is invalid")
+	}
+	return nil
+}
+
+func (r *ListRiskEventsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	return validatePage(r.Page)
+}
+
+func (r *ReleaseRiskEventsReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.LogicalAccountId) == "" {
+		return fmt.Errorf("logical_account_id is required")
+	}
+	if len(r.EventIds) == 0 {
+		return fmt.Errorf("没有指定要解除的记录")
+	}
+	if strings.TrimSpace(r.Note) == "" || len([]rune(r.Note)) > maxRiskNoteLen {
+		return fmt.Errorf("解除说明必填，最多 %d 个字", maxRiskNoteLen)
+	}
+	return validateRiskEventIDs(r.EventIds)
 }

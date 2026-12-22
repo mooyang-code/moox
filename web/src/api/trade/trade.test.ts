@@ -214,11 +214,12 @@ describe("Trade public API", () => {
       limit: 50
     });
 
-    await trade.createManualCashflow({ logical_account_id: "la-1", value: "1000", note: "入金" });
+    await trade.createManualCashflow({ logical_account_id: "la-1", value: "1000", note: "入金", occurred_at: "1790000000000" });
     expect(call).toHaveBeenLastCalledWith("trade", "CreateManualCashflow", {
       logical_account_id: "la-1",
       value: "1000",
-      note: "入金"
+      note: "入金",
+      occurred_at: "1790000000000"
     });
 
     await trade.updateCashflow({ cashflow_id: "cf-1", status: "IGNORED" });

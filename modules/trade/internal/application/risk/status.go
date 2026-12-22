@@ -1,0 +1,167 @@
+package risk
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/risksettings"
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"gorm.io/gorm"
+)
+
+// RuleStatus 是一条规则的生效设置与当前读数。
+type RuleStatus struct {
+	Effective risksettings.Effective
+	Readings  RuleReadings
+}
+
+// EventStatus 是一条触发记录；清仓规则的未解除记录带上清仓动作状态（还没发起为空）。
+type EventStatus struct {
+	store.RiskEventRecord
+	FlattenStatus string
+}
+
+// Status 是一个组合当前的风控状况。
+type Status struct {
+	Logical    store.LogicalAccountRecord
+	Restricted bool
+	Rules      []RuleStatus
+	Events     []EventStatus
+	// Latest 是最后一个权益点；还没有权益点时为 nil。
+	Latest        *Point
+	SettingsError string
+	// DataError 是开着规则却读不到数据的原因，和 risk_unreadable 告警同一判断；正常时为空。
+	DataError string
+}
+
+// StatusQuery 过滤风控状况查询。
+type StatusQuery struct {
+	SpaceID, LogicalAccountID string
+	// Environment 为空表示全部环境（PAPER、TESTNET、PRODUCTION）。
+	Environment string
+}
+
+// Statuses 返回各组合当前的读数、未解除记录与清仓进度。读数和后台判断用同一个计算函数；三条规则都算，
+// 没开启的规则也给出当前值。
+func (s *Service) Statuses(ctx context.Context, query StatusQuery) ([]Status, error) {
+	if s == nil || s.Store == nil {
+		return nil, errors.New("亏损风控服务未配置")
+	}
+	var logicals []store.LogicalAccountRecord
+	if query.LogicalAccountID != "" {
+		logical, err := s.Store.GetLogicalAccount(ctx, query.SpaceID, query.LogicalAccountID)
+		if err != nil {
+			return nil, err
+		}
+		logicals = []store.LogicalAccountRecord{logical}
+	} else {
+		all, err := s.Store.ListLogicalAccounts(ctx, query.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		logicals = all
+	}
+	events, err := s.Store.ListRiskEvents(ctx, store.RiskEventQuery{SpaceID: query.SpaceID, LogicalAccountID: query.LogicalAccountID, ActiveOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	active := make(map[string][]store.RiskEventRecord, len(events))
+	for _, event := range events {
+		active[event.LogicalAccountID] = append(active[event.LogicalAccountID], event)
+	}
+	now := s.now()
+	statuses := make([]Status, 0, len(logicals))
+	for _, logical := range logicals {
+		if query.Environment != "" && logical.Environment != query.Environment {
+			continue
+		}
+		status, err := s.status(ctx, logical, active[logical.LogicalAccountID], now)
+		if err != nil {
+			return nil, err
+		}
+		statuses = append(statuses, status)
+	}
+	return statuses, nil
+}
+
+func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord, active []store.RiskEventRecord, now time.Time) (Status, error) {
+	status := Status{Logical: logical}
+	effective := risksettings.Merge(nil, nil)
+	settings, err := s.effectiveSettings(ctx, logical)
+	switch {
+	case err == nil:
+		effective = settings.effective
+	case errors.Is(err, ErrSettingsUnreadable):
+		status.SettingsError = err.Error()
+	default:
+		return Status{}, err
+	}
+	released, err := s.Store.LastRiskReleaseTimes(ctx, logical.SpaceID, logical.LogicalAccountID)
+	if err != nil {
+		return Status{}, err
+	}
+	manualAt, err := s.Store.LatestManualCashflowAt(ctx, logical.SpaceID, logical.LogicalAccountID)
+	if err != nil {
+		return Status{}, err
+	}
+	input, err := s.input(ctx, logical, risksettings.Rules(), released, manualAt, now)
+	if err != nil {
+		return Status{}, err
+	}
+	evaluation := Evaluate(input)
+	status.Latest = evaluation.Latest
+	if status.SettingsError == "" {
+		if status.DataError, err = s.unreadable(ctx, logical, now); err != nil {
+			return Status{}, err
+		}
+	}
+	for _, item := range effective {
+		readings, _ := evaluation.Readings(item.Rule)
+		status.Rules = append(status.Rules, RuleStatus{Effective: item, Readings: readings})
+	}
+	for _, event := range active {
+		entry, err := s.EventStatus(ctx, event)
+		if err != nil {
+			return Status{}, err
+		}
+		status.Restricted = status.Restricted || event.Restricting()
+		status.Events = append(status.Events, entry)
+	}
+	return status, nil
+}
+
+// EventStatus 给清仓规则的未解除记录补上清仓动作状态。
+func (s *Service) EventStatus(ctx context.Context, event store.RiskEventRecord) (EventStatus, error) {
+	entry := EventStatus{RiskEventRecord: event}
+	if !event.Active() || event.Action != string(risksettings.ActionPauseFlatten) {
+		return entry, nil
+	}
+	action, err := s.Store.GetOperatorAction(ctx, event.SpaceID, flattenActionID(event.EventID))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return entry, nil
+	}
+	if err != nil {
+		return EventStatus{}, err
+	}
+	entry.FlattenStatus = action.Status
+	return entry, nil
+}
+
+// RestrictionReason 是组合限制开仓的一句话原因；没有限制开仓时返回空串。events 是组合的未解除记录。
+func RestrictionReason(events []store.RiskEventRecord) string {
+	var labels []string
+	for _, rule := range risksettings.Rules() {
+		for _, event := range events {
+			if event.Restricting() && event.Rule == string(rule) {
+				labels = append(labels, rule.Label())
+				break
+			}
+		}
+	}
+	if len(labels) == 0 {
+		return ""
+	}
+	return strings.Join(labels, "、") + "达到上限，限制开仓"
+}

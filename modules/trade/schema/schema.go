@@ -36,9 +36,12 @@ var cashflowSQL string
 //go:embed portfolio.sql
 var portfolioSQL string
 
+//go:embed risk.sql
+var riskSQL string
+
 // AllSQL returns the complete greenfield schema in foreign-key dependency order.
 func AllSQL() string {
 	return accountSQL + "\n" + instrumentSQL + "\n" + logicalAccountSQL + "\n" +
 		paperSQL + "\n" + equitySQL + "\n" + targetHistorySQL + "\n" + executionSQL + "\n" +
-		walletTransferSQL + "\n" + delistSQL + "\n" + cashflowSQL + "\n" + portfolioSQL
+		walletTransferSQL + "\n" + delistSQL + "\n" + cashflowSQL + "\n" + portfolioSQL + "\n" + riskSQL
 }

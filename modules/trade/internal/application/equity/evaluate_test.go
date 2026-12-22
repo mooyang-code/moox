@@ -244,6 +244,7 @@ func TestEvaluateLogicalAccountChangeSpotSettingsAndCaching(t *testing.T) {
 	require.NoError(t, err)
 	// 降级后成员按最后确认快照里的权益 12600 计，组合层再加保证金币 BTC 的配置值 1000。
 	require.Equal(t, "13600", degradedAfter.Equity.String(), "降级后沿用最后确认快照里的权益")
+	require.True(t, degradedAfter.Degraded, "沿用旧快照也算降级估值")
 }
 
 func TestSampleLogicalAccountProtectionAgainstConcurrentStructuralChanges(t *testing.T) {

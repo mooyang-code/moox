@@ -42,6 +42,11 @@ type DelistAttention interface {
 	Attention(ctx context.Context, now time.Time) ([]string, error)
 }
 
+// RiskAttention 推出亏损风控的两类关注项：超过上限的组合、读不到数据的组合（*risk.Service 实现）。
+type RiskAttention interface {
+	Attention(ctx context.Context, now time.Time) (breached, unreadable []string, err error)
+}
+
 // AttentionWorker 定期扫描需要人看的情况并上报，告警由 Monitor 统一发送。
 type AttentionWorker struct {
 	Store    *store.Store
@@ -49,6 +54,8 @@ type AttentionWorker struct {
 	Now      func() time.Time
 	// Delist 推出清仓失败、迟迟发不出、核对失败的下架记录；为空时不扫。
 	Delist DelistAttention
+	// Risk 推出亏损风控的关注项；为空时不扫。
+	Risk RiskAttention
 	// DelistConsumer 返回下架事件消费者是否在运行、从何时起处于这个状态；为空表示没启用 EventBus，不上报。
 	DelistConsumer func() (running bool, since time.Time)
 
@@ -108,6 +115,14 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 	items[telemetry.AttentionDelistFailed] = failed
 	if err != nil {
 		scanErrors = append(scanErrors, err)
+	}
+	if w.Risk != nil {
+		breached, unreadable, err := w.Risk.Attention(ctx, now)
+		items[telemetry.AttentionRiskLimitBreached] = breached
+		items[telemetry.AttentionRiskUnreadable] = unreadable
+		if err != nil {
+			scanErrors = append(scanErrors, err)
+		}
 	}
 	names := make(map[string]string)
 	accounts, err := w.Store.ListAllTradingAccounts(ctx)
@@ -181,7 +196,7 @@ func (w *AttentionWorker) scanLogicalAccount(
 	items map[string][]string,
 	blocked map[string]time.Time,
 ) error {
-	if logical.Pause().Auto() {
+	if pause := logical.Pause(); pause.Auto() && !w.reportedByRisk(ctx, logical, pause) {
 		items[telemetry.AttentionAutoPaused] = append(items[telemetry.AttentionAutoPaused], logical.Name+"："+logical.PauseReason)
 	}
 	// 保证金率风控暂停的组合在用户确认恢复之前一直上报，按库里的状态推出（不用带时间窗口的记录，窗口过了告警就丢了）；
@@ -222,6 +237,20 @@ func (w *AttentionWorker) scanLogicalAccount(
 		return err
 	}
 	return w.noteTarget(ctx, logical, target, now, items, blocked)
+}
+
+// reportedByRisk 报告自动暂停是否已经由亏损风控的关注项报过：一件事只发一条告警。记录解除后暂停还在（没有恢复
+// 自动执行），仍按自动暂停报。
+func (w *AttentionWorker) reportedByRisk(ctx context.Context, logical store.LogicalAccountRecord, pause store.Pause) bool {
+	if w.Risk == nil || !store.IsRiskPause(pause) {
+		return false
+	}
+	restricted, err := w.Store.HasRiskRestriction(ctx, logical.SpaceID, logical.LogicalAccountID)
+	if err != nil {
+		log.WarnContextf(ctx, "交易关注项：组合 %s 风控限制查询失败：%v", logical.LogicalAccountID, err)
+		return false
+	}
+	return restricted
 }
 
 // delistFailed 汇总 delist_failed：下架记录推出的几种情况，加上下架事件消费者 3 分钟以上没在运行。

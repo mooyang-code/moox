@@ -29,6 +29,7 @@ var (
 	ErrTargetOwnerConflict = errors.New("目标所属的策略会话已不再持有组合账户")
 	ErrTargetExpired       = errors.New("目标已过有效期")
 	ErrAccountNotReady     = errors.New("账户未就绪")
+	ErrRiskRestricted      = errors.New("组合已被风控限制开仓，只能平仓；解除后再下单")
 )
 
 type AdapterSource interface {
@@ -165,6 +166,15 @@ func (s *Service) Place(
 	}
 	record := orderRecord(validation, *aggregate)
 	err = s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		if riskGuarded(validation.Instrument.MarketType, spec) {
+			restricted, err := tx.HasRiskRestriction(validation.Account.SpaceID, spec.Owner.LogicalAccountID)
+			if err != nil {
+				return err
+			}
+			if restricted {
+				return ErrRiskRestricted
+			}
+		}
 		if validation.Instrument.InstrumentID != "" &&
 			exchange.RuleFor(validation.Instrument.MarketType).ReduceOnly &&
 			spec.ReducePositionOnly {
@@ -1130,6 +1140,17 @@ func (s *Service) prepareSubmit(
 		}
 		return nil, orderdomain.Order{}, err
 	}
+	// 本地已受理、还没发到交易所的开仓单，在这里挡下。
+	if riskGuarded(exchange.MarketType(record.MarketType), aggregate.Spec) {
+		restricted, err := s.Store.HasRiskRestriction(ctx, record.SpaceID, record.LogicalAccountID)
+		if err != nil {
+			return nil, orderdomain.Order{}, err
+		}
+		if restricted {
+			rejected, rejectErr := s.rejectPending(ctx, record, aggregate, ErrRiskRestricted)
+			return nil, rejected, rejectErr
+		}
+	}
 	validator := s.Validator
 	retryRepriced := false
 	originalReference, originalReferenceAt := aggregate.Spec.ReferencePrice, aggregate.Spec.ReferencePriceAt
@@ -1537,6 +1558,7 @@ func permanentValidationError(err error) bool {
 		ErrReduceOnly,
 		ErrCrossZero,
 		ErrPriceLimit,
+		ErrRiskRestricted,
 	} {
 		if errors.Is(err, target) {
 			return true
@@ -1571,6 +1593,8 @@ func rejectCodeForError(err error) orderdomain.RejectCode {
 		return orderdomain.RejectCodeCrossZero
 	case errors.Is(err, ErrAccountOwnership):
 		return orderdomain.RejectCodeAccountOwnership
+	case errors.Is(err, ErrRiskRestricted):
+		return orderdomain.RejectCodeRiskRestricted
 	default:
 		return orderdomain.RejectCodeExchangeRejected
 	}

@@ -18,6 +18,9 @@ import (
 var ErrServiceConfig = errors.New("现金流服务未配置")
 
 // Service 提供现金流的只读列表查询、手工补录与状态/备注更新。
+// occurredAtSlack 是发生时间允许超过当前时刻的时钟误差。
+const occurredAtSlack = time.Minute
+
 type Service struct {
 	Store *store.Store
 	Now   func() time.Time
@@ -139,12 +142,13 @@ func (s *Service) CreateManual(ctx context.Context, cmd CreateManualCommand) (st
 		}
 	}
 
+	// 发生时间必须由用户填：按默认当前时刻补录，实际出入金早于风控起点时会凭空算出盈亏。
 	occurredAt := cmd.OccurredAt
-	if occurredAt < 0 {
-		return store.CashflowRecord{}, fmt.Errorf("%w: 发生时间不能为负", store.ErrInvalidRecord)
+	if occurredAt <= 0 {
+		return store.CashflowRecord{}, fmt.Errorf("%w: 必须填写发生时间", store.ErrInvalidRecord)
 	}
-	if occurredAt == 0 {
-		occurredAt = s.now().UnixMilli()
+	if occurredAt > s.now().Add(occurredAtSlack).UnixMilli() {
+		return store.CashflowRecord{}, fmt.Errorf("%w: 发生时间不能晚于当前时刻", store.ErrInvalidRecord)
 	}
 
 	cashflowID := s.newID()

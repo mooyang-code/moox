@@ -347,6 +347,16 @@ func TestSystemTasksSkipPausedAndFlatteningAccounts(t *testing.T) {
 	}))
 	require.NoError(t, f.run())
 	require.Empty(t, f.orders.specs, "正在减仓的组合不补买")
+
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_operator_actions SET c_status = 'COMPLETED'`).Error)
+	require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertRiskEvent(store.RiskEventRecord{
+			SpaceID: "space-1", EventID: "risk-1", LogicalAccountID: "logical-1", Rule: "drawdown", Action: "PAUSE",
+			Limit: "0.2", Observed: "0.3", BaseEquity: "100", NetCashflow: "0", Equity: "70", TriggeredAt: 1,
+		})
+	}))
+	require.NoError(t, f.run())
+	require.Empty(t, f.orders.specs, "风控限制开仓的组合不补买")
 }
 
 // 自主下单组合没有自动执行（不带暂停状态）：资金维护不看暂停，照常下单；只在清仓、减仓进行中时不做。

@@ -17,7 +17,7 @@ import (
 
 const flattenActionTimeout = 30 * time.Minute
 
-// FlattenCommand 是人工清仓（整组或单个执行账户）的命令。
+// FlattenCommand 是整组或单个执行账户清仓的命令：人工清仓，或亏损风控的清仓。
 type FlattenCommand struct {
 	SpaceID          string
 	ActionID         string
@@ -25,7 +25,13 @@ type FlattenCommand struct {
 	// TradingAccountID 非空时只平组合里的这一个执行账户，其他成员的单和仓不动。
 	TradingAccountID string
 	Reason           string
+	// RiskEventID 非空表示亏损风控发起的清仓：动作来源记 RISK，不写暂停（触发时已处理），
+	// 登记时再确认这条触发记录没有解除。
+	RiskEventID string
 }
+
+// ErrRiskEventReleased 表示风控清仓对应的触发记录已经解除，不再清仓。
+var ErrRiskEventReleased = errors.New("风控触发记录已解除，不再清仓")
 
 type RemainingPosition struct {
 	InstrumentID string `json:"instrument_id,omitempty"`
@@ -115,6 +121,7 @@ type flattenRunState struct {
 type flattenRequest struct {
 	LogicalAccountID string `json:"logical_account_id"`
 	TradingAccountID string `json:"trading_account_id,omitempty"`
+	RiskEventID      string `json:"risk_event_id,omitempty"`
 }
 
 // flattenOrderPolicy 描述不同清仓来源在下单策略上的差异（尝试序号口径、下单前检查、限价 IOC 与发单间隔）。
@@ -147,7 +154,9 @@ type flattenPlan struct {
 	reason           string
 	requestJSON      string
 
-	pause           *store.Pause
+	pause *store.Pause
+	// precondition 在登记动作的事务里检查是否仍要清仓；只在重新登记时调用，工作线程续跑运行中的动作不查。
+	precondition    func(tx *store.Tx) error
 	conflicts       func(other store.OperatorActionRecord) bool
 	reuseRunning    func(other store.OperatorActionRecord) (flattenRunState, bool, error)
 	selectMembers   func(ctx context.Context, members []store.LogicalAccountMemberRecord) ([]store.LogicalAccountMemberRecord, error)
@@ -203,7 +212,7 @@ func (s *Service) FlattenTradingAccount(ctx context.Context, command FlattenComm
 	return s.FlattenLogicalAccount(ctx, command)
 }
 
-// decodeFlattenRequest 从动作的请求 JSON 恢复人工清仓命令（工作线程恢复时用）。
+// decodeFlattenRequest 从动作的请求 JSON 恢复清仓命令（工作线程恢复时用）。
 func decodeFlattenRequest(action store.OperatorActionRecord) (FlattenCommand, error) {
 	var request flattenRequest
 	if err := json.Unmarshal([]byte(action.RequestJSON), &request); err != nil {
@@ -215,6 +224,7 @@ func decodeFlattenRequest(action store.OperatorActionRecord) (FlattenCommand, er
 		LogicalAccountID: action.LogicalAccountID,
 		TradingAccountID: request.TradingAccountID,
 		Reason:           action.Reason,
+		RiskEventID:      request.RiskEventID,
 	}, nil
 }
 
@@ -239,9 +249,11 @@ func (s *Service) newManualFlattenPlan(command FlattenCommand) (*flattenPlan, er
 		return nil, ErrInvalidCommand
 	}
 	targetAccountID := strings.TrimSpace(command.TradingAccountID)
+	riskEventID := strings.TrimSpace(command.RiskEventID)
 	requestBytes, err := json.Marshal(flattenRequest{
 		LogicalAccountID: command.LogicalAccountID,
 		TradingAccountID: targetAccountID,
+		RiskEventID:      riskEventID,
 	})
 	if err != nil {
 		return nil, err
@@ -268,6 +280,14 @@ func (s *Service) newManualFlattenPlan(command FlattenCommand) (*flattenPlan, er
 		},
 		orderPolicy: standardFlattenOrderPolicy(),
 	}
+	if riskEventID != "" {
+		plan.source, plan.pause = store.ActionSourceRisk, nil
+		plan.precondition = riskEventActive(command.SpaceID, command.LogicalAccountID, riskEventID)
+		// 组合在做别的清仓时等它结束，由风控下一轮再发起，不把别人的动作当成自己的。
+		plan.reuseRunning = func(other store.OperatorActionRecord) (flattenRunState, bool, error) {
+			return flattenRunState{action: other}, true, ErrLogicalAccountBusy
+		}
+	}
 	if targetAccountID != "" {
 		plan.selectMembers = func(_ context.Context, members []store.LogicalAccountMemberRecord) ([]store.LogicalAccountMemberRecord, error) {
 			selected := members[:0]
@@ -283,6 +303,23 @@ func (s *Service) newManualFlattenPlan(command FlattenCommand) (*flattenPlan, er
 		}
 	}
 	return plan, nil
+}
+
+// riskEventActive 确认风控清仓对应的触发记录仍属于这个组合且未解除。
+func riskEventActive(spaceID, logicalAccountID, eventID string) func(tx *store.Tx) error {
+	return func(tx *store.Tx) error {
+		event, err := tx.GetRiskEvent(spaceID, eventID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrRiskEventReleased
+		}
+		if err != nil {
+			return err
+		}
+		if event.LogicalAccountID != logicalAccountID || !event.Active() {
+			return ErrRiskEventReleased
+		}
+		return nil
+	}
 }
 
 func (s *Service) runFlatten(
@@ -369,6 +406,11 @@ func (s *Service) runFlatten(
 						return nil
 					}
 				}
+			}
+		}
+		if !alreadyRunning && plan.precondition != nil {
+			if err := plan.precondition(tx); err != nil {
+				return err
 			}
 		}
 		if !alreadyRunning && plan.pause != nil {
