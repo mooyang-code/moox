@@ -120,7 +120,7 @@
 | --- | :---: | --- | --- |
 | `balance_sync_failing` | critical | 执行账户余额同步连续失败 3 次、超 15 分钟未成功或余额差异超阈值（默认 5%）。 | `trade account show` 查错误，`logs query --component trade --important` 看同步失败原因，修复网络/密钥后 `trade account sync`。 |
 | `target_rejected` | critical | 策略发来的目标被 Trade 拒绝（市场不支持、标的不在允许范围、换算失败、控制模式冲突等）。 | `logs query --component trade --keyword "target" --since 1h` 与 `trade logical show` 核对成员市场、标的范围与控制模式。 |
-| `auto_paused` | critical | 组合账户被系统自动暂停（外部订单/成交、逐仓持仓、保证金率风控、复查阻断项等；亏损风控触发的暂停只报 `risk_limit_breached`）。 | `trade logical show` 查暂停原因；排除根因并经用户确认安全后由 `trade logical resume --yes` 恢复。 |
+| `auto_paused` | critical | 组合账户被系统自动暂停（外部订单/成交、逐仓持仓、保证金率风控、复查阻断项等；其余风控触发的暂停只报 `risk_limit_breached`）。 | `trade logical show` 查暂停原因；排除根因并经用户确认安全后由 `trade logical resume --yes` 恢复。 |
 | `target_blocked` | warning | 组合目标持续阻塞超过 1 根 K 线（资金不足、拒单、可卖量不足等）。 | `trade logical target` 看 `blocked_targets` 逐标的阻塞原因（注意 `deferred` 顺延不算阻塞）。 |
 | `account_not_ready` | critical | 执行账户持续未就绪超过 2 分钟（私有流断开、待余额确认、会话启动失败等）。 | `trade account show` 看就绪原因，排查日志与交易所连通性，必要时 `trade account sync`。 |
 | `target_expired` | warning | 连续 3 个目标过期时仍存在未收敛差额。 | 结合 `trade logical target`、`trade order list` 检查滑点、限流、单笔上限或流动性不足原因。 |

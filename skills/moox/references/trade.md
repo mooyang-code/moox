@@ -279,7 +279,7 @@
 
 # 组合整组暂停 / 恢复 / 清仓；单执行账户平仓
 ./bin/moox-cli trade logical pause --space-id crypto --logical-account-id <组合ID> --reason "临时维护" --yes
-./bin/moox-cli trade logical resume --space-id crypto --logical-account-id <组合ID> --yes   # 有未解除的亏损风控记录时加 --risk-event-ids（见 4.3）
+./bin/moox-cli trade logical resume --space-id crypto --logical-account-id <组合ID> --yes   # 有未解除的风控记录时加 --risk-event-ids（见 4.3）
 ./bin/moox-cli trade logical flatten --space-id crypto --logical-account-id <组合ID> --reason "紧急清仓" --yes
 ./bin/moox-cli trade account flatten --space-id crypto --account-id <执行账户ID> --reason "清仓迁出" --yes
 
@@ -387,7 +387,7 @@ Collector 每 10 分钟检测币安/OKX 下架计划并广播事件，Trade 收�
 # 列出待核对或全部现金流（--logical-account-id 与 --tag-id 二选一）
 ./bin/moox-cli trade cashflow list --space-id crypto --logical-account-id <组合ID> --status PENDING_REVIEW
 
-# 手工补录现金流（正数转入、负数转出；--account-id 可选；--occurred-at 必填，填实际到账或扣款时刻，亏损风控按它区分出入金和亏损）
+# 手工补录现金流（正数转入、负数转出；--account-id 可选；--occurred-at 必填，填实际到账或扣款时刻，风控按它区分出入金和亏损）
 ./bin/moox-cli trade cashflow create --space-id crypto \
   --logical-account-id <组合ID> --account-id <执行账户ID> \
   --value 10000 --occurred-at 2026-12-01T08:30:00+08:00 --note "追加本金" --yes
