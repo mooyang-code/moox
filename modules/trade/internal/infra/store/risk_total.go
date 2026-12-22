@@ -183,9 +183,9 @@ func (s *Store) CountRiskTotalEvents(ctx context.Context, query RiskTotalEventQu
 }
 
 // GetRiskTotalEvent 按记录 ID 读一条全部组合触发记录。
-func (tx *Tx) GetRiskTotalEvent(eventID string) (RiskTotalEventRecord, error) {
+func (tx *Tx) GetRiskTotalEvent(spaceID, eventID string) (RiskTotalEventRecord, error) {
 	var row riskTotalEventRow
-	if err := tx.db.Table("t_risk_total_events").Where("c_event_id = ?", eventID).Take(&row).Error; err != nil {
+	if err := tx.db.Table("t_risk_total_events").Where("c_space_id = ? AND c_event_id = ?", spaceID, eventID).Take(&row).Error; err != nil {
 		return RiskTotalEventRecord{}, err
 	}
 	return riskTotalEventRecord(row), nil

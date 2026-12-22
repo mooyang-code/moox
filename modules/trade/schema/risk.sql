@@ -105,8 +105,8 @@ END;
 
 -- 全部组合的触发记录：未解除且动作不是 ALERT 的记录让同一空间、环境的全部组合限制开仓
 CREATE TABLE IF NOT EXISTS t_risk_total_events (
-    c_event_id TEXT NOT NULL PRIMARY KEY,
     c_space_id TEXT NOT NULL,
+    c_event_id TEXT NOT NULL,
     c_environment TEXT NOT NULL,
     c_rule TEXT NOT NULL,
     -- 实际采取的动作；估值降级时 PAUSE_FLATTEN 会记成 PAUSE
@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS t_risk_total_events (
     CHECK (c_triggered_at > 0),
     CHECK (c_released_at IS NULL OR c_released_at > 0),
     CHECK (c_release_source IN ('', 'USER', 'DAY_ROLL', 'SETTINGS')),
-    CHECK ((c_released_at IS NULL) = (c_release_source = ''))
+    CHECK ((c_released_at IS NULL) = (c_release_source = '')),
+    PRIMARY KEY (c_space_id, c_event_id)
 );
 
 -- 同一空间、环境、规则最多一条未解除的记录
@@ -149,5 +150,5 @@ WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_risk_total_events
     SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
-    WHERE c_event_id = OLD.c_event_id;
+    WHERE c_space_id = OLD.c_space_id AND c_event_id = OLD.c_event_id;
 END;

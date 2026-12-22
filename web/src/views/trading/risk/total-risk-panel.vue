@@ -100,27 +100,25 @@
       v-model:visible="settingsVisible"
       :environment="settingsEnvironment"
       :currency="currency"
+      :restricted="settingsRestricted"
       @saved="reload"
     />
 
-    <a-modal
+    <ConfirmDialog
       v-model:visible="releaseVisible"
       :title="`解除全部组合限制（${labelOf(releasing?.environment)}）`"
-      ok-text="解除限制"
-      :ok-loading="releaseSaving"
-      :on-before-ok="confirmRelease"
+      :env="releaseEnv"
+      combo-name="全部组合"
+      name-label="范围"
+      confirm-text="解除限制"
+      reason-placeholder="解除原因（记进触发记录）"
+      :submit="submitRelease"
     >
       <ul class="release-list">
         <li v-for="event in releasingEvents" :key="event.event_id">{{ riskEventSummary(event, currency) }}</li>
       </ul>
       <p class="dialog-text">解除后当日亏损从现在起重新计算。本环境的策略组合不会自动恢复，要在各组合详情里分别恢复自动执行。</p>
-      <a-textarea
-        v-model="releaseNote"
-        :auto-size="{ minRows: 2 }"
-        placeholder="解除原因（记进触发记录）"
-        aria-label="解除原因"
-      />
-    </a-modal>
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -129,6 +127,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import InfoTip from "@/components/info-tip/index.vue";
 import TimeText from "@/components/time-text/index.vue";
+import ConfirmDialog from "@/components/trade-confirm/confirm-dialog.vue";
 import { usePolling } from "@/hooks/usePolling";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { createLatestRequestGuard } from "@/utils/latest-request";
@@ -142,7 +141,7 @@ import {
   type TotalRiskEvent,
   type TotalRiskStatus
 } from "@/api/trade";
-import { environmentLabel, logicalEnvironment } from "@/components/trade-confirm/environment";
+import { environmentLabel, logicalEnvironment, type Environment } from "@/components/trade-confirm/environment";
 import { fmtMoney } from "../accounts/shared/format";
 import StatusMark from "../accounts/shared/status-mark.vue";
 import RiskEventsTable from "./risk-events-table.vue";
@@ -184,7 +183,6 @@ async function loadStatuses() {
     if (request.isLatest()) statusLoading.value = false;
   }
 }
-usePolling(loadStatuses, 30_000);
 
 // 本页只看当前空间，三个环境的计价币相同。
 const currency = computed(() => statuses.value[0]?.currency || "");
@@ -206,6 +204,9 @@ function releaseBlocked(status: TotalRiskStatus): string {
 // ---- 设置 ----
 const settingsVisible = ref(false);
 const settingsEnvironment = ref<AccountEnvironment>(AccountEnvironment.PAPER);
+const settingsRestricted = computed(() =>
+  statuses.value.some(status => status.environment === settingsEnvironment.value && status.restricted)
+);
 function openSettings(status: TotalRiskStatus) {
   settingsEnvironment.value = status.environment;
   settingsVisible.value = true;
@@ -213,36 +214,22 @@ function openSettings(status: TotalRiskStatus) {
 
 // ---- 解除限制 ----
 const releaseVisible = ref(false);
-const releaseSaving = ref(false);
 const releasing = ref<TotalRiskStatus>();
-const releaseNote = ref("");
+const releaseEnv = computed<Environment>(() => (releasing.value ? logicalEnvironment(releasing.value) : "paper"));
 const releasingEvents = computed(() => (releasing.value ? restrictingOf(releasing.value) : []));
 function openRelease(status: TotalRiskStatus) {
   releasing.value = status;
-  releaseNote.value = "";
   releaseVisible.value = true;
 }
-async function confirmRelease(): Promise<boolean> {
-  if (!releaseNote.value.trim()) {
-    Message.warning("请填写解除原因");
-    return false;
-  }
-  releaseSaving.value = true;
-  try {
-    await releaseTotalRiskEvents({
-      environment: releasing.value!.environment,
-      event_ids: releasingEvents.value.map(event => event.event_id),
-      note: releaseNote.value.trim()
-    });
-    Message.success("已解除，记得分别恢复策略组合");
-    void reload();
-    return true;
-  } catch (cause) {
-    Message.error(cause instanceof Error ? cause.message : "解除失败");
-    return false;
-  } finally {
-    releaseSaving.value = false;
-  }
+// 失败时抛出，原因显示在确认框里
+async function submitRelease(note: string) {
+  await releaseTotalRiskEvents({
+    environment: releasing.value!.environment,
+    event_ids: releasingEvents.value.map(event => event.event_id),
+    note
+  });
+  Message.success("已解除，记得分别恢复策略组合");
+  void reload();
 }
 
 // ---- 触发记录 ----
@@ -285,7 +272,6 @@ function changePage(value: number) {
   void loadEvents();
 }
 watch(activeOnly, () => changePage(1));
-void loadEvents();
 
 async function acknowledge(event: RiskEvent) {
   const entry = entries.value.find(item => item.event.event_id === event.event_id);
@@ -304,7 +290,9 @@ async function acknowledge(event: RiskEvent) {
 async function reload() {
   await Promise.all([loadStatuses(), loadEvents()]);
 }
-void loadStatuses();
+// 两张表同屏，一起刷新：停在这个页签时触发或跨日结束的记录，下面的表也要跟上
+usePolling(reload, 30_000);
+void reload();
 
 onBeforeUnmount(() => {
   statusRequests.invalidate();

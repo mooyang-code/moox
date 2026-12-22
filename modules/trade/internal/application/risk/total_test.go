@@ -201,11 +201,11 @@ func TestTotalFlattenStatusAndRelease(t *testing.T) {
 	event := f.totalEvents(true)[0]
 	require.Equal(t, "24", event.Observed)
 
-	save := func(logicalID, status string) {
+	saveAction := func(logicalID, actionID, actionType, source, status string) {
 		f.tx(func(tx *store.Tx) error {
 			record := store.OperatorActionRecord{
-				SpaceID: testSpace, ActionID: totalFlattenActionID(event.EventID, logicalID), LogicalAccountID: logicalID,
-				ActionType: store.ActionFlatten, Source: store.ActionSourceRisk, Reason: "风控清仓", RequestJSON: `{}`,
+				SpaceID: testSpace, ActionID: actionID, LogicalAccountID: logicalID,
+				ActionType: actionType, Source: source, Reason: "风控清仓", RequestJSON: `{}`,
 				Status: status, CreatedAt: f.now, UpdatedAt: f.now,
 			}
 			if _, created, err := tx.EnsureOperatorAction(record); err != nil || created {
@@ -213,6 +213,9 @@ func TestTotalFlattenStatusAndRelease(t *testing.T) {
 			}
 			return tx.UpdateOperatorAction(record)
 		})
+	}
+	save := func(logicalID, status string) {
+		saveAction(logicalID, totalFlattenActionID(event.EventID, logicalID), store.ActionFlatten, store.ActionSourceRisk, status)
 	}
 	release := func(spaceID, environment string, ids []string, note string) error {
 		return f.service.ReleaseTotal(f.ctx, spaceID, environment, ids, note)
@@ -226,6 +229,11 @@ func TestTotalFlattenStatusAndRelease(t *testing.T) {
 	entry := f.totalStatusNow().Events[0]
 	require.Equal(t, store.ActionStatusPartial, entry.FlattenStatus)
 	require.Equal(t, []string{"组合乙"}, entry.FlattenIncomplete)
+
+	// 组合在做别的清仓类动作（减仓、下架清仓）时同样不能解除限制。
+	saveAction(testLogical, "reduce-1", store.ActionReduce, store.ActionSourceMargin, store.ActionStatusRunning)
+	require.ErrorIs(t, release(testSpace, "PAPER", []string{event.EventID}, "解除"), ErrReleaseRejected, "减仓进行中不能解除")
+	saveAction(testLogical, "reduce-1", store.ActionReduce, store.ActionSourceMargin, store.ActionStatusCompleted)
 
 	require.ErrorIs(t, release(testSpace, "PAPER", []string{event.EventID, "missing"}, "解除"), ErrReleaseRejected)
 	require.ErrorIs(t, release(testSpace, "PAPER", []string{event.EventID}, " "), store.ErrInvalidRecord)

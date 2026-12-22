@@ -244,8 +244,8 @@ func (s *Service) TotalEventStatus(ctx context.Context, logicals []store.Logical
 	return entry, nil
 }
 
-// ReleaseTotal 按记录 ID 人工解除一个空间、环境的全部组合记录：ID 必须都未解除，清仓还在进行时拒绝。解除后各
-// 策略组合仍要分别恢复自动执行。
+// ReleaseTotal 按记录 ID 人工解除一个空间、环境的全部组合记录：ID 必须都未解除；解除限制开仓记录时，这里任何组合
+// 有清仓类动作在进行就拒绝（和单个组合一样）。解除后各策略组合仍要分别恢复自动执行。
 func (s *Service) ReleaseTotal(ctx context.Context, spaceID, environment string, eventIDs []string, note string) error {
 	if s == nil || s.Store == nil {
 		return errors.New("风控服务未配置")
@@ -276,23 +276,25 @@ func (s *Service) ReleaseTotal(ctx context.Context, spaceID, environment string,
 		if err != nil {
 			return err
 		}
+		restricting := false
 		for _, id := range ids {
-			if !slices.ContainsFunc(active, func(event store.RiskTotalEventRecord) bool { return event.EventID == id }) {
+			index := slices.IndexFunc(active, func(event store.RiskTotalEventRecord) bool { return event.EventID == id })
+			if index < 0 {
 				return fmt.Errorf("%w：记录不存在或已经解除，请刷新后重试", ErrReleaseRejected)
 			}
+			restricting = restricting || active[index].Restricting()
+		}
+		if restricting {
 			for _, logical := range logicals {
 				if logical.SpaceID != spaceID || logical.Environment != environment {
 					continue
 				}
-				action, err := tx.GetOperatorAction(logical.SpaceID, totalFlattenActionID(id, logical.LogicalAccountID))
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					continue
-				}
+				running, err := flattenRunning(tx, spaceID, logical.LogicalAccountID)
 				if err != nil {
 					return err
 				}
-				if action.Status == store.ActionStatusRunning {
-					return fmt.Errorf("%w：清仓还在进行中，等它结束后再解除限制", ErrReleaseRejected)
+				if running {
+					return fmt.Errorf("%w：组合 %s 的清仓还在进行中，等它结束后再解除限制", ErrReleaseRejected, logical.Name)
 				}
 			}
 		}

@@ -323,7 +323,7 @@ func riskEventActive(spaceID, logicalAccountID, eventID string) func(tx *store.T
 }
 
 func totalRiskEventActive(tx *store.Tx, spaceID, logicalAccountID, eventID string) error {
-	event, err := tx.GetRiskTotalEvent(eventID)
+	event, err := tx.GetRiskTotalEvent(spaceID, eventID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrRiskEventReleased
 	}
@@ -334,7 +334,7 @@ func totalRiskEventActive(tx *store.Tx, spaceID, logicalAccountID, eventID strin
 	if err != nil {
 		return err
 	}
-	if event.SpaceID != logical.SpaceID || event.Environment != logical.Environment || !event.Active() {
+	if event.Environment != logical.Environment || !event.Active() {
 		return ErrRiskEventReleased
 	}
 	return nil

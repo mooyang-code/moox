@@ -17,6 +17,9 @@
       <RuleSettingsForm v-model:drafts="drafts" :asset="currency" :disabled="saving || Boolean(loadError)" />
     </a-spin>
     <a-alert v-if="warnTransfer" type="warning" :show-icon="false" class="block">{{ transferWarning }}</a-alert>
+    <a-alert v-if="restricted" type="info" :show-icon="false" class="block">
+      这个环境正在限制开仓：改设置不会解除限制，已触发的记录也不会换成更重的动作（解除后再次触发时按新设置执行）；需要清仓请自行操作。
+    </a-alert>
     <a-alert v-if="triggers.length" type="warning" :show-icon="false" class="block">
       当前读数已经达到新上限，保存后下一轮检查就会触发：
       <div v-for="item in triggers" :key="item.rule">
@@ -53,7 +56,7 @@ import {
   type RuleDraft
 } from "./risk-model";
 
-const props = defineProps<{ visible: boolean; environment: AccountEnvironment; currency: string }>();
+const props = defineProps<{ visible: boolean; environment: AccountEnvironment; currency: string; restricted?: boolean }>();
 const emit = defineEmits<{ "update:visible": [value: boolean]; saved: [] }>();
 
 const label = computed(() => environmentLabel(logicalEnvironment({ environment: props.environment })));

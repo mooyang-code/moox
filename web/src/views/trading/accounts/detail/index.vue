@@ -604,6 +604,8 @@ async function reload() {
   targetLanes.value = targetRsp.lanes || [];
   allAccounts.value = accountList;
   if (riskRsp) riskEvents.value = riskRsp.events || [];
+  // 全部组合的清仓不在本组合的触发记录里，限制开仓期间按操作记录接回它的进度
+  if (totalRestricted.value && !tracker.action.value) void resumeRunningAction();
   const next = await loadPositionSnapshot(logicalRsp.logical_account).catch(() => null);
   if (next && request.isLatest() && id === logicalId.value) snapshot.value = next;
 }
