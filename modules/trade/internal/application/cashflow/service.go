@@ -17,10 +17,10 @@ import (
 
 var ErrServiceConfig = errors.New("现金流服务未配置")
 
-// Service 提供现金流的只读列表查询、手工补录与状态/备注更新。
 // occurredAtSlack 是发生时间允许超过当前时刻的时钟误差。
 const occurredAtSlack = time.Minute
 
+// Service 提供现金流的只读列表查询、手工补录与状态/备注更新。
 type Service struct {
 	Store *store.Store
 	Now   func() time.Time
