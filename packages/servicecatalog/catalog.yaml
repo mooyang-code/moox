@@ -1038,7 +1038,7 @@ components:
           - name: DeleteDigestSchedule
           - name: TriggerDigestNow
             timeout_ms: 25000
-          # 风控：设置、各组合当前读数、触发记录与人工解除。
+          # 亏损风控：设置、各组合当前读数、触发记录与人工解除。
           - name: GetRiskSettings
             read_only: true
           - name: UpdateRiskSettings
