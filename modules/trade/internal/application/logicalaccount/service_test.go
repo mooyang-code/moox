@@ -608,7 +608,7 @@ func TestSnapshotStaleGuardsNonPositiveLastSyncAt(t *testing.T) {
 	require.False(t, svc.snapshotStale(earlyNow, 500))
 }
 
-// 恢复时要带上页面看到的全部未解除风控记录：不带或对不上都拒绝，对上了在同一事务里解除。
+// 风控清仓还在进行时不能恢复自动执行，记录保持不变。
 func TestResumeRejectsWhileRiskFlattenRunning(t *testing.T) {
 	service, tradeStore := logicalAccountServiceFixture(t)
 	acceptSessionTarget(t, tradeStore, "target-1")
@@ -632,6 +632,7 @@ func TestResumeRejectsWhileRiskFlattenRunning(t *testing.T) {
 	require.True(t, event.Active(), "清仓没结束时记录保持不变")
 }
 
+// 恢复时要带上页面看到的全部未解除风控记录：不带或对不上都拒绝，对上了在同一事务里解除。
 func TestResumeReleasesExactlySeenRiskEvents(t *testing.T) {
 	service, tradeStore := logicalAccountServiceFixture(t)
 	acceptSessionTarget(t, tradeStore, "target-1")

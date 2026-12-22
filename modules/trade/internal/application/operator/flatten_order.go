@@ -75,7 +75,9 @@ func (s *Service) loadFlattenChildHistory(ctx context.Context, plan *flattenPlan
 	for _, current := range finished {
 		if filled, parseErr := decimalOrZero(current.FilledQuantity); parseErr == nil && filled.Cmp(shared.Zero()) <= 0 {
 			history.zeroFilled++
-		} else if current.FinishedAt > 0 && current.FinishedAt < plan.attemptStart {
+		} else if current.CreatedAt.UnixMilli() < plan.attemptStart && current.FinishedAt > 0 && current.FinishedAt < plan.attemptStart {
+			// 本轮起点之前下单并结束的成交单，两个时间都要早于起点：结束时间是交易所的成交时间，本机时钟偏快时本轮刚成交的单
+			// 也会早于起点；只看创建时间又会把上一轮遗留、本轮才成交的单算进来。两种情况下持仓还没同步就会重复下单。
 			history.earlierFilled++
 		}
 		at := current.CreatedAt

@@ -269,6 +269,36 @@ func TestFlattenRetryAfterPartialPlacesNewChild(t *testing.T) {
 	require.NotEqual(t, fixture.orders.specs[0].ClientOrderID, fixture.orders.specs[1].ClientOrderID)
 }
 
+// 本机时钟比交易所快时，本轮刚下的单成交时间会早于本轮起点：仍算本轮的单，持仓没同步时不能换号再下一笔。
+func TestFlattenChildFilledBeforeRoundStartByExchangeClockNotRepeated(t *testing.T) {
+	fixture := newOperatorFixture(t, exchange.MarketTypeSwap)
+	fixture.orders.nextID = ""
+	fixture.now = time.Now().UTC()
+	fixture.position(t, "account-a", "BTCUSDT", "2")
+	command := FlattenCommand{SpaceID: "space-1", ActionID: "flatten-1", LogicalAccountID: "logical-1", Reason: "close risk"}
+	_, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	require.NoError(t, err)
+	require.Len(t, fixture.orders.specs, 1)
+
+	ctx := context.Background()
+	orders, _, err := fixture.store.ListOrders(ctx, "space-1", store.OrderQuery{LogicalAccountID: "logical-1", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, orders, 1)
+	child := orders[0]
+	expected := child.Version
+	child.Version++
+	child.State, child.FilledQuantity = string(orderdomain.Filled), child.Quantity
+	child.FinishedAt = fixture.now.Add(-time.Second).UnixMilli() // 交易所时钟慢 1 秒
+	require.NoError(t, fixture.store.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.UpdateOrder(child, expected)
+	}))
+
+	_, err = fixture.service().FlattenLogicalAccount(ctx, command)
+
+	require.NoError(t, err)
+	require.Len(t, fixture.orders.specs, 1, "持仓还没同步，本轮成交过的单不换号再下")
+}
+
 func TestFlattenIncludesDisabledMembersAndKeepsSpotSettlementCash(t *testing.T) {
 	fixture := newOperatorFixture(t, exchange.MarketTypeSpot)
 	fixture.orders.nextID = ""
