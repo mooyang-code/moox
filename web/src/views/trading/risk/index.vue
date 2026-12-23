@@ -311,7 +311,6 @@ onBeforeUnmount(() => {
 }
 
 .defaults {
-  max-width: 900px;
   padding-top: var(--moox-space-2);
 }
 

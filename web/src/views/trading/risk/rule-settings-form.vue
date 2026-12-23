@@ -1,29 +1,30 @@
 <template>
-  <div class="rules">
+  <div class="rules" :class="{ 'rules--override': overrideScope }">
+    <div class="rule-row rule-head tx-muted">
+      <span>规则</span>
+      <span v-if="overrideScope">单独设置</span>
+      <span>开启</span>
+      <span>上限 / 阈值</span>
+      <span>触发后动作</span>
+    </div>
     <template v-for="(draft, index) in drafts" :key="draft.rule">
-      <div v-if="draft.rule === 'margin_ratio' && !hideMargin" class="group-head">
-        <strong>保证金率</strong>
-        <span class="tx-muted rule-hint">{{ marginNote || "按账户快照判断，只对实盘账户生效" }}</span>
+      <div v-if="showGroups && draft.rule === 'margin_ratio'" class="rule-group tx-muted">
+        保证金 · {{ marginNote ? "本组合不适用" : "仅实盘账户" }}
+        <InfoTip :text="marginNote || '按账户快照判断，每分钟一次'" />
       </div>
-      <div v-if="!(hideMargin && isMarginRule(draft.rule))" class="rule">
-        <div class="rule-name">
-          <strong>{{ riskRuleLabels[draft.rule] }}</strong>
-          <div class="tx-muted rule-hint">{{ hints[draft.rule] }}</div>
-        </div>
-        <a-radio-group
+      <div v-if="!(hideMargin && isMarginRule(draft.rule))" class="rule-row">
+        <span class="rule-name">{{ riskRuleLabels[draft.rule] }}<InfoTip :text="hints[draft.rule]" /></span>
+        <a-checkbox
           v-if="overrideScope"
-          :model-value="draft.follow ? 'follow' : 'own'"
-          type="button"
-          size="small"
+          :model-value="!draft.follow"
           :disabled="disabled"
-          @update:model-value="(value: string | number | boolean) => patch(index, { follow: value === 'follow' })"
-        >
-          <a-radio value="follow">跟随默认</a-radio>
-          <a-radio value="own">单独设置</a-radio>
-        </a-radio-group>
-        <div v-if="overrideScope && draft.follow" class="tx-muted follow-text">{{ followText(draft.rule) }}</div>
+          :aria-label="`${riskRuleLabels[draft.rule]}单独设置`"
+          @update:model-value="(value: unknown) => patch(index, { follow: !value })"
+        />
+        <span v-if="overrideScope && draft.follow" class="tx-muted follow-text">{{ followText(draft.rule) }}</span>
         <template v-else>
           <a-switch
+            size="small"
             :model-value="draft.enabled"
             :disabled="disabled"
             :aria-label="`开启${riskRuleLabels[draft.rule]}`"
@@ -31,7 +32,6 @@
           />
           <a-input
             :model-value="draft.limit"
-            class="limit"
             :disabled="disabled"
             :placeholder="placeholderOf(draft.rule)"
             :input-attrs="{ 'aria-label': `${riskRuleLabels[draft.rule]}${isMarginRule(draft.rule) ? '阈值' : '上限'}` }"
@@ -39,28 +39,32 @@
           >
             <template v-if="!isMarginRule(draft.rule)" #suffix>{{ isRatioRule(draft.rule) ? "%" : asset || "结算币" }}</template>
           </a-input>
-          <a-select
-            :model-value="draft.action || undefined"
-            :style="{ width: '160px' }"
-            :disabled="disabled"
-            placeholder="触发后的动作"
-            :aria-label="`${riskRuleLabels[draft.rule]}触发后的动作`"
-            @update:model-value="(value: unknown) => patch(index, { action: value as RiskAction })"
-          >
-            <a-option v-for="value in actionsFor(draft.rule)" :key="value" :value="value">{{ riskActionLabels[value] }}</a-option>
-          </a-select>
-          <a-input
-            v-if="draft.action === 'PAUSE_REDUCE'"
-            :model-value="draft.reduceRatio"
-            class="ratio"
-            :disabled="disabled"
-            placeholder="默认 10"
-            :input-attrs="{ 'aria-label': `${riskRuleLabels[draft.rule]}减仓比例` }"
-            @update:model-value="(value: string) => patch(index, { reduceRatio: value })"
-          >
-            <template #prefix>减仓</template>
-            <template #suffix>%</template>
-          </a-input>
+          <div class="rule-action">
+            <a-select
+              :model-value="draft.action || undefined"
+              :style="{ width: '136px' }"
+              :disabled="disabled"
+              placeholder="选择动作"
+              :aria-label="`${riskRuleLabels[draft.rule]}触发后的动作`"
+              @update:model-value="(value: unknown) => patch(index, { action: value as RiskAction })"
+            >
+              <a-option v-for="value in actionsFor(draft.rule)" :key="value" :value="value">{{
+                riskActionLabels[value]
+              }}</a-option>
+            </a-select>
+            <a-input
+              v-if="draft.action === 'PAUSE_REDUCE'"
+              :model-value="draft.reduceRatio"
+              class="ratio"
+              :disabled="disabled"
+              placeholder="10"
+              :input-attrs="{ 'aria-label': `${riskRuleLabels[draft.rule]}减仓比例` }"
+              @update:model-value="(value: string) => patch(index, { reduceRatio: value })"
+            >
+              <template #prefix>减仓</template>
+              <template #suffix>%</template>
+            </a-input>
+          </div>
         </template>
       </div>
     </template>
@@ -68,7 +72,9 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
 import type { RiskAction, RiskRule } from "@/api/trade";
+import InfoTip from "@/components/info-tip/index.vue";
 import {
   actionsFor,
   fmtRiskLimit,
@@ -97,6 +103,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ "update:drafts": [value: RuleDraft[]] }>();
 
+// 有保证金规则要显示时才给它们加组名
+const showGroups = computed(() => !props.hideMargin && props.drafts.some(draft => isMarginRule(draft.rule)));
+
 const hints: Record<string, string> = {
   daily_loss_ratio: "当日起点到现在亏掉的比例",
   daily_loss_amount: "当日起点到现在亏掉的金额",
@@ -108,7 +117,7 @@ const hints: Record<string, string> = {
 function placeholderOf(rule: string): string {
   if (rule === "margin_ratio") return "例如 0.5";
   if (rule === "unified_mmr") return "例如 1.5";
-  return isRatioRule(rule) ? "上限" : "金额上限";
+  return isRatioRule(rule) ? "上限" : "金额";
 }
 
 function patch(index: number, value: Partial<RuleDraft>) {
@@ -139,42 +148,54 @@ function followText(rule: string): string {
 <style scoped>
 .rules {
   display: grid;
-  gap: var(--moox-space-3);
-}
-
-.group-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
   gap: var(--moox-space-2);
-  padding-top: var(--moox-space-2);
-  border-top: 1px solid var(--color-border-1);
 }
 
-.rule {
-  display: flex;
-  flex-wrap: wrap;
+/* 每行用同一套列宽，各行才能对齐 */
+.rule-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 168px) 40px minmax(100px, 132px) minmax(0, 1fr);
+  column-gap: var(--moox-space-3);
   align-items: center;
-  gap: var(--moox-space-3);
+  min-height: 32px;
 }
 
-.rule-name {
-  width: 190px;
+.rules--override .rule-row {
+  grid-template-columns: minmax(120px, 168px) 56px 40px minmax(100px, 132px) minmax(0, 1fr);
 }
 
-.rule-hint {
+.rule-head {
+  min-height: auto;
   font-size: 12px;
 }
 
+.rule-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-top: var(--moox-space-2);
+  border-top: 1px solid var(--color-border-1);
+  font-size: 12px;
+}
+
+.rule-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .follow-text {
+  grid-column: 3 / -1;
   font-size: 13px;
 }
 
-.limit {
-  width: 180px;
+.rule-action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--moox-space-2);
 }
 
 .ratio {
-  width: 150px;
+  width: 112px;
 }
 </style>
