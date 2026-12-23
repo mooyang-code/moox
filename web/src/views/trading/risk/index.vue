@@ -1,7 +1,7 @@
 <template>
   <div class="moox-page tx-risk">
     <div class="moox-inner">
-      <PageTitleTabs :model-value="tab" :items="TABS" aria-label="风控" @change="setTab" />
+      <PageTitleTabs :model-value="tab" :items="TABS" aria-label="风控管理" @change="setTab" />
 
       <template v-if="tab === 'accounts'">
         <div class="list-toolbar">

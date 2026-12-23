@@ -810,14 +810,14 @@ func (s *Service) Resume(
 	return current, "恢复后会按最新目标重新收敛，人工清仓后的仓位可能重新开仓", err
 }
 
-// rejectTotalRestriction 在本空间该环境的全部组合还限制开仓时拒绝恢复：那要先在风控页解除，恢复单个组合不代为解除。
+// rejectTotalRestriction 在本空间该环境的全部组合还限制开仓时拒绝恢复：那要先在风控管理页解除，恢复单个组合不代为解除。
 func rejectTotalRestriction(tx *store.Tx, spaceID, environment string) error {
 	totals, err := tx.ListRiskTotalEvents(store.RiskTotalEventQuery{SpaceID: spaceID, Environment: environment, ActiveOnly: true})
 	if err != nil {
 		return err
 	}
 	if slices.ContainsFunc(totals, store.RiskTotalEventRecord.Restricting) {
-		return fmt.Errorf("%w：全部组合风控记录还没解除，请先到风控页“全部组合”解除", ErrNotReady)
+		return fmt.Errorf("%w：全部组合风控记录还没解除，请先到风控管理页“全部组合”解除", ErrNotReady)
 	}
 	return nil
 }
