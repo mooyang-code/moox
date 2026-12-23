@@ -327,7 +327,7 @@ export const transferWarning =
 export function marginBasisText(status: RiskStatus, current: string | undefined): string {
   if (status.environment === AccountEnvironment.PAPER) return "模拟盘不判断保证金率";
   if (!status.margin_applicable) return "不在保证金率风控范围内";
-  return current ? "" : "没有可用读数（没有合约持仓，或账户快照过期）";
+  return current ? "" : "暂无数据（没有合约持仓，或账户快照过期）";
 }
 
 export function isActiveEvent(event: RiskEvent): boolean {
@@ -358,7 +358,7 @@ export function primaryRestriction(events: RiskEvent[]): RiskEvent | undefined {
 export function riskEventState(event: RiskEvent): { text: string; tone: "ok" | "warn" | "bad" | "" } {
   if (!isActiveEvent(event)) return { text: riskReleaseLabels[event.release_source || ""] || "已解除", tone: "" };
   if (event.action === "ALERT") {
-    return { text: event.degraded ? "只告警，有持仓取不到价，读数可能偏大" : "只告警", tone: "warn" };
+    return { text: event.degraded ? "只告警，有持仓取不到价，算出的亏损可能偏大" : "只告警", tone: "warn" };
   }
   if (event.action === "PAUSE_REDUCE") return { text: "已限制开仓，超限时按比例减仓", tone: "bad" };
   if (event.action !== "PAUSE_FLATTEN") {

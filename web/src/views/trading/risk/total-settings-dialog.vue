@@ -21,7 +21,7 @@
       这个环境正在限制开仓：改设置不会解除限制，也不会升级已触发记录的动作；需要清仓请手动操作。
     </a-alert>
     <a-alert v-if="triggers.length" type="warning" :show-icon="false" class="block">
-      当前读数已经达到新上限，保存后下一轮检查就会触发：
+      现在就已经达到新上限，保存后下一轮检查就会触发：
       <div v-for="item in triggers" :key="item.rule">
         {{ riskRuleLabels[item.rule] }} {{ fmtRiskValue(item.rule, item.current, item.asset) }}（上限
         {{ fmtRiskLimit(item.rule, item.limit, item.asset) }}），{{ riskActionLabels[item.action] || item.action }}

@@ -218,9 +218,9 @@ function ruleOf(status: RiskStatus, rule: string): RiskRuleStatus | undefined {
 }
 function limitText(status: RiskStatus, rule: string): string {
   const setting = ruleOf(status, rule)?.setting;
-  if (!setting?.enabled) return setting?.overridden ? "单独关闭" : "未开启";
+  if (!setting?.enabled) return setting?.overridden ? "本组合已关闭" : "未开启";
   const name = isMarginRule(rule) ? "阈值" : "上限";
-  return `${name} ${fmtRiskLimit(rule, setting.limit, status.settlement_asset)}${setting.overridden ? " · 单独设置" : ""}`;
+  return `${name} ${fmtRiskLimit(rule, setting.limit, status.settlement_asset)}${setting.overridden ? " · 未用默认" : ""}`;
 }
 /** 有读数的保证金规则：普通账户和统一账户各一条。 */
 function marginReadingsOf(status: RiskStatus): RiskRuleStatus[] {

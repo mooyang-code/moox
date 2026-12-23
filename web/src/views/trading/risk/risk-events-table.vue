@@ -24,7 +24,7 @@
       <a-table-column v-if="scopes" title="范围" :width="180">
         <template #cell="{ record }">{{ scopes?.[record.event_id] }}</template>
       </a-table-column>
-      <a-table-column title="规则与读数" :width="260">
+      <a-table-column title="规则与触发值" :width="260">
         <template #cell="{ record }">
           <span class="tx-num tx-nowrap">{{ partsOf(record)[0] }}</span>
           <wbr />
