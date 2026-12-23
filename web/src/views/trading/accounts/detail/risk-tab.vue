@@ -2,7 +2,7 @@
   <div class="risk-tab">
     <SectionBlock title="当前读数" flush>
       <template #sub>
-        当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间），回撤从最高净值起算
+        当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间）；当前回撤按分钟权益点从最高净值起算，和页头按日收盘点算的不同
         <template v-if="hasInt64(status?.latest_time)">
           · 数据时间 <TimeText :value="status?.latest_time" :zone="displayZone" precision="minute" />
         </template>
@@ -32,11 +32,11 @@
       >
         <template #columns>
           <a-table-column title="规则" :width="140">
-            <template #cell="{ record }">{{ riskRuleLabels[record.name] }}</template>
+            <template #cell="{ record }">{{ riskReadingLabels[record.name] }}</template>
           </a-table-column>
           <a-table-column title="当前" :width="170">
             <template #cell="{ record }">
-              <span class="tx-num">{{ fmtRiskValue(record.name, record.current, asset) }}</span>
+              <span class="tx-num tx-nowrap">{{ fmtRiskValue(record.name, record.current, asset) }}</span>
             </template>
           </a-table-column>
           <a-table-column title="上限与动作" :width="220">
@@ -131,7 +131,7 @@ import {
   isMarginRule,
   marginBasisText,
   riskActionLabels,
-  riskRuleLabels,
+  riskReadingLabels,
   shiftDecimal
 } from "../../risk/risk-model";
 import { isStockLogical } from "../shared/markets";
@@ -167,7 +167,12 @@ async function loadStatus() {
 }
 // 触发记录也跟着刷新：停在这个页签时触发了新规则，或改设置后后端结束了旧的只告警记录，表格要能看到。
 usePolling(() => Promise.all([loadStatus(), loadEvents()]), 30_000);
-const readingRows = computed(() => (status.value?.rules || []).map(item => ({ ...item, name: item.setting.rule })));
+// 股票组合没有保证金率
+const readingRows = computed(() =>
+  (status.value?.rules || [])
+    .filter(item => !(isStockLogical(logical.value) && isMarginRule(item.setting.rule)))
+    .map(item => ({ ...item, name: item.setting.rule }))
+);
 
 // ---- 触发记录 ----
 const events = ref<RiskEvent[]>([]);

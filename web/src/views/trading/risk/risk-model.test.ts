@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AccountEnvironment, ControlMode, type RiskEvent, type RiskStatus } from "@/api/trade/types";
 import {
   draftsOf,
+  fmtRiskValue,
   immediateTriggers,
   marginBasisText,
   marginProtectionLoss,
@@ -43,6 +44,15 @@ describe("risk-model", () => {
     expect(shiftDecimal("12.5", -2)).toBe("0.125");
     expect(shiftDecimal("0.007", 2)).toBe("0.7");
     expect(shiftDecimal("100", -2)).toBe("1");
+  });
+
+  it("writes a negative daily loss as profit", () => {
+    expect(fmtRiskValue("daily_loss_ratio", "-0.004", "USDT")).toBe("盈利 0.40%");
+    expect(fmtRiskValue("daily_loss_amount", "-394.14", "USDT")).toBe("盈利 394.14 USDT");
+    expect(fmtRiskValue("daily_loss_ratio", "0.0055", "USDT")).toBe("0.55%");
+    // 舍入后为 0 时不写盈亏
+    expect(fmtRiskValue("daily_loss_ratio", "-0.000001", "USDT")).toBe("0.00%");
+    expect(fmtRiskValue("drawdown", "0.0439", "USDT")).toBe("4.39%");
   });
 
   it("round-trips rule drafts and skips follow-default rules", () => {

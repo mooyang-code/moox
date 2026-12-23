@@ -1,0 +1,16 @@
+/* 列表页工具栏：左侧计数与说明，右侧筛选和按钮。各页用 <style scoped src> 引入。 */
+.list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--moox-space-3);
+  margin: var(--moox-space-3) 0;
+}
+
+.list-count {
+  color: var(--color-text-2);
+}
+
+.spacer {
+  flex: 1;
+}

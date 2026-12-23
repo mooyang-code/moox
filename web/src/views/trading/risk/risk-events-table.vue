@@ -26,7 +26,9 @@
       </a-table-column>
       <a-table-column title="规则与读数" :width="260">
         <template #cell="{ record }">
-          <span class="tx-num">{{ riskEventSummary(record, assetOf(record)) }}</span>
+          <span class="tx-num tx-nowrap">{{ partsOf(record)[0] }}</span>
+          <wbr />
+          <span class="tx-num tx-nowrap">{{ partsOf(record)[1] }}</span>
           <div class="tx-muted sub">{{ riskActionLabels[record.action] || record.action }}</div>
         </template>
       </a-table-column>
@@ -76,7 +78,7 @@ import { tradingAccountDetailLink } from "@/router/links";
 import { msToWallClock, zoneSuffix } from "@/utils/time-zone";
 import { fmtMoney, fmtSigned } from "../accounts/shared/format";
 import StatusMark from "../accounts/shared/status-mark.vue";
-import { isActiveEvent, isMarginRule, riskActionLabels, riskEventState, riskEventSummary } from "./risk-model";
+import { isActiveEvent, isMarginRule, riskActionLabels, riskEventParts, riskEventState } from "./risk-model";
 
 const props = defineProps<{
   events: RiskEvent[];
@@ -101,8 +103,8 @@ function wallClock(value: string | undefined) {
   const ms = Number(value);
   return Number.isFinite(ms) && ms > 0 ? msToWallClock(ms, displayZone.value) : "—";
 }
-function assetOf(event: RiskEvent) {
-  return props.asset || props.assets?.[event.logical_account_id] || "";
+function partsOf(event: RiskEvent) {
+  return riskEventParts(event, props.asset || props.assets?.[event.logical_account_id] || "");
 }
 </script>
 

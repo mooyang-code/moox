@@ -7,9 +7,7 @@
         <div class="list-toolbar">
           <span class="list-count">
             共 {{ statuses.length }} 个组合<template v-if="restrictedCount">，限制开仓 {{ restrictedCount }} 个</template>
-            <InfoTip
-              text="当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间）；回撤从最高净值起算，和绩效页按日收盘点算的回撤不同。保证金率按账户快照判断，只对实盘账户生效。"
-            />
+            <InfoTip :text="readingTip" />
           </span>
           <span class="spacer" />
           <a-button :loading="statusLoading" @click="loadStatuses">
@@ -25,10 +23,10 @@
           :data="statuses"
           :loading="statusLoading && !statuses.length"
           :pagination="false"
-          :scroll="{ x: 1280 }"
+          :scroll="{ x: 1100 }"
         >
           <template #columns>
-            <a-table-column title="组合" :width="220">
+            <a-table-column title="组合" :width="180">
               <template #cell="{ record }">
                 <router-link :to="riskDetailLink(record.logical_account_id)">{{ record.name }}</router-link>
                 <div class="tx-muted sub">
@@ -37,13 +35,20 @@
                 </div>
               </template>
             </a-table-column>
-            <a-table-column v-for="rule in lossRuleNames" :key="rule" :title="riskRuleLabels[rule]" :width="180">
+            <a-table-column
+              v-for="rule in lossRuleNames"
+              :key="rule"
+              :title="riskReadingLabels[rule]"
+              :width="rule === 'daily_loss_amount' ? 180 : 140"
+            >
               <template #cell="{ record }">
-                <span class="tx-num">{{ fmtRiskValue(rule, ruleOf(record, rule)?.current, record.settlement_asset) }}</span>
+                <span class="tx-num tx-nowrap">{{
+                  fmtRiskValue(rule, ruleOf(record, rule)?.current, record.settlement_asset)
+                }}</span>
                 <div class="tx-muted tx-num sub">{{ limitText(record, rule) }}</div>
               </template>
             </a-table-column>
-            <a-table-column title="保证金率" :width="200">
+            <a-table-column v-if="!stockCurrency" title="保证金率" :width="170">
               <template #cell="{ record }">
                 <template v-if="marginReadingsOf(record).length">
                   <template v-for="item in marginReadingsOf(record)" :key="item.setting.rule">
@@ -56,7 +61,7 @@
                 <span v-else class="tx-muted sub">{{ marginBasisText(record, undefined) }}</span>
               </template>
             </a-table-column>
-            <a-table-column title="状态" :width="220">
+            <a-table-column title="状态" :width="200">
               <template #cell="{ record }">
                 <StatusMark :tone="stateOf(record).tone">{{ stateOf(record).text }}</StatusMark>
                 <div v-if="record.total_restriction" class="tx-muted sub">{{ record.total_restriction }}</div>
@@ -151,7 +156,7 @@ import {
   marginRuleNames,
   primaryRestriction,
   riskEventState,
-  riskRuleLabels
+  riskReadingLabels
 } from "./risk-model";
 
 defineOptions({ name: "trading-risk" });
@@ -172,6 +177,11 @@ const displayZone = useDisplayZone();
 const STOCK_CURRENCIES: Record<string, string> = { stockcn: "CNY", stockhk: "HKD", stockus: "USD" };
 const spaceStore = useSpaceStore();
 const stockCurrency = computed(() => STOCK_CURRENCIES[spaceStore.selectedSpaceId] ?? "");
+const readingTip = computed(
+  () =>
+    "当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间），赚钱时写作盈利。当前回撤是距最高点的回落，按分钟权益点算，和页头、绩效页按日收盘点算的回撤不同。" +
+    (stockCurrency.value ? "" : "保证金率按账户快照判断，只对实盘账户生效。")
+);
 const tab = computed<Tab>(() => TABS.find(item => item.key === route.query.tab)?.key ?? "accounts");
 function setTab(key: string) {
   void router.replace({ query: { ...route.query, tab: key === "accounts" ? undefined : key } });
@@ -290,6 +300,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style src="../accounts/shared/accounts.css"></style>
+<style scoped src="../accounts/shared/list-toolbar.css"></style>
 <style scoped>
 .sub {
   font-size: 12px;

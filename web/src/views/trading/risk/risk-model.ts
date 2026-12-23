@@ -30,6 +30,9 @@ export const riskRuleLabels: Record<string, string> = {
   unified_mmr: "统一账户维持保证金率"
 };
 
+/** 读数列的名称：回撤读数是距最高点的当前回落，规则名“最大回撤”说的是上限。 */
+export const riskReadingLabels: Record<string, string> = { ...riskRuleLabels, drawdown: "当前回撤" };
+
 export const riskActionLabels: Record<string, string> = {
   ALERT: "只告警",
   PAUSE: "暂停",
@@ -88,11 +91,15 @@ export function fmtRiskLimit(rule: string, limit: string | undefined, asset: str
   return isRatioRule(rule) ? `${shiftDecimal(limit, 2)}%` : `${fmtMoney(limit)} ${asset}`;
 }
 
-/** 当前读数：比例保留两位百分数（负数表示没有亏损），保证金读数保留四位小数。 */
+/** 当前读数：比例保留两位百分数；当日亏损为负数表示赚钱，写作“盈利”；保证金读数保留四位小数。 */
 export function fmtRiskValue(rule: string, value: string | undefined, asset: string): string {
   if (!value) return "—";
   if (isMarginRule(rule)) return String(Number(Number(value).toFixed(4)));
-  return isRatioRule(rule) ? `${(Number(value) * 100).toFixed(2)}%` : `${fmtMoney(value)} ${asset}`;
+  const number = isRatioRule(rule) ? Number(value) * 100 : Number(value);
+  const size = Math.abs(number);
+  const text = isRatioRule(rule) ? `${size.toFixed(2)}%` : `${fmtMoney(size)} ${asset}`;
+  // 舍入后为 0 时不写盈亏
+  return number < 0 && Number(size.toFixed(2)) > 0 ? `盈利 ${text}` : text;
 }
 
 export interface RuleDraft {
@@ -388,10 +395,18 @@ export function totalRiskNotes(status: TotalRiskStatus): string[] {
   return notes;
 }
 
+/** 一条记录的两段：规则与读数、括号里的上限。表格里只在两段之间换行，避免数字从中间断开。 */
+export function riskEventParts(event: RiskEvent, asset: string): [string, string] {
+  const name = isMarginRule(event.rule) ? "阈值" : "上限";
+  return [
+    `${riskRuleLabels[event.rule] || event.rule} ${fmtRiskValue(event.rule, event.observed, asset)}`,
+    `（${name} ${fmtRiskLimit(event.rule, event.limit, asset)}）`
+  ];
+}
+
 /** 一条记录的一句话：“当日亏损比例 10.00%（上限 5%）”“保证金率 0.42（阈值 0.5）”。 */
 export function riskEventSummary(event: RiskEvent, asset: string): string {
-  const name = isMarginRule(event.rule) ? "阈值" : "上限";
-  return `${riskRuleLabels[event.rule] || event.rule} ${fmtRiskValue(event.rule, event.observed, asset)}（${name} ${fmtRiskLimit(event.rule, event.limit, asset)}）`;
+  return riskEventParts(event, asset).join("");
 }
 
 /** 解除这些记录后会怎样：亏损规则从现在起重新计算；保证金率是即时读数，仍超限会很快再次触发。 */

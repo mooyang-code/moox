@@ -1,6 +1,6 @@
 <template>
   <div class="limits">
-    <div v-for="field in multipleLimitFields" :key="field.key" class="limit-row">
+    <div v-for="field in multipleFields" :key="field.key" class="limit-row">
       <div class="limit-name">
         <strong>{{ field.label }}</strong>
         <div class="tx-muted limit-hint">{{ field.hint }}</div>
@@ -66,13 +66,16 @@ const props = defineProps<{
   /** 空间默认的上限，跟随默认时显示 */
   defaults?: RiskLimits;
   asset?: string;
-  /** 股票组合只有一组每小时上限 */
+  /** 股票组合只有一组每小时上限，没有账户杠杆 */
   stockOnly?: boolean;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ "update:draft": [value: LimitDraft] }>();
 
 type CapKey = "hourly_cap_spot" | "hourly_cap_swap";
+
+// 隐藏的账户杠杆仍留在表单里，保存时原样带上
+const multipleFields = computed(() => multipleLimitFields.filter(field => !(props.stockOnly && field.key === "max_leverage")));
 
 const capMarkets = computed<{ key: CapKey; title: string; placeholder: string }[]>(() =>
   props.stockOnly

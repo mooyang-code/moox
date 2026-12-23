@@ -439,23 +439,8 @@ void load();
 </script>
 
 <style src="./shared/accounts.css"></style>
+<style scoped src="./shared/list-toolbar.css"></style>
 <style scoped>
-.list-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--moox-space-3);
-  margin: var(--moox-space-3) 0;
-}
-
-.list-count {
-  color: var(--color-text-2);
-}
-
-.spacer {
-  flex: 1;
-}
-
 .alert {
   margin-bottom: var(--moox-space-3);
 }
