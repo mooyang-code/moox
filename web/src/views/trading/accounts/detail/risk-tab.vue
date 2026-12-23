@@ -2,9 +2,11 @@
   <div class="risk-tab">
     <SectionBlock title="当前读数" flush>
       <template #sub>
-        当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间）；当前回撤按分钟权益点从最高净值起算，和页头按日收盘点算的不同
+        <InfoTip
+          text="当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间）。当前回撤按分钟权益点从最高净值起算，和页头按日收盘点算的不同。"
+        />
         <template v-if="hasInt64(status?.latest_time)">
-          · 数据时间 <TimeText :value="status?.latest_time" :zone="displayZone" precision="minute" />
+          数据时间 <TimeText :value="status?.latest_time" :zone="displayZone" precision="minute" />
         </template>
       </template>
       <template #extra><a-button size="small" :loading="statusLoading" @click="loadStatus">刷新</a-button></template>
@@ -81,15 +83,12 @@
       </a-table>
     </SectionBlock>
 
-    <SectionBlock title="风控设置">
-      <template #sub>规则和下单前上限分别选择跟随空间默认或单独设置</template>
-      <RiskSettingsPanel
-        :logical-account-id="logical.logical_account_id"
-        :asset="asset"
-        :stock-only="isStockLogical(logical)"
-        @saved="onSaved"
-      />
-    </SectionBlock>
+    <RiskSettingsPanel
+      :logical-account-id="logical.logical_account_id"
+      :asset="asset"
+      :stock-only="isStockLogical(logical)"
+      @saved="onSaved"
+    />
 
     <SectionBlock title="触发记录" flush>
       <a-alert v-if="eventsError" type="error" class="alert" :show-icon="false">{{ eventsError }}</a-alert>
@@ -123,6 +122,7 @@ import { createLatestRequestGuard } from "@/utils/latest-request";
 import { listRiskEvents, listRiskStatus, releaseRiskEvents, type RiskEvent, type RiskStatus } from "@/api/trade";
 import { fmtMoney, fmtSigned } from "../shared/format";
 import SectionBlock from "../shared/section-block.vue";
+import InfoTip from "@/components/info-tip/index.vue";
 import RiskEventsTable from "../../risk/risk-events-table.vue";
 import RiskSettingsPanel from "../../risk/risk-settings-panel.vue";
 import {

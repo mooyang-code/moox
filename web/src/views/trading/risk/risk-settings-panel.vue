@@ -5,49 +5,43 @@
       <template #action><a-button size="mini" @click="load">重试</a-button></template>
     </a-alert>
     <a-spin :loading="loading" class="panel-body">
-      <RuleSettingsForm
-        v-model:drafts="drafts"
-        :override-scope="Boolean(logicalAccountId)"
-        :defaults="defaults"
-        :asset="asset"
-        :margin-note="marginNote"
-        :hide-margin="stockOnly"
-        :disabled="saving || Boolean(loadError)"
-      />
-      <div class="limit-head">
-        <strong>下单前上限</strong>
-        <span class="tx-muted panel-note"
-          >超过权重上限时整份策略目标被拒绝（只减仓的目标照常执行）；不设置时只按硬上限（单标的 10 倍、{{
-            stockOnly ? "总敞口" : "总敞口和杠杆"
-          }}
-          20 倍）拦异常数据。</span
-        >
+      <div class="columns">
+        <SectionBlock title="触发规则" class="rules-column">
+          <template #sub><InfoTip :text="rulesTip" /></template>
+          <RuleSettingsForm
+            v-model:drafts="drafts"
+            :override-scope="Boolean(logicalAccountId)"
+            :defaults="defaults"
+            :asset="asset"
+            :margin-note="marginNote"
+            :hide-margin="stockOnly"
+            :disabled="saving || Boolean(loadError)"
+          />
+        </SectionBlock>
+        <SectionBlock title="下单前上限" class="limits-column">
+          <template #sub><InfoTip :text="limitsTip" /></template>
+          <LimitSettingsForm
+            v-model:draft="limitDraft"
+            :override-scope="Boolean(logicalAccountId)"
+            :defaults="defaultLimits"
+            :asset="asset"
+            :stock-only="stockOnly"
+            :disabled="saving || Boolean(loadError)"
+          />
+        </SectionBlock>
       </div>
-      <LimitSettingsForm
-        v-model:draft="limitDraft"
-        :override-scope="Boolean(logicalAccountId)"
-        :defaults="defaultLimits"
-        :asset="asset"
-        :stock-only="stockOnly"
-        :disabled="saving || Boolean(loadError)"
-      />
     </a-spin>
     <a-alert v-if="warnTransfer" type="warning" :show-icon="false">{{ transferWarning }}</a-alert>
     <a-alert v-if="hasRestricted" type="info" :show-icon="false">
       {{
         logicalAccountId ? "这个组合" : "有组合"
-      }}正在限制开仓：改设置不会解除限制，已触发的记录也不会换成更重的动作（解除后再次触发时按新设置执行）；需要清仓请自行操作。
+      }}正在限制开仓：改设置不会解除限制，也不会升级已触发记录的动作；需要清仓请手动操作。
     </a-alert>
     <div class="panel-actions">
       <a-button type="primary" :loading="saving" :disabled="loading || Boolean(loadError)" @click="save">保存</a-button>
-      <span class="tx-muted panel-note">
-        {{
-          logicalAccountId
-            ? "单独设置按规则整条覆盖空间默认，下单前上限按项覆盖。"
-            : "对本空间所有没单独设置的组合生效（模拟盘、测试网、实盘相同）。"
-        }}
-        亏损规则连续两个权益点超过上限才触发，最坏约 3 分钟后动作{{ stockOnly ? "。" : "；保证金率每分钟判断一次。" }}
-      </span>
+      <span class="tx-muted panel-note">{{
+        logicalAccountId ? "没勾选、留空的项跟随空间默认" : "对本空间没单独设置的组合生效（含实盘）"
+      }}</span>
     </div>
 
     <a-modal
@@ -86,7 +80,9 @@ import {
   type RiskRule,
   type RiskStatus
 } from "@/api/trade";
+import InfoTip from "@/components/info-tip/index.vue";
 import { createLatestRequestGuard } from "@/utils/latest-request";
+import SectionBlock from "../accounts/shared/section-block.vue";
 import LimitSettingsForm from "./limit-settings-form.vue";
 import { limitDraftOf, limitsOfDraft, type LimitDraft } from "./limit-model";
 import RuleSettingsForm from "./rule-settings-form.vue";
@@ -175,6 +171,17 @@ watch(
 
 const hasRestricted = computed(() => statuses.value.some(status => status.restricted));
 
+const rulesTip = computed(
+  () => "亏损规则连续两个权益点超过上限才触发，最坏约 3 分钟后动作。" + (props.stockOnly ? "" : "保证金率每分钟判断一次。")
+);
+const limitsTip = computed(
+  () =>
+    "超过权重上限时整份策略目标被拒绝（只减仓的目标照常执行）。不设置时只按硬上限拦异常数据：单标的 10 倍、" +
+    (props.stockOnly ? "总敞口" : "总敞口和杠杆") +
+    " 20 倍。" +
+    (props.logicalAccountId ? "单独设置的上限按项覆盖空间默认。" : "")
+);
+
 const marginNote = computed(() => {
   if (!props.logicalAccountId) return "";
   const status = statuses.value[0];
@@ -253,14 +260,21 @@ defineExpose({ reload: load });
   display: block;
 }
 
-.limit-head {
+.columns {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--moox-space-2);
-  margin: var(--moox-space-4) 0 var(--moox-space-3);
-  padding-top: var(--moox-space-3);
-  border-top: 1px solid var(--color-border-1);
+  align-items: flex-start;
+  gap: var(--moox-space-3);
+}
+
+.rules-column {
+  flex: 3 1 660px;
+  min-width: 0;
+}
+
+.limits-column {
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .panel-actions {

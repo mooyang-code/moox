@@ -77,10 +77,10 @@ export function limitsOfDraft(draft: LimitDraft, stockOnly = false): { limits: R
   return { limits };
 }
 
-/** 跟随默认时显示的默认值。 */
+/** 跟随默认时显示的默认值；作为倍数输入框的占位符，单位由输入框后缀给出。 */
 export function describeMultiple(limits: RiskLimits | undefined, key: MultipleLimitKey): string {
   const value = limits?.[key];
-  return value ? `默认 ${value} 倍` : "默认不限";
+  return value ? `默认 ${value}` : "默认不限";
 }
 
 export function describeCaps(caps?: Record<string, string>): string {
