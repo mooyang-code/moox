@@ -316,7 +316,7 @@ export function needsTransferWarning(
 export const transferWarning =
   "在交易所直接充值、提现不会自动记录，提现会被算成亏损。出入金前先把动作改为只告警，到账后按实际时间补录，10 分钟后再改回。";
 
-/** 保证金规则在组合风控页“计算依据”里的说明；有读数时返回空串，由页面显示快照时间。 */
+/** 保证金读数的说明（风控管理页与组合详情风控页签）；有读数时返回空串，由页面显示快照时间。 */
 export function marginBasisText(status: RiskStatus, current: string | undefined): string {
   if (status.environment === AccountEnvironment.PAPER) return "模拟盘不判断保证金率";
   if (!status.margin_applicable) return "不在保证金率风控范围内";
