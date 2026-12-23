@@ -83,10 +83,10 @@ describe("风控设置面板保存", () => {
     });
   });
 
-  it("组合单独设置：勾选“单独设置”的规则写进组合，关闭状态表示对这个组合关掉", async () => {
+  it("组合单独设置：勾选“不用默认”的规则写进组合，关闭状态表示对这个组合关掉", async () => {
     const wrapper = mount(RiskSettingsPanel, { props: { logicalAccountId: "la1" }, global: { plugins: [ArcoVue] } });
     await flushPromises();
-    await wrapper.find('[aria-label="当日亏损比例单独设置"] input').setValue(true);
+    await wrapper.find('[aria-label="当日亏损比例不用默认"] input').setValue(true);
     await wrapper
       .findAll("button")
       .find(button => button.text() === "保存")!
@@ -97,6 +97,25 @@ describe("风控设置面板保存", () => {
         rules: [
           { rule: "daily_loss_ratio", enabled: false },
           { rule: "drawdown", enabled: true, limit: "0.2", action: "PAUSE" }
+        ]
+      })
+    );
+  });
+
+  it("组合单独设置：勾选时带出空间默认的值，直接保存不会关掉保证金保护", async () => {
+    const wrapper = mount(RiskSettingsPanel, { props: { logicalAccountId: "la1" }, global: { plugins: [ArcoVue] } });
+    await flushPromises();
+    await wrapper.find('[aria-label="保证金率不用默认"] input').setValue(true);
+    await wrapper
+      .findAll("button")
+      .find(button => button.text() === "保存")!
+      .trigger("click");
+    await flushPromises();
+    expect(mocks.updateRiskSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rules: [
+          { rule: "drawdown", enabled: true, limit: "0.2", action: "PAUSE" },
+          { rule: "margin_ratio", enabled: true, limit: "0.5", action: "PAUSE_REDUCE", reduce_ratio: "0.1" }
         ]
       })
     );

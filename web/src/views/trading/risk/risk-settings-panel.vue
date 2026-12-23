@@ -172,10 +172,7 @@ watch(
 const hasRestricted = computed(() => statuses.value.some(status => status.restricted));
 
 const rulesTip = computed(
-  () =>
-    "亏损规则连续两个权益点超过上限才触发，最坏约 3 分钟后动作。" +
-    (props.stockOnly ? "" : "保证金率每分钟判断一次。") +
-    (props.logicalAccountId ? "单独设置的规则整条覆盖空间默认。" : "")
+  () => "亏损规则连续两个权益点超过上限才触发，最坏约 3 分钟后动作。" + (props.stockOnly ? "" : "保证金率每分钟判断一次。")
 );
 const limitsTip = computed(
   () =>

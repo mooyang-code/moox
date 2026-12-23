@@ -129,6 +129,13 @@ export function draftsOf(rules: readonly RiskRule[] | undefined): RuleDraft[] {
   });
 }
 
+/** 组合改为不用默认：还没填过的规则先带出空间默认的值，避免一勾选就变成关闭。 */
+export function ownDraft(draft: RuleDraft, defaults: readonly RiskRule[] | undefined): RuleDraft {
+  const blank = !draft.enabled && !draft.limit.trim() && !draft.action;
+  const base = blank ? draftsOf(defaults).find(item => item.rule === draft.rule) : undefined;
+  return { ...(base ?? draft), follow: false };
+}
+
 /** 全部组合的表单：两条当日亏损规则。 */
 export function totalDraftsOf(rules: readonly RiskRule[] | undefined): RuleDraft[] {
   return draftsOf(rules).filter(draft => totalRuleNames.includes(draft.rule));

@@ -2,7 +2,9 @@
   <div class="rules" :class="{ 'rules--override': overrideScope }">
     <div class="rule-row rule-head tx-muted">
       <span>规则</span>
-      <span v-if="overrideScope">单独设置</span>
+      <span v-if="overrideScope" class="own-head"
+        >不用默认<InfoTip text="勾上后，这条规则只按本组合的设置执行，不再跟随空间默认；勾上但不开启，表示本组合不用这条规则。"
+      /></span>
       <span>开启</span>
       <span>上限 / 阈值</span>
       <span>触发后动作</span>
@@ -18,8 +20,8 @@
           v-if="overrideScope"
           :model-value="!draft.follow"
           :disabled="disabled"
-          :aria-label="`${riskRuleLabels[draft.rule]}单独设置`"
-          @update:model-value="(value: unknown) => patch(index, { follow: !value })"
+          :aria-label="`${riskRuleLabels[draft.rule]}不用默认`"
+          @update:model-value="(value: unknown) => setOwn(index, Boolean(value))"
         />
         <span v-if="overrideScope && draft.follow" class="tx-muted follow-text">{{ followText(draft.rule) }}</span>
         <template v-else>
@@ -80,6 +82,7 @@ import {
   fmtRiskLimit,
   isMarginRule,
   isRatioRule,
+  ownDraft,
   riskActionLabels,
   riskRuleLabels,
   shiftDecimal,
@@ -127,6 +130,10 @@ function patch(index: number, value: Partial<RuleDraft>) {
   );
 }
 
+function setOwn(index: number, own: boolean) {
+  patch(index, own ? ownDraft(props.drafts[index], props.defaults) : { follow: true });
+}
+
 function toggle(index: number, enabled: boolean) {
   emit(
     "update:drafts",
@@ -161,7 +168,7 @@ function followText(rule: string): string {
 }
 
 .rules--override .rule-row {
-  grid-template-columns: minmax(120px, 168px) 56px 40px minmax(100px, 132px) minmax(0, 1fr);
+  grid-template-columns: minmax(120px, 168px) 72px 40px minmax(100px, 132px) minmax(0, 1fr);
 }
 
 .rule-head {
@@ -182,6 +189,12 @@ function followText(rule: string): string {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+
+.own-head {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
 }
 
 .follow-text {
