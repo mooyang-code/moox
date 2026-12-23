@@ -129,7 +129,7 @@ func (s *Service) totalEventText(ctx context.Context, logicals []store.LogicalAc
 	switch {
 	case event.Action == string(risksettings.ActionAlert):
 		if event.Degraded {
-			return "只告警，有持仓取不到价，读数可能偏大", nil
+			return "只告警，有持仓取不到价，算出的亏损可能偏大", nil
 		}
 		return "只告警", nil
 	case event.Action != string(risksettings.ActionPauseFlatten):
@@ -159,7 +159,7 @@ func (s *Service) eventStatus(ctx context.Context, event store.RiskEventRecord) 
 	switch {
 	case event.Action == string(risksettings.ActionAlert):
 		if event.Degraded {
-			return "只告警，有持仓取不到价，读数可能偏大", nil
+			return "只告警，有持仓取不到价，算出的亏损可能偏大", nil
 		}
 		return "只告警", nil
 	case event.Action == string(risksettings.ActionPauseReduce):

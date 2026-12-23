@@ -1,6 +1,6 @@
 <template>
   <div class="risk-tab">
-    <SectionBlock title="当前读数" flush>
+    <SectionBlock title="当前风险" flush>
       <template #sub>
         <InfoTip
           text="当日亏损按当日零点起算（股票空间用市场时区，其余用北京时间）。当前回撤按分钟权益点从最高净值起算，和页头按日收盘点算的不同。"
@@ -21,7 +21,7 @@
         >{{ status.data_error }}，暂不判断亏损。</a-alert
       >
       <a-alert v-if="status?.degraded" type="warning" class="alert" :show-icon="false">
-        最新权益点里有持仓取不到价，读数可能偏大。如果今天零点时还取得到价，触发时只暂停、不自动清仓；长期取不到价的仍按设置清仓。
+        最新权益点里有持仓取不到价，算出的亏损可能偏大。如果今天零点时还取得到价，触发时只暂停、不自动清仓；长期取不到价的仍按设置清仓。
       </a-alert>
       <a-table
         :bordered="false"
@@ -36,7 +36,7 @@
           <a-table-column title="规则" :width="140">
             <template #cell="{ record }">{{ riskReadingLabels[record.name] }}</template>
           </a-table-column>
-          <a-table-column title="当前" :width="170">
+          <a-table-column title="当前值" :width="170">
             <template #cell="{ record }">
               <span class="tx-num tx-nowrap">{{ fmtRiskValue(record.name, record.current, asset) }}</span>
             </template>
@@ -48,10 +48,10 @@
                 <div class="tx-muted sub">
                   {{ riskActionLabels[record.setting.action || ""]
                   }}{{ record.setting.reduce_ratio ? ` ${shiftDecimal(record.setting.reduce_ratio, 2)}%` : ""
-                  }}{{ record.setting.overridden ? " · 单独设置" : "" }}
+                  }}{{ record.setting.overridden ? " · 未用默认" : "" }}
                 </div>
               </template>
-              <span v-else class="tx-muted">{{ record.setting.overridden ? "单独关闭" : "未开启" }}</span>
+              <span v-else class="tx-muted">{{ record.setting.overridden ? "本组合已关闭" : "未开启" }}</span>
             </template>
           </a-table-column>
           <a-table-column title="计算依据">
@@ -61,7 +61,7 @@
                   marginBasisText(status, record.current)
                 }}</span>
                 <div v-else class="tx-muted sub">
-                  账户快照读数最低的账户（<TimeText :value="record.point_time" :zone="displayZone" precision="minute" />）
+                  取各账户里最低的一个（<TimeText :value="record.point_time" :zone="displayZone" precision="minute" />）
                 </div>
               </template>
               <template v-else-if="record.current">
@@ -76,7 +76,7 @@
                   净流入 {{ fmtSigned(record.net_cashflow) }} · 当前权益 {{ fmtMoney(record.equity) }}
                 </div>
               </template>
-              <span v-else class="tx-muted">还没有能算读数的权益点</span>
+              <span v-else class="tx-muted">权益数据还不够，暂时算不出</span>
             </template>
           </a-table-column>
         </template>
@@ -146,7 +146,7 @@ const displayZone = useDisplayZone();
 const asset = computed(() => logical.value.settlement_asset);
 const logicalId = computed(() => logical.value.logical_account_id);
 
-// ---- 当前读数 ----
+// ---- 当前风险 ----
 const status = ref<RiskStatus | null>(null);
 const statusLoading = ref(false);
 const statusError = ref("");
@@ -160,7 +160,7 @@ async function loadStatus() {
     status.value = rsp.statuses?.[0] ?? null;
     statusError.value = "";
   } catch (cause) {
-    if (request.isLatest()) statusError.value = cause instanceof Error ? cause.message : "风控读数读取失败";
+    if (request.isLatest()) statusError.value = cause instanceof Error ? cause.message : "当前风险读取失败";
   } finally {
     if (request.isLatest()) statusLoading.value = false;
   }

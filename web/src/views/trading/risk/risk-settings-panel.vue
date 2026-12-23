@@ -40,7 +40,7 @@
     <div class="panel-actions">
       <a-button type="primary" :loading="saving" :disabled="loading || Boolean(loadError)" @click="save">保存</a-button>
       <span class="tx-muted panel-note">{{
-        logicalAccountId ? "没勾选、留空的项跟随空间默认" : "对本空间没单独设置的组合生效（含实盘）"
+        logicalAccountId ? "没勾选、留空的项跟随空间默认" : "对本空间使用默认的组合生效（含实盘）"
       }}</span>
     </div>
 
@@ -52,7 +52,7 @@
       :on-before-ok="confirmSave"
     >
       <template v-if="pending.triggers.length">
-        <p class="dialog-text">下面这些组合当前读数已经达到新上限，保存后下一轮检查就会触发：</p>
+        <p class="dialog-text">下面这些组合现在就已经达到新上限，保存后下一轮检查就会触发：</p>
         <ul class="trigger-list">
           <li v-for="item in pending.triggers" :key="`${item.name}-${item.rule}`">
             {{ item.name }}：{{ riskRuleLabels[item.rule] }} {{ fmtRiskValue(item.rule, item.current, item.asset) }}（{{
@@ -179,7 +179,7 @@ const limitsTip = computed(
     "超过权重上限时整份策略目标被拒绝（只减仓的目标照常执行）。不设置时只按硬上限拦异常数据：单标的 10 倍、" +
     (props.stockOnly ? "总敞口" : "总敞口和杠杆") +
     " 20 倍。" +
-    (props.logicalAccountId ? "单独设置的上限按项覆盖空间默认。" : "")
+    (props.logicalAccountId ? "组合自己填的上限按项覆盖空间默认。" : "")
 );
 
 const marginNote = computed(() => {
