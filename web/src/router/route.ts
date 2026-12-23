@@ -162,7 +162,7 @@ export const layoutRoutes = [
         path: "/trading/risk",
         name: "trading-risk",
         component: () => import("@/views/trading/risk/index.vue"),
-        meta: { title: "风控", scope: "space" as RouteScope }
+        meta: { title: "风控管理", scope: "space" as RouteScope }
       },
       // 下架名单是全局的，不分环境和空间，单独一个菜单。
       {

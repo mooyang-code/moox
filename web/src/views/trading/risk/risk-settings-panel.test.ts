@@ -69,6 +69,20 @@ describe("风控设置面板保存", () => {
     });
   });
 
+  it("股票空间：不显示保证金规则和账户杠杆，保存时原样带上", async () => {
+    mocks.getRiskSettings.mockResolvedValue({ settings: { effective, default_limits: { max_leverage: "2" } } });
+    const wrapper = await save({ stockOnly: true });
+    expect(wrapper.text()).not.toContain("保证金");
+    expect(wrapper.text()).not.toContain("账户杠杆");
+    expect(mocks.updateRiskSettings).toHaveBeenCalledWith({
+      rules: expect.arrayContaining([
+        { rule: "margin_ratio", enabled: true, limit: "0.5", action: "PAUSE_REDUCE", reduce_ratio: "0.1" },
+        { rule: "unified_mmr", enabled: true, limit: "1.5", action: "PAUSE_REDUCE", reduce_ratio: "0.1" }
+      ]),
+      limits: { max_leverage: "2" }
+    });
+  });
+
   it("组合单独设置：只带组合写了的规则和上限", async () => {
     await save({ logicalAccountId: "la1" });
     expect(mocks.getRiskSettings).toHaveBeenCalledWith("la1");

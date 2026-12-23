@@ -1,11 +1,11 @@
 <template>
   <div class="rules">
     <template v-for="(draft, index) in drafts" :key="draft.rule">
-      <div v-if="draft.rule === 'margin_ratio'" class="group-head">
+      <div v-if="draft.rule === 'margin_ratio' && !hideMargin" class="group-head">
         <strong>保证金率</strong>
         <span class="tx-muted rule-hint">{{ marginNote || "按账户快照判断，只对实盘账户生效" }}</span>
       </div>
-      <div class="rule">
+      <div v-if="!(hideMargin && isMarginRule(draft.rule))" class="rule">
         <div class="rule-name">
           <strong>{{ riskRuleLabels[draft.rule] }}</strong>
           <div class="tx-muted rule-hint">{{ hints[draft.rule] }}</div>
@@ -92,6 +92,8 @@ const props = defineProps<{
   disabled?: boolean;
   /** 保证金规则这一组的说明（比如这个组合不在范围内） */
   marginNote?: string;
+  /** 股票空间不显示保证金规则；表单里的值保留，保存时原样带上 */
+  hideMargin?: boolean;
 }>();
 const emit = defineEmits<{ "update:drafts": [value: RuleDraft[]] }>();
 

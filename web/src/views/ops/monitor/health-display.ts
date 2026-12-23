@@ -173,7 +173,7 @@ export function alertLink(object?: HealthObject): AlertLink {
       // 下架处理的两种关注项去下架名单页（上段是下架处理记录）
       if (object.component_id === "trade" && object.attention_kind?.startsWith("delist_"))
         return { href: hashHref(tradingBlockedPath()), label: "查看下架处理" };
-      // 风控的两种关注项去风控页
+      // 风控的两种关注项去风控管理页
       if (object.component_id === "trade" && object.attention_kind?.startsWith("risk_"))
         return { href: hashHref(tradingRiskPath()), label: "查看风控" };
       if (object.component_id === "trade") return { href: hashHref(tradingAccountsPath("live")), label: "查看交易账户" };

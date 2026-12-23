@@ -161,7 +161,7 @@
           <a-alert v-if="totalRestricted" type="error" class="banner" :show-icon="false">
             <template #title>全部组合风控限制开仓</template>
             {{ logical.risk_restricted_reason }}。解除前只能平仓，请到
-            <router-link :to="{ path: '/trading/risk', query: { tab: 'total' } }">风控页“全部组合”</router-link>
+            <router-link :to="{ path: '/trading/risk', query: { tab: 'total' } }">风控管理页“全部组合”</router-link>
             查看并解除。
           </a-alert>
           <a-alert v-if="alertOnlyEvents.length" type="warning" class="banner" :show-icon="false">
@@ -491,7 +491,7 @@ const restrictingEvents = computed(() => riskEvents.value.filter(isRestricting))
 const totalRestricted = computed(() => Boolean(logical.value?.risk_restricted_reason?.includes("全部组合")));
 // 不能恢复自动执行的原因：全部组合记录未解除时后端会拒绝，其次是账户未就绪
 const resumeBlockedReason = computed(() => {
-  if (totalRestricted.value) return "全部组合风控限制开仓，先到风控页“全部组合”解除";
+  if (totalRestricted.value) return "全部组合风控限制开仓，先到风控管理页“全部组合”解除";
   if (logical.value && !logical.value.ready) return logical.value.readiness_reasons?.join("；") || "账户未就绪";
   return "";
 });

@@ -21,7 +21,7 @@
       :data="statuses"
       :loading="statusLoading && !statuses.length"
       :pagination="false"
-      :scroll="{ x: 1180 }"
+      :scroll="{ x: 1100 }"
     >
       <template #columns>
         <a-table-column title="环境" :width="120">
@@ -30,9 +30,14 @@
             <div class="tx-muted sub">计入 {{ record.account_count || 0 }} 个组合</div>
           </template>
         </a-table-column>
-        <a-table-column v-for="rule in totalRuleNames" :key="rule" :title="riskRuleLabels[rule]" :width="180">
+        <a-table-column
+          v-for="rule in totalRuleNames"
+          :key="rule"
+          :title="riskRuleLabels[rule]"
+          :width="rule === 'daily_loss_amount' ? 180 : 140"
+        >
           <template #cell="{ record }">
-            <span class="tx-num">{{ fmtRiskValue(rule, ruleOf(record, rule)?.current, record.currency || "") }}</span>
+            <span class="tx-num tx-nowrap">{{ fmtRiskValue(rule, ruleOf(record, rule)?.current, record.currency || "") }}</span>
             <div class="tx-muted tx-num sub">{{ limitText(record, rule) }}</div>
           </template>
         </a-table-column>
@@ -50,14 +55,14 @@
             <div v-for="text in totalRiskNotes(record)" :key="text" class="tx-muted sub">{{ text }}</div>
           </template>
         </a-table-column>
-        <a-table-column title="数据时间" :width="140">
+        <a-table-column title="数据时间" :width="150">
           <template #cell="{ record }">
             <span class="tx-muted tx-nowrap"
               ><TimeText :value="record.latest_time" :zone="displayZone" precision="minute"
             /></span>
           </template>
         </a-table-column>
-        <a-table-column title="操作" :width="140" align="right">
+        <a-table-column title="操作" :width="130" align="right">
           <template #cell="{ record }">
             <a-button size="mini" type="text" @click="openSettings(record)">设置</a-button>
             <a-tooltip v-if="restrictingOf(record).length" :content="releaseBlocked(record)" :disabled="!releaseBlocked(record)">
@@ -301,6 +306,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style src="../accounts/shared/accounts.css"></style>
+<style scoped src="../accounts/shared/list-toolbar.css"></style>
 <style scoped>
 .sub {
   font-size: 12px;

@@ -198,23 +198,8 @@ usePolling(load, 30_000, hasActive);
 </script>
 
 <style src="../accounts/shared/accounts.css"></style>
+<style scoped src="../accounts/shared/list-toolbar.css"></style>
 <style scoped>
-.list-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--moox-space-3);
-  margin: var(--moox-space-3) 0;
-}
-
-.list-count {
-  color: var(--color-text-2);
-}
-
-.spacer {
-  flex: 1;
-}
-
 :deep(.delist-row) {
   cursor: pointer;
 }

@@ -11,13 +11,16 @@
         :defaults="defaults"
         :asset="asset"
         :margin-note="marginNote"
+        :hide-margin="stockOnly"
         :disabled="saving || Boolean(loadError)"
       />
       <div class="limit-head">
         <strong>下单前上限</strong>
         <span class="tx-muted panel-note"
-          >超过权重上限时整份策略目标被拒绝（只减仓的目标照常执行）；不设置时只按硬上限（单标的 10 倍、总敞口和杠杆 20
-          倍）拦异常数据。</span
+          >超过权重上限时整份策略目标被拒绝（只减仓的目标照常执行）；不设置时只按硬上限（单标的 10 倍、{{
+            stockOnly ? "总敞口" : "总敞口和杠杆"
+          }}
+          20 倍）拦异常数据。</span
         >
       </div>
       <LimitSettingsForm
@@ -43,7 +46,7 @@
             ? "单独设置按规则整条覆盖空间默认，下单前上限按项覆盖。"
             : "对本空间所有没单独设置的组合生效（模拟盘、测试网、实盘相同）。"
         }}
-        亏损规则连续两个权益点超过上限才触发，最坏约 3 分钟后动作；保证金率每分钟判断一次。
+        亏损规则连续两个权益点超过上限才触发，最坏约 3 分钟后动作{{ stockOnly ? "。" : "；保证金率每分钟判断一次。" }}
       </span>
     </div>
 
@@ -107,7 +110,7 @@ const props = defineProps<{
   /** 组合单独设置时给组合编号；空间默认不给 */
   logicalAccountId?: string;
   asset?: string;
-  /** 股票组合只有一组每小时上限 */
+  /** 股票组合只有一组每小时上限，不显示保证金规则和账户杠杆 */
   stockOnly?: boolean;
 }>();
 const emit = defineEmits<{ saved: [] }>();
