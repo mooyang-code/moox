@@ -20,7 +20,7 @@ type Scheduler struct {
 	plans    map[string]*marketfetch.Plan
 }
 
-// NewScheduler 构造空间 spaceID 的定时拉取（每个空间一个，计划由该空间的 Agent 下发）；执行占用本地执行端的并发名额。
+// NewScheduler 构造空间 spaceID 的定时拉取（每个空间一个，计划由该空间的 Agent 下发）。
 func NewScheduler(executor *Executor, spaceID string) *Scheduler {
 	return &Scheduler{executor: executor, spaceID: normalizeSpace(spaceID), plans: map[string]*marketfetch.Plan{}}
 }

@@ -102,7 +102,7 @@ func buildCompletion(req Request, results []domain.ItemResult, completed time.Ti
 	default:
 		payload.Status = "failed"
 	}
-	payload.ErrorSummary = truncateString(firstError, 256)
+	payload.ErrorSummary = domain.TruncateText(firstError, 256)
 	return payload
 }
 
@@ -164,15 +164,7 @@ func truncateError(err error) string {
 	if err == nil {
 		return ""
 	}
-	return truncateString(err.Error(), 256)
-}
-
-func truncateString(value string, limit int) string {
-	value = strings.TrimSpace(value)
-	if len(value) <= limit {
-		return value
-	}
-	return value[:limit]
+	return domain.TruncateText(err.Error(), 256)
 }
 
 // InvocationResult 是同步调用一次执行端（云函数或本地执行端）的结果。

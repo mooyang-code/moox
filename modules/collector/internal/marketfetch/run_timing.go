@@ -206,7 +206,7 @@ func (p *KlinePipeline) reportSlowItems(req Request, items []itemTiming, closeAt
 		}
 		// 逐次请求的结果：失败的那一次停在哪个阶段、为什么失败、复用连接是否已空闲很久。
 		if trace := httpclient.AttemptsText(item.HTTP.Attempts); trace != "" {
-			fields["attempt_trace"] = truncateString(trace, runTraceLimit)
+			fields["attempt_trace"] = domain.TruncateText(trace, runTraceLimit)
 		}
 		if !closeAt.IsZero() {
 			fields["since_close_start_ms"] = strconv.FormatInt(item.StartedAt.Sub(closeAt).Milliseconds(), 10)
@@ -229,7 +229,7 @@ func (p *KlinePipeline) reportCommit(req Request, rows int, datasets int, commit
 	}
 	level, message := "info", fmt.Sprintf("写入 %d 行（%d 个数据集），用时 %dms", rows, datasets, commit.Milliseconds())
 	if writeErr != nil {
-		fields["error"] = truncateString(writeErr.Error(), runErrorLimit)
+		fields["error"] = domain.TruncateText(writeErr.Error(), runErrorLimit)
 		level, message = "warn", message+"，出错："+fields["error"]
 	}
 	p.Reporter.Report(p.runRecord(level, runLogTypeCommit, message, req, fields))

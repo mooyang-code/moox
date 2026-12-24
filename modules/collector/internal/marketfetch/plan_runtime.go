@@ -218,10 +218,7 @@ func summarizeBatchFailures(data any) string {
 		if item.Outcome == string(domain.ItemOutcomeSuccess) {
 			continue
 		}
-		summary := item.ErrorSummary
-		if len(summary) > 120 {
-			summary = summary[:120]
-		}
+		summary := domain.TruncateText(item.ErrorSummary, 120)
 		counts[item.Outcome+"/"+item.ErrorType+": "+summary]++
 	}
 	if len(counts) == 0 {

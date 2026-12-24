@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -394,11 +393,7 @@ func (r *JobRunner) reportStuck() {
 }
 
 func trimError(err error) string {
-	text := strings.TrimSpace(err.Error())
-	if len(text) > 500 {
-		return text[:500]
-	}
-	return text
+	return domain.TruncateText(err.Error(), 500)
 }
 
 // SubmitJobRequest 是提交历史合成作业的参数。

@@ -140,10 +140,12 @@ func RouteAutoSize(marketID string, sizing FleetSizing) func(sample TaskGroup, s
 		if len(sources) == 0 {
 			return 0
 		}
-		if sizing.Workers == 0 {
-			sizing.Workers = routeWorkers(sources)
+		// 用副本：不同频率的主源不同，不能让第一个频率算出的并发数留给后面的频率。
+		current := sizing
+		if current.Workers == 0 {
+			current.Workers = routeWorkers(sources)
 		}
-		return sizing.SymbolsPerFunction(sources, subjects)
+		return current.SymbolsPerFunction(sources, subjects)
 	}
 }
 

@@ -79,10 +79,10 @@ func TestParseSecurityBarsRestoresDifferentialPrices(t *testing.T) {
 		dateBytes := make([]byte, 4)
 		binary.LittleEndian.PutUint32(dateBytes, date)
 		body = append(body, dateBytes...)
-		body = append(body, EncodePrice(open)...)
-		body = append(body, EncodePrice(close)...)
-		body = append(body, EncodePrice(high)...)
-		body = append(body, EncodePrice(low)...)
+		body = append(body, encodePrice(open)...)
+		body = append(body, encodePrice(close)...)
+		body = append(body, encodePrice(high)...)
+		body = append(body, encodePrice(low)...)
 		body = append(body, 0, 0, 0, 0, 0, 0, 0, 0)
 	}
 	appendBar(20250102, 10000, 100, 200, -50)
@@ -138,4 +138,30 @@ func TestParseExtendedBarsKeepsUnconfirmedFieldsSeparate(t *testing.T) {
 	if len(bars) != 1 || bars[0].Position != 7 || bars[0].Trade != 8 || bars[0].Amount != 0 || bars[0].Settlement != 10.25 {
 		t.Fatalf("unexpected extended bar: %+v", bars)
 	}
+}
+
+func encodePrice(value int64) []byte {
+	negative := value < 0
+	if negative {
+		value = -value
+	}
+	n := uint64(value)
+	first := byte(n & 0x3f)
+	n >>= 6
+	if negative {
+		first |= 0x40
+	}
+	result := []byte{first}
+	if n != 0 {
+		result[0] |= 0x80
+	}
+	for n != 0 {
+		part := byte(n & 0x7f)
+		n >>= 7
+		if n != 0 {
+			part |= 0x80
+		}
+		result = append(result, part)
+	}
+	return result
 }

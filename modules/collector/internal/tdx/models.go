@@ -55,16 +55,6 @@ type Bar struct {
 	Raw        []byte
 }
 
-type Security struct {
-	Market       Market
-	Code         string
-	Name         string
-	VolumeUnit   uint16
-	DecimalPoint uint8
-	PreClose     float64
-	Raw          []byte
-}
-
 type ExtendedMarket struct {
 	Market    uint8
 	Category  uint8

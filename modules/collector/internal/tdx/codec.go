@@ -40,32 +40,6 @@ func decodePrice(data []byte, offset *int) (int64, error) {
 	return result, nil
 }
 
-func EncodePrice(value int64) []byte {
-	negative := value < 0
-	if negative {
-		value = -value
-	}
-	n := uint64(value)
-	first := byte(n & 0x3f)
-	n >>= 6
-	if negative {
-		first |= 0x40
-	}
-	result := []byte{first}
-	if n != 0 {
-		result[0] |= 0x80
-	}
-	for n != 0 {
-		part := byte(n & 0x7f)
-		n >>= 7
-		if n != 0 {
-			part |= 0x80
-		}
-		result = append(result, part)
-	}
-	return result
-}
-
 func DecodeVolume(data []byte, offset *int) (float64, error) {
 	if offset == nil || *offset < 0 || *offset+4 > len(data) {
 		return 0, fmt.Errorf("tdx: volume is truncated")

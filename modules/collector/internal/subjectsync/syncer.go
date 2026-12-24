@@ -96,7 +96,11 @@ func (s *Syncer) RunDueAttributes(ctx context.Context) error {
 }
 
 // RunDueAttributesAt 以调用方固定的触发时间运行到期的属性任务（定时回调里与交易状态检测共用同一个触发时间）。
+// 没有到期的任务时不拿锁：标签同步可能要几分钟，等在锁上会让这个回调里的交易状态检测漏掉后面几分钟的触发。
 func (s *Syncer) RunDueAttributesAt(ctx context.Context, triggeredAt time.Time) error {
+	if !s.Attributes.AnyDueAt(triggeredAt) {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.Attributes.RunOnceAt(ctx, triggeredAt)
