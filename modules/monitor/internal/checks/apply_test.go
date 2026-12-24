@@ -3,7 +3,9 @@ package checks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,4 +189,50 @@ func TestApplyRejectsFactsOfAnotherDomain(t *testing.T) {
 	f := newApplyFixture(t)
 	require.Error(t, f.apply(Round{Domain: DomainBusiness, Facts: []Fact{failing("host:control:cpu")}}))
 	require.Nil(t, f.row("host:control:cpu"))
+}
+
+// 同一轮的多项告警合成一条：严重的在前，超过 20 项省略；全部没送达时每一项都记 send_failed 并在下一轮重发，恢复也合成一条。
+func TestApplyMergesAlertsOfOneRound(t *testing.T) {
+	f := newApplyFixture(t)
+	var facts, recovered []Fact
+	for i := range 25 {
+		fact := failing(fmt.Sprintf("dataset:storage:d%02d:1m", i))
+		if i == 0 {
+			fact.Severity = domain.SeverityWarning
+		}
+		facts = append(facts, fact)
+		fact.Status, fact.Reason = domain.CheckStatusOK, "正常"
+		recovered = append(recovered, fact)
+	}
+	round := Round{Domain: DomainBusiness, Facts: facts}
+	require.NoError(t, f.apply(round))
+	require.NoError(t, f.apply(round))
+	f.sender.err = errors.New("超过限额")
+	require.NoError(t, f.apply(round))
+	require.Len(t, f.sender.sent, 1, "一轮的新告警只推一条")
+	message := f.sender.sent[0]
+	require.Equal(t, "25 项新告警", message.Title)
+	require.Equal(t, notification.SeverityCritical, message.Severity)
+	require.Equal(t, 20, strings.Count(message.Body, "· "))
+	require.Contains(t, message.Body, "……另有 5 项")
+	require.NotContains(t, message.Body, "（警告）", "严重的在前，警告排到了省略的部分")
+	failed := 0
+	for _, event := range f.events() {
+		if event.EventType == domain.AlertEventSendFailed {
+			failed++
+		}
+	}
+	require.Equal(t, 25, failed, "每一项都记推送失败")
+
+	f.sender.err, f.sender.sent = nil, nil
+	require.NoError(t, f.apply(round))
+	require.Len(t, f.sender.sent, 1, "下一轮合并重发")
+	require.Equal(t, "25 项告警仍未恢复", f.sender.sent[0].Title)
+
+	f.sender.sent = nil
+	require.NoError(t, f.apply(Round{Domain: DomainBusiness, Facts: recovered}))
+	require.Len(t, f.sender.sent, 1)
+	require.Equal(t, "25 项告警已恢复", f.sender.sent[0].Title)
+	require.True(t, f.sender.sent[0].Resolved)
+	require.Equal(t, notification.SeverityInfo, f.sender.sent[0].Severity)
 }

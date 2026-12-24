@@ -29,7 +29,7 @@ const (
 	LaneBelowLot
 	// LaneBlocked：有差额但下不了单（没有成员支持、开新仓不到交易所最小值），要人处理，Reason 是原因。
 	LaneBlocked
-	// LaneResting：有差额，已经挂单（限价 GTC）等对手成交。只在 LaneStatuses 里给出。
+	// LaneResting：已经挂单（限价 GTC）等对手成交。只在 LaneStatuses 里给出。
 	LaneResting
 )
 
@@ -133,12 +133,11 @@ func (e *Executor) LaneStatuses(ctx context.Context, target store.LogicalAccount
 		if err != nil {
 			return nil, err
 		}
-		if status.State == LaneWillOrder {
-			if _, ok := resting[instrumentID]; ok {
-				status.State = LaneResting
-			} else if status.quoteMissing {
-				status.State = LaneUnknown
-			}
+		// 只要挂单还在簿上就写“已挂单”：已收敛的目标不随行情重算，价格一动，剩余差额可能算成低于最小下单额或在阈值之内。
+		if _, ok := resting[instrumentID]; ok {
+			status.State, status.Reason = LaneResting, ""
+		} else if status.State == LaneWillOrder && status.quoteMissing {
+			status.State = LaneUnknown
 		}
 		statuses = append(statuses, status)
 	}

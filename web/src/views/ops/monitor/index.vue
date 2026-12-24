@@ -301,12 +301,27 @@
           <a-button
             size="mini"
             type="text"
+            :disabled="isChannelBusy(channel.channel_id)"
+            :loading="testing.has(channel.channel_id || '')"
+            @click="testChannel(channel)"
+            >发送测试</a-button
+          >
+          <a-button
+            size="mini"
+            type="text"
             status="danger"
             :disabled="isChannelBusy(channel.channel_id)"
             :loading="removing.has(channel.channel_id || '')"
             @click="removeChannel(channel)"
             >删除</a-button
           >
+          <p
+            v-if="testResults[channel.channel_id || '']"
+            class="notification-list__result"
+            :class="{ 'is-failed': !testResults[channel.channel_id || ''].ok }"
+          >
+            {{ testResults[channel.channel_id || ""].text }}
+          </p>
         </li>
         <li v-if="!channels.length" class="notification-list__empty muted">还没有通知渠道，告警与日报不会推送到站外平台</li>
       </ul>
@@ -483,7 +498,11 @@ const draftSecretHint = computed(() => {
 const adding = ref(false);
 const updatingPurpose = ref<Set<string>>(new Set());
 const removing = ref<Set<string>>(new Set());
-const isChannelBusy = (id: string | undefined) => Boolean(id && (updatingPurpose.value.has(id) || removing.value.has(id)));
+const testing = ref<Set<string>>(new Set());
+// 每个渠道最近一次测试的结果，关掉弹窗即清
+const testResults = ref<Record<string, { ok: boolean; text: string }>>({});
+const isChannelBusy = (id: string | undefined) =>
+  Boolean(id && (updatingPurpose.value.has(id) || removing.value.has(id) || testing.value.has(id)));
 const setBusy = (bucket: typeof updatingPurpose, id: string, busy: boolean) => {
   const next = new Set(bucket.value);
   if (busy) next.add(id);
@@ -647,12 +666,33 @@ async function addChannel() {
     draft.secret = "";
     draft.purpose = "all";
     Message.success("已添加通知渠道");
+    if (rsp.channel) void testChannel(rsp.channel);
   } catch (err) {
     if (session === notificationSession && submission.isCurrent()) {
       Message.error(err instanceof Error ? err.message : "添加通知渠道失败");
     }
   } finally {
     if (session === notificationSession && submission.isCurrent()) adding.value = false;
+  }
+}
+// 令牌、签名、关键词填错只有真发一次才知道：新增后自动发一条，之后可以手动再发
+async function testChannel(channel: NotificationChannel) {
+  const id = channel.channel_id || "";
+  if (!id || isChannelBusy(id)) return;
+  const session = notificationSession;
+  setBusy(testing, id, true);
+  try {
+    await monitorApi.testNotificationChannel({ channel_id: id });
+    if (session === notificationSession) {
+      testResults.value = { ...testResults.value, [id]: { ok: true, text: "测试消息已送达，请到群里确认" } };
+    }
+  } catch (err) {
+    if (session === notificationSession) {
+      const text = err instanceof Error ? err.message : "测试消息没有送达";
+      testResults.value = { ...testResults.value, [id]: { ok: false, text } };
+    }
+  } finally {
+    if (session === notificationSession) setBusy(testing, id, false);
   }
 }
 async function changeChannelPurpose(channel: NotificationChannel, nextPurpose: NotificationPurpose) {
@@ -731,6 +771,8 @@ watch(notificationVisible, () => {
   adding.value = false;
   updatingPurpose.value = new Set();
   removing.value = new Set();
+  testing.value = new Set();
+  testResults.value = {};
 });
 
 // 编辑通知设置时暂停轮询，避免刷新打断表单。
@@ -1016,8 +1058,8 @@ a {
 }
 .notification-list li {
   display: grid;
-  /* 平台、地址、用途、（可选）已设置密钥、删除 */
-  grid-template-columns: 96px minmax(0, 1fr) 104px auto auto;
+  /* 平台、地址、用途、（可选）已设置密钥、发送测试、删除；测试结果另起一行 */
+  grid-template-columns: 96px minmax(0, 1fr) 104px auto auto auto;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
@@ -1066,9 +1108,21 @@ a {
   font-size: 12px;
   white-space: nowrap;
 }
-/* 没有设置密钥的行少一个单元格，删除按钮固定在最后一列，各行对齐 */
+/* 没有设置密钥的行少一个单元格，两个按钮固定在最后两列，各行对齐 */
 .notification-list li > .arco-btn {
   grid-column: 5;
+}
+.notification-list li > .arco-btn + .arco-btn {
+  grid-column: 6;
+}
+.notification-list__result {
+  grid-column: 2 / -1;
+  margin: 0;
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+.notification-list__result.is-failed {
+  color: rgb(var(--danger-6));
 }
 @media (max-width: 520px) {
   .notification-add__row {

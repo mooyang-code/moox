@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"errors"
+
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 )
 

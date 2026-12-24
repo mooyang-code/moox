@@ -34,7 +34,7 @@ func TestRuleForAndSeverityMatchPreviousDefaults(t *testing.T) {
 		{"host:control:unknown", 0, 3, 1, "critical"},
 	} {
 		rule := RuleFor(test.checkID, test.klineInterval)
-		if rule.Failures != test.failures || rule.Successes != test.successes || rule.Reminder != 5*time.Minute {
+		if rule.Failures != test.failures || rule.Successes != test.successes {
 			t.Errorf("%s（K 线间隔 %s）规则 %+v，应为 %d/%d", test.checkID, test.klineInterval, rule, test.failures, test.successes)
 		}
 		if got := Severity(test.checkID); got != test.severity {

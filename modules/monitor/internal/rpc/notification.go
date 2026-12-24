@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -166,6 +167,42 @@ func (s *Service) DeleteNotificationChannel(ctx context.Context, req *monitorpb.
 		return &monitorpb.DeleteNotificationChannelRsp{RetInfo: inner(err)}, nil
 	}
 	return &monitorpb.DeleteNotificationChannelRsp{RetInfo: success()}, nil
+}
+
+// TestNotificationChannel 向指定渠道发一条测试消息（不看用途），发不出去时把平台返回的原因带回来。
+func (s *Service) TestNotificationChannel(ctx context.Context, req *monitorpb.TestNotificationChannelReq) (*monitorpb.TestNotificationChannelRsp, error) {
+	if s.notifications == nil {
+		return &monitorpb.TestNotificationChannelRsp{RetInfo: inner(errNotificationUnavailable)}, nil
+	}
+	id := strings.TrimSpace(req.GetChannelId())
+	if id == "" {
+		return &monitorpb.TestNotificationChannelRsp{RetInfo: invalid(errors.New("channel_id 不能为空"))}, nil
+	}
+	channels, err := s.notifications.List(ctx)
+	if err != nil {
+		return &monitorpb.TestNotificationChannelRsp{RetInfo: inner(err)}, nil
+	}
+	index := slices.IndexFunc(channels, func(channel domain.NotificationChannel) bool { return channel.ChannelID == id })
+	if index < 0 {
+		return &monitorpb.TestNotificationChannelRsp{RetInfo: retInfo(commonpb.ErrorCode_NOT_FOUND, "通知渠道不存在")}, nil
+	}
+	channel := channels[index]
+	factory := s.digestSenderFactory
+	if factory == nil {
+		factory = notification.NewSender
+	}
+	sender, err := factory(notification.ChannelConfig{Type: notification.ChannelType(channel.ChannelType), WebhookURL: channel.WebhookURL, Secret: channel.Secret})
+	if err == nil {
+		err = sender.Send(ctx, notification.Message{
+			Key: "monitor-channel-test", Severity: notification.SeverityInfo, HideSeverity: true,
+			Title: "MooX 通知测试", Body: "收到这条消息说明渠道可用，告警和日报会按渠道用途发到这里。",
+		})
+	}
+	if err != nil {
+		log.WarnContextf(ctx, "通知渠道测试失败（channel=%s）：%v", notifier.Label(channel), err)
+		return &monitorpb.TestNotificationChannelRsp{RetInfo: inner(fmt.Errorf("测试消息没有送达：%w", err))}, nil
+	}
+	return &monitorpb.TestNotificationChannelRsp{RetInfo: success()}, nil
 }
 
 // SendDigest 向用途为 digest 或 all 的渠道推送资产日报，返回逐渠道结果；不写入检查表和告警事件表，只打日志。

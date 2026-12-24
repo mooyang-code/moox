@@ -303,6 +303,9 @@ message UpdateNotificationChannelReq {
   string purpose = 2;
 }
 message UpdateNotificationChannelRsp { common.RetInfo ret_info = 1; NotificationChannel channel = 2; }
+// TestNotificationChannelReq 向一个渠道发一条测试消息：令牌、签名、关键词填错时当场就能知道，不用等真出事推送失败。
+message TestNotificationChannelReq { string channel_id = 1; }
+message TestNotificationChannelRsp { common.RetInfo ret_info = 1; }
 message DeleteNotificationChannelReq { string channel_id = 1; }
 message DeleteNotificationChannelRsp { common.RetInfo ret_info = 1; }
 
@@ -469,6 +472,7 @@ service MonitorMgr {
   rpc ImportNotificationChannels(ImportNotificationChannelsReq) returns (ImportNotificationChannelsRsp);
   rpc AddNotificationChannel(AddNotificationChannelReq) returns (AddNotificationChannelRsp);
   rpc UpdateNotificationChannel(UpdateNotificationChannelReq) returns (UpdateNotificationChannelRsp);
+  rpc TestNotificationChannel(TestNotificationChannelReq) returns (TestNotificationChannelRsp);
   rpc DeleteNotificationChannel(DeleteNotificationChannelReq) returns (DeleteNotificationChannelRsp);
   rpc SendDigest(SendDigestReq) returns (SendDigestRsp);
   rpc ListHostAgents(ListHostAgentsReq) returns (ListHostAgentsRsp);

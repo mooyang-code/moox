@@ -3,7 +3,7 @@
   "summary": {
     "components": 17,
     "services": 23,
-    "methods": 313,
+    "methods": 314,
     "read_only_methods": 143,
     "retryable_methods": 148,
     "callers": 20,
@@ -997,6 +997,12 @@
           "read_only": false,
           "retryable": true,
           "timeout_ms": 5000
+        },
+        {
+          "name": "TestNotificationChannel",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 15000
         },
         {
           "name": "UnmuteAlerts",
@@ -2199,6 +2205,7 @@
       "trpc.moox.monitor.MonitorMgr/ListNotificationChannels",
       "trpc.moox.monitor.MonitorMgr/QueryHostMetricHistory",
       "trpc.moox.monitor.MonitorMgr/QueryPipelineArrivalHistory",
+      "trpc.moox.monitor.MonitorMgr/TestNotificationChannel",
       "trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel",
       "trpc.moox.ops.SecretMgr/CreateSecret",
       "trpc.moox.ops.SecretMgr/DeleteSecret",

@@ -9,15 +9,25 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
 )
 
-// Rule 是一项检查的告警规则，由检查 ID 推出：连续失败 Failures 次触发，告警中连续通过 Successes 次恢复，
-// 告警持续时每 Reminder 提醒一次。
+// Rule 是一项检查的告警规则，由检查 ID 推出：连续失败 Failures 次触发，告警中连续通过 Successes 次恢复。
 type Rule struct {
 	Failures, Successes int
-	Reminder            time.Duration
 }
 
-// ReminderInterval 是告警持续时的提醒间隔。
-const ReminderInterval = 5 * time.Minute
+// reminderInterval 是告警持续时到下一次提醒的间隔，elapsed 是从触发到上一次推送过了多久。严重告警前半小时每 5 分钟一次（6 次），
+// 到 4 小时为止每 30 分钟一次，之后每 2 小时一次；警告每天一次。一直 5 分钟一次的话，一条没处理的提醒一天推 288 遍，真正的故障会淹没在里面。
+func reminderInterval(severity string, elapsed time.Duration) time.Duration {
+	switch {
+	case severity == domain.SeverityWarning:
+		return 24 * time.Hour
+	case elapsed < 30*time.Minute:
+		return 5 * time.Minute
+	case elapsed < 4*time.Hour:
+		return 30 * time.Minute
+	default:
+		return 2 * time.Hour
+	}
+}
 
 // evaluationInterval 是检查定时器的间隔：除 K 线外的检查每 30 秒评估一次。
 const evaluationInterval = 30 * time.Second
@@ -41,7 +51,7 @@ func graceFailures(interval time.Duration) int {
 //   - K 线新鲜度：按评估间隔换算 60 秒宽限，恢复要连续通过 2 次；
 //   - 其余：按 30 秒间隔换算 60 秒宽限（3 次），恢复通过 1 次。
 func RuleFor(checkID string, klineInterval time.Duration) Rule {
-	rule := Rule{Failures: graceFailures(evaluationInterval), Successes: 1, Reminder: ReminderInterval}
+	rule := Rule{Failures: graceFailures(evaluationInterval), Successes: 1}
 	if _, kind, ok := hostmetrics.ParseCheckID(checkID); ok {
 		rule.Failures = 1
 		if samples := hostmetrics.MetricThreshold(kind).Samples; samples > 0 {

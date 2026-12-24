@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -9,7 +10,7 @@ import (
 
 func TestStep(t *testing.T) {
 	start := time.Date(2026, 11, 24, 3, 0, 0, 0, time.UTC)
-	rule := Rule{Failures: 3, Successes: 2, Reminder: 5 * time.Minute}
+	rule := Rule{Failures: 3, Successes: 2}
 	down := Fact{SpaceID: "s", CheckID: "c", Name: "检查", Status: domain.CheckStatusDown, Reason: "坏了"}
 	ok := Fact{SpaceID: "s", CheckID: "c", Name: "检查", Status: domain.CheckStatusOK, Reason: "正常"}
 	degraded := Fact{SpaceID: "s", CheckID: "c", Name: "检查", Status: domain.CheckStatusDegraded, Reason: "需关注"}
@@ -66,6 +67,42 @@ func TestStep(t *testing.T) {
 		if row.Status != domain.CheckStatusDegraded || row.SuccessCount != 3 || row.FailureCount != 0 {
 			t.Fatalf("degraded 应计为通过: %+v", row)
 		}
+	})
+
+	t.Run("一天里的提醒次数：严重先密后疏，警告一天一次", func(t *testing.T) {
+		for severity, want := range map[string][]time.Duration{
+			// 前 6 次每 5 分钟，到 4 小时每 30 分钟，之后每 2 小时。
+			domain.SeverityCritical: {5, 10, 15, 20, 25, 30, 60, 90, 120, 150, 180, 210, 240, 360, 480, 600, 720, 840, 960, 1080, 1200, 1320, 1440},
+			domain.SeverityWarning:  {1440},
+		} {
+			fact, row := down, domain.Check{}
+			fact.Severity = severity
+			var got []time.Duration
+			for after := -time.Minute; after <= 24*time.Hour; after += 30 * time.Second {
+				var events []string
+				if row, events = Step(row, fact, rule, start.Add(after)); len(events) == 1 && events[0] == domain.AlertEventReminder {
+					got = append(got, after/time.Minute)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s 的提醒时刻（分钟）%v，应为 %v", severity, got, want)
+			}
+		}
+	})
+
+	t.Run("警告升为严重、关注项多了对象时不等例行提醒", func(t *testing.T) {
+		fact := Fact{SpaceID: "s", CheckID: "attention:collector:x", Status: domain.CheckStatusDown, Severity: domain.SeverityWarning, Reason: "标签 A 自 12-24 01:00 UTC 起"}
+		row := run(t, domain.Check{}, []step{{fact, 0, nil, false}, {fact, 30 * time.Second, nil, false}, {fact, time.Minute, []string{domain.AlertEventTriggered}, true}})
+		onlyTime, more, critical := fact, fact, fact
+		onlyTime.Reason = "标签 A 自 12-24 02:00 UTC 起"
+		more.Reason = "标签 A 自 12-24 02:00 UTC 起；标签 B"
+		critical.Reason, critical.Severity = more.Reason, domain.SeverityCritical
+		run(t, row, []step{
+			{onlyTime, time.Hour, nil, true},
+			{more, 2 * time.Hour, []string{domain.AlertEventReminder}, true},
+			{more, 3 * time.Hour, nil, true},
+			{critical, 3*time.Hour + 30*time.Second, []string{domain.AlertEventReminder}, true},
+		})
 	})
 
 	t.Run("事实给出的级别覆盖按检查 ID 推出的级别", func(t *testing.T) {

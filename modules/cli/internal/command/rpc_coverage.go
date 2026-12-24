@@ -95,6 +95,7 @@ var consoleOnly = map[string]string{
 
 	"trpc.moox.monitor.MonitorMgr/AddNotificationChannel":    "告警渠道的增删改在管理台「资源与运维 › 监控告警」的“消息通知设置”做（不经命令行传 Webhook 与签名密钥明文）",
 	"trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel": "通知渠道用途修改在管理台「资源与运维 › 监控告警」的“消息通知设置”做",
+	"trpc.moox.monitor.MonitorMgr/TestNotificationChannel":   "通知渠道的测试消息在管理台「资源与运维 › 监控告警」的“消息通知设置”发",
 	"trpc.moox.monitor.MonitorMgr/DeleteNotificationChannel": "告警渠道的增删改在管理台「资源与运维 › 监控告警」的“消息通知设置”做",
 
 	"trpc.moox.ops.SecretMgr/CreateSecret":       secretWriteReason,

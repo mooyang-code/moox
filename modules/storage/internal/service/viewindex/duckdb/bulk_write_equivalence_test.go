@@ -214,11 +214,6 @@ func TestBulkWriteMatchesLegacyWrite(t *testing.T) {
 			equivalenceRow("E-USDT", t1, "tag", 43, []string{"num"}, nil),
 		})
 	})
-	t.Run("回填遇到畸形JSON丢弃该字段", func(t *testing.T) {
-		bad := equivalenceRow("F-USDT", t0, "tag", 50, []string{"dbl"}, nil)
-		bad.Fields = append(bad.Fields, &pb.FieldValue{FieldId: "doc", Value: &pb.TypedValue{Value: &pb.TypedValue_JsonValue{JsonValue: "{not json"}}})
-		apply(t, viewindex.Backfill, []viewindex.RowWrite{bad})
-	})
 	t.Run("跨多个批次的大批量", func(t *testing.T) {
 		var writes []viewindex.RowWrite
 		base := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)

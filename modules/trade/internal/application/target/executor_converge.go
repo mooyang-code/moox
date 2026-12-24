@@ -44,7 +44,7 @@ type stageRun struct {
 	// t1Selling 是本轮有卖单只因 T+1 顺延的执行账户：卖不出就没有回款，这些账户的买单资金不足是 T+1 的连带结果，
 	// 次日卖出回款后自然能买，按顺延记，不算阻塞。
 	t1Selling map[string]struct{}
-	// restingSelling 是簿上有本目标卖出挂单的执行账户：挂单没成交就没有回款，买单资金不足同样按顺延记。
+	// restingSelling 是簿上有本目标现货卖出挂单的执行账户：挂单没成交就没有回款，买单资金不足同样按顺延记。
 	restingSelling map[string]struct{}
 }
 
@@ -59,12 +59,13 @@ func (run *stageRun) awaitingProceeds(tradingAccountID string) string {
 	return ""
 }
 
-// sellingAccounts 返回簿上有卖出挂单的执行账户。
+// sellingAccounts 返回簿上有现货卖出挂单的执行账户。
 func sellingAccounts(resting map[string]*restingLane) map[string]struct{} {
 	accounts := make(map[string]struct{})
 	for _, lane := range resting {
 		for _, record := range lane.orders {
-			if record.Side == string(exchange.SideSell) {
+			// 永续卖出（开空、减多）不产生现货回款，开空还要占保证金，不算。
+			if record.Side == string(exchange.SideSell) && !exchange.RuleFor(record.MarketType).Leverage {
 				accounts[record.TradingAccountID] = struct{}{}
 			}
 		}
@@ -644,6 +645,7 @@ func (e *Executor) runStages(
 				stage == stageSpotBuy && placement.reasonCode == store.BlockedReasonInsufficientFunds {
 				// 同一账户的卖单还没有回款：买单的资金不足按顺延记，不触发“目标持续阻塞”。
 				run.marketDeferred = true
+				run.holdCollect(stage, action)
 				run.deferredItems = append(run.deferredItems, store.BlockedTarget{
 					InstrumentID: instrumentID,
 					Quantity:     action.blockedQuantity(),

@@ -206,6 +206,7 @@
         {"service":"trpc.moox.monitor.MonitorMgr","method":"ReportMetrics","component":"monitor","port":11410,"max_body_bytes":17825792,"timeout_ms":10000,"read_only":false,"callers":["admin","archive-mgr","collector","collector-stream","egress-proxy","eventbus","factor-mgr","host-gateway","logcenter","monitor","storage-primary","storage-view","strategy","trade"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"SendDigest","component":"monitor","port":11410,"max_body_bytes":17825792,"timeout_ms":15000,"read_only":false,"callers":["trade"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"SyncHostAgent","component":"monitor","port":11410,"max_body_bytes":17825792,"timeout_ms":5000,"read_only":false,"callers":["host-agent"]},
+        {"service":"trpc.moox.monitor.MonitorMgr","method":"TestNotificationChannel","component":"monitor","port":11410,"max_body_bytes":17825792,"timeout_ms":15000,"read_only":false,"callers":["console"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"UnmuteAlerts","component":"monitor","port":11410,"max_body_bytes":17825792,"timeout_ms":5000,"read_only":false,"callers":["moox-cli"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"UpdateNotificationChannel","component":"monitor","port":11410,"max_body_bytes":17825792,"timeout_ms":5000,"read_only":false,"callers":["console"]},
         {"service":"trpc.moox.ops.SecretMgr","method":"CreateSecret","component":"admin","port":11108,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":false,"callers":["console"]},

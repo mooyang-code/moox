@@ -189,6 +189,14 @@ func (h *Handler) forget(eventID string) {
 	}
 }
 
+// forgetInstance 清掉一条事件在一个实例上的尝试计数与已耗尽记录：同一事件在别的实例上可能还在重试，不能一起清。
+func (h *Handler) forgetInstance(eventID, instanceID string) {
+	key := eventID + "\x00" + instanceID
+	delete(h.attempts, key)
+	delete(h.exhausted, key)
+	delete(h.dropped, key)
+}
+
 // firstDrop 报告这条事件对这个实例的丢弃是否第一次发生（调用方持有 h.mu）。丢弃不落记录，没有别的依据去重：
 // 同一事件因其他实例需要重投而再次投递时，不能把这个实例重复计入周期计数与实例的失败。边界：记录在 Handle 返回
 // nil 时清理，ACK 本身失败而重投时会再计一次；事件在确认前被流的保留策略清掉时条目留在内存里（只积累在重试中的事件

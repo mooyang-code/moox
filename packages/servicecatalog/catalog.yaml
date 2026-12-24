@@ -234,6 +234,10 @@ components:
             operators: [console]
           - name: UpdateNotificationChannel
             operators: [console]
+          # 向一个渠道发测试消息；要等平台应答（单个渠道最长 10 秒）。
+          - name: TestNotificationChannel
+            operators: [console]
+            timeout_ms: 15000
           - name: DeleteNotificationChannel
             operators: [console]
           # 仅允许 trade 服务发送资产日报到用途为 digest 或 all 的渠道，不写入检查和告警事件表。

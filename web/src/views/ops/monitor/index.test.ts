@@ -446,11 +446,14 @@ describe("monitor page", () => {
       .find(button => button.text() === "添加")!
       .trigger("click");
     await flushPromises();
-    expect(mockedCallControl).toHaveBeenLastCalledWith("monitor", "AddNotificationChannel", {
+    expect(mockedCallControl).toHaveBeenCalledWith("monitor", "AddNotificationChannel", {
       channel_type: "wecom",
       webhook_url: feishu,
       purpose: "all"
     });
+    // 新增后自动发一条测试消息，结果写在这一行
+    expect(mockedCallControl).toHaveBeenLastCalledWith("monitor", "TestNotificationChannel", { channel_id: "nc_2" });
+    expect(list().text()).toContain("测试消息已送达");
     expect(
       list()
         .findAll(".notification-list__url")
@@ -502,7 +505,7 @@ describe("monitor page", () => {
       .find(button => button.text() === "添加")!
       .trigger("click");
     await flushPromises();
-    expect(mockedCallControl).toHaveBeenLastCalledWith("monitor", "AddNotificationChannel", {
+    expect(mockedCallControl).toHaveBeenCalledWith("monitor", "AddNotificationChannel", {
       channel_type: "dingtalk",
       webhook_url: dingtalk,
       purpose: "all",
@@ -544,7 +547,7 @@ describe("monitor page", () => {
       .find(button => button.text() === "添加")!
       .trigger("click");
     await flushPromises();
-    expect(mockedCallControl).toHaveBeenLastCalledWith("monitor", "AddNotificationChannel", {
+    expect(mockedCallControl).toHaveBeenCalledWith("monitor", "AddNotificationChannel", {
       channel_type: "wecom",
       webhook_url: digestHook,
       purpose: "digest"

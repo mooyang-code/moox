@@ -655,3 +655,12 @@ func TestExpiryStatusWriteFailureSchedulesRetry(t *testing.T) {
 	require.Equal(t, []string{"resting-eth"}, f.orders.canceled, "挂单已经撤掉")
 	require.Equal(t, expiryRetryDelay, result.RetryAfter)
 }
+
+// 只有现货卖出挂单算“等回款”：永续卖出不产生现货资金，买单缺钱照常是阻塞。
+func TestSellingAccountsCountsSpotOnly(t *testing.T) {
+	lane := func(market, side, account string) *restingLane {
+		return &restingLane{orders: []store.OrderRecord{{MarketType: market, Side: side, TradingAccountID: account}}}
+	}
+	got := sellingAccounts(map[string]*restingLane{"a": lane("spot", "SELL", "spot-sell"), "b": lane("swap", "SELL", "swap-sell"), "c": lane("spot", "BUY", "spot-buy")})
+	require.Equal(t, map[string]struct{}{"spot-sell": {}}, got)
+}
