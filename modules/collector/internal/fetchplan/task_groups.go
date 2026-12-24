@@ -378,15 +378,6 @@ func mergeGroups(groups []TaskGroup) []TaskGroup {
 	return result
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
-}
-
 func minPositive(left, right int) int {
 	return int(minPositive64(int64(left), int64(right)))
 }

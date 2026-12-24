@@ -22,7 +22,9 @@ import (
 
 var (
 	ErrUnsupportedOutputFields = errors.New("unsupported output fields")
-	ErrResultContract          = errors.New("task result ownership or metadata contract violation")
+	// ErrResultConflict 是结果数据集与 Storage 已有的重复（多半是显示名重名）。
+	ErrResultConflict = errors.New("结果数据集与已有的重复")
+	ErrResultContract = errors.New("task result ownership or metadata contract violation")
 )
 
 // IDs 是一个任务结果在 Storage 的稳定身份：结果数据集 ID 只由任务 ID 推出。
@@ -913,6 +915,9 @@ func metadataError(action string, callErr error, ret *storagepb.RetInfo) error {
 	}
 	if ret == nil {
 		return fmt.Errorf("%s: empty response", action)
+	}
+	if ret.GetCode() == storagepb.ErrorCode_CONFLICT {
+		return fmt.Errorf("%w：%s", ErrResultConflict, ret.GetMsg())
 	}
 	return fmt.Errorf("%s: %s", action, ret.GetMsg())
 }

@@ -17,7 +17,6 @@ import (
 
 // gate 让某个写请求停在那里，直到放行。
 type gate struct {
-	mu      sync.Mutex
 	request string
 	name    string
 	entered chan struct{}

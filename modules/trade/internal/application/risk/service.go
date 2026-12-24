@@ -417,7 +417,7 @@ func (s *Service) trigger(ctx context.Context, logical store.LogicalAccountRecor
 		return manualAt == seen.manualAt, nil
 	})
 	if written {
-		log.WarnContextf(ctx, "风控触发：组合 %s（%s）%s 读数 %s（上限 %s），起点权益 %s、净流入 %s、当前权益 %s，动作 %s",
+		log.WarnContextf(ctx, "风控触发：组合 %s（%s）%s 当前值 %s（上限 %s），起点权益 %s、净流入 %s、当前权益 %s，动作 %s",
 			logical.Name, logical.LogicalAccountID, item.Rule.Label(), event.Observed, event.Limit,
 			event.BaseEquity, event.NetCashflow, event.Equity, event.Action)
 	}

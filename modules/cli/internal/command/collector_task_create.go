@@ -97,7 +97,7 @@ func init() {
 func runCollectorTaskCreate(ctx context.Context, out io.Writer, flags collectorTaskCreateFlags, fieldsGiven bool) error {
 	resample := strings.TrimSpace(flags.SourceTaskID) != ""
 	if strings.TrimSpace(flags.SpaceID) == "" || strings.TrimSpace(flags.Name) == "" {
-		return errors.New("--space-id and --name are required")
+		return errors.New("缺少 --space-id、--name")
 	}
 	if !resample && len(flags.TagIDs) == 0 {
 		return errors.New("at least one --tag-id is required（建合成任务用 --source-task-id）")
@@ -121,7 +121,7 @@ func runCollectorTaskCreate(ctx context.Context, out io.Writer, flags collectorT
 		Task: &collectorpb.CollectionTask{SpaceId: flags.SpaceID, TaskName: flags.Name, Description: flags.Description, DataType: dataType, Ingest: strings.ToLower(strings.TrimSpace(flags.Ingest)), TagIds: flags.TagIDs, CollectParams: structured, Enabled: &enabled, Creator: "moox-cli"},
 	}
 	if err := gateway.Invoke(ctx, "trpc.moox.collector.CollectMgr", "CreateTask", req, rsp); err != nil {
-		return fmt.Errorf("create task: %w", err)
+		return fmt.Errorf("新建采集任务失败：%w", err)
 	}
 	if err := collectorRetError("create task", rsp.GetRetInfo()); err != nil {
 		return err
@@ -176,7 +176,7 @@ var collectorTaskDeleteCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		flags := collectorTaskDeleteFlagsValue
 		if flags.SpaceID == "" || flags.TaskID == "" {
-			return errors.New("--space-id and --task-id are required")
+			return errors.New("缺少 --space-id、--task-id")
 		}
 		gateway, err := openCommandGateway(cmd.Context(), flags.File, nil)
 		if err != nil {
@@ -186,7 +186,7 @@ var collectorTaskDeleteCmd = &cobra.Command{
 		if !flags.Yes {
 			detail := &collectorpb.GetTaskDetailRsp{}
 			if err := gateway.Invoke(cmd.Context(), "trpc.moox.collector.CollectMgr", "GetTaskDetail", &collectorpb.GetTaskDetailReq{SpaceId: flags.SpaceID, TaskId: flags.TaskID}, detail); err != nil {
-				return fmt.Errorf("get task: %w", err)
+				return fmt.Errorf("读取采集任务失败：%w", err)
 			}
 			if err := collectorRetError("get task", detail.GetRetInfo()); err != nil {
 				return err
@@ -202,7 +202,7 @@ var collectorTaskDeleteCmd = &cobra.Command{
 		}
 		rsp := &collectorpb.DeleteTaskRsp{}
 		if err := gateway.Invoke(cmd.Context(), "trpc.moox.collector.CollectMgr", "DeleteTask", &collectorpb.DeleteTaskReq{SpaceId: flags.SpaceID, TaskId: flags.TaskID, DeleteResultData: !flags.KeepResult}, rsp); err != nil {
-			return fmt.Errorf("delete task: %w", err)
+			return fmt.Errorf("删除采集任务失败：%w", err)
 		}
 		if err := collectorRetError("delete task", rsp.GetRetInfo()); err != nil {
 			return err

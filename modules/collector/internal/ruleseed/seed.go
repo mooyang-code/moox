@@ -40,6 +40,8 @@ type taskSeedItem struct {
 type SeedSummary struct {
 	TasksCreated   int `json:"tasks_created"`
 	TasksUnchanged int `json:"tasks_unchanged"`
+	// Created 是这次新建的任务。
+	Created []domain.CollectionTask `json:"-"`
 }
 
 // Load reads and validates a Collector task bundle.
@@ -247,8 +249,6 @@ func normalizeSeedTagIDs(values []string) []string {
 	return out
 }
 
-// SeedMissing inserts only absent (space_id, task_id) pairs. Existing rows are
-// deliberately left untouched so a user disable or edit survives redeploy.
 // SeedIfEmpty 只在任务表完全为空（全新安装）时写入内置任务；已有任何任务时不动，
 // 所以用户删除或改动过默认任务后，重启不会把它们加回来。
 func SeedIfEmpty(ctx context.Context, repo *store.TaskRepository, tasks []domain.CollectionTask) (SeedSummary, error) {
@@ -265,24 +265,39 @@ func SeedIfEmpty(ctx context.Context, repo *store.TaskRepository, tasks []domain
 	return SeedMissing(ctx, repo, tasks)
 }
 
+// SeedMissing 只新建库里没有的（空间，任务 ID）；已有的任务不动，用户停用或改过的都保留。
 func SeedMissing(ctx context.Context, repo *store.TaskRepository, tasks []domain.CollectionTask) (SeedSummary, error) {
-	if repo == nil {
-		return SeedSummary{}, fmt.Errorf("task repository is required")
-	}
 	var summary SeedSummary
-	for _, task := range tasks {
-		_, err := repo.GetByTaskID(ctx, task.SpaceID, task.TaskID)
-		switch {
-		case err == nil:
-			summary.TasksUnchanged++
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			if err := repo.Create(ctx, task); err != nil {
-				return summary, fmt.Errorf("create task %s/%s: %w", task.SpaceID, task.TaskID, err)
-			}
-			summary.TasksCreated++
-		default:
-			return summary, fmt.Errorf("check task %s/%s: %w", task.SpaceID, task.TaskID, err)
+	missing, err := Missing(ctx, repo, tasks)
+	if err != nil {
+		return summary, err
+	}
+	summary.TasksUnchanged = len(tasks) - len(missing)
+	for _, task := range missing {
+		if err := repo.Create(ctx, task); err != nil {
+			return summary, fmt.Errorf("新建内置采集任务 %s/%s 失败：%w", task.SpaceID, task.TaskID, err)
 		}
+		summary.TasksCreated++
+		summary.Created = append(summary.Created, task)
 	}
 	return summary, nil
+}
+
+// Missing 返回种子里有、任务表里没有的任务，只读。
+func Missing(ctx context.Context, repo *store.TaskRepository, tasks []domain.CollectionTask) ([]domain.CollectionTask, error) {
+	if repo == nil {
+		return nil, fmt.Errorf("task repository is required")
+	}
+	var missing []domain.CollectionTask
+	for _, task := range tasks {
+		_, err := repo.GetByTaskID(ctx, task.SpaceID, task.TaskID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			missing = append(missing, task)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("查内置采集任务 %s/%s 失败：%w", task.SpaceID, task.TaskID, err)
+		}
+	}
+	return missing, nil
 }

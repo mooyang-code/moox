@@ -321,7 +321,6 @@ func TestReplayRunsEndToEnd(t *testing.T) {
 		t.Fatalf("回放周期不符：%d 个，首个 %v", len(bars), bars[0].BarEndTime)
 	}
 	// A 的动量恒为 +1，B 在 0、2、2、2、-8 之间循环：两者交替领先。
-	var targets []map[string]string
 	for _, bar := range bars {
 		var items []map[string]string
 		if err := json.Unmarshal(bar.TargetsJSON, &items); err != nil {
@@ -330,7 +329,6 @@ func TestReplayRunsEndToEnd(t *testing.T) {
 		if len(items) != 1 {
 			t.Fatalf("每期应只选一个标的：%s", bar.TargetsJSON)
 		}
-		targets = append(targets, items[0])
 		if bar.Equity <= 0 {
 			t.Fatalf("权益应为正：%+v", bar)
 		}

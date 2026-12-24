@@ -61,7 +61,7 @@ const maxEffectiveFromLead = 7 * 24 * time.Hour
 
 // StaleEffectiveFromError 表示生效周期 P 不可用：P 已不在未来、不晚于最后一条、其后已有周期，
 // 或 P 已登记了另一份快照且不能覆盖（不是最后一条、已不在未来、其后已有周期）。
-// 调用方（Collector）据此撤回这次变更、下一轮重新选择 P。错误文本以 effective_from_stale 开头，供客户端识别。
+// 调用方（Collector）据此撤回这次变更、下一轮重新选择 P；它按错误码 CONFLICT 识别，所以登记快照的其他失败不能用这个错误码。
 type StaleEffectiveFromError struct{ Reason string }
 
 func (e StaleEffectiveFromError) Error() string { return "effective_from_stale: " + e.Reason }

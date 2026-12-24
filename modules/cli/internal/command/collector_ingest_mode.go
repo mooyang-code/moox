@@ -77,7 +77,7 @@ func (s ingestModeSnapshot) GetStream() *collectorpb.StreamWorkerStatus { return
 func getIngestMode(ctx context.Context, invoke func(context.Context, string, string, any, any) error, spaceID, datasetID string) (ingestModeSnapshot, error) {
 	rsp := &collectorpb.GetCollectorStatusRsp{}
 	if err := invoke(ctx, "trpc.moox.collector.CollectMgr", "GetCollectorStatus", &collectorpb.GetCollectorStatusReq{SpaceId: spaceID}, rsp); err != nil {
-		return ingestModeSnapshot{}, fmt.Errorf("get collector status: %w", err)
+		return ingestModeSnapshot{}, fmt.Errorf("读取采集状态失败：%w", err)
 	}
 	if err := collectorRetError("get collector status", rsp.GetRetInfo()); err != nil {
 		return ingestModeSnapshot{}, err
@@ -125,7 +125,7 @@ func ingestModeView(rsp interface {
 
 func runIngestModeGet(ctx context.Context, out io.Writer, flags ingestModeFlags) error {
 	if strings.TrimSpace(flags.SpaceID) == "" {
-		return errors.New("--space-id is required")
+		return errors.New("缺少 --space-id")
 	}
 	gateway, err := openCommandGateway(ctx, flags.File, nil)
 	if err != nil {
@@ -141,7 +141,7 @@ func runIngestModeGet(ctx context.Context, out io.Writer, flags ingestModeFlags)
 
 func runIngestModeSet(ctx context.Context, out io.Writer, flags ingestModeFlags) error {
 	if strings.TrimSpace(flags.SpaceID) == "" {
-		return errors.New("--space-id is required")
+		return errors.New("缺少 --space-id")
 	}
 	ingest := strings.ToLower(strings.TrimSpace(flags.Ingest))
 	if ingest != "stream" && ingest != "scf" && ingest != "local" {
@@ -167,7 +167,7 @@ func runIngestModeSet(ctx context.Context, out io.Writer, flags ingestModeFlags)
 	rsp := &collectorpb.SetIngestModeRsp{}
 	request := &collectorpb.SetIngestModeReq{SpaceId: flags.SpaceID, DatasetId: flags.DatasetID, Ingest: ingest}
 	if err := gateway.Invoke(ctx, "trpc.moox.collector.CollectMgr", "SetIngestMode", request, rsp); err != nil {
-		return fmt.Errorf("set ingest mode: %w", err)
+		return fmt.Errorf("切换采集方式失败：%w", err)
 	}
 	if err := collectorRetError("set ingest mode", rsp.GetRetInfo()); err != nil {
 		return formatIngestModeSetError(err, rsp.GetStream())

@@ -937,14 +937,14 @@ message UpdateRiskSettingsRsp {
   RiskSettings settings = 2;
 }
 
-// 一条规则当前的读数；算不出时 current 为空。
+// 一条规则当前的数值；算不出时 current 为空。
 message RiskRuleStatus {
   RiskRule setting = 1;
-  // 当日亏损金额（结算币）、当日亏损比例或回撤比例；保证金规则是实盘账户当前最低的读数。
+  // 当日亏损金额（结算币）、当日亏损比例或回撤比例；保证金规则是实盘账户当前最低的数值。
   string current = 2;
   // 起算时刻（Unix 毫秒）；回撤规则为 0 表示从第一个权益点起。
   int64 since = 3;
-  // 读数所在权益点的时刻。
+  // 数值所在权益点的时刻。
   int64 point_time = 4;
   // 计算依据：当日规则是起点，回撤规则是最高点。
   int64 base_time = 5;
@@ -1072,7 +1072,7 @@ message TotalRiskStatus {
   bool restricted = 2;
   // 合计与上限金额的计价币，按空间：USDT、CNY、HKD 或 USD。
   string currency = 3;
-  // 读数单位是 currency；没开启的规则也给当前值。
+  // 数值单位是 currency；没开启的规则也给当前值。
   repeated RiskRuleStatus rules = 4;
   repeated TotalRiskEvent active_events = 5;
   // 最近一次合计的权益与时刻；没有数据时为空和 0。
@@ -1178,7 +1178,7 @@ service TradeConsoleService {
   rpc UpsertDigestSchedule(UpsertDigestScheduleReq) returns (UpsertDigestScheduleRsp);
   rpc DeleteDigestSchedule(DeleteDigestScheduleReq) returns (DeleteDigestScheduleRsp);
   rpc TriggerDigestNow(TriggerDigestNowReq) returns (TriggerDigestNowRsp);
-  // 风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+  // 风控：设置、各组合当前值、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
   rpc GetRiskSettings(GetRiskSettingsReq) returns (GetRiskSettingsRsp);
   rpc UpdateRiskSettings(UpdateRiskSettingsReq) returns (UpdateRiskSettingsRsp);
   rpc ListRiskStatus(ListRiskStatusReq) returns (ListRiskStatusRsp);

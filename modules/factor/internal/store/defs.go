@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
 )
 
@@ -79,10 +80,10 @@ func insertFactor(tx *gorm.DB, def domain.FactorDef) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	`, def.FactorID, def.Name, def.CategoryID, def.Spec, def.SpecHash, boolInt(def.AllowPartialUniverse), createdAt, now).Error
 	if err != nil {
-		if isUniqueConstraint(err) {
+		if sqlitedb.IsUnique(err) {
 			return fmt.Errorf("%w: factor id already exists", ErrConflict)
 		}
-		if isForeignKeyConstraint(err) {
+		if sqlitedb.IsForeignKey(err) {
 			return fmt.Errorf("%w: category %q does not exist", ErrConflict, def.CategoryID)
 		}
 		return err
@@ -116,7 +117,7 @@ func (s *Store) UpdateFactor(ctx context.Context, def domain.FactorDef) error {
 	`, def.Name, def.CategoryID, def.Spec, def.SpecHash, boolInt(def.AllowPartialUniverse), nowUnixMilli(), def.FactorID,
 		def.FactorID, domain.MemberStatusEnabled)
 	if result.Error != nil {
-		if isForeignKeyConstraint(result.Error) {
+		if sqlitedb.IsForeignKey(result.Error) {
 			return fmt.Errorf("%w: category %q does not exist", ErrConflict, def.CategoryID)
 		}
 		return result.Error
@@ -162,7 +163,7 @@ func (s *Store) DeleteFactor(ctx context.Context, factorID string) error {
 	factorID = strings.TrimSpace(factorID)
 	result := s.db.WithContext(ctx).Exec("DELETE FROM t_factor_defs WHERE c_factor_id = ?", factorID)
 	if result.Error != nil {
-		if isForeignKeyConstraint(result.Error) {
+		if sqlitedb.IsForeignKey(result.Error) {
 			return fmt.Errorf("%w: factor %q is still referenced by factor task members", ErrConflict, factorID)
 		}
 		return result.Error
@@ -183,7 +184,7 @@ func (s *Store) SetFactorCategory(ctx context.Context, factorID, categoryID stri
 	result := s.db.WithContext(ctx).Exec(`UPDATE t_factor_defs SET c_category_id = ?, c_mtime = ? WHERE c_factor_id = ?`,
 		strings.TrimSpace(categoryID), nowUnixMilli(), strings.TrimSpace(factorID))
 	if result.Error != nil {
-		if isForeignKeyConstraint(result.Error) {
+		if sqlitedb.IsForeignKey(result.Error) {
 			return fmt.Errorf("%w: category %q does not exist", ErrConflict, categoryID)
 		}
 		return result.Error

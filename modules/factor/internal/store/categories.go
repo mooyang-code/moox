@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
 )
 
@@ -91,7 +92,7 @@ func (s *Store) DeleteCategory(ctx context.Context, categoryID string) error {
 	}
 	result := s.db.WithContext(ctx).Exec("DELETE FROM t_factor_categories WHERE c_category_id = ?", categoryID)
 	if result.Error != nil {
-		if isForeignKeyConstraint(result.Error) {
+		if sqlitedb.IsForeignKey(result.Error) {
 			return fmt.Errorf("%w: category %q is still used by factor definitions", ErrConflict, categoryID)
 		}
 		return result.Error

@@ -77,7 +77,7 @@ func init() {
 
 func runMetadataTagClone(ctx context.Context, out io.Writer, flags metadataTagCloneFlags) error {
 	if flags.SpaceID == "" || flags.From == "" || flags.TagID == "" || flags.Limit < 1 {
-		return errors.New("--space-id, --from, --tag-id and a positive --limit are required")
+		return errors.New("缺少 --space-id、--from 或 --tag-id，或 --limit 不是正数")
 	}
 	gateway, err := openCommandGateway(ctx, flags.File, nil)
 	if err != nil {

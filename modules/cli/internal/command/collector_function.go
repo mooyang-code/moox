@@ -92,7 +92,7 @@ func init() {
 func openCollectorFunctionClient(ctx context.Context, flags collectorFunctionFlags) (*rpcclient.Client, func() error, error) {
 	spaceID := strings.ToLower(strings.TrimSpace(flags.SpaceID))
 	if spaceID == "" {
-		return nil, nil, errors.New("--space-id is required")
+		return nil, nil, errors.New("缺少 --space-id")
 	}
 	gateway, err := openCommandGateway(ctx, flags.File, nil)
 	if err != nil {

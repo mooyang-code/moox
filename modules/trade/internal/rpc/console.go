@@ -43,7 +43,7 @@ type ConsoleServer struct {
 	Digest *digestapp.Service
 	// Lifecycle 是模块的生命周期控制器（GetLifecycle、ControlLifecycle 转给它，见 lifecycle.go）。
 	Lifecycle *lifecycle.Controller
-	// Risk 是亏损风控：设置、当前读数、触发记录与人工解除。
+	// Risk 是亏损风控：设置、当前值、触发记录与人工解除。
 	Risk *riskapp.Service
 }
 

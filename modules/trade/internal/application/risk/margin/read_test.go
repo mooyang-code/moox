@@ -79,7 +79,7 @@ func TestReadStandardAccountTriggersOnNonPositiveEquity(t *testing.T) {
 	require.False(t, ok, "没有持仓仍不触发")
 }
 
-// 数据缺失没有读数：没有持仓、没有总权益、没有维持保证金。
+// 数据缺失算不出：没有持仓、没有总权益、没有维持保证金。
 func TestReadWithMissingDataHasNoReading(t *testing.T) {
 	_, ok := Read(standardAccount("1"), nil)
 	require.False(t, ok, "没有持仓：分母为零")
@@ -91,7 +91,7 @@ func TestReadWithMissingDataHasNoReading(t *testing.T) {
 	unified := standardAccount("1000")
 	unified.AccountMode = "BINANCE_PORTFOLIO_MARGIN"
 	_, ok = Read(unified, nil)
-	require.False(t, ok, "维持保证金为零（或还没有数据）没有读数")
+	require.False(t, ok, "维持保证金为零（或还没有数据）算不出")
 }
 
 // 统一账户：uniMMR 低于阈值才触发，等于阈值不触发。

@@ -18,7 +18,7 @@ import (
 // MaxMuteDuration 是一次屏蔽的最长时长。
 const MaxMuteDuration = 24 * time.Hour
 
-var errLifecycleUnavailable = errors.New("monitor lifecycle is not ready")
+var errLifecycleUnavailable = errors.New("监控服务还没有就绪")
 
 // muteReason 在用户写的原因前加上固定前缀，区分屏蔽与别的暂停。
 const muteReasonPrefix = "告警屏蔽"
@@ -31,16 +31,16 @@ func (s *Service) MuteAlerts(ctx context.Context, req *monitorpb.MuteAlertsReq) 
 	}
 	seconds := req.GetDurationSeconds()
 	if seconds == 0 || time.Duration(seconds)*time.Second > MaxMuteDuration {
-		return &monitorpb.MuteAlertsRsp{RetInfo: invalid(fmt.Errorf("duration_seconds must be within [1, %d]", int(MaxMuteDuration/time.Second)))}, nil
+		return &monitorpb.MuteAlertsRsp{RetInfo: invalid(fmt.Errorf("duration_seconds 要在 1～%d 之间", int(MaxMuteDuration/time.Second)))}, nil
 	}
 	self := life.State()
 	if current := muteState(self); current.GetMuted() {
-		return &monitorpb.MuteAlertsRsp{RetInfo: invalid(errors.New("alerts are already muted; unmute first")), State: current}, nil
+		return &monitorpb.MuteAlertsRsp{RetInfo: invalid(errors.New("告警已经在静默中，先解除再设置")), State: current}, nil
 	}
 	// 模块已经因为别的原因暂停（系统暂停、手动暂停、恢复追赶）时不能再设置屏蔽：
 	// 手动暂停会覆盖已有的暂停信息，解除或到期时还会连别的暂停一起放行。
 	if self.Stage != lifecycle.StageRunning {
-		return &monitorpb.MuteAlertsRsp{RetInfo: invalid(fmt.Errorf("monitor is %s (%s); alerts can only be muted while it is running", self.Stage, self.Reason))}, nil
+		return &monitorpb.MuteAlertsRsp{RetInfo: invalid(fmt.Errorf("监控服务当前是 %s（%s），运行时才能静默告警", self.Stage, self.Reason))}, nil
 	}
 	reason := muteReasonPrefix
 	if text := strings.TrimSpace(req.GetReason()); text != "" {

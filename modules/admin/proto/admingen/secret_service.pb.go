@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Secret 秘钥信息（列表/详情返回时，secret_value 始终脱敏）。
+// Secret 密钥信息（列表/详情返回时，secret_value 始终脱敏）。
 type Secret struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -744,7 +744,7 @@ func (x *CreateSecretRsp) GetSecretId() string {
 	return ""
 }
 
-// UpdateSecretReq 整体更新一条秘钥：除 secret_value 外各字段都按请求写入（description、key_id、provider 可以清空）；
+// UpdateSecretReq 整体更新一条密钥：除 secret_value 外各字段都按请求写入（description、key_id、provider 可以清空）；
 // name、category 必填，secret_type 为空记为 api_key。状态用 ToggleSecretStatus 修改。
 type UpdateSecretReq struct {
 	state         protoimpl.MessageState
@@ -755,7 +755,7 @@ type UpdateSecretReq struct {
 	Name        string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	KeyId       string `protobuf:"bytes,4,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
-	SecretValue string `protobuf:"bytes,5,opt,name=secret_value,json=secretValue,proto3" json:"secret_value,omitempty"` // 为空表示不修改秘钥值
+	SecretValue string `protobuf:"bytes,5,opt,name=secret_value,json=secretValue,proto3" json:"secret_value,omitempty"` // 为空表示不修改密钥值
 	ExtraConfig string `protobuf:"bytes,6,opt,name=extra_config,json=extraConfig,proto3" json:"extra_config,omitempty"` // JSON 对象，为空记为 {}；敏感项仍是脱敏占位 ****** 时沿用原值
 	Category    string `protobuf:"bytes,7,opt,name=category,proto3" json:"category,omitempty"`
 	Provider    string `protobuf:"bytes,8,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -1100,7 +1100,7 @@ func (x *ToggleSecretStatusRsp) GetRetInfo() *commonpb.RetInfo {
 	return nil
 }
 
-// ExportSecretsReq 把全部用户秘钥（含明文，不含配置备份）用导出口令加密成一个迁移包，供另一套环境导入。
+// ExportSecretsReq 把全部用户密钥（含明文，不含配置备份）用导出口令加密成一个迁移包，供另一套环境导入。
 // 明文只在 Admin 进程内出现：口令经 PBKDF2-SHA256 派生 AES-256-GCM 密钥，响应里只有密文。调用权限由服务目录控制（console 与 moox-cli）。
 type ExportSecretsReq struct {
 	state         protoimpl.MessageState
@@ -1156,7 +1156,7 @@ type ExportSecretsRsp struct {
 
 	RetInfo *commonpb.RetInfo `protobuf:"bytes,1,opt,name=ret_info,json=retInfo,proto3" json:"ret_info,omitempty"`
 	Bundle  string            `protobuf:"bytes,2,opt,name=bundle,proto3" json:"bundle,omitempty"` // 迁移包（JSON 文本），由控制台保存为文件
-	Count   int32             `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`  // 导出的秘钥数
+	Count   int32             `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`  // 导出的密钥数
 }
 
 func (x *ExportSecretsRsp) Reset() {
@@ -1284,8 +1284,8 @@ type ImportSecretsRsp struct {
 	RetInfo *commonpb.RetInfo `protobuf:"bytes,1,opt,name=ret_info,json=retInfo,proto3" json:"ret_info,omitempty"`
 	Created int32             `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
 	Updated int32             `protobuf:"varint,3,opt,name=updated,proto3" json:"updated,omitempty"`
-	Skipped []string          `protobuf:"bytes,4,rep,name=skipped,proto3" json:"skipped,omitempty"` // 已存在而跳过的秘钥名称
-	Failed  []string          `protobuf:"bytes,5,rep,name=failed,proto3" json:"failed,omitempty"`   // 导入失败的秘钥及原因（“名称：原因”）
+	Skipped []string          `protobuf:"bytes,4,rep,name=skipped,proto3" json:"skipped,omitempty"` // 已存在而跳过的密钥名称
+	Failed  []string          `protobuf:"bytes,5,rep,name=failed,proto3" json:"failed,omitempty"`   // 导入失败的密钥及原因（“名称：原因”）
 }
 
 func (x *ImportSecretsRsp) Reset() {
@@ -1462,8 +1462,8 @@ func (x *GetReadonlyExchangeKeyRsp) GetKeyId() string {
 	return ""
 }
 
-// GetCloudCredential 是给 Collector 的专用方法：按秘钥 ID 返回调腾讯云用的云账号密钥。
-// 服务端校验这把秘钥类别是 cloud、厂商是 tencent、状态是 active，任何一项不满足都拒绝、不返回秘钥值。
+// GetCloudCredential 是给 Collector 的专用方法：按密钥 ID 返回调腾讯云用的云账号密钥。
+// 服务端校验这把密钥类别是 cloud、厂商是 tencent、状态是 active，任何一项不满足都拒绝、不返回密钥值。
 // 不在 GetSecretValue 里按调用方限定：网关转发会丢掉调用方元数据，所以用专用方法配合“按方法授权”，
 // Collector 只被放行这个方法，拿不到交易所等其他类别的密钥。
 type GetCloudCredentialReq struct {
@@ -1632,8 +1632,8 @@ func (x *GetCloudCredentialRsp) GetCredential() *CloudCredential {
 	return nil
 }
 
-// GetExchangeCredential 是给 Trade 的专用方法：按秘钥 ID 返回交易所密钥明文。
-// 服务端校验秘钥类别为 exchange 且状态为 active，任何一项不满足都拒绝、不返回秘钥值。
+// GetExchangeCredential 是给 Trade 的专用方法：按密钥 ID 返回交易所密钥明文。
+// 服务端校验密钥类别为 exchange 且状态为 active，任何一项不满足都拒绝、不返回密钥值。
 // 靠服务目录“按方法授权”只放行 Trade，Trade 拿不到云账号等其他类别的密钥。
 type GetExchangeCredentialReq struct {
 	state         protoimpl.MessageState

@@ -17,7 +17,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// marginBreach 是一条超限的保证金规则：读数最低的一个和全部超限账户的说明。
+// marginBreach 是一条超限的保证金规则：数值最低的一个和全部超限账户的说明。
 type marginBreach struct {
 	item   risksettings.Effective
 	worst  margin.Reading

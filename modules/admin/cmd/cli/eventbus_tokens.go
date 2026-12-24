@@ -12,7 +12,7 @@ import (
 )
 
 // eventBusToken 是 t_eventbus_tokens 的一行：一个角色一枚令牌，RoleKey 是拓扑里角色的 SecretKey，Token 用 Admin 主密钥加密。
-// 这张表只由 eventbus-credentials 读写，管理台的秘钥接口看不到它。
+// 这张表只由 eventbus-credentials 读写，管理台的密钥接口看不到它。
 type eventBusToken struct {
 	RoleKey    string `gorm:"column:c_role_key;primaryKey"`
 	Token      string `gorm:"column:c_token"`

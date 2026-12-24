@@ -205,7 +205,7 @@ async function save() {
   }
   saving.value = true;
   try {
-    // 按保存前最新的读数判断会不会马上触发
+    // 按保存前最新的值判断会不会马上触发
     statuses.value = (await listRiskStatus(statusQuery())).statuses || [];
     const triggers = immediateTriggers(statuses.value, rules, defaults.value, props.logicalAccountId);
     const unprotected = marginProtectionLoss(statuses.value, rules, defaults.value, props.logicalAccountId);

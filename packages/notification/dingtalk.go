@@ -28,11 +28,6 @@ type DingTalkSender struct {
 	now        func() time.Time
 }
 
-// NewDingTalkSender 创建钉钉发送器。secret 是机器人安全设置里“加签”的密钥，没有启用加签时留空。
-func NewDingTalkSender(webhookURL, secret string) (*DingTalkSender, error) {
-	return newDingTalkSender(webhookURL, secret, nil)
-}
-
 // newDingTalkSender 的 client 非空时只用于测试（地址不再限定钉钉域名）。
 func newDingTalkSender(webhookURL, secret string, client *http.Client) (*DingTalkSender, error) {
 	if client == nil {

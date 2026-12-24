@@ -28,13 +28,6 @@ func (f forwardFunc) Forward(ctx context.Context, service, method string, serial
 	return f(ctx, service, method, serialization, body)
 }
 
-func catalogReadOnly(t *testing.T, path, method string) bool {
-	t.Helper()
-	catalog, err := servicecatalog.LoadEmbedded()
-	require.NoError(t, err)
-	return catalog.ReadOnly(path, method)
-}
-
 // newTestRouter 建控制台路由；store 为空时用一张新的会话表。
 func newTestRouter(t *testing.T, store *auth.SessionStore, local *LocalDispatcher, gateway RPCForwarder) *HTTPRouter {
 	t.Helper()

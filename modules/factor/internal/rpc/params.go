@@ -34,7 +34,7 @@ func (s *Service) ListFactorCategories(ctx context.Context, _ *factorpb.ListFact
 
 func (s *Service) UpsertFactorCategory(ctx context.Context, req *factorpb.UpsertFactorCategoryReq) (*factorpb.UpsertFactorCategoryRsp, error) {
 	if req.GetCategory() == nil {
-		return &factorpb.UpsertFactorCategoryRsp{RetInfo: invalid(errors.New("category is required"))}, nil
+		return &factorpb.UpsertFactorCategoryRsp{RetInfo: invalid(errors.New("缺少 category"))}, nil
 	}
 	in := domain.FactorCategory{CategoryID: req.GetCategory().GetCategoryId(), Name: req.GetCategory().GetName(),
 		SortOrder: int(req.GetCategory().GetSortOrder())}
@@ -50,7 +50,7 @@ func (s *Service) UpsertFactorCategory(ctx context.Context, req *factorpb.Upsert
 
 func (s *Service) DeleteFactorCategory(ctx context.Context, req *factorpb.DeleteFactorCategoryReq) (*factorpb.DeleteFactorCategoryRsp, error) {
 	if strings.TrimSpace(req.GetCategoryId()) == "" {
-		return &factorpb.DeleteFactorCategoryRsp{RetInfo: invalid(errors.New("category_id is required"))}, nil
+		return &factorpb.DeleteFactorCategoryRsp{RetInfo: invalid(errors.New("缺少 category_id"))}, nil
 	}
 	if err := s.catalog.DeleteCategory(ctx, req.GetCategoryId()); err != nil {
 		return &factorpb.DeleteFactorCategoryRsp{RetInfo: mapErr(err)}, nil
@@ -60,7 +60,7 @@ func (s *Service) DeleteFactorCategory(ctx context.Context, req *factorpb.Delete
 
 func (s *Service) SetFactorCategory(ctx context.Context, req *factorpb.SetFactorCategoryReq) (*factorpb.SetFactorCategoryRsp, error) {
 	if strings.TrimSpace(req.GetFactorId()) == "" {
-		return &factorpb.SetFactorCategoryRsp{RetInfo: invalid(errors.New("factor_id is required"))}, nil
+		return &factorpb.SetFactorCategoryRsp{RetInfo: invalid(errors.New("缺少 factor_id"))}, nil
 	}
 	factor, err := s.catalog.SetFactorCategory(ctx, req.GetFactorId(), req.GetCategoryId())
 	if err != nil {
@@ -79,7 +79,7 @@ func (s *Service) SubmitFactorParams(ctx context.Context, req *factorpb.SubmitFa
 	}
 	if strings.TrimSpace(req.GetWriter()) == "" || strings.TrimSpace(req.GetTaskId()) == "" || strings.TrimSpace(req.GetRequestId()) == "" ||
 		req.GetPeriodTime() <= 0 || len(req.GetMembers()) == 0 {
-		return &factorpb.SubmitFactorParamsRsp{RetInfo: invalid(errors.New("writer, task_id, request_id, period_time and members are required"))}, nil
+		return &factorpb.SubmitFactorParamsRsp{RetInfo: invalid(errors.New("缺少 writer、task_id、request_id、period_time、members"))}, nil
 	}
 	submissions := make([]catalog.MemberSubmission, 0, len(req.GetMembers()))
 	for _, member := range req.GetMembers() {
@@ -101,7 +101,7 @@ func (s *Service) SubmitFactorParams(ctx context.Context, req *factorpb.SubmitFa
 // GetFactorParams 只读：返回任务里各可变成员最近一次被接受的提交，策略与控制台都能读。
 func (s *Service) GetFactorParams(ctx context.Context, req *factorpb.GetFactorParamsReq) (*factorpb.GetFactorParamsRsp, error) {
 	if strings.TrimSpace(req.GetTaskId()) == "" {
-		return &factorpb.GetFactorParamsRsp{RetInfo: invalid(errors.New("task_id is required"))}, nil
+		return &factorpb.GetFactorParamsRsp{RetInfo: invalid(errors.New("缺少 task_id"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.GetFactorParamsRsp{RetInfo: mapErr(err)}, nil

@@ -171,14 +171,14 @@ func (s *Service) loadTotal(ctx context.Context, logicals []store.LogicalAccount
 	return data, nil
 }
 
-// totalRule 是一条全部组合规则的合计读数。
+// totalRule 是一条全部组合规则的合计数值。
 type totalRule struct {
 	RuleReadings
-	// degraded 表示当前读数里有组合是当天才出现的降级估值。
+	// degraded 表示当前值里有组合是当天才出现的降级估值。
 	degraded bool
 }
 
-// memberReading 是一个组合对某条规则的读数：亏损金额、起点权益、净流入与当前权益。
+// memberReading 是一个组合对某条规则的数值：亏损金额、起点权益、净流入与当前权益。
 type memberReading struct {
 	current, previous *Reading
 	points            []Point
@@ -190,9 +190,9 @@ func (m memberReading) degraded(bucket int64) bool {
 	return !m.dayStartDegraded && index < len(m.points) && m.points[index].BucketTime == bucket && m.points[index].Degraded
 }
 
-// evaluate 合计一条规则的读数；releasedAt 是这条规则最近一次人工解除时刻。当前值取各组合最新的读数，上一次值取
-// 各组合自己的上一个读数（只有一个读数的沿用当前值）：某个组合一次异常读数、之后没有新点时不会被两次都计进去。
-// 两点确认看的是合计而不是每个组合，两个组合在相邻两分钟各出一次异常读数时仍可能触发。两次值的时刻取全部读数里
+// evaluate 合计一条规则的数值；releasedAt 是这条规则最近一次人工解除时刻。当前值取各组合最新的值，上一次值取
+// 各组合自己的上一个数值（只有一个数值的沿用当前值）：某个组合一次异常值、之后没有新点时不会被两次都计进去。
+// 两点确认看的是合计而不是每个组合，两个组合在相邻两分钟各出一次异常值时仍可能触发。两次值的时刻取全部数值里
 // 最近的两个，超限要求它们都在确认窗口内。
 func (d totalData) evaluate(rule risksettings.Rule, releasedAt int64, now time.Time) totalRule {
 	dayStart := DayStart(now, d.location)
@@ -441,7 +441,7 @@ func (s *Service) triggerTotal(ctx context.Context, spaceID, environment string,
 		return err
 	}
 	_, currency := totalMarket(spaceID)
-	log.WarnContextf(ctx, "风控触发：%s%s 读数 %s（上限 %s），起点权益 %s、净流入 %s、当前权益 %s %s，动作 %s",
+	log.WarnContextf(ctx, "风控触发：%s%s 当前值 %s（上限 %s），起点权益 %s、净流入 %s、当前权益 %s %s，动作 %s",
 		totalScopeLabel(spaceID, environment), item.Rule.Label(), event.Observed, event.Limit,
 		event.BaseEquity, event.NetCashflow, event.Equity, currency, event.Action)
 	return nil

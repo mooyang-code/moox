@@ -46,7 +46,7 @@ func (s *Service) GetTaskResultInventory(ctx context.Context, req *pb.GetTaskRes
 
 func (s *Service) collectTaskResultInventoryEntries(ctx context.Context, spaceID string, observed time.Time) ([]*pb.TaskResultInventoryEntry, error) {
 	if s == nil || s.taskRepo == nil || s.persistence == nil {
-		return nil, fmt.Errorf("task-result inventory dependencies are not initialized")
+		return nil, fmt.Errorf("任务结果清单还没有初始化")
 	}
 	tasks, err := s.taskRepo.ListKlineResultTasks(ctx, spaceID, maxTaskResultInventoryEntries)
 	if err != nil {
@@ -119,7 +119,7 @@ func (s *Service) buildTaskResultInventoryEntries(ctx context.Context, tasks []d
 					if err != nil {
 						errorMu.Lock()
 						if firstErr == nil {
-							firstErr = fmt.Errorf("task %s/%s: %w", tasks[index].SpaceID, tasks[index].TaskID, err)
+							firstErr = fmt.Errorf("任务 %s/%s：%w", tasks[index].SpaceID, tasks[index].TaskID, err)
 							cancel()
 						}
 						errorMu.Unlock()
@@ -152,18 +152,18 @@ dispatch:
 func (s *Service) taskResultInventoryEntry(ctx context.Context, task domain.CollectionTask, observed time.Time) (*pb.TaskResultInventoryEntry, error) {
 	params, err := domain.ParseCollectParams(task.CollectParams, task.DataType)
 	if err != nil {
-		return nil, fmt.Errorf("parse collect params: %w", err)
+		return nil, fmt.Errorf("解析采集参数失败：%w", err)
 	}
 	frequency := strings.TrimSpace(params.Frequency)
 	if strings.EqualFold(task.DataType, "kline_resample") {
 		frequency = strings.TrimSpace(params.TargetFrequency)
 	}
 	if frequency == "" {
-		return nil, fmt.Errorf("task result frequency is required")
+		return nil, fmt.Errorf("任务结果没有频率")
 	}
 	parsedBar, err := frequencypkg.ParseBar(frequency)
 	if err != nil {
-		return nil, fmt.Errorf("parse task result frequency %q: %w", frequency, err)
+		return nil, fmt.Errorf("任务结果频率 %q 不对：%w", frequency, err)
 	}
 	frequency = parsedBar.String()
 	marketID := strings.TrimSpace(task.SpaceID)
@@ -202,7 +202,7 @@ func (s *Service) taskResultInventoryEntry(ctx context.Context, task domain.Coll
 		return entry, nil
 	}
 	if s.resultManager == nil {
-		return nil, fmt.Errorf("task result metadata manager is not configured")
+		return nil, fmt.Errorf("没有配置任务结果管理")
 	}
 	inspection, err := s.resultManager.InspectIDs(ctx, task.SpaceID, task.TaskID, ids)
 	if err != nil {

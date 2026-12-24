@@ -12,7 +12,6 @@ import (
 )
 
 type capturingPeriodStorage struct {
-	noopStorage
 	expectations []*storagepb.DatasetPeriodExpectation
 	rows         [][]*storagepb.TimeSeriesBatchRow
 	upserts      [][]*storagepb.Row

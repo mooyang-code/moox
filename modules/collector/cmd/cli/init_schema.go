@@ -23,6 +23,14 @@ type initResult struct {
 	DBPath         string `json:"db_path"`
 	TasksCreated   int    `json:"tasks_created"`
 	TasksUnchanged int    `json:"tasks_unchanged"`
+	// Tasks 是这次补写的内置任务；带 --check 时是种子里有、库里还没有的任务（没有写入）。
+	Tasks []initTask `json:"tasks,omitempty"`
+}
+
+type initTask struct {
+	SpaceID  string `json:"space_id"`
+	TaskID   string `json:"task_id"`
+	TaskName string `json:"task_name"`
 }
 
 func isInitCommand(args []string) bool {
@@ -44,15 +52,22 @@ func runInitCommand(args []string, stdout io.Writer, stderr io.Writer) error {
 	dbPath := defaultInitDBPath
 	fs.StringVar(&dbPath, "db-path", dbPath, "SQLite database path")
 	seedFile := ""
-	fs.StringVar(&seedFile, "seed-file", seedFile, "built-in Collector task seed YAML")
+	fs.StringVar(&seedFile, "seed-file", seedFile, "内置采集任务种子文件；只新建库里没有的任务")
+	check := fs.Bool("check", false, "只列出种子里有、库里没有的任务，不建表也不写入")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected init arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	if err := applySchema(dbPath, collectorschema.AllSQL()); err != nil {
-		return err
+	seedFile = strings.TrimSpace(seedFile)
+	if *check && seedFile == "" {
+		return fmt.Errorf("--check 要和 --seed-file 一起用")
+	}
+	if !*check {
+		if err := applySchema(dbPath, collectorschema.AllSQL()); err != nil {
+			return err
+		}
 	}
 	result := initResult{
 		Module: "collector",
@@ -60,13 +75,16 @@ func runInitCommand(args []string, stdout io.Writer, stderr io.Writer) error {
 		Status: "ok",
 		DBPath: dbPath,
 	}
-	if strings.TrimSpace(seedFile) != "" {
-		summary, err := seedTasks(dbPath, seedFile)
+	if seedFile != "" {
+		summary, err := seedTasks(dbPath, seedFile, *check)
 		if err != nil {
 			return err
 		}
 		result.TasksCreated = summary.TasksCreated
 		result.TasksUnchanged = summary.TasksUnchanged
+		for _, task := range summary.Created {
+			result.Tasks = append(result.Tasks, initTask{SpaceID: task.SpaceID, TaskID: task.TaskID, TaskName: task.TaskName})
+		}
 	}
 	return json.NewEncoder(stdout).Encode(result)
 }
@@ -96,7 +114,8 @@ func applySchema(dbPath string, rawSQL string) error {
 	return nil
 }
 
-func seedTasks(dbPath string, seedFile string) (ruleseed.SeedSummary, error) {
+// seedTasks 补写种子里有、库里没有的任务；check 为 true 时只查不写，Created 里放缺的任务、TasksCreated 为 0。
+func seedTasks(dbPath string, seedFile string, check bool) (ruleseed.SeedSummary, error) {
 	tasks, err := ruleseed.LoadFile(seedFile)
 	if err != nil {
 		return ruleseed.SeedSummary{}, err
@@ -106,6 +125,13 @@ func seedTasks(dbPath string, seedFile string) (ruleseed.SeedSummary, error) {
 		return ruleseed.SeedSummary{}, fmt.Errorf("open database for task seed: %w", err)
 	}
 	defer db.Close()
+	if check {
+		missing, err := ruleseed.Missing(context.Background(), db.Tasks(), tasks)
+		if err != nil {
+			return ruleseed.SeedSummary{}, err
+		}
+		return ruleseed.SeedSummary{TasksUnchanged: len(tasks) - len(missing), Created: missing}, nil
+	}
 	summary, err := ruleseed.SeedMissing(context.Background(), db.Tasks(), tasks)
 	if err != nil {
 		return ruleseed.SeedSummary{}, err

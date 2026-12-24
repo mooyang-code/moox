@@ -148,13 +148,6 @@ func TestFirstNonEmpty(t *testing.T) {
 	assert.Equal(t, "", firstNonEmpty("", "  "))
 }
 
-type bytesBuffer struct{ b []byte }
-
-func (b *bytesBuffer) Write(p []byte) (int, error) {
-	b.b = append(b.b, p...)
-	return len(p), nil
-}
-
 func TestMetadataSeedYAMLRoundTrip(t *testing.T) {
 	seed := metadataSeed{Spaces: []seedSpace{{SpaceID: "crypto", Name: "Crypto"}}}
 	raw, err := yaml.Marshal(seed)

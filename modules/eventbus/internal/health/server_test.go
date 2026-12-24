@@ -171,7 +171,7 @@ func TestHandlerRoutesLivenessAndReadiness(t *testing.T) {
 
 func TestShutdownNilServer_ShouldNoop(t *testing.T) {
 	var s *Server
-	assert.NoError(t, s.Shutdown(nil))
+	assert.NoError(t, s.Shutdown(context.Background()))
 }
 
 func freePort(t *testing.T) int {

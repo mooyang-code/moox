@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// RuleStatus 是一条规则的生效设置与当前读数。
+// RuleStatus 是一条规则的生效设置与当前值。
 type RuleStatus struct {
 	Effective risksettings.Effective
 	Readings  RuleReadings
@@ -50,8 +50,8 @@ type StatusQuery struct {
 	Environment string
 }
 
-// Statuses 返回各组合当前的读数、未解除记录与清仓进度。读数和后台判断用同一个计算函数；全部规则都给出当前值，
-// 没开启的也算。保证金规则只有实盘组合有读数。
+// Statuses 返回各组合当前的数值、未解除记录与清仓进度。数值和后台判断用同一个计算函数；全部规则都给出当前值，
+// 没开启的也算。保证金规则只有实盘组合算得出。
 func (s *Service) Statuses(ctx context.Context, query StatusQuery) ([]Status, error) {
 	if s == nil || s.Store == nil {
 		return nil, errors.New("风控服务未配置")
@@ -157,7 +157,7 @@ func (s *Service) status(ctx context.Context, logical store.LogicalAccountRecord
 	return status, nil
 }
 
-// marginReadings 返回实盘组合各条保证金规则当前最低的读数（账户快照过期或未就绪的不算），以及保证金率风控对这个组合是否生效。
+// marginReadings 返回实盘组合各条保证金规则当前最低的数值（账户快照过期或未就绪的不算），以及保证金率风控对这个组合是否生效。
 func (s *Service) marginReadings(ctx context.Context, logical store.LogicalAccountRecord, now time.Time) (map[risksettings.Rule]margin.Reading, bool, error) {
 	if logical.ExecutionMode() != string(exchange.ExecutionModeLive) {
 		return nil, false, nil

@@ -80,7 +80,7 @@ func (h *hostState) pausedUntil(now time.Time) (time.Time, exchange.ErrorKind) {
 	return time.Time{}, ""
 }
 
-// snapshot 返回本分钟用量。读数按分钟作废，新一分钟没有响应就当 0。
+// snapshot 返回本分钟用量。数值按分钟作废，新一分钟没有响应就当 0。
 func (h *hostState) snapshot(now time.Time) (int, int, time.Time, exchange.ErrorKind) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

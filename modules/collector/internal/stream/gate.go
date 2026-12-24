@@ -178,13 +178,6 @@ func (g *Gate) Offer(event Event) {
 	g.post(func() { g.onFinal(event, received) })
 }
 
-// Idle 判断 Gate 没有计划也没有待处理的周期（可以停掉）。
-func (g *Gate) Idle() bool {
-	result := make(chan bool, 1)
-	g.post(func() { result <- g.dataset == nil && len(g.pending) == 0 })
-	return <-result
-}
-
 func (g *Gate) scheduleClose() {
 	now := g.cfg.Clock.Now()
 	next := now.Truncate(g.step).Add(g.step)

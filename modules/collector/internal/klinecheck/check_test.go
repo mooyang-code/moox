@@ -86,12 +86,11 @@ func appliedTimeline(spaceID, plan string) []store.SeriesTimelineEntry {
 // fakeRows 按“标的 → 缺失的开始时间”返回行；深度检查时缺 open 字段的时间点单独登记。
 // listed 非空时，标的在这个时间之前一根数据都没有（上市或开始有历史的时间）。
 type fakeRows struct {
-	mu       sync.Mutex
-	from, to time.Time
-	missing  map[string]map[int64]bool
-	noOpen   map[string]map[int64]bool
-	listed   map[string]time.Time
-	reads    int
+	mu      sync.Mutex
+	missing map[string]map[int64]bool
+	noOpen  map[string]map[int64]bool
+	listed  map[string]time.Time
+	reads   int
 }
 
 // has 报告标的在 t 这一根有没有行。

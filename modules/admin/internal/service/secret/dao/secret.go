@@ -14,10 +14,10 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// ErrSecretNotFound 秘钥不存在或已删除。
+// ErrSecretNotFound 密钥不存在或已删除。
 var ErrSecretNotFound = errors.New("secret not found or already deleted")
 
-// ErrMaskedValue 秘钥值包含脱敏字符，拒绝加密。
+// ErrMaskedValue 密钥值包含脱敏字符，拒绝加密。
 var ErrMaskedValue = errors.New("secret_value is a masked value, refusing to encrypt")
 
 // ErrMissingEncryptionKey 未提供主密钥。
@@ -91,7 +91,7 @@ func NewSecretDAO(db *gorm.DB, encryptionKey string) *SecretDAO {
 	return &SecretDAO{db: db, encryptionKey: strings.TrimSpace(encryptionKey)}
 }
 
-// Create 创建秘钥（拷贝后再加密，不原地污染调用方入参）。
+// Create 创建密钥（拷贝后再加密，不原地污染调用方入参）。
 func (d *SecretDAO) Create(ctx context.Context, secret *model.Secret) error {
 	if secret == nil {
 		return errors.New("secret is nil")
@@ -112,7 +112,7 @@ func (d *SecretDAO) Create(ctx context.Context, secret *model.Secret) error {
 	return nil
 }
 
-// Update 更新秘钥（拷贝后再加密，不原地污染调用方入参）。
+// Update 更新密钥（拷贝后再加密，不原地污染调用方入参）。
 func (d *SecretDAO) Update(ctx context.Context, secret *model.Secret) error {
 	if secret == nil {
 		return errors.New("secret is nil")
@@ -134,7 +134,7 @@ func (d *SecretDAO) Update(ctx context.Context, secret *model.Secret) error {
 	return nil
 }
 
-// Delete 物理硬删除秘钥。
+// Delete 物理硬删除密钥。
 func (d *SecretDAO) Delete(ctx context.Context, secretID string) error {
 	result := d.db.WithContext(ctx).Where("c_secret_id = ?", secretID).Delete(&model.Secret{})
 	if result.Error != nil {
@@ -159,7 +159,7 @@ func (d *SecretDAO) FindByID(ctx context.Context, secretID string) (*model.Secre
 	return &secret, nil
 }
 
-// List 分页查询秘钥列表。
+// List 分页查询密钥列表。
 func (d *SecretDAO) List(ctx context.Context, offset, limit int, filters *SecretFilters) ([]model.Secret, int64, error) {
 	var secrets []model.Secret
 	var total int64
@@ -177,8 +177,8 @@ func (d *SecretDAO) List(ctx context.Context, offset, limit int, filters *Secret
 
 	for i := range secrets {
 		if err := decryptSecretFields(&secrets[i], d.encryptionKey); err != nil {
-			log.ErrorContextf(ctx, "[Secret DAO] 解密秘钥 %s 的敏感字段失败: %v", secrets[i].SecretID, err)
-			return nil, 0, fmt.Errorf("解密秘钥 %s 失败: %w", secrets[i].SecretID, err)
+			log.ErrorContextf(ctx, "[Secret DAO] 解密密钥 %s 的敏感字段失败: %v", secrets[i].SecretID, err)
+			return nil, 0, fmt.Errorf("解密密钥 %s 失败: %w", secrets[i].SecretID, err)
 		}
 	}
 	return secrets, total, nil
@@ -211,7 +211,7 @@ func (d *SecretDAO) applyFilters(db *gorm.DB, f *SecretFilters) *gorm.DB {
 	return db
 }
 
-// UpdateStatus 更新秘钥状态。
+// UpdateStatus 更新密钥状态。
 func (d *SecretDAO) UpdateStatus(ctx context.Context, secretID, status string) error {
 	result := d.db.WithContext(ctx).Model(&model.Secret{}).
 		Where("c_secret_id = ?", secretID).
@@ -225,7 +225,7 @@ func (d *SecretDAO) UpdateStatus(ctx context.Context, secretID, status string) e
 	return nil
 }
 
-// GenerateSecretID 生成秘钥唯一标识。
+// GenerateSecretID 生成密钥唯一标识。
 func GenerateSecretID() string {
 	return uuid.New().String()
 }

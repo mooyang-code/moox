@@ -110,7 +110,7 @@ func TestStatusTracksWeightWithinMinute(t *testing.T) {
 		require.NoError(t, err)
 	}
 	status := client.Status()
-	if status.UsedWeight != 0 { // 跨分钟时读数作废
+	if status.UsedWeight != 0 { // 跨分钟时数值作废
 		require.Equal(t, 300, status.UsedWeight)
 	}
 	require.Equal(t, 2400, status.WeightLimit)

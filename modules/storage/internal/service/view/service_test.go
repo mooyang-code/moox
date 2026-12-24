@@ -14,23 +14,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/storage/internal/service/viewindex"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"trpc.group/trpc-go/trpc-go/client"
 )
-
-type recoveryFieldReader struct{ primaryPresent bool }
-
-func (r recoveryFieldReader) ReadRows(_ context.Context, req *pb.PrimaryReadRowsReq, _ ...client.Option) (*pb.PrimaryReadRowsRsp, error) {
-	rows := make([]*pb.Row, 0, len(req.GetKeys()))
-	for _, key := range req.GetKeys() {
-		row := &pb.Row{Key: key}
-		if key.GetDatasetId() == "primary" && r.primaryPresent {
-			row.Fields = append(row.Fields, &pb.FieldValue{FieldId: "base", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 10}}})
-			row.Fields = append(row.Fields, &pb.FieldValue{FieldId: "factor", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1.5}}})
-		}
-		rows = append(rows, row)
-	}
-	return &pb.PrimaryReadRowsRsp{RetInfo: successRetInfo(), Rows: rows}, nil
-}
 
 // writeTestRows 按 schema 的契约实时写入索引。
 func writeTestRows(t *testing.T, svc *Service, runtime *viewRuntime, schema viewindex.ViewIndexSchema, rows []viewindex.RowWrite) {

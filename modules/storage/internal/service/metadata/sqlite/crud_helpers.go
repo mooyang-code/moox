@@ -15,13 +15,10 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// sqliteConstraintUnique 是 SQLite 唯一约束冲突的扩展错误码（SQLITE_CONSTRAINT_UNIQUE）。
-const sqliteConstraintUnique = 2067
-
 // uniqueViolation 判断 err 是否为唯一约束冲突；是的话再看冲突是否出在 column 列上（错误文字形如
 // "UNIQUE constraint failed: t_spaces.c_name"），调用方据此区分重名与 ID 已存在。
 func uniqueViolation(err error, column string) (violated bool, onColumn bool) {
-	if code, ok := sqlitedb.ErrorCode(err); !ok || code != sqliteConstraintUnique {
+	if !sqlitedb.IsUnique(err) {
 		return false, false
 	}
 	return true, strings.Contains(strings.ToLower(err.Error()), "."+column)

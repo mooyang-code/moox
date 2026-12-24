@@ -236,7 +236,7 @@
 **下单前上限**（组合按字段覆盖默认）：`--max-symbol-weight` 单标的权重、`--max-gross-weight` 总敞口（权益的倍数）、`--max-leverage` 账户杠杆、`--hourly-cap-spot` / `--hourly-cap-swap` 单标的每自然小时（UTC）加仓建仓金额（JSON 映射，键为标的或 `*`；减仓不受限，超额顺延不算阻塞）。超过权重上限的策略目标整份拒绝（只减仓的目标除外）；总敞口上限同时拦人工开仓单；杠杆超过上限的开仓单被拒。
 
 ```bash
-# 各组合读数、上限、是否限制开仓与清仓进度
+# 各组合数值、上限、是否限制开仓与清仓进度
 ./bin/moox-cli trade risk status --space-id crypto
 # 触发记录（记录 ID 用于解除）
 ./bin/moox-cli trade risk events --space-id crypto --active-only
@@ -262,7 +262,7 @@
 **全部组合当日总亏损**（`trade risk total`，按空间）：同一空间、同一环境的组合合计，金额按空间交易所的计价币（crypto 为 USDT，stockcn 为 CNY，stockhk 为 HKD，stockus 为 USD），不跨空间、不换算汇率；按别的币种结算的组合不计入合计。只有 `daily_loss_ratio`、`daily_loss_amount` 两条规则，动作 `ALERT`、`PAUSE`、`PAUSE_FLATTEN`，默认关闭，当日起点与单组合规则一致，股票只在交易时段内判断。`settings set` 只改给出的规则（整条替换），关掉一条规则写 `"enabled":false`。
 
 ```bash
-# 本空间三个环境的合计读数、计价币、状态、不计入合计与停更的组合
+# 本空间三个环境的合计数值、计价币、状态、不计入合计与停更的组合
 ./bin/moox-cli trade risk total status --space-id crypto
 ./bin/moox-cli trade risk total settings show --space-id crypto --environment ACCOUNT_ENVIRONMENT_PRODUCTION
 ./bin/moox-cli trade risk total settings set --space-id crypto --environment ACCOUNT_ENVIRONMENT_PRODUCTION \

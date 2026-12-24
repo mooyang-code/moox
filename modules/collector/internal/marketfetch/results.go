@@ -149,9 +149,14 @@ func classifyError(err error) domain.ItemOutcome {
 	return domain.ItemOutcomeInvalid
 }
 
+// errorType 是条目失败的类别。行情源明确没有已收盘 K 线单独记一类（marketdata.ErrorKindNoClosedBar），
+// 补采据此判定“行情源确认没有”；其余与 outcome 相同。
 func errorType(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, marketdata.ErrNoClosedBar) {
+		return string(marketdata.ErrorKindNoClosedBar)
 	}
 	return string(classifyError(err))
 }

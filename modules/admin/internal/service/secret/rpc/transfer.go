@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-// 秘钥迁移包：把全部秘钥连同明文用导出口令加密成一个 JSON 文本，在另一套环境用同一口令导入。
+// 密钥迁移包：把全部密钥连同明文用导出口令加密成一个 JSON 文本，在另一套环境用同一口令导入。
 // 口令经 PBKDF2-SHA256 派生 AES-256-GCM 密钥；格式名与 KDF 参数作为附加数据参与认证，改动任何一项都解不开。
 
 const (
@@ -32,7 +32,7 @@ const (
 
 var (
 	errWeakPassphrase  = fmt.Errorf("导出口令至少 %d 个字符", minPassphraseRunes)
-	errBundleInvalid   = errors.New("迁移包格式无效，请选择从秘钥管理导出的文件")
+	errBundleInvalid   = errors.New("迁移包格式无效，请选择从密钥管理导出的文件")
 	errBundleDecrypt   = errors.New("口令错误或迁移包已损坏")
 	errEmptyPassphrase = errors.New("口令不能为空")
 )
@@ -54,7 +54,7 @@ type bundleKDFParams struct {
 	Salt       string `json:"salt"`
 }
 
-// bundleSecret 是迁移包里的一个秘钥（明文，只存在于密文里）。
+// bundleSecret 是迁移包里的一个密钥（明文，只存在于密文里）。
 type bundleSecret struct {
 	SecretID    string `json:"secret_id"`
 	Name        string `json:"name"`
@@ -68,7 +68,7 @@ type bundleSecret struct {
 	Status      string `json:"status,omitempty"`
 }
 
-// sealBundle 用口令加密秘钥列表，返回迁移包文本。
+// sealBundle 用口令加密密钥列表，返回迁移包文本。
 func sealBundle(secrets []bundleSecret, passphrase string, now time.Time) (string, error) {
 	if utf8.RuneCountInString(passphrase) < minPassphraseRunes {
 		return "", errWeakPassphrase
@@ -103,7 +103,7 @@ func sealBundle(secrets []bundleSecret, passphrase string, now time.Time) (strin
 	return string(out) + "\n", nil
 }
 
-// openBundle 用口令解开迁移包，返回其中的秘钥。
+// openBundle 用口令解开迁移包，返回其中的密钥。
 func openBundle(raw, passphrase string) ([]bundleSecret, error) {
 	if passphrase == "" {
 		return nil, errEmptyPassphrase

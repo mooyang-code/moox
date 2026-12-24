@@ -70,7 +70,7 @@ func TestCollectorSubjectsSyncFailsWhenAnyTagFailsButStillPrintsResults(t *testi
 	var out bytes.Buffer
 	err := runCollectorSubjectsSync(context.Background(), &out, collectorSubjectsSyncFlags{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "1 tag or attribute sync(s) failed")
+	assert.Contains(t, err.Error(), "1 个标签或附加属性同步失败")
 	assert.Contains(t, out.String(), "HTTP status 302", "the failure reason must reach the operator")
 	assert.Contains(t, out.String(), `"status": "failed"`)
 }
@@ -85,6 +85,6 @@ func TestCollectorSubjectsSyncSurfacesRPCErrorsAndBadFlags(t *testing.T) {
 
 	gateway.method = ""
 	err = runCollectorSubjectsSync(context.Background(), &out, collectorSubjectsSyncFlags{TagID: "binance_spot"})
-	require.ErrorContains(t, err, "--tag-id requires --space-id")
+	require.ErrorContains(t, err, "填了 --tag-id 时也要填 --space-id")
 	assert.Empty(t, gateway.method, "invalid flags must not reach the gateway")
 }

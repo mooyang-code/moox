@@ -145,7 +145,7 @@ func (s *Service) ListConsumers(ctx context.Context, req *eventbusgen.ListConsum
 	rows := []row{}
 	for _, stream := range streams {
 		if _, err := s.js.StreamInfo(stream, nats.Context(ctx)); err != nil {
-			return &eventbusgen.ListConsumersRsp{RetInfo: retErr(fmt.Errorf("stream %q: %w", stream, err))}, nil
+			return &eventbusgen.ListConsumersRsp{RetInfo: retErr(fmt.Errorf("事件流 %q：%w", stream, err))}, nil
 		}
 		for info := range s.js.ConsumersInfo(stream, nats.Context(ctx)) {
 			if info != nil {
@@ -177,17 +177,17 @@ func (s *Service) GetConsumer(ctx context.Context, req *eventbusgen.GetConsumerR
 	}
 	info, err := s.js.ConsumerInfo(stream, name, nats.Context(ctx))
 	if err != nil {
-		return &eventbusgen.GetConsumerRsp{RetInfo: retErr(fmt.Errorf("consumer %q on stream %q: %w", name, stream, err))}, nil
+		return &eventbusgen.GetConsumerRsp{RetInfo: retErr(fmt.Errorf("消费者 %q（事件流 %q）：%w", name, stream, err))}, nil
 	}
 	return &eventbusgen.GetConsumerRsp{RetInfo: retOK(), Consumer: consumerInfo(info)}, nil
 }
 
 func (s *Service) statusErr() error {
 	if s == nil || s.js == nil || s.cfg == nil {
-		return fmt.Errorf("eventbus is not ready")
+		return fmt.Errorf("事件总线还没有就绪")
 	}
 	if s.ready != nil && !s.ready() {
-		return fmt.Errorf("eventbus is not ready")
+		return fmt.Errorf("事件总线还没有就绪")
 	}
 	return nil
 }
@@ -196,10 +196,10 @@ func (s *Service) streams(ctx context.Context) ([]*nats.StreamInfo, error) {
 	for _, spec := range s.cfg.Streams {
 		info, err := s.js.StreamInfo(spec.Name, nats.Context(ctx))
 		if err != nil {
-			return nil, fmt.Errorf("stream %q: %w", spec.Name, err)
+			return nil, fmt.Errorf("事件流 %q：%w", spec.Name, err)
 		}
 		if info == nil {
-			return nil, fmt.Errorf("stream %q info is empty", spec.Name)
+			return nil, fmt.Errorf("事件流 %q 没有返回信息", spec.Name)
 		}
 		out = append(out, info)
 	}

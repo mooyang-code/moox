@@ -15,7 +15,6 @@ type (
 	baselineAsyncRetry    = cloudtest.AsyncRetry
 	baselineFunctionState = cloudtest.FunctionSnapshot
 	baselineState         = cloudtest.State
-	scriptedSCF           = cloudtest.Scripted
 )
 
 var (

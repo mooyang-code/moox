@@ -723,10 +723,10 @@ func verifyBackupFile(ctx context.Context, gateway gatewayclient.Invoker, backup
 // invokeSecretMgr 调用一个 SecretMgr 方法并检查业务返回码；错误信息不含口令与迁移包内容。
 func invokeSecretMgr(ctx context.Context, gateway gatewayclient.Invoker, method string, req, rsp any, ret func() *commonpb.RetInfo) error {
 	if err := gateway.Invoke(ctx, secretMgrSvc, method, req, rsp); err != nil {
-		return fmt.Errorf("secret %s: %w", method, err)
+		return fmt.Errorf("密钥 %s：%w", method, err)
 	}
 	if info := ret(); info.GetCode() != commonpb.ErrorCode_SUCCESS {
-		return fmt.Errorf("secret %s: %s %s", method, info.GetCode(), info.GetMsg())
+		return fmt.Errorf("密钥 %s：%s %s", method, info.GetCode(), info.GetMsg())
 	}
 	return nil
 }

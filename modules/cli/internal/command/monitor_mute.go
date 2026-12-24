@@ -99,7 +99,7 @@ func runMonitorMuteCall(ctx context.Context, out io.Writer, file, method string)
 		}
 		return printMuteState(out, rsp.GetState())
 	}
-	return fmt.Errorf("unsupported monitor method %q", method)
+	return fmt.Errorf("不支持的监控接口 %q", method)
 }
 
 func printMuteState(out io.Writer, state *monitorpb.AlertMuteState) error {

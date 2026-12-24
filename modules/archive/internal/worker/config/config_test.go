@@ -72,7 +72,7 @@ func TestLoadRejectsBadSettings(t *testing.T) {
 		"removed listen":    "data_api:\n  listen: 127.0.0.1:11428\n",
 		"slow data api":     "data_api:\n  max_bytes_per_second: 255KB\n",
 	} {
-		body := base
+		var body string
 		switch name {
 		case "relative root":
 			body = strings.Replace(base, testRoot, "data/archive", 1)

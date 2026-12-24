@@ -24,7 +24,7 @@ const (
 	maxDigestBodyRunes  = 4096
 )
 
-var errNotificationUnavailable = errors.New("notification channels are unavailable")
+var errNotificationUnavailable = errors.New("通知渠道暂不可用")
 
 // ListNotificationChannels 返回全部推送渠道，含完整 Webhook URL 与用途；控制台只允许全局管理员调用。密钥不返回，只给出是否设置。
 func (s *Service) ListNotificationChannels(ctx context.Context, _ *monitorpb.ListNotificationChannelsReq) (*monitorpb.ListNotificationChannelsRsp, error) {

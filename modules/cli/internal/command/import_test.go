@@ -101,7 +101,7 @@ func TestImportUpsertsBuildTypedRowsAndSkipNulls(t *testing.T) {
 
 	b.Cols[4].S[0] = "{broken"
 	_, err = importUpserts(runner.Chunk{Space: "crypto", Dataset: "spot", Freq: "1m", Subject: "BTC", Fields: fields, Batch: b}, nil)
-	require.ErrorContains(t, err, "invalid json")
+	require.ErrorContains(t, err, "不是合法的 JSON")
 }
 
 func TestImportSubjectBound(t *testing.T) {

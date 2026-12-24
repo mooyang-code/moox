@@ -30,7 +30,7 @@ export const riskRuleLabels: Record<string, string> = {
   unified_mmr: "统一账户维持保证金率"
 };
 
-/** 读数列的名称：回撤读数是距最高点的当前回落，规则名“最大回撤”说的是上限。 */
+/** 数值列的名称：回撤是距最高点的当前回落，规则名“最大回撤”说的是上限。 */
 export const riskReadingLabels: Record<string, string> = { ...riskRuleLabels, drawdown: "当前回撤" };
 
 export const riskActionLabels: Record<string, string> = {
@@ -91,7 +91,7 @@ export function fmtRiskLimit(rule: string, limit: string | undefined, asset: str
   return isRatioRule(rule) ? `${shiftDecimal(limit, 2)}%` : `${fmtMoney(limit)} ${asset}`;
 }
 
-/** 当前读数：比例保留两位百分数；当日亏损为负数表示赚钱，写作“盈利”；保证金读数保留四位小数。 */
+/** 当前值：比例保留两位百分数；当日亏损为负数表示赚钱，写作“盈利”；保证金率保留四位小数。 */
 export function fmtRiskValue(rule: string, value: string | undefined, asset: string): string {
   if (!value) return "—";
   if (isMarginRule(rule)) return String(Number(Number(value).toFixed(4)));
@@ -142,7 +142,7 @@ export function totalDraftsOf(rules: readonly RiskRule[] | undefined): RuleDraft
 }
 
 /**
- * 全部组合设置保存后下一轮就会触发的规则：开启、当前读数已经达到上限，且这条规则没有未解除的限制开仓记录
+ * 全部组合设置保存后下一轮就会触发的规则：开启、当前值已经达到上限，且这条规则没有未解除的限制开仓记录
  * （只告警记录在设置变了时会结束、下一轮重新判断）。
  */
 export function totalImmediateTriggers(status: TotalRiskStatus | undefined, rules: readonly RiskRule[]): ImmediateTrigger[] {
@@ -234,7 +234,7 @@ function affected(statuses: readonly RiskStatus[], scopeId: string) {
   return statuses.filter(status => !scopeId || status.logical_account_id === scopeId);
 }
 
-/** 读数是否触发：亏损规则达到上限，保证金率不高于阈值，维持保证金率低于阈值。 */
+/** 数值是否触发：亏损规则达到上限，保证金率不高于阈值，维持保证金率低于阈值。 */
 function breaches(rule: string, current: number, limit: number): boolean {
   if (rule === "margin_ratio") return current <= limit;
   if (rule === "unified_mmr") return current < limit;
@@ -251,7 +251,7 @@ export interface ImmediateTrigger {
 }
 
 /**
- * 保存后会马上触发的组合与动作：改动过的规则当前读数已经达到新上限、且这条规则没有未解除的限制开仓记录。
+ * 保存后会马上触发的组合与动作：改动过的规则当前值已经达到新上限、且这条规则没有未解除的限制开仓记录。
  * 只告警记录在保存时会结束、下一轮按新设置重新判断，所以不能因为有它就不列。
  */
 export function immediateTriggers(
@@ -323,7 +323,7 @@ export function needsTransferWarning(
 export const transferWarning =
   "在交易所直接充值、提现不会自动记录，提现会被算成亏损。出入金前先把动作改为只告警，到账后按实际时间补录，10 分钟后再改回。";
 
-/** 保证金读数的说明（风控管理页与组合详情风控页签）；有读数时返回空串，由页面显示快照时间。 */
+/** 保证金率的说明（风控管理页与组合详情风控页签）；算得出时返回空串，由页面显示快照时间。 */
 export function marginBasisText(status: RiskStatus, current: string | undefined): string {
   if (status.environment === AccountEnvironment.PAPER) return "模拟盘不判断保证金率";
   if (!status.margin_applicable) return "不在保证金率风控范围内";
@@ -402,7 +402,7 @@ export function totalRiskNotes(status: TotalRiskStatus): string[] {
   return notes;
 }
 
-/** 一条记录的两段：规则与读数、括号里的上限。表格里只在两段之间换行，避免数字从中间断开。 */
+/** 一条记录的两段：规则与数值、括号里的上限。表格里只在两段之间换行，避免数字从中间断开。 */
 export function riskEventParts(event: RiskEvent, asset: string): [string, string] {
   const name = isMarginRule(event.rule) ? "阈值" : "上限";
   return [
@@ -416,7 +416,7 @@ export function riskEventSummary(event: RiskEvent, asset: string): string {
   return riskEventParts(event, asset).join("");
 }
 
-/** 解除这些记录后会怎样：亏损规则从现在起重新计算；保证金率是即时读数，仍超限会很快再次触发。 */
+/** 解除这些记录后会怎样：亏损规则从现在起重新计算；保证金率是即时算出的值，仍超限会很快再次触发。 */
 export function releaseHint(events: readonly RiskEvent[]): string {
   const parts: string[] = [];
   if (events.some(event => !isMarginRule(event.rule))) parts.push("当日亏损和回撤从现在起重新计算");

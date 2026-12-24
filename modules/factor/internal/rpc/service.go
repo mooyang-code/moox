@@ -105,7 +105,7 @@ func NewService(catalog CatalogAPI, recalc RecalcAPI, opts ...ServiceOption) *Se
 
 func (s *Service) CreateFactorTask(ctx context.Context, req *factorpb.CreateFactorTaskReq) (*factorpb.CreateFactorTaskRsp, error) {
 	if req == nil || req.GetFactorTask() == nil {
-		return &factorpb.CreateFactorTaskRsp{RetInfo: invalid(fmt.Errorf("factor_task is required"))}, nil
+		return &factorpb.CreateFactorTaskRsp{RetInfo: invalid(fmt.Errorf("缺少 factor_task"))}, nil
 	}
 	in, err := factorwire.SetFromPB(req.GetFactorTask())
 	if err != nil {
@@ -113,7 +113,7 @@ func (s *Service) CreateFactorTask(ctx context.Context, req *factorpb.CreateFact
 	}
 	if space, scoped, err := spacecontext.CallerSpace(ctx); err != nil || scoped && in.SpaceID != space {
 		if err == nil {
-			err = fmt.Errorf("factor task space %q does not match the request space %q", in.SpaceID, space)
+			err = fmt.Errorf("因子任务的空间 %q 和请求的空间 %q 不一致", in.SpaceID, space)
 		}
 		return &factorpb.CreateFactorTaskRsp{RetInfo: invalid(err)}, nil
 	}
@@ -126,14 +126,14 @@ func (s *Service) CreateFactorTask(ctx context.Context, req *factorpb.CreateFact
 
 func (s *Service) SetFactorTaskStatus(ctx context.Context, req *factorpb.SetFactorTaskStatusReq) (*factorpb.SetFactorTaskStatusRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" {
-		return &factorpb.SetFactorTaskStatusRsp{RetInfo: invalid(fmt.Errorf("task_id is required"))}, nil
+		return &factorpb.SetFactorTaskStatusRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.SetFactorTaskStatusRsp{RetInfo: mapErr(err)}, nil
 	}
 	status := req.GetStatus()
 	if status != domain.TaskStatusEnabled && status != domain.TaskStatusDisabled {
-		return &factorpb.SetFactorTaskStatusRsp{RetInfo: invalid(fmt.Errorf("status must be %q or %q", domain.TaskStatusEnabled, domain.TaskStatusDisabled))}, nil
+		return &factorpb.SetFactorTaskStatusRsp{RetInfo: invalid(fmt.Errorf("status 只能是 %q 或 %q", domain.TaskStatusEnabled, domain.TaskStatusDisabled))}, nil
 	}
 	set, err := s.catalog.SetTaskStatus(ctx, req.GetTaskId(), status)
 	if err != nil {
@@ -144,7 +144,7 @@ func (s *Service) SetFactorTaskStatus(ctx context.Context, req *factorpb.SetFact
 
 func (s *Service) BindFactorTask(ctx context.Context, req *factorpb.BindFactorTaskReq) (*factorpb.BindFactorTaskRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" || strings.TrimSpace(req.GetInstanceId()) == "" {
-		return &factorpb.BindFactorTaskRsp{RetInfo: invalid(fmt.Errorf("task_id and instance_id are required"))}, nil
+		return &factorpb.BindFactorTaskRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id、instance_id"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.BindFactorTaskRsp{RetInfo: mapErr(err)}, nil
@@ -158,7 +158,7 @@ func (s *Service) BindFactorTask(ctx context.Context, req *factorpb.BindFactorTa
 
 func (s *Service) DeleteFactorTask(ctx context.Context, req *factorpb.DeleteFactorTaskReq) (*factorpb.DeleteFactorTaskRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" {
-		return &factorpb.DeleteFactorTaskRsp{RetInfo: invalid(fmt.Errorf("task_id is required"))}, nil
+		return &factorpb.DeleteFactorTaskRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.DeleteFactorTaskRsp{RetInfo: mapErr(err)}, nil
@@ -198,7 +198,7 @@ func (s *Service) DeleteBoundTask(ctx context.Context, req *factorpb.DeleteBound
 
 func (s *Service) GetFactorTask(ctx context.Context, req *factorpb.GetFactorTaskReq) (*factorpb.GetFactorTaskRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" {
-		return &factorpb.GetFactorTaskRsp{RetInfo: invalid(fmt.Errorf("task_id is required"))}, nil
+		return &factorpb.GetFactorTaskRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id"))}, nil
 	}
 	// 任务不存在返回 NOT_FOUND：策略服务据此识别“随实例删除了一半”的任务。
 	set, members, err := s.catalog.GetTask(ctx, req.GetTaskId())
@@ -227,7 +227,7 @@ func (s *Service) ListFactorTasks(ctx context.Context, req *factorpb.ListFactorT
 		reqSpace = strings.TrimSpace(req.GetSpaceId())
 	}
 	if scoped && reqSpace != "" && reqSpace != headerSpace {
-		return &factorpb.ListFactorTasksRsp{RetInfo: invalid(fmt.Errorf("space_id %q does not match the request space %q", reqSpace, headerSpace))}, nil
+		return &factorpb.ListFactorTasksRsp{RetInfo: invalid(fmt.Errorf("space_id %q 和请求的空间 %q 不一致", reqSpace, headerSpace))}, nil
 	}
 	filterSpace := reqSpace
 	if scoped {
@@ -262,14 +262,14 @@ func (s *Service) ListFactorTasks(ctx context.Context, req *factorpb.ListFactorT
 
 func (s *Service) CreateFactor(ctx context.Context, req *factorpb.CreateFactorReq) (*factorpb.CreateFactorRsp, error) {
 	if req == nil || req.GetFactor() == nil {
-		return &factorpb.CreateFactorRsp{RetInfo: invalid(fmt.Errorf("factor is required"))}, nil
+		return &factorpb.CreateFactorRsp{RetInfo: invalid(fmt.Errorf("缺少 factor"))}, nil
 	}
 	factor, err := factorwire.DefFromPB(req.GetFactor())
 	if err != nil {
 		return &factorpb.CreateFactorRsp{RetInfo: invalid(err)}, nil
 	}
 	if strings.TrimSpace(factor.FactorID) == "" {
-		return &factorpb.CreateFactorRsp{RetInfo: invalid(fmt.Errorf("factor_id is required"))}, nil
+		return &factorpb.CreateFactorRsp{RetInfo: invalid(fmt.Errorf("缺少 factor_id"))}, nil
 	}
 	created, err := s.catalog.CreateFactor(ctx, factor)
 	if err != nil {
@@ -316,14 +316,14 @@ func (s *Service) PurgeResultDataset(ctx context.Context, req *factorpb.PurgeRes
 
 func (s *Service) UpdateFactor(ctx context.Context, req *factorpb.UpdateFactorReq) (*factorpb.UpdateFactorRsp, error) {
 	if req == nil || req.GetFactor() == nil {
-		return &factorpb.UpdateFactorRsp{RetInfo: invalid(fmt.Errorf("factor is required"))}, nil
+		return &factorpb.UpdateFactorRsp{RetInfo: invalid(fmt.Errorf("缺少 factor"))}, nil
 	}
 	factor, err := factorwire.DefFromPB(req.GetFactor())
 	if err != nil {
 		return &factorpb.UpdateFactorRsp{RetInfo: invalid(err)}, nil
 	}
 	if strings.TrimSpace(factor.FactorID) == "" {
-		return &factorpb.UpdateFactorRsp{RetInfo: invalid(fmt.Errorf("factor_id is required"))}, nil
+		return &factorpb.UpdateFactorRsp{RetInfo: invalid(fmt.Errorf("缺少 factor_id"))}, nil
 	}
 	updated, err := s.catalog.UpdateFactor(ctx, factor)
 	if err != nil {
@@ -334,14 +334,14 @@ func (s *Service) UpdateFactor(ctx context.Context, req *factorpb.UpdateFactorRe
 
 func (s *Service) AddTaskMember(ctx context.Context, req *factorpb.AddTaskMemberReq) (*factorpb.AddTaskMemberRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" || strings.TrimSpace(req.GetFactorId()) == "" {
-		return &factorpb.AddTaskMemberRsp{RetInfo: invalid(fmt.Errorf("task_id and factor_id are required"))}, nil
+		return &factorpb.AddTaskMemberRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id、factor_id"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.AddTaskMemberRsp{RetInfo: mapErr(err)}, nil
 	}
 	status := strings.TrimSpace(req.GetStatus())
 	if status != "" && status != domain.MemberStatusDisabled && status != domain.MemberStatusEnabled {
-		return &factorpb.AddTaskMemberRsp{RetInfo: invalid(fmt.Errorf("status must be %q or %q", domain.MemberStatusEnabled, domain.MemberStatusDisabled))}, nil
+		return &factorpb.AddTaskMemberRsp{RetInfo: invalid(fmt.Errorf("status 只能是 %q 或 %q", domain.MemberStatusEnabled, domain.MemberStatusDisabled))}, nil
 	}
 	member, err := s.catalog.AddTaskMember(ctx, req.GetTaskId(), req.GetFactorId(), req.GetKind(), factorwire.CloneParams(req.GetParams()), status)
 	if err != nil {
@@ -352,7 +352,7 @@ func (s *Service) AddTaskMember(ctx context.Context, req *factorpb.AddTaskMember
 
 func (s *Service) RemoveTaskMember(ctx context.Context, req *factorpb.RemoveTaskMemberReq) (*factorpb.RemoveTaskMemberRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" || strings.TrimSpace(req.GetMemberKey()) == "" {
-		return &factorpb.RemoveTaskMemberRsp{RetInfo: invalid(fmt.Errorf("task_id and member_key are required"))}, nil
+		return &factorpb.RemoveTaskMemberRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id、member_key"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.RemoveTaskMemberRsp{RetInfo: mapErr(err)}, nil
@@ -365,14 +365,14 @@ func (s *Service) RemoveTaskMember(ctx context.Context, req *factorpb.RemoveTask
 
 func (s *Service) SetTaskMemberStatus(ctx context.Context, req *factorpb.SetTaskMemberStatusReq) (*factorpb.SetTaskMemberStatusRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" || strings.TrimSpace(req.GetMemberKey()) == "" {
-		return &factorpb.SetTaskMemberStatusRsp{RetInfo: invalid(fmt.Errorf("task_id and member_key are required"))}, nil
+		return &factorpb.SetTaskMemberStatusRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id、member_key"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.SetTaskMemberStatusRsp{RetInfo: mapErr(err)}, nil
 	}
 	status := req.GetStatus()
 	if status != domain.MemberStatusEnabled && status != domain.MemberStatusDisabled {
-		return &factorpb.SetTaskMemberStatusRsp{RetInfo: invalid(fmt.Errorf("status must be %q or %q", domain.MemberStatusEnabled, domain.MemberStatusDisabled))}, nil
+		return &factorpb.SetTaskMemberStatusRsp{RetInfo: invalid(fmt.Errorf("status 只能是 %q 或 %q", domain.MemberStatusEnabled, domain.MemberStatusDisabled))}, nil
 	}
 	member, err := s.catalog.SetTaskMemberStatus(ctx, req.GetTaskId(), req.GetMemberKey(), status)
 	if err != nil {
@@ -383,7 +383,7 @@ func (s *Service) SetTaskMemberStatus(ctx context.Context, req *factorpb.SetTask
 
 func (s *Service) DeleteFactor(ctx context.Context, req *factorpb.DeleteFactorReq) (*factorpb.DeleteFactorRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetFactorId()) == "" {
-		return &factorpb.DeleteFactorRsp{RetInfo: invalid(fmt.Errorf("factor_id is required"))}, nil
+		return &factorpb.DeleteFactorRsp{RetInfo: invalid(fmt.Errorf("缺少 factor_id"))}, nil
 	}
 	if err := s.catalog.DeleteFactor(ctx, req.GetFactorId()); err != nil {
 		return &factorpb.DeleteFactorRsp{RetInfo: mapErr(err)}, nil
@@ -393,7 +393,7 @@ func (s *Service) DeleteFactor(ctx context.Context, req *factorpb.DeleteFactorRe
 
 func (s *Service) GetFactor(ctx context.Context, req *factorpb.GetFactorReq) (*factorpb.GetFactorRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetFactorId()) == "" {
-		return &factorpb.GetFactorRsp{RetInfo: invalid(fmt.Errorf("factor_id is required"))}, nil
+		return &factorpb.GetFactorRsp{RetInfo: invalid(fmt.Errorf("缺少 factor_id"))}, nil
 	}
 	info, err := s.catalog.GetFactor(ctx, req.GetFactorId())
 	if err != nil {
@@ -428,7 +428,7 @@ func (s *Service) ListFactors(ctx context.Context, req *factorpb.ListFactorsReq)
 
 func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactorsReq) (*factorpb.RecalcFactorsRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" || strings.TrimSpace(req.GetJobId()) == "" {
-		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("task_id and job_id are required"))}, nil
+		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id、job_id"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.RecalcFactorsRsp{RetInfo: mapErr(err)}, nil
@@ -438,14 +438,14 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 	}
 	start, err := factorwire.ParseTime(req.GetStartTime())
 	if err != nil || start.IsZero() {
-		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("start_time must be an RFC3339 timestamp"))}, nil
+		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("start_time 要写成 RFC3339 时间"))}, nil
 	}
 	end, err := factorwire.ParseTime(req.GetEndTime())
 	if err != nil || end.IsZero() {
-		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("end_time must be an RFC3339 timestamp"))}, nil
+		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("end_time 要写成 RFC3339 时间"))}, nil
 	}
 	if !end.After(start) {
-		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("end_time must be after start_time"))}, nil
+		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("end_time 必须晚于 start_time"))}, nil
 	}
 	set, err := s.catalog.GetTaskMeta(ctx, req.GetTaskId())
 	if err != nil {
@@ -454,7 +454,7 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 	// 7×24 市场严格按周期对齐；有交易时段的市场把区间吸附到交易 K 线上（见 recalc.AlignRange）。
 	start, end, err = recalc.AlignRange(set.SpaceID, set.Freq, start, end)
 	if err != nil {
-		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("recalc range must be aligned to %s: %w", set.Freq, err))}, nil
+		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("补算范围要对齐到 %s：%w", set.Freq, err))}, nil
 	}
 	job, err := s.recalc.Submit(ctx, req.GetTaskId(), factorwire.CloneStrings(req.GetMembers()), factorwire.CloneStrings(req.GetSubjects()), req.GetJobId(), start, end, req.GetAvoid())
 	if err != nil {
@@ -465,7 +465,7 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 
 func (s *Service) ListRecalcJobs(ctx context.Context, req *factorpb.ListRecalcJobsReq) (*factorpb.ListRecalcJobsRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetTaskId()) == "" {
-		return &factorpb.ListRecalcJobsRsp{RetInfo: invalid(fmt.Errorf("task_id is required"))}, nil
+		return &factorpb.ListRecalcJobsRsp{RetInfo: invalid(fmt.Errorf("缺少 task_id"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.ListRecalcJobsRsp{RetInfo: mapErr(err)}, nil
@@ -485,7 +485,7 @@ func (s *Service) ListRecalcJobs(ctx context.Context, req *factorpb.ListRecalcJo
 
 func (s *Service) GetRecalcJob(ctx context.Context, req *factorpb.GetRecalcJobReq) (*factorpb.GetRecalcJobRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetJobId()) == "" {
-		return &factorpb.GetRecalcJobRsp{RetInfo: invalid(fmt.Errorf("job_id is required"))}, nil
+		return &factorpb.GetRecalcJobRsp{RetInfo: invalid(fmt.Errorf("缺少 job_id"))}, nil
 	}
 	if err := s.checkJobSpace(ctx, req.GetJobId()); err != nil {
 		return &factorpb.GetRecalcJobRsp{RetInfo: mapErr(err)}, nil
@@ -499,7 +499,7 @@ func (s *Service) GetRecalcJob(ctx context.Context, req *factorpb.GetRecalcJobRe
 
 func (s *Service) CancelRecalcJob(ctx context.Context, req *factorpb.CancelRecalcJobReq) (*factorpb.CancelRecalcJobRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetJobId()) == "" {
-		return &factorpb.CancelRecalcJobRsp{RetInfo: invalid(fmt.Errorf("job_id is required"))}, nil
+		return &factorpb.CancelRecalcJobRsp{RetInfo: invalid(fmt.Errorf("缺少 job_id"))}, nil
 	}
 	if err := s.checkJobSpace(ctx, req.GetJobId()); err != nil {
 		return &factorpb.CancelRecalcJobRsp{RetInfo: mapErr(err)}, nil
@@ -513,7 +513,7 @@ func (s *Service) CancelRecalcJob(ctx context.Context, req *factorpb.CancelRecal
 
 func (s *Service) GetStatus(ctx context.Context, _ *factorpb.GetStatusReq) (*factorpb.GetStatusRsp, error) {
 	if s.engine == nil {
-		return &factorpb.GetStatusRsp{RetInfo: inner(fmt.Errorf("engine status is not initialized"))}, nil
+		return &factorpb.GetStatusRsp{RetInfo: inner(fmt.Errorf("引擎状态还没有初始化"))}, nil
 	}
 	info, status, seen, err := s.engine.Engine(ctx)
 	if err != nil {

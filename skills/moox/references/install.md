@@ -336,7 +336,8 @@ source ./skills/moox/find_bin.sh
 - 只有 `data_format.can_keep` 为 `true` 时才能选 `--keep`；数据格式变化或未知时会拒绝并列出不兼容组件，改走 `--wipe`。
 - 执行步骤与安装顺序相同，但**不做初始化、不导入备份、不启动空间、不验收**：手工停用的任务保持停用，不重建云函数，数据目录（`data/`）与控制机完成标记 `install-complete.json` 都不碰；每台主机只重启二进制或配置有变化的组件，组件按 `moox.toml` 的声明启停（`setup stop` 临时停掉的会被重新拉起）。
 - 开了云函数采集时，最后一步（全部组件就绪之后）检查云函数代码包：最新可用包不是这次的版本（发布版本加提交号；本地构建的 `dev-` 版本每次都上传）就上传，Collector 会把函数自动换成新包；这一步失败时报错里带单独上传的命令。
-- 新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位；`moox.toml` 里新开了云函数采集（`[scf_plan]`）时再运行一次 `setup init`（只建不改）。
+- 新版本带来的业务空间、元数据和内置采集任务不会自动加上。更新结束时输出里有 `builtin_gap` 就是线上还缺的，列给用户看，要用再运行 `$CLI setup init` 补上：只建不改，补的采集任务是停用的，补过会重启一次 Collector，以前删掉的内置任务也会补回来。
+  `moox.toml` 里新开了云函数采集（`[scf_plan]`）时也要再运行一次 `setup init`。
   `[scf_plan.cloud_account]` 改了的话保留更新自己会重新渲染配置并重启 Collector；但换了云账号或 COS 桶、地域时要手工跑一次 `$CLI collector function upload`（桶与地域不入库，库里已有这次版本的可用代码包会让检查跳过上传，而它的 COS 路径指向旧桶，建函数会一直失败）。
 - 更新后对用户启动的空间跑一次 `setup verify --space-id <空间>` 验收。
 - 保留更新或 `setup deploy` 之后过 5 分钟，再跑一次 `moox-cli doctor alerts`：主机证书每 5 分钟巡检一次，刚更新完时 `verify` 通过也可能还没查到。有告警就按 [`monitor-attention.md`](monitor-attention.md) 告诉用户怎么处理。

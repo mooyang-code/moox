@@ -149,7 +149,7 @@ func TestUpdateTaskRejectsAddedOutputFields(t *testing.T) {
 	// 减少不拦：走到后面的结果数据集改列（这个测试没有配结果管理器）。
 	rsp := update("close")
 	require.NotContains(t, rsp.GetRetInfo().GetMsg(), "只能减少")
-	require.Contains(t, rsp.GetRetInfo().GetMsg(), "task result manager is not configured")
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "没有配置任务结果管理，无法准备结果数据集")
 	// 字段不变时照常更新。
 	require.Equal(t, pb.ErrorCode_SUCCESS, update("volume", "close").GetRetInfo().GetCode())
 }

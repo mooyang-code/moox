@@ -127,24 +127,29 @@ var noteZone = time.FixedZone("CST", 8*3600)
 // resultDisconnected 判断补采函数的结果是不是行情源断连：分块只有一个条目，条目结果是 network_error 或 http_429。
 // known 为假表示结果里没有条目（函数在取数前就失败等），说明不了行情源通不通，调用方不改冷却状态。
 func resultDisconnected(result marketfetch.InvocationResult) (disconnected, known bool) {
-	raw, err := json.Marshal(result.Result["data"])
-	if err != nil {
+	items := resultItems(result)
+	if len(items) == 0 {
 		return false, false
 	}
-	var data struct {
-		Items []struct {
-			Outcome domain.ItemOutcome `json:"outcome"`
-		} `json:"items"`
-	}
-	if json.Unmarshal(raw, &data) != nil || len(data.Items) == 0 {
-		return false, false
-	}
-	for _, item := range data.Items {
-		if item.Outcome != domain.ItemOutcomeNetworkError && item.Outcome != domain.ItemOutcomeHTTP429 {
+	for _, item := range items {
+		if item.Outcome != string(domain.ItemOutcomeNetworkError) && item.Outcome != string(domain.ItemOutcomeHTTP429) {
 			return false, true
 		}
 	}
 	return true, true
+}
+
+// resultItems 取出补采函数返回的逐条结果；取不出时为空。
+func resultItems(result marketfetch.InvocationResult) []marketfetch.ItemResult {
+	raw, err := json.Marshal(result.Result["data"])
+	if err != nil {
+		return nil
+	}
+	var data marketfetch.BatchCompleted
+	if json.Unmarshal(raw, &data) != nil {
+		return nil
+	}
+	return data.Items
 }
 
 // seedPreferredRegion 返回补齐优先用的地域（配置的 backfill_region），没有时为空。

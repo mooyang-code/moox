@@ -53,7 +53,7 @@ func postStorage(ctx context.Context, gateway gatewayclient.Invoker, service str
 
 func postStorageRaw(ctx context.Context, gateway gatewayclient.Invoker, service string, method string, req proto.Message, rsp proto.Message) error {
 	if gateway == nil || req == nil || rsp == nil {
-		return fmt.Errorf("Storage call requires the operator SSH gateway and request/response")
+		return fmt.Errorf("调用 Storage 需要操作员的 SSH 网关与请求、响应")
 	}
 	metadata := gatewayclient.CallMetadataFromContext(ctx)
 	if spaceID := protoMessageSpaceID(req.ProtoReflect()); spaceID != "" {
@@ -90,10 +90,10 @@ func checkStorageRetInfo(service string, method string, rsp proto.Message) error
 		return nil
 	}
 	if retInfo == nil {
-		return fmt.Errorf("%s/%s failed: missing ret_info", service, method)
+		return fmt.Errorf("调用 %s/%s 失败：响应里没有 ret_info", service, method)
 	}
 	if retInfo.GetCode() != pb.ErrorCode_SUCCESS {
-		return fmt.Errorf("%s/%s failed: %s", service, method, retInfo.GetMsg())
+		return fmt.Errorf("调用 %s/%s 失败：%s", service, method, retInfo.GetMsg())
 	}
 	return nil
 }

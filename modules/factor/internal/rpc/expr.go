@@ -52,7 +52,7 @@ func (s *Service) draftUDFs(ctx context.Context, spec string, overrides map[stri
 // ValidateFactorSpec 编译一个定义并返回诊断与派生元数据；定义不合法时 valid=false 且 ret_info 仍为成功。
 func (s *Service) ValidateFactorSpec(ctx context.Context, req *factorpb.ValidateFactorSpecReq) (*factorpb.ValidateFactorSpecRsp, error) {
 	if req == nil {
-		return &factorpb.ValidateFactorSpecRsp{RetInfo: invalid(errors.New("spec is required"))}, nil
+		return &factorpb.ValidateFactorSpecRsp{RetInfo: invalid(errors.New("缺少 spec"))}, nil
 	}
 	udfs, err := s.draftUDFs(ctx, req.GetSpec(), req.GetUdfVersions())
 	if err != nil {
@@ -86,7 +86,7 @@ func diagnosticToPB(err error) *factorpb.FactorSpecDiagnostic {
 // PreviewFactor 在指定因子任务的源数据上试算一个定义。
 func (s *Service) PreviewFactor(ctx context.Context, req *factorpb.PreviewFactorReq) (*factorpb.PreviewFactorRsp, error) {
 	if req == nil || req.GetTaskId() == "" {
-		return &factorpb.PreviewFactorRsp{RetInfo: invalid(errors.New("task_id is required"))}, nil
+		return &factorpb.PreviewFactorRsp{RetInfo: invalid(errors.New("缺少 task_id"))}, nil
 	}
 	if s.previewer == nil {
 		return &factorpb.PreviewFactorRsp{RetInfo: inner(errors.New("试算未启用"))}, nil

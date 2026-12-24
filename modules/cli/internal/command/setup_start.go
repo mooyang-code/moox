@@ -77,13 +77,13 @@ type strategyExamplesFile struct {
 func loadStrategyExamples(path string) (strategyExamplesSeed, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return strategyExamplesSeed{}, fmt.Errorf("read strategy examples: %w", err)
+		return strategyExamplesSeed{}, fmt.Errorf("读取示例策略失败：%w", err)
 	}
 	var file strategyExamplesFile
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 	if err := dec.Decode(&file); err != nil {
-		return strategyExamplesSeed{}, fmt.Errorf("decode strategy examples %s: %w", path, err)
+		return strategyExamplesSeed{}, fmt.Errorf("解析示例策略 %s 失败：%w", path, err)
 	}
 	seed := strategyExamplesSeed{
 		Observation: make(map[string]spaceExample, len(file.Observation)),
@@ -615,14 +615,14 @@ func setupStartEnableResample(ctx context.Context, client setupStartClient, spac
 var errSubjectSyncBusy = errors.New("collector 正在同步标的")
 
 // setupStartEnableTask 启用任务。全新部署时任务绑定的自动标签可能还没同步成功过（Collector 首轮巡检时出口代理还没起来、
-// 来源临时出错），控制面会以“没有有效标的”拒绝启用：这时立即同步任务绑定的标签再重试；Collector 正在巡检别的标签时排队等，
+// 来源临时出错），控制面会以 SUBJECT_NOT_FOUND（没有有效标的）拒绝启用：这时立即同步任务绑定的标签再重试；Collector 正在巡检别的标签时排队等，
 // 标的刚同步完、标签暂时解析不出成员也等一会儿再试，最多等 wait。其他错误原样返回。
 func setupStartEnableTask(ctx context.Context, client setupStartClient, spaceID string, task *collectorpb.CollectionTask, poll, wait time.Duration) error {
 	deadline := time.Now().Add(wait)
 	synced, waiting := false, false
 	for {
 		err := client.EnableTask(ctx, spaceID, task.GetTaskId())
-		if err == nil || !strings.Contains(err.Error(), "没有有效标的") {
+		if err == nil || !rpcclient.HasRetCode(err, commonpb.ErrorCode_SUBJECT_NOT_FOUND) {
 			return err
 		}
 		tags := strings.Join(task.GetTagIds(), "、")
@@ -927,7 +927,7 @@ func (c gatewayStartClient) SyncSubjects(ctx context.Context, spaceID, tagID str
 		if rpcclient.HasRetCode(err, commonpb.ErrorCode_CONFLICT) {
 			return 0, errSubjectSyncBusy
 		}
-		return 0, fmt.Errorf("sync subjects: %w", err)
+		return 0, fmt.Errorf("同步标的失败：%w", err)
 	}
 	subjects := 0
 	for _, tag := range rsp.GetTags() {
@@ -944,7 +944,7 @@ func (c gatewayStartClient) SyncSubjects(ctx context.Context, spaceID, tagID str
 func (c gatewayStartClient) status(ctx context.Context, spaceID string) (*collectorpb.GetCollectorStatusRsp, error) {
 	status := &collectorpb.GetCollectorStatusRsp{}
 	if err := c.admin(spaceID).InvokeChecked(ctx, collectMgr, "GetCollectorStatus", &collectorpb.GetCollectorStatusReq{SpaceId: spaceID}, status); err != nil {
-		return nil, fmt.Errorf("read collector status: %w", err)
+		return nil, fmt.Errorf("读取采集状态失败：%w", err)
 	}
 	return status, nil
 }
@@ -953,7 +953,7 @@ func (c gatewayStartClient) status(ctx context.Context, spaceID string) (*collec
 func (c gatewayStartClient) HistorySeeds(ctx context.Context, spaceID string) ([]*collectorpb.HistorySeed, error) {
 	rsp := &collectorpb.ListHistorySeedsRsp{}
 	if err := c.admin(spaceID).InvokeChecked(ctx, collectMgr, "ListHistorySeeds", &collectorpb.ListHistorySeedsReq{SpaceId: spaceID}, rsp); err != nil {
-		return nil, fmt.Errorf("list history seeds: %w", err)
+		return nil, fmt.Errorf("读取历史补齐进度失败：%w", err)
 	}
 	return rsp.GetSeeds(), nil
 }
@@ -1000,7 +1000,7 @@ func setupStartSubmitRecalc(ctx context.Context, client setupStartClient, spaceI
 func (c gatewayStartClient) HistorySeeding(ctx context.Context, spaceID string) (int, error) {
 	rsp := &collectorpb.ListHistorySeedsRsp{}
 	if err := c.admin(spaceID).InvokeChecked(ctx, collectMgr, "ListHistorySeeds", &collectorpb.ListHistorySeedsReq{SpaceId: spaceID, OnlyRunning: true}, rsp); err != nil {
-		return 0, fmt.Errorf("list history seeds: %w", err)
+		return 0, fmt.Errorf("读取历史补齐进度失败：%w", err)
 	}
 	waiting := 0
 	for _, seed := range rsp.GetSeeds() {
@@ -1021,7 +1021,7 @@ func (c gatewayStartClient) StreamOnline(ctx context.Context, spaceID string) (b
 
 func (c gatewayStartClient) Trigger(ctx context.Context, spaceID string) error {
 	if err := c.admin(spaceID).InvokeChecked(ctx, collectMgr, "TriggerFetchPlan", &collectorpb.TriggerFetchPlanReq{SpaceId: spaceID}, &collectorpb.TriggerFetchPlanRsp{}); err != nil {
-		return fmt.Errorf("trigger fetch plan: %w", err)
+		return fmt.Errorf("触发采集计划失败：%w", err)
 	}
 	return nil
 }

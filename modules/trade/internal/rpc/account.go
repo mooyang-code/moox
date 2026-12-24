@@ -313,7 +313,7 @@ type validatable interface{ Validate() error }
 
 func validatePB(value validatable) error {
 	if value == nil {
-		return errors.New("request is required")
+		return errors.New("请求不能为空")
 	}
 	return value.Validate()
 }

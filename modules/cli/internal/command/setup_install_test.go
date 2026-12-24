@@ -96,6 +96,10 @@ type installHarness struct {
 	restoreOverwrite []bool
 	// scfPackageWarning 不为空时代码包这一步失败，内容是摘要里的警告。
 	scfPackageWarning string
+	// missingMetadata、missingTasks 是保留更新后比对出来的缺项；seedTasksErr 让比对失败。
+	missingMetadata []string
+	missingTasks    []setupBuiltinTask
+	seedTasksErr    error
 	// seedDirs 是读种子用过的目录，initSources 是完整初始化收到的源目录。
 	seedDirs, initSources []string
 	// stderr 是最近一次 run 的标准错误（进度行在这里）。
@@ -204,6 +208,13 @@ func newInstallHarness(t *testing.T) *installHarness {
 				},
 				Console: console,
 			}, record("init")
+		},
+		openInitStorage: func(context.Context, *setupSnapshot, string) (setupInitStorage, error) {
+			return &fakeSetupInitStorage{missing: h.missingMetadata}, nil
+		},
+		seedTasks: func(_ context.Context, _ *setupSnapshot, check bool) (setupBuiltinTasks, error) {
+			require.True(t, check, "保留更新只比对，不写入")
+			return setupBuiltinTasks{Tasks: h.missingTasks}, h.seedTasksErr
 		},
 		openInitFactor: func(context.Context, *setupSnapshot) (setupInitFactor, error) { return &fakeSetupInitFactor{}, nil },
 		runDoctor:      func(context.Context, string, *setupSnapshot) error { return record("doctor") },
@@ -732,6 +743,32 @@ func TestSetupInstallFreshImportsExistingBackup(t *testing.T) {
 	require.Contains(t, out, `"secrets_created":2`)
 	require.Contains(t, out, `"channels_created":1`)
 	require.Equal(t, raw, h.backupBytes(), "导入不改备份文件")
+}
+
+// 保留更新结束后列出这一版新带、线上还没有的内置数据；都齐时不提，比对失败只提醒，不算更新失败。
+func TestSetupInstallKeepReportsBuiltinGap(t *testing.T) {
+	h := newInstallHarness(t)
+	h.markInstalled()
+	out, err := h.run("install", "--keep", "--yes")
+	require.NoError(t, err)
+	require.NotContains(t, out, "builtin_gap")
+
+	h.missingMetadata = []string{"spaces/stockjp"}
+	h.missingTasks = []setupBuiltinTask{{SpaceID: "stockjp", TaskID: "t9", TaskName: "日股 K 线 5m"}}
+	out, err = h.run("install", "--keep", "--yes")
+	require.NoError(t, err)
+	var output map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &output))
+	gap := output["builtin_gap"].(map[string]any)
+	require.Equal(t, []any{"spaces/stockjp"}, gap["metadata"])
+	require.Len(t, gap["collection_tasks"], 1)
+	require.Contains(t, gap["note"], "setup init")
+
+	h.seedTasksErr = errors.New("boom")
+	out, err = h.run("install", "--keep", "--yes")
+	require.NoError(t, err)
+	require.NotContains(t, out, "builtin_gap")
+	require.Contains(t, h.stderr, "更新已完成")
 }
 
 // 开了云函数采集时，保留更新在全部组件就绪之后最后检查云函数代码包（最新包不是这个版本就上传）；

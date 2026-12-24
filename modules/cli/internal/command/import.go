@@ -136,10 +136,10 @@ func runImportCommand(ctx context.Context, opts importOptions) error {
 			return err
 		}
 		if dataset == nil {
-			return fmt.Errorf("dataset %s/%s not found", opts.Space, opts.Dataset)
+			return fmt.Errorf("数据集 %s/%s 不存在", opts.Space, opts.Dataset)
 		}
 		if dataset.GetFrequency() != "" && dataset.GetFrequency() != opts.Freq {
-			return fmt.Errorf("dataset %s frequency is %s, not %s", opts.Dataset, dataset.GetFrequency(), opts.Freq)
+			return fmt.Errorf("数据集 %s 的频率是 %s，不是 %s", opts.Dataset, dataset.GetFrequency(), opts.Freq)
 		}
 		columns, err := metaClient.ListDatasetColumns(ctx, opts.Space, opts.Dataset)
 		if err != nil {
@@ -503,7 +503,7 @@ func importTypedValue(field seriesformat.Field, col seriesformat.Column, i int, 
 		return &pb.TypedValue{Value: &pb.TypedValue_TimeValue{TimeValue: col.S[i]}}, nil
 	case seriesformat.TypeJSON:
 		if !json.Valid([]byte(col.S[i])) {
-			return nil, errors.New("invalid json")
+			return nil, errors.New("不是合法的 JSON")
 		}
 		return &pb.TypedValue{Value: &pb.TypedValue_JsonValue{JsonValue: col.S[i]}}, nil
 	case seriesformat.TypeBytes:
@@ -560,7 +560,7 @@ func (w gatewayStorageDataWriter) UpsertFields(ctx context.Context, req *pb.Prim
 	}
 	for _, row := range req.GetRows() {
 		if row.GetKey().GetSpaceId() != w.SpaceID {
-			return fmt.Errorf("Storage import row does not match the selected space")
+			return fmt.Errorf("导入的行和所选空间不一致")
 		}
 	}
 	metadata := gatewayclient.CallMetadataFromContext(ctx)
@@ -591,7 +591,7 @@ func storageImportColumnMap(columns []*pb.DatasetColumn) (map[string]*pb.Dataset
 		values[column.GetColumnName()] = column
 	}
 	if len(values) == 0 {
-		return nil, fmt.Errorf("dataset columns are empty")
+		return nil, fmt.Errorf("数据集没有列")
 	}
 	return values, nil
 }

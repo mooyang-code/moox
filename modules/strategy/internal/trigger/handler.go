@@ -119,7 +119,8 @@ func (h *Handler) WaitIdle(ctx context.Context) error {
 	idle := make(chan struct{})
 	go func() {
 		h.mu.Lock()
-		h.mu.Unlock() //nolint:staticcheck // 只是等锁：持锁的 Handle 结束就说明空闲
+		//lint:ignore SA2001 只是等锁：持锁的 Handle 结束就说明空闲
+		h.mu.Unlock()
 		close(idle)
 	}()
 	select {

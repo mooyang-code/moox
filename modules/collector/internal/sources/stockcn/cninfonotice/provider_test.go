@@ -493,7 +493,7 @@ func TestPrimarySplitsMultiYearBackfillIntoAnnualWindows(t *testing.T) {
 			}
 			// 模拟每自然年各有 2 页（总计 6 页 > MaxPages=2），若不按年拆窗必触顶失败。
 			year := seDate[:4]
-			dayStr := year + "-06-15"
+			var dayStr string
 			if year == "2024" {
 				dayStr = "2024-06-14" // 周五交易日
 			} else if year == "2025" {

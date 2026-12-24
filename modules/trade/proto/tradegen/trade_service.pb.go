@@ -8237,18 +8237,18 @@ func (x *UpdateRiskSettingsRsp) GetSettings() *RiskSettings {
 	return nil
 }
 
-// 一条规则当前的读数；算不出时 current 为空。
+// 一条规则当前的数值；算不出时 current 为空。
 type RiskRuleStatus struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
 	Setting *RiskRule `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
-	// 当日亏损金额（结算币）、当日亏损比例或回撤比例；保证金规则是实盘账户当前最低的读数。
+	// 当日亏损金额（结算币）、当日亏损比例或回撤比例；保证金规则是实盘账户当前最低的数值。
 	Current string `protobuf:"bytes,2,opt,name=current,proto3" json:"current,omitempty"`
 	// 起算时刻（Unix 毫秒）；回撤规则为 0 表示从第一个权益点起。
 	Since int64 `protobuf:"varint,3,opt,name=since,proto3" json:"since,omitempty"`
-	// 读数所在权益点的时刻。
+	// 数值所在权益点的时刻。
 	PointTime int64 `protobuf:"varint,4,opt,name=point_time,json=pointTime,proto3" json:"point_time,omitempty"`
 	// 计算依据：当日规则是起点，回撤规则是最高点。
 	BaseTime    int64  `protobuf:"varint,5,opt,name=base_time,json=baseTime,proto3" json:"base_time,omitempty"`
@@ -9376,7 +9376,7 @@ type TotalRiskStatus struct {
 	Restricted  bool               `protobuf:"varint,2,opt,name=restricted,proto3" json:"restricted,omitempty"`
 	// 合计与上限金额的计价币，按空间：USDT、CNY、HKD 或 USD。
 	Currency string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
-	// 读数单位是 currency；没开启的规则也给当前值。
+	// 数值单位是 currency；没开启的规则也给当前值。
 	Rules        []*RiskRuleStatus `protobuf:"bytes,4,rep,name=rules,proto3" json:"rules,omitempty"`
 	ActiveEvents []*TotalRiskEvent `protobuf:"bytes,5,rep,name=active_events,json=activeEvents,proto3" json:"active_events,omitempty"`
 	// 最近一次合计的权益与时刻；没有数据时为空和 0。

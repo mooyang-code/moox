@@ -550,7 +550,7 @@ func TestMultiLevelResampleRetentionPreviewSubmitCycleAndHopLimit(t *testing.T) 
 	})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_INVALID_PARAM, tooOld.GetRetInfo().GetCode())
-	require.Contains(t, tooOld.GetRetInfo().GetMsg(), "older than source Dataset retention 24h")
+	require.Contains(t, tooOld.GetRetInfo().GetMsg(), "早于源数据集的保留期 24h")
 
 	//    5b) 原始 req.Start == now-24h (12-11T08:00Z) 未早于 24h，但 4h@15m 向外对齐后的首桶起点是 12-11T04:15Z < 12-11T08:00Z -> 必须拒绝！
 	alignedTooOld, err := service.SubmitKlineResampleJob(ctx, &pb.SubmitKlineResampleJobReq{
@@ -559,7 +559,7 @@ func TestMultiLevelResampleRetentionPreviewSubmitCycleAndHopLimit(t *testing.T) 
 	})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_INVALID_PARAM, alignedTooOld.GetRetInfo().GetCode())
-	require.Contains(t, alignedTooOld.GetRetInfo().GetMsg(), "older than source Dataset retention 24h")
+	require.Contains(t, alignedTooOld.GetRetInfo().GetMsg(), "早于源数据集的保留期 24h")
 
 	//    5c) 向外对齐后的首桶起点为 12-11T08:15Z >= 12-11T08:00Z -> 通过并按首桶起点落库。
 	okRsp, err := service.SubmitKlineResampleJob(ctx, &pb.SubmitKlineResampleJobReq{

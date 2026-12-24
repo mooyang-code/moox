@@ -260,13 +260,12 @@ func TestGatherProcessesCompletePendingPeriodsBeforeLaterOne(t *testing.T) {
 // select: spot, prefer: swap：选币市场（现货）的因子被跳过时没有候选池，整期按 market_failed 跳过，不走 too_many_missing；
 // 永续（只决定下单市场）被跳过时现货照常出目标。
 func TestGatherSelectMarketUnavailableSkipsWholePeriod(t *testing.T) {
-	h := newDualHarness(t)
 	resolved := input.Resolved{Market: dsl.Market{Select: dsl.MarketSpot, Prefer: dsl.MarketSwap}, Tasks: map[string]input.TaskBinding{
 		"spot": {FactorTaskID: "ftask_a", DatasetID: spotView}, "swap": {FactorTaskID: "ftask_b", DatasetID: swapView}},
 		Bar: "1h", Calendar: period.DefaultCalendar, Columns: map[string]input.ColumnBinding{"m": {Source: input.SourceFactor, Member: "f", FactorID: "f", DefinitionHash: "h1"}},
 		Factors: map[string]string{"f": "h1|fixed"}, ViewColumns: []string{"close", "m"}}
 	dslText := "name: dual_demo\nmarket: {select: spot, prefer: swap}\nrules:\n  - id: r\n    type: rank\n    score: \"m\"\n    select: {top: 1}\n    weight: {total: 1}\nportfolio:\n  max_missing: 0.2\n"
-	h = newHarnessWith(t, dslText, nil, resolved)
+	h := newHarnessWith(t, dslText, nil, resolved)
 	h.frame(1, map[string]map[string]float64{"A": {"m": 3}, "B": {"m": 1}})
 	h.frame(2, map[string]map[string]float64{"A": {"m": 3}, "B": {"m": 1}})
 	expectAck(t, h.deliverStatus(spotView, 1, "skipped", "h1"))

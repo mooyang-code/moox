@@ -942,7 +942,7 @@ func replayC(t *testing.T, env replayEnv, root string, w io.Writer) {
 	fmt.Fprintf(w, "回放样本 [%s, %s)（东八区），60 倍速，关 fsync，假时钟；开始时进程 RSS %.1f MiB（含读样本的解码器）。\n\n",
 		time.UnixMilli(from).In(sampleZone).Format("01-02 15:04"), time.UnixMilli(until).In(sampleZone).Format("01-02 15:04"), mib(rss0))
 
-	type hourStat struct{ peak, merges int }
+	type hourStat struct{ peak int }
 	hours := map[int64]*hourStat{}
 	startReal := time.Now()
 	var buf []Row

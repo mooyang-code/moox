@@ -124,17 +124,6 @@ func TestMetricsKeepOnlyCurrentCoordinationFailureReason(t *testing.T) {
 	require.Empty(t, coordination(metrics, now))
 }
 
-func metricFamily(t *testing.T, families []*dto.MetricFamily, name string) *dto.MetricFamily {
-	t.Helper()
-	for _, family := range families {
-		if family.GetName() == name {
-			return family
-		}
-	}
-	t.Fatalf("metric family %q not found", name)
-	return nil
-}
-
 func metricLabels(metric *dto.Metric) map[string]string {
 	labels := make(map[string]string, len(metric.GetLabel()))
 	for _, label := range metric.GetLabel() {

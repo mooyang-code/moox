@@ -286,7 +286,7 @@ func TestEnsureWithCleanupRemovesOnlyNewlyCreatedDataset(t *testing.T) {
 	require.Equal(t, []string{ids.DatasetID}, fake.deleted)
 
 	fake.deleted = nil
-	_, cleanup, err = manager.EnsureWithCleanup(context.Background(), "crypto", "task-new", "kline", "spot", Config{Frequency: "1h"})
+	_, _, err = manager.EnsureWithCleanup(context.Background(), "crypto", "task-new", "kline", "spot", Config{Frequency: "1h"})
 	require.NoError(t, err)
 	_, cleanup, err = manager.EnsureWithCleanup(context.Background(), "crypto", "task-new", "kline", "spot", Config{Frequency: "1h"})
 	require.NoError(t, err)

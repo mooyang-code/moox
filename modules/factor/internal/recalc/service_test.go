@@ -58,12 +58,6 @@ func (s *changingSubjects) ListDatasetSubjects(context.Context, string, string) 
 	return append([]string(nil), s.values...), nil
 }
 
-type emptySubjects struct{}
-
-func (emptySubjects) ListDatasetSubjects(context.Context, string, string) ([]string, error) {
-	return nil, nil
-}
-
 func TestRecalcUsesSelectedFactorsOnly(t *testing.T) {
 	db := openRecalcStore(t)
 	seedRecalcTask(t, db,

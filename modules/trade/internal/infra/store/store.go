@@ -234,8 +234,8 @@ func writeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-		return fmt.Errorf("%w: %v", ErrConflict, err)
+	if sqlitedb.IsUnique(err) {
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	return err
 }

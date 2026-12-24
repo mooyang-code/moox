@@ -55,7 +55,7 @@ func transport() http.RoundTripper {
 var (
 	// OnPause 在域名或账户下单被限流暂停时调用。
 	OnPause func(host string, reason exchange.ErrorKind, until time.Time)
-	// OnWeight 在记录到新的权重读数时调用。
+	// OnWeight 在记录到新的权重数值时调用。
 	OnWeight func(host string, used, limit int)
 )
 

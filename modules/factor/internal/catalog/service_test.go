@@ -773,8 +773,7 @@ func TestReconcileRejectsSourceColumnCollisionWithEnabledMember(t *testing.T) {
 func TestReconcileContinuesAfterOneTaskFailure(t *testing.T) {
 	db := openCatalogStore(t)
 	meta := newMetadataFake()
-	secondSource := meta.datasets[resultKey("crypto", "dataset_zzz")]
-	secondSource = storageio.DatasetInfo{
+	secondSource := storageio.DatasetInfo{
 		SpaceID: "crypto", DatasetID: "dataset_zzz", DataSourceID: "other",
 		Name: "Other", DataKind: storageio.DataKindTimeSeries, Freq: "1m", Retention: "720h",
 		Status: storageio.DatasetStatusActive, Attributes: map[string]string{},
@@ -893,14 +892,6 @@ func addVarMember(t *testing.T, svc *Service, taskID, status string) {
 	}
 	_, err := svc.AddTaskMember(ctx, taskID, "pmean", domain.MemberKindVar, nil, status)
 	require.NoError(t, err)
-}
-
-func factorIDs(factors []domain.FactorDef) []string {
-	ids := make([]string, len(factors))
-	for i, factor := range factors {
-		ids[i] = factor.FactorID
-	}
-	return ids
 }
 
 func metadataColumnNames(columns []storageio.ColumnInfo) []string {

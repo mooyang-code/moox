@@ -63,7 +63,8 @@ var updateStepKinds = []string{installOperator, installFirewall, installDeploy, 
 // setupUpdateNote 是已装好系统保留数据更新时固定的说明。
 const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。" +
 	"开了云函数采集时最后检查云函数代码包：最新包不是这个版本（发布版本加提交号；本地构建每次都算新版本）就上传，Collector 按包名取最新包，函数自动换成新包。" +
-	"新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位，在 moox.toml 里新开了云函数采集时再运行一次 setup init（只建不改）；" +
+	"新版本带来的业务空间、元数据和内置采集任务不会自动加上，更新结束时会列出来（builtin_gap），要用时运行 setup init 补上（只建不改）；" +
+	"在 moox.toml 里新开了云函数采集时也要再运行一次 setup init；" +
 	"[scf_plan.cloud_account] 的配置这次就会重新渲染并重启 Collector，但换了云账号或 COS 桶、地域时要手工跑一次 moox-cli collector function upload" +
 	"（桶与地域不入库，版本号没变时库里同名的可用代码包会让 setup init 跳过上传，而它指向旧桶，建函数会一直失败）。" +
 	"配置每次部署都从这个版本的模板重新渲染，手工调过的值要写在 [overrides] 里才会保留"
@@ -426,7 +427,7 @@ func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot
 		return executeWipeInstall(cmd, deps, snapshot, options, status, fullSteps)
 
 	default:
-		return fmt.Errorf("unknown deployment route %q", status.Route)
+		return fmt.Errorf("不认识的部署方式 %q", status.Route)
 	}
 }
 
@@ -669,6 +670,18 @@ func executeKeepInstall(
 		if state.scfPlan != nil {
 			output["scf_plan"] = state.scfPlan
 		}
+		// 更新已经完成，这里只是比对，查不了时提醒一句，不算失败。
+		bundle, err := deps.loadInitBundle(options.source.configDir(cmd, options.configDir))
+		var gap *setupBuiltinGap
+		if err == nil {
+			gap, err = findSetupBuiltinGap(cmd.Context(), deps, snapshot, snapshot.Manifest.StorageHost().Name, bundle)
+		}
+		if err != nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), "提示：更新已完成，但没能核对这一版新带的内置空间与采集任务：", err)
+		} else if gap != nil {
+			output["builtin_gap"] = gap
+			fmt.Fprintln(cmd.ErrOrStderr(), "提示：", gap.Note)
+		}
 		return writeSetupJSON(cmd, output)
 	}
 
@@ -802,7 +815,7 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 	case installFirewall:
 		summary, err := deps.ensureFirewall(ctx, snapshot)
 		if err == nil && summary.Status != "" && summary.Status != "ready" {
-			err = fmt.Errorf("firewall_incomplete: status=%s skipped=%d", summary.Status, summary.Skipped)
+			err = fmt.Errorf("firewall_incomplete: 防火墙没有配置完整（状态 %s，跳过 %d 条）", summary.Status, summary.Skipped)
 		}
 		return err
 	case installDeploy:
@@ -895,7 +908,7 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 		}
 		return scfPackageFailure(summary, snapshot.Manifest)
 	}
-	return fmt.Errorf("unknown install step %s", step.Kind)
+	return fmt.Errorf("不认识的安装步骤 %s", step.Kind)
 }
 
 // mergeRestoreBackupSummary 把先导密钥（restore-secrets）与后导告警渠道（restore-channels）的结果合并为单份输出摘要。

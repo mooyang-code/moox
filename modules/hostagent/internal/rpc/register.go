@@ -18,11 +18,11 @@ const HostAgentMgrServiceName = "trpc.moox.hostagent.HostAgentMgr"
 // Register wires HostAgentMgr onto the configured tRPC service.
 func Register(s *server.Server, a *app.Agent) error {
 	if s == nil || a == nil {
-		return fmt.Errorf("server and agent are required")
+		return fmt.Errorf("缺少 server、agent")
 	}
 	svc := s.Service(HostAgentMgrServiceName)
 	if svc == nil {
-		return fmt.Errorf("hostagent service is not configured")
+		return fmt.Errorf("没有配置主机代理服务")
 	}
 	hostagentpb.RegisterHostAgentMgrService(svc, a)
 	return nil

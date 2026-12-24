@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
 )
 
@@ -541,10 +542,9 @@ func (tradingAccountRow) TableName() string {
 // 关闭的模拟账户只是停用，记录和名称都还在。
 var ErrNameTaken = errors.New("名称已被使用，请换一个（已关闭的模拟账户也占用名称）")
 
-// 写入撞上的名称唯一约束，按 SQLite 报错（“UNIQUE constraint failed: 表.列, 表.列”）里的约束列识别；
+// 写入撞上的名称唯一约束：一张表有几个唯一约束，要按报错文字（“… 表.列, 表.列”）里的列名分清是哪一个；
 // 别的唯一约束（例如密钥）照旧当冲突。
 const (
-	uniqueConstraintFailed   = "UNIQUE constraint failed"
 	uniqueTradingAccountName = "t_trading_accounts.c_space_id, t_trading_accounts.c_name"
 	uniqueLogicalAccountName = "t_logical_accounts.c_space_id, t_logical_accounts.c_name"
 )
@@ -554,7 +554,7 @@ func nameWriteError(err error, constraints ...string) error {
 	if err == nil {
 		return nil
 	}
-	if message := err.Error(); strings.Contains(message, uniqueConstraintFailed) {
+	if message := err.Error(); sqlitedb.IsUnique(err) {
 		for _, constraint := range constraints {
 			if strings.Contains(message, constraint) {
 				return ErrNameTaken

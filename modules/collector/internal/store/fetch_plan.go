@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
 )
 
@@ -120,7 +121,7 @@ func (r *FetchPlanRepository) Create(ctx context.Context, spaceID, plan, progres
 	row := fetchPlanRow{SpaceID: spaceID, Status: FetchPlanPending, Plan: plan, Progress: progress, CreatedAt: now, UpdatedAt: now}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&row).Error; err != nil {
-			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			if sqlitedb.IsUnique(err) {
 				return ErrFetchPlanOpen
 			}
 			return err

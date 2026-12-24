@@ -53,7 +53,7 @@ func TestGatewayCredentialsUseDedicatedSecretMgrMethod(t *testing.T) {
 	require.Equal(t, []string{"trpc.moox.ops.SecretMgr/GetCloudCredential cloud-secret"}, gateway.calls)
 
 	for name, response := range map[string]*adminpb.GetCloudCredentialRsp{
-		"被拒绝":  {RetInfo: &adminpb.RetInfo{Code: adminpb.ErrorCode_INVALID_PARAM, Msg: "只能读取类别为 cloud 的秘钥"}},
+		"被拒绝":  {RetInfo: &adminpb.RetInfo{Code: adminpb.ErrorCode_INVALID_PARAM, Msg: "只能读取类别为 cloud 的密钥"}},
 		"不完整":  {RetInfo: &adminpb.RetInfo{Code: adminpb.ErrorCode_SUCCESS}, Credential: &adminpb.CloudCredential{KeyId: "AKIDfake"}},
 		"没有内容": {RetInfo: &adminpb.RetInfo{Code: adminpb.ErrorCode_SUCCESS}},
 	} {

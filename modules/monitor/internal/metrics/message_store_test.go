@@ -109,7 +109,7 @@ func TestMetricMessageStoreListLatestByMetricNamesIsBoundedAndStable(t *testing.
 	require.Error(t, err)
 
 	query := NewQueryService(r, nil)
-	rows, err = query.ListLatestByMetricNames(context.Background(), []string{ViewOutputLaggingSubjectMetric}, 1)
+	_, err = query.ListLatestByMetricNames(context.Background(), []string{ViewOutputLaggingSubjectMetric}, 1)
 	require.Error(t, err)
 }
 

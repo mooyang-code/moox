@@ -16,7 +16,7 @@ import (
 // 水位留空即可：时间线从重新登记的新生效周期重新写起，自动补采从那里扫起，不会回补清库前的历史。
 func (s *Service) ReregisterFetchPlan(ctx context.Context, req *pb.ReregisterFetchPlanReq) (*pb.ReregisterFetchPlanRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.ReregisterFetchPlanRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.ReregisterFetchPlanRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	spaceID := strings.TrimSpace(req.GetSpaceId())
 	datasets, err := fetchplan.ClearRegisteredSnapshots(ctx, s.persistence.FetchPlans(), spaceID)
@@ -41,7 +41,7 @@ func (s *Service) ReregisterFetchPlan(ctx context.Context, req *pb.ReregisterFet
 // TriggerFetchPlan 让空间立刻对账一轮。
 func (s *Service) TriggerFetchPlan(ctx context.Context, req *pb.TriggerFetchPlanReq) (*pb.TriggerFetchPlanRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.TriggerFetchPlanRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.TriggerFetchPlanRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	s.fetchPlanControl.Trigger(strings.TrimSpace(req.GetSpaceId()))
 	return &pb.TriggerFetchPlanRsp{RetInfo: retOK()}, nil
@@ -68,7 +68,7 @@ func (s *Service) SetSourceIDResolver(resolve marketfetch.SourceIDResolver) {
 // 所以保存开关后要过约 1 分钟才会开始停用定时器；调用方轮询 timers_disabled 等待确认。
 func (s *Service) SetFetchPlanPaused(ctx context.Context, req *pb.SetFetchPlanPausedReq) (*pb.SetFetchPlanPausedRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.SetFetchPlanPausedRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.SetFetchPlanPausedRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	spaceID := strings.TrimSpace(req.GetSpaceId())
 	if err := s.persistence.FetchPlans().SetPaused(ctx, spaceID, req.GetPaused()); err != nil {

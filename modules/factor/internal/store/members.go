@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
 )
 
@@ -114,7 +115,7 @@ func (s *Store) AddMember(ctx context.Context, taskID, memberKey, factorID, kind
 			INSERT INTO t_factor_task_members (c_task_id, c_member_key, c_factor_id, c_kind, c_status, c_params, c_ctime, c_mtime)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		`, taskID, memberKey, factorID, kind, status, encoded, now, now).Error
-		if err != nil && isUniqueConstraint(err) {
+		if sqlitedb.IsUnique(err) {
 			if kind == domain.MemberKindVar {
 				return fmt.Errorf("%w: factor %q already has a var member in task %q", ErrConflict, factorID, taskID)
 			}

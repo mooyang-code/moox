@@ -216,7 +216,6 @@ func TestRPCSpecsMatchProtoAndCatalog(t *testing.T) {
 	index := loadProtoIndex(t)
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
-	type grant struct{ methods map[string]bool }
 	allowed := map[string]map[string]bool{} // 服务 → moox-cli 可调用的方法
 	known := map[string]map[string]bool{}
 	for _, component := range catalog.Components {

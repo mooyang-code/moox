@@ -108,13 +108,6 @@ func (q *CommitQueue) next(now time.Time) (*commitJob, time.Time) {
 	return best, wakeAt
 }
 
-// Pending 返回排队中的任务数。
-func (q *CommitQueue) Pending() int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.jobs.Len()
-}
-
 // Run 执行队列直到 ctx 结束。每次只做一次尝试：失败的任务按重试间隔放回队列重新排队，
 // 期间截止更早的任务（例如整点 1h 提交失败时到达的 1m）先执行，不会被长截止任务的重试占住。
 // 一个提交作业是一轮，各次尝试用同一个链路号。
@@ -180,17 +173,4 @@ func (q *CommitQueue) attempt(ctx context.Context, job *commitJob) bool {
 		return true
 	}
 	return !q.clock.Now().Add(commitRetryInterval).Before(job.deadline.Add(-commitStopBefore))
-}
-
-// sleepClock 按注入的时钟等待（假时钟由测试推进）。
-func sleepClock(ctx context.Context, clock Clock, d time.Duration) bool {
-	done := make(chan struct{})
-	timer := clock.AfterFunc(d, func() { close(done) })
-	select {
-	case <-done:
-		return true
-	case <-ctx.Done():
-		timer.Stop()
-		return false
-	}
 }

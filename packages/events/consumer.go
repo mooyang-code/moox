@@ -18,21 +18,6 @@ type EventDelivery struct {
 	Err      error
 }
 
-// DecodeDelivery 在业务边界解码一条 JetStream 原始投递。
-// JetStream 基础层不感知 EventMessage。
-func DecodeDelivery(registry *Registry, delivery *jetstream.Delivery) *EventDelivery {
-	result := &EventDelivery{Delivery: delivery}
-	if delivery == nil {
-		result.Err = fmt.Errorf("event delivery is nil")
-		return result
-	}
-	message, payload, err := DecodeRaw(registry, delivery.RawData, delivery.Subject, delivery.RawMessageID, delivery.ContentType)
-	result.Message = message
-	result.Payload = payload
-	result.Err = err
-	return result
-}
-
 type Consumer struct {
 	consumer *jetstream.Consumer
 	registry *Registry

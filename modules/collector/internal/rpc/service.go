@@ -176,9 +176,9 @@ func New(persistence *store.Store, deps Dependencies) *Service {
 }
 
 var (
-	errInvalidParam = errors.New("invalid param")
-	errNotFound     = errors.New("not found")
-	errConflict     = errors.New("conflict")
+	errInvalidParam = errors.New("参数不对")
+	errNotFound     = errors.New("不存在")
+	errConflict     = errors.New("有冲突")
 )
 
 type rpcTaggedError struct {
@@ -220,6 +220,7 @@ func mapErrorCode(err error) pb.ErrorCode {
 		errors.Is(err, fetchplan.ErrInvalidParam),
 		errors.Is(err, collectorresample.ErrInvalidParam),
 		errors.Is(err, store.ErrResampleJobFinished),
+		errors.Is(err, taskresult.ErrResultConflict),
 		errors.Is(err, taskresult.ErrUnsupportedOutputFields):
 		return pb.ErrorCode_INVALID_PARAM
 	default:
@@ -274,11 +275,11 @@ func uint32Total(total int64) uint32 {
 // GetTaskList returns task data from the new collector DB.
 func (s *Service) GetTaskList(ctx context.Context, req *pb.GetTaskListReq) (*pb.GetTaskListRsp, error) {
 	if req == nil {
-		return &pb.GetTaskListRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "request is required")}, nil
+		return &pb.GetTaskListRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "请求不能为空")}, nil
 	}
 	spaceID := strings.TrimSpace(req.GetSpaceId())
 	if spaceID == "" {
-		return &pb.GetTaskListRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.GetTaskListRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	page, size := pageParams(req.GetPage())
 	tasks, total, err := s.taskRepo.List(ctx, store.TaskFilter{
@@ -301,21 +302,21 @@ func (s *Service) GetTaskList(ctx context.Context, req *pb.GetTaskListReq) (*pb.
 // GetTaskDetail returns a single collection task.
 func (s *Service) GetTaskDetail(ctx context.Context, req *pb.GetTaskDetailReq) (*pb.GetTaskDetailRsp, error) {
 	if req == nil {
-		return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "request is required")}, nil
+		return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "请求不能为空")}, nil
 	}
 	if strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	if strings.TrimSpace(req.GetTaskId()) == "" {
-		return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task_id is required")}, nil
+		return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 task_id")}, nil
 	}
 	task, err := s.taskRepo.GetByTaskID(ctx, req.GetSpaceId(), req.GetTaskId())
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "collection task not found")}, nil
+			return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "采集任务不存在")}, nil
 		}
 		log.ErrorContextf(ctx, "[Collector] get collection task failed: %v", err)
-		return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "failed to load collection task")}, nil
+		return &pb.GetTaskDetailRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "读取采集任务失败")}, nil
 	}
 	return &pb.GetTaskDetailRsp{RetInfo: retOK(), Task: s.toPBTask(ctx, *task)}, nil
 }
@@ -380,7 +381,7 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 	}
 	defer unlockCreate()
 	if req == nil || req.GetTask() == nil {
-		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task is required")}, nil
+		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 task")}, nil
 	}
 	task := fromPBTask(req.GetTask())
 	if err := s.deriveResampleSource(ctx, &task); err != nil {
@@ -402,7 +403,7 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 	task.ResultDatasetID = resultIDs.DatasetID
 	subjectTags, err := s.resolveSubjectTags(ctx, task, params, "")
 	if err != nil {
-		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		return &pb.CreateTaskRsp{RetInfo: subjectTagsError(err)}, nil
 	}
 	task.TagIDs = normalizeTagIDs(subjectTags)
 	if err := s.validateCollectionTaskTagRoutes(ctx, task); err != nil {
@@ -442,15 +443,12 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 		task.ResultDatasetID = resultIDs.DatasetID
 	} else {
 		if s.resultManager == nil {
-			return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "task result manager is not configured")}, nil
+			return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置任务结果管理，无法准备结果数据集")}, nil
 		}
 		var err error
 		resultIDs, cleanupResult, err = s.resultManager.EnsureWithCleanup(ctx, task.SpaceID, task.TaskID, task.DataType, "", taskresult.Config{Name: task.TaskName, Description: description, Frequency: firstTaskFrequency(params), SubjectTags: subjectTags, OutputFields: params.OutputFields})
 		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "already exists") {
-				return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
-			}
-			return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+			return &pb.CreateTaskRsp{RetInfo: retErrFrom(err)}, nil
 		}
 		task.ResultDatasetID = resultIDs.DatasetID
 	}
@@ -496,7 +494,7 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 // UpdateTask updates a collection task through the independent collector service.
 func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.UpdateTaskRsp, error) {
 	if req == nil || req.GetTask() == nil {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task is required")}, nil
+		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 task")}, nil
 	}
 	// Serialize all mutations of this task through metadata preparation and
 	// compensation. The task definition's unique index arbitrates create/update
@@ -507,22 +505,22 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	requestedSpaceID := strings.TrimSpace(requested.SpaceID)
 	requestedTaskID := strings.TrimSpace(requested.TaskID)
 	if spaceID != "" && requestedSpaceID != "" && spaceID != requestedSpaceID {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id cannot change")}, nil
+		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "任务的空间不能改")}, nil
 	}
 	if taskID != "" && requestedTaskID != "" && taskID != requestedTaskID {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task_id cannot change")}, nil
+		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "任务 ID 不能改")}, nil
 	}
 	if spaceID == "" {
 		spaceID = requestedSpaceID
 	}
 	if spaceID == "" {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	if taskID == "" {
 		taskID = requestedTaskID
 	}
 	if taskID == "" {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task_id is required")}, nil
+		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 task_id")}, nil
 	}
 	unlockTask, lockErr := s.taskMutationLocks.lock(ctx, taskMutationKey(spaceID, taskID))
 	if lockErr != nil {
@@ -544,7 +542,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	task.TaskID = taskID
 	task.SpaceID = spaceID
 	if strings.TrimSpace(requested.TaskName) == "" {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task_name is required")}, nil
+		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 task_name")}, nil
 	}
 	task.TaskName = domain.NormalizeCollectionTaskName(requested.TaskName)
 	task.Description = requested.Description
@@ -569,7 +567,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	}
 	subjectTags, err := s.resolveSubjectTags(ctx, task, requestedParams, existing.ResultDatasetID)
 	if err != nil {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		return &pb.UpdateTaskRsp{RetInfo: subjectTagsError(err)}, nil
 	}
 	existingTags, err := s.existingCollectionSubjectTags(ctx, *existing)
 	if err != nil {
@@ -623,7 +621,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	}
 	outputFieldsChanged := !equalStringSlices(existingParams.OutputFields, requestedParams.OutputFields)
 	if outputFieldsChanged && len(requestedParams.OutputFields) == 0 {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "output_fields cannot be cleared; specify the fields to persist")}, nil
+		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "输出字段不能清空，请写明要保存的字段")}, nil
 	}
 	isResample := strings.EqualFold(strings.TrimSpace(task.DataType), "kline_resample")
 	if !(isResample && len(existingParams.OutputFields) == 0) {
@@ -646,7 +644,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	// 这里只对直接采集任务同步结果数据集列，避免未就绪时阻断合法缩减输出字段或覆写可选列的 Required 标记。
 	if outputFieldsChanged && !strings.EqualFold(strings.TrimSpace(task.DataType), "kline_resample") {
 		if s.resultManager == nil {
-			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "task result manager is not configured")}, nil
+			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置任务结果管理，无法准备结果数据集")}, nil
 		}
 		// Provision task-owned result metadata before changing the active definition.
 		if err := s.resultManager.EnsureOutputFields(ctx, task.SpaceID, task.TaskID, task.ResultDatasetID, task.DataType, requestedParams.OutputFields); err != nil {
@@ -684,13 +682,13 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 // DisableTask disables a collection task without deleting runtime history.
 func (s *Service) DisableTask(ctx context.Context, req *pb.DisableTaskReq) (*pb.DisableTaskRsp, error) {
 	if req == nil {
-		return &pb.DisableTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "request is required")}, nil
+		return &pb.DisableTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "请求不能为空")}, nil
 	}
 	if strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.DisableTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.DisableTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	if strings.TrimSpace(req.GetTaskId()) == "" {
-		return &pb.DisableTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task_id is required")}, nil
+		return &pb.DisableTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 task_id")}, nil
 	}
 	unlockTask, lockErr := s.taskMutationLocks.lock(ctx, taskMutationKey(req.GetSpaceId(), req.GetTaskId()))
 	if lockErr != nil {
@@ -710,7 +708,7 @@ func (s *Service) DisableTask(ctx context.Context, req *pb.DisableTaskReq) (*pb.
 // remains available for operators while the task disappears from Collector.
 func (s *Service) DeleteTask(ctx context.Context, req *pb.DeleteTaskReq) (*pb.DeleteTaskRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" || strings.TrimSpace(req.GetTaskId()) == "" {
-		return &pb.DeleteTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id and task_id are required")}, nil
+		return &pb.DeleteTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id、task_id")}, nil
 	}
 	spaceID, taskID := strings.TrimSpace(req.GetSpaceId()), strings.TrimSpace(req.GetTaskId())
 	unlockTask, lockErr := s.taskMutationLocks.lock(ctx, taskMutationKey(spaceID, taskID))
@@ -730,7 +728,7 @@ func (s *Service) DeleteTask(ctx context.Context, req *pb.DeleteTaskReq) (*pb.De
 	var resultIDs taskresult.IDs
 	if req.GetDeleteResultData() {
 		if s.resultManager == nil {
-			return &pb.DeleteTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "task result manager is not configured; task remains enabled for retry")}, nil
+			return &pb.DeleteTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置任务结果管理，任务保持启用，稍后重试")}, nil
 		}
 		resultIDs = collectionTaskResultIDs(*task)
 		if err := s.resultManager.ValidateOwnedForTask(ctx, spaceID, taskID, resultIDs); err != nil {
@@ -899,7 +897,7 @@ func CollectionTaskDefinitionHash(task domain.CollectionTask) string {
 
 func validateTaskResultConfigUpdate(config *pb.ResultConfig) error {
 	if strings.TrimSpace(config.GetDescription()) != "" {
-		return fmt.Errorf("result_config cannot change an existing task result")
+		return fmt.Errorf("已有任务的结果配置不能改")
 	}
 	return nil
 }
@@ -918,6 +916,17 @@ func firstTaskFrequency(params *domain.CollectParams) string {
 	return params.TargetFrequency
 }
 
+// errNoActiveSubjects 单独用错误码 SUBJECT_NOT_FOUND 返回：全新安装时自动标签可能还没同步成功过，
+// moox-cli setup start-space 按这个码先同步标签再重试启用。
+var errNoActiveSubjects = errors.New("所选标签没有有效标的")
+
+func subjectTagsError(err error) *pb.RetInfo {
+	if errors.Is(err, errNoActiveSubjects) {
+		return retErr(pb.ErrorCode_SUBJECT_NOT_FOUND, err.Error())
+	}
+	return retErr(pb.ErrorCode_INVALID_PARAM, err.Error())
+}
+
 // resolveSubjectTags 校验任务所选的标签能解析出有效标的；重采样任务继承源数据集标签，
 // 更新任务省略 tag_ids 时沿用已有结果数据集的标签范围。
 func (s *Service) resolveSubjectTags(ctx context.Context, task domain.CollectionTask, params *domain.CollectParams, fallbackDatasetID string) ([]string, error) {
@@ -925,11 +934,11 @@ func (s *Service) resolveSubjectTags(ctx context.Context, task domain.Collection
 	if strings.EqualFold(strings.TrimSpace(task.DataType), "kline_resample") {
 		// 重采样任务继承源行情的标的范围；显式给出的标签必须与源一致。
 		if s.datasetSrc == nil {
-			return nil, errors.New("source Dataset metadata is unavailable")
+			return nil, errors.New("读不到源数据集的元数据")
 		}
 		info, sourceErr := s.datasetSrc.GetDataset(ctx, task.SpaceID, params.SourceDatasetID)
 		if sourceErr != nil {
-			return nil, fmt.Errorf("resolve source Dataset tags: %w", sourceErr)
+			return nil, fmt.Errorf("读取源数据集的标签失败：%w", sourceErr)
 		}
 		sourceTags := normalizeTagIDs(info.SubjectTags)
 		if len(tags) > 0 && !equalStringSlices(tags, sourceTags) {
@@ -941,7 +950,7 @@ func (s *Service) resolveSubjectTags(ctx context.Context, task domain.Collection
 		if fallbackDatasetID != "" && s.datasetSrc != nil {
 			info, sourceErr := s.datasetSrc.GetDataset(ctx, task.SpaceID, fallbackDatasetID)
 			if sourceErr != nil {
-				return nil, fmt.Errorf("resolve existing Dataset tags: %w", sourceErr)
+				return nil, fmt.Errorf("读取现有数据集的标签失败：%w", sourceErr)
 			}
 			tags = normalizeTagIDs(info.SubjectTags)
 		}
@@ -950,14 +959,14 @@ func (s *Service) resolveSubjectTags(ctx context.Context, task domain.Collection
 		return nil, errors.New("请选择标的标签")
 	}
 	if s.datasetSrc == nil {
-		return nil, errors.New("subject metadata source is unavailable")
+		return nil, errors.New("读不到标的元数据")
 	}
 	subjects, resolveErr := s.datasetSrc.ResolveSubjects(ctx, task.SpaceID, tags)
 	if resolveErr != nil {
-		return nil, fmt.Errorf("resolve selected subject tags: %w", resolveErr)
+		return nil, fmt.Errorf("解析所选标签失败：%w", resolveErr)
 	}
 	if len(subjects) == 0 {
-		return nil, errors.New("所选标签没有有效标的")
+		return nil, errNoActiveSubjects
 	}
 	return tags, nil
 }
@@ -997,7 +1006,7 @@ func (s *Service) existingCollectionSubjectTags(ctx context.Context, task domain
 	}
 	info, err := s.datasetSrc.GetDataset(ctx, task.SpaceID, datasetID)
 	if err != nil {
-		return nil, fmt.Errorf("read existing collection tag range: %w", err)
+		return nil, fmt.Errorf("读取任务现有的标签范围失败：%w", err)
 	}
 	return normalizeTagIDs(info.SubjectTags), nil
 }
@@ -1023,7 +1032,7 @@ func checkStreamFrequency(ingest, frequency string) error {
 	}
 	freq, err := marketdata.ParseFrequency(frequency)
 	if err != nil {
-		return fmt.Errorf("invalid collect_params: %w", err)
+		return fmt.Errorf("采集参数不对：%w", err)
 	}
 	if !marketdata.SupportsStream(freq) {
 		return fmt.Errorf("频率 %s 不能用推送采集（推送最长到 1d），要用 local 或 scf", frequency)
@@ -1042,33 +1051,33 @@ func checkFundingRateIngest(ingest string, outputFields []string) error {
 
 func validateCollectionTask(task domain.CollectionTask) error {
 	if strings.TrimSpace(task.TaskID) == "" {
-		return fmt.Errorf("task_id is required")
+		return fmt.Errorf("缺少 task_id")
 	}
 	if strings.Contains(task.TaskID, "::") {
-		return fmt.Errorf("task_id cannot contain the reserved delimiter ::")
+		return fmt.Errorf("task_id 不能含分隔符 ::")
 	}
 	if strings.TrimSpace(task.SpaceID) == "" {
-		return fmt.Errorf("space_id is required")
+		return fmt.Errorf("缺少 space_id")
 	}
 	if err := domain.ValidateCollectionTaskName(task.TaskName); err != nil {
 		return err
 	}
 	dataType := strings.ToLower(strings.TrimSpace(task.DataType))
 	if dataType == "" {
-		return fmt.Errorf("data_type is required")
+		return fmt.Errorf("缺少 data_type")
 	}
 	tagIDs := normalizeTagIDs(task.TagIDs)
 	if len(tagIDs) == 0 && dataType != "kline_resample" {
-		return fmt.Errorf("tag_ids are required")
+		return fmt.Errorf("缺少 tag_ids")
 	}
 	params, err := domain.ParseCollectParams(task.CollectParams, dataType)
 	if err != nil {
-		return fmt.Errorf("invalid collect_params: %w", err)
+		return fmt.Errorf("采集参数不对：%w", err)
 	}
 	switch dataType {
 	case "kline":
 		if err := params.ValidateKline(); err != nil {
-			return fmt.Errorf("invalid collect_params: %w", err)
+			return fmt.Errorf("采集参数不对：%w", err)
 		}
 		if err := checkStreamFrequency(task.Ingest, params.Frequency); err != nil {
 			return err
@@ -1078,10 +1087,10 @@ func validateCollectionTask(task domain.CollectionTask) error {
 		}
 	case "kline_resample":
 		if err := collectorresample.ValidateTaskParamsBasic(params, collectionTaskResultIDs(task).DatasetID); err != nil {
-			return fmt.Errorf("invalid collect_params: %w", err)
+			return fmt.Errorf("采集参数不对：%w", err)
 		}
 	default:
-		return fmt.Errorf("unsupported collector data_type: %s", task.DataType)
+		return fmt.Errorf("不支持的采集类型：%s", task.DataType)
 	}
 	return nil
 }
@@ -1113,21 +1122,21 @@ func (s *Service) validateCollectionTaskTagRoutes(ctx context.Context, task doma
 	}
 	params, err := domain.ParseCollectParams(task.CollectParams, task.DataType)
 	if err != nil {
-		return fmt.Errorf("invalid collect_params: %w", err)
+		return fmt.Errorf("采集参数不对：%w", err)
 	}
 	if err := params.ValidateKline(); err != nil {
-		return fmt.Errorf("invalid collect_params: %w", err)
+		return fmt.Errorf("采集参数不对：%w", err)
 	}
 	type tagRoute struct{ id, source, market string }
 	routes := make([]tagRoute, 0, len(task.TagIDs))
 	for _, tagID := range normalizeTagIDs(task.TagIDs) {
 		tag, err := tagSource.GetTag(ctx, task.SpaceID, tagID)
 		if err != nil {
-			return fmt.Errorf("load tag %s: %w", tagID, err)
+			return fmt.Errorf("读取标签 %s 失败：%w", tagID, err)
 		}
 		route := tagRoute{id: tagID, source: tagattr.Source(tag), market: tagattr.MarketType(tag)}
 		if route.source == "" || route.market == "" {
-			return fmt.Errorf("tag %s must have sync.source and market_type attributes", tagID)
+			return fmt.Errorf("标签 %s 缺少 sync.source 或 market_type 属性", tagID)
 		}
 		// 同一任务的结果数据集只放一个数据源、一个市场的序列：现货与永续要拆成两个任务（各一个数据集）。
 		if first := routes; len(first) > 0 && route.source != first[0].source {
@@ -1209,24 +1218,24 @@ func canonicalizeCollectionTask(task domain.CollectionTask) (domain.CollectionTa
 
 func validateCollectionTaskUpdate(existing, desired domain.CollectionTask) error {
 	if existing.SpaceID != desired.SpaceID || existing.TaskID != desired.TaskID || strings.TrimSpace(existing.DataType) != strings.TrimSpace(desired.DataType) {
-		return fmt.Errorf("task identity cannot change; create a new task")
+		return fmt.Errorf("任务的空间和 ID 不能改，请新建任务")
 	}
 	if strings.TrimSpace(existing.ResultDatasetID) != strings.TrimSpace(desired.ResultDatasetID) {
-		return fmt.Errorf("task result identity cannot change; create a new task")
+		return fmt.Errorf("任务的结果数据集不能改，请新建任务")
 	}
 	if strings.TrimSpace(existing.Creator) != strings.TrimSpace(desired.Creator) {
-		return fmt.Errorf("task creator cannot change; create a new task")
+		return fmt.Errorf("任务的创建人不能改，请新建任务")
 	}
 	if err := domain.ValidateCollectionTaskName(desired.TaskName); err != nil {
 		return err
 	}
 	existingParams, err := domain.ParseCollectParams(existing.CollectParams, existing.DataType)
 	if err != nil {
-		return fmt.Errorf("parse existing task collect_params: %w", err)
+		return fmt.Errorf("解析任务现有的采集参数失败：%w", err)
 	}
 	desiredParams, err := domain.ParseCollectParams(desired.CollectParams, desired.DataType)
 	if err != nil {
-		return fmt.Errorf("parse desired task collect_params: %w", err)
+		return fmt.Errorf("解析新的采集参数失败：%w", err)
 	}
 	// output_fields is a per-target projection. It changes which fields are
 	// persisted, but not the provider request or the task's series scope.
@@ -1240,14 +1249,14 @@ func validateCollectionTaskUpdate(existing, desired domain.CollectionTask) error
 	}
 	existingCanonical, err := existingParams.CanonicalJSON()
 	if err != nil {
-		return fmt.Errorf("canonicalize existing task collect_params: %w", err)
+		return fmt.Errorf("规范化任务现有的采集参数失败：%w", err)
 	}
 	desiredCanonical, err := desiredParams.CanonicalJSON()
 	if err != nil {
-		return fmt.Errorf("canonicalize desired task collect_params: %w", err)
+		return fmt.Errorf("规范化新的采集参数失败：%w", err)
 	}
 	if existingCanonical != desiredCanonical {
-		return fmt.Errorf("task collect_params cannot change; create a new task")
+		return fmt.Errorf("任务的采集参数不能改，请新建任务")
 	}
 	return nil
 }
@@ -1288,33 +1297,33 @@ func (s *Service) validateCollectionTaskDatasets(ctx context.Context, task domai
 			task.SpaceID,
 			collectionTaskResultIDs(task).DatasetID,
 			storagepb.DataKind_DATA_KIND_TIME_SERIES,
-			"target",
+			"目标",
 			params.Frequency,
 		)
 	case "kline_resample":
 		return s.validateResampleSourceDataset(ctx, task, params)
 	default:
-		return fmt.Errorf("unsupported collector data_type: %s", task.DataType)
+		return fmt.Errorf("不支持的采集类型：%s", task.DataType)
 	}
 }
 
 func (s *Service) validateResampleSourceDataset(ctx context.Context, task domain.CollectionTask, params *domain.CollectParams) error {
 	info, err := s.datasetSrc.GetDataset(ctx, task.SpaceID, params.SourceDatasetID)
 	if err != nil {
-		return fmt.Errorf("source Dataset %s is unavailable: %w", params.SourceDatasetID, err)
+		return fmt.Errorf("读取源数据集 %s 失败：%w", params.SourceDatasetID, err)
 	}
 	if info.Status != "active" {
-		return fmt.Errorf("source Dataset %s must be active", params.SourceDatasetID)
+		return fmt.Errorf("源数据集 %s 已停用", params.SourceDatasetID)
 	}
 	if info.DataKind != storagepb.DataKind_DATA_KIND_TIME_SERIES {
-		return fmt.Errorf("source Dataset %s must be time_series", params.SourceDatasetID)
+		return fmt.Errorf("源数据集 %s 不是时序数据集", params.SourceDatasetID)
 	}
 	wantedBar, parseErr := frequencypkg.ParseBar(params.SourceFrequency)
 	if parseErr != nil {
-		return fmt.Errorf("source Dataset %s frequency %q is invalid: %w", params.SourceDatasetID, params.SourceFrequency, parseErr)
+		return fmt.Errorf("源数据集 %s 的频率 %q 不对：%w", params.SourceDatasetID, params.SourceFrequency, parseErr)
 	}
 	if info.Freq != wantedBar.String() {
-		return fmt.Errorf("source Dataset %s freq is %q, not %q", params.SourceDatasetID, info.Freq, params.SourceFrequency)
+		return fmt.Errorf("源数据集 %s 的频率是 %q，不是 %q", params.SourceDatasetID, info.Freq, params.SourceFrequency)
 	}
 	return collectorresample.ValidateTaskParamsForSource(info, params, collectionTaskResultIDs(task).DatasetID)
 }
@@ -1329,21 +1338,21 @@ func (s *Service) validateDataset(
 ) error {
 	info, err := s.datasetSrc.GetDataset(ctx, spaceID, datasetID)
 	if err != nil {
-		return fmt.Errorf("%s Dataset %s is unavailable: %w", role, datasetID, err)
+		return fmt.Errorf("读取%s数据集 %s 失败：%w", role, datasetID, err)
 	}
 	if info.Status != "active" {
-		return fmt.Errorf("%s Dataset %s must be active", role, datasetID)
+		return fmt.Errorf("%s数据集 %s 已停用", role, datasetID)
 	}
 	if info.DataKind != expectedKind {
 		return fmt.Errorf(
-			"%s Dataset %s data_kind=%s does not match collector data_type",
+			"%s数据集 %s 的类型 %s 与采集类型对不上",
 			role,
 			datasetID,
 			info.DataKind.String(),
 		)
 	}
 	if requiredFreq != "" && info.Freq != requiredFreq {
-		return fmt.Errorf("%s Dataset %s freq is %q, not %q", role, datasetID, info.Freq, requiredFreq)
+		return fmt.Errorf("%s数据集 %s 的频率是 %q，不是 %q", role, datasetID, info.Freq, requiredFreq)
 	}
 	return nil
 }

@@ -83,7 +83,7 @@ func setupFirewallPreview(targets []setupFirewallTarget) []map[string]any {
 // It is idempotent and is safe to run before or after any service deployment.
 func defaultSetupEnsureFirewall(ctx context.Context, snapshot *setupSnapshot) (setupFirewallSummary, error) {
 	if snapshot == nil {
-		return setupFirewallSummary{}, fmt.Errorf("firewall: setup configuration is missing")
+		return setupFirewallSummary{}, fmt.Errorf("检查防火墙失败：缺少安装配置")
 	}
 	targets, err := setupFirewallTargets(snapshot.Manifest)
 	if err != nil {
@@ -97,14 +97,14 @@ func defaultSetupEnsureFirewall(ctx context.Context, snapshot *setupSnapshot) (s
 // 认证由 TLS 与签名完成。任何一条规则无法确认都返回错误，不让部署在网络不通的情况下继续。
 func setupEnsureRelayFirewall(ctx context.Context, snapshot *setupSnapshot) (setupFirewallSummary, error) {
 	if snapshot == nil {
-		return setupFirewallSummary{}, fmt.Errorf("firewall: setup configuration is missing")
+		return setupFirewallSummary{}, fmt.Errorf("检查防火墙失败：缺少安装配置")
 	}
 	summary, err := ensureFirewallTargets(ctx, snapshot, setupRelayFirewallTargets(snapshot.Manifest))
 	if err != nil {
 		return summary, err
 	}
 	if summary.Status != "ready" {
-		return summary, fmt.Errorf("firewall: could not confirm control port %d and EventBus port %d are open for outbound hosts; check the Tencent Cloud credentials and the control and EventBus instances", servicecatalog.HostGatewayRemotePort, snapshot.Manifest.EventBus.Port)
+		return summary, fmt.Errorf("没能确认控制机端口 %d 与事件总线端口 %d 已对只出站的主机放行，请核对腾讯云密钥以及控制机、事件总线所在的实例", servicecatalog.HostGatewayRemotePort, snapshot.Manifest.EventBus.Port)
 	}
 	return summary, nil
 }
@@ -134,7 +134,7 @@ func ensureFirewallTargets(ctx context.Context, snapshot *setupSnapshot, targets
 		Region:    snapshot.Manifest.CloudRegion(),
 	})
 	if err != nil {
-		return setupFirewallSummary{}, fmt.Errorf("firewall: %w", err)
+		return setupFirewallSummary{}, fmt.Errorf("检查防火墙失败：%w", err)
 	}
 	summary := setupFirewallSummary{Status: "ready", Targets: len(targets)}
 	// 各主机并行：区域解析和回退按主机做一次，不再按规则。
@@ -174,7 +174,7 @@ type firewallHostResult struct {
 func ensureFirewallHost(ctx context.Context, snapshot *setupSnapshot, tencent *cloudtencent.Client, target setupFirewallTarget) firewallHostResult {
 	address, err := setupFirewallAddress(ctx, target.Host.Address)
 	if err != nil {
-		return firewallHostResult{err: fmt.Errorf("firewall %s: resolve address: %w", target.Host.Name, err)}
+		return firewallHostResult{err: fmt.Errorf("防火墙 %s：解析地址失败：%w", target.Host.Name, err)}
 	}
 	if !isPublicFirewallIP(address) {
 		return firewallHostResult{skipped: 1}
@@ -233,7 +233,7 @@ func ensureFirewallRulesAtDiscoveredRegion(ctx context.Context, snapshot *setupS
 		}
 		return cvm.EnsureSecurityGroupRules(ctx, address, rules)
 	default:
-		return cloudtencent.EnsureFirewallRulesResult{}, fmt.Errorf("unsupported Tencent instance kind %q", instance.Kind)
+		return cloudtencent.EnsureFirewallRulesResult{}, fmt.Errorf("不支持的腾讯云实例类型 %q", instance.Kind)
 	}
 }
 
@@ -243,7 +243,7 @@ func setupFirewallAddress(ctx context.Context, address string) (string, error) {
 		if v4 := ip.To4(); v4 != nil {
 			return v4.String(), nil
 		}
-		return "", fmt.Errorf("IPv4 address is required")
+		return "", fmt.Errorf("需要 IPv4 地址")
 	}
 	return eventBusFirewallIP(ctx, address, net.DefaultResolver.LookupIP)
 }

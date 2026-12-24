@@ -52,24 +52,16 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 
 内置任务只在任务表为空时自动写入，已有部署里不会自动出现。`task list` 里没有它们时，按下面的顺序做，每一步改线上数据前先给用户看命令：
 
-1. **补写内置任务。** 在控制机上执行（`<控制机>` 是 `moox.toml` 里控制机的主机 ID；路径按默认部署根 `/data/moox`，先 `ls` 确认文件存在）：
+1. **补写内置任务。** 运行一次 `setup init`（只建不改，和安装时用同一份 `moox.toml`、同一个版本）：
 
    ```bash
-   ./bin/moox-cli host exec --host <控制机> -- /data/moox/bin/moox-collector-cli init \
-     --db-path /data/moox/data/collector/moox_collector.db \
-     --seed-file /data/moox/config/collector/collection-tasks.yaml
+   ./bin/moox-cli setup init
    ```
 
-   - 它只新建库里没有的（空间, 任务 ID），已有任务（包括用户改过、停用的）不动；输出里 `tasks_created` 是补写的个数，`tasks_unchanged` 是已存在的个数。同时会执行一次建表语句（`CREATE TABLE IF NOT EXISTS`，对已有的表没有影响）。
-   - 种子里的其他内置任务如果用户以前删过，也会被补回来（停用状态）。执行前用 `task list` 对一下，补回来又不需要的再用 `collector task delete` 删（默认只预览，`--yes` 才执行；默认连结果数据集一起删，要保留结果加 `--keep-result`）。
-2. **重启 Collector。** 这样直接写进任务表的任务，Collector 要到启动时才给它建结果数据集（查询索引随之自动建）：
+   - 输出的 `collection_tasks` 里 `tasks_created` 是补写的个数，`tasks` 列出是哪些；已有任务（包括用户改过、停用的）不动。补过时它会重启一次 Collector，好给新任务建结果数据集。
+   - 种子里的其他内置任务如果用户以前删过，也会被补回来（停用状态）。补回来又不需要的再用 `collector task delete` 删（默认只预览，`--yes` 才执行；默认连结果数据集一起删，要保留结果加 `--keep-result`）。
 
-   ```bash
-   ./bin/moox-cli setup restart --host <控制机> --component collector          # 预览
-   ./bin/moox-cli setup restart --host <控制机> --component collector --yes
-   ```
-
-3. **启用。** 用 2a 的 `collector task update --space-id stockcn --task-id <任务> --enabled=true`。
+2. **启用。** 用 2a 的 `collector task update --space-id stockcn --task-id <任务> --enabled=true`。
 
 不要改用 `collector task create` 新建同名任务：新建的任务 ID 是随机的，和内置任务的固定 ID 不同，结果数据集 ID 也就不同，文档、因子配置里按固定 ID 写的地方都对不上。只有需要“字段组合与内置任务不同”的日线任务时才新建（`--output-field` 会替换默认字段，要的字段列全；这个参数可以重复写，每次用逗号分隔）：
 

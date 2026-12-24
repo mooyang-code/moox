@@ -238,7 +238,7 @@ func TestEventBusFirewallIPRejectsAmbiguousDNS(t *testing.T) {
 		return []net.IP{net.ParseIP("203.0.113.10"), net.ParseIP("203.0.113.11")}, nil
 	}
 	_, err := eventBusFirewallIP(context.Background(), "eventbus.example.test", lookup)
-	require.ErrorContains(t, err, "exactly one IPv4")
+	require.ErrorContains(t, err, "一个 IPv4 地址")
 }
 
 func TestSetupControlFirewallRulesOnlyOpenBrowserPort(t *testing.T) {

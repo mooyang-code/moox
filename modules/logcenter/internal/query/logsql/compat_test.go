@@ -433,15 +433,6 @@ func sortRows(rows [][]string) {
 	sort.Slice(rows, func(i, j int) bool { return slices.Compare(rows[i], rows[j]) < 0 })
 }
 
-func keys(m map[string]string) []string {
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
-}
-
 func firstDiff(a, b [][]string) string {
 	for i := range max(len(a), len(b)) {
 		var x, y []string

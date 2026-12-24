@@ -396,17 +396,6 @@ func Default() *Config {
 	}
 }
 
-func splitCSV(raw string) []string {
-	parts := strings.Split(raw, ",")
-	result := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if value := strings.TrimSpace(part); value != "" {
-			result = append(result, value)
-		}
-	}
-	return result
-}
-
 // OpenGateway opens one process-owned client using the canonical host identity.
 func (c *Config) OpenGateway(onRefreshError func(error)) (*gatewayclient.Client, error) {
 	if c == nil || c.sourcePath == "" || c.GatewayClient.Caller != "collector" {

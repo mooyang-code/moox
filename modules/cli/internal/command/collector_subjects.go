@@ -71,7 +71,7 @@ type collectorSubjectAttrResult struct {
 func runCollectorSubjectsSync(ctx context.Context, out io.Writer, flags collectorSubjectsSyncFlags) error {
 	spaceID, tagID := strings.TrimSpace(flags.SpaceID), strings.TrimSpace(flags.TagID)
 	if tagID != "" && spaceID == "" {
-		return errors.New("--tag-id requires --space-id")
+		return errors.New("填了 --tag-id 时也要填 --space-id")
 	}
 	gateway, err := openCommandGateway(ctx, flags.File, nil)
 	if err != nil {
@@ -81,10 +81,10 @@ func runCollectorSubjectsSync(ctx context.Context, out io.Writer, flags collecto
 	rsp := &collectorpb.SyncSubjectsRsp{}
 	req := &collectorpb.SyncSubjectsReq{SpaceId: spaceID, TagId: tagID, IncludeAttributes: flags.Attributes}
 	if err := gateway.Invoke(ctx, "trpc.moox.collector.CollectMgr", "SyncSubjects", req, rsp); err != nil {
-		return fmt.Errorf("sync subjects: %w", err)
+		return fmt.Errorf("同步标的失败：%w", err)
 	}
 	if code := rsp.GetRetInfo().GetCode(); code != collectorpb.ErrorCode_SUCCESS {
-		return fmt.Errorf("sync subjects: %s (code %d)", rsp.GetRetInfo().GetMsg(), code)
+		return fmt.Errorf("同步标的失败：%s（错误码 %d）", rsp.GetRetInfo().GetMsg(), code)
 	}
 	result := collectorSubjectsSyncOutput{Status: "success", Tags: []collectorSubjectTagResult{}}
 	failed := 0
@@ -109,7 +109,7 @@ func runCollectorSubjectsSync(ctx context.Context, out io.Writer, flags collecto
 		return err
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d tag or attribute sync(s) failed", failed)
+		return fmt.Errorf("%d 个标签或附加属性同步失败", failed)
 	}
 	return nil
 }

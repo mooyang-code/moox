@@ -59,7 +59,7 @@ func requestSpace(ctx context.Context, body string) (string, error) {
 // the caller sees every tag's outcome.
 func (s *Service) SyncSubjects(ctx context.Context, req *pb.SyncSubjectsReq) (*pb.SyncSubjectsRsp, error) {
 	if req == nil {
-		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "request is required")}, nil
+		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "请求不能为空")}, nil
 	}
 	spaceID, err := requestSpace(ctx, req.GetSpaceId())
 	if err != nil {
@@ -67,10 +67,10 @@ func (s *Service) SyncSubjects(ctx context.Context, req *pb.SyncSubjectsReq) (*p
 	}
 	filter := subjectsync.Filter{SpaceID: spaceID, TagID: strings.TrimSpace(req.GetTagId())}
 	if filter.TagID != "" && filter.SpaceID == "" {
-		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required with tag_id")}, nil
+		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "填了 tag_id 时也要填 space_id")}, nil
 	}
 	if s.subjectSyncer == nil {
-		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "subject sync is not configured")}, nil
+		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置标的同步")}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, subjectSyncTimeout)
 	defer cancel()
@@ -96,7 +96,7 @@ func (s *Service) SyncSubjects(ctx context.Context, req *pb.SyncSubjectsReq) (*p
 		rsp.Attributes = append(rsp.Attributes, &pb.SubjectAttributeSyncResult{SpaceId: attribute.SpaceID, Status: attribute.Status, Message: attribute.Message})
 	}
 	if len(rsp.Tags) == 0 && len(rsp.Attributes) == 0 {
-		rsp.RetInfo = retErr(pb.ErrorCode_NOT_FOUND, "no tag or attribute job matches the filter")
+		rsp.RetInfo = retErr(pb.ErrorCode_NOT_FOUND, "没有匹配的标签或附加属性作业")
 	}
 	return rsp, nil
 }
@@ -105,7 +105,7 @@ func (s *Service) SyncSubjects(ctx context.Context, req *pb.SyncSubjectsReq) (*p
 // 调用方（管理台、moox-cli）把它们按“从未运行”处理。
 func (s *Service) ListTagSyncStatus(ctx context.Context, req *pb.ListTagSyncStatusReq) (*pb.ListTagSyncStatusRsp, error) {
 	if s.persistence == nil || s.persistence.TagSyncRuns() == nil {
-		return &pb.ListTagSyncStatusRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "tag sync status is not configured")}, nil
+		return &pb.ListTagSyncStatusRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置标签同步状态")}, nil
 	}
 	spaceID, err := requestSpace(ctx, req.GetSpaceId())
 	if err != nil {
@@ -126,7 +126,7 @@ func (s *Service) ListTagSyncStatus(ctx context.Context, req *pb.ListTagSyncStat
 // ListSubjectListers 返回能提供标的快照的（数据来源，市场类型）组合，管理台新建自动标签时据此给出选项。
 func (s *Service) ListSubjectListers(ctx context.Context, _ *pb.ListSubjectListersReq) (*pb.ListSubjectListersRsp, error) {
 	if s.subjectSyncer == nil {
-		return &pb.ListSubjectListersRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "subject sync is not configured")}, nil
+		return &pb.ListSubjectListersRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置标的同步")}, nil
 	}
 	supported := s.subjectSyncer.SupportedListers()
 	sources := make([]string, 0, len(supported))

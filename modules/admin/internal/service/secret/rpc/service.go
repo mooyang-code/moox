@@ -1,5 +1,5 @@
 // Package rpc 提供 secret 对外的 trpc 普通 RPC 服务实现，
-// 承载秘钥管理 API（CRUD + 启用/禁用），
+// 承载密钥管理 API（CRUD + 启用/禁用），
 // 由主机网关转发原生 tRPC；控制台通过生成的 handler 在 Admin 进程内调用。
 package rpc
 
@@ -23,14 +23,14 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 合法的秘钥分类：只有用户录入的密钥。主机 SSH 凭据在 t_hosts，EventBus 角色令牌在 t_eventbus_tokens，都不经过本服务。
+// 合法的密钥分类：只有用户录入的密钥。主机 SSH 凭据在 t_hosts，EventBus 角色令牌在 t_eventbus_tokens，都不经过本服务。
 var validCategories = map[string]bool{
 	"exchange": true,
 	"cloud":    true,
 	"other":    true,
 }
 
-// 合法的秘钥类型
+// 合法的密钥类型
 var validSecretTypes = map[string]bool{
 	"api_key":     true,
 	"password":    true,
@@ -41,17 +41,17 @@ var validSecretTypes = map[string]bool{
 }
 
 // normalizeSecret 校验并补齐一条要写入的用户密钥，创建、初始写入、更新与导入共用：名称与分类必填，分类、类型、状态取值合法，
-// extra_config 为空时记为 "{}"，否则必须是 JSON 对象。秘钥值各入口规则不同（更新时为空表示不改），由调用方自己校验。
+// extra_config 为空时记为 "{}"，否则必须是 JSON 对象。密钥值各入口规则不同（更新时为空表示不改），由调用方自己校验。
 // 返回的错误信息可以直接给用户看。
 func normalizeSecret(record *model.Secret) error {
 	record.Name = strings.TrimSpace(record.Name)
 	switch {
 	case record.Name == "":
-		return errors.New("秘钥名称不能为空")
+		return errors.New("密钥名称不能为空")
 	case !validCategories[record.Category]:
-		return errors.New("秘钥分类无效")
+		return errors.New("密钥分类无效")
 	case record.SecretType != "" && !validSecretTypes[record.SecretType]:
-		return errors.New("秘钥类型无效")
+		return errors.New("密钥类型无效")
 	case record.Status != "" && record.Status != "active" && record.Status != "inactive":
 		return errors.New("状态值无效，仅支持 active/inactive")
 	}
@@ -79,7 +79,7 @@ type secretStore interface {
 	UpdateStatus(ctx context.Context, secretID, status string) error
 }
 
-// Service 实现 pb.SecretMgrService，承载秘钥管理 API 的业务逻辑。
+// Service 实现 pb.SecretMgrService，承载密钥管理 API 的业务逻辑。
 type Service struct {
 	pb.UnimplementedSecretMgr
 	store secretStore
@@ -90,7 +90,7 @@ func NewService(store secretStore) *Service {
 	return &Service{store: store}
 }
 
-// ========== 秘钥 CRUD ==========
+// ========== 密钥 CRUD ==========
 
 // ListSecrets 分页默认值与上限。
 const (
@@ -98,7 +98,7 @@ const (
 	maxListSecretsPageSize     = 200
 )
 
-// ListSecrets 分页列出秘钥（统一使用 common.Page / common.PageResult）。
+// ListSecrets 分页列出密钥（统一使用 common.Page / common.PageResult）。
 func (s *Service) ListSecrets(ctx context.Context, req *pb.ListSecretsReq) (*pb.ListSecretsRsp, error) {
 	filters := &dao.SecretFilters{
 		Keyword:  req.GetKeyword(),
@@ -120,7 +120,7 @@ func (s *Service) ListSecrets(ctx context.Context, req *pb.ListSecretsReq) (*pb.
 	secrets, total, err := s.store.List(ctx, offset, size, filters)
 	if err != nil {
 		log.ErrorContextf(ctx, "[Secret] ListSecrets failed: %v", err)
-		return &pb.ListSecretsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询秘钥列表失败")}, nil
+		return &pb.ListSecretsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询密钥列表失败")}, nil
 	}
 	pbSecrets := make([]*pb.Secret, 0, len(secrets))
 	for i := range secrets {
@@ -139,7 +139,7 @@ func (s *Service) ListSecrets(ctx context.Context, req *pb.ListSecretsReq) (*pb.
 	}, nil
 }
 
-// GetSecret 获取秘钥详情（脱敏）。
+// GetSecret 获取密钥详情（脱敏）。
 func (s *Service) GetSecret(ctx context.Context, req *pb.GetSecretReq) (*pb.GetSecretRsp, error) {
 	if req.GetSecretId() == "" {
 		return &pb.GetSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
@@ -148,14 +148,14 @@ func (s *Service) GetSecret(ctx context.Context, req *pb.GetSecretReq) (*pb.GetS
 	if err != nil {
 		log.ErrorContextf(ctx, "[Secret] GetSecret failed: %v", err)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &pb.GetSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在")}, nil
+			return &pb.GetSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在")}, nil
 		}
-		return &pb.GetSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询秘钥失败")}, nil
+		return &pb.GetSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询密钥失败")}, nil
 	}
 	return &pb.GetSecretRsp{RetInfo: retOK(), Secret: secretModelToPB(secretRecord)}, nil
 }
 
-// GetSecretValue 仅留给 moox-cli 按秘钥 ID 读取明文（如 setup 命令）；业务组件各自使用专用方法。
+// GetSecretValue 仅留给 moox-cli 按密钥 ID 读取明文（如 setup 命令）；业务组件各自使用专用方法。
 func (s *Service) GetSecretValue(ctx context.Context, req *pb.GetSecretValueReq) (*pb.GetSecretValueRsp, error) {
 	if req.GetSecretId() == "" {
 		return &pb.GetSecretValueRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
@@ -164,17 +164,17 @@ func (s *Service) GetSecretValue(ctx context.Context, req *pb.GetSecretValueReq)
 	if err != nil {
 		log.ErrorContextf(ctx, "[Secret] GetSecretValue failed: %v", err)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &pb.GetSecretValueRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在")}, nil
+			return &pb.GetSecretValueRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在")}, nil
 		}
-		return &pb.GetSecretValueRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询秘钥失败")}, nil
+		return &pb.GetSecretValueRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询密钥失败")}, nil
 	}
 	if secretRecord.Status != "" && secretRecord.Status != "active" {
-		return &pb.GetSecretValueRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥未启用")}, nil
+		return &pb.GetSecretValueRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥未启用")}, nil
 	}
 	return &pb.GetSecretValueRsp{RetInfo: retOK(), Secret: secretModelToPlainPB(secretRecord)}, nil
 }
 
-// GetExchangeCredential 按秘钥 ID 返回交易所密钥明文，只放行类别 exchange、状态 active 的秘钥。
+// GetExchangeCredential 按密钥 ID 返回交易所密钥明文，只放行类别 exchange、状态 active 的密钥。
 // 它是给 Trade 的专用方法：靠服务目录“按方法授权”只放行 Trade，再由这里在服务端校验类别与状态，
 // Trade 拿不到云账号等其他类别的密钥。
 func (s *Service) GetExchangeCredential(ctx context.Context, req *pb.GetExchangeCredentialReq) (*pb.GetExchangeCredentialRsp, error) {
@@ -184,20 +184,20 @@ func (s *Service) GetExchangeCredential(ctx context.Context, req *pb.GetExchange
 	record, err := s.store.FindByID(ctx, req.GetSecretId())
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &pb.GetExchangeCredentialRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在")}, nil
+			return &pb.GetExchangeCredentialRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在")}, nil
 		}
 		log.ErrorContextf(ctx, "[Secret] GetExchangeCredential failed: %v", err)
-		return &pb.GetExchangeCredentialRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询秘钥失败")}, nil
+		return &pb.GetExchangeCredentialRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询密钥失败")}, nil
 	}
 	// 状态必须明确是 active：空状态不当作启用。
 	if record.Category != "exchange" || record.Status != "active" {
-		return &pb.GetExchangeCredentialRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "只能读取类别为 exchange 且已启用的秘钥")}, nil
+		return &pb.GetExchangeCredentialRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "只能读取类别为 exchange 且已启用的密钥")}, nil
 	}
 	return &pb.GetExchangeCredentialRsp{RetInfo: retOK(), Secret: secretModelToPlainPB(record)}, nil
 }
 
 // GetReadonlyExchangeKey 按属性查找启用的交易所正式环境只读 Key，只返回其公开标识 key_id，
-// 不返回秘钥值与额外配置。
+// 不返回密钥值与额外配置。
 // 它是给 Collector 的专用方法：靠服务目录“按方法授权”，Collector 只被放行这一个方法，拿不到 Trade 的交易密钥。
 // extra_config 是密文，不能用 SQL 过滤：先按类别与厂商列出并解密，再在内存判断。
 func (s *Service) GetReadonlyExchangeKey(ctx context.Context, req *pb.GetReadonlyExchangeKeyReq) (*pb.GetReadonlyExchangeKeyRsp, error) {
@@ -226,7 +226,7 @@ func (s *Service) GetReadonlyExchangeKey(ctx context.Context, req *pb.GetReadonl
 	return &pb.GetReadonlyExchangeKeyRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "没有配置只读 Key")}, nil
 }
 
-// isMatchingReadonlyExchangeKey 判断一条解密后的秘钥是否符合下架检测只读 Key 条件：
+// isMatchingReadonlyExchangeKey 判断一条解密后的密钥是否符合下架检测只读 Key 条件：
 // 类别为 exchange、提供方相符、启用、key_id 非空、extra_config 标记 readonly 为真、环境为 production 或缺省。
 func isMatchingReadonlyExchangeKey(record *model.Secret, exchange string) bool {
 	if record == nil || record.Category != "exchange" || !strings.EqualFold(strings.TrimSpace(record.Provider), exchange) {
@@ -271,7 +271,7 @@ func extraConfigBool(value any) bool {
 func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitialSecretReq) (*pb.EnsureInitialSecretRsp, error) {
 	secretRecord := secretPBToModel(req.GetSecret())
 	if secretRecord == nil {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥配置不能为空")}, nil
+		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥配置不能为空")}, nil
 	}
 	secretRecord.SecretID = strings.TrimSpace(secretRecord.SecretID)
 	secretRecord.KeyID = strings.TrimSpace(secretRecord.KeyID)
@@ -279,10 +279,10 @@ func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitial
 		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
 	}
 	if secretRecord.SecretValue == "" {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值不能为空")}, nil
+		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值不能为空")}, nil
 	}
 	if isMaskedSecret(secretRecord.SecretValue) {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请输入明文")}, nil
+		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值疑似脱敏后的值，请输入明文")}, nil
 	}
 	if err := normalizeSecret(secretRecord); err != nil {
 		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
@@ -299,7 +299,7 @@ func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitial
 		}, nil
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		log.ErrorContextf(ctx, "[Secret] EnsureInitialSecret lookup failed: %v", err)
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询初始秘钥失败")}, nil
+		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询初始密钥失败")}, nil
 	}
 
 	if err := s.store.Create(ctx, secretRecord); err != nil {
@@ -313,9 +313,9 @@ func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitial
 		}
 		log.ErrorContextf(ctx, "[Secret] EnsureInitialSecret create failed: %v", err)
 		if errors.Is(err, dao.ErrMaskedValue) {
-			return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请输入明文")}, nil
+			return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值疑似脱敏后的值，请输入明文")}, nil
 		}
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "写入初始秘钥失败")}, nil
+		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "写入初始密钥失败")}, nil
 	}
 	return &pb.EnsureInitialSecretRsp{RetInfo: retOK(), Action: "created", SecretId: secretRecord.SecretID}, nil
 }
@@ -333,7 +333,7 @@ func initialSecretExistingAction(existing, desired *model.Secret) string {
 	return "kept"
 }
 
-// GetCloudCredential 按秘钥 ID 返回调腾讯云用的云账号密钥明文，只放行类别 cloud、厂商 tencent、状态 active 的秘钥。
+// GetCloudCredential 按密钥 ID 返回调腾讯云用的云账号密钥明文，只放行类别 cloud、厂商 tencent、状态 active 的密钥。
 // 它是给 Collector 的专用方法：网关转发会丢掉调用方元数据，不能在 GetSecretValue 里按调用方限定，
 // 所以靠服务目录“按方法授权”只放行 Collector，再由这里在服务端校验类别，Collector 拿不到交易所等其他密钥。
 func (s *Service) GetCloudCredential(ctx context.Context, req *pb.GetCloudCredentialReq) (*pb.GetCloudCredentialRsp, error) {
@@ -343,32 +343,32 @@ func (s *Service) GetCloudCredential(ctx context.Context, req *pb.GetCloudCreden
 	record, err := s.store.FindByID(ctx, req.GetSecretId())
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &pb.GetCloudCredentialRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在")}, nil
+			return &pb.GetCloudCredentialRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在")}, nil
 		}
 		log.ErrorContextf(ctx, "[Secret] GetCloudCredential failed: %v", err)
-		return &pb.GetCloudCredentialRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询秘钥失败")}, nil
+		return &pb.GetCloudCredentialRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询密钥失败")}, nil
 	}
 	// 状态必须明确是 active：空状态不当作启用。
 	if record.Category != "cloud" || record.Provider != "tencent" || record.Status != "active" {
-		return &pb.GetCloudCredentialRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "只能读取类别为 cloud、厂商为 tencent 且已启用的秘钥")}, nil
+		return &pb.GetCloudCredentialRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "只能读取类别为 cloud、厂商为 tencent 且已启用的密钥")}, nil
 	}
 	if strings.TrimSpace(record.KeyID) == "" || record.SecretValue == "" {
-		return &pb.GetCloudCredentialRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "云账号秘钥不完整：缺少 key_id 或秘钥值")}, nil
+		return &pb.GetCloudCredentialRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "云账号密钥不完整：缺少 key_id 或密钥值")}, nil
 	}
 	return &pb.GetCloudCredentialRsp{RetInfo: retOK(), Credential: &pb.CloudCredential{SecretId: record.SecretID, KeyId: record.KeyID, SecretValue: record.SecretValue}}, nil
 }
 
-// CreateSecret 创建秘钥。
+// CreateSecret 创建密钥。
 func (s *Service) CreateSecret(ctx context.Context, req *pb.CreateSecretReq) (*pb.CreateSecretRsp, error) {
 	secretRecord := secretPBToModel(req.GetSecret())
 	if secretRecord == nil {
-		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥配置不能为空")}, nil
+		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥配置不能为空")}, nil
 	}
 	if secretRecord.SecretValue == "" {
-		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值不能为空")}, nil
+		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值不能为空")}, nil
 	}
 	if isMaskedSecret(secretRecord.SecretValue) {
-		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请输入明文")}, nil
+		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值疑似脱敏后的值，请输入明文")}, nil
 	}
 	if err := normalizeSecret(secretRecord); err != nil {
 		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
@@ -383,9 +383,9 @@ func (s *Service) CreateSecret(ctx context.Context, req *pb.CreateSecretReq) (*p
 	if err := s.store.Create(ctx, secretRecord); err != nil {
 		log.ErrorContextf(ctx, "[Secret] CreateSecret failed: %v", err)
 		if errors.Is(err, dao.ErrMaskedValue) {
-			return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请输入明文")}, nil
+			return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值疑似脱敏后的值，请输入明文")}, nil
 		}
-		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "创建秘钥失败")}, nil
+		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "创建密钥失败")}, nil
 	}
 	return &pb.CreateSecretRsp{RetInfo: retOK(), SecretId: secretRecord.SecretID}, nil
 }
@@ -410,9 +410,9 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 	if err != nil {
 		log.ErrorContextf(ctx, "[Secret] UpdateSecret GetSecret failed: %v", err)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在")}, nil
+			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在")}, nil
 		}
-		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询秘钥失败")}, nil
+		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询密钥失败")}, nil
 	}
 
 	next := *existing
@@ -427,11 +427,11 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
 
-	// secret_value 为空表示不修改秘钥值
+	// secret_value 为空表示不修改密钥值
 	if secretValue := req.GetSecretValue(); secretValue != "" {
 		// 拒绝脱敏值，防止脱敏串被当明文重新加密入库
 		if isMaskedSecret(secretValue) {
-			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请重新输入明文")}, nil
+			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值疑似脱敏后的值，请重新输入明文")}, nil
 		}
 		next.SecretValue = secretValue
 	}
@@ -448,17 +448,17 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 	if err := s.store.Update(ctx, &next); err != nil {
 		log.ErrorContextf(ctx, "[Secret] UpdateSecret failed: %v", err)
 		if errors.Is(err, dao.ErrSecretNotFound) {
-			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在")}, nil
+			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在")}, nil
 		}
 		if errors.Is(err, dao.ErrMaskedValue) {
-			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请输入明文")}, nil
+			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值疑似脱敏后的值，请输入明文")}, nil
 		}
-		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "更新秘钥失败")}, nil
+		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "更新密钥失败")}, nil
 	}
 	return &pb.UpdateSecretRsp{RetInfo: retOK()}, nil
 }
 
-// DeleteSecret 物理硬删除秘钥。
+// DeleteSecret 物理硬删除密钥。
 func (s *Service) DeleteSecret(ctx context.Context, req *pb.DeleteSecretReq) (*pb.DeleteSecretRsp, error) {
 	if req.GetSecretId() == "" {
 		return &pb.DeleteSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
@@ -466,14 +466,14 @@ func (s *Service) DeleteSecret(ctx context.Context, req *pb.DeleteSecretReq) (*p
 	if err := s.store.Delete(ctx, req.GetSecretId()); err != nil {
 		log.ErrorContextf(ctx, "[Secret] DeleteSecret failed: %v", err)
 		if errors.Is(err, dao.ErrSecretNotFound) {
-			return &pb.DeleteSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在或已被删除")}, nil
+			return &pb.DeleteSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在或已被删除")}, nil
 		}
-		return &pb.DeleteSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "删除秘钥失败")}, nil
+		return &pb.DeleteSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "删除密钥失败")}, nil
 	}
 	return &pb.DeleteSecretRsp{RetInfo: retOK()}, nil
 }
 
-// ToggleSecretStatus 启用/禁用秘钥。
+// ToggleSecretStatus 启用/禁用密钥。
 func (s *Service) ToggleSecretStatus(ctx context.Context, req *pb.ToggleSecretStatusReq) (*pb.ToggleSecretStatusRsp, error) {
 	if req.GetSecretId() == "" {
 		return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
@@ -485,9 +485,9 @@ func (s *Service) ToggleSecretStatus(ctx context.Context, req *pb.ToggleSecretSt
 	if err := s.store.UpdateStatus(ctx, req.GetSecretId(), status); err != nil {
 		log.ErrorContextf(ctx, "[Secret] ToggleSecretStatus failed: %v", err)
 		if errors.Is(err, dao.ErrSecretNotFound) {
-			return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在或已被删除")}, nil
+			return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在或已被删除")}, nil
 		}
-		return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "更新秘钥状态失败")}, nil
+		return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "更新密钥状态失败")}, nil
 	}
 	return &pb.ToggleSecretStatusRsp{RetInfo: retOK()}, nil
 }
@@ -503,11 +503,11 @@ func retErr(code pb.ErrorCode, msg string) *pb.RetInfo {
 }
 
 // maskChar 脱敏替换字符，使用 • (U+2022 BULLET) 而非 *，
-// 避免真实秘钥中可能出现的 * 被误判为脱敏串。
+// 避免真实密钥中可能出现的 * 被误判为脱敏串。
 const maskChar = "•"
 
 // isMaskedSecret 判断值是否为脱敏串（含 • 字符）。
-// 真实秘钥（API Key、密码、Token、证书、SSH Key）不会包含 •。
+// 真实密钥（API Key、密码、Token、证书、SSH Key）不会包含 •。
 func isMaskedSecret(value string) bool {
 	return strings.Contains(value, maskChar)
 }
@@ -566,9 +566,9 @@ func secretPBToModel(s *pb.Secret) *model.Secret {
 	}
 }
 
-// maskSecretValue 对秘钥值进行脱敏处理。
+// maskSecretValue 对密钥值进行脱敏处理。
 // 按 Unicode 码点（[]rune）计数与切片，避免多字节 UTF-8 字符被按字节截断破坏编码。
-// 使用 • (U+2022 BULLET) 作为遮盖字符，避免与真实秘钥中的 * 混淆。
+// 使用 • (U+2022 BULLET) 作为遮盖字符，避免与真实密钥中的 * 混淆。
 // 规则：
 //
 //	≤4 字符:  全部遮盖

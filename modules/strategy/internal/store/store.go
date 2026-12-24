@@ -47,9 +47,6 @@ func invalidErrf(format string, args ...any) error {
 	return invalidError{err: fmt.Errorf(format, args...)}
 }
 
-// sqliteConstraint 是 SQLite 约束错误的主错误码。
-const sqliteConstraint = 19
-
 // FriendlyMessage 把错误链中的 SQLite 驱动错误替换为中文概述，避免把表名、列名等内部细节返回给接口调用方；
 // replaced 为 true 时调用方应把原始错误写入日志。
 func FriendlyMessage(err error) (message string, replaced bool) {
@@ -118,8 +115,7 @@ func IsPermanentWriteError(err error) bool {
 	if errors.Is(err, ErrResultInvalid) {
 		return true
 	}
-	var sqliteErr *sqlitedriver.Error
-	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqliteConstraint
+	return sqlitedb.IsConstraint(err)
 }
 
 // Store 持有单写连接的 SQLite 数据库。
@@ -154,9 +150,6 @@ func (s *Store) cancelled(reason string, count int64) {
 		s.onCancel(reason, count)
 	}
 }
-
-// New 用已打开的连接构造 Store（测试使用）。
-func New(db *gorm.DB) *Store { return &Store{db: db} }
 
 // DBForTest 返回底层连接（仅测试使用，例如切换 PRAGMA query_only 模拟只读故障）。
 func (s *Store) DBForTest() *gorm.DB { return s.db }

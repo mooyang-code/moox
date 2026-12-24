@@ -41,11 +41,11 @@ const klineOpsTimeout = 5 * time.Minute
 func parseRangeTime(name, value string) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return time.Time{}, fmt.Errorf("%s is required", name)
+		return time.Time{}, fmt.Errorf("缺少 %s", name)
 	}
 	parsed, err := time.Parse(time.RFC3339, value)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%s must be RFC3339", name)
+		return time.Time{}, fmt.Errorf("%s 要写成 RFC3339 时间", name)
 	}
 	return parsed.UTC(), nil
 }
@@ -60,17 +60,17 @@ func parseRange(from, to string) (time.Time, time.Time, error) {
 		return time.Time{}, time.Time{}, err
 	}
 	if !start.Before(end) {
-		return time.Time{}, time.Time{}, fmt.Errorf("from must be before to")
+		return time.Time{}, time.Time{}, fmt.Errorf("from 必须早于 to")
 	}
 	return start, end, nil
 }
 
 func (s *Service) CheckKline(ctx context.Context, req *pb.CheckKlineReq) (*pb.CheckKlineRsp, error) {
 	if s.klineOps == nil {
-		return &pb.CheckKlineRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "kline check is not configured")}, nil
+		return &pb.CheckKlineRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置 K 线检查")}, nil
 	}
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.CheckKlineRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.CheckKlineRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	from, to, err := parseRange(req.GetFrom(), req.GetTo())
 	if err != nil {
@@ -92,10 +92,10 @@ func (s *Service) CheckKline(ctx context.Context, req *pb.CheckKlineReq) (*pb.Ch
 
 func (s *Service) SubmitKlineBackfill(ctx context.Context, req *pb.SubmitKlineBackfillReq) (*pb.SubmitKlineBackfillRsp, error) {
 	if s.klineOps == nil {
-		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "kline backfill is not configured")}, nil
+		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置 K 线补采")}, nil
 	}
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	from, to, err := parseRange(req.GetFrom(), req.GetTo())
 	if err != nil {
@@ -129,10 +129,10 @@ func jobToPB(status klinecheck.JobStatus, names map[string]string) *pb.KlineBack
 
 func (s *Service) GetKlineBackfill(ctx context.Context, req *pb.GetKlineBackfillReq) (*pb.GetKlineBackfillRsp, error) {
 	if s.klineOps == nil {
-		return &pb.GetKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "kline backfill is not configured")}, nil
+		return &pb.GetKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置 K 线补采")}, nil
 	}
 	if req == nil || strings.TrimSpace(req.GetJobId()) == "" || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.GetKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "job_id and space_id are required")}, nil
+		return &pb.GetKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 job_id、space_id")}, nil
 	}
 	status, err := s.klineOps.Status(ctx, strings.TrimSpace(req.GetJobId()))
 	if err != nil || status.Job.SpaceID != strings.TrimSpace(req.GetSpaceId()) {
@@ -155,10 +155,10 @@ func (s *Service) GetKlineBackfill(ctx context.Context, req *pb.GetKlineBackfill
 
 func (s *Service) ListKlineBackfills(ctx context.Context, req *pb.ListKlineBackfillsReq) (*pb.ListKlineBackfillsRsp, error) {
 	if s.klineOps == nil {
-		return &pb.ListKlineBackfillsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "kline backfill is not configured")}, nil
+		return &pb.ListKlineBackfillsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置 K 线补采")}, nil
 	}
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.ListKlineBackfillsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.ListKlineBackfillsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	page, size := int(req.GetPage().GetPage()), int(req.GetPage().GetSize())
 	if page < 1 {
@@ -169,7 +169,7 @@ func (s *Service) ListKlineBackfills(ctx context.Context, req *pb.ListKlineBackf
 	}
 	source := strings.TrimSpace(req.GetSource())
 	if source != "" && !store.IsValidBackfillSource(source) {
-		return &pb.ListKlineBackfillsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "source must be manual, auto, seed, close_refetch, catchup, or funding_fix")}, nil
+		return &pb.ListKlineBackfillsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "source 只能是 manual、auto、seed、close_refetch、catchup 或 funding_fix")}, nil
 	}
 	filter := store.BackfillJobFilter{Source: source, Attention: req.GetAttention(), DatasetID: strings.TrimSpace(req.GetDatasetId())}
 	items, total, err := s.klineOps.List(ctx, strings.TrimSpace(req.GetSpaceId()), filter, page, size)
@@ -189,10 +189,10 @@ func (s *Service) ListKlineBackfills(ctx context.Context, req *pb.ListKlineBackf
 
 func (s *Service) CancelKlineBackfill(ctx context.Context, req *pb.CancelKlineBackfillReq) (*pb.CancelKlineBackfillRsp, error) {
 	if s.klineOps == nil {
-		return &pb.CancelKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "kline backfill is not configured")}, nil
+		return &pb.CancelKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置 K 线补采")}, nil
 	}
 	if req == nil || strings.TrimSpace(req.GetJobId()) == "" || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.CancelKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "job_id and space_id are required")}, nil
+		return &pb.CancelKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 job_id、space_id")}, nil
 	}
 	status, err := s.klineOps.Status(ctx, strings.TrimSpace(req.GetJobId()))
 	if err != nil || status.Job.SpaceID != strings.TrimSpace(req.GetSpaceId()) {
@@ -207,10 +207,10 @@ func (s *Service) CancelKlineBackfill(ctx context.Context, req *pb.CancelKlineBa
 // RetryKlineBackfill 把已失败作业的失败分块退回待执行。
 func (s *Service) RetryKlineBackfill(ctx context.Context, req *pb.RetryKlineBackfillReq) (*pb.RetryKlineBackfillRsp, error) {
 	if s.klineOps == nil {
-		return &pb.RetryKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "kline backfill is not configured")}, nil
+		return &pb.RetryKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置 K 线补采")}, nil
 	}
 	if req == nil || strings.TrimSpace(req.GetJobId()) == "" || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.RetryKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "job_id and space_id are required")}, nil
+		return &pb.RetryKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 job_id、space_id")}, nil
 	}
 	status, err := s.klineOps.Status(ctx, strings.TrimSpace(req.GetJobId()))
 	if err != nil || status.Job.SpaceID != strings.TrimSpace(req.GetSpaceId()) {
@@ -229,7 +229,7 @@ func (s *Service) RetryKlineBackfill(ctx context.Context, req *pb.RetryKlineBack
 func datasetScope(spaceID, datasetID, frequency string) (string, string, string, error) {
 	spaceID, datasetID, frequency = strings.TrimSpace(spaceID), strings.TrimSpace(datasetID), strings.TrimSpace(frequency)
 	if spaceID == "" || datasetID == "" || frequency == "" {
-		return "", "", "", fmt.Errorf("space_id, dataset_id and frequency are required")
+		return "", "", "", fmt.Errorf("缺少 space_id、dataset_id、frequency")
 	}
 	return spaceID, datasetID, frequency, nil
 }
@@ -237,7 +237,7 @@ func datasetScope(spaceID, datasetID, frequency string) (string, string, string,
 // ClearSourceAbsences 清掉一个数据集已确认的行情源缺失，之后的检查与补采重新判断这些 K 线。
 func (s *Service) ClearSourceAbsences(ctx context.Context, req *pb.ClearSourceAbsencesReq) (*pb.ClearSourceAbsencesRsp, error) {
 	if s.klineOps == nil {
-		return &pb.ClearSourceAbsencesRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "kline backfill is not configured")}, nil
+		return &pb.ClearSourceAbsencesRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "没有配置 K 线补采")}, nil
 	}
 	spaceID, datasetID, frequency, err := datasetScope(req.GetSpaceId(), req.GetDatasetId(), req.GetFrequency())
 	if err != nil {

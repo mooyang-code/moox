@@ -1014,7 +1014,7 @@ export interface UpdateRiskSettingsReq {
 
 export interface RiskRuleStatus {
   setting: RiskRule;
-  /** 当前读数；算不出时为空 */
+  /** 当前值；算不出时为空 */
   current?: string;
   /** 以下时刻都是 Unix 毫秒字符串 */
   since?: string;

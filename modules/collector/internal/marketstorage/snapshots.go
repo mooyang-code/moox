@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/storageio"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
@@ -55,7 +54,8 @@ func (r *SnapshotRegistrar) RegisterSeriesSnapshot(ctx context.Context, spaceID,
 		return SnapshotRegistration{}, errors.New("register series snapshot: empty response")
 	}
 	ret := response.GetRetInfo()
-	if ret.GetCode() == storagepb.ErrorCode_CONFLICT && strings.Contains(ret.GetMsg(), "effective_from_stale") {
+	// Storage 的这个接口只在生效周期 P 不可用时返回 CONFLICT。
+	if ret.GetCode() == storagepb.ErrorCode_CONFLICT {
 		return SnapshotRegistration{}, fmt.Errorf("%w: %s", ErrStaleEffectiveFrom, ret.GetMsg())
 	}
 	if err := ensureStorageOK("register series snapshot", ret); err != nil {

@@ -1,4 +1,4 @@
-// Package risk 是 Trade 的风控：当日亏损与回撤按分钟权益点计算，保证金率按账户快照判断（读数、减仓与归集在
+// Package risk 是 Trade 的风控：当日亏损与回撤按分钟权益点计算，保证金率按账户快照判断（数值、减仓与归集在
 // margin 子包）；超限后告警，或限制开仓并暂停、减仓、清仓。
 package risk
 
@@ -36,7 +36,7 @@ type Point struct {
 	Degraded   bool
 }
 
-// Input 是计算一个组合读数要用的全部数据。
+// Input 是计算一个组合数值要用的全部数据。
 type Input struct {
 	Now time.Time
 	// Location 决定当日零点：股票空间是市场时区，其余是北京时间。
@@ -54,7 +54,7 @@ type Input struct {
 	ManualCashflowAt int64
 }
 
-// Reading 是某条规则在某个权益点上的读数。
+// Reading 是某条规则在某个权益点上的数值。
 type Reading struct {
 	PointTime int64
 	// Value 是亏损金额、亏损比例或回撤比例；亏损为正。
@@ -66,7 +66,7 @@ type Reading struct {
 	Equity      shared.Decimal
 }
 
-// RuleReadings 是一条规则在最后两个权益点上的读数；算不出时为 nil。
+// RuleReadings 是一条规则在最后两个权益点上的数值；算不出时为 nil。
 type RuleReadings struct {
 	Rule risksettings.Rule
 	// Since 是起算时刻（毫秒）；回撤规则为 0 表示从第一个权益点起。
@@ -75,7 +75,7 @@ type RuleReadings struct {
 	Previous *Reading
 }
 
-// Breached 报告是否触发：最后两个权益点都在最近 3 分钟内，读数都达到或超过上限。
+// Breached 报告是否触发：最后两个权益点都在最近 3 分钟内，数值都达到或超过上限。
 func (r RuleReadings) Breached(limit shared.Decimal, now time.Time) bool {
 	if r.Current == nil || r.Previous == nil {
 		return false
@@ -99,7 +99,7 @@ type Evaluation struct {
 	DayStartDegraded bool
 }
 
-// Readings 返回某条规则的读数。
+// Readings 返回某条规则的数值。
 func (e Evaluation) Readings(rule risksettings.Rule) (RuleReadings, bool) {
 	for _, item := range e.Rules {
 		if item.Rule == rule {
@@ -115,7 +115,7 @@ func DayStart(now time.Time, location *time.Location) int64 {
 	return time.Date(year, month, day, 0, 0, 0, 0, location).UnixMilli()
 }
 
-// Evaluate 计算各规则在最后两个权益点上的读数。
+// Evaluate 计算各规则在最后两个权益点上的数值。
 func Evaluate(in Input) Evaluation {
 	result := Evaluation{Rules: make([]RuleReadings, 0, len(in.Rules))}
 	if len(in.Points) > 0 {
@@ -242,7 +242,7 @@ func drawdownReadings(in Input, flows flowIndex) RuleReadings {
 	return readings
 }
 
-// lastTwo 返回最后两个下标上的读数。
+// lastTwo 返回最后两个下标上的数值。
 func lastTwo(length int, at func(int) *Reading) (current, previous *Reading) {
 	if length > 0 {
 		current = at(length - 1)

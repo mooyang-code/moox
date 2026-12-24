@@ -131,7 +131,7 @@ type TradeConsoleServiceService interface {
 	DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq) (*DeleteDigestScheduleRsp, error)
 
 	TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq) (*TriggerDigestNowRsp, error)
-	// GetRiskSettings 风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+	// GetRiskSettings 风控：设置、各组合当前值、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
 	GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq) (*GetRiskSettingsRsp, error)
 
 	UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq) (*UpdateRiskSettingsRsp, error)
@@ -1849,7 +1849,7 @@ func (s *UnimplementedTradeConsoleService) TriggerDigestNow(ctx context.Context,
 	return nil, errors.New("rpc TriggerDigestNow of service TradeConsoleService is not implemented")
 }
 
-// GetRiskSettings 风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+// GetRiskSettings 风控：设置、各组合当前值、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
 func (s *UnimplementedTradeConsoleService) GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq) (*GetRiskSettingsRsp, error) {
 	return nil, errors.New("rpc GetRiskSettings of service TradeConsoleService is not implemented")
 }
@@ -2010,7 +2010,7 @@ type TradeConsoleServiceClientProxy interface {
 	DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq, opts ...client.Option) (rsp *DeleteDigestScheduleRsp, err error)
 
 	TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq, opts ...client.Option) (rsp *TriggerDigestNowRsp, err error)
-	// GetRiskSettings 风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+	// GetRiskSettings 风控：设置、各组合当前值、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
 	GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq, opts ...client.Option) (rsp *GetRiskSettingsRsp, err error)
 
 	UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq, opts ...client.Option) (rsp *UpdateRiskSettingsRsp, err error)

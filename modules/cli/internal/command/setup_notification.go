@@ -76,11 +76,11 @@ func checkSetupNotificationChannels(ctx context.Context, gateway gatewayclient.I
 // defaultSetupCheckNotification 检查 Monitor 是否已配置告警渠道。
 func defaultSetupCheckNotification(ctx context.Context, snapshot *setupSnapshot) (*setupNotificationSummary, error) {
 	if snapshot == nil {
-		return nil, fmt.Errorf("notification: setup configuration is missing")
+		return nil, fmt.Errorf("检查告警渠道失败：缺少安装配置")
 	}
 	gateway, err := openCommandGateway(ctx, "", snapshot.Manifest)
 	if err != nil {
-		return nil, fmt.Errorf("notification: open gateway: %w", err)
+		return nil, fmt.Errorf("检查告警渠道失败：连不上网关：%w", err)
 	}
 	defer gateway.Close()
 	monitorURL := ""
@@ -93,10 +93,10 @@ func defaultSetupCheckNotification(ctx context.Context, snapshot *setupSnapshot)
 // invokeMonitor 调用一个 Monitor 方法并检查业务返回码；错误信息不含请求内容（可能有 Webhook）。
 func invokeMonitor(ctx context.Context, gateway gatewayclient.Invoker, method string, req, rsp any, ret func() *commonpb.RetInfo) error {
 	if err := gateway.Invoke(ctx, monitorService, method, req, rsp); err != nil {
-		return fmt.Errorf("monitor %s: %w", method, err)
+		return fmt.Errorf("调用监控接口 %s 失败：%w", method, err)
 	}
 	if info := ret(); info.GetCode() != commonpb.ErrorCode_SUCCESS {
-		return fmt.Errorf("monitor %s: %s %s", method, info.GetCode(), info.GetMsg())
+		return fmt.Errorf("调用监控接口 %s 失败：%s %s", method, info.GetCode(), info.GetMsg())
 	}
 	return nil
 }

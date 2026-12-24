@@ -21,7 +21,7 @@ const pendingPlanWarn = 30 * time.Minute
 // GetCollectorStatus 返回空间的运行状态：计划概要、总体健康、数据集健康、函数分配与补采汇总。
 func (s *Service) GetCollectorStatus(ctx context.Context, req *pb.GetCollectorStatusReq) (*pb.GetCollectorStatusRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.GetCollectorStatusRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.GetCollectorStatusRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	spaceID := strings.TrimSpace(req.GetSpaceId())
 	now := time.Now().UTC()

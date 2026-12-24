@@ -574,28 +574,12 @@ func uniqueNonEmpty(values []string) []string {
 	return out
 }
 
-func CIDRsOverlap(left, right string) bool {
-	_, leftNet, leftErr := net.ParseCIDR(strings.TrimSpace(left))
-	_, rightNet, rightErr := net.ParseCIDR(strings.TrimSpace(right))
-	if leftErr != nil || rightErr != nil {
-		return false
-	}
-	return leftNet.Contains(rightNet.IP) || rightNet.Contains(leftNet.IP)
-}
-
 func ProbeRegions(preferred string, extra ...string) []string {
 	regions := make([]string, 0, len(DefaultProbeRegions)+len(extra)+1)
 	regions = append(regions, preferred)
 	regions = append(regions, extra...)
 	regions = append(regions, DefaultProbeRegions...)
 	return uniqueNonEmpty(regions)
-}
-
-func NewHTTPClient(timeout time.Duration) *http.Client {
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
-	return &http.Client{Timeout: timeout}
 }
 
 // ListSCFNamespaces 列出这个地域的云函数命名空间。
