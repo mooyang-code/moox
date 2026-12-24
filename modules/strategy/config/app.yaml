@@ -29,12 +29,15 @@ storage:
   # 跨主机经公网读 View，行数多时 5s 偶发超时；路由预算为 25s
   timeout: 20s
 evaluation:
+  # 读输入失败至少试这么多次；之后到下一根 K 线收盘、或首次失败满 30 分钟才放弃这一期
   attempt_budget: 5
 # 可变成员参数的投递告警：实例最近连续这么多期的结果都没有把参数送达因子侧时，上报关注项 param_delivery_stale
 params:
   stale_alert_periods: 10
 
 retention:
+  # 结果的保留天数，不能小于 result_items_days；每个实例最近一条 ok 及其之后的结果总是保留
+  results_days: 400
   result_items_days: 90
   replays_days: 90
   replays_max: 50

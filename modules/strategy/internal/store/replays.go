@@ -32,8 +32,8 @@ const (
 // ReplayTask 是回放在一个市场读取的因子任务及其结果数据集。
 type ReplayTask struct {
 	FactorTaskID string `json:"factor_task_id"`
-	// DatasetID 是任务的结果数据集；ViewGeneration 是提交时校验区间所用的活动索引代次：同一代索引只追加、不删除行，
-	// 执行时代次没变就沿用提交时的区间。
+	// DatasetID 是任务的结果数据集；ViewGeneration 是提交时校验区间所用的活动索引代次，
+	// 执行前据此判断索引是重建过，还是只删掉了最旧的数据。
 	DatasetID      string `json:"dataset_id"`
 	ViewGeneration string `json:"view_generation"`
 }

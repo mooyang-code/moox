@@ -161,6 +161,10 @@ func restingEligible(action laneAction, desired map[string]desiredTarget, member
 		}
 		confirmed = confirmed.Add(position)
 	}
+	// 不够一笔最小下单量的零头不算持仓：现货手续费从买到的币里扣，平仓后总会剩一点，下一次建仓不能因此当成加仓去挂单。
+	if _, minimum, err := action.instrument.BaseQuantityRules(); err == nil && confirmed.Abs().Cmp(minimum) < 0 {
+		return false
+	}
 	return !confirmed.IsZero()
 }
 

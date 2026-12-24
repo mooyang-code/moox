@@ -15,6 +15,20 @@ const (
 	sqlDeleteResultItemsBefore = `
 		DELETE FROM t_strategy_result_items
 		WHERE rowid IN (SELECT rowid FROM t_strategy_result_items WHERE c_ctime < ? LIMIT ?)`
+	// sqlSelectResultsKeepFrom 取每个实例总是保留的起点：最近一条 ok 的收线时间；从来没有 ok 时取最近一条的。
+	sqlSelectResultsKeepFrom = `
+		SELECT i.c_instance_id, COALESCE(
+			(SELECT r.c_bar_end_time FROM t_strategy_results r WHERE r.c_instance_id = i.c_instance_id AND r.c_status = 'ok' ORDER BY r.c_bar_end_time DESC LIMIT 1),
+			(SELECT MAX(r.c_bar_end_time) FROM t_strategy_results r WHERE r.c_instance_id = i.c_instance_id),
+			0) AS c_keep_from
+		FROM t_strategy_instances i`
+	// sqlDeleteResultsBefore 分批删除一个实例早于某时刻的结果，还没投递完的不删。
+	sqlDeleteResultsBefore = `
+		DELETE FROM t_strategy_results
+		WHERE rowid IN (
+			SELECT rowid FROM t_strategy_results
+			WHERE c_instance_id = ? AND c_bar_end_time < ? AND c_publish_status <> 'pending'
+			LIMIT ?)`
 	// sqlSelectFinishedReplaysBefore 取一批创建时间早于截止时间、已结束的回放。
 	sqlSelectFinishedReplaysBefore = `
 		SELECT c_replay_id FROM t_strategy_replays
@@ -40,7 +54,33 @@ const (
 	sqlDeleteReplay = `DELETE FROM t_strategy_replays WHERE c_replay_id = ?`
 )
 
-// DeleteResultItemsBefore 删除创建时间早于 cutoff 的解释明细；结果主表永久保留。
+// DeleteResultsBefore 按实例删除收线早于 cutoff 的结果。每个实例最近一条 ok 及其之后的结果总是保留，长期停用或一直跳过的实例仍看得到最后的状态。
+func (s *Store) DeleteResultsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	var instances []struct {
+		InstanceID string `gorm:"column:c_instance_id"`
+		KeepFrom   int64  `gorm:"column:c_keep_from"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlSelectResultsKeepFrom).Scan(&instances).Error; err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, instance := range instances {
+		before := min(millis(cutoff), instance.KeepFrom)
+		for {
+			result := s.db.WithContext(ctx).Exec(sqlDeleteResultsBefore, instance.InstanceID, before, retentionBatch)
+			if result.Error != nil {
+				return total, result.Error
+			}
+			total += result.RowsAffected
+			if result.RowsAffected < retentionBatch {
+				break
+			}
+		}
+	}
+	return total, nil
+}
+
+// DeleteResultItemsBefore 删除创建时间早于 cutoff 的解释明细。
 // 明细自带 c_ctime 索引，每次只扫描新过期的行，耗时不随历史结果增长。
 func (s *Store) DeleteResultItemsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	var total int64

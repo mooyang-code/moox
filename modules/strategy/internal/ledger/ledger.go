@@ -68,10 +68,12 @@ func NewLedger(initialCash, spotFeeBps, swapFeeBps float64, liquidateAfter int) 
 }
 
 // Step 的输入：当期各（标的, 市场）的收盘价（只含有价的）与目标权重，键是 engine.TargetKey。OK 为 false 表示本期 skipped。
+// Hold 是只保持数量的键（冻结的持仓，engine.HeldKeys）：不交易、不计费，也不算目标未达成。
 // Funding 是本根累计的资金费率（键是永续的 engine.TargetKey，只含有值的）；nil 表示不计资金费，空映射表示计资金费但本根没有费率。
 type Step struct {
 	Prices  map[string]float64
 	Targets map[string]float64
+	Hold    []string
 	OK      bool
 	Funding map[string]float64
 }
@@ -257,7 +259,11 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	}
 	equity := l.Equity()
 	if l.Bankrupt {
-		step.Targets = nil
+		step.Targets, step.Hold = nil, nil
+	}
+	hold := make(map[string]struct{}, len(step.Hold))
+	for _, id := range step.Hold {
+		hold[id] = struct{}{}
 	}
 	// 可成交集合：当期有价的持仓与目标标的。
 	tradable := make(map[string]float64)
@@ -276,6 +282,9 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	unfilled := make(map[string]struct{})
 	for id, weight := range step.Targets {
 		if _, ok := tradable[id]; ok {
+			continue
+		}
+		if _, ok := hold[id]; ok {
 			continue
 		}
 		position, held := l.Positions[id]
@@ -308,8 +317,11 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 		ids = append(ids, id)
 	}
 	sortKeys(ids)
-	// 目标金额：现货数量不为负，负权重按空仓处理。
+	// 目标金额：保持数量的键就是当前市值；现货数量不为负，负权重按空仓处理。
 	want := func(id string, adjusted float64) float64 {
+		if _, ok := hold[id]; ok {
+			return value(id)
+		}
 		amount := step.Targets[id] * adjusted
 		if amount < 0 && !isSwapKey(id) {
 			return 0

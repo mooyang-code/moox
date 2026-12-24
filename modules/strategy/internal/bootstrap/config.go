@@ -36,13 +36,15 @@ type RPCConfig struct {
 
 // EvaluationConfig 是求值的重试参数。
 type EvaluationConfig struct {
-	// AttemptBudget 是同一事件对同一实例读输入的尝试次数，超过后记 skipped(infra_retry_exhausted)。
+	// AttemptBudget 是同一事件对同一实例读输入至少尝试的次数；试够之后，下一根 K 线收盘或首次失败满 30 分钟才记 skipped(infra_retry_exhausted)。
 	AttemptBudget int `yaml:"attempt_budget"`
 }
 
-// RetentionConfig 是解释明细、就绪事件到达记录与回放的保留期；结果主表、DSL 版本与会话永久保留。
+// RetentionConfig 是结果、解释明细、就绪事件到达记录与回放的保留期；DSL 版本与会话永久保留。
 // 回放同时按天数与每个空间的个数清理（ReplaysMax 是每个空间保留的最近已结束回放数）。
 type RetentionConfig struct {
+	// ResultsDays 是结果的保留天数（按周期收线时间算），不能小于 ResultItemsDays；每个实例最近一条 ok 及其之后的结果总是保留。
+	ResultsDays     int `yaml:"results_days"`
 	ResultItemsDays int `yaml:"result_items_days"`
 	ReplaysDays     int `yaml:"replays_days"`
 	ReplaysMax      int `yaml:"replays_max"`
@@ -153,6 +155,9 @@ func Load(path string) (Config, error) {
 	if c.Evaluation.AttemptBudget == 0 {
 		c.Evaluation.AttemptBudget = trigger.DefaultAttemptBudget
 	}
+	if c.Retention.ResultsDays == 0 {
+		c.Retention.ResultsDays = 400
+	}
 	if c.Retention.ResultItemsDays == 0 {
 		c.Retention.ResultItemsDays = 90
 	}
@@ -193,6 +198,9 @@ func Load(path string) (Config, error) {
 	}
 	if c.Retention.ResultItemsDays <= 0 || c.Retention.ReplaysDays <= 0 || c.Retention.ReplaysMax <= 0 || c.Retention.ReadyEventsDays <= 0 {
 		return Config{}, errors.New("retention 的保留天数与 replays_max 必须大于 0")
+	}
+	if c.Retention.ResultsDays < c.Retention.ResultItemsDays {
+		return Config{}, errors.New("retention.results_days 不能小于 result_items_days")
 	}
 	if c.Params.StaleAlertPeriods < 0 {
 		return Config{}, errors.New("params.stale_alert_periods 不能为负数")

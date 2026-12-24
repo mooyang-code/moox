@@ -216,13 +216,23 @@ func CheckResolvedMarkets(resolved Resolved, tasks map[string]string) error {
 	return nil
 }
 
+// errPreparing 标记可能只是任务的结果 View 还没补齐的解析失败，启用实例时在限定时间内重试。
+var errPreparing = errors.New("结果 View 还没补齐")
+
+// preparingError 给错误加上 errPreparing 标记，文案不变。
+type preparingError struct{ message string }
+
+func (e *preparingError) Error() string { return e.message }
+
+func (e *preparingError) Is(target error) bool { return target == errPreparing }
+
+func preparingErrorf(format string, args ...any) error {
+	return &preparingError{message: fmt.Sprintf(format, args...)}
+}
+
 // waitingForColumns 报告解析失败是否只是任务的结果 View 还没补齐成员列（或 View 尚未建出），稍后会好。
 func waitingForColumns(err error) bool {
-	if err == nil {
-		return false
-	}
-	text := err.Error()
-	return errors.Is(err, upstream.ErrViewNotFound) || strings.Contains(text, "不存在于 View") || strings.Contains(text, "没有数据集或频率")
+	return errors.Is(err, upstream.ErrViewNotFound) || errors.Is(err, errPreparing)
 }
 
 // Resolve 按登记的任务（任务键 → 任务）解析绑定并编译策略（不关联任务，只读；校验接口用）。

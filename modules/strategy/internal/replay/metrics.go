@@ -245,7 +245,7 @@ func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn stri
 	}
 	// 清算阈值为 0 表示不清算（股票成员的账本：停牌时按最后价格保持持仓）。
 	if liquidateAfter > 0 {
-		notes = append(notes, "持有标的连续缺价 "+itoa(liquidateAfter)+" 期后在 ok 期按最后价清算（研究假设）")
+		notes = append(notes, "持有标的连续缺价 "+strconv.Itoa(liquidateAfter)+" 期后在 ok 期按最后价清算（研究假设）")
 	} else {
 		notes = append(notes, "缺价（停牌）的持仓按最后价格保持，不清算；成员净值只用于分配")
 	}
@@ -260,16 +260,4 @@ func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn stri
 	}
 	notes = append(notes, riskMetricsLimitation)
 	return notes
-}
-
-func itoa(value int) string {
-	if value == 0 {
-		return "0"
-	}
-	digits := ""
-	for value > 0 {
-		digits = string(rune('0'+value%10)) + digits
-		value /= 10
-	}
-	return digits
 }

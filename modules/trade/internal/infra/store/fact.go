@@ -930,15 +930,17 @@ func (s *Store) TargetChildOrders(
 	return orders, nil
 }
 
-// sqlTargetEndedRestingInstruments 取一份目标里真的挂过单（限价 GTC、提交过、交易所确认收到）而且挂单已经结束（被撤、过期、被拒）的标的。
-// 从没发出去的单（查无此单退回待提交后丢弃，没有交易所单号）不算挂过。c_submitted_at 前面的 + 让查询走
+// sqlTargetEndedRestingInstruments 取一份目标里不能再挂单的标的：挂过单、挂单已经结束（被撤、过期、被拒）的，以及已经吃过单的
+// （市价、IOC，不论成交多少）——建仓吃单成交一部分之后持仓不再是 0，剩下的不能因此当成加仓去挂单。挂单全部成交的不算，后面的片可以接着挂。
+// 从没发出去的单（查无此单退回待提交后丢弃，没有交易所单号）不算。c_submitted_at 前面的 + 让查询走
 // idx_trade_orders_logical_owner_state，不走 idx_trade_orders_target_hourly（见 sqlTargetChildOrders）。
 const sqlTargetEndedRestingInstruments = `
 	SELECT DISTINCT c_instrument_id
 	FROM t_trade_orders
 	WHERE c_space_id = ? AND c_logical_account_id = ? AND c_owner_type = 'TARGET' AND c_owner_id = ?
-		AND c_state IN ('CANCELED', 'PARTIALLY_CANCELED', 'EXPIRED', 'REJECTED')
-		AND c_order_type = 'LIMIT' AND c_time_in_force = 'GTC' AND +c_submitted_at > 0 AND c_exchange_order_id <> ''`
+		AND (c_state IN ('CANCELED', 'PARTIALLY_CANCELED', 'EXPIRED', 'REJECTED')
+			OR (c_state = 'FILLED' AND NOT (c_order_type = 'LIMIT' AND c_time_in_force = 'GTC')))
+		AND +c_submitted_at > 0 AND c_exchange_order_id <> ''`
 
 // TargetEndedRestingInstruments 返回这份目标里挂单已经结束的标的（内部标的 ID）：执行器不再在这些标的上挂单，改吃单，
 // 否则挂单到期撤掉后下一轮又挂上，撤了重挂一直循环。

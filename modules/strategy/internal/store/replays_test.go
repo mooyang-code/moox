@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"errors"
 	"strings"
 	"testing"
@@ -162,6 +163,39 @@ func TestRetentionDeletesOldItemsAndReplays(t *testing.T) {
 }
 
 // 明细按自身的 c_ctime 分批删除，直到没有过期行。
+// 结果按收线时间清理：每个实例最近一条 ok 及其之后的、还没投递完的都保留；从来没有 ok 的实例留最近一条。
+func TestRetentionDeletesOldResults(t *testing.T) {
+	previous := retentionBatch
+	retentionBatch = 1
+	t.Cleanup(func() { retentionBatch = previous })
+	repo := openTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"i1", "i2", "i3"} {
+		seedEnabledInstance(t, repo, id, "session-"+id, nil)
+	}
+	for bar := 1; bar <= 3; bar++ {
+		mustCommit(t, repo, okResult(fmt.Sprintf("a%d", bar), "i1", "session-i1", bar, PublishNone), nil, testNow)
+	}
+	mustCommit(t, repo, skippedResult("a4", "i1", "session-i1", 4, "no_data"), nil, testNow)
+	for bar := 1; bar <= 3; bar++ {
+		mustCommit(t, repo, skippedResult(fmt.Sprintf("b%d", bar), "i2", "session-i2", bar, "no_data"), nil, testNow)
+	}
+	mustCommit(t, repo, okResult("c1", "i3", "session-i3", 1, PublishNone), nil, testNow)
+	mustCommit(t, repo, okResult("c2", "i3", "session-i3", 2, PublishNone), nil, testNow)
+	mustCommit(t, repo, okResult("c10", "i3", "session-i3", 10, PublishNone), nil, testNow)
+	deleted, err := repo.DeleteResultsBefore(ctx, testNow.Add(9*time.Hour))
+	if err != nil || deleted != 6 {
+		t.Fatalf("应删除 6 条：%d %v", deleted, err)
+	}
+	var left []string
+	if err := repo.db.Raw(`SELECT c_result_id FROM t_strategy_results ORDER BY c_result_id`).Scan(&left).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(left, ","); got != "a3,a4,b3,c10" {
+		t.Fatalf("留下的结果不符：%s", got)
+	}
+}
+
 func TestRetentionDeletesItemsInBatches(t *testing.T) {
 	repo := openTestStore(t)
 	ctx := context.Background()

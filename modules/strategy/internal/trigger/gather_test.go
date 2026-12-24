@@ -322,7 +322,7 @@ func TestGatherPendingForgetsAttemptCounters(t *testing.T) {
 	if err != nil || len(records) == 0 {
 		t.Fatalf("应有第 1 期的记录：%v", err)
 	}
-	h.handler.attempts = map[string]int{records[0].EventID + "\x00i1": 1}
+	h.handler.attempts = map[string]readAttempts{records[0].EventID + "\x00i1": {count: 1, first: h.now}}
 	expectAck(t, h.deliverView(spotView, 2))
 	for key := range h.handler.attempts {
 		if strings.HasPrefix(key, records[0].EventID+"\x00") {

@@ -93,23 +93,6 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	}
 	scored := evaluateNumeric(rule.Score, passed, frame.Rows)
 	live := without(passed, scored.failed)
-	// 本根要补位时，未持有的候选分数全部无效说明表达式本身有问题；持有标的只缺分数不出场，不参与这项检查。
-	// allow_empty 的规则不参与整期守门，这时只是不补位。
-	if decide {
-		candidates, valid := 0, 0
-		for _, id := range passed {
-			if contains(previous.Held, id) {
-				continue
-			}
-			candidates++
-			if _, failed := scored.failed[id]; !failed {
-				valid++
-			}
-		}
-		if candidates > 0 && valid == 0 && !rule.Rule.AllowEmpty {
-			return ruleResult{}, fmt.Errorf("score 对全部 %d 个通过 filter 的候选都无效", candidates)
-		}
-	}
 	result.scored = len(live)
 	ordered := orderByRank(live, scored.values, rule.Rule.Select.UsesBottom())
 	rankOf := make(map[string]int, len(ordered))
@@ -212,6 +195,24 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	heldSet := make(map[string]struct{}, len(held))
 	for _, id := range held {
 		heldSet[id] = struct{}{}
+	}
+	// 有空位要补时，未持有的候选分数全部无效说明表达式本身有问题；持有标的只缺分数不出场，不参与这项检查。
+	// 空位按通过 filter 的个数算：分数全部无效时有效候选是 0 个，按它算会得出没有空位。
+	// allow_empty 的规则不参与整期守门，这时只是不补位。
+	if decide && !rule.Rule.AllowEmpty && rule.Rule.Select.Count(len(passed)) > len(held) {
+		candidates, valid := 0, 0
+		for _, id := range passed {
+			if contains(previous.Held, id) {
+				continue
+			}
+			candidates++
+			if _, failed := scored.failed[id]; !failed {
+				valid++
+			}
+		}
+		if candidates > 0 && valid == 0 {
+			return ruleResult{}, fmt.Errorf("score 对全部 %d 个通过 filter 的候选都无效", candidates)
+		}
 	}
 	// 3. 补位：空位 = 目标数 − 留下的持有数（含冻结），不为负；持有数超过目标时不裁减。
 	fresh := make(map[string]struct{})

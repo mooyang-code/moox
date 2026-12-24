@@ -238,6 +238,20 @@ func TestHoldMissingScoreKeepsAndMissingFilterExits(t *testing.T) {
 	require.Equal(t, reasonExitMissing+";missing:f", items["B"].Reason)
 }
 
+// 持仓已满时不检查候选的分数：候选分数全部无效也照常出场、保持；有空位要补时才整期报错。
+func TestHoldFullSkipsCandidateScoreCheck(t *testing.T) {
+	// score 除以 f：f 为 0 时分数无效。
+	run := newHoldRun(t, strings.ReplaceAll(strings.ReplaceAll(holdProgram("0"), `filter: "f > 0"`, `filter: "f >= 0"`), `score: "m"`, `score: "m / f"`), "m", "f", "x")
+	run.step(map[string]map[string]float64{"A": row(9, 1, 1), "B": row(8, 1, 1), "C": row(1, 1, 1)})
+	weights, _, _ := run.step(map[string]map[string]float64{"A": row(9, 1, 1), "B": row(8, 1, 1), "C": row(1, 0, 1)})
+	require.Equal(t, map[string]string{"A": "0.5", "B": "0.5"}, weights)
+	frame := Frame{BarIndex: run.bar, Universe: []string{"A", "B", "C"}, Expected: map[string][]string{"r": {"A", "B", "C"}}, AgedOut: map[string][]string{},
+		Rows: map[string]Row{"A": {Values: row(9, 1, 9)}, "B": {Values: row(8, 1, 1)}, "C": {Values: row(1, 0, 1)}}}
+	decision, err := evalFrame(run.program, frame, run.state)
+	require.NoError(t, err)
+	require.Equal(t, SkipConfigError, decision.SkipReason)
+}
+
 // 止损与 exit 同根成立时按止损记，冷却按 stop.cooldown_bars。
 func TestHoldStopBeforeExit(t *testing.T) {
 	run := newHoldRun(t, `name: h

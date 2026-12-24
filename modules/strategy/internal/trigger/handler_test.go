@@ -435,13 +435,16 @@ func TestHandleExpiryDuringEvaluation(t *testing.T) {
 	}
 }
 
-// S15：读输入的基础设施错误先重试，超过预算后记 skipped(infra_retry_exhausted) 并 ACK；落库失败 NAK 而不 ACK。
+// S15：读输入的基础设施错误先重试，试够次数、下一根也收盘之后记 skipped(infra_retry_exhausted) 并 ACK；落库失败 NAK 而不 ACK。
 func TestHandleInfraRetryBudgetAndStoreFailure(t *testing.T) {
 	h := newHarness(t, rankDSL, nil)
 	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
-	h.loader.errs = []error{errors.New("storage down"), errors.New("storage down")}
+	h.now = barStart(2).Add(time.Minute)
+	h.loader.errs = []error{errors.New("storage down"), errors.New("storage down"), errors.New("storage down")}
+	expectRetry(t, h.deliver(1))
 	expectRetry(t, h.deliver(1))
 	h.noResultAt(1)
+	h.now = barStart(3)
 	expectAck(t, h.deliver(1))
 	exhausted := h.resultAt(1)
 	if exhausted.Status != store.StatusSkipped || exhausted.SkipReason != SkipInfraRetryExhausted {
@@ -461,6 +464,83 @@ func TestHandleInfraRetryBudgetAndStoreFailure(t *testing.T) {
 	expectAck(t, h.deliver(2))
 	if ok := h.resultAt(2); ok.Status != store.StatusOK {
 		t.Fatalf("落库恢复后应产生 ok：%+v", ok)
+	}
+}
+
+// 读输入失败要试多久：到下一根收盘或首次失败满 30 分钟，先到为准，与周期有关。
+func TestGiveUpReadingDependsOnBar(t *testing.T) {
+	at := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		bar     string
+		barEnd  time.Time
+		retries time.Duration // 首次失败后再过多久
+		count   int
+		want    bool
+	}{
+		{"1h", at, 10 * time.Minute, 20, false},
+		{"1h", at, 30 * time.Minute, 60, true},
+		{"1m", at, 30 * time.Second, 5, false},
+		{"1m", at, 50 * time.Second, 5, true},  // 收盘后 10 秒首次失败，下一根已收盘
+		{"1m", at, 50 * time.Second, 4, false}, // 次数不够
+		{"1d", at, 29 * time.Minute, 60, false},
+		{"1d", at, 30 * time.Minute, 60, true},
+	} {
+		first := tc.barEnd.Add(10 * time.Second)
+		h := &Handler{Now: func() time.Time { return first.Add(tc.retries) }}
+		p := &periodContext{runtime: &runtime{resolved: input.Resolved{Calendar: period.DefaultCalendar, Bar: tc.bar}}, boundary: period.PeriodBoundaries{BarEnd: tc.barEnd}}
+		if got := h.giveUpReading(p, readAttempts{count: tc.count, first: first}); got != tc.want {
+			t.Errorf("%s 首次失败后 %s、第 %d 次：放弃=%t，期望 %t", tc.bar, tc.retries, tc.count, got, tc.want)
+		}
+	}
+}
+
+// 前 10 分钟都读不到输入的 1h 实例，恢复后照常出结果。
+func TestHandleRecoversAfterLongReadFailure(t *testing.T) {
+	h := newHarness(t, rankDSL, nil)
+	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
+	start := barStart(2).Add(time.Minute)
+	for i := 0; i < 20; i++ {
+		h.now = start.Add(time.Duration(i) * 30 * time.Second)
+		h.loader.errs = []error{errors.New("storage down")}
+		expectRetry(t, h.deliver(1))
+	}
+	h.now = start.Add(10 * time.Minute)
+	expectAck(t, h.deliver(1))
+	if result := h.resultAt(1); result.Status != store.StatusOK {
+		t.Fatalf("恢复后应出结果：%s %s", result.Status, result.SkipReason)
+	}
+}
+
+// 第 1 期读取失败、等着重投时第 2 期到达：第 2 期也要记下，之后第 3 期先到时三期仍按顺序求值。
+func TestHandleRecordsArrivalWhileEarlierPeriodRetries(t *testing.T) {
+	h := newHarness(t, rankDSL, nil)
+	for n := 1; n <= 3; n++ {
+		h.frame(n, map[string]map[string]float64{"A": {"m": 1}})
+	}
+	h.handler.AttemptBudget = 10
+	h.loader.errs = []error{errors.New("storage down"), errors.New("storage down")}
+	expectRetry(t, h.deliver(1))
+	expectRetry(t, h.deliver(2))
+	expectAck(t, h.deliver(3))
+	for n := 1; n <= 3; n++ {
+		if result := h.resultAt(n); result.SkipReason == store.SkipOutOfOrder {
+			t.Fatalf("第 %d 期不应被当成乱序跳过", n)
+		}
+	}
+}
+
+// 待投递的目标落库后通知投递循环；没有账户的实例不通知。
+func TestHandleWakesRelayOnPendingTarget(t *testing.T) {
+	account := "acct-1"
+	for name, bound := range map[string]*string{"挂了账户": &account, "观察实例": nil} {
+		h := newHarness(t, rankDSL, bound)
+		woken := 0
+		h.handler.OnPending = func() { woken++ }
+		h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
+		expectAck(t, h.deliver(1))
+		if want := map[bool]int{true: 1, false: 0}[bound != nil]; woken != want {
+			t.Errorf("%s：通知 %d 次，期望 %d", name, woken, want)
+		}
 	}
 }
 
@@ -699,7 +779,8 @@ func TestHandleExhaustedBudgetKeepsRetryingTerminalWrite(t *testing.T) {
 	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
 	h.loader.errs = []error{errors.New("storage down"), errors.New("storage down")}
 	expectRetry(t, h.deliver(1))
-	// 第二次输入失败耗尽预算，终态写入又遇到只读数据库：NAK，不写记录。到达记录在读取输入之前写入，
+	h.now = barStart(3)
+	// 第二次输入失败时次数与时间都到了，终态写入又遇到只读数据库：NAK，不写记录。到达记录在读取输入之前写入，
 	// 所以数据库在读取输入时才变成只读。
 	h.loader.onLoad = func() {
 		if err := h.repo.DBForTest().Exec(`PRAGMA query_only = ON;`).Error; err != nil {

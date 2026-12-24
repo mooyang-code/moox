@@ -292,7 +292,7 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 	}
 	// 第 10 步：成员账本按成员目标调仓（没通过的成员只做收尾），追加本期净值。
 	for _, id := range ids {
-		outcome, err := state.Ledgers[id].Rebalance(marks[id], ledger.Step{Prices: in.Prices, Targets: floatTargets(results[id]), OK: results[id].passed(), Funding: funding})
+		outcome, err := state.Ledgers[id].Rebalance(marks[id], ledger.Step{Prices: in.Prices, Targets: floatTargets(results[id]), Hold: heldKeys(results[id]), OK: results[id].passed(), Funding: funding})
 		if err != nil {
 			return engine.Decision{}, fmt.Errorf("成员 %s：%w", id, err)
 		}
@@ -431,6 +431,14 @@ func floatTargets(result MemberResult) map[string]float64 {
 		targets[engine.TargetKey(target.InstrumentID, target.Market)] = weight
 	}
 	return targets
+}
+
+// heldKeys 是成员账本本期只保持数量的键；没通过的成员账本不调仓，不用。
+func heldKeys(result MemberResult) []string {
+	if !result.passed() {
+		return nil
+	}
+	return engine.HeldKeys(result.Decision.Targets)
 }
 
 // memberItems 汇总成员的求值明细：规则 id 加成员前缀（成员 id/规则 id），不同成员的规则不会撞名。
