@@ -179,6 +179,7 @@
 import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { Message } from "@arco-design/web-vue";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { createSubmitScope } from "@/utils/submit-scope";
 import {
   ControlMode,
@@ -218,6 +219,9 @@ const orderForm = ref<InstanceType<typeof OrderSettingsForm>>();
 const fundForm = ref<InstanceType<typeof FundSettingsForm>>();
 const orderDirty = ref(false);
 const fundDirty = ref(false);
+useUnsavedGuard(() => orderDirty.value || fundDirty.value || nameDirty.value || tagsDirty.value, {
+  leave: "成员与设置里有改动没保存，确认离开？"
+});
 const allLogicals = ref<LogicalAccount[]>([]);
 const comboName = ref(logical.value.name);
 const renaming = ref(false);

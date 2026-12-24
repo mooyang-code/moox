@@ -1,3 +1,4 @@
+import { marketColors } from "@/utils/market-colors";
 import { LineType, PolygonType, getSupportedOverlays, registerOverlay, type KLineData, type OverlayCreate } from "klinecharts";
 import { OrderSide, type AssetFillMarker, type AssetLogicalHolding, type PublicKline } from "@/api/trade/types";
 import { fmtPrice, fmtQtyShort } from "./format";
@@ -109,7 +110,7 @@ export function alignFillsToBars(fills: readonly AssetFillMarker[] | undefined, 
         timestamp: bar.timestamp,
         side,
         label: isBuy ? "买" : "卖",
-        color: isBuy ? "#00b42a" : "#f53f3f",
+        color: isBuy ? marketColors().up : marketColors().down,
         value: isBuy ? bar.low : bar.high,
         count: 1,
         detail: line

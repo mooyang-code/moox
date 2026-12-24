@@ -163,7 +163,7 @@
             field="key_id"
             :label="isExchangeCategory ? 'API Key' : '标识 (Key ID)'"
             :required="isExchangeCategory"
-            :help="editing ? '密钥材料创建后不可修改，如需更换请删除后重新创建' : undefined"
+            :help="editing ? '密钥材料创建后不可修改。要更换：新建一条，把用它的地方改过去，再删掉旧的' : undefined"
           >
             <a-input
               v-model="form.key_id"

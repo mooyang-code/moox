@@ -3,7 +3,7 @@ import { keyEventLabel } from "@/components/key-events/key-events";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import type { HealthAlert, HealthHost, HealthOverview, LifecycleColor } from "@/api/monitor";
 import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
-import { freqSeconds, runBarLag, taskHealth } from "@/views/factor/shared/health";
+import { runBarLag, taskHealth } from "@/views/factor/shared/health";
 import { collectorTasksPath, factorTasksPath, opsHostsPath, opsMonitorPath } from "@/router/links";
 import { detailLink, instancesLink, type StrategyLink } from "@/views/strategy/links";
 import { percent, rankTargets, targetStateTag } from "@/views/strategy/model";
@@ -14,6 +14,7 @@ import { durationText, toSeconds } from "@/utils/duration";
 import { classify, statusLabel, type Tone } from "@/views/ops/monitor/health-display";
 import { severityTone } from "@/views/ops/monitor/monitor-model";
 import { formatBar } from "@/utils/frequency";
+import { shortBarKey } from "@/utils/bar-time";
 import { hasInt64 } from "@/utils/int64";
 
 export type HomeTarget = string | StrategyLink;
@@ -132,17 +133,17 @@ export function factorRows(sets: FactorTaskInfo[], spaceId: string, nowMs: numbe
       const set = info.factor_task;
       const health = taskHealth(set, info.last_run);
       const behindSeconds = hasInt64(info.last_run?.last_period_time) ? runBarLag(set.frequency, info.last_run).seconds : null;
-      // last_period_time 是数据坐标的 Unix 秒
+      // last_period_time 是 K 线行键的 Unix 秒；收盘时刻由引擎按交易日历给出
       const periodOpenSeconds = toSeconds(info.last_run?.last_period_time);
       const periodOpenMs = periodOpenSeconds ? periodOpenSeconds * 1000 : null;
-      const periodEndMs = periodOpenMs === null ? null : periodOpenMs + freqSeconds(set.frequency) * 1000;
+      const periodEndMs = toInstantMs(info.last_run?.last_period_close);
       return {
         taskId: set.task_id,
         label: `${set.name || set.source_dataset_id} · ${formatBar(set.frequency)}`,
         factors: (info.members || []).filter(member => member.status === "enabled").length,
         health,
         tone: FACTOR_TONE[health.key] || "idle",
-        lastPeriod: periodOpenMs === null ? "—" : marketTime(periodOpenMs, zone, nowMs),
+        lastPeriod: shortBarKey(periodOpenMs, set.frequency, zone, nowMs),
         lag: behindSeconds === null ? "—" : behindText(behindSeconds),
         behindSeconds,
         periodEndMs,
@@ -163,6 +164,8 @@ export interface StrategyRow {
   holdings: { id: string; weight: string; short: boolean; ratio: number }[];
   more: number;
   holdingCount: number;
+  /** 这个实例的目标明细读到了没有；没读到时 holdings 是空的，不代表没有目标。 */
+  holdingsLoaded: boolean;
   /** 持仓合计（权重绝对值之和）与现金，0~1；没有目标快照为 null。 */
   gross: number | null;
   cash: { text: string; ratio: number } | null;
@@ -174,7 +177,7 @@ export interface StrategyRow {
 
 const HOLDING_LIMIT = 4;
 
-/** 策略实例：当前要持有什么（按权重排前几个）、目标是否有效、最近一期是多久前。 */
+/** 策略实例：目标是否有效、最近一期是多久前取自实例本身；targets 只有当前显示的那个实例，用来列出要持有什么（按权重排前几个）。 */
 export function strategyRows(
   instances: StrategyInstance[],
   targets: Record<string, StrategyTargetSnapshot>,
@@ -182,7 +185,7 @@ export function strategyRows(
   zone = "UTC"
 ): StrategyRow[] {
   return sortInstancesByPriority(instances).map(instance => {
-    const state = stateOf(instance, targets, nowMs);
+    const state = stateOf(instance, nowMs);
     const snapshot = targets[instance.instance_id];
     const ranked = snapshot ? rankTargets(snapshot.targets) : [];
     const gross = snapshot ? ranked.reduce((total, row) => total + Math.abs(row.weight), 0) : null;
@@ -213,11 +216,12 @@ export function strategyRows(
         ratio: barMax > 0 ? Math.abs(row.weight) / barMax : 0
       })),
       more: Math.max(0, ranked.length - HOLDING_LIMIT),
-      holdingCount: ranked.length,
+      holdingCount: instance.target_count ?? 0,
+      holdingsLoaded: Boolean(snapshot),
       gross,
       cash: snapshot && instance.enabled ? { text: percent(cashRatio, 1), ratio: barMax > 0 ? cashRatio / barMax : 0 } : null,
-      lastBar: relativeMs(toInstantMs(snapshot?.bar_end_time), nowMs, zone),
-      lastBarTitle: toInstantMs(snapshot?.bar_end_time) === null ? "" : formatInstant(snapshot?.bar_end_time, zone),
+      lastBar: relativeMs(toInstantMs(instance.last_bar_end_time), nowMs, zone),
+      lastBarTitle: toInstantMs(instance.last_bar_end_time) === null ? "" : formatInstant(instance.last_bar_end_time, zone),
       link: detailLink(instance.instance_id)
     };
   });
@@ -243,7 +247,7 @@ export interface AttentionItem {
  */
 export function attentionItems(input: {
   alerts: HealthAlert[];
-  strategy: { instances: StrategyInstance[]; targets: Record<string, StrategyTargetSnapshot> };
+  strategy: { instances: StrategyInstance[] };
   nowMs: number;
   alertTarget: (alert: HealthAlert) => string;
   /** 告警所属空间的显示名；属于当前空间或不属于任何空间时返回空串，不加前缀。 */
@@ -472,14 +476,16 @@ export interface KpiCard {
   target: HomeTarget;
 }
 
-/** 四张指标卡：策略目标、因子计算、数据新鲜度、当前告警；每张卡一个数字、一句说明。 */
+/** 四张指标卡：策略目标、组合权益（调用方给）、数据、当前告警；每张卡一个数字、一句说明。 */
 export function kpiCards(input: {
   strategies: StrategyRow[];
   strategyLoaded: boolean;
+  equity: KpiCard;
   factors: FactorRow[];
   factorLoaded: boolean;
   freshness: FreshnessRow[];
-  alertCount: number | undefined;
+  /** 当前告警；还没读到或监控不可用时为 undefined。 */
+  alerts: HealthAlert[] | undefined;
   monitorError: string;
   nowMs: number;
   /** 当前空间的时区：收盘时间按它显示 */
@@ -489,15 +495,7 @@ export function kpiCards(input: {
   const valid = enabled.filter(row => row.tone === "ok").length;
   const holdings = enabled.reduce((total, row) => total + row.holdingCount, 0);
   const only = enabled.length === 1 ? enabled[0] : undefined;
-  const factorCount = input.factors.reduce((total, row) => total + row.factors, 0);
-  const factorBad = input.factors.filter(row => row.tone === "warn" || row.tone === "bad").length;
-  // 分母和监控页一样只去掉已停用、不检查的；未知计入分母并算需关注
-  const observed = input.freshness.filter(row => !row.inactive);
-  const fresh = observed.filter(row => row.tone === "ok").length;
-  const stale = observed.filter(row => row.attention).length;
-  const monitorDown = Boolean(input.monitorError);
-  const factorTime = closeClock(factorFact(input.factors), input.nowMs, input.zone);
-  const dataTime = closeClock(dataFact(input.freshness), input.nowMs, input.zone);
+  const alerts = input.monitorError ? undefined : input.alerts;
   return [
     {
       key: "strategy",
@@ -513,47 +511,56 @@ export function kpiCards(input: {
           : `${holdings} 个标的${only && only.gross !== null ? ` · ${Math.round(only.gross * 100)}% 仓位` : ""}`,
       target: instancesLink()
     },
-    {
-      key: "factor",
-      label: "因子计算",
-      icon: "icon-experiment",
-      tone: !input.factorLoaded || !input.factors.length ? "idle" : factorBad ? "warn" : "ok",
-      value: input.factorLoaded ? String(input.factors.length) : "—",
-      unit: input.factorLoaded ? " 个任务" : "",
-      note: !input.factorLoaded
-        ? "读取中"
-        : factorBad
-          ? `${factorBad} 个异常 · 收盘 ${factorTime}`
-          : `${factorCount} 个因子 · 收盘 ${factorTime}`,
-      hint: "计算任务最近一个已计算周期的收盘时间；有异常的任务时是异常最重的那一个",
-      target: factorTasksPath({ tab: "results" })
-    },
-    {
-      key: "freshness",
-      label: "数据新鲜度",
-      icon: "icon-storage",
-      tone: monitorDown || !observed.length ? "idle" : stale ? "warn" : "ok",
-      value: monitorDown || !observed.length ? "—" : String(fresh),
-      unit: monitorDown || !observed.length ? "" : ` / ${observed.length} 正常`,
-      note: monitorDown
-        ? "监控数据暂不可用"
-        : !observed.length
-          ? "暂无数据链路观测"
-          : stale
-            ? `${stale} 条需关注 · 收盘 ${dataTime}`
-            : `收盘 ${dataTime}`,
-      hint: "数据链路已写到的最近一根 K 线的收盘时间；有落后的数据集时是落后最多的那一个",
-      target: collectorTasksPath({ tab: "results" })
-    },
+    input.equity,
+    dataCard(input),
     {
       key: "alerts",
       label: "当前告警",
       icon: "icon-notification",
-      tone: monitorDown || input.alertCount === undefined ? "idle" : input.alertCount > 0 ? "bad" : "idle",
-      value: monitorDown || input.alertCount === undefined ? "—" : String(input.alertCount),
+      // 和页面顶部的结论一样按最高级别取色：只有警告时是橙色
+      tone: !alerts?.length ? "idle" : alerts.some(alert => severityTone(alert.severity) === "bad") ? "bad" : "warn",
+      value: alerts ? String(alerts.length) : "—",
       unit: "",
-      note: monitorDown ? "监控数据暂不可用" : "组件、数据与主机",
+      note: input.monitorError ? "监控数据暂不可用" : "组件、数据与主机",
       target: opsMonitorPath()
     }
   ];
+}
+
+/** 数据卡：数据链路有几条正常，连同因子计算任务一起说有没有要关注的；明细在下面两个磁贴。 */
+function dataCard(input: {
+  factors: FactorRow[];
+  factorLoaded: boolean;
+  freshness: FreshnessRow[];
+  monitorError: string;
+  nowMs: number;
+  zone: string;
+}): KpiCard {
+  // 分母和监控页一样只去掉已停用、不检查的；未知计入分母并算需关注
+  const observed = input.freshness.filter(row => !row.inactive);
+  const stale = observed.filter(row => row.attention).length;
+  const factorBad = input.factors.filter(row => row.tone === "warn" || row.tone === "bad").length;
+  const monitorDown = Boolean(input.monitorError);
+  const known = !monitorDown && observed.length > 0;
+  const issues = [stale ? `${stale} 条链路` : "", factorBad ? `${factorBad} 个计算任务` : ""].filter(Boolean);
+  // 有问题时写最重的那一项的收盘时间，数据链路优先
+  const fact = (stale || !factorBad ? dataFact(input.freshness) : undefined) ?? factorFact(input.factors);
+  const closed = `收盘 ${closeClock(fact, input.nowMs, input.zone)}`;
+  return {
+    key: "data",
+    label: "数据",
+    icon: "icon-storage",
+    tone: issues.length ? "warn" : known ? "ok" : "idle",
+    value: known ? String(observed.filter(row => row.tone === "ok").length) : "—",
+    unit: known ? ` / ${observed.length} 正常` : "",
+    note: issues.length
+      ? `${issues.join("、")}需关注 · ${closed}`
+      : monitorDown
+        ? "监控数据暂不可用"
+        : !known
+          ? "暂无数据链路观测"
+          : `${input.factorLoaded ? `${input.factors.length} 个计算任务 · ` : ""}${closed}`,
+    hint: "收盘是数据已写到的最近一根 K 线的收盘时间；有落后的时是落后最多的那一个",
+    target: !stale && factorBad ? factorTasksPath({ tab: "results" }) : collectorTasksPath({ tab: "results" })
+  };
 }

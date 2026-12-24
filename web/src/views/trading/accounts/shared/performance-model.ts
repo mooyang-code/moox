@@ -1,3 +1,4 @@
+import { marketColors } from "@/utils/market-colors";
 import type {
   Cashflow,
   GetPortfolioPerformanceRsp,
@@ -84,7 +85,7 @@ export function fmtDrawdown(value: string | number | undefined | null, digits = 
   if (n === null) return "—";
   const pct = Number((Math.abs(n) * 100).toFixed(digits));
   if (pct === 0) return `${(0).toFixed(digits)}%`;
-  return `-${pct.toFixed(digits)}%`;
+  return `${pct.toFixed(digits)}%`;
 }
 
 /** 回撤警示样式：按展示精度存在非零回撤时返回 tx-neg，避免极小残差标红为 "-0.00%"。 */
@@ -316,8 +317,8 @@ export function buildPerfChartSpec(
       data: [{ id: "drawdown", values: dd }],
       xField: "time",
       yField: "drawdown",
-      area: { style: { fill: "rgba(245, 63, 63, 0.2)" } },
-      line: { style: { lineWidth: 1.8, stroke: "#f53f3f" } },
+      area: { style: { fill: marketColors().down, fillOpacity: 0.2 } },
+      line: { style: { lineWidth: 1.8, stroke: marketColors().down } },
       point: { visible: dd.length === 1 },
       markLine,
       axes: [

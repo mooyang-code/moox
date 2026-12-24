@@ -57,7 +57,9 @@
             </a-table-column>
           </template>
           <a-table-column data-index="version" :width="230">
-            <template v-if="mode === 'time_series'" #cell="{ record }">{{ formatInstant(record.version, zone) }}</template>
+            <template v-if="mode === 'time_series'" #cell="{ record }">{{
+              formatBarKey(record.version, record.freq, zone)
+            }}</template>
             <template #title>
               <span class="sortable-title">
                 {{ mode === "time_series" ? "时间" : "版本" }}
@@ -131,7 +133,7 @@
         <a-descriptions :column="2" bordered>
           <a-descriptions-item :label="mode === 'time_series' ? '数据ID' : '记录ID'">{{ detailRow.key }}</a-descriptions-item>
           <a-descriptions-item :label="mode === 'time_series' ? '时间' : '版本'">{{
-            mode === "time_series" ? formatInstant(detailRow.version, zone) : detailRow.version
+            mode === "time_series" ? formatBarKey(detailRow.version, detailRow.freq, zone) : detailRow.version
           }}</a-descriptions-item>
           <a-descriptions-item v-if="mode === 'time_series' && detailRow.seriesTag" label="市场">{{
             seriesTagMarketText(detailRow.seriesTag)
@@ -152,10 +154,10 @@
 </template>
 
 <script setup lang="ts">
+import { formatBarKey } from "@/utils/bar-time";
 import { computed, ref } from "vue";
 import type { Row } from "@/api/storage/types";
 import { formatBar } from "@/utils/frequency";
-import { formatInstant } from "@/utils/time-zone";
 import { seriesTagDisplay, seriesTagMarketText } from "@/views/data/shared/series-market";
 import { adaptiveColumnWidth, rowsToColumnNames, type ViewBrowseMode, type ViewSortDirection } from "./view-browse-utils";
 import type { ViewBrowseTableRow } from "./composables/use-view-kline";

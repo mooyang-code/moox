@@ -1197,10 +1197,10 @@ onBeforeUnmount(() => {
   line-height: 1.3;
 }
 .up {
-  color: rgb(var(--green-6));
+  color: rgb(var(--moox-up));
 }
 .down {
-  color: rgb(var(--red-6));
+  color: rgb(var(--moox-down));
 }
 .weight-cell {
   display: flex;
@@ -1219,10 +1219,10 @@ onBeforeUnmount(() => {
   border-radius: 3px;
 }
 .weight-fill.is-long {
-  background: rgb(var(--green-6));
+  background: rgb(var(--moox-up));
 }
 .weight-fill.is-short {
-  background: rgb(var(--red-6));
+  background: rgb(var(--moox-down));
 }
 .weight-pct {
   min-width: 68px;

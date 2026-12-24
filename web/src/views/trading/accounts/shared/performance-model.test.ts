@@ -73,9 +73,9 @@ describe("performance-model", () => {
     expect(parseOptionalNumber("-0.5")).toBe(-0.5);
   });
 
-  it("formats non-negative backend drawdown ratios as negative percentages without plus sign", () => {
-    expect(fmtDrawdown("0.15")).toBe("-15.00%");
-    expect(fmtDrawdown("-0.15")).toBe("-15.00%");
+  it("formats non-negative backend drawdown ratios as unsigned percentages, same as replay and risk", () => {
+    expect(fmtDrawdown("0.15")).toBe("15.00%");
+    expect(fmtDrawdown("-0.15")).toBe("15.00%");
     expect(fmtDrawdown("0")).toBe("0.00%");
     expect(fmtDrawdown("")).toBe("—");
     expect(drawdownClass("0.15")).toBe("tx-neg");
@@ -173,7 +173,7 @@ describe("performance-model", () => {
     expect(drawdownClass("0.00001")).toBe("");
     expect(fmtDrawdown("0.00004")).toBe("0.00%");
     expect(drawdownClass("0.00004")).toBe("");
-    expect(fmtDrawdown("0.0001")).toBe("-0.01%");
+    expect(fmtDrawdown("0.0001")).toBe("0.01%");
     expect(drawdownClass("0.0001")).toBe("tx-neg");
   });
   it("uses NAV 1 as the return baseline only when the curve starts at inception and the first point is not a basis reset", () => {

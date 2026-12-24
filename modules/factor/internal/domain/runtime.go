@@ -25,11 +25,13 @@ type TaskRunSummary struct {
 	TaskID         string
 	LastPeriodTime int64
 	// CompletedAt 是引擎写完 LastPeriodTime 这一期的时刻；零值表示未知（引擎重启前的期次）。
-	CompletedAt    time.Time
-	LastStatus     string
-	LagSeconds     int64
-	Factors        []FactorPeriodState
-	FailedSubjects []string
+	CompletedAt time.Time
+	// LastPeriodClose 是 LastPeriodTime 这一根 K 线的收盘时刻；零值表示未知。
+	LastPeriodClose time.Time
+	LastStatus      string
+	LagSeconds      int64
+	Factors         []FactorPeriodState
+	FailedSubjects  []string
 	// WarmingSubjects were left out of the period while their lookback
 	// window loads; their results are not formal.
 	WarmingSubjects int32

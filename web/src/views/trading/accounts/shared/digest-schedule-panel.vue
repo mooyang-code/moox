@@ -34,7 +34,7 @@
     </a-form>
     <div v-if="digestSchedule && !digestError" class="digest-status tx-muted">
       <span>最近成功日期：{{ digestSchedule.last_sent_date || "尚未发送" }}</span>
-      <span v-if="digestSchedule.last_error" class="tx-neg"> · 最近失败：{{ digestSchedule.last_error }}</span>
+      <span v-if="digestSchedule.last_error" class="tx-bad"> · 最近失败：{{ digestSchedule.last_error }}</span>
     </div>
     <a-space wrap class="digest-actions">
       <a-button
@@ -75,7 +75,7 @@
         <ul v-if="digestPreview.results?.length" class="digest-preview__targets">
           <li v-for="item in digestPreview.results" :key="item.target_id">
             <span>{{ digestChannelLabel(item.target_type) }}（{{ item.target_id }}）</span>
-            <span :class="item.success ? 'tx-pos' : 'tx-neg'">
+            <span :class="item.success ? 'tx-muted' : 'tx-bad'">
               {{ item.success ? "发送成功" : `失败：${item.error_message || "未知错误"}` }}
             </span>
           </li>

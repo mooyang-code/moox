@@ -101,7 +101,7 @@
         </a-table-column>
         <a-table-column v-if="logical.control_mode === ControlMode.STRATEGY" title="差额" :width="190" align="right">
           <template #cell="{ record }">
-            <span v-if="record.state === 'blocked'" class="tx-neg">未执行：{{ record.blockedReason }}</span>
+            <span v-if="record.state === 'blocked'" class="tx-bad">未执行：{{ record.blockedReason }}</span>
             <span v-else-if="record.state === 'extra'" class="tx-warn">不在目标内</span>
             <a-tooltip
               v-else-if="record.state === 'unknown'"

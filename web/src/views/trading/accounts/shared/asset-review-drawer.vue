@@ -159,6 +159,7 @@
 </template>
 
 <script setup lang="ts">
+import { marketColors } from "@/utils/market-colors";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { TooltipShowRule, TooltipShowType, dispose as disposeChartInstance, init as initChart, type Chart } from "klinecharts";
 import {
@@ -260,6 +261,7 @@ async function renderChart() {
   const host = chartHost.value;
   if (seq !== renderSeq || !host || !props.visible) return;
 
+  const colors = marketColors();
   chart = initChart(host, {
     locale: "zh-CN",
     timezone: displayZone.value,
@@ -270,14 +272,14 @@ async function renderChart() {
       },
       candle: {
         bar: {
-          upColor: "#00b42a",
-          downColor: "#f53f3f",
+          upColor: colors.up,
+          downColor: colors.down,
           noChangeColor: "#9ba8b7",
-          upBorderColor: "#00b42a",
-          downBorderColor: "#f53f3f",
+          upBorderColor: colors.up,
+          downBorderColor: colors.down,
           noChangeBorderColor: "#9ba8b7",
-          upWickColor: "#00b42a",
-          downWickColor: "#f53f3f",
+          upWickColor: colors.up,
+          downWickColor: colors.down,
           noChangeWickColor: "#9ba8b7"
         },
         tooltip: {
@@ -406,11 +408,11 @@ onBeforeUnmount(() => {
 }
 
 .badge--buy {
-  background: #00b42a;
+  background: rgb(var(--moox-up));
 }
 
 .badge--sell {
-  background: #f53f3f;
+  background: rgb(var(--moox-down));
 }
 
 .dash {

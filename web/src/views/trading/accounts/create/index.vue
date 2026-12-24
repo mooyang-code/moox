@@ -170,7 +170,7 @@
             }}</a-option>
           </a-select>
           <template v-if="!joinable.length" #extra
-            ><span class="tx-neg">没有可以加入的组合：需要同环境、同结算资产，并且已暂停自动执行</span></template
+            ><span class="tx-bad">没有可以加入的组合：需要同环境、同结算资产，并且已暂停自动执行</span></template
           >
         </a-form-item>
         <a-form-item

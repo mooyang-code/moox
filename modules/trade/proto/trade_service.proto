@@ -173,6 +173,8 @@ message LogicalAccount {
   // 只读：组合是否处于风控限制开仓（有未解除、动作不是只告警的触发记录），以及一句话原因。
   bool risk_restricted = 39;
   string risk_restricted_reason = 40;
+  // 只读：限制里是否包含全部组合风控（同一空间、同一环境合计）的触发记录；这类记录不在本组合的触发记录里，要到风控管理页解除。
+  bool risk_total_restricted = 41;
 }
 
 // 组合账户的下单设置，数值用字符串；写入时的校验见 domain/ordersettings。

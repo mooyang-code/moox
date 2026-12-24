@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Replay, StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
+import type { Replay, StrategyInstance } from "@/api/strategy/types";
 import { activeReplays, pendingItems, sortInstancesByPriority, stateOf, type AttentionInput } from "./attention-model";
 
 const NOW = Date.parse("2026-10-10T12:00:00Z");
@@ -22,17 +22,12 @@ function instance(id: string, overrides: Partial<StrategyInstance> = {}): Strate
     ...overrides
   };
 }
-function snapshot(validUntil: string, weights: Record<string, string> = { "BTC-USDT": "0.5" }): StrategyTargetSnapshot {
-  return {
-    targets: Object.entries(weights).map(([instrument_id, target_weight]) => ({ instrument_id, target_weight, market: "" })),
-    session_id: "sess",
-    bar_end_time: "1791630000000",
-    valid_until: validUntil,
-    result_id: "r"
-  };
+/** 带当前目标的实例：validUntil 是目标有效期。 */
+function targeted(id: string, validUntil: string, overrides: Partial<StrategyInstance> = {}): StrategyInstance {
+  return instance(id, { target_valid_until: String(Date.parse(validUntil)), target_count: 1, ...overrides });
 }
 function input(overrides: Partial<AttentionInput> = {}): AttentionInput {
-  return { instances: [], targets: {}, nowMs: NOW, ...overrides };
+  return { instances: [], nowMs: NOW, ...overrides };
 }
 
 describe("策略的待处理与进行中的回放", () => {
@@ -46,28 +41,23 @@ describe("策略的待处理与进行中的回放", () => {
     expect(ordered.map(item => item.instance_id)).toEqual(["deg", "ok-new", "ok-old", "off"]);
   });
 
-  it("derives the target state, treating unread enabled instances as unknown", () => {
-    const targets = { a: snapshot("2026-10-10T13:00:00Z"), b: snapshot("2026-10-10T11:30:00Z") };
-    expect(stateOf(instance("a"), targets, NOW)).toBe("valid");
-    expect(stateOf(instance("b"), targets, NOW)).toBe("expired");
-    expect(stateOf(instance("c"), targets, NOW)).toBe("unknown");
-    expect(stateOf(instance("d", { enabled: false }), targets, NOW)).toBe("inactive");
+  it("按实例自带的当前目标判断状态，不用逐个读目标", () => {
+    expect(stateOf(targeted("a", "2026-10-10T13:00:00Z"), NOW)).toBe("valid");
+    expect(stateOf(targeted("z", "2026-10-10T13:00:00Z", { target_count: 0 }), NOW)).toBe("zero");
+    expect(stateOf(targeted("b", "2026-10-10T11:30:00Z"), NOW)).toBe("expired");
+    expect(stateOf(instance("c", { target_valid_until: "0" }), NOW)).toBe("empty");
+    expect(stateOf(targeted("d", "2026-10-10T13:00:00Z", { enabled: false }), NOW)).toBe("inactive");
   });
 
   it("lists one pending item per instance by severity and links to instance detail", () => {
     const items = pendingItems(
       input({
         instances: [
-          instance("deg", { health: "degraded" }),
-          instance("exp"),
+          targeted("deg", "2026-10-10T11:00:00Z", { health: "degraded" }),
+          targeted("exp", "2026-10-10T11:00:00Z"),
           instance("off", { enabled: false }),
-          instance("fine")
-        ],
-        targets: {
-          exp: snapshot("2026-10-10T11:00:00Z"),
-          fine: snapshot("2026-10-10T13:00:00Z"),
-          deg: snapshot("2026-10-10T11:00:00Z")
-        }
+          targeted("fine", "2026-10-10T13:00:00Z")
+        ]
       })
     );
     expect(items.map(item => [item.instanceId, item.kind, item.target])).toEqual([
@@ -80,8 +70,10 @@ describe("策略的待处理与进行中的回放", () => {
   it("绑定的组合账户已暂停时列为待处理，链接到组合账户", () => {
     const items = pendingItems(
       input({
-        instances: [instance("p", { logical_account_id: "acc1" }), instance("q", { logical_account_id: "acc2" })],
-        targets: { p: snapshot("2026-10-10T13:00:00Z"), q: snapshot("2026-10-10T13:00:00Z") },
+        instances: [
+          targeted("p", "2026-10-10T13:00:00Z", { logical_account_id: "acc1" }),
+          targeted("q", "2026-10-10T13:00:00Z", { logical_account_id: "acc2" })
+        ],
         pausedAccounts: new Set(["acc1"])
       })
     );

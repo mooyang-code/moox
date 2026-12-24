@@ -248,6 +248,11 @@ func summaryOf(taskID string, run trackedRun, now time.Time) domain.TaskRunSumma
 		lagErrors.report(taskID, err)
 		return domain.TaskRunSummary{TaskID: taskID, LastStatus: run.status}
 	}
+	closeTime, err := run.axis.CloseOf(run.periodTime)
+	if err != nil {
+		lagErrors.report(taskID, err)
+		closeTime = time.Time{}
+	}
 	lag, err := lagSeconds(run.axis, run.periodTime, now)
 	if err != nil {
 		// 算不出交易 K 线根数（例如当前时刻超出交易日历的覆盖范围）：不能显示成“已追平”，记错误日志，
@@ -256,7 +261,7 @@ func summaryOf(taskID string, run trackedRun, now time.Time) domain.TaskRunSumma
 		lag = max(0, int64(now.Sub(lastPeriod)/time.Second))
 	}
 	return domain.TaskRunSummary{
-		TaskID: taskID, LastPeriodTime: lastPeriod.Unix(), CompletedAt: run.completedAt, LastStatus: run.status, LagSeconds: lag,
+		TaskID: taskID, LastPeriodTime: lastPeriod.Unix(), LastPeriodClose: closeTime, CompletedAt: run.completedAt, LastStatus: run.status, LagSeconds: lag,
 		Factors: run.factors, FailedSubjects: run.failedSubjects, WarmingSubjects: int32(run.warming),
 	}
 }

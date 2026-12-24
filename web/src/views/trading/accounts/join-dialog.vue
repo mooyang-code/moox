@@ -18,7 +18,7 @@
             }}</a-option>
           </a-select>
           <template v-if="!options.length" #extra
-            ><span class="tx-neg">没有可以加入的组合，先新建一个或暂停运行中的组合</span></template
+            ><span class="tx-bad">没有可以加入的组合，先新建一个或暂停运行中的组合</span></template
           >
         </a-form-item>
         <a-form-item label="优先级" extra="数字越小越先使用">

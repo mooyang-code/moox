@@ -225,7 +225,7 @@ const rows = computed(() =>
     remove: deleteState(info),
     lastPeriod:
       info.last_run && hasInt64(info.last_run.last_period_time)
-        ? formatPeriod(info.last_run.last_period_time, displayZone.value)
+        ? formatPeriod(info.last_run.last_period_time, info.factor_task.frequency, displayZone.value)
         : "-",
     lag: barLagText(info.factor_task.frequency, info.last_run)
   }))

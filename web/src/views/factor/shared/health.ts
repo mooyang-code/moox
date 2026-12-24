@@ -1,4 +1,4 @@
-import { formatInstant } from "@/utils/time-zone";
+import { formatBarKey } from "@/utils/bar-time";
 import type { FactorTask, TaskRunSummary } from "@/api/factor/types";
 import { taskStatusTag } from "./status";
 import { durationText } from "@/utils/duration";
@@ -59,8 +59,8 @@ export function taskHealth(set: Pick<FactorTask, "status" | "frequency">, lastRu
   return { key: "ok", label: "正常", color: "green" };
 }
 
-/** 因子周期（Unix 秒）按空间时区带后缀显示。 */
-export function formatPeriod(raw: number | string | undefined, zone: string) {
+/** 因子周期（K 线行键，Unix 秒）：日线及以上只写交易日期，其余按空间时区带后缀显示。 */
+export function formatPeriod(raw: number | string | undefined, freq: string, zone: string) {
   const unixSeconds = Number(raw);
-  return unixSeconds ? formatInstant(unixSeconds * 1000, zone) : "-";
+  return unixSeconds ? formatBarKey(unixSeconds * 1000, freq, zone) : "-";
 }

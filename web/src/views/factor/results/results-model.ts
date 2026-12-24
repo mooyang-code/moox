@@ -11,7 +11,7 @@ export function resolveActiveTaskId(sets: FactorTaskInfo[], preferred: string) {
   return sets.find(item => item.factor_task.task_id === preferred)?.factor_task.task_id ?? sets[0]?.factor_task.task_id ?? "";
 }
 
-export function resultSummary(info: Pick<FactorTaskInfo, "last_run">, zone: string) {
+export function resultSummary(info: Partial<Pick<FactorTaskInfo, "last_run" | "factor_task">>, zone: string) {
   const states = info.last_run?.factors || [];
   const period = info.last_run?.last_period_time;
   return {
@@ -20,6 +20,6 @@ export function resultSummary(info: Pick<FactorTaskInfo, "last_run">, zone: stri
     degraded: states.filter(state => state.status === "degraded").length,
     skipped: states.filter(state => state.status === "skipped").length,
     hasPeriod: hasInt64(period),
-    lastPeriod: formatPeriod(period, zone)
+    lastPeriod: formatPeriod(period, info.factor_task?.frequency ?? "", zone)
   };
 }

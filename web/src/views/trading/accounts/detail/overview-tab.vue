@@ -22,7 +22,9 @@
         <p v-if="logical.control_mode !== ControlMode.STRATEGY" class="placeholder">
           自主下单的组合没有策略目标，只按手工订单交易。
         </p>
-        <p v-else-if="!target" class="placeholder">策略还没有给这个组合下过目标。</p>
+        <p v-else-if="!target" class="placeholder">
+          {{ targetFailed ? "目标读取失败，稍后自动重试。" : "策略还没有给这个组合下过目标。" }}
+        </p>
         <a-descriptions v-else :column="1" size="small" :label-style="{ width: '96px' }">
           <a-descriptions-item label="状态">
             <StatusMark :tone="targetTone">{{ targetStateLabels[target.status.toUpperCase()] || "未知" }}</StatusMark>
@@ -107,8 +109,19 @@ import { isCryptoSpace } from "../exposure-model";
 const displayZone = useDisplayZone();
 const spaceStore = useSpaceStore();
 const context = inject(detailContextKey)!;
-const { logical, target, targetExpired, snapshot, coinRows, accounts, dataVersion, flattenRunning, syncAccounts, openFlatten } =
-  context;
+const {
+  logical,
+  target,
+  targetFailed,
+  targetExpired,
+  snapshot,
+  coinRows,
+  accounts,
+  dataVersion,
+  flattenRunning,
+  syncAccounts,
+  openFlatten
+} = context;
 const cryptoMode = computed(() => isCryptoSpace(spaceStore.selectedSpaceId));
 const route = useRoute();
 const router = useRouter();

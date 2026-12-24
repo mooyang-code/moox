@@ -218,6 +218,25 @@ func TestRunTrackerLagCountsTradingBars(t *testing.T) {
 	}
 }
 
+// 收盘时刻按交易日历给：日线是当天收盘，不是行键（交易日期的 UTC 零点）+ 24 小时；加密货币是起点 + 周期。
+func TestRunTrackerReportsCloseOfLastPeriod(t *testing.T) {
+	for _, c := range []struct{ space, freq, key, close string }{
+		{"stockcn", "1d", "2026-11-12T00:00:00Z", "2026-11-12T07:00:00Z"},
+		{"stockcn", "5m", "2026-11-12T06:55:00Z", "2026-11-12T07:00:00Z"},
+		{"stockus", "1d", "2026-11-12T00:00:00Z", "2026-11-12T21:00:00Z"},
+		{"crypto", "1h", "2026-11-12T03:00:00Z", "2026-11-12T04:00:00Z"},
+	} {
+		axis, err := periodclock.AxisFor(c.space, c.freq)
+		require.NoError(t, err)
+		key, err := time.Parse(time.RFC3339, c.key)
+		require.NoError(t, err)
+		period, err := axis.ToAxis(key)
+		require.NoError(t, err)
+		summary := summaryOf("ftask", trackedRun{periodTime: period, axis: axis}, key.Add(48*time.Hour))
+		require.Equal(t, c.close, summary.LastPeriodClose.UTC().Format(time.RFC3339), "%s %s", c.space, c.freq)
+	}
+}
+
 // 当前时刻超出交易日历的覆盖范围时算不出交易 K 线根数：不能显示成“已追平”，按真实时间流逝估算滞后。
 func TestRunTrackerLagOutsideCalendarIsNotCaughtUp(t *testing.T) {
 	axis, err := periodclock.AxisFor("stockcn", "5m")

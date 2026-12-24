@@ -36,7 +36,7 @@ const path = computed(() => points.value.map((v, i) => `${i ? "L" : "M"}${x(i).t
 const lastX = computed(() => x(points.value.length - 1));
 const lastY = computed(() => y(points.value[points.value.length - 1]));
 const color = computed(() =>
-  points.value[points.value.length - 1] >= points.value[0] ? "rgb(var(--green-6))" : "rgb(var(--red-6))"
+  points.value[points.value.length - 1] >= points.value[0] ? "rgb(var(--moox-up))" : "rgb(var(--moox-down))"
 );
 </script>
 

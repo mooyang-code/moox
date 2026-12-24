@@ -11,11 +11,11 @@
       </a-button>
     </a-tooltip>
     <!-- 全屏 -->
-    <a-tooltip v-if="!isMobile" :content="fullScreen ? '全屏' : '退出全屏'">
+    <a-tooltip v-if="!isMobile" :content="fullScreen ? '退出全屏' : '全屏'">
       <a-button size="mini" type="text" class="icon_btn" id="system-fullscreen" @click="onFullScreen">
         <template #icon>
-          <icon-fullscreen :size="18" v-if="fullScreen" />
-          <icon-fullscreen-exit :size="18" v-else />
+          <icon-fullscreen-exit :size="18" v-if="fullScreen" />
+          <icon-fullscreen :size="18" v-else />
         </template>
       </a-button>
     </a-tooltip>
@@ -65,18 +65,15 @@ const { darkMode } = storeToRefs(themeStore);
 const avatarText = computed(() => (account.value.user.userName || "").trim().charAt(0).toUpperCase());
 
 // 全屏
-const fullScreen = ref(true);
+const fullScreen = ref(Boolean(document.fullscreenElement));
 const onFullScreen = () => {
-  if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen();
-    fullScreen.value = false;
-  } else {
-    if (document.exitFullscreen) {
-      document.exitFullscreen();
-      fullScreen.value = true;
-    }
-  }
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.documentElement.requestFullscreen();
 };
+// 按 Esc 退出全屏不经过按钮，图标跟着浏览器的事件走
+const syncFullScreen = () => (fullScreen.value = Boolean(document.fullscreenElement));
+onMounted(() => document.addEventListener("fullscreenchange", syncFullScreen));
+onBeforeUnmount(() => document.removeEventListener("fullscreenchange", syncFullScreen));
 
 // 黑暗模式
 const onNightMode = () => {

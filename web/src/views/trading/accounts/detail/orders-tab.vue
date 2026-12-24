@@ -31,7 +31,7 @@
       </div>
       <div>
         <dt>被拒</dt>
-        <dd :class="rejectedCount ? 'tx-neg' : ''">
+        <dd :class="rejectedCount ? 'tx-bad' : ''">
           {{ rejectedCount ?? "—"
           }}<small v-if="rejectedCount && state !== 'REJECTED'"><a-link @click="onlyRejected">只看被拒</a-link></small>
         </dd>

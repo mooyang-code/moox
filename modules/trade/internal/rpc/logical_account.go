@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	gonanoid "github.com/matoous/go-nanoid/v2"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
@@ -431,6 +432,7 @@ func (h *LogicalAccountServer) logicalAccount(
 func applyRiskRestriction(pb *tradepb.LogicalAccount, events []store.RiskEventRecord, totals []store.RiskTotalEventRecord) {
 	if reason := riskapp.RestrictionReason(events, totals); pb != nil && reason != "" {
 		pb.RiskRestricted, pb.RiskRestrictedReason = true, reason
+		pb.RiskTotalRestricted = slices.ContainsFunc(totals, store.RiskTotalEventRecord.Restricting)
 	}
 }
 

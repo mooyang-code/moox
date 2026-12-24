@@ -209,6 +209,9 @@ func (s *Service) GetStrategyInstance(ctx context.Context, req *strategypb.GetSt
 		return &strategypb.GetStrategyInstanceRsp{RetInfo: invalid(errors.New("实例不在当前空间"))}, nil
 	}
 	item := s.instanceProto(instance)
+	if err := s.fillLatest(ctx, instance, item); err != nil {
+		return &strategypb.GetStrategyInstanceRsp{RetInfo: failure(err)}, nil
+	}
 	s.markMissingTasks(ctx, []store.Instance{instance}, []*strategypb.StrategyInstance{item}, true)
 	return &strategypb.GetStrategyInstanceRsp{RetInfo: success(), Instance: item}, nil
 }
@@ -242,10 +245,32 @@ func (s *Service) ListStrategyInstances(ctx context.Context, req *strategypb.Lis
 	items := make([]*strategypb.StrategyInstance, 0, end-start)
 	for _, value := range values[start:end] {
 		item := s.instanceProto(value)
+		if err := s.fillLatest(ctx, value, item); err != nil {
+			return &strategypb.ListStrategyInstancesRsp{RetInfo: failure(err)}, nil
+		}
 		items = append(items, item)
 	}
 	s.markMissingTasks(ctx, values[start:end], items, false)
 	return &strategypb.ListStrategyInstancesRsp{RetInfo: success(), Instances: items, PageResult: pageResult(page, size, int64(len(values)))}, nil
+}
+
+// fillLatest 填已启用实例当前会话的最近一期与当前目标；停用的实例没有当前会话，留空。
+func (s *Service) fillLatest(ctx context.Context, instance store.Instance, item *strategypb.StrategyInstance) error {
+	if instance.SessionID == nil {
+		return nil
+	}
+	last, target, err := s.Store.LatestResults(ctx, instance.InstanceID, *instance.SessionID)
+	if err != nil {
+		return err
+	}
+	if last != nil {
+		item.LastBarEndTime, item.LastStatus, item.LastSkipReason = millis(last.BarEndTime), last.Status, last.SkipReason
+	}
+	if target != nil {
+		item.TargetBarEndTime, item.TargetValidUntil = millis(target.BarEndTime), millis(target.ValidUntil)
+		item.TargetCount = int32(len(targetProtos(target.TargetsJSON)))
+	}
+	return nil
 }
 
 func (s *Service) SetStrategyInstanceEnabled(ctx context.Context, req *strategypb.SetStrategyInstanceEnabledReq) (*strategypb.SetStrategyInstanceEnabledRsp, error) {

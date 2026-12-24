@@ -32,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import { marketColors } from "@/utils/market-colors";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type VChart from "@visactor/vchart";
 import type { ReplayBar } from "@/api/strategy/types";
@@ -220,8 +221,8 @@ function buildDrawdownSpec() {
     data: [{ id: "drawdown", values: points }],
     xField: "time",
     yField: "drawdown",
-    area: { style: { fill: "rgba(245, 63, 63, 0.24)" } },
-    line: { style: { lineWidth: 1.5, stroke: "#f53f3f" } },
+    area: { style: { fill: marketColors().down, fillOpacity: 0.24 } },
+    line: { style: { lineWidth: 1.5, stroke: marketColors().down } },
     point: { visible: false },
     axes: [
       {
@@ -307,7 +308,7 @@ function buildReturnsSpec() {
     yField: "count",
     bar: {
       style: {
-        fill: (datum: any) => (datum?.positive ? "#00b42a" : "#f53f3f"),
+        fill: (datum: any) => (datum?.positive ? marketColors().up : marketColors().down),
         fillOpacity: 0.78
       }
     },

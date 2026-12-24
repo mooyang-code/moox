@@ -11,6 +11,7 @@ import {
   freshnessRows,
   hostRows,
   kpiCards,
+  type KpiCard,
   scopeOverviewToSpace,
   strategyRows,
   systemStage
@@ -47,6 +48,15 @@ function instance(id: string, overrides: Partial<StrategyInstance> = {}): Strate
     ...overrides
   };
 }
+/** 带当前目标的实例：一分钟后过期，count 个标的，两分钟前处理完最近一期。 */
+function targeted(id: string, count: number): StrategyInstance {
+  return instance(id, {
+    target_valid_until: String(NOW + 60_000),
+    target_count: count,
+    last_bar_end_time: String(NOW - 120_000)
+  });
+}
+const equity: KpiCard = { key: "equity", label: "组合权益", icon: "", tone: "idle", value: "—", unit: "", note: "", target: "" };
 function snapshot(validUntil: string, weights: Record<string, string>): StrategyTargetSnapshot {
   return {
     targets: Object.entries(weights).map(([instrument_id, target_weight]) => ({ instrument_id, target_weight, market: "" })),
@@ -160,7 +170,7 @@ describe("home data rows", () => {
   it("shows what each strategy wants to hold, largest weights first", () => {
     const later = String(NOW + 60_000);
     const rows = strategyRows(
-      [instance("a"), instance("off", { enabled: false, session_id: "" })],
+      [targeted("a", 3), instance("off", { enabled: false, session_id: "" })],
       { a: snapshot(later, { "ETH-USDT": "0.1", "BTC-USDT": "0.2", "SOL-USDT": "-0.15" }) },
       NOW
     );
@@ -194,8 +204,7 @@ describe("home data rows", () => {
         { id: "a2", severity: "critical", title: "存储机失联" }
       ],
       strategy: {
-        instances: [instance("deg", { health: "degraded" })],
-        targets: {}
+        instances: [instance("deg", { health: "degraded" })]
       },
       nowMs: NOW,
       alertTarget: () => "/ops/monitor"
@@ -259,7 +268,7 @@ describe("home tiles", () => {
   const later = String(NOW + 60_000);
 
   it("draws weight bars relative to the largest bar, cash included", () => {
-    const [row] = strategyRows([instance("a")], { a: snapshot(later, { "BTC-USDT": "0.2", "ETH-USDT": "0.1" }) }, NOW);
+    const [row] = strategyRows([targeted("a", 2)], { a: snapshot(later, { "BTC-USDT": "0.2", "ETH-USDT": "0.1" }) }, NOW);
     expect(row.gross).toBeCloseTo(0.3);
     expect(row.cash).toEqual({ text: "70.0%", ratio: 1 });
     expect(row.holdings.map(item => item.ratio)).toEqual([0.2 / 0.7, 0.1 / 0.7]);
@@ -268,7 +277,7 @@ describe("home tiles", () => {
 
   it("folds holdings beyond the tile limit into a count", () => {
     const weights = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`T${i}`, String(0.1 - i * 0.001)]));
-    const [row] = strategyRows([instance("a")], { a: snapshot(later, weights) }, NOW);
+    const [row] = strategyRows([targeted("a", 7)], { a: snapshot(later, weights) }, NOW);
     expect(row.holdings).toHaveLength(4);
     expect(row.more).toBe(3);
     expect(row.holdingCount).toBe(7);
@@ -281,7 +290,7 @@ describe("home tiles", () => {
 
   it("builds four stable KPI cards", () => {
     const strategies = strategyRows(
-      [instance("a"), instance("off", { enabled: false })],
+      [targeted("a", 2), instance("off", { enabled: false })],
       { a: snapshot(later, { "BTC-USDT": "0.2", "ETH-USDT": "0.2" }) },
       NOW
     );
@@ -316,23 +325,24 @@ describe("home tiles", () => {
     const cards = kpiCards({
       strategies,
       strategyLoaded: true,
+      equity,
       factors: [],
       factorLoaded: true,
       freshness,
-      alertCount: 0,
+      alerts: [],
       monitorError: "",
       nowMs: NOW,
       zone: "UTC"
     });
     expect(cards.map(card => [card.key, card.value, card.unit, card.note, card.tone])).toEqual([
       ["strategy", "1", " / 1 有效", "2 个标的 · 40% 仓位", "ok"],
-      ["factor", "0", " 个任务", "0 个因子 · 收盘 —", "idle"],
-      ["freshness", "1", " / 2 正常", "1 条需关注 · 收盘 09:46:00 UTC", "warn"],
+      ["equity", "—", "", "", "idle"],
+      ["data", "1", " / 2 正常", "1 条链路需关注 · 收盘 09:46:00 UTC", "warn"],
       ["alerts", "0", "", "组件、数据与主机", "idle"]
     ]);
   });
 
-  it("writes the close time on the factor and freshness cards and keeps the abnormal count", () => {
+  it("数据卡写收盘时间，异常的链路和计算任务一起数", () => {
     const set = (id: string, openedSecondsAgo: number, status = "ok") => ({
       factor_task: {
         task_id: id,
@@ -346,6 +356,7 @@ describe("home tiles", () => {
       last_run: {
         task_id: id,
         last_period_time: String(Math.floor((NOW - openedSecondsAgo * 1000) / 1000)),
+        last_period_close: String(NOW - openedSecondsAgo * 1000 + 60_000),
         last_status: status,
         lag_seconds: String(engineLag("1m", openedSecondsAgo))
       }
@@ -354,13 +365,14 @@ describe("home tiles", () => {
       kpiCards({
         strategies: [],
         strategyLoaded: true,
+        equity,
         factors: factorRows(sets as FactorTaskInfo[], "crypto", NOW, "UTC"),
         factorLoaded: true,
         freshness: freshnessRows(
           { generated_at: new Date(NOW).toISOString(), pipeline: [{ name: "存储", datasets }] } as never,
           NOW
         ),
-        alertCount: 0,
+        alerts: [],
         monitorError: "",
         nowMs: NOW,
         zone: "UTC"
@@ -379,8 +391,7 @@ describe("home tiles", () => {
         }
       ]
     );
-    expect(healthy[1]).toMatchObject({ note: "2 个因子 · 收盘 09:59:00 UTC", tone: "ok" });
-    expect(healthy[2]).toMatchObject({ note: "收盘 09:59:00 UTC", tone: "ok" });
+    expect(healthy[2]).toMatchObject({ note: "1 个计算任务 · 收盘 09:59:00 UTC", tone: "ok" });
     const bad = cardsOf(
       [set("a", 120), set("b", 1860, "failed")],
       [
@@ -405,20 +416,60 @@ describe("home tiles", () => {
       ]
     );
     // 异常的任务 / 数据集排在前面：卡片上的时间就是它们自己的收盘时间，不会被正常的覆盖。
-    expect(bad[1]).toMatchObject({ note: "1 个异常 · 收盘 09:30:00 UTC", tone: "warn" });
-    expect(bad[2]).toMatchObject({ note: "1 条需关注 · 收盘 08:01:00 UTC", tone: "warn" });
-    expect(bad[1].hint).toContain("收盘时间");
+    expect(bad[2]).toMatchObject({ note: "1 条链路、1 个计算任务需关注 · 收盘 08:01:00 UTC", tone: "warn" });
     expect(bad[2].hint).toContain("收盘时间");
+  });
+
+  it("告警卡按最高级别取色：只有警告时是橙色", () => {
+    const tone = (...severities: string[]) =>
+      kpiCards({
+        strategies: [],
+        strategyLoaded: true,
+        equity,
+        factors: [],
+        factorLoaded: true,
+        freshness: [],
+        alerts: severities.map((severity, index) => ({ id: `a${index}`, severity })),
+        monitorError: "",
+        nowMs: NOW,
+        zone: "UTC"
+      })[3].tone;
+    expect([tone(), tone("warning"), tone("warning", "critical")]).toEqual(["idle", "warn", "bad"]);
+  });
+
+  it("日线任务的最近周期只写交易日期，收盘时刻用引擎给的，不拿行键加 24 小时", () => {
+    const close = Date.parse("2026-10-12T07:00:00Z");
+    const [row] = factorRows(
+      [
+        {
+          factor_task: { task_id: "d", space_id: "stockcn", name: "A 股日线", frequency: "1d", status: "enabled" },
+          members: [],
+          last_run: {
+            task_id: "d",
+            last_period_time: String(Date.parse("2026-10-12T00:00:00Z") / 1000),
+            last_period_close: String(close),
+            last_status: "complete",
+            lag_seconds: "0"
+          }
+        }
+      ] as unknown as FactorTaskInfo[],
+      "stockcn",
+      NOW,
+      "America/New_York"
+    );
+    expect(row.lastPeriod).toBe("10-12");
+    expect(row.periodEndMs).toBe(close);
   });
 
   it("keeps the KPI cards honest when monitoring is down", () => {
     const cards = kpiCards({
       strategies: [],
       strategyLoaded: false,
+      equity,
       factors: [],
       factorLoaded: false,
       freshness: [],
-      alertCount: undefined,
+      alerts: undefined,
       monitorError: "boom",
       nowMs: NOW,
       zone: "UTC"
@@ -608,7 +659,7 @@ describe("首页的空间范围", () => {
 
   it("别的空间的告警在标题前写空间名，当前空间的不加", () => {
     const base = {
-      strategy: { instances: [], targets: {} },
+      strategy: { instances: [] },
       nowMs: NOW,
       alertTarget: () => "",
       spaceLabel: (id: string) => (id === "crypto" ? "" : "A股市场")
@@ -675,6 +726,7 @@ describe("带偏移频率的展示与滞后判断", () => {
         members: [],
         last_run: {
           task_id: "ft_offset",
+          last_period_close: String((openSec + 3600) * 1000),
           last_period_time: String(openSec),
           last_status: "complete",
           lag_seconds: "7200"

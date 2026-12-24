@@ -27,6 +27,8 @@ export interface DetailContext {
   accounts: ComputedRef<Map<string, TradingAccount>>;
   env: ComputedRef<Environment>;
   target: Ref<LogicalAccountTarget | null>;
+  /** 最近一次读目标失败；target 仍是上一次读到的，没读到过为 null */
+  targetFailed: Ref<boolean>;
   targetExpired: ComputedRef<boolean>;
   snapshot: Ref<PositionSnapshot>;
   coinRows: ComputedRef<CoinRow[]>;

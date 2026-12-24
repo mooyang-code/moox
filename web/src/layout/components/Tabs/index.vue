@@ -54,6 +54,7 @@ import { useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import { useRoutesConfigStore } from "@/store/modules/route-config";
 import { useSpaceStore } from "@/store/modules/space";
+import { confirmDiscardUnsaved } from "@/hooks/useUnsavedGuard";
 import { useRoutingMethod } from "@/hooks/useRoutingMethod";
 import { useThemeConfig } from "@/store/modules/theme-config";
 const router = useRouter();
@@ -102,6 +103,8 @@ const onDelete = (key: string) => {
 // 刷新当前页
 const rotateOpen = ref(false);
 const refresh = () => {
+  // 刷新会卸载重建当前页，页面里没保存的内容会丢
+  if (!confirmDiscardUnsaved()) return;
   rotateOpen.value = true;
   setTimeout(() => {
     rotateOpen.value = false;

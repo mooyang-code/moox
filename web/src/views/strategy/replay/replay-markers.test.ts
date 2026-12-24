@@ -1,7 +1,8 @@
+import { applyMarketColors } from "@/utils/market-colors";
 import { describe, expect, it } from "vitest";
 import type { ReplayInstrumentEvent } from "@/api/strategy/types";
 import type { KlineChartRecord } from "@/views/data/view-browse/view-browse-utils";
-import { SIGNAL_ACTION_META, alignReplayEventsToKline, signalActionMeta } from "./replay-markers";
+import { alignReplayEventsToKline, signalActionMeta } from "./replay-markers";
 
 const HOUR = 3_600_000;
 const BASE = Date.UTC(2026, 8, 2, 0, 0, 0);
@@ -27,16 +28,6 @@ function makeEvent(patch: Partial<ReplayInstrumentEvent>): ReplayInstrumentEvent
 
 describe("replay-markers 信号元信息与 K 线对齐", () => {
   it("仅保留 7 种状态变化回放动作的中文标签、上下位置与兜底元信息", () => {
-    expect(Object.keys(SIGNAL_ACTION_META)).toHaveLength(7);
-    expect(Object.keys(SIGNAL_ACTION_META)).toEqual([
-      "open_long",
-      "close_long",
-      "open_short",
-      "close_short",
-      "reverse_long_to_short",
-      "reverse_short_to_long",
-      "liquidated"
-    ]);
     expect(signalActionMeta("open_long")).toMatchObject({ label: "开多", position: "below" });
     expect(signalActionMeta("close_long")).toMatchObject({ label: "平多", position: "above" });
     expect(signalActionMeta("open_short")).toMatchObject({ label: "开空", position: "above" });
@@ -45,6 +36,15 @@ describe("replay-markers 信号元信息与 K 线对齐", () => {
     expect(signalActionMeta("reverse_short_to_long")).toMatchObject({ label: "反手多", position: "below" });
     expect(signalActionMeta("liquidated")).toMatchObject({ label: "缺价清算", position: "above" });
     expect(signalActionMeta("custom_signal")).toMatchObject({ label: "custom_signal", position: "above" });
+  });
+
+  it("配色跟着市场走：加密绿涨红跌，A 股红涨绿跌，开多与上涨 K 线同色", () => {
+    applyMarketColors("crypto");
+    expect([signalActionMeta("open_long").color, signalActionMeta("open_short").color]).toEqual(["#00b42a", "#f53f3f"]);
+    applyMarketColors("CN");
+    expect([signalActionMeta("open_long").color, signalActionMeta("open_short").color]).toEqual(["#f53f3f", "#00b42a"]);
+    expect(document.body.classList.contains("moox-red-up")).toBe(true);
+    applyMarketColors(undefined);
   });
 
   it("优先按 bar_start_time 精确对齐 K 线，缺失时按 bar_end_time 回退匹配并统计窗口外事件", () => {

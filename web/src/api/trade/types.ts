@@ -176,6 +176,8 @@ export interface LogicalAccount {
   /** 只读：风控是否限制开仓（有未解除、动作不是只告警的触发记录）与原因 */
   risk_restricted?: boolean;
   risk_restricted_reason?: string;
+  /** 限制里包含全部组合风控的触发记录：不在本组合的触发记录里，要到风控管理页解除。 */
+  risk_total_restricted?: boolean;
   /** 只读：当前生效的下单设置和资金设置（没写的项已填上默认值），父组件取到后传给设置表单 */
   order_settings?: OrderSettings;
   fund_settings?: FundSettings;

@@ -20,7 +20,7 @@
           </a-option>
         </a-select>
         <template v-if="!candidates.length" #extra
-          ><span class="tx-neg">没有能加入这个组合的执行账户，</span
+          ><span class="tx-bad">没有能加入这个组合的执行账户，</span
           ><a-link @click="openExecutionList">{{
             env === "paper" ? "去执行账户页签新建一个" : "去执行账户页签新建或启用一个"
           }}</a-link></template
