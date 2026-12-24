@@ -1,4 +1,4 @@
-.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-gofmt check-web-format check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
+.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-gofmt check-error-language check-go-static check-go-race check-web-format check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
 
 build:
 	./scripts/build/build.sh
@@ -62,6 +62,18 @@ test-build-factor:
 check-gofmt:
 	./scripts/check/check-gofmt.sh
 
+# 接口层与命令行的报错必须是中文。
+check-error-language:
+	./scripts/check/check-error-language.sh
+
+# staticcheck 与 deadcode；工具版本固定在脚本里，第一次运行要联网下载。
+check-go-static:
+	./scripts/check/check-go-static.sh
+
+# 竞态检测，慢，不进 verify；由 .github/workflows/race.yml 每天跑一次。
+check-go-race:
+	./scripts/check/check-go-race.sh
+
 check-web-format:
 	pnpm --dir web run lint:prettier:check
 
@@ -119,21 +131,23 @@ PROTO_CHECK := $(if $(SKIP_PROTO_CHECK),,proto-check)
 # 新增检查时放进某一组，verify 与各组自动保持一致。组之间互不依赖：需要前端依赖的检查都放在 web 组，由 test-web 先安装。
 VERIFY_PR_UNITS := check-go-module-graph $(PROTO_CHECK) test-greenfield-contract
 VERIFY_PR_CONTRACTS := test-event-contracts test-build-linux-local-contract test-build-version-contract test-check-build-env test-build-factor test-release-bundle-manifest test-e2e-gates
-VERIFY_CORE_CHECKS := check-gofmt check-boundaries check-proto-time-fields test-trpc-plugin-config test-go-workspace-shard-contract test-docs-architecture test-moox-ca test-skill-contracts
+VERIFY_CORE_CHECKS := check-gofmt check-error-language check-boundaries check-proto-time-fields test-trpc-plugin-config test-go-workspace-shard-contract test-docs-architecture test-moox-ca test-skill-contracts
 VERIFY_STORAGE_CHECKS := test-storage-boundary
+VERIFY_STATIC_CHECKS := check-go-static
 
 verify-pr: $(VERIFY_PR_UNITS) $(VERIFY_PR_CONTRACTS) test
 
-.PHONY: verify-ci-core verify-ci-contracts verify-ci-storage verify-ci-web
+.PHONY: verify-ci-core verify-ci-contracts verify-ci-storage verify-ci-static verify-ci-web
 verify-ci-core: $(VERIFY_PR_UNITS) $(VERIFY_CORE_CHECKS)
 verify-ci-contracts: $(VERIFY_PR_CONTRACTS)
 verify-ci-storage: $(VERIFY_STORAGE_CHECKS)
+verify-ci-static: $(VERIFY_STATIC_CHECKS)
 verify-ci-web: test-web check-web-format check-lint
 	CI=true pnpm install --frozen-lockfile
 	pnpm docs:build
 
 # Go 工作区测试不属于任何一组：CI 里按 MOOX_GO_SHARD 切成几片并行跑，完整的 make verify 通过 test 目标运行它。
-verify: verify-ci-core verify-ci-contracts verify-ci-storage test verify-ci-web
+verify: verify-ci-core verify-ci-contracts verify-ci-storage verify-ci-static test verify-ci-web
 
 test-moox-ca:
 	bash scripts/test/contract/test-install-moox-ca.sh
