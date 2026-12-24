@@ -211,6 +211,21 @@ func (s *Store) Transaction(ctx context.Context, fn func(*Tx) error) error {
 	return err
 }
 
+// readTransaction 在只读连接上跑一组要彼此一致的查询，不占写连接。只读视图看得到所有已提交的数据；
+// 在写事务里要读未提交的数据，用 Tx 上的同名方法。
+func (s *Store) readTransaction(ctx context.Context, fn func(*Tx) error) error {
+	reader := s.ReadOnly()
+	return reader.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+		return fn(&Tx{db: db, store: reader})
+	})
+}
+
+// reader 是只读连接上不带事务的查询入口，给只有一条查询或主要读缓存的函数用。
+func (s *Store) reader(ctx context.Context) *Tx {
+	reader := s.ReadOnly()
+	return &Tx{db: reader.db.WithContext(ctx), store: reader}
+}
+
 func (s *Store) DBForTest() *gorm.DB {
 	return s.db
 }

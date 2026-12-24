@@ -11,6 +11,7 @@ import (
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/ordersettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -43,6 +44,32 @@ type stageRun struct {
 	// t1Selling 是本轮有卖单只因 T+1 顺延的执行账户：卖不出就没有回款，这些账户的买单资金不足是 T+1 的连带结果，
 	// 次日卖出回款后自然能买，按顺延记，不算阻塞。
 	t1Selling map[string]struct{}
+	// restingSelling 是簿上有本目标卖出挂单的执行账户：挂单没成交就没有回款，买单资金不足同样按顺延记。
+	restingSelling map[string]struct{}
+}
+
+// awaitingProceeds 返回这个账户的买单在等哪一种卖出回款；没有在等的返回空。
+func (run *stageRun) awaitingProceeds(tradingAccountID string) string {
+	if _, ok := run.t1Selling[tradingAccountID]; ok {
+		return reasonAwaitT1Proceeds
+	}
+	if _, ok := run.restingSelling[tradingAccountID]; ok {
+		return reasonAwaitRestingProceeds
+	}
+	return ""
+}
+
+// sellingAccounts 返回簿上有卖出挂单的执行账户。
+func sellingAccounts(resting map[string]*restingLane) map[string]struct{} {
+	accounts := make(map[string]struct{})
+	for _, lane := range resting {
+		for _, record := range lane.orders {
+			if record.Side == string(exchange.SideSell) {
+				accounts[record.TradingAccountID] = struct{}{}
+			}
+		}
+	}
+	return accounts
 }
 
 // holdCollect 记下现货买单（阶段 5）里还在等资金的账户。
@@ -613,14 +640,14 @@ func (e *Executor) runStages(
 			if placement.belowConfiguredMin || placement.delistedSkipped {
 				continue
 			}
-			if _, waiting := run.t1Selling[action.member.account.TradingAccountID]; waiting &&
+			if waiting := run.awaitingProceeds(action.member.account.TradingAccountID); waiting != "" &&
 				stage == stageSpotBuy && placement.reasonCode == store.BlockedReasonInsufficientFunds {
-				// 同一账户的卖单因 T+1 顺延、卖不出没有回款：买单的资金不足按顺延记，不触发“目标持续阻塞”。
+				// 同一账户的卖单还没有回款：买单的资金不足按顺延记，不触发“目标持续阻塞”。
 				run.marketDeferred = true
 				run.deferredItems = append(run.deferredItems, store.BlockedTarget{
 					InstrumentID: instrumentID,
 					Quantity:     action.blockedQuantity(),
-					Reason:       reasonAwaitT1Proceeds,
+					Reason:       waiting,
 					ReasonCode:   store.BlockedReasonMarketDeferred,
 					Deferred:     true,
 				})

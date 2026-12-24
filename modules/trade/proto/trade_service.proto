@@ -730,6 +730,8 @@ enum TargetLaneState {
   TARGET_LANE_STATE_BELOW_LOT = 5;
   // 有差额但下不了单（没有成员支持、开新仓不到交易所最小值），要人处理，reason 是原因。
   TARGET_LANE_STATE_BLOCKED = 6;
+  // 有差额，已经挂单等对手成交。
+  TARGET_LANE_STATE_RESTING = 7;
 }
 
 message TargetLane {
@@ -743,7 +745,7 @@ message GetLogicalAccountTargetRsp {
   LogicalAccountTarget target = 2;
   // 按标的给出执行器的结论：目标里的标的，和目标之外、执行器管着的持仓各一条。
   // 执行器整项跳过的标的（下架名单里已不能交易的、正在做下架清仓的）、被排除的持仓（套利底仓的对冲腿、不受管的现货）没有。
-  // 目标已收敛（CONVERGED）时不算，为空；成员或设置读不出来时也为空。没有列出的标的按未知处理。
+  // 目标已收敛（CONVERGED）时只有还有挂单没成交才给，没有挂单时为空；成员或设置读不出来时也为空。没有列出的标的按未知处理。
   repeated TargetLane lanes = 3;
 }
 

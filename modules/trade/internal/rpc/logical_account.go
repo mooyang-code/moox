@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	gonanoid "github.com/matoous/go-nanoid/v2"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
@@ -24,7 +23,6 @@ type LogicalAccountServer struct {
 	Equity  portfolioapp.LogicalEquitySource
 	Store   *store.Store
 	NewID   func() string
-	Now     func() time.Time
 	Flatten func(
 		context.Context,
 		string,
@@ -434,13 +432,6 @@ func applyRiskRestriction(pb *tradepb.LogicalAccount, events []store.RiskEventRe
 	if reason := riskapp.RestrictionReason(events, totals); pb != nil && reason != "" {
 		pb.RiskRestricted, pb.RiskRestrictedReason = true, reason
 	}
-}
-
-func (h *LogicalAccountServer) now() time.Time {
-	if h != nil && h.Now != nil {
-		return h.Now()
-	}
-	return time.Now()
 }
 
 // totalEquity 取组合受管权益（展示口径，调唯一的组合权益算法）填进列表与详情的总权益。

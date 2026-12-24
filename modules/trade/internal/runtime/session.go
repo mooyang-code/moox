@@ -25,7 +25,6 @@ var ErrSessionConfig = errors.New("交易账户会话还没有启动，请稍后
 
 const (
 	sessionOrderWindow        = 5 * time.Minute
-	pollingSyncInterval       = 3 * time.Second
 	instrumentRefreshInterval = time.Hour
 )
 
@@ -140,7 +139,7 @@ func (s *ExchangeSession) Run(ctx context.Context) error {
 		accountEvents = execution.AccountEventsOf(s.Adapter)
 	}
 	if accountEvents == nil {
-		return s.runPolling(ctx)
+		return s.disconnect(ctx, errors.New("交易所适配器没有私有推送，不能建立实盘会话"))
 	}
 	// Public metadata must be durable before private events are accepted. The
 	// handler only starts buffering once Subscribe begins, so the later REST
@@ -585,46 +584,6 @@ func (s *ExchangeSession) runPaperFunding(ctx context.Context) {
 	}
 }
 
-// runPolling 给没有私有流的场所用：短周期同步代替事件推送。
-func (s *ExchangeSession) runPolling(ctx context.Context) error {
-	instruments, err := s.loadInstruments(ctx)
-	if err != nil {
-		return s.disconnect(ctx, err)
-	}
-	if err := s.persistInstruments(ctx, instruments); err != nil {
-		return s.disconnect(ctx, err)
-	}
-	if _, err := s.Sync.SyncAccountFull(ctx, s.Account.TradingAccountID); err != nil {
-		return s.disconnect(ctx, err)
-	}
-	s.ready.Store(true)
-	if err := s.Sync.SetReady(ctx, s.Account.TradingAccountID, true, nil); err != nil {
-		return s.disconnect(ctx, err)
-	}
-	if s.OnReady != nil {
-		s.OnReady(s.Account.TradingAccountID)
-	}
-	ticker := time.NewTicker(pollingSyncInterval)
-	defer ticker.Stop()
-	instrumentTicker := time.NewTicker(instrumentRefreshInterval)
-	defer instrumentTicker.Stop()
-	// 刷新标的、同步各算一轮，各有一个链路号。
-	for {
-		select {
-		case <-ctx.Done():
-			return s.disconnect(context.Background(), ctx.Err())
-		case <-instrumentTicker.C:
-			s.refreshInstruments(tracecontext.Start(ctx, ""))
-		case <-ticker.C:
-			roundCtx := tracecontext.Start(ctx, "")
-			// 失败时账户已记录错误并保持未就绪，下一轮重试。
-			if _, err := s.Sync.SyncAccount(roundCtx, s.Account.TradingAccountID); err != nil && ctx.Err() == nil {
-				log.WarnContextf(roundCtx, "账户同步失败，下一轮重试：account=%s err=%v", s.Account.TradingAccountID, err)
-			}
-		}
-	}
-}
-
 // refreshInstruments 让新上市、下架的标的不必重启会话就能生效。失败时沿用旧数据，下一轮重试。
 func (s *ExchangeSession) refreshInstruments(ctx context.Context) {
 	instruments, err := s.loadInstruments(ctx)
@@ -783,16 +742,29 @@ func (s *ExchangeSession) persistInstruments(
 	var (
 		retiredMarkets  []string
 		retiredByMarket map[string][]string
+		malformed       []string
 	)
 	if err := s.Sync.Store.Transaction(ctx, func(tx *store.Tx) error {
 		presentByMarket := make(map[string]map[string]struct{})
 		updatedAtByMarket := make(map[string]int64)
+		malformed = nil
 		for _, instrument := range instruments {
 			if instrument.Exchange != exchange.Exchange(s.Account.Exchange) ||
 				!s.Account.SupportsMarket(string(instrument.MarketType)) {
 				return fmt.Errorf("trade runtime: conflicting instrument identity")
 			}
 			market := string(instrument.MarketType)
+			symbols := presentByMarket[market]
+			if symbols == nil {
+				symbols = make(map[string]struct{})
+				presentByMarket[market] = symbols
+			}
+			symbols[instrument.ExchangeSymbol] = struct{}{}
+			// 内容不全的只算“还在交易所”：库里有旧记录的沿用，不更新也不当成下架。
+			if instrument.Malformed {
+				malformed = append(malformed, instrument.ExchangeSymbol)
+				continue
+			}
 			updatedAt := shared.UnixMilli(instrument.ExchangeUpdatedAt)
 			if err := tx.UpsertInstrument(store.InstrumentRecord{
 				Exchange:       string(instrument.Exchange),
@@ -813,12 +785,6 @@ func (s *ExchangeSession) persistInstruments(
 			}); err != nil {
 				return err
 			}
-			symbols := presentByMarket[market]
-			if symbols == nil {
-				symbols = make(map[string]struct{})
-				presentByMarket[market] = symbols
-			}
-			symbols[instrument.ExchangeSymbol] = struct{}{}
 			if updatedAt > updatedAtByMarket[market] {
 				updatedAtByMarket[market] = updatedAt
 			}
@@ -851,6 +817,10 @@ func (s *ExchangeSession) persistInstruments(
 		return err
 	}
 	const maxLoggedSymbols = 20
+	if len(malformed) > 0 {
+		log.WarnContextf(ctx, "交易所返回的标的内容不全，已跳过（沿用旧记录）：account=%s exchange=%s count=%d symbols=%v",
+			s.Account.TradingAccountID, s.Account.Exchange, len(malformed), malformed[:min(len(malformed), maxLoggedSymbols)])
+	}
 	for _, market := range retiredMarkets {
 		symbols := retiredByMarket[market]
 		preview := symbols

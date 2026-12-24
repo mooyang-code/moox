@@ -364,7 +364,7 @@ func (e *Executor) Converge(
 	if stop != nil {
 		return *stop, nil
 	}
-	run := &stageRun{blocked: blocked, openBuyAccounts: map[string]struct{}{}}
+	run := &stageRun{blocked: blocked, openBuyAccounts: map[string]struct{}{}, restingSelling: sellingAccounts(resting)}
 	if early, handled, err := e.runStages(ctx, spaceID, logicalAccount, &target, members, desired, env, actions, run); handled || err != nil {
 		return early, err
 	}

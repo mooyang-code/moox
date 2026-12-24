@@ -249,7 +249,8 @@ func TestReducerApplyFillReleasesUnusedReservationWhenFilled(t *testing.T) {
 	assert.Positive(t, got.FinishedAt)
 }
 
-func TestReducerApplyFillRoundsAveragePriceToInstrumentTickScale(t *testing.T) {
+// 均价比最小价位（0.1）多保留 6 位小数，多笔成交不累积取整误差。
+func TestReducerApplyFillKeepsAveragePricePrecision(t *testing.T) {
 	s := openFillStore(t, exchange.MarketTypeSpot)
 	seedFillOrder(t, s, exchange.MarketTypeSpot, order.Open, "3", "303")
 	reducer := Reducer{Store: s}
@@ -266,7 +267,7 @@ func TestReducerApplyFillRoundsAveragePriceToInstrumentTickScale(t *testing.T) {
 
 	got, err := s.GetOrder(context.Background(), testSpace, "order-1")
 	require.NoError(t, err)
-	assert.Equal(t, "100.7", got.AveragePrice)
+	assert.Equal(t, "100.6666667", got.AveragePrice)
 }
 
 func TestReducerApplyFillSwapRecordsPnLAndEstimatesPosition(t *testing.T) {

@@ -109,7 +109,7 @@ func readTotalSettings(read totalSettingsReader, spaceID, environment string) (t
 
 func (s *Service) totalSettings(ctx context.Context, spaceID, environment string) (totalSettings, error) {
 	return readTotalSettings(func(space, env string) (store.RiskTotalSettingsRecord, bool, error) {
-		return s.Store.GetRiskTotalSettings(ctx, space, env)
+		return s.reads().GetRiskTotalSettings(ctx, space, env)
 	}, spaceID, environment)
 }
 
@@ -291,7 +291,7 @@ func (s *Service) checkTotals(ctx context.Context, logicals []store.LogicalAccou
 
 func (s *Service) checkTotal(ctx context.Context, logicals []store.LogicalAccountRecord, spaceID, environment string) error {
 	now := s.now()
-	active, err := s.Store.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{SpaceID: spaceID, Environment: environment, ActiveOnly: true})
+	active, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{SpaceID: spaceID, Environment: environment, ActiveOnly: true})
 	if err != nil {
 		return err
 	}
@@ -309,11 +309,11 @@ func (s *Service) checkTotal(ctx context.Context, logicals []store.LogicalAccoun
 	if len(pending) == 0 {
 		return rollErr
 	}
-	released, err := s.Store.LastRiskTotalReleaseTimes(ctx, spaceID, environment)
+	released, err := s.reads().LastRiskTotalReleaseTimes(ctx, spaceID, environment)
 	if err != nil {
 		return errors.Join(rollErr, err)
 	}
-	manualAt, err := s.Store.LatestManualCashflowAtByEnvironment(ctx, spaceID, environment)
+	manualAt, err := s.reads().LatestManualCashflowAtByEnvironment(ctx, spaceID, environment)
 	if err != nil {
 		return errors.Join(rollErr, err)
 	}

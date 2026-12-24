@@ -267,7 +267,7 @@ func (s *Service) tradingAllowed(ctx context.Context, logical store.LogicalAccou
 	}
 	for _, action := range running {
 		switch action.ActionType {
-		case "FLATTEN", "REDUCE", "DELIST_FLATTEN":
+		case store.ActionFlatten, store.ActionReduce, store.ActionDelistFlatten:
 			return false, nil
 		}
 	}

@@ -9,6 +9,7 @@ import (
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/ordersettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store/storetest"
@@ -620,4 +621,17 @@ func TestResumeWaitsForTotalRiskRelease(t *testing.T) {
 	account, _, err := service.Resume(context.Background(), "space-1", "logical-1", nil)
 	require.NoError(t, err)
 	require.Equal(t, "ACTIVE", account.AutomationState())
+}
+
+// 股票组合不能把下单方式改成市价单：市价单不经过涨跌停、价格笼子和价位表的对齐。加密货币的组合不受影响。
+func TestUpdateOrderSettingsRejectsMarketOrderForStocks(t *testing.T) {
+	service, _ := logicalAccountServiceFixture(t)
+	document := ordersettings.Document{OrderMode: string(ordersettings.OrderModeMarket)}
+	for _, space := range []string{"stockcn", "stockhk", "stockus"} {
+		_, err := service.UpdateOrderSettings(context.Background(), space, "logical-1", document)
+		require.ErrorIs(t, err, store.ErrInvalidRecord)
+		require.ErrorContains(t, err, "股票组合不支持市价单")
+	}
+	_, err := service.UpdateOrderSettings(context.Background(), "space-1", "logical-1", document)
+	require.NoError(t, err)
 }

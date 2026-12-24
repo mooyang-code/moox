@@ -39,7 +39,7 @@
     <section class="settings-group">
       <h4>下单方式</h4>
       <a-form-item label="下单方式">
-        <a-select v-model="model.order_mode" :options="orderModeOptions" />
+        <a-select v-model="model.order_mode" :options="modeOptions" />
       </a-form-item>
       <template v-if="model.order_mode === 'PSEUDO_MARKET'">
         <a-form-item label="滑点" extra="首次相对参考价偏移，每次重试再加一份，直到上限；0.015 表示 1.5%">
@@ -95,7 +95,7 @@ const props = defineProps<{
   error?: string;
   /** 组合的结算币，默认 USDT：金额类设置的单位 */
   settlementAsset?: string;
-  /** A 股组合（只开通股票）：最小下单额只有一项 */
+  /** 股票组合：最小下单额只有一项，下单方式不能选市价单 */
   stockOnly?: boolean;
   /** 嵌在设置页里时不显示自己的保存、还原按钮，由页面统一的保存条调用 submit */
   embedded?: boolean;
@@ -103,6 +103,10 @@ const props = defineProps<{
 const emit = defineEmits<{ save: [settings: Partial<OrderSettings>]; refresh: []; dirty: [value: boolean] }>();
 
 const model = reactive(orderSettingsToModel(props.settings));
+// 股票组合不能用市价单：不经过涨跌停、价格笼子和价位表的对齐，后端也会拒绝
+const modeOptions = computed(() =>
+  props.stockOnly ? orderModeOptions.filter(item => item.value !== "MARKET") : orderModeOptions
+);
 const unit = computed(() => (props.settlementAsset || "USDT").toUpperCase());
 
 function reset() {

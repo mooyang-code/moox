@@ -90,7 +90,7 @@
         </a-table-column>
         <a-table-column title="均价" :width="110" align="right">
           <template #cell="{ record }"
-            ><span class="tx-num">{{ Number(record.average_price) ? fmtQty(record.average_price) : "—" }}</span></template
+            ><span class="tx-num">{{ Number(record.average_price) ? fmtPrice(record.average_price) : "—" }}</span></template
           >
         </a-table-column>
         <a-table-column title="状态" :width="120">
@@ -139,7 +139,7 @@ import {
 import type { Order } from "@/api/trade";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { usePolling } from "@/hooks/usePolling";
-import { fmtQty } from "../shared/format";
+import { fmtPrice, fmtQty } from "../shared/format";
 import { instrumentName, marketLabel } from "../shared/markets";
 import { orderStateTone } from "./detail-model";
 import SectionBlock from "../shared/section-block.vue";

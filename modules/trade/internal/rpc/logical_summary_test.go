@@ -28,7 +28,6 @@ func TestListLogicalAccountsIncludesAggregatedPositionCountAnd24hChange(t *testi
 		// 不计入权益、也不用取价，所以总权益就是结算币的 1000。
 		Equity: &equityapp.Service{Store: st, Now: func() time.Time { return now }},
 		Store:  st,
-		Now:    func() time.Time { return now },
 	}
 	accountSrv := &AccountServer{
 		Accounts: &accountapp.Service{Store: st},

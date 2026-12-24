@@ -60,7 +60,8 @@ export const TargetLaneState = {
   BELOW_MIN_NOTIONAL: 3,
   MARKET_DEFERRED: 4,
   BELOW_LOT: 5,
-  BLOCKED: 6
+  BLOCKED: 6,
+  RESTING: 7
 } as const;
 export type TargetLaneState = (typeof TargetLaneState)[keyof typeof TargetLaneState];
 

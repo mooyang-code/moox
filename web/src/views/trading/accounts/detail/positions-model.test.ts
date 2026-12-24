@@ -69,7 +69,10 @@ describe("持仓与目标按币合并", () => {
         converged: false
       })[0].settledReason
     ).toBe("没有启用的成员支持该标的");
-    // 目标整体已收敛：后端不给结论，整页到位
+    // 目标已收敛但加仓单还挂着：只有这个标的算未到位，写明在等成交；其余状态不改变整页到位
+    expect(rowAt("5", 7, true)).toMatchObject({ state: "off", offSwap: true, settledReason: "已挂单，等成交" });
+    expect(rowAt("5", 1, true)).toMatchObject({ state: "ok", offSwap: false });
+    // 目标整体已收敛、没有挂单：后端不给结论，整页到位
     expect(buildCoinRows({ ...input, lanes: [], swapPositions: [swap("ETH-USDT-SWAP", "5")], converged: true })[0].state).toBe(
       "ok"
     );

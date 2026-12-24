@@ -590,3 +590,38 @@ func TestLoadInstrumentsKeepsDeliveringPerpetual(t *testing.T) {
 		t.Fatalf("positions = %+v, err = %v", positions, err)
 	}
 }
+
+// 一条标的内容不全（最小价位为 0）：其余照常加载，这一条只留代码并标记；它上面的持仓不能被当成表外合约跳过。全部不全时报错。
+func TestLoadInstrumentsSkipsMalformedRecord(t *testing.T) {
+	symbol := func(name, base, tick string) string {
+		return `{"symbol":"` + name + `","contractType":"PERPETUAL","status":"TRADING","baseAsset":"` + base + `","quoteAsset":"USDT","marginAsset":"USDT",` +
+			`"filters":[{"filterType":"PRICE_FILTER","tickSize":"` + tick + `"},{"filterType":"LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}`
+	}
+	body := `{"symbols":[` + symbol("BTCUSDT", "BTC", "0.1") + `,` + symbol("NEWUSDT", "NEW", "0") + `]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/fapi/v1/exchangeInfo":
+			_, _ = io.WriteString(w, body)
+		case "/fapi/v1/positionSide/dual":
+			_, _ = io.WriteString(w, `{"dualSidePosition":false}`)
+		case "/fapi/v3/positionRisk":
+			_, _ = io.WriteString(w, `[{"symbol":"NEWUSDT","positionSide":"BOTH","positionAmt":"2","entryPrice":"100","markPrice":"95","unRealizedProfit":"-5","isolatedWallet":"0","updateTime":1700000000000}]`)
+		default:
+			t.Errorf("unexpected path %s", request.URL.Path)
+		}
+	}))
+	defer server.Close()
+	adapter := testAdapter(exchange.MarketTypeSwap, server.URL)
+	instruments, err := adapter.LoadInstruments(context.Background())
+	if err != nil || len(instruments) != 2 || instruments[0].Malformed || !instruments[1].Malformed || instruments[1].ExchangeSymbol != "NEWUSDT" {
+		t.Fatalf("instruments = %+v, err = %v", instruments, err)
+	}
+	positions, err := adapter.ListPositionSnapshots(context.Background())
+	if err != nil || len(positions) != 1 {
+		t.Fatalf("positions = %+v, err = %v", positions, err)
+	}
+	body = `{"symbols":[` + symbol("NEWUSDT", "NEW", "0") + `]}`
+	if _, err := adapter.LoadInstruments(context.Background()); err == nil {
+		t.Fatal("一条都解析不出时应报错")
+	}
+}

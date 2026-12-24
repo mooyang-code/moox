@@ -3,9 +3,10 @@ package rpc
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"path/filepath"
 	"testing"
+
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"

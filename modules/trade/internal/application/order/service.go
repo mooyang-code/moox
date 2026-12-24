@@ -429,21 +429,24 @@ func (s *Service) rejectTargetExternalConflict(
 		record.LogicalAccountID == "" {
 		return nil
 	}
-	records, _, err := s.Store.ListOrders(ctx, record.SpaceID, store.OrderQuery{
-		LogicalAccountID: record.LogicalAccountID,
-		OnlyOpen:         true,
-		Limit:            1000,
-	})
-	if err != nil {
-		return err
-	}
-	for _, current := range records {
-		if current.OrderID != record.OrderID &&
-			current.OwnerType == string(orderdomain.OwnerExternal) {
-			return ErrExternalConflict
+	// 查的是整个组合有没有外部订单，同一批各笔子单共用一次结果。
+	key := strings.Join([]string{"external", record.SpaceID, record.LogicalAccountID}, "\x00")
+	return reuseAuthorization(ctx, key, func() error {
+		records, _, err := s.Store.ListOrders(ctx, record.SpaceID, store.OrderQuery{
+			LogicalAccountID: record.LogicalAccountID,
+			OnlyOpen:         true,
+			Limit:            1000,
+		})
+		if err != nil {
+			return err
 		}
-	}
-	return nil
+		for _, current := range records {
+			if current.OwnerType == string(orderdomain.OwnerExternal) {
+				return ErrExternalConflict
+			}
+		}
+		return nil
+	})
 }
 
 type authorizationReuseKey struct{}
@@ -492,7 +495,7 @@ func reuseAuthorization(ctx context.Context, key string, check func() error) err
 
 func reusableAuthorizationError(err error) bool {
 	return errors.Is(err, ErrTargetExpired) || errors.Is(err, ErrTargetOwnerConflict) ||
-		errors.Is(err, ErrAutomationPaused) || errors.Is(err, ErrAccountNotReady)
+		errors.Is(err, ErrAutomationPaused) || errors.Is(err, ErrAccountNotReady) || errors.Is(err, ErrExternalConflict)
 }
 
 func (s *Service) checkTargetAuthorization(

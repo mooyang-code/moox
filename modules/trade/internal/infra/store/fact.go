@@ -277,13 +277,7 @@ func (s *Store) GetInstrumentInEnvironment(ctx context.Context, exchange, enviro
 }
 
 func (s *Store) GetInstrumentByIDForAccount(ctx context.Context, spaceID, tradingAccountID, instrumentID string) (InstrumentRecord, error) {
-	var record InstrumentRecord
-	err := s.Transaction(ctx, func(tx *Tx) error {
-		var err error
-		record, err = tx.GetInstrumentByIDForAccount(spaceID, tradingAccountID, instrumentID)
-		return err
-	})
-	return record, err
+	return s.reader(ctx).GetInstrumentByIDForAccount(spaceID, tradingAccountID, instrumentID)
 }
 
 func (s *Store) GetInstrumentByIDScoped(ctx context.Context, instrumentID, exchange, marketType string) (InstrumentRecord, error) {
@@ -1919,19 +1913,7 @@ func (s *Store) GetPosition(
 	key exchange.SymbolKey,
 	positionSide string,
 ) (PositionRecord, bool, error) {
-	var record PositionRecord
-	var found bool
-	err := s.Transaction(ctx, func(tx *Tx) error {
-		var err error
-		record, found, err = tx.GetPosition(
-			spaceID,
-			tradingAccountID,
-			key,
-			positionSide,
-		)
-		return err
-	})
-	return record, found, err
+	return s.reader(ctx).GetPosition(spaceID, tradingAccountID, key, positionSide)
 }
 
 // ListPositions 列出账户的持仓；key 为零值时列出全部，否则只列这个（市场、交易所代码）下的持仓。

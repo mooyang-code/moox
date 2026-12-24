@@ -19,6 +19,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/packages/barclock"
 	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -169,9 +170,19 @@ func (s *Service) UpdateOrderSettings(
 	if err != nil {
 		return store.LogicalAccountRecord{}, fmt.Errorf("%w: %v", store.ErrInvalidRecord, err)
 	}
-	return s.saveSettings(ctx, spaceID, logicalAccountID, nil, func(tx *store.Tx) error {
+	// 市价单不经过涨跌停、价格笼子和港股价位表的对齐，股票组合不能用。
+	if document.OrderMode == string(ordersettings.OrderModeMarket) && stockSpace(spaceID) {
+		return store.LogicalAccountRecord{}, fmt.Errorf("%w: 股票组合不支持市价单，请用伪市价单（限价 IOC）", store.ErrInvalidRecord)
+	}
+	return s.saveSettings(ctx, spaceID, logicalAccountID, func(tx *store.Tx) error {
 		return tx.SetLogicalAccountOrderSettings(spaceID, logicalAccountID, canonical)
 	})
+}
+
+// stockSpace 报告空间是不是股票市场（按交易日历的时段开收盘）。
+func stockSpace(spaceID string) bool {
+	market, err := barclock.MarketFor(spaceID)
+	return err == nil && market.Alignment == barclock.AlignmentSession
 }
 
 // UpdateFundSettings 校验并保存资金设置，并在受管权益因设置变化而改变时于同一事务内记录现金流与刷新当前分钟桶权益点。
@@ -318,7 +329,6 @@ func (s *Service) saveSettings(
 	ctx context.Context,
 	spaceID string,
 	logicalAccountID string,
-	check func(store.LogicalAccountRecord) error,
 	write func(*store.Tx) error,
 ) (store.LogicalAccountRecord, error) {
 	unlock, lockErr := s.Store.LockLogicalAccountContext(ctx, spaceID, logicalAccountID)
@@ -326,15 +336,6 @@ func (s *Service) saveSettings(
 		return store.LogicalAccountRecord{}, lockErr
 	}
 	defer unlock()
-	if check != nil {
-		existing, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
-		if err != nil {
-			return store.LogicalAccountRecord{}, err
-		}
-		if err := check(existing); err != nil {
-			return store.LogicalAccountRecord{}, err
-		}
-	}
 	if err := s.Store.Transaction(ctx, write); err != nil {
 		return store.LogicalAccountRecord{}, err
 	}

@@ -58,13 +58,16 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
+// reads 是判断用的只读视图：开了回撤规则时一次最多读两万行，不能占着唯一的写连接；触发记录仍走写连接。
+func (s *Service) reads() *store.Store { return s.Store.ReadOnly() }
+
 // Run 跑一轮。先对所有组合判断和触发（只读写库），再逐个清仓、撤开仓单（要等交易所，单个组合最长十几秒），
 // 排在后面的组合不会因此迟迟不被暂停。单个组合出错不影响其他组合。
 func (s *Service) Run(ctx context.Context) error {
 	if s == nil || s.Store == nil {
 		return errors.New("风控服务未配置")
 	}
-	logicals, err := s.Store.ListAllLogicalAccounts(ctx)
+	logicals, err := s.reads().ListAllLogicalAccounts(ctx)
 	if err != nil {
 		return err
 	}
@@ -103,7 +106,7 @@ func (s *Service) check(ctx context.Context, logical store.LogicalAccountRecord)
 }
 
 func (s *Service) activeEvents(ctx context.Context, logical store.LogicalAccountRecord) ([]store.RiskEventRecord, error) {
-	return s.Store.ListRiskEvents(ctx, store.RiskEventQuery{SpaceID: logical.SpaceID, LogicalAccountID: logical.LogicalAccountID, ActiveOnly: true})
+	return s.reads().ListRiskEvents(ctx, store.RiskEventQuery{SpaceID: logical.SpaceID, LogicalAccountID: logical.LogicalAccountID, ActiveOnly: true})
 }
 
 // rollDay 结束前一天留下的当日规则只告警记录，让第二天能重新告警。返回仍未解除的记录。
@@ -202,13 +205,13 @@ func readSettings(read settingsReader, logicalAccountID string) (accountSettings
 
 func (s *Service) effectiveSettings(ctx context.Context, logical store.LogicalAccountRecord) (accountSettings, error) {
 	return readSettings(func(id string) (store.RiskSettingsRecord, bool, error) {
-		return s.Store.GetRiskSettings(ctx, logical.SpaceID, id)
+		return s.reads().GetRiskSettings(ctx, logical.SpaceID, id)
 	}, logical.LogicalAccountID)
 }
 
 // enabledAccounts 返回组合启用成员的交易账户。
 func (s *Service) enabledAccounts(ctx context.Context, logical store.LogicalAccountRecord) ([]store.TradingAccountRecord, error) {
-	members, err := s.Store.ListLogicalAccountMembers(ctx, logical.SpaceID, logical.LogicalAccountID, false)
+	members, err := s.reads().ListLogicalAccountMembers(ctx, logical.SpaceID, logical.LogicalAccountID, false)
 	if err != nil || len(members) == 0 {
 		return nil, err
 	}
@@ -216,7 +219,7 @@ func (s *Service) enabledAccounts(ctx context.Context, logical store.LogicalAcco
 	for _, member := range members {
 		ids = append(ids, member.TradingAccountID)
 	}
-	byID, err := s.Store.BatchGetTradingAccountsByIDs(ctx, ids)
+	byID, err := s.reads().BatchGetTradingAccountsByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -281,11 +284,11 @@ func (s *Service) judge(ctx context.Context, logical store.LogicalAccountRecord,
 	if err != nil || len(accounts) == 0 || !s.inSession(accounts, now) {
 		return err
 	}
-	released, err := s.Store.LastRiskReleaseTimes(ctx, logical.SpaceID, logical.LogicalAccountID)
+	released, err := s.reads().LastRiskReleaseTimes(ctx, logical.SpaceID, logical.LogicalAccountID)
 	if err != nil {
 		return err
 	}
-	manualAt, err := s.Store.LatestManualCashflowAt(ctx, logical.SpaceID, logical.LogicalAccountID)
+	manualAt, err := s.reads().LatestManualCashflowAt(ctx, logical.SpaceID, logical.LogicalAccountID)
 	if err != nil {
 		return err
 	}
@@ -337,7 +340,7 @@ func (s *Service) input(ctx context.Context, logical store.LogicalAccountRecord,
 	dayStart := DayStart(now, location)
 	// 零点前最后一个点和之后的点一次读出，不会重复。
 	from := dayStart + 1
-	anchor, found, err := s.Store.LatestEquityPointAtOrBefore(ctx, logical.SpaceID, logical.LogicalAccountID, dayStart)
+	anchor, found, err := s.reads().LatestEquityPointAtOrBefore(ctx, logical.SpaceID, logical.LogicalAccountID, dayStart)
 	if err != nil {
 		return Input{}, err
 	}
@@ -347,7 +350,7 @@ func (s *Service) input(ctx context.Context, logical store.LogicalAccountRecord,
 	if slices.Contains(rules, risksettings.RuleDrawdown) {
 		from = min(from, drawdownSince(in.ReleasedAt, manualAt))
 	}
-	records, err := s.Store.ListLogicalAccountEquityPoints(ctx, logical.SpaceID, logical.LogicalAccountID, from, 0)
+	records, err := s.reads().ListLogicalAccountEquityPoints(ctx, logical.SpaceID, logical.LogicalAccountID, from, 0)
 	if err != nil {
 		return Input{}, err
 	}
@@ -362,7 +365,7 @@ func (s *Service) input(ctx context.Context, logical store.LogicalAccountRecord,
 	if len(in.Points) == 0 {
 		return in, nil
 	}
-	cashflows, err := s.Store.ListCashflows(ctx, store.CashflowListQuery{
+	cashflows, err := s.reads().ListCashflows(ctx, store.CashflowListQuery{
 		SpaceID: logical.SpaceID, LogicalAccountIDs: []string{logical.LogicalAccountID},
 		Status: store.CashflowStatusConfirmed, FromMS: in.Points[0].BucketTime,
 	})
@@ -462,7 +465,7 @@ func (s *Service) enforce(ctx context.Context, logical store.LogicalAccountRecor
 	if err != nil {
 		return err
 	}
-	totals, err := s.Store.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
+	totals, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
 		SpaceID: logical.SpaceID, Environment: logical.Environment, ActiveOnly: true,
 	})
 	if err != nil {
@@ -509,7 +512,7 @@ func (s *Service) enforce(ctx context.Context, logical store.LogicalAccountRecor
 
 // cancelOpeningOrders 撤开仓方向的未结束订单：策略目标单唤醒执行器按暂停流程撤，人工单和系统单直接撤。
 func (s *Service) cancelOpeningOrders(ctx context.Context, logical store.LogicalAccountRecord) error {
-	orders, _, err := s.Store.ListOrders(ctx, logical.SpaceID, store.OrderQuery{
+	orders, _, err := s.reads().ListOrders(ctx, logical.SpaceID, store.OrderQuery{
 		LogicalAccountID: logical.LogicalAccountID, OnlyOpen: true, Limit: 1000,
 	})
 	if err != nil {
@@ -545,7 +548,7 @@ type riskFlatten struct{ actionID, eventID, reason string }
 // continueFlatten 按清仓动作的状态处理一条清仓记录：还没有就发起；部分完成或失败满 1 小时后用同一个动作号再做。
 // 股票休市时先保持限制开仓，开盘后再清。
 func (s *Service) continueFlatten(ctx context.Context, logical store.LogicalAccountRecord, flatten riskFlatten, now time.Time) error {
-	action, err := s.Store.GetOperatorAction(ctx, logical.SpaceID, flatten.actionID)
+	action, err := s.reads().GetOperatorAction(ctx, logical.SpaceID, flatten.actionID)
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 	case err != nil:

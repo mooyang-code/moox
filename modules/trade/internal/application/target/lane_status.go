@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
+	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -27,6 +29,8 @@ const (
 	LaneBelowLot
 	// LaneBlocked：有差额但下不了单（没有成员支持、开新仓不到交易所最小值），要人处理，Reason 是原因。
 	LaneBlocked
+	// LaneResting：有差额，已经挂单（限价 GTC）等对手成交。只在 LaneStatuses 里给出。
+	LaneResting
 )
 
 // LaneStatus 是一条标的的结论。
@@ -103,13 +107,20 @@ func (e *Executor) HasDifference(ctx context.Context, target store.LogicalAccoun
 }
 
 // LaneStatuses 按标的返回执行器现在的结论，给管理台的持仓页用：和 HasDifference 是同一个判断（laneStatus），
-// 页面不再自己算“是否到位”。只读库、只读已有的报价缓存，不向交易所发请求；判断要用的报价不在缓存里时返回 LaneUnknown。
+// 页面不再自己算“是否到位”。目标已收敛时只有还有挂单没成交才逐条判断，否则返回空，表示整页到位。只读库、只读已有的报价缓存，不向交易所发请求；判断要用的报价不在缓存里时返回 LaneUnknown。
 func (e *Executor) LaneStatuses(ctx context.Context, target store.LogicalAccountTargetRecord) ([]LaneStatus, error) {
 	equitySource := e.QueryEquity
 	if equitySource == nil {
 		equitySource = e.Equity
 	}
 	reader := &Executor{Store: e.Store.ReadOnly(), Prices: e.Prices, Exchanges: e.Exchanges, Now: e.Now, Equity: equitySource}
+	resting, err := reader.restingInstruments(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	if target.Status == StatusConverged && len(resting) == 0 {
+		return nil, nil
+	}
 	ctx = exchange.WithCachedQuotes(ctx, laneQuoteMaxAge)
 	inputs, err := reader.loadLaneInputs(ctx, target)
 	if err != nil {
@@ -122,12 +133,31 @@ func (e *Executor) LaneStatuses(ctx context.Context, target store.LogicalAccount
 		if err != nil {
 			return nil, err
 		}
-		if status.State == LaneWillOrder && status.quoteMissing {
-			status.State = LaneUnknown
+		if status.State == LaneWillOrder {
+			if _, ok := resting[instrumentID]; ok {
+				status.State = LaneResting
+			} else if status.quoteMissing {
+				status.State = LaneUnknown
+			}
 		}
 		statuses = append(statuses, status)
 	}
 	return statuses, nil
+}
+
+// restingInstruments 返回这份目标还有挂单在簿上的标的。
+func (e *Executor) restingInstruments(ctx context.Context, target store.LogicalAccountTargetRecord) (map[string]struct{}, error) {
+	orders, _, err := e.Store.ListOrders(ctx, target.SpaceID, store.OrderQuery{LogicalAccountID: target.LogicalAccountID, OnlyOpen: true, Limit: 1000})
+	if err != nil {
+		return nil, err
+	}
+	instruments := make(map[string]struct{})
+	for _, order := range orders {
+		if order.OwnerType == string(orderdomain.OwnerTarget) && order.OwnerID == target.TargetID && orderapp.RestingOrder(order) {
+			instruments[order.InstrumentID] = struct{}{}
+		}
+	}
+	return instruments, nil
 }
 
 // laneStatus 判断一条标的：先按调仓阈值和成员持仓算下一步动作（laneAction，和 Converge 共用），

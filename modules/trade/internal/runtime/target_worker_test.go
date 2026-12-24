@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,37 @@ type logicalTargetStoreStub struct {
 	records  []store.LogicalAccountTargetRecord
 	statuses []string
 	err      error
+}
+
+// drain 在当前协程里按进队顺序收敛，直到队列为空或 ctx 结束。
+func drain(ctx context.Context, w *TargetWorker) {
+	w.initWake()
+	for ctx.Err() == nil {
+		key, ok := w.take()
+		if !ok {
+			return
+		}
+		w.converge(ctx, key)
+		w.release(key)
+	}
+}
+
+// runFull、runActive 扫描一遍并收敛列出的目标。
+func runFull(ctx context.Context, w *TargetWorker) {
+	w.initWake()
+	w.scanAll(ctx)
+	drain(ctx, w)
+}
+
+func runActive(ctx context.Context, w *TargetWorker) {
+	w.initWake()
+	w.scanActive(ctx)
+	drain(ctx, w)
+}
+
+func runDirected(ctx context.Context, w *TargetWorker, spaceID, logicalAccountID string) {
+	w.WakeTarget(spaceID, logicalAccountID)
+	drain(ctx, w)
 }
 
 func (s *logicalTargetStoreStub) GetLogicalAccountTarget(_ context.Context, space, logical string) (store.LogicalAccountTargetRecord, error) {
@@ -95,7 +127,7 @@ func TestTargetWorkerPeriodicScanRecoversUnsignaledTargets(t *testing.T) {
 	t.Cleanup(func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) })
 	require.Eventually(t, func() bool { return worker.Snapshot().Ready }, time.Second, time.Millisecond)
 	targets.mu.Lock()
-	targets.records = []store.LogicalAccountTargetRecord{{SpaceID: "space", LogicalAccountID: "unsignaled"}}
+	targets.records = []store.LogicalAccountTargetRecord{{SpaceID: "space", LogicalAccountID: "unsignaled", Status: targetapp.StatusPending}}
 	targets.mu.Unlock()
 	select {
 	case <-converger.wake:
@@ -119,7 +151,9 @@ func TestTargetWorkerDirectedCancellationStopsQueuedCandidates(t *testing.T) {
 			return targetapp.Result{}, context.Canceled
 		}),
 	}
-	require.ErrorIs(t, worker.runTargets(ctx, []targetKey{{"space", "first"}, {"space", "second"}}), context.Canceled)
+	worker.WakeTarget("space", "first")
+	worker.WakeTarget("space", "second")
+	drain(ctx, worker)
 	require.Equal(t, 1, calls)
 }
 
@@ -132,7 +166,7 @@ func TestTargetWorkerDirectedWakePreservesAccountLookupDiagnostics(t *testing.T)
 			return targetapp.Result{}, &targetapp.AccountError{TradingAccountID: "account", Err: gorm.ErrRecordNotFound}
 		}),
 	}
-	require.NoError(t, worker.runTargets(context.Background(), []targetKey{{"space", "logical"}}))
+	runDirected(context.Background(), worker, "space", "logical")
 	require.Len(t, worker.Snapshot().TargetErrors, 1)
 	require.Equal(t, "account", worker.Snapshot().TargetErrors[0].TradingAccountID)
 }
@@ -178,7 +212,7 @@ func TestTargetWorkerEmptyDirectedSignalDoesNotClearDirectedFailure(t *testing.T
 	targets.mu.Unlock()
 	worker.WakeTarget("space", "broken")
 	require.Eventually(t, func() bool { return worker.Snapshot().LastError == "database unavailable" }, time.Second, time.Millisecond)
-	worker.targetWake <- struct{}{}
+	worker.queued <- struct{}{}
 	require.Never(t, func() bool { return worker.Snapshot().Ready }, 30*time.Millisecond, time.Millisecond)
 	require.Equal(t, "database unavailable", worker.Snapshot().LastError)
 }
@@ -232,7 +266,8 @@ func TestTargetWorkerRunsLogicalAccountsInStableOrder(t *testing.T) {
 	}
 	worker := &TargetWorker{Store: targets, Executor: converger}
 
-	require.NoError(t, worker.runOnce(context.Background()))
+	runFull(context.Background(), worker)
+	require.True(t, worker.Snapshot().Ready)
 	require.Equal(t, []string{
 		"space-1/logical-1",
 		"space-1/logical-2",
@@ -321,7 +356,7 @@ func TestTargetWorkerFullScanSkipsTargetDeletedBeforeConverge(t *testing.T) {
 		},
 	)}
 
-	require.NoError(t, worker.runActive(context.Background()))
+	runActive(context.Background(), worker)
 	require.Empty(t, rebalanceDetails(time.Now().UTC(), "logical-1"))
 	require.Empty(t, worker.Snapshot().TargetErrors)
 }
@@ -387,8 +422,8 @@ func TestTargetWorkerBoundsSlowCandidateAndContinues(t *testing.T) {
 	var calls []string
 	worker := &TargetWorker{
 		Store: &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
-			{SpaceID: "space", LogicalAccountID: "slow"},
-			{SpaceID: "space", LogicalAccountID: "healthy"},
+			{SpaceID: "space", LogicalAccountID: "slow", Status: targetapp.StatusPending},
+			{SpaceID: "space", LogicalAccountID: "healthy", Status: targetapp.StatusPending},
 		}},
 		ConvergeTimeout: 20 * time.Millisecond,
 		Executor: targetConvergeFunc(func(ctx context.Context, _, logical string) (targetapp.Result, error) {
@@ -403,7 +438,9 @@ func TestTargetWorkerBoundsSlowCandidateAndContinues(t *testing.T) {
 			return targetapp.Result{Status: targetapp.StatusConverged}, nil
 		}),
 	}
-	require.ErrorIs(t, worker.runOnce(context.Background()), context.DeadlineExceeded)
+	runFull(context.Background(), worker)
+	require.False(t, worker.Snapshot().Ready)
+	require.Equal(t, context.DeadlineExceeded.Error(), worker.Snapshot().LastError)
 	require.Equal(t, []string{"slow", "healthy"}, calls)
 }
 
@@ -413,8 +450,8 @@ func TestTargetWorkerParentCancellationStopsRemainingCandidates(t *testing.T) {
 	calls := 0
 	worker := &TargetWorker{
 		Store: &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
-			{SpaceID: "space", LogicalAccountID: "first"},
-			{SpaceID: "space", LogicalAccountID: "second"},
+			{SpaceID: "space", LogicalAccountID: "first", Status: targetapp.StatusPending},
+			{SpaceID: "space", LogicalAccountID: "second", Status: targetapp.StatusPending},
 		}},
 		Executor: targetConvergeFunc(func(context.Context, string, string) (targetapp.Result, error) {
 			calls++
@@ -422,7 +459,7 @@ func TestTargetWorkerParentCancellationStopsRemainingCandidates(t *testing.T) {
 			return targetapp.Result{}, context.Canceled
 		}),
 	}
-	require.ErrorIs(t, worker.runOnce(ctx), context.Canceled)
+	runFull(ctx, worker)
 	require.Equal(t, 1, calls)
 }
 
@@ -430,7 +467,7 @@ func TestTargetWorkerAccountErrorIsDiagnosticAndRecovers(t *testing.T) {
 	bad := true
 	worker := &TargetWorker{
 		Store: &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
-			{SpaceID: "space", LogicalAccountID: "logical", TargetID: "target"},
+			{SpaceID: "space", LogicalAccountID: "logical", TargetID: "target", Status: targetapp.StatusPending},
 		}},
 		Executor: targetConvergeFunc(func(context.Context, string, string) (targetapp.Result, error) {
 			if bad {
@@ -439,13 +476,13 @@ func TestTargetWorkerAccountErrorIsDiagnosticAndRecovers(t *testing.T) {
 			return targetapp.Result{Status: targetapp.StatusConverged}, nil
 		}),
 	}
-	require.NoError(t, worker.runOnce(context.Background()))
+	runFull(context.Background(), worker)
 	snapshot := worker.Snapshot()
 	require.Equal(t, []TargetFailure{{SpaceID: "space", LogicalAccountID: "logical", TargetID: "target", TradingAccountID: "account", Error: "执行账户 account：quote unavailable"}}, snapshot.TargetErrors)
 	snapshot.TargetErrors[0].Error = "changed by caller"
 	require.NotEqual(t, "changed by caller", worker.Snapshot().TargetErrors[0].Error)
 	bad = false
-	require.NoError(t, worker.runOnce(context.Background()))
+	runFull(context.Background(), worker)
 	require.Empty(t, worker.Snapshot().TargetErrors)
 }
 
@@ -458,12 +495,12 @@ func TestTargetWorkerGateClosedDoesNotConverge(t *testing.T) {
 	open := false
 	worker := &TargetWorker{Store: targets, Executor: converger, Gate: func() bool { return open }}
 
-	require.NoError(t, worker.runOnce(context.Background()))
-	require.NoError(t, worker.runTargets(context.Background(), []targetKey{{"space-1", "logical-1"}}))
+	runFull(context.Background(), worker)
+	runDirected(context.Background(), worker, "space-1", "logical-1")
 	require.Empty(t, converger.calls, "暂停时一次收敛都不做")
 
 	open = true
-	require.NoError(t, worker.runOnce(context.Background()))
+	runFull(context.Background(), worker)
 	require.Equal(t, []string{"space-1/logical-1"}, converger.calls)
 }
 
@@ -478,8 +515,87 @@ func TestTargetWorkerPauseMidBatchStopsRemainingTargets(t *testing.T) {
 	converger.after = func() { open = false } // 第一个收敛结束时被暂停
 	worker := &TargetWorker{Store: targets, Executor: converger, Gate: func() bool { return open }}
 
-	require.NoError(t, worker.runOnce(context.Background()))
+	runFull(context.Background(), worker)
 	require.Equal(t, []string{"space-1/logical-1"}, converger.calls)
+}
+
+// 一个组合卡在交易所上，其他组合照常收敛；同一个组合收敛期间又被唤醒的，不会同时跑两次。
+func TestTargetWorkerSlowTargetDoesNotBlockOthers(t *testing.T) {
+	targets := &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
+		{SpaceID: "space", LogicalAccountID: "slow", Status: targetapp.StatusPending},
+		{SpaceID: "space", LogicalAccountID: "healthy", Status: targetapp.StatusPending},
+	}}
+	release := make(chan struct{})
+	healthy := make(chan struct{}, 64)
+	var slow, slowMax atomic.Int64
+	worker := &TargetWorker{Store: targets, Interval: 5 * time.Millisecond, Executor: targetConvergeFunc(func(ctx context.Context, _, logical string) (targetapp.Result, error) {
+		if logical == "healthy" {
+			select {
+			case healthy <- struct{}{}:
+			default:
+			}
+			return targetapp.Result{Status: targetapp.StatusConverged}, nil
+		}
+		slowMax.Store(max(slowMax.Load(), slow.Add(1)))
+		defer slow.Add(-1)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return targetapp.Result{Status: targetapp.StatusConverged}, nil
+	})}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(ctx) }()
+	for range 5 {
+		select {
+		case <-healthy:
+		case <-time.After(time.Second):
+			t.Fatal("卡住的组合拖住了其他组合")
+		}
+	}
+	require.EqualValues(t, 1, slow.Load(), "卡住的组合仍在收敛")
+	close(release)
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	require.EqualValues(t, 1, slowMax.Load(), "同一个组合不会同时收敛两次")
+}
+
+// 暂停时 Quiesce 要等全部在途的收敛结束；登记在途先于暂停判断，两步之间暂停的那一笔不会再下单。
+func TestTargetWorkerQuiesceWaitsForAllConvergers(t *testing.T) {
+	targets := &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
+		{SpaceID: "space", LogicalAccountID: "one", Status: targetapp.StatusPending},
+		{SpaceID: "space", LogicalAccountID: "two", Status: targetapp.StatusPending},
+	}}
+	var open atomic.Bool
+	open.Store(true)
+	started, release := make(chan struct{}, 8), make(chan struct{})
+	worker := &TargetWorker{Store: targets, Interval: time.Hour, Gate: open.Load, Executor: targetConvergeFunc(func(context.Context, string, string) (targetapp.Result, error) {
+		started <- struct{}{}
+		<-release
+		return targetapp.Result{}, nil
+	})}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(ctx) }()
+	t.Cleanup(func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) })
+	<-started
+	<-started
+	open.Store(false)
+	short, stop := context.WithTimeout(ctx, 60*time.Millisecond)
+	defer stop()
+	require.ErrorContains(t, worker.Quiesce(short), "2 个目标")
+	close(release)
+	require.NoError(t, worker.Quiesce(ctx))
+
+	// 暂停判断看到的在途数必须已经包含自己。
+	checked := &TargetWorker{Store: targets, Executor: worker.Executor}
+	checked.Gate = func() bool {
+		require.EqualValues(t, 1, checked.inflight.Load())
+		return false
+	}
+	checked.converge(ctx, targetKey{"space", "one"})
+	require.Zero(t, checked.inflight.Load())
 }
 
 // Quiesce 等在途的收敛（订单提交）结束；超时时报告仍有多少在途。
@@ -505,10 +621,9 @@ func TestTargetWorkerQuiesceWaitsForInflightConvergence(t *testing.T) {
 func TestTargetWorkerTickerSkipsSettledTargets(t *testing.T) {
 	targets := &logicalTargetStoreStub{}
 	worker := &TargetWorker{Store: targets, Executor: &logicalTargetConvergerStub{wake: make(chan struct{}, 4)}}
-	worker.initWake()
-	require.NoError(t, worker.runActive(context.Background()))
+	runActive(context.Background(), worker)
 	require.ElementsMatch(t, []string{targetapp.StatusPending, targetapp.StatusConverging}, withoutExpired(targets.statuses))
-	require.NoError(t, worker.runOnce(context.Background()))
+	runFull(context.Background(), worker)
 	require.Contains(t, targets.statuses, targetapp.StatusBlocked)
 	require.Contains(t, targets.statuses, targetapp.StatusConverged)
 }
@@ -578,12 +693,12 @@ func TestTargetWorkerRunActivePreservesBlockedTargetError(t *testing.T) {
 	}
 
 	// 全量扫描记录两个目标的错误。
-	require.NoError(t, worker.runOnce(context.Background()))
+	runFull(context.Background(), worker)
 	require.Len(t, worker.Snapshot().TargetErrors, 2)
 
 	// 活跃目标恢复，runActive 仅清掉活跃目标自己的错误，仍保留已阻塞目标的错误。
 	activeFails = false
-	require.NoError(t, worker.runActive(context.Background()))
+	runActive(context.Background(), worker)
 	require.Equal(t, []TargetFailure{{
 		SpaceID:          "space-1",
 		LogicalAccountID: "logical-blocked",
@@ -596,13 +711,13 @@ func TestTargetWorkerRunActivePreservesBlockedTargetError(t *testing.T) {
 	targets.mu.Lock()
 	targets.records[1].Status = targetapp.StatusConverged
 	targets.mu.Unlock()
-	require.NoError(t, worker.runActive(context.Background()))
+	runActive(context.Background(), worker)
 	require.Len(t, worker.Snapshot().TargetErrors, 1)
 	require.Equal(t, "logical-blocked", worker.Snapshot().TargetErrors[0].LogicalAccountID)
 
 	// 定向唤醒已阻塞目标并恢复成功后，其错误才被清掉。
 	blockedFails = false
-	require.NoError(t, worker.runTargets(context.Background(), []targetKey{{"space-1", "logical-blocked"}}))
+	runDirected(context.Background(), worker, "space-1", "logical-blocked")
 	require.Empty(t, worker.Snapshot().TargetErrors)
 }
 

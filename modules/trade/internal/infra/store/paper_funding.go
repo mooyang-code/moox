@@ -36,7 +36,7 @@ func (s *Store) LatestPaperFundingSettlement(ctx context.Context, spaceID, tradi
 // PaperSwapActivity 读当前永续持仓和 since 起（含）的永续成交；推算结算时刻持仓的规则在 domain/tradingaccount。
 func (s *Store) PaperSwapActivity(ctx context.Context, spaceID, tradingAccountID string, since int64) (tradingaccount.PaperSwapActivity, error) {
 	var result tradingaccount.PaperSwapActivity
-	err := s.Transaction(ctx, func(tx *Tx) error {
+	err := s.readTransaction(ctx, func(tx *Tx) error {
 		var err error
 		result, err = tx.paperSwapActivity(spaceID, tradingAccountID, since)
 		return err

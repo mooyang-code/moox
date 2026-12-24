@@ -340,7 +340,7 @@ func applyOrderFill(
 	aggregate.AverageFillPrice, err = divideRounded(
 		averagePrice.Mul(filled).Add(fill.Price.Mul(fill.Quantity)),
 		aggregate.FilledQuantity,
-		priceScale,
+		priceScale+averagePriceExtraScale,
 	)
 	if err != nil {
 		return err
@@ -525,9 +525,13 @@ func estimatedEntryPrice(
 	return divideRounded(
 		current.Abs().Mul(currentEntry).Add(delta.Abs().Mul(fillPrice)),
 		next.Abs(),
-		priceScale,
+		priceScale+averagePriceExtraScale,
 	)
 }
+
+// averagePriceExtraScale 是均价比标的最小价位多保留的小数位数：每笔成交都取整到最小价位的话，反复加仓的误差会累积，
+// 模拟盘没有交易所快照来纠正，盈亏会跟着偏。
+const averagePriceExtraScale = 6
 
 func divideRounded(
 	numerator shared.Decimal,
