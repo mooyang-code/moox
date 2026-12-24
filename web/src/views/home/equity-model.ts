@@ -1,5 +1,5 @@
 import type { GetPortfolioPerformanceRsp, LogicalAccount } from "@/api/trade";
-import { environmentLabel, environmentMenus, logicalEnvironment, type Environment } from "@/components/trade-confirm/environment";
+import { environmentMenus, logicalEnvironment, type Environment } from "@/components/trade-confirm/environment";
 import { fmtMoney, fmtPercent, fmtSigned } from "@/views/trading/accounts/shared/format";
 import { periodReturnOf } from "@/views/trading/accounts/shared/performance-model";
 import type { KpiCard } from "./home-model";
@@ -59,10 +59,9 @@ export function equityCard(input: {
       unit: "",
       note: input.error ? "读取失败" : input.loaded ? "还没有组合账户" : "读取中"
     };
-  const where = environmentLabel(scope.env);
   return {
     ...card,
-    label: `组合权益 · ${where}`,
+    label: `组合权益 · ${environmentMenus[scope.env].title}`,
     tone: scope.restricted ? "bad" : "idle",
     value: fmtMoney(scope.equity),
     unit: ` ${scope.asset}`,

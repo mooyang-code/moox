@@ -50,13 +50,13 @@
                 <div class="cell-sub">{{ record.task_id }}</div>
               </template>
             </a-table-column>
-            <a-table-column title="源数据集" :width="200">
+            <a-table-column title="源数据集" :width="170">
               <template #cell="{ record }">
                 {{ record.sourceName }}
                 <div class="cell-sub">{{ formatBar(record.freq) }}</div>
               </template>
             </a-table-column>
-            <a-table-column title="关联实例" :width="130" :ellipsis="true" :tooltip="true">
+            <a-table-column title="关联实例" :width="110" :ellipsis="true" :tooltip="true">
               <template #cell="{ record }">{{ record.boundInstance || "-" }}</template>
             </a-table-column>
             <a-table-column title="因子" :width="64" align="center">
@@ -67,12 +67,12 @@
                 <a-tag size="small" :color="record.statusTag.color">{{ record.statusTag.label }}</a-tag>
               </template>
             </a-table-column>
-            <a-table-column title="周期健康" :width="88" align="center">
+            <a-table-column title="周期健康" :width="96" align="center">
               <template #cell="{ record }">
                 <HealthTag :set="record.info.factor_task" :last-run="record.info.last_run" />
               </template>
             </a-table-column>
-            <a-table-column title="最近周期" :width="180">
+            <a-table-column title="最近周期" :width="214">
               <template #cell="{ record }">
                 <span>{{ record.lastPeriod }}</span>
                 <div v-if="record.lag" class="cell-sub">{{ record.lag }}</div>
@@ -80,7 +80,7 @@
             </a-table-column>
             <a-table-column title="操作" :width="190" align="center" fixed="right">
               <template #cell="{ record }">
-                <a-space wrap>
+                <a-space :size="0">
                   <a-button size="mini" type="text" @click="openDetail(record.task_id)">详情</a-button>
                   <a-button
                     v-if="record.action === 'retry'"

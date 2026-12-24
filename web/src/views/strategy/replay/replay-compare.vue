@@ -113,6 +113,8 @@ async function render(points: ComparePoint[], isLatest: () => boolean) {
   const times = points.map(item => item.time);
   const first = Math.min(...minMax(times));
   const last = Math.max(...minMax(times));
+  // 区间长时刻度只写日期：两周以上去掉时分，跨年带上年份
+  const long = last - first > 14 * 86_400_000;
   const crossYear = msToWallClock(first, props.zone, "date").slice(0, 4) !== msToWallClock(last, props.zone, "date").slice(0, 4);
   const percent = (value: unknown) => `${(Number(value) * 100).toFixed(2)}%`;
   const tooltip = {
@@ -145,7 +147,7 @@ async function render(points: ComparePoint[], isLatest: () => boolean) {
           label: {
             formatMethod: (text: string | string[]) => {
               const value = msToWallClock(Number(text), props.zone, "minute");
-              return crossYear ? value.slice(0, 10) : value.slice(5);
+              return crossYear ? value.slice(0, 10) : long ? value.slice(5, 10) : value.slice(5);
             }
           }
         },

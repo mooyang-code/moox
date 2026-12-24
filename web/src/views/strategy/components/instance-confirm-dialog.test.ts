@@ -127,10 +127,10 @@ describe("开始下单", () => {
   it("确认被拒（例如策略池预热没完成）时对话框不关，写出原因", async () => {
     const onSettled = vi.fn();
     const vm = await openWith(combo({ environment: AccountEnvironment.TESTNET }), [shadow()], onSettled);
-    api.confirmInstance.mockRejectedValue(new Error("策略池预热未完成，不能确认实盘"));
+    api.confirmInstance.mockRejectedValue(new Error("策略池预热未完成，不能开始下单"));
     await expect(vm.handleOk()).resolves.toBe(false);
     await flushPromises();
-    expect(document.body.textContent).toContain("确认失败：策略池预热未完成，不能确认实盘");
+    expect(document.body.textContent).toContain("确认失败：策略池预热未完成，不能开始下单");
     expect(onSettled).not.toHaveBeenCalled();
   });
 

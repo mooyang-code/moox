@@ -1,8 +1,8 @@
 <template>
   <a-table :data="targets" :pagination="false" size="small" row-key="target_id" :scroll="{ y: 260 }">
     <template #columns>
-      <a-table-column title="周期" :width="150"
-        ><template #cell="{ record }">{{ formatInstant(record.bar_end_time, displayZone, "minute") }}</template></a-table-column
+      <a-table-column :title="zoneTitle('周期', displayZone)" :width="160"
+        ><template #cell="{ record }">{{ cellTime(record.bar_end_time, displayZone, "minute") }}</template></a-table-column
       >
       <a-table-column title="组合权益" :width="110"
         ><template #cell="{ record }">{{ record.equity || "—" }}</template></a-table-column
@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import type { ShadowTarget } from "@/api/trade/types";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
-import { formatInstant } from "@/utils/time-zone";
+import { cellTime, zoneTitle } from "@/utils/time-zone";
 import { shadowTargetSummary } from "./instance-confirm";
 
 defineOptions({ name: "ShadowTargetTable" });

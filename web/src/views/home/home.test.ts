@@ -188,7 +188,7 @@ describe("home page", () => {
   it("shows four KPI cards that jump to their pages", async () => {
     const wrapper = await render();
     const cards = wrapper.findAll(".kpi");
-    expect(cards.map(card => card.find(".kpi-label").text())).toEqual(["策略目标", "组合权益 · 模拟盘", "数据", "当前告警"]);
+    expect(cards.map(card => card.find(".kpi-label").text())).toEqual(["策略目标", "组合权益 · 模拟账户", "数据", "当前告警"]);
     expect(cards[0].text()).toContain("1 / 1 有效");
     expect(cards[1].text()).toContain("1,000.50 USDT");
     expect(cards[1].text()).toContain("近 1 天 +12.00（+1.20%）");

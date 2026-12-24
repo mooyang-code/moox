@@ -10,7 +10,7 @@
     <section class="settings-group">
       <h4>资金预留</h4>
       <a-form-item label="资金预留比例" extra="换算目标时从权益里扣掉的比例">
-        <a-input v-model="model.reserve_ratio" suffix="%" />
+        <a-input v-model="model.reserve_ratio"><template #suffix>%</template></a-input>
       </a-form-item>
     </section>
 
@@ -20,7 +20,9 @@
         <a-switch v-model="model.bnb_discount" />
       </a-form-item>
       <a-form-item label="BNB 保留金额">
-        <a-input v-model="model.bnb_reserve_amount" :suffix="unit" />
+        <a-input v-model="model.bnb_reserve_amount"
+          ><template #suffix>{{ unit }}</template></a-input
+        >
         <template #extra>
           <div v-for="hint in bnbHints" :key="hint">{{ hint }}</div>
         </template>
@@ -44,7 +46,7 @@
       </p>
       <div v-for="(row, index) in model.stablecoin_margin" :key="index" class="asset-row">
         <a-input v-model="row.asset" placeholder="资产，例如 USDT、USDC" />
-        <a-input v-model="row.value" placeholder="目标比例，例如 60" suffix="%" />
+        <a-input v-model="row.value" placeholder="目标比例，例如 60"><template #suffix>%</template></a-input>
         <a-button type="text" status="danger" @click="model.stablecoin_margin.splice(index, 1)">删除</a-button>
       </div>
       <a-button type="text" @click="model.stablecoin_margin.push({ asset: '', value: '' })">增加稳定币</a-button>
@@ -55,7 +57,9 @@
       <p class="settings-hint">统一账户里作为保证金的币种，按这里配置的固定 {{ unit }} 价值计入权益，不参与策略持仓。</p>
       <div v-for="(row, index) in model.margin_coins" :key="index" class="asset-row">
         <a-input v-model="row.asset" placeholder="资产，例如 ETH" />
-        <a-input v-model="row.value" placeholder="配置的价值" :suffix="unit" />
+        <a-input v-model="row.value" placeholder="配置的价值"
+          ><template #suffix>{{ unit }}</template></a-input
+        >
         <a-button type="text" status="danger" @click="model.margin_coins.splice(index, 1)">删除</a-button>
       </div>
       <a-button type="text" @click="model.margin_coins.push({ asset: '', value: '' })">增加保证金币</a-button>

@@ -53,14 +53,14 @@
       :data="rows"
       :bordered="false"
       :pagination="rows.length > 50 ? { pageSize: 50, current: page, showTotal: true } : false"
-      :scroll="{ x: 1000 }"
+      :scroll="{ x: 1120 }"
       @page-change="(value: number) => (page = value)"
     >
       <template #columns>
         <a-table-column
           :title="stockMode ? '股票' : '币'"
           data-index="coin"
-          :width="120"
+          :width="100"
           :sortable="{ sortDirections: ['ascend', 'descend'] }"
         >
           <template #cell="{ record }">
@@ -74,7 +74,7 @@
         <a-table-column
           :title="`市值（${logical.settlement_asset}）`"
           data-index="value"
-          :width="130"
+          :width="140"
           align="right"
           :sortable="{ sortDirections: ['descend', 'ascend'], defaultSortOrder: 'descend' }"
         >
@@ -82,24 +82,24 @@
             <span class="tx-num">{{ record.value ? fmtMoney(record.value) : "—" }}</span>
           </template>
         </a-table-column>
-        <a-table-column title="占权益" :width="80" align="right">
+        <a-table-column title="占权益" :width="74" align="right">
           <template #cell="{ record }">
             <span class="tx-num">{{ record.value && equity ? ratioText(record.value) : "—" }}</span>
           </template>
         </a-table-column>
-        <a-table-column title="持仓" :width="150" align="right">
+        <a-table-column title="持仓" :width="130" align="right">
           <template #cell="{ record }">
             <span class="tx-num">{{ holdingText(record) }}</span>
-            <div v-if="splitText(record)" class="sub tx-muted tx-num">{{ splitText(record) }}</div>
+            <div v-for="line in splitLines(record)" :key="line" class="sub tx-muted tx-num tx-nowrap">{{ line }}</div>
           </template>
         </a-table-column>
         <a-table-column v-if="logical.control_mode === ControlMode.STRATEGY" title="目标" :width="120" align="right">
           <template #cell="{ record }">
             <span class="tx-num">{{ targetCellText(record) }}</span>
-            <div v-if="targetSplitText(record)" class="sub tx-muted tx-num">{{ targetSplitText(record) }}</div>
+            <div v-for="line in targetSplitLines(record)" :key="line" class="sub tx-muted tx-num tx-nowrap">{{ line }}</div>
           </template>
         </a-table-column>
-        <a-table-column v-if="logical.control_mode === ControlMode.STRATEGY" title="差额" :width="190" align="right">
+        <a-table-column v-if="logical.control_mode === ControlMode.STRATEGY" title="差额" :width="176" align="right">
           <template #cell="{ record }">
             <span v-if="record.state === 'blocked'" class="tx-bad">未执行：{{ record.blockedReason }}</span>
             <span v-else-if="record.state === 'extra'" class="tx-warn">不在目标内</span>
@@ -131,7 +131,7 @@
             <div v-if="record.deferredReason" class="sub tx-muted">顺延：{{ record.deferredReason }}</div>
           </template>
         </a-table-column>
-        <a-table-column v-if="showSwap" title="开仓均价" :width="110" align="right">
+        <a-table-column v-if="showSwap" title="开仓均价" :width="100" align="right">
           <template #cell="{ record }">
             <span class="tx-num">{{ record.entrySwap ? fmtPrice(record.entrySwap) : "—" }}</span>
           </template>
@@ -147,7 +147,7 @@
             <span class="tx-num" :class="pnlClass(record.unrealizedPnl)">{{ fmtSigned(record.unrealizedPnl) }}</span>
           </template>
         </a-table-column>
-        <a-table-column title="操作" :width="cryptoMode ? 190 : 130" align="right" :fixed="isNarrow ? undefined : 'right'">
+        <a-table-column title="操作" :width="cryptoMode ? 170 : 130" align="right" :fixed="isNarrow ? undefined : 'right'">
           <template #cell="{ record }">
             <a-space :size="0">
               <a-button v-if="cryptoMode" size="mini" type="text" @click="openReview(record.coin)">复盘</a-button>
@@ -175,14 +175,25 @@
                 @click="openRowOrder(record, orderHints(record)[0])"
                 >下单</a-button
               >
+              <a-dropdown
+                v-if="closeHints(record).length > 1"
+                trigger="click"
+                @select="(market: unknown) => closeRow(record, String(market))"
+              >
+                <a-button size="mini" type="text" :disabled="!canOrder">平仓</a-button>
+                <template #content>
+                  <a-doption v-for="hint in closeHints(record)" :key="hint.market" :value="hint.market">{{
+                    marketLabel(hint.market)
+                  }}</a-doption>
+                </template>
+              </a-dropdown>
               <a-button
-                v-for="hint in closeHints(record)"
-                :key="`close-${hint.market}`"
+                v-else-if="closeHints(record).length === 1"
                 size="mini"
                 type="text"
                 :disabled="!canOrder"
-                @click="openOrder(hint.instrumentId, memberFor(record, hint), { close: true })"
-                >{{ closeHints(record).length > 1 ? `平${marketLabel(hint.market)}` : "平仓" }}</a-button
+                @click="closeRow(record, closeHints(record)[0].market)"
+                >平仓</a-button
               >
             </a-space>
           </template>
@@ -288,18 +299,19 @@ function holdingText(row: CoinRow) {
     return row.actualSwap > 0 ? `多 ${fmtQtyShort(cleanNumber(row.actualSwap))}` : directed(row.actualSwap);
   return directed(row.actualSpot + row.actualSwap);
 }
-/** 现货、永续都有时，在合计下面拆开写；股票写可卖数量。 */
-function splitText(row: CoinRow) {
-  if (row.stock) return row.actualSpot ? `可卖 ${fmtQtyShort(row.sellable)}` : "";
+/** 现货、永续都有时，在合计下面一行一个拆开写；股票写可卖数量。 */
+function splitLines(row: CoinRow): string[] {
+  if (row.stock) return row.actualSpot ? [`可卖 ${fmtQtyShort(row.sellable)}`] : [];
   const parts: string[] = [];
   if (row.actualSpot !== 0 && row.actualSwap !== 0) {
     parts.push(
-      `${spotTitle.value} ${fmtQtyShort(cleanNumber(row.actualSpot))} · 永续 ${row.actualSwap > 0 ? "多" : "空"} ${fmtQtyShort(cleanNumber(Math.abs(row.actualSwap)))}`
+      `${spotTitle.value} ${fmtQtyShort(cleanNumber(row.actualSpot))}`,
+      `永续 ${row.actualSwap > 0 ? "多" : "空"} ${fmtQtyShort(cleanNumber(Math.abs(row.actualSwap)))}`
     );
   }
   // 现货钱包里这个币比受管数量多（有自己放进去的币）：写出钱包合计，受管之外的部分组合不动
   if (row.spotBalance > Math.abs(row.actualSpot) + 1e-12) parts.push(`现货钱包共 ${fmtQtyShort(row.spotBalance)}`);
-  return parts.join(" · ");
+  return parts;
 }
 /** 目标数量：同样把现货与永续合在一起写；两侧都有目标时在下面拆开，“保持”只标在对应那一侧。 */
 function targetCellText(row: CoinRow) {
@@ -309,10 +321,10 @@ function targetCellText(row: CoinRow) {
   if (cells.some(cell => cell.hold)) return "见下";
   return directed(cells.reduce((sum, cell) => sum + (cell.quantity ?? 0), 0));
 }
-function targetSplitText(row: CoinRow) {
-  if (!row.targetSpot || !row.targetSwap) return "";
+function targetSplitLines(row: CoinRow): string[] {
+  if (!row.targetSpot || !row.targetSwap) return [];
   const side = (cell: NonNullable<CoinRow["targetSpot"]>) => (cell.hold ? "保持" : directed(cell.quantity ?? 0));
-  return `${spotTitle.value} ${side(row.targetSpot)} · 永续 ${side(row.targetSwap)}`;
+  return [`${spotTitle.value} ${side(row.targetSpot)}`, `永续 ${side(row.targetSwap)}`];
 }
 /** 默认的执行账户：启用并开通了标的所在市场的成员里，这个市场持仓最大的；都没有持仓时取第一个。 */
 function memberFor(row: CoinRow, hint: OrderHint): string | undefined {
@@ -328,6 +340,10 @@ function orderHints(row: CoinRow) {
 /** 有持仓的市场各给一个“平仓”：下单弹窗按持仓最大的那个执行账户填好方向和数量。 */
 function closeHints(row: CoinRow) {
   return orderHints(row).filter(hint => (hint.market === "swap" ? row.actualSwap : row.actualSpot) !== 0);
+}
+function closeRow(row: CoinRow, market: string) {
+  const hint = closeHints(row).find(item => item.market === market);
+  if (hint) openOrder(hint.instrumentId, memberFor(row, hint), { close: true });
 }
 const spaceStore = useSpaceStore();
 const cryptoMode = computed(() => isCryptoSpace(spaceStore.selectedSpaceId));

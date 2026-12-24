@@ -499,6 +499,7 @@ defineExpose({ open, openManual, submitManual, manualForm, visible, pendingSubmi
 
 .order-facts {
   display: flex;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 20px;
   margin: 0 0 var(--moox-space-3);

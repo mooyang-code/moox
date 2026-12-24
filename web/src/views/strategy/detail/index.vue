@@ -82,7 +82,7 @@
           :uncertain="controlUncertain"
           :logical-account-id="detail.instance.logical_account_id"
           :factor-tasks="detail.instance.factor_tasks"
-          :enabled-before="Boolean(detail.instance.resolved_json)"
+          :enabled-before="Boolean(detail.instance.bar)"
           @started="handleControlStarted"
           @changed="reconcileControl"
           @failed="handleControlFailed"

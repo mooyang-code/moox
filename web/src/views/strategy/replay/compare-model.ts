@@ -102,7 +102,7 @@ export function compareRows(replays: Replay[], zone: string): CompareRow[] {
     values: metrics.map(item => (item ? read(item) : "—"))
   });
   return [
-    { label: "区间", values: replays.map(item => replayRangeLabel(item, zone)) },
+    { label: "区间", values: replays.map(item => replayRangeLabel(item, zone).replace(/ \d{2}:\d{2}(:\d{2})?( UTC\S*)?/g, "")) },
     { label: "手续费", values: replays.map(item => replayFeeText(item)) },
     row("累计收益", item => pct(item.total_return)),
     row("年化收益", item => pct(item.annualized_return)),

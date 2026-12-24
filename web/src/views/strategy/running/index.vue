@@ -66,9 +66,9 @@
               ><span v-else class="muted">仅计算，不下单</span></template
             ></a-table-column
           >
-          <a-table-column title="最近一期" :width="150"
+          <a-table-column :title="zoneTitle('最近一期', displayZone)" :width="160"
             ><template #cell="{ record }"
-              >{{ record.enabled ? formatInstant(record.last_bar_end_time, displayZone, "minute") : "—" }}
+              >{{ record.enabled ? cellTime(record.last_bar_end_time, displayZone, "minute") : "—" }}
               <div v-if="record.last_status === 'skipped'" class="cell-sub skipped">
                 跳过：{{ skipReasonLabel(record.last_skip_reason) }}
               </div></template
@@ -179,7 +179,7 @@ import {
   parseRunningQuery,
   type RunningState
 } from "@/views/strategy/running/running-model";
-import { formatInstant } from "@/utils/time-zone";
+import { cellTime, formatInstant, zoneTitle } from "@/utils/time-zone";
 import { environmentLabel, logicalEnvironment } from "@/components/trade-confirm/environment";
 import type { LogicalAccount } from "@/api/trade/types";
 import { fmtPercent, pnlClass } from "@/views/trading/accounts/shared/format";
@@ -324,8 +324,8 @@ function toggle(instance: StrategyInstance) {
   };
   // 启用绑了组合账户的实例：确认框要写明账户和环境，生产要输入组合名称
   if (!instance.enabled && instance.logical_account_id)
-    enableDialog.value?.open({ ...instance, enabledBefore: Boolean(instance.resolved_json) }, hooks);
-  else confirmInstanceToggle(instance.instance_id, !instance.enabled, hooks, Boolean(instance.resolved_json));
+    enableDialog.value?.open({ ...instance, enabledBefore: Boolean(instance.bar) }, hooks);
+  else confirmInstanceToggle(instance.instance_id, !instance.enabled, hooks, Boolean(instance.bar));
 }
 /** 试运行中的实例开始下单：对话框先列出本次启用的影子目标，确认后（或失败过再取消）重新读取列表。 */
 function openConfirm(instance: StrategyInstance) {
