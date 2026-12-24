@@ -71,7 +71,7 @@ func (s *ExchangeSession) Ready() bool {
 	return true
 }
 
-// RequestSync 请求一次防抖轻量同步；会话没有私有流（模拟盘、轮询）时返回 false，由调用方自己同步。
+// RequestSync 请求一次防抖轻量同步；模拟盘会话没有私有推送，返回 false，由调用方自己同步。
 func (s *ExchangeSession) RequestSync() bool {
 	s.requestMu.Lock()
 	requested := s.syncRequested

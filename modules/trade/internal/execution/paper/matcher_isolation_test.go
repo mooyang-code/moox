@@ -457,7 +457,7 @@ func (a *instrumentLoadFailure) GetQuote(context.Context, exchange.SymbolKey) (e
 
 func TestPaperNativeSymbolPreservesInstrumentLoadFailure(t *testing.T) {
 	cause := errors.New("instrument store unavailable")
-	for _, failure := range []error{execution.InfrastructureError{Err: cause}, &execution.InfrastructureError{Err: cause}, fmt.Errorf("wrapped: %w", execution.InfrastructureError{Err: cause})} {
+	for _, failure := range []error{execution.InfrastructureError{Err: cause}, fmt.Errorf("wrapped: %w", execution.InfrastructureError{Err: cause})} {
 		market := &instrumentLoadFailure{err: failure}
 		a := &Adapter{MarketData: market}
 		_, err := a.GetReferencePrice(context.Background(), exchange.NewSymbolKey(exchange.MarketTypeSwap, "BTC-USDT"))

@@ -413,3 +413,14 @@ func TestRestingExpiryGoesFromWaitBackToBlocked(t *testing.T) {
 	require.Equal(t, StatusBlocked, last.Status)
 	require.Empty(t, f.orders.specs)
 }
+
+// 持仓只剩不够最小下单金额的零头时，这一单其实是建仓，不挂单。
+func TestPickRestingSkipsDustBelowMinNotional(t *testing.T) {
+	instrument := store.InstrumentRecord{InstrumentID: "ETH-USDT-SPOT", MarketType: "spot", BaseAsset: "ETH", MinExchangeQuantity: "0.0001", MinNotional: "5"}
+	members := func(position string) []memberState {
+		return []memberState{{positions: map[string]shared.Decimal{"ETH-USDT-SPOT": shared.MustDecimal(position)}}}
+	}
+	require.True(t, belowMinNotional(laneAction{instrument: instrument}, members("0.0048"), shared.MustDecimal("1000")))
+	require.False(t, belowMinNotional(laneAction{instrument: instrument}, members("0.006"), shared.MustDecimal("1000")))
+	require.False(t, belowMinNotional(laneAction{instrument: instrument}, members("-1"), shared.MustDecimal("1000")))
+}

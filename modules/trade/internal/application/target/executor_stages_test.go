@@ -231,7 +231,7 @@ func TestBuyAwaitingRestingSellIsDeferred(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, current.BlockedTargets, 1)
 	require.True(t, current.BlockedTargets[0].Deferred)
-	require.Equal(t, reasonAwaitRestingProceeds, current.BlockedTargets[0].Reason)
+	require.Equal(t, reasonAwaitProceeds, current.BlockedTargets[0].Reason)
 }
 
 // 目标过期时撤掉本目标簿上的挂单；上一份目标留下的挂单在新目标的阶段 1 撤掉。
@@ -657,10 +657,13 @@ func TestExpiryStatusWriteFailureSchedulesRetry(t *testing.T) {
 }
 
 // 只有现货卖出挂单算“等回款”：永续卖出不产生现货资金，买单缺钱照常是阻塞。
-func TestSellingAccountsCountsSpotOnly(t *testing.T) {
-	lane := func(market, side, account string) *restingLane {
-		return &restingLane{orders: []store.OrderRecord{{MarketType: market, Side: side, TradingAccountID: account}}}
+func TestAwaitingRestingCountsReducingOrders(t *testing.T) {
+	lane := func(market, side, account string, reduceOnly bool) *restingLane {
+		return &restingLane{orders: []store.OrderRecord{{MarketType: market, Side: side, TradingAccountID: account, ReduceOnly: reduceOnly}}}
 	}
-	got := sellingAccounts(map[string]*restingLane{"a": lane("spot", "SELL", "spot-sell"), "b": lane("swap", "SELL", "swap-sell"), "c": lane("spot", "BUY", "spot-buy")})
-	require.Equal(t, map[string]struct{}{"spot-sell": {}}, got)
+	got := awaitingResting(map[string]*restingLane{
+		"a": lane("spot", "SELL", "spot-sell", false), "b": lane("swap", "SELL", "swap-open-short", false),
+		"c": lane("spot", "BUY", "spot-buy", false), "d": lane("swap", "BUY", "swap-close-short", true),
+	})
+	require.Equal(t, map[string]string{"spot-sell": reasonAwaitProceeds, "swap-close-short": reasonAwaitProceeds}, got)
 }

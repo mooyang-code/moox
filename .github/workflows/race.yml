@@ -19,6 +19,12 @@ jobs:
         with:
           go-version-file: .go-version
           cache: false
+      # 和 ci.yml 共用模块缓存：同一个键，先完整下载再存。
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: gomod-${{ runner.os }}-
       - name: Download Go modules (with retry)
         run: bash scripts/ci/go-mod-download.sh
       - name: Run Go race tests

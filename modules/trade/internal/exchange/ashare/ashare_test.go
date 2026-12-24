@@ -116,7 +116,7 @@ func TestLoadInstrumentsUsesSeedUntilListLoads(t *testing.T) {
 }
 
 // 标的表：cn_a_share 启用成员加库里已有的标的；停用、退市但还有持仓的旧标的不在成员里，照旧保留、沿用库里的规则。
-// 成员里有定不了板块的代码时整次刷新失败，沿用已有列表。
+// 成员里有定不了板块的代码时只跳过那一个。
 func TestListInstrumentsMergesSeededAndSkipsBadMember(t *testing.T) {
 	now := cst("2026-12-07 08:30:00")
 	delisted, err := stockInstrument("600087.XSHG", cst("2026-11-01 08:30:00"))

@@ -22,7 +22,10 @@ for tool in "${STATICCHECK}" "${DEADCODE}"; do
 done
 
 failed=0
-"${work}/staticcheck" -checks 'SA*,-SA1019,U1000' "${packages[@]}" >"${work}/static.txt" 2>&1 || true
+# 退出码 0 是没有问题、1 是查出问题，其他（例如加载包失败）是没检查成。
+code=0
+"${work}/staticcheck" -checks 'SA*,-SA1019,U1000' "${packages[@]}" >"${work}/static.txt" || code=$?
+if ((code > 1)); then echo "staticcheck 没有跑成（退出码 ${code}）" >&2; exit 1; fi
 if grep -v '\.pb\.go:' "${work}/static.txt" >&2; then
   echo 'staticcheck 查出上面的问题；确实需要保留时写 //lint:ignore <编号> <原因>' >&2
   failed=1

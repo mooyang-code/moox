@@ -519,6 +519,7 @@ func (c *chaosExchange) tick() {
 	}
 }
 
+// 批量发单是并发的，各笔共用一个随机源，同一个种子每次跑的细节会有出入。
 func TestRandomLiveChaos(t *testing.T) {
 	for _, c := range []struct {
 		name          string

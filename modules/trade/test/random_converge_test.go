@@ -346,6 +346,13 @@ func TestRandomTargetsConverge(t *testing.T) {
 						w.down[coin] = false // 行情恢复
 					}
 				}
+				if rounds%30 == 29 { // 会话每 30 秒同步一次：撤单后同步失败、账户变成未就绪时靠它恢复
+					for _, id := range ids {
+						if _, err := syncer.SyncAccount(ctx, id); err != nil {
+							stats["同步报错："+maskAccounts(short(err), ids)]++
+						}
+					}
+				}
 				result, err := executor.Converge(ctx, testSpace, logicalID)
 				if err != nil {
 					stats["收敛返回错误："+maskAccounts(short(err), ids)]++

@@ -47,6 +47,7 @@ func defaultSetupSeedTasks(ctx context.Context, snapshot *setupSnapshot, check b
 		remoteBinaryPath(snapshot.Manifest, "moox-collector-cli"), "init",
 		"--db-path", path.Join(resolveDeployRoot(snapshot.Manifest), "data", "collector", "moox_collector.db"),
 		"--seed-file", remoteConfigPath(snapshot.Manifest, "collector", "collection-tasks.yaml"),
+		"--config", remoteConfigPath(snapshot.Manifest, "collector", "app.yaml"),
 	}
 	if check {
 		argv = append(argv, "--check")

@@ -10,7 +10,7 @@ import (
 // noStreamAdapter 只有执行适配器的方法，没有私有流。
 type noStreamAdapter struct{ ExecutionAdapter }
 
-// 合成适配器要按子适配器真实能力判断有没有私有流：任何一个市场没有，整体就没有，会话改用轮询，不会反复订阅失败。
+// 合成适配器要按子适配器真实能力判断有没有私有流：任何一个市场没有，整体就没有，实盘会话启动时报错。
 func TestAccountEventsOfFollowsEverySubAdapter(t *testing.T) {
 	markets := []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap}
 	all, err := NewMultiMarket(exchange.ExchangeBinance, markets, map[exchange.MarketType]ExecutionAdapter{

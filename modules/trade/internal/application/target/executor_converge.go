@@ -41,32 +41,28 @@ type stageRun struct {
 	// 这些账户不归集，否则刚划进现货钱包的资金又被划回合约钱包，剩下的买单再也买不了。
 	// 因为被拒单、反向次数超限等非资金原因被挡的买单不算：资金用不上，应该照常归集。
 	openBuyAccounts map[string]struct{}
-	// t1Selling 是本轮有卖单只因 T+1 顺延的执行账户：卖不出就没有回款，这些账户的买单资金不足是 T+1 的连带结果，
-	// 次日卖出回款后自然能买，按顺延记，不算阻塞。
-	t1Selling map[string]struct{}
-	// restingSelling 是簿上有本目标现货卖出挂单的执行账户：挂单没成交就没有回款，买单资金不足同样按顺延记。
-	restingSelling map[string]struct{}
+	// awaiting 是减仓还没做完、资金没有腾出来的执行账户和它们的原因：减仓因停牌、跌停、T+1 顺延，或减仓挂单还没成交。
+	// 这些账户的加仓资金不足是连带结果，减仓成交后自然能下，按顺延记，不算阻塞。
+	awaiting map[string]string
 }
 
-// awaitingProceeds 返回这个账户的买单在等哪一种卖出回款；没有在等的返回空。
-func (run *stageRun) awaitingProceeds(tradingAccountID string) string {
-	if _, ok := run.t1Selling[tradingAccountID]; ok {
-		return reasonAwaitT1Proceeds
-	}
-	if _, ok := run.restingSelling[tradingAccountID]; ok {
-		return reasonAwaitRestingProceeds
+// awaitingProceeds 返回可以承接这个动作的账户里，第一个在等减仓回款的原因；都没有在等的返回空。
+func (run *stageRun) awaitingProceeds(action laneAction, members []memberState) string {
+	for _, candidate := range placementCandidates(action, members) {
+		if reason := run.awaiting[candidate.member.account.TradingAccountID]; reason != "" {
+			return reason
+		}
 	}
 	return ""
 }
 
-// sellingAccounts 返回簿上有现货卖出挂单的执行账户。
-func sellingAccounts(resting map[string]*restingLane) map[string]struct{} {
-	accounts := make(map[string]struct{})
+// awaitingResting 返回簿上有减仓挂单的执行账户，成交后会腾出资金：现货、股票的卖单，永续的只减仓单。
+func awaitingResting(resting map[string]*restingLane) map[string]string {
+	accounts := make(map[string]string)
 	for _, lane := range resting {
 		for _, record := range lane.orders {
-			// 永续卖出（开空、减多）不产生现货回款，开空还要占保证金，不算。
-			if record.Side == string(exchange.SideSell) && !exchange.RuleFor(record.MarketType).Leverage {
-				accounts[record.TradingAccountID] = struct{}{}
+			if record.ReduceOnly || record.Side == string(exchange.SideSell) && exchange.RuleFor(record.MarketType).PositionFromBalance {
+				accounts[record.TradingAccountID] = reasonAwaitProceeds
 			}
 		}
 	}
@@ -591,11 +587,11 @@ func (e *Executor) runStages(
 			}
 			if placement.deferReason != "" {
 				// 停牌、涨跌停、T+1：这个标的在本阶段视为已处理，原因写进 blocked_targets，不算阻塞；目标有效期内过一会儿再看一次。
-				if placement.deferReason == reasonT1 {
-					if run.t1Selling == nil {
-						run.t1Selling = map[string]struct{}{}
+				if stage == stageReduce {
+					run.awaiting[action.member.account.TradingAccountID] = reasonAwaitProceeds
+					if placement.deferReason == reasonT1 {
+						run.awaiting[action.member.account.TradingAccountID] = reasonAwaitT1Proceeds
 					}
-					run.t1Selling[action.member.account.TradingAccountID] = struct{}{}
 				}
 				run.marketDeferred = true
 				run.holdCollect(stage, action)
@@ -641,9 +637,9 @@ func (e *Executor) runStages(
 			if placement.belowConfiguredMin || placement.delistedSkipped {
 				continue
 			}
-			if waiting := run.awaitingProceeds(action.member.account.TradingAccountID); waiting != "" &&
-				stage == stageSpotBuy && placement.reasonCode == store.BlockedReasonInsufficientFunds {
-				// 同一账户的卖单还没有回款：买单的资金不足按顺延记，不触发“目标持续阻塞”。
+			if waiting := run.awaitingProceeds(action, members); waiting != "" &&
+				stage != stageReduce && placement.reasonCode == store.BlockedReasonInsufficientFunds {
+				// 减仓还没有回款：加仓的资金不足按顺延记，不触发“目标持续阻塞”。
 				run.marketDeferred = true
 				run.holdCollect(stage, action)
 				run.deferredItems = append(run.deferredItems, store.BlockedTarget{

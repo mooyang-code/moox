@@ -162,7 +162,6 @@ func TestRetentionDeletesOldItemsAndReplays(t *testing.T) {
 	}
 }
 
-// 明细按自身的 c_ctime 分批删除，直到没有过期行。
 // 结果按收线时间清理：每个实例最近一条 ok 及其之后的、还没投递完的都保留；从来没有 ok 的实例留最近一条。
 func TestRetentionDeletesOldResults(t *testing.T) {
 	previous := retentionBatch
@@ -196,6 +195,7 @@ func TestRetentionDeletesOldResults(t *testing.T) {
 	}
 }
 
+// 明细按自身的 c_ctime 分批删除，直到没有过期行。
 func TestRetentionDeletesItemsInBatches(t *testing.T) {
 	repo := openTestStore(t)
 	ctx := context.Background()

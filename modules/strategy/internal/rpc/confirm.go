@@ -49,10 +49,10 @@ func (s *Service) ConfirmStrategyInstance(ctx context.Context, req *strategypb.C
 // 预热看会话里落库的预热终点（进程重启后也准），预热管理器只用来给出失败的原因。
 func (s *Service) confirmable(ctx context.Context, instance store.Instance, sessionID string) error {
 	if !instance.Enabled || instance.SessionID == nil {
-		return &badRequestError{errors.New("实例没有启用，不能确认实盘")}
+		return &badRequestError{errors.New("实例没有启用，不能开始下单")}
 	}
 	if instance.LogicalAccountID == nil {
-		return &badRequestError{errors.New("实例没有挂组合账户，只计算不下单，不需要确认实盘")}
+		return &badRequestError{errors.New("实例没有挂组合账户，只计算不下单，不需要确认")}
 	}
 	if sessionID != "" && sessionID != *instance.SessionID {
 		return &badRequestError{errors.New("实例已重新启用，请刷新后查看新会话的影子目标再确认")}
@@ -64,10 +64,10 @@ func (s *Service) confirmable(ctx context.Context, instance store.Instance, sess
 	if session.MembersJSON != "" && session.WarmedThrough == nil {
 		if s.Warmer != nil {
 			if reason := s.Warmer.Blocked(instance.InstanceID); reason != "" {
-				return &badRequestError{errors.New(reason + "，不能确认实盘")}
+				return &badRequestError{errors.New(reason + "，不能开始下单")}
 			}
 		}
-		return &badRequestError{errors.New("策略池预热未完成，不能确认实盘")}
+		return &badRequestError{errors.New("策略池预热未完成，不能开始下单")}
 	}
 	return nil
 }

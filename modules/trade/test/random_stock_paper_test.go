@@ -246,7 +246,8 @@ func TestRandomStockPaper(t *testing.T) {
 			if !session.Session.InSession(now) {
 				continue
 			}
-			for _, s := range states {
+			for _, id := range ids {
+				s := states[id]
 				s.prev = s.price
 				s.limit = 0
 				s.halted = venue != exchange.ExchangeUSStock && r.Intn(20) == 0
@@ -255,7 +256,8 @@ func TestRandomStockPaper(t *testing.T) {
 			soldToday, boughtToday := map[string]float64{}, map[string]float64{}
 			for _, at := range times {
 				now = today.Add(at)
-				for _, s := range states {
+				for _, id := range ids {
+					s := states[id]
 					move := 1 + (r.Float64()-0.5)*0.05
 					s.price = round(s.price * move)
 					if venue == exchange.ExchangeAShare {
