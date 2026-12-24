@@ -31,15 +31,17 @@ describe("instance toggle flow", () => {
     confirmInstanceToggle("i-1", false);
     expect(api.confirm).toHaveBeenCalledTimes(1);
     expect(lastDialog().title).toContain("停用实例");
-    expect(lastDialog().content).toContain("不会自动清仓");
+    expect(lastDialog().content).toContain("已有持仓不会自动清掉");
     expect(api.setInstanceEnabled).not.toHaveBeenCalled();
   });
 
   it("启用确认框提示规则状态会沿用，停用确认框不提", () => {
-    confirmInstanceToggle("i-1", true);
-    expect(lastDialog().content).toContain("会沿用停用前的持有记录、止损入场价和冷却");
-    expect(lastDialog().content).toContain("先清空规则状态再启用");
+    confirmInstanceToggle("i-1", true, {}, true);
+    expect(lastDialog().content).toContain("沿用停用前的持有记录、止损入场价和冷却");
     expect(lastDialog().content).toContain("moox-cli strategy instance update 原样提交一次，或改一下策略 DSL");
+    // 从没启用过的实例没有状态可沿用，不提
+    confirmInstanceToggle("i-1", true);
+    expect(lastDialog().content).not.toContain("沿用");
     confirmInstanceToggle("i-1", false);
     expect(lastDialog().content).not.toContain("沿用");
   });

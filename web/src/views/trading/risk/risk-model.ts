@@ -1,3 +1,4 @@
+import { shiftDecimal } from "@/utils/decimal";
 import {
   AccountEnvironment,
   type RiskAction,
@@ -62,21 +63,6 @@ const suggestedLimits: Partial<Record<RiskRuleName, string>> = {
 /** 上限按百分数填和显示的规则；保证金阈值按小数原样，金额按结算币。 */
 export function isRatioRule(rule: string): boolean {
   return rule === "daily_loss_ratio" || rule === "drawdown";
-}
-
-/** 把十进制字符串的小数点移动 places 位（正数向右），按字符串处理，不经过浮点数。 */
-export function shiftDecimal(value: string, places: number): string {
-  const [integer, fraction = ""] = value.split(".");
-  let digits = integer + fraction;
-  let point = integer.length + places;
-  if (point <= 0) {
-    digits = "0".repeat(1 - point) + digits;
-    point = 1;
-  }
-  if (point > digits.length) digits += "0".repeat(point - digits.length);
-  const head = digits.slice(0, point).replace(/^0+(?=\d)/, "");
-  const tail = digits.slice(point).replace(/0+$/, "");
-  return tail ? `${head}.${tail}` : head;
 }
 
 /** 上限在表单里的写法：比例按百分数（0.05 → 5），金额和保证金阈值原样。 */

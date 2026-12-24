@@ -32,11 +32,23 @@
             :page-size="replayPageSize"
             :total="replayTotal"
             @select="pick"
+            :comparing="compareList.map(item => item.replay_id)"
             @page-change="changeReplayPage"
             @create="openCreate"
+            @toggle-compare="toggleCompare"
+            @compare="compareVisible = true"
           />
         </aside>
-        <section class="replay-main">
+        <section v-if="compareVisible" class="replay-main">
+          <ReplayCompare
+            :replays="compareList"
+            :strategies="strategyStore.strategyCatalog"
+            :zone="displayZone"
+            :benchmark="isCryptoSpace(spaceStore.selectedSpaceId)"
+            @close="compareVisible = false"
+          />
+        </section>
+        <section v-else class="replay-main">
           <a-alert v-if="errors.detail" type="error" show-icon class="top-alert"
             >{{ errors.detail
             }}<template #action
@@ -449,6 +461,8 @@ import {
   validateReplayForm
 } from "@/views/strategy/replay/replay-form-model";
 import { buildReplayQuery, parseReplayQuery, type ReplayQueryState } from "@/views/strategy/replay/replay-query";
+import ReplayCompare from "@/views/strategy/replay/replay-compare.vue";
+import { isCryptoSpace } from "@/views/trading/accounts/exposure-model";
 import ReplayRecordList from "@/views/strategy/replay/replay-record-list.vue";
 import PoolDetail from "@/views/strategy/components/strategy-pool-detail.vue";
 import { saveBlob } from "@/utils/download";
@@ -618,6 +632,15 @@ function barDetail(bar: ReplayBar) {
     detailCache.set(bar, detail);
   }
   return detail;
+}
+
+// ---- 对比：勾选 2～5 个，曲线画在一张图上、指标并排；换页后勾选保留 ----
+const compareList = ref<Replay[]>([]);
+const compareVisible = ref(false);
+function toggleCompare(replay: Replay) {
+  const kept = compareList.value.filter(item => item.replay_id !== replay.replay_id);
+  compareList.value = kept.length === compareList.value.length ? [...kept, replay] : kept;
+  if (compareList.value.length < 2) compareVisible.value = false;
 }
 
 /** 回放对象的说明：定义名称（或 ID），或未保存的 DSL 文本。 */
@@ -800,6 +823,7 @@ function maybeAwaitMetrics(replay: Replay, observedCancel: boolean) {
 
 /** 用户在列表里选择一个回放。 */
 function pick(replayId: string) {
+  compareVisible.value = false;
   autoSelectGuard.invalidate();
   writeQuery({ replayId, barPage: 1 }, "push");
   void select(replayId);

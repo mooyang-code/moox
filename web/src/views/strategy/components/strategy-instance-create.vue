@@ -31,10 +31,7 @@
         <a-radio-group v-model="form.single_market" type="button" @change="onMarketChange">
           <a-radio v-for="item in singleMarkets" :key="item" :value="item">{{ marketLabel(item) }}</a-radio>
         </a-radio-group>
-        <template #extra
-          >策略没有写
-          market，只绑一个计算任务：先选任务的数据所属的市场（必须与任务源数据集的市场一致，创建前的预检会核对）。</template
-        >
+        <template #extra>策略没写 market：选计算任务的数据所属的市场。</template>
       </a-form-item>
       <p v-else-if="requirement && activeMarkets.length" class="meta-hint mode-hint">
         {{ requirement.pool ? "策略池要绑定各成员所需市场的并集：" : "策略的市场模式需要绑定："
@@ -79,12 +76,14 @@
         当前空间没有可用的计算任务：任务必须处于运行中。请先到「因子」模块创建并启用任务。
       </p>
       <p v-else-if="tuned" class="meta-hint">
-        这份定义写了 factor_params：启用时主帧任务与本实例永久关联、由本实例提交可变成员的参数，已关联到别的实例的任务不能选；
-        删除已停用的实例时，关联到它的任务和结果数据会一起删除（还有别的实例引用这个任务时先删它们）。
+        启用时主帧任务和本实例永久关联，已关联别的实例的任务不能选。<InfoTip
+          text="这份定义写了 factor_params，由本实例提交可变成员的参数。删除已停用的实例时，关联到它的任务和结果数据会一起删除（还有别的实例引用这个任务时先删它们）。"
+        />
       </p>
       <p v-else-if="form.strategy_id" class="meta-hint">
-        这份定义没有
-        factor_params：实例只读任务的结果列、不关联任务，多个实例可以共用同一个任务；删除实例时任务保留，不用了到「因子」模块手动停用。
+        实例只读任务的结果，多个实例可以共用一个任务。<InfoTip
+          text="这份定义没有 factor_params，不关联任务；删除实例时任务保留，不用了到「因子」模块手动停用。"
+        />
       </p>
       <p v-if="hasBlockedVarTasks" class="meta-hint">标为“有可变成员，不可选”的任务：{{ SOURCE_VAR_MEMBER_REASON }}。</p>
       <div v-for="item in selectedTasks" :key="item.task.taskId" class="task-columns">
@@ -100,13 +99,14 @@
           可变成员 {{ item.task.varMembers.join("、") }}：{{ varBlocked(item.market) }}，请换一个没有可变成员的任务。
         </p>
         <p v-else-if="item.task.varMembers.length && tuned && !splitTaskKey(item.market).source" class="meta-hint">
-          可变成员 {{ item.task.varMembers.join("、") }}：DSL 的 factor_params 要为每个可变成员给出参数（策略逐期提交），可用
-          params("成员键", "参数名") 读取当期实际参数。
+          可变成员 {{ item.task.varMembers.join("、") }}：参数由策略逐期提交。<InfoTip
+            text='DSL 的 factor_params 要为每个可变成员给出参数，可用 params("成员键", "参数名") 读取当期实际参数。'
+          />
         </p>
         <p v-else-if="item.task.varMembers.length" class="meta-hint">
-          可变成员 {{ item.task.varMembers.join("、") }}：本策略只读它的列，参数由关联这个任务的实例提交{{
-            item.task.boundInstanceId ? `（${item.task.boundInstanceId}）` : "（还没有关联，用默认参数）"
-          }}，可用 params("成员键", "参数名") 读取当期实际参数。
+          可变成员 {{ item.task.varMembers.join("、") }}：{{
+            item.task.boundInstanceId ? `参数由实例 ${item.task.boundInstanceId} 提交` : "还没有实例提交参数，用默认参数"
+          }}。<InfoTip text='本策略只读它的列，可用 params("成员键", "参数名") 读取当期实际参数。' />
         </p>
       </div>
       <a-form-item label="运行模式">
@@ -168,10 +168,11 @@
       <strong>按当前数据试算的第一期目标</strong>
       <ResultItems :result="check_result.trial" :items="check_result.trial_items" />
     </section>
-    <a-alert type="info" show-icon class="confirm-note"
-      >创建后实例保持停用。启用时后台重新解析结果 View、列与成员契约，固化为会话快照；写了 factor_params
-      的实例还会把主帧任务与实例永久关联；绑定组合账户的实例启用后，之后的策略目标由它执行下单。</a-alert
-    >
+    <p class="meta-hint confirm-note">
+      创建后是停用的；启用后先试运行，点“开始下单”才下单。<InfoTip
+        text="启用时后台重新解析结果 View、列与成员契约，固化为会话快照。"
+      />
+    </p>
     <template #footer>
       <a-space>
         <a-button @click="close">取消</a-button>
@@ -196,6 +197,7 @@ import {
   SOURCE_VAR_MEMBER_REASON,
   type TaskOption
 } from "@/views/strategy/components/task-options";
+import InfoTip from "@/components/info-tip/index.vue";
 import ResolvedTable from "@/views/strategy/components/strategy-resolved-table.vue";
 import ResultItems from "@/views/strategy/components/strategy-result-items.vue";
 import {

@@ -31,6 +31,7 @@ import type {
   ExecutionCapabilities,
   Fill,
   GetPortfolioPerformanceReq,
+  GetInstrumentQuoteRsp,
   GetPortfolioPerformanceRsp,
   GetPositionAssetDetailReq,
   GetPositionAssetDetailRsp,
@@ -163,6 +164,14 @@ export function listTradableInstruments(trading_account_id: string) {
     "ListTradableInstruments",
     { trading_account_id }
   );
+}
+
+/** 一个标的的最新报价；没有的价为空串。 */
+export function getInstrumentQuote(trading_account_id: string, instrument_id: string) {
+  return call<{ trading_account_id: string; instrument_id: string }, GetInstrumentQuoteRsp>("trade", "GetInstrumentQuote", {
+    trading_account_id,
+    instrument_id
+  });
 }
 
 /** 从交易所即查资金流水（手续费、资金费、已实现盈亏、划转等），按时间倒序 */

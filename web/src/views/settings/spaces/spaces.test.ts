@@ -23,7 +23,9 @@ const space = (id: string): Space => ({ space_id: id, name: id, status: "active"
 
 interface PageVM {
   openCreate(): void;
-  confirmDelete(record: Space): void;
+  openDelete(record: Space): void;
+  submitDelete(): Promise<boolean>;
+  typedId: string;
   openEdit(record: Space): void;
   submit(): Promise<boolean>;
   form: Space;
@@ -96,12 +98,17 @@ describe("空间设置", () => {
     expect(api.updateSpace).toHaveBeenCalledWith(expect.objectContaining({ attributes: { managed_by: "moox-cli" } }));
   });
 
-  it("删除空间的确认框写明会清空该空间全部数据", async () => {
+  it("删除空间要写明后果并输入空间 ID，输错不删", async () => {
     const { vm } = await mountPage();
-    vm.confirmDelete(space("stockcn"));
+    vm.openDelete(space("stockcn"));
     await flushPromises();
-    expect(document.body.textContent).toContain("会清空该空间全部数据");
+    expect(document.body.textContent).toContain("会一起删除，不能恢复");
+    vm.typedId = "crypto";
+    expect(await vm.submitDelete()).toBe(false);
     expect(api.deleteSpace).not.toHaveBeenCalled();
+    vm.typedId = "stockcn";
+    expect(await vm.submitDelete()).toBe(true);
+    expect(api.deleteSpace).toHaveBeenCalledWith("stockcn");
   });
 
   it("当前空间那一行标出“当前”", async () => {

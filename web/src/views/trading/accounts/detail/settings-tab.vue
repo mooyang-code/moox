@@ -148,7 +148,15 @@
       </a-space>
     </div>
 
-    <MemberDialog ref="memberDialog" :logical="logical" :candidates="candidates" :env="env" @saved="onMemberSaved" />
+    <MemberDialog
+      ref="memberDialog"
+      :logical="logical"
+      :candidates="candidates"
+      :candidates-error="logicalsError"
+      :env="env"
+      @saved="onMemberSaved"
+      @retry="loadLogicals"
+    />
 
     <ConfirmDialog
       v-model:visible="removeVisible"
@@ -245,7 +253,10 @@ const nonBinance = computed(() =>
 const hasStandardAccount = computed(() =>
   rows.value.some(item => item.account.exchange === "binance" && item.account.account_mode === "BINANCE_STANDARD")
 );
-const candidates = computed(() => eligibleAccounts(allAccounts.value, allLogicals.value, logical.value));
+const logicalsError = ref("");
+const candidates = computed(() =>
+  logicalsError.value ? [] : eligibleAccounts(allAccounts.value, allLogicals.value, logical.value)
+);
 /** 保存条：有改动的段各自校验、各自提交。 */
 function saveAll() {
   const failed: { label: string; id: string }[] = [];
@@ -265,10 +276,12 @@ const nameDirty = computed(() => comboName.value.trim() !== "" && comboName.valu
 
 // 候选账户要排除所有组合里的成员，所以读全部组合；成员变化后重读。
 async function loadLogicals() {
+  logicalsError.value = "";
   try {
     allLogicals.value = await listAllLogicalAccounts();
-  } catch {
-    allLogicals.value = [];
+  } catch (cause) {
+    // 读不到别的组合就分不清哪些账户已经有主：不列候选，写明原因
+    logicalsError.value = cause instanceof Error && cause.message ? cause.message : "请稍后重试";
   }
 }
 watch(() => (logical.value.members || []).map(item => item.trading_account_id).join(","), loadLogicals, { immediate: true });

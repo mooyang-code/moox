@@ -94,7 +94,7 @@ describe("影子目标的展示", () => {
   });
 });
 
-describe("确认实盘", () => {
+describe("开始下单", () => {
   it("生产组合：先列出本次启用的影子目标，输入组合名称后才能确认，确认带上会话", async () => {
     const onSettled = vi.fn();
     const vm = await openWith(combo(), [shadow(), shadow({ target_id: "t-old", session_id: "session-1" })], onSettled);
@@ -104,7 +104,7 @@ describe("确认实盘", () => {
     expect(text).toContain("生产环境");
     expect(text).toContain("本次启用最近的影子目标");
     expect(text).toContain("BTC-USDT 60.00%（0.01）；ETH-USDT 保持");
-    expect(text).toContain("下一期起策略目标交给组合账户按目标下单");
+    expect(text).toContain("下一期起按策略目标向交易所下真实订单");
     expect(text).toContain("输入组合名称「主组合」确认");
     expect(vm.canSubmit).toBe(false);
     vm.typedName = "主组合";

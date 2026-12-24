@@ -53,7 +53,7 @@
                   设为当前
                 </a-button>
                 <a-button size="mini" type="text" @click="openEdit(record)">编辑</a-button>
-                <a-button size="mini" type="text" status="danger" @click="confirmDelete(record)">删除</a-button>
+                <a-button size="mini" type="text" status="danger" @click="openDelete(record)">删除</a-button>
               </a-space>
             </template>
           </a-table-column>
@@ -87,6 +87,24 @@
           </a-form-item>
         </a-form>
       </a-modal>
+
+      <a-modal
+        v-model:visible="deleteVisible"
+        :title="`删除空间「${deleting?.name || deleting?.space_id || ''}」`"
+        ok-text="删除"
+        :ok-button-props="{ status: 'danger', disabled: typedId.trim() !== deleting?.space_id }"
+        :on-before-ok="submitDelete"
+        unmount-on-close
+      >
+        <p class="delete-text">
+          这个空间的数据集、索引和全部行情、因子数据会一起删除，不能恢复。采集任务、策略和交易里按这个空间存的记录不会跟着删除。
+        </p>
+        <a-form :model="{}" layout="vertical">
+          <a-form-item :label="`输入空间 ID「${deleting?.space_id}」确认`">
+            <a-input v-model="typedId" autocomplete="off" />
+          </a-form-item>
+        </a-form>
+      </a-modal>
     </div>
   </div>
 </template>
@@ -96,7 +114,7 @@ import { reportError } from "@/api/http";
 import StatusMark from "@/views/trading/accounts/shared/status-mark.vue";
 import { createSubmitScope } from "@/utils/submit-scope";
 import { computed, onMounted, reactive, ref, watch } from "vue";
-import { Message, Modal } from "@arco-design/web-vue";
+import { Message } from "@arco-design/web-vue";
 import { SPACE_TIMEZONES, uncommonZoneHint } from "@/utils/space-zones";
 import { createSpace, deleteSpace, listSpaces, updateSpace } from "@/api/storage/spaces";
 import type { Space } from "@/api/storage/spaces";
@@ -200,26 +218,27 @@ async function submit(): Promise<boolean> {
   return true;
 }
 
-/** 删除空间会清空该空间全部数据，二次确认写明后果。 */
-function confirmDelete(record: Space) {
-  Modal.confirm({
-    title: `删除空间“${record.name || record.space_id}”`,
-    content:
-      "会清空该空间全部数据：数据集、View 与全部行情、因子数据一起删除，不能恢复。采集任务、交易、策略里按这个空间存的记录不会跟着删除。确认删除？",
-    okText: "删除",
-    okButtonProps: { status: "danger" },
-    onBeforeOk: async () => {
-      try {
-        await deleteSpace(record.space_id);
-      } catch (error) {
-        reportError(error);
-        return false;
-      }
-      Message.success("空间已删除");
-      void load();
-      return true;
-    }
-  });
+// ---- 删除空间：会清空该空间全部数据，要输入空间 ID 才能确认 ----
+const deleting = ref<Space | null>(null);
+const deleteVisible = ref(false);
+const typedId = ref("");
+function openDelete(record: Space) {
+  deleting.value = record;
+  typedId.value = "";
+  deleteVisible.value = true;
+}
+async function submitDelete(): Promise<boolean> {
+  const target = deleting.value;
+  if (!target || typedId.value.trim() !== target.space_id) return false;
+  try {
+    await deleteSpace(target.space_id);
+  } catch (error) {
+    reportError(error);
+    return false;
+  }
+  Message.success("空间已删除");
+  void load();
+  return true;
 }
 
 function onPageChange(page: number) {
@@ -243,6 +262,10 @@ watch(visible, open => {
 </script>
 
 <style scoped>
+.delete-text {
+  margin: 0 0 var(--moox-space-3);
+}
+
 .page-head {
   display: flex;
   align-items: center;

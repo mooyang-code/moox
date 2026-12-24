@@ -16,37 +16,39 @@
     :data="results"
     :loading="loading"
     :pagination="pagination"
-    :scroll="{ x: 1440 }"
+    :scroll="{ x: 1128 }"
     @page-change="changePage"
   >
     <template #columns>
-      <a-table-column title="K 线结束" :width="180"
-        ><template #cell="{ record }">{{ formatInstant(record.bar_end_time, displayZone) }}</template></a-table-column
+      <a-table-column :title="zoneTitle('K 线结束', displayZone)" :width="168"
+        ><template #cell="{ record }">{{ cellTime(record.bar_end_time, displayZone) }}</template></a-table-column
       >
-      <a-table-column title="状态" :width="80"
+      <a-table-column title="状态" :width="68"
         ><template #cell="{ record }"
           ><a-tag size="small" :color="record.status === 'ok' ? 'green' : 'orange'">{{
             record.status === "ok" ? "成功" : "跳过"
           }}</a-tag></template
         ></a-table-column
       >
-      <a-table-column title="目标数" :width="80" align="center"
+      <a-table-column title="目标数" :width="72" align="center"
         ><template #cell="{ record }">{{ record.status === "ok" ? record.targets.length : "-" }}</template></a-table-column
       >
-      <a-table-column title="目标成员变化" :width="260" :ellipsis="true" :tooltip="true"
-        ><template #cell="{ record }">{{ changeText(record) }}</template></a-table-column
+      <a-table-column title="目标成员变化 / 跳过原因" :width="240" :ellipsis="true" :tooltip="true"
+        ><template #cell="{ record }">{{
+          record.status === "skipped" ? skipReasonLabel(record.skip_reason) : changeText(record)
+        }}</template></a-table-column
       >
-      <a-table-column title="换手" :width="92"
+      <a-table-column title="换手" :width="80"
         ><template #cell="{ record }">{{
           record.status === "ok" ? percent(parseSummary(record.summary_json).turnover) : "-"
         }}</template></a-table-column
       >
-      <a-table-column title="gross" :width="92"
+      <a-table-column title="总仓位" :width="80"
         ><template #cell="{ record }">{{
           record.status === "ok" ? percent(parseSummary(record.summary_json).gross) : "-"
         }}</template></a-table-column
       >
-      <a-table-column title="现金 / 分市场净敞口" :width="180"
+      <a-table-column title="现金 / 分市场净敞口" :width="170"
         ><template #cell="{ record }">{{
           record.status === "ok" ? cashOrNetText(parseSummary(record.summary_json)) : "-"
         }}</template></a-table-column
@@ -56,19 +58,14 @@
           record.status === "ok" ? formatDelay(insights[record.result_id]?.delayMs) : "-"
         }}</template></a-table-column
       >
-      <a-table-column title="投递状态" :width="100"
+      <a-table-column title="投递状态" :width="90"
         ><template #cell="{ record }"
           ><a-tag size="small" :color="publishColor(record.publish_status)">{{
             publishLabel(record.publish_status)
           }}</a-tag></template
         ></a-table-column
       >
-      <a-table-column title="跳过原因" :width="180" :ellipsis="true" :tooltip="true"
-        ><template #cell="{ record }">{{
-          record.status === "skipped" ? skipReasonLabel(record.skip_reason) : "-"
-        }}</template></a-table-column
-      >
-      <a-table-column title="操作" :width="90" fixed="right"
+      <a-table-column title="操作" :width="68" fixed="right"
         ><template #cell="{ record }"
           ><a-button type="text" size="small" @click="explain(record)">解释</a-button></template
         ></a-table-column
@@ -102,7 +99,7 @@ import ResultItems from "@/views/strategy/components/strategy-result-items.vue";
 import ResultOverview from "@/views/strategy/components/strategy-result-overview.vue";
 import { marketLabel } from "@/views/strategy/market-mode";
 import { buildResultInsights, cashOrNetText, formatDelay, parseSummary, percent, skipReasonLabel } from "@/views/strategy/model";
-import { formatInstant } from "@/utils/time-zone";
+import { cellTime, formatInstant, zoneTitle } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 
 // 页面时间按当前空间登记的时区显示

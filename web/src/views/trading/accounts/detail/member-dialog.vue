@@ -19,7 +19,11 @@
             {{ item.name }}（{{ exchangeLabel(item.exchange) }} · {{ marketsText(item.markets) }}）
           </a-option>
         </a-select>
-        <template v-if="!candidates.length" #extra
+        <template v-if="candidatesError" #extra
+          ><span class="tx-bad">组合读取失败，分不清哪些账户能加入：{{ candidatesError }}</span>
+          <a-link @click="emit('retry')">重试</a-link></template
+        >
+        <template v-else-if="!candidates.length" #extra
           ><span class="tx-bad">没有能加入这个组合的执行账户，</span
           ><a-link @click="openExecutionList">{{
             env === "paper" ? "去执行账户页签新建一个" : "去执行账户页签新建或启用一个"
@@ -66,7 +70,13 @@ import { marketsText } from "../shared/markets";
 import { nextPriority } from "../shared/membership";
 import { ADOPT_EFFECT_TEXT, memberChangeConfirm, type MemberSettings, type RiskyConfirm } from "../shared/risky-actions";
 
-const props = defineProps<{ logical: LogicalAccount; candidates: TradingAccount[]; env: Environment }>();
+const props = defineProps<{
+  logical: LogicalAccount;
+  candidates: TradingAccount[];
+  /** 读别的组合失败的原因：这时分不清哪些账户能加入，candidates 是空的 */
+  candidatesError?: string;
+  env: Environment;
+}>();
 const router = useRouter();
 
 function openExecutionList() {
@@ -76,7 +86,7 @@ function openExecutionList() {
     query: { list: "execution" }
   });
 }
-const emit = defineEmits<{ saved: [] }>();
+const emit = defineEmits<{ saved: []; retry: [] }>();
 
 const visible = ref(false);
 const editing = ref(false);

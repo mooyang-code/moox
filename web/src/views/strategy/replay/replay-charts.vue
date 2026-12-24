@@ -177,7 +177,7 @@ function buildEquitySpec() {
         zero: false,
         nice: false,
         title: { visible: true, text: zoneTitle },
-        label: { formatMethod: (text: string | string[]) => msToWallClock(Number(text), props.zone, "minute").slice(5) }
+        label: { formatMethod: (text: string | string[]) => axisTime(Number(text), equity) }
       },
       { orient: "left", type: "linear", seriesId: ["equity-series"], zero: false, title: { visible: true, text: "权益" } },
       {
@@ -213,6 +213,15 @@ function buildEquitySpec() {
   };
 }
 
+/** 横轴刻度：回放跨年时写年份、不写时分，否则写月-日 时:分。 */
+function axisTime(ms: number, points: { time: number }[]): string {
+  const text = msToWallClock(ms, props.zone, "minute");
+  const crossYear =
+    msToWallClock(points[0].time, props.zone, "date").slice(0, 4) !==
+    msToWallClock(points[points.length - 1].time, props.zone, "date").slice(0, 4);
+  return crossYear ? text.slice(0, 10) : text.slice(5);
+}
+
 function buildDrawdownSpec() {
   const points = drawdownSeries(props.bars, props.initialEquity);
   if (!points.length) return null;
@@ -231,7 +240,7 @@ function buildDrawdownSpec() {
         zero: false,
         nice: false,
         title: { visible: true, text: `时间（${zoneSuffix(points[0].time, props.zone)}）` },
-        label: { formatMethod: (text: string | string[]) => msToWallClock(Number(text), props.zone, "minute").slice(5) }
+        label: { formatMethod: (text: string | string[]) => axisTime(Number(text), points) }
       },
       {
         orient: "left",

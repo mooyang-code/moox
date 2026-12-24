@@ -72,3 +72,16 @@ export function orderRuleError(
   if (!multipleOf(limitPrice, instrument.price_tick)) return `限价必须是价格步长 ${instrument.price_tick} 的整数倍`;
   return "";
 }
+
+/** 把数量按步长向下取整，返回精确的小数字符串（用于按金额换算数量）；步长不合法时原样返回。 */
+export function floorToStep(quantity: number, step: string): string {
+  if (!Number.isFinite(quantity) || quantity <= 0) return "0";
+  const digits = fractionDigits(step);
+  const unit = scaled(step, digits);
+  if (!unit) return String(quantity);
+  // 加一点余量：0.3 ÷ 0.1 这类浮点除法会得到 2.9999…
+  const total = unit * BigInt(Math.floor(quantity / Number(step) + 1e-9));
+  const text = total.toString().padStart(digits + 1, "0");
+  const fraction = text.slice(text.length - digits).replace(/0+$/, "");
+  return `${text.slice(0, text.length - digits)}${digits && fraction ? `.${fraction}` : ""}`;
+}

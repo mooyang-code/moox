@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 23,
-    "methods": 314,
-    "read_only_methods": 143,
-    "retryable_methods": 148,
+    "methods": 315,
+    "read_only_methods": 144,
+    "retryable_methods": 149,
     "callers": 20,
     "principals": 1
   },
@@ -1715,6 +1715,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "GetInstrumentQuote",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 15000
+        },
+        {
           "name": "GetLifecycle",
           "read_only": true,
           "retryable": true,
@@ -2294,6 +2300,7 @@
       "trpc.moox.trade.TradeConsoleService/FlattenLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/FlattenTradingAccount",
       "trpc.moox.trade.TradeConsoleService/GetExecutionCapabilities",
+      "trpc.moox.trade.TradeConsoleService/GetInstrumentQuote",
       "trpc.moox.trade.TradeConsoleService/GetLifecycle",
       "trpc.moox.trade.TradeConsoleService/GetLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/GetLogicalAccountTarget",
@@ -2613,6 +2620,7 @@
       "trpc.moox.trade.TradeConsoleService/FlattenLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/FlattenTradingAccount",
       "trpc.moox.trade.TradeConsoleService/GetExecutionCapabilities",
+      "trpc.moox.trade.TradeConsoleService/GetInstrumentQuote",
       "trpc.moox.trade.TradeConsoleService/GetLifecycle",
       "trpc.moox.trade.TradeConsoleService/GetLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/GetLogicalAccountTarget",

@@ -219,6 +219,7 @@
           ref="orderDialog"
           :logical="logical"
           :accounts="accounts"
+          :snapshot="snapshot"
           :env="env"
           :tracker="tracker"
           @submitted="afterAction"

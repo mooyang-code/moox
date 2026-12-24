@@ -508,7 +508,7 @@ describe("strategy instance creation behavior", () => {
     const options = taskOptions(wrapper);
     for (const shown of ["ftask_ok", "ftask_bound"]) expect(options.some(text => text.includes(shown))).toBe(true);
     for (const hidden of ["ftask_off", "ftask_other"]) expect(options.some(text => text.includes(hidden))).toBe(false);
-    expect(wrapper.text()).toContain("多个实例可以共用同一个任务");
+    expect(wrapper.text()).toContain("多个实例可以共用一个任务");
 
     // 写了 factor_params：启用时独占关联主帧任务，已关联到别的实例的不能选。
     const tuned = [
@@ -518,7 +518,7 @@ describe("strategy instance creation behavior", () => {
     const tunedOptions = taskOptions(opened.wrapper);
     expect(tunedOptions.some(text => text.includes("ftask_ok"))).toBe(true);
     expect(tunedOptions.some(text => text.includes("ftask_bound"))).toBe(false);
-    expect(opened.wrapper.text()).toContain("已关联到别的实例的任务不能选");
+    expect(opened.wrapper.text()).toContain("已关联别的实例的任务不能选");
 
     api.listFactorTasks.mockResolvedValue({
       factor_tasks: [taskInfo({ status: "disabled" })],
@@ -535,7 +535,7 @@ describe("strategy instance creation behavior", () => {
     expect(wrapper.text()).toContain("任务的列");
     expect(wrapper.text()).toContain("bias__var");
     expect(wrapper.text()).toContain("可变成员 bias__var");
-    expect(wrapper.text()).toContain("本策略只读它的列");
+    expect(wrapper.text()).toContain("还没有实例提交参数，用默认参数");
   });
   it("initializes the form and metadata when it is mounted already open (deep link)", async () => {
     const wrapper = mount(Create, {

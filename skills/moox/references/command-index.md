@@ -419,6 +419,7 @@
 | `trade pnl` | 收益拆解：手续费、已实现盈亏（成交表汇总）与资金费（交易所流水，时间范围最长 90 天，取不全时标明截断） |
 | `trade pnl-leaders` | 查询加密货币持仓过去 X 小时估算盈亏贡献榜（盈利前十与亏损前十） |
 | `trade positions` | 列出持仓（统一含永续合约与现货/股票余额） |
+| `trade quote` | 查看一个标的的最新报价（买一、卖一、最新价） |
 | `trade risk events` | 列出风控触发记录（从新到旧） |
 | `trade risk release` | 解除风控触发记录：自主下单组合解除开仓限制，只告警记录表示已知晓；策略组合恢复自动执行用 trade logical resume（默认只预览，--yes 才执行） |
 | `trade risk settings set` | 修改风控设置：只改给出的规则和上限（默认只预览，--yes 才执行） |

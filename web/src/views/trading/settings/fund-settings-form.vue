@@ -9,8 +9,8 @@
   >
     <section class="settings-group">
       <h4>资金预留</h4>
-      <a-form-item label="资金预留比例" extra="换算目标时从权益里扣掉的比例，0.05 表示 5%">
-        <a-input v-model="model.reserve_ratio" />
+      <a-form-item label="资金预留比例" extra="换算目标时从权益里扣掉的比例">
+        <a-input v-model="model.reserve_ratio" suffix="%" />
       </a-form-item>
     </section>
 
@@ -39,12 +39,12 @@
     <section v-if="liveOnly" class="settings-group">
       <h4>稳定币保证金（币安统一账户）</h4>
       <p class="settings-hint">
-        各稳定币的目标比例，必须包含结算币（{{ unit }}）且比例之和为 1。每小时检查一次，偏离目标超过 5%
+        各稳定币的目标比例，必须包含结算币（{{ unit }}）且比例之和为 100%。每小时检查一次，偏离目标超过 5%
         时在稳定币交易对上调平；不填表示不调平。
       </p>
       <div v-for="(row, index) in model.stablecoin_margin" :key="index" class="asset-row">
         <a-input v-model="row.asset" placeholder="资产，例如 USDT、USDC" />
-        <a-input v-model="row.value" placeholder="目标比例，例如 0.6" />
+        <a-input v-model="row.value" placeholder="目标比例，例如 60" suffix="%" />
         <a-button type="text" status="danger" @click="model.stablecoin_margin.splice(index, 1)">删除</a-button>
       </div>
       <a-button type="text" @click="model.stablecoin_margin.push({ asset: '', value: '' })">增加稳定币</a-button>

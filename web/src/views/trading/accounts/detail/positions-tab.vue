@@ -147,7 +147,7 @@
             <span class="tx-num" :class="pnlClass(record.unrealizedPnl)">{{ fmtSigned(record.unrealizedPnl) }}</span>
           </template>
         </a-table-column>
-        <a-table-column title="操作" :width="cryptoMode ? 120 : 80" align="right" :fixed="isNarrow ? undefined : 'right'">
+        <a-table-column title="操作" :width="cryptoMode ? 190 : 130" align="right" :fixed="isNarrow ? undefined : 'right'">
           <template #cell="{ record }">
             <a-space :size="0">
               <a-button v-if="cryptoMode" size="mini" type="text" @click="openReview(record.coin)">复盘</a-button>
@@ -174,6 +174,15 @@
                 :disabled="!canOrder || !memberFor(record, orderHints(record)[0])"
                 @click="openRowOrder(record, orderHints(record)[0])"
                 >下单</a-button
+              >
+              <a-button
+                v-for="hint in closeHints(record)"
+                :key="`close-${hint.market}`"
+                size="mini"
+                type="text"
+                :disabled="!canOrder"
+                @click="openOrder(hint.instrumentId, memberFor(record, hint), { close: true })"
+                >{{ closeHints(record).length > 1 ? `平${marketLabel(hint.market)}` : "平仓" }}</a-button
               >
             </a-space>
           </template>
@@ -315,6 +324,10 @@ function memberFor(row: CoinRow, hint: OrderHint): string | undefined {
 /** 行内下单：每个有目标或有持仓的市场一个入口，带上市场、方向和与目标的差额。 */
 function orderHints(row: CoinRow) {
   return rowOrderHints(row, logical.value.settlement_asset);
+}
+/** 有持仓的市场各给一个“平仓”：下单弹窗按持仓最大的那个执行账户填好方向和数量。 */
+function closeHints(row: CoinRow) {
+  return orderHints(row).filter(hint => (hint.market === "swap" ? row.actualSwap : row.actualSpot) !== 0);
 }
 const spaceStore = useSpaceStore();
 const cryptoMode = computed(() => isCryptoSpace(spaceStore.selectedSpaceId));

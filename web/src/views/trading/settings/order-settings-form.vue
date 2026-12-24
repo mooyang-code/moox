@@ -12,8 +12,8 @@
       <a-form-item label="调仓阈值模式">
         <a-select v-model="model.rebalance_threshold_mode" :options="thresholdModeOptions" />
       </a-form-item>
-      <a-form-item label="调仓阈值比例" extra="0.05 表示 5%；建仓和清仓不受阈值限制">
-        <a-input v-model="model.rebalance_threshold_ratio" :disabled="model.rebalance_threshold_mode === 'ALWAYS'" />
+      <a-form-item label="调仓阈值比例" extra="建仓和清仓不受阈值限制">
+        <a-input v-model="model.rebalance_threshold_ratio" suffix="%" :disabled="model.rebalance_threshold_mode === 'ALWAYS'" />
       </a-form-item>
       <a-form-item :label="stockOnly ? '最小下单额' : '现货最小下单额'">
         <a-input v-model="model.min_notional_spot" :suffix="unit" />
@@ -42,11 +42,11 @@
         <a-select v-model="model.order_mode" :options="modeOptions" />
       </a-form-item>
       <template v-if="model.order_mode === 'PSEUDO_MARKET'">
-        <a-form-item label="滑点" extra="首次相对参考价偏移，每次重试再加一份，直到上限；0.015 表示 1.5%">
-          <a-input v-model="model.slippage_step" />
+        <a-form-item label="滑点" extra="首次相对参考价偏移，每次重试再加一份，直到上限">
+          <a-input v-model="model.slippage_step" suffix="%" />
         </a-form-item>
         <a-form-item label="滑点上限">
-          <a-input v-model="model.slippage_max" />
+          <a-input v-model="model.slippage_max" suffix="%" />
         </a-form-item>
         <a-form-item label="最多尝试次数" extra="用满次数仍没成交完的标的记为未到位，等下一份目标重算">
           <a-input-number v-model="model.max_attempts" :min="1" :precision="0" />
@@ -57,7 +57,7 @@
     <section class="settings-group">
       <h4>挂单</h4>
       <a-form-item label="挂单比例" extra="加仓、减仓、调仓的名义金额中按此比例改成挂单；建仓和清仓不挂单；0 表示不挂单">
-        <a-input v-model="model.resting_ratio" />
+        <a-input v-model="model.resting_ratio" suffix="%" />
       </a-form-item>
       <a-form-item label="挂单寿命（秒）" extra="0 表示保留到下一份目标到达为止；到期撤单，剩余量重新计入差额">
         <a-input-number v-model="model.resting_ttl_seconds" :min="0" :precision="0" />

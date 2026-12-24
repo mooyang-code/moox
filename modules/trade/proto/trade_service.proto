@@ -879,6 +879,22 @@ message ListTradableInstrumentsRsp {
   repeated TradableInstrument instruments = 2;
 }
 
+message GetInstrumentQuoteReq {
+  string trading_account_id = 1;
+  string instrument_id = 2;
+}
+// 一个标的的最新报价；没有的价为空串（股票休市时可能只有最新价）。
+message GetInstrumentQuoteRsp {
+  common.RetInfo ret_info = 1;
+  string bid = 2;
+  string ask = 3;
+  string last = 4;
+  // 报价的时刻，毫秒。
+  int64 source_time = 5;
+  // 停牌或已退市，不能下单。
+  bool halted = 6;
+}
+
 // 一条风控规则的设置。rule 取 daily_loss_ratio、daily_loss_amount、drawdown、margin_ratio、unified_mmr；
 // action 取 ALERT、PAUSE、PAUSE_REDUCE（只有两条保证金规则可选）、PAUSE_FLATTEN。
 message RiskRule {
@@ -1152,6 +1168,7 @@ service TradeConsoleService {
   rpc ListPositions(ListPositionsReq) returns (ListPositionsRsp);
   rpc GetExecutionCapabilities(GetExecutionCapabilitiesReq) returns (GetExecutionCapabilitiesRsp);
   rpc ListTradableInstruments(ListTradableInstrumentsReq) returns (ListTradableInstrumentsRsp);
+  rpc GetInstrumentQuote(GetInstrumentQuoteReq) returns (GetInstrumentQuoteRsp);
   rpc ListAccountLedger(ListAccountLedgerReq) returns (ListAccountLedgerRsp);
   rpc FlattenTradingAccount(FlattenTradingAccountReq) returns (FlattenTradingAccountRsp);
   rpc UnblockInstrument(UnblockInstrumentReq) returns (UnblockInstrumentRsp);

@@ -311,6 +311,18 @@ export interface TradableInstrument {
   price_tick: string;
 }
 
+/** 一个标的的最新报价；没有的价为空串（股票休市时可能只有最新价）。 */
+export interface GetInstrumentQuoteRsp {
+  ret_info: RetInfo;
+  bid: string;
+  ask: string;
+  last: string;
+  /** 报价的时刻，毫秒 */
+  source_time: string;
+  /** 停牌或已退市，不能下单 */
+  halted: boolean;
+}
+
 export interface BlockedTarget {
   instrument_id: string;
   quantity: string;

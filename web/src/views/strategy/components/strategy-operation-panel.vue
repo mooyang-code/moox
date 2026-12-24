@@ -32,6 +32,8 @@ const props = defineProps<{
   /** 绑定的组合账户；有值时启用要用写明账户和环境的确认框 */
   logicalAccountId?: string;
   factorTasks?: Record<string, string>;
+  /** 以前启用过：确认框提示规则状态会沿用 */
+  enabledBefore?: boolean;
 }>();
 const emit = defineEmits<{ started: []; changed: []; failed: [unknown] }>();
 const loading = ref(false);
@@ -53,12 +55,17 @@ function change(enabled: boolean) {
   if (loading.value || props.uncertain) return;
   if (enabled && props.logicalAccountId) {
     enableDialog.value?.open(
-      { instance_id: props.instanceId, logical_account_id: props.logicalAccountId, factor_tasks: props.factorTasks },
+      {
+        instance_id: props.instanceId,
+        logical_account_id: props.logicalAccountId,
+        factor_tasks: props.factorTasks,
+        enabledBefore: props.enabledBefore
+      },
       hooks
     );
     return;
   }
-  confirmInstanceToggle(props.instanceId, enabled, hooks);
+  confirmInstanceToggle(props.instanceId, enabled, hooks, props.enabledBefore);
 }
 function redisable() {
   if (loading.value || props.uncertain) return;

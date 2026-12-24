@@ -31,13 +31,11 @@
         <a-descriptions-item label="计算任务">{{ factorTaskText }}</a-descriptions-item>
       </a-descriptions>
       <p class="line">
-        启用会固化会话快照，先进入试运行：每期的目标只记为影子目标、不下单；在实例列表看过影子目标后点“确认实盘”，之后的目标才由它执行下单。
+        启用后先试运行：每期的目标只换算、不下单，看过没有问题再点“开始下单”。<InfoTip
+          :text="`写了 factor_params 的实例会把计算任务 ${factorTaskText} 与本实例永久关联（已关联的不变）；其余实例只读任务的列，不关联。`"
+        />
       </p>
-      <p class="line">
-        写了 factor_params 的实例会把计算任务
-        {{ factorTaskText }} 与本实例永久关联（已关联的不变）；其余实例只读任务的列，不关联。
-      </p>
-      <p class="line">{{ ENABLE_STATE_TIP }}</p>
+      <p v-if="enabledBefore" class="line">{{ ENABLE_STATE_TIP }}</p>
       <p v-if="paused" class="line">组合账户已暂停自动执行：启用后不会下单，直到在交易页恢复自动执行。</p>
       <a-form v-if="tier.requiresName" :model="{}" layout="vertical" class="block">
         <a-form-item :label="`输入组合名称「${comboName}」确认`">
@@ -53,6 +51,7 @@ import { computed, ref } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { getLogicalAccount } from "@/api/trade";
 import type { LogicalAccount } from "@/api/trade/types";
+import InfoTip from "@/components/info-tip/index.vue";
 import EnvMark from "@/components/trade-confirm/env-mark.vue";
 import {
   confirmTier,
@@ -73,6 +72,7 @@ const visible = ref(false);
 const instanceId = ref("");
 const logicalId = ref("");
 const factorTasks = ref<string[]>([]);
+const enabledBefore = ref(false);
 const logical = ref<LogicalAccount | null>(null);
 const loading = ref(false);
 const loadError = ref("");
@@ -112,6 +112,7 @@ function open(target: EnableTarget, toggleHooks: InstanceToggleHooks = {}) {
   instanceId.value = target.instance_id;
   logicalId.value = target.logical_account_id;
   factorTasks.value = [...new Set(Object.values(target.factor_tasks || {}).filter(Boolean))];
+  enabledBefore.value = Boolean(target.enabledBefore);
   typedName.value = "";
   visible.value = true;
   void load();

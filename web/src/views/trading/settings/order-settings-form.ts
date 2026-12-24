@@ -1,5 +1,7 @@
 import type { OrderSettings } from "@/api/trade/settings";
+import { percentToRatio, ratioToPercent } from "@/utils/decimal";
 
+/** 表单里的值：比例、滑点、挂单比例是百分数，提交时换回小数。 */
 export interface OrderSettingsModel {
   rebalance_threshold_mode: string;
   rebalance_threshold_ratio: string;
@@ -35,17 +37,17 @@ export const orderModeOptions = [
 export function orderSettingsToModel(settings?: Partial<OrderSettings>): OrderSettingsModel {
   return {
     rebalance_threshold_mode: settings?.rebalance_threshold_mode ?? "",
-    rebalance_threshold_ratio: settings?.rebalance_threshold_ratio ?? "",
+    rebalance_threshold_ratio: ratioToPercent(settings?.rebalance_threshold_ratio ?? ""),
     min_notional_spot: settings?.min_notional_spot ?? "",
     min_notional_swap: settings?.min_notional_swap ?? "",
     max_child_notional: settings?.max_child_notional ?? "",
     randomize_split: settings?.randomize_split ?? false,
     batch_interval_seconds: settings?.batch_interval_seconds ?? 0,
     order_mode: settings?.order_mode ?? "",
-    slippage_step: settings?.slippage_step ?? "",
-    slippage_max: settings?.slippage_max ?? "",
+    slippage_step: ratioToPercent(settings?.slippage_step ?? ""),
+    slippage_max: ratioToPercent(settings?.slippage_max ?? ""),
     max_attempts: settings?.max_attempts ?? 0,
-    resting_ratio: settings?.resting_ratio ?? "",
+    resting_ratio: ratioToPercent(settings?.resting_ratio ?? ""),
     resting_ttl_seconds: settings?.resting_ttl_seconds ?? 0
   };
 }
@@ -53,17 +55,17 @@ export function orderSettingsToModel(settings?: Partial<OrderSettings>): OrderSe
 export function buildOrderSettingsRequest(model: OrderSettingsModel): OrderSettings {
   return {
     rebalance_threshold_mode: model.rebalance_threshold_mode,
-    rebalance_threshold_ratio: model.rebalance_threshold_ratio.trim(),
+    rebalance_threshold_ratio: percentToRatio(model.rebalance_threshold_ratio),
     min_notional_spot: model.min_notional_spot.trim(),
     min_notional_swap: model.min_notional_swap.trim(),
     max_child_notional: model.max_child_notional.trim(),
     randomize_split: model.randomize_split,
     batch_interval_seconds: model.batch_interval_seconds,
     order_mode: model.order_mode,
-    slippage_step: model.slippage_step.trim(),
-    slippage_max: model.slippage_max.trim(),
+    slippage_step: percentToRatio(model.slippage_step),
+    slippage_max: percentToRatio(model.slippage_max),
     max_attempts: model.max_attempts,
-    resting_ratio: model.resting_ratio.trim(),
+    resting_ratio: percentToRatio(model.resting_ratio),
     resting_ttl_seconds: model.resting_ttl_seconds
   };
 }

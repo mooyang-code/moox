@@ -138,6 +138,13 @@ func (r *ReinspectTradingAccountReq) Validate() error {
 	return nil
 }
 
+func (r *GetInstrumentQuoteReq) Validate() error {
+	if err := requireID(r != nil, r.GetTradingAccountId(), "trading_account_id"); err != nil {
+		return err
+	}
+	return requireID(true, r.GetInstrumentId(), "instrument_id")
+}
+
 func (r *ListTradableInstrumentsReq) Validate() error {
 	return requireID(r != nil, value(func() string {
 		if r == nil {

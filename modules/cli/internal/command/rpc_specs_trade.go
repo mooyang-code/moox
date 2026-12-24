@@ -56,6 +56,8 @@ func init() {
 			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID")}},
 		rpcSpec{Path: []string{"trade", "instruments"}, Short: "列出交易账户可下单的标的", Service: tradeConsole, Method: "ListTradableInstruments",
 			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID")}},
+		rpcSpec{Path: []string{"trade", "quote"}, Short: "查看一个标的的最新报价（买一、卖一、最新价）", Service: tradeConsole, Method: "GetInstrumentQuote",
+			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID"), reqFlag("instrument-id", "instrument_id", "合约或标的")}},
 		rpcSpec{Path: []string{"trade", "action"}, Short: "查看一次操作的执行结果", Service: tradeConsole, Method: "GetOperatorAction",
 			Flags: []rpcFlag{reqFlag("action-id", "action_id", "操作 ID")}},
 		rpcSpec{Path: []string{"trade", "actions"}, Short: "列出组合的人工操作记录（人工单、撤单、清仓、减仓、下架清仓）", Service: tradeConsole, Method: "ListOperatorActions", Page: rpcPageSize,

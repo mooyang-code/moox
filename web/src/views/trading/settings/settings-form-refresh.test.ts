@@ -73,7 +73,8 @@ describe("设置表单被轮询刷新时", () => {
     await wrapper.setProps({ settings: { ...servedFund() } });
     expect(input.value).toBe("0.25");
     await wrapper.setProps({ settings: { ...servedFund(), reserve_ratio: "0.4" } });
-    expect(input.value).toBe("0.4");
+    // 设置存小数 0.4，表单里是百分数
+    expect(input.value).toBe("40");
   });
 });
 

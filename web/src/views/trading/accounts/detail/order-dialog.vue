@@ -40,6 +40,15 @@
           </a-option>
         </a-select>
       </a-form-item>
+      <div v-if="manualForm.instrument_id && !pendingSubmission" class="order-facts tx-num">
+        <span
+          >最新价 {{ quoteLoading && !quote ? "读取中" : fmtPrice(lastPrice)
+          }}<span v-if="quote?.halted" class="tx-bad">（停牌）</span
+          ><span v-if="quoteError" class="tx-muted">（{{ quoteError }}）</span></span
+        >
+        <span>当前持仓 {{ fmtQtyShort(heldQuantity) }} <a-link v-if="heldQuantity !== 0" @click="fillClose">平仓</a-link></span>
+        <span>可用资金 {{ fmtMoney(availableFunds) }} {{ logical.settlement_asset }}</span>
+      </div>
       <a-form-item label="方向" required>
         <a-radio-group v-model="manualForm.side" type="button">
           <a-radio :value="OrderSide.BUY">买入</a-radio><a-radio :value="OrderSide.SELL">卖出</a-radio>
@@ -61,9 +70,15 @@
           >
         </a-select>
       </a-form-item>
-      <a-form-item label="数量" required><a-input v-model="manualForm.quantity" /></a-form-item>
       <a-form-item v-if="manualForm.order_type === OrderType.LIMIT" label="限价" required>
         <a-input v-model="manualForm.limit_price" />
+      </a-form-item>
+      <a-form-item :label="byAmount ? '金额' : '数量'" required :extra="amountHint">
+        <a-input v-if="byAmount" v-model="amount" aria-label="金额" @input="applyAmount">
+          <template #suffix>{{ logical.settlement_asset }}</template>
+        </a-input>
+        <a-input v-else v-model="manualForm.quantity" aria-label="数量" />
+        <a-link class="amount-toggle" :disabled="!orderPrice" @click="toggleAmount">{{ byAmount ? "按数量" : "按金额" }}</a-link>
       </a-form-item>
       <a-form-item label="原因" required><a-input v-model="manualForm.reason" /></a-form-item>
       <a-form-item label="提交截止时间">
@@ -90,10 +105,18 @@ import {
   OrderSide,
   OrderType,
   getExecutionCapabilities,
+  getInstrumentQuote,
   listTradableInstruments,
   submitOrder
 } from "@/api/trade";
-import type { ExecutionCapabilities, LogicalAccount, SubmitOrderReq, TradableInstrument, TradingAccount } from "@/api/trade";
+import type {
+  ExecutionCapabilities,
+  GetInstrumentQuoteRsp,
+  LogicalAccount,
+  SubmitOrderReq,
+  TradableInstrument,
+  TradingAccount
+} from "@/api/trade";
 import { createClientId } from "@/utils/client-id";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import EnvMark from "@/components/trade-confirm/env-mark.vue";
@@ -101,7 +124,10 @@ import ZonedDatePicker from "@/components/zoned-date-picker/zoned-date-picker.vu
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { confirmTier, nameConfirmed, type Environment } from "@/components/trade-confirm/environment";
 import { instrumentName, marketLabel, marketOfInstrument } from "../shared/markets";
-import { instrumentRuleHint, orderRuleError } from "../shared/order-rules";
+import { fmtMoney, fmtPrice, fmtQtyShort } from "../shared/format";
+import { floorToStep, instrumentRuleHint, orderRuleError } from "../shared/order-rules";
+import type { PositionSnapshot } from "../shared/position-snapshot";
+import type { OrderPrefill } from "./context";
 import type { ActionTracker } from "./action-tracker";
 
 defineOptions({ name: "trading-order-dialog" });
@@ -112,6 +138,8 @@ const displayZone = useDisplayZone();
 const props = defineProps<{
   logical: LogicalAccount;
   accounts: ReadonlyMap<string, TradingAccount>;
+  /** 组合的实际持仓：显示所选账户、标的的当前持仓，平仓按它填方向和数量 */
+  snapshot: PositionSnapshot;
   env: Environment;
   tracker: ActionTracker;
 }>();
@@ -164,6 +192,86 @@ const orderSummary = computed(() => {
   const account = props.accounts.get(memberId.value)?.name || memberId.value;
   return `${side} ${instrumentName(id)} · ${marketLabel(marketOfInstrument(id))} ${quantity}，${price}，执行账户 ${account}`;
 });
+
+// ---- 报价、持仓与按金额换算 ----
+const quote = ref<GetInstrumentQuoteRsp | null>(null);
+const quoteLoading = ref(false);
+const quoteError = ref("");
+const quoteRequests = createLatestRequestGuard();
+const byAmount = ref(false);
+const amount = ref("");
+const lastPrice = computed(() => Number(quote.value?.last || quote.value?.ask || quote.value?.bid) || 0);
+/** 换算用的价格：限价单用填的限价，市价单买按卖一、卖按买一，没有时用最新价；都没有为 0。 */
+const orderPrice = computed(() => {
+  if (manualForm.order_type === OrderType.LIMIT && Number(manualForm.limit_price) > 0) return Number(manualForm.limit_price);
+  const side = manualForm.side === OrderSide.BUY ? quote.value?.ask : quote.value?.bid;
+  return Number(side) || lastPrice.value;
+});
+const heldQuantity = computed(() =>
+  [...props.snapshot.swapPositions, ...props.snapshot.spotHoldings]
+    .filter(item => item.trading_account_id === memberId.value && item.instrument_id === manualForm.instrument_id)
+    .reduce((sum, item) => sum + (Number(item.signed_quantity) || 0), 0)
+);
+const heldText = computed(
+  () =>
+    [...props.snapshot.swapPositions, ...props.snapshot.spotHoldings].find(
+      item => item.trading_account_id === memberId.value && item.instrument_id === manualForm.instrument_id
+    )?.signed_quantity ?? ""
+);
+const availableFunds = computed(() => props.accounts.get(memberId.value)?.snapshot?.available_funds);
+/** 数量下面一行：约多少钱、占组合权益多少；按金额填时再写换算出的数量。 */
+const amountHint = computed(() => {
+  const quantity = Number(manualForm.quantity);
+  if (!orderPrice.value || !(quantity > 0)) return byAmount.value && amount.value ? "金额不够一个数量步长" : "";
+  const value = quantity * orderPrice.value;
+  const equity = Number(props.logical.total_equity);
+  const share = equity > 0 ? `，占权益 ${((value / equity) * 100).toFixed(1)}%` : "";
+  return `${byAmount.value ? `数量 ${manualForm.quantity}，` : ""}约 ${fmtMoney(value)} ${props.logical.settlement_asset}${share}`;
+});
+
+async function loadQuote() {
+  const request = quoteRequests.begin();
+  quote.value = null;
+  quoteError.value = "";
+  const instrumentId = manualForm.instrument_id;
+  if (!visible.value || !memberId.value || !instrumentId) return;
+  quoteLoading.value = true;
+  try {
+    const rsp = await getInstrumentQuote(memberId.value, instrumentId);
+    if (request.isLatest()) quote.value = rsp;
+  } catch {
+    // 报价只用来换算金额，读不到不挡下单
+    if (request.isLatest()) quoteError.value = "没有读到，不能按金额填";
+  } finally {
+    if (request.isLatest()) quoteLoading.value = false;
+  }
+}
+watch([visible, memberId, () => manualForm.instrument_id], () => void loadQuote());
+
+function applyAmount() {
+  if (!byAmount.value) return;
+  const value = Number(amount.value);
+  const step = selectedInstrument.value?.quantity_step;
+  manualForm.quantity = value > 0 && orderPrice.value && step ? floorToStep(value / orderPrice.value, step) : "";
+}
+// 金额不变，换标的、换方向、改限价或报价刷新后数量跟着重算
+watch([orderPrice, selectedInstrument], applyAmount);
+
+function toggleAmount() {
+  if (!byAmount.value && !orderPrice.value) return;
+  byAmount.value = !byAmount.value;
+  const value = Number(manualForm.quantity) * orderPrice.value;
+  if (byAmount.value) amount.value = value > 0 ? value.toFixed(2) : "";
+}
+
+/** 平掉所选账户里这个标的的全部持仓：方向与持仓相反，数量是持仓量。 */
+function fillClose() {
+  if (!heldQuantity.value) return;
+  byAmount.value = false;
+  manualForm.side = heldQuantity.value > 0 ? OrderSide.SELL : OrderSide.BUY;
+  manualForm.quantity = heldText.value.replace(/^-/, "");
+}
+
 const memberOptions = computed(() =>
   (props.logical.members || [])
     .filter(member => member.enabled)
@@ -219,11 +327,7 @@ function loadMember() {
 }
 
 /** 打开下单对话框。有结果不明的旧请求时，只能对同一个执行账户重试原请求。 */
-function openManual(
-  accountId: string,
-  instrumentId = "",
-  prefill: { side?: typeof OrderSide.BUY | typeof OrderSide.SELL; quantity?: string } = {}
-) {
+function openManual(accountId: string, instrumentId = "", prefill: OrderPrefill = {}) {
   if (!([ControlMode.STRATEGY, ControlMode.MANUAL] as ControlMode[]).includes(props.logical.control_mode)) return;
   if (pendingSubmission.value) {
     const pending = pendingSubmission.value;
@@ -251,21 +355,20 @@ function openManual(
     side: prefill.side ?? OrderSide.BUY,
     quantity: prefill.quantity ?? "",
     limit_price: "",
-    reason: "",
+    reason: "手工下单",
     deadline_at: null
   });
+  byAmount.value = false;
+  amount.value = "";
   memberId.value = accountId;
   loadMember();
   manualForm.instrument_id = instrumentId;
+  if (prefill.close) fillClose();
   visible.value = true;
 }
 
 /** 从页头进入：只有一个启用成员就直接用它，否则用第一个。 */
-function open(
-  instrumentId = "",
-  accountId = "",
-  prefill: { side?: typeof OrderSide.BUY | typeof OrderSide.SELL; quantity?: string } = {}
-) {
+function open(instrumentId = "", accountId = "", prefill: OrderPrefill = {}) {
   const first = accountId || memberOptions.value[0]?.id;
   if (!first) {
     Message.warning("组合里没有启用的执行账户");
@@ -392,6 +495,20 @@ defineExpose({ open, openManual, submitManual, manualForm, visible, pendingSubmi
 .order-summary {
   margin: 0 0 var(--moox-space-3);
   font-size: 13px;
+}
+
+.order-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0 0 var(--moox-space-3);
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.amount-toggle {
+  flex: none;
+  margin-left: var(--moox-space-2);
 }
 
 .order-env {

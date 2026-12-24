@@ -44,41 +44,41 @@
             <a-empty :description="emptyText" />
           </template>
           <template #columns>
-            <a-table-column title="计算任务" :width="240">
+            <a-table-column title="计算任务" :width="220">
               <template #cell="{ record }">
                 <a-link @click="openDetail(record.task_id)">{{ record.label }}</a-link>
                 <div class="cell-sub">{{ record.task_id }}</div>
               </template>
             </a-table-column>
-            <a-table-column title="源数据集" :width="200" :ellipsis="true" :tooltip="true">
-              <template #cell="{ record }">{{ record.sourceName }}</template>
+            <a-table-column title="源数据集" :width="200">
+              <template #cell="{ record }">
+                {{ record.sourceName }}
+                <div class="cell-sub">{{ formatBar(record.freq) }}</div>
+              </template>
             </a-table-column>
-            <a-table-column title="频率" :width="130">
-              <template #cell="{ record }">{{ formatBar(record.freq) }}</template>
-            </a-table-column>
-            <a-table-column title="关联实例" :width="150" :ellipsis="true" :tooltip="true">
+            <a-table-column title="关联实例" :width="130" :ellipsis="true" :tooltip="true">
               <template #cell="{ record }">{{ record.boundInstance || "-" }}</template>
             </a-table-column>
-            <a-table-column title="因子" :width="90" align="center">
+            <a-table-column title="因子" :width="64" align="center">
               <template #cell="{ record }">{{ record.members }}</template>
             </a-table-column>
-            <a-table-column title="状态" :width="90" align="center">
+            <a-table-column title="状态" :width="84" align="center">
               <template #cell="{ record }">
                 <a-tag size="small" :color="record.statusTag.color">{{ record.statusTag.label }}</a-tag>
               </template>
             </a-table-column>
-            <a-table-column title="周期健康" :width="100" align="center">
+            <a-table-column title="周期健康" :width="88" align="center">
               <template #cell="{ record }">
                 <HealthTag :set="record.info.factor_task" :last-run="record.info.last_run" />
               </template>
             </a-table-column>
-            <a-table-column title="最近周期" :width="190">
+            <a-table-column title="最近周期" :width="180">
               <template #cell="{ record }">
                 <span>{{ record.lastPeriod }}</span>
                 <div v-if="record.lag" class="cell-sub">{{ record.lag }}</div>
               </template>
             </a-table-column>
-            <a-table-column title="操作" :width="230" align="center" fixed="right">
+            <a-table-column title="操作" :width="190" align="center" fixed="right">
               <template #cell="{ record }">
                 <a-space wrap>
                   <a-button size="mini" type="text" @click="openDetail(record.task_id)">详情</a-button>

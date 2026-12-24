@@ -24,7 +24,7 @@
           <span class="tx-nowrap">{{ exchangeLabel(record.account.exchange) }} · {{ marketsText(record.account.markets) }}</span>
         </template>
       </a-table-column>
-      <a-table-column title="所属组合" :width="170">
+      <a-table-column title="所属组合" :width="160">
         <template #cell="{ record }">
           <template v-if="record.logical">
             <a-link @click="openCombo(record.logical.logical_account_id)">{{ record.logical.name }}</a-link>
@@ -52,7 +52,7 @@
           <span class="tx-num tx-nowrap">{{ fmtMoney(record.account.snapshot?.available_funds) }}</span>
         </template>
       </a-table-column>
-      <a-table-column title="最近同步" :width="150">
+      <a-table-column title="最近同步" :width="180">
         <template #cell="{ record }">
           <span class="tx-muted tx-nowrap"
             ><TimeText :value="record.account.last_sync_at" :zone="displayZone" precision="minute"
@@ -149,7 +149,7 @@ const displayZone = useDisplayZone();
 const router = useRouter();
 
 // 各列宽度之和：窄屏时表格横向滚动，每一列都保持自己的宽度
-const LIST_WIDTH = 40 + 180 + 150 + 170 + 130 + 120 + 120 + 150 + 90;
+const LIST_WIDTH = 40 + 180 + 150 + 160 + 130 + 120 + 120 + 180 + 90;
 // 窄屏时右侧操作列不固定，不然会盖住数据列
 const { width: viewportWidth } = useWindowSize();
 const isNarrow = computed(() => viewportWidth.value < 768);

@@ -2,7 +2,7 @@
   <a-modal
     :visible="visible"
     width="min(720px, calc(100vw - 24px))"
-    ok-text="确认实盘"
+    ok-text="开始下单"
     cancel-text="取消"
     :ok-button-props="{ status: 'warning', disabled: !canSubmit }"
     :ok-loading="submitting"
@@ -11,7 +11,7 @@
     @cancel="onCancel"
   >
     <template #title>
-      <span>确认实盘「{{ instanceId }}」</span>
+      <span>开始下单「{{ instanceId }}」</span>
       <EnvMark v-if="logical && env !== 'paper'" :env="env" class="title-env" />
     </template>
 
@@ -29,32 +29,10 @@
           paused ? `已暂停（${logical.pause_reason || "手动暂停"}）` : "运行中"
         }}</a-descriptions-item>
       </a-descriptions>
-      <p class="line">{{ CONFIRM_COPY.effect }}</p>
+      <p class="line">{{ confirmEffect(env) }}</p>
       <p v-if="paused" class="line">组合账户已暂停自动执行：确认后也不会下单，直到在交易页恢复自动执行。</p>
       <div class="section-title">本次启用最近的影子目标（只换算、未下单）</div>
-      <a-table
-        v-if="targets.length"
-        :data="targets"
-        :pagination="false"
-        size="small"
-        row-key="target_id"
-        :scroll="{ y: 260 }"
-        class="block"
-      >
-        <template #columns>
-          <a-table-column title="周期" :width="150"
-            ><template #cell="{ record }">{{
-              formatInstant(record.bar_end_time, displayZone, "minute")
-            }}</template></a-table-column
-          >
-          <a-table-column title="组合权益" :width="110"
-            ><template #cell="{ record }">{{ record.equity || "-" }}</template></a-table-column
-          >
-          <a-table-column title="目标（权重与换算数量）"
-            ><template #cell="{ record }">{{ shadowTargetSummary(record) }}</template></a-table-column
-          >
-        </template>
-      </a-table>
+      <ShadowTargetTable v-if="targets.length" :targets="targets" class="block" />
       <p v-else class="muted block">{{ CONFIRM_COPY.noTargets }}</p>
       <a-alert v-if="submitError" type="error" class="block">确认失败：{{ submitError }}</a-alert>
       <a-form v-if="tier.requiresName" :model="{}" layout="vertical" class="block">
@@ -81,11 +59,9 @@ import {
   nameConfirmed,
   type Environment
 } from "@/components/trade-confirm/environment";
-import { useDisplayZone } from "@/hooks/useDisplayZone";
-import { formatInstant } from "@/utils/time-zone";
-import { CONFIRM_COPY, currentSessionTargets, shadowTargetSummary, type ConfirmHooks } from "./instance-confirm";
+import { CONFIRM_COPY, confirmEffect, currentSessionTargets, type ConfirmHooks } from "./instance-confirm";
+import ShadowTargetTable from "./shadow-target-table.vue";
 
-const displayZone = useDisplayZone();
 const visible = ref(false);
 const instanceId = ref("");
 const sessionId = ref("");
@@ -135,7 +111,7 @@ async function load() {
   }
 }
 
-/** 打开确认实盘：先读组合账户和本次启用的影子目标，按后端环境给出对应档位确认。 */
+/** 打开“开始下单”（确认实例）：先读组合账户和本次启用的影子目标，按后端环境给出对应档位确认。 */
 function open(
   instance: Pick<StrategyInstance, "instance_id" | "session_id" | "logical_account_id">,
   confirmHooks: ConfirmHooks = {}

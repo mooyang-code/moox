@@ -74,6 +74,7 @@
 </template>
 
 <script setup lang="ts">
+import { shiftDecimal } from "@/utils/decimal";
 import { computed } from "vue";
 import type { RiskAction, RiskRule } from "@/api/trade";
 import InfoTip from "@/components/info-tip/index.vue";
@@ -85,7 +86,6 @@ import {
   ownDraft,
   riskActionLabels,
   riskRuleLabels,
-  shiftDecimal,
   withSuggestion,
   type RuleDraft
 } from "./risk-model";

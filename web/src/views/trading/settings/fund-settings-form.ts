@@ -1,6 +1,7 @@
 import type { FundSettings } from "@/api/trade/settings";
+import { percentToRatio, ratioToPercent } from "@/utils/decimal";
 
-/** 资产加一个数值的一行：稳定币的目标比例，或保证金币的配置值。 */
+/** 资产加一个数值的一行：稳定币的目标比例（百分数），或保证金币的配置值。 */
 export interface AssetRow {
   asset: string;
   value: string;
@@ -55,12 +56,12 @@ function rows(values?: Record<string, string>): AssetRow[] {
 export function fundSettingsToModel(settings?: Partial<FundSettings>): FundSettingsModel {
   const value = settings || {};
   return {
-    reserve_ratio: value.reserve_ratio ?? "",
+    reserve_ratio: ratioToPercent(value.reserve_ratio ?? ""),
     bnb_discount: Boolean(value.bnb_discount),
     bnb_reserve_amount: value.bnb_reserve_amount ?? "",
     dust_convert_enabled: Boolean(value.dust_convert_enabled),
     dust_convert_interval_days: value.dust_convert_interval_days ?? 0,
-    stablecoin_margin: rows(value.stablecoin_margin),
+    stablecoin_margin: rows(value.stablecoin_margin).map(row => ({ ...row, value: ratioToPercent(row.value) })),
     margin_coins: rows(value.margin_coins),
     arbitrage_base_assets: (value.arbitrage_base_assets || []).join(", ")
   };
@@ -103,12 +104,14 @@ export function buildFundSettingsRequest(model: FundSettingsModel, scope: FundFo
   const base = parseAssetList(model.arbitrage_base_assets);
   const liveOnly = showsLiveOnlyFields(scope);
   return {
-    reserve_ratio: model.reserve_ratio.trim(),
+    reserve_ratio: percentToRatio(model.reserve_ratio),
     bnb_discount: liveOnly && model.bnb_discount,
     bnb_reserve_amount: liveOnly ? model.bnb_reserve_amount.trim() : "",
     dust_convert_enabled: liveOnly && model.dust_convert_enabled,
     dust_convert_interval_days: liveOnly ? model.dust_convert_interval_days : 0,
-    stablecoin_margin: liveOnly ? recordOf(model.stablecoin_margin) : undefined,
+    stablecoin_margin: liveOnly
+      ? recordOf(model.stablecoin_margin.map(row => ({ ...row, value: percentToRatio(row.value) })))
+      : undefined,
     margin_coins: recordOf(model.margin_coins),
     arbitrage_base_assets: base.length > 0 ? base : undefined
   };

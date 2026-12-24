@@ -341,6 +341,7 @@
         {"service":"trpc.moox.trade.TradeConsoleService","method":"FlattenLogicalAccount","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":12000,"read_only":false,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"FlattenTradingAccount","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":12000,"read_only":false,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"GetExecutionCapabilities","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
+        {"service":"trpc.moox.trade.TradeConsoleService","method":"GetInstrumentQuote","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":15000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"GetLifecycle","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"GetLogicalAccount","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli","strategy"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"GetLogicalAccountTarget","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},

@@ -44,6 +44,9 @@
         <a-select v-model="form.secretId" :loading="secretsLoading" placeholder="选择密钥">
           <a-option v-for="item in secrets" :key="item.secretId" :value="item.secretId">{{ item.name }}</a-option>
         </a-select>
+        <template v-if="secretsError" #extra
+          ><span class="tx-bad">密钥读取失败：{{ secretsError }}</span> <a-link @click="loadSecrets">重试</a-link></template
+        >
       </a-form-item>
       <a-form-item label="账户名称"><a-input v-model="form.name" :max-length="64" /></a-form-item>
       <!-- 实盘：选完密钥立即检测账户类型和权限，有阻断项或没有结论时“下一步”不放行。
@@ -241,6 +244,7 @@ const error = ref("");
 const submitting = ref(false);
 const secrets = ref<ExchangeSecretOption[]>([]);
 const secretsLoading = ref(false);
+const secretsError = ref("");
 const scope = createSubmitScope();
 // 实盘第二步的检测结果：allowNext 为真才能离开这一步；可开通的市场用来收窄第三步的勾选
 const preview = reactive<{ allowNext: boolean; view: InspectionView | null }>({ allowNext: false, view: null });
@@ -336,14 +340,17 @@ let secretsRequest = 0;
 async function loadSecrets() {
   const requestId = ++secretsRequest;
   secretsLoading.value = true;
+  secretsError.value = "";
   try {
     const list = await loadExchangeSecrets(
       form.exchange,
       form.kind === "testnet" ? AccountEnvironment.TESTNET : AccountEnvironment.PRODUCTION
     );
     if (requestId === secretsRequest) secrets.value = list;
-  } catch {
-    if (requestId === secretsRequest) secrets.value = [];
+  } catch (cause) {
+    if (requestId !== secretsRequest) return;
+    secrets.value = [];
+    secretsError.value = cause instanceof Error && cause.message ? cause.message : "请稍后重试";
   } finally {
     if (requestId === secretsRequest) secretsLoading.value = false;
   }
