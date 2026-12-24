@@ -55,7 +55,7 @@
 
 ---
 
-## 二、全量 48 个模块关注项（`moox_attention_active` / `attention:<服务>:<kind>`）
+## 二、全量 52 个模块关注项（`moox_attention_active` / `attention:<服务>:<kind>`）
 
 所有模块均通过 `moox_attention_active{kind,name,severity,detail}` 上报关注项，Monitor 生成 `attention:<服务>:<kind>` 检查并自动翻译 detail 里的数据集 ID 为中文名。
 
@@ -145,6 +145,15 @@
 | `rebalance_failed` | critical | 某组合的目标收敛过程本身出错（取价、下单、落库报错），下一次成功收敛或 1 小时无新失败后消除。 | `trade logical target` 与 `logs query --component trade --important` 定位报错根因。 |
 | `risk_limit_breached` | critical | 组合有未解除的风控触发记录（当日亏损比例、当日亏损金额、最大回撤达到上限，或保证金率低于阈值，含只告警；已由 `margin_ratio_low` 上报的减仓记录不重复列）。 | `trade risk status --space-id <空间>` 看读数、限制开仓与清仓进度，`trade risk events --space-id <空间> --active-only` 取记录 ID；向用户汇报事实，由用户决定：策略组合确认后 `trade logical resume --risk-event-ids <全部 ID> --yes`，自主下单组合或只告警记录用 `trade risk release --event-ids <ID> --note <原因> --yes`。“清仓未完成”要到交易所核对剩余持仓。“全部组合（空间环境）”开头的条目（如“全部组合（A 股模拟盘）”，加密、A 股、港股、美股依次是 crypto、stockcn、stockhk、stockus）是该空间这个环境的合计亏损记录：`trade risk total status --space-id <空间>`、`trade risk total events --space-id <空间> --active-only` 查看，用户决定后 `trade risk total release --space-id <空间> --environment ACCOUNT_ENVIRONMENT_PRODUCTION --event-ids <ID> --note <原因> --yes` 解除（环境按条目换成 `_TESTNET`、`_PAPER`），再分别恢复各策略组合。 |
 | `risk_unreadable` | critical | 开着亏损规则的组合超过 10 分钟没有新的权益数据（股票只在交易时段内），或风控设置读不出来：这期间不判断亏损（保证金规则按内置默认照常保护），读不出上限时开仓、目标换算和下单报错。“全部组合（空间环境）”开头的条目另含停更的组合：合计仍照常判断（停更的按最后一个点计入），只有全部组合设置读不出来时才不判断。 | `trade logical show` 与 `trade account show` 看同步与就绪原因，排查 `logs query --component trade --important`；设置读不出来只会在库里的内容被手工改坏时出现，这时 `trade risk settings` 读写都会报错：先清掉这一级的规则和上限（空间默认传空规则；组合单独设置再带上 `logical_account_id`），`gateway call trpc.moox.trade.TradeConsoleService UpdateRiskSettings --space-id <空间> --data '{"rules":[]}' --yes`，再重新设置。全部组合的设置读不出来时（`trade risk total settings show` 报错），清掉告警里那个空间、环境的规则：`gateway call trpc.moox.trade.TradeConsoleService UpdateTotalRiskSettings --space-id <空间> --data '{"environment":"ACCOUNT_ENVIRONMENT_PRODUCTION"}' --yes`（测试网、模拟盘换成 `_TESTNET`、`_PAPER`），再重新设置。 |
+
+### 8. LogCenter（2 项，`attention:logcenter:*`）
+
+| Kind | 级别 | 触发原因 | 排查与处理 |
+| --- | :---: | --- | --- |
+| `write_rejected` | critical | 只剩当天的日志仍超过磁盘上限，日志中心暂停接收，期间的日志丢弃（交易、采集不受影响）；每小时检查一次，低于上限才恢复。 | `logs query --important --since 1h` 看哪个组件刷屏并先止住；要恢复接收，调大日志中心的磁盘上限（`max_disk_bytes`）或经用户同意清掉当天的分区。 |
+| `merge_failing` | critical | 日志存储的后台合并连续失败 3 次以上（多为某个数据块读不出）：小文件越积越多，约半天用尽文件句柄，之后写日志、查日志都失败。 | `setup logs --host <控制机> --component logcenter` 看报错里的 part 目录；处置见 `docs/模块/日志中心.md` 已知差别第 45 条（停掉 logcenter、把读不出的 part 挪走再启动）。 |
+
+级别的划分：数据、交易或日志已经停了是 critical；还在工作、但要留意的是 warning。代码里的声明与本表由 `packages/report` 的用例逐行核对。
 
 ---
 

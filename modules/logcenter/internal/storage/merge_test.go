@@ -251,3 +251,40 @@ func TestMergeFullDayRealFiles(t *testing.T) {
 		t.Fatal("不达标")
 	}
 }
+
+// 合并连续失败时记下次数与开始时间，成功一次即清零：关注项据此上报与消除。
+func TestMergeFailingCountsConsecutiveFailures(t *testing.T) {
+	now := testDay
+	s := openTest(t, t.TempDir(), Options{NoSync: true, Now: func() time.Time { return time.UnixMilli(now) }})
+	broken := errors.New("读不出来源块")
+	var failing atomic.Bool
+	failing.Store(true)
+	s.testHook = func(step string) error {
+		if step == "merge-before-replace" && failing.Load() {
+			return broken
+		}
+		return nil
+	}
+	for sec := range int64(mergeFanIn) {
+		now = testDay + sec*1000
+		if err := s.Write([]Row{{Stream: "a@h", Time: now, Boot: "b", Seq: uint64(sec), Msg: "行"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for s.Stats().MergeFailing < 3 {
+		if err := s.WaitMerges(); !errors.Is(err, broken) {
+			t.Fatalf("合并应失败，得到 %v", err)
+		}
+	}
+	if s.Stats().MergeFailingSince.IsZero() {
+		t.Fatal("应记下开始失败的时间")
+	}
+	failing.Store(false)
+	_ = s.WaitMerges() // 可能先报出最后一次还没报过的失败
+	if err := s.WaitMerges(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Stats().MergeFailing; got != 0 {
+		t.Fatalf("成功之后应清零，得到 %d", got)
+	}
+}

@@ -562,7 +562,7 @@ const attentionParamDeliveryStale = "param_delivery_stale"
 
 // attentionKinds 是策略模块声明的全部关注项。
 var attentionKinds = []report.AttentionKind{
-	{Kind: attentionParamDeliveryStale, Name: "策略参数投递滞后", Severity: report.AttentionCritical},
+	{Kind: attentionParamDeliveryStale, Name: "策略参数投递滞后", Severity: report.AttentionWarning},
 }
 
 // SetHalted 设置“模块是否被有意停下”的判断（生命周期控制器的 Halted）。

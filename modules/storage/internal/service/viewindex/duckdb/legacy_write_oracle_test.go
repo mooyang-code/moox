@@ -31,7 +31,7 @@ func legacyWrite(ctx context.Context, tx *sql.Tx, columns map[string]pb.FieldVal
 			chunk := group.writes[start:end]
 			args := make([]any, 0, len(chunk)*len(names))
 			for _, write := range chunk {
-				rowValues, err := rowArgs(columns, names, write, mode)
+				rowValues, err := rowArgs(columns, names, write)
 				if err != nil {
 					return err
 				}

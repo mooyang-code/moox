@@ -1,6 +1,7 @@
 package primarystore
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -83,6 +84,10 @@ func validateRowSchema(snapshot *metacache.DatasetSnapshot, dataset *pb.Dataset,
 		}
 		if declared != actual {
 			return fmt.Errorf("field %q type mismatch: got %s want %s", field.GetFieldId(), actual.String(), declared.String())
+		}
+		// 坏 JSON 写进来以后，View 跟随到这一行就写不进索引，之后的数据全部停在后面，所以在写入时拒绝。
+		if declared == pb.FieldValueType_FIELD_VALUE_TYPE_JSON && !json.Valid([]byte(field.GetValue().GetJsonValue())) {
+			return fmt.Errorf("字段 %s 的值不是合法的 JSON", field.GetFieldId())
 		}
 	}
 	return nil

@@ -1318,14 +1318,13 @@ func TestDuckDBEquivalentPhysicalTimesCollapseInOneWrite(t *testing.T) {
 	}
 }
 
-func TestNormalizeColumnValueDropsMalformedJSONOnlyDuringBackfill(t *testing.T) {
-	value := "map[CalleeContainerName:storage CalleeMethod:GetDataset]"
-	got, err := normalizeColumnValue(value, pb.FieldValueType_FIELD_VALUE_TYPE_JSON, viewindex.Backfill)
-	if err != nil || got != nil {
-		t.Fatalf("backfill malformed JSON = (%v, %v), want (nil, nil)", got, err)
+func TestCheckedColumnValueRejectsMalformedJSON(t *testing.T) {
+	jsonType := pb.FieldValueType_FIELD_VALUE_TYPE_JSON
+	if _, err := checkedColumnValue("map[CalleeContainerName:storage]", jsonType); err == nil {
+		t.Fatal("坏 JSON 应报错，不能静默置空")
 	}
-	if _, err := normalizeColumnValue(value, pb.FieldValueType_FIELD_VALUE_TYPE_JSON, viewindex.LiveWrite); err == nil {
-		t.Fatal("live malformed JSON should fail")
+	if got, err := checkedColumnValue(`{"a":1}`, jsonType); err != nil || got != `{"a":1}` {
+		t.Fatalf("合法的 JSON 应原样返回：%v %v", got, err)
 	}
 }
 

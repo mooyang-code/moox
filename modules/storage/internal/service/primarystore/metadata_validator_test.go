@@ -74,6 +74,22 @@ func TestSchemaValidationAcceptsExplicitNullForRegisteredDoubleColumn(t *testing
 	}
 }
 
+// JSON 列的值写入时就校验：坏 JSON 进了主存储，View 跟随到这一行就停住，之后的数据都进不了 View。
+func TestSchemaValidationRejectsMalformedJSON(t *testing.T) {
+	dataset := &pb.Dataset{SpaceId: "s", DatasetId: "d", DataKind: pb.DataKind_DATA_KIND_RECORD, Status: "active"}
+	cache := newTestDatasetCache(t, []*pb.Dataset{dataset}, []*pb.DatasetColumn{{
+		SpaceId: "s", DatasetId: "d", ColumnName: "extra",
+		ValueType: pb.FieldValueType_FIELD_VALUE_TYPE_JSON, Status: "active",
+	}})
+	for text, valid := range map[string]bool{`{"a":1}`: true, `null`: true, `{"a":`: false, "": false} {
+		row := validatorRow("extra", pb.NullValue_NULL_VALUE_NULL)
+		row.Fields[0].Value = &pb.TypedValue{Value: &pb.TypedValue_JsonValue{JsonValue: text}}
+		if err := validateRowSchema(cache.Snapshot(), dataset, row); (err == nil) != valid {
+			t.Errorf("%q：err = %v，期望通过=%t", text, err, valid)
+		}
+	}
+}
+
 func TestSchemaValidationRejectsExplicitNullForUnknownColumn(t *testing.T) {
 	dataset := &pb.Dataset{SpaceId: "s", DatasetId: "d", DataKind: pb.DataKind_DATA_KIND_RECORD, Status: "active"}
 	cache := newTestDatasetCache(t, []*pb.Dataset{dataset}, nil)

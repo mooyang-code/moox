@@ -65,8 +65,11 @@ type Storage struct {
 	mergeErrs  int64 // 合并失败次数
 	mergeSeen  int64 // WaitMerges 已经报出去的失败次数：两者不等就说明还有没报过的失败
 	lastErr    error
-	rejecting  bool
-	closed     bool
+	// mergeFailing、mergeFailingSince 是合并连续失败的次数与第一次失败的时间，成功一次即清零。
+	mergeFailing      int
+	mergeFailingSince time.Time
+	rejecting         bool
+	closed            bool
 
 	mergeCh  chan struct{}
 	stopCh   chan struct{}
@@ -422,7 +425,10 @@ type Stats struct {
 	MergeBytes  int64 // 累计合并写入的字节
 	Merges      int64
 	MergeErrors int64
-	LastError   error // 最近一次后台（合并、删除）出错
+	// MergeFailing、MergeFailingSince 是合并连续失败的次数与第一次失败的时间。
+	MergeFailing      int
+	MergeFailingSince time.Time
+	LastError         error // 最近一次后台（合并、删除）出错
 }
 
 // PartitionStats 是一个分区的状态。
@@ -439,12 +445,13 @@ func (s *Storage) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Stats{
-		Rejecting:   s.rejecting,
-		FlushBytes:  s.flushBytes.Load(),
-		MergeBytes:  s.mergeBytes.Load(),
-		Merges:      s.merges.Load(),
-		MergeErrors: s.mergeErrs,
-		LastError:   s.lastErr,
+		Rejecting:    s.rejecting,
+		FlushBytes:   s.flushBytes.Load(),
+		MergeBytes:   s.mergeBytes.Load(),
+		Merges:       s.merges.Load(),
+		MergeErrors:  s.mergeErrs,
+		LastError:    s.lastErr,
+		MergeFailing: s.mergeFailing, MergeFailingSince: s.mergeFailingSince,
 	}
 	for _, day := range slices.Sorted(maps.Keys(s.partitions)) {
 		p := s.partitions[day]
