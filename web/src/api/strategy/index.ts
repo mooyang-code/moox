@@ -162,6 +162,7 @@ function normalizeReplay(value: Partial<Replay> | null | undefined): Replay {
     spot_fee_bps: Number(value?.spot_fee_bps ?? 0),
     swap_fee_bps: Number(value?.swap_fee_bps ?? 0),
     slippage_bps: Number(value?.slippage_bps ?? 0),
+    rebalance_threshold: Number(value?.rebalance_threshold ?? 0),
     funding_column: value?.funding_column ?? "",
     status: value?.status ?? "",
     progress_time: instant(value?.progress_time),

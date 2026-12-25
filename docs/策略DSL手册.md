@@ -58,7 +58,7 @@
 | 控制多空净敞口、总敞口 | 池的 `exposure`、`gross` | 9.5 |
 | 某个成员空仓时把它的比例转给另一个成员 | 池的 `allocation.switch` | 9.5 |
 | 空头组合波动太大时暂停再平衡 | 池的 `freeze` | 9.7 |
-| 上线前在历史上回放；调参策略或超出 View 保留根数的长区间 | `strategy replay start`；`--input compute`（因子现算）、`--slippage-bps` | 11 |
+| 上线前在历史上回放；调参策略或超出 View 保留根数的长区间 | `strategy replay start`；`--input compute`（因子现算）、`--slippage-bps`、`--rebalance-threshold`（调仓阈值） | 11 |
 
 ## 2. 顶层结构与市场模式
 
@@ -886,10 +886,11 @@ moox-cli strategy validate --space-id <空间> --dsl-file s.yaml --factor-task s
 
 ```bash
 moox-cli strategy replay start --space-id <空间> --dsl-file s.yaml --factor-task swap=<永续因子任务> \
-  --from 2026-01-01T00:00:00Z --to 2026-03-01T00:00:00Z --spot-fee-bps 10 --swap-fee-bps 6 --slippage-bps 2
+  --from 2026-01-01T00:00:00Z --to 2026-03-01T00:00:00Z --spot-fee-bps 10 --swap-fee-bps 6 --slippage-bps 2 --rebalance-threshold 0.05
 moox-cli strategy replay show --space-id <空间> --replay-id <回放ID>
 ```
 
+- `--rebalance-threshold` 填组合下单设置里的调仓阈值（默认 5%）：差额不超过目标的这个比例时不调仓。不写就是每根精确调仓，长期持有、对冲类策略的手续费会高估很多。
 - 回放默认在 View 的历史数据上逐期求值；`--input compute`（因子现算）改为调因子引擎按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制，声明了 `factor_params` 的策略只能这样回放（每期求出的参数交给下一期的因子计算，逐期记录里有生效的参数），不支持策略池与股票；现货加永续两个任务时每个任务各开一个引擎会话、同步推进。其余与 View 来源相同，用理论账本按收盘价成交；`--slippage-bps` 让成交价在收盘价上按方向加减这个比例（买入上浮、卖出下浮），不写为 0。**默认不计资金费，不模拟强平与保证金率**；加 `--funding-column <列名>` 才计资金费（策略池写在池的 `fees.funding_column` 里）。
 - 回放只用已闭合的 K 线，终点截到最新一根之前，根数不超过 20000。起点要留够 `min_age_bars` 与 `bars[-1]` 所需的历史，否则提交时提示可用起点。
 - 回放用来比较策略版本，不承诺复现历史上的实时结果；与实时的差别见 [策略模块](模块/策略.md)“回放与实时的已知差别”。

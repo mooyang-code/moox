@@ -114,6 +114,10 @@
                 <dt>手续费</dt>
                 <dd>{{ replayFeeText(selected) }}</dd>
               </div>
+              <div>
+                <dt>调仓阈值</dt>
+                <dd>{{ replayThresholdText(selected.rebalance_threshold) }}</dd>
+              </div>
               <div v-if="metrics?.first_bar_end">
                 <dt>实际首根 / 末根</dt>
                 <dd>
@@ -208,10 +212,10 @@
             <a-alert v-if="replayUsesSwap(selected) && replayFunding(selected)" type="warning" class="top-alert"
               >模拟曲线按
               {{ replayFunding(selected) }}
-              列计资金费、未计强平：永续按收盘价逐期结算盈亏，成交按收盘价、每期都调到目标，不模拟实盘的调仓阈值、最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
+              列计资金费、未计强平：永续按收盘价逐期结算盈亏，成交按收盘价，不模拟实盘的最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
             >
             <a-alert v-else-if="replayUsesSwap(selected)" type="warning" class="top-alert"
-              >模拟曲线未计资金费与强平：永续按收盘价逐期结算盈亏，成交按收盘价、每期都调到目标，不模拟实盘的调仓阈值、最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
+              >模拟曲线未计资金费与强平：永续按收盘价逐期结算盈亏，成交按收盘价，不模拟实盘的最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
             >
             <ReplayCharts
               :replay-id="selected.replay_id"
@@ -484,6 +488,7 @@ import {
   parseMetrics,
   recentRange,
   replayFeeText,
+  replayThresholdText,
   replayFormFromReplay,
   replayFunding,
   replayInputLabel,
@@ -567,6 +572,7 @@ const form = reactive<ReplayFormState>({
   spot_fee_bps: 10,
   swap_fee_bps: 10,
   slippage_bps: 0,
+  rebalance_threshold_pct: 5,
   funding_column: "",
   input: "view"
 });
@@ -947,6 +953,7 @@ async function start() {
       spot_fee_bps: Number(form.spot_fee_bps) || 0,
       swap_fee_bps: Number(form.swap_fee_bps) || 0,
       slippage_bps: Number(form.slippage_bps) || 0,
+      rebalance_threshold: (Number(form.rebalance_threshold_pct) || 0) / 100,
       ...(fundingColumn ? { funding_column: fundingColumn } : {}),
       input: form.input
     });

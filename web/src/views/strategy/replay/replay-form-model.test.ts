@@ -46,6 +46,7 @@ const base: ReplayFormState = {
   spot_fee_bps: 10,
   swap_fee_bps: 5,
   slippage_bps: 0,
+  rebalance_threshold_pct: 5,
   funding_column: "",
   input: "view"
 };
@@ -140,6 +141,10 @@ describe("replay form model", () => {
       expect(validateReplayForm({ ...base, slippage_bps: value }, strategies)).toContain("滑点");
     }
     expect(validateReplayForm({ ...base, slippage_bps: 200 }, strategies)).toBe("");
+    for (const value of [-1, 51, Number.NaN]) {
+      expect(validateReplayForm({ ...base, rebalance_threshold_pct: value }, strategies)).toContain("调仓阈值");
+    }
+    expect(validateReplayForm({ ...base, rebalance_threshold_pct: 50 }, strategies)).toBe("");
   });
 
   it("只选日期时区间吸附成显示的整天：起点零点，终点是最后一天的次日零点（按空间时区）", () => {

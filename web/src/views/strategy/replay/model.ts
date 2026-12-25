@@ -668,6 +668,16 @@ export function replayMetricsLine(raw?: string): string {
   return `累计收益 ${(metrics.total_return * 100).toFixed(2)}% · 最大回撤 ${(metrics.max_drawdown * 100).toFixed(2)}%`;
 }
 
+/** 调仓阈值的比例换成百分数，去掉浮点尾数。 */
+export function thresholdPercent(ratio?: number): number {
+  return Number(((ratio ?? 0) * 100).toFixed(4));
+}
+
+/** 调仓阈值的展示文本。 */
+export function replayThresholdText(ratio?: number): string {
+  return ratio ? `${thresholdPercent(ratio)}%` : "每根精确调仓";
+}
+
 /** 按某个回放的配置重新发起时的表单值。 */
 export function replayFormFromReplay(replay: Replay) {
   const tasks = Object.fromEntries(Object.entries(replay.tasks || {}).map(([market, task]) => [market, task.factor_task_id]));
@@ -684,6 +694,7 @@ export function replayFormFromReplay(replay: Replay) {
     spot_fee_bps: replay.spot_fee_bps,
     swap_fee_bps: replay.swap_fee_bps,
     slippage_bps: replay.slippage_bps ?? 0,
+    rebalance_threshold_pct: thresholdPercent(replay.rebalance_threshold),
     funding_column: replay.funding_column ?? "",
     input: replay.input === "compute" ? ("compute" as const) : ("view" as const)
   };

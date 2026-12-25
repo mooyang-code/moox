@@ -177,6 +177,7 @@ CREATE INDEX IF NOT EXISTS idx_t_strategy_result_items_ctime ON t_strategy_resul
 -- c_tasks_json 是任务键（市场，附加来源为 来源名:市场）→ {factor_task_id, dataset_id, view_generation}：结果数据集由任务推导，
 -- view_generation 是提交时校验区间所用的活动索引代次；
 -- 费率分两列：c_spot_fee_bps 用于现货与股票，c_swap_fee_bps 用于永续；c_slippage_bps 是滑点（成交价在收盘价上按方向加减的比例）；
+-- c_rebalance_threshold 是调仓阈值（差额不超过目标金额的这个比例时不调，0 表示每根精确调仓）；
 -- c_members_json 是策略池回放固化的成员快照（单策略回放为 NULL），c_funding_column 是单策略回放计资金费用的列名（空串表示不计）；
 -- c_input 是主帧的输入来源：view 读结果 View，compute 是“因子现算”（经主机网关调因子引擎现算，附加来源仍读 View）
 CREATE TABLE IF NOT EXISTS t_strategy_replays (
@@ -196,6 +197,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_replays (
     c_spot_fee_bps REAL NOT NULL DEFAULT 0,
     c_swap_fee_bps REAL NOT NULL DEFAULT 0,
     c_slippage_bps REAL NOT NULL DEFAULT 0,
+    c_rebalance_threshold REAL NOT NULL DEFAULT 0,
     c_factors_json TEXT NOT NULL DEFAULT '{}',
     c_members_json TEXT,
     c_funding_column TEXT NOT NULL DEFAULT '',
@@ -209,7 +211,8 @@ CREATE TABLE IF NOT EXISTS t_strategy_replays (
     CHECK (c_input IN ('view', 'compute')),
     CHECK (c_spot_fee_bps >= 0 AND c_spot_fee_bps <= 1000),
     CHECK (c_swap_fee_bps >= 0 AND c_swap_fee_bps <= 1000),
-    CHECK (c_slippage_bps >= 0 AND c_slippage_bps <= 200)
+    CHECK (c_slippage_bps >= 0 AND c_slippage_bps <= 200),
+    CHECK (c_rebalance_threshold >= 0 AND c_rebalance_threshold <= 0.5)
 );
 
 CREATE INDEX IF NOT EXISTS idx_t_strategy_replays_space ON t_strategy_replays (c_space_id, c_ctime);

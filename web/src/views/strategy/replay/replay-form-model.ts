@@ -21,6 +21,8 @@ export interface ReplayFormState {
   swap_fee_bps: number;
   /** 滑点（bps）：成交价在收盘价上按方向加减这个比例。 */
   slippage_bps: number;
+  /** 调仓阈值（%）：差额不超过目标金额的这个比例时不调仓；提交时换算成比例。 */
+  rebalance_threshold_pct: number;
   /** 永续持仓结算资金费用的列（例如 funding_rate）；空串表示不计。 */
   funding_column: string;
   /** 主帧的因子数据来源：view 读结果 View，compute 是因子现算。 */
@@ -97,7 +99,7 @@ export function replayFactorTasks(form: ReplayFormState): Record<string, string>
   return Object.fromEntries(replayMarkets(form).map(market => [market, form.tasks[market] ?? ""]));
 }
 
-/** 发起前的本地校验，返回第一条错误（没有则为空串）：来源与各市场的计算任务、区间、两个手续费与滑点的范围。 */
+/** 发起前的本地校验，返回第一条错误（没有则为空串）：来源与各市场的计算任务、区间、两个手续费、滑点与调仓阈值的范围。 */
 export function validateReplayForm(form: ReplayFormState): string {
   if (!replaySourceOf(form)) return "请选择定义、粘贴 DSL 文本或从实例详情进入";
   if (!form.instance_id && form.requirement_error) return `读取策略要绑定的计算任务失败：${form.requirement_error}`;
@@ -117,6 +119,8 @@ export function validateReplayForm(form: ReplayFormState): string {
   }
   const slippage = Number(form.slippage_bps);
   if (!Number.isFinite(slippage) || slippage < 0 || slippage > 200) return "滑点需在 0～200 bps 之间";
+  const threshold = Number(form.rebalance_threshold_pct);
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 50) return "调仓阈值需在 0～50% 之间";
   const funding = replayFundingColumn(form);
   if (funding && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(funding)) return "资金费列只能是 View 里的列名";
   return "";

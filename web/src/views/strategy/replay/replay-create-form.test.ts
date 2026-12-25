@@ -41,6 +41,7 @@ describe("回放表单的区间", () => {
       spot_fee_bps: 10,
       swap_fee_bps: 10,
       slippage_bps: 0,
+      rebalance_threshold_pct: 5,
       funding_column: "",
       input: "view"
     };
@@ -81,6 +82,7 @@ describe("回放表单的资金费列", () => {
     spot_fee_bps: 10,
     swap_fee_bps: 10,
     slippage_bps: 0,
+    rebalance_threshold_pct: 5,
     funding_column: "",
     input: "view"
   });
@@ -133,6 +135,7 @@ describe("回放表单的因子数据来源", () => {
     spot_fee_bps: 10,
     swap_fee_bps: 10,
     slippage_bps: 0,
+    rebalance_threshold_pct: 5,
     funding_column: "",
     input: "view"
   });

@@ -977,6 +977,20 @@ func TestStartReplaySupportsSwapAndDualTasks(t *testing.T) {
 		badSlippage, _ := h.service.StartReplay(h.ctx, &strategypb.StartReplayReq{StrategyId: "s1", FactorTasks: map[string]string{"swap": "ftask_swap"}, StartTime: ms("2026-09-01"), EndTime: ms("2026-09-02"), SlippageBps: value})
 		requireFail(t, int32(badSlippage.GetRetInfo().GetCode()), badSlippage.GetRetInfo().GetMsg(), "slippage_bps")
 	}
+	// 调仓阈值同样随回放记录保存并返回，范围 0～0.5。
+	request := func(value float64) *strategypb.StartReplayReq {
+		return &strategypb.StartReplayReq{StrategyId: "s1", FactorTasks: map[string]string{"swap": "ftask_swap"}, StartTime: ms("2026-09-01"), EndTime: ms("2026-09-02"), RebalanceThreshold: value}
+	}
+	loose, _ := h.service.StartReplay(h.ctx, request(0.05))
+	requireOK(t, int32(loose.GetRetInfo().GetCode()), loose.GetRetInfo().GetMsg())
+	read, _ := h.service.GetReplay(h.ctx, &strategypb.GetReplayReq{ReplayId: loose.GetReplay().GetReplayId()})
+	if read.GetReplay().GetRebalanceThreshold() != 0.05 {
+		t.Fatalf("回放应带上调仓阈值：%+v", read.GetReplay())
+	}
+	for _, value := range []float64{-0.1, 0.51} {
+		bad, _ := h.service.StartReplay(h.ctx, request(value))
+		requireFail(t, int32(bad.GetRetInfo().GetCode()), bad.GetRetInfo().GetMsg(), "rebalance_threshold")
+	}
 }
 
 // 停用后把观察实例改挂组合账户再启用：规则状态在修改实例时清空，新账户不接手原来积累的理论状态；不改实例直接再启用则沿用。

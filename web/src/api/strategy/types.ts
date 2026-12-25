@@ -161,6 +161,8 @@ export interface Replay {
   swap_fee_bps: number;
   /** 滑点（bps）：成交价在收盘价上按方向加减这个比例，买入上浮、卖出下浮。 */
   slippage_bps: number;
+  /** 调仓阈值（比例）：差额不超过目标金额的这个比例时不调仓；0 表示每根精确调仓。 */
+  rebalance_threshold: number;
   /** 永续持仓结算资金费用的列（本根累计的资金费率）；空串表示不计。 */
   funding_column: string;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | string;
@@ -242,6 +244,8 @@ export interface StartReplayRequest {
   swap_fee_bps: number;
   /** 滑点（bps，0～200）：成交价在收盘价上按方向加减这个比例。 */
   slippage_bps: number;
+  /** 调仓阈值（比例，0～0.5）；0 表示每根精确调仓。 */
+  rebalance_threshold: number;
   /** 可选：永续持仓按这一列结算资金费；不写不计。 */
   funding_column?: string;
   /** 主帧的因子数据来源，不写按 view；声明了 factor_params 的策略必须用 compute。 */

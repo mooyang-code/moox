@@ -98,7 +98,7 @@ func itemProtos(items []store.ResultItem) []*strategypb.StrategyResultItem {
 func replayProto(value store.Replay) *strategypb.Replay {
 	replay := &strategypb.Replay{
 		ReplayId: value.ReplayID, StrategyId: dereference(value.StrategyID), DslYaml: value.DSLYaml, SpaceId: value.SpaceID,
-		StartTime: millis(value.StartTime), EndTime: millis(value.EndTime), SpotFeeBps: value.SpotFeeBps, SwapFeeBps: value.SwapFeeBps, SlippageBps: value.SlippageBps, FundingColumn: value.FundingColumn, Status: value.Status,
+		StartTime: millis(value.StartTime), EndTime: millis(value.EndTime), SpotFeeBps: value.SpotFeeBps, SwapFeeBps: value.SwapFeeBps, SlippageBps: value.SlippageBps, RebalanceThreshold: value.RebalanceThreshold, FundingColumn: value.FundingColumn, Status: value.Status,
 		MetricsJson: string(value.MetricsJSON), Error: value.Error, CreatedAt: millis(value.CreatedAt), UpdatedAt: millis(value.UpdatedAt),
 		DslHash: value.DSLHash, InstanceId: dereference(value.InstanceID), SessionId: dereference(value.SessionID), Calendar: value.Calendar, Input: value.Input, ProgressTime: optionalMillis(value.ProgressTime),
 	}

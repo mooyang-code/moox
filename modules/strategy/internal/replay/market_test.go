@@ -79,7 +79,7 @@ var (
 )
 
 // startMarketReplay 登记并认领一个按市场读取任务的回放：区间从第 2 根开始，共 hours 根。
-func startMarketReplay(t *testing.T, repo *store.Store, client upstream.Client, id, dslYaml string, hours int, tasks map[string]store.ReplayTask, spotFee, swapFee float64) store.Replay {
+func startMarketReplay(t *testing.T, repo *store.Store, client upstream.Client, id, dslYaml string, hours int, tasks map[string]store.ReplayTask, spotFee, swapFee float64, edits ...func(*store.Replay)) store.Replay {
 	t.Helper()
 	strategy, err := dsl.Parse([]byte(dslYaml))
 	if err != nil {
@@ -94,6 +94,9 @@ func startMarketReplay(t *testing.T, repo *store.Store, client upstream.Client, 
 		t.Fatal(err)
 	}
 	job := store.Replay{ReplayID: id, DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: "crypto", Tasks: tasks, StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(time.Duration(2+hours) * time.Hour), SpotFeeBps: spotFee, SwapFeeBps: swapFee, Factors: resolved.Factors, CreatedAt: origin}
+	for _, edit := range edits {
+		edit(&job)
+	}
 	if err := repo.CreateReplay(context.Background(), job); err != nil {
 		t.Fatal(err)
 	}
