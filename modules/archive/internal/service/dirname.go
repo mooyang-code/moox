@@ -139,6 +139,15 @@ func fallbackDirName(datasetID string) string {
 	return name
 }
 
+// uniqueDirName 是建议目录名已被占用时自动补齐用的名字：建议名加数据集 ID（如 binance-swap-kline-1h-dcn08vq），太长时只用数据集 ID。
+func uniqueDirName(suggested, datasetID string) string {
+	fallback := fallbackDirName(datasetID)
+	if name := suggested + "-" + fallback; validateDirName(name) == nil {
+		return name
+	}
+	return fallback
+}
+
 // dirNameSource 返回决定交易所与品种的数据集：因子结果自己没有 market_type，取 source_dataset_id 指向的源数据集；其余取本数据集。
 // 源数据集已不存在时按本数据集拼（拼不出来就回退）；读取失败直接报错，不能因为一时读不到就把回退名永久定下来。
 func (s *Service) dirNameSource(ctx context.Context, spaceID string, ds Dataset) (Dataset, error) {

@@ -1001,8 +1001,8 @@ func TestMaintainAutoEnsuresEligibleDatasetsAndRespectsPausedTasks(t *testing.T)
 	}
 }
 
-// 自动补齐遇到目录名冲突、不支持的频率或 Storage 清单不可用时记录关注项；不影响其他符合条件的数据集，修复后关注项清空。
-func TestMaintainAutoEnsureReportsAttentionOnConflictAndStorageFailure(t *testing.T) {
+// 自动补齐遇到目录名被占用时加数据集 ID；遇到不支持的频率或 Storage 清单不可用时记录关注项；不影响其他符合条件的数据集，修复后关注项清空。
+func TestMaintainAutoEnsureHandlesTakenDirNameAndReportsFailures(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.datasets.datasets = map[string]Dataset{
@@ -1011,25 +1011,22 @@ func TestMaintainAutoEnsureReportsAttentionOnConflictAndStorageFailure(t *testin
 		"crypto/ds_bad": {SpaceID: "crypto", DatasetID: "ds_bad", DataKind: "time_series", Freq: "badfreq", Status: "active", Retention: "168h"},
 	}
 
-	// 1. ds_a 成功占用目录名 binance-spot-kline-1m；ds_b 撞目录名、ds_bad 频率不合法，两者进关注项。
+	// 1. ds_a 成功占用目录名 binance-spot-kline-1m；ds_b 的建议名已被占用，加上数据集 ID；ds_bad 频率不合法，进关注项。
 	if err := h.svc.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.store.GetTask(ctx, "crypto", "ds_a"); err != nil {
 		t.Fatalf("无冲突的 ds_a 应已补齐: %v", err)
 	}
-	issues := h.svc.EnsureIssues()
-	if len(issues) != 2 {
-		t.Fatalf("期望 2 条自动补齐问题，实际: %v", issues)
+	if got := h.task("crypto", "ds_b").DirName; got != "binance-spot-kline-1m-ds-b" {
+		t.Fatalf("ds_b 的目录名 = %q", got)
 	}
-	joined := strings.Join(issues, "；")
-	if !strings.Contains(joined, "crypto/ds_b：目录名 binance-spot-kline-1m 已被 ds_a 使用") ||
-		!strings.Contains(joined, "crypto/ds_bad：") {
-		t.Fatalf("关注项文案不对: %s", joined)
+	issues := h.svc.EnsureIssues()
+	if len(issues) != 1 || !strings.Contains(issues[0], "crypto/ds_bad：") {
+		t.Fatalf("期望只有 ds_bad 一条自动补齐问题，实际: %v", issues)
 	}
 
-	// 2. 人工为 ds_b 指定不冲突的目录名建好任务，并修正 ds_bad 频率后，下一轮自动补齐成功并清空关注项。
-	requireOK(t, h.createOnly("ds_b", func(r *archivepb.CreateArchiveTaskReq) { r.DirName = "binance-spot-kline-1m-v2" }).GetRetInfo())
+	// 2. 修正 ds_bad 频率后，下一轮自动补齐成功并清空关注项。
 	bad := h.datasets.datasets["crypto/ds_bad"]
 	bad.Freq = "5m"
 	h.datasets.datasets["crypto/ds_bad"] = bad
