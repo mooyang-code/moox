@@ -425,6 +425,24 @@ func (s *Store) LatestOk(ctx context.Context, instanceID, sessionID string) (Res
 	return row.result(), true, nil
 }
 
+// LatestResults 返回一个会话最近处理的一期与最近一期 ok 的结果；没有时对应的指针为 nil。
+func (s *Store) LatestResults(ctx context.Context, instanceID, sessionID string) (last, ok *Result, err error) {
+	db := s.db.WithContext(ctx)
+	row, found, err := readLatest(db, instanceID, sessionID, false)
+	if err != nil || !found {
+		return nil, nil, err
+	}
+	latest := row.result()
+	if latest.Status == StatusOK {
+		return &latest, &latest, nil
+	}
+	if row, found, err = readLatest(db, instanceID, sessionID, true); err != nil || !found {
+		return &latest, nil, err
+	}
+	target := row.result()
+	return &latest, &target, nil
+}
+
 // ResultMark 是一条结果所属的会话、周期（bar_end）、写入时间与跳过原因；没有记录时为零值。
 type ResultMark struct {
 	SessionID  string

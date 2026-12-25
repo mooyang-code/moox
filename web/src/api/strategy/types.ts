@@ -47,6 +47,14 @@ export interface StrategyInstance {
   pending_reason?: string;
   /** 策略周期（取自最近一次会话固化的解析结果，未启用过时为空；如 1m、5m、1h、1d） */
   bar: string;
+  /** 当前会话最近处理的一期：周期（毫秒数字字符串）、ok | skipped、跳过原因；停用或还没有结果时为 "0" 与空串。只有列表与详情返回。 */
+  last_bar_end_time?: string;
+  last_status?: string;
+  last_skip_reason?: string;
+  /** 当前目标（最近一期 ok）的周期、有效期与标的个数；没有时为 "0" 与 0。只有列表与详情返回。 */
+  target_bar_end_time?: string;
+  target_valid_until?: string;
+  target_count?: number;
 }
 
 /** 一个处理过的周期：ok 带目标，skipped 带原因。 */

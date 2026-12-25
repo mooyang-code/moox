@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
@@ -55,6 +56,40 @@ type TagRunner struct {
 	// ActiveSpaces 返回有启用采集任务的空间：定时同步与关注项只处理这些空间的标签（没启动的空间不定时拉外网、不报问题，
 	// 启动空间时由 setup start-space 显式同步）。为空时处理全部标签；读失败时本轮也处理全部标签。
 	ActiveSpaces func(context.Context) ([]string, error)
+
+	// failures 是各标签连续失败的次数，决定隔多久再试；只在内存里，重启后从头算。
+	failuresMu sync.Mutex
+	failures   map[string]int
+}
+
+// 同步失败后隔多久再试：第一次 10 分钟，之后翻倍，最长 30 分钟；到了 cron 的时间照常运行。
+const (
+	tagRetryMin = 10 * time.Minute
+	tagRetryMax = 30 * time.Minute
+)
+
+func (r *TagRunner) retryDelay(key string) time.Duration {
+	r.failuresMu.Lock()
+	defer r.failuresMu.Unlock()
+	delay := tagRetryMin
+	for range r.failures[key] - 1 {
+		delay = min(delay*2, tagRetryMax)
+	}
+	return delay
+}
+
+// noteResult 记下一次同步的成败。
+func (r *TagRunner) noteResult(key string, err error) {
+	r.failuresMu.Lock()
+	defer r.failuresMu.Unlock()
+	if err == nil {
+		delete(r.failures, key)
+		return
+	}
+	if r.failures == nil {
+		r.failures = make(map[string]int)
+	}
+	r.failures[key]++
 }
 
 // activeTags 只留下有启用采集任务的空间的标签。
@@ -90,8 +125,9 @@ func probing(tag *pb.Tag) bool {
 	return strings.EqualFold(tag.GetMode(), "auto") && tagattr.Source(tag) != "" && tagattr.MarketType(tag) != ""
 }
 
-// tagDue 判断标签的标的同步是否到期：没有运行记录、标签在上次运行后被改过（含同步配置），或按 cron 到点了。
-func tagDue(tag *pb.Tag, run *domain.TagSyncRun, now time.Time) (bool, error) {
+// tagDue 判断标签的标的同步是否到期：没有运行记录、标签在上次运行后被改过（含同步配置）、上次失败并且过了 retryDelay，或按 cron 到点了。
+// 日频标签失败后不能等到下一次 cron：成员名单会旧一整天，周五失败要等到周一。
+func tagDue(tag *pb.Tag, run *domain.TagSyncRun, now time.Time, retryDelay time.Duration) (bool, error) {
 	if tag == nil || run == nil || run.LastRunAt.IsZero() {
 		return true, nil
 	}
@@ -105,6 +141,9 @@ func tagDue(tag *pb.Tag, run *domain.TagSyncRun, now time.Time) (bool, error) {
 	loc, err := time.LoadLocation(tagattr.Timezone(tag))
 	if err != nil {
 		return false, err
+	}
+	if run.LastStatus == domain.TagSyncFailed && !now.Before(run.LastRunAt.Add(retryDelay)) {
+		return true, nil
 	}
 	return !schedule.Next(run.LastRunAt.In(loc)).After(now), nil
 }
@@ -134,14 +173,15 @@ func (r *TagRunner) RunOnce(ctx context.Context) error {
 			r.reportTagAttention(tags, runs, now)
 			return errors.Join(failures, err)
 		}
-		run := runs[tagKey(tag.GetSpaceId(), tag.GetTagId())]
+		key := tagKey(tag.GetSpaceId(), tag.GetTagId())
+		run := runs[key]
 		if r.Metrics != nil {
 			r.Metrics.observeTagInventory(tag, run)
 		}
 		if !probing(tag) {
 			continue
 		}
-		due, err := tagDue(tag, run, now)
+		due, err := tagDue(tag, run, now, r.retryDelay(key))
 		if err != nil {
 			log.ErrorContextf(ctx, "tag %s/%s schedule: %v", tag.GetSpaceId(), tag.GetTagId(), err)
 			failures = errors.Join(failures, err)
@@ -219,6 +259,7 @@ func (r *TagRunner) runsByTag(ctx context.Context) (map[string]*domain.TagSyncRu
 
 // record 把一次运行结果写进 Collector 的库；写不进去只记日志，不影响本次同步的结果。
 func (r *TagRunner) record(ctx context.Context, tag *pb.Tag, runAt time.Time, runErr error) {
+	r.noteResult(tagKey(tag.GetSpaceId(), tag.GetTagId()), runErr)
 	if r.Runs == nil {
 		return
 	}

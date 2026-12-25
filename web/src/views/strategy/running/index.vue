@@ -46,7 +46,7 @@
         :data="instanceList.instances"
         :loading="instanceList.instancesLoading"
         :pagination="pagination"
-        :scroll="{ x: 940 }"
+        :scroll="{ x: 1020 }"
         @page-change="changePage"
       >
         <template #columns>
@@ -56,14 +56,39 @@
               <div class="cell-sub mono">{{ record.instance_id }}</div></template
             ></a-table-column
           >
-          <a-table-column title="计算任务" :width="200" :ellipsis="true" :tooltip="true"
-            ><template #cell="{ record }"><FactorTaskLinks :tasks="record.factor_tasks" /></template
-          ></a-table-column>
-          <a-table-column title="模式" :width="130"
+          <a-table-column title="组合" :width="160"
             ><template #cell="{ record }"
-              ><a-tag :color="record.logical_account_id ? 'orange' : 'blue'">{{
-                record.logical_account_id ? logicalNames[record.logical_account_id] || "交易模式" : "仅计算"
-              }}</a-tag></template
+              ><template v-if="record.logical_account_id">
+                {{ logicals[record.logical_account_id]?.name || record.logical_account_id }}
+                <div v-if="logicals[record.logical_account_id]" class="cell-sub">
+                  {{ environmentLabel(logicalEnvironment(logicals[record.logical_account_id])) }}
+                </div> </template
+              ><span v-else class="muted">仅计算，不下单</span></template
+            ></a-table-column
+          >
+          <a-table-column :title="zoneTitle('最近一期', displayZone)" :width="160"
+            ><template #cell="{ record }"
+              >{{ record.enabled ? cellTime(record.last_bar_end_time, displayZone, "minute") : "—" }}
+              <div v-if="record.last_status === 'skipped'" class="cell-sub skipped">
+                跳过：{{ skipReasonLabel(record.last_skip_reason) }}
+              </div></template
+            ></a-table-column
+          >
+          <a-table-column title="目标" :width="130"
+            ><template #cell="{ record }"
+              ><template v-if="record.enabled">
+                <a-tag size="small" :color="targetStateTag(stateOf(record, nowMs)).color">{{
+                  targetStateTag(stateOf(record, nowMs)).label
+                }}</a-tag>
+                <div v-if="record.target_count" class="cell-sub">{{ record.target_count }} 个标的</div> </template
+              ><span v-else>—</span></template
+            ></a-table-column
+          >
+          <a-table-column title="近 1 天收益" :width="110" align="right"
+            ><template #cell="{ record }"
+              ><span :class="pnlClass(logicals[record.logical_account_id]?.return_1d)">{{
+                returnText(logicals[record.logical_account_id]?.return_1d)
+              }}</span></template
             ></a-table-column
           >
           <a-table-column title="状态" :width="120"
@@ -74,14 +99,11 @@
                 :trial="isTrialInstance(record)"
                 :pending-seed="Boolean(record.pending_reason)" />
               <div v-if="isTrialInstance(record)" class="cell-sub">
-                <a-link @click="openConfirm(record)">确认实盘</a-link>
+                <a-link @click="openConfirm(record)">开始下单</a-link>
               </div>
               <div v-if="record.missing_factor_tasks?.length" class="cell-sub delete-incomplete">
                 引用的计算任务已不存在<InfoTip text="删除实例即可清理；启用会失败。" /></div></template
           ></a-table-column>
-          <a-table-column title="更新时间" :width="180"
-            ><template #cell="{ record }">{{ formatInstant(record.updated_at, displayZone) }}</template></a-table-column
-          >
           <a-table-column title="操作" :width="130" fixed="right">
             <template #cell="{ record }">
               <div class="row-actions">
@@ -135,7 +157,6 @@
 </template>
 
 <script setup lang="ts">
-import FactorTaskLinks from "@/views/strategy/components/factor-task-links.vue";
 import { listAllLogicalAccounts } from "@/api/trade";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -158,7 +179,12 @@ import {
   parseRunningQuery,
   type RunningState
 } from "@/views/strategy/running/running-model";
-import { formatInstant } from "@/utils/time-zone";
+import { cellTime, formatInstant, zoneTitle } from "@/utils/time-zone";
+import { environmentLabel, logicalEnvironment } from "@/components/trade-confirm/environment";
+import type { LogicalAccount } from "@/api/trade/types";
+import { fmtPercent, pnlClass } from "@/views/trading/accounts/shared/format";
+import { stateOf } from "@/views/strategy/attention-model";
+import { skipReasonLabel, targetStateTag } from "@/views/strategy/model";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
 import ActiveReplays from "./active-replays.vue";
@@ -175,21 +201,22 @@ const route = useRoute();
 const store = useStrategyStore();
 const instanceList = useInstanceList();
 const spaceStore = useSpaceStore();
-const logicalNames = ref<Record<string, string>>({});
-let logicalNamesRequestId = 0;
-async function loadLogicalNames() {
+// 组合账户的名称、环境与近 1 天收益
+const logicals = ref<Record<string, LogicalAccount>>({});
+let logicalsRequestId = 0;
+async function loadLogicals() {
   const spaceId = spaceStore.selectedSpaceId;
-  const requestId = ++logicalNamesRequestId;
+  const requestId = ++logicalsRequestId;
   if (!spaceId) {
-    logicalNames.value = {};
+    logicals.value = {};
     return;
   }
   try {
     const accounts = await listAllLogicalAccounts();
-    if (requestId !== logicalNamesRequestId) return;
-    logicalNames.value = Object.fromEntries(accounts.map(item => [item.logical_account_id, item.name]));
+    if (requestId !== logicalsRequestId) return;
+    logicals.value = Object.fromEntries(accounts.map(item => [item.logical_account_id, item]));
   } catch {
-    // 组合名称只用于表格模式列展示，读取失败时回退为“交易模式”，不影响实例列表。
+    // 只用于“组合”“近 1 天收益”两列，读取失败时写组合编号，不影响实例列表。
   }
 }
 // URL 是筛选、分页与创建抽屉的唯一来源；filters 是筛选框的绑定值，改动即时写回 URL。
@@ -197,6 +224,9 @@ const state = computed<RunningState>(() => parseRunningQuery(route.query));
 const filters = reactive({ strategy_id: state.value.strategyId, enabled: state.value.enabled as string });
 const pagination = computed(() => ({ current: state.value.page, pageSize: PAGE_SIZE, total: instanceList.totalInstances }));
 const readAt = ref("");
+// 目标是否过期按读到列表的时刻判断，每次刷新更新
+const nowMs = ref(Date.now());
+const returnText = (value?: string) => (value ? fmtPercent(Number(value)) : "—");
 const togglingId = ref("");
 const enableDialog = ref<InstanceType<typeof InstanceEnableDialog> | null>(null);
 const confirmDialog = ref<InstanceType<typeof InstanceConfirmDialog> | null>(null);
@@ -227,7 +257,8 @@ async function refresh(background = false) {
       },
       { background }
     );
-    readAt.value = formatInstant(Date.now(), displayZone.value, "clock");
+    nowMs.value = Date.now();
+    readAt.value = formatInstant(nowMs.value, displayZone.value, "clock");
   } catch {
     // 错误已记入 instanceList.instancesError，页面就近展示。
   }
@@ -238,10 +269,12 @@ usePolling(
   30_000,
   () => Boolean(spaceStore.selectedSpaceId)
 );
+// 组合列表带着各周期收益，后端每次都要把净值重算一遍，读得慢一些
+usePolling(loadLogicals, 5 * 60_000, () => Boolean(spaceStore.selectedSpaceId));
 /** 手动刷新顺带重读策略目录与组合账户名称：别处（如 CLI）新建的定义或改名的组合都能及时同步。 */
 function manualRefresh() {
   store.invalidateStrategyCatalog();
-  void Promise.all([refresh(), loadCatalog(), loadLogicalNames()]);
+  void Promise.all([refresh(), loadCatalog(), loadLogicals()]);
 }
 // 定义目录只用于筛选下拉与新建实例抽屉：它失败不应让整张实例表显示为读取失败。
 async function loadCatalog() {
@@ -292,10 +325,11 @@ function toggle(instance: StrategyInstance) {
     }
   };
   // 启用绑了组合账户的实例：确认框要写明账户和环境，生产要输入组合名称
-  if (!instance.enabled && instance.logical_account_id) enableDialog.value?.open(instance, hooks);
-  else confirmInstanceToggle(instance.instance_id, !instance.enabled, hooks);
+  if (!instance.enabled && instance.logical_account_id)
+    enableDialog.value?.open({ ...instance, enabledBefore: Boolean(instance.bar) }, hooks);
+  else confirmInstanceToggle(instance.instance_id, !instance.enabled, hooks, Boolean(instance.bar));
 }
-/** 试运行中的实例确认实盘：对话框先列出本次启用的影子目标，确认后（或失败过再取消）重新读取列表。 */
+/** 试运行中的实例开始下单：对话框先列出本次启用的影子目标，确认后（或失败过再取消）重新读取列表。 */
 function openConfirm(instance: StrategyInstance) {
   confirmDialog.value?.open(instance, { onSettled: () => void refresh() });
 }
@@ -324,10 +358,10 @@ function remove(instance: StrategyInstance) {
 onMounted(() => {
   // 进入页面先清掉 store 里可能属于其它空间的实例：期间在别的页面切过空间时，请求失败也不能继续显示旧空间的实例。
   instanceList.clearInstances();
-  if (spaceStore.selectedSpaceId) void Promise.all([refresh(), loadCatalog(), loadLogicalNames()]);
+  if (spaceStore.selectedSpaceId) void Promise.all([refresh(), loadCatalog(), loadLogicals()]);
 });
 onBeforeUnmount(() => {
-  logicalNamesRequestId += 1;
+  logicalsRequestId += 1;
 });
 // URL 变化（查询、翻页、前进后退）：同步草稿；只有列表条件变了才重新读取，打开抽屉不触发读取。
 watch(
@@ -340,6 +374,8 @@ watch(
   }
 );
 </script>
+
+<style src="@/views/trading/accounts/shared/accounts.css"></style>
 
 <style scoped lang="scss">
 @use "../shared/strategy-page.scss";
@@ -363,6 +399,7 @@ watch(
     width: 100%;
   }
 }
+.skipped,
 .delete-incomplete {
   color: rgb(var(--warning-6));
 }

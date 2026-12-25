@@ -29,7 +29,17 @@ const listTab = (page: Page, label: string) =>
 test("三个环境各一个菜单，组合账户、执行账户、组合对比与持仓集中度分四个子页签，执行账户显示市场和所属组合", async ({ page }) => {
   await page.goto("/#/trading/paper");
   await expect(page.getByText(/模拟账户，共 \d+ 个组合账户/)).toBeVisible();
-  for (const title of ["组合", "状态", "权益", "净值 · 近 30 个交易日", "近 1 天", "近 7 天", "近 30 天", "成立以来", "当前回撤"]) {
+  for (const title of [
+    "组合",
+    "状态",
+    "权益",
+    "净值 · 近 30 个交易日",
+    "近 1 天",
+    "近 7 天",
+    "近 30 天",
+    "成立以来",
+    "当前回撤"
+  ]) {
     await expect(page.getByRole("columnheader", { name: title, exact: true })).toBeVisible();
   }
   // 顶部一行环境合计，组合名下面的副行写交易所、执行账户数、策略和标签
@@ -160,12 +170,6 @@ test("详情页五个页签用 ?tab= 直达，切换页签不重建页面", asyn
   await page.locator(".kind-switch").getByText("资金流水", { exact: true }).click();
   await expect(page).toHaveURL(/kind=ledger/);
   await expect(page.locator(".tx-detail")).toHaveAttribute("data-marker", "kept");
-
-  // 旧链接 ?tab=fills 落到交易记录里的成交
-  await openDetail(page, "la-paper-1", "fills");
-  await expect(page).toHaveURL(/tab=trades/);
-  await expect(page).toHaveURL(/kind=fills/);
-  await expect(detailTab(page, "交易记录")).toHaveAttribute("aria-selected", "true");
 
   await openDetail(page, "la-paper-1", "positions");
   await expect(detailTab(page, "持仓与目标")).toHaveAttribute("aria-selected", "true");

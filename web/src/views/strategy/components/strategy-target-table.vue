@@ -318,19 +318,19 @@ const notice = computed<{ type: "info" | "warning"; text: string } | null>(() =>
   border-radius: 4px;
 }
 .target-bar__fill.long {
-  background: rgb(var(--green-5));
+  background: rgb(var(--moox-up));
 }
 .target-bar__fill.short {
-  background: rgb(var(--red-5));
+  background: rgb(var(--moox-down));
 }
 .target-weight-col {
   text-align: right;
 }
 .long {
-  color: rgb(var(--green-6));
+  color: rgb(var(--moox-up));
 }
 .short {
-  color: rgb(var(--red-6));
+  color: rgb(var(--moox-down));
 }
 .target-none {
   padding: 20px 0;

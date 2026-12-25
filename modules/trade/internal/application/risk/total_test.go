@@ -339,7 +339,7 @@ func TestTotalStockSpaceJudgesOnlyInSession(t *testing.T) {
 	require.Equal(t, []string{"全部组合（A 股模拟盘）：当日亏损金额达到上限（已限制开仓）"}, breached)
 }
 
-// 某个组合一次异常读数之后没有新点时，其他组合继续写点也不能把它算两次；它连续两个点都异常才触发。
+// 某个组合一次异常值之后没有新点时，其他组合继续写点也不能把它算两次；它连续两个点都异常才触发。
 func TestTotalSingleBadPointDoesNotTrigger(t *testing.T) {
 	f := newRiskFixture(t, store.ControlStrategy)
 	f.addPortfolio(testSpace, secondLogical, secondAccount, "组合乙", "binance", "USDT")

@@ -136,22 +136,23 @@ describe("KlineModal 指标切换与生命周期", () => {
     vi.unstubAllGlobals();
   });
 
-  it("初始 visible=true 挂载时即渲染图表，开启含涨跌幅的 Tooltip、红涨绿跌配色与动态精度", async () => {
+  it("初始 visible=true 挂载时即渲染图表，开启含涨跌幅的 Tooltip、跟随市场的涨跌配色与动态精度", async () => {
     mountModal({ visible: true });
     await flushRender();
 
     expect(mocks.init).toHaveBeenCalledTimes(1);
     const options = mocks.init.mock.calls[0]?.[1];
-    expect(options.timezone).toBe("Asia/Shanghai");
+    // 日线的行键只表示交易日期，按 UTC 显示
+    expect(options.timezone).toBe("UTC");
     expect(options.styles.candle.tooltip.showRule).toBe("follow_cross");
     expect(options.styles.candle.tooltip.custom).toEqual(expect.arrayContaining([{ title: "change", value: "{change}" }]));
     expect(options.styles.candle.priceMark.last).toEqual({
-      upColor: "#ef5350",
-      downColor: "#26a69a",
+      upColor: "#00b42a",
+      downColor: "#f53f3f",
       noChangeColor: "#9ba8b7"
     });
-    expect(options.styles.indicator.bars[0].upColor).toContain("239, 83, 80");
-    expect(options.styles.indicator.bars[0].downColor).toContain("38, 166, 154");
+    expect(options.styles.indicator.bars[0].upColor).toBe("#00b42ab8");
+    expect(options.styles.indicator.bars[0].downColor).toBe("#f53f3fb8");
     expect(options.styles.indicator.tooltip.showRule).toBe("always");
     expect(mocks.chart.setPriceVolumePrecision).toHaveBeenCalledWith(2, 0);
     expect(mocks.chart.createIndicator).toHaveBeenCalledWith({ name: "VOL" }, false, { height: 112, minHeight: 84 });
@@ -244,12 +245,12 @@ describe("KlineModal 指标切换与生命周期", () => {
     await flushRender();
     expect(mocks.init).toHaveBeenCalledTimes(1);
 
-    // 切换时区触发重建并传入新时区
+    // 切换时区触发重建并传入新时区；日内周期按调用方给的时区
     mocks.init.mockClear();
-    await wrapper.setProps({ zone: "UTC" });
+    await wrapper.setProps({ zone: "America/New_York", freq: "5m" });
     await flushRender();
     expect(mocks.init).toHaveBeenCalledTimes(1);
-    expect(mocks.init.mock.calls[0]?.[1].timezone).toBe("UTC");
+    expect(mocks.init.mock.calls[0]?.[1].timezone).toBe("America/New_York");
 
     // 关闭弹窗 -> 外部更新 localStorage -> 重开弹窗，同步新偏好并用新 paneId 移除
     await wrapper.setProps({ visible: false });

@@ -34,7 +34,7 @@
     </a-form>
     <div v-if="digestSchedule && !digestError" class="digest-status tx-muted">
       <span>最近成功日期：{{ digestSchedule.last_sent_date || "尚未发送" }}</span>
-      <span v-if="digestSchedule.last_error" class="tx-neg"> · 最近失败：{{ digestSchedule.last_error }}</span>
+      <span v-if="digestSchedule.last_error" class="tx-bad"> · 最近失败：{{ digestSchedule.last_error }}</span>
     </div>
     <a-space wrap class="digest-actions">
       <a-button
@@ -46,7 +46,7 @@
       >
         {{ digestSchedule ? "保存计划" : "创建计划" }}
       </a-button>
-      <a-tooltip content="计划配置有未保存的修改，请先保存后再试发" :disabled="!digestDirty">
+      <a-tooltip content="计划配置有未保存的修改，请先保存后再试发" :disabled="!digestSchedule || !digestDirty">
         <a-button
           size="small"
           :disabled="Boolean(digestError) || loadingDigest || digestBusy || !digestSchedule || digestDirty"
@@ -75,7 +75,7 @@
         <ul v-if="digestPreview.results?.length" class="digest-preview__targets">
           <li v-for="item in digestPreview.results" :key="item.target_id">
             <span>{{ digestChannelLabel(item.target_type) }}（{{ item.target_id }}）</span>
-            <span :class="item.success ? 'tx-pos' : 'tx-neg'">
+            <span :class="item.success ? 'tx-muted' : 'tx-bad'">
               {{ item.success ? "发送成功" : `失败：${item.error_message || "未知错误"}` }}
             </span>
           </li>
@@ -103,6 +103,7 @@ const props = defineProps<{
   // 提示文案里对范围的称呼，例如“本组合”“该标签”
   scopeLabel: string;
 }>();
+const emit = defineEmits<{ dirty: [value: boolean] }>();
 
 // ---- 资产日报计划 ----
 const DIGEST_TIMEZONES = ["Asia/Shanghai", "UTC", "Asia/Hong_Kong", "America/New_York", "Asia/Tokyo"] as const;
@@ -141,8 +142,9 @@ const digestForm = reactive({
 let digestSeq = 0;
 
 const digestDirty = computed(() => {
-  const s = digestSchedule.value;
-  if (!s) return false;
+  if (loadingDigest.value || digestError.value) return false;
+  // 还没有计划时和表单的初始值比：填了没创建也算没保存
+  const s = digestSchedule.value ?? { enabled: true, timezone: "", send_time: "", redact_amount: false };
   return (
     Boolean(s.enabled) !== digestForm.enabled ||
     (s.timezone || "Asia/Shanghai") !== (digestForm.timezone || "").trim() ||
@@ -150,6 +152,8 @@ const digestDirty = computed(() => {
     Boolean(s.redact_amount) !== digestForm.redact_amount
   );
 });
+
+watch(digestDirty, value => emit("dirty", value));
 
 async function loadDigest() {
   const seq = ++digestSeq;

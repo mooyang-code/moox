@@ -55,6 +55,7 @@
               :kline-loading="klineLoading"
               :preview-range-text="previewRangeText"
               :zone="props.zone"
+              :frequency="activeDataset.frequency"
               @query="applyQueryControls"
               @record-search="onRecordSearch"
               @reset="resetQueryControls"
@@ -144,6 +145,7 @@ import QueryControls from "./query-controls.vue";
 import ResultTable from "./result-table.vue";
 import { loadTargetedDatasets } from "./composables/view-browse-catalog";
 import { useViewKline, type ViewBrowseTableRow } from "./composables/use-view-kline";
+import { barKeyZone, formatBarKey } from "@/utils/bar-time";
 import { formatInstant } from "@/utils/time-zone";
 import { usePolling } from "@/hooks/usePolling";
 
@@ -253,7 +255,8 @@ const viewIndexColumnsText = computed(() => {
 const viewIndexCoverageText = computed(() => {
   const state = viewIndex.value.status === "ready" ? viewIndex.value.state : undefined;
   if (!state?.indexed_from && !state?.indexed_to) return "";
-  return `${formatInstant(state.indexed_from, props.zone)} ~ ${formatInstant(state.indexed_to, props.zone)}`;
+  const frequency = activeDataset.value?.frequency;
+  return `${formatBarKey(state.indexed_from, frequency, props.zone)} ~ ${formatBarKey(state.indexed_to, frequency, props.zone)}`;
 });
 
 const hasQueried = ref(false);
@@ -646,7 +649,11 @@ function activeFilterExprs(includeExtra = true) {
     ...filter,
     valueType: filterValueType(filter.fieldName)
   }));
-  return buildViewFilterExprs(includeExtra ? own.concat(props.extraFilters ?? []) : own, props.zone);
+  return buildViewFilterExprs(
+    includeExtra ? own.concat(props.extraFilters ?? []) : own,
+    props.zone,
+    barKeyZone(activeDataset.value?.frequency, props.zone)
+  );
 }
 
 const extraFiltersKey = computed(() => JSON.stringify(props.extraFilters ?? []));

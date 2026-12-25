@@ -7,7 +7,7 @@ vi.mock("vue-router", () => ({
   onBeforeRouteLeave: (fn: () => boolean) => guards.leave.push(fn),
   onBeforeRouteUpdate: (fn: () => boolean) => guards.update.push(fn)
 }));
-import { useUnsavedGuard } from "./useUnsavedGuard";
+import { confirmDiscardUnsaved, useUnsavedGuard } from "./useUnsavedGuard";
 
 afterEach(() => {
   guards.leave.length = 0;
@@ -45,5 +45,32 @@ describe("useUnsavedGuard", () => {
     const afterUnmount = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(afterUnmount);
     expect(afterUnmount.defaultPrevented).toBe(false);
+  });
+
+  it("标签栏刷新、切换空间前统一询问；没有未保存的内容或页面已离开时不问", () => {
+    const dirty = ref(true);
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          useUnsavedGuard(() => dirty.value, { leave: "确认离开？" });
+          return () => h("div");
+        }
+      })
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    expect(confirmDiscardUnsaved()).toBe(false);
+    expect(guards.leave[0]()).toBe(false);
+    confirm.mockReturnValue(true);
+    expect(confirmDiscardUnsaved()).toBe(true);
+    // 确认过放弃，切空间随后的跳转不再问第二次
+    confirm.mockClear();
+    expect(guards.leave[0]()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    dirty.value = false;
+    expect(confirmDiscardUnsaved()).toBe(true);
+    dirty.value = true;
+    wrapper.unmount();
+    expect(confirmDiscardUnsaved()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

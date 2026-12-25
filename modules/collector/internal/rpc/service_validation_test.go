@@ -29,7 +29,7 @@ func TestCheckSourceRetentionRejectsRangeOlderThanRetainedSource(t *testing.T) {
 	ctx := context.Background()
 	svc := &Service{}
 	now := time.Date(2026, 8, 29, 12, 0, 0, 0, time.UTC)
-	require.ErrorContains(t, svc.checkSourceRetention(ctx, "crypto", "ds_src", storagesource.DatasetInfo{Retention: "1h"}, now.Add(-2*time.Hour), now), "older than source Dataset retention")
+	require.ErrorContains(t, svc.checkSourceRetention(ctx, "crypto", "ds_src", storagesource.DatasetInfo{Retention: "1h"}, now.Add(-2*time.Hour), now), "早于源数据集的保留期")
 	require.NoError(t, svc.checkSourceRetention(ctx, "crypto", "ds_src", storagesource.DatasetInfo{Retention: "24h"}, now.Add(-3*time.Hour), now))
 	require.NoError(t, svc.checkSourceRetention(ctx, "crypto", "ds_src", storagesource.DatasetInfo{Retention: "forever"}, now.Add(-1000*time.Hour), now))
 }
@@ -133,7 +133,7 @@ func TestValidateCollectionTaskDatasetsRejectsFrequencyMismatch(t *testing.T) {
 		"bars":    {DataSourceID: "binance", DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Status: "active", Freq: "1m", Attributes: map[string]string{"market_type": "spot"}},
 	}}
 	task := domain.CollectionTask{SpaceID: "crypto", DataType: "kline", ResultDatasetID: "bars", CollectParams: `{"frequency":"5m"}`}
-	require.ErrorContains(t, service.validateCollectionTaskDatasets(context.Background(), task), `freq is "1m", not "5m"`)
+	require.ErrorContains(t, service.validateCollectionTaskDatasets(context.Background(), task), `频率是 "1m"，不是 "5m"`)
 }
 
 func TestValidateCollectionTaskAcceptsCollectorLocalResampleWithoutCloudRoute(t *testing.T) {
@@ -635,7 +635,7 @@ func TestCreateTaskCompensatesResultWhenDatasetValidationFails(t *testing.T) {
 		},
 	})
 	require.NoError(t, callErr)
-	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode())
+	require.Equal(t, pb.ErrorCode_SUBJECT_NOT_FOUND, rsp.GetRetInfo().GetCode(), "setup start-space 按这个码先同步标签再重试")
 	require.Empty(t, metadata.datasets)
 	_, getErr := db.Tasks().GetByTaskName(context.Background(), "crypto", "补偿任务")
 	require.ErrorIs(t, getErr, gorm.ErrRecordNotFound)
@@ -740,7 +740,7 @@ func TestUpdateTaskOnlyChangesMutableFields(t *testing.T) {
 	})
 	require.NoError(t, callErr)
 	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode())
-	require.Contains(t, rsp.GetRetInfo().GetMsg(), "create a new task")
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "请新建任务")
 }
 
 func TestValidateCollectionTaskUpdateAllowsOnlyMutableFields(t *testing.T) {
@@ -769,7 +769,7 @@ func TestValidateCollectionTaskUpdateAllowsOnlyMutableFields(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			changed := base
 			change(&changed)
-			require.ErrorContains(t, validateCollectionTaskUpdate(base, changed), "create a new task")
+			require.ErrorContains(t, validateCollectionTaskUpdate(base, changed), "请新建任务")
 		})
 	}
 }
@@ -785,7 +785,7 @@ func TestValidateCollectionTaskUpdateAllowsPlanOptionChanges(t *testing.T) {
 	require.NoError(t, validateCollectionTaskUpdate(existing, desired))
 
 	desired.CollectParams = `{"frequency":"5m"}`
-	require.ErrorContains(t, validateCollectionTaskUpdate(existing, desired), "create a new task")
+	require.ErrorContains(t, validateCollectionTaskUpdate(existing, desired), "请新建任务")
 }
 
 func TestValidateResampleSourceDoesNotFoldMonthIntoMinute(t *testing.T) {
@@ -796,7 +796,7 @@ func TestValidateResampleSourceDoesNotFoldMonthIntoMinute(t *testing.T) {
 		SpaceID: "crypto", TaskID: "resample-1", DataType: "kline_resample", ResultDatasetID: "dataset_spot_kline_derived_5m",
 		CollectParams: `{"source_dataset_id":"source","source_frequency":"1m","source_series_tag":"venue:binance","target_frequency":"5m"}`,
 	}
-	require.ErrorContains(t, service.validateCollectionTaskDatasets(context.Background(), rule), `freq is "1mo", not "1m"`)
+	require.ErrorContains(t, service.validateCollectionTaskDatasets(context.Background(), rule), `频率是 "1mo"，不是 "1m"`)
 }
 
 func TestValidateCollectionTaskDatasetsAcceptsExchangeSourceForMooxResample(t *testing.T) {

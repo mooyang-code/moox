@@ -299,6 +299,8 @@ func (m *ConnManager) supervise(slot *connSlot) {
 		if err := m.sync(ctx, slot, conn); err != nil {
 			log.Warnf("stream %s/%s subscribe failed: %v", m.market(), slot.group, err)
 			conn.Close()
+			// 连上了但订阅被拒同样要减速：建连额度由全部分片共用，一个分片一直被拒会把额度用光，其他分片断线后也连不上。
+			backoff = min(backoff*2, backoffMax)
 		} else {
 			served := time.Now()
 			m.serve(ctx, slot, conn)

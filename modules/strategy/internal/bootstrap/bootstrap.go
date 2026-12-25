@@ -139,24 +139,22 @@ func Initialize(ctx context.Context, s *server.Server, cfg Config) (*server.Serv
 		return nil, nil, fmt.Errorf("打开策略生命周期状态：%w", err)
 	}
 	observer.SetHalted(life.Halted)
-	if inputClient != nil {
-		meta := input.NewMetaCache()
-		handler := &trigger.Handler{Store: db, Loader: input.Loader{Client: inputClient, Meta: meta}, AttemptBudget: cfg.Evaluation.AttemptBudget, Observer: observer, Logf: log.InfoContextf, Gate: triggerGate(life, ready, warm), ReleasedAt: releasedAt(life), EnsureWarm: warm.Ensure}
-		handlerRef.Store(handler)
-		// EventBus 暂不可用时消费者在后台重试连接，进程照常启动（未就绪），与出站投递的容错一致。
-		connect := func(ctx context.Context) (*jetstream.Client, error) {
-			jsConfig, err := eventBusConfig(cfg, "moox-strategy-ready")
-			if err != nil {
-				return nil, err
-			}
-			return jetstream.Connect(ctx, jsConfig)
+	meta := input.NewMetaCache()
+	handler := &trigger.Handler{Store: db, Loader: input.Loader{Client: inputClient, Meta: meta}, AttemptBudget: cfg.Evaluation.AttemptBudget, Observer: observer, Logf: log.InfoContextf, Gate: triggerGate(life, ready, warm), ReleasedAt: releasedAt(life), EnsureWarm: warm.Ensure, OnPending: eventRuntime.Wake}
+	handlerRef.Store(handler)
+	// EventBus 暂不可用时消费者在后台重试连接，进程照常启动（未就绪），与出站投递的容错一致。
+	connect := func(ctx context.Context) (*jetstream.Client, error) {
+		jsConfig, err := eventBusConfig(cfg, "moox-strategy-ready")
+		if err != nil {
+			return nil, err
 		}
-		consumer = eventconsumer.New(eventconsumer.ConsumerConfig{Connect: connect, ConsumerName: cfg.EventBus.ConsumerName, Logf: log.Warnf}, handler)
-		if err := consumer.Start(ctx); err != nil {
-			return nil, nil, err
-		}
-		closers = append(closers, consumer.Close)
+		return jetstream.Connect(ctx, jsConfig)
 	}
+	consumer = eventconsumer.New(eventconsumer.ConsumerConfig{Connect: connect, ConsumerName: cfg.EventBus.ConsumerName, Logf: log.Warnf}, handler)
+	if err := consumer.Start(ctx); err != nil {
+		return nil, nil, err
+	}
+	closers = append(closers, consumer.Close)
 
 	// 关闭顺序：先停后台循环并等它们退出，再关消费者（等在途投递）、出站投递，最后关数据库。
 	background, cancel := context.WithCancel(context.Background())
@@ -251,6 +249,11 @@ func retentionLoop(ctx context.Context, repo *store.Store, cfg RetentionConfig) 
 			log.WarnContextf(roundCtx, "清理过期解释明细失败：%v", err)
 		} else if deleted > 0 {
 			log.InfoContextf(roundCtx, "已清理 %d 条过期解释明细", deleted)
+		}
+		if deleted, err := repo.DeleteResultsBefore(roundCtx, now.AddDate(0, 0, -cfg.ResultsDays)); err != nil {
+			log.WarnContextf(roundCtx, "清理过期结果失败：%v", err)
+		} else if deleted > 0 {
+			log.InfoContextf(roundCtx, "已清理 %d 条过期结果", deleted)
 		}
 		if deleted, err := repo.DeleteReadyEventsBefore(roundCtx, now.AddDate(0, 0, -cfg.ReadyEventsDays)); err != nil {
 			log.WarnContextf(roundCtx, "清理过期就绪事件记录失败：%v", err)

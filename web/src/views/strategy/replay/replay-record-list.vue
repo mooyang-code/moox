@@ -1,11 +1,24 @@
 <template>
-  <div class="section-title list-title">回放记录</div>
+  <div class="section-title list-title">
+    回放记录
+    <a-button v-if="comparing.length" size="mini" type="primary" :disabled="comparing.length < 2" @click="emit('compare')"
+      >对比 {{ comparing.length }} 个</a-button
+    >
+  </div>
   <a-empty v-if="!loading && !replays.length" description="还没有回放">
     <a-button type="primary" size="small" @click="emit('create')">发起回放</a-button>
   </a-empty>
   <a-list v-else :data="replays" :loading="loading" :bordered="false" size="small">
     <template #item="{ item }">
       <a-list-item class="replay-item" :class="{ active: item.replay_id === selectedId }">
+        <a-checkbox
+          class="replay-check"
+          :model-value="comparing.includes(item.replay_id)"
+          :disabled="!parseMetrics(item.metrics_json) || (comparing.length >= MAX_COMPARE && !comparing.includes(item.replay_id))"
+          :aria-label="`对比 ${item.replay_id}`"
+          :title="parseMetrics(item.metrics_json) ? `勾选 2～${MAX_COMPARE} 个对比` : '跑完才能对比'"
+          @change="emit('toggleCompare', item)"
+        />
         <button
           type="button"
           class="replay-row"
@@ -41,6 +54,7 @@
 <script setup lang="ts">
 import type { Replay, Strategy } from "@/api/strategy/types";
 import {
+  parseMetrics,
   replayMetricsLine,
   replayRangeLabel,
   replaySourceLabel,
@@ -49,6 +63,7 @@ import {
   replayStatusLabel
 } from "@/views/strategy/replay/model";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
+import { MAX_COMPARE } from "@/views/strategy/replay/compare-model";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 
 // 页面时间按当前空间登记的时区显示
@@ -62,8 +77,10 @@ defineProps<{
   page: number;
   pageSize: number;
   total: number;
+  /** 勾选了要对比的回放编号 */
+  comparing: string[];
 }>();
-const emit = defineEmits<{ select: [string]; pageChange: [number]; create: [] }>();
+const emit = defineEmits<{ select: [string]; pageChange: [number]; create: []; toggleCompare: [Replay]; compare: [] }>();
 </script>
 
 <style scoped>
@@ -73,6 +90,21 @@ const emit = defineEmits<{ select: [string]; pageChange: [number]; create: [] }>
 }
 .list-title {
   margin-top: 0;
+}
+.list-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+.replay-item :deep(.arco-list-item-content) {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.replay-check {
+  flex: none;
+  padding-left: 0;
 }
 .replay-row {
   display: grid;

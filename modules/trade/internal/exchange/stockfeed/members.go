@@ -8,6 +8,7 @@ import (
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 const (
@@ -52,7 +53,7 @@ func TagMembers(gateway gatewayclient.Invoker, spaceID, tagID string) MemberSour
 }
 
 // MemberInstruments 生成按标的 ID 就能定交易规则的标的表（A 股、美股）：成员逐个由 build 换成标的（重复的只取一次），
-// 再并上库里已有、不在成员里的标的——被调出范围、停用、退市或换了交易所的旧标的可能还有持仓，不能从表里消失，沿用库里的规则。
+// 定不了规则的跳过，全部定不了才报错；再并上库里已有、不在成员里的标的——被调出范围、停用、退市或换了交易所的旧标的可能还有持仓，不能从表里消失，沿用库里的规则。
 func MemberInstruments(ctx context.Context, members MemberSource, seed Seed, build func(instrumentID string) (exchange.Instrument, error)) ([]exchange.Instrument, error) {
 	if members == nil {
 		return nil, errors.New("标的范围来源未配置")
@@ -63,6 +64,8 @@ func MemberInstruments(ctx context.Context, members MemberSource, seed Seed, bui
 	}
 	seen := make(map[string]struct{}, len(ids))
 	instruments := make([]exchange.Instrument, 0, len(ids))
+	var skipped []string
+	var lastErr error
 	for _, id := range ids {
 		if _, dup := seen[id]; dup {
 			continue
@@ -70,9 +73,18 @@ func MemberInstruments(ctx context.Context, members MemberSource, seed Seed, bui
 		seen[id] = struct{}{}
 		instrument, err := build(id)
 		if err != nil {
-			return nil, err
+			// 一个成员定不了规则不能让整张表作废：跳过它，库里有旧记录的在下面沿用。
+			skipped, lastErr = append(skipped, id), err
+			delete(seen, id)
+			continue
 		}
 		instruments = append(instruments, instrument)
+	}
+	if len(skipped) > 0 {
+		if len(instruments) == 0 {
+			return nil, lastErr
+		}
+		log.WarnContextf(ctx, "标签成员定不了交易规则，不收录：%v（最后一个的原因：%v）", skipped, lastErr)
 	}
 	if seed == nil {
 		return instruments, nil

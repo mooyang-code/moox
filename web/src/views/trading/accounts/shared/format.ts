@@ -55,7 +55,7 @@ export function fmtPercent(ratio: number | undefined | null, digits = 2): string
   return `${ratio > 0 ? "+" : ""}${(ratio * 100).toFixed(digits)}%`;
 }
 
-/** 盈亏的样式类：盈为 tx-pos（绿），亏为 tx-neg（红），其余为空。 */
+/** 盈亏的样式类：盈为 tx-pos，亏为 tx-neg（颜色跟市场走），其余为空。 */
 export function pnlClass(value: number | string | undefined | null): "tx-pos" | "tx-neg" | "" {
   const n = Number(value);
   if (!Number.isFinite(n) || n === 0) return "";

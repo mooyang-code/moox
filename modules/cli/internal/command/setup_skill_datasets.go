@@ -20,10 +20,10 @@ func readCollectionTaskSeed(path string) (setupCollectionTaskSeed, error) {
 	var seed setupCollectionTaskSeed
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return seed, fmt.Errorf("read collection tasks: %w", err)
+		return seed, fmt.Errorf("读取内置采集任务失败：%w", err)
 	}
 	if err := yaml.Unmarshal(raw, &seed); err != nil {
-		return seed, fmt.Errorf("decode collection tasks: %w", err)
+		return seed, fmt.Errorf("解析内置采集任务失败：%w", err)
 	}
 	return seed, nil
 }

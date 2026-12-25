@@ -54,6 +54,19 @@ func TestS22TargetsUseTotalEquityDenominator(t *testing.T) {
 	near(t, "成交后权益", outcome.EquityAfter, 100)
 }
 
+// 只保持数量的键：价格变了也不调回目标权重、不计费，另一个标的照常调仓；缺价时也不算目标未达成。
+func TestHoldKeepsQuantity(t *testing.T) {
+	ledger := heldLedger(10)
+	outcome := ledger.Step(Step{OK: true, Prices: map[string]float64{"A": 20, "B": 1}, Targets: map[string]float64{"A": 0.5, "B": 0.1}, Hold: []string{"A"}})
+	near(t, "A 的数量", ledger.Positions["A"].Quantity, 5)
+	near(t, "成交额只有 B", outcome.Traded, 50-ledger.Positions["B"].Value)
+	outcome = ledger.Step(Step{OK: true, Prices: map[string]float64{"B": 1}, Targets: map[string]float64{"A": 0.1, "B": 0.1}, Hold: []string{"A"}})
+	near(t, "缺价时 A 的数量", ledger.Positions["A"].Quantity, 5)
+	if len(outcome.Unfilled) != 0 {
+		t.Fatalf("保持数量的键不算目标未达成：%v", outcome.Unfilled)
+	}
+}
+
 // 带费用的全仓建仓与全量换仓：资金守恒、现金不为负、费用只按实际成交额。
 func TestLedgerFullRebalanceConservesCapital(t *testing.T) {
 	ledger := NewLedger(100, 10, 0, 3)

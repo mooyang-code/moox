@@ -373,7 +373,7 @@ func initialize(
 				return nil, bindErr
 			}
 			marketData = adapter
-			// 没有私有流的场所不订阅，会话改为短周期同步。
+			// 没有私有推送的适配器不能建立实盘会话，会话启动时报错。
 			accountEvents = execution.AccountEventsOf(adapter)
 		}
 		return &traderuntime.ExchangeSession{
@@ -801,7 +801,7 @@ func noteTargetReversal(tradeStore *store.Store) func(string, string, string, ti
 	}
 }
 
-// observeRateLimits 把限流暂停记成指标和关注项，权重读数记成指标。
+// observeRateLimits 把限流暂停记成指标和关注项，权重数值记成指标。
 func observeRateLimits() {
 	httpclient.OnPause = func(host string, reason exchange.ErrorKind, until time.Time) {
 		telemetry.RatePauses.WithLabelValues(host, string(reason)).Inc()

@@ -67,7 +67,14 @@ vi.mock("@/api/strategy", () => ({
   listAllInstances: vi.fn(async () => ctx.instances),
   listStrategyTargets: vi.fn(async (id: string) => ctx.targets[id])
 }));
-vi.mock("@/api/trade", () => ({ listTradingAccounts: vi.fn(async () => ({ accounts: [], page_result: { total: 0 } })) }));
+vi.mock("@/api/trade", async () => ({
+  ...(await vi.importActual<typeof import("@/api/trade")>("@/api/trade")),
+  listTradingAccounts: vi.fn(async () => ({ accounts: [], page_result: { total: 0 } })),
+  listAllLogicalAccounts: vi.fn(async () => [
+    { logical_account_id: "l1", environment: 3, settlement_asset: "USDT", total_equity: "1000.5", members: [{}] }
+  ]),
+  getPortfolioPerformance: vi.fn(async () => ({ period_returns: [{ period: "1d", return_rate: "0.012", net_pnl: "12" }] }))
+}));
 
 import Home from "./home.vue";
 import { getCollectorStatus, listHistorySeeds } from "@/api/collector/runtime-status";
@@ -109,6 +116,9 @@ function instance(id: string, overrides: Record<string, unknown> = {}) {
     created_at: "",
     updated_at: "",
     confirmed_at: "0",
+    last_bar_end_time: String(Date.now() - 60_000),
+    target_valid_until: String(Date.now() + 60_000),
+    target_count: 1,
     ...overrides
   };
 }
@@ -178,8 +188,10 @@ describe("home page", () => {
   it("shows four KPI cards that jump to their pages", async () => {
     const wrapper = await render();
     const cards = wrapper.findAll(".kpi");
-    expect(cards.map(card => card.find(".kpi-label").text())).toEqual(["策略目标", "因子计算", "数据新鲜度", "当前告警"]);
+    expect(cards.map(card => card.find(".kpi-label").text())).toEqual(["策略目标", "组合权益 · 模拟账户", "数据", "当前告警"]);
     expect(cards[0].text()).toContain("1 / 1 有效");
+    expect(cards[1].text()).toContain("1,000.50 USDT");
+    expect(cards[1].text()).toContain("近 1 天 +12.00（+1.20%）");
     await cards[3].trigger("click");
     expect(ctx.push).toHaveBeenCalledWith("/ops/monitor");
   });
@@ -232,7 +244,9 @@ describe("home page", () => {
     expect(wrapper.find(".tile-strategy").text()).toContain("1 / 2");
     expect(wrapper.findAll(".tile-strategy .strategy-head")).toHaveLength(1);
     await wrapper.find('.tile-strategy [aria-label="下一个实例"]').trigger("click");
+    await flushPromises();
     expect(wrapper.find(".tile-strategy").text()).toContain("2 / 2");
+    expect(wrapper.find(".tile-strategy").text(), "目标明细切到哪个读哪个").toContain("ETH-USDT");
   });
 
   it("asks for a space before anything else", async () => {

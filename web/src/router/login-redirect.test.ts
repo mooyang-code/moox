@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // 守卫依赖的 store 换成可控的假实现：GetUserInfo 成功与否由测试决定
-const session = vi.hoisted(() => ({ accountFails: false, calls: 0, logouts: 0 }));
+const session = vi.hoisted(() => ({ accountFails: false, outages: 0, calls: 0, logouts: 0 }));
 vi.mock("@/config/nprogress", () => ({ default: { start: vi.fn(), done: vi.fn() } }));
 vi.mock("@/router/route-output", () => ({ currentlyRoute: vi.fn() }));
 vi.mock("@/store/modules/user-info", async () => {
   const { defineStore } = await import("pinia");
   const { ref } = await import("vue");
+  const { AuthSessionExpiredError } = await import("@/api/admin/auth-errors");
+  const { RequestError } = await import("@/api/http");
   return {
     useUserInfoStore: defineStore("user-info-test", () => {
       const account = ref<{ user: Record<string, unknown> }>({ user: {} });
@@ -20,7 +22,11 @@ vi.mock("@/store/modules/user-info", async () => {
         },
         setAccount: async () => {
           session.calls += 1;
-          if (session.accountFails) throw new Error("会话已失效");
+          if (session.outages > 0) {
+            session.outages -= 1;
+            throw new RequestError("服务暂时不可用（HTTP 502），请稍后重试");
+          }
+          if (session.accountFails) throw new AuthSessionExpiredError("会话已失效");
           account.value = { user: { name: "admin" } };
         }
       };
@@ -30,12 +36,14 @@ vi.mock("@/store/modules/user-info", async () => {
 import pinia from "@/store/index";
 import { currentlyRoute } from "@/router/route-output";
 import { useUserInfoStore } from "@/store/modules/user-info";
+import { Modal } from "@arco-design/web-vue";
 import router from "./index";
 
 vi.spyOn(console, "error").mockImplementation(() => undefined);
 
 beforeEach(async () => {
   session.accountFails = false;
+  session.outages = 0;
   session.calls = 0;
   session.logouts = 0;
   const store = useUserInfoStore(pinia);
@@ -54,12 +62,18 @@ describe("路由守卫按 GetUserInfo 判断登录", () => {
     expect(session.logouts).toBe(0);
   });
 
-  it("取用户信息失败（例如限流）不调退出，免得注销一个有效会话", async () => {
-    session.accountFails = true;
-    await router.push("/trading/accounts");
-    expect(router.currentRoute.value.path).toBe("/login");
-    expect(router.currentRoute.value.query.redirect).toBe("/trading/accounts");
+  it("不是没登录（限流、服务重启）时说明原因让用户重试，不去登录页、也不调退出", async () => {
+    const modal = vi.spyOn(Modal, "error").mockImplementation((options: any) => {
+      options.onOk();
+      return {} as never;
+    });
+    session.outages = 2;
+    await router.push("/strategy/tasks");
+    expect(modal).toHaveBeenCalledTimes(2);
+    expect(modal.mock.calls[0][0]).toMatchObject({ okText: "重试", content: "服务暂时不可用（HTTP 502），请稍后重试" });
+    expect(router.currentRoute.value.path).toBe("/strategy/tasks");
     expect(session.logouts).toBe(0);
+    modal.mockRestore();
   });
 
   it("去首页且没有会话时不带 redirect", async () => {

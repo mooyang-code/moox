@@ -15,7 +15,7 @@ import (
 )
 
 // 重投退避：第 n 次投递失败后等待 baseRetryDelay × 2^(n−1)，最长 maxRetryDelay。
-// 默认 5 次尝试预算下，第 5 次读取发生在首次失败约 30 秒之后，足以跨过依赖的短暂重启。
+// 处理器读输入失败时一直返回重投，何时放弃由它决定（见 trigger.Handler 的 giveUpReading）。
 const (
 	baseRetryDelay = 2 * time.Second
 	maxRetryDelay  = 30 * time.Second

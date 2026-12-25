@@ -269,7 +269,7 @@
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { goBackOr } from "@/utils/navigate-back";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
-import { formatInstant } from "@/utils/time-zone";
+import { formatBarKey } from "@/utils/bar-time";
 import { createSubmitScope } from "@/utils/submit-scope";
 import { computed, onMounted, reactive, ref, watch, onBeforeUnmount } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -370,6 +370,8 @@ const functionsError = ref("");
 const functionKeyword = ref("");
 
 const previewTaskId = ref("");
+// 试算结果所属任务的频率：日线的行键只写日期
+const previewFrequency = ref("");
 const previewSubjects = ref<string[]>([]);
 const previewPeriods = ref(20);
 const previewing = ref(false);
@@ -417,7 +419,7 @@ const previewRows = computed(() =>
     key: index,
     subject_id: row.subject_id,
     series_tag: row.series_tag || "-",
-    time: formatInstant(row.data_time, displayZone.value),
+    time: formatBarKey(row.data_time, previewFrequency.value, displayZone.value),
     cells: (row.values || []).map((value, i) => (row.nulls?.[i] ? null : value))
   }))
 );
@@ -544,12 +546,14 @@ async function runPreview() {
   previewError.value = "";
   previewDone.value = false;
   const requestKey = specKey(form);
+  const frequency = store.tasks.find(info => info.factor_task.task_id === previewTaskId.value)?.factor_task.frequency ?? "";
   try {
     const rsp = await previewFactor(
       previewRequest(form, { taskId: previewTaskId.value, subjects: previewSubjects.value, periods: previewPeriods.value })
     );
     if (!token.isLatest()) return;
     previewResult.value = rsp;
+    previewFrequency.value = frequency;
     previewSpecKey.value = requestKey;
     previewDone.value = true;
   } catch (error) {

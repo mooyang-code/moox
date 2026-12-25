@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
 )
 
@@ -60,7 +61,7 @@ func (s *Store) CreateTask(ctx context.Context, task domain.FactorTask) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, task.TaskID, task.SpaceID, task.Name, task.SourceDatasetID, task.Freq, task.ResultDatasetID, task.Status, createdAt, now)
 	if result.Error != nil {
-		if isUniqueConstraint(result.Error) {
+		if sqlitedb.IsUnique(result.Error) {
 			return fmt.Errorf("%w: factor task %q or its name %q already exists", ErrConflict, task.TaskID, task.Name)
 		}
 		return result.Error
@@ -191,7 +192,7 @@ func (s *Store) DeleteTask(ctx context.Context, taskID string) error {
 	taskID = strings.TrimSpace(taskID)
 	result := s.db.WithContext(ctx).Exec("DELETE FROM t_factor_tasks WHERE c_task_id = ? AND c_bound_instance_id = ''", taskID)
 	if result.Error != nil {
-		if isForeignKeyConstraint(result.Error) {
+		if sqlitedb.IsForeignKey(result.Error) {
 			return fmt.Errorf("%w: factor task %q still has members", ErrConflict, taskID)
 		}
 		return result.Error
@@ -220,7 +221,7 @@ func (s *Store) DeleteBoundTask(ctx context.Context, taskID, instanceID string) 
 	}
 	result := s.db.WithContext(ctx).Exec(sqlDeleteBoundTask, taskID, instanceID)
 	if result.Error != nil {
-		if isForeignKeyConstraint(result.Error) {
+		if sqlitedb.IsForeignKey(result.Error) {
 			return fmt.Errorf("%w: 因子任务 %s 还有成员", ErrConflict, taskID)
 		}
 		return result.Error
@@ -253,14 +254,6 @@ func unmarshalStringSlice(raw string) ([]string, error) {
 		values = []string{}
 	}
 	return values, nil
-}
-
-func isUniqueConstraint(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unique constraint failed")
-}
-
-func isForeignKeyConstraint(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key constraint failed")
 }
 
 func validTaskStatus(status string) bool {

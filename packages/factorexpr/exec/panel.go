@@ -75,9 +75,6 @@ func NewPanel(length int, columns []string, series []SeriesKey) (*Panel, error) 
 	return panel, nil
 }
 
-// Length 返回网格长度。
-func (p *Panel) Length() int { return p.length }
-
 // Series 返回排好序的序列。
 func (p *Panel) Series() []SeriesKey { return p.series }
 

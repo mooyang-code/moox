@@ -82,9 +82,16 @@
           :uncertain="controlUncertain"
           :logical-account-id="detail.instance.logical_account_id"
           :factor-tasks="detail.instance.factor_tasks"
+          :enabled-before="Boolean(detail.instance.bar)"
           @started="handleControlStarted"
           @changed="reconcileControl"
           @failed="handleControlFailed"
+        />
+        <TrialPanel
+          v-if="isTrialInstance(detail.instance)"
+          :instance="detail.instance"
+          :disabled="controlUncertain"
+          @confirmed="reconcileControl"
         />
         <InstanceResults
           :instance="detail.instance"
@@ -128,6 +135,7 @@ import { useSpaceStore } from "@/store/modules/space";
 import InstanceResults from "@/views/strategy/components/strategy-instance-results.vue";
 import OperationPanel from "@/views/strategy/components/strategy-operation-panel.vue";
 import ResolvedTable from "@/views/strategy/components/strategy-resolved-table.vue";
+import TrialPanel from "@/views/strategy/components/trial-panel.vue";
 import StatusBadge from "@/views/strategy/components/strategy-status-badge.vue";
 import { isTrialInstance } from "@/views/strategy/running/running-model";
 import StrategyFactorParams from "@/views/strategy/components/strategy-factor-params.vue";

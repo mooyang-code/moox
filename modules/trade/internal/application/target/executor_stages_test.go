@@ -199,6 +199,39 @@ func TestOnlyRestingOrdersConvergeWithRetryAfterValidUntil(t *testing.T) {
 	require.Greater(t, result.RetryAfter, 30*time.Minute, "唤醒时间取到有效期末")
 	require.LessOrEqual(t, result.RetryAfter, time.Until(time.UnixMilli(target.ValidUntil))+time.Second)
 	require.Empty(t, f.orders.specs, "挂单还在，不再追加新单")
+
+	// 目标已收敛但挂单没成交：页面看到的是“已挂单”，不是整页到位；挂单结束后才为空（整页到位）。
+	statuses, _ := laneStatusesOf(t, f.store, f.executor())
+	require.Equal(t, LaneResting, statuses["ETH-USDT-SPOT"].State)
+	require.NoError(t, f.store.DBForTest().Exec("UPDATE t_trade_orders SET c_state = 'CANCELED' WHERE c_order_id = 'resting-1'").Error)
+	statuses, _ = laneStatusesOf(t, f.store, f.executor())
+	require.Empty(t, statuses)
+}
+
+// 减仓的卖单挂着没成交、没有回款，买别的标的资金不足：买单按顺延记，目标收敛，不报持续阻塞。
+func TestBuyAwaitingRestingSellIsDeferred(t *testing.T) {
+	f := newMixedExecutorFixture(t)
+	f.orders.capacities = map[string]shared.Decimal{"account-a": shared.Zero()}
+	f.target(t, []store.InstrumentQuantity{{InstrumentID: "ETH-USDT-SPOT", Quantity: "5"}, {InstrumentID: "BTC-USDT-SPOT", Quantity: "1"}})
+	f.now = time.Now().UTC()
+	target, err := f.store.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	f.order(t, store.OrderRecord{
+		SpaceID: "space-1", OrderID: "resting-1", TradingAccountID: "account-a", LogicalAccountID: "logical-1", InstanceID: target.InstanceID,
+		ClientOrderID: "resting-1", Exchange: "binance", MarketType: "spot", InstrumentID: "ETH-USDT-SPOT", ExchangeSymbol: "ETHUSDT",
+		OrderType: "LIMIT", TimeInForce: "GTC", Side: "SELL", Quantity: "5", LimitPrice: strPtr("110"), ReferencePrice: "100",
+		OwnerType: "TARGET", OwnerID: target.TargetID, State: "OPEN", Version: 1,
+		ReservedAsset: "ETH", ReservedQuantity: "5", RemainingReservedQuantity: "5",
+	})
+
+	result, err := f.executor().Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusConverged, result.Status)
+	current, err := f.store.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Len(t, current.BlockedTargets, 1)
+	require.True(t, current.BlockedTargets[0].Deferred)
+	require.Equal(t, reasonAwaitProceeds, current.BlockedTargets[0].Reason)
 }
 
 // 目标过期时撤掉本目标簿上的挂单；上一份目标留下的挂单在新目标的阶段 1 撤掉。
@@ -621,4 +654,16 @@ func TestExpiryStatusWriteFailureSchedulesRetry(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, []string{"resting-eth"}, f.orders.canceled, "挂单已经撤掉")
 	require.Equal(t, expiryRetryDelay, result.RetryAfter)
+}
+
+// 现货卖出和永续只减仓的挂单算“等回款”：永续开空不腾出资金，买单也不算。
+func TestAwaitingRestingCountsReducingOrders(t *testing.T) {
+	lane := func(market, side, account string, reduceOnly bool) *restingLane {
+		return &restingLane{orders: []store.OrderRecord{{MarketType: market, Side: side, TradingAccountID: account, ReduceOnly: reduceOnly}}}
+	}
+	got := awaitingResting(map[string]*restingLane{
+		"a": lane("spot", "SELL", "spot-sell", false), "b": lane("swap", "SELL", "swap-open-short", false),
+		"c": lane("spot", "BUY", "spot-buy", false), "d": lane("swap", "BUY", "swap-close-short", true),
+	})
+	require.Equal(t, map[string]string{"spot-sell": reasonAwaitProceeds, "swap-close-short": reasonAwaitProceeds}, got)
 }

@@ -22,11 +22,11 @@ func (s *Service) Attention(ctx context.Context, now time.Time) (breached, unrea
 	if s == nil || s.Store == nil {
 		return nil, nil, errors.New("风控服务未配置")
 	}
-	logicals, err := s.Store.ListAllLogicalAccounts(ctx)
+	logicals, err := s.reads().ListAllLogicalAccounts(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	events, err := s.Store.ListRiskEvents(ctx, store.RiskEventQuery{ActiveOnly: true})
+	events, err := s.reads().ListRiskEvents(ctx, store.RiskEventQuery{ActiveOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -74,7 +74,7 @@ func (s *Service) totalAttention(ctx context.Context, logicals []store.LogicalAc
 	staleReported map[string]bool, now time.Time,
 ) (breached, unreadable []string, err error) {
 	prefix := totalScopeLabel(key.spaceID, key.environment) + "："
-	events, err := s.Store.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
+	events, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
 		SpaceID: key.spaceID, Environment: key.environment, ActiveOnly: true,
 	})
 	if err != nil {
@@ -170,7 +170,7 @@ func (s *Service) eventStatus(ctx context.Context, event store.RiskEventRecord) 
 		}
 		return "已限制开仓", nil
 	}
-	action, err := s.Store.GetOperatorAction(ctx, event.SpaceID, flattenActionID(event.EventID))
+	action, err := s.reads().GetOperatorAction(ctx, event.SpaceID, flattenActionID(event.EventID))
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return "已限制开仓，等待清仓", nil
@@ -189,7 +189,7 @@ func (s *Service) eventStatus(ctx context.Context, event store.RiskEventRecord) 
 // （保证金规则按账户快照判断，快照过期另有日志告警），没有启用成员、不在交易时段的组合不报。
 func (s *Service) unreadable(ctx context.Context, logical store.LogicalAccountRecord, now time.Time) (string, error) {
 	rows, err := readRows(func(id string) (store.RiskSettingsRecord, bool, error) {
-		return s.Store.GetRiskSettings(ctx, logical.SpaceID, id)
+		return s.reads().GetRiskSettings(ctx, logical.SpaceID, id)
 	}, logical.LogicalAccountID)
 	if err != nil {
 		// 读库出错与内容读不出来分开：前者下一轮重试，后者要人改设置。
@@ -220,7 +220,7 @@ func (s *Service) staleEquity(ctx context.Context, logical store.LogicalAccountR
 	if len(accounts) == 0 || !s.inSession(accounts, now) {
 		return false, nil
 	}
-	latest, found, err := s.Store.LatestEquityPointAtOrBefore(ctx, logical.SpaceID, logical.LogicalAccountID, now.UnixMilli())
+	latest, found, err := s.reads().LatestEquityPointAtOrBefore(ctx, logical.SpaceID, logical.LogicalAccountID, now.UnixMilli())
 	if err != nil {
 		return false, err
 	}

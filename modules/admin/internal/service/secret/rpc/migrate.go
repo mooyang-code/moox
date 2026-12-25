@@ -17,7 +17,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// exportPageSize 是导出时分页读取秘钥的批量。
+// exportPageSize 是导出时分页读取密钥的批量。
 const exportPageSize = 200
 
 // ExportSecrets 把全部用户密钥（含明文）加密成迁移包，方便迁移到另一套环境。主机 SSH 凭据与 EventBus 角色令牌
@@ -30,7 +30,7 @@ func (s *Service) ExportSecrets(ctx context.Context, req *pb.ExportSecretsReq) (
 	records, err := s.allSecrets(ctx)
 	if err != nil {
 		log.ErrorContextf(ctx, "[Secret] ExportSecrets list failed: %v", err)
-		return &pb.ExportSecretsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "读取秘钥失败")}, nil
+		return &pb.ExportSecretsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "读取密钥失败")}, nil
 	}
 	items := make([]bundleSecret, 0, len(records))
 	for _, record := range records {
@@ -50,7 +50,7 @@ func (s *Service) ExportSecrets(ctx context.Context, req *pb.ExportSecretsReq) (
 }
 
 // ImportSecrets 用导出口令解开迁移包并逐个导入：保留原 secret_id，引用它的配置（交易账户、云账户等）迁移后仍然有效。
-// 同一 secret_id 已存在时按 overwrite 覆盖或跳过；单个秘钥失败不影响其余，结果里列出原因。
+// 同一 secret_id 已存在时按 overwrite 覆盖或跳过；单个密钥失败不影响其余，结果里列出原因。
 // 调用权限由服务目录控制（console 与 moox-cli）。
 func (s *Service) ImportSecrets(ctx context.Context, req *pb.ImportSecretsReq) (*pb.ImportSecretsRsp, error) {
 	actor := migrationActor(ctx)
@@ -107,8 +107,8 @@ func (s *Service) ImportSecrets(ctx context.Context, req *pb.ImportSecretsReq) (
 	log.InfoContextf(ctx, "[Secret] ImportSecrets actor=%s total=%d created=%d updated=%d skipped=%d failed=%d overwrite=%t",
 		actor, len(items), rsp.Created, rsp.Updated, len(rsp.Skipped), len(rsp.Failed), req.GetOverwrite())
 	if len(rsp.Failed) > 0 {
-		// moox-cli 装后自动导入失败时不在终端列名称，只提示查看 Admin 日志；这里记下名称与原因（不含秘钥值）。
-		log.WarnContextf(ctx, "[Secret] ImportSecrets 导入失败的秘钥：%s", strings.Join(rsp.Failed, "；"))
+		// moox-cli 装后自动导入失败时不在终端列名称，只提示查看 Admin 日志；这里记下名称与原因（不含密钥值）。
+		log.WarnContextf(ctx, "[Secret] ImportSecrets 导入失败的密钥：%s", strings.Join(rsp.Failed, "；"))
 	}
 	return rsp, nil
 }
@@ -127,7 +127,7 @@ func migrationActor(ctx context.Context) string {
 	return servicecatalog.OperatorMooxCLI
 }
 
-// allSecrets 分页读出全部秘钥的明文，按 secret_id 去重。
+// allSecrets 分页读出全部密钥的明文，按 secret_id 去重。
 func (s *Service) allSecrets(ctx context.Context) ([]model.Secret, error) {
 	var out []model.Secret
 	seen := make(map[string]struct{})
@@ -149,7 +149,7 @@ func (s *Service) allSecrets(ctx context.Context) ([]model.Secret, error) {
 	}
 }
 
-// importRecord 校验迁移包里的一个秘钥并转成待写入的记录；不合法时返回原因。
+// importRecord 校验迁移包里的一个密钥并转成待写入的记录；不合法时返回原因。
 func importRecord(item bundleSecret) (*model.Secret, string) {
 	record := &model.Secret{
 		SecretID: strings.TrimSpace(item.SecretID), Name: item.Name, Description: item.Description,
@@ -158,9 +158,9 @@ func importRecord(item bundleSecret) (*model.Secret, string) {
 	}
 	switch {
 	case record.SecretValue == "":
-		return nil, "秘钥值为空"
+		return nil, "密钥值为空"
 	case isMaskedSecret(record.SecretValue):
-		return nil, "秘钥值是脱敏后的值"
+		return nil, "密钥值是脱敏后的值"
 	}
 	if err := normalizeSecret(record); err != nil {
 		return nil, err.Error()

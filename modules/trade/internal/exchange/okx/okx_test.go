@@ -725,3 +725,42 @@ func newWithClient(
 func ok(w http.ResponseWriter, data string) {
 	_, _ = io.WriteString(w, `{"code":"0","msg":"","data":`+data+`}`)
 }
+
+// 一条标的内容不全：其余照常加载。先前有完整规则的沿用旧规则；没有的，合约面值可用时持仓照常换算，但不能下单；合约面值也没有时报错，
+// 不能把持仓当成没有。
+func TestLoadInstrumentsSkipsMalformedRecord(t *testing.T) {
+	swap := func(base, tick, value string) string {
+		return `{"instId":"` + base + `-USDT-SWAP","instType":"SWAP","settleCcy":"USDT","tickSz":"` + tick + `","lotSz":"1","minSz":"1","ctVal":"` + value + `","ctValCcy":"` + base + `","ctType":"linear","state":"live"}`
+	}
+	body := `[` + swap("BTC", "0.1", "0.01") + `,` + swap("ETH", "0.1", "0.1") + `]`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ok(w, body) }))
+	defer server.Close()
+	adapter := swapAdapter(server.URL)
+	key := func(base string) exchange.SymbolKey {
+		return exchange.NewSymbolKey(exchange.MarketTypeSwap, base+"-USDT-SWAP")
+	}
+	if _, err := adapter.LoadInstruments(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	body = `[` + swap("BTC", "0.1", "0.01") + `,` + swap("ETH", "", "0.1") + `,` + swap("SOL", "", "2") + `,` + swap("XRP", "0.1", "") + `]`
+	instruments, err := adapter.LoadInstruments(context.Background())
+	if err != nil || len(instruments) != 4 || instruments[0].Malformed || !instruments[1].Malformed || !instruments[2].Malformed || !instruments[3].Malformed {
+		t.Fatalf("instruments = %+v, err = %v", instruments, err)
+	}
+	if contracts, err := adapter.toExchangeQuantity(key("ETH"), shared.MustDecimal("0.5")); err != nil || contracts.String() != "5" {
+		t.Fatalf("有旧规则的照常下单：%v %v", contracts, err)
+	}
+	if base, err := adapter.toBaseQuantity(key("SOL"), shared.MustDecimal("3")); err != nil || base.String() != "6" {
+		t.Fatalf("合约面值可用时持仓照常换算：%v %v", base, err)
+	}
+	if _, err := adapter.toExchangeQuantity(key("SOL"), shared.MustDecimal("6")); err == nil {
+		t.Fatal("没有完整规则时不能下单")
+	}
+	if _, err := adapter.toBaseQuantity(key("XRP"), shared.MustDecimal("3")); err == nil || adapter.unlisted(exchange.MarketTypeSwap, "XRP-USDT-SWAP") {
+		t.Fatalf("没有合约面值时要报错，不能当成表外合约跳过：%v", err)
+	}
+	body = `[` + swap("ETH", "", "0.1") + `]`
+	if _, err := adapter.LoadInstruments(context.Background()); err == nil {
+		t.Fatal("一条都解析不出时应报错")
+	}
+}

@@ -566,9 +566,6 @@ func CompileWith(text string, env UDFEnv) (*Factor, error) {
 	return CompileSpecWith(spec, env)
 }
 
-// CompileSpec 编译已解析的定义：编译 let 与输出（参数编译成参数槽），推导输入列、回看与类型。
-func CompileSpec(spec *Spec) (*Factor, error) { return CompileSpecWith(spec, nil) }
-
 // CompileSpecWith 与 CompileSpec 相同，env 是自定义算子的解析环境。
 func CompileSpecWith(spec *Spec, env UDFEnv) (*Factor, error) {
 	if len(spec.Outputs) > MaxOutputs {

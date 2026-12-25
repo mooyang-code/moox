@@ -50,10 +50,11 @@
 
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { isNavigationFailure, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import { useRoutesConfigStore } from "@/store/modules/route-config";
 import { useSpaceStore } from "@/store/modules/space";
+import { confirmDiscardUnsaved } from "@/hooks/useUnsavedGuard";
 import { useRoutingMethod } from "@/hooks/useRoutingMethod";
 import { useThemeConfig } from "@/store/modules/theme-config";
 const router = useRouter();
@@ -76,9 +77,9 @@ const routerPush = (route: any) => {
   const { isDynamicRoute } = useRoutingMethod();
   // 区分动态路由和普通路由
   if (isDynamicRoute(route.path)) {
-    router.push({ name: route.name, params: route.params });
+    return router.push({ name: route.name, params: route.params });
   } else {
-    router.push({ path: route.path, query: route.query });
+    return router.push({ path: route.path, query: route.query });
   }
 };
 
@@ -90,18 +91,23 @@ const onTabs = (key: string) => {
   routerPush(find);
 };
 
-// 删除当前标签页并跳转到最后一个标签页
-const onDelete = (key: string) => {
-  if (!routerStore.removeTabsList(key)) return;
-  if (tabsList.value.length === 0) return;
-  if (currentRoute.value?.name !== key) return;
-  const last = tabsList.value.at(-1);
-  if (last) routerPush(last);
+/** 先离开当前页，再关它的标签：页面有没保存的改动、用户选择留下时返回 false，标签保留。 */
+const leaveTo = async (target: Menu.MenuOptions | undefined) => !target || !isNavigationFailure(await routerPush(target));
+
+// 关闭一个标签页；关的是当前页时先跳到剩下的最后一个标签页
+const onDelete = async (key: string) => {
+  const tab = tabsList.value.find((item: Menu.MenuOptions) => item.name === key);
+  if (!tab || tab.meta?.affix) return;
+  const last = tabsList.value.filter((item: Menu.MenuOptions) => item.name !== key).at(-1);
+  if (currentRoute.value?.name === key && !(await leaveTo(last))) return;
+  routerStore.removeTabsList(key);
 };
 
 // 刷新当前页
 const rotateOpen = ref(false);
 const refresh = () => {
+  // 刷新会卸载重建当前页，页面里没保存的内容会丢
+  if (!confirmDiscardUnsaved()) return;
   rotateOpen.value = true;
   setTimeout(() => {
     rotateOpen.value = false;
@@ -134,7 +140,7 @@ const closeSides = (type: string) => {
 };
 
 // 关闭其它&关闭全部
-const closeOther = (type: string) => {
+const closeOther = async (type: string) => {
   const currentName = currentRoute.value?.name;
   // 过滤出可关闭项 affix: false 表示可关闭
   const removeNames = tabsList.value
@@ -143,13 +149,10 @@ const closeOther = (type: string) => {
       return type === "other" ? item.name !== currentName : true;
     })
     .map((item: Menu.MenuOptions) => item.name);
-  // 删除可关闭项
+  // 关闭全部，若当前不在固定页上（含直接打开隐藏路由导致 currentRoute 为空）则先跳到最后一个剩余标签页
+  const last = tabsList.value.filter((item: Menu.MenuOptions) => !removeNames.includes(item.name)).at(-1);
+  if (type === "all" && !currentRoute.value?.meta?.affix && !(await leaveTo(last))) return;
   tabsList.value = tabsList.value.filter((item: Menu.MenuOptions) => !removeNames.includes(item.name));
-  // 关闭全部，若当前不在固定页上（含直接打开隐藏路由导致 currentRoute 为空）则跳转最后一个剩余标签页
-  const last = tabsList.value.at(-1);
-  if (type === "all" && last && !currentRoute.value?.meta?.affix) {
-    routerPush(last);
-  }
 };
 </script>
 

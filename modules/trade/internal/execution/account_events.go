@@ -10,7 +10,7 @@ type AccountEventSource interface {
 }
 
 // AccountEventsOf 返回适配器真实具备的私有流：没有实现或 CapabilityProbe 报告不支持时返回 nil，
-// 会话改为短周期同步，不会一个劲地订阅失败重连。
+// 实盘会话启动时直接报错。
 func AccountEventsOf(adapter any) AccountEventSource {
 	if !Supports(adapter, CapabilityAccountEvents) {
 		return nil

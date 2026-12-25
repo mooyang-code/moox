@@ -60,7 +60,8 @@ export const TargetLaneState = {
   BELOW_MIN_NOTIONAL: 3,
   MARKET_DEFERRED: 4,
   BELOW_LOT: 5,
-  BLOCKED: 6
+  BLOCKED: 6,
+  RESTING: 7
 } as const;
 export type TargetLaneState = (typeof TargetLaneState)[keyof typeof TargetLaneState];
 
@@ -175,6 +176,8 @@ export interface LogicalAccount {
   /** 只读：风控是否限制开仓（有未解除、动作不是只告警的触发记录）与原因 */
   risk_restricted?: boolean;
   risk_restricted_reason?: string;
+  /** 限制里包含全部组合风控的触发记录：不在本组合的触发记录里，要到风控管理页解除。 */
+  risk_total_restricted?: boolean;
   /** 只读：当前生效的下单设置和资金设置（没写的项已填上默认值），父组件取到后传给设置表单 */
   order_settings?: OrderSettings;
   fund_settings?: FundSettings;
@@ -306,6 +309,18 @@ export interface TradableInstrument {
   min_quantity: string;
   min_notional: string;
   price_tick: string;
+}
+
+/** 一个标的的最新报价；没有的价为空串（股票休市时可能只有最新价）。 */
+export interface GetInstrumentQuoteRsp {
+  ret_info: RetInfo;
+  bid: string;
+  ask: string;
+  last: string;
+  /** 报价的时刻，毫秒 */
+  source_time: string;
+  /** 停牌或已退市，不能下单 */
+  halted: boolean;
 }
 
 export interface BlockedTarget {
@@ -1013,7 +1028,7 @@ export interface UpdateRiskSettingsReq {
 
 export interface RiskRuleStatus {
   setting: RiskRule;
-  /** 当前读数；算不出时为空 */
+  /** 当前值；算不出时为空 */
   current?: string;
   /** 以下时刻都是 Unix 毫秒字符串 */
   since?: string;

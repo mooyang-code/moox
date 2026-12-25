@@ -17,7 +17,7 @@ func init() {
 	rpcGroupShort["trade tag"] = "组合标签"
 	rpcGroupShort["trade digest"] = "资产日报计划"
 	rpcGroupShort["trade transfer"] = "钱包划转人工处理"
-	rpcGroupShort["trade risk"] = "风控：亏损、回撤、保证金率与下单前上限的设置、当前读数和触发记录"
+	rpcGroupShort["trade risk"] = "风控：亏损、回撤、保证金率与下单前上限的设置、当前值和触发记录"
 	rpcGroupShort["trade risk settings"] = "风控设置：空间默认与组合单独设置"
 	rpcGroupShort["trade risk total"] = "全部组合风控：本空间同一环境合计的当日总亏损"
 	rpcGroupShort["trade risk total settings"] = "全部组合风控设置：按环境分别保存的规则"
@@ -56,6 +56,8 @@ func init() {
 			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID")}},
 		rpcSpec{Path: []string{"trade", "instruments"}, Short: "列出交易账户可下单的标的", Service: tradeConsole, Method: "ListTradableInstruments",
 			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID")}},
+		rpcSpec{Path: []string{"trade", "quote"}, Short: "查看一个标的的最新报价（买一、卖一、最新价）", Service: tradeConsole, Method: "GetInstrumentQuote",
+			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID"), reqFlag("instrument-id", "instrument_id", "合约或标的")}},
 		rpcSpec{Path: []string{"trade", "action"}, Short: "查看一次操作的执行结果", Service: tradeConsole, Method: "GetOperatorAction",
 			Flags: []rpcFlag{reqFlag("action-id", "action_id", "操作 ID")}},
 		rpcSpec{Path: []string{"trade", "actions"}, Short: "列出组合的人工操作记录（人工单、撤单、清仓、减仓、下架清仓）", Service: tradeConsole, Method: "ListOperatorActions", Page: rpcPageSize,
@@ -82,13 +84,13 @@ func init() {
 				instantFlag("start-time", "start_time", "起点（RFC3339）", false), instantFlag("end-time", "end_time", "终点（RFC3339）", false),
 				intFlag("limit", "limit", "最多返回条数（默认 200，最多 1000）")}},
 		rpcSpec{Path: []string{"trade", "tag", "list"}, Short: "列出当前空间的组合标签及成员列表", Service: tradeConsole, Method: "ListPortfolioTags"},
-		rpcSpec{Path: []string{"trade", "risk", "status"}, Short: "查看各组合的风控读数、上限、是否限制开仓与清仓进度", Service: tradeConsole, Method: "ListRiskStatus",
+		rpcSpec{Path: []string{"trade", "risk", "status"}, Short: "查看各组合的当前风险、上限、是否限制开仓与清仓进度", Service: tradeConsole, Method: "ListRiskStatus",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "只看这个组合"), strFlag("environment", "environment", "按环境过滤（ACCOUNT_ENVIRONMENT_PAPER、ACCOUNT_ENVIRONMENT_TESTNET 或 ACCOUNT_ENVIRONMENT_PRODUCTION）")}},
 		rpcSpec{Path: []string{"trade", "risk", "events"}, Short: "列出风控触发记录（从新到旧）", Service: tradeConsole, Method: "ListRiskEvents", Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "只看这个组合"), boolFlag("active-only", "active_only", "只列未解除的记录")}},
 		rpcSpec{Path: []string{"trade", "risk", "settings", "show"}, Short: "查看风控设置：不给组合时是空间默认，给组合时还有单独设置与最终生效值", Service: tradeConsole, Method: "GetRiskSettings",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID")}},
-		rpcSpec{Path: []string{"trade", "risk", "total", "status"}, Short: "查看本空间全部组合（同一环境合计，空间计价币）的当日亏损读数、上限与未解除记录", Service: tradeConsole, Method: "ListTotalRiskStatus",
+		rpcSpec{Path: []string{"trade", "risk", "total", "status"}, Short: "查看本空间全部组合（同一环境合计，空间计价币）的当日亏损、上限与未解除记录", Service: tradeConsole, Method: "ListTotalRiskStatus",
 			Flags: []rpcFlag{strFlag("environment", "environment", "只看一个环境（"+totalRiskEnvironments+"；不给时三个都看）")}},
 		rpcSpec{Path: []string{"trade", "risk", "total", "events"}, Short: "列出本空间全部组合的风控触发记录（从新到旧）", Service: tradeConsole, Method: "ListTotalRiskEvents", Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("environment", "environment", "只看一个环境（"+totalRiskEnvironments+"）"), boolFlag("active-only", "active_only", "只列未解除的记录")}},

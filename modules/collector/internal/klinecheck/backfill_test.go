@@ -58,7 +58,7 @@ func (h *healingInvoker) Invoke(_ context.Context, _, _ string, event map[string
 		return marketfetch.InvocationResult{Result: map[string]any{"success": false, "message": "provider error"}}, nil
 	}
 	if h.sourceEmpty {
-		return marketfetch.InvocationResult{Result: map[string]any{"success": false, "message": "item failed: no closed bar"}}, nil
+		return marketfetch.InvocationResult{Result: map[string]any{"success": false, "data": map[string]any{"items": []any{map[string]any{"outcome": "provider_error", "error_type": "no_closed_bar"}}}}}, nil
 	}
 	if h.noWrite {
 		return marketfetch.InvocationResult{Result: map[string]any{"success": true}}, nil

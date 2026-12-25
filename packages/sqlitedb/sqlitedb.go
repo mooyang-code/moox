@@ -181,6 +181,34 @@ func applyPoolConfig(db *sql.DB, opts Options) {
 	}
 }
 
+// SQLite 约束错误：低 8 位是主错误码，其余是哪一类约束。
+const (
+	codeConstraint           = 19
+	codeConstraintForeignKey = 787
+	codeConstraintPrimaryKey = 1555
+	codeConstraintTrigger    = 1811
+	codeConstraintUnique     = 2067
+)
+
+// IsConstraint 判断 err 是不是违反了表约束（唯一、外键、CHECK、非空等），原样重试不会成功。
+func IsConstraint(err error) bool {
+	code, ok := ErrorCode(err)
+	return ok && code&0xff == codeConstraint
+}
+
+// IsUnique 判断 err 是不是撞上了唯一约束或主键。一张表有几个唯一约束、要分清是哪一个时，再看错误文字里的列名。
+func IsUnique(err error) bool {
+	code, ok := ErrorCode(err)
+	return ok && (code == codeConstraintUnique || code == codeConstraintPrimaryKey)
+}
+
+// IsForeignKey 判断 err 是不是违反了外键约束。ON DELETE RESTRICT 由 SQLite 内部触发器执行，报的是触发器约束的错误码，
+// 和触发器里的 RAISE 相同，只能再看错误文字区分。
+func IsForeignKey(err error) bool {
+	code, ok := ErrorCode(err)
+	return ok && (code == codeConstraintForeignKey || code == codeConstraintTrigger && strings.Contains(err.Error(), "FOREIGN KEY"))
+}
+
 // ErrorCode 提取底层 SQLite 驱动的扩展错误码（例如 2067 表示 UNIQUE 约束冲突）。
 func ErrorCode(err error) (int, bool) {
 	var sqliteErr *sqlitedriver.Error

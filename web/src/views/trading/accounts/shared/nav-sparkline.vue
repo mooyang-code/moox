@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-// 列表里的净值走势小图：只有一条线和终点，不画坐标轴；结束值不低于起点画绿色，否则红色（与收益配色一致）。
+// 列表里的净值走势小图：只有一条线和终点，不画坐标轴；结束值不低于起点用涨的颜色，否则用跌的颜色（跟市场走）。
 import { computed } from "vue";
 
 const props = withDefaults(defineProps<{ values?: readonly (string | number)[]; width?: number; height?: number }>(), {
@@ -36,7 +36,7 @@ const path = computed(() => points.value.map((v, i) => `${i ? "L" : "M"}${x(i).t
 const lastX = computed(() => x(points.value.length - 1));
 const lastY = computed(() => y(points.value[points.value.length - 1]));
 const color = computed(() =>
-  points.value[points.value.length - 1] >= points.value[0] ? "rgb(var(--green-6))" : "rgb(var(--red-6))"
+  points.value[points.value.length - 1] >= points.value[0] ? "rgb(var(--moox-up))" : "rgb(var(--moox-down))"
 );
 </script>
 

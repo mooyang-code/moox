@@ -179,7 +179,7 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 		if len(hints) > 0 {
 			suggestion = "；最接近的列名：" + strings.Join(hints, "；")
 		}
-		return Resolved{}, nil, fmt.Errorf("列 %s 不存在于 View %s（因子任务 %s）%s；可用列（该任务的全部列）：%s", strings.Join(missing, "、"), item.view.DatasetID, item.taskID, suggestion, strings.Join(all, "、"))
+		return Resolved{}, nil, preparingErrorf("列 %s 不存在于 View %s（因子任务 %s）%s；可用列（该任务的全部列）：%s", strings.Join(missing, "、"), item.view.DatasetID, item.taskID, suggestion, strings.Join(all, "、"))
 	}
 	members := make(map[string]VarMember)
 	memberViews := make([]map[string]VarMember, 0, len(views))
@@ -292,7 +292,7 @@ func resolveView(ctx context.Context, client upstream.Client, spaceID, taskID, b
 		return resolvedView{}, err
 	}
 	if view.DatasetID == "" || view.Frequency == "" {
-		return resolvedView{}, fmt.Errorf("View %s 没有数据集或频率", datasetID)
+		return resolvedView{}, preparingErrorf("View %s 没有数据集或频率", datasetID)
 	}
 	if view.Status != "" && view.Status != "active" {
 		return resolvedView{}, fmt.Errorf("View %s 的状态是 %s，只能绑定 active 的 View", datasetID, view.Status)

@@ -1,15 +1,13 @@
-import type { Replay, StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
+import type { Replay, StrategyInstance } from "@/api/strategy/types";
 import { tradingAccountDetailLink } from "@/router/links";
 import { toInstantMs } from "@/utils/time-zone";
-import { deriveTargetState, type TargetState } from "@/views/strategy/model";
+import type { TargetState } from "@/views/strategy/model";
 import { detailLink, type StrategyLink } from "@/views/strategy/links";
 
 // 首页与策略运行页共用的策略状态：实例的目标状态、要人处理的实例、进行中的回放。
 
 export interface AttentionInput {
   instances: StrategyInstance[];
-  /** 已读取的最新目标，按实例 ID；没有读取（停用或超出读取上限）的实例不在其中。 */
-  targets: Record<string, StrategyTargetSnapshot>;
   nowMs: number;
   /** 已暂停自动执行的组合账户 ID：绑定它们的实例目标不会执行。 */
   pausedAccounts?: Set<string>;
@@ -43,11 +41,13 @@ function definitionName(instance: StrategyInstance): string {
   return instance.strategy_name || instance.strategy_id;
 }
 
-/** 实例的目标状态：停用实例为 inactive；启用但没有读取到目标的为 unknown。 */
-export function stateOf(instance: StrategyInstance, targets: Record<string, StrategyTargetSnapshot>, nowMs: number): TargetState {
+/** 实例的目标状态，按实例自带的当前目标（最近一期 ok 的结果）判断：停用实例为 inactive，还没出过目标为 empty。 */
+export function stateOf(instance: StrategyInstance, nowMs: number): TargetState {
   if (!instance.enabled) return "inactive";
-  const snapshot = targets[instance.instance_id];
-  return snapshot ? deriveTargetState(instance, snapshot, nowMs) : "unknown";
+  const validUntil = toInstantMs(instance.target_valid_until);
+  if (validUntil === null) return "empty";
+  if (validUntil <= nowMs) return "expired";
+  return instance.target_count ? "valid" : "zero";
 }
 
 /** 排队或运行中的回放。 */
@@ -71,7 +71,7 @@ export function pendingItems(input: AttentionInput): PendingItem[] {
         text: "组合账户已暂停，目标不会执行，到组合账户恢复自动执行",
         target: tradingAccountDetailLink(instance.logical_account_id)
       });
-    } else if (instance.enabled && stateOf(instance, input.targets, input.nowMs) === "expired") {
+    } else if (instance.enabled && stateOf(instance, input.nowMs) === "expired") {
       items.push({ ...base, kind: "expired", text: "目标已过期，最近一期之后没有产出新结果" });
     }
   }

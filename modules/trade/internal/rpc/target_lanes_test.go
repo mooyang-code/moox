@@ -21,13 +21,14 @@ func TestTargetLanesRelayExecutorStatuses(t *testing.T) {
 		{InstrumentID: "E", State: targetapp.LaneMarketDeferred, Reason: "停牌"},
 		{InstrumentID: "F", State: targetapp.LaneBelowLot},
 		{InstrumentID: "G", State: targetapp.LaneBlocked, Reason: "没有启用的成员支持该标的"},
+		{InstrumentID: "H", State: targetapp.LaneResting},
 	}
 	var asked store.LogicalAccountTargetRecord
 	h := &ExecutionServer{Lanes: func(_ context.Context, record store.LogicalAccountTargetRecord) ([]targetapp.LaneStatus, error) {
 		asked = record
 		return statuses, nil
 	}}
-	record := store.LogicalAccountTargetRecord{TargetID: "target-1", LogicalAccountID: "logical-1", Status: targetapp.StatusConverging}
+	record := store.LogicalAccountTargetRecord{TargetID: "target-1", LogicalAccountID: "logical-1", Status: targetapp.StatusConverged}
 
 	lanes := h.targetLanes(context.Background(), record, nil)
 
@@ -41,6 +42,7 @@ func TestTargetLanesRelayExecutorStatuses(t *testing.T) {
 		tradepb.TargetLaneState_TARGET_LANE_STATE_MARKET_DEFERRED,
 		tradepb.TargetLaneState_TARGET_LANE_STATE_BELOW_LOT,
 		tradepb.TargetLaneState_TARGET_LANE_STATE_BLOCKED,
+		tradepb.TargetLaneState_TARGET_LANE_STATE_RESTING,
 	}
 	for index, lane := range lanes {
 		require.Equal(t, statuses[index].InstrumentID, lane.GetInstrumentId())
@@ -49,7 +51,7 @@ func TestTargetLanesRelayExecutorStatuses(t *testing.T) {
 	}
 }
 
-// 没有目标、目标已收敛、目标没读出来时不问执行器；执行器报错时不给 lanes，页面按未知显示。
+// 没有目标、目标没读出来时不问执行器；已收敛的也问（可能还有挂单没成交）；执行器报错时不给 lanes，页面按未知显示。
 func TestTargetLanesSkippedOrUnavailable(t *testing.T) {
 	calls := 0
 	h := &ExecutionServer{Lanes: func(context.Context, store.LogicalAccountTargetRecord) ([]targetapp.LaneStatus, error) {
@@ -57,10 +59,8 @@ func TestTargetLanesSkippedOrUnavailable(t *testing.T) {
 		return nil, errors.New("成员读不出来")
 	}}
 	active := store.LogicalAccountTargetRecord{TargetID: "target-1", Status: targetapp.StatusConverging}
-	converged := store.LogicalAccountTargetRecord{TargetID: "target-1", Status: targetapp.StatusConverged}
 
 	require.Nil(t, h.targetLanes(context.Background(), store.LogicalAccountTargetRecord{}, nil))
-	require.Nil(t, h.targetLanes(context.Background(), converged, nil))
 	require.Nil(t, h.targetLanes(context.Background(), active, errors.New("读目标失败")))
 	require.Zero(t, calls)
 	require.Nil(t, h.targetLanes(context.Background(), active, nil))

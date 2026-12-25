@@ -3,9 +3,12 @@ package checks
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mooyang-code/moox/modules/monitor/internal/alerttext"
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/notifier"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
@@ -60,7 +63,7 @@ type pending struct {
 }
 
 // Apply 推进一轮：有事实的检查按 Step 推进；本域里既没有事实、也没有冻结的旧行删除，删除时在告警的写一条恢复事件。
-// 所有行的更新、删除和事件在一个事务里写入，提交后再逐条推送。只有写库失败才返回错误：推送失败已记成 send_failed 事件
+// 所有行的更新、删除和事件在一个事务里写入，提交后按事件种类合并推送。只有写库失败才返回错误：推送失败已记成 send_failed 事件
 // 并改回检查行（下一轮重发），只写日志，不能让一次渠道故障把整轮评估判成失败（那会让 Monitor 判自己评估停滞、主机采样被重复计数）。
 func (a *Applier) Apply(ctx context.Context, round Round) error {
 	rows, err := a.Load(ctx, round.Domain)
@@ -120,24 +123,33 @@ func (a *Applier) Apply(ctx context.Context, round Round) error {
 	return nil
 }
 
-// send 逐条推送。triggered、reminder 全部渠道失败：记 send_failed、把 c_notified_at 置空（下一轮按提醒重发）；
+// batchLineLimit 是合并推送里最多逐条列出的告警数。
+const batchLineLimit = 20
+
+// send 把这一轮的事件按种类（触发、提醒、恢复）各合成一条消息推送：一台主机或网关停掉时几十项检查同时告警，逐条推会超过群机器人每分钟 20 条的限额。
+// triggered、reminder 全部渠道失败：记 send_failed、把 c_notified_at 置空（下一轮按提醒重发）；
 // resolved 全部失败：记 send_failed、改回告警中并清零成功计数（下一次达到恢复阈值时重发）。部分渠道送达只记 send_failed，不重试。
-// 因删除而写的恢复推送失败只记 send_failed。失败都写日志。
+// 因删除而写的恢复推送失败只记 send_failed。失败都写日志。合并推送的成败对这条消息里的每一项都一样。
 func (a *Applier) send(ctx context.Context, sends []pending) {
 	if a.Sender == nil || len(sends) == 0 {
 		return
 	}
-	for _, item := range sends {
-		sender, err := a.Sender(ctx)
-		if err == nil && sender == nil {
+	for _, eventType := range []string{domain.AlertEventTriggered, domain.AlertEventReminder, domain.AlertEventResolved} {
+		var batch []pending
+		for _, item := range sends {
+			if item.event.EventType == eventType {
+				batch = append(batch, item)
+			}
+		}
+		if len(batch) == 0 {
 			continue
 		}
+		sender, err := a.Sender(ctx)
+		if err == nil && sender == nil {
+			return
+		}
 		if err == nil {
-			err = sender.Send(ctx, notification.Message{
-				Key: item.event.SpaceID + "/" + item.event.CheckID, Severity: notificationSeverity(item.event.EventType, item.event.Severity),
-				Title: item.event.Title, Body: item.event.Message, Resolved: item.event.EventType == domain.AlertEventResolved,
-			})
-			if err != nil {
+			if err = sender.Send(ctx, batchMessage(eventType, batch, a.now())); err != nil {
 				err = fmt.Errorf("send alert notification: %w", err)
 			}
 		}
@@ -146,24 +158,92 @@ func (a *Applier) send(ctx context.Context, sends []pending) {
 		}
 		partial := notifier.IsPartial(err)
 		// 部分渠道已送达时不按未送达重试，免得已收到的群重复收到。
-		if fixErr := a.recordSendFailure(ctx, item, err, !partial); fixErr != nil {
-			log.ErrorContextf(ctx, "monitor alert send failure not recorded check=%s: %v", item.event.CheckID, fixErr)
+		if fixErr := a.recordSendFailure(ctx, batch, err, !partial); fixErr != nil {
+			log.ErrorContextf(ctx, "monitor alert send failure not recorded type=%s count=%d: %v", eventType, len(batch), fixErr)
 		}
-		log.WarnContextf(ctx, "monitor alert notification failed check=%s partial=%t: %v", item.event.CheckID, partial, err)
+		log.WarnContextf(ctx, "monitor alert notification failed type=%s count=%d first=%s partial=%t: %v", eventType, len(batch), batch[0].event.CheckID, partial, err)
 	}
 }
 
-func (a *Applier) recordSendFailure(ctx context.Context, item pending, sendErr error, retry bool) error {
+// batchMessage 是一批同种类事件的推送：只有一项时就是这一项自己的消息，多项时每项一行、严重的在前。
+func batchMessage(eventType string, batch []pending, at time.Time) notification.Message {
+	resolved := eventType == domain.AlertEventResolved
+	if len(batch) == 1 {
+		event := batch[0].event
+		return notification.Message{
+			Key: event.SpaceID + "/" + event.CheckID, Severity: notificationSeverity(eventType, event.Severity),
+			Title: event.Title, Body: event.Message, Resolved: resolved,
+		}
+	}
+	items := slices.Clone(batch)
+	slices.SortStableFunc(items, func(a, b pending) int {
+		return severityOrder(a.event.Severity) - severityOrder(b.event.Severity)
+	})
+	title, state := "项新告警", "新告警"
+	switch eventType {
+	case domain.AlertEventReminder:
+		title, state = "项告警仍未恢复", "仍未恢复"
+	case domain.AlertEventResolved:
+		title, state = "项告警已恢复", "已恢复"
+	}
+	lines := []string{"状态：" + state}
+	for i, item := range items {
+		if i == batchLineLimit {
+			lines = append(lines, fmt.Sprintf("……另有 %d 项，到“监控告警”页查看", len(items)-i))
+			break
+		}
+		lines = append(lines, "· "+batchLine(eventType, item))
+	}
+	lines = append(lines, "时间："+alerttext.Time(at)+"（北京时间）")
+	return notification.Message{
+		Key: "monitor-batch/" + eventType, Severity: notificationSeverity(eventType, items[0].event.Severity),
+		Title: fmt.Sprintf("%d %s", len(items), title), Body: strings.Join(lines, "\n"), Resolved: resolved,
+	}
+}
+
+func severityOrder(severity string) int {
+	if severity == domain.SeverityWarning {
+		return 1
+	}
+	return 0
+}
+
+// batchLine 是合并推送里的一行：名称、原因；提醒和恢复带上持续了多久。原因太长时截短；整条超过企业微信的字节上限时由发送器再截一次。
+func batchLine(eventType string, item pending) string {
+	const reasonRunes = 80
+	line := item.event.Title
+	if item.event.Severity == domain.SeverityWarning && eventType != domain.AlertEventResolved {
+		line += "（警告）"
+	}
+	reason := alerttext.Reason(strings.TrimSpace(item.row.FailureReason))
+	if eventType != domain.AlertEventResolved && reason != "" {
+		if runes := []rune(reason); len(runes) > reasonRunes {
+			reason = string(runes[:reasonRunes]) + "…"
+		}
+		line += "：" + reason
+	}
+	if since := alertDuration(item.row, domain.FromUnixMilli(item.event.CreatedAt)); since != "" && eventType != domain.AlertEventTriggered {
+		line += "（持续了 " + since + "）"
+	}
+	return line
+}
+
+// recordSendFailure 给这一批的每一项记 send_failed；retry 为真时改回检查行，让下一轮重发。
+func (a *Applier) recordSendFailure(ctx context.Context, batch []pending, sendErr error, retry bool) error {
 	fixCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fixTimeout)
 	defer cancel()
 	now := a.now()
-	failed := domain.AlertEvent{
-		EventID: uuid.NewString(), SpaceID: item.row.SpaceID, CheckID: item.row.CheckID, Title: item.row.Name, Severity: item.row.Severity,
-		EventType: domain.AlertEventSendFailed, Message: "通知发送失败：" + sendErr.Error(),
-		Payload: payload(domain.AlertEventSendFailed, item.row.FailureReason, ""), CreatedAt: domain.ToUnixMilli(now),
-	}
 	var upserts []domain.Check
-	if retry && !item.removed {
+	failed := make([]domain.AlertEvent, 0, len(batch))
+	for _, item := range batch {
+		failed = append(failed, domain.AlertEvent{
+			EventID: uuid.NewString(), SpaceID: item.row.SpaceID, CheckID: item.row.CheckID, Title: item.row.Name, Severity: item.row.Severity,
+			EventType: domain.AlertEventSendFailed, Message: "通知发送失败：" + sendErr.Error(),
+			Payload: payload(domain.AlertEventSendFailed, item.row.FailureReason, ""), CreatedAt: domain.ToUnixMilli(now),
+		})
+		if !retry || item.removed {
+			continue
+		}
 		row := item.row
 		row.NotifiedAt = nil
 		if item.event.EventType == domain.AlertEventResolved {
@@ -171,5 +251,5 @@ func (a *Applier) recordSendFailure(ctx context.Context, item pending, sendErr e
 		}
 		upserts = append(upserts, row)
 	}
-	return a.Checks.SaveRound(fixCtx, upserts, nil, []domain.AlertEvent{failed})
+	return a.Checks.SaveRound(fixCtx, upserts, nil, failed)
 }

@@ -24,10 +24,10 @@ import (
 
 const (
 	lifecycleRefreshEvery = 30 * time.Second
-	// lifecycleStartupRefreshEvery、lifecycleStartupWindow：启动后模块自检还没通过时每秒检查一次（最多这么久），
-	// 出站 EventBus 一连上就放行，不用等满一个常规检查周期；通过后或超过窗口回到常规周期。
-	lifecycleStartupRefreshEvery = time.Second
-	lifecycleStartupWindow       = time.Minute
+	// lifecycleFastRefreshEvery、lifecycleFastWindow：模块自检没通过时每秒检查一次（一轮最多这么久），
+	// 出站 EventBus 一连上就放行，不用等满一个常规检查周期。
+	lifecycleFastRefreshEvery = time.Second
+	lifecycleFastWindow       = time.Minute
 )
 
 // moduleCheck 是策略模块自身的就绪检查：数据库 Ping、出站 EventBus 已连、就绪事件消费者已连。周期刷新一个结果，
@@ -86,13 +86,14 @@ func (m *moduleCheck) Reason() string {
 	return m.reason
 }
 
-// runModuleCheck 启动后先快速检查（见 refreshUntilReady），之后按常规周期刷新，直到 ctx 结束。每次检查是一轮，各有一个链路号。
+// runModuleCheck 按常规周期检查，直到 ctx 结束；没通过时（启动中，或 EventBus 中途断开）改为快速检查（见 refreshUntilReady）。
+// 每次检查是一轮，各有一个链路号。
 func runModuleCheck(ctx context.Context, check *moduleCheck) {
 	check.Refresh(tracecontext.Start(ctx, ""))
-	refreshUntilReady(ctx, check, lifecycleStartupRefreshEvery, lifecycleStartupWindow)
 	ticker := time.NewTicker(lifecycleRefreshEvery)
 	defer ticker.Stop()
 	for {
+		refreshUntilReady(ctx, check, lifecycleFastRefreshEvery, lifecycleFastWindow)
 		select {
 		case <-ctx.Done():
 			return

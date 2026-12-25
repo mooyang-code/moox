@@ -105,10 +105,34 @@ func TestTagDue(t *testing.T) {
 		{"default cron when unset", &pb.Tag{UpdatedAt: ms("2026-09-01 00:00:00")}, run("2026-09-25 09:00:00"), true},
 	}
 	for _, c := range cases {
-		got, err := tagDue(c.tag, c.run, now)
+		got, err := tagDue(c.tag, c.run, now, tagRetryMin)
 		if err != nil || got != c.want {
 			t.Errorf("%s: due = %v, err = %v", c.name, got, err)
 		}
+	}
+}
+
+// 日频标签失败后不等下一次 cron：第一次隔 10 分钟再试，之后 20、30 分钟；成功后回到 cron。
+func TestTagRetriesAfterFailure(t *testing.T) {
+	friday := time.Date(2026, 12, 18, 13, 0, 0, 0, time.UTC) // 纽约周五 08:00
+	tag := &pb.Tag{Attributes: map[string]string{"sync.cron": "0 8 * * 1-5", "sync.timezone": "America/New_York"}}
+	failed := &domain.TagSyncRun{LastRunAt: friday, LastStatus: domain.TagSyncFailed}
+	runner := &TagRunner{}
+	for attempt, delay := range []time.Duration{10 * time.Minute, 20 * time.Minute, 30 * time.Minute, 30 * time.Minute} {
+		runner.noteResult("k", errors.New("断开"))
+		if got := runner.retryDelay("k"); got != delay {
+			t.Fatalf("第 %d 次失败后隔 %s 再试，期望 %s", attempt+1, got, delay)
+		}
+		for wait, want := range map[time.Duration]bool{delay - time.Minute: false, delay: true} {
+			if due, err := tagDue(tag, failed, friday.Add(wait), runner.retryDelay("k")); err != nil || due != want {
+				t.Fatalf("失败后 %s：到期=%t，期望 %t（%v）", wait, due, want, err)
+			}
+		}
+	}
+	runner.noteResult("k", nil)
+	succeeded := &domain.TagSyncRun{LastRunAt: friday, LastStatus: domain.TagSyncSuccess}
+	if due, err := tagDue(tag, succeeded, friday.Add(48*time.Hour), runner.retryDelay("k")); err != nil || due {
+		t.Fatalf("成功后应等到周一：到期=%t %v", due, err)
 	}
 }
 

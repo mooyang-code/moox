@@ -1,11 +1,11 @@
-// Package margin 是风控的保证金率部分：按账户快照算保证金率读数，执行按比例减仓、归集，并把减仓结果写回暂停状态。
+// Package margin 是风控的保证金率部分：按账户快照算保证金率，执行按比例减仓、归集，并把减仓结果写回暂停状态。
 // 阈值、动作和触发记录由上层的风控服务决定。
 //
 // 口径（币安、OKX 生产环境、已启用且就绪的实盘永续账户）：
 //   - 币安普通账户（BINANCE_STANDARD，规则 margin_ratio）：交易所总权益 ÷ 合约持仓名义，不高于阈值（默认 0.5）时触发。总权益取账户快照的
 //     ExchangeEquity：现货快照不填这个字段，多市场合并时相加，所以普通账户上它就是合约接口的 totalMarginBalance（钱包余额 + 未实现盈亏 +
 //     多资产模式下的抵押，正是币安决定强平的口径，保证金币手工划到合约钱包的部分也算在内）。持仓名义 = Σ 持仓数量绝对值 × 标记价
-//     （没有标记价用开仓均价）。计划 4.6 的“策略权益不用交易所总权益”指的是换算目标的权益，不是这里的风控读数。
+//     （没有标记价用开仓均价）。计划 4.6 的“策略权益不用交易所总权益”指的是换算目标的权益，不是这里的当前风险。
 //   - 币安统一账户（BINANCE_PORTFOLIO_MARGIN）与 OKX 统一账户（OKX_UNIFIED，规则 unified_mmr）：
 //     uniMMR / mgnRatio 低于阈值（默认 1.5）时触发；交易所给了 uniMMR（币安 papi account 的 uniMMR 或 OKX 的 mgnRatio，
 //     写在快照的 UniMMR）就直接用它比阈值，只有它为空才退回折算后有效保证金权益（ExchangeEquity）÷ 维持保证金（MaintenanceMargin）：
@@ -29,10 +29,10 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 )
 
-// Reading 是一个执行账户这一轮的保证金率读数。
+// Reading 是一个执行账户这一轮的保证金率。
 type Reading struct {
 	AccountName string
-	// Rule 是读数适用的规则：普通账户是 margin_ratio，统一账户是 unified_mmr。
+	// Rule 是数值适用的规则：普通账户是 margin_ratio，统一账户是 unified_mmr。
 	Rule  risksettings.Rule
 	Value shared.Decimal
 	// PointTime 是账户快照的时刻（Unix 毫秒）。
@@ -43,7 +43,7 @@ type Reading struct {
 	Computed   shared.Decimal
 }
 
-// Breached 报告读数是否触发：普通账户不高于阈值就触发，统一账户低于阈值才触发。
+// Breached 报告数值是否触发：普通账户不高于阈值就触发，统一账户低于阈值才触发。
 func (r Reading) Breached(threshold shared.Decimal) bool {
 	if r.Rule == risksettings.RuleUnifiedMMR {
 		return r.Value.Cmp(threshold) < 0
@@ -74,7 +74,7 @@ func UnsupportedNote(account store.TradingAccountRecord) string {
 	return ""
 }
 
-// Read 算出一个账户的保证金率读数；数据不全（分母为零、没有持仓、有效保证金权益没填）时 ok 为假，不触发。
+// Read 算出一个账户的保证金率；数据不全（分母为零、没有持仓、有效保证金权益没填）时 ok 为假，不触发。
 func Read(account store.TradingAccountRecord, positions []store.PositionRecord) (Reading, bool) {
 	reading := Reading{AccountName: account.Name, PointTime: account.LastSyncAt, Rule: risksettings.RuleMarginRatio}
 	equity := parseOrZero(account.Snapshot.ExchangeEquity)

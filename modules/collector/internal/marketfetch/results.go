@@ -102,7 +102,7 @@ func buildCompletion(req Request, results []domain.ItemResult, completed time.Ti
 	default:
 		payload.Status = "failed"
 	}
-	payload.ErrorSummary = truncateString(firstError, 256)
+	payload.ErrorSummary = domain.TruncateText(firstError, 256)
 	return payload
 }
 
@@ -149,9 +149,14 @@ func classifyError(err error) domain.ItemOutcome {
 	return domain.ItemOutcomeInvalid
 }
 
+// errorType 是条目失败的类别。行情源明确没有已收盘 K 线单独记一类（marketdata.ErrorKindNoClosedBar），
+// 补采据此判定“行情源确认没有”；其余与 outcome 相同。
 func errorType(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, marketdata.ErrNoClosedBar) {
+		return string(marketdata.ErrorKindNoClosedBar)
 	}
 	return string(classifyError(err))
 }
@@ -164,15 +169,7 @@ func truncateError(err error) string {
 	if err == nil {
 		return ""
 	}
-	return truncateString(err.Error(), 256)
-}
-
-func truncateString(value string, limit int) string {
-	value = strings.TrimSpace(value)
-	if len(value) <= limit {
-		return value
-	}
-	return value[:limit]
+	return domain.TruncateText(err.Error(), 256)
 }
 
 // InvocationResult 是同步调用一次执行端（云函数或本地执行端）的结果。

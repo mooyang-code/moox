@@ -3,6 +3,7 @@ package order
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -186,7 +187,7 @@ func TestSubmitAccountErrorOnlyAfterPersistedOutcome(t *testing.T) {
 
 func TestAccountExecutionErrorPreservesInfrastructure(t *testing.T) {
 	cause := errors.New("sqlite failed")
-	for _, err := range []error{execution.InfrastructureError{Err: cause}, &execution.InfrastructureError{Err: cause}} {
+	for _, err := range []error{execution.InfrastructureError{Err: cause}, fmt.Errorf("wrapped: %w", execution.InfrastructureError{Err: cause})} {
 		got := accountExecutionError("account-1", "snapshot", err)
 		var accountErr *AccountExecutionError
 		require.False(t, errors.As(got, &accountErr))

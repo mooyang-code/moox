@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func withTimeout(timeout time.Duration) weComOption {
@@ -91,7 +92,7 @@ func TestWeComSenderRejectsBusinessError(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = sender.Send(context.Background(), validMessage())
-	if err == nil || !strings.Contains(err.Error(), "errcode 93000") {
+	if err == nil || !strings.Contains(err.Error(), "errcode 93000: invalid webhook") {
 		t.Fatalf("Send() error = %v", err)
 	}
 }
@@ -219,4 +220,25 @@ func labels(count int) map[string]string {
 		out[strings.Repeat("k", i+1)] = "value"
 	}
 	return out
+}
+
+// 企业微信按字节限长：合并推送里全是汉字时按字符算没超、按字节算超了，要截短正文而不是整条被拒。
+func TestWeComContentFitsByteLimit(t *testing.T) {
+	message := Message{
+		Key: "monitor-batch/reminder", Severity: SeverityCritical, Title: "21 项告警仍未恢复",
+		Body: "状态：仍未恢复\n" + strings.Repeat("· 存储机上的组件停止上报：超过三分钟没有心跳\n", 60),
+	}
+	content := fitWeComContent(message)
+	if len(content) > maxWeComContentBytes || !utf8.ValidString(content) {
+		t.Fatalf("正文 %d 字节，超过上限或截断了半个汉字", len(content))
+	}
+	for _, want := range []string{"21 项告警仍未恢复", "仍未恢复</font>", "正文太长", "monitor-batch/reminder"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("截短后缺少 %q：%s", want, content)
+		}
+	}
+	message.Body = "状态：新告警"
+	if got := fitWeComContent(message); got != renderMarkdown(message) {
+		t.Fatalf("没超长的正文不应改动：%s", got)
+	}
 }

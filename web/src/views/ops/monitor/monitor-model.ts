@@ -20,6 +20,7 @@ import {
 } from "./health-display";
 import { fullTime, marketTime, relativeTime, toInstantMs } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
+import { shortBarKey } from "@/utils/bar-time";
 import { formatBytes } from "@/utils/bytes";
 
 /** 触发时间相差不超过 60 秒的告警多半是同一个原因（服务重启、网络抖动），合并成一组展示。 */
@@ -90,9 +91,10 @@ function datasetFacts(dataset: HealthDataset | undefined, nowMs: number): Fact[]
   if (!dataset) return [];
   const facts: Fact[] = [];
   const zone = dataset.timezone;
-  if (dataset.output_watermark_at) facts.push({ label: "最新K线", value: marketTime(dataset.output_watermark_at, zone, nowMs) });
+  if (dataset.output_watermark_at)
+    facts.push({ label: "最新K线", value: shortBarKey(dataset.output_watermark_at, dataset.frequency, zone, nowMs) });
   if (Number(dataset.waiting_bars) > 0 && dataset.expected_bar_at) {
-    facts.push({ label: "预期K线", value: marketTime(dataset.expected_bar_at, zone, nowMs) });
+    facts.push({ label: "预期K线", value: shortBarKey(dataset.expected_bar_at, dataset.frequency, zone, nowMs) });
   }
   const delay = barDelay(dataset, nowMs);
   if (delay.text !== "—") facts.push({ label: "到达", value: delay.text });
@@ -184,7 +186,7 @@ export interface ExpectedBar {
 /** 预期 K 线：此刻按交易日历应已收线的最新一根；最新 K 线就是它即已到。 */
 export function expectedBar(item: HealthDataset, delay: BarDelay, nowMs: number): ExpectedBar {
   if (!item.expected_bar_at) return { text: "—", tone: "idle", title: "" };
-  const text = marketTime(item.expected_bar_at, item.timezone, nowMs);
+  const text = shortBarKey(item.expected_bar_at, item.frequency, item.timezone, nowMs);
   const closeMs = toInstantMs(item.expected_bar_close_at);
   const limit = toSeconds(item.lateness_limit_seconds) || 0;
   const closing = closeMs === null ? "" : ` ${marketTime(closeMs, item.timezone, nowMs, { seconds: true })} 收线`;
@@ -642,7 +644,7 @@ function datasetRow(item: HealthDataset, nowMs: number): DatasetRow {
     producer: PRODUCER_LABELS[item.producer || ""] || item.producer || "",
     spaceId: item.space_id || "",
     freq: item.frequency || "",
-    latest: marketTime(item.output_watermark_at, item.timezone, nowMs),
+    latest: shortBarKey(item.output_watermark_at, item.frequency, item.timezone, nowMs),
     expected: expected.text,
     expectedTone: expected.tone,
     expectedTitle: expected.title,

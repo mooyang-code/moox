@@ -51,8 +51,8 @@ var (
 )
 
 type Store struct {
-	// db 是这个 Store 的连接：Open 返回的 Store 是唯一的读写连接，交易执行的读写都走它；
-	// 只读视图（见 ReadOnly）是同一个库文件上的只读连接池。
+	// db 是这个 Store 的连接：Open 返回的 Store 是唯一的读写连接；只读视图（见 ReadOnly）是同一个库文件上的只读连接池。
+	// 交易执行的写入和写前判断走读写连接，几个常用查询（见 reader、readTransaction）走只读连接。
 	db *gorm.DB
 	// readOnly 是只读视图；内存库没有单独的只读连接，为空，ReadOnly 返回自己。
 	readOnly              *Store
@@ -74,7 +74,7 @@ type Store struct {
 
 // ReadOnly 返回只读视图：同一个库文件上的只读连接池，管理台的查询接口经它读库。WAL 模式下读不挡写，
 // 管理台的查询不再和交易执行的写入排同一个读写连接。只读视图看得到所有已提交的数据，看不到还没提交的事务，
-// 所以交易执行路径和写接口的读取仍走读写连接。经只读视图写库会被 SQLite 拒绝；它的账户锁、组合锁和读写连接
+// 所以写事务里的判断和写接口的读取仍走读写连接。经只读视图写库会被 SQLite 拒绝；它的账户锁、组合锁和读写连接
 // 不是同一套，不能经它加锁。内存库没有单独的只读连接，返回自己。
 func (s *Store) ReadOnly() *Store {
 	if s.readOnly == nil {
@@ -211,6 +211,21 @@ func (s *Store) Transaction(ctx context.Context, fn func(*Tx) error) error {
 	return err
 }
 
+// readTransaction 在只读连接上跑一组要彼此一致的查询，不占写连接。只读视图看得到所有已提交的数据；
+// 在写事务里要读未提交的数据，用 Tx 上的同名方法。
+func (s *Store) readTransaction(ctx context.Context, fn func(*Tx) error) error {
+	reader := s.ReadOnly()
+	return reader.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+		return fn(&Tx{db: db, store: reader})
+	})
+}
+
+// reader 是只读连接上不带事务的查询入口，给只有一条查询或主要读缓存的函数用。
+func (s *Store) reader(ctx context.Context) *Tx {
+	reader := s.ReadOnly()
+	return &Tx{db: reader.db.WithContext(ctx), store: reader}
+}
+
 func (s *Store) DBForTest() *gorm.DB {
 	return s.db
 }
@@ -219,8 +234,8 @@ func writeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-		return fmt.Errorf("%w: %v", ErrConflict, err)
+	if sqlitedb.IsUnique(err) {
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	return err
 }

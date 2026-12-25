@@ -222,7 +222,7 @@ func (h *Handler) sourceArrival(ctx context.Context, loader Loader, instance sto
 	if err := h.process(ctx, loader, instance, &eventpb.EventMessage{EventId: main.EventID, SpaceId: instance.SpaceID}, event); err != nil {
 		return err
 	}
-	h.forget(main.EventID)
+	h.forgetInstance(main.EventID, instance.InstanceID)
 	return nil
 }
 
@@ -315,7 +315,7 @@ func (h *Handler) processPending(ctx context.Context, loader Loader, instance st
 			return err
 		}
 		// 补处理用的是这一期已存事件的 ID，不会经过 Handle 的收尾：成功后在这里清掉它的尝试计数，内存里不留条目。
-		h.forget(record.EventID)
+		h.forgetInstance(record.EventID, instance.InstanceID)
 	}
 	return nil
 }

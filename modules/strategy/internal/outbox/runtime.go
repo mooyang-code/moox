@@ -41,6 +41,8 @@ type Runtime struct {
 	started      bool
 	closed       bool
 	validated    bool
+	// wake 有新的待投递结果时唤醒循环，不必等满 RelayInterval；容量 1，投递期间到的唤醒不会丢。
+	wake chan struct{}
 }
 
 func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
@@ -50,7 +52,15 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	if cfg.RelayInterval <= 0 || cfg.ReconnectInterval <= 0 || cfg.BatchSize <= 0 {
 		return nil, errors.New("策略 EventBus 运行时的间隔与批量必须大于 0")
 	}
-	return &Runtime{cfg: cfg, done: make(chan struct{})}, nil
+	return &Runtime{cfg: cfg, done: make(chan struct{}), wake: make(chan struct{}, 1)}, nil
+}
+
+// Wake 让投递循环立即跑一轮；结果提交后调用。
+func (r *Runtime) Wake() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (r *Runtime) Start(parent context.Context) error {
@@ -133,7 +143,7 @@ func (r *Runtime) run(ctx context.Context) {
 		}
 		r.failingSince.Store(0)
 		r.recovered(roundCtx)
-		if !waitFor(ctx, r.cfg.RelayInterval) {
+		if !r.waitNext(ctx) {
 			return
 		}
 	}
@@ -254,6 +264,19 @@ func (r *Runtime) setValidated(validated bool) {
 	r.mu.Lock()
 	r.validated = validated
 	r.mu.Unlock()
+}
+
+// waitNext 等到有新结果或满一个轮询间隔；ctx 结束时返回 false。
+func (r *Runtime) waitNext(ctx context.Context) bool {
+	timer := time.NewTimer(r.cfg.RelayInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-r.wake:
+	case <-timer.C:
+	}
+	return true
 }
 
 func waitFor(ctx context.Context, duration time.Duration) bool {

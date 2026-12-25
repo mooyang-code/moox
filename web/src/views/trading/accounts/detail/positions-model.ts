@@ -56,7 +56,7 @@ export interface CoinRow {
   entrySwap: number;
   /** 未实现盈亏：永续持仓的加上现货持币的；都取不到为 null */
   unrealizedPnl: number | null;
-  /** 后端说这个市场的差额执行器还会下单（目标已收敛时都为假）；任一为真时整行算未到位，偏差各格按它着色 */
+  /** 后端说这个市场的差额执行器还会下单，或已挂单等成交；任一为真时整行算未到位，偏差各格按它着色 */
   offSpot: boolean;
   offSwap: boolean;
   /** unknown：后端没给出结论（要用的报价不在缓存里、接口出错，或没给这个标的的 lane） */
@@ -70,12 +70,14 @@ export interface BuildCoinRowsInput {
   blocked: readonly BlockedTarget[];
   swapPositions: readonly Position[];
   spotHoldings: readonly Position[];
-  /** 目标整体已到位：差额只是下不了单的零头，全部算到位 */
+  /** 目标已收敛：除了还有挂单没成交的，差额只是下不了单的零头，都算到位 */
   converged: boolean;
-  /** 后端按标的给的结论（执行器还会不会下单、不下单的原因）；页面只显示，不自己算。目标已收敛或后端算不出时为空 */
+  /** 后端按标的给的结论（执行器还会不会下单、不下单的原因）；页面只显示，不自己算。目标已收敛又没有挂单、或后端算不出时为空 */
   lanes: readonly TargetLane[];
   /** 有没有策略目标；自主下单的组合没有目标，持仓都不算“不在目标内” */
   hasTarget: boolean;
+  /** 目标没有读到过：到没到位都写未知，不能当成没有目标 */
+  targetUnread?: boolean;
 }
 
 type LaneVerdict = "ok" | "off" | "unknown";
@@ -87,7 +89,8 @@ type LaneVerdict = "ok" | "off" | "unknown";
 function marketVerdict(lane: TargetLane | undefined, target: TargetCell | undefined): LaneVerdict {
   if (!lane) return target ? "unknown" : "ok";
   const state = lane.state ?? TargetLaneState.UNKNOWN;
-  if (state === TargetLaneState.WILL_ORDER || state === TargetLaneState.BLOCKED) return "off";
+  if (state === TargetLaneState.WILL_ORDER || state === TargetLaneState.BLOCKED || state === TargetLaneState.RESTING)
+    return "off";
   return state === TargetLaneState.UNKNOWN ? "unknown" : "ok";
 }
 
@@ -102,6 +105,8 @@ function settledText(lane: TargetLane | undefined, deferredReason: string): stri
       return deferredReason ? "" : lane.reason || "暂不可交易";
     case TargetLaneState.BLOCKED:
       return lane.reason || "";
+    case TargetLaneState.RESTING:
+      return "已挂单，等成交";
     default:
       return "";
   }
@@ -237,14 +242,17 @@ export function buildCoinRows(input: BuildCoinRowsInput): CoinRow[] {
     );
     // 没有任何目标的行不按市场判断：策略组合里标为不在目标内，自主下单的组合没有目标
     let unknown = false;
-    if (!input.converged && hasAnyTarget) {
-      const laneSpot = lanes.get(`${row.coin}|spot`);
-      const laneSwap = lanes.get(`${row.coin}|swap`);
+    const resting = (lane?: TargetLane) => (lane?.state === TargetLaneState.RESTING ? lane : undefined);
+    let laneSpot = lanes.get(`${row.coin}|spot`);
+    let laneSwap = lanes.get(`${row.coin}|swap`);
+    // 目标已收敛时只看还有挂单没成交的
+    if (input.converged) [laneSpot, laneSwap] = [resting(laneSpot), resting(laneSwap)];
+    if (hasAnyTarget && (!input.converged || laneSpot || laneSwap)) {
       const spot = marketVerdict(laneSpot, row.targetSpot);
       const swap = marketVerdict(laneSwap, row.targetSwap);
       row.offSpot = spot === "off";
       row.offSwap = swap === "off";
-      unknown = spot === "unknown" || swap === "unknown";
+      unknown = !input.converged && (spot === "unknown" || swap === "unknown");
       row.settledReason = [settledText(laneSpot, row.deferredReason), settledText(laneSwap, row.deferredReason)]
         .filter(Boolean)
         .join("；");
@@ -252,7 +260,7 @@ export function buildCoinRows(input: BuildCoinRowsInput): CoinRow[] {
     if (row.blockedReason) row.state = "blocked";
     else if (!hasAnyTarget && input.hasTarget) row.state = "extra";
     else if (row.offSpot || row.offSwap) row.state = "off";
-    else if (unknown) row.state = "unknown";
+    else if (unknown || input.targetUnread) row.state = "unknown";
     else row.state = "ok";
     result.push(row);
   }

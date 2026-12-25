@@ -13,10 +13,11 @@ import type { StrategyLink } from "../shared/strategy-link";
 import type { ActionTracker } from "./action-tracker";
 import type { CoinRow } from "./positions-model";
 
-/** 下单对话框的预填：方向（BUY 买入、SELL 卖出）和数量。 */
+/** 下单对话框的预填：方向（BUY 买入、SELL 卖出）和数量；close 为真时按所选账户的当前持仓填成平仓。 */
 export interface OrderPrefill {
   side?: typeof OrderSide.BUY | typeof OrderSide.SELL;
   quantity?: string;
+  close?: boolean;
 }
 
 /** 详情页壳提供给各页签的数据和操作。 */
@@ -27,6 +28,8 @@ export interface DetailContext {
   accounts: ComputedRef<Map<string, TradingAccount>>;
   env: ComputedRef<Environment>;
   target: Ref<LogicalAccountTarget | null>;
+  /** 最近一次读目标失败；target 仍是上一次读到的，没读到过为 null */
+  targetFailed: Ref<boolean>;
   targetExpired: ComputedRef<boolean>;
   snapshot: Ref<PositionSnapshot>;
   coinRows: ComputedRef<CoinRow[]>;

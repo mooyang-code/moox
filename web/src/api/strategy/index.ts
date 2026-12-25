@@ -91,7 +91,13 @@ function normalizeInstance(value: Partial<StrategyInstance> | null | undefined):
     missing_factor_tasks: [...(value?.missing_factor_tasks ?? [])],
     confirmed_at: instant(value?.confirmed_at),
     pending_reason: value?.pending_reason ?? "",
-    bar: value?.bar ?? ""
+    bar: value?.bar ?? "",
+    last_bar_end_time: instant(value?.last_bar_end_time),
+    last_status: value?.last_status ?? "",
+    last_skip_reason: value?.last_skip_reason ?? "",
+    target_bar_end_time: instant(value?.target_bar_end_time),
+    target_valid_until: instant(value?.target_valid_until),
+    target_count: Number(value?.target_count ?? 0)
   };
 }
 

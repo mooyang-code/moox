@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -350,7 +349,8 @@ func (r *JobRunner) fail(ctx context.Context, job store.ResampleJob, now time.Ti
 		if r.stuck == nil {
 			r.stuck = map[string]string{}
 		}
-		r.stuck[job.JobID] = fmt.Sprintf("合成作业 %s（任务 %s）连续失败 %d 次：%s", job.JobID, job.TaskID, count, trimError(cause))
+		// 不写递增的次数和报错原文：说明一变就算新情况，会重新发通知。原文在作业记录和日志里。
+		r.stuck[job.JobID] = fmt.Sprintf("合成作业 %s（任务 %s）连续失败 %d 次以上", job.JobID, job.TaskID, attentionAfterFailures)
 		r.reportStuck()
 	}
 	return cause
@@ -394,11 +394,7 @@ func (r *JobRunner) reportStuck() {
 }
 
 func trimError(err error) string {
-	text := strings.TrimSpace(err.Error())
-	if len(text) > 500 {
-		return text[:500]
-	}
-	return text
+	return domain.TruncateText(err.Error(), 500)
 }
 
 // SubmitJobRequest 是提交历史合成作业的参数。

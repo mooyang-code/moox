@@ -70,7 +70,7 @@
 <script setup lang="ts">
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { formatBar } from "@/utils/frequency";
-import { formatInstant } from "@/utils/time-zone";
+import { formatBarKey } from "@/utils/bar-time";
 import { computed, ref, watch } from "vue";
 import type { RowKey } from "@/api/storage/types";
 import { queryTimeSeriesRows } from "@/api/storage/view";
@@ -120,7 +120,7 @@ const title = computed(() => {
     ts.subject_id,
     ts.frequency ? formatBar(ts.frequency) : "",
     ts.series_tag || "默认序列",
-    ts.data_time ? formatInstant(ts.data_time, displayZone.value) : ""
+    ts.data_time ? formatBarKey(ts.data_time, ts.frequency, displayZone.value) : ""
   ];
   return `因子值 · ${parts.filter(Boolean).join(" · ")}`;
 });

@@ -98,7 +98,7 @@ func (f *fakeStartClient) EnableTask(_ context.Context, _, taskID string) error 
 	}
 	if f.subjectMisses > 0 {
 		f.subjectMisses--
-		return errors.New("UpdateTask rejected: 所选标签没有有效标的")
+		return &rpcclient.RetError{Method: "UpdateTask", Code: commonpb.ErrorCode_SUBJECT_NOT_FOUND, Msg: "所选标签没有有效标的"}
 	}
 	f.enabled = append(f.enabled, taskID)
 	return nil

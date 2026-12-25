@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// 全部组合风控给管理台和命令行的接口：读写设置、当前读数、解除触发记录。
+// 全部组合风控给管理台和命令行的接口：读写设置、当前值、解除触发记录。
 
 // TotalSettingsView 是一个空间、环境的全部组合风控设置。
 type TotalSettingsView struct {
@@ -37,7 +37,7 @@ type TotalStatus struct {
 	// Currency 是合计与上限金额的计价币。
 	Currency   string
 	Restricted bool
-	// Rules 的读数单位是 Currency；没开启的规则也给当前值。
+	// Rules 的数值单位是 Currency；没开启的规则也给当前值。
 	Rules  []RuleStatus
 	Events []TotalEventStatus
 	// Latest 是最近一次合计的权益与时刻；没有数据时为 nil。

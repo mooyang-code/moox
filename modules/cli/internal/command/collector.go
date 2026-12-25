@@ -106,7 +106,7 @@ func packageCollectorFunction(ctx context.Context, opts collectorPackageOptions)
 
 func buildCollectorLinuxBinary(ctx context.Context, collectorRoot, outPath, version, entrypoint string) error {
 	if entrypoint != "market_data" {
-		return fmt.Errorf("unsupported collector SCF entrypoint %q", entrypoint)
+		return fmt.Errorf("不支持的云函数入口 %q", entrypoint)
 	}
 	// 产物包目录里按清单下载预编译的函数程序，不需要本机 Go。
 	root := filepath.Join(collectorRoot, "..", "..")
@@ -133,7 +133,7 @@ func buildCollectorLinuxBinary(ctx context.Context, collectorRoot, outPath, vers
 	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("build collector linux/amd64 binary: %w\n%s", err, output)
+		return fmt.Errorf("编译采集函数（linux/amd64）失败：%w\n%s", err, output)
 	}
 	return nil
 }

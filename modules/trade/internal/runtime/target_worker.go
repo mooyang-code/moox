@@ -1,9 +1,12 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,6 +32,11 @@ type TargetConverger interface {
 	Converge(context.Context, string, string) (targetapp.Result, error)
 }
 
+// targetConvergers 是同时收敛的组合数，与目标消费者的并发数一致：一个组合的交易所慢，不拖住其他组合。
+const targetConvergers = 4
+
+// TargetWorker 让各组合的目标收敛：定向唤醒、每秒的活跃扫描、全量扫描都只是把组合放进同一个去重队列，由几个常驻协程取出来收敛。
+// 同一个组合不会同时收敛两次，收敛期间又被唤醒的，结束后再跑一次。
 type TargetWorker struct {
 	Store           LogicalTargetStore
 	Executor        TargetConverger
@@ -41,21 +49,25 @@ type TargetWorker struct {
 	// inflight 是正在收敛（可能正在向交易所提交订单）的目标数。
 	inflight atomic.Int64
 
-	wakeOnce   sync.Once
-	wake       chan struct{}
-	targetWake chan struct{}
-	queueMu    sync.Mutex
-	pending    map[targetKey]struct{}
-	queue      []targetKey
+	wakeOnce sync.Once
+	wake     chan struct{}
+	// queued 在组合进队时通知空闲协程；容量等于协程数，满了说明已经有足够多的协程会醒来取空队列。
+	queued  chan struct{}
+	queueMu sync.Mutex
+	queue   []targetKey
+	pending map[targetKey]struct{}
+	running map[targetKey]struct{}
 
 	// retryTimers 按目标保存定时唤醒：同一个目标新的唤醒替换旧的，不会越积越多。
 	retryMu     sync.Mutex
 	retryTimers map[targetKey]*time.Timer
 
-	mu           sync.RWMutex
-	ready        bool
-	lastError    string
-	targetErrors []TargetFailure
+	mu sync.RWMutex
+	// scanned 为真表示至少扫描过一遍；scanError 是最近一次扫描的错误，下一次扫描成功后清掉。
+	scanned   bool
+	scanError string
+	// outcomes 按组合记最近一次收敛的错误，跑完即清掉；没有错误的组合不在里面。
+	outcomes map[targetKey]targetOutcome
 }
 
 type targetKey struct {
@@ -63,32 +75,65 @@ type targetKey struct {
 	logicalAccountID string
 }
 
+// targetOutcome 是一个组合最近一次收敛的错误。
+type targetOutcome struct {
+	// runError 是运行本身出错（读库失败、超时等），让模块未就绪。
+	runError string
+	// failure 是某个执行账户的问题，只供诊断，不影响就绪。
+	failure *TargetFailure
+}
+
 func (w *TargetWorker) WakeTarget(spaceID, logicalAccountID string) {
 	if w == nil || spaceID == "" || logicalAccountID == "" {
 		return
 	}
 	w.initWake()
-	key := targetKey{spaceID, logicalAccountID}
+	w.enqueue(targetKey{spaceID, logicalAccountID})
+}
+
+// enqueue 把组合放进队列；已在队列里的不重复放，正在收敛的等它结束后再放。
+func (w *TargetWorker) enqueue(key targetKey) {
 	w.queueMu.Lock()
-	if _, exists := w.pending[key]; !exists {
-		w.pending[key] = struct{}{}
-		w.queue = append(w.queue, key)
+	defer w.queueMu.Unlock()
+	if _, exists := w.pending[key]; exists {
+		return
 	}
-	w.queueMu.Unlock()
+	w.pending[key] = struct{}{}
+	if _, busy := w.running[key]; !busy {
+		w.pushLocked(key)
+	}
+}
+
+func (w *TargetWorker) pushLocked(key targetKey) {
+	w.queue = append(w.queue, key)
 	select {
-	case w.targetWake <- struct{}{}:
+	case w.queued <- struct{}{}:
 	default:
 	}
 }
 
-func (w *TargetWorker) takeTargets() []targetKey {
+// take 取出队首的组合并标为正在收敛；队列为空时返回 false。
+func (w *TargetWorker) take() (targetKey, bool) {
 	w.queueMu.Lock()
 	defer w.queueMu.Unlock()
-	// Detach before I/O so a wake arriving during convergence queues a new pass.
-	keys := w.queue
-	w.queue = nil
-	w.pending = make(map[targetKey]struct{})
-	return keys
+	if len(w.queue) == 0 {
+		return targetKey{}, false
+	}
+	key := w.queue[0]
+	w.queue = w.queue[1:]
+	delete(w.pending, key)
+	w.running[key] = struct{}{}
+	return key, true
+}
+
+// release 结束一个组合的收敛；期间又被唤醒的重新进队。
+func (w *TargetWorker) release(key targetKey) {
+	w.queueMu.Lock()
+	defer w.queueMu.Unlock()
+	delete(w.running, key)
+	if _, again := w.pending[key]; again {
+		w.pushLocked(key)
+	}
 }
 
 type TargetFailure struct {
@@ -105,6 +150,7 @@ type TargetWorkerSnapshot struct {
 	TargetErrors []TargetFailure
 }
 
+// Wake 要求做一次全量扫描（含已阻塞、已收敛的目标）。
 func (w *TargetWorker) Wake() {
 	if w == nil {
 		return
@@ -120,33 +166,51 @@ func (w *TargetWorker) Run(ctx context.Context) error {
 	if w == nil || w.Store == nil || w.Executor == nil {
 		return ErrTargetWorkerConfig
 	}
-	defer func() {
-		w.stopRetryTimers()
-		w.setResult(context.Canceled)
-	}()
 	w.initWake()
+	var workers sync.WaitGroup
+	defer func() {
+		workers.Wait()
+		w.stopRetryTimers()
+		w.stopped()
+	}()
+	for range targetConvergers {
+		workers.Go(func() { w.work(ctx) })
+	}
 	interval := w.Interval
 	if interval <= 0 {
 		interval = time.Second
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	// 全量、只算活跃、指定目标各算一轮，各有一个链路号。
-	w.setResult(w.runOnce(tracecontext.Start(ctx, "")))
+	w.scanAll(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-w.wake:
-			w.setResult(w.runOnce(tracecontext.Start(ctx, "")))
+			w.scanAll(ctx)
 		case <-ticker.C:
 			// 已阻塞、已收敛的目标不随定时器重算：每次重算都可能请求报价，账户事实变化时由 wake 触发。
-			w.setResult(w.runActive(tracecontext.Start(ctx, "")))
-		case <-w.targetWake:
-			// Only a full scan can establish that an earlier shared failure recovered.
-			if err := w.runTargets(tracecontext.Start(ctx, ""), w.takeTargets()); err != nil {
-				w.setResult(err)
+			w.scanActive(ctx)
+		}
+	}
+}
+
+// work 是一个收敛协程：把队列取空，再等下一次进队。每个组合的一次收敛各有一个链路号。
+func (w *TargetWorker) work(ctx context.Context) {
+	for {
+		for ctx.Err() == nil {
+			key, ok := w.take()
+			if !ok {
+				break
 			}
+			w.converge(tracecontext.Start(ctx, ""), key)
+			w.release(key)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.queued:
 		}
 	}
 }
@@ -157,20 +221,42 @@ func (w *TargetWorker) Snapshot() TargetWorkerSnapshot {
 	}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return TargetWorkerSnapshot{
-		Ready: w.ready, LastError: w.lastError,
-		TargetErrors: append([]TargetFailure(nil), w.targetErrors...),
+	snapshot := TargetWorkerSnapshot{Ready: w.scanned && w.scanError == "", LastError: w.scanError}
+	keys := slices.SortedFunc(maps.Keys(w.outcomes), func(a, b targetKey) int {
+		return cmp.Or(cmp.Compare(a.spaceID, b.spaceID), cmp.Compare(a.logicalAccountID, b.logicalAccountID))
+	})
+	for _, key := range keys {
+		outcome := w.outcomes[key]
+		if outcome.failure != nil {
+			snapshot.TargetErrors = append(snapshot.TargetErrors, *outcome.failure)
+		}
+		if outcome.runError != "" {
+			snapshot.Ready = false
+			snapshot.LastError = cmp.Or(snapshot.LastError, outcome.runError)
+		}
 	}
+	return snapshot
 }
 
-func (w *TargetWorker) setResult(err error) {
+// stopped 在 Run 退出时置为未就绪。
+func (w *TargetWorker) stopped() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.ready = err == nil
-	w.lastError = ""
-	if err != nil {
-		w.lastError = err.Error()
+	w.scanned, w.scanError = false, context.Canceled.Error()
+}
+
+// setOutcome 记下一个组合这次收敛的结果；零值表示没有错误。
+func (w *TargetWorker) setOutcome(key targetKey, outcome targetOutcome) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if outcome == (targetOutcome{}) {
+		delete(w.outcomes, key)
+		return
 	}
+	if w.outcomes == nil {
+		w.outcomes = make(map[targetKey]targetOutcome)
+	}
+	w.outcomes[key] = outcome
 }
 
 // open 报告是否可以收敛目标（Gate 为空或返回 true）。
@@ -193,125 +279,120 @@ func (w *TargetWorker) Quiesce(ctx context.Context) error {
 	return nil
 }
 
-func (w *TargetWorker) runOnce(ctx context.Context) error {
-	return w.runStatuses(ctx, true, targetapp.StatusPending, targetapp.StatusConverging, targetapp.StatusBlocked, targetapp.StatusConverged)
+func (w *TargetWorker) scanAll(ctx context.Context) {
+	w.scan(ctx, true, targetapp.StatusPending, targetapp.StatusConverging, targetapp.StatusBlocked, targetapp.StatusConverged)
 }
 
-func (w *TargetWorker) runActive(ctx context.Context) error {
-	return w.runStatuses(ctx, false, targetapp.StatusPending, targetapp.StatusConverging)
+func (w *TargetWorker) scanActive(ctx context.Context) {
+	w.scan(ctx, false, targetapp.StatusPending, targetapp.StatusConverging)
 }
 
-func (w *TargetWorker) runStatuses(ctx context.Context, full bool, statuses ...string) error {
-	if !w.open() {
-		return nil
+// scan 列出这些状态的目标，把它们的组合放进队列。不在列表里的组合没有目标要收敛，清掉它们的运行错误；
+// 账户诊断只在全量扫描时清：活跃扫描不含已阻塞的目标，不能把它们的诊断抹掉。
+func (w *TargetWorker) scan(ctx context.Context, full bool, statuses ...string) {
+	var records []store.LogicalAccountTargetRecord
+	var err error
+	open := w.open()
+	if open {
+		records, err = w.Store.ListLogicalAccountTargets(ctx, statuses...)
 	}
-	records, err := w.Store.ListLogicalAccountTargets(ctx, statuses...)
+	if ctx.Err() != nil {
+		return
+	}
+	listed := make(map[targetKey]struct{}, len(records))
+	for _, record := range records {
+		key := targetKey{record.SpaceID, record.LogicalAccountID}
+		listed[key] = struct{}{}
+		w.enqueue(key)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.scanned, w.scanError = true, ""
 	if err != nil {
-		return err
+		w.scanError = err.Error()
+		return
 	}
-	return w.runRecords(ctx, records, full)
+	for key, outcome := range w.outcomes {
+		if _, ok := listed[key]; ok {
+			continue
+		}
+		outcome.runError = ""
+		if outcome.failure == nil || full && open {
+			delete(w.outcomes, key)
+			continue
+		}
+		w.outcomes[key] = outcome
+	}
 }
 
-func (w *TargetWorker) runTargets(ctx context.Context, keys []targetKey) error {
+// converge 收敛一个组合的当前目标并记下结果。
+func (w *TargetWorker) converge(ctx context.Context, key targetKey) {
+	// 先登记在途、再看是否暂停：反过来的话，暂停恰好落在两步之间时 Quiesce 会看到 0 就返回，而这笔收敛随后还会下单。
+	w.inflight.Add(1)
+	defer w.inflight.Add(-1)
 	if !w.open() {
-		return nil
+		return
 	}
-	var runErrors []error
-	for _, key := range keys {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		record, err := w.Store.GetLogicalAccountTarget(ctx, key.spaceID, key.logicalAccountID)
-		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, store.ErrTargetExpired) {
-			continue
-		}
-		if err != nil {
-			runErrors = append(runErrors, err)
-			continue
-		}
-		switch record.Status {
-		case targetapp.StatusPending, targetapp.StatusConverging, targetapp.StatusBlocked, targetapp.StatusConverged:
-			runErrors = append(runErrors, w.runRecords(ctx, []store.LogicalAccountTargetRecord{record}, false))
-		}
+	record, err := w.Store.GetLogicalAccountTarget(ctx, key.spaceID, key.logicalAccountID)
+	if ctx.Err() != nil {
+		return
 	}
-	return errors.Join(runErrors...)
-}
-
-func (w *TargetWorker) runRecords(ctx context.Context, records []store.LogicalAccountTargetRecord, full bool) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		w.noTarget(key)
+		return
+	}
+	if err != nil {
+		w.setOutcome(key, targetOutcome{runError: err.Error()})
+		return
+	}
+	switch record.Status {
+	case targetapp.StatusPending, targetapp.StatusConverging, targetapp.StatusBlocked, targetapp.StatusConverged:
+	default:
+		w.setOutcome(key, targetOutcome{})
+		return
+	}
 	now := time.Now().UTC()
 	if w.Now != nil {
 		now = w.Now().UTC()
 	}
-	var runErrors []error
-	var failures []TargetFailure
-	defer func() {
-		w.mu.Lock()
-		if !full {
-			for _, previous := range w.targetErrors {
-				matched := false
-				for _, record := range records {
-					if previous.SpaceID == record.SpaceID && previous.LogicalAccountID == record.LogicalAccountID {
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					failures = append(failures, previous)
-				}
-			}
-		}
-		w.targetErrors = failures
-		w.mu.Unlock()
-	}()
 	timeout := w.ConvergeTimeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	for _, record := range records {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		// 批量中途被暂停：后面的目标不再收敛（已经开始的那一个照常结束）。
-		if !w.open() {
-			return errors.Join(runErrors...)
-		}
-		candidateCtx, cancel := context.WithTimeout(ctx, timeout)
-		w.inflight.Add(1)
-		result, convergeErr := w.Executor.Converge(
-			candidateCtx,
-			record.SpaceID,
-			record.LogicalAccountID,
-		)
-		w.inflight.Add(-1)
-		cancel()
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if convergeErr != nil {
-			// 列出目标之后、收敛之前目标被删掉（会话释放、组合解绑）：没有目标可收敛，不算失败。
-			// 只认没包装过的 ErrRecordNotFound：包在 AccountError 里的是成员账户读不到，要留着诊断。
-			if convergeErr == gorm.ErrRecordNotFound {
-				// 没有目标可收敛，也不会再有新的运行来清记录：这个组合之前的失败记录就地清掉。
-				telemetry.Rebalance.Succeeded(record.LogicalAccountID)
-				continue
-			}
-			if accountErr, ok := convergeErr.(*targetapp.AccountError); ok {
-				failures = append(failures, TargetFailure{
-					SpaceID: record.SpaceID, LogicalAccountID: record.LogicalAccountID,
-					TargetID: record.TargetID, TradingAccountID: accountErr.TradingAccountID,
-					Error: convergeErr.Error(),
-				})
-			} else {
-				runErrors = append(runErrors, convergeErr)
-			}
-		}
-		if result.RetryAfter > 0 {
-			// 批间隔到期时直接唤醒，不等下一次定时轮询。
-			w.scheduleRetry(record.SpaceID, record.LogicalAccountID, result.RetryAfter)
-		}
-		w.observe(record.LogicalAccountID, result, convergeErr, now)
+	convergeCtx, cancel := context.WithTimeout(ctx, timeout)
+	result, err := w.Executor.Converge(convergeCtx, key.spaceID, key.logicalAccountID)
+	cancel()
+	if ctx.Err() != nil {
+		return
 	}
-	return errors.Join(runErrors...)
+	// 读到目标之后、收敛之前目标被删掉（会话释放、组合解绑）：没有目标可收敛，不算失败。
+	// 只认没包装过的 ErrRecordNotFound：包在 AccountError 里的是成员账户读不到，要留着诊断。
+	if err == gorm.ErrRecordNotFound {
+		w.noTarget(key)
+		return
+	}
+	var outcome targetOutcome
+	if accountErr, ok := err.(*targetapp.AccountError); ok {
+		outcome.failure = &TargetFailure{
+			SpaceID: record.SpaceID, LogicalAccountID: record.LogicalAccountID,
+			TargetID: record.TargetID, TradingAccountID: accountErr.TradingAccountID,
+			Error: err.Error(),
+		}
+	} else if err != nil {
+		outcome.runError = err.Error()
+	}
+	w.setOutcome(key, outcome)
+	if result.RetryAfter > 0 {
+		// 批间隔到期时直接唤醒，不等下一次定时轮询。
+		w.scheduleRetry(key.spaceID, key.logicalAccountID, result.RetryAfter)
+	}
+	w.observe(key.logicalAccountID, result, err, now)
+}
+
+// noTarget 清掉一个已经没有目标的组合的错误：不会再有新的运行来清它。
+func (w *TargetWorker) noTarget(key targetKey) {
+	telemetry.Rebalance.Succeeded(key.logicalAccountID)
+	w.setOutcome(key, targetOutcome{})
 }
 
 // scheduleRetry 给目标设一个定时唤醒；这个目标已有的定时唤醒先停掉，每个目标最多一个。
@@ -369,7 +450,8 @@ func (w *TargetWorker) observe(logicalAccountID string, result targetapp.Result,
 func (w *TargetWorker) initWake() {
 	w.wakeOnce.Do(func() {
 		w.wake = make(chan struct{}, 1)
-		w.targetWake = make(chan struct{}, 1)
+		w.queued = make(chan struct{}, targetConvergers)
 		w.pending = make(map[targetKey]struct{})
+		w.running = make(map[targetKey]struct{})
 	})
 }

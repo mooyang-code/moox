@@ -19,6 +19,7 @@ import (
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/source"
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/staging"
 	archivepb "github.com/mooyang-code/moox/modules/archive/proto/archivegen"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // Source 读取数据集的列与时间区间行。
@@ -176,13 +177,17 @@ func (r *Runner) Execute(ctx context.Context, a *archivepb.RunAssignment, report
 		out.RowsAdded, out.RowsChanged = s.added, s.changed
 		// 任务绑定之前暂存库里可能还是旧任务的状态，不能把它的分区或重读进度报给新任务。
 		if s.bound {
-			if reports, rerr := s.partitionReports(context.WithoutCancel(ctx), out); rerr == nil {
+			if reports, rerr := s.partitionReports(context.WithoutCancel(ctx), out); rerr != nil {
+				log.WarnContextf(ctx, "运行 %s 读取分区登记失败，本次不上报分区：%v", a.GetRunId(), rerr)
+			} else {
 				out.Partitions = reports
 				for _, p := range reports {
 					out.ReportedKeys = append(out.ReportedKeys, p.GetPartitionKey())
 				}
 			}
-			if from, until, ok, rerr := s.r.Staging.Rescan(context.WithoutCancel(ctx), s.task.SpaceID, s.task.DatasetID); rerr == nil && ok {
+			if from, until, ok, rerr := s.r.Staging.Rescan(context.WithoutCancel(ctx), s.task.SpaceID, s.task.DatasetID); rerr != nil {
+				log.WarnContextf(ctx, "运行 %s 读取重读进度失败，本次不上报：%v", a.GetRunId(), rerr)
+			} else if ok {
 				out.RescanFrom, out.RescanUntil = from, until
 			}
 		}

@@ -173,6 +173,8 @@ message LogicalAccount {
   // 只读：组合是否处于风控限制开仓（有未解除、动作不是只告警的触发记录），以及一句话原因。
   bool risk_restricted = 39;
   string risk_restricted_reason = 40;
+  // 只读：限制里是否包含全部组合风控（同一空间、同一环境合计）的触发记录；这类记录不在本组合的触发记录里，要到风控管理页解除。
+  bool risk_total_restricted = 41;
 }
 
 // 组合账户的下单设置，数值用字符串；写入时的校验见 domain/ordersettings。
@@ -730,6 +732,8 @@ enum TargetLaneState {
   TARGET_LANE_STATE_BELOW_LOT = 5;
   // 有差额但下不了单（没有成员支持、开新仓不到交易所最小值），要人处理，reason 是原因。
   TARGET_LANE_STATE_BLOCKED = 6;
+  // 有差额，已经挂单等对手成交。
+  TARGET_LANE_STATE_RESTING = 7;
 }
 
 message TargetLane {
@@ -743,7 +747,7 @@ message GetLogicalAccountTargetRsp {
   LogicalAccountTarget target = 2;
   // 按标的给出执行器的结论：目标里的标的，和目标之外、执行器管着的持仓各一条。
   // 执行器整项跳过的标的（下架名单里已不能交易的、正在做下架清仓的）、被排除的持仓（套利底仓的对冲腿、不受管的现货）没有。
-  // 目标已收敛（CONVERGED）时不算，为空；成员或设置读不出来时也为空。没有列出的标的按未知处理。
+  // 目标已收敛（CONVERGED）时只有还有挂单没成交才给，没有挂单时为空；成员或设置读不出来时也为空。没有列出的标的按未知处理。
   repeated TargetLane lanes = 3;
 }
 
@@ -875,6 +879,22 @@ message ListTradableInstrumentsRsp {
   repeated TradableInstrument instruments = 2;
 }
 
+message GetInstrumentQuoteReq {
+  string trading_account_id = 1;
+  string instrument_id = 2;
+}
+// 一个标的的最新报价；没有的价为空串（股票休市时可能只有最新价）。
+message GetInstrumentQuoteRsp {
+  common.RetInfo ret_info = 1;
+  string bid = 2;
+  string ask = 3;
+  string last = 4;
+  // 报价的时刻，毫秒。
+  int64 source_time = 5;
+  // 停牌或已退市，不能下单。
+  bool halted = 6;
+}
+
 // 一条风控规则的设置。rule 取 daily_loss_ratio、daily_loss_amount、drawdown、margin_ratio、unified_mmr；
 // action 取 ALERT、PAUSE、PAUSE_REDUCE（只有两条保证金规则可选）、PAUSE_FLATTEN。
 message RiskRule {
@@ -935,14 +955,14 @@ message UpdateRiskSettingsRsp {
   RiskSettings settings = 2;
 }
 
-// 一条规则当前的读数；算不出时 current 为空。
+// 一条规则当前的数值；算不出时 current 为空。
 message RiskRuleStatus {
   RiskRule setting = 1;
-  // 当日亏损金额（结算币）、当日亏损比例或回撤比例；保证金规则是实盘账户当前最低的读数。
+  // 当日亏损金额（结算币）、当日亏损比例或回撤比例；保证金规则是实盘账户当前最低的数值。
   string current = 2;
   // 起算时刻（Unix 毫秒）；回撤规则为 0 表示从第一个权益点起。
   int64 since = 3;
-  // 读数所在权益点的时刻。
+  // 数值所在权益点的时刻。
   int64 point_time = 4;
   // 计算依据：当日规则是起点，回撤规则是最高点。
   int64 base_time = 5;
@@ -1070,7 +1090,7 @@ message TotalRiskStatus {
   bool restricted = 2;
   // 合计与上限金额的计价币，按空间：USDT、CNY、HKD 或 USD。
   string currency = 3;
-  // 读数单位是 currency；没开启的规则也给当前值。
+  // 数值单位是 currency；没开启的规则也给当前值。
   repeated RiskRuleStatus rules = 4;
   repeated TotalRiskEvent active_events = 5;
   // 最近一次合计的权益与时刻；没有数据时为空和 0。
@@ -1148,6 +1168,7 @@ service TradeConsoleService {
   rpc ListPositions(ListPositionsReq) returns (ListPositionsRsp);
   rpc GetExecutionCapabilities(GetExecutionCapabilitiesReq) returns (GetExecutionCapabilitiesRsp);
   rpc ListTradableInstruments(ListTradableInstrumentsReq) returns (ListTradableInstrumentsRsp);
+  rpc GetInstrumentQuote(GetInstrumentQuoteReq) returns (GetInstrumentQuoteRsp);
   rpc ListAccountLedger(ListAccountLedgerReq) returns (ListAccountLedgerRsp);
   rpc FlattenTradingAccount(FlattenTradingAccountReq) returns (FlattenTradingAccountRsp);
   rpc UnblockInstrument(UnblockInstrumentReq) returns (UnblockInstrumentRsp);
@@ -1176,7 +1197,7 @@ service TradeConsoleService {
   rpc UpsertDigestSchedule(UpsertDigestScheduleReq) returns (UpsertDigestScheduleRsp);
   rpc DeleteDigestSchedule(DeleteDigestScheduleReq) returns (DeleteDigestScheduleRsp);
   rpc TriggerDigestNow(TriggerDigestNowReq) returns (TriggerDigestNowRsp);
-  // 风控：设置、各组合当前读数、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
+  // 风控：设置、各组合当前值、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
   rpc GetRiskSettings(GetRiskSettingsReq) returns (GetRiskSettingsRsp);
   rpc UpdateRiskSettings(UpdateRiskSettingsReq) returns (UpdateRiskSettingsRsp);
   rpc ListRiskStatus(ListRiskStatusReq) returns (ListRiskStatusRsp);

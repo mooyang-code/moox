@@ -67,7 +67,7 @@ func (s *Store) PaperOpeningEquityHoldings(ctx context.Context, spaceID, trading
 		return nil, err
 	}
 	var holdings map[string]shared.Decimal
-	err = s.Transaction(ctx, func(tx *Tx) error {
+	err = s.readTransaction(ctx, func(tx *Tx) error {
 		account, err := tx.GetTradingAccount(spaceID, tradingAccountID)
 		if err != nil {
 			return err

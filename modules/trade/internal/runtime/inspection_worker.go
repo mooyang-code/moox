@@ -153,7 +153,8 @@ func InspectionAttention(account store.TradingAccountRecord) (blocked string, fa
 		blocked = account.Name + "：" + blockers[0].Message
 	}
 	if inspection.ConsecutiveFailures >= InspectionFailureAlertThreshold {
-		failing = fmt.Sprintf("%s：密钥检测连续失败 %d 次", account.Name, inspection.ConsecutiveFailures)
+		// 不写递增的次数：每个不同的说明是一条新指标序列
+		failing = fmt.Sprintf("%s：密钥检测连续失败 %d 次以上", account.Name, InspectionFailureAlertThreshold)
 	}
 	return blocked, failing
 }

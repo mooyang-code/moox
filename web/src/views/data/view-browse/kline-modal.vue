@@ -111,6 +111,8 @@
 </template>
 
 <script setup lang="ts">
+import { barKeyZone } from "@/utils/bar-time";
+import { marketColors } from "@/utils/market-colors";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { TooltipShowRule, TooltipShowType, dispose as disposeChartInstance, init as initChart } from "klinecharts";
@@ -293,10 +295,11 @@ function renderChart() {
     return;
   }
   disposeChart();
+  const colors = marketColors();
   chart = initChart(host, {
     locale: "zh-CN",
-    // K 线图的时间轴按调用方给的时区（当前空间）
-    timezone: props.zone,
+    // 时间轴按调用方给的时区（当前空间）；日线及以上的行键只表示日期，按 UTC 显示
+    timezone: barKeyZone(props.freq, props.zone),
     styles: {
       grid: {
         horizontal: { color: "rgba(160, 174, 192, 0.12)" },
@@ -304,20 +307,20 @@ function renderChart() {
       },
       candle: {
         bar: {
-          upColor: "#ef5350",
-          downColor: "#26a69a",
+          upColor: colors.up,
+          downColor: colors.down,
           noChangeColor: "#9ba8b7",
-          upBorderColor: "#ef5350",
-          downBorderColor: "#26a69a",
+          upBorderColor: colors.up,
+          downBorderColor: colors.down,
           noChangeBorderColor: "#9ba8b7",
-          upWickColor: "#ef5350",
-          downWickColor: "#26a69a",
+          upWickColor: colors.up,
+          downWickColor: colors.down,
           noChangeWickColor: "#9ba8b7"
         },
         priceMark: {
           last: {
-            upColor: "#ef5350",
-            downColor: "#26a69a",
+            upColor: colors.up,
+            downColor: colors.down,
             noChangeColor: "#9ba8b7"
           }
         },
@@ -339,8 +342,8 @@ function renderChart() {
       indicator: {
         bars: [
           {
-            upColor: "rgba(239, 83, 80, 0.72)",
-            downColor: "rgba(38, 166, 154, 0.72)",
+            upColor: `${colors.up}b8`,
+            downColor: `${colors.down}b8`,
             noChangeColor: "rgba(155, 168, 183, 0.72)"
           }
         ],
@@ -581,10 +584,10 @@ onBeforeUnmount(() => {
   font-size: 20px;
 }
 .is-up {
-  color: #ef5350;
+  color: rgb(var(--moox-up));
 }
 .is-down {
-  color: #26a69a;
+  color: rgb(var(--moox-down));
 }
 .is-flat {
   color: #9ba8b7;

@@ -164,7 +164,7 @@ func TestHostSchemaCarriesLabelAndSSHColumns(t *testing.T) {
 	}
 }
 
-// t_secrets 只放用户秘钥（交易所、云厂商、其他）；EventBus 角色令牌在单独的 t_eventbus_tokens 里，一个角色一行。
+// t_secrets 只放用户密钥（交易所、云厂商、其他）；EventBus 角色令牌在单独的 t_eventbus_tokens 里，一个角色一行。
 func TestSecretSchemaOnlyKeepsUserSecrets(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {

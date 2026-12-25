@@ -48,9 +48,10 @@ type App struct {
 	Ingester *ingest.Ingester
 	Engine   *query.Engine
 
-	rejecting atomic.Bool
-	stop      chan struct{}
-	wg        sync.WaitGroup
+	// rejectingSince 是开始拒收的时间（Unix 毫秒），0 表示照常接收。
+	rejectingSince atomic.Int64
+	stop           chan struct{}
+	wg             sync.WaitGroup
 }
 
 // Open 核对数据格式、打开存储并做一次检查，然后建好写入与查询，启动每小时的检查。
@@ -77,7 +78,7 @@ func Open(cfg Config) (*App, error) {
 	a.maintain(tracecontext.Start(context.Background(), ""))
 	a.Ingester = ingest.New(ingest.Options{
 		Write:         store.Write,
-		Rejecting:     a.rejecting.Load,
+		Rejecting:     func() bool { return a.rejectingSince.Load() != 0 },
 		Retention:     time.Duration(cfg.RetentionDays) * 24 * time.Hour,
 		FlushInterval: cfg.FlushInterval,
 	})
@@ -97,7 +98,11 @@ func (a *App) maintain(ctx context.Context) {
 	if err := a.Store.Maintain(); err != nil {
 		log.WarnContextf(ctx, "日志存储每小时检查出错（下一次检查时重试）：%v", err)
 	}
-	a.rejecting.Store(a.Store.Stats().Rejecting)
+	if !a.Store.Stats().Rejecting {
+		a.rejectingSince.Store(0)
+	} else {
+		a.rejectingSince.CompareAndSwap(0, time.Now().UnixMilli())
+	}
 }
 
 func (a *App) maintainLoop() {
@@ -148,6 +153,11 @@ func Run(ctx context.Context, cfg Config, build BuildInfo) (err error) {
 	if err := registerMetrics(prometheus.DefaultRegisterer, app.Store); err != nil {
 		return fmt.Errorf("登记存储指标失败：%w", err)
 	}
+	attention, err := report.NewAttention(prometheus.DefaultRegisterer, attentionKinds)
+	if err != nil {
+		return fmt.Errorf("登记关注项失败：%w", err)
+	}
+	attention.AddSource("storage", storageAttention(app.Store, &app.rejectingSince))
 	service := server.Service(ServiceName)
 	if service == nil {
 		return fmt.Errorf("trpc_go.yaml 缺少服务 %s", ServiceName)

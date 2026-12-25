@@ -17,7 +17,11 @@ const mocks = vi.hoisted(() => ({
   updateFund: vi.fn(),
   updateOrder: vi.fn()
 }));
-vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("vue-router", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  onBeforeRouteLeave: vi.fn(),
+  onBeforeRouteUpdate: vi.fn()
+}));
 vi.mock("@/api/trade", async () => ({
   ...(await vi.importActual<typeof import("@/api/trade")>("@/api/trade")),
   listAllLogicalAccounts: mocks.listAllLogicalAccounts,

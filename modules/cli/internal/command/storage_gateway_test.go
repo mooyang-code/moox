@@ -37,7 +37,7 @@ func TestStorageImportDoesNotResendAnUnknownWriteResult(t *testing.T) {
 	require.ErrorIs(t, writer.UpsertFields(ctx, request), failure)
 	require.Equal(t, 1, calls)
 	request.Rows[0].Key.SpaceId = "other-space"
-	require.ErrorContains(t, writer.UpsertFields(ctx, request), "selected space")
+	require.ErrorContains(t, writer.UpsertFields(ctx, request), "所选空间")
 	require.Equal(t, 1, calls)
 }
 

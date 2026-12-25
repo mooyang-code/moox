@@ -25,7 +25,6 @@
     </div>
     <div class="ca-entry">浏览器提示证书不安全？<a class="ca-link" @click="rootCaVisible = true">下载并安装根证书</a></div>
     <root-ca-dialog v-model:visible="rootCaVisible" />
-    <div class="register">Powered by Moo</div>
   </div>
 </template>
 
@@ -178,11 +177,5 @@ const onLogin = async () => {
     color: $color-primary;
     cursor: pointer;
   }
-}
-.register {
-  font-size: $font-size-body-1;
-  color: $color-text-3;
-  text-align: center;
-  cursor: pointer;
 }
 </style>

@@ -125,7 +125,7 @@ func TestPostStorageRawRequiresGateway(t *testing.T) {
 func TestCheckStorageRetInfoMissingRetInfo(t *testing.T) {
 	err := checkStorageRetInfo(accessServiceName, "Read", &pb.ReadTimeSeriesRowsRsp{RetInfo: nil})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing ret_info")
+	assert.Contains(t, err.Error(), "响应里没有 ret_info")
 }
 
 func TestPostStorageWrapsRetInfoError(t *testing.T) {

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
 // Task 是一个归档任务。
@@ -94,7 +96,7 @@ func (s *Store) CreateTask(ctx context.Context, task Task) (Task, error) {
 		_, err = tx.ExecContext(ctx, `INSERT INTO t_archive_tasks (c_space_id, c_dataset_id, c_purpose, c_dir_name, c_freq, c_backfill_from, c_status)
 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			task.SpaceID, task.DatasetID, task.Purpose, task.DirName, task.Freq, millisOf(task.BackfillFrom), task.Status)
-		if err != nil && isUnique(err) {
+		if sqlitedb.IsUnique(err) {
 			// 目录名在上面已查过，这里撞上的只能是数据集已有任务。
 			return ErrConflict
 		}

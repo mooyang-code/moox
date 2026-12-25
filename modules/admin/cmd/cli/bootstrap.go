@@ -227,9 +227,9 @@ func bootstrapAdmin(ctx context.Context, opts bootstrapOptions, topology *pb.Syn
 }
 
 // errMasterKeyLost 主密钥文件不见了，库里却有用它加密的数据：不能换一把新密钥，那些数据会再也解不开。
-var errMasterKeyLost = errors.New("Admin 主密钥文件不存在，但库里已有用它加密的数据（用户秘钥、主机 SSH 凭据或 EventBus 令牌）；请先恢复原来的主密钥文件")
+var errMasterKeyLost = errors.New("Admin 主密钥文件不存在，但库里已有用它加密的数据（用户密钥、主机 SSH 凭据或 EventBus 令牌）；请先恢复原来的主密钥文件")
 
-// hasSealedData 报告库里是否已有用主密钥加密的数据：用户秘钥、主机 SSH 凭据或 EventBus 令牌。
+// hasSealedData 报告库里是否已有用主密钥加密的数据：用户密钥、主机 SSH 凭据或 EventBus 令牌。
 func hasSealedData(tx *gorm.DB) (bool, error) {
 	for _, query := range []*gorm.DB{
 		tx.Table("t_secrets"),

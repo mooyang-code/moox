@@ -128,7 +128,7 @@ func TestLiveWriteBaseline(t *testing.T) {
 				to := min(from+chunk, len(writes))
 				args := make([]any, 0, (to-from)*len(names))
 				for _, write := range writes[from:to] {
-					values, err := rowArgs(typeMap, names, write, viewindex.LiveWrite)
+					values, err := rowArgs(typeMap, names, write)
 					if err != nil {
 						return err
 					}

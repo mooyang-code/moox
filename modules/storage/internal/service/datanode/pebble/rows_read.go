@@ -36,16 +36,6 @@ type seriesSelector struct {
 
 type seriesID struct{ subject, freq, tag string }
 
-func (a seriesID) less(b seriesID) bool {
-	if a.subject != b.subject {
-		return a.subject < b.subject
-	}
-	if a.freq != b.freq {
-		return a.freq < b.freq
-	}
-	return a.tag < b.tag
-}
-
 func parseSelectors(req []*pb.TimeSeriesSelector, limit int) ([]seriesSelector, error) {
 	if len(req) > limit {
 		return nil, invalidf("selectors exceed the limit of %d", limit)

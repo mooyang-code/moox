@@ -3,10 +3,11 @@ package rpc
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/trade/internal/infra/store/storetest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store/storetest"
 
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"

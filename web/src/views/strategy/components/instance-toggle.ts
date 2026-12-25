@@ -19,24 +19,24 @@ export const REDISABLE_COPY = {
   okText: "再次停用"
 };
 
-/** 启用确认框里关于规则状态的提示：停用再启用会沿用，人工平过仓的要先清空（做法见 docs/模块/策略.md“想从头开始”）。 */
+/** 启用过的实例再次启用时的提示：规则状态会沿用，人工平过仓的要先清空（做法见 docs/模块/策略.md“想从头开始”）。 */
 export const ENABLE_STATE_TIP =
-  "DSL、绑定和成员都没变时，会沿用停用前的持有记录、止损入场价和冷却；人工平过仓或想从头开始，先清空规则状态再启用：用 moox-cli strategy instance update 原样提交一次，或改一下策略 DSL（详见策略文档“想从头开始”）。";
+  "定义没改过时沿用停用前的持有记录、止损入场价和冷却；人工平过仓或想从头开始，先用 moox-cli strategy instance update 原样提交一次，或改一下策略 DSL。";
 
 /**
- * 启停确认框的文案：停用强调不清仓；启用说明会固化快照，写了 factor_params 的实例会永久关联主帧任务。
+ * 启停确认框的文案：只写这次操作的结果；启用过的实例再启用时补一句规则状态会沿用。
  * 绑了组合账户的实例启用时不走这里，改用 instance-enable-dialog.vue（要写明账户和环境，生产要输入组合名称）。
  */
-export function instanceToggleCopy(enable: boolean) {
+export function instanceToggleCopy(enable: boolean, enabledBefore = false) {
   return enable
     ? {
         title: "启用实例",
-        content: `启用会解析 View、列与因子指纹并固化会话快照；写了 factor_params 的实例会把主帧计算任务与本实例永久关联（已关联的不变），其余实例只读任务的列。${ENABLE_STATE_TIP}确认启用？`,
+        content: `启用后每期计算目标，没有绑组合账户的只算不下单。${enabledBefore ? ENABLE_STATE_TIP : ""}`,
         okText: "确认启用"
       }
     : {
         title: "停用实例",
-        content: "停用后不会再计算新目标，也不会自动清仓。确认停用？",
+        content: "停用后不再计算新目标，已有持仓不会自动清掉。",
         okText: "确认停用"
       };
 }
@@ -46,6 +46,8 @@ export interface EnableTarget {
   instance_id: string;
   logical_account_id: string;
   factor_tasks?: Record<string, string>;
+  /** 以前启用过：提示规则状态会沿用 */
+  enabledBefore?: boolean;
 }
 
 export interface InstanceToggleHooks {
@@ -61,8 +63,14 @@ export interface InstanceToggleHooks {
  * 启停实例的统一入口：显式确认对话框 + setInstanceEnabled。
  * 确认、取消（含点遮罩、按 Esc、点关闭）、成功、失败四种结果都给出可见提示，避免“点了没反应”。
  */
-export function confirmInstanceToggle(instanceId: string, enable: boolean, hooks: InstanceToggleHooks = {}) {
-  const copy = instanceToggleCopy(enable);
+export function confirmInstanceToggle(
+  instanceId: string,
+  enable: boolean,
+  hooks: InstanceToggleHooks = {},
+  /** 启用过（有过会话）的实例：提示规则状态会沿用 */
+  enabledBefore = false
+) {
+  const copy = instanceToggleCopy(enable, enabledBefore);
   Modal.confirm({
     title: `${copy.title}「${instanceId}」`,
     content: copy.content,

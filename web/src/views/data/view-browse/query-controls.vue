@@ -44,8 +44,8 @@
           />
           <span v-else class="empty-filter-placeholder">{{ filter.operator === "empty" ? "为空" : "非空" }}</span>
           <a-dropdown trigger="click" @select="setFilterOperator(filter, $event)">
-            <button class="operator-button" type="button" :title="filterOperatorTitle(filter.operator)">
-              {{ filterOperatorSymbol(filter.operator) }}
+            <button class="operator-button" type="button" title="换检索条件">
+              {{ filterOperatorTitle(filter.operator) }}
             </button>
             <template #content>
               <a-doption v-for="option in filterOperatorOptions" :key="option.value" :value="option.value">
@@ -82,6 +82,7 @@
 
 <script setup lang="ts">
 import { FieldValueType } from "@/api/storage/types";
+import { isDailyBar } from "@/utils/bar-time";
 import { zoneSuffix } from "@/utils/time-zone";
 import type { ViewBrowseMode, ViewFilterFieldOption, ViewFilterOperator, ViewFilterState } from "./view-browse-utils";
 
@@ -95,6 +96,8 @@ const props = defineProps<{
   klineLoading?: boolean;
   previewRangeText?: string;
   zone: string;
+  /** 数据集的频率：日线的行键只填日期 */
+  frequency?: string;
   /** 没有检索项时的列标题（检索项都来自数据集列，通常用不到）。 */
   columnTitle: (name: string) => string;
 }>();
@@ -110,30 +113,17 @@ const emit = defineEmits<{
 }>();
 
 const filterOperatorOptions: Array<{ label: string; value: ViewFilterOperator }> = [
-  { label: "% 类似", value: "like" },
-  { label: "ABC 开头等于", value: "prefix" },
-  { label: "ABC 结尾等于", value: "suffix" },
-  { label: "= 等于", value: "eq" },
-  { label: "≠ 不等于", value: "neq" },
-  { label: "⊂ 包含", value: "contains" },
-  { label: "⊄ 不包含", value: "not_contains" },
-  { label: "↔ 范围", value: "range" },
-  { label: "○ 为空", value: "empty" },
-  { label: "Ø 非空", value: "not_empty" }
+  { label: "类似", value: "like" },
+  { label: "开头是", value: "prefix" },
+  { label: "结尾是", value: "suffix" },
+  { label: "等于", value: "eq" },
+  { label: "不等于", value: "neq" },
+  { label: "包含", value: "contains" },
+  { label: "不包含", value: "not_contains" },
+  { label: "范围", value: "range" },
+  { label: "为空", value: "empty" },
+  { label: "非空", value: "not_empty" }
 ];
-const filterOperatorSymbols: Partial<Record<ViewFilterOperator, string>> = {
-  like: "%",
-  prefix: "Ab",
-  suffix: "bA",
-  eq: "=",
-  neq: "≠",
-  contains: "⊂",
-  not_contains: "⊄",
-  range: "↔",
-  empty: "○",
-  not_empty: "Ø"
-};
-
 function setFilterOperator(filter: ViewFilterState, value: string | number | Record<string, unknown> | undefined) {
   const next = typeof value === "string" ? value : "";
   if (!filterOperatorOptions.some(option => option.value === next)) return;
@@ -150,10 +140,6 @@ function setFilterOperator(filter: ViewFilterState, value: string | number | Rec
   }
 }
 
-function filterOperatorSymbol(operator: ViewFilterOperator) {
-  return filterOperatorSymbols[operator] || "%";
-}
-
 function filterOperatorTitle(operator: ViewFilterOperator) {
   return filterOperatorOptions.find(option => option.value === operator)?.label || "检索类型";
 }
@@ -165,6 +151,7 @@ function filterFieldLabel(fieldName: string) {
 /** TIME 字段的输入框写清格式和时区，其余用原来的占位。 */
 function filterPlaceholder(fieldName: string, fallback: string) {
   const type = props.fieldOptions.find(item => item.value === fieldName)?.valueType;
+  if (type === FieldValueType.TIME && fieldName === "data_time" && isDailyBar(props.frequency)) return "YYYY-MM-DD";
   return type === FieldValueType.TIME ? `YYYY-MM-DD HH:mm:ss（${zoneSuffix(Date.now(), props.zone)}）` : fallback;
 }
 </script>
@@ -252,12 +239,14 @@ function filterPlaceholder(fieldName: string, fallback: string) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
+  flex: none;
+  min-width: 34px;
   height: 32px;
+  padding: 0 8px;
   border: 1px solid var(--color-border-2);
   border-radius: 6px;
   color: var(--color-text-2);
-  font-weight: 600;
+  font-size: 12px;
   background: var(--color-bg-1);
 }
 

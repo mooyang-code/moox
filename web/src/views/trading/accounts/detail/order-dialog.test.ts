@@ -7,6 +7,7 @@ import type { LogicalAccount, OperatorAction, Order, TradingAccount } from "@/ap
 const mocks = vi.hoisted(() => ({
   getExecutionCapabilities: vi.fn(),
   listTradableInstruments: vi.fn(),
+  getInstrumentQuote: vi.fn(),
   submitOrder: vi.fn(),
   getOperatorAction: vi.fn(),
   getOrder: vi.fn()
@@ -17,6 +18,7 @@ vi.mock("@/api/trade", async () => ({
 }));
 import { useActionTracker, type ActionTracker } from "./action-tracker";
 import OrderDialog from "./order-dialog.vue";
+import type { PositionSnapshot } from "../shared/position-snapshot";
 import { RequestError } from "@/api/http";
 
 // 交易服务的业务失败：消息就是 ret_info.msg，响应体原样带上
@@ -40,6 +42,23 @@ let tracker: ActionTracker;
 let dialog: DialogVM;
 let logicalRef = ref<LogicalAccount>();
 let submitted = 0;
+/** 账户 A 持有 0.6 个永续空仓。 */
+const snapshot = {
+  swapPositions: [
+    { trading_account_id: "account", instrument_id: "BTC-USDT-SWAP", market_type: "swap", signed_quantity: "-0.6" }
+  ],
+  // 现货 BTC 有 0.5 被挂单占用、带卖不出的零头；SOL 全部不可卖
+  spotHoldings: [
+    {
+      trading_account_id: "account",
+      instrument_id: "BTC-USDT-SPOT",
+      market_type: "spot",
+      signed_quantity: "1.5004",
+      sellable: "1.0004"
+    },
+    { trading_account_id: "account", instrument_id: "SOL-USDT-SPOT", market_type: "spot", signed_quantity: "3", sellable: "0" }
+  ]
+} as unknown as PositionSnapshot;
 
 const accepted = () => ({
   ret_info: { code: 0, msg: "" },
@@ -81,6 +100,7 @@ async function openEntry(env: "paper" | "prod" = "paper", instrumentId = "BTC-US
           ref: inner,
           logical: logicalRef.value,
           accounts,
+          snapshot,
           env,
           tracker,
           onSubmitted: () => (submitted += 1)
@@ -107,6 +127,7 @@ async function openEntry(env: "paper" | "prod" = "paper", instrumentId = "BTC-US
 beforeEach(() => {
   vi.useFakeTimers();
   submitted = 0;
+  mocks.getInstrumentQuote.mockReset().mockResolvedValue({ bid: "60000", ask: "60100", last: "60050", halted: false });
   logicalRef = ref(makeLogical());
   mocks.listTradableInstruments.mockReset().mockResolvedValue({ instruments: [] });
   mocks.getExecutionCapabilities
@@ -287,7 +308,8 @@ describe("下单对话框", () => {
         tracker = useActionTracker({ logicalAccountId: () => logicalRef.value?.logical_account_id, onChanged: () => undefined });
         const inner = ref<DialogVM & { open(instrumentId?: string, accountId?: string, prefill?: object): void }>();
         expose({ inner });
-        return () => h(OrderDialog as never, { ref: inner, logical: logicalRef.value, accounts, env: "paper", tracker });
+        return () =>
+          h(OrderDialog as never, { ref: inner, logical: logicalRef.value, accounts, snapshot, env: "paper", tracker });
       }
     });
     wrapper = mount(Harness, { global: { plugins: [ArcoVue] } });
@@ -300,5 +322,98 @@ describe("下单对话框", () => {
     vm.open("BTC-USDT-SWAP", "account", { side: 2, quantity: "0.6" });
     await flushPromises();
     expect(vm.manualForm).toMatchObject({ instrument_id: "BTC-USDT-SWAP", side: 2, quantity: "0.6" });
+  });
+
+  it("平仓按所选账户的持仓填方向和数量；按金额填时换算成步长的整数倍，并写出占权益多少", async () => {
+    mocks.listTradableInstruments.mockResolvedValue({
+      instruments: [
+        { instrument_id: "BTC-USDT-SWAP", quantity_step: "0.001", min_quantity: "0.001", min_notional: "5", price_tick: "0.1" }
+      ]
+    });
+    logicalRef.value = makeLogical({ total_equity: "10000", settlement_asset: "USDT", control_mode: 2 });
+    await openEntry("paper", "BTC-USDT-SWAP");
+    await flushPromises();
+    expect(document.body.textContent).toContain("当前持仓 -0.6");
+    const link = (text: string) =>
+      [...document.querySelectorAll<HTMLElement>(".arco-link")].find(item => item.textContent?.trim() === text);
+    link("平仓")!.click();
+    await flushPromises();
+    expect(dialog.manualForm).toMatchObject({ side: 1, quantity: "0.6", reason: "test" });
+
+    link("按金额")!.click();
+    await flushPromises();
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="金额"], [aria-label="金额"] input')!;
+    input.value = "1000";
+    input.dispatchEvent(new Event("input"));
+    await flushPromises();
+    // 买入按卖一 60100 换算：1000 ÷ 60100 = 0.01663…，向下取到步长 0.001
+    expect(dialog.manualForm.quantity).toBe("0.016");
+    expect(document.body.textContent).toContain("数量 0.016，约 961.60 USDT，占权益 9.6%");
+  });
+
+  it("现货平仓只填可卖的部分并按步长去掉零头；没有可卖的留空并说明", async () => {
+    mocks.listTradableInstruments.mockResolvedValue({
+      instruments: ["BTC-USDT-SPOT", "SOL-USDT-SPOT"].map(id => ({
+        instrument_id: id,
+        quantity_step: "0.001",
+        min_quantity: "0.001",
+        min_notional: "5",
+        price_tick: "0.1"
+      }))
+    });
+    await openEntry("paper", "BTC-USDT-SPOT");
+    await flushPromises();
+    const close = () =>
+      [...document.querySelectorAll<HTMLElement>(".arco-link")].find(item => item.textContent?.trim() === "平仓")!.click();
+    close();
+    expect(dialog.manualForm).toMatchObject({ side: 2, quantity: "1" });
+
+    dialog.manualForm.instrument_id = "SOL-USDT-SPOT";
+    await flushPromises();
+    close();
+    await flushPromises();
+    expect(dialog.manualForm).toMatchObject({ side: 2, quantity: "" });
+    expect(document.body.textContent).toContain("现在没有可以卖出的数量");
+  });
+
+  it("按金额下单结果不明后重开弹窗，报价变了也不改原请求的数量", async () => {
+    mocks.listTradableInstruments.mockResolvedValue({
+      instruments: [{ instrument_id: "BTC-USDT-SPOT", quantity_step: "0.001", min_quantity: "0.001" }]
+    });
+    const vm = await openEntry("paper", "BTC-USDT-SPOT");
+    await flushPromises();
+    [...document.querySelectorAll<HTMLElement>(".arco-link")].find(item => item.textContent?.trim() === "按金额")!.click();
+    await flushPromises();
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="金额"], [aria-label="金额"] input')!;
+    input.value = "1000";
+    input.dispatchEvent(new Event("input"));
+    await flushPromises();
+    expect(vm.manualForm.quantity).toBe("0.016");
+    mocks.submitOrder.mockRejectedValueOnce(new Error("network timeout"));
+    expect(await vm.submitManual()).toBe(false);
+
+    vm.visible = false;
+    await flushPromises();
+    mocks.getInstrumentQuote.mockResolvedValue({ bid: "50000", ask: "50000", last: "50000", halted: false });
+    vm.openManual("account");
+    await flushPromises();
+    expect(vm.manualForm.quantity).toBe("0.016");
+    await vm.submitManual();
+    expect(mocks.submitOrder.mock.calls[1][0]).toEqual(mocks.submitOrder.mock.calls[0][0]);
+  });
+
+  it("换标的后不留上一个标的的限价和数量", async () => {
+    mocks.listTradableInstruments.mockResolvedValue({
+      instruments: ["BTC-USDT-SPOT", "SOL-USDT-SPOT"].map(id => ({ instrument_id: id, quantity_step: "0.001" }))
+    });
+    await openEntry("paper", "BTC-USDT-SPOT");
+    Object.assign(dialog.manualForm, { order_type: 2, limit_price: "60000", quantity: "0.5" });
+    await flushPromises();
+    wrapper
+      .findAllComponents({ name: "Select" })
+      .find(item => item.props("placeholder") === "搜索交易标的")!
+      .vm.$emit("change", "SOL-USDT-SPOT");
+    await flushPromises();
+    expect(dialog.manualForm).toMatchObject({ limit_price: "", quantity: "" });
   });
 });

@@ -334,8 +334,8 @@ func TestQueryTimeSeriesRowsRejectsActiveIndexMismatchBeforeQuery(t *testing.T) 
 		Selectors: []*pb.TimeSeriesSelector{{SubjectId: "BTC-USDT", Frequency: "1m"}},
 		TimeRange: &pb.TimeRange{StartTime: "2026-07-29T00:00:00Z", EndTime: "2026-07-29T00:01:00Z"},
 	})
-	if err != nil || rsp.GetRetInfo().GetCode() != pb.ErrorCode_VIEW_NOT_READY {
-		t.Fatalf("rsp=%v err=%v, want VIEW_NOT_READY", rsp, err)
+	if err != nil || rsp.GetRetInfo().GetCode() != pb.ErrorCode_CONFLICT {
+		t.Fatalf("rsp=%v err=%v, want CONFLICT", rsp, err)
 	}
 	if engine.calls != 0 {
 		t.Fatalf("engine query calls=%d, want 0 on active-index mismatch", engine.calls)
@@ -351,8 +351,8 @@ func TestQueryTimeSeriesRowsRejectsInPlaceRevisionMismatch(t *testing.T) {
 		Selectors: []*pb.TimeSeriesSelector{{SubjectId: "BTC-USDT", Frequency: "1m"}},
 		TimeRange: &pb.TimeRange{StartTime: "2026-07-29T00:00:00Z", EndTime: "2026-07-29T00:01:00Z"},
 	})
-	if err != nil || rsp.GetRetInfo().GetCode() != pb.ErrorCode_VIEW_NOT_READY {
-		t.Fatalf("rsp=%v err=%v, want VIEW_NOT_READY", rsp, err)
+	if err != nil || rsp.GetRetInfo().GetCode() != pb.ErrorCode_CONFLICT {
+		t.Fatalf("rsp=%v err=%v, want CONFLICT", rsp, err)
 	}
 	if engine.calls != 0 {
 		t.Fatalf("engine query calls=%d, want 0 on in-place revision mismatch", engine.calls)
@@ -612,7 +612,7 @@ func TestQueryTimeSeriesRowsUsesMonotonicAtomicRevisionWithoutStatMetadata(t *te
 		t.Fatalf("page2OK=%v err=%v", page2OK, err)
 	}
 
-	// 4. 发生一次写入后，旧 Pin 翻页被拒绝 VIEW_NOT_READY 且不进入引擎查询。
+	// 4. 发生一次写入后，旧 Pin 翻页被拒绝 CONFLICT 且不进入引擎查询。
 	callsBefore := engine.calls
 	if err := svc.writeIndex(context.Background(), svc.runtimeOf(marketRef), viewindex.ViewIndexWriteBatch{
 		RowWrites: []viewindex.RowWrite{{Key: viewindex.RowKey{Key: timeSeriesTestRowKey("")}}},
@@ -620,14 +620,14 @@ func TestQueryTimeSeriesRowsUsesMonotonicAtomicRevisionWithoutStatMetadata(t *te
 		t.Fatal(err)
 	}
 	page2Stale, err := svc.QueryTimeSeriesRows(context.Background(), req(&pb.IndexVersion{IndexId: marketIndexID, Revision: rev1}))
-	if err != nil || page2Stale.GetRetInfo().GetCode() != pb.ErrorCode_VIEW_NOT_READY {
-		t.Fatalf("写入后旧 Pin 应返回 VIEW_NOT_READY：rsp=%v err=%v", page2Stale, err)
+	if err != nil || page2Stale.GetRetInfo().GetCode() != pb.ErrorCode_CONFLICT {
+		t.Fatalf("写入后旧 Pin 应返回 CONFLICT：rsp=%v err=%v", page2Stale, err)
 	}
 	if engine.calls != callsBefore {
 		t.Fatalf("Pin 修订号不匹配时不应进入引擎查询")
 	}
 
-	// 5. 查询执行期间发生并发写入：查询结束后检测到修订号变化，返回 VIEW_NOT_READY。
+	// 5. 查询执行期间发生并发写入：查询结束后检测到修订号变化，返回 CONFLICT。
 	rt := svc.runtimeOf(marketRef)
 	engine.onQuery = func() {
 		engine.onQuery = nil
@@ -638,11 +638,11 @@ func TestQueryTimeSeriesRowsUsesMonotonicAtomicRevisionWithoutStatMetadata(t *te
 		}
 	}
 	torn, err := svc.QueryTimeSeriesRows(context.Background(), req(nil))
-	if err != nil || torn.GetRetInfo().GetCode() != pb.ErrorCode_VIEW_NOT_READY {
-		t.Fatalf("查询期间并发写入应返回 VIEW_NOT_READY：rsp=%v err=%v", torn, err)
+	if err != nil || torn.GetRetInfo().GetCode() != pb.ErrorCode_CONFLICT {
+		t.Fatalf("查询期间并发写入应返回 CONFLICT：rsp=%v err=%v", torn, err)
 	}
 
-	// 6. 查询执行期间活动索引被清空/摘除：查询结束后检测到修订号变化，返回 VIEW_NOT_READY。
+	// 6. 查询执行期间活动索引被清空/摘除：查询结束后检测到修订号变化，返回 CONFLICT。
 	engine.onQuery = func() {
 		engine.onQuery = nil
 		rt.mu.Lock()
@@ -650,8 +650,8 @@ func TestQueryTimeSeriesRowsUsesMonotonicAtomicRevisionWithoutStatMetadata(t *te
 		rt.mu.Unlock()
 	}
 	detached, err := svc.QueryTimeSeriesRows(context.Background(), req(nil))
-	if err != nil || detached.GetRetInfo().GetCode() != pb.ErrorCode_VIEW_NOT_READY {
-		t.Fatalf("查询期间索引被摘除应返回 VIEW_NOT_READY：rsp=%v err=%v", detached, err)
+	if err != nil || detached.GetRetInfo().GetCode() != pb.ErrorCode_CONFLICT {
+		t.Fatalf("查询期间索引被摘除应返回 CONFLICT：rsp=%v err=%v", detached, err)
 	}
 	if engine.statMetaCalls != 0 {
 		t.Fatalf("整套查询流程都不应调用 StatMetadata，实际调用 %d 次", engine.statMetaCalls)
@@ -689,7 +689,7 @@ func (e *seqlockHookEngine) ExtendColumns(context.Context, string, viewindex.Vie
 }
 
 // 验证 Seqlock 奇偶协议：
-// 1. 引擎写入进行中（奇数 revision）直接返回 VIEW_NOT_READY 且不进入引擎查询；
+// 1. 引擎写入进行中（奇数 revision）直接返回 CONFLICT 且不进入引擎查询；
 // 2. writeIndex / ExtendColumns 失败后 revision 恢复偶数不卡死；
 // 3. 索引切换路径保持偶数递增并与 gate 下的奇偶不变式正交；
 // 4. 查询期间写入刚开始尚未结束（仍处于奇数）即可被检出撕裂读。
@@ -707,7 +707,7 @@ func TestViewRevisionSeqlockWriteInProgressFailureAndSwitching(t *testing.T) {
 		RowWrites: []viewindex.RowWrite{{Key: viewindex.RowKey{Key: timeSeriesTestRowKey("")}}},
 	}
 
-	// 1. 写入进行中：阻塞在 engine.Write 内部，revision 必须为奇数，查询直接返回 VIEW_NOT_READY 且不调 engine.Query。
+	// 1. 写入进行中：阻塞在 engine.Write 内部，revision 必须为奇数，查询直接返回 CONFLICT 且不调 engine.Query。
 	before := rt.revision.Load()
 	if before == 0 || before&1 != 0 {
 		t.Fatalf("初始 revision 应为非零偶数，实际=%d", before)
@@ -728,8 +728,8 @@ func TestViewRevisionSeqlockWriteInProgressFailureAndSwitching(t *testing.T) {
 		t.Fatalf("写入进行中 revision 应为奇数 %d，实际=%d", before+1, mid)
 	}
 	rspMid, err := svc.QueryTimeSeriesRows(context.Background(), queryReq())
-	if err != nil || rspMid.GetRetInfo().GetCode() != pb.ErrorCode_VIEW_NOT_READY {
-		t.Fatalf("写入进行中查询应直接返回 VIEW_NOT_READY：rsp=%v err=%v", rspMid, err)
+	if err != nil || rspMid.GetRetInfo().GetCode() != pb.ErrorCode_CONFLICT {
+		t.Fatalf("写入进行中查询应直接返回 CONFLICT：rsp=%v err=%v", rspMid, err)
 	}
 	if engine.qCalls.Load() != 0 {
 		t.Fatalf("奇数 revision 拒绝时不应调用 engine.Query，实际=%d", engine.qCalls.Load())
@@ -834,8 +834,8 @@ func TestViewRevisionSeqlockWriteInProgressFailureAndSwitching(t *testing.T) {
 	if werr := <-writeDone2; werr != nil {
 		t.Fatalf("并发 writeIndex 失败：%v", werr)
 	}
-	if err != nil || rspMidWrite.GetRetInfo().GetCode() != pb.ErrorCode_VIEW_NOT_READY {
-		t.Fatalf("查询期间写刚开始（尚未完成提交）也必须返回 VIEW_NOT_READY：rsp=%v err=%v", rspMidWrite, err)
+	if err != nil || rspMidWrite.GetRetInfo().GetCode() != pb.ErrorCode_CONFLICT {
+		t.Fatalf("查询期间写刚开始（尚未完成提交）也必须返回 CONFLICT：rsp=%v err=%v", rspMidWrite, err)
 	}
 	if rt.revision.Load()&1 != 0 {
 		t.Fatalf("并发写结束后 revision 应恢复偶数，实际=%d", rt.revision.Load())
@@ -956,7 +956,7 @@ func TestViewRevisionSeqlockConcurrentReadWriteNeverReturnsTornSnapshot(t *testi
 					return
 				}
 				switch rsp.GetRetInfo().GetCode() {
-				case pb.ErrorCode_VIEW_NOT_READY:
+				case pb.ErrorCode_CONFLICT:
 					retryCount.Add(1)
 				case pb.ErrorCode_SUCCESS:
 					okCount.Add(1)

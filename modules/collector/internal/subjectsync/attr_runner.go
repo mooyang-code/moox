@@ -46,31 +46,45 @@ func (r *AttributeRunner) RunOnceAt(ctx context.Context, now time.Time) error {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(failures, err)
 		}
-		schedule, err := cron.ParseStandard(job.Cron)
+		due, err := attributeDue(job, now)
 		if err != nil {
-			log.ErrorContextf(ctx, "attribute job %s cron: %v", job.SpaceID, err)
+			log.ErrorContextf(ctx, "%v", err)
 			failures = errors.Join(failures, err)
 			continue
 		}
-		loc, err := time.LoadLocation(job.Timezone)
-		if err != nil {
-			log.ErrorContextf(ctx, "attribute job %s timezone: %v", job.SpaceID, err)
-			failures = errors.Join(failures, err)
-			continue
-		}
-		// Adjacent windows (trigger - 1m, trigger] do not overlap. Scheduling
-		// depends on the job timezone, independently of process uptime.
-		next := schedule.Next(now.Add(-time.Minute).In(loc))
-		if next.IsZero() {
-			failures = errors.Join(failures, fmt.Errorf("attribute job %s has no scheduled occurrence", job.SpaceID))
-			continue
-		}
-		if next.After(now) {
+		if !due {
 			continue
 		}
 		failures = errors.Join(failures, r.runJob(ctx, job))
 	}
 	return failures
+}
+
+// attributeDue 报告任务在触发时刻 now 是否到期。相邻两次触发的窗口（now − 1 分钟, now] 不重叠；按任务自己的时区算，与进程启动多久无关。
+func attributeDue(job AttributeJob, now time.Time) (bool, error) {
+	schedule, err := cron.ParseStandard(job.Cron)
+	if err != nil {
+		return false, fmt.Errorf("属性任务 %s 的 cron 无效：%w", job.SpaceID, err)
+	}
+	loc, err := time.LoadLocation(job.Timezone)
+	if err != nil {
+		return false, fmt.Errorf("属性任务 %s 的时区无效：%w", job.SpaceID, err)
+	}
+	next := schedule.Next(now.Add(-time.Minute).In(loc))
+	if next.IsZero() {
+		return false, fmt.Errorf("属性任务 %s 的 cron 没有任何触发时间", job.SpaceID)
+	}
+	return !next.After(now), nil
+}
+
+// AnyDueAt 报告触发时刻有没有任务要处理（到期，或配置有错要报出来）。
+func (r *AttributeRunner) AnyDueAt(now time.Time) bool {
+	for _, job := range r.Jobs {
+		if due, err := attributeDue(job, now.UTC()); due || err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *AttributeRunner) runJob(ctx context.Context, job AttributeJob) error {

@@ -1,9 +1,15 @@
 /* 账户页共用的样式，类名统一加 tx- 前缀，不影响其他页面。 */
+/* 盈亏、多空：颜色跟着市场走，见 utils/market-colors.ts */
 .tx-pos {
-  color: rgb(var(--green-6));
+  color: rgb(var(--moox-up));
 }
 
 .tx-neg {
+  color: rgb(var(--moox-down));
+}
+
+/* 失败、错误，固定红色 */
+.tx-bad {
   color: rgb(var(--red-6));
 }
 

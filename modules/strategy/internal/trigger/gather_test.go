@@ -260,13 +260,12 @@ func TestGatherProcessesCompletePendingPeriodsBeforeLaterOne(t *testing.T) {
 // select: spot, prefer: swap：选币市场（现货）的因子被跳过时没有候选池，整期按 market_failed 跳过，不走 too_many_missing；
 // 永续（只决定下单市场）被跳过时现货照常出目标。
 func TestGatherSelectMarketUnavailableSkipsWholePeriod(t *testing.T) {
-	h := newDualHarness(t)
 	resolved := input.Resolved{Market: dsl.Market{Select: dsl.MarketSpot, Prefer: dsl.MarketSwap}, Tasks: map[string]input.TaskBinding{
 		"spot": {FactorTaskID: "ftask_a", DatasetID: spotView}, "swap": {FactorTaskID: "ftask_b", DatasetID: swapView}},
 		Bar: "1h", Calendar: period.DefaultCalendar, Columns: map[string]input.ColumnBinding{"m": {Source: input.SourceFactor, Member: "f", FactorID: "f", DefinitionHash: "h1"}},
 		Factors: map[string]string{"f": "h1|fixed"}, ViewColumns: []string{"close", "m"}}
 	dslText := "name: dual_demo\nmarket: {select: spot, prefer: swap}\nrules:\n  - id: r\n    type: rank\n    score: \"m\"\n    select: {top: 1}\n    weight: {total: 1}\nportfolio:\n  max_missing: 0.2\n"
-	h = newHarnessWith(t, dslText, nil, resolved)
+	h := newHarnessWith(t, dslText, nil, resolved)
 	h.frame(1, map[string]map[string]float64{"A": {"m": 3}, "B": {"m": 1}})
 	h.frame(2, map[string]map[string]float64{"A": {"m": 3}, "B": {"m": 1}})
 	expectAck(t, h.deliverStatus(spotView, 1, "skipped", "h1"))
@@ -322,11 +321,15 @@ func TestGatherPendingForgetsAttemptCounters(t *testing.T) {
 	if err != nil || len(records) == 0 {
 		t.Fatalf("应有第 1 期的记录：%v", err)
 	}
-	h.handler.attempts = map[string]int{records[0].EventID + "\x00i1": 1}
+	other := records[0].EventID + "\x00i2"
+	h.handler.attempts = map[string]readAttempts{records[0].EventID + "\x00i1": {count: 1, first: h.now}, other: {count: 3, first: h.now}}
 	expectAck(t, h.deliverView(spotView, 2))
 	for key := range h.handler.attempts {
-		if strings.HasPrefix(key, records[0].EventID+"\x00") {
+		if strings.HasPrefix(key, records[0].EventID+"\x00") && key != other {
 			t.Fatalf("补处理成功后应清掉尝试计数：%v", h.handler.attempts)
 		}
+	}
+	if h.handler.attempts[other].count != 3 {
+		t.Fatalf("别的实例在同一事件上的重试计数不能动：%v", h.handler.attempts)
 	}
 }

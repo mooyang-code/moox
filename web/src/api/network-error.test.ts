@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explainTransportError, isNetworkFailure, NETWORK_ERROR_MESSAGE } from "./network-error";
+import { explainTimeout, explainTransportError, isNetworkFailure, NETWORK_ERROR_MESSAGE } from "./network-error";
 
 describe("网络层失败的提示", () => {
   it("识别没有收到响应的失败：服务端返回的错误和超时不算", () => {
@@ -24,7 +24,17 @@ describe("网络层失败的提示", () => {
 
   it("其它错误保持原文案，没有文案时用兜底", () => {
     expect(explainTransportError(new Error("节点下仍有服务实例"), "兜底")).toBe("节点下仍有服务实例");
-    expect(explainTransportError({ response: { status: 500 } }, "Trade 请求失败")).toBe("Trade 请求失败");
     expect(explainTransportError(null, "兜底")).toBe("兜底");
+  });
+
+  it("只有 HTTP 状态、没有业务说明时不显示 axios 的英文", () => {
+    const failure = (status: number) => ({ message: `Request failed with status code ${status}`, response: { status } });
+    expect(explainTransportError(failure(502), "Trade 请求失败")).toBe("服务暂时不可用（HTTP 502），请稍后重试");
+    expect(explainTransportError(failure(404), "Trade 请求失败")).toBe("Trade 请求失败（HTTP 404）");
+  });
+
+  it("浏览器自己等超时也写成中文", () => {
+    const error = Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ECONNABORTED" });
+    expect(explainTimeout(explainTransportError(error, "兜底"))).toBe("服务响应超时，请稍后重试");
   });
 });

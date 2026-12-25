@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HealthOverview } from "@/api/monitor";
-import { freshnessRows, hostRows, kpiCards } from "@/views/home/home-model";
+import { freshnessRows, hostRows, kpiCards, type KpiCard } from "@/views/home/home-model";
 import { buildHostMonitorRows } from "@/views/ops/host-workbench/host-monitor-mapping";
 import { classify } from "./health-display";
 import { layerSummaries } from "./monitor-model";
@@ -46,13 +46,14 @@ describe("health classification is the same everywhere", () => {
       factors: [],
       factorLoaded: true,
       freshness,
-      alertCount: 0,
+      alerts: [],
+      equity: {} as KpiCard,
       monitorError: "",
       nowMs: NOW,
       zone: "UTC"
-    }).find(item => item.key === "freshness")!;
+    }).find(item => item.key === "data")!;
     expect(card.unit).toBe(` / ${pipeline.total - pipeline.inactive} 正常`);
-    expect(card.note).toContain(`${pipeline.attention} 条需关注`);
+    expect(card.note).toContain(`${pipeline.attention} 条链路需关注`);
     expect(freshness.filter(row => row.attention)).toHaveLength(pipeline.attention);
     expect(hostRows(overview.hosts || []).filter(row => row.attention)).toHaveLength(hostsLayer.attention);
 

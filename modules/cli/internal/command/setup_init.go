@@ -23,6 +23,8 @@ type setupInitBundle struct {
 type setupInitStorage interface {
 	Apply(context.Context, []metadataImportCall) (metadataImportSummary, error)
 	Verify(context.Context, []metadataImportCall) (metadataImportSummary, error)
+	// Missing 只读列出种子里有、Storage 里没有的元数据。
+	Missing(context.Context, []metadataImportCall) ([]string, error)
 	Close() error
 }
 
@@ -64,13 +66,14 @@ type setupInitSummary struct {
 	BusinessSpaceIDs []string                `json:"business_space_ids"`
 	Admin            setupclient.ApplyResult `json:"admin"`
 	// Notification 是 Monitor 告警渠道的检查结果（含是否写入了初始渠道）；尚未配置渠道时附带提醒。
-	Notification *setupNotificationSummary `json:"notification,omitempty"`
-	SCFPlan      *setupSCFPlanSummary      `json:"scf_plan,omitempty"`
-	LoginAPI     string                    `json:"login_api"`
-	Metadata     setupInitMetadataCounts   `json:"metadata"`
-	Verification setupInitMetadataCounts   `json:"verification"`
-	Console      *setupConsoleLinks        `json:"console,omitempty"`
-	BrowserTrust *setupBrowserTrustSummary `json:"browser_trust,omitempty"`
+	Notification    *setupNotificationSummary `json:"notification,omitempty"`
+	SCFPlan         *setupSCFPlanSummary      `json:"scf_plan,omitempty"`
+	LoginAPI        string                    `json:"login_api"`
+	Metadata        setupInitMetadataCounts   `json:"metadata"`
+	Verification    setupInitMetadataCounts   `json:"verification"`
+	CollectionTasks setupBuiltinTasks         `json:"collection_tasks"`
+	Console         *setupConsoleLinks        `json:"console,omitempty"`
+	BrowserTrust    *setupBrowserTrustSummary `json:"browser_trust,omitempty"`
 }
 
 // setupInitStorageSummary 是 setup init --stage storage 的结果。
@@ -86,10 +89,11 @@ func newSetupInitCommand(deps setupDeps) *cobra.Command {
 	var source setupSource
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "导入默认空间与元数据，写入默认云账号密钥（只建不改）并检查告警渠道",
+		Short: "导入默认空间、元数据与内置采集任务，写入默认云账号密钥（只建不改）并检查告警渠道",
 		Long: `--stage storage 在控制机只装了 Admin、存储机装好之后运行：写入默认云账号密钥、把业务空间与元数据导入 Storage，控制机上的 Collector 等要这些就绪才能启动。
 不带 --stage 在全部组件装好后运行：完成全部初始化。初始秘密只含秘密文件 moox.secrets.toml 里的腾讯云默认密钥（tencent-default），规则为只建不改，管理台已有时以管理台为准。
 业务空间已在 Storage 时以管理台为准，不比对；告警通知渠道与交易所密钥不在配置文件里填写，这里只检查 Monitor 是否已有告警渠道并在为空时提醒，安装完成后在管理台页面录入。
+内置采集任务只补库里没有的（保持停用），补过就重启 Collector 让它建结果数据集；以前删掉的内置任务也会补回来。
 因子任务由 setup start-space 导入；部署了数据归档时由 ArchiveMgr 自动为有限保留期的时序数据集补齐归档任务。已经做过的步骤不会重复写入。
 云函数代码包从 --source-dir（默认当前目录）下的 modules/collector 构建，元数据种子默认读它下面的 config/setup：
 要装哪个分支或工作副本的代码，就把 --source-dir 指到那里，并和 setup deploy、setup start-space 用同一个目录。`,
@@ -178,7 +182,7 @@ func applySetupMetadata(ctx context.Context, deps setupDeps, snapshot *setupSnap
 		return empty, empty, err
 	}
 	if verification.Applied != 0 || verification.Unchanged != len(bundle.Calls) {
-		return empty, empty, fmt.Errorf("metadata_verification_failed")
+		return empty, empty, fmt.Errorf("metadata_verification_failed: 元数据写入后再核对时仍有缺失")
 	}
 	return metadata, verification, nil
 }
@@ -194,10 +198,10 @@ func runSetupInit(
 	// before the first Admin/Storage mutation.
 	firewall, err := deps.ensureFirewall(ctx, snapshot)
 	if err != nil {
-		return setupInitSummary{}, fmt.Errorf("firewall: %w", err)
+		return setupInitSummary{}, fmt.Errorf("检查防火墙失败：%w", err)
 	}
 	if firewall.Status != "" && firewall.Status != "ready" {
-		return setupInitSummary{}, fmt.Errorf("firewall_incomplete: status=%s skipped=%d", firewall.Status, firewall.Skipped)
+		return setupInitSummary{}, fmt.Errorf("firewall_incomplete: 防火墙没有配置完整（状态 %s，跳过 %d 条）", firewall.Status, firewall.Skipped)
 	}
 	admin, err := deps.applySecrets(ctx, snapshot)
 	if err != nil {
@@ -205,7 +209,7 @@ func runSetupInit(
 	}
 	notification, err := deps.checkNotification(ctx, snapshot)
 	if err != nil {
-		return setupInitSummary{}, fmt.Errorf("notification: %w", err)
+		return setupInitSummary{}, fmt.Errorf("检查告警渠道失败：%w", err)
 	}
 	// Timer 采集计划：保证代码包是这次的版本（不是或没有就构建上传）。Collector 的采集计划配置由部署渲染，
 	// 代码包按名称取最新版本，所以这里不需要改任何配置；构建或上传失败直接报错（与保留更新的代码包一步相同）。
@@ -225,6 +229,10 @@ func runSetupInit(
 	if err != nil {
 		return setupInitSummary{}, err
 	}
+	tasks, err := seedSetupTasks(ctx, deps, snapshot)
+	if err != nil {
+		return setupInitSummary{}, err
+	}
 	return setupInitSummary{
 		Status: "ready", Firewall: firewall, BusinessSpaces: len(bundle.SpaceIDs), BusinessSpaceIDs: bundle.SpaceIDs,
 		Admin: admin, Notification: notification, SCFPlan: scfPlan, LoginAPI: login.LoginAPI,
@@ -234,15 +242,16 @@ func runSetupInit(
 		Verification: setupInitMetadataCounts{
 			Planned: verification.Planned, Unchanged: verification.Unchanged,
 		},
-		Console:      describeSetupConsoleLinks(snapshot),
-		BrowserTrust: describeSetupBrowserTrust(snapshot),
+		CollectionTasks: tasks,
+		Console:         describeSetupConsoleLinks(snapshot),
+		BrowserTrust:    describeSetupBrowserTrust(snapshot),
 	}, nil
 }
 
 func loadSetupInitBundle(configDir string) (setupInitBundle, error) {
 	configDir = strings.TrimSpace(configDir)
 	if configDir == "" {
-		return setupInitBundle{}, fmt.Errorf("setup_config_dir_invalid")
+		return setupInitBundle{}, fmt.Errorf("setup_config_dir_invalid: 没有指定默认配置目录")
 	}
 	seed, err := loadMetadataSeed(filepath.Join(configDir, "metadata.yaml"))
 	if err != nil {
@@ -277,13 +286,20 @@ func defaultOpenSetupInitStorage(
 
 func (s *remoteSetupInitStorage) Apply(ctx context.Context, calls []metadataImportCall) (metadataImportSummary, error) {
 	if s == nil || s.gateway == nil {
-		return metadataImportSummary{}, fmt.Errorf("storage_not_reachable")
+		return metadataImportSummary{}, fmt.Errorf("storage_not_reachable: 连不上 Storage")
 	}
 	return runMetadataApply(ctx, s.gateway, calls)
 }
 
 func (s *remoteSetupInitStorage) Verify(ctx context.Context, calls []metadataImportCall) (metadataImportSummary, error) {
 	return s.Apply(ctx, calls)
+}
+
+func (s *remoteSetupInitStorage) Missing(ctx context.Context, calls []metadataImportCall) ([]string, error) {
+	if s == nil || s.gateway == nil {
+		return nil, fmt.Errorf("storage_not_reachable: 连不上 Storage")
+	}
+	return missingMetadata(ctx, s.gateway, calls)
 }
 
 func (s *remoteSetupInitStorage) Close() error {

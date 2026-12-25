@@ -48,35 +48,6 @@ func ParseMACBars(body []byte, category KlineCategory) ([]Bar, error) {
 	return result, nil
 }
 
-func ParseSecurityList(body []byte, market Market) ([]Security, error) {
-	if len(body) < 2 {
-		return nil, fmt.Errorf("tdx: security list response has no count")
-	}
-	count := int(binary.LittleEndian.Uint16(body[:2]))
-	if 2+count*29 > len(body) {
-		return nil, fmt.Errorf("tdx: security list body is truncated: count=%d body=%d", count, len(body))
-	}
-	result := make([]Security, 0, count)
-	for i := 0; i < count; i++ {
-		pos := 2 + i*29
-		raw := body[pos : pos+29]
-		preClose, err := DecodeVolume(raw[20:24], new(int))
-		if err != nil {
-			return nil, fmt.Errorf("tdx: security %d pre-close: %w", i, err)
-		}
-		result = append(result, Security{
-			Market:       market,
-			Code:         string(trimZero(raw[:6])),
-			Name:         decodeGBK(raw[8:16]),
-			VolumeUnit:   binary.LittleEndian.Uint16(raw[6:8]),
-			DecimalPoint: raw[16],
-			PreClose:     preClose,
-			Raw:          append([]byte(nil), raw...),
-		})
-	}
-	return result, nil
-}
-
 func ParseExtendedMarkets(body []byte) ([]ExtendedMarket, error) {
 	if len(body) < 2 {
 		return nil, fmt.Errorf("tdx: extended market response has no count")
@@ -115,15 +86,6 @@ func ParseExtendedInstrumentInfo(body []byte) ([]ExtendedSecurity, error) {
 		})
 	}
 	return result, nil
-}
-
-func trimZero(data []byte) []byte {
-	for i, value := range data {
-		if value == 0 {
-			return data[:i]
-		}
-	}
-	return data
 }
 
 func macDateTime(ymd, timeNum uint32, intraday bool) (time.Time, error) {

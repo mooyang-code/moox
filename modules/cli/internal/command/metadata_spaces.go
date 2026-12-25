@@ -28,14 +28,14 @@ func businessSpaceIDs(seed metadataSeed) ([]string, error) {
 	for _, item := range seed.Spaces {
 		spaceID := strings.TrimSpace(item.SpaceID)
 		if spaceID == "" {
-			return nil, fmt.Errorf("metadata space_id is required")
+			return nil, fmt.Errorf("元数据缺少 space_id")
 		}
 		if _, ok := seen[spaceID]; ok {
-			return nil, fmt.Errorf("duplicate metadata space %q", spaceID)
+			return nil, fmt.Errorf("元数据空间 %q 重复", spaceID)
 		}
 		seen[spaceID] = struct{}{}
 		if strings.TrimSpace(item.Name) == "" || strings.TrimSpace(item.Market) == "" || strings.TrimSpace(item.Timezone) == "" {
-			return nil, fmt.Errorf("metadata space %q requires name, market, and timezone", spaceID)
+			return nil, fmt.Errorf("元数据空间 %q 缺少名称、市场或时区", spaceID)
 		}
 		ids = append(ids, spaceID)
 	}
@@ -59,10 +59,10 @@ func selectMetadataSpaces(seed metadataSeed, requested []string) (metadataSeed, 
 		value := strings.TrimSpace(raw)
 		spaceID, ok := aliases[strings.ToLower(value)]
 		if !ok {
-			return metadataSeed{}, fmt.Errorf("unknown metadata space %q", value)
+			return metadataSeed{}, fmt.Errorf("元数据里没有空间 %q", value)
 		}
 		if _, exists := selected[spaceID]; exists {
-			return metadataSeed{}, fmt.Errorf("duplicate metadata space %q", spaceID)
+			return metadataSeed{}, fmt.Errorf("元数据空间 %q 重复", spaceID)
 		}
 		selected[spaceID] = struct{}{}
 	}

@@ -271,9 +271,6 @@ func (c *Conn) Unsubscribe(ctx context.Context, streams []string) error {
 // Done 在连接关闭时关闭。
 func (c *Conn) Done() <-chan struct{} { return c.closed }
 
-// Messages 返回已收到的消息数（轮换时用来确认新连接已有数据）。
-func (c *Conn) Messages() int64 { return c.messages.Load() }
-
 // DataMessages 返回已收到的行情事件数。
 func (c *Conn) DataMessages() int64 { return c.data.Load() }
 

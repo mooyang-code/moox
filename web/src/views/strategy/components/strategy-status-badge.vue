@@ -3,7 +3,7 @@
     <a-tooltip v-if="pendingSeed && !uncertain && enabled" content="上游数据集首次接入、历史还在补齐：补齐完成前策略不求值">
       <a-tag size="small" color="gray">{{ PENDING_SEED_LABEL }}</a-tag>
     </a-tooltip>
-    <a-tooltip v-else-if="trial && !uncertain && enabled" content="挂了组合账户、还没确认实盘：目标只记为影子目标、不下单">
+    <a-tooltip v-else-if="trial && !uncertain && enabled" content="目标只换算成数量记下来，不下单；看过影子目标后点“开始下单”">
       <a-tag size="small" color="arcoblue">试运行</a-tag>
     </a-tooltip>
     <a-tag v-else size="small" :color="color">{{ label }}</a-tag>

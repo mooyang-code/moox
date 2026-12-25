@@ -64,7 +64,7 @@ describe("全部组合设置", () => {
     wrapper.unmount();
   });
 
-  it("读数已经达到新上限时先提示，再点一次才保存", async () => {
+  it("数值已经达到新上限时先提示，再点一次才保存", async () => {
     mocks.listTotalRiskStatus.mockResolvedValue({
       statuses: [
         {

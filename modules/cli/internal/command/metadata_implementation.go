@@ -38,7 +38,7 @@ func loadMetadataSeed(path string) (metadataSeed, error) {
 		return metadataSeed{}, fmt.Errorf("读取 metadata seed 失败 %s: %w", path, err)
 	}
 	if len(raw) > maxMetadataSeedBytes {
-		return metadataSeed{}, fmt.Errorf("metadata seed exceeds %d bytes", maxMetadataSeedBytes)
+		return metadataSeed{}, fmt.Errorf("元数据种子超过 %d 字节", maxMetadataSeedBytes)
 	}
 	var seed metadataSeed
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
@@ -47,7 +47,7 @@ func loadMetadataSeed(path string) (metadataSeed, error) {
 		return metadataSeed{}, fmt.Errorf("解析 metadata seed 失败 %s: %w", path, err)
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return metadataSeed{}, fmt.Errorf("metadata seed must contain exactly one YAML document")
+		return metadataSeed{}, fmt.Errorf("元数据种子只能有一个 YAML 文档")
 	}
 	return seed, nil
 }
@@ -201,7 +201,7 @@ func metadataColumnOwner(call metadataImportCall) string {
 
 func applyMetadataCall(ctx context.Context, gateway gatewayclient.Invoker, call metadataImportCall, record func(bool)) error {
 	if call.Exists == nil {
-		return fmt.Errorf("apply does not support resource %s without read probe", call.Resource)
+		return fmt.Errorf("资源 %s 不支持导入：没有对应的读取接口", call.Resource)
 	}
 	found, actual, _, err := inspectMetadataApplyPage(ctx, gateway, call.Resource, call.Exists, call.Request)
 	if err != nil {
@@ -257,12 +257,12 @@ func listMetadataColumns(ctx context.Context, gateway gatewayclient.Invoker, cal
 		switch request := call.Request.(type) {
 		case *pb.UpsertDatasetColumnReq:
 			if request.GetColumn() == nil {
-				return nil, errors.New("invalid dataset column apply call")
+				return nil, errors.New("数据集列的导入请求不对")
 			}
 			current.Method, current.Response = "ListDatasetColumns", &pb.ListDatasetColumnsRsp{}
 			current.Request = &pb.ListDatasetColumnsReq{SpaceId: request.GetColumn().GetSpaceId(), DatasetId: request.GetColumn().GetDatasetId(), Page: number}
 		default:
-			return nil, fmt.Errorf("invalid %s apply call", call.Resource)
+			return nil, fmt.Errorf("%s 的导入请求不对", call.Resource)
 		}
 		_, _, hasMore, err := inspectMetadataApplyPage(ctx, gateway, call.Resource, current, call.Request)
 		if err != nil {
@@ -273,7 +273,7 @@ func listMetadataColumns(ctx context.Context, gateway gatewayclient.Invoker, cal
 			return pages, nil
 		}
 	}
-	return nil, fmt.Errorf("metadata %s probe exceeds %d pages", call.Resource, metadataApplyMaxPages)
+	return nil, fmt.Errorf("元数据 %s 超过 %d 页", call.Resource, metadataApplyMaxPages)
 }
 
 func inspectMetadataApplyPage(
@@ -288,13 +288,13 @@ func inspectMetadataApplyPage(
 	}
 	ret, ok := responseRetInfo(probe.Response)
 	if !ok || ret == nil {
-		return false, nil, false, fmt.Errorf("%s/%s failed: missing ret_info", metadataServiceName, probe.Method)
+		return false, nil, false, fmt.Errorf("调用 %s/%s 失败：响应里没有 ret_info", metadataServiceName, probe.Method)
 	}
 	if ret.GetCode() != pb.ErrorCode_SUCCESS {
 		if metadataNotFound(ret) {
 			return false, nil, false, nil
 		}
-		return false, nil, false, fmt.Errorf("%s/%s failed: %s", metadataServiceName, probe.Method, ret.GetMsg())
+		return false, nil, false, fmt.Errorf("调用 %s/%s 失败：%s", metadataServiceName, probe.Method, ret.GetMsg())
 	}
 	found, actual := applyProbeResult(resource, probe, expectedRequest)
 	switch response := probe.Response.(type) {
@@ -340,7 +340,7 @@ func applyProbeResult(resource string, probe *metadataExistsProbe, expectedReque
 
 func verifyMetadataResource(resource string, request, actual proto.Message) error {
 	if actual == nil {
-		return fmt.Errorf("%s exists but response omitted resource", resource)
+		return fmt.Errorf("%s 已存在，但响应里没有内容", resource)
 	}
 	var expected proto.Message
 	switch req := request.(type) {
@@ -351,13 +351,13 @@ func verifyMetadataResource(resource string, request, actual proto.Message) erro
 	case *pb.UpsertDatasetColumnReq:
 		expected = req.GetColumn()
 	default:
-		return fmt.Errorf("unsupported apply resource request %T", request)
+		return fmt.Errorf("不支持导入的请求类型 %T", request)
 	}
 	if !metadataContractsEqual(resource, expected, actual) {
 		if source, ok := expected.(*pb.DataSource); ok {
-			return fmt.Errorf("metadata data_sources %s/%s exists but contract differs", source.GetSpaceId(), source.GetDataSourceId())
+			return fmt.Errorf("数据源 %s/%s 已存在，但内容和种子不一致", source.GetSpaceId(), source.GetDataSourceId())
 		}
-		return fmt.Errorf("metadata %s exists but contract differs", resource)
+		return fmt.Errorf("元数据 %s 已存在，但内容和种子不一致", resource)
 	}
 	return nil
 }
@@ -477,7 +477,7 @@ func parseDataKind(value string) (pb.DataKind, error) {
 	case "TIME_SERIES":
 		return pb.DataKind_DATA_KIND_TIME_SERIES, nil
 	default:
-		return pb.DataKind_DATA_KIND_UNSPECIFIED, fmt.Errorf("unsupported data_kind %q", value)
+		return pb.DataKind_DATA_KIND_UNSPECIFIED, fmt.Errorf("不支持的 data_kind %q", value)
 	}
 }
 
@@ -500,7 +500,7 @@ func parseFieldValueType(value string) (pb.FieldValueType, error) {
 	case "BYTES":
 		return pb.FieldValueType_FIELD_VALUE_TYPE_BYTES, nil
 	default:
-		return pb.FieldValueType_FIELD_VALUE_TYPE_UNSPECIFIED, fmt.Errorf("unsupported value_type %q", value)
+		return pb.FieldValueType_FIELD_VALUE_TYPE_UNSPECIFIED, fmt.Errorf("不支持的 value_type %q", value)
 	}
 }
 

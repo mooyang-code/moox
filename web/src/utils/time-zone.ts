@@ -127,6 +127,23 @@ export function formatInstant(
 }
 
 /**
+ * 表格单元格里的时间：不带时区后缀，时区写在表头（zoneTitle）。后缀让列放不下、每行折行，而一列里都是同一个时区。
+ */
+export function cellTime(
+  value: string | number | Date | null | undefined,
+  timeZone: string | null | undefined,
+  precision: TimePrecision = "second"
+): string {
+  const ms = toInstantMs(value);
+  return ms === null ? "—" : msToWallClock(ms, timeZone, precision);
+}
+
+/** 时间列的表头，例如 “时间（UTC+8）”；有夏令时的时区按现在的偏移写。 */
+export function zoneTitle(title: string, timeZone: string | null | undefined, nowMs: number = Date.now()): string {
+  return `${title}（${zoneSuffix(nowMs, timeZone)}）`;
+}
+
+/**
  * 把某个时区的墙钟（“YYYY-MM-DD”“YYYY-MM-DD HH:mm”“YYYY-MM-DD HH:mm:ss”）换成毫秒时刻。
  * 夏令时跳过的墙钟（美东 3 月的 02:30）顺延到切换后；重复的墙钟（11 月的 01:30）取较早的那个。
  */

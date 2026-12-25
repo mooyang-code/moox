@@ -169,7 +169,7 @@ function labelOf(environment: AccountEnvironment | undefined) {
   return environment ? environmentLabel(logicalEnvironment({ environment })) : "";
 }
 
-// ---- 三个环境的合计读数 ----
+// ---- 三个环境的合计数值 ----
 const statuses = ref<TotalRiskStatus[]>([]);
 const statusLoading = ref(false);
 const statusError = ref("");

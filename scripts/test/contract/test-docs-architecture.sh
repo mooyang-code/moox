@@ -6,7 +6,7 @@ cd "${ROOT}"
 
 overview=docs/总体设计.md
 
-# Every top-level Go module directory (all modules/*, packages, tools/zstddict) is listed in the overview's code-organization table.
+# Every top-level Go module directory (all modules/*, packages, tools/*) is listed in the overview's code-organization table.
 module_dirs=(
   modules/admin
   modules/archive
@@ -22,6 +22,7 @@ module_dirs=(
   modules/strategy
   modules/trade
   packages
+  tools/errorlang
   tools/zstddict
 )
 for dir in modules/*; do

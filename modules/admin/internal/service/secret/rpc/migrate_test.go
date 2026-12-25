@@ -20,7 +20,7 @@ import (
 	"trpc.group/trpc-go/trpc-go"
 )
 
-// memSecrets 是内存里的秘钥服务：明文保存，模拟 DAO 解密之后的视图。
+// memSecrets 是内存里的密钥服务：明文保存，模拟 DAO 解密之后的视图。
 type memSecrets struct {
 	byID      map[string]model.Secret
 	createErr error
@@ -89,7 +89,7 @@ func userCtx() context.Context {
 
 const testPassphrase = "迁移口令-correct-horse"
 
-// 导出全部用户秘钥（含明文、停用的也导出）；迁移包里只有密文，换口令解不开。
+// 导出全部用户密钥（含明文、停用的也导出）；迁移包里只有密文，换口令解不开。
 // 导入到另一套环境保留 secret_id 与状态，创建人记为导入的管理员。
 func TestExportThenImportSecretsKeepsIDsAndValues(t *testing.T) {
 	source := newMemSecrets(
@@ -158,7 +158,7 @@ func TestImportSecretsSkipsOrOverwritesExisting(t *testing.T) {
 	require.Equal(t, "alice", updated.Creator, "覆盖不改创建人")
 }
 
-// 单个秘钥不合法或写入失败不影响其余，结果里列出原因；ssh、eventbus 这类旧分类不再接受。
+// 单个密钥不合法或写入失败不影响其余，结果里列出原因；ssh、eventbus 这类旧分类不再接受。
 func TestImportSecretsReportsInvalidItems(t *testing.T) {
 	bundle, err := sealBundle([]bundleSecret{
 		{SecretID: "sec_ok", Name: "OK", Category: "exchange", SecretValue: "v"},
@@ -173,7 +173,7 @@ func TestImportSecretsReportsInvalidItems(t *testing.T) {
 	rsp, err := NewService(target).ImportSecrets(userCtx(), &pb.ImportSecretsReq{Bundle: bundle, Passphrase: testPassphrase})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, rsp.GetCreated())
-	require.Equal(t, []string{"Masked：秘钥值是脱敏后的值", "BadCategory：秘钥分类无效", "EventBus：秘钥分类无效", "BadExtra：extra_config 不是 JSON 对象"}, rsp.GetFailed())
+	require.Equal(t, []string{"Masked：密钥值是脱敏后的值", "BadCategory：密钥分类无效", "EventBus：密钥分类无效", "BadExtra：extra_config 不是 JSON 对象"}, rsp.GetFailed())
 	require.Len(t, target.byID, 2)
 	require.Contains(t, target.byID, "sec_ok")
 	for id, record := range target.byID {

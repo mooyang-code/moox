@@ -53,13 +53,11 @@ func (tx *Tx) refreshClosedPaperBalances(account TradingAccountRecord) error {
 	}
 	snapshot := account.Snapshot
 	var usedMargin, unrealizedPnL shared.Decimal
-	valuedAt := snapshot.ExchangeUpdatedAt
 	if account.HasPositionMarket() {
-		usedMargin, unrealizedPnL, valuedAt, err = tx.closedPaperPositionValuation(account)
+		usedMargin, unrealizedPnL, snapshot.ExchangeUpdatedAt, err = tx.closedPaperPositionValuation(account)
 		if err != nil {
 			return err
 		}
-		snapshot.ExchangeUpdatedAt = valuedAt
 	}
 
 	computed := tradingaccount.ComputePaperEquity(tradingaccount.PaperEquityInput{

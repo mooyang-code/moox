@@ -213,6 +213,8 @@ export interface TaskRunSummary {
   warming_subjects?: number;
   /** 引擎写完 last_period_time 这一期的时刻：Unix 毫秒的数字字符串，"0" 表示未知 */
   completed_at?: string;
+  /** last_period_time 这一根 K 线的收盘时刻（按交易日历）：Unix 毫秒的数字字符串，"0" 表示未知 */
+  last_period_close?: string;
 }
 
 export interface FactorTaskInfo {

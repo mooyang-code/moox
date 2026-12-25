@@ -1,3 +1,4 @@
+import { marketColors } from "@/utils/market-colors";
 import type { ReplayInstrumentAction, ReplayInstrumentEvent } from "@/api/strategy/types";
 import { toInstantMs } from "@/utils/time-zone";
 import type { KlineSignalMarker } from "@/views/data/view-browse/kline-markers";
@@ -9,25 +10,28 @@ export interface SignalActionMeta {
   color: string;
 }
 
-/** 策略回放单标的仓位状态变化动作的中文标签、K 线相对位置与配色（遵循红涨/多、绿跌/空惯例）。 */
-export const SIGNAL_ACTION_META: Record<ReplayInstrumentAction, SignalActionMeta> = {
-  open_long: { label: "开多", position: "below", color: "#ef5350" },
-  close_long: { label: "平多", position: "above", color: "#26a69a" },
-  open_short: { label: "开空", position: "above", color: "#26a69a" },
-  close_short: { label: "平空", position: "below", color: "#ef5350" },
-  reverse_long_to_short: { label: "反手空", position: "above", color: "#a855f7" },
-  reverse_short_to_long: { label: "反手多", position: "below", color: "#a855f7" },
-  liquidated: { label: "缺价清算", position: "above", color: "#f97316" }
+/**
+ * 策略回放单标的仓位变化动作的中文标签、相对 K 线的位置与配色：买入方向（开多、平空）用涨的颜色画在下方，
+ * 卖出方向（平多、开空）用跌的颜色画在上方，与 K 线和表格同一套颜色。
+ */
+const SIGNAL_ACTIONS: Record<ReplayInstrumentAction, { label: string; side: "up" | "down"; color?: string }> = {
+  open_long: { label: "开多", side: "up" },
+  close_long: { label: "平多", side: "down" },
+  open_short: { label: "开空", side: "down" },
+  close_short: { label: "平空", side: "up" },
+  reverse_long_to_short: { label: "反手空", side: "down", color: "#a855f7" },
+  reverse_short_to_long: { label: "反手多", side: "up", color: "#a855f7" },
+  liquidated: { label: "缺价清算", side: "down", color: "#f97316" }
 };
 
 export function signalActionMeta(action: string): SignalActionMeta {
-  return (
-    (SIGNAL_ACTION_META as Record<string, SignalActionMeta>)[action] ?? {
-      label: action || "信号",
-      position: "above",
-      color: "#60a5fa"
-    }
-  );
+  const meta = (SIGNAL_ACTIONS as Record<string, (typeof SIGNAL_ACTIONS)[ReplayInstrumentAction]>)[action];
+  if (!meta) return { label: action || "信号", position: "above", color: "#60a5fa" };
+  return {
+    label: meta.label,
+    position: meta.side === "up" ? "below" : "above",
+    color: meta.color ?? marketColors()[meta.side]
+  };
 }
 
 export interface AlignedReplaySignals {

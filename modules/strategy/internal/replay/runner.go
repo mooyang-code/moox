@@ -514,7 +514,7 @@ func (b *replayBook) settle(bar period.PeriodBoundaries, decision engine.Decisio
 	for key, pos := range b.ledger.Positions {
 		prevPositions[key] = prevPosition{quantity: pos.Quantity, lastPrice: pos.LastPrice}
 	}
-	outcome := b.ledger.Step(ledger.Step{Prices: prices, Targets: targets, OK: ok, Funding: funding})
+	outcome := b.ledger.Step(ledger.Step{Prices: prices, Targets: targets, Hold: engine.HeldKeys(decision.Targets), OK: ok, Funding: funding})
 	barReturn := 0.0
 	if b.previousEquity > 0 {
 		barReturn = outcome.EquityAfter/b.previousEquity - 1

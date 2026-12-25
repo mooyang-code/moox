@@ -159,18 +159,18 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 	enabled := true
 	tasks := &collectorpb.GetTaskListRsp{}
 	if err := rpcclient.InvokeChecked(ctx, r.gateway, collectMgr, "GetTaskList", &collectorpb.GetTaskListReq{SpaceId: r.spaceID, DataType: "kline", Enabled: &enabled}, tasks); err != nil {
-		return input, fmt.Errorf("read collector tasks: %w", err)
+		return input, fmt.Errorf("读取采集任务失败：%w", err)
 	}
 	if len(tasks.GetTasks()) == 0 {
 		all := &collectorpb.GetTaskListRsp{}
 		if err := rpcclient.InvokeChecked(ctx, r.gateway, collectMgr, "GetTaskList", &collectorpb.GetTaskListReq{SpaceId: r.spaceID, DataType: "kline"}, all); err != nil {
-			return input, fmt.Errorf("read collector tasks: %w", err)
+			return input, fmt.Errorf("读取采集任务失败：%w", err)
 		}
 		input.TasksDisabled = len(all.GetTasks()) != 0
 	}
 	status := &collectorpb.GetCollectorStatusRsp{}
 	if err := rpcclient.InvokeChecked(ctx, r.gateway, collectMgr, "GetCollectorStatus", &collectorpb.GetCollectorStatusReq{SpaceId: r.spaceID}, status); err != nil {
-		return input, fmt.Errorf("read collector status: %w", err)
+		return input, fmt.Errorf("读取采集状态失败：%w", err)
 	}
 	input.HasPlan = status.GetOpen() != nil || status.GetApplied() != nil
 	input.PlanIssue = strings.Join(status.GetReasons(), "；")
@@ -203,7 +203,7 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 				check := &collectorpb.CheckKlineRsp{}
 				req := &collectorpb.CheckKlineReq{SpaceId: r.spaceID, DatasetId: id, From: from.Format(time.RFC3339), To: now.Format(time.RFC3339)}
 				if err := rpcclient.InvokeChecked(ctx, r.gateway, collectMgr, "CheckKline", req, check); err != nil {
-					return input, fmt.Errorf("check kline: %w", err)
+					return input, fmt.Errorf("检查 K 线失败：%w", err)
 				}
 				dataset.Expected, dataset.Missing = int(check.GetExpected()), int(check.GetMissing())
 			}
@@ -213,7 +213,7 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 	if r.factorDeployed {
 		rsp := &factorpb.ListFactorTasksRsp{}
 		if err := rpcclient.InvokeChecked(ctx, r.gateway, factorMgr, "ListFactorTasks", &factorpb.ListFactorTasksReq{Status: "enabled"}, rsp); err != nil {
-			return input, fmt.Errorf("read factor tasks: %w", err)
+			return input, fmt.Errorf("读取因子任务失败：%w", err)
 		}
 		for _, info := range rsp.GetFactorTasks() {
 			task := info.GetFactorTask()
@@ -300,7 +300,7 @@ func readStrategyInstances(ctx context.Context, gateway gatewayclient.Invoker, s
 	if err := client.InvokeChecked(ctx, strategyMgr, "ListStrategyInstances", &strategypb.ListStrategyInstancesReq{
 		Page: &commonpb.Page{Page: 1, Size: 100},
 	}, rsp); err != nil {
-		return nil, fmt.Errorf("read strategy instances: %w", err)
+		return nil, fmt.Errorf("读取策略实例失败：%w", err)
 	}
 	instances := make([]verify.Instance, 0, len(rsp.GetInstances()))
 	for _, item := range rsp.GetInstances() {

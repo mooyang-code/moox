@@ -61,9 +61,6 @@ func requestMetricsClientFilter(ctx context.Context, req, rsp interface{}, next 
 
 func requestTarget(ctx context.Context) (string, string) {
 	msg := trpc.Message(ctx)
-	if msg == nil {
-		return "unknown", "unknown"
-	}
 	service := msg.CalleeServiceName()
 	if service == "" {
 		service = msg.CalleeService()

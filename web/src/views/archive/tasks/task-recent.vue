@@ -49,7 +49,7 @@
           <a-table-column v-for="(column, index) in columns" :key="column.name" :title="column.name" :width="columnWidth(column)">
             <template #cell="{ record }">
               <span :class="{ missing: record.cells[index] === null || record.cells[index] === '' }">{{
-                recentCellText(record.cells[index], column.type, zone)
+                recentCellText(record.cells[index], column, frequency, zone)
               }}</span>
             </template>
           </a-table-column>
@@ -81,6 +81,8 @@ import { recentCellText } from "../shared/archive-model";
 const PAGE_SIZE = 200;
 
 const props = defineProps<{
+  /** 归档任务的频率：日线的行键只写日期 */
+  frequency?: string;
   spaceId: string;
   datasetId: string;
   subject: string;

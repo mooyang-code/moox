@@ -1,13 +1,19 @@
+import type { Environment } from "@/components/trade-confirm/environment";
 import type { ShadowTarget } from "@/api/trade/types";
 import { percent } from "@/views/strategy/model";
 
-/** 确认实盘对话框的说明文案。 */
+/** 确认后会怎样：写清楚单子下到哪里，模拟盘不能说成实盘。 */
+export function confirmEffect(env: Environment): string {
+  const where = { paper: "在模拟盘里按目标成交", testnet: "向交易所测试网下单", prod: "向交易所下真实订单" }[env];
+  return `下一期起按策略目标${where}。停用再启用会回到试运行，要重新开始。`;
+}
+
+/** “开始下单”对话框（接口叫确认实例，ConfirmStrategyInstance）的说明文案。 */
 export const CONFIRM_COPY = {
-  effect: "确认后，下一期起策略目标交给组合账户按目标下单。停用再启用会回到试运行，要重新确认。",
   noTargets:
-    "本次启用还没有影子目标（还没到第一期收盘，或目标被交易模块拒绝，拒绝原因见组合详情的目标记录）。确认后第一期就直接按目标下单。",
+    "本次启用还没有影子目标（还没到第一期收盘，或目标被交易模块拒绝，拒绝原因见组合详情的目标记录）。开始后第一期就直接按目标下单。",
   canceled: "已取消，实例仍在试运行",
-  done: "已确认实盘，下一期起按目标下单"
+  done: "已开始，下一期起按目标下单"
 };
 
 export interface ConfirmHooks {

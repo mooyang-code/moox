@@ -26,6 +26,7 @@ MODULES=(
   modules/strategy
   modules/trade
   packages
+  tools/errorlang
   tools/zstddict
 )
 

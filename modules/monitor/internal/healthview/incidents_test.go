@@ -194,8 +194,6 @@ func TestDatasetAlertCarriesDatasetFactsInsteadOfConcatenatedReason(t *testing.T
 	require.Equal(t, "critical", alert.Severity)
 }
 
-func ptr[T any](value T) *T { return &value }
-
 // 主机 CPU、内存告警的经过带上触发时记下的进程排行（提醒时的排行不覆盖它），事后进程退出了也能查到；别的告警没有。
 // 排行按告警的指标排：事件里存的是按 CPU 排的并集，内存告警要按内存重排，CPU 告警去掉没有 CPU 值的。
 func TestIncidentsCarryProcessesRecordedAtTrigger(t *testing.T) {

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -71,6 +73,21 @@ func TestRunInitCommandSeedsBuiltInTasks(t *testing.T) {
 	mgr, err := store.Open(&store.Options{Path: dbPath})
 	require.NoError(t, err)
 	defer mgr.Close()
+	// --check 只列出缺的任务，不写入；再跑一次不带 --check 的才补上。
+	raw, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, raw.Exec("DELETE FROM t_collector_task_tags WHERE c_space_id = ? AND c_task_id = ?", seeds[0].SpaceID, seeds[0].TaskID).Error)
+	require.NoError(t, raw.Exec("DELETE FROM t_collector_tasks WHERE c_space_id = ? AND c_task_id = ?", seeds[0].SpaceID, seeds[0].TaskID).Error)
+	for _, args := range [][]string{{"--check"}, {"--check"}, nil} {
+		stdout.Reset()
+		result = initResult{}
+		require.NoError(t, runInitCommand(append([]string{"init", "--db-path", dbPath, "--seed-file", seedPath}, args...), &stdout, &stderr), stderr.String())
+		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+		assert.Equal(t, []initTask{{SpaceID: seeds[0].SpaceID, TaskID: seeds[0].TaskID, TaskName: seeds[0].TaskName}}, result.Tasks)
+		assert.Equal(t, len(seeds)-1, result.TasksUnchanged)
+		assert.Equal(t, len(args) == 0, result.TasksCreated == 1)
+	}
+	require.ErrorContains(t, runInitCommand([]string{"init", "--db-path", dbPath, "--check"}, &stdout, &stderr), "--seed-file")
 	want := map[string]string{"crypto": domain.IngestStreaming, "stockcn": domain.IngestSCF, "stockhk": domain.IngestSCF, "stockus": domain.IngestSCF}
 	for _, seed := range seeds {
 		task, err := mgr.Tasks().GetByTaskID(context.Background(), seed.SpaceID, seed.TaskID)
@@ -115,4 +132,45 @@ func assertTableNotExists(t *testing.T, dbPath string, tableName string) {
 	if count != 0 {
 		t.Fatalf("table %s exists = %d, want 0", tableName, count)
 	}
+}
+
+// 带部署的 app.yaml 时，默认采集方式和 Collector 启动时一致：没开云函数（没有 scf_markets）的股票任务由本机拉取。
+func TestRunInitCommandSeedsIngestByConfig(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "collector.db")
+	seedPath := filepath.Join("..", "..", "..", "..", "config", "setup", "collection-tasks.yaml")
+	configPath := filepath.Join("..", "..", "config", "app.yaml")
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, runInitCommand([]string{"init", "--db-path", dbPath, "--seed-file", seedPath, "--config", configPath}, &stdout, &stderr), stderr.String())
+
+	seeds, err := ruleseed.LoadFile(seedPath)
+	require.NoError(t, err)
+	mgr, err := store.Open(&store.Options{Path: dbPath})
+	require.NoError(t, err)
+	defer mgr.Close()
+	checked := 0
+	for _, seed := range seeds {
+		task, err := mgr.Tasks().GetByTaskID(context.Background(), seed.SpaceID, seed.TaskID)
+		require.NoError(t, err)
+		if task.DataType == domain.DataTypeKline && task.SpaceID == "stockcn" {
+			assert.Equal(t, domain.IngestLocal, task.Ingest, task.TaskID)
+			checked++
+		}
+	}
+	require.NotZero(t, checked)
+}
+
+// 整个程序的标准输出只有一段 JSON（moox-cli 直接解析它），日志不能混进来。
+func TestMainPrintsOnlyJSON(t *testing.T) {
+	if dbPath := os.Getenv("MOOX_TEST_CLI_DB"); dbPath != "" {
+		os.Args = []string{"moox-collector-cli", "init", "--db-path", dbPath, "--seed-file", filepath.Join("..", "..", "..", "..", "config", "setup", "collection-tasks.yaml")}
+		main()
+		os.Exit(0)
+	}
+	command := exec.Command(os.Args[0], "-test.run=^TestMainPrintsOnlyJSON$")
+	command.Env = append(os.Environ(), "MOOX_TEST_CLI_DB="+filepath.Join(t.TempDir(), "collector.db"))
+	output, err := command.Output()
+	require.NoError(t, err)
+	var result initResult
+	require.NoError(t, json.Unmarshal(output, &result), string(output))
+	require.NotZero(t, result.TasksCreated)
 }

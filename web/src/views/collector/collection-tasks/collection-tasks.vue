@@ -367,9 +367,9 @@ async function getTaskList() {
     pagination.total = Number(response.page_result?.total ?? taskList.value.length);
     if (onTasksTab()) syncDetailFromQuery();
   } catch (error) {
-    Message.error(error instanceof Error ? error.message : "获取任务列表失败");
+    if (generation === taskListGeneration) Message.error(error instanceof Error ? error.message : "获取任务列表失败");
   } finally {
-    loading.value = false;
+    if (generation === taskListGeneration) loading.value = false;
   }
 }
 

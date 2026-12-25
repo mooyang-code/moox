@@ -37,7 +37,7 @@ func newHostRebootCommand(load func(string) (*setupSnapshot, error)) *cobra.Comm
 				return err
 			}
 			if !strings.EqualFold(strings.TrimSpace(host.Provider), "tencent") {
-				return fmt.Errorf("reboot_host_provider_unsupported")
+				return fmt.Errorf("reboot_host_provider_unsupported: 只能重启 moox.toml 里 provider 是 tencent 的主机")
 			}
 			network, err := cloudtencent.NewNetworkClient(cloudtencent.ClientOptions{
 				SecretID:  snapshot.Secrets.TencentCloud.SecretID,
@@ -83,7 +83,7 @@ func newHostRebootCommand(load func(string) (*setupSnapshot, error)) *cobra.Comm
 				}
 				requestID, err = cvm.RebootInstance(ctx, instance.InstanceID)
 			default:
-				return fmt.Errorf("reboot_host_kind_unsupported")
+				return fmt.Errorf("reboot_host_kind_unsupported: 这台主机既不是轻量服务器也不是云服务器，不能重启")
 			}
 			if err != nil {
 				return fmt.Errorf("重启主机 %s 失败: %w", host.Name, err)
@@ -136,7 +136,7 @@ printf 'services:\n'
 systemctl --user list-units 'moox-*' --no-pager --no-legend 2>/dev/null || true
 `, "moox-host-diagnostics", root}, nil)
 			if err != nil {
-				return fmt.Errorf("host_diagnostics_failed: %v", err)
+				return fmt.Errorf("host_diagnostics_failed: 主机检查失败：%v", err)
 			}
 			return writeSetupJSON(cmd, map[string]any{"host": host.Name, "root": root, "diagnostics": result.Stdout})
 		},

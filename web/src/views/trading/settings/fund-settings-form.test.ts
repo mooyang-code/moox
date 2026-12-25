@@ -56,8 +56,8 @@ describe("fund settings form", () => {
     const model = {
       ...fundSettingsToModel(served),
       stablecoin_margin: [
-        { asset: "usdt", value: "0.6" },
-        { asset: "usdc", value: "0.4" }
+        { asset: "usdt", value: "60" },
+        { asset: "usdc", value: "40" }
       ],
       arbitrage_base_assets: "btc, eth  sol"
     };

@@ -161,6 +161,19 @@ func TestRunDueAttributesUsesTriggerTimeCapturedBeforeWaitingForLock(t *testing.
 	}
 }
 
+// 没有到期的属性任务时不等标签同步的锁：同一个定时回调里还有交易状态检测，等住会漏掉后面几分钟的触发。
+func TestRunDueAttributesSkipsLockWhenNothingDue(t *testing.T) {
+	syncer, _, _, attributes := newTestSyncer(t)
+	syncer.mu.Lock()
+	defer syncer.mu.Unlock()
+	if err := syncer.RunDueAttributesAt(context.Background(), time.Date(2026, 9, 25, 3, 5, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if attributes.calls != 0 {
+		t.Fatalf("没有到期却跑了 %d 次", attributes.calls)
+	}
+}
+
 // 疑似下架按市场键触发的同步只碰这家数据源的标签：同品种别家的标签不动；不写来源时同品种的标签都算。
 func TestFilterSourceSelectsTagsOfThatSource(t *testing.T) {
 	binanceSpot, okxSpot := autoTag("crypto", "binance_spot", "auto", "binance", "spot"), autoTag("crypto", "okx_spot", "auto", "okx", "spot")

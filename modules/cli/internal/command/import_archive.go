@@ -105,7 +105,7 @@ func archiveCall(ctx context.Context, gateway gatewayclient.Invoker, method stri
 		return fmt.Errorf("%s: %w", method, err)
 	}
 	if info := ret(); info.GetCode() != commonpb.ErrorCode_SUCCESS {
-		return fmt.Errorf("%s: %s (code %d)", method, info.GetMsg(), info.GetCode())
+		return fmt.Errorf("%s：%s（错误码 %d）", method, info.GetMsg(), info.GetCode())
 	}
 	return nil
 }

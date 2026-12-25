@@ -32,6 +32,8 @@ type MonitorMgrService interface {
 
 	UpdateNotificationChannel(ctx context.Context, req *UpdateNotificationChannelReq) (*UpdateNotificationChannelRsp, error)
 
+	TestNotificationChannel(ctx context.Context, req *TestNotificationChannelReq) (*TestNotificationChannelRsp, error)
+
 	DeleteNotificationChannel(ctx context.Context, req *DeleteNotificationChannelReq) (*DeleteNotificationChannelRsp, error)
 
 	SendDigest(ctx context.Context, req *SendDigestReq) (*SendDigestRsp, error)
@@ -151,6 +153,24 @@ func MonitorMgrService_UpdateNotificationChannel_Handler(svr interface{}, ctx co
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
 		return svr.(MonitorMgrService).UpdateNotificationChannel(ctx, reqbody.(*UpdateNotificationChannelReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func MonitorMgrService_TestNotificationChannel_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &TestNotificationChannelReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(MonitorMgrService).TestNotificationChannel(ctx, reqbody.(*TestNotificationChannelReq))
 	}
 
 	var rsp interface{}
@@ -371,6 +391,10 @@ var MonitorMgrServer_ServiceDesc = server.ServiceDesc{
 			Func: MonitorMgrService_UpdateNotificationChannel_Handler,
 		},
 		{
+			Name: "/trpc.moox.monitor.MonitorMgr/TestNotificationChannel",
+			Func: MonitorMgrService_TestNotificationChannel_Handler,
+		},
+		{
 			Name: "/trpc.moox.monitor.MonitorMgr/DeleteNotificationChannel",
 			Func: MonitorMgrService_DeleteNotificationChannel_Handler,
 		},
@@ -442,6 +466,9 @@ func (s *UnimplementedMonitorMgr) AddNotificationChannel(ctx context.Context, re
 func (s *UnimplementedMonitorMgr) UpdateNotificationChannel(ctx context.Context, req *UpdateNotificationChannelReq) (*UpdateNotificationChannelRsp, error) {
 	return nil, errors.New("rpc UpdateNotificationChannel of service MonitorMgr is not implemented")
 }
+func (s *UnimplementedMonitorMgr) TestNotificationChannel(ctx context.Context, req *TestNotificationChannelReq) (*TestNotificationChannelRsp, error) {
+	return nil, errors.New("rpc TestNotificationChannel of service MonitorMgr is not implemented")
+}
 func (s *UnimplementedMonitorMgr) DeleteNotificationChannel(ctx context.Context, req *DeleteNotificationChannelReq) (*DeleteNotificationChannelRsp, error) {
 	return nil, errors.New("rpc DeleteNotificationChannel of service MonitorMgr is not implemented")
 }
@@ -494,6 +521,8 @@ type MonitorMgrClientProxy interface {
 	AddNotificationChannel(ctx context.Context, req *AddNotificationChannelReq, opts ...client.Option) (rsp *AddNotificationChannelRsp, err error)
 
 	UpdateNotificationChannel(ctx context.Context, req *UpdateNotificationChannelReq, opts ...client.Option) (rsp *UpdateNotificationChannelRsp, err error)
+
+	TestNotificationChannel(ctx context.Context, req *TestNotificationChannelReq, opts ...client.Option) (rsp *TestNotificationChannelRsp, err error)
 
 	DeleteNotificationChannel(ctx context.Context, req *DeleteNotificationChannelReq, opts ...client.Option) (rsp *DeleteNotificationChannelRsp, err error)
 
@@ -639,6 +668,26 @@ func (c *MonitorMgrClientProxyImpl) UpdateNotificationChannel(ctx context.Contex
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &UpdateNotificationChannelRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *MonitorMgrClientProxyImpl) TestNotificationChannel(ctx context.Context, req *TestNotificationChannelReq, opts ...client.Option) (*TestNotificationChannelRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.monitor.MonitorMgr/TestNotificationChannel")
+	msg.WithCalleeServiceName(MonitorMgrServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("monitor")
+	msg.WithCalleeService("MonitorMgr")
+	msg.WithCalleeMethod("TestNotificationChannel")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &TestNotificationChannelRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

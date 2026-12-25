@@ -556,7 +556,7 @@ func TestMarginPendingReasonBecomesUnreducedOnceTheRatioIsSafe(t *testing.T) {
 	f.run()
 	require.Equal(t, store.MarginPause(store.MarginReducePending).Reason, f.logical().PauseReason)
 
-	// 比值回到安全线（权益涨到 600，读数 0.6）。
+	// 比值回到安全线（权益涨到 600，数值 0.6）。
 	setEquity := func(equity string) {
 		f.exec(`UPDATE t_trading_accounts SET c_snapshot_json = json_set(c_snapshot_json, '$.exchange_equity', ?)`, equity)
 	}
@@ -760,7 +760,7 @@ func TestMarginDetectionWritingTheAccountModeEnablesTheMonitor(t *testing.T) {
 	require.Empty(t, unified.reduces)
 	writeMode(unified, "BINANCE_PORTFOLIO_MARGIN")
 	unified.run()
-	require.Len(t, unified.reduces, 1, "检测写入统一账户后监控生效，读数是 总权益 ÷ 维持保证金")
+	require.Len(t, unified.reduces, 1, "检测写入统一账户后监控生效，数值是 总权益 ÷ 维持保证金")
 	events := unified.events(true)
 	require.Len(t, events, 1)
 	require.Equal(t, "unified_mmr", events[0].Rule)
@@ -909,7 +909,7 @@ func TestMarginConcurrentPauseRaceStillLogs(t *testing.T) {
 
 	f.busy = true
 	capture := captureLogs(t)
-	require.NoError(t, f.service.Margin.Deleverage(context.Background(), stale, shared.MustDecimal("0.1"), "读数 0.4"))
+	require.NoError(t, f.service.Margin.Deleverage(context.Background(), stale, shared.MustDecimal("0.1"), "数值 0.4"))
 
 	require.Empty(t, f.reduces)
 	require.Empty(t, f.pauses, "期望状态和实际不匹配，不会再暂停一次")

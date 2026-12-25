@@ -326,12 +326,12 @@ func TestLoadFactorPlanReadsTheSeedAndItsLibrary(t *testing.T) {
 func TestLoadFactorPlanRejectsBadSeeds(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
 		"旧的 enabled 字段": {"enabled: true\n" + testSeed, "field enabled not found"},
-		"库里没有的因子":       {strings.Replace(testSeed, "{factor_id: cci, file: lib.yaml}", "{factor_id: missing, file: lib.yaml}", 1), "references unknown factor"},
-		"因子 ID 不合规":     {strings.Replace(testSeed, "factor_id: cci", "factor_id: Cci", 1), "factor_id is invalid"},
-		"定义文件跑出因子库目录":   {strings.Replace(testSeed, "{factor_id: cci, file: lib.yaml}", "{factor_id: cci, file: ../lib.yaml}", 1), "must stay under source_dir"},
-		"成员引用没声明的定义":    {strings.Replace(testSeed, "- {factor: cci}", "- {factor: rsi}", 1), "references unknown factor"},
-		"任务名没有汉字":       {strings.Replace(testSeed, "name: A股因子", "name: cn", 1), "must contain Chinese"},
-		"同一成员写了两遍":      {strings.Replace(testSeed, "- {factor: bias, var: true}", "- {factor: bias}", 1), "repeats factor"},
+		"库里没有的因子":       {strings.Replace(testSeed, "{factor_id: cci, file: lib.yaml}", "{factor_id: missing, file: lib.yaml}", 1), "没有定义，请写进 definitions"},
+		"因子 ID 不合规":     {strings.Replace(testSeed, "factor_id: cci", "factor_id: Cci", 1), "factor_id 不对"},
+		"定义文件跑出因子库目录":   {strings.Replace(testSeed, "{factor_id: cci, file: lib.yaml}", "{factor_id: cci, file: ../lib.yaml}", 1), "要放在 source_dir 里面"},
+		"成员引用没声明的定义":    {strings.Replace(testSeed, "- {factor: cci}", "- {factor: rsi}", 1), "没有定义，请写进 definitions"},
+		"任务名没有汉字":       {strings.Replace(testSeed, "name: A股因子", "name: cn", 1), "要含中文"},
+		"同一成员写了两遍":      {strings.Replace(testSeed, "- {factor: bias, var: true}", "- {factor: bias}", 1), "重复了因子"},
 		"没有 source_dir": {strings.Replace(testSeed, "source_dir: factors\n", "", 1), "source_dir"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -357,7 +357,7 @@ func TestLoadFactorPlanRejectsSymlinkEscape(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	_, err := loadFactorPlan(path, storagepolicy.Default(), "")
-	require.ErrorContains(t, err, "must stay under source_dir")
+	require.ErrorContains(t, err, "要放在 source_dir 里面")
 }
 
 // 仓库里的默认种子：能读出来，按空间拆开后 crypto 两个任务、A 股与港股各一个，默认保留期装得下全部回看。

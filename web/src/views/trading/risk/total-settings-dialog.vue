@@ -128,7 +128,7 @@ async function save(): Promise<boolean> {
   }
 }
 
-/** 按保存前最新的读数判断会不会马上触发；会时先提示，再点一次保存。 */
+/** 按保存前最新的值判断会不会马上触发；会时先提示，再点一次保存。 */
 async function needsConfirm(rules: RiskRule[]): Promise<boolean> {
   const rsp = await listTotalRiskStatus();
   const status = (rsp.statuses || []).find(item => item.environment === props.environment);

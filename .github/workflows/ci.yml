@@ -54,7 +54,7 @@ jobs:
           echo "docs_only=${docs_only}" | tee -a "${GITHUB_OUTPUT}"
 
   # PR 的综合检查按耗时拆成并行的作业，最后由 verify-pr 汇总：
-  #   verify (core / contracts / storage / web)：make verify 的四组检查，定义见 Makefile 的 verify-ci-*；
+  #   verify (core / contracts / storage / static / web)：make verify 的五组检查，定义见 Makefile 的 verify-ci-*；
   #   verify-go (1/3 ~ 3/3)：Go 工作区测试最慢，按模块切成三片；
   #   verify-docs：只改了 docs/ 时代替以上两类，只跑文档检查；
   #   verify-pr：汇总，所有该跑的作业都成功才算通过。
@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [core, contracts, storage, web]
+        group: [core, contracts, storage, static, web]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

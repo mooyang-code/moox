@@ -130,11 +130,11 @@ func decodeYAMLStrict(raw []byte, out any, name string) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(out); err != nil {
-		return fmt.Errorf("parse %s: %w", name, err)
+		return fmt.Errorf("解析 %s 失败：%w", name, err)
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return fmt.Errorf("%s must contain exactly one YAML document", name)
+		return fmt.Errorf("%s 只能有一个 YAML 文档", name)
 	}
 	return nil
 }
@@ -154,13 +154,13 @@ func readFactorLibrary(path string) (map[string]libraryEntry, error) {
 		entry.FactorID, entry.Name = strings.TrimSpace(entry.FactorID), strings.TrimSpace(entry.Name)
 		entry.CategoryID, entry.CategoryName = strings.TrimSpace(entry.CategoryID), strings.TrimSpace(entry.CategoryName)
 		if entry.CategoryName != "" && entry.CategoryID == "" {
-			return nil, fmt.Errorf("factor library %s item %d sets category_name without category_id", path, index+1)
+			return nil, fmt.Errorf("因子库 %s 第 %d 项只写了 category_name，没写 category_id", path, index+1)
 		}
 		if entry.FactorID == "" || entry.Name == "" || strings.TrimSpace(entry.Spec) == "" {
-			return nil, fmt.Errorf("factor library %s item %d requires factor_id, name and spec", path, index+1)
+			return nil, fmt.Errorf("因子库 %s 第 %d 项缺少 factor_id、name 或 spec", path, index+1)
 		}
 		if _, duplicate := library[entry.FactorID]; duplicate {
-			return nil, fmt.Errorf("factor library %s defines %q more than once", path, entry.FactorID)
+			return nil, fmt.Errorf("因子库 %s 重复定义了 %q", path, entry.FactorID)
 		}
 		library[entry.FactorID] = entry
 	}
@@ -200,18 +200,18 @@ func loadFactorPlan(path string, policy storagepolicy.Policy, spaceID string) (s
 			resolvedPath, err = filepath.EvalSymlinks(resolvedPath)
 		}
 		if err != nil || !pathWithin(resolvedRoot, resolvedPath) {
-			return plan, fmt.Errorf("factor %q file must stay under source_dir", item.FactorID)
+			return plan, fmt.Errorf("因子 %q 的文件要放在 source_dir 里面", item.FactorID)
 		}
 		library, loaded := libraries[resolvedPath]
 		if !loaded {
 			if library, err = readFactorLibrary(resolvedPath); err != nil {
-				return plan, fmt.Errorf("read factor %q library: %w", item.FactorID, err)
+				return plan, fmt.Errorf("读取因子 %q 的因子库失败：%w", item.FactorID, err)
 			}
 			libraries[resolvedPath] = library
 		}
 		entry, ok := library[item.FactorID]
 		if !ok {
-			return plan, fmt.Errorf("factor library %s has no factor %q", item.File, item.FactorID)
+			return plan, fmt.Errorf("因子库 %s 里没有因子 %q", item.File, item.FactorID)
 		}
 		plan.Definitions = append(plan.Definitions, setupFactorDefinition{
 			FactorID: item.FactorID, Name: entry.Name, Spec: entry.Spec, AllowPartialUniverse: entry.AllowPartialUniverse,
@@ -259,16 +259,16 @@ func (s *factorSeed) validate() error {
 		item.FactorID = strings.TrimSpace(item.FactorID)
 		item.File = filepath.ToSlash(filepath.Clean(strings.TrimSpace(item.File)))
 		if err := factorname.ValidateFactorID(item.FactorID); err != nil {
-			return fmt.Errorf("%s.factor_id is invalid: %w", path, err)
+			return fmt.Errorf("%s.factor_id 不对：%w", path, err)
 		}
 		if item.File == "" || item.File == "." || filepath.IsAbs(item.File) || item.File == ".." || strings.HasPrefix(item.File, "../") {
-			return fmt.Errorf("%s.file must stay under source_dir", path)
+			return fmt.Errorf("%s.file 要放在 source_dir 里面", path)
 		}
 		if strings.ToLower(filepath.Ext(item.File)) != ".yaml" {
-			return fmt.Errorf("%s.file must be a YAML factor library file (*.yaml)", path)
+			return fmt.Errorf("%s.file 必须是 YAML 因子库文件（*.yaml）", path)
 		}
 		if _, ok := seen[item.FactorID]; ok {
-			return fmt.Errorf("factor definition %q is duplicated", item.FactorID)
+			return fmt.Errorf("因子定义 %q 重复", item.FactorID)
 		}
 		seen[item.FactorID] = struct{}{}
 	}
@@ -280,22 +280,22 @@ func (s *factorSeed) validate() error {
 		task.ID, task.Name = strings.TrimSpace(task.ID), strings.TrimSpace(task.Name)
 		task.SpaceID, task.SourceDatasetID, task.Freq = strings.TrimSpace(task.SpaceID), strings.TrimSpace(task.SourceDatasetID), strings.TrimSpace(task.Freq)
 		if task.ID == "" || task.Name == "" || task.SpaceID == "" || task.SourceDatasetID == "" || task.Freq == "" {
-			return fmt.Errorf("%s requires id, name, space_id, source_dataset_id and frequency", path)
+			return fmt.Errorf("%s 缺少 id、name、space_id、source_dataset_id 或 frequency", path)
 		}
 		if _, err := factorname.ParseTaskID(task.ID); err != nil {
-			return fmt.Errorf("%s.id is invalid: %v", path, err)
+			return fmt.Errorf("%s.id 不对：%v", path, err)
 		}
 		if err := validateFactorTaskName(task.Name); err != nil {
-			return fmt.Errorf("%s.name is invalid: %v", path, err)
+			return fmt.Errorf("%s.name 不对：%v", path, err)
 		}
 		if _, ok := taskIDs[task.ID]; ok {
-			return fmt.Errorf("factor task id %q is duplicated", task.ID)
+			return fmt.Errorf("因子任务 ID %q 重复", task.ID)
 		}
 		taskIDs[task.ID] = struct{}{}
 		// 任务名直接用作结果数据集名称，空间内唯一。
 		nameKey := task.SpaceID + "\x00" + task.Name
 		if _, ok := taskNames[nameKey]; ok {
-			return fmt.Errorf("factor task name %q is duplicated in space %q", task.Name, task.SpaceID)
+			return fmt.Errorf("因子任务名称 %q 在空间 %q 里重复", task.Name, task.SpaceID)
 		}
 		taskNames[nameKey] = struct{}{}
 		if err := validateFactorSeedMembers(path, task.Members, seen); err != nil {
@@ -314,14 +314,14 @@ func validateFactorSeedMembers(path string, members []factorSeedMember, definiti
 		memberPath := fmt.Sprintf("%s.members[%d]", path, index)
 		member.Factor, member.Status = strings.TrimSpace(member.Factor), strings.TrimSpace(member.Status)
 		if member.Factor == "" {
-			return fmt.Errorf("%s requires factor", memberPath)
+			return fmt.Errorf("%s 缺少 factor", memberPath)
 		}
 		if _, ok := definitions[member.Factor]; !ok {
-			return fmt.Errorf("%s references unknown factor %q; declare it in definitions", memberPath, member.Factor)
+			return fmt.Errorf("%s 用到的因子 %q 没有定义，请写进 definitions", memberPath, member.Factor)
 		}
 		for name, value := range member.Params {
 			if strings.TrimSpace(name) == "" || math.IsNaN(value) || math.IsInf(value, 0) {
-				return fmt.Errorf("%s.params has an empty name or a non-finite value", memberPath)
+				return fmt.Errorf("%s.params 有空的参数名或不是有限数的值", memberPath)
 			}
 		}
 		kind := "fixed"
@@ -333,14 +333,14 @@ func validateFactorSeedMembers(path string, members []factorSeedMember, definiti
 			key += "\x00" + canonicalParams(member.Params)
 		}
 		if _, ok := keys[key]; ok {
-			return fmt.Errorf("%s repeats factor %q (%s) with the same params", memberPath, member.Factor, kind)
+			return fmt.Errorf("%s 重复了因子 %q（%s），参数也相同", memberPath, member.Factor, kind)
 		}
 		keys[key] = struct{}{}
 		if member.Status == "" {
 			member.Status = "enabled"
 		}
 		if member.Status != "enabled" && member.Status != "disabled" {
-			return fmt.Errorf("%s.status must be enabled or disabled", memberPath)
+			return fmt.Errorf("%s.status 只能是 enabled 或 disabled", memberPath)
 		}
 	}
 	return nil
@@ -349,19 +349,19 @@ func validateFactorSeedMembers(path string, members []factorSeedMember, definiti
 // validateFactorTaskName 与 FactorMgr 的任务名规则一致：1～10 个字、含汉字、首尾无空白、无控制字符。
 func validateFactorTaskName(name string) error {
 	if name == "" || name != strings.TrimSpace(name) || utf8.RuneCountInString(name) > 10 {
-		return errors.New("must be 1-10 characters without surrounding whitespace")
+		return errors.New("要写 1～10 个字符，前后不能有空格")
 	}
 	hasHan := false
 	for _, r := range name {
 		if unicode.IsControl(r) {
-			return errors.New("must not contain control characters")
+			return errors.New("不能含控制字符")
 		}
 		if unicode.Is(unicode.Han, r) {
 			hasHan = true
 		}
 	}
 	if !hasHan {
-		return errors.New("must contain Chinese characters")
+		return errors.New("要含中文")
 	}
 	return nil
 }
@@ -513,19 +513,19 @@ type factorResponse interface {
 
 func (r *remoteSetupFactor) call(ctx context.Context, method string, request proto.Message, response factorResponse) error {
 	if r == nil || r.gateway == nil {
-		return errors.New("FactorMgr requires the operator SSH gateway")
+		return errors.New("调用 FactorMgr 需要操作员的 SSH 网关")
 	}
 	if err := r.gateway.Invoke(ctx, factorMgr, method, request, response); err != nil {
 		return err
 	}
 	ret := response.GetRetInfo()
 	if ret == nil {
-		return fmt.Errorf("FactorMgr %s failed: missing ret_info", method)
+		return fmt.Errorf("调用 FactorMgr %s 失败：响应里没有 ret_info", method)
 	}
 	if code := int32(ret.GetCode()); code == 0 || code == 200 {
 		return nil
 	}
-	return fmt.Errorf("FactorMgr %s failed (%d): %s", method, int32(ret.GetCode()), ret.GetMsg())
+	return fmt.Errorf("调用 FactorMgr %s 失败（错误码 %d）：%s", method, int32(ret.GetCode()), ret.GetMsg())
 }
 
 // factorWrites 是只读核对后要写的内容，按写入顺序：分类、定义、任务（新建或接着建）、成员。
@@ -627,7 +627,7 @@ func (r *remoteSetupFactor) review(ctx context.Context, plan setupFactorPlan, su
 			return writes, err
 		}
 		if !validated.GetValid() {
-			return writes, fmt.Errorf("factor %q spec is invalid: %s", def.FactorID, validated.GetDiagnostic().GetMessage())
+			return writes, fmt.Errorf("因子 %q 的定义不对：%s", def.FactorID, validated.GetDiagnostic().GetMessage())
 		}
 		get := &factorpb.GetFactorRsp{}
 		err := r.call(ctx, "GetFactor", &factorpb.GetFactorReq{FactorId: def.FactorID}, get)
@@ -825,7 +825,7 @@ func (r *remoteSetupFactor) write(ctx context.Context, writes factorWrites, summ
 			}
 			member := added.GetMember()
 			if member.GetMemberKey() == "" {
-				return fmt.Errorf("AddTaskMember returned no member key for factor %q in task %q", planned.member.FactorID, task.TaskID)
+				return fmt.Errorf("给任务 %[2]q 加因子 %[1]q 后没有返回成员标识", planned.member.FactorID, task.TaskID)
 			}
 			status := member.GetStatus()
 			if status == "" {

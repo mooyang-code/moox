@@ -94,8 +94,9 @@ func TestParseRejectsMalformedDocuments(t *testing.T) {
 
 func TestHashIsStable(t *testing.T) {
 	t.Parallel()
-	if Hash([]byte(exampleDSL)) != Hash([]byte(exampleDSL)) || !strings.HasPrefix(Hash([]byte(exampleDSL)), "sha256:") {
-		t.Fatal("Hash() 不稳定")
+	// 固定值：算法变了，库里已有的 dsl_hash 就对不上。
+	if got := Hash([]byte("abc")); got != "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Fatalf("Hash() = %s", got)
 	}
 	if Hash([]byte(exampleDSL)) == Hash([]byte(exampleDSL+"\n# x")) {
 		t.Fatal("Hash() 没有随内容变化")

@@ -285,30 +285,32 @@ func (a *Adapter) signedRequest(
 }
 
 type exchangeInfo struct {
-	Symbols []struct {
-		Symbol string `json:"symbol"`
-		// IsMarginTradingAllowed 只有现货的 exchangeInfo 有；统一账户的现货走杠杆账户下单，不允许杠杆交易的标的下不了单。
-		IsMarginTradingAllowed *bool  `json:"isMarginTradingAllowed"`
-		Pair                   string `json:"pair"`
-		ContractType           string `json:"contractType"`
-		Status                 string `json:"status"`
-		BaseAsset              string `json:"baseAsset"`
-		QuoteAsset             string `json:"quoteAsset"`
-		MarginAsset            string `json:"marginAsset"`
-		Filters                []struct {
-			FilterType  string `json:"filterType"`
-			TickSize    string `json:"tickSize"`
-			StepSize    string `json:"stepSize"`
-			MinQty      string `json:"minQty"`
-			Notional    string `json:"notional"`
-			MinNotional string `json:"minNotional"`
-			// PERCENT_PRICE（合约、现货）与 PERCENT_PRICE_BY_SIDE（现货）的偏离倍数。
-			MultiplierUp      string `json:"multiplierUp"`
-			MultiplierDown    string `json:"multiplierDown"`
-			BidMultiplierUp   string `json:"bidMultiplierUp"`
-			AskMultiplierDown string `json:"askMultiplierDown"`
-		} `json:"filters"`
-	} `json:"symbols"`
+	Symbols []symbolInfo `json:"symbols"`
+}
+
+type symbolInfo struct {
+	Symbol string `json:"symbol"`
+	// IsMarginTradingAllowed 只有现货的 exchangeInfo 有；统一账户的现货走杠杆账户下单，不允许杠杆交易的标的下不了单。
+	IsMarginTradingAllowed *bool  `json:"isMarginTradingAllowed"`
+	Pair                   string `json:"pair"`
+	ContractType           string `json:"contractType"`
+	Status                 string `json:"status"`
+	BaseAsset              string `json:"baseAsset"`
+	QuoteAsset             string `json:"quoteAsset"`
+	MarginAsset            string `json:"marginAsset"`
+	Filters                []struct {
+		FilterType  string `json:"filterType"`
+		TickSize    string `json:"tickSize"`
+		StepSize    string `json:"stepSize"`
+		MinQty      string `json:"minQty"`
+		Notional    string `json:"notional"`
+		MinNotional string `json:"minNotional"`
+		// PERCENT_PRICE（合约、现货）与 PERCENT_PRICE_BY_SIDE（现货）的偏离倍数。
+		MultiplierUp      string `json:"multiplierUp"`
+		MultiplierDown    string `json:"multiplierDown"`
+		BidMultiplierUp   string `json:"bidMultiplierUp"`
+		AskMultiplierDown string `json:"askMultiplierDown"`
+	} `json:"filters"`
 }
 
 // IsPartialInstrumentMarket 报告币安统一账户的现货标的列表按 isMarginTradingAllowed 过滤、仅返回子集，
@@ -328,6 +330,8 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 		return nil, exchange.Rejected("decode exchange info", err)
 	}
 	out := make([]exchange.Instrument, 0, len(payload.Symbols))
+	malformed := 0
+	var lastErr error
 	for _, item := range payload.Symbols {
 		if a.config.Market() == exchange.MarketTypeSwap {
 			// 进入下架流程的永续合约类型变成 PERPETUAL_DELIVERING，仍可交易，持仓还要靠它平掉。
@@ -341,73 +345,90 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 			item.IsMarginTradingAllowed != nil && !*item.IsMarginTradingAllowed {
 			continue
 		}
-		instrumentID, idErr := exchange.CanonicalInstrumentID(
-			item.BaseAsset,
-			item.QuoteAsset,
-			a.config.Market(),
-		)
-		if idErr != nil {
-			return nil, exchange.Rejected("canonical instrument ID", idErr)
-		}
-		instrument := exchange.Instrument{
-			Exchange:           exchange.ExchangeBinance,
-			MarketType:         a.config.Market(),
-			ExchangeSymbol:     item.Symbol,
-			InstrumentID:       instrumentID,
-			BaseAsset:          item.BaseAsset,
-			QuoteAsset:         item.QuoteAsset,
-			SettlementAsset:    item.QuoteAsset,
-			Linear:             a.config.Market() == exchange.MarketTypeSwap,
-			ContractValue:      shared.MustDecimal("1"),
-			ContractValueAsset: item.BaseAsset,
-			Status:             item.Status,
-			ExchangeUpdatedAt:  time.Now().UTC(),
-		}
-		if a.config.Market() == exchange.MarketTypeSwap {
-			instrument.SettlementAsset = item.MarginAsset
-		}
-		for _, filter := range item.Filters {
-			switch filter.FilterType {
-			case "PRICE_FILTER":
-				instrument.PriceTick, err = exchange.DecimalOrZero(filter.TickSize)
-			case "LOT_SIZE", "MARKET_LOT_SIZE":
-				// LOT_SIZE wins when both filters are present.
-				if instrument.ExchangeQuantityStep.IsZero() || filter.FilterType == "LOT_SIZE" {
-					instrument.ExchangeQuantityStep, err = exchange.DecimalOrZero(filter.StepSize)
-					if err == nil {
-						instrument.MinExchangeQuantity, err = exchange.DecimalOrZero(filter.MinQty)
-					}
-				}
-			case "NOTIONAL", "MIN_NOTIONAL":
-				rawNotional := filter.Notional
-				if rawNotional == "" {
-					rawNotional = filter.MinNotional
-				}
-				instrument.MinNotional, err = exchange.DecimalOrZero(rawNotional)
-			case "PERCENT_PRICE":
-				err = tightenPriceBand(&instrument, filter.MultiplierUp, filter.MultiplierDown)
-			case "PERCENT_PRICE_BY_SIDE":
-				// 买单受 bid 一侧的上限约束，卖单受 ask 一侧的下限约束。
-				err = tightenPriceBand(&instrument, filter.BidMultiplierUp, filter.AskMultiplierDown)
-			}
-			if err != nil {
-				return nil, exchange.Rejected("decode instrument decimal", err)
-			}
-		}
-		if instrument.ExchangeQuantityStep.Cmp(shared.Zero()) <= 0 ||
-			instrument.MinExchangeQuantity.Cmp(shared.Zero()) <= 0 ||
-			instrument.PriceTick.Cmp(shared.Zero()) <= 0 {
-			return nil, exchange.Rejected("incomplete instrument filters", nil)
+		instrument, parseErr := a.parseInstrument(item)
+		if parseErr != nil {
+			// 一条不全的记录不能让整张表作废：只留代码，标的表据此沿用旧记录、不当成下架。
+			instrument, malformed, lastErr = exchange.Instrument{
+				Exchange: exchange.ExchangeBinance, MarketType: a.config.Market(), ExchangeSymbol: item.Symbol, Malformed: true,
+			}, malformed+1, parseErr
 		}
 		out = append(out, instrument)
 	}
+	if malformed > 0 && malformed == len(out) {
+		return nil, lastErr
+	}
 	a.mu.Lock()
+	// 内容不全的也放进来：它还在交易所，上面的持仓、挂单不能当成“不归 moox 管”跳过（见 unlisted）。
 	a.instruments = make(map[exchange.SymbolKey]exchange.Instrument, len(out))
 	for _, instrument := range out {
 		a.instruments[a.key(instrument.ExchangeSymbol)] = instrument
 	}
 	a.mu.Unlock()
 	return out, nil
+}
+
+// parseInstrument 解析一条标的；名称、价位或步长缺失、无效时报错。
+func (a *Adapter) parseInstrument(item symbolInfo) (exchange.Instrument, error) {
+	instrumentID, idErr := exchange.CanonicalInstrumentID(
+		item.BaseAsset,
+		item.QuoteAsset,
+		a.config.Market(),
+	)
+	if idErr != nil {
+		return exchange.Instrument{}, exchange.Rejected("canonical instrument ID", idErr)
+	}
+	instrument := exchange.Instrument{
+		Exchange:           exchange.ExchangeBinance,
+		MarketType:         a.config.Market(),
+		ExchangeSymbol:     item.Symbol,
+		InstrumentID:       instrumentID,
+		BaseAsset:          item.BaseAsset,
+		QuoteAsset:         item.QuoteAsset,
+		SettlementAsset:    item.QuoteAsset,
+		Linear:             a.config.Market() == exchange.MarketTypeSwap,
+		ContractValue:      shared.MustDecimal("1"),
+		ContractValueAsset: item.BaseAsset,
+		Status:             item.Status,
+		ExchangeUpdatedAt:  time.Now().UTC(),
+	}
+	if a.config.Market() == exchange.MarketTypeSwap {
+		instrument.SettlementAsset = item.MarginAsset
+	}
+	var err error
+	for _, filter := range item.Filters {
+		switch filter.FilterType {
+		case "PRICE_FILTER":
+			instrument.PriceTick, err = exchange.DecimalOrZero(filter.TickSize)
+		case "LOT_SIZE", "MARKET_LOT_SIZE":
+			// LOT_SIZE wins when both filters are present.
+			if instrument.ExchangeQuantityStep.IsZero() || filter.FilterType == "LOT_SIZE" {
+				instrument.ExchangeQuantityStep, err = exchange.DecimalOrZero(filter.StepSize)
+				if err == nil {
+					instrument.MinExchangeQuantity, err = exchange.DecimalOrZero(filter.MinQty)
+				}
+			}
+		case "NOTIONAL", "MIN_NOTIONAL":
+			rawNotional := filter.Notional
+			if rawNotional == "" {
+				rawNotional = filter.MinNotional
+			}
+			instrument.MinNotional, err = exchange.DecimalOrZero(rawNotional)
+		case "PERCENT_PRICE":
+			err = tightenPriceBand(&instrument, filter.MultiplierUp, filter.MultiplierDown)
+		case "PERCENT_PRICE_BY_SIDE":
+			// 买单受 bid 一侧的上限约束，卖单受 ask 一侧的下限约束。
+			err = tightenPriceBand(&instrument, filter.BidMultiplierUp, filter.AskMultiplierDown)
+		}
+		if err != nil {
+			return exchange.Instrument{}, exchange.Rejected("decode instrument decimal", err)
+		}
+	}
+	if instrument.ExchangeQuantityStep.Cmp(shared.Zero()) <= 0 ||
+		instrument.MinExchangeQuantity.Cmp(shared.Zero()) <= 0 ||
+		instrument.PriceTick.Cmp(shared.Zero()) <= 0 {
+		return exchange.Instrument{}, exchange.Rejected("incomplete instrument filters", nil)
+	}
+	return instrument, nil
 }
 
 // tightenPriceBand 记下价格偏离限制；两个过滤器都有时取更严的一个。

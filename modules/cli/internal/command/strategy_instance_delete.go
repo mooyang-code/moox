@@ -195,8 +195,5 @@ func strategyDeleteTimedOut(err error) bool {
 		return true
 	}
 	var timeout net.Error
-	if errors.As(err, &timeout) && timeout.Timeout() {
-		return true
-	}
-	return strings.Contains(strings.ToLower(err.Error()), "timeout")
+	return errors.As(err, &timeout) && timeout.Timeout()
 }

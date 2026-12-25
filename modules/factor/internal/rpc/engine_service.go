@@ -64,7 +64,7 @@ func (s *EngineService) GetTaskParams(ctx context.Context, req *factorpb.GetTask
 
 func (s *EngineService) SyncEngineCatalog(ctx context.Context, req *factorpb.SyncEngineCatalogReq) (*factorpb.SyncEngineCatalogRsp, error) {
 	if strings.TrimSpace(req.GetEngine().GetEngineId()) == "" {
-		return &factorpb.SyncEngineCatalogRsp{RetInfo: invalid(fmt.Errorf("engine.engine_id is required"))}, nil
+		return &factorpb.SyncEngineCatalogRsp{RetInfo: invalid(fmt.Errorf("缺少 engine.engine_id"))}, nil
 	}
 	hash, notModified, sets, existingTaskIDs, err := s.hub.Snapshot(ctx, req.GetKnownHash())
 	if err != nil {
@@ -86,7 +86,7 @@ func (s *EngineService) SyncEngineCatalog(ctx context.Context, req *factorpb.Syn
 func (s *EngineService) EngineHeartbeat(ctx context.Context, req *factorpb.EngineHeartbeatReq) (*factorpb.EngineHeartbeatRsp, error) {
 	id := factorwire.EngineIdentityFromPB(req.GetEngine())
 	if strings.TrimSpace(id.EngineID) == "" {
-		return &factorpb.EngineHeartbeatRsp{RetInfo: invalid(fmt.Errorf("engine.engine_id is required"))}, nil
+		return &factorpb.EngineHeartbeatRsp{RetInfo: invalid(fmt.Errorf("缺少 engine.engine_id"))}, nil
 	}
 	ttl, err := s.hub.Heartbeat(ctx, id, factorwire.EngineStatusFromPB(req.GetStatus()))
 	if err != nil {
@@ -98,7 +98,7 @@ func (s *EngineService) EngineHeartbeat(ctx context.Context, req *factorpb.Engin
 func (s *EngineService) PullRecalcJob(ctx context.Context, req *factorpb.PullRecalcJobReq) (*factorpb.PullRecalcJobRsp, error) {
 	id := factorwire.EngineIdentityFromPB(req.GetEngine())
 	if strings.TrimSpace(id.EngineID) == "" {
-		return &factorpb.PullRecalcJobRsp{RetInfo: invalid(fmt.Errorf("engine.engine_id is required"))}, nil
+		return &factorpb.PullRecalcJobRsp{RetInfo: invalid(fmt.Errorf("缺少 engine.engine_id"))}, nil
 	}
 	job, set, found, err := s.hub.Pull(ctx, id)
 	if err != nil {
@@ -114,11 +114,11 @@ func (s *EngineService) PullRecalcJob(ctx context.Context, req *factorpb.PullRec
 
 func (s *EngineService) ReportRecalcProgress(ctx context.Context, req *factorpb.ReportRecalcProgressReq) (*factorpb.ReportRecalcProgressRsp, error) {
 	if strings.TrimSpace(req.GetJobId()) == "" {
-		return &factorpb.ReportRecalcProgressRsp{RetInfo: invalid(fmt.Errorf("job_id is required"))}, nil
+		return &factorpb.ReportRecalcProgressRsp{RetInfo: invalid(fmt.Errorf("缺少 job_id"))}, nil
 	}
 	progress, err := factorwire.ParseTime(req.GetProgressTime())
 	if err != nil || progress.IsZero() {
-		return &factorpb.ReportRecalcProgressRsp{RetInfo: invalid(fmt.Errorf("progress_time must be an RFC3339 timestamp"))}, nil
+		return &factorpb.ReportRecalcProgressRsp{RetInfo: invalid(fmt.Errorf("progress_time 要写成 RFC3339 时间"))}, nil
 	}
 	job, err := s.hub.Report(ctx, factorwire.EngineIdentityFromPB(req.GetEngine()), req.GetJobId(), progress, req.GetStatus(), req.GetError(), defaultFilledFromPB(req.GetDefaultFilled()))
 	if err != nil {

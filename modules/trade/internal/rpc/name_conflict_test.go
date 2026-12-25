@@ -160,7 +160,7 @@ func TestSetLeverageUnknownInstrumentIsInvalidParam(t *testing.T) {
 		TradingAccountId: "account-1", InstrumentId: "ETH-USDT-SWAP", Leverage: "3",
 	})
 	requireNoError(t, err)
-	if info := rsp.GetRetInfo(); info.GetCode() != tradepb.ErrorCode_INVALID_PARAM || info.GetMsg() != "这个账户没有该合约" {
+	if info := rsp.GetRetInfo(); info.GetCode() != tradepb.ErrorCode_INVALID_PARAM || info.GetMsg() != "这个账户没有该标的" {
 		t.Fatalf("ret_info = %+v", info)
 	}
 }

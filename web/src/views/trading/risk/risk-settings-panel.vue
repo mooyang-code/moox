@@ -81,6 +81,7 @@ import {
   type RiskStatus
 } from "@/api/trade";
 import InfoTip from "@/components/info-tip/index.vue";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import SectionBlock from "../accounts/shared/section-block.vue";
 import LimitSettingsForm from "./limit-settings-form.vue";
@@ -131,6 +132,12 @@ const confirmVisible = ref(false);
 const pending = ref<Pending>({ rules: [], limits: {}, triggers: [], unprotected: [] });
 const requests = createLatestRequestGuard();
 
+/** 最近一次读到（或保存后重读）的设置，用来判断有没有改动没保存。 */
+const saved = ref("");
+useUnsavedGuard(() => Boolean(saved.value) && saved.value !== JSON.stringify([drafts.value, limitDraft.value]), {
+  leave: "风控设置有改动没保存，确认离开？"
+});
+
 const statusQuery = () => (props.logicalAccountId ? { logical_account_id: props.logicalAccountId } : {});
 
 async function load() {
@@ -153,6 +160,7 @@ async function load() {
     drafts.value = draftsOf(scopeId ? settings.overrides : settings.effective);
     limitDraft.value = limitDraftOf(scopeId ? settings.override_limits : settings.default_limits);
     statuses.value = statusRsp.statuses || [];
+    saved.value = JSON.stringify([drafts.value, limitDraft.value]);
   } catch (cause) {
     if (request.isLatest()) loadError.value = cause instanceof Error ? cause.message : "风控设置读取失败";
   } finally {
@@ -205,7 +213,7 @@ async function save() {
   }
   saving.value = true;
   try {
-    // 按保存前最新的读数判断会不会马上触发
+    // 按保存前最新的值判断会不会马上触发
     statuses.value = (await listRiskStatus(statusQuery())).statuses || [];
     const triggers = immediateTriggers(statuses.value, rules, defaults.value, props.logicalAccountId);
     const unprotected = marginProtectionLoss(statuses.value, rules, defaults.value, props.logicalAccountId);

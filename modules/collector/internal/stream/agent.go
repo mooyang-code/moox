@@ -139,13 +139,15 @@ func (a *Agent) beat(ctx context.Context) {
 		return
 	}
 	a.Runtime.SetCommitReserve(reserve)
-	if err := a.Runtime.Apply(items); err != nil {
-		// 有市场起不来：不确认这个版本，下一次心跳重试。
-		log.ErrorContextf(ctx, "collector-stream apply plan %d failed: %v", version.ID, err)
-		return
-	}
+	applyErr := a.Runtime.Apply(items)
+	// 本地拉取的计划照常换新，不受推送市场起不来的影响。
 	if a.Local != nil {
 		a.Local.Apply(items)
+	}
+	if applyErr != nil {
+		// 有市场起不来：不确认这个版本，下一次心跳重试。
+		log.ErrorContextf(ctx, "collector-stream apply plan %d failed: %v", version.ID, applyErr)
+		return
 	}
 	a.mu.Lock()
 	a.applied = version

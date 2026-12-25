@@ -81,6 +81,16 @@ func (a Axis) FromAxis(x time.Time) (time.Time, error) {
 	return utc.Add(a.offset), nil
 }
 
+// CloseOf 返回轴上一期 x 这根 K 线的真实收盘时刻：有交易时段的日线是当天收盘（遇半日市为提前收盘的时刻），不是起点 + 24h。
+func (a Axis) CloseOf(x time.Time) (time.Time, error) {
+	if a.session == nil {
+		start, err := a.FromAxis(x)
+		return start.Add(a.step), err
+	}
+	bucket, err := sessionBucket(a.session, x)
+	return bucket.End, err
+}
+
 // AxisEnd 返回真实时刻 t 在轴上的排他终点（收盘不晚于 t 的最新一根 + 周期）。
 func (a Axis) AxisEnd(t time.Time) (time.Time, error) {
 	if a.session != nil {

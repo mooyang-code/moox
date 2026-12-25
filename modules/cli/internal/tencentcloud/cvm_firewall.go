@@ -236,12 +236,6 @@ func (c *CVMClient) endpointFor(service string) string {
 	return cvmEndpoint
 }
 
-func (c *CVMClient) ForRegion(region string) *CVMClient {
-	out := *c
-	out.region = strings.TrimSpace(region)
-	return &out
-}
-
 func (c *CVMClient) do(ctx context.Context, service, version, action, endpoint string, payload, out any) error {
 	return tc3Do(ctx, c.httpClient, c.secretID, c.secretKey, c.region, service, version, action, endpoint, c.now, payload, out)
 }

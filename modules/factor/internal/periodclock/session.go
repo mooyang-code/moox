@@ -116,16 +116,17 @@ func sessionToAxis(c barclock.Clock, t time.Time) (time.Time, error) {
 }
 
 func sessionFromAxis(c barclock.Clock, a time.Time) (time.Time, error) {
+	b, err := sessionBucket(c, a)
+	return b.Key, err
+}
+
+func sessionBucket(c barclock.Clock, a time.Time) (barclock.Bucket, error) {
 	step := int64(c.Period() / time.Second)
 	seconds := a.Unix()
 	if a.Nanosecond() != 0 || seconds%step != 0 {
-		return time.Time{}, fmt.Errorf("轴上时间 %d 没有按 %s 对齐", seconds, c.Period())
+		return barclock.Bucket{}, fmt.Errorf("轴上时间 %d 没有按 %s 对齐", seconds, c.Period())
 	}
-	b, err := c.BucketAtOrdinal(seconds / step)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return b.Key, nil
+	return c.BucketAtOrdinal(seconds / step)
 }
 
 func sessionAxisEnd(c barclock.Clock, t time.Time) (time.Time, error) {

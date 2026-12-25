@@ -9,14 +9,16 @@ import (
 	"time"
 )
 
-func TestNormalClientCompletesSetupAndCountOverLongLivedTCPConnection(t *testing.T) {
+func TestNormalClientSendsSetupThenRequestOverOneConnection(t *testing.T) {
+	// 取证券数量的请求：普通行情里最短的一条，只用来验证三条 setup 之后在同一条连接上收发。
+	request := []byte{0x0c, 0x0c, 0x18, 0x6c, 0x00, 0x01, 0x08, 0x00, 0x08, 0x00, 0x4e, 0x04, 0x00, 0x00, 0x75, 0xc7, 0x33, 0x01}
 	clientConn, serverConn := net.Pipe()
 	defer clientConn.Close()
 
 	serverErr := make(chan error, 1)
 	go func() {
 		defer serverConn.Close()
-		lengths := []int{len(setupCommands[0]), len(setupCommands[1]), len(setupCommands[2]), len(SecurityCountRequest(MarketSZ))}
+		lengths := []int{len(setupCommands[0]), len(setupCommands[1]), len(setupCommands[2]), len(request)}
 		for index, length := range lengths {
 			request := make([]byte, length)
 			if _, err := io.ReadFull(serverConn, request); err != nil {
@@ -48,18 +50,17 @@ func TestNormalClientCompletesSetupAndCountOverLongLivedTCPConnection(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	normal := &NormalClient{Client: client}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := normal.Connect(ctx); err != nil {
+	if err := client.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	count, err := normal.SecurityCount(ctx, MarketSZ)
+	body, _, err := client.Execute(ctx, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count != 42 {
-		t.Fatalf("security count = %d, want 42", count)
+	if len(body) != 2 || body[0] != 42 {
+		t.Fatalf("响应 = %v，期望 [42 0]", body)
 	}
 	if err := <-serverErr; err != nil {
 		t.Fatal(err)

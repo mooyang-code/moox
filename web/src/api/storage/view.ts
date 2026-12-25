@@ -114,9 +114,9 @@ export function isViewNotFoundError(error: unknown): boolean {
   return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_NOT_FOUND);
 }
 
-/** 查询视图尚未就绪（ret_info.code 为 VIEW_NOT_READY）。 */
+/** 查询视图暂时读不了：索引还没建好（VIEW_NOT_READY），或读取时正有写入、换了索引（CONFLICT）。 */
 export function isViewNotReadyError(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_NOT_READY);
+  return error instanceof RequestError && (error.hasCode(ErrorCode.VIEW_NOT_READY) || error.hasCode(ErrorCode.CONFLICT));
 }
 
 /** 查询投影中存在 View 未建索引的列（ret_info.code 为 VIEW_COLUMN_NOT_FOUND）。 */

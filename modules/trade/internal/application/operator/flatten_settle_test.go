@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -539,6 +540,25 @@ func TestActionScopedErrorClassifiesAccountErrors(t *testing.T) {
 	require.True(t, ActionScopedError(errors.Join(account, ErrCancelUnconfirmed)))
 	require.False(t, ActionScopedError(errors.Join(account, errors.New("database is locked"))))
 	require.False(t, ActionScopedError(nil))
+
+	// 真实的唯一约束冲突只关乎这个动作：错误里带着 SQLite 原错误，不能当成共享故障
+	tradeStore, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tradeStore.Close()) })
+	create := func() error {
+		return tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
+			return tx.CreateTradingAccount(store.TradingAccountRecord{
+				SpaceID: "space-1", TradingAccountID: "paper-1", Name: "paper", Exchange: "binance", Markets: []string{"spot"},
+				ExecutionMode: "PAPER", SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED",
+			})
+		})
+	}
+	require.NoError(t, create())
+	conflict := create()
+	require.ErrorIs(t, conflict, store.ErrConflict)
+	require.True(t, ActionScopedError(conflict), "%v", conflict)
+	mixed := fmt.Errorf("撤单前同步失败：%w", errors.Join(conflict, errors.New("disk I/O error")))
+	require.False(t, ActionScopedError(mixed), "掺着数据库故障的照样算共享故障")
 }
 
 // cancelOnResolve 在解析子单时让调用上下文结束（模拟本次调用的预算刚好到点），并原样带回上下文的错误。

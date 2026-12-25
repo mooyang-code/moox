@@ -26,7 +26,7 @@
           >{{ fmtQty(order.quantity) }}，已成交 {{ fmtQty(order.filled_quantity) }}</a-descriptions-item
         >
         <a-descriptions-item label="成交均价">{{
-          Number(order.average_price) ? fmtQty(order.average_price) : "—"
+          Number(order.average_price) ? fmtPrice(order.average_price) : "—"
         }}</a-descriptions-item>
         <a-descriptions-item v-if="order.limit_price" label="限价">{{ fmtQty(order.limit_price) }}</a-descriptions-item>
         <a-descriptions-item label="参考价">{{ fmtQty(order.reference_price) }}</a-descriptions-item>
@@ -85,7 +85,7 @@ import {
 } from "@/api/trade";
 import type { Fill, Order } from "@/api/trade";
 import { createLatestRequestGuard } from "@/utils/latest-request";
-import { fmtQty } from "../shared/format";
+import { fmtPrice, fmtQty } from "../shared/format";
 import { instrumentName, marketLabel } from "../shared/markets";
 import StatusMark from "../shared/status-mark.vue";
 import { detailContextKey } from "./context";

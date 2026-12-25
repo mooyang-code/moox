@@ -117,7 +117,7 @@ func stripStorageOperatorDir(cmd *cobra.Command, args []string) ([]string, error
 			break
 		}
 		if arg == "--operator-dir" {
-			return nil, errors.New("flag needs an argument: --operator-dir")
+			return nil, errors.New("--operator-dir 后面要写目录")
 		}
 	}
 	if strings.TrimSpace(opDir) != "" && cmd != nil {
@@ -169,9 +169,9 @@ func runStorageMaintenanceBinaryAction(ctx context.Context, stdin io.Reader, std
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return fmt.Errorf("moox-storage-cli %s failed with exit code %d", action, exitErr.ExitCode())
+			return fmt.Errorf("moox-storage-cli %s 失败，退出码 %d", action, exitErr.ExitCode())
 		}
-		return fmt.Errorf("run moox-storage-cli %s: %w", action, err)
+		return fmt.Errorf("运行 moox-storage-cli %s 失败：%w", action, err)
 	}
 	return nil
 }
@@ -181,7 +181,7 @@ func resolveStorageMaintenanceBinary() (string, error) {
 		if isExecutableFile(configured) {
 			return configured, nil
 		}
-		return "", fmt.Errorf("MOOX_STORAGE_CLI %q is not executable", configured)
+		return "", fmt.Errorf("MOOX_STORAGE_CLI 指向的 %q 不能执行", configured)
 	}
 	if executable, err := os.Executable(); err == nil {
 		dir := filepath.Dir(executable)
@@ -198,7 +198,7 @@ func resolveStorageMaintenanceBinary() (string, error) {
 	if path, err := exec.LookPath("moox-storage-cli"); err == nil {
 		return path, nil
 	}
-	return "", errors.New("moox-storage-cli was not found; set MOOX_STORAGE_CLI or install the storage CLI beside moox-cli")
+	return "", errors.New("找不到 moox-storage-cli：设置 MOOX_STORAGE_CLI，或把它放到 moox-cli 同一目录")
 }
 
 func isExecutableFile(path string) bool {

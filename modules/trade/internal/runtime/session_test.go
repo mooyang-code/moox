@@ -3,11 +3,12 @@ package runtime
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/trade/internal/execution/adaptertest"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mooyang-code/moox/modules/trade/internal/execution/adaptertest"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
@@ -453,35 +454,6 @@ func TestSessionHandlerKeepsAdmissionClosedAfterBufferedAccountEvent(t *testing.
 	require.Equal(t, map[string]int64{"FUTURES": 2_500}, stored.BalancePending)
 }
 
-// pollingSessionAdapter 只暴露 ExecutionAdapter，隐藏底层的私有流。
-type pollingSessionAdapter struct {
-	execution.ExecutionAdapter
-}
-
-func TestExchangeSessionWithoutPrivateStreamBecomesReadyByPolling(t *testing.T) {
-	tradeStore := openRuntimeStore(t)
-	account := seedRuntimeAccount(t, tradeStore)
-	scripted := &scriptedSessionAdapter{disconnect: make(chan error, 1), positionBuffered: make(chan struct{})}
-	adapter := pollingSessionAdapter{ExecutionAdapter: scripted}
-	syncService := &accountsync.Service{
-		Store: tradeStore, Adapters: sessionAdapterSource{adapter: adapter},
-		Fills: &fillreduce.Reducer{Store: tradeStore}, SessionState: readySessionState(true),
-	}
-	session := &ExchangeSession{Account: account, Adapter: adapter, Sync: syncService, SyncInterval: time.Hour}
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		_ = session.Run(ctx)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-stopped
-	})
-	require.Eventually(t, session.Ready, 2*time.Second, 10*time.Millisecond)
-	require.NotContains(t, scripted.callSnapshot(), "Subscribe")
-}
-
 func TestSessionSetsSymbolConfigOnceUntilForgotten(t *testing.T) {
 	account := store.TradingAccountRecord{ExecutionMode: string(exchange.ExecutionModeLive)}
 	scripted := &scriptedSessionAdapter{disconnect: make(chan error, 1)}
@@ -714,6 +686,38 @@ func TestPersistInstrumentsRetiresDisappearedOKXInstrumentsAndRecoversOnRelist(t
 	pnut, err = tradeStore.GetInstrumentInEnvironment(ctx, "okx", "PRODUCTION", "swap", "PNUT-USDT-SWAP")
 	require.NoError(t, err)
 	require.Equal(t, exchange.StatusLive, pnut.Status)
+}
+
+// 内容不全的标的不更新、也不当成下架；新出现的不全标的不入库；同一次刷新里真正消失的照常标为下架。
+func TestPersistInstrumentsKeepsMalformedInstruments(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openRuntimeStore(t)
+	session := &ExchangeSession{Account: store.TradingAccountRecord{
+		SpaceID: "space-1", TradingAccountID: "acc", Exchange: "okx", Markets: []string{"swap"}, ExecutionMode: "PAPER", Environment: "PAPER",
+	}, Sync: &accountsync.Service{Store: tradeStore}}
+	complete := func(symbol, base string) exchange.Instrument {
+		return exchange.Instrument{
+			Exchange: exchange.ExchangeOKX, MarketType: exchange.MarketTypeSwap, ExchangeSymbol: symbol, InstrumentID: symbol,
+			BaseAsset: base, QuoteAsset: "USDT", SettlementAsset: "USDT", Linear: true, ContractValue: shared.MustDecimal("10"), ContractValueAsset: base,
+			ExchangeQuantityStep: shared.MustDecimal("1"), MinExchangeQuantity: shared.MustDecimal("1"),
+			PriceTick: shared.MustDecimal("0.1"), Status: exchange.StatusLive, ExchangeUpdatedAt: time.UnixMilli(10_000),
+		}
+	}
+	malformed := func(symbol string) exchange.Instrument {
+		return exchange.Instrument{Exchange: exchange.ExchangeOKX, MarketType: exchange.MarketTypeSwap, ExchangeSymbol: symbol, Malformed: true}
+	}
+	require.NoError(t, session.persistInstruments(ctx, []exchange.Instrument{complete("BTC-USDT-SWAP", "BTC"), complete("ETH-USDT-SWAP", "ETH"), complete("OLD-USDT-SWAP", "OLD")}))
+	require.NoError(t, session.persistInstruments(ctx, []exchange.Instrument{complete("BTC-USDT-SWAP", "BTC"), malformed("ETH-USDT-SWAP"), malformed("NEW-USDT-SWAP")}))
+
+	eth, err := tradeStore.GetInstrumentInEnvironment(ctx, "okx", "PRODUCTION", "swap", "ETH-USDT-SWAP")
+	require.NoError(t, err)
+	require.Equal(t, exchange.StatusLive, eth.Status, "不全的不当成下架")
+	require.Equal(t, "0.1", eth.PriceTick, "沿用旧规则")
+	old, err := tradeStore.GetInstrumentInEnvironment(ctx, "okx", "PRODUCTION", "swap", "OLD-USDT-SWAP")
+	require.NoError(t, err)
+	require.Equal(t, exchange.StatusDelisted, old.Status)
+	_, err = tradeStore.GetInstrumentInEnvironment(ctx, "okx", "PRODUCTION", "swap", "NEW-USDT-SWAP")
+	require.Error(t, err)
 }
 
 type partialMarketStub struct {

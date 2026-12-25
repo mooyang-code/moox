@@ -12,7 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 )
 
-// runFactsPhase 只读核对交易所接口：标的、报价、账户、保证金读数、持仓、挂单、成交。不写库，不下单。
+// runFactsPhase 只读核对交易所接口：标的、报价、账户、保证金率、持仓、挂单、成交。不写库，不下单。
 func runFactsPhase(ctx context.Context, options smokeOptions, credential exchange.Credential) error {
 	markets := options.activeMarkets()
 	mode := options.AccountMode
@@ -82,10 +82,10 @@ func runFactsPhase(ctx context.Context, options smokeOptions, credential exchang
 	}
 	if reading, ok := margin.Read(storedAccount, storedPositions); ok {
 		threshold := risksettings.Builtin(reading.Rule).Limit
-		fmt.Printf("保证金率读数 unified=%t value=%s from_exchange=%t computed=%s threshold=%s triggered=%t\n",
+		fmt.Printf("保证金率 unified=%t value=%s from_exchange=%t computed=%s threshold=%s triggered=%t\n",
 			reading.Rule.Unified(), reading.Value, reading.FromUniMMR, reading.Computed, threshold, reading.Breached(threshold))
 	} else {
-		fmt.Printf("保证金率读数 无有效读数（当前无持仓或维持保证金为零）\n")
+		fmt.Printf("保证金率 无有效数值（当前无持仓或维持保证金为零）\n")
 	}
 	orders, err := adapter.ListOpenOrders(ctx)
 	if err != nil {

@@ -25,11 +25,6 @@ const (
 	maxSecretBytes     = 256
 )
 
-// ChannelTypes 按展示顺序列出全部渠道类型。
-func ChannelTypes() []ChannelType {
-	return []ChannelType{ChannelTypeWeCom, ChannelTypeFeishu, ChannelTypeDingTalk, ChannelTypeWebhook}
-}
-
 // ValidChannelType 报告 value 是否是受支持的渠道类型。
 func ValidChannelType(value string) bool {
 	switch ChannelType(value) {

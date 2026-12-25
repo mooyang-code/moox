@@ -40,7 +40,7 @@ func resolveAvoidRequest(ctx context.Context, inv rpcInvocation, request map[str
 	defer gateway.Close()
 	spec, running, err := runningAvoid(ctx, gateway, time.Now())
 	if err != nil {
-		return fmt.Errorf("--avoid auto：%w", err)
+		return fmt.Errorf("--avoid auto 推算避让时段失败：%w", err)
 	}
 	request["avoid"] = spec.String()
 	fmt.Fprintf(os.Stderr, "避让：%s（正在运行的策略实例：%s）\n", spec.String(), strings.Join(running, "、"))

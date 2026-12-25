@@ -129,9 +129,16 @@ func (s *Storage) mergeLoop() {
 
 			s.mu.Lock()
 			s.merging = false
-			if err != nil && !errors.Is(err, errMergeStopped) {
+			switch {
+			case err == nil:
+				s.mergeFailing = 0
+			case !errors.Is(err, errMergeStopped):
 				s.mergeErrs++
 				s.lastErr = err
+				if s.mergeFailing == 0 {
+					s.mergeFailingSince = time.Now()
+				}
+				s.mergeFailing++
 			}
 			s.mergeDone.Broadcast()
 			s.mu.Unlock()

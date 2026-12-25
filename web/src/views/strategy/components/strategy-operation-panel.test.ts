@@ -70,7 +70,7 @@ describe("strategy instance controls", () => {
     const wrapper = mount(StrategyOperationPanel, { props, global: { stubs: withDialog } });
     await wrapper.find("button").trigger("click");
     expect(open).toHaveBeenCalledWith(
-      { instance_id: "i-1", logical_account_id: "la-1", factor_tasks: { crypto: "t1" } },
+      expect.objectContaining({ instance_id: "i-1", logical_account_id: "la-1", factor_tasks: { crypto: "t1" } }),
       expect.any(Object)
     );
     expect(confirm).not.toHaveBeenCalled();

@@ -53,6 +53,8 @@ type setupDeps struct {
 	login           func(context.Context, *setupSnapshot) (setupclient.LoginResult, error)
 	openInitStorage func(context.Context, *setupSnapshot, string) (setupInitStorage, error)
 	openInitFactor  func(context.Context, *setupSnapshot) (setupInitFactor, error)
+	// seedTasks 核对内置采集任务并补写缺的；最后一个参数为 true 时只查不写。
+	seedTasks func(context.Context, *setupSnapshot, bool) (setupBuiltinTasks, error)
 	// checkNotification 检查 Monitor 的告警渠道：一条都没有且秘密文件填了初始渠道时先写入；仍为空时提醒用户到管理台添加；测试里替换。
 	checkNotification func(context.Context, *setupSnapshot) (*setupNotificationSummary, error)
 	// initStorage 的参数依次是存储机、源码或产物包目录、种子。
@@ -272,6 +274,7 @@ func completeSetupDeps(deps setupDeps) setupDeps {
 	fillSetupDep(&deps.login, defaults.login)
 	fillSetupDep(&deps.openInitStorage, defaults.openInitStorage)
 	fillSetupDep(&deps.openInitFactor, defaults.openInitFactor)
+	fillSetupDep(&deps.seedTasks, defaults.seedTasks)
 	fillSetupDep(&deps.checkNotification, defaults.checkNotification)
 	fillSetupDep(&deps.ensureOperatorKey, defaults.ensureOperatorKey)
 	fillSetupDep(&deps.registerIdentity, defaults.registerIdentity)
@@ -368,6 +371,7 @@ func defaultSetupDeps() setupDeps {
 		openInitFactor: func(ctx context.Context, snapshot *setupSnapshot) (setupInitFactor, error) {
 			return defaultOpenSetupFactor(ctx, snapshot.Manifest)
 		},
+		seedTasks:           defaultSetupSeedTasks,
 		checkNotification:   defaultSetupCheckNotification,
 		ensureOperatorKey:   defaultSetupEnsureOperatorKey,
 		registerIdentity:    defaultSetupRegisterIdentity,
@@ -400,7 +404,7 @@ func defaultSetupValidate(ctx context.Context, snapshot *setupSnapshot) (setupva
 		SecretID: snapshot.Secrets.TencentCloud.SecretID, SecretKey: snapshot.Secrets.TencentCloud.SecretKey,
 	}})
 	if err != nil {
-		return setupvalidate.Result{}, fmt.Errorf("tencent_auth_failed")
+		return setupvalidate.Result{}, fmt.Errorf("tencent_auth_failed: 腾讯云密钥校验没有通过")
 	}
 	return setupvalidate.Run(ctx, snapshot.Manifest, setupvalidate.Dependencies{Identity: identity, SSH: commandSSHChecker{}})
 }
@@ -470,7 +474,7 @@ func eventBusFirewallIP(
 		if ipv4 := ip.To4(); ipv4 != nil {
 			return ipv4.String(), nil
 		}
-		return "", fmt.Errorf("EventBus firewall requires IPv4")
+		return "", fmt.Errorf("事件总线的防火墙规则只支持 IPv4")
 	}
 	ips, err := lookup(ctx, "ip4", address)
 	if err != nil {
@@ -483,12 +487,12 @@ func eventBusFirewallIP(
 		}
 	}
 	if len(unique) != 1 {
-		return "", fmt.Errorf("EventBus DNS address must resolve to exactly one IPv4 address")
+		return "", fmt.Errorf("事件总线的域名要正好解析到一个 IPv4 地址")
 	}
 	for ip := range unique {
 		return ip, nil
 	}
-	return "", fmt.Errorf("EventBus DNS address has no IPv4 address")
+	return "", fmt.Errorf("事件总线的域名没有解析到 IPv4 地址")
 }
 
 func ensureSetupBrowserCATrust(ctx context.Context, snapshot *setupSnapshot) error {
@@ -497,14 +501,14 @@ func ensureSetupBrowserCATrust(ctx context.Context, snapshot *setupSnapshot) err
 
 func ensureSetupBrowserCATrustWithSource(ctx context.Context, snapshot *setupSnapshot, sourceDir string) error {
 	if snapshot == nil {
-		return fmt.Errorf("browser_ca_trust_failed: setup configuration is missing")
+		return fmt.Errorf("browser_ca_trust_failed: 缺少安装配置")
 	}
 	root := strings.TrimSpace(sourceDir)
 	if root == "" {
 		var err error
 		root, err = os.Getwd()
 		if err != nil {
-			return fmt.Errorf("browser_ca_trust_failed: resolve repository root: %w", err)
+			return fmt.Errorf("browser_ca_trust_failed: 找不到仓库根目录：%w", err)
 		}
 	}
 	host := snapshot.Manifest.ControlHost()
@@ -569,11 +573,6 @@ func manualBrowserTrustSteps(goos, command string) string {
 		"第 3 步：按提示输入 sudo 密码（输入时不显示）。WSL 里装的是 Linux 的信任库，Windows 浏览器要在 Windows 侧另装。\n" + check
 }
 
-// manualBrowserTrustCommand 是用户在自己终端运行的信任命令。
-func manualBrowserTrustCommand(caPath string) string {
-	return manualBrowserTrustCommandWithRoot("", caPath)
-}
-
 func manualBrowserTrustCommandWithRoot(sourceDir, caPath string) string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -624,7 +623,7 @@ func findSetupHost(manifest *topology.Config, name string) (topology.Host, error
 			return host, nil
 		}
 	}
-	return topology.Host{}, fmt.Errorf("setup_host_not_found")
+	return topology.Host{}, fmt.Errorf("setup_host_not_found: moox.toml 里没有主机 %s", name)
 }
 
 func resolveStorageDeploymentHost(manifest *topology.Config, name string) (topology.Host, error) {
@@ -637,10 +636,10 @@ func resolveStorageDeploymentHost(manifest *topology.Config, name string) (topol
 		return topology.Host{}, err
 	}
 	if manifest.StorageHost().Name != "" && !strings.EqualFold(host.Name, manifest.StorageHost().Name) {
-		return topology.Host{}, fmt.Errorf("storage_host_required")
+		return topology.Host{}, fmt.Errorf("storage_host_required: 要填部署了 Storage 的主机")
 	}
 	if manifest.ComponentHost("storage-view") != "" && !sameHostEndpoint(host, manifest.HostByID(manifest.ComponentHost("storage-view"))) {
-		return topology.Host{}, fmt.Errorf("storage_view_hosts_must_share_endpoint")
+		return topology.Host{}, fmt.Errorf("storage_view_hosts_must_share_endpoint: storage-primary 和 storage-view 要部署在同一台主机")
 	}
 	return host, nil
 }

@@ -2,8 +2,8 @@
 export const NETWORK_ERROR_MESSAGE =
   "无法连接管理台。请检查网络；如果浏览器提示证书不安全，请先安装管理台的根证书（登录页或“密钥管理”页的“HTTPS 根证书”），然后彻底重启浏览器";
 
-/** 网关转发或服务内部超时的英文原文（i/o timeout、context deadline exceeded）。 */
-const TIMEOUT_TEXT = /i\/o timeout|context deadline exceeded|deadline_exceeded/i;
+/** 超时的英文原文：网关转发或服务内部的（i/o timeout、context deadline exceeded），浏览器自己等超时的（timeout of 30000ms exceeded）。 */
+const TIMEOUT_TEXT = /i\/o timeout|context deadline exceeded|deadline_exceeded|timeout of \d+ms exceeded/i;
 
 /** 服务返回的超时错误换成一句中文，其余原样返回。 */
 export function explainTimeout(message: string): string {
@@ -30,5 +30,9 @@ export function explainTransportError(error: unknown, fallback: string): string 
     }
     return NETWORK_ERROR_MESSAGE;
   }
+  // 只有 HTTP 状态、没有业务说明：axios 给的是 “Request failed with status code 502”
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  if (status && status >= 500) return `服务暂时不可用（HTTP ${status}），请稍后重试`;
+  if (status) return `${fallback}（HTTP ${status}）`;
   return (error as { message?: string } | null)?.message || fallback;
 }

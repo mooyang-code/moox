@@ -76,13 +76,21 @@
                   <span class="strategy-when" :title="currentStrategy.lastBarTitle">最近一期 {{ currentStrategy.lastBar }}</span>
                 </button>
                 <p v-if="!currentStrategy.holdings.length" class="tile-empty">
-                  {{ currentStrategy.enabled ? "暂无目标" : "已停用，不再产出目标" }}
+                  {{
+                    !currentStrategy.enabled
+                      ? "已停用，不再产出目标"
+                      : currentStrategy.holdingsLoaded || !currentStrategy.holdingCount
+                        ? "暂无目标"
+                        : liveErrors.strategy
+                          ? "目标读取失败"
+                          : "读取中…"
+                  }}
                 </p>
                 <div v-else class="weights">
                   <template v-for="item in currentStrategy.holdings" :key="item.id">
                     <span class="ellipsis" :title="item.id">{{ item.id }}</span>
                     <div class="meter">
-                      <i :class="item.short ? 'is-bad' : 'is-ok'" :style="{ width: `${item.ratio * 100}%` }" />
+                      <i :class="item.short ? 'is-short' : 'is-long'" :style="{ width: `${item.ratio * 100}%` }" />
                     </div>
                     <span class="num">{{ item.weight }}</span>
                   </template>
@@ -287,7 +295,14 @@ import { monitorApi, type HealthOverview } from "@/api/monitor";
 import { listAllDatasets, listDataSources } from "@/api/storage/metadata";
 import { listAllInstances, listStrategyTargets } from "@/api/strategy";
 import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
-import { listTradingAccounts } from "@/api/trade";
+import {
+  getPortfolioPerformance,
+  listAllLogicalAccounts,
+  listTradingAccounts,
+  type GetPortfolioPerformanceRsp
+} from "@/api/trade";
+import { toAccountEnvironment } from "@/components/trade-confirm/environment";
+import { equityCard, equityScope, type EquityScope } from "./equity-model";
 import { usePolling } from "@/hooks/usePolling";
 import { isSystemSpace, useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
@@ -324,8 +339,6 @@ import {
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 
-const TARGET_FETCH_LIMIT = 12;
-
 const router = useRouter();
 const spaceStore = useSpaceStore();
 const selectedSpaceId = computed(() => spaceStore.selectedSpaceId);
@@ -360,9 +373,14 @@ const strategyLoaded = ref(false);
 const activityItems = ref<LogRow[]>([]);
 const activityLoaded = ref(false);
 // 监控以外各路读取的失败原因：读不到的部分不能显示成正常，也不能刷新“更新于”。
-const liveErrors = reactive({ factor: "", strategy: "", activity: "" });
+const liveErrors = reactive({ factor: "", strategy: "", activity: "", equity: "" });
+// 组合权益：当前空间一个环境的合计，与近 1 天收益
+const equity = ref<EquityScope | null>(null);
+const equityPerformance = ref<GetPortfolioPerformanceRsp | null>(null);
+const equityLoaded = ref(false);
 const failedCount = computed(() => Object.values(liveErrors).filter(Boolean).length);
 const liveLoadGate = createLatestRequestGuard();
+const equityLoadGate = createLatestRequestGuard();
 // 各空间的历史补齐记录：单次轻量查询全部空间，读不到时不显示这一行，不影响首页其他内容。
 const seedsBySpace = ref<Record<string, HistorySeed[]>>({});
 const seedLines = computed(() =>
@@ -400,7 +418,7 @@ const activity = computed(() => activityRows(activityItems.value, nowMs.value, d
 const attention = computed(() =>
   attentionItems({
     alerts: monitorError.value ? [] : overview.value?.alerts || [],
-    strategy: { instances: instances.value, targets: targets.value },
+    strategy: { instances: instances.value },
     nowMs: nowMs.value,
     alertTarget: alert => alertHref(alert).replace(/^#/, ""),
     spaceLabel
@@ -430,10 +448,16 @@ const kpis = computed(() =>
   kpiCards({
     strategies: strategies.value,
     strategyLoaded: strategyLoaded.value,
+    equity: equityCard({
+      loaded: equityLoaded.value,
+      error: liveErrors.equity,
+      scope: equity.value,
+      performance: equityPerformance.value
+    }),
     factors: factors.value,
     factorLoaded: factorLoaded.value,
     freshness: freshness.value,
-    alertCount: monitorError.value ? undefined : overview.value?.summary?.alert_count,
+    alerts: overview.value ? overview.value.alerts || [] : undefined,
     monitorError: monitorError.value,
     nowMs: nowMs.value,
     zone: displayZone.value
@@ -445,7 +469,15 @@ const strategyIndex = ref(0);
 const currentStrategy = computed(() => strategies.value[Math.min(strategyIndex.value, Math.max(0, strategies.value.length - 1))]);
 function stepStrategy(delta: number) {
   const total = strategies.value.length;
-  if (total > 1) strategyIndex.value = (strategyIndex.value + delta + total) % total;
+  if (total <= 1) return;
+  strategyIndex.value = (strategyIndex.value + delta + total) % total;
+  const instanceId = currentStrategy.value?.instanceId;
+  void loadCurrentTarget().then(
+    () => (liveErrors.strategy = ""),
+    error => {
+      if (currentStrategy.value?.instanceId === instanceId) liveErrors.strategy = errorText(error);
+    }
+  );
 }
 
 const quickLinks: { label: string; icon: string; target: HomeTarget }[] = [
@@ -627,37 +659,77 @@ async function loadSeeds(isCurrent: () => boolean) {
 async function loadStrategies(isCurrent: () => boolean) {
   const all = await listAllInstances();
   if (!isCurrent()) return;
-  const enabled = all.filter(item => item.enabled).slice(0, TARGET_FETCH_LIMIT);
-  const settled = await Promise.allSettled(enabled.map(item => listStrategyTargets(item.instance_id)));
-  if (!isCurrent()) return;
-  const next: Record<string, StrategyTargetSnapshot> = {};
-  settled.forEach((result, index) => {
-    if (result.status === "fulfilled") next[enabled[index].instance_id] = result.value;
-  });
   instances.value = all;
-  targets.value = next;
   counts.instances = all.length;
   strategyLoaded.value = true;
+  await loadCurrentTarget();
+}
+
+/** 目标明细只读磁贴正在显示的那个实例；目标是否有效、最近一期由实例列表带出，不逐个读。 */
+async function loadCurrentTarget() {
+  const current = currentStrategy.value;
+  if (!current?.enabled) return;
+  const snapshot = await listStrategyTargets(current.instanceId);
+  targets.value = { ...targets.value, [current.instanceId]: snapshot };
+}
+
+/** 组合权益与近 1 天收益：后端每次都要把净值重算一遍，每 5 分钟读一次，不跟 30 秒的轮询。 */
+async function loadEquity() {
+  const token = equityLoadGate.begin();
+  try {
+    const scope = equityScope(await listAllLogicalAccounts());
+    if (!token.isLatest()) return;
+    equity.value = scope;
+    equityLoaded.value = true;
+    if (!scope) {
+      liveErrors.equity = "";
+      return;
+    }
+    // 权益已经是新的，只有收益没读到时清掉旧收益
+    const performance = await getPortfolioPerformance({
+      environment: toAccountEnvironment(scope.env),
+      settlement_asset: scope.asset
+    }).catch(error => {
+      if (token.isLatest()) equityPerformance.value = null;
+      throw error;
+    });
+    if (!token.isLatest()) return;
+    equityPerformance.value = performance;
+    liveErrors.equity = "";
+  } catch (error) {
+    if (token.isLatest()) liveErrors.equity = errorText(error);
+  }
 }
 
 async function manualRefresh() {
   refreshing.value = true;
   try {
-    await Promise.all([loadSpaceScoped(), loadLive()]);
+    await Promise.all([loadSpaceScoped(), loadLive(), loadEquity()]);
   } finally {
     refreshing.value = false;
   }
 }
 
-usePolling(loadLive, 30_000, () => Boolean(selectedSpaceId.value));
+usePolling(
+  () => {
+    // 权益读取失败过就跟着这一轮补读，不等 5 分钟
+    if (liveErrors.equity) void loadEquity();
+    return loadLive();
+  },
+  30_000,
+  () => Boolean(selectedSpaceId.value)
+);
+usePolling(loadEquity, 5 * 60_000, () => Boolean(selectedSpaceId.value));
 onMounted(() => {
   if (!selectedSpaceId.value) return;
   void loadSpaceScoped();
   void loadLive();
+  void loadEquity();
 });
 onBeforeUnmount(() => {
   spaceLoadGate.invalidate();
   liveLoadGate.invalidate();
+  equityLoadGate.invalidate();
 });
 </script>
 
@@ -731,6 +803,14 @@ a {
   height: 100%;
   border-radius: 3px;
   background: var(--tone, var(--color-text-4));
+}
+
+.meter .is-long {
+  background: rgb(var(--moox-up));
+}
+
+.meter .is-short {
+  background: rgb(var(--moox-down));
 }
 
 .home-empty {

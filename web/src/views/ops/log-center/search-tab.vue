@@ -163,7 +163,7 @@
             </colgroup>
             <thead>
               <tr>
-                <th>时间</th>
+                <th>{{ zoneTitle("时间", displayZone) }}</th>
                 <th>级别</th>
                 <th>组件@主机</th>
                 <th>消息</th>
@@ -180,7 +180,7 @@
                 @click="open(row)"
                 @keydown.enter="open(row)"
               >
-                <td>{{ formatInstant(row.logged_at, displayZone) }}</td>
+                <td>{{ cellTime(row.logged_at, displayZone) }}</td>
                 <td>
                   <span class="logs-level" :class="`is-${levelTone(row.level)}`">{{ levelLabel(row.level) }}</span>
                 </td>
@@ -277,7 +277,7 @@ import { logCenterApi, type LogCondition, type LogFacetsReq, type LogOrder, type
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
-import { formatInstant } from "@/utils/time-zone";
+import { cellTime, formatInstant, zoneTitle } from "@/utils/time-zone";
 import FacetsPanel from "./facets-panel.vue";
 import {
   CONTEXT_MINUTES,

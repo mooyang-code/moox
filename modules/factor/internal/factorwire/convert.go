@@ -189,10 +189,11 @@ func RunSummaryToPB(summary domain.TaskRunSummary) *factorpb.TaskRunSummary {
 	return &factorpb.TaskRunSummary{
 		TaskId:         summary.TaskID,
 		LastPeriodTime: summary.LastPeriodTime, WarmingSubjects: summary.WarmingSubjects, CompletedAt: Millis(summary.CompletedAt),
-		LastStatus:     summary.LastStatus,
-		LagSeconds:     summary.LagSeconds,
-		Factors:        factors,
-		FailedSubjects: CloneStrings(summary.FailedSubjects),
+		LastPeriodClose: Millis(summary.LastPeriodClose),
+		LastStatus:      summary.LastStatus,
+		LagSeconds:      summary.LagSeconds,
+		Factors:         factors,
+		FailedSubjects:  CloneStrings(summary.FailedSubjects),
 	}
 }
 
@@ -209,6 +210,7 @@ func RunSummaryFromPB(pb *factorpb.TaskRunSummary) domain.TaskRunSummary {
 		TaskID: pb.GetTaskId(), LastPeriodTime: pb.GetLastPeriodTime(), LastStatus: pb.GetLastStatus(),
 		LagSeconds: pb.GetLagSeconds(), Factors: factors, FailedSubjects: CloneStrings(pb.GetFailedSubjects()),
 		WarmingSubjects: pb.GetWarmingSubjects(), CompletedAt: FromMillis(pb.GetCompletedAt()),
+		LastPeriodClose: FromMillis(pb.GetLastPeriodClose()),
 	}
 }
 

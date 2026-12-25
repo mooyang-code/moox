@@ -282,6 +282,12 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 		}
 	}
 	a.mu.Lock()
+	for key, instrument := range loaded {
+		// 内容不全的沿用上次完整的规则；没有就留着它：标的还在交易所，上面的持仓、挂单不能当成“不归 moox 管”跳过（见 unlisted）。
+		if previous, ok := a.instruments[key]; ok && instrument.Malformed {
+			loaded[key] = previous
+		}
+	}
 	a.instruments = loaded
 	a.mu.Unlock()
 	return out, nil
@@ -303,60 +309,77 @@ func (a *Adapter) loadMarketInstruments(
 		return nil, exchange.Rejected("decode instruments", err)
 	}
 	out := make([]exchange.Instrument, 0, len(payload))
+	malformed := 0
 	for _, row := range payload {
 		if row.InstType != instType {
 			continue
 		}
-		baseAsset, quoteAsset := row.BaseCcy, row.QuoteCcy
-		if market == exchange.MarketTypeSwap {
-			if row.CtType != "linear" || row.SettleCcy != "USDT" ||
-				row.CtVal == "" || row.CtValCcy == "" {
-				continue
-			}
-			baseAsset, quoteAsset = row.CtValCcy, row.SettleCcy
+		if market == exchange.MarketTypeSwap && (row.CtType != "linear" || row.SettleCcy != "USDT") {
+			continue
 		}
-		instrumentID, idErr := exchange.CanonicalInstrumentID(
-			baseAsset,
-			quoteAsset,
-			market,
-		)
-		if idErr != nil {
-			return nil, exchange.Rejected("canonical instrument ID", idErr)
-		}
-		instrument := exchange.Instrument{
-			Exchange: exchange.ExchangeOKX, MarketType: market,
-			ExchangeSymbol: row.InstID, InstrumentID: instrumentID,
-			BaseAsset: baseAsset, QuoteAsset: quoteAsset,
-			Status: row.State, ExchangeUpdatedAt: time.Now().UTC(),
-		}
-		instrument.PriceTick, err = decimal(row.TickSz)
-		if err == nil {
-			instrument.ExchangeQuantityStep, err = decimal(row.LotSz)
-		}
-		if err == nil {
-			instrument.MinExchangeQuantity, err = decimal(row.MinSz)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if market == exchange.MarketTypeSwap {
-			instrument.Linear = true
-			instrument.SettlementAsset = row.SettleCcy
-			instrument.ContractValue, err = decimal(row.CtVal)
-			instrument.ContractValueAsset = row.CtValCcy
-			if err != nil ||
-				instrument.ContractValue.Cmp(shared.Zero()) <= 0 ||
-				!strings.EqualFold(instrument.ContractValueAsset, instrument.BaseAsset) {
-				continue
-			}
-		} else {
-			instrument.SettlementAsset = row.QuoteCcy
-			instrument.ContractValue = shared.MustDecimal("1")
-			instrument.ContractValueAsset = row.BaseCcy
+		instrument, parseErr := parseInstrument(market, row)
+		if parseErr != nil {
+			// 一条不全的记录不能让整张表作废：标记出来，标的表据此沿用旧记录、不当成下架。
+			instrument.Malformed = true
+			malformed++
+			err = parseErr
 		}
 		out = append(out, instrument)
 	}
+	if malformed > 0 && malformed == len(out) {
+		return nil, err
+	}
 	return out, nil
+}
+
+// parseInstrument 解析一条标的；名称、价位、步长或合约面值缺失、无效时报错，同时返回已经解析出来的部分（合约面值可用时持仓仍能换算）。
+func parseInstrument(market exchange.MarketType, row instrumentPayload) (exchange.Instrument, error) {
+	baseAsset, quoteAsset := row.BaseCcy, row.QuoteCcy
+	instrument := exchange.Instrument{
+		Exchange: exchange.ExchangeOKX, MarketType: market, ExchangeSymbol: row.InstID,
+		Status: row.State, ExchangeUpdatedAt: time.Now().UTC(),
+	}
+	if market == exchange.MarketTypeSwap {
+		baseAsset, quoteAsset = row.CtValCcy, row.SettleCcy
+		instrument.Linear = true
+		instrument.SettlementAsset = row.SettleCcy
+		instrument.ContractValueAsset = row.CtValCcy
+		value, err := positiveDecimal(row.CtVal)
+		if err != nil {
+			return instrument, err
+		}
+		instrument.ContractValue = value
+	} else {
+		instrument.SettlementAsset = row.QuoteCcy
+		instrument.ContractValue = shared.MustDecimal("1")
+		instrument.ContractValueAsset = row.BaseCcy
+	}
+	instrument.BaseAsset, instrument.QuoteAsset = baseAsset, quoteAsset
+	instrumentID, err := exchange.CanonicalInstrumentID(baseAsset, quoteAsset, market)
+	if err != nil {
+		return instrument, exchange.Rejected("canonical instrument ID", err)
+	}
+	instrument.InstrumentID = instrumentID
+	for _, field := range []struct {
+		raw    string
+		target *shared.Decimal
+	}{{row.TickSz, &instrument.PriceTick}, {row.LotSz, &instrument.ExchangeQuantityStep}, {row.MinSz, &instrument.MinExchangeQuantity}} {
+		if *field.target, err = positiveDecimal(field.raw); err != nil {
+			return instrument, err
+		}
+	}
+	return instrument, nil
+}
+
+func positiveDecimal(raw string) (shared.Decimal, error) {
+	value, err := decimal(raw)
+	if err != nil {
+		return shared.Zero(), err
+	}
+	if value.Cmp(shared.Zero()) <= 0 {
+		return shared.Zero(), exchange.Rejected("OKX decimal must be positive", nil)
+	}
+	return value, nil
 }
 
 func (a *Adapter) GetReferencePrice(
@@ -461,6 +484,12 @@ func (a *Adapter) instrument(key exchange.SymbolKey) (exchange.Instrument, error
 			Err:  fmt.Errorf("OKX instrument %q is not loaded", key.Symbol),
 		}
 	}
+	if instrument.ContractValue.Cmp(shared.Zero()) <= 0 {
+		return exchange.Instrument{}, &exchange.Error{
+			Kind: exchange.ErrorNotReady,
+			Err:  fmt.Errorf("OKX 没有给出标的 %s 的合约面值，无法换算张数", key.Symbol),
+		}
+	}
 	return instrument, nil
 }
 
@@ -491,6 +520,9 @@ func (a *Adapter) toExchangeQuantity(key exchange.SymbolKey, base shared.Decimal
 	instrument, err := a.instrument(key)
 	if err != nil {
 		return shared.Decimal{}, err
+	}
+	if instrument.Malformed {
+		return shared.Decimal{}, exchange.Rejected("OKX 返回的标的 "+key.Symbol+" 内容不全，暂时不能下单", nil)
 	}
 	contracts := base.Div(instrument.ContractValue)
 	if contracts.Cmp(instrument.MinExchangeQuantity) < 0 {

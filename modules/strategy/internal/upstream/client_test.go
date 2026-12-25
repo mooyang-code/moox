@@ -62,7 +62,7 @@ func TestQueryRowsDetectsRevisionAndIndexChanges(t *testing.T) {
 	if _, _, err := rpc.QueryRows(context.Background(), "space", baseQuery()); !errors.Is(err, ErrStale) {
 		t.Fatalf("索引变化应返回 ErrStale：%v", err)
 	}
-	stub = &dataViewStub{pages: []*storagepb.QueryTimeSeriesRowsRsp{{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_VIEW_NOT_READY, Msg: "active view index revision changed"}}}}
+	stub = &dataViewStub{pages: []*storagepb.QueryTimeSeriesRowsRsp{{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT}}}}
 	rpc = &RPCClient{DataView: stub}
 	if _, _, err := rpc.QueryRows(context.Background(), "space", baseQuery()); !errors.Is(err, ErrStale) {
 		t.Fatalf("Storage 报告索引变化应返回 ErrStale：%v", err)
@@ -163,14 +163,14 @@ func TestStorageErrorsAreChinese(t *testing.T) {
 	if raw := RawCause(err); raw == nil || raw.Error() != "dataset_id is required" {
 		t.Fatalf("原文应留给日志：%v", raw)
 	}
-	stale := viewRetError("读取 View v 的行", "v", nil, &commonpb.RetInfo{Code: commonpb.ErrorCode_VIEW_NOT_READY, Msg: "active View index revision changed: expected=1 actual=2"})
+	stale := viewRetError("读取 View v 的行", "v", nil, &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT, Msg: "expected=1 actual=2"})
 	if !errors.Is(stale, ErrStale) || leaksRaw(stale) {
 		t.Fatalf("索引变化应是中文的 ErrStale：%v", stale)
 	}
-	// 读取时恰有一批写入在进行：同样是重读即可，不能算成服务故障去消耗重试次数。
-	writing := viewRetError("读取 View v 的行", "v", nil, &commonpb.RetInfo{Code: commonpb.ErrorCode_VIEW_NOT_READY, Msg: "active View index write in progress: revision=7"})
-	if !errors.Is(writing, ErrStale) || leaksRaw(writing) {
-		t.Fatalf("写入进行中应是中文的 ErrStale：%v", writing)
+	// 只看错误码：索引还没建好（VIEW_NOT_READY）不是并发写入，立即重读没有用，按服务错误重投。
+	preparing := viewRetError("读取 View v 的行", "v", nil, &commonpb.RetInfo{Code: commonpb.ErrorCode_VIEW_NOT_READY, Msg: "revision changed"})
+	if errors.Is(preparing, ErrStale) || !errors.As(preparing, &service) {
+		t.Fatalf("索引还没建好应是服务错误：%v", preparing)
 	}
 	other := viewRetError("读取 View v 的行", "v", nil, &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR, Msg: "duckdb: io error"})
 	if !errors.As(other, &service) || strings.Contains(other.Error(), "duckdb") {

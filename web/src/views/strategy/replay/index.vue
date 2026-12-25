@@ -32,11 +32,23 @@
             :page-size="replayPageSize"
             :total="replayTotal"
             @select="pick"
+            :comparing="compareList.map(item => item.replay_id)"
             @page-change="changeReplayPage"
             @create="openCreate"
+            @toggle-compare="toggleCompare"
+            @compare="compareVisible = true"
           />
         </aside>
-        <section class="replay-main">
+        <section v-if="compareVisible" class="replay-main">
+          <ReplayCompare
+            :replays="compareList"
+            :strategies="strategyStore.strategyCatalog"
+            :zone="displayZone"
+            :benchmark="isCryptoSpace(spaceStore.selectedSpaceId)"
+            @close="compareVisible = false"
+          />
+        </section>
+        <section v-else class="replay-main">
           <a-alert v-if="errors.detail" type="error" show-icon class="top-alert"
             >{{ errors.detail
             }}<template #action
@@ -449,6 +461,8 @@ import {
   validateReplayForm
 } from "@/views/strategy/replay/replay-form-model";
 import { buildReplayQuery, parseReplayQuery, type ReplayQueryState } from "@/views/strategy/replay/replay-query";
+import ReplayCompare from "@/views/strategy/replay/replay-compare.vue";
+import { isCryptoSpace } from "@/views/trading/accounts/exposure-model";
 import ReplayRecordList from "@/views/strategy/replay/replay-record-list.vue";
 import PoolDetail from "@/views/strategy/components/strategy-pool-detail.vue";
 import { saveBlob } from "@/utils/download";
@@ -618,6 +632,15 @@ function barDetail(bar: ReplayBar) {
     detailCache.set(bar, detail);
   }
   return detail;
+}
+
+// ---- 对比：勾选 2～5 个，曲线画在一张图上、指标并排；换页后勾选保留 ----
+const compareList = ref<Replay[]>([]);
+const compareVisible = ref(false);
+function toggleCompare(replay: Replay) {
+  const kept = compareList.value.filter(item => item.replay_id !== replay.replay_id);
+  compareList.value = kept.length === compareList.value.length ? [...kept, replay] : kept;
+  if (compareList.value.length < 2) compareVisible.value = false;
 }
 
 /** 回放对象的说明：定义名称（或 ID），或未保存的 DSL 文本。 */
@@ -800,6 +823,7 @@ function maybeAwaitMetrics(replay: Replay, observedCancel: boolean) {
 
 /** 用户在列表里选择一个回放。 */
 function pick(replayId: string) {
+  compareVisible.value = false;
   autoSelectGuard.invalidate();
   writeQuery({ replayId, barPage: 1 }, "push");
   void select(replayId);
@@ -812,6 +836,8 @@ function pick(replayId: string) {
 async function select(replayId: string, options: { observedCancel?: boolean; keepTablePage?: boolean; tablePage?: number } = {}) {
   selection = selectGuard.begin();
   const isCurrent = selection.isLatest;
+  // 换了回放（发起新的、前进后退）就回到单个回放的详情
+  if (selectedId.value !== replayId) compareVisible.value = false;
   const page = options.tablePage ?? (options.keepTablePage && selectedId.value === replayId ? tablePage.value : 1);
   // 自动选择、发起后选择等没有经过 pick 的入口也要让 URL 指向当前对象（已指向时不动）。
   writeQuery({ replayId, barPage: page });
@@ -1197,10 +1223,10 @@ onBeforeUnmount(() => {
   line-height: 1.3;
 }
 .up {
-  color: rgb(var(--green-6));
+  color: rgb(var(--moox-up));
 }
 .down {
-  color: rgb(var(--red-6));
+  color: rgb(var(--moox-down));
 }
 .weight-cell {
   display: flex;
@@ -1219,10 +1245,10 @@ onBeforeUnmount(() => {
   border-radius: 3px;
 }
 .weight-fill.is-long {
-  background: rgb(var(--green-6));
+  background: rgb(var(--moox-up));
 }
 .weight-fill.is-short {
-  background: rgb(var(--red-6));
+  background: rgb(var(--moox-down));
 }
 .weight-pct {
   min-width: 68px;

@@ -89,7 +89,7 @@ func formatFetchPlanShow(raw []byte) (any, error) {
 
 func collectorRetError(action string, ret *collectorpb.RetInfo) error {
 	if ret.GetCode() != collectorpb.ErrorCode_SUCCESS {
-		return fmt.Errorf("%s: %s (code %d)", action, ret.GetMsg(), ret.GetCode())
+		return fmt.Errorf("%s：%s（错误码 %d）", action, ret.GetMsg(), ret.GetCode())
 	}
 	return nil
 }
@@ -107,7 +107,7 @@ func runFetchPlanPause(ctx context.Context, out io.Writer, flags fetchPlanPauseC
 	call := func() (*collectorpb.SetFetchPlanPausedRsp, error) {
 		rsp := &collectorpb.SetFetchPlanPausedRsp{}
 		if err := gateway.Invoke(ctx, collectMgr, "SetFetchPlanPaused", &collectorpb.SetFetchPlanPausedReq{SpaceId: flags.SpaceID, Paused: paused}, rsp); err != nil {
-			return nil, fmt.Errorf("set fetch plan paused: %w", err)
+			return nil, fmt.Errorf("设置采集计划暂停失败：%w", err)
 		}
 		return rsp, collectorRetError("set fetch plan paused", rsp.GetRetInfo())
 	}

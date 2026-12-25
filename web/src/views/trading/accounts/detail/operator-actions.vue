@@ -14,7 +14,7 @@
         </div>
         <div class="tx-muted">{{ formatInstant(item.created_at, displayZone) }} · {{ item.reason || "未填原因" }}</div>
         <div v-if="operatorActionHint(item)" class="tx-muted">{{ operatorActionHint(item) }}</div>
-        <div v-if="item.last_error" class="tx-neg action-error">{{ item.last_error }}</div>
+        <div v-if="item.last_error" class="tx-bad action-error">{{ item.last_error }}</div>
       </div>
       <p v-if="!actions.length && !error && !loading" class="empty">
         {{ actionType ? "这个类型还没有操作记录。" : "还没有操作记录。" }}

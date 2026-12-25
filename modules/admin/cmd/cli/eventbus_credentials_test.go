@@ -60,7 +60,7 @@ func TestEventBusCredentialsEnsureIsIdempotent(t *testing.T) {
 	if count != int64(len(eventBusRoles)) {
 		t.Fatalf("eventbus tokens=%d, want %d（只有角色令牌，没有证书）", count, len(eventBusRoles))
 	}
-	// 令牌不进用户秘钥表，管理台的秘钥接口看不到它们。
+	// 令牌不进用户密钥表，管理台的密钥接口看不到它们。
 	if err := db.Table("t_secrets").Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}

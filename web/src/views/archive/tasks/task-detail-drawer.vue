@@ -111,6 +111,7 @@
         v-if="query.tab === 'recent'"
         :space-id="spaceId"
         :dataset-id="task.dataset_id || ''"
+        :frequency="task.frequency"
         :subject="query.subject"
         :zone="zone"
         :last-success-at="task.last_success_at"

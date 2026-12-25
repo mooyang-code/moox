@@ -30,7 +30,7 @@
 
 ## 2. 模拟盘端到端接入（加密 / A 股 / 港股 / 美股）
 
-模拟盘与实盘共用同一套“建执行账户 → 建组合 → 加入成员 → **恢复组合自动执行** → 绑定策略实例 → 确认实盘（试运行转正式）”流程：
+模拟盘与实盘共用同一套“建执行账户 → 建组合 → 加入成员 → **恢复组合自动执行** → 绑定策略实例 → 开始下单（试运行转正式）”流程：
 
 ### 2.1 四市场模拟盘参数与规则差异
 
@@ -41,7 +41,7 @@
 | 港股 | `stockhk` | `hkex` | `'["equity"]'` | `HKD` | 仅模拟盘；标的仅限 `hk_hsi` 恒生指数成分；**T+0**，无涨跌停；每手股数按腾讯实时快照逐只自动拉取；港交所分档价位表；无真实盘口，建户建议填 `--slippage-bps 5`～`10` 模拟买卖价差；默认佣金 0.03%（最低 3 港元）+ 印花税 0.1% 等。 |
 | 美股 | `stockus` | `usstock` | `'["equity"]'` | `USD` | 仅模拟盘；标的仅限 `us_spx` 标普 500 启用成员；**T+0**，无涨跌停，1 股起买按 1 股递增（不支碎股，不足 1 股视作已满足）；纽约时间 09:30–16:00（半日市 13:00）；无盘口，建户可填滑点；默认佣金 0.01%（最低 1 美元）+ 卖方 SEC 费。 |
 
-> **股票模拟盘防坑**：股票组合的 `order_mode` 必须保持默认的 `PSEUDO_MARKET`（限价 IOC），**不要改为 `MARKET`**，否则会绕过涨跌停、价格笼子与港股价位表对齐。
+> **股票模拟盘防坑**：股票组合的 `order_mode` 必须保持默认的 `PSEUDO_MARKET`（限价 IOC），改成 `MARKET` 会被后端拒绝：市价单不受涨跌停、价格笼子和港股价位表约束。
 
 ### 2.2 完整命令串联示例
 
@@ -187,7 +187,7 @@
 | `--max-child-notional` | `100000` | `(0, 1000000]` | 单笔子单金额上限（股票高价股不足一手时自动按一手下） |
 | `--randomize-split` | `false` | bool | 开启后子单金额在上限的 50%～100% 之间按确定性种子随机拆单 |
 | `--batch-interval-seconds` | `0`（默认） | `0`～`3600` | 分批下单间隔秒数（0 表示实盘 1s / 模拟盘 0.3s） |
-| `--order-mode` | `PSEUDO_MARKET` | `PSEUDO_MARKET`、`MARKET` | 伪市价（限价 IOC，逐轮加滑点）或市价单（股票模拟盘禁止改 `MARKET`） |
+| `--order-mode` | `PSEUDO_MARKET` | `PSEUDO_MARKET`、`MARKET` | 伪市价（限价 IOC，逐轮加滑点）或市价单（股票组合不接受 `MARKET`） |
 | `--slippage-step` | `0.015` | `(0, 0.5)` | 伪市价单每次追加的滑点步长 |
 | `--slippage-max` | `0.06` | `>= slippage-step` 且 `< 0.5` | 伪市价单滑点上限 |
 | `--max-attempts` | `4` | `1`～`10` | 伪市价连续未完全成交的最大尝试次数 |
@@ -236,7 +236,7 @@
 **下单前上限**（组合按字段覆盖默认）：`--max-symbol-weight` 单标的权重、`--max-gross-weight` 总敞口（权益的倍数）、`--max-leverage` 账户杠杆、`--hourly-cap-spot` / `--hourly-cap-swap` 单标的每自然小时（UTC）加仓建仓金额（JSON 映射，键为标的或 `*`；减仓不受限，超额顺延不算阻塞）。超过权重上限的策略目标整份拒绝（只减仓的目标除外）；总敞口上限同时拦人工开仓单；杠杆超过上限的开仓单被拒。
 
 ```bash
-# 各组合读数、上限、是否限制开仓与清仓进度
+# 各组合数值、上限、是否限制开仓与清仓进度
 ./bin/moox-cli trade risk status --space-id crypto
 # 触发记录（记录 ID 用于解除）
 ./bin/moox-cli trade risk events --space-id crypto --active-only
@@ -262,7 +262,7 @@
 **全部组合当日总亏损**（`trade risk total`，按空间）：同一空间、同一环境的组合合计，金额按空间交易所的计价币（crypto 为 USDT，stockcn 为 CNY，stockhk 为 HKD，stockus 为 USD），不跨空间、不换算汇率；按别的币种结算的组合不计入合计。只有 `daily_loss_ratio`、`daily_loss_amount` 两条规则，动作 `ALERT`、`PAUSE`、`PAUSE_FLATTEN`，默认关闭，当日起点与单组合规则一致，股票只在交易时段内判断。`settings set` 只改给出的规则（整条替换），关掉一条规则写 `"enabled":false`。
 
 ```bash
-# 本空间三个环境的合计读数、计价币、状态、不计入合计与停更的组合
+# 本空间三个环境的合计数值、计价币、状态、不计入合计与停更的组合
 ./bin/moox-cli trade risk total status --space-id crypto
 ./bin/moox-cli trade risk total settings show --space-id crypto --environment ACCOUNT_ENVIRONMENT_PRODUCTION
 ./bin/moox-cli trade risk total settings set --space-id crypto --environment ACCOUNT_ENVIRONMENT_PRODUCTION \

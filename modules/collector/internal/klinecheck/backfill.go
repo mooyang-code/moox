@@ -1254,10 +1254,14 @@ func giveUpReason(attempts int, note string) string {
 }
 
 // sourceReportedEmpty 判断函数的失败是否仅因行情源返回了空结果（没有已收盘的 K 线）。
-// 函数结果只带文案，没有错误码，这里按 ErrNoClosedBar 的文案匹配：云函数包和 Collector 版本不一致、文案又改过时会匹配不上。
 func sourceReportedEmpty(result marketfetch.InvocationResult) bool {
-	text := strings.ToLower(fmt.Sprintf("%s %v", result.Message, result.Result))
-	return strings.Contains(text, strings.ToLower(marketdata.ErrNoClosedBar.Error()))
+	items := resultItems(result)
+	for _, item := range items {
+		if item.ErrorType != string(marketdata.ErrorKindNoClosedBar) {
+			return false
+		}
+	}
+	return len(items) != 0
 }
 
 // missingKey 把复查仍缺的 K 线规范化成区间串，用于比较两次执行缺的是否相同。

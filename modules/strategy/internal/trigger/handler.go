@@ -32,10 +32,12 @@ var ViewDataReadyConsumerName = events.StrategyViewReadyConsumer.Name()
 var ErrInvalidEvent = errors.New("事件不可处理")
 
 const (
-	// SkipInfraRetryExhausted 表示读输入的基础设施错误超过尝试预算。
+	// SkipInfraRetryExhausted 表示读输入的基础设施错误一直没有恢复，这一期放弃。
 	SkipInfraRetryExhausted = "infra_retry_exhausted"
-	// DefaultAttemptBudget 是同一事件对同一实例的默认尝试次数。
+	// DefaultAttemptBudget 是同一事件对同一实例至少尝试的次数。
 	DefaultAttemptBudget = 5
+	// maxReadRetry 是读输入失败后最多重试多久：1h、1d 策略离下一根收盘很远，隔太久才调仓也没有意义。
+	maxReadRetry = 30 * time.Minute
 	// ValidBars 是结果有效期的 bar 数。
 	ValidBars = 2
 
@@ -92,15 +94,23 @@ type Handler struct {
 	// EnsureWarm 非空时，处理器发现策略池实例还没有预热结果、也没人在预热它（例如启用后开始预热的那一步失败了）时调用，
 	// 由它在没有预热任务的情况下补启动一次；没有它，事件会被一直重投直到积满消费者的未确认上限。
 	EnsureWarm func(instanceID, sessionID string)
+	// OnPending 非空时在一条待投递的目标落库后调用，用来唤醒投递循环。
+	OnPending func()
 
 	mu       sync.Mutex
 	programs map[string]*runtime
-	attempts map[string]int
-	// exhausted 记录尝试预算已耗尽、但 skipped(infra_retry_exhausted) 尚未落库的（事件, 实例）及其概述：
-	// 终态写入失败后重投时直接重试这条终态，不能重新读取输入、重新获得一整轮预算。
+	attempts map[string]readAttempts
+	// exhausted 记录已决定放弃重试、但 skipped(infra_retry_exhausted) 尚未落库的（事件, 实例）及其概述：
+	// 终态写入失败后重投时直接重试这条终态，不再重新读取输入。
 	exhausted map[string]string
 	// dropped 记录本进程内已丢弃过的（事件, 实例）：同一事件因其他实例需要重投而再次投递时，不重复记日志与计数。
 	dropped map[string]struct{}
+}
+
+// readAttempts 是一条事件对一个实例读输入失败的次数与第一次失败的时间。
+type readAttempts struct {
+	count int
+	first time.Time
 }
 
 // WaitIdle 等正在处理的事件（Handle 持锁期间）结束；没有在处理的事件时立即返回。
@@ -109,7 +119,8 @@ func (h *Handler) WaitIdle(ctx context.Context) error {
 	idle := make(chan struct{})
 	go func() {
 		h.mu.Lock()
-		h.mu.Unlock() //nolint:staticcheck // 只是等锁：持锁的 Handle 结束就说明空闲
+		//lint:ignore SA2001 只是等锁：持锁的 Handle 结束就说明空闲
+		h.mu.Unlock()
 		close(idle)
 	}()
 	select {
@@ -132,7 +143,7 @@ func (h *Handler) Handle(ctx context.Context, message *eventpb.EventMessage, pay
 		h.programs = make(map[string]*runtime)
 	}
 	if h.attempts == nil {
-		h.attempts = make(map[string]int)
+		h.attempts = make(map[string]readAttempts)
 	}
 	if h.exhausted == nil {
 		h.exhausted = make(map[string]string)
@@ -177,6 +188,14 @@ func (h *Handler) forget(eventID string) {
 			delete(h.dropped, key)
 		}
 	}
+}
+
+// forgetInstance 清掉一条事件在一个实例上的尝试计数与已耗尽记录：同一事件在别的实例上可能还在重试，不能一起清。
+func (h *Handler) forgetInstance(eventID, instanceID string) {
+	key := eventID + "\x00" + instanceID
+	delete(h.attempts, key)
+	delete(h.exhausted, key)
+	delete(h.dropped, key)
 }
 
 // firstDrop 报告这条事件对这个实例的丢弃是否第一次发生（调用方持有 h.mu）。丢弃不落记录，没有别的依据去重：
@@ -337,6 +356,8 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	// 更早的期要等的 View 都已记下、只是还没求值（例如 ModeWait 期间都被记下，回到 ModeLive 后先重投了较晚的一期；策略池预热期间
 	// 到达的事件）：按 bar 顺序先把它们求值，再处理当期。
 	if err := h.processPending(ctx, loader, instance, rt, processedThrough(rt, latest, hasLatest), boundary.BarEnd); err != nil {
+		// 更早的期还没处理成：先把当期记下再返回重投，否则更晚的一期先处理完之后，当期会被当成乱序跳过。
+		h.recordArrival(ctx, instance, rt, message, payload, periodTime)
 		return err
 	}
 	// 补记与补处理只看已处理到的那一期（策略池再加上预热终点）之后的期（补处理完的期已有结果，不会再被查到）。
@@ -434,6 +455,9 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		switch {
 		case err == nil:
 			if created {
+				if result.PublishStatus == store.PublishPending && h.OnPending != nil {
+					h.OnPending()
+				}
 				h.logTiming(withResultID(ctx, result.ResultID), p, payload, decision.Status, loaded.Steps)
 				h.observe(ctx, instance, bar, boundary.StorageStart, boundary.BarEnd, decision.Status, decision.SkipReason)
 				h.updateHealth(ctx, instance.InstanceID, rt.sessionID, decision.Status, decision.SkipReason, degradedMembers(*decision))
@@ -482,7 +506,7 @@ func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedRe
 	rt := p.runtime
 	key := p.eventID + "\x00" + p.instance.InstanceID
 	if detail, done := h.exhausted[key]; done {
-		// 预算已耗尽：持续重试终态落库，成功之前不再读取输入。
+		// 已决定放弃：持续重试终态落库，成功之前不再读取输入。
 		err := h.commitSkipped(ctx, p, SkipInfraRetryExhausted, detail)
 		if err == nil {
 			delete(h.exhausted, key)
@@ -557,8 +581,8 @@ func (h *Handler) previousState(ctx context.Context, p *periodContext) (engine.S
 	return engine.State{}, false, h.commitSkipped(ctx, p, upstream.SkipConfigError, "规则状态无法解析（记录已损坏），已清空，下一期从头开始")
 }
 
-// withReads 执行一组读取：活动索引换了就丢弃事件内缓存的元数据后整体重读；配置类问题返回 skip；基础设施错误按（事件, 实例）计尝试次数，
-// 次数耗尽就把 skipped(infra_retry_exhausted) 落库（terminal 为真，err 是落库结果），否则返回错误让事件重投。
+// withReads 执行一组读取：活动索引换了就丢弃事件内缓存的元数据后整体重读；配置类问题返回 skip；基础设施错误返回错误让事件重投，
+// 该放弃时（见 giveUpReading）把 skipped(infra_retry_exhausted) 落库（terminal 为真，err 是落库结果）。
 func (h *Handler) withReads(ctx context.Context, p *periodContext, key string, read func() error) (skip *upstream.SkipError, terminal bool, err error) {
 	for reread := 0; ; reread++ {
 		loadStart := h.now()
@@ -578,10 +602,15 @@ func (h *Handler) withReads(ctx context.Context, p *periodContext, key string, r
 		if errors.As(err, &skipErr) {
 			return skipErr, false, nil
 		}
-		h.attempts[key]++
+		tried := h.attempts[key]
+		if tried.count == 0 {
+			tried.first = h.now()
+		}
+		tried.count++
+		h.attempts[key] = tried
 		// 记录里只保存不含服务地址的概述，原始错误写日志。
-		h.logf(ctx, "实例 %s 周期 %s 读取输入失败（第 %d 次）：%v；原始错误：%v", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), h.attempts[key], err, upstream.RawCause(err))
-		if h.attempts[key] >= h.budget() {
+		h.logf(ctx, "实例 %s 周期 %s 读取输入失败（第 %d 次）：%v；原始错误：%v", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), tried.count, err, upstream.RawCause(err))
+		if h.giveUpReading(p, tried) {
 			delete(h.attempts, key)
 			h.exhausted[key] = err.Error()
 			commitErr := h.commitSkipped(ctx, p, SkipInfraRetryExhausted, err.Error())
@@ -590,8 +619,22 @@ func (h *Handler) withReads(ctx context.Context, p *periodContext, key string, r
 			}
 			return nil, true, commitErr
 		}
-		return nil, false, fmt.Errorf("读取输入（第 %d 次）：%w", h.attempts[key], err)
+		return nil, false, fmt.Errorf("读取输入（第 %d 次）：%w", tried.count, err)
 	}
+}
+
+// giveUpReading 报告这一期是否不再重试读输入：至少试够 AttemptBudget 次，并且下一根 K 线已经收盘，或离第一次失败满 maxReadRetry。
+// 等到下一根收盘为止，是因为这一期没处理完会挡住下一期。
+func (h *Handler) giveUpReading(p *periodContext, tried readAttempts) bool {
+	if tried.count < h.budget() {
+		return false
+	}
+	now := h.now()
+	if now.Sub(tried.first) >= maxReadRetry {
+		return true
+	}
+	next, err := advance(p.runtime.resolved.Calendar, p.runtime.resolved.Bar, p.boundary.BarEnd, 1)
+	return err != nil || !now.Before(next)
 }
 
 // loadInput 装配一个绑定（普通策略的绑定，或策略池一个成员的绑定）的一期输入，读取规则见 withReads。

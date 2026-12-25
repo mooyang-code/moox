@@ -155,9 +155,9 @@ func (h *ExecutionServer) GetLogicalAccountTarget(
 	}, nil
 }
 
-// targetLanes 按标的给出执行器的结论。目标已收敛时整页都到位，不用算；成员或设置读不出来时不给，页面按未知显示。
+// targetLanes 按标的给出执行器的结论。目标已收敛、也没有挂单时整页都到位，为空；成员或设置读不出来时不给，页面按未知显示。
 func (h *ExecutionServer) targetLanes(ctx context.Context, record store.LogicalAccountTargetRecord, getErr error) []*tradepb.TargetLane {
-	if h.Lanes == nil || getErr != nil || record.TargetID == "" || record.Status == targetapp.StatusConverged {
+	if h.Lanes == nil || getErr != nil || record.TargetID == "" {
 		return nil
 	}
 	statuses, err := h.Lanes(ctx, record)
@@ -187,6 +187,8 @@ func targetLaneStateToPB(state targetapp.LaneState) tradepb.TargetLaneState {
 		return tradepb.TargetLaneState_TARGET_LANE_STATE_BELOW_LOT
 	case targetapp.LaneBlocked:
 		return tradepb.TargetLaneState_TARGET_LANE_STATE_BLOCKED
+	case targetapp.LaneResting:
+		return tradepb.TargetLaneState_TARGET_LANE_STATE_RESTING
 	}
 	return tradepb.TargetLaneState_TARGET_LANE_STATE_UNKNOWN
 }

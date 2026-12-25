@@ -31,7 +31,7 @@ func (tx *Tx) initializePaperBalance(spaceID, accountID, initial string) error {
 
 func (s *Store) GetPaperBalanceSnapshot(ctx context.Context, spaceID, accountID string) (PaperBalanceSnapshot, error) {
 	var result PaperBalanceSnapshot
-	err := s.Transaction(ctx, func(tx *Tx) error {
+	err := s.readTransaction(ctx, func(tx *Tx) error {
 		var err error
 		result, err = tx.GetPaperBalanceSnapshot(spaceID, accountID)
 		return err
@@ -167,13 +167,7 @@ func (tx *Tx) normalizePaperFillSettlement(record *FillRecord) error {
 
 // PaperT1Bought 返回 since 之后买入、按 T+1 当天还不能卖的数量（资产 -> 数量），只算有 T+1 规则的市场（股票）。
 func (s *Store) PaperT1Bought(ctx context.Context, spaceID, accountID string, since int64) (map[string]shared.Decimal, error) {
-	var result map[string]shared.Decimal
-	err := s.Transaction(ctx, func(tx *Tx) error {
-		var err error
-		result, err = tx.PaperT1Bought(spaceID, accountID, since)
-		return err
-	})
-	return result, err
+	return s.reader(ctx).PaperT1Bought(spaceID, accountID, since)
 }
 
 // PaperT1Bought 是 Store.PaperT1Bought 的事务内版本：下单资金检查在写事务里读余额，T+1 也要在同一个事务里扣。

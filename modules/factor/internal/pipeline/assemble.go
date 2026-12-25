@@ -3,7 +3,9 @@ package pipeline
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -107,7 +109,7 @@ func (r *Runner) AssembleWithReport(plan Plan, loaded LoadResult, computation Co
 	}
 
 	failedFactorSubjects := make(map[string]map[string]struct{})
-	available := subjectSet(loaded.Available)
+	available, planned := subjectSet(loaded.Available), subjectSet(plan.Available)
 	// failSubject 记录成员在整个标的上失败：只记本期可用的标的（不可用的标的已在成员状态里）。
 	failSubject := func(member domain.MemberDef, subject string) {
 		if _, ok := available[subject]; ok {
@@ -139,7 +141,7 @@ func (r *Runner) AssembleWithReport(plan Plan, loaded LoadResult, computation Co
 					if decodeErr != nil {
 						return nil, AssembleReport{}, fmt.Errorf("member %q cross-section result row %d: %w", member.Key, rowNo, decodeErr)
 					}
-					if !subjectIn(plan.Available, subject) {
+					if _, ok := planned[subject]; !ok {
 						return nil, AssembleReport{}, fmt.Errorf("member %q returned unexpected subject %q", member.Key, subject)
 					}
 					if !inTargetRange(plan, target, at) {
@@ -183,6 +185,14 @@ func (r *Runner) AssembleWithReport(plan Plan, loaded LoadResult, computation Co
 		}
 	}
 
+	// 失败名单最后统一排一次序：标的很多时逐个插入再排序是平方级的。
+	for _, member := range plan.Members {
+		if failed := failedFactorSubjects[member.Key]; len(failed) > 0 {
+			state := computation.FactorStates[member.Key]
+			state.FailedSubjects = uniqueSorted(slices.AppendSeq(state.FailedSubjects, maps.Keys(failed)))
+			computation.FactorStates[member.Key] = state
+		}
+	}
 	for _, member := range plan.Members {
 		// 整因子跳过的成员（严格全集的截面因子缺标的）没有任何结果项，输出列保持预置的 NULL：它在每一行都没有取得值，也就没有实际用的参数。
 		if !plan.FillOnly && computation.FactorStates[member.Key].Status == "skipped" {
@@ -493,27 +503,21 @@ func normalizeNumeric(value any) any {
 	return value
 }
 
-// markFactorSubjectFailure 记录成员在一个标的上失败：这个标的在本次目标区间内的行都写成 NULL。
+// markFactorSubjectFailure 记录成员在一个标的上失败：这个标的在本次目标区间内的行都写成 NULL。成员状态里的失败名单由 assemble 最后统一写。
 func markFactorSubjectFailure(computation Computation, failed map[string]map[string]struct{}, member domain.MemberDef, subject string) {
 	if failed[member.Key] == nil {
 		failed[member.Key] = make(map[string]struct{})
+	}
+	if len(failed[member.Key]) > 0 {
+		failed[member.Key][subject] = struct{}{}
+		return
 	}
 	failed[member.Key][subject] = struct{}{}
 	state := computation.FactorStates[member.Key]
 	state.MemberKey, state.MemberKind, state.FactorID = member.Key, member.Kind, member.Factor.FactorID
 	state.Status = "degraded"
 	state.SourceHash = member.Factor.SpecHash
-	state.FailedSubjects = uniqueSorted(append(state.FailedSubjects, subject))
 	computation.FactorStates[member.Key] = state
-}
-
-func subjectIn(subjects []string, wanted string) bool {
-	for _, subject := range subjects {
-		if subject == wanted {
-			return true
-		}
-	}
-	return false
 }
 
 // AssembleReport 是补算与填充的逐 (因子, 标的, 周期) 结果。

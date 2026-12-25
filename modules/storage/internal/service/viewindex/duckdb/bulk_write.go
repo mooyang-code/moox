@@ -50,7 +50,7 @@ func writeRowGroups(ctx context.Context, tx *sql.Tx, columns map[string]pb.Field
 				lists[i] = make([]any, 0, len(chunk))
 			}
 			for _, write := range chunk {
-				values, err := rowArgs(columns, names, write, mode)
+				values, err := rowArgs(columns, names, write)
 				if err != nil {
 					return seriesTook, upsertTook, err
 				}

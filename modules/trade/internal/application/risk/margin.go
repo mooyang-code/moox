@@ -17,7 +17,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// marginBreach 是一条超限的保证金规则：读数最低的一个和全部超限账户的说明。
+// marginBreach 是一条超限的保证金规则：数值最低的一个和全部超限账户的说明。
 type marginBreach struct {
 	item   risksettings.Effective
 	worst  margin.Reading
@@ -29,7 +29,7 @@ func (s *Service) RunMargin(ctx context.Context) error {
 	if s == nil || s.Store == nil || s.Margin == nil {
 		return errors.New("保证金率风控服务未配置")
 	}
-	logicals, err := s.Store.ListAllLogicalAccounts(ctx)
+	logicals, err := s.reads().ListAllLogicalAccounts(ctx)
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func (s *Service) checkMargin(ctx context.Context, logical store.LogicalAccountR
 		return err
 	}
 	rows, err := readRows(func(id string) (store.RiskSettingsRecord, bool, error) {
-		return s.Store.GetRiskSettings(ctx, logical.SpaceID, id)
+		return s.reads().GetRiskSettings(ctx, logical.SpaceID, id)
 	}, logical.LogicalAccountID)
 	if err != nil {
 		return err
@@ -83,7 +83,7 @@ func (s *Service) checkMargin(ctx context.Context, logical store.LogicalAccountR
 	if err != nil {
 		return err
 	}
-	released, err := s.Store.LastRiskReleaseTimes(ctx, logical.SpaceID, logical.LogicalAccountID)
+	released, err := s.reads().LastRiskReleaseTimes(ctx, logical.SpaceID, logical.LogicalAccountID)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func (s *Service) checkMargin(ctx context.Context, logical store.LogicalAccountR
 		errs = append(errs, s.recordMargin(ctx, logical, breach, rows, released, now))
 	}
 	// 记录和暂停刚写过，重读组合和记录再决定动作。
-	logical, err = s.Store.GetLogicalAccount(ctx, logical.SpaceID, logical.LogicalAccountID)
+	logical, err = s.reads().GetLogicalAccount(ctx, logical.SpaceID, logical.LogicalAccountID)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -178,7 +178,7 @@ func (s *Service) hasFlattenRecord(ctx context.Context, logical store.LogicalAcc
 	}) {
 		return true, nil
 	}
-	totals, err := s.Store.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
+	totals, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
 		SpaceID: logical.SpaceID, Environment: logical.Environment, ActiveOnly: true,
 	})
 	if err != nil {

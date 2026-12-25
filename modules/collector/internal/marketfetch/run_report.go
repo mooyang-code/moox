@@ -45,7 +45,7 @@ func (p *KlinePipeline) reportItemFailure(req Request, result domain.ItemResult,
 	}
 	message := ""
 	if cause != nil {
-		message = truncateString(cause.Error(), runErrorLimit)
+		message = domain.TruncateText(cause.Error(), runErrorLimit)
 	}
 	p.Reporter.Report(p.runRecord("warn", runLogTypeItemFailure,
 		fmt.Sprintf("取数失败 %s（%s，尝试 %d 次）：%s", result.SubjectID, result.ErrorType, attempts, message), req, map[string]string{

@@ -41,7 +41,7 @@ const openWith = async (logical: LogicalAccount) => {
   api.getLogicalAccount.mockResolvedValue({ logical_account: logical });
   wrapper = mount(InstanceEnableDialog, { global: { plugins: [ArcoVue] }, attachTo: document.body });
   const vm = wrapper.vm as unknown as DialogVM;
-  vm.open({ instance_id: "inst-1", logical_account_id: "la-1", factor_tasks: { crypto: "task-a" } });
+  vm.open({ instance_id: "inst-1", logical_account_id: "la-1", factor_tasks: { crypto: "task-a" }, enabledBefore: true });
   await flushPromises();
   return vm;
 };
@@ -56,15 +56,13 @@ afterEach(() => {
 });
 
 describe("启用绑了组合账户的实例", () => {
-  it("生产组合：写明账户、环境和永久关联，输入组合名称后才能确认", async () => {
+  it("生产组合：写明账户、环境和规则状态会沿用，输入组合名称后才能确认", async () => {
     const vm = await openWith(combo());
     const text = document.body.textContent || "";
     expect(text).toContain("主组合");
     expect(text).toContain("生产环境");
-    expect(text).toContain("先进入试运行：每期的目标只记为影子目标、不下单");
-    expect(text).toContain("写了 factor_params 的实例会把计算任务 task-a 与本实例永久关联");
-    expect(text).toContain("会沿用停用前的持有记录、止损入场价和冷却");
-    expect(text).toContain("先清空规则状态再启用");
+    expect(text).toContain("启用后先试运行");
+    expect(text).toContain("沿用停用前的持有记录、止损入场价和冷却");
     expect(text).toContain("moox-cli strategy instance update 原样提交一次，或改一下策略 DSL");
     expect(text).toContain("输入组合名称「主组合」确认");
     expect(vm.canSubmit).toBe(false);

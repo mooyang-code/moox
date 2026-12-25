@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
 )
 
@@ -93,7 +94,7 @@ func portfolioTagWriteError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if msg := err.Error(); strings.Contains(msg, uniqueConstraintFailed) && strings.Contains(msg, uniquePortfolioTagName) {
+	if sqlitedb.IsUnique(err) && strings.Contains(err.Error(), uniquePortfolioTagName) {
 		return ErrPortfolioTagNameTaken
 	}
 	return writeError(err)

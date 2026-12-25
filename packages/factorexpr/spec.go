@@ -131,15 +131,6 @@ type Binding struct {
 	Line int
 }
 
-func (s *Spec) param(name string) (Param, bool) {
-	for _, param := range s.Params {
-		if param.Name == name {
-			return param, true
-		}
-	}
-	return Param{}, false
-}
-
 // ParseSpec 解析定义文本：只接受一个 YAML 映射文档，键只能是 params、let、cross_section_history，以及 output（单输出）
 // 或 outputs（多输出）二选一。
 func ParseSpec(text string) (*Spec, error) {

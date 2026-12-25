@@ -161,6 +161,10 @@ func restingEligible(action laneAction, desired map[string]desiredTarget, member
 		}
 		confirmed = confirmed.Add(position)
 	}
+	// 不够一笔最小下单量的零头不算持仓：现货手续费从买到的币里扣，平仓后总会剩一点，下一次建仓不能因此当成加仓去挂单。
+	if _, minimum, err := action.instrument.BaseQuantityRules(); err == nil && confirmed.Abs().Cmp(minimum) < 0 {
+		return false
+	}
 	return !confirmed.IsZero()
 }
 
@@ -194,6 +198,9 @@ func pickResting(
 		if !ok || value.Cmp(shared.Zero()) <= 0 {
 			continue
 		}
+		if belowMinNotional(action, members, value.Div(action.delta.Abs())) {
+			continue
+		}
 		if value.Cmp(env.settings.MaxChildNotional) > 0 {
 			value = env.settings.MaxChildNotional
 		}
@@ -219,6 +226,24 @@ func pickResting(
 		}
 	}
 	return picked
+}
+
+// belowMinNotional 报告持仓合计是不是不够一笔最小下单金额。吃单只成交一部分会剩下这样卖不掉的零头，
+// 不算持仓：这一单其实是建仓，不挂。
+func belowMinNotional(action laneAction, members []memberState, price shared.Decimal) bool {
+	raw, err := action.instrument.MinNotionalAt(price)
+	if err != nil || raw == "" {
+		return false
+	}
+	minimum, err := shared.ParseDecimal(raw)
+	if err != nil {
+		return false
+	}
+	total := shared.Zero()
+	for _, member := range members {
+		total = total.Add(member.positions[action.instrument.InstrumentID])
+	}
+	return total.Abs().Mul(price).Cmp(minimum) < 0
 }
 
 // restingNotional 估算一个动作的名义金额（|差额| × 最新价），挂单挑选用；取不到报价的标的不参与挂单。

@@ -99,14 +99,18 @@
             >
           </template>
           <span v-if="logical.control_mode === ControlMode.STRATEGY"
-            >持仓 {{ snapshotCount }} / 目标 {{ targetCoins }}（{{ offText }}）</span
+            >持仓 {{ snapshotCount }} / 目标 {{ targetFailed && !target ? "读取失败" : `${targetCoins}（${offText}）` }}</span
           >
           <span v-else>持仓 {{ snapshotCount }}{{ positionTotalText ? `（${positionTotalText}）` : "" }}</span>
           <span>同步于 <TimeText :value="latestSync" :zone="displayZone" precision="minute" /></span>
-          <span v-if="performanceError" class="tx-neg">净值读取失败：{{ performanceError }}</span>
+          <span v-if="performanceError" class="tx-bad">净值读取失败：{{ performanceError }}</span>
         </div>
 
         <div class="banners">
+          <a-alert v-if="failedReloads >= 3" type="warning" class="banner" :show-icon="false">
+            读取失败{{ readAt ? `，显示的是 ${formatInstant(readAt, displayZone, "clock")} 的数据` : "，部分数据没有读到" }}
+            <template #action><a-button size="mini" @click="reload().catch(() => undefined)">重试</a-button></template>
+          </a-alert>
           <a-alert v-if="tracker.action.value" :type="actionAlertType" class="banner" :show-icon="false">
             <template #title>{{ actionTitle }}</template>
             <div>
@@ -215,6 +219,7 @@
           ref="orderDialog"
           :logical="logical"
           :accounts="accounts"
+          :snapshot="snapshot"
           :env="env"
           :tracker="tracker"
           @submitted="afterAction"
@@ -444,6 +449,11 @@ const snapshot = ref<PositionSnapshot>({ swapPositions: [], spotHoldings: [] });
 const strategy = ref<StrategyLink | null>(null);
 // 关联策略读取失败：页头既没有关联策略也没有实例编号时写“策略读取失败”
 const strategiesFailed = ref(false);
+// 目标读取失败且从没读到过：不能写成“没有目标”
+const targetFailed = ref(false);
+// 后台刷新连续失败的次数与最近一次全部读到的时刻：连续 3 次后在页头写明显示的是什么时候的数据
+const failedReloads = ref(0);
+const readAt = ref(0);
 // 未解除的风控触发记录：提示条与恢复、解除确认框用
 const riskEvents = ref<RiskEvent[]>([]);
 const dataVersion = ref(0);
@@ -482,13 +492,14 @@ const coinRows = computed(() =>
     converged: target.value?.status === "CONVERGED",
     // 各标的是否到位由后端给（执行器自己的判断），页面不再按阈值重算
     lanes: targetLanes.value,
-    hasTarget: Boolean(target.value)
+    hasTarget: Boolean(target.value),
+    targetUnread: targetFailed.value && !target.value
   })
 );
 const snapshotCount = computed(() => positionCount(snapshot.value));
 const restrictingEvents = computed(() => riskEvents.value.filter(isRestricting));
-// 全部组合记录造成的限制不在本组合的触发记录里，原因里带“全部组合”
-const totalRestricted = computed(() => Boolean(logical.value?.risk_restricted_reason?.includes("全部组合")));
+// 全部组合记录造成的限制不在本组合的触发记录里
+const totalRestricted = computed(() => Boolean(logical.value?.risk_total_restricted));
 // 不能恢复自动执行的原因：全部组合记录未解除时后端会拒绝，其次是账户未就绪
 const resumeBlockedReason = computed(() => {
   if (totalRestricted.value) return "全部组合风控限制开仓，先到风控管理页“全部组合”解除";
@@ -591,25 +602,40 @@ async function reload() {
   const id = logicalId.value;
   if (!id) return;
   const request = reloads.begin();
+  const failed = () => {
+    if (request.isLatest()) failedReloads.value += 1;
+  };
   const [logicalRsp, targetRsp, accountList, riskRsp] = await Promise.all([
     getLogicalAccount(id),
-    getLogicalAccountTarget(id).catch(() => ({ target: undefined, lanes: undefined })),
+    // 只有后端明确说没有目标才当作没有，其他失败保留上一次的内容
+    getLogicalAccountTarget(id).catch(cause => (isTradeNotFound(cause) ? { target: undefined, lanes: undefined } : null)),
     listAllTradingAccounts(),
     // 读不到时保留上一次的记录：恢复、解除时记录 ID 对不上后端会拒绝
     listRiskEvents({ logical_account_id: id, active_only: true }).catch(() => null)
-  ]);
+  ]).catch(cause => {
+    failed();
+    throw cause;
+  });
   if (!request.isLatest() || id !== logicalId.value) return;
   loadError.value = "";
   logical.value = logicalRsp.logical_account;
-  target.value = targetRsp.target || null;
-  targetLanes.value = targetRsp.lanes || [];
+  targetFailed.value = !targetRsp;
+  if (targetRsp) {
+    target.value = targetRsp.target || null;
+    targetLanes.value = targetRsp.lanes || [];
+  }
   allAccounts.value = accountList;
   if (riskRsp) riskEvents.value = riskRsp.events || [];
   // 后台发起的风控清仓按操作记录接回进度（全部组合的清仓不在本组合的触发记录里）
   if (totalRestricted.value || riskEvents.value.some(event => event.flatten_status === "RUNNING"))
     void resumeRunningAction("FLATTEN");
   const next = await loadPositionSnapshot(logicalRsp.logical_account).catch(() => null);
-  if (next && request.isLatest() && id === logicalId.value) snapshot.value = next;
+  if (!request.isLatest() || id !== logicalId.value) return;
+  if (next) snapshot.value = next;
+  if (targetRsp && riskRsp && next) {
+    failedReloads.value = 0;
+    readAt.value = Date.now();
+  } else failed();
 }
 
 /**
@@ -668,6 +694,9 @@ watch(
     logical.value = null;
     target.value = null;
     targetLanes.value = [];
+    targetFailed.value = false;
+    failedReloads.value = 0;
+    readAt.value = 0;
     strategy.value = null;
     riskEvents.value = [];
     snapshot.value = { swapPositions: [], spotHoldings: [] };
@@ -868,6 +897,7 @@ provide(detailContextKey, {
   accounts,
   env,
   target,
+  targetFailed,
   targetExpired: targetExpiredNow,
   snapshot,
   coinRows,

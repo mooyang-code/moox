@@ -112,6 +112,7 @@
 </template>
 
 <script setup lang="ts">
+import { shiftDecimal } from "@/utils/decimal";
 import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import TimeText from "@/components/time-text/index.vue";
@@ -131,8 +132,7 @@ import {
   isMarginRule,
   marginBasisText,
   riskActionLabels,
-  riskReadingLabels,
-  shiftDecimal
+  riskReadingLabels
 } from "../../risk/risk-model";
 import { isStockLogical } from "../shared/markets";
 import { detailContextKey } from "./context";

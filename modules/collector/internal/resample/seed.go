@@ -57,7 +57,6 @@ type seedNode struct{ space, dataset, freq string }
 type seedStage struct {
 	root               store.HistorySeed
 	released, complete bool
-	bars               int
 }
 
 func seedJobKey(root store.HistorySeed) string {

@@ -246,7 +246,7 @@ func planPassiveBuy(
 	return passiveOrder{Price: price, Quantity: base}, nil
 }
 
-// planMarketBuy 按交易所规则规划最小可成交市价买单（返回基础资产数量），用于演练成交回报、持仓同步与保证金率读数。
+// planMarketBuy 按交易所规则规划最小可成交市价买单（返回基础资产数量），用于演练成交回报、持仓同步与保证金率。
 func planMarketBuy(
 	reference shared.Decimal,
 	quantityStep shared.Decimal,

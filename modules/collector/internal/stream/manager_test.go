@@ -272,6 +272,17 @@ func TestConnManagerReconnectsOnATransientRequestError(t *testing.T) {
 	require.Equal(t, 2, exchange.subscribeAttempts("btcusdt@kline_1m"))
 }
 
+// 连上了但订阅一直失败：重连间隔要翻倍，不能一直按最小间隔重连，把各分片共用的建连额度用光。
+func TestConnManagerBacksOffWhenSubscribeKeepsFailing(t *testing.T) {
+	exchange := newFakeExchange(t)
+	exchange.transient["btcusdt@kline_1m"] = 1000
+	manager, _ := startManager(t, exchange, stream.ManagerOptions{CheckInterval: 20 * time.Millisecond})
+	manager.Apply(map[string][]string{"1m": {"btcusdt@kline_1m"}})
+	require.Eventually(t, func() bool { return exchange.opened.Load() >= 1 }, 2*time.Second, 10*time.Millisecond)
+	time.Sleep(4500 * time.Millisecond)
+	require.LessOrEqual(t, exchange.opened.Load(), int32(3), "4.5 秒内最多再连两次")
+}
+
 // 寿命将到时主动轮换：新连接订阅完成并收到消息后才关闭旧连接，期间持续推送的定稿不缺失。
 func TestConnManagerRotatesWithoutGaps(t *testing.T) {
 	exchange := newFakeExchange(t)

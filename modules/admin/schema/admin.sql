@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS t_identity_keys (
 );
 
 -- EventBus 角色令牌：一个角色一枚（c_role_key 是拓扑里角色的 SecretKey），只由 admin-cli eventbus-credentials 读写；
--- c_token 用 Admin 主密钥加密，通用秘钥接口看不到这张表
+-- c_token 用 Admin 主密钥加密，通用密钥接口看不到这张表
 CREATE TABLE IF NOT EXISTS t_eventbus_tokens (
     c_role_key TEXT NOT NULL PRIMARY KEY,
     c_token TEXT NOT NULL,
@@ -105,21 +105,21 @@ BEGIN
     WHERE c_host_id = OLD.c_host_id AND c_component_id = OLD.c_component_id;
 END;
 
--- 用户秘钥表：只放用户在管理台录入的秘钥；物理硬删除，c_secret_value 与 c_extra_config 均使用 AES-GCM 加密存储
+-- 用户密钥表：只放用户在管理台录入的密钥；物理硬删除，c_secret_value 与 c_extra_config 均使用 AES-GCM 加密存储
 CREATE TABLE IF NOT EXISTS t_secrets (
     c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_secret_id TEXT NOT NULL,
     c_name TEXT NOT NULL,
     c_description TEXT NOT NULL DEFAULT '',
-    -- 秘钥分类：exchange=交易所, cloud=云厂商凭据, other=其他
+    -- 密钥分类：exchange=交易所, cloud=云厂商凭据, other=其他
     c_category TEXT NOT NULL,
     -- 提供方/来源（binance/okx/tencent 等）
     c_provider TEXT NOT NULL DEFAULT '',
-    -- 秘钥类型：api_key/password/token/certificate/ssh_key/other
+    -- 密钥类型：api_key/password/token/certificate/ssh_key/other
     c_secret_type TEXT NOT NULL DEFAULT 'api_key',
     -- 公开标识（SecretId/AppId/Username/API Key），不脱敏
     c_key_id TEXT NOT NULL DEFAULT '',
-    -- 秘钥值（AES-GCM 加密存储，返回时脱敏）
+    -- 密钥值（AES-GCM 加密存储，返回时脱敏）
     c_secret_value TEXT NOT NULL,
     -- 额外配置 JSON（AES-GCM 加密存储，含 passphrase 等敏感项）
     c_extra_config TEXT NOT NULL DEFAULT '',

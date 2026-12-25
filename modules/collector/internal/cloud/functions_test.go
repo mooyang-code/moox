@@ -14,10 +14,6 @@ import (
 	tcerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
 
-func transitionSpec(timer Timer) FunctionSpec {
-	return timerSpec(timerEnvironment(`{"v":1,"plan":"transition"}`, "hash-transition", "40", "scf-key-1"), "v1", timer)
-}
-
 func finalSpec(version string) FunctionSpec {
 	return timerSpec(timerEnvironment(`{"v":1,"plan":"final"}`, "hash-final", "42", "scf-key-2"), version, Timer{Cron: "5 * * * * * *", Enabled: true})
 }

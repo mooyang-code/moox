@@ -216,7 +216,7 @@ function toggle(id: string) {
   font-weight: 400;
 }
 .long {
-  color: rgb(var(--green-6));
+  color: rgb(var(--moox-up));
 }
 .pool-notes {
   display: grid;
@@ -232,6 +232,6 @@ function toggle(id: string) {
   margin: 0;
 }
 .short {
-  color: rgb(var(--red-6));
+  color: rgb(var(--moox-down));
 }
 </style>

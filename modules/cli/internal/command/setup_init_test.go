@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
@@ -18,8 +20,9 @@ import (
 )
 
 type fakeSetupInitStorage struct {
-	stages []string
-	record func(string)
+	missing []string
+	stages  []string
+	record  func(string)
 }
 
 type fakeSetupInitFactor struct {
@@ -50,7 +53,16 @@ func (f *fakeSetupInitStorage) Verify(_ context.Context, calls []metadataImportC
 	return metadataImportSummary{Status: "ok", Planned: len(calls), Unchanged: len(calls)}, nil
 }
 
+func (f *fakeSetupInitStorage) Missing(context.Context, []metadataImportCall) ([]string, error) {
+	return f.missing, nil
+}
+
 func (f *fakeSetupInitStorage) Close() error { return nil }
+
+// noBuiltinTasksToSeed 表示内置采集任务已经齐了：不补写，也就不重启 Collector。
+func noBuiltinTasksToSeed(context.Context, *setupSnapshot, bool) (setupBuiltinTasks, error) {
+	return setupBuiltinTasks{TasksUnchanged: 6}, nil
+}
 
 func TestSetupInitRequiresStorageHost(t *testing.T) {
 	cmd := newSetupCommand(setupDeps{})
@@ -102,6 +114,19 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 			stages = append(stages, "notification")
 			return &setupNotificationSummary{Status: notificationConfigured, Existing: 1}, nil
 		},
+		seedTasks: func(_ context.Context, _ *setupSnapshot, check bool) (setupBuiltinTasks, error) {
+			require.False(t, check)
+			stages = append(stages, "seed-tasks")
+			return setupBuiltinTasks{TasksCreated: 1, TasksUnchanged: 5, Tasks: []setupBuiltinTask{{SpaceID: "crypto", TaskID: "t1", TaskName: "新任务"}}}, nil
+		},
+		operate: func(_ context.Context, _ topology.Host, component, operation string) (string, error) {
+			stages = append(stages, operation+"-"+component)
+			return "active", nil
+		},
+		waitReady: func(_ context.Context, _ topology.Host, components []string, _ time.Duration) (map[string]string, error) {
+			stages = append(stages, "ready-"+strings.Join(components, ","))
+			return nil, nil
+		},
 		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
 			stages = append(stages, "login")
 			return setupclient.LoginResult{LoginAPI: "valid"}, nil
@@ -124,6 +149,9 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 		"login",
 		"storage-apply",
 		"verify",
+		"seed-tasks",
+		"restart-collector",
+		"ready-collector",
 	}, stages)
 	var summary map[string]any
 	require.NoError(t, json.Unmarshal(output.Bytes(), &summary))
@@ -145,7 +173,8 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 		"notification":{"status":"configured","existing":1},
 		"login_api":"valid",
 		"metadata":{"planned":3,"applied":3,"unchanged":0},
-		"verification":{"planned":3,"unchanged":3}
+		"verification":{"planned":3,"unchanged":3},
+		"collection_tasks":{"tasks_created":1,"tasks_unchanged":5,"tasks":[{"space_id":"crypto","task_id":"t1","task_name":"新任务"}]}
 	}`, string(summaryJSON))
 }
 
@@ -242,6 +271,7 @@ func TestSetupInitJSONDoesNotExposeSecretsAndWarnsWhenNoChannels(t *testing.T) {
 		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
 			return setupclient.LoginResult{LoginAPI: "valid"}, nil
 		},
+		seedTasks: noBuiltinTasksToSeed,
 		openInitStorage: func(context.Context, *setupSnapshot, string) (setupInitStorage, error) {
 			return storage, nil
 		},
@@ -289,6 +319,7 @@ func TestSetupInitKeepsExistingChannelsAndCloudSecret(t *testing.T) {
 		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
 			return setupclient.LoginResult{LoginAPI: "valid"}, nil
 		},
+		seedTasks: noBuiltinTasksToSeed,
 		openInitStorage: func(context.Context, *setupSnapshot, string) (setupInitStorage, error) {
 			return &fakeSetupInitStorage{}, nil
 		},
@@ -329,6 +360,7 @@ func TestSetupInitSeedsTheInitialChannelFromTheSecretsFile(t *testing.T) {
 		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
 			return setupclient.LoginResult{LoginAPI: "valid"}, nil
 		},
+		seedTasks: noBuiltinTasksToSeed,
 		openInitStorage: func(context.Context, *setupSnapshot, string) (setupInitStorage, error) {
 			return &fakeSetupInitStorage{}, nil
 		},

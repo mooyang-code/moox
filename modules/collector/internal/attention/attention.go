@@ -43,9 +43,9 @@ var Kinds = []report.AttentionKind{
 	{Kind: KindResampleJobStuck, Name: "K 线历史合成作业连续失败", Severity: report.AttentionWarning},
 	{Kind: KindEastMoneyCooling, Name: "东方财富请求被限流，Collector 已暂停访问", Severity: report.AttentionWarning},
 	{Kind: KindStreamHeartbeatLost, Name: "行情推送 collector-stream 心跳中断", Severity: report.AttentionCritical},
-	{Kind: KindStreamPeriodsMissing, Name: "行情推送连续缺失", Severity: report.AttentionCritical},
+	{Kind: KindStreamPeriodsMissing, Name: "行情推送连续缺失", Severity: report.AttentionWarning},
 	{Kind: KindCoordinationFailing, Name: "采集计划协调异常", Severity: report.AttentionCritical},
-	{Kind: KindSubjectTagUnhealthy, Name: "内置采集对象标签异常", Severity: report.AttentionCritical},
+	{Kind: KindSubjectTagUnhealthy, Name: "内置采集对象标签异常", Severity: report.AttentionWarning},
 }
 
 // Attention 是 Collector 的关注项上报器。

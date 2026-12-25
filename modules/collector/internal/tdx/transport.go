@@ -21,55 +21,6 @@ type ClientOptions struct {
 	Dial    DialFunc
 }
 
-// Probe performs the smallest source-specific request that proves the
-// endpoint speaks the selected protocol. A TCP connect alone is not enough.
-func Probe(ctx context.Context, options ClientOptions) error {
-	if options.Variant == "" {
-		options.Variant = ProtocolNormal
-	}
-	client, err := NewClient(options)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	if err := client.Connect(ctx); err != nil {
-		return err
-	}
-	switch options.Variant {
-	case ProtocolNormal:
-		body, _, err := client.Execute(ctx, SecurityCountRequest(MarketSZ))
-		if err != nil {
-			return err
-		}
-		if len(body) < 2 {
-			return errors.New("tdx: normal protocol probe returned no count")
-		}
-	case ProtocolExClassic:
-		body, _, err := client.Execute(ctx, ExtendedMarketsRequest())
-		if err != nil {
-			return err
-		}
-		if len(body) < 2 {
-			return errors.New("tdx: classic extended probe returned no market count")
-		}
-	case ProtocolExMAC:
-		login, err := MACExLoginRequest()
-		if err != nil {
-			return err
-		}
-		body, _, err := client.Execute(ctx, login)
-		if err != nil {
-			return err
-		}
-		if len(body) < 2 {
-			return errors.New("tdx: MAC extended probe login returned empty body")
-		}
-	default:
-		return fmt.Errorf("tdx: unsupported probe variant %q", options.Variant)
-	}
-	return nil
-}
-
 type Client struct {
 	host    string
 	port    int
@@ -229,14 +180,6 @@ func (c *Client) Address() string          { return net.JoinHostPort(c.host, fmt
 
 type NormalClient struct{ *Client }
 
-func NewNormalClient(host string, port int, timeout time.Duration) (*NormalClient, error) {
-	client, err := NewClient(ClientOptions{Host: host, Port: port, Timeout: timeout, Variant: ProtocolNormal})
-	if err != nil {
-		return nil, err
-	}
-	return &NormalClient{Client: client}, nil
-}
-
 func (c *NormalClient) SecurityBars(ctx context.Context, market Market, code string, category KlineCategory, start, count int, index bool) ([]Bar, error) {
 	request, err := SecurityBarsRequest(market, code, category, start, count)
 	if err != nil {
@@ -249,41 +192,7 @@ func (c *NormalClient) SecurityBars(ctx context.Context, market Market, code str
 	return ParseSecurityBars(body, category, index)
 }
 
-func (c *NormalClient) SecurityList(ctx context.Context, market Market, start int) ([]Security, error) {
-	request, err := SecurityListRequest(market, start)
-	if err != nil {
-		return nil, err
-	}
-	body, _, err := c.Execute(ctx, request)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSecurityList(body, market)
-}
-
-func (c *NormalClient) SecurityCount(ctx context.Context, market Market) (int, error) {
-	body, _, err := c.Execute(ctx, SecurityCountRequest(market))
-	if err != nil {
-		return 0, err
-	}
-	if len(body) < 2 {
-		return 0, errors.New("tdx: security count response is truncated")
-	}
-	return int(uint16(body[0]) | uint16(body[1])<<8), nil
-}
-
 type ExtendedClient struct{ *Client }
-
-func NewExtendedClient(host string, port int, variant ProtocolVariant, timeout time.Duration) (*ExtendedClient, error) {
-	if variant != ProtocolExClassic && variant != ProtocolExMAC {
-		return nil, fmt.Errorf("tdx: extended client requires extended variant, got %q", variant)
-	}
-	client, err := NewClient(ClientOptions{Host: host, Port: port, Timeout: timeout, Variant: variant})
-	if err != nil {
-		return nil, err
-	}
-	return &ExtendedClient{Client: client}, nil
-}
 
 func (c *ExtendedClient) Login(ctx context.Context) error {
 	if c.variant != ProtocolExMAC {

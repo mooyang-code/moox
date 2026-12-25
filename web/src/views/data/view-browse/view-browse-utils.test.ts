@@ -118,6 +118,20 @@ describe("buildViewFilterExprs 时间列", () => {
   });
 });
 
+describe("日线数据按行键日期筛选", () => {
+  it("data_time 按 UTC 日期解析，和列表显示的日期一致；其余时间列仍按空间时区", () => {
+    const filter = (fieldName: string) => ({
+      fieldName,
+      operator: "eq" as const,
+      valueType: 5 as const,
+      value: "2026-11-11"
+    });
+    const spec = buildViewFilterExprs([filter("data_time"), filter("open_time")], "Asia/Shanghai", "UTC");
+    expect(JSON.stringify(spec)).toContain("2026-11-11T00:00:00Z");
+    expect(JSON.stringify(spec)).toContain("2026-11-10T16:00:00Z");
+  });
+});
+
 describe("Kline series tag isolation", () => {
   it("requires an exact tag and never overwrites another tag at the same timestamp", () => {
     const rows = [

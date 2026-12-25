@@ -293,7 +293,7 @@
 | `setup deploy` | 把一台主机部署成 moox.toml 描述的样子：放二进制、渲染配置、按顺序重启有变化的组件，等它们就绪 |
 | `setup firewall` | 初始化所有目标主机的腾讯云防火墙端口（默认只预览，--yes 才执行） |
 | `setup hosts` | 列出可选的部署主机（不输出密码） |
-| `setup init` | 导入默认空间与元数据，写入默认云账号密钥（只建不改）并检查告警渠道 |
+| `setup init` | 导入默认空间、元数据与内置采集任务，写入默认云账号密钥（只建不改）并检查告警渠道 |
 | `setup install` | 统一部署入口：新安装、续装、保留数据更新与全部覆盖重装（默认只预检） |
 | `setup logs` | 只读查看组件在主机上的日志：先看文件日志（logs/<组件>/），没有再看 journald 里这个服务的输出 |
 | `setup operator` | 准备这台电脑的操作身份：生成 moox-cli 的签名私钥；--register 把公钥登记到已经装好的控制机 |
@@ -419,16 +419,17 @@
 | `trade pnl` | 收益拆解：手续费、已实现盈亏（成交表汇总）与资金费（交易所流水，时间范围最长 90 天，取不全时标明截断） |
 | `trade pnl-leaders` | 查询加密货币持仓过去 X 小时估算盈亏贡献榜（盈利前十与亏损前十） |
 | `trade positions` | 列出持仓（统一含永续合约与现货/股票余额） |
+| `trade quote` | 查看一个标的的最新报价（买一、卖一、最新价） |
 | `trade risk events` | 列出风控触发记录（从新到旧） |
 | `trade risk release` | 解除风控触发记录：自主下单组合解除开仓限制，只告警记录表示已知晓；策略组合恢复自动执行用 trade logical resume（默认只预览，--yes 才执行） |
 | `trade risk settings set` | 修改风控设置：只改给出的规则和上限（默认只预览，--yes 才执行） |
 | `trade risk settings show` | 查看风控设置：不给组合时是空间默认，给组合时还有单独设置与最终生效值 |
-| `trade risk status` | 查看各组合的风控读数、上限、是否限制开仓与清仓进度 |
+| `trade risk status` | 查看各组合的当前风险、上限、是否限制开仓与清仓进度 |
 | `trade risk total events` | 列出本空间全部组合的风控触发记录（从新到旧） |
 | `trade risk total release` | 解除本空间全部组合的风控记录，之后用 trade logical resume 分别恢复策略组合（默认只预览，--yes 才执行） |
 | `trade risk total settings set` | 修改本空间一个环境全部组合的风控设置：只改给出的规则（默认只预览，--yes 才执行） |
 | `trade risk total settings show` | 查看本空间一个环境全部组合的风控设置 |
-| `trade risk total status` | 查看本空间全部组合（同一环境合计，空间计价币）的当日亏损读数、上限与未解除记录 |
+| `trade risk total status` | 查看本空间全部组合（同一环境合计，空间计价币）的当日亏损、上限与未解除记录 |
 | `trade shadow list` | 列出试运行中的策略实例最近的影子目标（权重、换算出的数量，从新到旧） |
 | `trade tag create` | 新建组合标签（默认只预览，--yes 才执行） |
 | `trade tag delete` | 删除组合标签（默认只预览，--yes 才执行） |

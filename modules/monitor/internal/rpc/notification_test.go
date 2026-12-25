@@ -361,3 +361,35 @@ func TestNotificationPurposeRoutingSyncHostAgentBackupRestoreAndSendDigest(t *te
 	require.Equal(t, "digest", restored.GetChannels()[1].GetPurpose())
 	require.Equal(t, "all", restored.GetChannels()[2].GetPurpose())
 }
+
+// 发送测试：不看用途，只发给指定的渠道；送不出去时把平台返回的原因带回来；渠道不存在报 NOT_FOUND。
+func TestTestNotificationChannel(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.ApplySchema(schema.SQL()))
+	var sent []string
+	var sendErr error
+	service := New(db.Repositories(), Options{DigestSenderFactory: func(cfg notification.ChannelConfig) (notification.Sender, error) {
+		return funcNotificationSender(func(context.Context, notification.Message) error {
+			sent = append(sent, cfg.WebhookURL)
+			return sendErr
+		}), nil
+	}})
+	const url = "https://open.feishu.cn/open-apis/bot/v2/hook/digest-only"
+	added, err := service.AddNotificationChannel(t.Context(), &monitorpb.AddNotificationChannelReq{ChannelType: "feishu", WebhookUrl: url, Purpose: "digest"})
+	require.NoError(t, err)
+	request := &monitorpb.TestNotificationChannelReq{ChannelId: added.GetChannel().GetChannelId()}
+	rsp, err := service.TestNotificationChannel(t.Context(), request)
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
+	require.Equal(t, []string{url}, sent)
+	sendErr = errors.New("签名校验失败")
+	rsp, err = service.TestNotificationChannel(t.Context(), request)
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_INNER_ERR, rsp.GetRetInfo().GetCode())
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "签名校验失败")
+	rsp, err = service.TestNotificationChannel(t.Context(), &monitorpb.TestNotificationChannelReq{ChannelId: "missing"})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_NOT_FOUND, rsp.GetRetInfo().GetCode())
+}

@@ -42,7 +42,7 @@ func MarginRules() []Rule { return []Rule{RuleMarginRatio, RuleUnifiedMMR} }
 // Valid 报告是不是已知的规则名。
 func (r Rule) Valid() bool { return slices.Contains(Rules(), r) }
 
-// Margin 报告是不是保证金规则：按账户快照判断，读数跌到阈值触发；其余规则按权益判断，读数达到上限触发。
+// Margin 报告是不是保证金规则：按账户快照判断，数值跌到阈值触发；其余规则按权益判断，数值达到上限触发。
 func (r Rule) Margin() bool { return slices.Contains(MarginRules(), r) }
 
 // Unified 报告是不是统一账户的保证金规则。

@@ -180,7 +180,6 @@ func TestListLogicalAccountsBatchesMembersMarketsAndReadiness(t *testing.T) {
 	server := &LogicalAccountServer{
 		LogicalAccounts: &logicalapp.Service{Store: tradeStore, Now: func() time.Time { return now }},
 		Store:           tradeStore,
-		Now:             func() time.Time { return now },
 	}
 	rsp, err := server.ListLogicalAccounts(ctx, &tradepb.ListLogicalAccountsReq{})
 	require.NoError(t, err)

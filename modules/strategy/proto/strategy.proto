@@ -47,6 +47,14 @@ message StrategyInstance {
   // 已启用但本期暂不求值的原因，空表示没有：目前只有 history_seeding（绑定的数据集或它的源 K 线数据集正在历史补齐，
   // 与监控里的暂停原因同一个判断）。管理台据此显示“待生效”，不自己推导。
   string pending_reason = 16;
+  // 当前会话最近处理的一期（ok 或 skipped）：周期、状态与跳过原因；停用或还没有结果时为空。列表与详情返回。
+  int64 last_bar_end_time = 17;
+  string last_status = 18;               // ok | skipped
+  string last_skip_reason = 19;
+  // 当前会话的当前目标（最近一期 ok）：周期、有效期与标的个数；没有时为 0。列表与详情返回。
+  int64 target_bar_end_time = 20;
+  int64 target_valid_until = 21;
+  int32 target_count = 22;
 }
 
 // InstrumentWeight 是一个标的的目标权重。

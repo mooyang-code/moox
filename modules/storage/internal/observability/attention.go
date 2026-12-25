@@ -28,8 +28,8 @@ var PrimaryAttentionKinds = []report.AttentionKind{
 
 // ViewAttentionKinds 是 storage-view 声明的关注项。
 var ViewAttentionKinds = []report.AttentionKind{
-	{Kind: AttentionViewFollowLagging, Name: "View 跟随数据变更落后", Severity: report.AttentionCritical},
-	{Kind: AttentionViewFileOverLimit, Name: "View 索引文件超过告警线", Severity: report.AttentionCritical},
+	{Kind: AttentionViewFollowLagging, Name: "View 跟随数据变更落后", Severity: report.AttentionWarning},
+	{Kind: AttentionViewFileOverLimit, Name: "View 索引文件超过告警线", Severity: report.AttentionWarning},
 }
 
 // NewPrimaryAttention 注册 storage-primary 的关注项指标。

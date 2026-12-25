@@ -151,7 +151,7 @@ func TestInspectionAttentionReportsBlockersAndFailureStreak(t *testing.T) {
 	failing.ConsecutiveFailures = InspectionFailureAlertThreshold
 	account.InspectionJSON = encode(failing)
 	_, failingText = InspectionAttention(account)
-	require.Contains(t, failingText, "连续失败 6 次")
+	require.Contains(t, failingText, "连续失败 6 次以上")
 
 	withdraw := exchange.Inspection{AccountMode: exchange.AccountModeBinanceStandard, CanWithdraw: true, CanTradeSpot: true, InspectedAt: time.Now().UTC()}
 	account.InspectionJSON = encode(withdraw)

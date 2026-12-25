@@ -101,6 +101,34 @@ func (p runtimeEventPublisher) PublishMessage(_ context.Context, message *eventp
 	return &jetstream.PublishAck{}, nil
 }
 
+// 有新结果时 Wake 立即投递，不等轮询间隔。
+func TestRuntimeWakePublishesImmediately(t *testing.T) {
+	store := &runtimeTestStore{}
+	client := newRuntimeTestClient()
+	runtime, err := NewRuntime(RuntimeConfig{
+		Store: store, InstanceID: "strategy-test", RelayInterval: time.Hour, ReconnectInterval: time.Millisecond, BatchSize: 10,
+		Probe:     func(context.Context, JetStreamClient) error { return nil },
+		Connector: func(context.Context) (JetStreamClient, error) { return client, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close() })
+	eventually(t, time.Second, runtime.Connected)
+	data, err := strategyEventData("run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	store.row = strategystore.Result{ResultID: "run-1", EventData: data, PublishStatus: strategystore.PublishPending, CreatedAt: time.Now()}
+	store.mu.Unlock()
+	runtime.Wake()
+	eventually(t, time.Second, store.isPublished)
+}
+
 func TestRuntimeReconnectsAndCatchesUpPendingOutbox(t *testing.T) {
 	data, err := strategyEventData("run-1")
 	if err != nil {

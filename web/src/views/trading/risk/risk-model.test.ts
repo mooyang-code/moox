@@ -1,3 +1,4 @@
+import { shiftDecimal } from "@/utils/decimal";
 import { describe, expect, it } from "vitest";
 import { AccountEnvironment, ControlMode, type RiskEvent, type RiskStatus } from "@/api/trade/types";
 import {
@@ -12,7 +13,6 @@ import {
   riskEventState,
   riskEventSummary,
   rulesOfDrafts,
-  shiftDecimal,
   totalDraftsOf,
   totalImmediateTriggers,
   totalRiskNotes,

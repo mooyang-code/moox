@@ -116,8 +116,8 @@ func TestLoadInstrumentsUsesSeedUntilListLoads(t *testing.T) {
 }
 
 // 标的表：cn_a_share 启用成员加库里已有的标的；停用、退市但还有持仓的旧标的不在成员里，照旧保留、沿用库里的规则。
-// 成员里有定不了板块的代码时整次刷新失败，沿用已有列表。
-func TestListInstrumentsMergesSeededAndRejectsBadMember(t *testing.T) {
+// 成员里有定不了板块的代码时只跳过那一个。
+func TestListInstrumentsMergesSeededAndSkipsBadMember(t *testing.T) {
 	now := cst("2026-12-07 08:30:00")
 	delisted, err := stockInstrument("600087.XSHG", cst("2026-11-01 08:30:00"))
 	require.NoError(t, err)
@@ -142,7 +142,13 @@ func TestListInstrumentsMergesSeededAndRejectsBadMember(t *testing.T) {
 	require.Contains(t, byID, "000001.XSHE")
 	require.Equal(t, delisted, byID["600087.XSHG"], "不在成员里的旧标的照旧保留")
 
-	bad := newMarket(nil, func(context.Context) ([]string, error) { return []string{"600519.XSHG", "510300"}, nil }, nil)
+	partial := newMarket(nil, func(context.Context) ([]string, error) { return []string{"600519.XSHG", "510300"}, nil }, nil)
+	require.NoError(t, partial.RefreshList(context.Background()), "一个成员定不了规则只跳过它")
+	instruments, err = partial.LoadInstruments(context.Background())
+	require.NoError(t, err)
+	require.Len(t, instruments, 1)
+
+	bad := newMarket(nil, func(context.Context) ([]string, error) { return []string{"510300"}, nil }, nil)
 	require.ErrorContains(t, bad.RefreshList(context.Background()), `A 股标签成员 "510300"`)
 	_, err = bad.LoadInstruments(context.Background())
 	require.ErrorIs(t, err, stockfeed.ErrListPending)

@@ -17,6 +17,10 @@ export const monitorApi = {
   updateNotificationChannel(req: { channel_id: string; purpose: NotificationPurpose }) {
     return call<typeof req, { channel?: NotificationChannel }>(SERVICE, "UpdateNotificationChannel", req);
   },
+  /** 向一个渠道发测试消息；没送达时抛出带原因的错误。 */
+  testNotificationChannel(req: { channel_id: string }) {
+    return call<typeof req, Record<string, never>>(SERVICE, "TestNotificationChannel", req);
+  },
   deleteNotificationChannel(req: { channel_id: string }) {
     return call<typeof req, Record<string, never>>(SERVICE, "DeleteNotificationChannel", req);
   },

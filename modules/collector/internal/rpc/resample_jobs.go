@@ -40,28 +40,28 @@ type resampleSource struct {
 func (s *Service) resampleSourceOf(ctx context.Context, spaceID, sourceTaskID string) (resampleSource, error) {
 	sourceTaskID = strings.TrimSpace(sourceTaskID)
 	if sourceTaskID == "" {
-		return resampleSource{}, wrapRPCError(errInvalidParam, "source_task_id is required")
+		return resampleSource{}, wrapRPCError(errInvalidParam, "缺少 source_task_id")
 	}
 	task, err := s.taskRepo.GetByTaskID(ctx, spaceID, sourceTaskID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return resampleSource{}, wrapRPCError(errNotFound, "source task %q not found", sourceTaskID)
+			return resampleSource{}, wrapRPCError(errNotFound, "源任务 %q 不存在", sourceTaskID)
 		}
-		return resampleSource{}, fmt.Errorf("load source task %q: %w", sourceTaskID, err)
+		return resampleSource{}, fmt.Errorf("读取源任务 %q 失败：%w", sourceTaskID, err)
 	}
 	if task == nil {
-		return resampleSource{}, wrapRPCError(errNotFound, "source task %q not found", sourceTaskID)
+		return resampleSource{}, wrapRPCError(errNotFound, "源任务 %q 不存在", sourceTaskID)
 	}
 	params, err := domain.ParseCollectParams(task.CollectParams, task.DataType)
 	if err != nil {
-		return resampleSource{}, wrapRPCError(errInvalidParam, "source task %q has invalid params: %v", sourceTaskID, err)
+		return resampleSource{}, wrapRPCError(errInvalidParam, "源任务 %q 的采集参数不对：%v", sourceTaskID, err)
 	}
 	ids := taskresult.PersistedResultIDs(task.TaskID, task.ResultDatasetID)
 	out := resampleSource{TaskID: task.TaskID, DatasetID: ids.DatasetID}
 	if s.datasetSrc != nil {
 		info, infoErr := s.datasetSrc.GetDataset(ctx, task.SpaceID, out.DatasetID)
 		if infoErr != nil {
-			return resampleSource{}, fmt.Errorf("source task %q result Dataset is not ready: %w", sourceTaskID, infoErr)
+			return resampleSource{}, fmt.Errorf("源任务 %q 的结果数据集还没有准备好：%w", sourceTaskID, infoErr)
 		}
 		out.Dataset = info
 		out.Provider = strings.TrimSpace(info.DataSourceID)
@@ -93,13 +93,13 @@ func (s *Service) resampleSourceOf(ctx context.Context, spaceID, sourceTaskID st
 			out.MarketType = marketType
 		}
 	default:
-		return resampleSource{}, wrapRPCError(errInvalidParam, "source task %q is %s, not a K-line task", sourceTaskID, task.DataType)
+		return resampleSource{}, wrapRPCError(errInvalidParam, "源任务 %q 的类型是 %s，不是 K 线任务", sourceTaskID, task.DataType)
 	}
 	if strings.TrimSpace(out.Frequency) == "" {
-		return resampleSource{}, wrapRPCError(errInvalidParam, "source task %q has no frequency", sourceTaskID)
+		return resampleSource{}, wrapRPCError(errInvalidParam, "源任务 %q 没有频率", sourceTaskID)
 	}
 	if strings.TrimSpace(out.SeriesTag) == "" {
-		return resampleSource{}, wrapRPCError(errInvalidParam, "source task %q has no series tag", sourceTaskID)
+		return resampleSource{}, wrapRPCError(errInvalidParam, "源任务 %q 没有序列标签", sourceTaskID)
 	}
 	return out, nil
 }
@@ -125,19 +125,19 @@ func (s *Service) resolveKlineSourceSeriesTag(
 	}
 	tagSource, ok := s.datasetSrc.(collectionTaskTagSource)
 	if !ok {
-		return "", "", "", errors.New("source tag lookup is unavailable")
+		return "", "", "", errors.New("读不到源标签")
 	}
 	tagIDs := normalizeTagIDs(task.TagIDs)
 	if len(tagIDs) == 0 {
-		return "", "", "", wrapRPCError(errInvalidParam, "source task %q has no tags", task.TaskID)
+		return "", "", "", wrapRPCError(errInvalidParam, "源任务 %q 没有标签", task.TaskID)
 	}
 	for _, tagID := range tagIDs {
 		tag, tagErr := tagSource.GetTag(ctx, task.SpaceID, tagID)
 		if tagErr != nil {
-			return "", "", "", fmt.Errorf("load source tag %s: %w", tagID, tagErr)
+			return "", "", "", fmt.Errorf("读取源标签 %s 失败：%w", tagID, tagErr)
 		}
 		if tag == nil {
-			return "", "", "", wrapRPCError(errNotFound, "source tag %s not found", tagID)
+			return "", "", "", wrapRPCError(errNotFound, "源标签 %s 不存在", tagID)
 		}
 		p, m := tagattr.Source(tag), tagattr.MarketType(tag)
 		candidate, tagErr := fetchplan.TaskSeriesTag(task.SpaceID, p, m, s.sourceIDResolver)
@@ -224,7 +224,7 @@ func (s *Service) deriveResampleSource(ctx context.Context, task *domain.Collect
 		return nil
 	}
 	if strings.TrimSpace(sourceTaskID) == strings.TrimSpace(task.TaskID) {
-		return wrapRPCError(errInvalidParam, "source_task_id must not be the task itself")
+		return wrapRPCError(errInvalidParam, "source_task_id 不能是任务自己")
 	}
 	source, err := s.resampleSourceOf(ctx, task.SpaceID, sourceTaskID)
 	if err != nil {
@@ -245,7 +245,7 @@ func (s *Service) deriveResampleSource(ctx context.Context, task *domain.Collect
 // PreviewKlineResampleSource 由源采集任务推导合成的源参数、分桶时钟与实际可合成列，并按合成规则校验目标频率。
 func (s *Service) PreviewKlineResampleSource(ctx context.Context, req *pb.PreviewKlineResampleSourceReq) (*pb.PreviewKlineResampleSourceRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" || strings.TrimSpace(req.GetSourceTaskId()) == "" {
-		return &pb.PreviewKlineResampleSourceRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id and source_task_id are required")}, nil
+		return &pb.PreviewKlineResampleSourceRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id、source_task_id")}, nil
 	}
 	source, err := s.resampleSourceOf(ctx, req.GetSpaceId(), req.GetSourceTaskId())
 	if err != nil {
@@ -492,7 +492,7 @@ func (s *Service) effectiveSourceRetention(ctx context.Context, spaceID, sourceD
 // checkSourceRetention 拒绝早于合成源链最短保留期的范围：那段源数据已被清理，合成不出来。
 func (s *Service) checkSourceRetention(ctx context.Context, spaceID, sourceDatasetID string, source storagesource.DatasetInfo, start, now time.Time) error {
 	if window, retention, bounded := s.effectiveSourceRetention(ctx, spaceID, sourceDatasetID, source); bounded && start.Before(now.Add(-window)) {
-		return fmt.Errorf("start is older than source Dataset retention %s", retention)
+		return fmt.Errorf("开始时间早于源数据集的保留期 %s", retention)
 	}
 	return nil
 }
@@ -505,17 +505,17 @@ func parseUTCTime(raw string) (time.Time, error) {
 			return parsed.UTC(), nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("invalid time %q", raw)
+	return time.Time{}, fmt.Errorf("时间 %q 的写法不对", raw)
 }
 
 // GetKlineResampleJob 读取一个历史合成作业。
 func (s *Service) GetKlineResampleJob(ctx context.Context, req *pb.GetKlineResampleJobReq) (*pb.GetKlineResampleJobRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" || strings.TrimSpace(req.GetJobId()) == "" {
-		return &pb.GetKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id and job_id are required")}, nil
+		return &pb.GetKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id、job_id")}, nil
 	}
 	job, err := s.persistence.Resample().GetJob(ctx, req.GetSpaceId(), req.GetJobId())
 	if errors.Is(err, store.ErrResampleJobNotFound) {
-		return &pb.GetKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "job not found")}, nil
+		return &pb.GetKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "作业不存在")}, nil
 	}
 	if err != nil {
 		return &pb.GetKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
@@ -526,7 +526,7 @@ func (s *Service) GetKlineResampleJob(ctx context.Context, req *pb.GetKlineResam
 // ListKlineResampleJobs 按任务、状态列出历史合成作业，最新的在前。
 func (s *Service) ListKlineResampleJobs(ctx context.Context, req *pb.ListKlineResampleJobsReq) (*pb.ListKlineResampleJobsRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" {
-		return &pb.ListKlineResampleJobsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required")}, nil
+		return &pb.ListKlineResampleJobsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id")}, nil
 	}
 	jobs, err := s.persistence.Resample().ListJobs(ctx, req.GetSpaceId(), strings.TrimSpace(req.GetTaskId()), strings.TrimSpace(req.GetStatus()), int(req.GetLimit()))
 	if err != nil {
@@ -542,14 +542,14 @@ func (s *Service) ListKlineResampleJobs(ctx context.Context, req *pb.ListKlineRe
 // CancelKlineResampleJob 取消排队或运行中的作业（已写入的保留）。
 func (s *Service) CancelKlineResampleJob(ctx context.Context, req *pb.CancelKlineResampleJobReq) (*pb.CancelKlineResampleJobRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" || strings.TrimSpace(req.GetJobId()) == "" {
-		return &pb.CancelKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id and job_id are required")}, nil
+		return &pb.CancelKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "缺少 space_id、job_id")}, nil
 	}
 	job, err := s.persistence.Resample().CancelJob(ctx, req.GetSpaceId(), req.GetJobId())
 	switch {
 	case errors.Is(err, store.ErrResampleJobNotFound):
-		return &pb.CancelKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "job not found")}, nil
+		return &pb.CancelKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "作业不存在")}, nil
 	case errors.Is(err, store.ErrResampleJobFinished):
-		return &pb.CancelKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "job is already finished"), Job: resampleJobToPB(job)}, nil
+		return &pb.CancelKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "作业已经结束"), Job: resampleJobToPB(job)}, nil
 	case err != nil:
 		return &pb.CancelKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
 	}

@@ -3,10 +3,8 @@
     <div class="login">
       <LoginBanner v-if="isPc" />
       <div class="login_box">
-        <div class="login_title">Welcome Back</div>
-        <div class="login_title_desc">欢迎来到量化交易世界！</div>
+        <div class="login_title">登录</div>
         <LoginForm />
-        <!-- <div class="author">by Moo</div> -->
       </div>
     </div>
   </div>
@@ -43,16 +41,6 @@ const { isPc } = useDevicesSize();
         margin-bottom: $margin-text;
         font-size: $font-size-title-2;
         color: $color-text-1;
-      }
-      .login_title_desc {
-        font-size: $font-size-body-1;
-        color: $color-text-3;
-      }
-      .author {
-        position: absolute;
-        bottom: 30px;
-        font-size: $font-size-body-1;
-        color: $color-text-4;
       }
     }
   }

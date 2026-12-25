@@ -14,7 +14,7 @@ import (
 
 // 目标单落库与提交时的会话检查结果表（批 3 T14 前置 R3）：用真实的下单服务和真实的 SQLite store，固定
 // “目标单所属的目标还是不是当前会话的”时能不能落库、能不能发往交易所。守的是落库时 store 的归属检查
-// （infra/store/fact.go 的 validateOrderOwnership）和提交前的授权检查（service.go 的 checkTargetAuthorization）；
+// （infra/store/order.go 的 validateOrderOwnership）和提交前的授权检查（service.go 的 checkTargetAuthorization）；
 // 执行器自己的检查在 target 包的 TestExecutorSessionTable。
 //
 // 表里只写“谁是当前会话”这个前提，由 orderCurrentSession 搭出来，不写它靠什么实现。T14 之前 Trade 靠组合的归属（owner）

@@ -168,8 +168,9 @@ func evaluateFrame(program *dsl.Program, mode dsl.Market, frame Frame, views map
 		decision.Summary.Rules[rule.Rule.ID] = summary
 		decision.State.Rules[rule.Rule.ID] = result.state
 		decision.Summary.Notes = append(decision.Summary.Notes, result.notes...)
-		decision.Items = mergeStopItems(decision.Items, result.items)
+		// 先放“已不在选币范围”的明细，再并入规则的求值明细：同一根又止损的标的改写那一条，不会出现两条。
 		decision.Items = append(decision.Items, partitions[i].notExpected(rule.Rule.ID, previous.Rules[rule.Rule.ID].Held)...)
+		decision.Items = mergeStopItems(decision.Items, result.items)
 	}
 	if err := applyPortfolio(&decision, program.Strategy.Portfolio, mode, contributions, groups, frozen, frozenKeys, previous, held, tolerance); err != nil {
 		return skipped(decision, previous, SkipConfigError, err.Error())

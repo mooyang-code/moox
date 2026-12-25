@@ -339,7 +339,7 @@ stop:
    挂账户的实例启用后先试运行（只发带影子标记的目标，Trade 不下单），观察实例启用即确认。确认实盘要用户决定：
    1. 先 `trade shadow list --space-id <空间> --instance-id <ID>` 把影子目标给用户看；
    2. `strategy instance confirm --space-id <空间> --instance-id <ID>` 预览，拿到预览里的 `session_id`；
-   3. 用户确认后执行 `strategy instance confirm --space-id <空间> --instance-id <ID> --session-id <预览里的 session_id> --yes`，也可以请用户在管理台点“确认实盘”。
+   3. 用户确认后执行 `strategy instance confirm --space-id <空间> --instance-id <ID> --session-id <预览里的 session_id> --yes`，也可以请用户在管理台点“开始下单”。
 
    `lifecycle` 命令只管模块级的暂停与恢复，不能确认实例。
 

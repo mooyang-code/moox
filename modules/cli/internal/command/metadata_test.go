@@ -45,7 +45,7 @@ func TestLoadMetadataSeedRejectsSecondDocument(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("spaces: []\n---\nspaces: []\n"), 0o600))
 
 	_, err := loadMetadataSeed(path)
-	require.ErrorContains(t, err, "exactly one YAML document")
+	require.ErrorContains(t, err, "只能有一个 YAML 文档")
 }
 
 func TestBusinessSpacesSortByID(t *testing.T) {
@@ -73,7 +73,7 @@ func TestBusinessSpacesRejectDuplicateID(t *testing.T) {
 		{SpaceID: "crypto", Name: "Crypto", Market: "crypto", Timezone: "UTC"},
 		{SpaceID: "crypto", Name: "Crypto 2", Market: "crypto", Timezone: "UTC"},
 	}})
-	require.ErrorContains(t, err, "duplicate metadata space")
+	require.ErrorContains(t, err, "重复")
 }
 
 func TestSelectMetadataSpacesKeepsSelectedDependencyClosure(t *testing.T) {
@@ -98,9 +98,9 @@ func TestSelectMetadataSpacesRejectsUnknownAndDuplicateSelection(t *testing.T) {
 	t.Parallel()
 	seed := metadataSeed{Spaces: []seedSpace{{SpaceID: "stockcn", Name: "A股市场"}}}
 	_, err := selectMetadataSpaces(seed, []string{"stockus"})
-	require.EqualError(t, err, `unknown metadata space "stockus"`)
+	require.EqualError(t, err, `元数据里没有空间 "stockus"`)
 	_, err = selectMetadataSpaces(seed, []string{"stockcn", "A股市场"})
-	require.EqualError(t, err, `duplicate metadata space "stockcn"`)
+	require.EqualError(t, err, `元数据空间 "stockcn" 重复`)
 }
 
 func TestMetadataSpaceCatalogIsStableAndSanitized(t *testing.T) {
@@ -477,7 +477,7 @@ func TestRunMetadataApplyRejectsUnsupportedResource(t *testing.T) {
 		Request: &pb.UpsertSubjectReq{Subject: &pb.Subject{SpaceId: "crypto", SubjectId: "BTC"}},
 	}})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "apply does not support")
+	assert.Contains(t, err.Error(), "不支持导入")
 }
 
 func TestWriteMetadataImportSummary(t *testing.T) {

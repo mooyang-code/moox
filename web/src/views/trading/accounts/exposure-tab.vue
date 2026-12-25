@@ -460,11 +460,11 @@ onBeforeUnmount(() => {
 }
 
 .bar-long {
-  fill: rgb(var(--green-6));
+  fill: rgb(var(--moox-up));
 }
 
 .bar-short {
-  fill: rgb(var(--red-6));
+  fill: rgb(var(--moox-down));
 }
 
 .foot {

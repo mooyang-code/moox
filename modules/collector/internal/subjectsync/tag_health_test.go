@@ -69,13 +69,13 @@ func tagAttentionRunner(now time.Time, tags ...*pb.Tag) (*TagRunner, *fakeTagSto
 	}, store, runs, attn
 }
 
-// 没到同步时间的轮次（cron 每小时、上次 30 分钟前跑过）：按库里的最近一次结果上报，失败的报、成功且有成员的不报。
+// 没到同步时间的轮次（cron 每小时、上次 5 分钟前跑过，失败的也还没到重试时间）：按库里的最近一次结果上报，失败的报、成功且有成员的不报。
 func TestRunOnceReportsTagAttention(t *testing.T) {
 	now := time.Date(2026, 9, 25, 10, 30, 0, 0, time.UTC)
 	runner, store, runs, attn := tagAttentionRunner(now,
 		builtinTag("crypto", "binance_spot", 120), builtinTag("crypto", "binance_swap", 80))
 	runs.runs["binance_spot"] = domain.TagSyncRun{SpaceID: "crypto", TagID: "binance_spot", LastRunAt: now.Add(-30 * time.Minute), LastStatus: domain.TagSyncSuccess}
-	runs.runs["binance_swap"] = domain.TagSyncRun{SpaceID: "crypto", TagID: "binance_swap", LastRunAt: now.Add(-30 * time.Minute), LastStatus: domain.TagSyncFailed}
+	runs.runs["binance_swap"] = domain.TagSyncRun{SpaceID: "crypto", TagID: "binance_swap", LastRunAt: now.Add(-5 * time.Minute), LastStatus: domain.TagSyncFailed}
 
 	require.NoError(t, runner.RunOnce(context.Background()))
 	require.Empty(t, store.applied, "没到同步时间，本轮不同步")

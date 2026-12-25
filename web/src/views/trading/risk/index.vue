@@ -187,7 +187,7 @@ function setTab(key: string) {
   void router.replace({ query: { ...route.query, tab: key === "accounts" ? undefined : key } });
 }
 
-// ---- 组合读数 ----
+// ---- 组合数值 ----
 const statuses = ref<RiskStatus[]>([]);
 const statusLoading = ref(false);
 const statusError = ref("");
@@ -222,7 +222,7 @@ function limitText(status: RiskStatus, rule: string): string {
   const name = isMarginRule(rule) ? "阈值" : "上限";
   return `${name} ${fmtRiskLimit(rule, setting.limit, status.settlement_asset)}${setting.overridden ? " · 未用默认" : ""}`;
 }
-/** 有读数的保证金规则：普通账户和统一账户各一条。 */
+/** 算得出的保证金规则：普通账户和统一账户各一条。 */
 function marginReadingsOf(status: RiskStatus): RiskRuleStatus[] {
   return marginRuleNames.map(rule => ruleOf(status, rule)).filter((item): item is RiskRuleStatus => Boolean(item?.current));
 }

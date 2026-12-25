@@ -92,7 +92,19 @@ func TestMemberInstrumentsMergesSeeded(t *testing.T) {
 	require.Equal(t, "0.01", instruments[1].PriceTick.String(), "成员里的用新规则")
 	require.Equal(t, old, instruments[2], "不在成员里的沿用库里的规则")
 
-	// 成员读不到、某个成员定不了规则、读库失败：都整次失败。
+	// 某个成员定不了规则：跳过它，库里有旧记录的沿用旧记录。
+	instruments, err = MemberInstruments(context.Background(), members, seed, func(id string) (exchange.Instrument, error) {
+		if id == "B" {
+			return exchange.Instrument{}, errors.New("成员 B 不合法")
+		}
+		return build(id)
+	})
+	require.NoError(t, err)
+	require.Len(t, instruments, 3)
+	require.Equal(t, "B", instruments[1].InstrumentID)
+	require.Equal(t, "0.001", instruments[1].PriceTick.String(), "沿用库里的规则")
+
+	// 成员读不到、全部成员都定不了规则、读库失败：整次失败。
 	_, err = MemberInstruments(context.Background(), func(context.Context) ([]string, error) { return nil, errors.New("超时") }, seed, build)
 	require.ErrorContains(t, err, "超时")
 	_, err = MemberInstruments(context.Background(), members, seed, func(id string) (exchange.Instrument, error) {

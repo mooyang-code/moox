@@ -70,23 +70,23 @@ const (
 	AttentionRiskUnreadable = "risk_unreadable"
 )
 
-// attentionKinds 是 Trade 声明的全部关注项：名称是告警标题，全部是故障级。每种都要上报，恢复后 Monitor 才能看到值回到 0。
+// attentionKinds 是 Trade 声明的全部关注项：名称是告警标题。每种都要上报，恢复后 Monitor 才能看到值回到 0。
 var attentionKinds = []report.AttentionKind{
 	{Kind: AttentionTargetRejected, Name: "交易目标被拒绝", Severity: report.AttentionCritical},
 	{Kind: AttentionAutoPaused, Name: "组合账户自动暂停", Severity: report.AttentionCritical},
-	{Kind: AttentionTargetBlocked, Name: "交易目标持续阻塞", Severity: report.AttentionCritical},
+	{Kind: AttentionTargetBlocked, Name: "交易目标持续阻塞", Severity: report.AttentionWarning},
 	{Kind: AttentionAccountNotReady, Name: "执行账户持续未就绪", Severity: report.AttentionCritical},
-	{Kind: AttentionTargetExpired, Name: "交易目标连续过期", Severity: report.AttentionCritical},
-	{Kind: AttentionTargetReversal, Name: "同一目标内反向下单", Severity: report.AttentionCritical},
-	{Kind: AttentionRateLimited, Name: "交易所接口限流", Severity: report.AttentionCritical},
-	{Kind: AttentionTurnoverHigh, Name: "组合账户成交额异常偏高", Severity: report.AttentionCritical},
+	{Kind: AttentionTargetExpired, Name: "交易目标连续过期", Severity: report.AttentionWarning},
+	{Kind: AttentionTargetReversal, Name: "同一目标内反向下单", Severity: report.AttentionWarning},
+	{Kind: AttentionRateLimited, Name: "交易所接口限流", Severity: report.AttentionWarning},
+	{Kind: AttentionTurnoverHigh, Name: "组合账户成交额异常偏高", Severity: report.AttentionWarning},
 	{Kind: AttentionUnknownResults, Name: "下单结果未知偏多", Severity: report.AttentionCritical},
 	{Kind: AttentionInspectionBlocked, Name: "交易账户密钥检测发现阻断项", Severity: report.AttentionCritical},
-	{Kind: AttentionInspectionFailing, Name: "交易账户密钥检测连续失败", Severity: report.AttentionCritical},
-	{Kind: AttentionTransferShortfall, Name: "合约钱包可划转资金不足，现货买入被缩小", Severity: report.AttentionCritical},
+	{Kind: AttentionInspectionFailing, Name: "交易账户密钥检测连续失败", Severity: report.AttentionWarning},
+	{Kind: AttentionTransferShortfall, Name: "合约钱包可划转资金不足，现货买入被缩小", Severity: report.AttentionWarning},
 	{Kind: AttentionTransferFailing, Name: "钱包划转或归集出问题", Severity: report.AttentionCritical},
 	{Kind: AttentionMarginRatioLow, Name: "合约保证金率过低", Severity: report.AttentionCritical},
-	{Kind: AttentionValuationDegraded, Name: "估值降级（有持仓取不到价）", Severity: report.AttentionCritical},
+	{Kind: AttentionValuationDegraded, Name: "估值降级（有持仓取不到价）", Severity: report.AttentionWarning},
 	{Kind: AttentionFlattenOrdersUnsettled, Name: "清仓结束时有子单没收拾掉，需人工核对", Severity: report.AttentionCritical},
 	{Kind: AttentionReleaseOrdersStuck, Name: "过期目标的挂单持续撤不下来", Severity: report.AttentionCritical},
 	{Kind: AttentionOrdersInstrumentGone, Name: "标的已下架的订单需人工核对成交", Severity: report.AttentionCritical},
@@ -94,7 +94,7 @@ var attentionKinds = []report.AttentionKind{
 	{Kind: AttentionClockSkew, Name: "本机时钟与交易所相差过大，请检查 NTP", Severity: report.AttentionCritical},
 	{Kind: AttentionIsolatedPosition, Name: "交易所账户里有逐仓持仓，moox 只支持全仓单向", Severity: report.AttentionCritical},
 	{Kind: AttentionBalanceSyncFailing, Name: "账户余额同步异常", Severity: report.AttentionCritical},
-	{Kind: AttentionDelistDetected, Name: "发现标的即将下架", Severity: report.AttentionCritical},
+	{Kind: AttentionDelistDetected, Name: "发现标的即将下架", Severity: report.AttentionWarning},
 	{Kind: AttentionDelistFailed, Name: "下架处理需人工处理", Severity: report.AttentionCritical},
 	{Kind: AttentionRebalanceFailed, Name: "调仓运行失败", Severity: report.AttentionCritical},
 	{Kind: AttentionRiskLimitBreached, Name: "组合触发风控上限", Severity: report.AttentionCritical},

@@ -107,7 +107,7 @@ type PositionReader interface {
 	ListPositions(ctx context.Context, spaceID, tradingAccountID string, symbol exchange.SymbolKey) ([]store.PositionRecord, error)
 }
 
-// Readings 返回监控范围内、快照新鲜且就绪的账户的读数；快照太久没更新的账户单独返回（这一轮不判断）。
+// Readings 返回监控范围内、快照新鲜且就绪的账户的数值；快照太久没更新的账户单独返回（这一轮不判断）。
 func Readings(ctx context.Context, reader PositionReader, accounts []store.TradingAccountRecord, now time.Time, maxAge time.Duration) ([]Reading, []store.TradingAccountRecord, error) {
 	var readings []Reading
 	var stale []store.TradingAccountRecord
@@ -133,7 +133,7 @@ func Readings(ctx context.Context, reader PositionReader, accounts []store.Tradi
 	return readings, stale, nil
 }
 
-// Readings 取这一轮判断用的读数，顺带告警不受监控和快照过期的账户。
+// Readings 取这一轮判断用的数值，顺带告警不受监控和快照过期的账户。
 func (s *Service) Readings(ctx context.Context, accounts []store.TradingAccountRecord) ([]Reading, error) {
 	for _, account := range accounts {
 		if note := UnsupportedNote(account); note != "" {
@@ -149,7 +149,7 @@ func (s *Service) Readings(ctx context.Context, accounts []store.TradingAccountR
 	}
 	for _, reading := range readings {
 		if reading.Rule.Unified() {
-			log.Debugf("交易关注项：统一账户 %s 的保证金率读数 %.4f（交易所 uniMMR：%t，自己算 %.4f）", reading.AccountName, reading.Value.Float64(), reading.FromUniMMR, reading.Computed.Float64())
+			log.Debugf("交易关注项：统一账户 %s 的保证金率 %.4f（交易所 uniMMR：%t，自己算 %.4f）", reading.AccountName, reading.Value.Float64(), reading.FromUniMMR, reading.Computed.Float64())
 		}
 	}
 	return readings, nil

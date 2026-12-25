@@ -563,7 +563,7 @@ func groupRowWrites(writes []viewindex.RowWrite) []rowWriteGroup {
 	return groups
 }
 
-func rowArgs(columns map[string]pb.FieldValueType, names []string, write viewindex.RowWrite, mode viewindex.WriteMode) ([]any, error) {
+func rowArgs(columns map[string]pb.FieldValueType, names []string, write viewindex.RowWrite) ([]any, error) {
 	key := write.Key.Key.GetTimeSeries()
 	if key == nil {
 		return nil, errors.New("duckdb only accepts time-series row keys")
@@ -584,7 +584,7 @@ func rowArgs(columns map[string]pb.FieldValueType, names []string, write viewind
 		if err != nil {
 			return nil, fmt.Errorf("column %q: %w", field.GetFieldId(), err)
 		}
-		value, err = normalizeColumnValue(value, columns[field.GetFieldId()], mode)
+		value, err = checkedColumnValue(value, columns[field.GetFieldId()])
 		if err != nil {
 			return nil, fmt.Errorf("column %q: %w", field.GetFieldId(), err)
 		}
@@ -598,7 +598,8 @@ func rowArgs(columns map[string]pb.FieldValueType, names []string, write viewind
 	return args, nil
 }
 
-func normalizeColumnValue(value any, valueType pb.FieldValueType, mode viewindex.WriteMode) (any, error) {
+// checkedColumnValue 确认 JSON 列的值合法；写入时已经校验过，这里不合法说明数据坏了，不能静默置空。
+func checkedColumnValue(value any, valueType pb.FieldValueType) (any, error) {
 	if value == nil || valueType != pb.FieldValueType_FIELD_VALUE_TYPE_JSON {
 		return value, nil
 	}
@@ -614,12 +615,7 @@ func normalizeColumnValue(value any, valueType pb.FieldValueType, mode viewindex
 	if json.Valid(raw) {
 		return value, nil
 	}
-	if mode == viewindex.Backfill {
-		// Historical rows may contain malformed JSON from older writers. Keep
-		// the time-series row during a rebuild, but do not copy the bad field.
-		return nil, nil
-	}
-	return nil, errors.New("invalid JSON value")
+	return nil, errors.New("值不是合法的 JSON")
 }
 
 func (m *IndexManager) Query(ctx context.Context, id string, spec viewindex.QuerySpec) ([]*pb.Row, int64, error) {

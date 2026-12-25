@@ -13,7 +13,7 @@ type storageGateway struct{ gateway gatewayclient.Invoker }
 
 func (s storageGateway) invoke(ctx context.Context, service, method string, request, response any, options []client.Option) error {
 	if s.gateway == nil || len(options) != 0 {
-		return errors.New("Storage gateway requires a client and forbids SDK option overrides")
+		return errors.New("调用 Storage 需要网关客户端，且不能改 SDK 选项")
 	}
 	return s.gateway.Invoke(ctx, service, method, request, response)
 }
@@ -21,11 +21,5 @@ func (s storageGateway) invoke(ctx context.Context, service, method string, requ
 func (s storageGateway) ReadTimeSeriesRows(ctx context.Context, request *pb.ReadTimeSeriesRowsReq, options ...client.Option) (*pb.ReadTimeSeriesRowsRsp, error) {
 	response := &pb.ReadTimeSeriesRowsRsp{}
 	err := s.invoke(ctx, "trpc.moox.storage.PrimaryStore", "ReadTimeSeriesRows", request, response, options)
-	return response, err
-}
-
-func (s storageGateway) QueryTimeSeriesRows(ctx context.Context, request *pb.QueryTimeSeriesRowsReq, options ...client.Option) (*pb.QueryTimeSeriesRowsRsp, error) {
-	response := &pb.QueryTimeSeriesRowsRsp{}
-	err := s.invoke(ctx, "trpc.moox.storage.DataView", "QueryTimeSeriesRows", request, response, options)
 	return response, err
 }

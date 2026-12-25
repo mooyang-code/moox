@@ -519,7 +519,7 @@ func runSubmitPhase(
 	return nil
 }
 
-// exerciseSwapFill 在永续市场执行一笔最小规模市价买单并立即平仓，验证单条私有流上的成交回报、持仓同步与保证金率读数。
+// exerciseSwapFill 在永续市场执行一笔最小规模市价买单并立即平仓，验证单条私有流上的成交回报、持仓同步与保证金率。
 func exerciseSwapFill(ctx context.Context, harness *liveHarness, options smokeOptions) (err error) {
 	symbol := options.symbolFor(exchange.MarketTypeSwap)
 	instrumentRecord, err := harness.store.GetInstrumentInEnvironment(

@@ -342,7 +342,7 @@ func TestBootstrapRefusesNewMasterKeyWhenSealedDataExists(t *testing.T) {
 				return secrets, credentials, tokens, values[0]
 			}
 			secrets, credentials, tokens, storageCredential := sealedRows()
-			require.Zero(t, secrets, "用户秘钥表是空的，拒绝只能来自另外两类加密数据")
+			require.Zero(t, secrets, "用户密钥表是空的，拒绝只能来自另外两类加密数据")
 			require.Equal(t, tc.ssh, credentials > 0)
 			require.Equal(t, tc.tokens, tokens > 0)
 

@@ -361,6 +361,9 @@ type Instrument struct {
 	MinSellPriceRatio shared.Decimal
 	Status            string
 	ExchangeUpdatedAt time.Time
+	// Malformed 为真表示交易所返回的这一条内容不全（价位、步长、名称缺失或无效），只有代码可用：标的表沿用库里的旧记录，
+	// 不更新、也不当成已下架。
+	Malformed bool
 }
 
 // MinNotionalAt 返回在某个价格下的最小下单名义金额：交易所给了最小名义金额（币安）就用它；

@@ -7,7 +7,7 @@
     :loading="loading"
     :data="rows"
     :pagination="pagination"
-    :scroll="{ x: 1100, y: 'calc(100vh - 320px)' }"
+    :scroll="{ x: 1098, y: 'calc(100vh - 320px)' }"
     :row-selection="{ type: 'checkbox', showCheckedAll: true }"
     :selected-keys="selectedKeys"
     @select="$emit('select', $event.map(String))"
@@ -17,7 +17,7 @@
     @page-size-change="$emit('pageSizeChange', $event)"
   >
     <template #columns>
-      <a-table-column title="因子" data-index="factor_id" :width="220" :sortable="{ sortDirections: ['ascend', 'descend'] }">
+      <a-table-column title="因子" data-index="factor_id" :width="180" :sortable="{ sortDirections: ['ascend', 'descend'] }">
         <template #cell="{ record }">
           <div class="factor-name">
             <strong>{{ record.factor.name || record.factor_id }}</strong>
@@ -25,22 +25,22 @@
           </div>
         </template>
       </a-table-column>
-      <a-table-column title="类型" :width="100">
+      <a-table-column title="类型" :width="84">
         <template #cell="{ record }">{{ factorTypeLabel(record.factor.factor_type) }}</template>
       </a-table-column>
-      <a-table-column title="分类" :width="110">
+      <a-table-column title="分类" :width="100">
         <template #cell="{ record }">{{ record.category }}</template>
       </a-table-column>
-      <a-table-column title="可调参数" :width="140" :ellipsis="true" :tooltip="true">
+      <a-table-column title="可调参数" :width="110" :ellipsis="true" :tooltip="true">
         <template #cell="{ record }">{{ record.paramNames }}</template>
       </a-table-column>
-      <a-table-column title="输出列" :width="170" :ellipsis="true" :tooltip="true">
+      <a-table-column title="输出列" :width="120" :ellipsis="true" :tooltip="true">
         <template #cell="{ record }">{{ record.factor.outputs.join(", ") || "-" }}</template>
       </a-table-column>
-      <a-table-column title="最大回看周期" :width="110" align="right">
+      <a-table-column title="最大回看周期" :width="104" align="right">
         <template #cell="{ record }">{{ record.factor.lookback_periods }}</template>
       </a-table-column>
-      <a-table-column title="使用情况" :width="240">
+      <a-table-column title="使用情况" :width="160">
         <template #cell="{ record }">
           <span v-if="!record.chips.length" class="usage-empty">未被使用</span>
           <div v-else class="usage-chips">
@@ -68,10 +68,15 @@
           </div>
         </template>
       </a-table-column>
-      <a-table-column title="更新时间" data-index="updated_at" :width="170" :sortable="updatedSortable">
-        <template #cell="{ record }">{{ formatInstant(record.updated_at, displayZone) }}</template>
+      <a-table-column
+        :title="zoneTitle('更新时间', displayZone)"
+        data-index="updated_at"
+        :width="160"
+        :sortable="updatedSortable"
+      >
+        <template #cell="{ record }">{{ cellTime(record.updated_at, displayZone) }}</template>
       </a-table-column>
-      <a-table-column title="操作" :width="90" align="center" fixed="right">
+      <a-table-column title="操作" :width="80" align="center" fixed="right">
         <template #cell="{ record }">
           <div class="row-actions">
             <a-tooltip :content="record.edit.disabled ? record.edit.reason : '编辑定义'">
@@ -105,7 +110,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatInstant, toInstantMs } from "@/utils/time-zone";
+import { cellTime, toInstantMs, zoneTitle } from "@/utils/time-zone";
 import { factorTypeLabel } from "@/views/factor/shared/status";
 import type { DefinitionRow } from "./definitions-model";
 import { useDisplayZone } from "@/hooks/useDisplayZone";

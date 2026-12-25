@@ -21,7 +21,7 @@ func (c ObjectStoreCredential) Env() []byte {
 }
 
 // ObjectStoreSecret 从 Admin 读出归档对象存储的密钥（管理台“系统设置 › 密钥管理”里那条）：要求提供方是 s3（不区分大小写）、
-// 状态 active、标识与秘钥值非空且不含空白；不校验分类。错误信息不含密钥的任何值。
+// 状态 active、标识与密钥值非空且不含空白；不校验分类。错误信息不含密钥的任何值。
 func (c *Client) ObjectStoreSecret(ctx context.Context, secretID string) (ObjectStoreCredential, error) {
 	if strings.TrimSpace(secretID) == "" {
 		return ObjectStoreCredential{}, errors.New("archive_object_store.secret_id 为空")
@@ -48,7 +48,7 @@ func objectStoreCredential(secretID string, secret *pb.SecretMaterial) (ObjectSt
 	}
 	keyID, value := secret.GetKeyId(), secret.GetSecretValue()
 	if keyID == "" || value == "" || strings.ContainsAny(keyID, " \t\r\n\"'") || strings.ContainsAny(value, " \t\r\n\"'") {
-		return ObjectStoreCredential{}, fmt.Errorf("密钥 %s 的标识或秘钥值为空或含空白、引号", secretID)
+		return ObjectStoreCredential{}, fmt.Errorf("密钥 %s 的标识或密钥值为空或含空白、引号", secretID)
 	}
 	return ObjectStoreCredential{AccessKeyID: keyID, SecretAccessKey: value}, nil
 }

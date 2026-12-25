@@ -85,7 +85,7 @@ func createCoreServices(ctx context.Context, dbManager *database.Manager, cfg *C
 	sshService := ssh.NewService(ctx, sshdao.NewHostDAO(db, encryptionKey))
 	sysDeployService.SetSessionCloser(sshService)
 
-	log.Info("[Bootstrap] 正在创建秘钥管理服务...")
+	log.Info("[Bootstrap] 正在创建密钥管理服务...")
 	secretDAO := secretdao.NewSecretDAO(db, encryptionKey)
 
 	log.Info("[Bootstrap] 核心服务创建完成")

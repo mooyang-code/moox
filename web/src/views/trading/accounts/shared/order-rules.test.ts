@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { instrumentRuleHint, orderRuleError } from "./order-rules";
+import { instrumentRuleHint, orderRuleError, floorToStep } from "./order-rules";
 
 const instrument = {
   instrument_id: "BTC-USDT-SWAP",
@@ -30,5 +30,15 @@ describe("下单规则", () => {
 
   it("显示规则提示", () => {
     expect(instrumentRuleHint(instrument)).toContain("最小金额 5");
+  });
+});
+
+describe("按金额换算数量", () => {
+  it("按步长向下取整，结果是精确的小数字符串", () => {
+    expect(floorToStep(0.3 / 1, "0.1")).toBe("0.3");
+    expect(floorToStep(0.0166, "0.001")).toBe("0.016");
+    expect(floorToStep(1234, "100")).toBe("1200");
+    expect(floorToStep(0.0004, "0.001")).toBe("0");
+    expect(floorToStep(Number.NaN, "0.001")).toBe("0");
   });
 });

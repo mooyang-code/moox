@@ -252,7 +252,7 @@ func (s *Service) QueryPositionPnlLeaders(
 					MarketType: market,
 					Symbol:     symbol,
 					Interval:   "1h",
-					StartTime:  maxInt64(0, nowMS-2*klineHourMS),
+					StartTime:  max(0, nowMS-2*klineHourMS),
 					EndTime:    nowMS,
 					Limit:      4,
 				})
@@ -409,11 +409,4 @@ func priceAtTimestamp(klines []exchange.Kline, targetMS int64) (shared.Decimal, 
 		return zero, false
 	}
 	return price, true
-}
-
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }

@@ -222,19 +222,6 @@ type IdentityKey struct {
 	PublicKey string `json:"public_key"`
 }
 
-// ListIdentityKeys 经 SSH 在控制机上列出登记着的身份公钥（公开信息）。
-func ListIdentityKeys(ctx context.Context, control setupssh.Client, cfg *topology.Config) ([]IdentityKey, error) {
-	paths := controlAdminPaths(Layout{Root: cfg.Paths.DeployRoot})
-	var listing struct {
-		Status     string        `json:"status"`
-		Identities []IdentityKey `json:"identities"`
-	}
-	if err := runAdmin(ctx, control, "列出身份公钥", []string{paths.binary, "keys", "list", "--db-path", paths.database}, nil, &listing); err != nil || listing.Status != "ok" {
-		return nil, errors.Join(err, errors.New("control_admin_failed: 控制机上没有列出身份公钥"))
-	}
-	return listing.Identities, nil
-}
-
 // RegisterIdentity 经 SSH 在控制机上登记（或替换）一个不属于主机的身份的公钥（如 moox-cli）。
 // 信任根是这台电脑到控制机的 SSH：能 SSH 上控制机就能登记。各网关在下一次取快照时（几秒内）认新公钥，旧私钥随即作废。
 func RegisterIdentity(ctx context.Context, control setupssh.Client, cfg *topology.Config, identity, publicKey string) error {

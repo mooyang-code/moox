@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@arco-design/web-vue", () => ({ Message: { success: vi.fn(), error: vi.fn() }, Modal: { warning: api.warning } }));
 vi.mock("@/api/trade", () => ({
+  AccountEnvironment: { UNSPECIFIED: 0, TESTNET: 1, PRODUCTION: 2, PAPER: 3 },
   listAllLogicalAccounts: () =>
     api.listLogicalAccounts({ page: 1, size: 200 }).then((rsp: { logical_accounts?: unknown[] }) => rsp?.logical_accounts || [])
 }));
@@ -194,7 +195,7 @@ describe("strategy running page", () => {
     api.loadInstances.mockClear();
     const vm = wrapper.vm as unknown as { toggle: (instance: unknown) => void; togglingId: string };
     vm.toggle({ instance_id: "i5", enabled: true, session_id: "s" });
-    expect(api.confirmToggle).toHaveBeenCalledWith("i5", false, expect.any(Object));
+    expect(api.confirmToggle).toHaveBeenCalledWith("i5", false, expect.any(Object), false);
     const hooks = api.confirmToggle.mock.calls[0][2];
     hooks.onStart();
     expect(vm.togglingId).toBe("i5");
@@ -214,7 +215,7 @@ describe("strategy running page", () => {
     const vm = wrapper.vm as unknown as { toggle: (instance: unknown) => void };
     const instance = { instance_id: "i6", enabled: false, session_id: "", logical_account_id: "la-1", factor_tasks: {} };
     vm.toggle(instance);
-    expect(api.enableOpen).toHaveBeenCalledWith(instance, expect.any(Object));
+    expect(api.enableOpen).toHaveBeenCalledWith(expect.objectContaining(instance), expect.any(Object));
     expect(api.confirmToggle).not.toHaveBeenCalled();
     // 停用、仅计算的实例仍走通用确认
     vm.toggle({ ...instance, enabled: true });
@@ -228,7 +229,7 @@ describe("strategy running page", () => {
     expect(api.clearInstances).toHaveBeenCalledTimes(1);
   });
 
-  it("drops stale logicalNames responses after unmount", async () => {
+  it("drops stale logical account responses after unmount", async () => {
     let resolveCrypto!: (value: unknown) => void;
     api.listLogicalAccounts.mockImplementationOnce(
       () =>
@@ -238,13 +239,13 @@ describe("strategy running page", () => {
     );
 
     const { wrapper } = await setup({});
-    const vm = wrapper.vm as unknown as { logicalNames: Record<string, string> };
+    const vm = wrapper.vm as unknown as { logicals: Record<string, unknown> };
     expect(api.listLogicalAccounts).toHaveBeenCalledTimes(1);
-    expect(vm.logicalNames).toEqual({});
+    expect(vm.logicals).toEqual({});
 
     wrapper.unmount();
     resolveCrypto({ logical_accounts: [{ logical_account_id: "la-crypto", name: "币圈组合" }] });
     await flushPromises();
-    expect(vm.logicalNames).toEqual({});
+    expect(vm.logicals).toEqual({});
   });
 });

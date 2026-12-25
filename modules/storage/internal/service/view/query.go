@@ -20,6 +20,7 @@ const maxTimeSeriesQueryRows = 20000
 
 // QueryTimeSeriesRows pushes the complete predicate, ordering, and pagination
 // into the DuckDB engine. The service only owns routing and response shaping.
+// 读取期间换了活动索引或有写入时返回 CONFLICT，调用方立即重读即可；VIEW_NOT_READY 只表示还没有可用的索引。
 func (s *Service) QueryTimeSeriesRows(ctx context.Context, req *pb.QueryTimeSeriesRowsReq) (*pb.QueryTimeSeriesRowsRsp, error) {
 	if req == nil || strings.TrimSpace(req.GetSpaceId()) == "" || strings.TrimSpace(req.GetDatasetId()) == "" {
 		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("space_id and dataset_id are required"))}, nil
@@ -35,14 +36,14 @@ func (s *Service) QueryTimeSeriesRows(ctx context.Context, req *pb.QueryTimeSeri
 	resolvedAt := time.Now()
 	pin := req.GetPin()
 	if expected := strings.TrimSpace(pin.GetIndexId()); expected != "" && expected != indexID {
-		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_VIEW_NOT_READY, fmt.Errorf("active View index changed: expected=%s actual=%s", expected, indexID))}, nil
+		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_CONFLICT, fmt.Errorf("View 换了活动索引：请求固定的是 %s，现在是 %s", expected, indexID))}, nil
 	}
 	startRevision := readIndexRevision(runtime, indexID)
 	if startRevision&1 != 0 {
-		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_VIEW_NOT_READY, fmt.Errorf("active View index write in progress: revision=%d", startRevision))}, nil
+		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_CONFLICT, fmt.Errorf("View 正有一批写入在进行（修订号 %d）", startRevision))}, nil
 	}
 	if expected := pin.GetRevision(); expected != 0 && expected != startRevision {
-		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_VIEW_NOT_READY, fmt.Errorf("active View index revision changed: expected=%d actual=%d", expected, startRevision))}, nil
+		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_CONFLICT, fmt.Errorf("View 有新的写入：请求固定的修订号是 %d，现在是 %d", expected, startRevision))}, nil
 	}
 	selectors, err := timeSeriesSelectors(req.GetSelectors())
 	if err != nil {
@@ -75,7 +76,7 @@ func (s *Service) QueryTimeSeriesRows(ctx context.Context, req *pb.QueryTimeSeri
 			engineStarted.Sub(resolvedAt).Round(time.Millisecond), engineDone.Sub(engineStarted).Round(time.Millisecond))
 	}
 	if currentRevision != startRevision {
-		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_VIEW_NOT_READY, fmt.Errorf("active View index was updated during query: start=%d current=%d", startRevision, currentRevision))}, nil
+		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_CONFLICT, fmt.Errorf("查询期间 View 有新的写入：开始时修订号 %d，结束时 %d", startRevision, currentRevision))}, nil
 	}
 	out := make([]*pb.Row, 0, len(rows))
 	hidden := runtimeHiddenColumns(runtime)

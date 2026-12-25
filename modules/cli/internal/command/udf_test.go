@@ -257,11 +257,11 @@ func TestUdfPublishRequiresACleanWorkspaceAtTheBuiltCommit(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "README"), []byte("x"), 0o644))
 	commit := gitInit(t, dir)
-	pkg := udfTestPackage(t, dir, commit)
+	udfTestPackage(t, dir, commit)
 	// dist 是未跟踪文件：先忽略它，才算“工作区干净”。
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("dist/\n"), 0o644))
 	commit = gitCommit(t, dir)
-	pkg = udfTestPackage(t, dir, commit)
+	pkg := udfTestPackage(t, dir, commit)
 
 	g := &udfFakeGateway{rsp: &factorpb.PublishUdfRsp{RetInfo: udfOK(), Name: "ts_mean_udf", Hash: testHash, Created: true}}
 	useUdfGateway(t, g)
