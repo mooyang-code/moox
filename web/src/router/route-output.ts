@@ -23,6 +23,9 @@ export const currentlyRoute = (current: any) => {
     store.setTabs(deepCloneRoute({ ...home, query: {}, params: {} }));
   }
 
+  // 只带组合编号的通用地址还不知道属于哪个环境：读到组合后会换到所属环境的地址，那时再定标签和高亮
+  if (entry.name === "trading-account-detail") return;
+
   if (entry.meta.hide) {
     const menu = routes.find(item => item.name === entry.meta.activeMenu);
     if (!menu) return;

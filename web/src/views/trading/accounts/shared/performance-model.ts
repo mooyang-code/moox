@@ -76,6 +76,12 @@ export function fmtUnsignedPercent(value: string | number | undefined | null, di
   return `${(n * 100).toFixed(digits)}%`;
 }
 
+/** 水下回撤图里的提示：和坐标轴一样带负号，四舍五入为 0 时不写“-0.00%”。 */
+function fmtUnderwater(value: number | undefined): string {
+  const text = fmtUnsignedPercent(value);
+  return text === "-0.00%" ? "0.00%" : text;
+}
+
 /**
  * 格式化回撤指标（后端 metrics.current_drawdown / max_drawdown 为非负比例，如 "0.15" 表示回撤 15%）：
  * 无论入参是正数还是负数，均按展示精度四舍五入后以非正百分比展示（四舍五入为 0 显示 "0.00%"，避免 "-0.00%"）。
@@ -310,7 +316,7 @@ export function buildPerfChartSpec(
       : undefined;
 
     const title = { value: (datum?: { time?: number }) => formatInstant(datum?.time, zone) };
-    const content = [{ key: "水下回撤", value: (datum?: { drawdown?: number }) => fmtDrawdown(datum?.drawdown) }];
+    const content = [{ key: "水下回撤", value: (datum?: { drawdown?: number }) => fmtUnderwater(datum?.drawdown) }];
     return {
       type: "area",
       animation: false,
@@ -548,7 +554,7 @@ export function buildComparisonChartSpec(
   const formatValue = (v?: number) => {
     if (v === undefined || !Number.isFinite(v)) return "—";
     if (view === "nav") return v.toFixed(4);
-    if (view === "drawdown") return fmtDrawdown(v);
+    if (view === "drawdown") return fmtUnderwater(v);
     return fmtPercent(v);
   };
 

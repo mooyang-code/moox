@@ -25,7 +25,7 @@
     <a-alert v-if="submissionError" type="warning" class="section">{{ submissionError }}</a-alert>
     <a-alert v-if="memberLoadError" type="error" class="section">
       读取这个执行账户的下单能力失败：{{ memberLoadError }}
-      <template #action><a-button size="mini" @click="loadMember">重试</a-button></template>
+      <template #action><a-button size="mini" @click="changeMember">重试</a-button></template>
     </a-alert>
     <a-form :model="manualForm" auto-label-width :disabled="!!pendingSubmission">
       <a-form-item v-if="memberOptions.length > 1" label="执行账户" required>
@@ -44,13 +44,17 @@
         <span
           >最新价 {{ quoteLoading && !quote ? "读取中" : fmtPrice(lastPrice)
           }}<span v-if="quote?.halted" class="tx-bad">（停牌）</span
-          ><span v-if="quoteError" class="tx-muted">（{{ quoteError }}）</span></span
+          ><span v-if="quoteError" class="tx-muted">（{{ quoteError }}）</span>
+          <a-link v-if="quote || quoteError" title="重新读取报价" @click="loadQuote">{{ quoteTime }}</a-link></span
         >
-        <span>当前持仓 {{ fmtQtyShort(heldQuantity) }} <a-link v-if="heldQuantity !== 0" @click="fillClose">平仓</a-link></span>
+        <span
+          >当前持仓 {{ fmtQtyShort(heldQuantity) }}<template v-if="sellableText">（可卖 {{ sellableText }}）</template>
+          <a-link v-if="heldQuantity !== 0" @click="fillClose">平仓</a-link></span
+        >
         <span>可用资金 {{ fmtMoney(availableFunds) }} {{ logical.settlement_asset }}</span>
       </div>
       <a-form-item label="方向" required>
-        <a-radio-group v-model="manualForm.side" type="button">
+        <a-radio-group v-model="manualForm.side" type="button" @change="closing = false">
           <a-radio :value="OrderSide.BUY">买入</a-radio><a-radio :value="OrderSide.SELL">卖出</a-radio>
         </a-radio-group>
       </a-form-item>
@@ -121,6 +125,7 @@ import type {
 } from "@/api/trade";
 import { createClientId } from "@/utils/client-id";
 import { createLatestRequestGuard } from "@/utils/latest-request";
+import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import EnvMark from "@/components/trade-confirm/env-mark.vue";
 import ZonedDatePicker from "@/components/zoned-date-picker/zoned-date-picker.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
@@ -202,6 +207,10 @@ const quoteError = ref("");
 const quoteRequests = createLatestRequestGuard();
 const byAmount = ref(false);
 const amount = ref("");
+/** 报价的时刻：弹窗开久了价格会旧，点它重新读。 */
+const quoteTime = computed(() =>
+  toInstantMs(quote.value?.source_time) === null ? "刷新" : formatInstant(quote.value?.source_time, displayZone.value, "clock")
+);
 const lastPrice = computed(() => Number(quote.value?.last || quote.value?.ask || quote.value?.bid) || 0);
 /** 换算用的价格：限价单用填的限价，市价单买按卖一、卖按买一，没有时用最新价；都没有为 0。 */
 const orderPrice = computed(() => {
@@ -215,11 +224,16 @@ const held = computed(() =>
   )
 );
 const heldQuantity = computed(() => Number(held.value?.signed_quantity) || 0);
+/** 现货、股票可卖的比持仓少时写出来：平仓只会填可卖的部分。 */
+const sellableText = computed(() => {
+  const sellable = held.value?.sellable;
+  return sellable && Number(sellable) < heldQuantity.value ? fmtQtyShort(Number(sellable)) : "";
+});
 const availableFunds = computed(() => props.accounts.get(memberId.value)?.snapshot?.available_funds);
 /** 数量下面一行：约多少钱、占组合权益多少；按金额填时再写换算出的数量。 */
 const amountHint = computed(() => {
   const quantity = Number(manualForm.quantity);
-  if (closing.value && !(quantity > 0)) return "现在没有可以卖出的数量（当天买入或已被挂单占用）";
+  if (closing.value && !(quantity > 0)) return "现在没有可以卖出的数量：当天买入、被挂单占用，或不足一个数量步长";
   if (!orderPrice.value || !(quantity > 0)) {
     const tooSmall = byAmount.value && Number(amount.value) > 0 && orderPrice.value > 0 && selectedInstrument.value;
     return tooSmall ? "金额不够一个数量步长" : "";
@@ -250,7 +264,8 @@ async function loadQuote() {
 watch([visible, memberId, () => manualForm.instrument_id], () => void loadQuote());
 
 function applyAmount() {
-  if (!byAmount.value) return;
+  // 结果不明的原请求已经定下数量，重开弹窗刷新报价时不能改
+  if (!byAmount.value || pendingSubmission.value) return;
   const value = Number(amount.value);
   const step = selectedInstrument.value?.quantity_step;
   manualForm.quantity = value > 0 && orderPrice.value && step ? floorToStep(value / orderPrice.value, step) : "";

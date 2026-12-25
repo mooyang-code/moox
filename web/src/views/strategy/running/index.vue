@@ -265,10 +265,12 @@ async function refresh(background = false) {
 }
 // 每 30 秒后台刷新实例列表（页面隐藏时暂停、不叠加）
 usePolling(
-  () => Promise.all([refresh(true), loadLogicals()]),
+  () => refresh(true),
   30_000,
   () => Boolean(spaceStore.selectedSpaceId)
 );
+// 组合列表带着各周期收益，后端每次都要把净值重算一遍，读得慢一些
+usePolling(loadLogicals, 5 * 60_000, () => Boolean(spaceStore.selectedSpaceId));
 /** 手动刷新顺带重读策略目录与组合账户名称：别处（如 CLI）新建的定义或改名的组合都能及时同步。 */
 function manualRefresh() {
   store.invalidateStrategyCatalog();

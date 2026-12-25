@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-// 列表里的净值走势小图：只有一条线和终点，不画坐标轴；结束值不低于起点画绿色，否则红色（与收益配色一致）。
+// 列表里的净值走势小图：只有一条线和终点，不画坐标轴；结束值不低于起点用涨的颜色，否则用跌的颜色（跟市场走）。
 import { computed } from "vue";
 
 const props = withDefaults(defineProps<{ values?: readonly (string | number)[]; width?: number; height?: number }>(), {

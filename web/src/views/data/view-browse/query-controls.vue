@@ -82,6 +82,7 @@
 
 <script setup lang="ts">
 import { FieldValueType } from "@/api/storage/types";
+import { isDailyBar } from "@/utils/bar-time";
 import { zoneSuffix } from "@/utils/time-zone";
 import type { ViewBrowseMode, ViewFilterFieldOption, ViewFilterOperator, ViewFilterState } from "./view-browse-utils";
 
@@ -95,6 +96,8 @@ const props = defineProps<{
   klineLoading?: boolean;
   previewRangeText?: string;
   zone: string;
+  /** 数据集的频率：日线的行键只填日期 */
+  frequency?: string;
   /** 没有检索项时的列标题（检索项都来自数据集列，通常用不到）。 */
   columnTitle: (name: string) => string;
 }>();
@@ -148,6 +151,7 @@ function filterFieldLabel(fieldName: string) {
 /** TIME 字段的输入框写清格式和时区，其余用原来的占位。 */
 function filterPlaceholder(fieldName: string, fallback: string) {
   const type = props.fieldOptions.find(item => item.value === fieldName)?.valueType;
+  if (type === FieldValueType.TIME && fieldName === "data_time" && isDailyBar(props.frequency)) return "YYYY-MM-DD";
   return type === FieldValueType.TIME ? `YYYY-MM-DD HH:mm:ss（${zoneSuffix(Date.now(), props.zone)}）` : fallback;
 }
 </script>

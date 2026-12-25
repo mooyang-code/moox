@@ -76,6 +76,8 @@ export interface BuildCoinRowsInput {
   lanes: readonly TargetLane[];
   /** 有没有策略目标；自主下单的组合没有目标，持仓都不算“不在目标内” */
   hasTarget: boolean;
+  /** 目标没有读到过：到没到位都写未知，不能当成没有目标 */
+  targetUnread?: boolean;
 }
 
 type LaneVerdict = "ok" | "off" | "unknown";
@@ -258,7 +260,7 @@ export function buildCoinRows(input: BuildCoinRowsInput): CoinRow[] {
     if (row.blockedReason) row.state = "blocked";
     else if (!hasAnyTarget && input.hasTarget) row.state = "extra";
     else if (row.offSpot || row.offSwap) row.state = "off";
-    else if (unknown) row.state = "unknown";
+    else if (unknown || input.targetUnread) row.state = "unknown";
     else row.state = "ok";
     result.push(row);
   }

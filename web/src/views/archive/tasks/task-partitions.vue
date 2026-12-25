@@ -43,8 +43,8 @@
         >
         <a-table-column title="数据时间" :width="210">
           <template #cell="{ record }">
-            <div>{{ formatInstant(record.min_data_time, zone) }}</div>
-            <div>～ {{ formatInstant(record.max_data_time, zone) }}</div>
+            <div>{{ formatBarKey(record.min_data_time, task.frequency, zone) }}</div>
+            <div>～ {{ formatBarKey(record.max_data_time, task.frequency, zone) }}</div>
           </template>
         </a-table-column>
         <a-table-column title="行数" :width="90"
@@ -124,6 +124,7 @@ import {
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
 import { formatBytes } from "@/utils/bytes";
 import { createLatestRequestGuard } from "@/utils/latest-request";
+import { formatBarKey } from "@/utils/bar-time";
 import { formatInstant } from "@/utils/time-zone";
 import { downloadBlockedReason, partitionStatusLabel, remoteStateLabel, toNum, type ArchiveQuery } from "../shared/archive-model";
 import PartitionPreview from "./partition-preview.vue";

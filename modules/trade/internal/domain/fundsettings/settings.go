@@ -115,7 +115,7 @@ func (d Document) validate(settlementAsset string) (Settings, error) {
 		return Settings{}, err
 	}
 	if settings.ReserveRatio.IsNegative() || settings.ReserveRatio.Cmp(shared.MustDecimal("1")) >= 0 {
-		return Settings{}, fmt.Errorf("资金预留比例必须在 0 到 1 之间（不含 1）")
+		return Settings{}, fmt.Errorf("资金预留比例必须小于 1（100%%），且不能为负")
 	}
 	if settings.BNBReserveAmount, err = parseOptional(d.BNBReserveAmount, "BNB 保留金额"); err != nil {
 		return Settings{}, err
@@ -162,7 +162,7 @@ func (d Document) validate(settlementAsset string) (Settings, error) {
 			}
 			ratio, err := shared.ParseDecimal(value)
 			if err != nil || ratio.Cmp(shared.Zero()) <= 0 || ratio.Cmp(shared.MustDecimal("1")) > 0 {
-				return Settings{}, fmt.Errorf("稳定币 %s 的目标比例必须是大于 0 且不超过 1 的数字", asset)
+				return Settings{}, fmt.Errorf("稳定币 %s 的目标比例必须是大于 0 且不超过 1（100%%）的数字", asset)
 			}
 			settings.StablecoinTargets[asset] = ratio
 			settings.StablecoinMargin = append(settings.StablecoinMargin, asset)
@@ -173,7 +173,7 @@ func (d Document) validate(settlementAsset string) (Settings, error) {
 			return Settings{}, fmt.Errorf("稳定币保证金必须包含结算币 %s", settlementAsset)
 		}
 		if sum.Cmp(shared.MustDecimal("1")) != 0 {
-			return Settings{}, fmt.Errorf("稳定币保证金的目标比例之和必须等于 1，现在是 %s", sum.String())
+			return Settings{}, fmt.Errorf("稳定币保证金的目标比例之和必须等于 1（100%%），现在是 %s（%s%%）", sum.String(), sum.Mul(shared.MustDecimal("100")).String())
 		}
 	}
 	if len(d.MarginCoins) > 0 {
@@ -243,7 +243,7 @@ func ParseLenient(raw string) (settings Settings, warning error, err error) {
 	if value := fields.ReserveRatio; len(value) > 0 {
 		ratio, err := decimalField(value, "资金预留比例")
 		if err == nil && (ratio.IsNegative() || ratio.Cmp(shared.MustDecimal("1")) >= 0) {
-			err = fmt.Errorf("资金预留比例必须在 0 到 1 之间（不含 1）")
+			err = fmt.Errorf("资金预留比例必须小于 1（100%%），且不能为负")
 		}
 		if err != nil {
 			warnings = append(warnings, err)

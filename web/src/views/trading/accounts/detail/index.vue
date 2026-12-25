@@ -492,7 +492,8 @@ const coinRows = computed(() =>
     converged: target.value?.status === "CONVERGED",
     // 各标的是否到位由后端给（执行器自己的判断），页面不再按阈值重算
     lanes: targetLanes.value,
-    hasTarget: Boolean(target.value)
+    hasTarget: Boolean(target.value),
+    targetUnread: targetFailed.value && !target.value
   })
 );
 const snapshotCount = computed(() => positionCount(snapshot.value));

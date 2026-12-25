@@ -836,6 +836,8 @@ function pick(replayId: string) {
 async function select(replayId: string, options: { observedCancel?: boolean; keepTablePage?: boolean; tablePage?: number } = {}) {
   selection = selectGuard.begin();
   const isCurrent = selection.isLatest;
+  // 换了回放（发起新的、前进后退）就回到单个回放的详情
+  if (selectedId.value !== replayId) compareVisible.value = false;
   const page = options.tablePage ?? (options.keepTablePage && selectedId.value === replayId ? tablePage.value : 1);
   // 自动选择、发起后选择等没有经过 pick 的入口也要让 URL 指向当前对象（已指向时不动）。
   writeQuery({ replayId, barPage: page });

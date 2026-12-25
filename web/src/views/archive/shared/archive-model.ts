@@ -16,6 +16,7 @@ import type {
 } from "@/api/archive";
 import { formatBytes } from "@/utils/bytes";
 import { DataKind, type Dataset } from "@/api/storage/types";
+import { formatBarKey } from "@/utils/bar-time";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { durationText } from "@/utils/duration";
 
@@ -255,11 +256,17 @@ export function dirNameOwner(tasks: ArchiveTask[], purpose: string, dirName: str
 
 // ---- 最新数据 ----
 
-/** 最新数据的单元格：缺失值（null）与空字符串分开显示，时间按空间时区。 */
-export function recentCellText(value: string | null, type: string, zone: string): string {
+/** 最新数据的单元格：缺失值（null）与空字符串分开显示，时间按空间时区；日线的行键只写日期。 */
+export function recentCellText(
+  value: string | null,
+  column: { name: string; type: string },
+  frequency: string | undefined,
+  zone: string
+): string {
   if (value === null) return "—";
   if (value === "") return '""';
-  return type === "time" ? formatInstant(value, zone) : value;
+  if (column.type !== "time") return value;
+  return column.name === "data_time" ? formatBarKey(value, frequency, zone) : formatInstant(value, zone);
 }
 
 // ---- 数据集 ----

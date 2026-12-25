@@ -21,6 +21,20 @@ const spot = (asset: string, signed_quantity: string, instrument_id = `${asset}-
 const lane = (instrument_id: string, state: TargetLaneState, reason = ""): TargetLane => ({ instrument_id, state, reason });
 
 describe("持仓与目标按币合并", () => {
+  it("目标没读到时到没到位写未知，不当成没有目标", () => {
+    const input = {
+      targets: [],
+      blocked: [],
+      lanes: [],
+      swapPositions: [swap("BTC-USDT-SWAP", "-0.4")],
+      spotHoldings: [],
+      converged: false,
+      hasTarget: false
+    };
+    expect(buildCoinRows({ ...input, targetUnread: true })[0].state).toBe("unknown");
+    expect(buildCoinRows(input)[0].state).toBe("ok");
+  });
+
   it("同一个币的现货和永续合成一行，偏差分市场各算各的", () => {
     const rows = buildCoinRows({
       targets: [

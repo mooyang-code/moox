@@ -114,10 +114,13 @@ describe("目录名", () => {
 
 describe("最新数据", () => {
   it("缺失值和空字符串分开显示，时间按空间时区", () => {
-    expect(recentCellText(null, "double", "UTC")).toBe("—");
-    expect(recentCellText("", "string", "UTC")).toBe('""');
-    expect(recentCellText("1.5", "double", "UTC")).toBe("1.5");
-    expect(recentCellText("2026-11-07T04:40:00Z", "time", "Asia/Shanghai")).toBe("2026-11-07 12:40:00 UTC+8");
+    expect(recentCellText(null, { name: "close", type: "double" }, "1m", "UTC")).toBe("—");
+    expect(recentCellText("", { name: "tag", type: "string" }, "1m", "UTC")).toBe('""');
+    expect(recentCellText("1.5", { name: "close", type: "double" }, "1m", "UTC")).toBe("1.5");
+    const time = { name: "data_time", type: "time" };
+    expect(recentCellText("2026-11-07T04:40:00Z", time, "1m", "Asia/Shanghai")).toBe("2026-11-07 12:40:00 UTC+8");
+    // 日线的行键只表示日期，不换算成当地时间
+    expect(recentCellText("2026-11-07T00:00:00Z", time, "1d", "America/New_York")).toBe("2026-11-07");
   });
 
   it("页签和标的进 URL", () => {

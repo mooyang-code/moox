@@ -51,9 +51,11 @@
         <a-table-column title="已归档范围" :width="260">
           <template #cell="{ record }">
             <template v-if="record.min_data_time">
-              <div :title="`${formatInstant(record.min_data_time, zone)} ～ ${formatInstant(record.max_data_time, zone)}`">
-                {{ formatInstant(record.min_data_time, zone, "minute") }} ～
-                {{ formatInstant(record.max_data_time, zone, "minute") }}
+              <div
+                :title="`${formatBarKey(record.min_data_time, record.frequency, zone)} ～ ${formatBarKey(record.max_data_time, record.frequency, zone)}`"
+              >
+                {{ formatBarKey(record.min_data_time, record.frequency, zone, "minute") }} ～
+                {{ formatBarKey(record.max_data_time, record.frequency, zone, "minute") }}
               </div>
               <div class="sub">
                 {{ record.partition_count || 0 }} 个分区 · 文件 {{ formatBytes(toNum(record.total_file_bytes))
@@ -126,6 +128,7 @@
 import type { ArchiveTask } from "@/api/archive";
 import { formatBytes } from "@/utils/bytes";
 import { formatBar } from "@/utils/frequency";
+import { formatBarKey } from "@/utils/bar-time";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { formatRetention } from "@/utils/retention";
 import {

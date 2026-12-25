@@ -198,15 +198,18 @@ const compareOps: Partial<Record<ViewFilterOperator, FilterCond["op"]>> = {
   lte: FilterOp.LTE
 };
 
-/** zone 是 TIME 类型筛选值的输入时区：墙钟按它解析成 UTC 时刻再提交。 */
-export function buildViewFilterExprs(filters: ViewFilterState[], zone = "UTC"): FilterSpec | undefined {
+/**
+ * zone 是 TIME 类型筛选值的输入时区：墙钟按它解析成 UTC 时刻再提交。
+ * barZone 是行键（data_time）的输入时区：日线的行键只表示日期，按 UTC 解析，和列表里显示的日期一致。
+ */
+export function buildViewFilterExprs(filters: ViewFilterState[], zone = "UTC", barZone = zone): FilterSpec | undefined {
   const out: FilterCond[] = [];
   for (const filter of filters) {
     const fieldName = filter.fieldName.trim();
     if (!fieldName) continue;
     const valueType = filter.valueType || FieldValueType.STRING;
     const push = (op: FilterCond["op"], raw: string) => {
-      const typed = typedFilterValue(raw, valueType, zone);
+      const typed = typedFilterValue(raw, valueType, fieldName === "data_time" ? barZone : zone);
       if (typed) out.push({ column: fieldName, op, values: [typed] });
     };
 

@@ -10,6 +10,8 @@ export interface EquityScope {
   asset: string;
   /** 权益合计；一个组合都还没同步出权益时为 null。 */
   equity: number | null;
+  /** 没算进合计的组合数：结算币不同，或还没同步出权益。 */
+  excluded: number;
   /** 被风控限制开仓的组合数。 */
   restricted: number;
 }
@@ -30,6 +32,7 @@ export function equityScope(logicals: LogicalAccount[]): EquityScope | null {
       env,
       asset,
       equity: values.length ? values.reduce((sum, value) => sum + Number(value), 0) : null,
+      excluded: combos.length - values.length,
       restricted: combos.filter(item => item.risk_restricted).length
     };
   }
@@ -49,7 +52,7 @@ export function equityCard(input: {
     label: "组合权益",
     icon: "icon-safe",
     target: environmentMenus[scope?.env ?? "paper"].path,
-    hint: "当前空间全部组合的权益合计；有实盘时只算实盘，没有实盘时算模拟盘"
+    hint: "当前空间全部组合的权益合计；有实盘时只算实盘，没有实盘时算模拟盘；结算币不同或还没同步出权益的组合不算"
   };
   if (!scope)
     return {
@@ -59,18 +62,20 @@ export function equityCard(input: {
       unit: "",
       note: input.error ? "读取失败" : input.loaded ? "还没有组合账户" : "读取中"
     };
+  const profit = input.error
+    ? input.performance
+      ? "读取失败，显示的是上一次的数"
+      : "近 1 天收益读取失败"
+    : day?.return_rate
+      ? `近 1 天 ${fmtSigned(day.net_pnl)}（${fmtPercent(Number(day.return_rate))}）`
+      : "近 1 天收益暂无";
+  const partial = scope.equity !== null && scope.excluded ? `，另有 ${scope.excluded} 个组合没算进来` : "";
   return {
     ...card,
     label: `组合权益 · ${environmentMenus[scope.env].title}`,
     tone: scope.restricted ? "bad" : "idle",
     value: fmtMoney(scope.equity),
     unit: scope.equity === null ? "" : ` ${scope.asset}`,
-    note: scope.restricted
-      ? `${scope.restricted} 个组合被风控限制开仓`
-      : input.error
-        ? "读取失败，显示的是上一次的数"
-        : day?.return_rate
-          ? `近 1 天 ${fmtSigned(day.net_pnl)}（${fmtPercent(Number(day.return_rate))}）`
-          : "近 1 天收益暂无"
+    note: scope.restricted ? `${scope.restricted} 个组合被风控限制开仓` : profit + partial
   };
 }

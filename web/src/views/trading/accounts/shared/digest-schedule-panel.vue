@@ -103,6 +103,7 @@ const props = defineProps<{
   // 提示文案里对范围的称呼，例如“本组合”“该标签”
   scopeLabel: string;
 }>();
+const emit = defineEmits<{ dirty: [value: boolean] }>();
 
 // ---- 资产日报计划 ----
 const DIGEST_TIMEZONES = ["Asia/Shanghai", "UTC", "Asia/Hong_Kong", "America/New_York", "Asia/Tokyo"] as const;
@@ -150,6 +151,8 @@ const digestDirty = computed(() => {
     Boolean(s.redact_amount) !== digestForm.redact_amount
   );
 });
+
+watch(digestDirty, value => emit("dirty", value));
 
 async function loadDigest() {
   const seq = ++digestSeq;

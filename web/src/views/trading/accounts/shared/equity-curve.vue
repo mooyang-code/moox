@@ -25,7 +25,7 @@
         <span v-if="markerCount > 0"><i class="dot dot--in" />资金流入</span>
         <span v-if="markerCount > 0"><i class="dot dot--out" />资金流出</span>
         <span v-if="markerCount > 0"><i class="dot dot--reset" />口径重置</span>
-        <span>下方红色区域是距历史高点的回撤，时间范围与上图一致</span>
+        <span>下方阴影是距历史高点的回撤，时间范围与上图一致</span>
       </div>
     </template>
     <div v-else-if="loading" class="chart state"><a-spin /></div>

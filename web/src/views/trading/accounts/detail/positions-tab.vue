@@ -27,7 +27,7 @@
       <div v-if="logical.control_mode === ControlMode.STRATEGY">
         <dt>未到位</dt>
         <dd :class="summary.off ? 'tx-warn' : ''">
-          {{ summary.off
+          {{ targetFailed && !target ? "—" : summary.off
           }}<small
             >个<template v-if="summary.offAmount">，还差 {{ fmtMoney(summary.offAmount) }}</template></small
           >
@@ -186,7 +186,7 @@
                     v-for="hint in closeHints(record)"
                     :key="hint.market"
                     :value="hint.market"
-                    :disabled="!memberFor(record, hint)"
+                    :disabled="!closeMemberFor(record, hint)"
                     >{{ marketLabel(hint.market) }}</a-doption
                   >
                 </template>
@@ -195,7 +195,8 @@
                 v-else-if="closeHints(record).length === 1"
                 size="mini"
                 type="text"
-                :disabled="!canOrder || !memberFor(record, closeHints(record)[0])"
+                :disabled="!canOrder || !closeMemberFor(record, closeHints(record)[0])"
+                :title="closeMemberFor(record, closeHints(record)[0]) ? undefined : '持仓所在的执行账户已停用'"
                 @click="closeRow(record, closeHints(record)[0].market)"
                 >平仓</a-button
               >
@@ -242,7 +243,7 @@ import {
 } from "./positions-model";
 import { logicalEquity } from "./detail-model";
 
-const { logical, accounts, target, coinRows, flattenRunning, openOrder } = inject(detailContextKey)!;
+const { logical, accounts, target, targetFailed, coinRows, flattenRunning, openOrder } = inject(detailContextKey)!;
 // 窄屏时右侧操作列不固定，不然会盖住数据列
 const { width: viewportWidth } = useWindowSize();
 const isNarrow = computed(() => viewportWidth.value < 768);
@@ -330,12 +331,19 @@ function targetSplitLines(row: CoinRow): string[] {
   const side = (cell: NonNullable<CoinRow["targetSpot"]>) => (cell.hold ? "保持" : directed(cell.quantity ?? 0));
   return [`${spotTitle.value} ${side(row.targetSpot)}`, `永续 ${side(row.targetSwap)}`];
 }
-/** 默认的执行账户：启用并开通了标的所在市场的成员里，这个市场持仓最大的；都没有持仓时取第一个。 */
-function memberFor(row: CoinRow, hint: OrderHint): string | undefined {
-  const candidates = (logical.value.members || [])
+/** 启用并开通了标的所在市场的成员。 */
+function candidatesFor(hint: OrderHint): string[] {
+  return (logical.value.members || [])
     .filter(member => member.enabled && accounts.value.get(member.trading_account_id)?.markets?.includes(hint.market))
     .map(member => member.trading_account_id);
-  return largestHolder(row, hint.market, candidates) ?? candidates[0];
+}
+/** 下单默认的执行账户：能用的成员里这个市场持仓最大的；都没有持仓时取第一个。 */
+function memberFor(row: CoinRow, hint: OrderHint): string | undefined {
+  return closeMemberFor(row, hint) ?? candidatesFor(hint)[0];
+}
+/** 平仓只能在有持仓的账户上做：持仓在停用的账户上时没有可用的，按钮置灰，换个账户下单会变成开仓。 */
+function closeMemberFor(row: CoinRow, hint: OrderHint): string | undefined {
+  return largestHolder(row, hint.market, candidatesFor(hint));
 }
 /** 行内下单：每个有目标或有持仓的市场一个入口，带上市场、方向和与目标的差额。 */
 function orderHints(row: CoinRow) {
@@ -347,7 +355,7 @@ function closeHints(row: CoinRow) {
 }
 function closeRow(row: CoinRow, market: string) {
   const hint = closeHints(row).find(item => item.market === market);
-  if (hint) openOrder(hint.instrumentId, memberFor(row, hint), { close: true });
+  if (hint) openOrder(hint.instrumentId, closeMemberFor(row, hint), { close: true });
 }
 const spaceStore = useSpaceStore();
 const cryptoMode = computed(() => isCryptoSpace(spaceStore.selectedSpaceId));

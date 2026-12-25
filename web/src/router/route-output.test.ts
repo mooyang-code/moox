@@ -18,6 +18,12 @@ describe("标签栏与高亮", () => {
     expect(store().currentRoute.name).toBe("strategy-tasks");
   });
 
+  it("只带组合编号的通用地址不猜环境：标签栏不多出实盘账户", () => {
+    currentlyRoute({ name: "strategy-tasks", path: "/strategy/tasks", params: {}, query: {}, meta: {} });
+    currentlyRoute({ name: "trading-account-detail", path: "/trading/accounts/a", params: {}, query: {}, meta: {} });
+    expect(names()).toEqual(["home", "strategy-tasks"]);
+  });
+
   it("从别的页面点进详情：高亮换到所属菜单，已有标签的筛选条件保留", () => {
     currentlyRoute({ name: "strategy-tasks", path: "/strategy/tasks", params: {}, query: { page: "2" }, meta: {} });
     currentlyRoute({ name: "home", path: "/home", params: {}, query: {}, meta: { affix: true } });

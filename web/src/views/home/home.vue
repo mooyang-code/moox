@@ -380,6 +380,7 @@ const equityPerformance = ref<GetPortfolioPerformanceRsp | null>(null);
 const equityLoaded = ref(false);
 const failedCount = computed(() => Object.values(liveErrors).filter(Boolean).length);
 const liveLoadGate = createLatestRequestGuard();
+const equityLoadGate = createLatestRequestGuard();
 // 各空间的历史补齐记录：单次轻量查询全部空间，读不到时不显示这一行，不影响首页其他内容。
 const seedsBySpace = ref<Record<string, HistorySeed[]>>({});
 const seedLines = computed(() =>
@@ -470,7 +471,13 @@ function stepStrategy(delta: number) {
   const total = strategies.value.length;
   if (total <= 1) return;
   strategyIndex.value = (strategyIndex.value + delta + total) % total;
-  void loadCurrentTarget().catch(error => (liveErrors.strategy = errorText(error)));
+  const instanceId = currentStrategy.value?.instanceId;
+  void loadCurrentTarget().then(
+    () => (liveErrors.strategy = ""),
+    error => {
+      if (currentStrategy.value?.instanceId === instanceId) liveErrors.strategy = errorText(error);
+    }
+  );
 }
 
 const quickLinks: { label: string; icon: string; target: HomeTarget }[] = [
@@ -607,13 +614,6 @@ async function loadLive() {
       .catch(error => {
         if (isCurrent()) liveErrors.strategy = errorText(error);
       }),
-    loadEquity(isCurrent)
-      .then(() => {
-        if (isCurrent()) liveErrors.equity = "";
-      })
-      .catch(error => {
-        if (isCurrent()) liveErrors.equity = errorText(error);
-      }),
     loadActivity(spaceId, isCurrent)
       .then(() => {
         if (!isCurrent()) return;
@@ -673,35 +673,55 @@ async function loadCurrentTarget() {
   targets.value = { ...targets.value, [current.instanceId]: snapshot };
 }
 
-async function loadEquity(isCurrent: () => boolean) {
-  const scope = equityScope(await listAllLogicalAccounts());
-  if (!isCurrent()) return;
-  equity.value = scope;
-  equityLoaded.value = true;
-  const performance = scope
-    ? await getPortfolioPerformance({ environment: toAccountEnvironment(scope.env), settlement_asset: scope.asset })
-    : null;
-  if (isCurrent()) equityPerformance.value = performance;
+/** 组合权益与近 1 天收益：后端每次都要把净值重算一遍，每 5 分钟读一次，不跟 30 秒的轮询。 */
+async function loadEquity() {
+  const token = equityLoadGate.begin();
+  try {
+    const scope = equityScope(await listAllLogicalAccounts());
+    if (!token.isLatest()) return;
+    equity.value = scope;
+    equityLoaded.value = true;
+    if (!scope) {
+      liveErrors.equity = "";
+      return;
+    }
+    // 权益已经是新的，只有收益没读到时清掉旧收益
+    const performance = await getPortfolioPerformance({
+      environment: toAccountEnvironment(scope.env),
+      settlement_asset: scope.asset
+    }).catch(error => {
+      if (token.isLatest()) equityPerformance.value = null;
+      throw error;
+    });
+    if (!token.isLatest()) return;
+    equityPerformance.value = performance;
+    liveErrors.equity = "";
+  } catch (error) {
+    if (token.isLatest()) liveErrors.equity = errorText(error);
+  }
 }
 
 async function manualRefresh() {
   refreshing.value = true;
   try {
-    await Promise.all([loadSpaceScoped(), loadLive()]);
+    await Promise.all([loadSpaceScoped(), loadLive(), loadEquity()]);
   } finally {
     refreshing.value = false;
   }
 }
 
 usePolling(loadLive, 30_000, () => Boolean(selectedSpaceId.value));
+usePolling(loadEquity, 5 * 60_000, () => Boolean(selectedSpaceId.value));
 onMounted(() => {
   if (!selectedSpaceId.value) return;
   void loadSpaceScoped();
   void loadLive();
+  void loadEquity();
 });
 onBeforeUnmount(() => {
   spaceLoadGate.invalidate();
   liveLoadGate.invalidate();
+  equityLoadGate.invalidate();
 });
 </script>
 

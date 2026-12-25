@@ -36,7 +36,7 @@ import { marketColors } from "@/utils/market-colors";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type VChart from "@visactor/vchart";
 import type { ReplayBar } from "@/api/strategy/types";
-import { formatInstant, msToWallClock, zoneSuffix } from "@/utils/time-zone";
+import { formatInstant, msToWallClock, toInstantMs, zoneSuffix } from "@/utils/time-zone";
 import { drawdownSeries, equityExposureSeries, equitySummary, returnDistribution } from "@/views/strategy/replay/model";
 
 export type ReplayChartTab = "equity" | "drawdown" | "returns";
@@ -177,7 +177,7 @@ function buildEquitySpec() {
         zero: false,
         nice: false,
         title: { visible: true, text: zoneTitle },
-        label: { formatMethod: (text: string | string[]) => axisTime(Number(text), equity) }
+        label: { formatMethod: (text: string | string[]) => axisTime(Number(text)) }
       },
       { orient: "left", type: "linear", seriesId: ["equity-series"], zero: false, title: { visible: true, text: "权益" } },
       {
@@ -214,13 +214,14 @@ function buildEquitySpec() {
 }
 
 /** 横轴刻度：回放跨年时写年份、不写时分（只有几天的除外，否则刻度都是同一天），否则写月-日 时:分。 */
-function axisTime(ms: number, points: { time: number }[]): string {
+function axisTime(ms: number): string {
   const text = msToWallClock(ms, props.zone, "minute");
-  const long = points[points.length - 1].time - points[0].time > 14 * 86_400_000;
+  // 运行中的回放会追加数据，区间按当前全部周期取
+  const first = toInstantMs(props.bars[0]?.bar_end_time) ?? ms;
+  const last = toInstantMs(props.bars.at(-1)?.bar_end_time) ?? ms;
+  const long = last - first > 14 * 86_400_000;
   const crossYear =
-    long &&
-    msToWallClock(points[0].time, props.zone, "date").slice(0, 4) !==
-      msToWallClock(points[points.length - 1].time, props.zone, "date").slice(0, 4);
+    long && msToWallClock(first, props.zone, "date").slice(0, 4) !== msToWallClock(last, props.zone, "date").slice(0, 4);
   return crossYear ? text.slice(0, 10) : text.slice(5);
 }
 
@@ -242,7 +243,7 @@ function buildDrawdownSpec() {
         zero: false,
         nice: false,
         title: { visible: true, text: `时间（${zoneSuffix(points[0].time, props.zone)}）` },
-        label: { formatMethod: (text: string | string[]) => axisTime(Number(text), points) }
+        label: { formatMethod: (text: string | string[]) => axisTime(Number(text)) }
       },
       {
         orient: "left",

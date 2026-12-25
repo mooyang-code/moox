@@ -114,7 +114,12 @@
 
       <SectionBlock id="settings-digest" title="资产日报">
         <template #sub>每天推送本组合的净值、收益与回撤摘要</template>
-        <DigestSchedulePanel scope-type="LOGICAL_ACCOUNT" :scope-id="logical.logical_account_id" scope-label="本组合" />
+        <DigestSchedulePanel
+          scope-type="LOGICAL_ACCOUNT"
+          :scope-id="logical.logical_account_id"
+          scope-label="本组合"
+          @dirty="value => (digestDirty = value)"
+        />
       </SectionBlock>
 
       <SectionBlock id="settings-combo" title="组合">
@@ -227,7 +232,8 @@ const orderForm = ref<InstanceType<typeof OrderSettingsForm>>();
 const fundForm = ref<InstanceType<typeof FundSettingsForm>>();
 const orderDirty = ref(false);
 const fundDirty = ref(false);
-useUnsavedGuard(() => orderDirty.value || fundDirty.value || nameDirty.value || tagsDirty.value, {
+const digestDirty = ref(false);
+useUnsavedGuard(() => orderDirty.value || fundDirty.value || nameDirty.value || tagsDirty.value || digestDirty.value, {
   leave: "成员与设置里有改动没保存，确认离开？"
 });
 const allLogicals = ref<LogicalAccount[]>([]);

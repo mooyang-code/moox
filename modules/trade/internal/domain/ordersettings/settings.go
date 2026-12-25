@@ -124,7 +124,7 @@ func (d Document) Validate() (Settings, error) {
 		return Settings{}, err
 	}
 	if settings.ThresholdRatio.IsNegative() || settings.ThresholdRatio.Cmp(shared.MustDecimal("1")) > 0 {
-		return Settings{}, fmt.Errorf("调仓阈值比例必须在 0 到 1 之间")
+		return Settings{}, fmt.Errorf("调仓阈值比例必须在 0 到 1（100%%）之间")
 	}
 	if settings.MinNotionalSpot, err = nonNegative(d.MinNotionalSpot, defaultMinNotionalSpot, "现货最小下单额"); err != nil {
 		return Settings{}, err
@@ -161,10 +161,10 @@ func (d Document) Validate() (Settings, error) {
 	}
 	half := shared.MustDecimal("0.5")
 	if settings.SlippageStep.Cmp(shared.Zero()) <= 0 || settings.SlippageStep.Cmp(half) >= 0 {
-		return Settings{}, fmt.Errorf("伪市价滑点必须大于 0 且小于 0.5")
+		return Settings{}, fmt.Errorf("伪市价滑点必须大于 0 且小于 0.5（50%%）")
 	}
 	if settings.SlippageMax.Cmp(settings.SlippageStep) < 0 || settings.SlippageMax.Cmp(half) >= 0 {
-		return Settings{}, fmt.Errorf("伪市价滑点上限必须不小于滑点且小于 0.5")
+		return Settings{}, fmt.Errorf("伪市价滑点上限必须不小于滑点且小于 0.5（50%%）")
 	}
 	switch {
 	case d.MaxAttempts == 0:
@@ -178,7 +178,7 @@ func (d Document) Validate() (Settings, error) {
 		return Settings{}, err
 	}
 	if settings.RestingRatio.Cmp(shared.MustDecimal("1")) > 0 {
-		return Settings{}, fmt.Errorf("挂单比例必须在 0 到 1 之间")
+		return Settings{}, fmt.Errorf("挂单比例必须在 0 到 1（100%%）之间")
 	}
 	if d.RestingTTLSeconds < 0 || d.RestingTTLSeconds > maxRestingTTLSeconds {
 		return Settings{}, fmt.Errorf("挂单寿命必须在 0 到 %d 秒之间（0 表示保留到下一份目标到达）", maxRestingTTLSeconds)

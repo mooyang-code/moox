@@ -376,6 +376,32 @@ describe("下单对话框", () => {
     expect(document.body.textContent).toContain("现在没有可以卖出的数量");
   });
 
+  it("按金额下单结果不明后重开弹窗，报价变了也不改原请求的数量", async () => {
+    mocks.listTradableInstruments.mockResolvedValue({
+      instruments: [{ instrument_id: "BTC-USDT-SPOT", quantity_step: "0.001", min_quantity: "0.001" }]
+    });
+    const vm = await openEntry("paper", "BTC-USDT-SPOT");
+    await flushPromises();
+    [...document.querySelectorAll<HTMLElement>(".arco-link")].find(item => item.textContent?.trim() === "按金额")!.click();
+    await flushPromises();
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="金额"], [aria-label="金额"] input')!;
+    input.value = "1000";
+    input.dispatchEvent(new Event("input"));
+    await flushPromises();
+    expect(vm.manualForm.quantity).toBe("0.016");
+    mocks.submitOrder.mockRejectedValueOnce(new Error("network timeout"));
+    expect(await vm.submitManual()).toBe(false);
+
+    vm.visible = false;
+    await flushPromises();
+    mocks.getInstrumentQuote.mockResolvedValue({ bid: "50000", ask: "50000", last: "50000", halted: false });
+    vm.openManual("account");
+    await flushPromises();
+    expect(vm.manualForm.quantity).toBe("0.016");
+    await vm.submitManual();
+    expect(mocks.submitOrder.mock.calls[1][0]).toEqual(mocks.submitOrder.mock.calls[0][0]);
+  });
+
   it("换标的后不留上一个标的的限价和数量", async () => {
     mocks.listTradableInstruments.mockResolvedValue({
       instruments: ["BTC-USDT-SPOT", "SOL-USDT-SPOT"].map(id => ({ instrument_id: id, quantity_step: "0.001" }))

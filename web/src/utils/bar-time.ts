@@ -12,10 +12,15 @@ export function barKeyZone(freq: string | undefined, zone: string): string {
 }
 
 /** K 线行键（data_time）的文字：一天及以上只写日期，其余按 zone 写时间。 */
-export function formatBarKey(value: string | number | null | undefined, freq: string | undefined, zone: string): string {
+export function formatBarKey(
+  value: string | number | null | undefined,
+  freq: string | undefined,
+  zone: string,
+  precision?: "minute"
+): string {
   const ms = toInstantMs(value);
   if (ms === null) return "—";
-  return isDailyBar(freq) ? msToWallClock(ms, "UTC", "date") : formatInstant(ms, zone);
+  return isDailyBar(freq) ? msToWallClock(ms, "UTC", "date") : formatInstant(ms, zone, precision);
 }
 
 /** 同 formatBarKey 的短写法：一天及以上写月-日，其余当天只写时分。 */
