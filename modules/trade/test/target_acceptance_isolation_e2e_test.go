@@ -131,10 +131,11 @@ func TestExpiredTargetWorkerRemainsReadyWithoutTrading(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- worker.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	require.Eventually(t, func() bool { return worker.Snapshot().Ready }, 2*time.Second, 10*time.Millisecond)
-	current, err := f.store.GetLogicalAccountTarget(ctx, testSpace, testLogicalAccount)
-	require.NoError(t, err)
-	require.Equal(t, targetapp.StatusExpired, current.Status)
+	// 就绪只表示扫描过，收敛在后台协程里跑，要等目标自己变成过期
+	require.Eventually(t, func() bool {
+		current, err := f.store.GetLogicalAccountTarget(ctx, testSpace, testLogicalAccount)
+		return err == nil && current.Status == targetapp.StatusExpired && worker.Snapshot().Ready
+	}, 2*time.Second, 10*time.Millisecond)
 	select {
 	case <-prices.entered:
 		t.Fatal("expired target requested a quote")
@@ -178,7 +179,8 @@ func TestTargetWorkerExchangeFailureRemainsAccountDiagnostic(t *testing.T) {
 				if kind == exchange.ErrorRejected {
 					// 明确拒单不算故障：不进错误列表，由拒单规则换成员或写入阻塞原因。
 					orders, _, listErr := f.store.ListOrders(ctx, testSpace, store.OrderQuery{LogicalAccountID: testLogicalAccount, Limit: 10})
-					return listErr == nil && len(orders) == 1 && snapshot.Ready && len(snapshot.TargetErrors) == 0
+					// 收敛在后台协程里跑，订单先以待提交落库：要等到交易所回绝之后
+					return listErr == nil && len(orders) == 1 && orders[0].State == "REJECTED" && snapshot.Ready && len(snapshot.TargetErrors) == 0
 				}
 				return snapshot.Ready && len(snapshot.TargetErrors) == 1
 			}, 2*time.Second, 10*time.Millisecond)
@@ -187,7 +189,6 @@ func TestTargetWorkerExchangeFailureRemainsAccountDiagnostic(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, orders, 1, "%+v", worker.Snapshot().TargetErrors)
 			if kind == exchange.ErrorRejected {
-				require.Equal(t, "REJECTED", orders[0].State)
 				require.Equal(t, "0", orders[0].RemainingReservedQuantity)
 			} else {
 				require.Equal(t, "SUBMIT_UNKNOWN", orders[0].State)
