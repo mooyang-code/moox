@@ -2,6 +2,7 @@ package target
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -331,15 +332,27 @@ func TestPairFindings(t *testing.T) {
 	}
 	require.Empty(t, find(held), "比例正好 2")
 	h.set(shortLeg, "-15")
-	require.Equal(t, []PairFinding{{PairID: "p"}}, find(held))
+	require.Equal(t, []PairFinding{{Kind: PairUnbalanced, Subject: "p"}}, find(held))
 	h.set(longLeg, "0")
-	require.Equal(t, []PairFinding{{PairID: "p"}}, find(held), "只剩单腿")
+	require.Equal(t, []PairFinding{{Kind: PairUnbalanced, Subject: "p"}}, find(held), "只剩单腿")
 	h.delistInstrument(t, longLeg)
-	require.Empty(t, find(held), "停牌的持仓读不到，不下结论")
+	require.Equal(t, []PairFinding{{Kind: PairLegSuspended, Subject: "p"}}, find(held), "停牌的持仓读不到，单独提示核对")
 	h.resumeInstrument(t, longLeg)
+	h.set(longLeg, "-7.5")
+	require.Equal(t, []PairFinding{{Kind: PairUnbalanced, Subject: "p"}}, find(held), "方向相反")
+	h.set(longLeg, "0")
+	h.executor.Prices = targetPriceStub{err: errors.New("取不到价")}
+	require.Equal(t, []PairFinding{{Kind: PairUnbalanced, Subject: "p"}}, find(held), "只剩单腿，没有报价也要报")
+	h.set(longLeg, "10")
+	require.Equal(t, []PairFinding{{Kind: PairUnknown, Subject: "p"}}, find(held))
+	h.executor.Prices = targetPriceStub{price: shared.MustDecimal("100")}
+	h.set(longLeg, "0")
 
 	empty := accept("t2", "[]", "[]")
-	require.Equal(t, []PairFinding{{InstrumentID: shortLeg}}, find(empty), "整对退出后还有一条腿没平掉")
+	require.Equal(t, []PairFinding{{Kind: PairLeftover, Subject: shortLeg}}, find(empty), "整对退出后还有一条腿没平掉")
+	h.delistInstrument(t, shortLeg)
+	require.Equal(t, []PairFinding{{Kind: PairLeftover, Subject: shortLeg}}, find(empty), "停牌也要报")
+	h.resumeInstrument(t, shortLeg)
 	h.set(shortLeg, "0")
 	require.Empty(t, find(empty))
 }
@@ -355,4 +368,102 @@ func TestAlignLeg(t *testing.T) {
 	} {
 		require.Equal(t, c.want, alignLeg(d(c.target), d(c.position), d(c.progress)).String(), "%+v", c)
 	}
+}
+
+// child 给当前目标落一笔已经结束的空腿子单（开仓方向）。
+func (h *pairHarness) child(id, orderType, timeInForce, state, quantity, filled string) {
+	h.t.Helper()
+	record := store.OrderRecord{
+		SpaceID: "space-1", OrderID: id, TradingAccountID: "account-a", LogicalAccountID: "logical-1", InstanceID: "runner-1", ClientOrderID: id,
+		Exchange: "binance", MarketType: "swap", InstrumentID: shortLeg, ExchangeSymbol: "ETHUSDT", OrderType: orderType, TimeInForce: timeInForce, Side: "SELL",
+		Quantity: quantity, FilledQuantity: filled, AveragePrice: "100", ReferencePrice: "100", OwnerType: "TARGET", OwnerID: fmt.Sprintf("target-%d", h.targets),
+		State: state, SubmittedAt: h.now.UnixMilli(), FinishedAt: h.now.UnixMilli(), Version: 1,
+	}
+	if orderType == "LIMIT" {
+		record.LimitPrice = strPtr("98.5")
+	}
+	h.order(h.t, record)
+}
+
+// 开仓方向被交易所拒过、伪市价次数用满、方向切换用满，都不能挡住退回。
+func TestPairUnwindIgnoresOpeningSideLimits(t *testing.T) {
+	for name, seed := range map[string]func(h *pairHarness){
+		"开仓被拒过": func(h *pairHarness) { h.child("rejected", "MARKET", "", "REJECTED", "8", "0") },
+		"伪市价次数用满": func(h *pairHarness) {
+			for i := 0; i < 4; i++ {
+				h.child(fmt.Sprint("ioc-", i), "LIMIT", "IOC", "EXPIRED", "8", "1")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newPairHarness(t)
+			h.setOrderSettings(t, `{"order_mode":"PSEUDO_MARKET","min_notional_spot":"0","min_notional_swap":"0"}`)
+			h.set(shortLeg, "-12")
+			h.stuck[longLeg] = true
+			h.accept(leg(longLeg, "10", "p"), leg(shortLeg, "-20", "p"))
+			seed(h)
+			for i := 0; i < 12; i++ {
+				h.step(15 * time.Second)
+			}
+			require.Equal(t, "0", h.quantity(shortLeg))
+		})
+	}
+}
+
+// 组合开了挂单比例，配对的两条腿也不挂单。
+func TestPairLegsNeverRest(t *testing.T) {
+	h := newPairHarness(t)
+	h.setOrderSettings(t, `{"order_mode":"MARKET","resting_ratio":"1","min_notional_spot":"0","min_notional_swap":"0"}`)
+	h.executor.Prices = newBookPrices()
+	h.set(longLeg, "5")
+	h.set(shortLeg, "-10")
+	h.accept(leg(longLeg, "10", "p"), leg(shortLeg, "-20", "p"))
+	h.step(0)
+	require.Len(t, h.orders.specs, 2)
+	for _, spec := range h.orders.specs {
+		require.Equal(t, exchange.OrderTypeMarket, spec.Type)
+	}
+}
+
+// 一条腿已经下架、还没进下架名单，而且还有持仓：另一条腿照常平掉，目标仍写明阻塞原因；保持标记不挡。
+func TestPairDelistedLegOutsideTheListStillClosesTheOther(t *testing.T) {
+	h := newPairHarness(t)
+	h.set(longLeg, "10")
+	h.set(shortLeg, "-20")
+	require.NoError(t, h.store.DBForTest().Exec("UPDATE t_trade_instruments SET c_status = 'DELISTED' WHERE c_instrument_id = ?", longLeg).Error)
+	h.store.InvalidateCaches()
+	h.accept(store.InstrumentQuantity{InstrumentID: longLeg, Hold: true, PairID: "p"}, store.InstrumentQuantity{InstrumentID: shortLeg, Hold: true, PairID: "p"})
+	h.step(0)
+	require.Equal(t, "0", h.quantity(shortLeg))
+	_, result := h.step(time.Second)
+	require.Equal(t, StatusBlocked, result.Status)
+}
+
+// 沿用原来的配对 id 换了合约，是新的一对，不受旧冷却影响。
+func TestPairCooldownFollowsTheLegs(t *testing.T) {
+	h := newPairHarness(t)
+	h.stuck[longLeg] = true
+	h.accept(leg(longLeg, "10", "p"), leg(shortLeg, "-20", "p"))
+	for i := 0; i < 10; i++ {
+		h.step(15 * time.Second)
+	}
+	require.Equal(t, []string{"p"}, h.executor.CoolingPairs("space-1", "logical-1"))
+	h.accept(leg(spotLeg, "5", "p"), leg(shortLeg, "-5", "p"))
+	h.step(time.Second)
+	h.step(time.Second)
+	require.Equal(t, "5", h.quantity(spotLeg))
+	require.Equal(t, "-5", h.quantity(shortLeg))
+}
+
+// 有一笔结果未知的子单时先等结果，不判断偏差。
+func TestPairWaitsForUnknownOrders(t *testing.T) {
+	h := newPairHarness(t)
+	h.set(shortLeg, "-20")
+	h.accept(leg(longLeg, "10", "p"), leg(shortLeg, "-20", "p"))
+	h.child("unknown", "MARKET", "", "SUBMIT_UNKNOWN", "1", "0")
+	for i := 0; i < 12; i++ {
+		placed, _ := h.step(15 * time.Second)
+		require.Empty(t, placed)
+	}
+	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
 }

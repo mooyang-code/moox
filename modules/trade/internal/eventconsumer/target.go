@@ -512,6 +512,8 @@ func unsupportedLogicalTargetInstrument(
 	blockedIDs := make(map[string]struct{})
 	supportedIDs := make(map[string]struct{})
 	suspendedIDs := make(map[string]struct{})
+	// delistedIDs 是已确认下架、还没进下架名单的标的。
+	delistedIDs := make(map[string]struct{})
 	enabledMemberCount := 0
 	readyMemberCount := 0
 	for _, member := range members {
@@ -537,7 +539,9 @@ func unsupportedLogicalTargetInstrument(
 			if !exchange.StatusTradable(instrument.Status) {
 				if blockedSet.ContainsInstrument(account, instrument) {
 					blockedIDs[instrument.InstrumentID] = struct{}{}
-				} else if instrument.Status != exchange.StatusDelisted {
+				} else if instrument.Status == exchange.StatusDelisted {
+					delistedIDs[instrument.InstrumentID] = struct{}{}
+				} else {
 					suspendedIDs[instrument.InstrumentID] = struct{}{}
 				}
 				continue
@@ -560,6 +564,11 @@ func unsupportedLogicalTargetInstrument(
 		}
 		if _, ok := supportedIDs[target.GetInstrumentId()]; !ok {
 			if _, delist := blockedIDs[target.GetInstrumentId()]; delist {
+				delisted = append(delisted, target.GetInstrumentId())
+				continue
+			}
+			// 配对的一条腿已经下架、还没进名单：同样只标记这条腿，执行器才能把另一条腿平掉。
+			if _, gone := delistedIDs[target.GetInstrumentId()]; gone && target.GetPairId() != "" {
 				delisted = append(delisted, target.GetInstrumentId())
 				continue
 			}

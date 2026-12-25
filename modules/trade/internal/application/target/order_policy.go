@@ -38,8 +38,15 @@ type laneEnv struct {
 	// quoteMissing 记下按金额比较的阈值因为取不到报价而没生效的标的（键：内部标的 ID）。
 	// 执行器照常下单；只读缓存的查询（LaneStatuses）据此把结论标成“未知”。
 	quoteMissing map[string]bool
-	// retreating 是正在按配对冷却退回的标的：它们在同一目标内反向一次是预期的。
+	// pairs 是配对的腿，一律不挂单：挂单等成交会被当成没配平，退回单挂着不成交则一直裸露。
+	pairs map[string]struct{}
+	// retreating 是配对冷却中的腿，只会下退回的单。
 	retreating map[string]struct{}
+}
+
+func (env *laneEnv) isRetreating(instrumentID string) bool {
+	_, ok := env.retreating[instrumentID]
+	return ok
 }
 
 // errOrderSettingsUnreadable 表示下单设置读不出来：这个组合不下单，原因写进目标。

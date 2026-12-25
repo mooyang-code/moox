@@ -191,7 +191,7 @@ func pickResting(
 	}
 	byDirection := map[bool][]candidate{}
 	for _, action := range actions {
-		if !restingEligible(action, desired, members) {
+		if _, paired := env.pairs[action.instrument.InstrumentID]; paired || !restingEligible(action, desired, members) {
 			continue
 		}
 		value, ok := notional(action)

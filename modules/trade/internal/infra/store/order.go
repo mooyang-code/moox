@@ -372,19 +372,20 @@ func (s *Store) BatchListActiveOrdersForAccounts(
 // RejectedTargetAccounts 返回本目标在该标的上被交易所拒绝过的执行账户及拒单原因。
 // c_submitted_at 为 0 的是本地校验失败，持仓或资金刷新后可以恢复，不计入；
 // 零成交结束的 EXPIRED 单同样计入，否则市价单被交易所过期后会循环重下；
-// 伪市价单（限价 + IOC）零成交过期是正常的，由尝试次数控制重试，不计入。
+// 伪市价单（限价 + IOC）零成交过期是正常的，由尝试次数控制重试，不计入。side 非空时只看这个方向的单。
 func (s *Store) RejectedTargetAccounts(
 	ctx context.Context,
 	spaceID string,
 	logicalAccountID string,
 	targetID string,
 	instrumentID string,
+	side string,
 ) (map[string]string, error) {
 	var rows []struct {
 		TradingAccountID string `gorm:"column:c_trading_account_id"`
 		RejectReason     string `gorm:"column:c_reject_reason"`
 	}
-	if err := s.db.WithContext(ctx).Raw(sqlRejectedTargetAccounts, spaceID, logicalAccountID, targetID, instrumentID).
+	if err := s.db.WithContext(ctx).Raw(sqlRejectedTargetAccounts, spaceID, logicalAccountID, targetID, instrumentID, side, side).
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -407,7 +408,8 @@ const sqlRejectedTargetAccounts = `
 	WHERE c_space_id = ? AND c_logical_account_id = ? AND c_owner_type = 'TARGET' AND c_owner_id = ?
 		AND c_instrument_id = ? AND +c_submitted_at > 0
 		AND (c_state = 'REJECTED' OR (c_state = 'EXPIRED' AND c_filled_quantity = '0'
-			AND NOT (c_order_type = 'LIMIT' AND c_time_in_force = 'IOC')))`
+			AND NOT (c_order_type = 'LIMIT' AND c_time_in_force = 'IOC')))
+		AND (? = '' OR c_side = ?)`
 
 // RecentFilledOrdersForLane 返回这个账户在这个标的上 since（毫秒）之后结束且有成交的订单，
 // 不分来源，最近的在前。用于判断持仓是否反映了已成交的目标子单。

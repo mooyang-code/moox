@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -127,11 +128,11 @@ func (s *Store) ListAcceptedTargetHistorySince(ctx context.Context, spaceID, log
 	return result, nil
 }
 
-// SessionHadPairs 报告一个会话接受过的正式目标里有没有出现过配对（历史只保留 7 天）。
-func (s *Store) SessionHadPairs(ctx context.Context, spaceID, logicalAccountID, sessionID string) (bool, error) {
-	var found []int
-	err := s.db.WithContext(ctx).Raw(querySessionHadPairs, spaceID, logicalAccountID, sessionID).Scan(&found).Error
-	return len(found) > 0, err
+// LastTargetHadPairs 报告组合最近一份不为空的正式目标是不是配对目标（历史只保留 7 天）。配对策略不与选股规则混写，看一份就够。
+func (s *Store) LastTargetHadPairs(ctx context.Context, spaceID, logicalAccountID string) (bool, error) {
+	var weights []string
+	err := s.db.WithContext(ctx).Raw(queryLastTargetWeights, spaceID, logicalAccountID).Scan(&weights).Error
+	return len(weights) > 0 && strings.Contains(weights[0], `"pair_id"`), err
 }
 
 // RecordShadowTarget 记录一个影子目标；同一个 target_id 重复投递时忽略，返回是否新增。
@@ -272,9 +273,9 @@ const (
 	queryAcceptedTargetsSince = `SELECT ` + targetHistoryColumns + ` FROM t_logical_account_target_history
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_recorded_at > ? AND c_shadow = 0
 		ORDER BY c_recorded_at`
-	querySessionHadPairs = `SELECT 1 FROM t_logical_account_target_history
-		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_session_id = ? AND c_shadow = 0
-			AND c_weights_json LIKE '%"pair_id"%' LIMIT 1`
+	queryLastTargetWeights = `SELECT c_weights_json FROM t_logical_account_target_history
+		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_shadow = 0 AND c_weights_json <> '[]'
+		ORDER BY c_recorded_at DESC LIMIT 1`
 	queryShadowTargets = `SELECT ` + targetHistoryColumns + ` FROM t_logical_account_target_history
 		WHERE c_space_id = ? AND c_instance_id = ? AND c_shadow = 1
 		ORDER BY c_bar_end_time DESC LIMIT ?`

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 	"time"
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
@@ -250,7 +249,7 @@ func (w *AttentionWorker) scanLogicalAccount(
 }
 
 // notePairs 上报配对的两条腿没配平：正在冷却的配对一直报到冷却结束；实际名义比例偏离目标、整对平仓后没平掉的持仓，
-// 持续 pairGrace 才报。这一轮查不出来时沿用上一轮的计时，不重新算起。
+// 持续 pairGrace 才报。某一对这一轮取不到报价时沿用上一轮的结论与计时。
 func (w *AttentionWorker) notePairs(
 	ctx context.Context,
 	logical store.LogicalAccountRecord,
@@ -268,30 +267,30 @@ func (w *AttentionWorker) notePairs(
 	for _, pairID := range w.Executor.CoolingPairs(logical.SpaceID, logical.LogicalAccountID) {
 		report("配对 " + pairID + "：一条腿下不了单，已把另一条腿退回，24 小时内不加仓")
 	}
-	prefix := logical.LogicalAccountID + "|"
 	findings, err := w.Executor.PairFindings(ctx, target)
 	if err != nil {
-		for key, since := range w.pairSince {
-			if strings.HasPrefix(key, prefix) {
-				pairSince[key] = since
-			}
-		}
 		return err
 	}
 	for _, finding := range findings {
-		key := prefix + finding.PairID + "|" + finding.InstrumentID
+		key := logical.LogicalAccountID + "|" + finding.Subject
 		since, seen := w.pairSince[key]
 		if !seen {
+			if finding.Kind == targetapp.PairUnknown {
+				continue
+			}
 			since = now
 		}
 		pairSince[key] = since
 		if now.Sub(since) < pairGrace {
 			continue
 		}
-		if finding.PairID != "" {
-			report("配对 " + finding.PairID + "：两条腿的持仓比例偏离目标超过 10%")
-		} else {
-			report(finding.InstrumentID + "：配对已退出，这条腿还没平掉")
+		switch finding.Kind {
+		case targetapp.PairLeftover:
+			report(finding.Subject + "：配对的这条腿该平掉却还在，请核对")
+		case targetapp.PairLegSuspended:
+			report("配对 " + finding.Subject + "：有一条腿停牌，请核对两条腿的持仓")
+		default:
+			report("配对 " + finding.Subject + "：两条腿的持仓比例偏离目标超过 10%")
 		}
 	}
 	return nil

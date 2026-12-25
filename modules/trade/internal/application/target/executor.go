@@ -137,6 +137,8 @@ type memberState struct {
 	skip map[string]bool
 	// suspended 是 skip 里临时停牌的标的：交易所列表里有、暂不可交易、不在下架名单，也没在做下架清仓。
 	suspended map[string]bool
+	// halted 是持有着、但因临时停牌没有计入 positions 的标的，配对检查用它发现留在停牌标的上的腿。
+	halted map[string]bool
 	// reduceOnly 是只减不增的标的：名单里还能交易的。
 	reduceOnly map[string]bool
 }
@@ -341,8 +343,14 @@ func (e *Executor) Converge(
 	if early, handled, err := e.releaseConflictsAndStale(ctx, spaceID, logicalAccountID, logicalAccount, &target, orders, flattens); handled || err != nil {
 		return early, err
 	}
-	if blocked := blockedExposures(members); len(blocked) > 0 {
-		return e.stopForBlockedExposure(ctx, &target, orders, blocked)
+	pairs, err := targetPairs(target)
+	if err != nil {
+		return Result{}, err
+	}
+	// 有不能交易的持仓时整份目标停下；配对目标除外：一条腿下架了，另一条腿要照常平掉，阻塞原因留到收尾时写。
+	exposures := blockedExposures(members)
+	if len(exposures) > 0 && len(pairs) == 0 {
+		return e.stopForBlockedExposure(ctx, &target, orders, exposures)
 	}
 
 	desired, err := desiredTargets(target)
@@ -355,10 +363,6 @@ func (e *Executor) Converge(
 		original[instrumentID] = want
 	}
 	truncated := constrainDesired(desired, members)
-	pairs, err := targetPairs(target)
-	if err != nil {
-		return Result{}, err
-	}
 	plan := e.applyPairs(spaceID, logicalAccountID, pairs, desired, members)
 	env := e.newLaneEnv(ctx, spaceID, logicalAccountID, orderSettings, limits, members, desired)
 	e.warnReduceOnly(ctx, env, logicalAccountID, original, truncated, members)
@@ -371,7 +375,7 @@ func (e *Executor) Converge(
 	if err != nil {
 		return Result{}, err
 	}
-	env.retreating = plan.cooled
+	env.pairs, env.retreating = plan.instruments(), plan.cooled
 	actions, blocked, stop, err := e.planActions(ctx, spaceID, logicalAccount, &target, members, desired, env, resting, orderSettings)
 	if err != nil {
 		return Result{}, err
@@ -379,7 +383,7 @@ func (e *Executor) Converge(
 	if stop != nil {
 		return *stop, nil
 	}
-	run := &stageRun{blocked: blocked, openBuyAccounts: map[string]struct{}{}, awaiting: awaitingResting(resting), deferredItems: plan.cooledItems()}
+	run := &stageRun{blocked: append(blocked, exposures...), openBuyAccounts: map[string]struct{}{}, awaiting: awaitingResting(resting), deferredItems: plan.cooledItems()}
 	if early, handled, err := e.runStages(ctx, spaceID, logicalAccount, &target, members, desired, env, actions, run); handled || err != nil {
 		return early, err
 	}
@@ -587,6 +591,7 @@ func (e *Executor) loadMembers(
 		suspendedSymbols := make(map[exchange.SymbolKey]string)
 		skip := make(map[string]bool)
 		suspended := make(map[string]bool)
+		halted := make(map[string]bool)
 		reduceOnly := make(map[string]bool)
 		for _, instrument := range instrumentRecords {
 			if instrument.SettlementAsset != "" &&
@@ -650,6 +655,7 @@ func (e *Executor) loadMembers(
 					// 不阻塞组合，恢复可交易后照常收敛。
 					if suspended, found := index.SuspendedSpot(holding.Asset); found {
 						e.warnSuspended(logicalAccountID, account.TradingAccountID, suspended.InstrumentID)
+						halted[suspended.InstrumentID] = true
 						continue
 					}
 					blocked = append(blocked, store.BlockedTarget{
@@ -694,6 +700,7 @@ func (e *Executor) loadMembers(
 				if instrumentID == "" {
 					if suspendedID, suspended := suspendedSymbols[position.Symbol]; suspended {
 						e.warnSuspended(logicalAccountID, account.TradingAccountID, suspendedID)
+						halted[suspendedID] = true
 						continue
 					}
 					blocked = append(blocked, store.BlockedTarget{
@@ -714,7 +721,7 @@ func (e *Executor) loadMembers(
 		members = append(members, memberState{
 			member: record, account: account,
 			instruments: instruments, positions: positions, sellable: sellable, t1: t1, blocked: blocked,
-			skip: skip, suspended: suspended, reduceOnly: reduceOnly,
+			skip: skip, suspended: suspended, halted: halted, reduceOnly: reduceOnly,
 		})
 	}
 	return members, nil
@@ -722,6 +729,9 @@ func (e *Executor) loadMembers(
 
 // warnSuspended 对暂不可交易而跳过的持仓打关注项，同一个组合、账户、标的每天一次（每轮都会判到，不刷屏）。
 func (e *Executor) warnSuspended(logicalAccountID, tradingAccountID, instrumentID string) {
+	if e.Orders == nil {
+		return // 只读查询每次新建执行器，记不住当天是否提醒过，由收敛的执行器来提醒
+	}
 	e.warnOnce(
 		"suspended|"+logicalAccountID+"|"+tradingAccountID+"|"+instrumentID+"|"+e.now().Format("2006-01-02"),
 		fmt.Sprintf("组合 %s 的账户 %s 持有的标的 %s 暂不可交易，本轮跳过，其余照常执行", logicalAccountID, tradingAccountID, instrumentID),
@@ -980,7 +990,12 @@ func (e *Executor) placeActionMode(
 	env *laneEnv,
 	dryRun bool,
 ) (placement, error) {
-	rejected, err := e.Store.RejectedTargetAccounts(ctx, spaceID, target.LogicalAccountID, target.TargetID, action.instrument.InstrumentID)
+	// 配对退回是反方向的单：开仓方向被拒过不能挡住它，只看同方向的拒单。
+	rejectedSide := ""
+	if env.isRetreating(action.instrument.InstrumentID) {
+		rejectedSide = string(sideForDelta(action.delta))
+	}
+	rejected, err := e.Store.RejectedTargetAccounts(ctx, spaceID, target.LogicalAccountID, target.TargetID, action.instrument.InstrumentID, rejectedSide)
 	if err != nil {
 		return placement{}, err
 	}
@@ -1212,6 +1227,10 @@ func (e *Executor) submitCandidate(
 	if childrenErr != nil {
 		return placement{}, true, childrenErr
 	}
+	if env.isRetreating(candidate.instrument.InstrumentID) {
+		// 配对退回只数同方向的子单：开仓方向用掉的伪市价次数、方向切换次数都不能挡住退回，冷却期内本来就只减不加。
+		children = childrenOfSide(children, string(sideForDelta(candidate.delta)))
+	}
 	// 伪市价单：用满尝试次数仍没成交完的标的记为“未到位”，告警一次，不再重试，等下一份目标重算。
 	attempt := 0
 	// 挂单价先定：取不到买一卖一就不挂单，这一片走原来的下单方式（含伪市价的次数上限和“未到位”处理）。
@@ -1346,8 +1365,7 @@ func (e *Executor) submitCandidate(
 	}
 	quota[accountID]--
 	env.noteSubmitted(candidate.instrument.InstrumentID, spec.Quantity.Mul(quote.Price))
-	// 配对退回本来就是反向，不当成“下多了”告警；次数限制照旧。
-	if _, retreating := env.retreating[candidate.instrument.InstrumentID]; reversal == 1 && e.OnReversal != nil && !retreating {
+	if reversal == 1 && e.OnReversal != nil {
 		e.OnReversal(spaceID, target.LogicalAccountID, candidate.instrument.InstrumentID, e.now())
 	}
 	if e.Observe != nil {
@@ -1832,6 +1850,17 @@ func childrenOfAccount(children []store.TargetChildOrder, tradingAccountID strin
 		}
 	}
 	return mine
+}
+
+// childrenOfSide 只留一个方向的子单。
+func childrenOfSide(children []store.TargetChildOrder, side string) []store.TargetChildOrder {
+	kept := make([]store.TargetChildOrder, 0, len(children))
+	for _, child := range children {
+		if child.Side == side {
+			kept = append(kept, child)
+		}
+	}
+	return kept
 }
 
 // reversalCount 返回已发出子单（含这次将发的）的方向切换次数。

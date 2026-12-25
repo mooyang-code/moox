@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,10 +32,16 @@ const (
 	// pairRecheck 是没配平时多久再看一次：已收敛、已阻塞的目标不会被定时扫描。
 	pairRecheck = 15 * time.Second
 
+	// pairProgressStep 是落后的腿至少往前走多少才算有进展：目标数量随价格每根微动，零星变化不能一直重新计时。
+	pairProgressStep = "0.01"
+
 	reasonPairCooldown = "配对的两条腿没有配平，已退回，24 小时内不加仓"
 )
 
-var pairGapLimit = shared.MustDecimal(pairGapTolerance)
+var (
+	pairGapLimit  = shared.MustDecimal(pairGapTolerance)
+	pairStepLimit = shared.MustDecimal(pairProgressStep)
+)
 
 // pairLeg 是配对的一条腿：目标原文里的数量与保持标记。下架、停牌会改动 desired，进度只能按原文算。
 type pairLeg struct {
@@ -144,13 +151,19 @@ func alignLeg(target, position, progress shared.Decimal) shared.Decimal {
 	return quantity
 }
 
-// pairKey 是一个组合里的一对。
-type pairKey struct{ spaceID, logicalAccountID, pairID string }
+// pairKey 是一个组合里的一对；带上两条腿的标的，沿用原 id 换了合约就是新的一对。
+type pairKey struct{ spaceID, logicalAccountID, pairID, legs string }
+
+func pairKeyOf(spaceID, logicalAccountID string, pair targetPair) pairKey {
+	legs := []string{pair.legs[0].instrumentID, pair.legs[1].instrumentID}
+	sort.Strings(legs)
+	return pairKey{spaceID, logicalAccountID, pair.id, legs[0] + "|" + legs[1]}
+}
 
 // pairGap 是一对没配平的计时。
 type pairGap struct {
 	since, seen time.Time
-	// lagging 是上次看到的较小进度：落后的腿还在往前走就重新计时。
+	// lagging 是开始计时时的较小进度：落后的腿又往前走了一步就重新计时。
 	lagging shared.Decimal
 }
 
@@ -180,19 +193,10 @@ func (g *pairGuard) forgetGaps(spaceID, logicalAccountID string, pairs []targetP
 		if key.spaceID != spaceID || key.logicalAccountID != logicalAccountID {
 			continue
 		}
-		if !containsPair(pairs, key.pairID) {
+		if !slices.ContainsFunc(pairs, func(pair targetPair) bool { return pairKeyOf(spaceID, logicalAccountID, pair) == key }) {
 			delete(g.gaps, key)
 		}
 	}
-}
-
-func containsPair(pairs []targetPair, id string) bool {
-	for _, pair := range pairs {
-		if pair.id == id {
-			return true
-		}
-	}
-	return false
 }
 
 func (g *pairGuard) clearGap(key pairKey) {
@@ -201,16 +205,16 @@ func (g *pairGuard) clearGap(key pairKey) {
 	delete(g.gaps, key)
 }
 
-// noteGap 记一次没配平；持续满 pairGapGrace 时转入冷却并返回真。
-func (g *pairGuard) noteGap(key pairKey, lagging shared.Decimal, now time.Time) bool {
+// noteGap 记一次没配平；持续满 grace 时转入冷却并返回真。
+func (g *pairGuard) noteGap(key pairKey, lagging shared.Decimal, now time.Time, grace time.Duration) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	gap, ok := g.gaps[key]
-	if !ok || now.Sub(gap.seen) > pairGapStale || lagging.Cmp(gap.lagging) > 0 {
-		gap.since = now
+	if !ok || now.Sub(gap.seen) > pairGapStale || lagging.Sub(gap.lagging).Cmp(pairStepLimit) >= 0 {
+		gap.since, gap.lagging = now, lagging
 	}
-	gap.seen, gap.lagging = now, lagging
-	if now.Sub(gap.since) < pairGapGrace {
+	gap.seen = now
+	if now.Sub(gap.since) < grace {
 		if g.gaps == nil {
 			g.gaps = make(map[pairKey]pairGap)
 		}
@@ -258,8 +262,8 @@ type pairPlan struct {
 }
 
 // applyPairs 在下架截断之后按配对改写 desired，Converge、到位查询和过期差额检查共用。每一对从上往下，第一个命中为准：
-//  1. 两条腿都保持：不动；
-//  2. 任一条腿正在下架清仓、已不能交易：另一条腿平到 0；
+//  1. 任一条腿正在下架清仓、已不能交易：另一条腿平到 0，保持标记也不例外；
+//  2. 两条腿都保持：不动；
 //  3. 任一条腿临时停牌，或只有一条腿是保持：两条腿都不动；
 //  4. 冷却中，或任一条腿在下架名单里但还能交易：两条腿只减不加，对齐到较小的进度；
 //  5. 其余照常执行，偏差由 watchPairs 盯。
@@ -268,9 +272,6 @@ func (e *Executor) applyPairs(spaceID, logicalAccountID string, pairs []targetPa
 	now := e.now()
 	for _, pair := range pairs {
 		first, second := pair.legs[0], pair.legs[1]
-		if first.hold && second.hold {
-			continue
-		}
 		states := [2]legTrade{legTradeOf(members, first.instrumentID), legTradeOf(members, second.instrumentID)}
 		has := func(state legTrade) bool { return states[0] == state || states[1] == state }
 		switch {
@@ -280,11 +281,12 @@ func (e *Executor) applyPairs(spaceID, logicalAccountID string, pairs []targetPa
 					desired[leg.instrumentID] = desiredTarget{Quantity: shared.Zero()}
 				}
 			}
+		case first.hold && second.hold:
 		case has(legSuspended), first.hold != second.hold:
 			for _, leg := range pair.legs {
 				desired[leg.instrumentID] = desiredTarget{Hold: true}
 			}
-		case e.pairGuard().cooling(pairKey{spaceID, logicalAccountID, pair.id}, now):
+		case e.pairGuard().cooling(pairKeyOf(spaceID, logicalAccountID, pair), now):
 			plan.cool(pair, desired, members)
 		case has(legReduceOnly):
 			plan.align(pair, desired, members)
@@ -293,6 +295,15 @@ func (e *Executor) applyPairs(spaceID, logicalAccountID string, pairs []targetPa
 		}
 	}
 	return plan
+}
+
+// instruments 返回全部配对的腿。
+func (p pairPlan) instruments() map[string]struct{} {
+	ids := make(map[string]struct{}, 2*len(p.pairs))
+	for _, pair := range p.pairs {
+		ids[pair.legs[0].instrumentID], ids[pair.legs[1].instrumentID] = struct{}{}, struct{}{}
+	}
+	return ids
 }
 
 func (p *pairPlan) cool(pair targetPair, desired map[string]desiredTarget, members []memberState) {
@@ -325,14 +336,15 @@ func pairProgress(pair targetPair, members []memberState) (lagging, gap shared.D
 func (e *Executor) watchPairs(ctx context.Context, spaceID, logicalAccountID string, plan *pairPlan, inputs laneInputs) (time.Duration, error) {
 	guard, now := e.pairGuard(), e.now()
 	guard.forgetGaps(spaceID, logicalAccountID, plan.pairs)
-	recheck := time.Duration(0)
+	// 两批之间本来就要等，批间隔设得长时时限跟着放宽。
+	recheck, grace := time.Duration(0), pairGapGrace+e.batchInterval(inputs.members, inputs.env.settings)
 	for _, pair := range plan.aligned {
 		if _, gap, _ := pairProgress(pair, inputs.members); gap.Cmp(pairGapLimit) > 0 {
 			recheck = pairRecheck // 退回的单还没成交，继续看着
 		}
 	}
 	for _, pair := range plan.watched {
-		key := pairKey{spaceID, logicalAccountID, pair.id}
+		key := pairKeyOf(spaceID, logicalAccountID, pair)
 		lagging, gap, leg := pairProgress(pair, inputs.members)
 		if gap.Cmp(pairGapLimit) <= 0 {
 			guard.clearGap(key)
@@ -347,7 +359,7 @@ func (e *Executor) watchPairs(ctx context.Context, spaceID, logicalAccountID str
 			continue
 		}
 		recheck = pairRecheck
-		if !guard.noteGap(key, lagging, now) {
+		if !guard.noteGap(key, lagging, now, grace) {
 			continue
 		}
 		log.WarnContextf(ctx, "交易关注项：组合 %s 的配对 %s 有一条腿没有跟上（%s 只到 %s），把另一条腿退回，24 小时内不再加仓",
@@ -387,11 +399,24 @@ func (p pairPlan) cooledItems() []store.BlockedTarget {
 	return items
 }
 
-// PairFinding 是一次扫描里需要人看的一项：PairID 非空是这一对的实际名义比例偏离目标比例；为空是配对组合里目标已经没有、
-// 却还没平掉的持仓 InstrumentID。调用方按持续时间决定要不要报。
+// PairFindingKind 是需要人看的情形。
+type PairFindingKind int
+
+const (
+	// PairUnbalanced：实际名义比例偏离目标比例，或持仓方向与目标相反。
+	PairUnbalanced PairFindingKind = iota + 1
+	// PairLegSuspended：配对持有着，但有一条腿停牌，判断不了、也调不了仓。
+	PairLegSuspended
+	// PairLeftover：目标里已经没有、却还没平掉的持仓。
+	PairLeftover
+	// PairUnknown：这一轮取不到报价，判断不了；调用方沿用之前的结论。
+	PairUnknown
+)
+
+// PairFinding 是一次扫描里需要人看的一项，Subject 是配对 id 或标的。调用方按持续时间决定要不要报。
 type PairFinding struct {
-	PairID       string
-	InstrumentID string
+	Kind    PairFindingKind
+	Subject string
 }
 
 // PairFindings 按最新的目标和实际持仓检查配对组合，组合暂停、目标过期、策略停用之后同样检查；不是配对组合时返回空。
@@ -403,11 +428,11 @@ func (e *Executor) PairFindings(ctx context.Context, target store.LogicalAccount
 	}
 	reader := e.reader()
 	if len(pairs) == 0 {
-		// 整对平仓后目标里就没有配对了：空目标时看同一个会话出现过配对没有。
+		// 整对平仓后目标里就没有配对了：空目标时看这个组合最近一份不为空的目标。
 		if len(target.Targets) > 0 {
 			return nil, nil
 		}
-		used, err := reader.Store.SessionHadPairs(ctx, target.SpaceID, target.LogicalAccountID, target.SessionID)
+		used, err := reader.Store.LastTargetHadPairs(ctx, target.SpaceID, target.LogicalAccountID)
 		if err != nil || !used {
 			return nil, err
 		}
@@ -437,16 +462,12 @@ func (e *Executor) PairFindings(ctx context.Context, target store.LogicalAccount
 		return nil, err
 	}
 	var findings []PairFinding
+	listed := make(map[string]struct{}, len(target.Targets))
 	for _, pair := range pairs {
-		unbalanced, err := reader.pairUnbalanced(ctx, pair, weights, members, minimum)
-		if err != nil {
-			return nil, err
-		}
-		if unbalanced {
-			findings = append(findings, PairFinding{PairID: pair.id})
+		if kind := reader.pairFinding(ctx, pair, weights, members, minimum); kind != 0 {
+			findings = append(findings, PairFinding{Kind: kind, Subject: pair.id})
 		}
 	}
-	listed := make(map[string]struct{}, len(target.Targets))
 	for _, item := range target.Targets {
 		listed[item.InstrumentID] = struct{}{}
 	}
@@ -454,12 +475,20 @@ func (e *Executor) PairFindings(ctx context.Context, target store.LogicalAccount
 		if _, ok := listed[instrumentID]; ok {
 			continue
 		}
-		notional, err := reader.legNotional(ctx, members, instrumentID)
-		if err != nil {
-			return nil, err
+		// 取不到报价时按没平掉处理：宁可多报，不能因为一个标的没价就不报。
+		if notional, err := reader.legNotional(ctx, members, instrumentID); err != nil || notional.Cmp(minimum) > 0 {
+			findings = append(findings, PairFinding{Kind: PairLeftover, Subject: instrumentID})
 		}
-		if notional.Cmp(minimum) > 0 {
-			findings = append(findings, PairFinding{InstrumentID: instrumentID})
+	}
+	// 停牌、已下架的持仓不在 positions 里，单独列。
+	for _, member := range members {
+		for instrumentID := range member.halted {
+			if _, ok := listed[instrumentID]; !ok {
+				findings = append(findings, PairFinding{Kind: PairLeftover, Subject: instrumentID})
+			}
+		}
+		for _, item := range member.blocked {
+			findings = append(findings, PairFinding{Kind: PairLeftover, Subject: item.InstrumentID})
 		}
 	}
 	return findings, nil
@@ -492,22 +521,40 @@ func (e *Executor) targetWeights(ctx context.Context, target store.LogicalAccoun
 	return weights, nil
 }
 
-// pairUnbalanced 报告一对的实际名义比例是否偏离目标比例超过 10%，并且差额超过最小下单额。
-func (e *Executor) pairUnbalanced(ctx context.Context, pair targetPair, weights map[string]shared.Decimal, members []memberState, minimum shared.Decimal) (bool, error) {
+// pairFinding 判断一对有没有配平：名义比例偏离目标超过 10% 且差额超过最小下单额，或持仓方向与目标相反。没有问题返回 0。
+func (e *Executor) pairFinding(ctx context.Context, pair targetPair, weights map[string]shared.Decimal, members []memberState, minimum shared.Decimal) PairFindingKind {
+	held, suspended, halted := 0, false, false
+	for _, leg := range pair.legs {
+		if !confirmedQuantity(members, leg.instrumentID).IsZero() {
+			held++
+		}
+		suspended = suspended || legTradeOf(members, leg.instrumentID) == legSuspended
+		for _, member := range members {
+			halted = halted || member.halted[leg.instrumentID]
+		}
+	}
+	switch {
+	case held == 0 && !halted:
+		return 0
+	case suspended:
+		return PairLegSuspended // 停牌的持仓没有读进来，算不出比例
+	}
 	var notionals, shares [2]shared.Decimal
 	for index, leg := range pair.legs {
-		if legTradeOf(members, leg.instrumentID) == legSuspended {
-			return false, nil // 停牌的持仓没有读进来，恢复之后再判断
-		}
-		weight := weights[leg.instrumentID].Abs()
+		weight, position := weights[leg.instrumentID], confirmedQuantity(members, leg.instrumentID)
 		if weight.IsZero() {
-			return false, nil
+			return 0
 		}
 		notional, err := e.legNotional(ctx, members, leg.instrumentID)
-		if err != nil {
-			return false, err
+		switch {
+		case err != nil && held == 1:
+			return PairUnbalanced // 只剩一条腿，没有报价也知道没配平
+		case err != nil:
+			return PairUnknown
+		case !position.IsZero() && !sameSign(position, weight) && notional.Cmp(minimum) > 0:
+			return PairUnbalanced
 		}
-		notionals[index], shares[index] = notional, weight
+		notionals[index], shares[index] = notional, weight.Abs()
 	}
 	// 换算到同一口径：第一条腿的名义 × 目标比例，应当等于第二条腿的名义。
 	expected := notionals[0].Mul(shares[1]).Div(shares[0])
@@ -515,7 +562,10 @@ func (e *Executor) pairUnbalanced(ctx context.Context, pair targetPair, weights 
 	if notionals[1].Cmp(larger) > 0 {
 		larger = notionals[1]
 	}
-	return diff.Cmp(minimum) > 0 && diff.Cmp(larger.Mul(pairGapLimit)) > 0, nil
+	if diff.Cmp(minimum) > 0 && diff.Cmp(larger.Mul(pairGapLimit)) > 0 {
+		return PairUnbalanced
+	}
+	return 0
 }
 
 // legNotional 是一条腿当前持仓的名义价值；没有持仓时不取报价。
