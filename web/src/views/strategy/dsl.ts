@@ -127,6 +127,43 @@ portfolio:
   max_missing: 0.2
 `;
 
+/** 配对示例：同一个币现货多、永续空，赚资金费；一对两条腿同进同出。 */
+export const pairTemplate = `# 配对示例：现货多、永续空，赚永续的资金费。
+# 创建实例时绑定计算任务：现货、永续各一个；永续任务要有 funding_avg 成员（只用 1h 周期）。
+# 两条腿的列写成 long.列名、short.列名；let 里的中间量后面的表达式都能用。
+# 手工指定配对写成 pairs: [{id: anuu, long: ANUU-USDT, short: ANT-USDT, ratio: 2}]，两条腿都在永续时 market 写 {select: swap}。
+name: spot_swap_carry
+bar: 1h
+
+market: {select: both, prefer: swap}
+
+universe:
+  min_age_bars: 240
+
+rules:
+  - id: carry
+    name: 资金费套利
+    type: pair
+    pairs: spot_swap
+    let: {carry: "short.funding_avg / 2"}
+    score: "carry"
+    filter: "long.quote_volume_mean > 1000000 && short.quote_volume_mean > 5000000"
+    select: {top: 10}
+    hold: {entry: "carry >= 0.0001", exit: "carry < 0"}
+    # total 是两条腿名义的合计；cap 是每一对的上限
+    weight: {total: 1, cap: 0.1}
+
+portfolio:
+  leverage: 1
+`;
+
+/** 规则类型的中文名。 */
+export function describeRuleType(rule: Pick<DSLRulePreview, "type" | "timing">): string {
+  if (rule.type === "pair") return "配对";
+  if (rule.type === "rank") return rule.timing ? "固定标的择时" : "截面选股";
+  return rule.type;
+}
+
 /**
  * 策略池示例：把已有的策略定义当作成员，按成员模拟净值轮动分配资金（allocation.method 也可以写 fixed，按 ratios 固定分配）。
  * 约束与占位说明写在模板开头的 YAML 注释里，编辑器里能直接看到。

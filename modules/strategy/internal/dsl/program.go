@@ -16,6 +16,8 @@ type CompiledRule struct {
 	HoldEntry   *Expression
 	HoldExit    *Expression
 	Scale       *Expression
+	// Let 是配对规则的中间量，按书写顺序；其他规则为空。
+	Let []CompiledLet
 }
 
 // stageSource 是规则一个阶段的表达式文本。
@@ -74,7 +76,7 @@ func (r *CompiledRule) Expressions() []*Expression {
 	return out
 }
 
-// Columns 返回该规则引用的全部当期列。
+// Columns 返回该规则引用的全部当期列；配对规则见 ExpandLets。
 func (r *CompiledRule) Columns() []string {
 	set := make(map[string]struct{})
 	for _, expression := range r.Expressions() {
@@ -85,7 +87,7 @@ func (r *CompiledRule) Columns() []string {
 	for _, column := range r.Rule.DirectColumns() {
 		set[column] = struct{}{}
 	}
-	return sortedKeys(set)
+	return r.ExpandLets(set)
 }
 
 // PreviousColumns 返回该规则通过 bars[-1] 引用的上一根列。
@@ -113,6 +115,16 @@ type Program struct {
 	UsesPreviousBar bool
 	// SourceColumns 是各附加来源被引用的列（来源名 → 去掉前缀的列名，排序）；没有来源时为空。
 	SourceColumns map[string][]string
+	// MarketColumns 只有配对策略填：各市场要读的列（不带 long.、short. 前缀）；这时 Columns 是它们的并集。
+	MarketColumns map[string][]string
+}
+
+// ColumnsFor 返回读某个市场的主帧 View 要取的当期列：配对策略两条腿的列可以不同，按市场分开；其余策略各市场相同。
+func (p *Program) ColumnsFor(market string) []string {
+	if p.MarketColumns != nil {
+		return p.MarketColumns[market]
+	}
+	return p.MainColumns()
 }
 
 // MainColumns 返回主帧的当期列（不含来源列）：读主帧 View 的行用它。
@@ -141,6 +153,17 @@ func Compile(strategy Strategy, columns []string) (*Program, error) {
 	allPrevious := make(map[string]struct{})
 	refs := make(map[ParamRef]struct{})
 	for _, rule := range strategy.Rules {
+		if rule.IsPair() {
+			compiled, err := compilePairRule(rule, available)
+			if err != nil {
+				return nil, err
+			}
+			for _, column := range compiled.Columns() {
+				allColumns[column] = struct{}{}
+			}
+			program.Rules = append(program.Rules, compiled)
+			continue
+		}
 		compiled := CompiledRule{Rule: rule}
 		var err error
 		targets := compiled.stageTargets()
@@ -178,6 +201,15 @@ func Compile(strategy Strategy, columns []string) (*Program, error) {
 		}
 		program.Rules = append(program.Rules, compiled)
 	}
+	if strategy.HasPairs() {
+		program.MarketColumns = pairMarketColumns(strategy.Market, allColumns)
+		clear(allColumns)
+		for _, columns := range program.MarketColumns {
+			for _, column := range columns {
+				allColumns[column] = struct{}{}
+			}
+		}
+	}
 	params, err := compileParams(strategy, available)
 	if err != nil {
 		return nil, err
@@ -211,11 +243,20 @@ func Compile(strategy Strategy, columns []string) (*Program, error) {
 }
 
 // ReferencedColumns 在不知道 View 列的情况下返回 DSL 引用的全部列名（当期与上一根的并集）。
-// 用于启用前的列解析与提示。
+// 用于启用前的列解析与提示。配对策略的列带 long.、short. 前缀，结果里还会有 ratio 与 let 名（用 PairMarketColumns 按市场取列）。
 func ReferencedColumns(strategy Strategy) ([]string, error) {
 	set := make(map[string]struct{})
-	sources := strategy.sourceSet()
 	for _, rule := range strategy.Rules {
+		sources := strategy.ruleSources(rule)
+		for _, item := range rule.Let {
+			expression, err := analyzeIn(item.Expr, StageScale, sources)
+			if err != nil {
+				return nil, fmt.Errorf("规则 %s 的 let.%s 表达式无效：%w", rule.ID, item.Name, err)
+			}
+			for _, column := range expression.AllColumns() {
+				set[column] = struct{}{}
+			}
+		}
 		for _, column := range rule.StopColumns() {
 			set[column] = struct{}{}
 		}
@@ -248,6 +289,9 @@ func ReferencedColumns(strategy Strategy) ([]string, error) {
 // 以及 factor_params 输出的参数；用于启用前对照任务的成员与定义的参数声明做检查。
 func ReferencedParamRefs(strategy Strategy) ([]ParamRef, error) {
 	refs := make(map[ParamRef]struct{})
+	if strategy.HasPairs() {
+		return nil, nil // 配对规则不支持 params()，保存时已拒绝
+	}
 	sources := strategy.sourceSet()
 	collect := func(source string, stage Stage, where string) error {
 		if source == "" {

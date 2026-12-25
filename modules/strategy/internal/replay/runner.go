@@ -890,6 +890,9 @@ func evaluateBar(ctx context.Context, program *dsl.Program, resolved input.Resol
 		universe = append(universe, subjectID)
 	}
 	sort.Strings(universe)
+	if program.Strategy.HasPairs() && len(universe) > 0 {
+		universe = nil // 配对策略按在架名单取候选，本根缺行的标的不算下架（与实时一致）；整根没有数据时仍按没有数据跳过
+	}
 	sets, err := input.BuildSets(ctx, members, program.Strategy, subjects, universe)
 	if err != nil {
 		return engine.Decision{}, engine.Frame{}, err

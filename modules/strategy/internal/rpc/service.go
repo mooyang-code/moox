@@ -53,6 +53,8 @@ type Resolver interface {
 // 停用后通知 Trade 关闭会话（幂等，不做后台重试）。
 type TradeAccounts interface {
 	CheckAccount(ctx context.Context, spaceID, logicalAccountID string, markets []string) error
+	// CheckPairAccount 是配对策略的账户核对：另外要求只有一个启用的成员，现货对永续的实盘必须是统一账户。
+	CheckPairAccount(ctx context.Context, spaceID, logicalAccountID string, markets []string) error
 	CloseSession(ctx context.Context, spaceID, logicalAccountID, instanceID, sessionID string, startedAt int64) error
 }
 

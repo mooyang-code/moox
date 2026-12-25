@@ -242,7 +242,9 @@ func decodeRule(node *yaml.Node, path string) (Rule, error) {
 		poolFixed []string
 		poolTags  []string
 	)
+	written := make(map[string]struct{}, len(fields))
 	for _, f := range fields {
+		written[f.key] = struct{}{}
 		fieldPath := path + "." + f.key
 		switch f.key {
 		case "id":
@@ -288,12 +290,19 @@ func decodeRule(node *yaml.Node, path string) (Rule, error) {
 			rule.OnMissing, err = decodeOnMissing(f.value, fieldPath)
 		case "stop":
 			rule.Stop, err = decodeStop(f.value, fieldPath)
+		case "pairs":
+			rule.Pairs, rule.PairsAuto, err = decodePairs(f.value, fieldPath)
+		case "let":
+			rule.Let, err = decodeLet(f.value, fieldPath)
 		default:
 			return Rule{}, fmt.Errorf("%s 包含未知字段 %q", path, f.key)
 		}
 		if err != nil {
 			return Rule{}, err
 		}
+	}
+	if err := checkPairFields(path, rule, written); err != nil {
+		return Rule{}, err
 	}
 	// 规则级 pool 是规则级 universe 的简写：替代策略级标签与黑白名单，保留规则或策略的年龄设置。
 	if hasPool {

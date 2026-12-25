@@ -123,6 +123,9 @@ message LogicalAccountMember {
   string trading_account_id = 1;
   bool enabled = 2;
   int32 priority = 3;
+  // 只读：成员账户的交易所与账户类型（见 TradingAccount.account_mode），只在 GetLogicalAccount 里给出。
+  string exchange = 4;
+  string account_mode = 5;
 }
 
 message LogicalAccount {

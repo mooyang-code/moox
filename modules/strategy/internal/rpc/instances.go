@@ -387,7 +387,7 @@ func (s *Service) enable(ctx context.Context, instance store.Instance) (store.In
 		return reload(), err
 	}
 	if instance.LogicalAccountID != nil {
-		if err := s.Trade.CheckAccount(ctx, instance.SpaceID, *instance.LogicalAccountID, resolved.Market.Markets()); err != nil {
+		if err := s.checkAccount(ctx, instance, resolved); err != nil {
 			return reload(), err
 		}
 	}
@@ -402,6 +402,15 @@ func (s *Service) enable(ctx context.Context, instance store.Instance) (store.In
 		s.Warmer.Start(ctx, instance.InstanceID, sessionID)
 	}
 	return reload(), nil
+}
+
+// checkAccount 核对实例挂的组合账户；配对策略的要求更严（见 TradeAccounts.CheckPairAccount）。
+func (s *Service) checkAccount(ctx context.Context, instance store.Instance, resolved input.Resolved) error {
+	check := s.Trade.CheckAccount
+	if resolved.PairColumns != nil {
+		check = s.Trade.CheckPairAccount
+	}
+	return check(ctx, instance.SpaceID, *instance.LogicalAccountID, resolved.Market.Markets())
 }
 
 // checkLiveCalendar 拒绝在股票市场的内嵌日历过了可用截止日后启用实例：此后每一期都推算不出有效期，结果都会被丢弃。

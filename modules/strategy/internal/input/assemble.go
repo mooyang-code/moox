@@ -35,20 +35,24 @@ type Assembly struct {
 // 策略池回放与预热都调它，附加来源的列之后由调用方用 MergeSourceRows 并进各市场的行。
 //
 // 规则：只取基础集合里的标的的行；用到 bars[-1] 时带上上一根的值。多个市场时，某个市场里年龄不够的标的不用这个市场的行
-// （老币刚上线永续，不能用现货的历史直接通过永续的年龄检查）：只记进该市场的 AgedOut，由选币池构造决定（已持仓的豁免）。
+// （老币刚上线永续，不能用现货的历史直接通过永续的年龄检查；配对策略按每条腿判断，单市场也记）：只记进该市场的 AgedOut，由选币池构造决定（已持仓的豁免）。
 func AssembleFrame(in Assembly) engine.Frame {
 	sets := in.Sets
 	frame := engine.Frame{BarEnd: in.Boundary.BarEnd, BarIndex: in.Boundary.BarIndex, Markets: make(map[string]engine.MarketInput, len(in.Markets)),
 		Universe: sets.Universe, Expected: sets.Expected, AgedOut: sets.AgedOut, AgedOutReasons: sets.AgedOutReasons, Holdings: in.Holdings}
 	manyMarkets := len(in.Markets) > 1
+	pairs := in.Program.Strategy.HasPairs()
 	for _, market := range in.Markets {
 		input := engine.MarketInput{Rows: make(map[string]engine.Row, len(market.Current)), Failed: market.Failed}
+		if pairs {
+			input.Listed = in.Listed[market.Market]
+		}
 		passed, probed := in.MarketPassed[market.Market]
 		for subjectID, row := range market.Current {
 			if _, ok := sets.Subjects[subjectID]; !ok {
 				continue
 			}
-			if manyMarkets && probed {
+			if (manyMarkets || pairs) && probed {
 				if _, listed := in.Listed[market.Market][subjectID]; listed {
 					if _, ok := passed[subjectID]; !ok {
 						if input.AgedOut == nil {

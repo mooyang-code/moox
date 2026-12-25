@@ -29,6 +29,10 @@ func TestLogicalAccountTargetWeightRequiresModernIdentity(t *testing.T) {
 		{name: "duplicate instrument and market", mutate: func(value *eventpb.LogicalAccountTargetWeightRequested) {
 			value.Targets = append(value.Targets, &eventpb.InstrumentWeightTarget{InstrumentId: "BTC-USDT", TargetWeight: "0.1", MarketType: "spot"})
 		}},
+		{name: "pair with one leg", mutate: func(value *eventpb.LogicalAccountTargetWeightRequested) { value.Targets[0].PairId = "p" }},
+		{name: "pair legs in the same direction", mutate: func(value *eventpb.LogicalAccountTargetWeightRequested) {
+			value.Targets = pairTargets("0.5", "1")
+		}},
 	}
 	registry, err := DefaultRegistry()
 	require.NoError(t, err)
@@ -44,6 +48,23 @@ func TestLogicalAccountTargetWeightRequiresModernIdentity(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func pairTargets(long, short string) []*eventpb.InstrumentWeightTarget {
+	return []*eventpb.InstrumentWeightTarget{
+		{InstrumentId: "ANUU-USDT", TargetWeight: long, MarketType: "swap", PairId: "BTC-USDT"},
+		{InstrumentId: "ANT-USDT", TargetWeight: short, MarketType: "swap", PairId: "BTC-USDT"},
+	}
+}
+
+// 配对目标：同一个 pair_id 恰好两条腿、一多一空才接受。
+func TestLogicalAccountTargetWeightAcceptsPairs(t *testing.T) {
+	registry, err := DefaultRegistry()
+	require.NoError(t, err)
+	payload := validLogicalAccountTargetWeight()
+	payload.Targets = pairTargets("0.5", "-1")
+	_, err = registry.Encode(LogicalAccountTargetWeightRequested, payload, validationOptions("target-1", "space", "logical-1"))
+	require.NoError(t, err)
 }
 
 func TestLogicalAccountTargetWeightRejectsLegacyRunnerAndSequenceFallback(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 )
@@ -68,6 +69,15 @@ func (s *Service) confirmable(ctx context.Context, instance store.Instance, sess
 			}
 		}
 		return &badRequestError{errors.New("策略池预热未完成，不能开始下单")}
+	}
+	// 试运行期间组合的成员可能换过：配对策略确认前再核对一次账户。
+	if resolved, err := input.ParseResolved([]byte(session.ResolvedJSON)); err == nil && resolved.PairColumns != nil {
+		if s.Trade == nil {
+			return errors.New("Trade 账户客户端不可用")
+		}
+		if err := s.checkAccount(ctx, instance, resolved); err != nil {
+			return &badRequestError{err}
+		}
 	}
 	return nil
 }

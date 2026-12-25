@@ -1,7 +1,7 @@
 // Package dsl 定义策略 DSL 的数据结构、严格解析、校验与表达式编译。
 //
 // DSL 只描述截面上的选股与配权逻辑：规则是列表，每条规则有稳定的 id、展示用的 name 和
-// 固定词表的 type（rank 截面选股）。时序计算一律在因子层完成，
+// 固定词表的 type（rank 截面选股、pair 配对）。时序计算一律在因子层完成，
 // 策略表达式只在当期一帧数据上求值，可选地引用上一根（bars[-1]）。
 package dsl
 
@@ -94,7 +94,7 @@ type Holding struct {
 	At       string
 }
 
-// Rule 是一条规则（类型只有 rank）。
+// Rule 是一条规则：rank 截面选股，或 pair 配对（见 pair.go）。
 type Rule struct {
 	ID   string
 	Name string
@@ -121,6 +121,10 @@ type Rule struct {
 	// Market 是规则级市场（spot 或 swap，见 market.go）：策略涉及两个市场时，这条规则只从该市场的序列选择，目标也落在该市场；
 	// 空串表示沿用策略的选币池与定市场。
 	Market string
+	// Pairs 是配对规则的配对列表；PairsAuto 为真表示写的是 pairs: spot_swap。Let 是配对规则的中间量，按书写顺序。
+	Pairs     []Pair
+	PairsAuto bool
+	Let       []LetItem
 }
 
 // Portfolio 是组合级约束与守门参数。

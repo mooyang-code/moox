@@ -92,32 +92,69 @@ var ErrManualControl = errors.New("组合账户是人工控制，不能绑定策
 
 // CheckAccount 读一次组合账户（只读），核对它由策略控制，并且策略要输出的每个市场（spot、swap、equity）都在它可交易的市场里。
 func (c *Client) CheckAccount(ctx context.Context, spaceID, logicalAccountID string, markets []string) error {
+	_, err := c.checkedAccount(ctx, spaceID, logicalAccountID, markets)
+	return err
+}
+
+// ErrPairAccount 表示组合账户不满足配对策略的要求。
+var ErrPairAccount = errors.New("组合账户不满足配对策略的要求")
+
+// CheckPairAccount 是配对策略的账户核对：除 CheckAccount 的要求外，组合只能有一个启用的成员（两条腿要在同一个账户里，保证金才能互相抵扣）；
+// 实盘的现货对永续只支持币安统一账户（普通账户的现货不能给空头当保证金，价格上涨会让空头爆仓）。
+func (c *Client) CheckPairAccount(ctx context.Context, spaceID, logicalAccountID string, markets []string) error {
+	account, err := c.checkedAccount(ctx, spaceID, logicalAccountID, markets)
+	if err != nil {
+		return err
+	}
+	var enabled []*tradepb.LogicalAccountMember
+	for _, member := range account.GetMembers() {
+		if member.GetEnabled() {
+			enabled = append(enabled, member)
+		}
+	}
+	if len(enabled) != 1 {
+		return fmt.Errorf("%w：只能有一个启用的成员账户，现在有 %d 个", ErrPairAccount, len(enabled))
+	}
+	if account.GetExecutionMode() == tradepb.ExecutionMode_EXECUTION_MODE_PAPER || !slices.Contains(markets, "spot") {
+		return nil
+	}
+	if mode := enabled[0].GetAccountMode(); mode != accountModePortfolioMargin {
+		return fmt.Errorf("%w：现货对永续的实盘只支持币安统一账户，这个账户的类型是 %q", ErrPairAccount, mode)
+	}
+	return nil
+}
+
+// accountModePortfolioMargin 是 Trade 检测出的币安统一账户类型。
+const accountModePortfolioMargin = "BINANCE_PORTFOLIO_MARGIN"
+
+// checkedAccount 读一次组合账户并做 CheckAccount 的核对。
+func (c *Client) checkedAccount(ctx context.Context, spaceID, logicalAccountID string, markets []string) (*tradepb.LogicalAccount, error) {
 	if strings.TrimSpace(spaceID) == "" || strings.TrimSpace(logicalAccountID) == "" {
-		return errors.New("读取组合账户需要 space_id 与 logical_account_id")
+		return nil, errors.New("读取组合账户需要 space_id 与 logical_account_id")
 	}
 	callCtx, cancel, err := c.call(ctx, spaceID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer cancel()
 	response, err := c.proxy.GetLogicalAccount(callCtx, &tradepb.GetLogicalAccountReq{LogicalAccountId: logicalAccountID})
 	if err != nil {
-		return transportError(callCtx, "读取", err)
+		return nil, transportError(callCtx, "读取", err)
 	}
 	if err := checkRet("读取", response.GetRetInfo()); err != nil {
-		return err
+		return nil, err
 	}
 	account := response.GetLogicalAccount()
 	if account == nil {
-		return errors.New("Trade 账户读取没有返回账户")
+		return nil, errors.New("Trade 账户读取没有返回账户")
 	}
 	if account.GetLogicalAccountId() != logicalAccountID || account.GetSpaceId() != spaceID {
-		return fmt.Errorf("Trade 账户读取返回了不匹配的账户 %q（空间 %q）", account.GetLogicalAccountId(), account.GetSpaceId())
+		return nil, fmt.Errorf("Trade 账户读取返回了不匹配的账户 %q（空间 %q）", account.GetLogicalAccountId(), account.GetSpaceId())
 	}
 	if account.GetControlMode() != tradepb.ControlMode_CONTROL_MODE_STRATEGY {
-		return fmt.Errorf("%w：组合账户 %s 的控制模式是 %s", ErrManualControl, logicalAccountID, account.GetControlMode())
+		return nil, fmt.Errorf("%w：组合账户 %s 的控制模式是 %s", ErrManualControl, logicalAccountID, account.GetControlMode())
 	}
-	return checkMarkets(markets, account.GetMarkets())
+	return account, checkMarkets(markets, account.GetMarkets())
 }
 
 // CloseSession 在实例停用之后通知 Trade 关闭这个会话（幂等，批 3 的 3.6）：组合的“关闭到”推进到会话的开始时刻，开始时刻不大于它的

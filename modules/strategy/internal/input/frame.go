@@ -191,7 +191,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		if !sameBar(view.Frequency, resolved.Bar) {
 			return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("View %s 的周期已变化（%s → %s），请重新启用实例", task.DatasetID, resolved.Bar, view.Frequency)}
 		}
-		if missing := MissingColumns(view, program, resolved.LongestAge()); len(missing) > 0 {
+		if missing := MissingColumns(view, program, key, resolved.LongestAge()); len(missing) > 0 {
 			return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("列 %s 已不存在于 View %s，请重新启用实例", strings.Join(missing, "、"), task.DatasetID)}
 		}
 		views[key] = view
@@ -269,8 +269,9 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 			}
 			listed = append(listed, subject)
 		}
+		// 配对策略不按事件名单收窄：判断的是“在不在架”，标的偶尔缺一根时不能当成下架而平仓。
 		load.universe = make(map[string]upstream.Subject, len(load.active))
-		if names, ok := bar.EventUniverse[load.market]; ok && names != nil {
+		if names, ok := bar.EventUniverse[load.market]; ok && names != nil && !program.Strategy.HasPairs() {
 			hasEventUniverse = hasEventUniverse || resolved.Market.Select == dsl.MarketBoth || resolved.Market.Select == load.market
 			for _, id := range names {
 				if subject, ok := load.active[id]; ok {
@@ -315,10 +316,12 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		return barRead{}, err
 	}
 	instruments := sets.Instruments()
-	columns := append([]string(nil), program.MainColumns()...)
-	columns = uniqueSorted(append(columns, program.PreviousColumns...))
-	if len(program.ParamRefs) > 0 {
-		columns = uniqueSorted(append(columns, factorname.ParamsColumn))
+	columnsOf := func(market string) []string {
+		columns := append(append([]string(nil), program.ColumnsFor(market)...), program.PreviousColumns...)
+		if len(program.ParamRefs) > 0 {
+			columns = append(columns, factorname.ParamsColumn)
+		}
+		return uniqueSorted(columns)
 	}
 	// 上一根与当期合并成一次范围读取：相邻两根之间没有别的根，少一次往返，也保证两根取自同一修订号。
 	start := boundary.StorageStart
@@ -335,7 +338,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 				selected = append(selected, subject)
 			}
 		}
-		query := upstream.Query{DatasetID: load.view.DatasetID, Frequency: load.view.Frequency, Subjects: selected, Start: start, End: boundary.StorageStart.Add(time.Nanosecond), Columns: columns, ExpectedIndexID: load.view.ActiveIndexID}
+		query := upstream.Query{DatasetID: load.view.DatasetID, Frequency: load.view.Frequency, Subjects: selected, Start: start, End: boundary.StorageStart.Add(time.Nanosecond), Columns: columnsOf(load.market), ExpectedIndexID: load.view.ActiveIndexID}
 		began = time.Now()
 		rangeRows, revision, err := l.Client.QueryRows(ctx, spaceID, query)
 		mark("当期与上一根行", began)
@@ -592,13 +595,13 @@ func markSuspended(failed map[string]map[string]string, program *dsl.Program, un
 	}
 }
 
-// MissingColumns 返回策略需要、但 View 已不提供的列：当期列、bars[-1] 列，以及 min_age_bars 探针读取的 close。
-func MissingColumns(view upstream.ViewInfo, program *dsl.Program, minAgeBars int) []string {
+// MissingColumns 返回策略在这个市场需要、但 View 已不提供的列：当期列、bars[-1] 列，以及 min_age_bars 探针读取的 close。
+func MissingColumns(view upstream.ViewInfo, program *dsl.Program, market string, minAgeBars int) []string {
 	available := make(map[string]struct{}, len(view.Columns))
 	for _, column := range view.Columns {
 		available[column.Name] = struct{}{}
 	}
-	required := append(append([]string(nil), program.MainColumns()...), program.PreviousColumns...)
+	required := append(append([]string(nil), program.ColumnsFor(market)...), program.PreviousColumns...)
 	if minAgeBars > 0 {
 		required = append(required, ageProbeColumn)
 	}

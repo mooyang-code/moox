@@ -189,7 +189,17 @@ func (r Resolved) AllTasks() map[string]string {
 }
 
 // CompileColumns 返回编译 DSL 用的全部列：主帧各 View 共有的列，加上写作 来源名.列名 的来源列。
+// 配对策略是两条腿所在市场各自的列，写作 long.列名、short.列名。
 func (r Resolved) CompileColumns() []string {
+	if r.PairColumns != nil {
+		var columns []string
+		for _, leg := range []string{dsl.LegLong, dsl.LegShort} {
+			for _, column := range r.PairColumns[r.Market.LegMarket(leg)] {
+				columns = append(columns, dsl.SourceColumn(leg, column))
+			}
+		}
+		return columns
+	}
 	if !r.HasSources() {
 		return r.ViewColumns
 	}

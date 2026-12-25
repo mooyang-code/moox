@@ -29,7 +29,8 @@ const (
 
 // Item 是一条规则下一个标的的解释：到达的阶段、分数、名次、权重与原因。
 type Item struct {
-	RuleID       string `json:"rule_id"`
+	RuleID string `json:"rule_id"`
+	// InstrumentID 是标的；配对规则里是配对 id（这时 Market 为空）。
 	InstrumentID string `json:"instrument_id"`
 	// Market 是标的所在的市场：入选的权重取它进入的市场，其余取所选行所在的市场；没有行的冻结标的取上期持仓所在的市场。
 	Market string `json:"market,omitempty"`

@@ -190,6 +190,10 @@
                 <span>总手续费</span>
                 <strong>{{ pct(metrics.total_fee / (metrics.initial_equity || 1)) }}</strong>
               </div>
+              <div v-if="replayFunding(selected)" class="metric">
+                <span>资金费净收入</span>
+                <strong>{{ pct(metrics.total_funding / (metrics.initial_equity || 1)) }}</strong>
+              </div>
               <div class="metric">
                 <span>周期（正常 / 跳过）</span>
                 <strong>{{ metrics.ok_bars }} / {{ metrics.skipped_bars }}</strong>

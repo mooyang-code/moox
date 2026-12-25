@@ -54,7 +54,7 @@ func (h *Handler) checkReadyFor(p *periodContext, resolved input.Resolved, adjac
 		if adjacent != nil {
 			previous = &readiness.Record{Factors: adjacent.Views[datasetID].Factors}
 		}
-		result := readiness.Check(resolved.ReadinessBinding(), previous, p.events[market])
+		result := readiness.Check(resolved.ReadinessBinding(market), previous, p.events[market])
 		merged.Results[market] = result
 		// 策略池里多个成员可能用同一个 View：各成员的因子指纹合并成一份。
 		view := p.input.Views[datasetID]

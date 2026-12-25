@@ -177,6 +177,11 @@ func (f *fakeTrade) CheckAccount(_ context.Context, _, account string, _ []strin
 	return f.checkErr
 }
 
+func (f *fakeTrade) CheckPairAccount(_ context.Context, _, account string, _ []string) error {
+	f.checks = append(f.checks, "pair:"+account)
+	return f.checkErr
+}
+
 func (f *fakeTrade) CloseSession(_ context.Context, _, account, instance, session string, startedAt int64) error {
 	f.closes = append(f.closes, closeCall{account: account, instance: instance, session: session, startedAt: startedAt})
 	return f.closeErr

@@ -42,10 +42,12 @@ type Metrics struct {
 	AverageTurnover         float64        `json:"average_turnover"`
 	AverageHoldings         float64        `json:"average_holdings"`
 	TotalFee                float64        `json:"total_fee"`
-	UnfilledBars            int            `json:"unfilled_bars"`
-	Liquidations            int            `json:"liquidations"`
-	FirstBarEnd             time.Time      `json:"first_bar_end,omitzero"`
-	LastBarEnd              time.Time      `json:"last_bar_end,omitzero"`
+	// TotalFunding 是资金费净收入（收入为正、支出为负），与账本 Outcome.Funding 的符号相反；没有计资金费时省略。
+	TotalFunding float64   `json:"total_funding,omitempty"`
+	UnfilledBars int       `json:"unfilled_bars"`
+	Liquidations int       `json:"liquidations"`
+	FirstBarEnd  time.Time `json:"first_bar_end,omitzero"`
+	LastBarEnd   time.Time `json:"last_bar_end,omitzero"`
 	// BankruptAt 是权益首次不超过 0（模拟爆仓）的那一期的 bar_end；没有爆仓时省略。此后各期空仓。
 	BankruptAt  time.Time         `json:"bankrupt_at,omitzero"`
 	Factors     map[string]string `json:"factors,omitempty"`
@@ -115,6 +117,7 @@ func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledg
 		m.BankruptAt = barEnd
 	}
 	m.TotalFee += outcome.Fee
+	m.TotalFunding -= outcome.Funding
 	a.holdingsSum += float64(holdings)
 
 	prevEquity := a.previousEquity

@@ -56,7 +56,7 @@ func TestResolveExampleStrategy(t *testing.T) {
 	if len(recompiled.PreviousFactors) != 1 || recompiled.PreviousFactors[0] != "ma" {
 		t.Fatalf("重新编译应按程序重算经 bars[-1] 读取的因子：%v", recompiled.PreviousFactors)
 	}
-	binding := resolved.ReadinessBinding()
+	binding := resolved.ReadinessBinding(resolved.Markets()[0])
 	if len(binding.PreviousFactors) != 1 || binding.PreviousFactors[0] != "ma" || binding.Factors["ma"] != "sha256:ma|fixed" {
 		t.Fatalf("就绪绑定不符：%+v", binding)
 	}
