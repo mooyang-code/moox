@@ -62,9 +62,11 @@ func (s *ConsoleServer) ListPairs(ctx context.Context, req *tradepb.ListPairsReq
 	for _, record := range records {
 		fills[record.InstrumentID] = append(fills[record.InstrumentID], record)
 	}
-	var funding pairFunding
+	var funding map[string]accountFunding
 	if len(records) > 0 {
-		funding = s.pairFunding(ctx, st, records)
+		if funding, err = s.pairFunding(ctx, st, spaceID, logical.LogicalAccountID, records); err != nil {
+			return &tradepb.ListPairsRsp{RetInfo: errorInfo(err)}, nil
+		}
 	}
 	for _, view := range views {
 		pair := pairToPB(view)
@@ -116,85 +118,131 @@ func decimalText(value shared.Decimal) *string {
 	return &text
 }
 
-// pairFunding 是各执行账户的资金费流水；早于 from 的没有取全（实盘最长查 90 天，或流水太多没翻完），note 是取不到的原因。
-type pairFunding struct {
+// accountFunding 是一个执行账户的资金费流水；早于 from 的没有取全（实盘最长查 90 天，或流水太多没翻完），note 是取不到的原因。
+type accountFunding struct {
+	// member 表示现在还是组合的启用成员：它的流水算到现在，成交清理得一笔不剩也要算。
+	member  bool
 	entries []exchange.LedgerEntry
 	from    time.Time
 	note    string
 }
 
-// pairFunding 按成交里出现过的账户取资金费，不按现在的成员取：组合换过执行账户时，原来那个账户收付的也要算。
-func (s *ConsoleServer) pairFunding(ctx context.Context, st *store.Store, records []store.FillRecord) pairFunding {
-	start, end := time.UnixMilli(records[0].TradedAt).UTC(), time.Now().UTC()
-	result := pairFunding{from: start}
-	var accountIDs []string
+// pairFunding 按执行账户分别取资金费：现在的启用成员，加上成交里出现过、已经离开组合的账户。
+// 离开的账户只取到它在这个组合的最后一笔成交（离开前必须平仓），之后它可能在别的组合里交易同一个合约。
+func (s *ConsoleServer) pairFunding(ctx context.Context, st *store.Store, spaceID, logicalAccountID string, records []store.FillRecord) (map[string]accountFunding, error) {
+	members, err := st.ListLogicalAccountMembers(ctx, spaceID, logicalAccountID, false)
+	if err != nil {
+		return nil, err
+	}
+	start, now := time.UnixMilli(records[0].TradedAt).UTC(), time.Now().UTC()
+	until := make(map[string]time.Time)
 	for _, record := range records {
-		if exchange.MarketType(record.MarketType) == exchange.MarketTypeSwap && !slices.Contains(accountIDs, record.TradingAccountID) {
-			accountIDs = append(accountIDs, record.TradingAccountID)
+		if exchange.MarketType(record.MarketType) == exchange.MarketTypeSwap {
+			until[record.TradingAccountID] = time.UnixMilli(record.TradedAt).UTC() // 成交按时间升序
 		}
+	}
+	current := make(map[string]bool)
+	for _, member := range members {
+		current[member.TradingAccountID], until[member.TradingAccountID] = true, now
 	}
 	ctx, cancel := context.WithTimeout(ctx, ledgerQueryTimeout)
 	defer cancel()
-	for _, accountID := range accountIDs {
+	result := make(map[string]accountFunding, len(until))
+	for accountID, end := range until {
 		account, err := st.GetTradingAccountByID(ctx, accountID)
 		if err != nil {
-			result.note = "执行账户读取失败，资金费没有取到"
-			return result
+			return nil, err
 		}
-		if account.ExecutionMode == string(exchange.ExecutionModePaper) {
-			result.addPaper(ctx, st, account, start, end)
+		if !account.SupportsMarket(string(exchange.MarketTypeSwap)) {
 			continue
 		}
-		source, err := s.ledgerSource(accountID)
-		if err != nil {
-			result.note = fmt.Sprintf("账户 %s 的资金费没有取到：%v", account.Name, err)
-			continue
-		}
-		from := start
-		if earliest := end.Add(-pairFundingWindow); from.Before(earliest) {
-			from = earliest
-		}
-		entries, complete, oldest, err := fundingEntries(ctx, source, from, end)
-		if err != nil {
-			result.note = fmt.Sprintf("账户 %s 的资金费流水查询失败", account.Name)
-			continue
-		}
-		if !complete {
-			from = oldest
-		}
-		if from.After(result.from) {
-			result.from = from
-		}
-		result.entries = append(result.entries, entries...)
+		funding := s.accountFunding(ctx, st, account, start, end)
+		funding.member = current[accountID]
+		result[accountID] = funding
 	}
-	return result
+	return result, nil
 }
 
-func (f *pairFunding) addPaper(ctx context.Context, st *store.Store, account store.TradingAccountRecord, start, end time.Time) {
+func (s *ConsoleServer) accountFunding(ctx context.Context, st *store.Store, account store.TradingAccountRecord, start, end time.Time) accountFunding {
+	if account.ExecutionMode == string(exchange.ExecutionModePaper) {
+		return paperFunding(ctx, st, account, start, end)
+	}
+	from := start
+	if earliest := time.Now().UTC().Add(-pairFundingWindow); from.Before(earliest) {
+		from = earliest
+	}
+	if !from.Before(end) {
+		return accountFunding{from: from}
+	}
+	source, err := s.ledgerSource(account.TradingAccountID)
+	if err != nil {
+		return accountFunding{from: from, note: fmt.Sprintf("账户 %s 的资金费没有取到：%v", account.Name, err)}
+	}
+	entries, complete, oldest, err := fundingEntries(ctx, source, from, end)
+	if err != nil {
+		return accountFunding{from: from, note: fmt.Sprintf("账户 %s 的资金费流水查询失败", account.Name)}
+	}
+	if !complete {
+		from = oldest
+	}
+	return accountFunding{from: from, entries: entries}
+}
+
+func paperFunding(ctx context.Context, st *store.Store, account store.TradingAccountRecord, start, end time.Time) accountFunding {
+	result := accountFunding{from: start}
 	records, total, err := st.ListPaperFundingFees(ctx, account.SpaceID, account.TradingAccountID, start.UnixMilli(), end.UnixMilli(), maxPairFunding)
 	switch {
 	case err != nil:
-		f.note = "资金费记录读取失败"
+		result.note = "资金费记录读取失败"
 	case total > int64(len(records)):
-		f.note = "资金费记录太多，没有取全"
+		result.note = "资金费记录太多，没有取全"
 	case account.Exchange != string(exchange.ExchangeBinance):
-		f.note = strings.ToUpper(account.Exchange) + " 模拟盘暂不结算资金费"
+		result.note = strings.ToUpper(account.Exchange) + " 模拟盘暂不结算资金费"
 	}
 	for _, record := range records {
 		amount, err := shared.ParseDecimal(record.Amount)
 		if err != nil {
-			f.note = "资金费记录无法解析"
+			result.note = "资金费记录无法解析"
 			continue
 		}
-		f.entries = append(f.entries, exchange.LedgerEntry{
+		result.entries = append(result.entries, exchange.LedgerEntry{
 			ExchangeSymbol: record.ExchangeSymbol, Asset: record.Asset, Amount: amount, Time: time.UnixMilli(record.SettledAt).UTC(),
 		})
 	}
+	return result
+}
+
+// legFunding 汇总一条永续腿从 since 起的资金费：只算这条腿成交过的账户和现在的成员，交易所代码按成交里出现过的匹配
+// （换过交易所的，同一个标的有不同的代码）。取不全时返回原因。
+func legFunding(records []store.FillRecord, funding map[string]accountFunding, since int64) (shared.Decimal, []string) {
+	symbols, traded := make(map[string]bool), make(map[string]bool)
+	for _, record := range records {
+		symbols[record.ExchangeSymbol], traded[record.TradingAccountID] = true, true
+	}
+	total := shared.Zero()
+	var notes []string
+	for accountID, account := range funding {
+		if !account.member && !traded[accountID] {
+			continue
+		}
+		switch {
+		case account.note != "":
+			notes = append(notes, account.note)
+		case since < account.from.UnixMilli():
+			notes = append(notes, "资金费流水只取到最近一段（最长 90 天）")
+		}
+		for _, entry := range account.entries {
+			if symbols[entry.ExchangeSymbol] && entry.Time.UnixMilli() >= since {
+				total = total.Add(entry.Amount)
+			}
+		}
+	}
+	return total, notes
 }
 
 // pairPerformance 填一对的收益：每条腿都按“期末持仓 × 现价 + 卖出成交额 − 买入成交额”算价差，现货、永续、已平仓、持仓中同一个公式。
 // 不能累加成交上的已实现盈亏：现货成交的那一列恒为 0，对冲持平的一对会显示成大额亏损。
-func pairPerformance(pair *tradepb.Pair, view targetapp.PairView, fills map[string][]store.FillRecord, funding pairFunding, settlement string, truncated bool) error {
+func pairPerformance(pair *tradepb.Pair, view targetapp.PairView, fills map[string][]store.FillRecord, funding map[string]accountFunding, settlement string, truncated bool) error {
 	spread, fee, received := shared.Zero(), shared.Zero(), shared.Zero()
 	others := map[string]shared.Decimal{}
 	var notes []string
@@ -248,25 +296,15 @@ func pairPerformance(pair *tradepb.Pair, view targetapp.PairView, fills map[stri
 		if exchange.MarketType(records[0].MarketType) != exchange.MarketTypeSwap {
 			continue
 		}
-		symbols := make(map[string]bool)
-		for _, record := range records {
-			symbols[record.ExchangeSymbol] = true // 换过交易所的，同一个标的有不同的代码
-		}
-		for _, entry := range funding.entries {
-			if symbols[entry.ExchangeSymbol] && entry.Time.UnixMilli() >= pair.Since {
-				received = received.Add(entry.Amount)
-			}
+		amount, missing := legFunding(records, funding, pair.Since)
+		received = received.Add(amount)
+		if len(missing) > 0 {
+			notes, fundingKnown = append(notes, missing...), false
 		}
 	}
 	if pair.Since == 0 {
 		pair.Note = strings.Join(notes, "；")
 		return nil
-	}
-	if funding.note == "" && pair.Since < funding.from.UnixMilli() {
-		funding.note = "资金费流水只取到最近一段（最长 90 天）"
-	}
-	if funding.note != "" {
-		notes, fundingKnown = append(notes, funding.note), false
 	}
 	if fundingKnown {
 		pair.Funding = decimalText(received)
@@ -279,7 +317,9 @@ func pairPerformance(pair *tradepb.Pair, view targetapp.PairView, fills map[stri
 		pair.Net = decimalText(received.Add(spread).Sub(fee))
 	}
 	pair.OtherFees = pnlAmountsToPB(store.SortedAmounts(others))
-	pair.Note = strings.Join(notes, "；")
+	// 两条腿会报同一个原因，只写一次。
+	slices.Sort(notes)
+	pair.Note = strings.Join(slices.Compact(notes), "；")
 	return nil
 }
 

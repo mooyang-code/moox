@@ -109,6 +109,7 @@ describe("配对页签", () => {
     try {
       const spot = pair({ long: { instrument_id: "BTC-USDT-SPOT", position: "1", notional: "100" } });
       expect(await mountTab([spot], "prod")).toContain("BTC-USDT 现货");
+      expect(wrapper.text()).toContain("不自动刷新");
       const opened = mocks.listPairs.mock.calls.length;
       await vi.advanceTimersByTimeAsync(120_000);
       expect(mocks.listPairs.mock.calls.length).toBe(opened);

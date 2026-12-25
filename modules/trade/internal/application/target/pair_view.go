@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -143,14 +144,21 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 		notional, err := reader.legNotional(ctx, members, instrumentID)
 		return err != nil || notional.Cmp(minimum) > 0
 	}
+	keyOf := func(view PairView) pairKey {
+		return pairKeyOf(spaceID, logicalAccountID, targetPair{id: view.ID, legs: [2]pairLeg{{instrumentID: view.Long.InstrumentID}, {instrumentID: view.Short.InstrumentID}}})
+	}
+	// 改了配对 id 的，旧的一行与新的一行是同样的持仓和收益，不重复列。
+	views = slices.DeleteFunc(views, func(view PairView) bool {
+		return !current[keyOf(view)] && inUse[view.Long.InstrumentID] && inUse[view.Short.InstrumentID]
+	})
 	for index := range views {
 		view := &views[index]
 		pair := targetPair{id: view.ID, legs: [2]pairLeg{{instrumentID: view.Long.InstrumentID}, {instrumentID: view.Short.InstrumentID}}}
-		key := pairKeyOf(spaceID, logicalAccountID, pair)
+		key := keyOf(*view)
 		for _, leg := range []*PairLegView{&view.Long, &view.Short} {
 			leg.Position, leg.PositionKnown = confirmedQuantity(members, leg.InstrumentID), true
 			for _, member := range members {
-				if member.halted[leg.InstrumentID] || member.suspended[leg.InstrumentID] {
+				if member.halted[leg.InstrumentID] { // 持有着但停牌，数量没有读进来
 					leg.PositionKnown = false
 				}
 			}
@@ -178,10 +186,10 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 		switch kind := reader.pairFinding(ctx, pair, weights, members, minimum); {
 		case !view.CoolingUntil.IsZero():
 			view.State = PairStateCooling
-		case !known || kind == PairLegSuspended:
+		case !known || kind == PairLegSuspended || legTradeOf(members, view.Long.InstrumentID) == legSuspended || legTradeOf(members, view.Short.InstrumentID) == legSuspended:
 			view.State = PairStateSuspended
-		case !held && target.Status == StatusExpired:
-			view.State = PairStateClosed // 策略停用后清掉了仓位，目标行还留着
+		case !held && (len(members) == 0 || target.Status == StatusExpired || e.now().UnixMilli() >= target.ValidUntil):
+			view.State = PairStateClosed // 清掉仓位后停用了策略或移出了成员，目标行还留着，但不会再下单
 		case !held:
 			view.State = PairStateOpening
 		case kind == PairUnbalanced:

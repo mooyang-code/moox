@@ -487,14 +487,19 @@ const exchangesText = computed(() => {
 });
 // “配对”页签只给配对组合：当前目标带配对 id，或最近 7 天有过配对（整对平仓后目标是空的，打开页面时问一次后端）
 const pairsSeen = ref(false);
-const visibleTabs = computed(() => {
-  const paired = pairsSeen.value || Boolean(target.value?.targets?.some(item => item.pair_id));
-  return detailTabs.filter(item => item.key !== "pairs" || paired || tab.value === "pairs");
-});
+// 目标里出现过配对，或正停在这个页签上，就一直留着：整对平仓后正是要看收益的时候
+watch(
+  [target, tab],
+  () => {
+    if (tab.value === "pairs" || target.value?.targets?.some(item => item.pair_id)) pairsSeen.value = true;
+  },
+  { immediate: true }
+);
+const visibleTabs = computed(() => detailTabs.filter(item => item.key !== "pairs" || pairsSeen.value));
 async function detectPairs() {
   const id = logicalId.value;
   // 目标不为空时看目标就够了，不多问一次：实盘的这个接口要翻交易所流水
-  if (logical.value?.control_mode !== ControlMode.STRATEGY || target.value?.targets?.length || tab.value === "pairs") return;
+  if (logical.value?.control_mode !== ControlMode.STRATEGY || target.value?.targets?.length || pairsSeen.value) return;
   const rsp = await listPairs(id).catch(() => null);
   if (rsp && id === logicalId.value) pairsSeen.value = Boolean(rsp.pairs?.length);
 }

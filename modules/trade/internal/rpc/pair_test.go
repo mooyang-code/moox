@@ -30,20 +30,20 @@ func pairFill(instrumentID, side, quantity, price, fee, feeAsset string, at int6
 		Side: side, Quantity: quantity, Price: price, Fee: fee, FeeAsset: feeAsset, TradedAt: at}
 }
 
-func performanceOf(t *testing.T, long, short targetapp.PairLegView, funding pairFunding, truncated bool, records ...store.FillRecord) *tradepb.Pair {
+func performanceOf(t *testing.T, long, short targetapp.PairLegView, funding accountFunding, truncated bool, records ...store.FillRecord) *tradepb.Pair {
 	t.Helper()
 	fills := map[string][]store.FillRecord{}
 	for _, record := range records {
 		fills[record.InstrumentID] = append(fills[record.InstrumentID], record)
 	}
 	pair := &tradepb.Pair{}
-	require.NoError(t, pairPerformance(pair, targetapp.PairView{Long: long, Short: short}, fills, funding, "USDT", truncated))
+	require.NoError(t, pairPerformance(pair, targetapp.PairView{Long: long, Short: short}, fills, map[string]accountFunding{"": funding}, "USDT", truncated))
 	return pair
 }
 
 // 现货多、永续空：价格涨 10%，两条腿相抵，价差为 0。现货成交没有已实现盈亏，不能靠它算。
 func TestPairPerformanceSpotSwap(t *testing.T) {
-	funding := pairFunding{from: time.UnixMilli(1), entries: []exchange.LedgerEntry{
+	funding := accountFunding{from: time.UnixMilli(1), entries: []exchange.LedgerEntry{
 		{ExchangeSymbol: "BTCUSDT", Asset: "USDT", Amount: shared.MustDecimal("3"), Time: time.UnixMilli(1500)},
 		{ExchangeSymbol: "BTCUSDT", Asset: "USDT", Amount: shared.MustDecimal("9"), Time: time.UnixMilli(500)}, // 建仓之前，不算
 		{ExchangeSymbol: "ETHUSDT", Asset: "USDT", Amount: shared.MustDecimal("9"), Time: time.UnixMilli(1500)},
@@ -65,7 +65,7 @@ func TestPairPerformanceSpotSwap(t *testing.T) {
 
 // 现货买入用买到的币付手续费：持仓少了这部分，折成手续费，不算进价差；BNB 抵扣的手续费单独列。
 func TestPairPerformanceFeeAssets(t *testing.T) {
-	pair := performanceOf(t, pairLegView("BTC-USDT-SPOT", "9.99", "100"), pairLegView("BTC-USDT-SWAP", "-10", "100"), pairFunding{from: time.UnixMilli(1)}, false,
+	pair := performanceOf(t, pairLegView("BTC-USDT-SPOT", "9.99", "100"), pairLegView("BTC-USDT-SWAP", "-10", "100"), accountFunding{from: time.UnixMilli(1)}, false,
 		pairFill("BTC-USDT-SPOT", "BUY", "10", "100", "0.01", "BTC", 1000), pairFill("BTC-USDT-SWAP", "SELL", "10", "100", "0.002", "BNB", 1000))
 	require.Equal(t, []string{"0", "0", "1", "-1"}, []string{pair.GetFunding(), pair.GetSpread(), pair.GetFee(), pair.GetNet()})
 	require.Len(t, pair.GetOtherFees(), 1)
@@ -77,7 +77,7 @@ func TestPairPerformanceIncomplete(t *testing.T) {
 	open := pairFill("BTC-USDT-SWAP", "BUY", "10", "100", "1", "USDT", 1000)
 	other := pairFill("ETH-USDT-SWAP", "SELL", "10", "100", "1", "USDT", 1000)
 	short := pairLegView("ETH-USDT-SWAP", "-10", "100")
-	from := pairFunding{from: time.UnixMilli(1)}
+	from := accountFunding{from: time.UnixMilli(1)}
 
 	cleaned := performanceOf(t, pairLegView("BTC-USDT-SWAP", "25", "100"), short, from, false, open, other)
 	require.Nil(t, cleaned.Spread)
@@ -89,16 +89,16 @@ func TestPairPerformanceIncomplete(t *testing.T) {
 	require.Nil(t, noPrice.Spread)
 	require.Contains(t, noPrice.GetNote(), "取不到现价")
 
-	noFunding := performanceOf(t, pairLegView("BTC-USDT-SWAP", "10", "100"), short, pairFunding{from: time.UnixMilli(1), note: "资金费流水查询失败"}, false, open, other)
+	noFunding := performanceOf(t, pairLegView("BTC-USDT-SWAP", "10", "100"), short, accountFunding{from: time.UnixMilli(1), note: "资金费流水查询失败"}, false, open, other)
 	require.Nil(t, noFunding.Funding)
 	require.Nil(t, noFunding.Net)
 	require.Equal(t, "0", noFunding.GetSpread())
 
-	late := performanceOf(t, pairLegView("BTC-USDT-SWAP", "10", "100"), short, pairFunding{from: time.UnixMilli(5000)}, false, open, other)
+	late := performanceOf(t, pairLegView("BTC-USDT-SWAP", "10", "100"), short, accountFunding{from: time.UnixMilli(5000)}, false, open, other)
 	require.Nil(t, late.Funding)
 	require.Contains(t, late.GetNote(), "90 天")
 	// 流水没取全的那一段早于这一对的起点时，不影响它。
-	require.Equal(t, "0", performanceOf(t, pairLegView("BTC-USDT-SWAP", "10", "100"), short, pairFunding{from: time.UnixMilli(900)}, false, open, other).GetFunding())
+	require.Equal(t, "0", performanceOf(t, pairLegView("BTC-USDT-SWAP", "10", "100"), short, accountFunding{from: time.UnixMilli(900)}, false, open, other).GetFunding())
 
 	truncated := performanceOf(t, pairLegView("BTC-USDT-SWAP", "10", "100"), short, from, true, open, other)
 	require.Nil(t, truncated.Spread)
@@ -273,7 +273,7 @@ func TestListPairsAcrossAccounts(t *testing.T) {
 	env.fill("account-a", "ANT", "BUY", "5", "160", daysAgo(5))
 	env.exec("DELETE FROM t_logical_account_members")
 	closed := env.pair()
-	require.Equal(t, tradepb.PairState_PAIR_STATE_OPENING, closed.GetState())
+	require.Equal(t, tradepb.PairState_PAIR_STATE_CLOSED, closed.GetState())
 	require.Equal(t, "10", closed.GetFunding())
 
 	env.member("account-b", true)
@@ -284,6 +284,11 @@ func TestListPairsAcrossAccounts(t *testing.T) {
 	env.settle("account-b", 4, 1)
 	moved := env.pair()
 	require.Equal(t, []string{"18", "0", "6", "12"}, []string{moved.GetFunding(), moved.GetSpread(), moved.GetFee(), moved.GetNet()})
+
+	env.settle("account-a", 3, 1)
+	require.Equal(t, "18", env.pair().GetFunding(), "离开组合之后的资金费是别处的，不能算进来")
+	env.exec("DELETE FROM t_order_fills WHERE c_trading_account_id = 'account-b'")
+	require.Equal(t, "18", env.pair().GetFunding(), "现在的成员一笔成交都不剩也要算")
 }
 
 // incomeAdapter 模拟交易所资金流水：每次返回窗口内最新的一页，days 是哪几天前有资金费；endless 时永远翻不完。
@@ -306,32 +311,49 @@ func (a *incomeAdapter) ListLedger(_ context.Context, query exchange.LedgerQuery
 // 实盘资金费翻交易所流水：没翻完、或早于 90 天的那一段记进 from，由每一对按自己的起点判断；会话不在时写明原因。
 func TestPairFundingFromExchange(t *testing.T) {
 	env := newPairEnv(t)
-	env.exec("DELETE FROM t_logical_account_members")
-	env.exec("PRAGMA ignore_check_constraints = ON")
-	env.exec("UPDATE t_trading_accounts SET c_execution_mode = 'LIVE'")
-	records := func(day int) []store.FillRecord {
+	env.exec("UPDATE t_trading_accounts SET c_execution_mode = 'LIVE', c_live_environment = 'PRODUCTION', c_credential_secret_id = 'secret'")
+	fetch := func(source adapterMap, day int) accountFunding {
+		env.server.Adapters = source
 		record := pairFill("ANT-USDT-SWAP", "SELL", "5", "160", "0", "USDT", daysAgo(day).UnixMilli())
 		record.TradingAccountID = "account-a"
-		return []store.FillRecord{record}
+		funding, err := env.server.pairFunding(context.Background(), env.store.ReadOnly(), "space-1", "logical-1", []store.FillRecord{record})
+		require.NoError(t, err)
+		require.Len(t, funding, 1)
+		return funding["account-a"]
 	}
-	fetch := func(adapter *incomeAdapter, day int) pairFunding {
-		env.server.Adapters = adapterMap{"account-a": adapter}
-		return env.server.pairFunding(context.Background(), env.store.ReadOnly(), records(day))
+	income := func(endless bool, days ...int) adapterMap {
+		return adapterMap{"account-a": &incomeAdapter{ledgerAdapter: ledgerAdapter{supported: true}, days: days, endless: endless}}
 	}
-	supported := ledgerAdapter{supported: true}
-
-	complete := fetch(&incomeAdapter{ledgerAdapter: supported, days: []int{1, 2, 3}}, 10)
+	complete := fetch(income(false, 1, 2, 3), 10)
 	require.Empty(t, complete.note)
 	require.Len(t, complete.entries, 3)
 	require.WithinDuration(t, daysAgo(10), complete.from, time.Minute)
 
-	partial := fetch(&incomeAdapter{ledgerAdapter: supported, days: []int{1, 2, 3, 4, 5, 6, 7}, endless: true}, 10)
+	partial := fetch(income(true, 1, 2, 3, 4, 5, 6, 7), 10)
 	require.Empty(t, partial.note)
 	require.WithinDuration(t, daysAgo(fundingMaxPages), partial.from, time.Minute, "只有这之后的取全了")
 
-	old := fetch(&incomeAdapter{ledgerAdapter: supported, days: []int{1}}, 120)
-	require.WithinDuration(t, daysAgo(90), old.from, time.Minute)
+	require.WithinDuration(t, daysAgo(90), fetch(income(false, 1), 120).from, time.Minute)
+	require.Contains(t, fetch(adapterMap{}, 10).note, "没有取到")
+}
 
-	env.server.Adapters = adapterMap{}
-	require.Contains(t, env.server.pairFunding(context.Background(), env.store.ReadOnly(), records(10)).note, "没有取到")
+// 离开组合的旧账户取不到流水，只影响用过它的配对，不连累只在新账户上建仓的配对。
+func TestLegFundingIgnoresUnrelatedAccounts(t *testing.T) {
+	entry := func(symbol string) exchange.LedgerEntry {
+		return exchange.LedgerEntry{ExchangeSymbol: symbol, Amount: shared.MustDecimal("1"), Time: time.UnixMilli(2000)}
+	}
+	funding := map[string]accountFunding{
+		"old": {from: time.UnixMilli(1000), note: "账户 old 的资金费没有取到", entries: []exchange.LedgerEntry{entry("ETHUSDT")}},
+		"new": {from: time.UnixMilli(1000), member: true, entries: []exchange.LedgerEntry{entry("ETHUSDT"), entry("BTCUSDT")}},
+	}
+	fill := func(instrumentID, accountID string) store.FillRecord {
+		record := pairFill(instrumentID, "BUY", "1", "1", "0", "USDT", 1000)
+		record.TradingAccountID = accountID
+		return record
+	}
+	amount, notes := legFunding([]store.FillRecord{fill("ETH-USDT-SWAP", "new")}, funding, 1000)
+	require.Equal(t, "1", amount.String(), "旧账户在别处交易同一个合约，不能串进来")
+	require.Empty(t, notes)
+	_, notes = legFunding([]store.FillRecord{fill("BTC-USDT-SWAP", "old"), fill("BTC-USDT-SWAP", "new")}, funding, 1000)
+	require.Equal(t, []string{"账户 old 的资金费没有取到"}, notes)
 }
