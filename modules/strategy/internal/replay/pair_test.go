@@ -65,8 +65,10 @@ rules:
     pairs: [{id: a, long: A, short: A}]
     score: "1"
     weight: {total: 1}
-`+onMissing, bars, map[string]store.ReplayTask{"spot": spotTask, "swap": swapTask}, 0, 0)
-	job.RebalanceThreshold = threshold
+`+onMissing, bars, map[string]store.ReplayTask{"spot": spotTask, "swap": swapTask}, 0, 0, func(job *store.Replay) { job.RebalanceThreshold = threshold })
+	if job.RebalanceThreshold != threshold {
+		t.Fatalf("认领回来的任务应带上调仓阈值：%v", job.RebalanceThreshold)
+	}
 	(&Runner{Store: repo, Client: client, ChunkBars: 7, InitialEquity: 10000}).Execute(context.Background(), job)
 	done, err := repo.GetReplay(context.Background(), "p1")
 	if err != nil || done.Status != store.ReplaySucceeded {
@@ -134,5 +136,73 @@ func TestReplayRebalanceThreshold(t *testing.T) {
 	}
 	if text := strings.Join(exact.Limitations, "；"); !strings.Contains(text, "每根都精确调到目标金额") {
 		t.Fatal(text)
+	}
+}
+
+// 两条腿涨跌不同（永续价是另一条走势）：现货腿缺 10 根后恢复，最终权益与没有缺口时一致，缺价期间权益不变。
+func TestReplayPairGapSettlesRealSpread(t *testing.T) {
+	run := func(missing map[int]bool) []store.ReplayBar {
+		client := newDualClient()
+		client.swap.priceFn = func(id string, hour int) float64 { return 100 + 0.4*float64(hour) }
+		client.spot.missing = map[string]map[int]bool{"A": missing}
+		repo := openStore(t)
+		// 阈值放到最大：两次都不调仓，差别只来自缺价的处理。
+		job := startMarketReplay(t, repo, client, "p1", `name: p
+market: {select: both, prefer: swap}
+rules:
+  - id: carry
+    type: pair
+    pairs: [{id: a, long: A, short: A}]
+    score: "1"
+    weight: {total: 1}
+`, 30, map[string]store.ReplayTask{"spot": spotTask, "swap": swapTask}, 0, 0, func(job *store.Replay) { job.RebalanceThreshold = 0.5 })
+		(&Runner{Store: repo, Client: client, ChunkBars: 7, InitialEquity: 10000}).Execute(context.Background(), job)
+		return barsOf(t, repo, "p1")
+	}
+	gap := map[int]bool{}
+	for hour := 6; hour < 16; hour++ {
+		gap[hour] = true
+	}
+	whole, broken := run(nil), run(gap)
+	last := len(whole) - 1
+	if whole[last].Equity < 10100 || math.Abs(whole[last].Equity-broken[last].Equity) > 1e-3 {
+		t.Fatalf("恢复后应与没有缺口一致：%v / %v", whole[last].Equity, broken[last].Equity)
+	}
+	for _, bar := range broken {
+		if hour := hourOf(bar); hour >= 6 && hour < 16 && bar.Equity != whole[3].Equity {
+			t.Fatalf("第 %d 小时缺价，权益应停在 %v：%v", hour, whole[3].Equity, bar.Equity)
+		}
+	}
+}
+
+// 建仓那一根有行但没有收盘价：规则没引用 close 时引擎照样选出这一对，两条腿都不能开，下一根有价再一起开。
+func TestReplayPairDoesNotOpenOneLeg(t *testing.T) {
+	client := newDualClient()
+	client.spot.priceFn = func(id string, hour int) float64 {
+		if hour <= 4 {
+			return 0
+		}
+		return price(id, hour)
+	}
+	repo := openStore(t)
+	job := startMarketReplay(t, repo, client, "p1", `name: p
+market: {select: both, prefer: swap}
+rules:
+  - id: carry
+    type: pair
+    pairs: [{id: a, long: A, short: A}]
+    score: "1"
+    weight: {total: 1}
+`, 6, map[string]store.ReplayTask{"spot": spotTask, "swap": swapTask}, 0, 0)
+	(&Runner{Store: repo, Client: client, ChunkBars: 7, InitialEquity: 10000}).Execute(context.Background(), job)
+	bars := barsOf(t, repo, "p1")
+	for _, bar := range bars {
+		want := 0
+		if hourOf(bar) > 4 {
+			want = 2
+		}
+		if n := len(decodePositions(t, bar)); n != want {
+			t.Fatalf("第 %d 小时应有 %d 条腿：%d", hourOf(bar), want, n)
+		}
 	}
 }

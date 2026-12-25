@@ -212,10 +212,10 @@
             <a-alert v-if="replayUsesSwap(selected) && replayFunding(selected)" type="warning" class="top-alert"
               >模拟曲线按
               {{ replayFunding(selected) }}
-              列计资金费、未计强平：永续按收盘价逐期结算盈亏，成交按收盘价、每期都调到目标，不模拟实盘的调仓阈值、最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
+              列计资金费、未计强平：永续按收盘价逐期结算盈亏，成交按收盘价，不模拟实盘的最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
             >
             <a-alert v-else-if="replayUsesSwap(selected)" type="warning" class="top-alert"
-              >模拟曲线未计资金费与强平：永续按收盘价逐期结算盈亏，成交按收盘价、每期都调到目标，不模拟实盘的调仓阈值、最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
+              >模拟曲线未计资金费与强平：永续按收盘价逐期结算盈亏，成交按收盘价，不模拟实盘的最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
             >
             <ReplayCharts
               :replay-id="selected.replay_id"

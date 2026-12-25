@@ -322,7 +322,7 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	sortKeys(ids)
 	// 差额落在调仓阈值内的按保持数量处理。按扣费前的权益判定一次，不放进下面的迭代：权益每次迭代都在变，
 	// 阈值边上的标的会在“调”与“不调”之间来回跳，算不收敛。
-	if l.RebalanceThreshold > 0 {
+	if l.RebalanceThreshold > 0 && equity > 0 {
 		for _, id := range ids {
 			target, current := step.Targets[id]*equity, value(id)
 			if target*current > 0 && math.Abs(target-current) <= math.Abs(target)*l.RebalanceThreshold {

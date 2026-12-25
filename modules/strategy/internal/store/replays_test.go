@@ -12,17 +12,18 @@ import (
 
 func newReplay(id string, created time.Time) Replay {
 	return Replay{
-		ReplayID:   id,
-		DSLYaml:    "name: demo",
-		DSLHash:    testHash,
-		Calendar:   "crypto_24x7",
-		Bar:        "1h",
-		SpaceID:    "space",
-		Tasks:      map[string]ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}},
-		StartTime:  testNow,
-		EndTime:    testNow.Add(24 * time.Hour),
-		SpotFeeBps: 10,
-		CreatedAt:  created,
+		ReplayID:           id,
+		DSLYaml:            "name: demo",
+		DSLHash:            testHash,
+		Calendar:           "crypto_24x7",
+		Bar:                "1h",
+		SpaceID:            "space",
+		Tasks:              map[string]ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}},
+		StartTime:          testNow,
+		EndTime:            testNow.Add(24 * time.Hour),
+		SpotFeeBps:         10,
+		RebalanceThreshold: 0.05,
+		CreatedAt:          created,
 	}
 }
 
@@ -40,7 +41,7 @@ func TestReplayLifecycle(t *testing.T) {
 		t.Fatalf("回放不符：%+v err=%v", got, err)
 	}
 	claimed, found, err := repo.ClaimNextReplay(ctx, testNow)
-	if err != nil || !found || claimed.ReplayID != "p1" || claimed.Status != ReplayRunning || claimed.Bar != "1h" {
+	if err != nil || !found || claimed.ReplayID != "p1" || claimed.Status != ReplayRunning || claimed.Bar != "1h" || claimed.RebalanceThreshold != 0.05 {
 		t.Fatalf("应认领最早的 pending 回放：%+v found=%v err=%v", claimed, found, err)
 	}
 	bar1End := testNow.Add(time.Hour)
@@ -87,7 +88,7 @@ func TestReplayLifecycle(t *testing.T) {
 		t.Fatalf("已取消的回放不应再次取消：%v", err)
 	}
 	listed, total, err := repo.ListReplays(ctx, "space", 0, 10)
-	if err != nil || total != 2 || len(listed) != 2 || listed[0].ReplayID != "p2" || listed[0].Bar != "1h" {
+	if err != nil || total != 2 || len(listed) != 2 || listed[0].ReplayID != "p2" || listed[0].Bar != "1h" || listed[0].RebalanceThreshold != 0.05 {
 		t.Fatalf("列表不符：%+v total=%d err=%v", listed, total, err)
 	}
 	if _, found, err := repo.ClaimNextReplay(ctx, testNow); err != nil || found {
