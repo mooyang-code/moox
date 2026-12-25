@@ -175,6 +175,7 @@ function reasonText(reason: string): string {
   if (reason.startsWith("factor_failed:")) return `上游因子失败（${reason.slice("factor_failed:".length)}）`;
   if (reason.startsWith("source_failed:")) return `上游数据失败（${reason.slice("source_failed:".length)}）`;
   if (reason.startsWith("market_unavailable:")) return `市场本期不可用（${reason.slice("market_unavailable:".length)}）`;
+  if (reason.startsWith("suspended:")) return `停牌（${reason.slice("suspended:".length)}）`;
   if (reason.startsWith("score_error:")) return `分数计算出错：${reason.slice("score_error:".length)}`;
   if (reason.startsWith("exit_stop:")) return `止损出场：${reasonText(reason.slice("exit_stop:".length))}`;
   if (reason.startsWith("select.then:")) return `二次排序分数无效：${reasonText(reason.slice("select.then:".length))}`;
@@ -315,6 +316,8 @@ export interface ResolvedBinding {
   pool: boolean;
   /** 市场模式：select 取 spot | swap | both | equity，prefer 取 spot | swap | equity。 */
   market: { select: string; prefer: string };
+  /** 配对策略：两条腿的市场固定，不按 prefer 选下单市场。 */
+  pairs?: boolean;
   tasks: ResolvedTask[];
   bar: string;
   calendar: string;
@@ -350,6 +353,7 @@ export function parseResolved(raw?: string): ResolvedBinding | null {
   return {
     pool: Boolean(value.pool),
     market: { select: value.market?.select ?? "", prefer: value.market?.prefer ?? "" },
+    ...(value.pair_columns ? { pairs: true } : {}),
     tasks,
     bar: value.bar ?? "",
     calendar: value.calendar ?? "",

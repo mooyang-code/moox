@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   extractDiagnosticLine,
   mixedMarketTemplate,
+  pairTemplate,
+  describeRuleType,
   parseDSL,
   poolTemplate,
   rankedTemplate,
@@ -121,5 +123,20 @@ describe("策略池预览", () => {
     const initial = `${drift}    initial: {at: "2026-01-17", ratios: {a: 0.5, b: 0.5}}\n`;
     expect(summarizeDSL(initial)).toBe("1h · 策略池：2 个成员，漂移分配（起点 2026-01-17）");
     expect(summarizeDSL(drift)).toBe("1h · 策略池：2 个成员，漂移分配");
+  });
+});
+
+describe("pair template", () => {
+  it("parses as a pair rule and names the rule type", () => {
+    const parsed = parseDSL(pairTemplate);
+    expect(parsed.syntaxError).toBe("");
+    expect(parsed.preview?.rules).toEqual([{ id: "carry", name: "资金费套利", type: "pair" }]);
+    expect(parsed.preview?.market).toBe("多腿现货、空腿永续");
+    const listed = parseDSL(
+      "name: p\nmarket: {select: swap}\nrules:\n  - {id: c, type: pair, pairs: [{id: a, long: A, short: B}], score: '1', weight: 1}\n"
+    );
+    expect(listed.preview).toMatchObject({ market: "两条腿都在永续", universe: "配对列表（1 对）" });
+    expect(describeRuleType({ type: "pair" })).toBe("配对");
+    expect(describeRuleType({ type: "rank", timing: true })).toBe("固定标的择时");
   });
 });

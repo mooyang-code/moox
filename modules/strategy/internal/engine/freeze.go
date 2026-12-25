@@ -93,7 +93,7 @@ func heldColumns(rule *dsl.CompiledRule) (columns, previous []string) {
 	for _, column := range rule.Rule.DirectColumns() {
 		current[column] = struct{}{}
 	}
-	return sortedSet(current), sortedSet(prior)
+	return rule.ExpandLets(current), sortedSet(prior)
 }
 
 func sortedSet(set map[string]struct{}) []string {

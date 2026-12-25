@@ -17,6 +17,7 @@
               <a-doption value="timing">择时</a-doption>
               <a-doption value="tuned">动态调参</a-doption>
               <a-doption value="mixed">混合市场</a-doption>
+              <a-doption value="pair">配对</a-doption>
               <a-doption value="pool">策略池</a-doption>
             </template>
           </a-dropdown>
@@ -81,8 +82,7 @@
               </a-descriptions-item>
               <a-descriptions-item v-else label="规则">
                 <div v-for="rule in parse.preview.rules" :key="rule.id">
-                  {{ rule.name || rule.id }} · <span class="mono">{{ rule.id }}</span> ·
-                  {{ rule.type === "rank" ? (rule.timing ? "固定标的择时" : "截面选股") : rule.type
+                  {{ rule.name || rule.id }} · <span class="mono">{{ rule.id }}</span> · {{ describeRuleType(rule)
                   }}{{ rule.market ? ` · 只用${RULE_MARKET_LABELS[rule.market]}` : "" }}
                 </div>
               </a-descriptions-item>
@@ -122,8 +122,10 @@ import { instancesLink, replayLink } from "@/views/strategy/links";
 import {
   RULE_MARKET_LABELS,
   describePool,
+  describeRuleType,
   extractDiagnosticLine,
   mixedMarketTemplate,
+  pairTemplate,
   parseDSL,
   poolTemplate,
   rankedTemplate,
@@ -265,6 +267,7 @@ const templates = {
   timing: timingTemplate,
   tuned: tunedTemplate,
   mixed: mixedMarketTemplate,
+  pair: pairTemplate,
   pool: poolTemplate
 };
 type TemplateKind = keyof typeof templates;

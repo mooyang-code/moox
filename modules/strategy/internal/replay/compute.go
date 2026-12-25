@@ -73,11 +73,11 @@ func engineRetError(method string, info *commonpb.RetInfo) error {
 	return &engineServiceError{method: method, code: info.GetCode(), msg: info.GetMsg()}
 }
 
-// ComputeColumns 返回“因子现算”请求引擎返回的列：与 View 来源读主帧的列相同（close、当期列、bars[-1] 列，用到 params() 时
-// 加 __params），计资金费时再加资金费列。
-func ComputeColumns(program *dsl.Program, fundingColumn string) []string {
-	columns := mainColumns(program)
-	if fundingColumn != "" {
+// ComputeColumns 返回“因子现算”请求引擎在某个市场返回的列：与 View 来源读主帧的列相同（close、当期列、bars[-1] 列，用到 params() 时
+// 加 __params），计资金费时永续再加资金费列。
+func ComputeColumns(program *dsl.Program, fundingColumn, market string) []string {
+	columns := mainColumns(program, market)
+	if fundingColumn != "" && market == dsl.MarketSwap {
 		columns = uniqueStrings(append(columns, fundingColumn))
 	}
 	return columns
@@ -202,14 +202,15 @@ func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolve
 	if err := attachSources(ctx, r.Client, job.SpaceID, resolved, program, source.markets, abort); err != nil {
 		return nil, err
 	}
-	columns := ComputeColumns(program, job.FundingColumn)
-	extra := 0
+	extra, widest := 0, 0
 	// 年龄由引擎按本地数据里序列的第一根算，与快照长度无关；预热只需多算上一根（bars[-1]）。
 	if program.UsesPreviousBar {
 		extra = 1
 	}
 	notes := make([]string, 0, len(source.sessions))
 	for _, session := range source.sessions {
+		columns := ComputeColumns(program, job.FundingColumn, session.market.market)
+		widest = max(widest, len(columns))
 		rsp, err := r.Engine.OpenReplay(ctx, &factorpb.OpenReplayReq{
 			ReplayId: session.id, TaskId: session.task.FactorTaskID, From: bars[0].StorageStart.UTC().Format(time.RFC3339),
 			To: bars[len(bars)-1].BarEnd.UTC().Format(time.RFC3339), ExtraPeriods: int32(extra), Columns: columns,
@@ -241,7 +242,7 @@ func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolve
 	for _, market := range markets {
 		series += len(market.subjects)
 	}
-	stepPeriods, err := ComputeStepPeriods(series, len(columns), len(program.Params) > 0, r.chunkBars())
+	stepPeriods, err := ComputeStepPeriods(series, widest, len(program.Params) > 0, r.chunkBars())
 	if err != nil {
 		_ = source.Close(ctx)
 		return nil, err

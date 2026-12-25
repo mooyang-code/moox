@@ -160,3 +160,33 @@ func TestCheckMarketsRequiresEveryMarketInLogicalAccountMarkets(t *testing.T) {
 		t.Fatalf("未知市场应被拒绝：%v", err)
 	}
 }
+
+// 配对策略：组合只能有一个启用的成员；实盘的现货对永续必须是币安统一账户，永续对永续与模拟盘不要求。
+func TestCheckPairAccount(t *testing.T) {
+	member := func(enabled bool, mode string) *tradepb.LogicalAccountMember {
+		return &tradepb.LogicalAccountMember{Enabled: enabled, AccountMode: mode}
+	}
+	paper, live := tradepb.ExecutionMode_EXECUTION_MODE_PAPER, tradepb.ExecutionMode_EXECUTION_MODE_LIVE
+	both, swap := []string{"spot", "swap"}, []string{"swap"}
+	for name, tc := range map[string]struct {
+		mode    tradepb.ExecutionMode
+		markets []string
+		members []*tradepb.LogicalAccountMember
+		ok      bool
+	}{
+		"模拟盘":       {paper, both, []*tradepb.LogicalAccountMember{member(true, ""), member(false, "")}, true},
+		"两个启用成员":    {paper, both, []*tradepb.LogicalAccountMember{member(true, ""), member(true, "")}, false},
+		"实盘统一账户":    {live, both, []*tradepb.LogicalAccountMember{member(true, "BINANCE_PORTFOLIO_MARGIN")}, true},
+		"实盘普通账户":    {live, both, []*tradepb.LogicalAccountMember{member(true, "BINANCE_STANDARD")}, false},
+		"实盘读不到类型":   {live, both, []*tradepb.LogicalAccountMember{member(true, "")}, false},
+		"实盘永续对永续不限": {live, swap, []*tradepb.LogicalAccountMember{member(true, "BINANCE_STANDARD")}, true},
+	} {
+		account := strategyAccount()
+		account.Markets, account.ExecutionMode, account.Members = both, tc.mode, tc.members
+		trade := &Client{proxy: &proxyStub{getResponse: &tradepb.GetLogicalAccountRsp{RetInfo: &tradepb.RetInfo{}, LogicalAccount: account}}, timeout: time.Second}
+		err := trade.CheckPairAccount(context.Background(), "space-1", "logical-1", tc.markets)
+		if tc.ok != (err == nil) || (!tc.ok && !errors.Is(err, ErrPairAccount)) {
+			t.Errorf("%s：err=%v", name, err)
+		}
+	}
+}

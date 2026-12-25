@@ -88,6 +88,14 @@ func (h *LogicalAccountServer) GetLogicalAccount(
 		}
 		pb.PositionCount = counts[record.LogicalAccountID]
 		pb.TotalEquity = h.totalEquity(ctx, spaceID, record.LogicalAccountID)
+		for _, member := range pb.GetMembers() {
+			account, accountErr := st.GetTradingAccount(ctx, spaceID, member.GetTradingAccountId())
+			if accountErr != nil {
+				log.WarnContextf(ctx, "组合 %s 的成员账户 %s 读取失败：%v", record.LogicalAccountID, member.GetTradingAccountId(), accountErr)
+				continue
+			}
+			member.Exchange, member.AccountMode = account.Exchange, account.AccountMode
+		}
 		// 详情只带所属标签与待核对现金流条数：这个接口被详情页每 5 秒轮询，Strategy 绑定实例时也调用，
 		// 不在这里读全部权益点算净值（净值与多周期收益看列表和 GetPortfolioPerformance）。取不到时留空，不让主接口失败。
 		labels, labelErr := h.performanceService().BatchLogicalLabels(ctx, spaceID, []string{record.LogicalAccountID})

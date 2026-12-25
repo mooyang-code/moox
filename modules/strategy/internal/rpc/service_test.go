@@ -112,7 +112,7 @@ func (f *fakeResolver) Resolve(_ context.Context, _ string, registered map[strin
 	if err != nil {
 		return input.Resolved{}, nil, err
 	}
-	resolved := input.Resolved{Market: mode, Tasks: tasks, Bar: "1h", Calendar: period.DefaultCalendar, Columns: map[string]input.ColumnBinding{}, Factors: map[string]string{}, ViewColumns: columns}
+	resolved := input.Resolved{Market: mode, Tasks: tasks, Bar: "1h", Calendar: period.DefaultCalendar, Columns: map[string]input.ColumnBinding{}, Factors: map[string]string{}, ViewColumns: columns, PairColumns: program.MarketColumns}
 	if f.calendar != "" {
 		resolved.Calendar, resolved.Bar = f.calendar, "1d"
 	}
@@ -174,6 +174,11 @@ type fakeTrade struct {
 
 func (f *fakeTrade) CheckAccount(_ context.Context, _, account string, _ []string) error {
 	f.checks = append(f.checks, account)
+	return f.checkErr
+}
+
+func (f *fakeTrade) CheckPairAccount(_ context.Context, _, account string, _ []string) error {
+	f.checks = append(f.checks, "pair:"+account)
 	return f.checkErr
 }
 

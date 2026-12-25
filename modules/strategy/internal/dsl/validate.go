@@ -97,7 +97,7 @@ func Validate(s *Strategy) error {
 	totalBudget := quant.Zero()
 	for i := range s.Rules {
 		rule := &s.Rules[i]
-		if err := validateRule(rule, s.sourceSet()); err != nil {
+		if err := validateRule(rule, s.ruleSources(*rule)); err != nil {
 			return err
 		}
 		if _, exists := ids[rule.ID]; exists {
@@ -122,6 +122,9 @@ func Validate(s *Strategy) error {
 	}
 	if totalBudget.Cmp(s.Portfolio.Leverage) > 0 {
 		return fmt.Errorf("各规则 weight.total 之和 %s 超过 portfolio.leverage %s", totalBudget.String(), s.Portfolio.Leverage.String())
+	}
+	if err := validatePairStrategy(s); err != nil {
+		return err
 	}
 	if err := validateLimitsTarget(s.Portfolio, ids, "规则 id"); err != nil {
 		return err
@@ -212,8 +215,13 @@ func validateRule(rule *Rule, sources map[string]struct{}) error {
 	switch rule.Type {
 	case RuleTypeRank:
 		return validateRankRule(prefix, rule, sources)
+	case RuleTypePair:
+		if err := validatePairRule(prefix, rule); err != nil {
+			return err
+		}
+		return validateRankRule(prefix, rule, sources)
 	default:
-		return fmt.Errorf("%s 的 type %q 不受支持，只能是 rank", prefix, rule.Type)
+		return fmt.Errorf("%s 的 type %q 不受支持，只能是 rank 或 pair", prefix, rule.Type)
 	}
 }
 

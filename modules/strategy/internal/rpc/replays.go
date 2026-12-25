@@ -148,7 +148,11 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	case compute:
 		var series int
 		if end, generations, series, err = s.Resolver.ComputeReplayWindow(ctx, scoped, resolved, start, end, s.nowTime()); err == nil {
-			_, err = replay.ComputeStepPeriods(series, len(replay.ComputeColumns(program, fundingColumn)), len(program.Params) > 0, 1)
+			widest := 0
+			for _, market := range resolved.Markets() {
+				widest = max(widest, len(replay.ComputeColumns(program, fundingColumn, market)))
+			}
+			_, err = replay.ComputeStepPeriods(series, widest, len(program.Params) > 0, 1)
 		}
 	default:
 		end, generations, err = s.Resolver.ReplayWindow(ctx, scoped, resolved, program, start, end, s.nowTime())

@@ -95,10 +95,10 @@ type viewSource struct {
 	group *readerGroup
 }
 
-// mainColumns 返回读主帧 View 的行要取的列：close（估值用）、当期列、bars[-1] 列；规则或参数表达式用了 params() 时
+// mainColumns 返回读某个市场的主帧 View 的行要取的列：close（估值用）、当期列、bars[-1] 列；规则或参数表达式用了 params() 时
 // 另取 __params 列（实时也读它），没用时不取，查询与改造前相同。
-func mainColumns(program *dsl.Program) []string {
-	columns := append(append([]string{"close"}, program.MainColumns()...), program.PreviousColumns...)
+func mainColumns(program *dsl.Program, market string) []string {
+	columns := append(append([]string{"close"}, program.ColumnsFor(market)...), program.PreviousColumns...)
 	if len(program.ParamRefs) > 0 {
 		columns = append(columns, factorname.ParamsColumn)
 	}
@@ -109,12 +109,12 @@ func mainColumns(program *dsl.Program) []string {
 // 计资金费时永续的行另读费率列。
 func (r *Runner) newViewSource(ctx context.Context, job store.Replay, resolved input.Resolved, program *dsl.Program, views map[string]upstream.ViewInfo,
 	markets []*replayMarket, end time.Time, acc *accumulator, abort func(context.Context) error) (*viewSource, error) {
-	columns := mainColumns(program)
 	columnsOf := func(market string) []string {
+		columns := mainColumns(program, market)
 		if job.FundingColumn == "" || market != dsl.MarketSwap {
 			return columns
 		}
-		return uniqueStrings(append(append([]string(nil), columns...), job.FundingColumn))
+		return uniqueStrings(append(columns, job.FundingColumn))
 	}
 	source := &viewSource{runner: r, job: job, resolved: resolved, program: program, end: end, acc: acc, abort: abort}
 	for _, market := range markets {

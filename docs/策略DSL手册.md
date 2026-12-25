@@ -162,7 +162,7 @@ rules:
 ```yaml
 - id: momentum_long             # 稳定标识，改 id 等于规则状态从零开始
   name: 动量多头                  # 只用于展示
-  type: rank                    # 可省略，默认 rank（目前唯一的规则类型）
+  type: rank                    # 可省略，默认 rank；配对写 pair，见策略文档“配对规则”
   filter: "quote_volume_mean > 20000"    # 布尔表达式：淘汰不合格的标的
   score: "rank(roc__20)"                 # 数值表达式：分数越高越靠前
   select: {top: 10, buffer: 2}           # 取前 10 名，上期持有的在前 12 名内继续拿
@@ -1210,7 +1210,7 @@ portfolio: {leverage: 1}
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | 保存即拒绝，提示“包含未知字段” | 解析严格，拼错键名或写了不存在的字段；规则上没有 `entry`、`exit`、`candidates`、`tranche`、`params` 这些字段 | 按本手册字段名核对；进出场条件写进 `hold`，每根开一批用 `holding: {bars, offsets: all}`（5.1） |
-| 保存即拒绝，提示 type “不受支持，只能是 rank” | 规则类型只有 `rank`，没有 `signal`、`tranche` 这类类型 | 固定几个标的按信号进出写成显式 `pool` 加 `hold`（第 6 节）；每根开一批、各批持有固定根数写成 `holding: {bars, offsets: all}`（5.1） |
+| 保存即拒绝，提示 type “不受支持，只能是 rank 或 pair” | 规则类型只有 `rank` 与 `pair`（配对，写法见 [策略](模块/策略.md) 的“配对规则”），没有 `signal`、`tranche` 这类类型 | 固定几个标的按信号进出写成显式 `pool` 加 `hold`（第 6 节）；每根开一批、各批持有固定根数写成 `holding: {bars, offsets: all}`（5.1） |
 | 回放提交被拒，提示声明了 `factor_params` 的策略只能用“因子现算”来源 | 可变成员的参数随策略逐期变化，View 里的历史值不能复用 | `strategy replay start` 加 `--input compute`（第 11 节） |
 | 回放提交被拒，提示“因子现算”不支持策略池或股票市场 | 这几种只能读结果 View | 去掉 `--input compute` |
 | `hold.allow_reentry 不能与大于 0 的 cooldown_bars 同时使用` | 允许当根补回与冷却语义冲突 | 去掉冷却，或不写 `allow_reentry` |

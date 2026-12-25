@@ -28,6 +28,8 @@ type MarketInput struct {
 	// 不能用现货的历史让永续的行通过年龄检查。选币池构造不取这些标的在这个市场的行，但已持仓的豁免：年龄剔除只拦新进入的标的，
 	// 持仓在建仓时已满足年龄，不能因为探针窗口里的历史缺口把行删掉（删了就是无行、不冻结、被卖出）。没有年龄要求时为空。
 	AgedOut map[string]struct{}
+	// Listed 是这个市场在架的标的，只有配对策略填（见 pair.go）。
+	Listed map[string]struct{}
 }
 
 // Frame 是一个周期的全部输入。集合划分由 input 包完成到规则级的预期集合：
@@ -143,6 +145,8 @@ type Target struct {
 	Weight quant.Decimal
 	// Hold 为 true 表示保持该标的当前持仓数量不动：Weight 是预留的预算占用（取上期组合目标权重），下游不据此调仓。
 	Hold bool
+	// PairID 是配对规则给出的两条腿共同的配对 id，其他规则为空。
+	PairID string
 }
 
 // RuleSummary 是一条规则各阶段的数量与预算使用。

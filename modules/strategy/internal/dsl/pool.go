@@ -570,6 +570,8 @@ func ValidatePoolMember(pool Strategy, id string, member Strategy) error {
 		return fmt.Errorf("成员 %s 引用的策略本身是策略池，策略池不能嵌套", id)
 	case len(member.FactorParams) > 0:
 		return fmt.Errorf("成员 %s 引用的策略用了 factor_params：多个成员可能给同一个可变成员写参数，池成员不能用", id)
+	case member.HasPairs():
+		return fmt.Errorf("成员 %s 引用的是配对策略：池按单个标的合成与缩放，会破坏两条腿的比例，配对策略不能进池", id)
 	case len(member.Sources) > 0:
 		return fmt.Errorf("成员 %s 引用的策略写了 sources：池成员第一版不能使用附加列来源", id)
 	case member.Bar != "" && member.Bar != pool.Bar:

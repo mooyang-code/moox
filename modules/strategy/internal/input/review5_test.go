@@ -101,7 +101,7 @@ rules:
   - {id: r, type: rank, pool: [BTC-USDT], score: "0", select: {top: 10000}, hold: {entry: "bars[-1].close < bars[0].close && ma_20 > 0", exit: "close < 1"}, weight: 1}
 `)
 	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h"}, klineOnly)
-	if err != nil || !program.UsesPreviousBar || len(resolved.PreviousFactors) != 0 || len(resolved.ReadinessBinding().PreviousFactors) != 0 {
+	if err != nil || !program.UsesPreviousBar || len(resolved.PreviousFactors) != 0 || len(resolved.ReadinessBinding(resolved.Markets()[0]).PreviousFactors) != 0 {
 		t.Fatalf("只经 bars[-1] 读 K 线列时不应要求上一根的因子证据：%+v err=%v", resolved, err)
 	}
 	withFactor, _, err := Resolve(context.Background(), client, "space", []string{"ftask_1h"}, parseStrategy(t, exampleDSL))

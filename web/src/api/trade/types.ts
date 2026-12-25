@@ -134,6 +134,9 @@ export interface LogicalAccountMember {
   trading_account_id: string;
   enabled: boolean;
   priority: number;
+  /** 成员账户的交易所与账户类型；只在查询单个组合时给出，其余接口为空。 */
+  exchange?: string;
+  account_mode?: string;
 }
 
 export interface LogicalAccount {

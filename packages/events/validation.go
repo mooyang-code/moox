@@ -175,6 +175,7 @@ func validCompletionStatus(status string) bool {
 }
 
 const maxTargetWeightLength = 256
+const maxPairIDLength = 128
 const maxSingleTargetWeight = 10
 const maxGrossTargetWeight = 20
 
@@ -203,6 +204,7 @@ func validateLogicalAccountTargetWeightRequested(message *eventpb.EventMessage, 
 	type instrumentKey struct{ instrumentID, marketType string }
 	seenInstruments := make(map[instrumentKey]struct{}, len(payload.GetTargets()))
 	gross := new(big.Rat)
+	pairLegs := make(map[string][]int)
 	for i, target := range payload.GetTargets() {
 		if target == nil {
 			return fmt.Errorf("trade target weight %d is nil", i)
@@ -232,6 +234,17 @@ func validateLogicalAccountTargetWeightRequested(message *eventpb.EventMessage, 
 			return fmt.Errorf("trade target weight %d exceeds maximum single exposure", i)
 		}
 		gross.Add(gross, new(big.Rat).Abs(value))
+		if pairID := target.GetPairId(); pairID != "" {
+			if len(pairID) > maxPairIDLength || strings.TrimSpace(pairID) != pairID {
+				return fmt.Errorf("目标权重第 %d 项的 pair_id 不合法", i)
+			}
+			pairLegs[pairID] = append(pairLegs[pairID], value.Sign())
+		}
+	}
+	for pairID, signs := range pairLegs {
+		if len(signs) != 2 || signs[0]*signs[1] != -1 {
+			return fmt.Errorf("目标权重的配对 %q 必须恰好两条腿，一多一空", pairID)
+		}
 	}
 	if gross.Cmp(new(big.Rat).SetInt64(maxGrossTargetWeight)) > 0 {
 		return fmt.Errorf("trade target gross exposure exceeds maximum")

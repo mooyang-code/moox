@@ -245,9 +245,12 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 				reason = reasonNotSelected
 			}
 			if reason == "" && rule.SelectWhere != nil {
-				ok, err := runBool(rule.SelectWhere, id, frame.Rows[id], scored.values[id])
-				if err != nil {
-					return ruleResult{}, fmt.Errorf("select.where 在 %s 上执行失败：%w", id, err)
+				ok := false
+				if rowHas(rule.SelectWhere, frame.Rows[id]) {
+					var err error
+					if ok, err = runBool(rule.SelectWhere, id, frame.Rows[id], scored.values[id]); err != nil {
+						return ruleResult{}, fmt.Errorf("select.where 在 %s 上执行失败：%w", id, err)
+					}
 				}
 				if !ok {
 					reason = "select.where"
@@ -433,6 +436,9 @@ func frozenGroups(groups map[string]float64, frozen map[string]struct{}) map[str
 // holdCanEnter 判断候选能否入场：entry 为真（不写表示不限制），且 exit 不为真（同一根两者都成立时不入场）。
 func holdCanEnter(rule *dsl.CompiledRule, id string, row Row, allowReentry bool) (bool, error) {
 	if rule.HoldEntry != nil {
+		if !rowHas(rule.HoldEntry, row) {
+			return false, nil // 当根出场又想补回的标的可能缺 entry 的列：不入场
+		}
 		ok, err := runBool(rule.HoldEntry, id, row, 0)
 		if err != nil {
 			return false, fmt.Errorf("hold.entry 在 %s 上执行失败：%w", id, err)

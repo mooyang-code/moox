@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -149,17 +150,32 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 	if err := checkReferences(ctx, client, spaceID, viewInfos, strategy); err != nil {
 		return Resolved{}, nil, err
 	}
+	if err := checkPairLegs(ctx, client, spaceID, views, strategy); err != nil {
+		return Resolved{}, nil, err
+	}
 	allReferenced, err := dsl.ReferencedColumns(strategy)
 	if err != nil {
 		return Resolved{}, nil, err
 	}
 	// 来源列（来源名.列名）在来源的 View 里核对（见 bindSources），主帧只核对自己的列。
 	referenced := dsl.ColumnsBySource(allReferenced)[""]
+	referencedIn := func(string) []string { return referenced }
+	if strategy.HasPairs() {
+		byMarket, err := dsl.PairMarketColumns(strategy)
+		if err != nil {
+			return Resolved{}, nil, err
+		}
+		referencedIn = func(market string) []string { return byMarket[market] }
+		resolved.PairColumns = make(map[string][]string, len(views))
+		for _, item := range views {
+			resolved.PairColumns[item.market] = byMarket[item.market]
+		}
+	}
 	// 先报缺列：任务刚改动成员时结果 View 的列由 Storage 异步补齐，此时可变成员也还看不全，缺列是可重试的暂态。
 	resolved.ViewColumns = commonColumns(views)
 	for _, item := range views {
 		var missing []string
-		for _, name := range referenced {
+		for _, name := range referencedIn(item.market) {
 			if _, ok := item.columns[name]; !ok {
 				missing = append(missing, name)
 			}
@@ -246,7 +262,7 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 		return hash, nil
 	}
 	for i, item := range views {
-		for _, name := range referenced {
+		for _, name := range referencedIn(item.market) {
 			column := item.columns[name]
 			binding := ColumnBinding{Source: SourceDataset}
 			if identity, isFactor := factorColumnIdentity(column.Attributes); isFactor {
@@ -278,6 +294,7 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 		return Resolved{}, nil, err
 	}
 	resolved.PreviousFactors = previousFactors(resolved.Columns, program)
+	resolved.MarketFactors = marketFactors(resolved.Columns, program)
 	return resolved, program, nil
 }
 
@@ -445,6 +462,35 @@ func checkReferences(ctx context.Context, client upstream.Client, spaceID string
 	}
 	if len(unknown) > 0 {
 		return fmt.Errorf("DSL 写出的标的 %s 不在 View %s 的数据集中（ID 区分大小写）", strings.Join(unknown, "、"), strings.Join(names, "、"))
+	}
+	return nil
+}
+
+// checkPairLegs 校验配对列表的两条腿各自在所在市场的数据集里：现货、永续的标的范围可以不同，只查“在任一数据集里”会漏掉写反的腿。
+func checkPairLegs(ctx context.Context, client upstream.Client, spaceID string, views []resolvedView, strategy dsl.Strategy) error {
+	if !strategy.HasPairs() {
+		return nil
+	}
+	known := make(map[string]map[string]struct{}, len(views))
+	for _, item := range views {
+		subjects, err := client.ListDatasetSubjects(ctx, spaceID, item.view.DatasetID)
+		if err != nil {
+			return err
+		}
+		known[item.market] = make(map[string]struct{}, len(subjects))
+		for _, subject := range subjects {
+			known[item.market][subject.SubjectID] = struct{}{}
+		}
+	}
+	for _, rule := range strategy.Rules {
+		for _, pair := range rule.Pairs {
+			for _, leg := range []struct{ name, subject string }{{dsl.LegLong, pair.Long}, {dsl.LegShort, pair.Short}} {
+				market := strategy.Market.LegMarket(leg.name)
+				if _, ok := known[market][leg.subject]; !ok {
+					return fmt.Errorf("配对 %s 的 %s 腿 %s 不在 %s 市场的数据集里（ID 区分大小写）", pair.ID, leg.name, leg.subject, market)
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -640,7 +686,26 @@ func Compile(resolved Resolved, dslYaml string) (Resolved, *dsl.Program, error) 
 		return resolved, nil, err
 	}
 	resolved.PreviousFactors = previousFactors(resolved.Columns, program)
+	resolved.MarketFactors = marketFactors(resolved.Columns, program)
 	return resolved, program, nil
+}
+
+// marketFactors 返回配对策略各市场引用到的因子成员；其他策略返回 nil（每个市场都核对全部成员）。
+func marketFactors(columns map[string]ColumnBinding, program *dsl.Program) map[string][]string {
+	if program.MarketColumns == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(program.MarketColumns))
+	for market, names := range program.MarketColumns {
+		out[market] = []string{}
+		for _, name := range names {
+			if binding := columns[name]; binding.Source == SourceFactor {
+				out[market] = append(out[market], binding.Member)
+			}
+		}
+		out[market] = uniqueSorted(out[market])
+	}
+	return out
 }
 
 // ParseResolved 解析保存的 resolved_json。
@@ -733,11 +798,13 @@ func checkSameViewFrequency(firstDatasetID, firstRaw, otherDatasetID, otherRaw s
 	return fmt.Errorf("两个 View 的周期不一致：%s 是 %s，%s 是 %s", firstDatasetID, first.String(), otherDatasetID, other.String())
 }
 
-// ReadinessBinding 把解析结果转为就绪判定需要的部分。
-func (r Resolved) ReadinessBinding() readiness.Binding {
+// ReadinessBinding 把解析结果转为某个市场的就绪判定需要的部分：配对策略只核对这个市场用到的因子成员，其他策略每个市场都核对全部成员。
+func (r Resolved) ReadinessBinding(market string) readiness.Binding {
 	factors := make(map[string]string, len(r.Factors))
 	for id, hash := range r.Factors {
-		factors[id] = hash
+		if r.MarketFactors == nil || slices.Contains(r.MarketFactors[market], id) {
+			factors[id] = hash
+		}
 	}
 	return readiness.Binding{Factors: factors, PreviousFactors: append([]string(nil), r.PreviousFactors...)}
 }

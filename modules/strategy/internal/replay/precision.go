@@ -55,7 +55,7 @@ func roundedOutcome(o ledger.Outcome) ledger.Outcome {
 func (m Metrics) rounded() Metrics {
 	m.InitialEquity, m.FinalEquity = round4(m.InitialEquity), round4(m.FinalEquity)
 	m.TotalReturn, m.MaxDrawdown = round4(m.TotalReturn), round4(m.MaxDrawdown)
-	m.AverageTurnover, m.AverageHoldings, m.TotalFee = round4(m.AverageTurnover), round4(m.AverageHoldings), round4(m.TotalFee)
+	m.AverageTurnover, m.AverageHoldings, m.TotalFee, m.TotalFunding = round4(m.AverageTurnover), round4(m.AverageHoldings), round4(m.TotalFee), round4(m.TotalFunding)
 	m.AnnualizedReturn = round4Ptr(m.AnnualizedReturn)
 	m.AnnualizedVolatility = round4Ptr(m.AnnualizedVolatility)
 	m.SharpeRatio = round4Ptr(m.SharpeRatio)

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/strategy/internal/tradeowner"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 )
 
@@ -111,4 +112,30 @@ func TestConfirmRejectedWhileWarmUpIncomplete(t *testing.T) {
 	if done.GetInstance().GetConfirmedAt() == 0 {
 		t.Fatalf("预热完成后可以确认：%+v", done.GetInstance())
 	}
+}
+
+// 配对策略启用与确认实盘都按配对的要求核对账户；试运行期间组合换过成员时，确认被拒。
+func TestConfirmPairStrategyRechecksAccount(t *testing.T) {
+	h := newHarness(t)
+	h.createStrategy("s1", `name: p
+market: {select: swap}
+rules:
+  - {id: c, type: pair, pairs: [{id: a, long: A, short: B}], score: "1", weight: 1}
+`)
+	created, err := h.service.CreateStrategyInstance(h.ctx, &strategypb.CreateStrategyInstanceReq{Instance: &strategypb.StrategyInstance{
+		InstanceId: "i1", StrategyId: "s1", FactorTasks: map[string]string{"swap": "ftask_i1swap"}, LogicalAccountId: "acct-1", Enabled: true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireOK(t, int32(created.GetRetInfo().GetCode()), created.GetRetInfo().GetMsg())
+	if len(h.trade.checks) != 1 || h.trade.checks[0] != "pair:acct-1" {
+		t.Fatalf("启用应按配对核对账户：%v", h.trade.checks)
+	}
+	h.trade.checkErr = tradeowner.ErrPairAccount
+	rejected := h.confirm("i1", "")
+	requireFail(t, int32(rejected.GetRetInfo().GetCode()), rejected.GetRetInfo().GetMsg(), "不满足配对策略")
+	h.trade.checkErr = nil
+	confirmed := h.confirm("i1", "")
+	requireOK(t, int32(confirmed.GetRetInfo().GetCode()), confirmed.GetRetInfo().GetMsg())
 }

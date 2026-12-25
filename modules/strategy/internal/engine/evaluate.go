@@ -18,6 +18,9 @@ func Evaluate(program *dsl.Program, frame Frame, previous State) (Decision, erro
 	if mode.IsZero() {
 		return Decision{}, errors.New("策略程序没有确定市场模式")
 	}
+	if program.Strategy.HasPairs() {
+		return evaluatePairs(program, frame, previous), nil
+	}
 	held := indexHeld(previous)
 	// 没写规则级市场的规则看的持仓：去掉只被写了规则级市场的规则持有的标的（见 rulemarket.go；没有这类规则时就是 held）。
 	poolHeld := unmarkedHeld(program, mode, previous, held)

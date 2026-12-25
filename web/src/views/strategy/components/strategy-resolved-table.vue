@@ -88,6 +88,7 @@ const modeText = computed(() => {
     const markets = market.select === "both" ? "现货、永续" : marketLabel(market.select);
     return `成员市场的并集：${markets}（各成员按自己的 market 选币、下单）`;
   }
+  if (binding.value?.pairs) return market.select === "both" ? "多腿现货、空腿永续" : "两条腿都在永续";
   if (market.select === market.prefer || !market.prefer) return marketLabel(market.select);
   const select = market.select === "both" ? "现货、永续" : marketLabel(market.select);
   return `${select}中选币，优先在${marketLabel(market.prefer)}下单`;

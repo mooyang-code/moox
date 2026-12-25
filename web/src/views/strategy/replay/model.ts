@@ -34,6 +34,8 @@ export interface ReplayMetrics {
   average_turnover: number;
   average_holdings: number;
   total_fee: number;
+  /** 资金费净收入（收入为正）；没计资金费时为 0。 */
+  total_funding: number;
   unfilled_bars: number;
   liquidations: number;
   factors: Record<string, string>;
@@ -83,6 +85,7 @@ export function parseMetrics(raw?: string): ReplayMetrics | null {
       average_turnover: Number(value.average_turnover ?? 0),
       average_holdings: Number(value.average_holdings ?? 0),
       total_fee: Number(value.total_fee ?? 0),
+      total_funding: Number(value.total_funding ?? 0),
       unfilled_bars: Number(value.unfilled_bars ?? 0),
       liquidations: Number(value.liquidations ?? 0),
       factors: value.factors ?? {},

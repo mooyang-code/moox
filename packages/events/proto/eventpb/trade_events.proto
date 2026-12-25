@@ -12,6 +12,8 @@ message InstrumentWeightTarget {
   bool hold = 3;
   // market_type 是该标的所属市场，必填：spot、swap 或 equity。同一个 instrument_id 可以按 spot、swap 各出现一次。
   string market_type = 4;
+  // pair_id 非空表示这一项是配对策略的一条腿：同一个 pair_id 恰好两项，一多一空，Trade 让两条腿同进同退。
+  string pair_id = 5;
 }
 
 message LogicalAccountTargetWeightRequested {

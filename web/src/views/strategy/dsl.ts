@@ -127,6 +127,43 @@ portfolio:
   max_missing: 0.2
 `;
 
+/** 配对示例：同一个币现货多、永续空，赚资金费；一对两条腿同进同出。 */
+export const pairTemplate = `# 配对示例：现货多、永续空，赚永续的资金费。
+# 创建实例时绑定计算任务：现货、永续各一个；永续任务要有 funding_avg 成员（只用 1h 周期）。
+# 两条腿的列写成 long.列名、short.列名；let 里的中间量后面的表达式都能用。
+# 手工指定配对写成 pairs: [{id: anuu, long: ANUU-USDT, short: ANT-USDT, ratio: 2}]，两条腿都在永续时 market 写 {select: swap}。
+name: spot_swap_carry
+bar: 1h
+
+market: {select: both, prefer: swap}
+
+universe:
+  min_age_bars: 240
+
+rules:
+  - id: carry
+    name: 资金费套利
+    type: pair
+    pairs: spot_swap
+    let: {carry: "short.funding_avg / 2"}
+    score: "carry"
+    filter: "long.quote_volume_mean > 1000000 && short.quote_volume_mean > 5000000"
+    select: {top: 10}
+    hold: {entry: "carry >= 0.0001", exit: "carry < 0"}
+    # total 是两条腿名义的合计；cap 是每一对的上限
+    weight: {total: 1, cap: 0.1}
+
+portfolio:
+  leverage: 1
+`;
+
+/** 规则类型的中文名。 */
+export function describeRuleType(rule: Pick<DSLRulePreview, "type" | "timing">): string {
+  if (rule.type === "pair") return "配对";
+  if (rule.type === "rank") return rule.timing ? "固定标的择时" : "截面选股";
+  return rule.type;
+}
+
 /**
  * 策略池示例：把已有的策略定义当作成员，按成员模拟净值轮动分配资金（allocation.method 也可以写 fixed，按 ratios 固定分配）。
  * 约束与占位说明写在模板开头的 YAML 注释里，编辑器里能直接看到。
@@ -259,8 +296,16 @@ export function parseDSL(source: string): DSLParseResult {
           return preview;
         })
       : [];
+  const pairLists = Array.isArray(value.rules)
+    ? value.rules.filter((rule: any) => rule?.type === "pair" && Array.isArray(rule.pairs))
+    : [];
+  const pairCount = pairLists.reduce((sum: number, rule: any) => sum + rule.pairs.length, 0);
   const universe = [
-    value.universe && typeof value.universe === "object" ? describeUniverse(value.universe) : "全部标的",
+    pairCount > 0
+      ? `配对列表（${pairCount} 对）`
+      : value.universe && typeof value.universe === "object"
+        ? describeUniverse(value.universe)
+        : "全部标的",
     ...describeRuleUniverses(value.rules)
   ].join("；");
   return {
@@ -271,7 +316,12 @@ export function parseDSL(source: string): DSLParseResult {
       universe,
       leverage: value.portfolio?.leverage === undefined ? "1" : String(value.portfolio.leverage),
       // 策略池不写 market：池涉及的市场是各成员所需市场的并集，选币和下单按成员自己的 market
-      market: hasPool ? "成员市场的并集（各成员按自己的 market）" : describeMarket(value.market),
+      market: hasPool
+        ? "成员市场的并集（各成员按自己的 market）"
+        : describeMarket(
+            value.market,
+            rules.some(rule => rule.type === "pair")
+          ),
       ...(pool ? { pool } : {}),
       ...(value.factor_params !== undefined ? { tuned: true } : {})
     },
@@ -293,9 +343,10 @@ export function extractDiagnosticLine(diagnostics: readonly string[]): number {
 const marketSelectText: Record<string, string> = { spot: "现货", swap: "永续", both: "现货与永续" };
 
 /** market 的说明：没写时按计算任务的市场；写了就给出选币范围与同一个币两边都有时的下单市场。 */
-function describeMarket(market: unknown): string {
+function describeMarket(market: unknown, pairs: boolean): string {
   if (!market || typeof market !== "object" || Array.isArray(market)) return "按计算任务的市场";
   const { select, prefer } = market as Record<string, unknown>;
+  if (pairs) return select === "both" ? "多腿现货、空腿永续" : "两条腿都在永续";
   const text = (value: unknown) => marketSelectText[String(value)] ?? String(value);
   const parts = [`选币范围 ${select === undefined ? "?" : text(select)}`];
   if (prefer !== undefined && prefer !== select) parts.push(`优先在${text(prefer)}下单`);

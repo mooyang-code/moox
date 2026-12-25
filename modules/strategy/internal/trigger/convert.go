@@ -21,13 +21,15 @@ type TargetJSON struct {
 	TargetWeight string `json:"target_weight"`
 	// Hold 为 true 表示保持该标的当前持仓数量不动（市场不可用或只缺上一根，见 engine 的冻结），TargetWeight 是预留的预算占用。
 	Hold bool `json:"hold,omitempty"`
+	// PairID 是配对规则给出的两条腿共同的配对 id，其他规则为空。
+	PairID string `json:"pair_id,omitempty"`
 }
 
 // EncodeTargets 把目标权重编码为 targets_json。
 func EncodeTargets(targets []engine.Target) ([]TargetJSON, json.RawMessage, error) {
 	items := make([]TargetJSON, 0, len(targets))
 	for _, target := range targets {
-		items = append(items, TargetJSON{InstrumentID: target.InstrumentID, Market: target.Market, TargetWeight: target.Weight.String(), Hold: target.Hold})
+		items = append(items, TargetJSON{InstrumentID: target.InstrumentID, Market: target.Market, TargetWeight: target.Weight.String(), Hold: target.Hold, PairID: target.PairID})
 	}
 	raw, err := json.Marshal(items)
 	if err != nil {
@@ -100,7 +102,7 @@ func MarshalTargetEvent(ctx context.Context, instance store.Instance, result sto
 	payloadTargets := make([]*eventpb.InstrumentWeightTarget, 0, len(targets))
 	for _, target := range targets {
 		// 策略的市场写法（spot、swap、equity）就是 Trade 事件契约的写法，原样传。
-		payloadTargets = append(payloadTargets, &eventpb.InstrumentWeightTarget{InstrumentId: target.InstrumentID, TargetWeight: target.TargetWeight, Hold: target.Hold, MarketType: target.Market})
+		payloadTargets = append(payloadTargets, &eventpb.InstrumentWeightTarget{InstrumentId: target.InstrumentID, TargetWeight: target.TargetWeight, Hold: target.Hold, MarketType: target.Market, PairId: target.PairID})
 	}
 	payload := &eventpb.LogicalAccountTargetWeightRequested{
 		TargetId: result.ResultID, InstanceId: result.InstanceID, LogicalAccountId: *instance.LogicalAccountID,

@@ -1,7 +1,7 @@
 # 策略 DSL 语法与写入流程
 
 策略用一份 YAML（DSL）描述：怎么在截面上选标的、怎么配权。时序计算（均线、动量、分位）一律写成因子（见 [factor-dsl.md](factor-dsl.md)），
-策略只在截面上过滤、打分、配权。Go 代码只提供一种通用规则类型（`rank`），新策略写配置即可，不改代码。
+策略只在截面上过滤、打分、配权。Go 代码只提供两种通用规则类型（`rank` 选标的、`pair` 选配对），新策略写配置即可，不改代码。
 
 按功能讲写法、带例子与逐步推演的完整手册见 `docs/策略DSL手册.md`（含单标的上限、进出场持有、策略池漂移与组合约束的推演）。
 本文是 Agent 写策略时的语法速查；字段的完整语义、状态与明细以 `docs/模块/策略.md` 的第 3 节为准，解析与校验的源码在 `modules/strategy/internal/dsl/`。
@@ -183,6 +183,7 @@ portfolio: {leverage: 1, max_weight: 0.1}
 | `type` | 用途 | 关键字段 |
 | --- | --- | --- |
 | `rank`（默认，可省略） | 截面选股；配显式 `pool` 与 `hold` 也用来对固定标的择时 | `filter`、`score`、`select`、`weight`，可选 `pool`、`holding`、`hold`、`filter_after`、`side`、`stop`、`scale`、`on_missing`、`market` |
+| `pair` | 配对：一多一空两条腿同进同出，用于资金费套利、期现价差、强弱对冲 | `pairs`、`let`、`score`、`weight`，可选 `filter`、`select`、`hold`、`scale`、`on_missing` |
 
 ### rank 规则
 
@@ -204,6 +205,33 @@ portfolio: {leverage: 1, max_weight: 0.1}
 - rank 表达不了的写法（参数表式的大量子策略、按数量持有等）见 `docs/模块/策略.md` 的“表达不了的写法（已知限制）”表；过滤条件里用名次或分位、现货合约合并宽表的转法见下面“外部选币框架的写法怎样转”；`filter_after` 是保留条件（条件为真的留下），与外部框架“成立就剔除”的后置过滤方向相反。
 - `side` 取 `long`（默认）或 `short`；空头只走永续，纯现货与股票不允许做空。
 - `market: spot | swap` 是规则级市场（见第 1 节“market：市场模式”）。
+
+### 配对规则（`type: pair`）
+
+对象是“一对”（一条多腿、一条空腿）而不是一个标的：两条腿同进同出、按固定比例配权。资金费套利、期现价差、两个币的强弱对冲都用它写，引擎不预设任何含义。
+
+```yaml
+name: anuu_ant_carry
+market: {select: swap}                  # 必写：swap 两条腿都在永续；{select: both, prefer: swap} 多腿固定现货、空腿固定永续
+bar: 1h
+rules:
+  - id: carry
+    type: pair
+    pairs:
+      - {id: anuu, long: ANUU-USDT, short: ANT-USDT, ratio: 2}   # ratio = 空腿名义 ÷ 多腿名义，默认 1，范围 0.1～10
+    let: {carry: "(ratio * short.funding_avg - long.funding_avg) / (1 + ratio)"}
+    score: "carry"
+    hold: {entry: "carry >= 0.0001", exit: "carry < 0"}
+    weight: {total: 1.5}                # 全部配对两条腿名义的合计；cap 是每一对的上限
+portfolio: {leverage: 1.5}
+```
+
+- `pairs: spot_swap`：选币范围里两个市场都在架的标的各配成一对“现货多、永续空”，比例 1，配对 id 就是标的 ID。要求 `select: both`，必须写 `select`，而且是策略里唯一的规则；可以写只含标签与黑白名单的规则级 `universe`。写了配对列表时不能写规则级 `universe`，策略级也只能写 `min_age_bars`；省略 `select` 表示全部可持有。
+- 两条腿的列写成 `long.列名`、`short.列名`，各自只需要在自己市场的因子任务里有。`let` 是中间量（数值，按书写顺序求值，后面的能引用前面的，最多 32 个，不能用 `rank`、`zscore`）。裸名字只能是 `ratio`、`let` 的名字、`instrument_id`（值是配对 id），以及 `select.where`、`filter_after` 里的 `score`；`let` 写了就必须用到。
+- `filter`、`score`、`select`、`hold`、`scale`、`weight` 的含义与 rank 规则相同，只是对象变成一对；`rank(carry)` 在各对之间排名。固定不参与整期守门；`on_missing` 默认 `{keep_bars: 24}`。
+- 不支持：与 rank 规则混写、进策略池、`sources`、`factor_params`、`params()`、`bars[-1]`、`select.group`、规则级 `side` / `market` / `pool` / `holding` / `stop`、`portfolio.max_weight` / `limits` / `min_universe`、`universe.max_age_bars` / `age_markets: all`。
+- 同一个标的在同一个市场只能属于一对。`select: both` 时现货腿合计不能超过 1（各规则 `weight.total ÷ (1 + 最小 ratio)` 相加）。
+- 挂组合账户时，组合只能有一个启用的成员；实盘的现货对永续只支持币安统一账户。启用和确认实盘时都会检查。
 
 ### 外部选币框架的写法怎样转
 
@@ -363,7 +391,7 @@ stop:
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | 保存即拒绝，提示未知字段 | 解析严格，拼错键名或写了不存在的字段（进出场条件写在 `hold` 下，规则上没有 `entry`、`exit`） | 按本文字段名核对 |
-| 保存即拒绝，提示 type 只能是 rank | 规则类型只有 `rank` | 固定标的择时写成显式 `pool` 加 `hold`（第 2 节“固定标的择时”）；每根开一批写成 `holding: {bars, offsets: all}` |
+| 保存即拒绝，提示 type 只能是 rank 或 pair | 规则类型只有这两种 | 固定标的择时写成显式 `pool` 加 `hold`（第 2 节“固定标的择时”）；每根开一批写成 `holding: {bars, offsets: all}` |
 | “因子现算”回放报本地数据覆盖不足或多数标的预热不足 | 因子机本地只按成员回看补历史，新装或新进名单的标的本地很浅 | 先对该因子任务在回放区间上执行一次 `factor recalc submit --space-id <空间> --task-id <任务> --from <起> --to <止> --avoid auto`（或在局域网用 `factor engine backfill` 补本地历史），再重新发起回放 |
 | 回放被拒，提示声明了 `factor_params` 的策略只能用“因子现算”来源 | View 里的历史因子值是按当时提交的参数算的 | 加 `--input compute`；策略池与股票不支持现算，这类调参策略不能回放 |
 | 池定义保存被拒，提示成员不存在或不能进池 | 成员是池、用了 `factor_params`、写了 `sources`，或 `bar` 与池不一致 | 先修好成员策略再引用 |
