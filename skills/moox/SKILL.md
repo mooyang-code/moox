@@ -53,6 +53,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | 写因子、离线与线上校验试算（`factor local`）、转换 Python 因子、修改已有因子 | [`references/factor-dsl.md`](references/factor-dsl.md) |
 | 自定义算子（Rust → wasm UDF） | [`references/udf.md`](references/udf.md) |
 | 写策略 DSL、回放（结果 View 或因子现算）、创建策略定义与实例 | [`references/strategy-dsl.md`](references/strategy-dsl.md) |
+| 做资金费套利（一多一空的配对策略）：建数据、回放、开模拟盘、选参数、看收益拆分、处理两腿不平 | [`references/funding-arbitrage.md`](references/funding-arbitrage.md) |
 | 迁移整套 Python 选币策略（含多套分期迁移；生效前交新旧结果比对报告，完成后交迁移概览报告） | [`references/strategy-migration.md`](references/strategy-migration.md) |
 | 导入历史 K 线（写入 Storage、因子机本地存储与归档） | [`references/initial-import.md`](references/initial-import.md) |
 | View / 因子水位落后、修复 View、补采补算避让规则 | [`references/view-catchup.md`](references/view-catchup.md)、[`references/cli-operations.md`](references/cli-operations.md) |

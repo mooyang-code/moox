@@ -1,0 +1,25 @@
+# 资金费套利示例：做多 2 倍杠杆 ETF 的永续、做空底层股票的永续，赚两边的资金费差。
+#
+# ANUU 每天涨跌约为 ANT 的 2 倍，所以空腿名义取多腿的 2 倍（ratio: 2），涨跌基本抵消。
+# 从零开始到模拟盘的步骤见 skills/moox/references/funding-arbitrage.md：要先建标签、采集任务和因子任务。
+#
+# 数据：合约 1 小时因子任务里要有成员 funding_avg（最近 168 根的平均费率，折成每 8 小时）。
+# 进出场看多天平均、少进出：按单次费率频繁开平，手续费会超过资金费。
+# 风险：合约上市时间短、盘口薄；费率会随资金进场收窄；杠杆 ETF 盘中的实际倍数会偏离 2。
+name: funding_carry_leveraged_1h
+market: {select: swap}
+bar: 1h
+
+rules:
+  - id: carry
+    name: ANUU 对冲 ANT 资金费套利
+    type: pair
+    pairs:
+      - {id: anuu, long: ANUU-USDT, short: ANT-USDT, ratio: 2}
+    # 每 8 小时的净费率 ÷ 两条腿名义合计：做空收到的减去做多付出的
+    let: {carry: "(ratio * short.funding_avg - long.funding_avg) / (1 + ratio)"}
+    score: "carry"
+    hold: {entry: "carry >= 0.0001", exit: "carry < 0"}
+    weight: {total: 1.5}
+
+portfolio: {leverage: 1.5}

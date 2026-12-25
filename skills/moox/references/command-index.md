@@ -413,6 +413,7 @@
 | `trade order list` | 列出订单 |
 | `trade order show` | 查看订单 |
 | `trade order submit` | 人工下单（默认只预览，--yes 才执行；超时后先用 trade actions 或 trade order list 查是否已下，重试要用 --data 带上原 action_id 和 client_order_id） |
+| `trade pairs` | 列出组合的配对：两条腿的持仓与比例、状态，和建仓以来的资金费、价差、手续费（含最近 7 天退出的） |
 | `trade paper close` | 关闭模拟账户（需先移出组合，仅限模拟盘账户，不可逆；默认只预览，--yes 才执行） |
 | `trade paper create` | 新建模拟账户（与实盘建户一致，需另行加入组合；默认只预览，--yes 才执行） |
 | `trade perf` | 查询组合、标签或某个环境全部组合的单位净值曲线、多周期收益、回撤与绩效指标 |

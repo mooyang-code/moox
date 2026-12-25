@@ -1,5 +1,5 @@
 import type { Environment } from "@/components/trade-confirm/environment";
-import type { ShadowTarget } from "@/api/trade/types";
+import type { LogicalAccount, RiskRule, ShadowTarget } from "@/api/trade/types";
 import { percent } from "@/views/strategy/model";
 
 /** 确认后会怎样：写清楚单子下到哪里，模拟盘不能说成实盘。 */
@@ -41,4 +41,29 @@ export function shadowTargetSummary(target: ShadowTarget): string {
       return `${weight.instrument_id} ${percent(weight.target_weight)}${quantity ? `（${quantity}）` : ""}`;
     })
     .join("；");
+}
+
+/**
+ * 永续开满后会不会马上触发币安普通账户的保证金规则：规则看的是合约权益 ÷ 合约持仓名义，刚开满时约等于 1 ÷ 永续总仓位，
+ * 不高于阈值就触发。总仓位取本次试运行影子目标里最大的一份；没有风险或判断不了时返回空串。只提示，不拦截。
+ */
+export function marginWarning(
+  logical: Pick<LogicalAccount, "members"> | null,
+  targets: readonly ShadowTarget[],
+  rules: readonly RiskRule[]
+): string {
+  if (!logical?.members?.some(member => member.enabled && member.account_mode === "BINANCE_STANDARD")) return "";
+  const rule = rules.find(item => item.rule === "margin_ratio" && item.enabled);
+  const limit = Number(rule?.limit);
+  if (!(limit > 0)) return "";
+  const gross = Math.max(
+    0,
+    ...targets.map(target =>
+      (target.weights || [])
+        .filter(weight => weight.instrument_id.endsWith("-SWAP"))
+        .reduce((sum, weight) => sum + Math.abs(Number(weight.target_weight) || 0), 0)
+    )
+  );
+  if (!gross || 1 / gross > limit) return "";
+  return `永续总仓位约 ${Number(gross.toFixed(2))} 倍，开满后保证金率约 ${(1 / gross).toFixed(2)}，不高于这个组合的阈值 ${limit}，会马上触发保证金规则。请降低策略的总仓位，或到风控管理页给这个组合单独调低阈值。`;
 }

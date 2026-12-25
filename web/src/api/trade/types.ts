@@ -65,6 +65,19 @@ export const TargetLaneState = {
 } as const;
 export type TargetLaneState = (typeof TargetLaneState)[keyof typeof TargetLaneState];
 
+export const PairState = {
+  UNSPECIFIED: 0,
+  NORMAL: 1,
+  OPENING: 2,
+  UNBALANCED: 3,
+  COOLING: 4,
+  SUSPENDED: 5,
+  CLOSING: 6,
+  CLOSED: 7,
+  UNKNOWN: 8
+} as const;
+export type PairState = (typeof PairState)[keyof typeof PairState];
+
 export interface AssetBalance {
   asset: string;
   available: string;
@@ -625,6 +638,45 @@ export interface SummarizeAccountPnlRsp {
   funding_note?: string;
   /** 资金费实际统计的起点（毫秒时间戳） */
   funding_from?: string;
+}
+
+export interface PairLeg {
+  instrument_id: string;
+  /** 带符号的持仓数量；停牌读不到时没有 */
+  position?: string;
+  price?: string;
+  /** 带符号的名义价值 */
+  notional?: string;
+}
+
+/** 组合里的一对（一多一空两条腿）与建仓以来的收益；收益算不出来的项没有，原因见 note */
+export interface Pair {
+  pair_id: string;
+  long: PairLeg;
+  short: PairLeg;
+  state?: PairState;
+  cooling_until?: string;
+  /** 空腿名义 ÷ 多腿名义 */
+  target_ratio?: string;
+  actual_ratio?: string;
+  /** 从最早一笔还留着的成交算起（毫秒时间戳），没有成交时为 0 */
+  since?: string;
+  /** 资金费净收入，收到为正 */
+  funding?: string;
+  /** 价差盈亏：两条腿的涨跌合计 */
+  spread?: string;
+  /** 手续费，正数是支出 */
+  fee?: string;
+  net?: string;
+  /** 其他币种的手续费（例如 BNB 抵扣），没有折算进 net */
+  other_fees?: PnlAmount[];
+  note?: string;
+}
+
+export interface ListPairsRsp {
+  ret_info: RetInfo;
+  pairs?: Pair[];
+  settlement_asset?: string;
 }
 
 /** 操作类型：MANUAL_ORDER、CANCEL_ORDER、FLATTEN、REDUCE、DELIST_FLATTEN */
