@@ -46,7 +46,7 @@
       >
         {{ digestSchedule ? "保存计划" : "创建计划" }}
       </a-button>
-      <a-tooltip content="计划配置有未保存的修改，请先保存后再试发" :disabled="!digestDirty">
+      <a-tooltip content="计划配置有未保存的修改，请先保存后再试发" :disabled="!digestSchedule || !digestDirty">
         <a-button
           size="small"
           :disabled="Boolean(digestError) || loadingDigest || digestBusy || !digestSchedule || digestDirty"
@@ -142,8 +142,9 @@ const digestForm = reactive({
 let digestSeq = 0;
 
 const digestDirty = computed(() => {
-  const s = digestSchedule.value;
-  if (!s) return false;
+  if (loadingDigest.value || digestError.value) return false;
+  // 还没有计划时和表单的初始值比：填了没创建也算没保存
+  const s = digestSchedule.value ?? { enabled: true, timezone: "", send_time: "", redact_amount: false };
   return (
     Boolean(s.enabled) !== digestForm.enabled ||
     (s.timezone || "Asia/Shanghai") !== (digestForm.timezone || "").trim() ||

@@ -26,8 +26,9 @@
       </div>
       <div v-if="logical.control_mode === ControlMode.STRATEGY">
         <dt>未到位</dt>
-        <dd :class="summary.off ? 'tx-warn' : ''">
-          {{ targetFailed && !target ? "—" : summary.off
+        <dd v-if="targetFailed && !target">—</dd>
+        <dd v-else :class="summary.off ? 'tx-warn' : ''">
+          {{ summary.off
           }}<small
             >个<template v-if="summary.offAmount">，还差 {{ fmtMoney(summary.offAmount) }}</template></small
           >
