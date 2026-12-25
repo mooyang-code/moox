@@ -53,6 +53,9 @@ type Ledger struct {
 	LiquidateAfter int     `json:"liquidate_after"`
 	// SlippageRate 是滑点比例（基点 / 10000），现货、永续相同；策略池的成员账本不计滑点。
 	SlippageRate float64 `json:"slippage_rate,omitempty"`
+	// RebalanceThreshold 是调仓阈值：|目标金额 − 当前金额| 不超过 |目标金额| × 它时不调，与 Trade 默认的 TARGET_RATIO 相同；
+	// 0 表示每根都精确调仓。开仓、清仓与反向不受限制；策略池的成员账本不用。
+	RebalanceThreshold float64 `json:"rebalance_threshold,omitempty"`
 	// Bankrupt 在持仓期间权益降到不超过 0 时置位（模拟爆仓）：之后各期忽略目标，可成交的持仓全部平掉、不再开仓，空仓直到结束。
 	// 没有这条规则时负权益会让“目标权重 × 权益”变成反向持仓，账户靠反向持仓“复活”。
 	Bankrupt bool `json:"bankrupt,omitempty"`
@@ -317,6 +320,16 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 		ids = append(ids, id)
 	}
 	sortKeys(ids)
+	// 差额落在调仓阈值内的按保持数量处理。按扣费前的权益判定一次，不放进下面的迭代：权益每次迭代都在变，
+	// 阈值边上的标的会在“调”与“不调”之间来回跳，算不收敛。
+	if l.RebalanceThreshold > 0 {
+		for _, id := range ids {
+			target, current := step.Targets[id]*equity, value(id)
+			if target*current > 0 && math.Abs(target-current) <= math.Abs(target)*l.RebalanceThreshold {
+				hold[id] = struct{}{}
+			}
+		}
+	}
 	// 目标金额：保持数量的键就是当前市值；现货数量不为负，负权重按空仓处理。
 	want := func(id string, adjusted float64) float64 {
 		if _, ok := hold[id]; ok {

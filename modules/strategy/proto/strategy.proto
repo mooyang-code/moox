@@ -129,6 +129,7 @@ message Replay {
   string funding_column = 23;            // 永续持仓结算资金费用的列（本根累计的资金费率）；空串表示不计
   double slippage_bps = 24;              // 滑点（基点）：成交价在收盘价上按方向加减这个比例
   string input = 25;                     // 主帧的输入来源：view（读结果 View）| compute（因子现算：经主机网关调因子引擎按因子机本地 K 线现算）
+  double rebalance_threshold = 26;       // 调仓阈值：差额不超过目标金额的这个比例时不调仓；0 表示每根精确调仓
 }
 
 // ReplayBar 是回放中一个周期的记录。
@@ -257,6 +258,7 @@ message StartReplayReq {
   string funding_column = 11;            // 可选：永续持仓按 View 里的这一列（本根累计的资金费率，例如 funding_rate）结算资金费；策略池不能写，改写池 DSL 的 fees.funding_column
   double slippage_bps = 12;              // 可选：滑点（基点，0～200）；成交价在收盘价上按方向加减这个比例，买入上浮、卖出下浮
   string input = 13;                     // 可选：主帧的输入来源，view（默认，读结果 View）| compute（因子现算）；声明了 factor_params 的策略必须用 compute；compute 不支持策略池与股票市场
+  double rebalance_threshold = 14;       // 可选：调仓阈值（0～0.5）；差额不超过目标金额的这个比例时不调仓，开仓、清仓与反向照常成交；0 表示每根精确调仓
 }
 message StartReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; int32 bar_count = 3; int64 first_bar_end = 4; int64 last_bar_end = 5; }
 message GetReplayReq { string replay_id = 1; }

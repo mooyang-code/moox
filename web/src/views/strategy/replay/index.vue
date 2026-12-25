@@ -114,6 +114,10 @@
                 <dt>手续费</dt>
                 <dd>{{ replayFeeText(selected) }}</dd>
               </div>
+              <div>
+                <dt>调仓阈值</dt>
+                <dd>{{ replayThresholdText(selected.rebalance_threshold) }}</dd>
+              </div>
               <div v-if="metrics?.first_bar_end">
                 <dt>实际首根 / 末根</dt>
                 <dd>
@@ -484,6 +488,7 @@ import {
   parseMetrics,
   recentRange,
   replayFeeText,
+  replayThresholdText,
   replayFormFromReplay,
   replayFunding,
   replayInputLabel,
@@ -567,6 +572,7 @@ const form = reactive<ReplayFormState>({
   spot_fee_bps: 10,
   swap_fee_bps: 10,
   slippage_bps: 0,
+  rebalance_threshold_pct: 5,
   funding_column: "",
   input: "view"
 });
@@ -947,6 +953,7 @@ async function start() {
       spot_fee_bps: Number(form.spot_fee_bps) || 0,
       swap_fee_bps: Number(form.swap_fee_bps) || 0,
       slippage_bps: Number(form.slippage_bps) || 0,
+      rebalance_threshold: (Number(form.rebalance_threshold_pct) || 0) / 100,
       ...(fundingColumn ? { funding_column: fundingColumn } : {}),
       input: form.input
     });

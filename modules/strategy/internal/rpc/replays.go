@@ -76,6 +76,9 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	if slippage := req.GetSlippageBps(); math.IsNaN(slippage) || math.IsInf(slippage, 0) || slippage < 0 || slippage > store.MaxReplaySlippageBps {
 		return &strategypb.StartReplayRsp{RetInfo: invalid(fmt.Errorf("slippage_bps 必须在 0 到 %d 之间", store.MaxReplaySlippageBps))}, nil
 	}
+	if threshold := req.GetRebalanceThreshold(); math.IsNaN(threshold) || threshold < 0 || threshold > store.MaxReplayRebalanceThreshold {
+		return &strategypb.StartReplayRsp{RetInfo: invalid(fmt.Errorf("rebalance_threshold 必须在 0 到 %g 之间", store.MaxReplayRebalanceThreshold))}, nil
+	}
 	if s.Resolver == nil {
 		return &strategypb.StartReplayRsp{RetInfo: invalid(errors.New("Storage 与 Factor 依赖未配置，不能回放"))}, nil
 	}
@@ -181,7 +184,7 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	for key, task := range bindings {
 		replayTasks[key] = store.ReplayTask{FactorTaskID: task.FactorTaskID, DatasetID: task.DatasetID, ViewGeneration: generations[key]}
 	}
-	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
+	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), RebalanceThreshold: req.GetRebalanceThreshold(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
 	if err := s.Store.CreateReplay(ctx, replay); err != nil {
 		return &strategypb.StartReplayRsp{RetInfo: writeError(err)}, nil
 	}

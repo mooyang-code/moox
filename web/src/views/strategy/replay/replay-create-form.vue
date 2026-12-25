@@ -107,6 +107,10 @@
       <a-input-number v-model="form.slippage_bps" :min="0" :max="200" :step="1" />
       <template #extra>成交价在收盘价上按方向加减这个比例：买入上浮、卖出下浮；0 表示按收盘价成交。</template>
     </a-form-item>
+    <a-form-item label="调仓阈值（%）">
+      <a-input-number v-model="form.rebalance_threshold_pct" :min="0" :max="50" :step="1" />
+      <template #extra>差额不超过目标的这个比例就不调仓。填组合下单设置里的值，手续费才接近实盘；0 表示每根都精确调仓。</template>
+    </a-form-item>
     <a-form-item v-if="usesSwap && !pooled" label="资金费列（可选）">
       <a-input v-model="form.funding_column" placeholder="funding_rate" allow-clear />
       <template #extra>写了就按这一列（本根累计的资金费率）给永续持仓结算资金费：上一根收盘调仓之前的持仓乘本根费率。</template>

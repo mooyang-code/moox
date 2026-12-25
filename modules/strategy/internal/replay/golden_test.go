@@ -102,7 +102,7 @@ func goldenNormalize(value any) any {
 				if list, ok := item.([]any); ok {
 					filtered := make([]any, 0, len(list))
 					for _, note := range list {
-						if text, ok := note.(string); ok && text == riskMetricsLimitation {
+						if text, ok := note.(string); ok && (text == riskMetricsLimitation || text == exactRebalanceLimitation) {
 							continue
 						}
 						filtered = append(filtered, goldenNormalize(note))

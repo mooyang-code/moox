@@ -12,6 +12,8 @@ import (
 const (
 	// riskMetricsLimitation 说明风险调整指标与周期胜率/盈亏比的计算口径。
 	riskMetricsLimitation = "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径"
+	// exactRebalanceLimitation 是没有设调仓阈值时的说明。
+	exactRebalanceLimitation = "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高"
 )
 
 // Metrics 是回放的绩效与局限性说明，写入 metrics_json。
@@ -234,17 +236,23 @@ func periodsPerYear(calendar, bar string, duration time.Duration) float64 {
 
 // limitations 是每份回放报告都要标注的局限；用到永续时再注明资金费与强平。
 // slippageBps 是回放的滑点（基点）：为 0 时说明不含滑点，否则说明成交价按收盘价加减这个比例。
-func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn string, slippageBps float64) []string {
+// rebalanceThreshold 是调仓阈值：为 0 时说明每根精确调仓。
+func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn string, slippageBps, rebalanceThreshold float64) []string {
 	fill, cost := "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同", "手续费只按实际成交额计；不含滑点与盘口冲击"
 	if slippageBps > 0 {
 		fill = "研究回放：按当期 close 加减滑点成交的理想化假设，与实盘在 bar_end 之后成交不同"
 		cost = "成交价按当期 close 加减 " + strconv.FormatFloat(slippageBps, 'f', -1, 64) + " bps 滑点（买入上浮、卖出下浮），手续费按收盘价的成交额计；费用不含滑点成本，滑点只体现在权益里；不含盘口冲击"
+	}
+	rebalance := exactRebalanceLimitation
+	if rebalanceThreshold > 0 {
+		rebalance = "差额不超过目标金额的 " + strconv.FormatFloat(roundPlaces(rebalanceThreshold*100, 4), 'f', -1, 64) + "% 时不调仓（开仓、清仓与反向照常成交）"
 	}
 	notes := []string{
 		fill,
 		"区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
 		"基础集合取每期有行的标的，与实时事件名单可能不同；数据集的全部标的绑定（含已停用）都参与读取",
 		cost,
+		rebalance,
 	}
 	// 清算阈值为 0 表示不清算（股票成员的账本：停牌时按最后价格保持持仓）。
 	if liquidateAfter > 0 {

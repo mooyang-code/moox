@@ -17,6 +17,7 @@ import {
   recentRange,
   replayBarParams,
   replayFeeText,
+  replayThresholdText,
   replayFunding,
   replayInputLabel,
   replayPoolPeriods,
@@ -192,6 +193,8 @@ describe("replay model helpers", () => {
     expect(replayFeeText(single)).toBe("10 bps");
     expect(replayFeeText(mixed)).toBe("现货 10 bps、永续 5 bps");
     expect(replayFeeText({ ...single, slippage_bps: 3 }), "有滑点时写在手续费后面").toBe("10 bps，滑点 3 bps");
+    expect(replayThresholdText(0.07)).toBe("7%");
+    expect(replayThresholdText(0)).toBe("每根精确调仓");
     expect(replayInputLabel("compute")).toBe("因子现算");
     expect(replayInputLabel("view")).toBe("结果 View");
     expect(replayInputLabel(undefined)).toBe("结果 View");
@@ -273,7 +276,8 @@ describe("回放对比", () => {
       end_time: "1790899200000",
       spot_fee_bps: 8,
       swap_fee_bps: 5,
-      slippage_bps: 2
+      slippage_bps: 2,
+      rebalance_threshold: 0.07
     } as never;
     expect(replayFormFromReplay(base)).toMatchObject({
       source: "dsl",
@@ -284,7 +288,8 @@ describe("回放对比", () => {
       range: [Date.UTC(2026, 9, 1), Date.UTC(2026, 9, 2)],
       spot_fee_bps: 8,
       swap_fee_bps: 5,
-      slippage_bps: 2
+      slippage_bps: 2,
+      rebalance_threshold_pct: 7
     });
     // 资金费列随配置带回表单，没写时为空串。
     expect(replayFormFromReplay(base)).toMatchObject({ funding_column: "" });

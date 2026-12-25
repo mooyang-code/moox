@@ -233,7 +233,8 @@ describe("strategy API", () => {
         end_time: 1790726400000,
         spot_fee_bps: 10,
         swap_fee_bps: 0,
-        slippage_bps: 0
+        slippage_bps: 0,
+        rebalance_threshold: 0
       })
     ).resolves.toMatchObject({
       replay: {

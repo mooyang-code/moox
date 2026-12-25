@@ -84,6 +84,7 @@ function makeReplay(patch: Partial<Replay> = {}): Replay {
     spot_fee_bps: 10,
     swap_fee_bps: 5,
     slippage_bps: 0,
+    rebalance_threshold: 0,
     funding_column: "",
     status: "succeeded",
     progress_time: "0",

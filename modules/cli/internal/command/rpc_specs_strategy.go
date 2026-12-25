@@ -73,6 +73,7 @@ func init() {
 				instantFlag("from", "start_time", "起点（RFC3339）", true), instantFlag("to", "end_time", "终点（RFC3339）", true),
 				{Name: "spot-fee-bps", Field: "spot_fee_bps", Kind: rpcFloat, Usage: "现货与股票的单边费率（基点）"}, {Name: "swap-fee-bps", Field: "swap_fee_bps", Kind: rpcFloat, Usage: "永续的单边费率（基点）"},
 				{Name: "slippage-bps", Field: "slippage_bps", Kind: rpcFloat, Usage: "滑点（基点，0～200）：成交价在收盘价上按方向加减这个比例，买入上浮、卖出下浮；不写为 0"},
+				{Name: "rebalance-threshold", Field: "rebalance_threshold", Kind: rpcFloat, Usage: "调仓阈值（0～0.5，例如 0.05）：差额不超过目标金额的这个比例时不调仓，填组合实际用的值手续费才接近实盘；不写为 0，每根精确调仓"},
 				strFlag("funding-column", "funding_column", "永续持仓按 View 里的这一列结算资金费（本根累计的资金费率，例如 funding_rate）；不写不计，策略池写在池 DSL 的 fees.funding_column"),
 				strFlag("instance-id", "instance_id", "沿用这个实例当前会话的策略版本与因子任务"),
 				strFlag("input", "input", "主帧的因子数据来源：view（默认，读因子任务的结果 View）或 compute（因子现算：经主机网关调因子引擎，按因子机本地 K 线与回放中的参数现算，不受 View 保留根数限制）；声明了 factor_params 的策略必须用 compute；compute 不支持策略池与股票市场")}},

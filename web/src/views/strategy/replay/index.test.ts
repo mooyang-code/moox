@@ -531,6 +531,7 @@ describe("strategy replay page", () => {
       spot_fee_bps: 10,
       swap_fee_bps: 5,
       slippage_bps: 3,
+      rebalance_threshold: 0.05,
       input: "view"
     });
     expect(Object.keys(api.startReplay.mock.calls[0][0].factor_tasks)).toEqual(["spot", "swap"]);

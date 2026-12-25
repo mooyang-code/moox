@@ -391,7 +391,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 	}
 	defer func() { _ = source.Close(ctx) }()
 	acc.metrics.Factors = resolved.Factors
-	acc.metrics.Limitations = limitations(r.liquidateAfterFor(program.Strategy), usesTags(strategy), slices.Contains(markets, dsl.MarketSwap), job.FundingColumn, job.SlippageBps)
+	acc.metrics.Limitations = limitations(r.liquidateAfterFor(program.Strategy), usesTags(strategy), slices.Contains(markets, dsl.MarketSwap), job.FundingColumn, job.SlippageBps, job.RebalanceThreshold)
 	members := cachedMembership(r.Client, job.SpaceID)
 	book := r.newBook(job, resolved, acc)
 	book.ledger.LiquidateAfter = r.liquidateAfterFor(program.Strategy)
@@ -487,6 +487,8 @@ type replayBook struct {
 	resolved input.Resolved
 	acc      *accumulator
 	ledger   *ledger.Ledger
+	// pairs 是在持的配对（配对 id → 两条腿的持仓键），见 freezeHalfPricedPairs。
+	pairs map[string][]string
 	// previousEquity 是上一期末的权益（算本期收益用）。
 	previousEquity float64
 	bars           []store.ReplayBar
@@ -494,10 +496,11 @@ type replayBook struct {
 	pending        []pendingMetric
 }
 
-// newBook 构造回放的账本：费率与滑点用回放任务的（现货、永续费率与 slippage_bps）。
+// newBook 构造回放的账本：费率、滑点与调仓阈值用回放任务的。
 func (r *Runner) newBook(job store.Replay, resolved input.Resolved, acc *accumulator) *replayBook {
 	book := ledger.NewLedger(r.initialEquity(), job.SpotFeeBps, job.SwapFeeBps, r.liquidateAfter())
 	book.SlippageRate = job.SlippageBps / 10000
+	book.RebalanceThreshold = job.RebalanceThreshold
 	return &replayBook{runner: r, job: job, resolved: resolved, acc: acc, ledger: book, previousEquity: r.initialEquity()}
 }
 
@@ -515,7 +518,9 @@ func (b *replayBook) settle(bar period.PeriodBoundaries, decision engine.Decisio
 	for key, pos := range b.ledger.Positions {
 		prevPositions[key] = prevPosition{quantity: pos.Quantity, lastPrice: pos.LastPrice}
 	}
+	b.freezeHalfPricedPairs(prices)
 	outcome := b.ledger.Step(ledger.Step{Prices: prices, Targets: targets, Hold: engine.HeldKeys(decision.Targets), OK: ok, Funding: funding})
+	b.trackPairs(decision)
 	barReturn := 0.0
 	if b.previousEquity > 0 {
 		barReturn = outcome.EquityAfter/b.previousEquity - 1
@@ -539,6 +544,42 @@ func (b *replayBook) settle(bar period.PeriodBoundaries, decision engine.Decisio
 		holdings:   b.ledger.Holdings(),
 	})
 	return nil
+}
+
+// freezeHalfPricedPairs 让在持的配对同进同退：一条腿本根没有价格时，另一条腿也按没有价格处理，两条腿一起停在最后一次都有价的
+// 那一根。恢复后一起结算；一直不恢复时缺价根数相同，由账本在同一根按停住的价格一起清算。否则先下架的一条腿停在最后价、
+// 另一条腿照常涨跌，会算出对冲里并不存在的盈亏。
+func (b *replayBook) freezeHalfPricedPairs(prices map[string]float64) {
+	for _, legs := range b.pairs {
+		if slices.ContainsFunc(legs, func(leg string) bool { _, priced := prices[leg]; return !priced }) {
+			for _, leg := range legs {
+				delete(prices, leg)
+			}
+		}
+	}
+}
+
+// trackPairs 在调仓之后更新在持的配对：加上本期目标里的；目标里没有了、但账本里还有持仓的继续记着
+// （缺价时平不掉，要等恢复或清算），两条腿都没有持仓的去掉。
+func (b *replayBook) trackPairs(decision engine.Decision) {
+	if decision.Status != engine.StatusOK {
+		return
+	}
+	current := make(map[string][]string)
+	for _, target := range decision.Targets {
+		if target.PairID != "" {
+			current[target.PairID] = append(current[target.PairID], engine.TargetKey(target.InstrumentID, target.Market))
+		}
+	}
+	for id, legs := range b.pairs {
+		if _, targeted := current[id]; targeted {
+			continue
+		}
+		if slices.ContainsFunc(legs, func(leg string) bool { return b.ledger.Positions[leg] != nil }) {
+			current[id] = legs
+		}
+	}
+	b.pairs = current
 }
 
 // flush 把本段已结算的周期、事件与进度放入单次 SQLite 事务落盘；落盘成功后才累计指标，确保部分指标只包含已落盘的根。
