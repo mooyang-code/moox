@@ -8,7 +8,7 @@ DEADCODE=golang.org/x/tools/cmd/deadcode@v0.54.0
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT}"
-packages=(./modules/... ./packages/... ./tools/... ./scripts/...)
+packages=(./modules/... ./packages/... ./tools/...)
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 

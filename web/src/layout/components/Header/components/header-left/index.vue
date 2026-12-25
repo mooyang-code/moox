@@ -30,9 +30,11 @@ import { settingsSpacesPath } from "@/router/links";
 import ButtonCollapsed from "@/layout/components/Header/components/button-collapsed/index.vue";
 import { useSpaceStore } from "@/store/modules/space";
 import { storeToRefs } from "pinia";
+import { useRoute } from "vue-router";
 import type { Space } from "@/api/storage/spaces";
 
 const spaceStore = useSpaceStore();
+const route = useRoute();
 // 窄屏缩短空间选择框，右侧只留用户菜单，两者不重叠
 const { isMobile } = useDevicesSize();
 const { spaces, selectedSpaceId, loading } = storeToRefs(spaceStore);
@@ -46,8 +48,8 @@ const spaceOptions = computed(() => {
 });
 
 const onSpaceChange = (spaceId: string | number | boolean | Record<string, unknown> | undefined) => {
-  // 切空间会重建页面，页面里没保存的内容会丢
-  if (!confirmDiscardUnsaved()) return;
+  // 切空间会重建空间内的页面，没保存的内容会丢；策略、因子编辑这类全局页面不受影响
+  if (route.meta.scope === "space" && !confirmDiscardUnsaved()) return;
   spaceStore.setSelectedSpace(typeof spaceId === "string" ? spaceId : "");
 };
 

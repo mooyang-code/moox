@@ -275,6 +275,11 @@ describe("home tiles", () => {
     expect(row.holdingCount).toBe(2);
   });
 
+  it("还没算出过目标的实例不写成 0% 仓位", () => {
+    const [row] = strategyRows([targeted("a", 0)], { a: snapshot("0", {}) }, NOW);
+    expect(row.gross).toBeNull();
+  });
+
   it("folds holdings beyond the tile limit into a count", () => {
     const weights = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`T${i}`, String(0.1 - i * 0.001)]));
     const [row] = strategyRows([targeted("a", 7)], { a: snapshot(later, weights) }, NOW);

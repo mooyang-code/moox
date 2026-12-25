@@ -61,11 +61,13 @@ export async function benchmarkPoints(replay: Replay): Promise<ComparePoint[]> {
   if (!task.source_dataset_id || !barMs) return [];
   const points: ComparePoint[] = [];
   let base = 0;
+  // 序列标签按第一页定下来，后面各页只读这一个，不在几个交易所之间跳
+  let seriesTag: string | undefined;
   for (let page = 0; page < BENCHMARK_MAX_PAGES && start < end; page += 1) {
     const rsp = await queryTimeSeriesRows({
       space_id: replay.space_id,
       dataset_id: task.source_dataset_id,
-      selectors: [{ subject_id: BENCHMARK_SUBJECT, frequency: task.frequency }],
+      selectors: [{ subject_id: BENCHMARK_SUBJECT, frequency: task.frequency, series_tag: seriesTag }],
       time_range: { start_time: new Date(start).toISOString(), end_time: new Date(end).toISOString() },
       sorts: [{ field_name: "data_time", desc: false }],
       column_names: ["open", "high", "low", "close"],
@@ -73,7 +75,8 @@ export async function benchmarkPoints(replay: Replay): Promise<ComparePoint[]> {
       total_mode: TotalMode.NONE
     });
     const rows = timeSeriesRowsToTableRows(rsp.rows ?? []);
-    const records = buildKlineChartRecords(rows, BENCHMARK_SUBJECT, pickReplaySeriesTag(rows));
+    seriesTag ??= pickReplaySeriesTag(rows);
+    const records = buildKlineChartRecords(rows, BENCHMARK_SUBJECT, seriesTag);
     if (!records.length) break;
     base ||= records[0].open;
     for (const item of records)

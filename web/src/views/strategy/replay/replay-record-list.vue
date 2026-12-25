@@ -14,9 +14,9 @@
         <a-checkbox
           class="replay-check"
           :model-value="comparing.includes(item.replay_id)"
-          :disabled="!item.metrics_json || (comparing.length >= MAX_COMPARE && !comparing.includes(item.replay_id))"
+          :disabled="!parseMetrics(item.metrics_json) || (comparing.length >= MAX_COMPARE && !comparing.includes(item.replay_id))"
           :aria-label="`对比 ${item.replay_id}`"
-          :title="item.metrics_json ? `勾选 2～${MAX_COMPARE} 个对比` : '跑完才能对比'"
+          :title="parseMetrics(item.metrics_json) ? `勾选 2～${MAX_COMPARE} 个对比` : '跑完才能对比'"
           @change="emit('toggleCompare', item)"
         />
         <button
@@ -54,6 +54,7 @@
 <script setup lang="ts">
 import type { Replay, Strategy } from "@/api/strategy/types";
 import {
+  parseMetrics,
   replayMetricsLine,
   replayRangeLabel,
   replaySourceLabel,

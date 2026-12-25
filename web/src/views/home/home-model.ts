@@ -186,7 +186,9 @@ export function strategyRows(
 ): StrategyRow[] {
   return sortInstancesByPriority(instances).map(instance => {
     const state = stateOf(instance, nowMs);
-    const snapshot = targets[instance.instance_id];
+    // 还没算出过目标的实例，快照里有效期是 0：按没有目标处理，不写成 0% 仓位
+    const loaded = targets[instance.instance_id];
+    const snapshot = loaded && toInstantMs(loaded.valid_until) !== null ? loaded : undefined;
     const ranked = snapshot ? rankTargets(snapshot.targets) : [];
     const gross = snapshot ? ranked.reduce((total, row) => total + Math.abs(row.weight), 0) : null;
     const net = snapshot ? ranked.reduce((total, row) => total + row.weight, 0) : 0;

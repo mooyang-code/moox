@@ -64,11 +64,13 @@ export function equityCard(input: {
     label: `组合权益 · ${environmentMenus[scope.env].title}`,
     tone: scope.restricted ? "bad" : "idle",
     value: fmtMoney(scope.equity),
-    unit: ` ${scope.asset}`,
+    unit: scope.equity === null ? "" : ` ${scope.asset}`,
     note: scope.restricted
       ? `${scope.restricted} 个组合被风控限制开仓`
-      : day?.return_rate
-        ? `近 1 天 ${fmtSigned(day.net_pnl)}（${fmtPercent(Number(day.return_rate))}）`
-        : "近 1 天收益暂无"
+      : input.error
+        ? "读取失败，显示的是上一次的数"
+        : day?.return_rate
+          ? `近 1 天 ${fmtSigned(day.net_pnl)}（${fmtPercent(Number(day.return_rate))}）`
+          : "近 1 天收益暂无"
   };
 }

@@ -1,11 +1,14 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useRoutesConfigStore } from "@/store/modules/route-config";
 import { useSpaceStore } from "@/store/modules/space";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock("vue-router", () => ({ useRouter: () => routerMock }));
+vi.mock("vue-router", () => ({
+  useRouter: () => routerMock,
+  isNavigationFailure: (result: unknown) => result instanceof Error
+}));
 
 import Tabs from "./index.vue";
 
@@ -48,6 +51,7 @@ const clickMenu = async (wrapper: ReturnType<typeof mount>, text: string) => {
   const target = wrapper.findAll(".menu-item").find(item => item.text().trim() === text);
   if (!target) throw new Error(`未找到菜单项: ${text}`);
   await target.trigger("click");
+  await flushPromises();
 };
 
 describe("标签栏 Tabs", () => {
@@ -140,6 +144,20 @@ describe("标签栏 Tabs", () => {
 
     expect(store.tabsList.map((item: { name: string }) => item.name)).toEqual(["home", "strategy-tasks"]);
     expect(routerMock.push).toHaveBeenCalledWith({ path: "/strategy/tasks", query: {} });
+    wrapper.unmount();
+  });
+
+  it("页面有没保存的改动、用户选择留下时，标签保留", async () => {
+    const store = useRoutesConfigStore();
+    store.tabsList = [homeTab, tasksTab, blockedTab];
+    store.currentRoute = blockedTab;
+    routerMock.push.mockResolvedValue(new Error("取消离开"));
+
+    const wrapper = mount(Tabs, { global: { stubs } });
+    await clickMenu(wrapper, "关闭当前");
+    await clickMenu(wrapper, "关闭全部");
+
+    expect(store.tabsList.map((item: { name: string }) => item.name)).toEqual(["home", "strategy-tasks", "trading-blocked"]);
     wrapper.unmount();
   });
 

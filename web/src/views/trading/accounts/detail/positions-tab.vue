@@ -182,16 +182,20 @@
               >
                 <a-button size="mini" type="text" :disabled="!canOrder">平仓</a-button>
                 <template #content>
-                  <a-doption v-for="hint in closeHints(record)" :key="hint.market" :value="hint.market">{{
-                    marketLabel(hint.market)
-                  }}</a-doption>
+                  <a-doption
+                    v-for="hint in closeHints(record)"
+                    :key="hint.market"
+                    :value="hint.market"
+                    :disabled="!memberFor(record, hint)"
+                    >{{ marketLabel(hint.market) }}</a-doption
+                  >
                 </template>
               </a-dropdown>
               <a-button
                 v-else-if="closeHints(record).length === 1"
                 size="mini"
                 type="text"
-                :disabled="!canOrder"
+                :disabled="!canOrder || !memberFor(record, closeHints(record)[0])"
                 @click="closeRow(record, closeHints(record)[0].market)"
                 >平仓</a-button
               >

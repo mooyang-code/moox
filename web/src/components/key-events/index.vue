@@ -20,8 +20,8 @@
     </a-alert>
     <a-table row-key="cursor" size="small" :data="rows" :loading="loading" :bordered="{ cell: true }" :pagination="false">
       <template #columns>
-        <a-table-column title="时间" :width="180">
-          <template #cell="{ record }">{{ formatInstant(record.logged_at, zone) }}</template>
+        <a-table-column :title="zoneTitle('时间', zone)" :width="180">
+          <template #cell="{ record }">{{ cellTime(record.logged_at, zone) }}</template>
         </a-table-column>
         <a-table-column v-if="showSpace" title="空间" :width="110">
           <template #cell="{ record }">{{ eventSpaceId(record) || "系统事件" }}</template>
@@ -74,7 +74,7 @@ import { serverNow } from "@/api/http";
 import { logCenterApi, type LogRow } from "@/api/logcenter";
 import { opsLogTracePath } from "@/router/links";
 import { createLatestRequestGuard } from "@/utils/latest-request";
-import { formatInstant, toInstantMs } from "@/utils/time-zone";
+import { cellTime, formatInstant, toInstantMs, zoneTitle } from "@/utils/time-zone";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
 import { KEY_EVENT_LABELS, eventFields, eventSpaceId, keyEventLabel, keyEventsLogsQL, type EventScope } from "./key-events";
 

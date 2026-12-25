@@ -59,9 +59,13 @@ describe("useUnsavedGuard", () => {
     );
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     expect(confirmDiscardUnsaved()).toBe(false);
+    expect(guards.leave[0]()).toBe(false);
     confirm.mockReturnValue(true);
     expect(confirmDiscardUnsaved()).toBe(true);
+    // 确认过放弃，切空间随后的跳转不再问第二次
     confirm.mockClear();
+    expect(guards.leave[0]()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
     dirty.value = false;
     expect(confirmDiscardUnsaved()).toBe(true);
     dirty.value = true;

@@ -213,12 +213,14 @@ function buildEquitySpec() {
   };
 }
 
-/** 横轴刻度：回放跨年时写年份、不写时分，否则写月-日 时:分。 */
+/** 横轴刻度：回放跨年时写年份、不写时分（只有几天的除外，否则刻度都是同一天），否则写月-日 时:分。 */
 function axisTime(ms: number, points: { time: number }[]): string {
   const text = msToWallClock(ms, props.zone, "minute");
+  const long = points[points.length - 1].time - points[0].time > 14 * 86_400_000;
   const crossYear =
+    long &&
     msToWallClock(points[0].time, props.zone, "date").slice(0, 4) !==
-    msToWallClock(points[points.length - 1].time, props.zone, "date").slice(0, 4);
+      msToWallClock(points[points.length - 1].time, props.zone, "date").slice(0, 4);
   return crossYear ? text.slice(0, 10) : text.slice(5);
 }
 

@@ -602,6 +602,11 @@ describe("expected bar", () => {
   };
   const later = (seconds: number) => now + seconds * 1000;
 
+  it("日线的预期 K 线只写日期，不换算成当地时间", () => {
+    const daily = { ...base, frequency: "1d", timezone: "Asia/Shanghai", expected_bar_at: "2026-07-09T00:00:00Z" };
+    expect(expectedBar(daily, barDelay(daily, now), now).text).toBe("07-09");
+  });
+
   it("shows the expected bar next to the latest one once it has arrived", () => {
     const arrived = { ...base, expected_bar_at: at(2), expected_bar_close_at: ms(at(1)) };
     const delay = barDelay(arrived, now);

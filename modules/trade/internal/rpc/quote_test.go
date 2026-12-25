@@ -24,7 +24,7 @@ func (a *quoteAdapter) GetQuote(_ context.Context, key exchange.SymbolKey) (exec
 	return execution.MarketQuote{Ask: shared.MustDecimal("101.5"), Last: shared.MustDecimal("101"), SourceTime: time.UnixMilli(5000)}, nil
 }
 
-// 报价按账户自己的交易所代码取；没有的价写空串，不写 0。
+// 报价按账户自己的交易所代码取，标的可以省略市场后缀；没有的价写空串，不写 0。
 func TestGetInstrumentQuote(t *testing.T) {
 	ctx := spacecontext.WithSpaceID(context.Background(), "space-1")
 	tradeStore := openRPCStore(t)
@@ -36,14 +36,14 @@ func TestGetInstrumentQuote(t *testing.T) {
 			return err
 		}
 		return tx.UpsertInstrument(store.InstrumentRecord{
-			InstrumentID: "BTC-USDT", Exchange: "binance", MarketType: "spot", Environment: "PRODUCTION", ExchangeSymbol: "BTCUSDT",
+			InstrumentID: "BTC-USDT-SPOT", Exchange: "binance", MarketType: "spot", Environment: "PRODUCTION", ExchangeSymbol: "BTCUSDT",
 			BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT", ContractValue: "1", PriceTick: "0.01",
 			ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001", MinNotional: "5", Status: "TRADING", ExchangeUpdatedAt: 1,
 		})
 	}))
 	adapter := &quoteAdapter{}
 	handler := &ConsoleServer{Store: tradeStore, Adapters: singleLedgerSource{adapter: adapter}}
-	rsp, err := handler.GetInstrumentQuote(ctx, &tradepb.GetInstrumentQuoteReq{TradingAccountId: "paper-1", InstrumentId: "BTC-USDT"})
+	rsp, err := handler.GetInstrumentQuote(ctx, &tradepb.GetInstrumentQuoteReq{TradingAccountId: "paper-1", InstrumentId: "btc-usdt"})
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
 	require.Equal(t, exchange.NewSymbolKey("spot", "BTCUSDT"), adapter.key)

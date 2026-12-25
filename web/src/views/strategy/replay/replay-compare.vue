@@ -1,7 +1,10 @@
 <template>
   <div class="compare">
     <header class="compare-head">
-      <strong>对比 {{ replays.length }} 个回放</strong>
+      <strong
+        >对比 {{ replays.length }} 个回放<InfoTip
+          :text="`每条曲线从各自的回放起点算起。${benchmark ? '持有 BTC 的曲线按区间最长的那个回放画。' : ''}`"
+      /></strong>
       <a-button size="small" @click="emit('close')">退出对比</a-button>
     </header>
     <a-alert v-if="error" type="error" :show-icon="false" class="compare-alert">
@@ -35,6 +38,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type VChart from "@visactor/vchart";
 import type { Replay, Strategy } from "@/api/strategy/types";
+import InfoTip from "@/components/info-tip/index.vue";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatInstant, msToWallClock, zoneSuffix } from "@/utils/time-zone";
 import {
@@ -91,7 +95,10 @@ async function load() {
     if (!request.isLatest()) return;
     await render([...series.flat(), ...base], request.isLatest);
   } catch (cause) {
-    if (request.isLatest()) error.value = cause instanceof Error && cause.message ? cause.message : "请稍后重试";
+    if (!request.isLatest()) return;
+    // 上一次对比的曲线不能留在报错下面
+    release();
+    error.value = cause instanceof Error && cause.message ? cause.message : "请稍后重试";
   } finally {
     if (request.isLatest()) loading.value = false;
   }
@@ -147,7 +154,7 @@ async function render(points: ComparePoint[], isLatest: () => boolean) {
           label: {
             formatMethod: (text: string | string[]) => {
               const value = msToWallClock(Number(text), props.zone, "minute");
-              return crossYear ? value.slice(0, 10) : long ? value.slice(5, 10) : value.slice(5);
+              return crossYear && long ? value.slice(0, 10) : long ? value.slice(5, 10) : value.slice(5);
             }
           }
         },
@@ -177,7 +184,8 @@ function minMax(values: number[]): [number, number] {
   return [low, high];
 }
 
-watch(() => props.replays.map(item => item.replay_id).join(","), load, { immediate: true });
+// 策略名晚于回放读到时图例跟着换
+watch(() => [...props.replays.map(item => item.replay_id), ...labels.value].join(","), load, { immediate: true });
 onBeforeUnmount(() => {
   requests.invalidate();
   release();

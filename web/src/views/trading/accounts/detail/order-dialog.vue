@@ -29,12 +29,12 @@
     </a-alert>
     <a-form :model="manualForm" auto-label-width :disabled="!!pendingSubmission">
       <a-form-item v-if="memberOptions.length > 1" label="执行账户" required>
-        <a-select v-model="memberId" @change="loadMember">
+        <a-select v-model="memberId" @change="changeMember">
           <a-option v-for="item in memberOptions" :key="item.id" :value="item.id">{{ item.label }}</a-option>
         </a-select>
       </a-form-item>
       <a-form-item label="交易标的" required :extra="instrumentRuleHint(selectedInstrument)">
-        <a-select v-model="manualForm.instrument_id" allow-search placeholder="搜索交易标的">
+        <a-select v-model="manualForm.instrument_id" allow-search placeholder="搜索交易标的" @change="clearDraft">
           <a-option v-for="item in instruments" :key="item.instrument_id" :value="item.instrument_id">
             {{ instrumentName(item.instrument_id) }} · {{ marketLabel(marketOfInstrument(item.instrument_id)) }}
           </a-option>
@@ -77,8 +77,10 @@
         <a-input v-if="byAmount" v-model="amount" aria-label="金额" @input="applyAmount">
           <template #suffix>{{ logical.settlement_asset }}</template>
         </a-input>
-        <a-input v-else v-model="manualForm.quantity" aria-label="数量" />
-        <a-link class="amount-toggle" :disabled="!orderPrice" @click="toggleAmount">{{ byAmount ? "按数量" : "按金额" }}</a-link>
+        <a-input v-else v-model="manualForm.quantity" aria-label="数量" @input="closing = false" />
+        <a-link class="amount-toggle" :disabled="!byAmount && !orderPrice" @click="toggleAmount">{{
+          byAmount ? "按数量" : "按金额"
+        }}</a-link>
       </a-form-item>
       <a-form-item label="原因" required><a-input v-model="manualForm.reason" /></a-form-item>
       <a-form-item label="提交截止时间">
@@ -207,22 +209,21 @@ const orderPrice = computed(() => {
   const side = manualForm.side === OrderSide.BUY ? quote.value?.ask : quote.value?.bid;
   return Number(side) || lastPrice.value;
 });
-const heldQuantity = computed(() =>
-  [...props.snapshot.swapPositions, ...props.snapshot.spotHoldings]
-    .filter(item => item.trading_account_id === memberId.value && item.instrument_id === manualForm.instrument_id)
-    .reduce((sum, item) => sum + (Number(item.signed_quantity) || 0), 0)
+const held = computed(() =>
+  [...props.snapshot.swapPositions, ...props.snapshot.spotHoldings].find(
+    item => item.trading_account_id === memberId.value && item.instrument_id === manualForm.instrument_id
+  )
 );
-const heldText = computed(
-  () =>
-    [...props.snapshot.swapPositions, ...props.snapshot.spotHoldings].find(
-      item => item.trading_account_id === memberId.value && item.instrument_id === manualForm.instrument_id
-    )?.signed_quantity ?? ""
-);
+const heldQuantity = computed(() => Number(held.value?.signed_quantity) || 0);
 const availableFunds = computed(() => props.accounts.get(memberId.value)?.snapshot?.available_funds);
 /** 数量下面一行：约多少钱、占组合权益多少；按金额填时再写换算出的数量。 */
 const amountHint = computed(() => {
   const quantity = Number(manualForm.quantity);
-  if (!orderPrice.value || !(quantity > 0)) return byAmount.value && amount.value ? "金额不够一个数量步长" : "";
+  if (closing.value && !(quantity > 0)) return "现在没有可以卖出的数量（当天买入或已被挂单占用）";
+  if (!orderPrice.value || !(quantity > 0)) {
+    const tooSmall = byAmount.value && Number(amount.value) > 0 && orderPrice.value > 0 && selectedInstrument.value;
+    return tooSmall ? "金额不够一个数量步长" : "";
+  }
   const value = quantity * orderPrice.value;
   const equity = Number(props.logical.total_equity);
   const share = equity > 0 ? `，占权益 ${((value / equity) * 100).toFixed(1)}%` : "";
@@ -258,18 +259,43 @@ function applyAmount() {
 watch([orderPrice, selectedInstrument], applyAmount);
 
 function toggleAmount() {
+  closing.value = false;
   if (!byAmount.value && !orderPrice.value) return;
   byAmount.value = !byAmount.value;
   const value = Number(manualForm.quantity) * orderPrice.value;
   if (byAmount.value) amount.value = value > 0 ? value.toFixed(2) : "";
 }
 
-/** 平掉所选账户里这个标的的全部持仓：方向与持仓相反，数量是持仓量。 */
+// 点了“平仓”、数量还没被改过：标的规则晚于点击读到时，按步长重算一次
+const closing = ref(false);
+/**
+ * 平掉所选账户里这个标的的持仓：方向与持仓相反。现货、股票只能卖可卖的部分（扣掉挂单占用和当天买入的），
+ * 现货再按数量步长去掉卖不出的零头；股票的零股可以一次卖完，不取整。
+ */
 function fillClose() {
-  if (!heldQuantity.value) return;
+  if (!held.value || !heldQuantity.value) return;
+  closing.value = true;
   byAmount.value = false;
   manualForm.side = heldQuantity.value > 0 ? OrderSide.SELL : OrderSide.BUY;
-  manualForm.quantity = heldText.value.replace(/^-/, "");
+  const quantity = (held.value.sellable || held.value.signed_quantity).replace(/^-/, "");
+  const step = selectedInstrument.value?.quantity_step;
+  const spot = marketOfInstrument(manualForm.instrument_id) === "spot";
+  const closable = spot && step ? floorToStep(Number(quantity), step) : quantity;
+  manualForm.quantity = Number(closable) > 0 ? closable : "";
+}
+watch(selectedInstrument, () => {
+  if (closing.value) fillClose();
+});
+
+/** 换了标的：上一个标的的限价和数量不能留着；按金额时金额不变，数量按新标的重算。 */
+function clearDraft() {
+  closing.value = false;
+  manualForm.limit_price = "";
+  if (!byAmount.value) manualForm.quantity = "";
+}
+function changeMember() {
+  clearDraft();
+  loadMember();
 }
 
 const memberOptions = computed(() =>
@@ -359,6 +385,7 @@ function openManual(accountId: string, instrumentId = "", prefill: OrderPrefill 
     deadline_at: null
   });
   byAmount.value = false;
+  closing.value = false;
   amount.value = "";
   memberId.value = accountId;
   loadMember();

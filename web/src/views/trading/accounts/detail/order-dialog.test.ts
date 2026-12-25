@@ -47,7 +47,17 @@ const snapshot = {
   swapPositions: [
     { trading_account_id: "account", instrument_id: "BTC-USDT-SWAP", market_type: "swap", signed_quantity: "-0.6" }
   ],
-  spotHoldings: []
+  // 现货 BTC 有 0.5 被挂单占用、带卖不出的零头；SOL 全部不可卖
+  spotHoldings: [
+    {
+      trading_account_id: "account",
+      instrument_id: "BTC-USDT-SPOT",
+      market_type: "spot",
+      signed_quantity: "1.5004",
+      sellable: "1.0004"
+    },
+    { trading_account_id: "account", instrument_id: "SOL-USDT-SPOT", market_type: "spot", signed_quantity: "3", sellable: "0" }
+  ]
 } as unknown as PositionSnapshot;
 
 const accepted = () => ({
@@ -339,5 +349,45 @@ describe("下单对话框", () => {
     // 买入按卖一 60100 换算：1000 ÷ 60100 = 0.01663…，向下取到步长 0.001
     expect(dialog.manualForm.quantity).toBe("0.016");
     expect(document.body.textContent).toContain("数量 0.016，约 961.60 USDT，占权益 9.6%");
+  });
+
+  it("现货平仓只填可卖的部分并按步长去掉零头；没有可卖的留空并说明", async () => {
+    mocks.listTradableInstruments.mockResolvedValue({
+      instruments: ["BTC-USDT-SPOT", "SOL-USDT-SPOT"].map(id => ({
+        instrument_id: id,
+        quantity_step: "0.001",
+        min_quantity: "0.001",
+        min_notional: "5",
+        price_tick: "0.1"
+      }))
+    });
+    await openEntry("paper", "BTC-USDT-SPOT");
+    await flushPromises();
+    const close = () =>
+      [...document.querySelectorAll<HTMLElement>(".arco-link")].find(item => item.textContent?.trim() === "平仓")!.click();
+    close();
+    expect(dialog.manualForm).toMatchObject({ side: 2, quantity: "1" });
+
+    dialog.manualForm.instrument_id = "SOL-USDT-SPOT";
+    await flushPromises();
+    close();
+    await flushPromises();
+    expect(dialog.manualForm).toMatchObject({ side: 2, quantity: "" });
+    expect(document.body.textContent).toContain("现在没有可以卖出的数量");
+  });
+
+  it("换标的后不留上一个标的的限价和数量", async () => {
+    mocks.listTradableInstruments.mockResolvedValue({
+      instruments: ["BTC-USDT-SPOT", "SOL-USDT-SPOT"].map(id => ({ instrument_id: id, quantity_step: "0.001" }))
+    });
+    await openEntry("paper", "BTC-USDT-SPOT");
+    Object.assign(dialog.manualForm, { order_type: 2, limit_price: "60000", quantity: "0.5" });
+    await flushPromises();
+    wrapper
+      .findAllComponents({ name: "Select" })
+      .find(item => item.props("placeholder") === "搜索交易标的")!
+      .vm.$emit("change", "SOL-USDT-SPOT");
+    await flushPromises();
+    expect(dialog.manualForm).toMatchObject({ limit_price: "", quantity: "" });
   });
 });

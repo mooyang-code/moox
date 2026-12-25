@@ -109,7 +109,7 @@
         <div class="banners">
           <a-alert v-if="failedReloads >= 3" type="warning" class="banner" :show-icon="false">
             读取失败{{ readAt ? `，显示的是 ${formatInstant(readAt, displayZone, "clock")} 的数据` : "，部分数据没有读到" }}
-            <template #action><a-button size="mini" @click="reload">重试</a-button></template>
+            <template #action><a-button size="mini" @click="reload().catch(() => undefined)">重试</a-button></template>
           </a-alert>
           <a-alert v-if="tracker.action.value" :type="actionAlertType" class="banner" :show-icon="false">
             <template #title>{{ actionTitle }}</template>

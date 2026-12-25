@@ -19,7 +19,12 @@ export function formatBarKey(value: string | number | null | undefined, freq: st
 }
 
 /** 同 formatBarKey 的短写法：一天及以上写月-日，其余当天只写时分。 */
-export function shortBarKey(value: string | number | null | undefined, freq: string | undefined, zone: string, nowMs: number) {
+export function shortBarKey(
+  value: string | number | null | undefined,
+  freq: string | undefined,
+  zone: string | undefined,
+  nowMs: number
+) {
   const ms = toInstantMs(value);
   if (ms === null) return "—";
   return isDailyBar(freq) ? msToWallClock(ms, "UTC", "date").slice(5) : marketTime(ms, zone, nowMs);

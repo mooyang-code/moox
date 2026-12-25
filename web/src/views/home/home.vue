@@ -470,7 +470,7 @@ function stepStrategy(delta: number) {
   const total = strategies.value.length;
   if (total <= 1) return;
   strategyIndex.value = (strategyIndex.value + delta + total) % total;
-  void loadCurrentTarget().catch(() => undefined);
+  void loadCurrentTarget().catch(error => (liveErrors.strategy = errorText(error)));
 }
 
 const quickLinks: { label: string; icon: string; target: HomeTarget }[] = [
@@ -678,9 +678,10 @@ async function loadEquity(isCurrent: () => boolean) {
   if (!isCurrent()) return;
   equity.value = scope;
   equityLoaded.value = true;
-  equityPerformance.value = scope
+  const performance = scope
     ? await getPortfolioPerformance({ environment: toAccountEnvironment(scope.env), settlement_asset: scope.asset })
     : null;
+  if (isCurrent()) equityPerformance.value = performance;
 }
 
 async function manualRefresh() {

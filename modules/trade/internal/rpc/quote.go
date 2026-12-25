@@ -20,7 +20,11 @@ func (s *ConsoleServer) GetInstrumentQuote(ctx context.Context, req *tradepb.Get
 	if s.Store == nil || s.Adapters == nil {
 		return &tradepb.GetInstrumentQuoteRsp{RetInfo: errorInfo(errServiceUnavailable)}, nil
 	}
-	record, err := s.Store.ReadOnly().GetInstrumentByIDForAccount(ctx, spaceID, req.GetTradingAccountId(), req.GetInstrumentId())
+	instrumentID, err := accountInstrumentID(ctx, s.Store.ReadOnly(), spaceID, req.GetTradingAccountId(), req.GetInstrumentId())
+	if err != nil {
+		return &tradepb.GetInstrumentQuoteRsp{RetInfo: instrumentErrorInfo(err)}, nil
+	}
+	record, err := s.Store.ReadOnly().GetInstrumentByIDForAccount(ctx, spaceID, req.GetTradingAccountId(), instrumentID)
 	if err != nil {
 		return &tradepb.GetInstrumentQuoteRsp{RetInfo: errorInfo(err)}, nil
 	}
@@ -41,6 +45,6 @@ func (s *ConsoleServer) GetInstrumentQuote(ctx context.Context, req *tradepb.Get
 	}
 	return &tradepb.GetInstrumentQuoteRsp{
 		RetInfo: success(), Bid: price(quote.Bid), Ask: price(quote.Ask), Last: price(quote.Last),
-		SourceTime: quote.SourceTime.UnixMilli(), Halted: quote.Halted,
+		SourceTime: shared.UnixMilli(quote.SourceTime), Halted: quote.Halted,
 	}, nil
 }

@@ -4,13 +4,17 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 interface Guard {
   dirty: () => boolean;
   message: string;
+  /** 用户已确认放弃：页面马上会被重建，随后的路由跳转不再问第二次 */
+  discarded: boolean;
 }
 
 const guards = new Set<Guard>();
 
 /** 不经路由就会重建页面的操作（标签栏刷新、切换空间）动手前调用：没有未保存的内容，或用户确认放弃时返回 true。 */
 export function confirmDiscardUnsaved(): boolean {
-  for (const guard of guards) if (guard.dirty()) return window.confirm(guard.message);
+  const dirty = [...guards].filter(guard => guard.dirty());
+  if (dirty.length && !window.confirm(dirty[0].message)) return false;
+  for (const guard of dirty) guard.discarded = true;
   return true;
 }
 
@@ -19,10 +23,10 @@ export function confirmDiscardUnsaved(): boolean {
  * 页内页签写在地址的 query 里，切换时走 onBeforeRouteUpdate，同样会问。dirty 为真时才拦，保存后（dirty 变假）自动放行。
  */
 export function useUnsavedGuard(dirty: () => boolean, messages: { leave: string; update?: string }) {
-  onBeforeRouteLeave(() => !dirty() || window.confirm(messages.leave));
-  onBeforeRouteUpdate(() => !dirty() || window.confirm(messages.update ?? messages.leave));
+  const guard: Guard = { dirty, message: messages.leave, discarded: false };
+  onBeforeRouteLeave(() => guard.discarded || !dirty() || window.confirm(messages.leave));
+  onBeforeRouteUpdate(() => guard.discarded || !dirty() || window.confirm(messages.update ?? messages.leave));
 
-  const guard: Guard = { dirty, message: messages.leave };
   function onBeforeUnload(event: BeforeUnloadEvent) {
     if (!dirty()) return;
     event.preventDefault();

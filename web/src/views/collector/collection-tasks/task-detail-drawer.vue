@@ -56,7 +56,7 @@
             <a-tag size="small" :color="resultStatusColor">{{ resultStatusLabel }}</a-tag>
           </a-descriptions-item>
           <a-descriptions-item label="最近数据时间">{{
-            formatInstant(task.result?.last_data_time, displayZone)
+            formatBarKey(task.result?.last_data_time, taskFrequency(task), displayZone)
           }}</a-descriptions-item>
           <a-descriptions-item label="归档">
             <ArchiveCoverageText :dataset-id="task.result?.dataset_id" />
@@ -82,6 +82,7 @@ import ArchiveCoverageText from "@/views/archive/shared/archive-coverage-text.vu
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { formatBar } from "@/utils/frequency";
 import { formatInstant } from "@/utils/time-zone";
+import { formatBarKey } from "@/utils/bar-time";
 import {
   collectionTaskResultLabel,
   ingestLabel,
