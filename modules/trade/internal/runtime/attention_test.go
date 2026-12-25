@@ -8,6 +8,8 @@ import (
 	"time"
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/telemetry"
 	"github.com/stretchr/testify/require"
@@ -131,7 +133,7 @@ func TestAttentionReportsMarginPauseUntilTheUserResumes(t *testing.T) {
 		items := map[string][]string{}
 		logical := store.LogicalAccountRecord{SpaceID: "space-1", LogicalAccountID: "logical-1", Name: "实盘组合",
 			PauseReason: pause.Reason, PauseSource: pause.Source, MarginReduceState: pause.MarginReduce}
-		require.NoError(t, worker.scanLogicalAccount(context.Background(), logical, time.Now(), items, map[string]time.Time{}))
+		require.NoError(t, worker.scanLogicalAccount(context.Background(), logical, time.Now(), items, map[string]time.Time{}, map[string]time.Time{}))
 		return items
 	}
 
@@ -162,7 +164,7 @@ func TestAttentionReportsMarginReduceOfAManualGroupOnlyWhileRecent(t *testing.T)
 	worker := &AttentionWorker{Store: tradeStore, blockedSince: map[string]time.Time{}}
 	scan := func(now time.Time) []string {
 		items := map[string][]string{}
-		require.NoError(t, worker.scanLogicalAccount(ctx, logical, now, items, map[string]time.Time{}))
+		require.NoError(t, worker.scanLogicalAccount(ctx, logical, now, items, map[string]time.Time{}, map[string]time.Time{}))
 		return items[telemetry.AttentionMarginRatioLow]
 	}
 
@@ -272,7 +274,7 @@ func TestAttentionSkipsTargetChecksOfLogicalAccountWithoutMembers(t *testing.T) 
 	worker := &AttentionWorker{Store: tradeStore, Executor: &targetapp.Executor{Store: tradeStore}}
 	for range 2 {
 		items := map[string][]string{}
-		require.NoError(t, worker.scanLogicalAccount(ctx, logical, time.Now().UTC(), items, map[string]time.Time{}))
+		require.NoError(t, worker.scanLogicalAccount(ctx, logical, time.Now().UTC(), items, map[string]time.Time{}, map[string]time.Time{}))
 		require.Empty(t, items[telemetry.AttentionTargetExpired])
 	}
 }
@@ -350,4 +352,63 @@ func TestAttentionReportsRiskPauseOnce(t *testing.T) {
 	}))
 	require.NoError(t, worker.Scan(ctx))
 	require.Contains(t, telemetry.Attention.Active()[telemetry.AttentionAutoPaused], "风控组合")
+}
+
+type pairPrices struct{}
+
+func (pairPrices) LatestPrice(context.Context, string, exchange.SymbolKey) (targetapp.Quote, error) {
+	return targetapp.Quote{Price: shared.MustDecimal("100"), UpdatedAt: time.Now()}, nil
+}
+
+// 配对的实际名义比例偏离目标，持续 5 分钟才报；组合暂停、目标过期后照样报；配平后消失。
+func TestAttentionReportsUnbalancedPairAfterGrace(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openAttentionStore(t)
+	seedExpiredTarget(t, tradeStore, "logical-1", "套利", "account-1", "")
+	position := func(symbol, quantity string) {
+		require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+			return tx.UpsertPosition(store.PositionRecord{SpaceID: "space-1", TradingAccountID: "account-1", MarketType: "swap", ExchangeSymbol: symbol,
+				PositionSide: "NET", SignedQuantity: quantity, EntryPrice: "100", MarkPrice: "100", Leverage: "2", MarginMode: "CROSS", ExchangeUpdatedAt: 1})
+		}))
+	}
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		for _, base := range []string{"ANUU", "ANT"} {
+			if err := tx.UpsertInstrument(store.InstrumentRecord{Exchange: "binance", MarketType: "swap", ExchangeSymbol: base + "USDT", InstrumentID: base + "-USDT-SWAP",
+				BaseAsset: base, QuoteAsset: "USDT", SettlementAsset: "USDT", ExchangeQuantityStep: "0.01", MinExchangeQuantity: "0.01", PriceTick: "0.01",
+				Status: "TRADING", Linear: true, ContractValue: "1", ContractValueAsset: base}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	position("ANUUUSDT", "10")
+	position("ANTUSDT", "-10")
+	now := time.Now().UTC().Add(time.Second)
+	unlock := tradeStore.LockLogicalAccount("space-1", "logical-1")
+	target, accepted, err := tradeStore.AcceptLogicalAccountTargetWithHistoryLocked(ctx, store.TargetHistoryRecord{
+		SpaceID: "space-1", TargetID: "pair-target", LogicalAccountID: "logical-1", InstanceID: "pair-runner", SessionID: "pair-session",
+		SessionStartedAt: now.UnixMilli(), StrategyID: "strategy", BarEndTime: now.UnixMilli(), ValidUntil: now.Add(time.Hour).UnixMilli(), RequestHash: "h",
+		WeightsJSON: `[{"instrument_id":"ANUU-USDT-SWAP","target_weight":"0.5","pair_id":"anuu"},{"instrument_id":"ANT-USDT-SWAP","target_weight":"-1","pair_id":"anuu"}]`,
+		Equity:      "1", EquitySourceTime: 1, ReferencePricesJSON: "{}", RecordedAt: now.UnixMilli(),
+		QuantityTargetsJSON: `[{"instrument_id":"ANUU-USDT-SWAP","quantity":"10","pair_id":"anuu"},{"instrument_id":"ANT-USDT-SWAP","quantity":"-20","pair_id":"anuu"}]`,
+	})
+	unlock()
+	require.NoError(t, err)
+	require.True(t, accepted)
+	logical, err := tradeStore.GetLogicalAccount(ctx, "space-1", "logical-1")
+	require.NoError(t, err)
+	require.False(t, logical.IsActive(), "组合已暂停")
+	worker := &AttentionWorker{Store: tradeStore, Executor: &targetapp.Executor{Store: tradeStore, Prices: pairPrices{}}}
+	scan := func(at time.Time) []string {
+		items, since := map[string][]string{}, map[string]time.Time{}
+		require.NoError(t, worker.notePairs(ctx, logical, target, at, items, since))
+		worker.pairSince = since
+		return items[telemetry.AttentionPairUnbalanced]
+	}
+	require.Empty(t, scan(now))
+	require.Empty(t, scan(now.Add(4*time.Minute)))
+	require.Equal(t, []string{"套利 配对 anuu：两条腿的持仓比例偏离目标超过 10%"}, scan(now.Add(5*time.Minute)))
+	position("ANTUSDT", "-20")
+	require.Empty(t, scan(now.Add(6*time.Minute)))
+	require.Empty(t, worker.pairSince)
 }

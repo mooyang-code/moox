@@ -127,6 +127,13 @@ func (s *Store) ListAcceptedTargetHistorySince(ctx context.Context, spaceID, log
 	return result, nil
 }
 
+// SessionHadPairs 报告一个会话接受过的正式目标里有没有出现过配对（历史只保留 7 天）。
+func (s *Store) SessionHadPairs(ctx context.Context, spaceID, logicalAccountID, sessionID string) (bool, error) {
+	var found []int
+	err := s.db.WithContext(ctx).Raw(querySessionHadPairs, spaceID, logicalAccountID, sessionID).Scan(&found).Error
+	return len(found) > 0, err
+}
+
 // RecordShadowTarget 记录一个影子目标；同一个 target_id 重复投递时忽略，返回是否新增。
 func (s *Store) RecordShadowTarget(ctx context.Context, record TargetHistoryRecord) (bool, error) {
 	record.Shadow = true
@@ -265,6 +272,9 @@ const (
 	queryAcceptedTargetsSince = `SELECT ` + targetHistoryColumns + ` FROM t_logical_account_target_history
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_recorded_at > ? AND c_shadow = 0
 		ORDER BY c_recorded_at`
+	querySessionHadPairs = `SELECT 1 FROM t_logical_account_target_history
+		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_session_id = ? AND c_shadow = 0
+			AND c_weights_json LIKE '%"pair_id"%' LIMIT 1`
 	queryShadowTargets = `SELECT ` + targetHistoryColumns + ` FROM t_logical_account_target_history
 		WHERE c_space_id = ? AND c_instance_id = ? AND c_shadow = 1
 		ORDER BY c_bar_end_time DESC LIMIT ?`

@@ -590,6 +590,7 @@ func logicalAccountTargetToPB(
 			InstrumentId: target.InstrumentID,
 			Quantity:     target.Quantity,
 			Hold:         target.Hold,
+			PairId:       target.PairID,
 		})
 	}
 	blocked := make([]*tradepb.BlockedTarget, 0, len(value.BlockedTargets))

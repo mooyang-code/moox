@@ -93,7 +93,7 @@ func (e riskLimitError) Is(target error) bool {
 func heldConversion(requestHash string, signalTime int64, weightsJSON string, orderedWeights []orderedWeight) WeightConversion {
 	held := make([]store.InstrumentQuantity, 0, len(orderedWeights))
 	for _, weight := range orderedWeights {
-		held = append(held, store.InstrumentQuantity{InstrumentID: weight.InstrumentID, Hold: true})
+		held = append(held, store.InstrumentQuantity{InstrumentID: weight.InstrumentID, Hold: true, PairID: weight.PairID})
 	}
 	return WeightConversion{RequestHash: requestHash, SignalTime: signalTime, Equity: shared.Zero(), WeightsJSON: weightsJSON, ReferencePrices: map[string]string{}, ReferencePriceEvidence: []ReferencePriceEvidence{}, QuantityTargets: held}
 }
@@ -268,7 +268,7 @@ func (r *WeightResolver) Resolve(ctx context.Context, request *eventpb.LogicalAc
 	for _, weight := range orderedWeights {
 		if weight.Hold {
 			// 保持标的不取报价、不换算数量；执行器对它既不加仓也不减仓。
-			quantities = append(quantities, store.InstrumentQuantity{InstrumentID: weight.InstrumentID, Hold: true})
+			quantities = append(quantities, store.InstrumentQuantity{InstrumentID: weight.InstrumentID, Hold: true, PairID: weight.PairID})
 			continue
 		}
 		resolved := quotes[weight.InstrumentID]
@@ -295,7 +295,7 @@ func (r *WeightResolver) Resolve(ctx context.Context, request *eventpb.LogicalAc
 			UpdatedAt: quote.UpdatedAt.UTC().UnixMilli(),
 		})
 		quantities = append(quantities, store.InstrumentQuantity{
-			InstrumentID: weight.InstrumentID, Quantity: quantity.String(),
+			InstrumentID: weight.InstrumentID, Quantity: quantity.String(), PairID: weight.PairID,
 		})
 	}
 	if err := r.checkRiskLimits(ctx, spaceID, request.GetLogicalAccountId(), settings, members, orderedWeights, quantities); err != nil {
@@ -352,6 +352,12 @@ func (r *WeightResolver) skipExcludedTargets(
 		}
 		weights[i].Hold = true
 		r.warnExcluded(ctx, logicalAccountID, strings.ToUpper(instrument.BaseAsset), weights[i].InstrumentID)
+		// 配对的一条腿被排除，另一条腿也保持：只开一条腿就是裸露的单边仓位。
+		for j := range weights {
+			if weights[i].PairID != "" && weights[j].PairID == weights[i].PairID {
+				weights[j].Hold = true
+			}
+		}
 	}
 	return nil
 }
@@ -748,6 +754,8 @@ type orderedWeight struct {
 	TargetWeight string `json:"target_weight"`
 	// Hold 为 true 的标的保持当前持仓数量不动，权重只是预留的预算占用，不换算数量。
 	Hold bool `json:"hold,omitempty"`
+	// PairID 是配对目标两条腿共同的 id，其他目标为空。
+	PairID string `json:"pair_id,omitempty"`
 }
 
 func canonicalWeights(request *eventpb.LogicalAccountTargetWeightRequested) (string, string, []orderedWeight, error) {
@@ -765,7 +773,7 @@ func canonicalWeights(request *eventpb.LogicalAccountTargetWeightRequested) (str
 		if err != nil {
 			return "", "", nil, fmt.Errorf("target weight resolver: invalid weight for %s", target.GetInstrumentId())
 		}
-		weights = append(weights, orderedWeight{InstrumentID: target.GetInstrumentId(), TargetWeight: weight.String(), Hold: target.GetHold()})
+		weights = append(weights, orderedWeight{InstrumentID: target.GetInstrumentId(), TargetWeight: weight.String(), Hold: target.GetHold(), PairID: target.GetPairId()})
 	}
 	sort.Slice(weights, func(i, j int) bool { return weights[i].InstrumentID < weights[j].InstrumentID })
 	payload := struct {

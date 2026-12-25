@@ -64,6 +64,8 @@ const (
 	// AttentionDelistFailed 是下架处理需要人看：当前轮清仓失败或只平了一部分、30 分钟还没能发起、
 	// 下架事件消费者没有运行、核对失败的记录在结束后 24 小时内。
 	AttentionDelistFailed = "delist_failed"
+	// AttentionPairUnbalanced 是配对的两条腿没配平：已退回并冷却、实际名义比例持续偏离目标，或整对平仓后还有持仓没平掉。
+	AttentionPairUnbalanced = "pair_unbalanced"
 	// AttentionRiskLimitBreached 是组合触发了风控规则（含只告警），解除后消除。
 	AttentionRiskLimitBreached = "risk_limit_breached"
 	// AttentionRiskUnreadable 是开着风控规则的组合超过 10 分钟没有新的权益数据，或风控设置读不出来。
@@ -97,6 +99,7 @@ var attentionKinds = []report.AttentionKind{
 	{Kind: AttentionDelistDetected, Name: "发现标的即将下架", Severity: report.AttentionWarning},
 	{Kind: AttentionDelistFailed, Name: "下架处理需人工处理", Severity: report.AttentionCritical},
 	{Kind: AttentionRebalanceFailed, Name: "调仓运行失败", Severity: report.AttentionCritical},
+	{Kind: AttentionPairUnbalanced, Name: "配对的两条腿没有配平", Severity: report.AttentionWarning},
 	{Kind: AttentionRiskLimitBreached, Name: "组合触发风控上限", Severity: report.AttentionCritical},
 	{Kind: AttentionRiskUnreadable, Name: "风控读不到数据", Severity: report.AttentionCritical},
 }

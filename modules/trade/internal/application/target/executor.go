@@ -87,6 +87,9 @@ type Executor struct {
 	// expiryFailures 按“空间/组合”记过期路径撤挂单连续失败的计时（见 noteExpiryFailure），只在内存里。
 	expiryMu       sync.Mutex
 	expiryFailures map[string]expiryFailure
+	// pairs 记配对的偏差计时与冷却（见 pair.go）；sharedPairs 非空时用它，只读查询的执行器借此看到同一份冷却。
+	pairs       pairGuard
+	sharedPairs *pairGuard
 }
 
 const (
@@ -132,6 +135,8 @@ type memberState struct {
 	blocked []store.BlockedTarget
 	// skip 是执行器不碰的标的（内部标的 ID）：名单里已经不能交易的、不在名单里但暂不可交易的，或正在做下架清仓的。
 	skip map[string]bool
+	// suspended 是 skip 里临时停牌的标的：交易所列表里有、暂不可交易、不在下架名单，也没在做下架清仓。
+	suspended map[string]bool
 	// reduceOnly 是只减不增的标的：名单里还能交易的。
 	reduceOnly map[string]bool
 }
@@ -350,6 +355,11 @@ func (e *Executor) Converge(
 		original[instrumentID] = want
 	}
 	truncated := constrainDesired(desired, members)
+	pairs, err := targetPairs(target)
+	if err != nil {
+		return Result{}, err
+	}
+	plan := e.applyPairs(spaceID, logicalAccountID, pairs, desired, members)
 	env := e.newLaneEnv(ctx, spaceID, logicalAccountID, orderSettings, limits, members, desired)
 	e.warnReduceOnly(ctx, env, logicalAccountID, original, truncated, members)
 	// 规则：有在途子单（待提交、提交中、结果未知、挂单中）时本轮只处理这些单，不发新批。
@@ -357,6 +367,11 @@ func (e *Executor) Converge(
 	if handled || err != nil {
 		return early, err
 	}
+	recheck, err := e.watchPairs(ctx, spaceID, logicalAccountID, &plan, laneInputs{members: members, desired: desired, env: env})
+	if err != nil {
+		return Result{}, err
+	}
+	env.retreating = plan.cooled
 	actions, blocked, stop, err := e.planActions(ctx, spaceID, logicalAccount, &target, members, desired, env, resting, orderSettings)
 	if err != nil {
 		return Result{}, err
@@ -364,11 +379,15 @@ func (e *Executor) Converge(
 	if stop != nil {
 		return *stop, nil
 	}
-	run := &stageRun{blocked: blocked, openBuyAccounts: map[string]struct{}{}, awaiting: awaitingResting(resting)}
+	run := &stageRun{blocked: blocked, openBuyAccounts: map[string]struct{}{}, awaiting: awaitingResting(resting), deferredItems: plan.cooledItems()}
 	if early, handled, err := e.runStages(ctx, spaceID, logicalAccount, &target, members, desired, env, actions, run); handled || err != nil {
 		return early, err
 	}
-	return e.finishConverge(ctx, spaceID, logicalAccount, &target, members, run, resting, orderSettings)
+	result, err = e.finishConverge(ctx, spaceID, logicalAccount, &target, members, run, resting, orderSettings)
+	if recheck > 0 && (result.RetryAfter == 0 || recheck < result.RetryAfter) {
+		result.RetryAfter = recheck
+	}
+	return result, err
 }
 
 // spotBuyVerdict 是 spotBuyPrecheck 的结论。
@@ -567,6 +586,7 @@ func (e *Executor) loadMembers(
 		// 现货、股票的同一判断直接查 index.Spot，不另存一份。
 		suspendedSymbols := make(map[exchange.SymbolKey]string)
 		skip := make(map[string]bool)
+		suspended := make(map[string]bool)
 		reduceOnly := make(map[string]bool)
 		for _, instrument := range instrumentRecords {
 			if instrument.SettlementAsset != "" &&
@@ -585,6 +605,7 @@ func (e *Executor) loadMembers(
 				continue
 			}
 			skip[instrument.InstrumentID] = true
+			suspended[instrument.InstrumentID] = true
 			suspendedSymbols[key] = instrument.InstrumentID
 		}
 		for _, instrument := range instrumentRecords {
@@ -597,6 +618,7 @@ func (e *Executor) loadMembers(
 			}
 			if flattens.covers(account, instrument.InstrumentID) {
 				skip[instrument.InstrumentID] = true
+				delete(suspended, instrument.InstrumentID)
 			}
 		}
 		blockedAssets := blockedSet.SpotBaseAssets(account, instrumentRecords)
@@ -692,7 +714,7 @@ func (e *Executor) loadMembers(
 		members = append(members, memberState{
 			member: record, account: account,
 			instruments: instruments, positions: positions, sellable: sellable, t1: t1, blocked: blocked,
-			skip: skip, reduceOnly: reduceOnly,
+			skip: skip, suspended: suspended, reduceOnly: reduceOnly,
 		})
 	}
 	return members, nil
@@ -1324,7 +1346,8 @@ func (e *Executor) submitCandidate(
 	}
 	quota[accountID]--
 	env.noteSubmitted(candidate.instrument.InstrumentID, spec.Quantity.Mul(quote.Price))
-	if reversal == 1 && e.OnReversal != nil {
+	// 配对退回本来就是反向，不当成“下多了”告警；次数限制照旧。
+	if _, retreating := env.retreating[candidate.instrument.InstrumentID]; reversal == 1 && e.OnReversal != nil && !retreating {
 		e.OnReversal(spaceID, target.LogicalAccountID, candidate.instrument.InstrumentID, e.now())
 	}
 	if e.Observe != nil {

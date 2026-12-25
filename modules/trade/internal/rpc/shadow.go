@@ -80,7 +80,7 @@ func shadowTargetToPB(record store.TargetHistoryRecord) (*tradepb.ShadowTarget, 
 		out.ReferencePrices[instrumentID] = price.Price
 	}
 	for _, quantity := range quantities {
-		out.Targets = append(out.Targets, &tradepb.InstrumentQuantity{InstrumentId: quantity.InstrumentID, Quantity: quantity.Quantity, Hold: quantity.Hold})
+		out.Targets = append(out.Targets, &tradepb.InstrumentQuantity{InstrumentId: quantity.InstrumentID, Quantity: quantity.Quantity, Hold: quantity.Hold, PairId: quantity.PairID})
 	}
 	return out, nil
 }

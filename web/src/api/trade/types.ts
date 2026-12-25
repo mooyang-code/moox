@@ -279,6 +279,8 @@ export interface InstrumentQuantity {
   instrument_id: string;
   quantity: string;
   hold?: boolean;
+  /** 配对目标两条腿共同的 id，其他目标为空。 */
+  pair_id?: string;
 }
 
 /** 影子目标里一个标的的目标权重；hold 表示保持当前持仓数量不动。 */

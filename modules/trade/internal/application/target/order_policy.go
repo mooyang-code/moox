@@ -38,6 +38,8 @@ type laneEnv struct {
 	// quoteMissing 记下按金额比较的阈值因为取不到报价而没生效的标的（键：内部标的 ID）。
 	// 执行器照常下单；只读缓存的查询（LaneStatuses）据此把结论标成“未知”。
 	quoteMissing map[string]bool
+	// retreating 是正在按配对冷却退回的标的：它们在同一目标内反向一次是预期的。
+	retreating map[string]struct{}
 }
 
 // errOrderSettingsUnreadable 表示下单设置读不出来：这个组合不下单，原因写进目标。

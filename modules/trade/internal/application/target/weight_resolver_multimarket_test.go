@@ -292,3 +292,24 @@ func TestBNBShortfallFollowsFundMaintenanceWalletAndTarget(t *testing.T) {
 		`UPDATE t_trading_accounts SET c_account_mode = 'BINANCE_PORTFOLIO_MARGIN', c_snapshot_json = REPLACE(c_snapshot_json, '"FUTURES"', '"UNIFIED"')`).Error)
 	require.Equal(t, "400", shortfall())
 }
+
+// 配对的一条腿是排除资产时，两条腿都保持；配对 id 一路带到数量与权重。
+func TestExcludedPairLegHoldsBothLegs(t *testing.T) {
+	tradeStore := newMixedResolverStore(t, `{"bnb_reserve_amount":"100"}`)
+	resolver := WeightResolver{Store: tradeStore, Prices: targetPriceStub{price: shared.MustDecimal("100")}, Equity: conversionEquityStub{}, Now: func() time.Time { return time.UnixMilli(2000) }}
+	paired := func(target *eventpb.InstrumentWeightTarget, id string) *eventpb.InstrumentWeightTarget {
+		target.PairId = id
+		return target
+	}
+	conversion, err := resolver.Resolve(context.Background(), mixedRequest(
+		paired(weightTarget("BNB-USDT-SPOT", "spot", "0.1"), "BNB-USDT"), paired(weightTarget("ETH-USDT-SWAP", "swap", "-0.1"), "BNB-USDT"),
+		paired(weightTarget("BTC-USDT-SPOT", "spot", "0.2"), "BTC-USDT"), paired(weightTarget("BTC-USDT-SWAP", "swap", "-0.2"), "BTC-USDT"),
+	), "space-1")
+	require.NoError(t, err)
+	for id, hold := range map[string]bool{"BNB-USDT-SPOT": true, "ETH-USDT-SWAP": true, "BTC-USDT-SPOT": false, "BTC-USDT-SWAP": false} {
+		quantity := quantityOf(t, conversion, id)
+		require.Equal(t, hold, quantity.Hold, id)
+		require.NotEmpty(t, quantity.PairID, id)
+	}
+	require.Contains(t, conversion.WeightsJSON, `"pair_id":"BTC-USDT"`)
+}

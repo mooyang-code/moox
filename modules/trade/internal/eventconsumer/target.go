@@ -431,15 +431,22 @@ func mustMarshal(value any) string {
 }
 
 // holdTargets 把指定的标的改成“保持”：名单里已经不能交易的标的只跳过这一项，既不买也不卖，
-// 其余照常执行；全部跳过时也不会变成清仓指令。
-func holdTargets(request *eventpb.LogicalAccountTargetWeightRequested, instrumentIDs []string) *eventpb.LogicalAccountTargetWeightRequested {
+// 其余照常执行；全部跳过时也不会变成清仓指令。配对的一条腿不能交易时保留原权重，执行器据此把另一条腿平掉；
+// suspendedPairs 里的配对有一条腿临时停牌，两条腿都保持。
+func holdTargets(request *eventpb.LogicalAccountTargetWeightRequested, instrumentIDs, suspendedPairs []string) *eventpb.LogicalAccountTargetWeightRequested {
 	held, ok := proto.Clone(request).(*eventpb.LogicalAccountTargetWeightRequested)
 	if !ok {
 		return request
 	}
 	for _, target := range held.GetTargets() {
-		if slices.Contains(instrumentIDs, target.GetInstrumentId()) {
-			target.Hold, target.TargetWeight = true, "0"
+		switch {
+		case target.GetPairId() != "" && slices.Contains(suspendedPairs, target.GetPairId()):
+			target.Hold = true
+		case slices.Contains(instrumentIDs, target.GetInstrumentId()):
+			target.Hold = true
+			if target.GetPairId() == "" {
+				target.TargetWeight = "0"
+			}
 		}
 	}
 	return held
@@ -456,7 +463,7 @@ func checkTargetInstruments(
 	spaceID string,
 	request *eventpb.LogicalAccountTargetWeightRequested,
 ) (*eventpb.LogicalAccountTargetWeightRequested, jetstream.HandlerResult, bool) {
-	unsupported, delisted, membersReady, err := unsupportedLogicalTargetInstrument(ctx, tradeStore, spaceID, request)
+	unsupported, delisted, suspendedPairs, membersReady, err := unsupportedLogicalTargetInstrument(ctx, tradeStore, spaceID, request)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, jetstream.HandlerResult{Decision: jetstream.TERM, Err: err}, true
@@ -471,38 +478,40 @@ func checkTargetInstruments(
 		}
 		return nil, retryTarget(err), true
 	}
-	if len(delisted) > 0 {
-		request = holdTargets(request, delisted)
+	if len(delisted) > 0 || len(suspendedPairs) > 0 {
+		request = holdTargets(request, delisted, suspendedPairs)
 	}
 	return request, jetstream.HandlerResult{}, false
 }
 
 // unsupportedLogicalTargetInstrument 找出第一个没有成员能交易的标的。名单里（下架名单）已经不能交易的标的不算不受支持，
-// 单独列在 delisted 里：只跳过这一项，不拒绝整份目标。
+// 单独列在 delisted 里：只跳过这一项，不拒绝整份目标。配对的一条腿临时停牌（列表里有、暂不可交易）也不拒绝，
+// 配对 id 列在 suspendedPairs 里；没有配对的停牌标的照旧算不受支持。
 func unsupportedLogicalTargetInstrument(
 	ctx context.Context,
 	tradeStore *store.Store,
 	spaceID string,
 	request *eventpb.LogicalAccountTargetWeightRequested,
-) (instrumentID string, delisted []string, membersReady bool, err error) {
+) (instrumentID string, delisted, suspendedPairs []string, membersReady bool, err error) {
 	if len(request.GetTargets()) == 0 {
-		return "", nil, true, nil
+		return "", nil, nil, true, nil
 	}
 	members, err := tradeStore.ListLogicalAccountMembers(
 		ctx, spaceID, request.GetLogicalAccountId(), false,
 	)
 	if err != nil {
-		return "", nil, false, err
+		return "", nil, nil, false, err
 	}
 	if len(members) == 0 {
-		return request.GetTargets()[0].GetInstrumentId(), nil, false, nil
+		return request.GetTargets()[0].GetInstrumentId(), nil, nil, false, nil
 	}
 	blockedSet, err := tradeStore.LoadBlockedSet(ctx)
 	if err != nil {
-		return "", nil, false, err
+		return "", nil, nil, false, err
 	}
 	blockedIDs := make(map[string]struct{})
 	supportedIDs := make(map[string]struct{})
+	suspendedIDs := make(map[string]struct{})
 	enabledMemberCount := 0
 	readyMemberCount := 0
 	for _, member := range members {
@@ -510,7 +519,7 @@ func unsupportedLogicalTargetInstrument(
 			ctx, member.TradingAccountID,
 		)
 		if accountErr != nil {
-			return "", nil, false, accountErr
+			return "", nil, nil, false, accountErr
 		}
 		if account.Status != "ENABLED" {
 			continue
@@ -522,12 +531,14 @@ func unsupportedLogicalTargetInstrument(
 		readyMemberCount++
 		instruments, instrumentErr := tradeStore.ListInstrumentsForAccount(ctx, account.TradingAccountID)
 		if instrumentErr != nil {
-			return "", nil, false, instrumentErr
+			return "", nil, nil, false, instrumentErr
 		}
 		for _, instrument := range instruments {
 			if !exchange.StatusTradable(instrument.Status) {
 				if blockedSet.ContainsInstrument(account, instrument) {
 					blockedIDs[instrument.InstrumentID] = struct{}{}
+				} else if instrument.Status != exchange.StatusDelisted {
+					suspendedIDs[instrument.InstrumentID] = struct{}{}
 				}
 				continue
 			}
@@ -552,10 +563,14 @@ func unsupportedLogicalTargetInstrument(
 				delisted = append(delisted, target.GetInstrumentId())
 				continue
 			}
-			return target.GetInstrumentId(), nil, membersReady, nil
+			if _, suspended := suspendedIDs[target.GetInstrumentId()]; suspended && target.GetPairId() != "" {
+				suspendedPairs = append(suspendedPairs, target.GetPairId())
+				continue
+			}
+			return target.GetInstrumentId(), nil, nil, membersReady, nil
 		}
 	}
-	return "", delisted, membersReady, nil
+	return "", delisted, suspendedPairs, membersReady, nil
 }
 
 // instrumentScopeNote 返回组合启用成员所在场所的标的范围说明，写在“没有成员支持标的”后面，例如

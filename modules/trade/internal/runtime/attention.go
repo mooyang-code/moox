@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
@@ -35,6 +36,8 @@ const (
 	delistDetectedWindow = 3 * time.Minute
 	// delistConsumerGrace 是下架事件消费者从启动或断开起多久仍没在运行才上报。
 	delistConsumerGrace = 3 * time.Minute
+	// pairGrace 是配对的两条腿没配平持续多久才上报。
+	pairGrace = 5 * time.Minute
 )
 
 // DelistAttention 推出下架处理的 delist_failed 关注项（*delist.Service 实现）。
@@ -63,6 +66,7 @@ type AttentionWorker struct {
 	blockedSince  map[string]time.Time
 	lastExpired   map[string]string
 	expiredCounts map[string]int
+	pairSince     map[string]time.Time
 }
 
 func (w *AttentionWorker) Run(ctx context.Context) error {
@@ -157,6 +161,7 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 	}
 	w.notReadySince = notReady
 	blocked := make(map[string]time.Time, len(w.blockedSince))
+	pairSince := make(map[string]time.Time, len(w.pairSince))
 	// 组合名：调仓失败的记录只有组合 ID（目标工人在收敛现场记的），上报时换成名字，和别的组合关注项一致。
 	logicalNames := make(map[string]string)
 	for spaceID := range spaces {
@@ -167,12 +172,13 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 		}
 		for _, logical := range logicals {
 			logicalNames[logical.LogicalAccountID] = logical.Name
-			if err := w.scanLogicalAccount(ctx, logical, now, items, blocked); err != nil {
+			if err := w.scanLogicalAccount(ctx, logical, now, items, blocked, pairSince); err != nil {
 				scanErrors = append(scanErrors, fmt.Errorf("组合 %s：%w", logical.LogicalAccountID, err))
 			}
 		}
 	}
 	w.blockedSince = blocked
+	w.pairSince = pairSince
 	for accountID, count := range telemetry.UnknownResultsSince(now.Add(-time.Minute)) {
 		if count > unknownResultsLimit {
 			name := names[accountID]
@@ -194,7 +200,7 @@ func (w *AttentionWorker) scanLogicalAccount(
 	logical store.LogicalAccountRecord,
 	now time.Time,
 	items map[string][]string,
-	blocked map[string]time.Time,
+	blocked, pairSince map[string]time.Time,
 ) error {
 	if pause := logical.Pause(); pause.Auto() && !w.reportedByRisk(ctx, logical, pause) {
 		items[telemetry.AttentionAutoPaused] = append(items[telemetry.AttentionAutoPaused], logical.Name+"："+logical.PauseReason)
@@ -236,7 +242,59 @@ func (w *AttentionWorker) scanLogicalAccount(
 	if err != nil {
 		return err
 	}
+	// 配对检查出错（多半是取不到报价）只记日志，不能挡住后面的过期、被挡检查。
+	if err := w.notePairs(ctx, logical, target, now, items, pairSince); err != nil {
+		log.WarnContextf(ctx, "交易关注项：组合 %s 配对检查失败：%v", logical.LogicalAccountID, err)
+	}
 	return w.noteTarget(ctx, logical, target, now, items, blocked)
+}
+
+// notePairs 上报配对的两条腿没配平：正在冷却的配对一直报到冷却结束；实际名义比例偏离目标、整对平仓后没平掉的持仓，
+// 持续 pairGrace 才报。这一轮查不出来时沿用上一轮的计时，不重新算起。
+func (w *AttentionWorker) notePairs(
+	ctx context.Context,
+	logical store.LogicalAccountRecord,
+	target store.LogicalAccountTargetRecord,
+	now time.Time,
+	items map[string][]string,
+	pairSince map[string]time.Time,
+) error {
+	if w.Executor == nil || logical.ControlMode != "STRATEGY" {
+		return nil
+	}
+	report := func(detail string) {
+		items[telemetry.AttentionPairUnbalanced] = append(items[telemetry.AttentionPairUnbalanced], logical.Name+" "+detail)
+	}
+	for _, pairID := range w.Executor.CoolingPairs(logical.SpaceID, logical.LogicalAccountID) {
+		report("配对 " + pairID + "：一条腿下不了单，已把另一条腿退回，24 小时内不加仓")
+	}
+	prefix := logical.LogicalAccountID + "|"
+	findings, err := w.Executor.PairFindings(ctx, target)
+	if err != nil {
+		for key, since := range w.pairSince {
+			if strings.HasPrefix(key, prefix) {
+				pairSince[key] = since
+			}
+		}
+		return err
+	}
+	for _, finding := range findings {
+		key := prefix + finding.PairID + "|" + finding.InstrumentID
+		since, seen := w.pairSince[key]
+		if !seen {
+			since = now
+		}
+		pairSince[key] = since
+		if now.Sub(since) < pairGrace {
+			continue
+		}
+		if finding.PairID != "" {
+			report("配对 " + finding.PairID + "：两条腿的持仓比例偏离目标超过 10%")
+		} else {
+			report(finding.InstrumentID + "：配对已退出，这条腿还没平掉")
+		}
+	}
+	return nil
 }
 
 // reportedByRisk 报告自动暂停是否已经由风控的关注项报过：一件事只发一条告警。记录解除后暂停还在（没有恢复
