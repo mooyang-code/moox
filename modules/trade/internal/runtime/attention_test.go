@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -133,7 +134,7 @@ func TestAttentionReportsMarginPauseUntilTheUserResumes(t *testing.T) {
 		items := map[string][]string{}
 		logical := store.LogicalAccountRecord{SpaceID: "space-1", LogicalAccountID: "logical-1", Name: "实盘组合",
 			PauseReason: pause.Reason, PauseSource: pause.Source, MarginReduceState: pause.MarginReduce}
-		require.NoError(t, worker.scanLogicalAccount(context.Background(), logical, time.Now(), items, map[string]time.Time{}, map[string]time.Time{}))
+		require.NoError(t, worker.scanLogicalAccount(context.Background(), logical, time.Now(), items, map[string]time.Time{}, map[string]pairNote{}))
 		return items
 	}
 
@@ -164,7 +165,7 @@ func TestAttentionReportsMarginReduceOfAManualGroupOnlyWhileRecent(t *testing.T)
 	worker := &AttentionWorker{Store: tradeStore, blockedSince: map[string]time.Time{}}
 	scan := func(now time.Time) []string {
 		items := map[string][]string{}
-		require.NoError(t, worker.scanLogicalAccount(ctx, logical, now, items, map[string]time.Time{}, map[string]time.Time{}))
+		require.NoError(t, worker.scanLogicalAccount(ctx, logical, now, items, map[string]time.Time{}, map[string]pairNote{}))
 		return items[telemetry.AttentionMarginRatioLow]
 	}
 
@@ -274,7 +275,7 @@ func TestAttentionSkipsTargetChecksOfLogicalAccountWithoutMembers(t *testing.T) 
 	worker := &AttentionWorker{Store: tradeStore, Executor: &targetapp.Executor{Store: tradeStore}}
 	for range 2 {
 		items := map[string][]string{}
-		require.NoError(t, worker.scanLogicalAccount(ctx, logical, time.Now().UTC(), items, map[string]time.Time{}, map[string]time.Time{}))
+		require.NoError(t, worker.scanLogicalAccount(ctx, logical, time.Now().UTC(), items, map[string]time.Time{}, map[string]pairNote{}))
 		require.Empty(t, items[telemetry.AttentionTargetExpired])
 	}
 }
@@ -354,10 +355,10 @@ func TestAttentionReportsRiskPauseOnce(t *testing.T) {
 	require.Contains(t, telemetry.Attention.Active()[telemetry.AttentionAutoPaused], "风控组合")
 }
 
-type pairPrices struct{}
+type pairPrices struct{ err error }
 
-func (pairPrices) LatestPrice(context.Context, string, exchange.SymbolKey) (targetapp.Quote, error) {
-	return targetapp.Quote{Price: shared.MustDecimal("100"), UpdatedAt: time.Now()}, nil
+func (p *pairPrices) LatestPrice(context.Context, string, exchange.SymbolKey) (targetapp.Quote, error) {
+	return targetapp.Quote{Price: shared.MustDecimal("100"), UpdatedAt: time.Now()}, p.err
 }
 
 // 配对的实际名义比例偏离目标，持续 5 分钟才报；组合暂停、目标过期后照样报；配平后消失。
@@ -398,17 +399,27 @@ func TestAttentionReportsUnbalancedPairAfterGrace(t *testing.T) {
 	logical, err := tradeStore.GetLogicalAccount(ctx, "space-1", "logical-1")
 	require.NoError(t, err)
 	require.False(t, logical.IsActive(), "组合已暂停")
-	worker := &AttentionWorker{Store: tradeStore, Executor: &targetapp.Executor{Store: tradeStore, Prices: pairPrices{}}}
+	prices := &pairPrices{}
+	worker := &AttentionWorker{Store: tradeStore, Executor: &targetapp.Executor{Store: tradeStore, Prices: prices}}
 	scan := func(at time.Time) []string {
-		items, since := map[string][]string{}, map[string]time.Time{}
+		items, since := map[string][]string{}, map[string]pairNote{}
 		require.NoError(t, worker.notePairs(ctx, logical, target, at, items, since))
 		worker.pairSince = since
 		return items[telemetry.AttentionPairUnbalanced]
 	}
 	require.Empty(t, scan(now))
 	require.Empty(t, scan(now.Add(4*time.Minute)))
-	require.Equal(t, []string{"套利 配对 anuu：两条腿的持仓比例偏离目标超过 10%"}, scan(now.Add(5*time.Minute)))
+	alert := []string{"套利 配对 anuu：两条腿的持仓比例偏离目标超过 10%"}
+	require.Equal(t, alert, scan(now.Add(5*time.Minute)))
+	prices.err = errors.New("取不到价")
+	require.Equal(t, alert, scan(now.Add(5*time.Minute+30*time.Second)), "已经在报的不因取不到价中断")
+	prices.err = nil
 	position("ANTUSDT", "-20")
 	require.Empty(t, scan(now.Add(6*time.Minute)))
 	require.Empty(t, worker.pairSince)
+	position("ANTUSDT", "-10")
+	require.Empty(t, scan(now.Add(10*time.Minute)))
+	position("ANTUSDT", "-20")
+	prices.err = errors.New("取不到价")
+	require.Empty(t, scan(now.Add(16*time.Minute)), "短暂偏差之后取不到价，不能凑满 5 分钟")
 }

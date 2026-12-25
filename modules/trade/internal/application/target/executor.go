@@ -347,7 +347,7 @@ func (e *Executor) Converge(
 	if err != nil {
 		return Result{}, err
 	}
-	// 有不能交易的持仓时整份目标停下；配对目标除外：一条腿下架了，另一条腿要照常平掉，阻塞原因留到收尾时写。
+	// 有不能交易的持仓时整份目标停下；配对目标只放行一件事：把另一条已经不能交易的腿平掉（见 onlyUnwind），阻塞原因收尾时写。
 	exposures := blockedExposures(members)
 	if len(exposures) > 0 && len(pairs) == 0 {
 		return e.stopForBlockedExposure(ctx, &target, orders, exposures)
@@ -364,6 +364,9 @@ func (e *Executor) Converge(
 	}
 	truncated := constrainDesired(desired, members)
 	plan := e.applyPairs(spaceID, logicalAccountID, pairs, desired, members)
+	if len(exposures) > 0 {
+		plan.onlyUnwind(desired)
+	}
 	env := e.newLaneEnv(ctx, spaceID, logicalAccountID, orderSettings, limits, members, desired)
 	e.warnReduceOnly(ctx, env, logicalAccountID, original, truncated, members)
 	// 规则：有在途子单（待提交、提交中、结果未知、挂单中）时本轮只处理这些单，不发新批。
@@ -655,7 +658,10 @@ func (e *Executor) loadMembers(
 					// 不阻塞组合，恢复可交易后照常收敛。
 					if suspended, found := index.SuspendedSpot(holding.Asset); found {
 						e.warnSuspended(logicalAccountID, account.TradingAccountID, suspended.InstrumentID)
-						halted[suspended.InstrumentID] = true
+						// 不够一笔最小数量的零头（现货手续费从买到的币里扣）不算持仓。
+						if !belowMinimumQuantity(holding.Total, suspended) {
+							halted[suspended.InstrumentID] = true
+						}
 						continue
 					}
 					blocked = append(blocked, store.BlockedTarget{
@@ -2215,21 +2221,19 @@ func (e *Executor) waitingOnChildren(
 // listedBlocked 返回写进目标 blocked_targets 的列表：真实阻塞在前（监控关注项只取第一条），顺延的在后。
 // 同一个标的只列一条（blocked_targets 不允许重复标的）：已经有真实阻塞的标的不再列它的顺延。
 func listedBlocked(blocked, deferred []store.BlockedTarget) []store.BlockedTarget {
-	if len(deferred) == 0 {
+	if len(blocked) == 0 && len(deferred) == 0 {
 		return blocked
 	}
 	listed := make(map[string]struct{}, len(blocked)+len(deferred))
 	merged := make([]store.BlockedTarget, 0, len(blocked)+len(deferred))
-	for _, item := range blocked {
-		listed[item.InstrumentID] = struct{}{}
-		merged = append(merged, item)
-	}
-	for _, item := range deferred {
-		if _, dup := listed[item.InstrumentID]; dup {
-			continue
+	for _, items := range [][]store.BlockedTarget{blocked, deferred} {
+		for _, item := range items {
+			if _, dup := listed[item.InstrumentID]; dup {
+				continue
+			}
+			listed[item.InstrumentID] = struct{}{}
+			merged = append(merged, item)
 		}
-		listed[item.InstrumentID] = struct{}{}
-		merged = append(merged, item)
 	}
 	return merged
 }

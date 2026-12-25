@@ -353,7 +353,9 @@ func TestPairFindings(t *testing.T) {
 	h.delistInstrument(t, shortLeg)
 	require.Equal(t, []PairFinding{{Kind: PairLeftover, Subject: shortLeg}}, find(empty), "停牌也要报")
 	h.resumeInstrument(t, shortLeg)
-	h.set(shortLeg, "0")
+	h.set(shortLeg, "-0.0004")
+	require.Empty(t, find(empty), "不够最小数量的零头不算")
+	h.executor.Prices = targetPriceStub{err: errors.New("取不到价")}
 	require.Empty(t, find(empty))
 }
 
@@ -437,6 +439,31 @@ func TestPairDelistedLegOutsideTheListStillClosesTheOther(t *testing.T) {
 	require.Equal(t, "0", h.quantity(shortLeg))
 	_, result := h.step(time.Second)
 	require.Equal(t, StatusBlocked, result.Status)
+}
+
+// 有不能交易的持仓时，除了平掉下架那一对的另一条腿，其余目标一律不动；阻塞原因同一个标的只列一条。
+func TestPairExposureOnlyUnwindsTheBrokenPair(t *testing.T) {
+	h := newPairHarness(t)
+	h.set(longLeg, "10")
+	h.set(shortLeg, "-20")
+	require.NoError(t, h.store.DBForTest().Exec("UPDATE t_trade_instruments SET c_status = 'DELISTED' WHERE c_instrument_id = ?", longLeg).Error)
+	h.store.InvalidateCaches()
+	h.accept(leg(longLeg, "10", "p"), leg(shortLeg, "-20", "p"), leg(spotLeg, "5", ""))
+	for i := 0; i < 3; i++ {
+		h.step(time.Second)
+	}
+	require.Equal(t, "0", h.quantity(shortLeg))
+	require.Empty(t, h.positions[spotLeg].Cmp(shared.Zero()), "其他标的不加仓")
+	stored, err := h.store.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusBlocked, stored.Status)
+	require.Len(t, stored.BlockedTargets, 1)
+}
+
+func TestListedBlockedDropsDuplicates(t *testing.T) {
+	item := store.BlockedTarget{InstrumentID: "FOO", Reason: "甲"}
+	require.Len(t, listedBlocked([]store.BlockedTarget{item, item}, nil), 1)
+	require.Len(t, listedBlocked([]store.BlockedTarget{item, item}, []store.BlockedTarget{item, {InstrumentID: "BAR", Reason: "乙"}}), 2)
 }
 
 // 沿用原来的配对 id 换了合约，是新的一对，不受旧冷却影响。

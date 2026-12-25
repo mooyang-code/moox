@@ -248,7 +248,7 @@ func (e *Executor) CoolingPairs(spaceID, logicalAccountID string) []string {
 		}
 	}
 	sort.Strings(ids)
-	return ids
+	return slices.Compact(ids)
 }
 
 // pairPlan 是一轮里各对的处理结果。
@@ -257,6 +257,8 @@ type pairPlan struct {
 	// watched 是照常执行、要盯偏差的配对；aligned 是只减不加、对齐到较小进度的配对（冷却中，或一条腿在下架名单里）。
 	watched []targetPair
 	aligned []targetPair
+	// unwinding 是因为另一条腿不能交易而要平掉的腿。
+	unwinding map[string]struct{}
 	// cooled 是正在冷却的腿，写进目标的 blocked_targets 让界面看得到原因。
 	cooled map[string]struct{}
 }
@@ -268,7 +270,7 @@ type pairPlan struct {
 //  4. 冷却中，或任一条腿在下架名单里但还能交易：两条腿只减不加，对齐到较小的进度；
 //  5. 其余照常执行，偏差由 watchPairs 盯。
 func (e *Executor) applyPairs(spaceID, logicalAccountID string, pairs []targetPair, desired map[string]desiredTarget, members []memberState) pairPlan {
-	plan := pairPlan{pairs: pairs, cooled: make(map[string]struct{})}
+	plan := pairPlan{pairs: pairs, cooled: make(map[string]struct{}), unwinding: make(map[string]struct{})}
 	now := e.now()
 	for _, pair := range pairs {
 		first, second := pair.legs[0], pair.legs[1]
@@ -277,9 +279,12 @@ func (e *Executor) applyPairs(spaceID, logicalAccountID string, pairs []targetPa
 		switch {
 		case has(legGone):
 			for index, leg := range pair.legs {
-				if states[index] != legGone {
-					desired[leg.instrumentID] = desiredTarget{Quantity: shared.Zero()}
+				if states[index] == legGone {
+					desired[leg.instrumentID] = desiredTarget{Hold: true} // 本来就动不了，不再为它单独记一条阻塞
+					continue
 				}
+				desired[leg.instrumentID] = desiredTarget{Quantity: shared.Zero()}
+				plan.unwinding[leg.instrumentID] = struct{}{}
 			}
 		case first.hold && second.hold:
 		case has(legSuspended), first.hold != second.hold:
@@ -295,6 +300,16 @@ func (e *Executor) applyPairs(spaceID, logicalAccountID string, pairs []targetPa
 		}
 	}
 	return plan
+}
+
+// onlyUnwind 在账户里有不能交易的持仓时用：那部分持仓没有计入，按目标加仓会重复买，所以除了要平掉的腿，其余目标都不动。
+func (p *pairPlan) onlyUnwind(desired map[string]desiredTarget) {
+	for instrumentID := range desired {
+		if _, ok := p.unwinding[instrumentID]; !ok {
+			desired[instrumentID] = desiredTarget{Hold: true}
+		}
+	}
+	p.watched, p.aligned = nil, nil
 }
 
 // instruments 返回全部配对的腿。
@@ -475,6 +490,9 @@ func (e *Executor) PairFindings(ctx context.Context, target store.LogicalAccount
 		if _, ok := listed[instrumentID]; ok {
 			continue
 		}
+		if !heldLeg(members, instrumentID) {
+			continue
+		}
 		// 取不到报价时按没平掉处理：宁可多报，不能因为一个标的没价就不报。
 		if notional, err := reader.legNotional(ctx, members, instrumentID); err != nil || notional.Cmp(minimum) > 0 {
 			findings = append(findings, PairFinding{Kind: PairLeftover, Subject: instrumentID})
@@ -525,7 +543,7 @@ func (e *Executor) targetWeights(ctx context.Context, target store.LogicalAccoun
 func (e *Executor) pairFinding(ctx context.Context, pair targetPair, weights map[string]shared.Decimal, members []memberState, minimum shared.Decimal) PairFindingKind {
 	held, suspended, halted := 0, false, false
 	for _, leg := range pair.legs {
-		if !confirmedQuantity(members, leg.instrumentID).IsZero() {
+		if heldLeg(members, leg.instrumentID) {
 			held++
 		}
 		suspended = suspended || legTradeOf(members, leg.instrumentID) == legSuspended
@@ -566,6 +584,20 @@ func (e *Executor) pairFinding(ctx context.Context, pair targetPair, weights map
 		return PairUnbalanced
 	}
 	return 0
+}
+
+// heldLeg 报告是否持有一条腿；不够一笔最小数量的零头不算。
+func heldLeg(members []memberState, instrumentID string) bool {
+	position := confirmedQuantity(members, instrumentID)
+	if position.IsZero() {
+		return false
+	}
+	for _, member := range members {
+		if instrument, ok := member.instruments[instrumentID]; ok {
+			return !belowMinimumQuantity(position, instrument)
+		}
+	}
+	return true
 }
 
 // legNotional 是一条腿当前持仓的名义价值；没有持仓时不取报价。

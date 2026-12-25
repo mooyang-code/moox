@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
@@ -65,7 +66,14 @@ type AttentionWorker struct {
 	blockedSince  map[string]time.Time
 	lastExpired   map[string]string
 	expiredCounts map[string]int
-	pairSince     map[string]time.Time
+	pairSince     map[string]pairNote
+}
+
+// pairNote 是配对的一项问题：从何时起，以及上报时的说明。
+type pairNote struct {
+	since    time.Time
+	detail   string
+	reported bool
 }
 
 func (w *AttentionWorker) Run(ctx context.Context) error {
@@ -160,7 +168,7 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 	}
 	w.notReadySince = notReady
 	blocked := make(map[string]time.Time, len(w.blockedSince))
-	pairSince := make(map[string]time.Time, len(w.pairSince))
+	pairSince := make(map[string]pairNote, len(w.pairSince))
 	// 组合名：调仓失败的记录只有组合 ID（目标工人在收敛现场记的），上报时换成名字，和别的组合关注项一致。
 	logicalNames := make(map[string]string)
 	for spaceID := range spaces {
@@ -199,7 +207,8 @@ func (w *AttentionWorker) scanLogicalAccount(
 	logical store.LogicalAccountRecord,
 	now time.Time,
 	items map[string][]string,
-	blocked, pairSince map[string]time.Time,
+	blocked map[string]time.Time,
+	pairSince map[string]pairNote,
 ) error {
 	if pause := logical.Pause(); pause.Auto() && !w.reportedByRisk(ctx, logical, pause) {
 		items[telemetry.AttentionAutoPaused] = append(items[telemetry.AttentionAutoPaused], logical.Name+"："+logical.PauseReason)
@@ -249,14 +258,14 @@ func (w *AttentionWorker) scanLogicalAccount(
 }
 
 // notePairs 上报配对的两条腿没配平：正在冷却的配对一直报到冷却结束；实际名义比例偏离目标、整对平仓后没平掉的持仓，
-// 持续 pairGrace 才报。某一对这一轮取不到报价时沿用上一轮的结论与计时。
+// 持续 pairGrace 才报。查库出错时沿用上一轮的结论与计时；某一对取不到报价时，已经在报的继续报。
 func (w *AttentionWorker) notePairs(
 	ctx context.Context,
 	logical store.LogicalAccountRecord,
 	target store.LogicalAccountTargetRecord,
 	now time.Time,
 	items map[string][]string,
-	pairSince map[string]time.Time,
+	pairSince map[string]pairNote,
 ) error {
 	if w.Executor == nil || logical.ControlMode != "STRATEGY" {
 		return nil
@@ -267,31 +276,43 @@ func (w *AttentionWorker) notePairs(
 	for _, pairID := range w.Executor.CoolingPairs(logical.SpaceID, logical.LogicalAccountID) {
 		report("配对 " + pairID + "：一条腿下不了单，已把另一条腿退回，24 小时内不加仓")
 	}
+	prefix := logical.LogicalAccountID + "|"
+	keep := func(key string, note pairNote) {
+		if now.Sub(note.since) >= pairGrace {
+			note.reported = true
+			report(note.detail)
+		}
+		pairSince[key] = note
+	}
 	findings, err := w.Executor.PairFindings(ctx, target)
 	if err != nil {
+		for key, note := range w.pairSince {
+			if strings.HasPrefix(key, prefix) {
+				keep(key, note)
+			}
+		}
 		return err
 	}
 	for _, finding := range findings {
-		key := logical.LogicalAccountID + "|" + finding.Subject
-		since, seen := w.pairSince[key]
-		if !seen {
-			if finding.Kind == targetapp.PairUnknown {
+		key := prefix + finding.Subject
+		note, seen := w.pairSince[key]
+		switch finding.Kind {
+		case targetapp.PairUnknown:
+			// 取不到报价：已经在报的继续报，还没报的不能靠这段时间凑满 5 分钟。
+			if !note.reported {
 				continue
 			}
-			since = now
-		}
-		pairSince[key] = since
-		if now.Sub(since) < pairGrace {
-			continue
-		}
-		switch finding.Kind {
 		case targetapp.PairLeftover:
-			report(finding.Subject + "：配对的这条腿该平掉却还在，请核对")
+			note.detail = finding.Subject + "：配对的这条腿该平掉却还在，请核对"
 		case targetapp.PairLegSuspended:
-			report("配对 " + finding.Subject + "：有一条腿停牌，请核对两条腿的持仓")
+			note.detail = "配对 " + finding.Subject + "：有一条腿停牌，请核对两条腿的持仓"
 		default:
-			report("配对 " + finding.Subject + "：两条腿的持仓比例偏离目标超过 10%")
+			note.detail = "配对 " + finding.Subject + "：两条腿的持仓比例偏离目标超过 10%"
 		}
+		if !seen {
+			note.since = now
+		}
+		keep(key, note)
 	}
 	return nil
 }
