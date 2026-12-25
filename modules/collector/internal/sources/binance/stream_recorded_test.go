@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testdata/stream/recorded 是在交易机（香港）录制的真实报文：现货为 2026-10-21，合约为 2026-12-25（含股票类永续 ANUUUSDT）。
+// testdata/stream/recorded 是 2026-10-21 在交易机（香港）录制的真实报文：同时段 200 根收盘 K 线与 REST 逐字段一致。
 // 这里核对解码结果与报文里的原值一一对应（大小写键：v/V、q/Q 不混淆），事件种类与订阅回执正确。
 func TestDecodeRecordedBinanceMessages(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("testdata", "stream", "recorded", "*.json"))
@@ -41,6 +41,7 @@ func TestDecodeRecordedBinanceMessages(t *testing.T) {
 			var envelope struct {
 				Data struct {
 					Symbol string `json:"s"`
+					Pair   string `json:"ps"`
 					K      map[string]any
 				} `json:"data"`
 			}
@@ -51,7 +52,7 @@ func TestDecodeRecordedBinanceMessages(t *testing.T) {
 				require.NoError(t, err)
 				return v
 			}
-			require.Equal(t, strings.ToUpper(envelope.Data.Symbol), event.Symbol, name)
+			require.Equal(t, strings.ToUpper(envelope.Data.Symbol+envelope.Data.Pair), event.Symbol, name)
 			require.Equal(t, int64(k["t"].(float64)), event.Kline.BarStart.UnixMilli(), name)
 			require.Equal(t, time.Minute, event.Kline.BarEnd.Sub(event.Kline.BarStart), name)
 			require.Equal(t, []float64{num("o"), num("h"), num("l"), num("c"), num("v"), num("q")},

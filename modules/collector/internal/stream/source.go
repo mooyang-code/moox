@@ -18,7 +18,7 @@ type Source interface {
 	// Limits 是连接与订阅的限额。
 	Limits() Limits
 	// Stream 返回一个（交易所订阅符号, 频率）对应的流名；不支持的频率返回 false。
-	// 订阅符号是计划里的 Pair（币安永续合约按 pair 订阅），默认与交易所 symbol 相同。
+	// 订阅符号是计划里的 Pair（币安永续合约按 pair 订阅连续合约 K 线），默认与交易所 symbol 相同。
 	Stream(symbol string, frequency marketdata.Frequency) (string, bool)
 	// StatusStreams 返回额外订阅的状态流（例如合约上下架推送），没有返回空。
 	StatusStreams() []string

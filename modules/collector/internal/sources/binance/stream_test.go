@@ -35,7 +35,9 @@ func TestStreamNamesAndLimits(t *testing.T) {
 	hour, _ := marketdata.ParseFrequency("1h")
 	name, ok = swap.Stream("BTCUSDT", hour)
 	require.True(t, ok)
-	require.Equal(t, "btcusdt@kline_1h", name)
+	require.Equal(t, "btcusdt_perpetual@continuousKline_1h", name)
+	name, _ = testStreamSource(t, "swap").Stream("ANUUUSDT_TRADIFI", marketdata.FrequencyHour)
+	require.Equal(t, "anuuusdt_tradifi_perpetual@continuousKline_1h", name)
 	require.Equal(t, []string{"wss://fstream.binance.com/market/stream"}, swap.Endpoints(), "K 线只在 /market 路由")
 	require.Equal(t, []string{"!contractInfo"}, swap.StatusStreams())
 	require.Empty(t, spot.StatusStreams())
@@ -57,7 +59,7 @@ func TestStreamDecodeMatchesRESTNormalization(t *testing.T) {
 		trades                             int64
 	}{
 		{"spot", "spot_kline_final.json", "BTCUSDT", "spot_http", 108012.34, 108077.0, 107990.1, 108050.01, 12.34567, 1333777.1234567, 1207},
-		{"swap", "swap_kline_final.json", "BTCUSDT", "swap_http", 107980.1, 108040.0, 107950.0, 108020.5, 321.456, 34712345.6789, 1455},
+		{"swap", "swap_continuous_final.json", "BTCUSDT", "swap_http", 107980.1, 108040.0, 107950.0, 108020.5, 321.456, 34712345.6789, 1455},
 	} {
 		events, err := testStreamSource(t, test.market).Decode(fixture(t, test.file), received)
 		require.NoError(t, err)
@@ -113,8 +115,11 @@ func TestStreamDecodeControlAndStatusMessages(t *testing.T) {
 	events, err = swap.Decode([]byte(`{"stream":"!contractInfo","data":{"e":"contractInfo","E":1761033601000,"s":"BTCUSDT_261225","ps":"BTCUSDT","ct":"CURRENT_QUARTER","cs":"DELIVERING"}}`), time.Now())
 	require.NoError(t, err)
 	require.Empty(t, events, "季度合约交割不能当成同名永续下架")
+	events, err = swap.Decode([]byte(`{"stream":"!contractInfo","data":{"e":"contractInfo","E":1761033601000,"s":"ANUUUSDT","ps":"ANUUUSDT","ct":"TRADIFI_PERPETUAL","cs":"SETTLING"}}`), time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "ANUUUSDT_TRADIFI", events[0].Symbol)
 	_, err = swap.Decode([]byte(`{"stream":"x","data":`), time.Now())
 	require.Error(t, err)
 	var probe map[string]any
-	require.NoError(t, json.Unmarshal(fixture(t, "swap_kline_final.json"), &probe))
+	require.NoError(t, json.Unmarshal(fixture(t, "swap_continuous_final.json"), &probe))
 }

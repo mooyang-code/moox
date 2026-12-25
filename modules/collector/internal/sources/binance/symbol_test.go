@@ -160,6 +160,7 @@ func TestSpotPreMarketSymbolExcludedFromTradableTagAndSwapUnaffected(t *testing.
 	require.Len(t, swapSnapshot.Instruments, 2, "普通永续与股票类永续都在快照里，季度合约不在")
 	require.False(t, swapSnapshot.Instruments[0].TradFi)
 	require.True(t, swapSnapshot.Instruments[1].TradFi)
+	require.Equal(t, "ANUUUSDT_TRADIFI", swapSnapshot.Instruments[1].Pair, "推送按它订阅股票类永续自己的流")
 	require.Equal(t, "TRADING", swapSnapshot.Instruments[0].TradingStatus)
 	require.Equal(t, "active", swapSnapshot.Instruments[0].Status)
 	require.Equal(t, "BTCUSDT", swapSnapshot.Instruments[0].Pair)

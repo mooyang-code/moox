@@ -81,7 +81,7 @@ func (Rules) SubjectAttributes(item marketdata.Instrument) map[string]string {
 		"subject_type": "crypto_pair", "market": "CRYPTO", "currency": strings.ToUpper(item.QuoteAsset),
 		"base": strings.ToUpper(item.BaseAsset), "quote": strings.ToUpper(item.QuoteAsset),
 	}
-	// 永续合约的交易对：推送按它订阅（目前 USDT 永续与 symbol 相同），采集计划从这个属性带出 pair。
+	// 永续合约的交易对：WS 连续合约 K 线按它订阅（目前 USDT 永续与 symbol 相同），采集计划从这个属性带出 pair。
 	if pair := strings.ToUpper(strings.TrimSpace(item.Pair)); pair != "" {
 		values["pair"] = pair
 	}

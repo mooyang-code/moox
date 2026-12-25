@@ -412,7 +412,7 @@ type Instrument struct {
 	Status         string
 	BaseAsset      string
 	QuoteAsset     string
-	// Pair 是可选的交易所交易对（币安永续合约的 pair，推送按它订阅）；为空表示与 ProviderSymbol 相同。
+	// Pair 是可选的交易所交易对（币安永续合约的 pair，推送按它订阅；股票类永续带 _TRADIFI 后缀）；为空表示与 ProviderSymbol 相同。
 	Pair string
 	// TradingStatus 是交易所给的交易状态：正常交易统一写 InstrumentTrading，其余保留交易所原值（币安 BREAK、HALT……）。
 	// 为空表示来源不带这个字段（股票），标签同步的“只保留可交易与现有成员”过滤对它不适用。
