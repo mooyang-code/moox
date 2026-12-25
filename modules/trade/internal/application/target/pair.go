@@ -586,18 +586,21 @@ func (e *Executor) pairFinding(ctx context.Context, pair targetPair, weights map
 	return 0
 }
 
-// heldLeg 报告是否持有一条腿；不够一笔最小数量的零头不算。
+// heldLeg 报告是否持有一条腿：逐个成员按各自的规则看，不够一笔最小数量的零头不算。
 func heldLeg(members []memberState, instrumentID string) bool {
-	position := confirmedQuantity(members, instrumentID)
-	if position.IsZero() {
+	if confirmedQuantity(members, instrumentID).IsZero() {
 		return false
 	}
 	for _, member := range members {
-		if instrument, ok := member.instruments[instrumentID]; ok {
-			return !belowMinimumQuantity(position, instrument)
+		position := member.positions[instrumentID]
+		if position.IsZero() {
+			continue
+		}
+		if instrument, ok := member.instruments[instrumentID]; !ok || !belowMinimumQuantity(position, instrument) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // legNotional 是一条腿当前持仓的名义价值；没有持仓时不取报价。

@@ -494,3 +494,14 @@ func TestPairWaitsForUnknownOrders(t *testing.T) {
 	}
 	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
 }
+
+// 多个成员时各看各的最小数量：一个成员够一笔就算持有，全是零头不算。
+func TestHeldLegChecksEachMember(t *testing.T) {
+	member := func(position, minimum string) memberState {
+		return memberState{positions: map[string]shared.Decimal{longLeg: shared.MustDecimal(position)}, instruments: map[string]store.InstrumentRecord{
+			longLeg: {MarketType: "swap", Linear: true, ContractValue: "1", ContractValueAsset: "BTC", BaseAsset: "BTC", ExchangeQuantityStep: minimum, MinExchangeQuantity: minimum},
+		}}
+	}
+	require.True(t, heldLeg([]memberState{member("0", "0.01"), member("-0.005", "0.001")}, longLeg))
+	require.False(t, heldLeg([]memberState{member("0.0006", "0.001"), member("0.0006", "0.001")}, longLeg))
+}
