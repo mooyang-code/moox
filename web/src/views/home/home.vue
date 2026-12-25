@@ -710,7 +710,15 @@ async function manualRefresh() {
   }
 }
 
-usePolling(loadLive, 30_000, () => Boolean(selectedSpaceId.value));
+usePolling(
+  () => {
+    // 权益读取失败过就跟着这一轮补读，不等 5 分钟
+    if (liveErrors.equity) void loadEquity();
+    return loadLive();
+  },
+  30_000,
+  () => Boolean(selectedSpaceId.value)
+);
 usePolling(loadEquity, 5 * 60_000, () => Boolean(selectedSpaceId.value));
 onMounted(() => {
   if (!selectedSpaceId.value) return;

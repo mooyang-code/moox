@@ -259,7 +259,7 @@ const page = ref(1);
 
 const filters = computed(() => [
   { key: "all" as const, label: "全部", count: coinRows.value.length },
-  ...(logical.value.control_mode === ControlMode.STRATEGY
+  ...(logical.value.control_mode === ControlMode.STRATEGY && !(targetFailed.value && !target.value)
     ? [{ key: "off" as const, label: "未到位", count: filterCoinRows(coinRows.value, "off", "").length }]
     : []),
   { key: "holding" as const, label: "有持仓", count: filterCoinRows(coinRows.value, "holding", "").length }

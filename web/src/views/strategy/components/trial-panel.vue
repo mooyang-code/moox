@@ -52,10 +52,8 @@ async function load() {
     if (request.isLatest()) loading.value = false;
   }
 }
-// 出了新的一期或换了会话就重读
-watch([() => props.instance.instance_id, () => props.instance.session_id, () => props.instance.last_bar_end_time], load, {
-  immediate: true
-});
+// 实例每轮刷新都重读：影子目标比实例的“最近一期”晚一点落库，只看期数变化会漏掉刚出的一期
+watch(() => props.instance, load, { immediate: true });
 
 function open() {
   dialog.value?.open(props.instance, { onSettled: () => emit("confirmed") });
