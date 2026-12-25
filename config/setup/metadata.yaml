@@ -108,6 +108,19 @@ tags:
     sync.timezone: UTC
     sync.exclude_categories: bStocks,stablecoin
     sync.exclude_bases: EUR,PAXG
+# 只用来登记标的，不绑采集任务：交易机带宽小，要用哪几个就另建手工标签再绑任务。
+- space_id: crypto
+  tag_id: binance_tradfi_swap
+  tag_name: 币安股票类永续
+  description: 币安以股票、ETF、商品等为标的的 U 本位永续
+  mode: auto
+  builtin: false
+  attributes:
+    market_type: swap
+    sync.source: binance
+    sync.cron: "21 * * * *"
+    sync.timezone: UTC
+    sync.contract_type: tradfi
 - space_id: stockcn
   tag_id: cn_a_share
   tag_name: A股全部股票

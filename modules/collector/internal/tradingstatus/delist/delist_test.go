@@ -54,7 +54,8 @@ func TestParseBinanceSwapExchangeInfoOnlyPerpetualUSDTWithRealDeliveryDate(t *te
 	require.Equal(t, []Notice{
 		{Exchange: "binance", Market: events.DelistMarketSwap, Symbol: "FOOUSDT", DelistAt: time.UnixMilli(1793865600000).UTC(), Source: events.DelistSourceBinanceSwapExchangeInfo},
 		{Exchange: "binance", Market: events.DelistMarketSwap, Symbol: "DELIVUSDT", DelistAt: time.UnixMilli(1793952000000).UTC(), Source: events.DelistSourceBinanceSwapExchangeInfo},
-	}, notices, "PERPETUAL 与下架流程中的 PERPETUAL_DELIVERING 都算；占位远期值、季度合约、非 USDT 计价、已经过去的交割时间都不算")
+		{Exchange: "binance", Market: events.DelistMarketSwap, Symbol: "ETFUSDT", DelistAt: time.UnixMilli(1793952000000).UTC(), Source: events.DelistSourceBinanceSwapExchangeInfo},
+	}, notices, "PERPETUAL、下架流程中的 PERPETUAL_DELIVERING 与股票类永续 TRADIFI_PERPETUAL 都算；占位远期值、季度合约、非 USDT 计价、已经过去的交割时间都不算")
 }
 
 // OKX 现货、永续：expTime 为空是正常的产品；有值、而且在未来才是计划下架。现货只要 USDT 计价，永续只要 USDT 本位。

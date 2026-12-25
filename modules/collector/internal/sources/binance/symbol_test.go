@@ -101,7 +101,9 @@ func TestSpotPreMarketSymbolExcludedFromTradableTagAndSwapUnaffected(t *testing.
 		`{"symbol":"OLDUSDT","status":"BREAK","baseAsset":"OLD","quoteAsset":"USDT","permissions":[],"permissionSets":[["SPOT","PRE_MARKET"]],"filters":[]}` +
 		`]}`
 	swapPayload := `{"timezone":"UTC","serverTime":1,"symbols":[` +
-		`{"symbol":"BTCUSDT","pair":"BTCUSDT","contractType":"PERPETUAL","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT","filters":[]}` +
+		`{"symbol":"BTCUSDT","pair":"BTCUSDT","contractType":"PERPETUAL","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT","filters":[]},` +
+		`{"symbol":"ANUUUSDT","pair":"ANUUUSDT","contractType":"TRADIFI_PERPETUAL","status":"TRADING","baseAsset":"ANUU","quoteAsset":"USDT","filters":[]},` +
+		`{"symbol":"BTCUSDT_270326","pair":"BTCUSDT","contractType":"CURRENT_QUARTER","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT","filters":[]}` +
 		`]}`
 
 	client := binanceapi.NewClient(httpclient.NewHTTPClient(&http.Client{
@@ -155,7 +157,9 @@ func TestSpotPreMarketSymbolExcludedFromTradableTagAndSwapUnaffected(t *testing.
 		SnapshotAt: snapshotAt,
 	})
 	require.NoError(t, err)
-	require.Len(t, swapSnapshot.Instruments, 1)
+	require.Len(t, swapSnapshot.Instruments, 2, "普通永续与股票类永续都在快照里，季度合约不在")
+	require.False(t, swapSnapshot.Instruments[0].TradFi)
+	require.True(t, swapSnapshot.Instruments[1].TradFi)
 	require.Equal(t, "TRADING", swapSnapshot.Instruments[0].TradingStatus)
 	require.Equal(t, "active", swapSnapshot.Instruments[0].Status)
 	require.Equal(t, "BTCUSDT", swapSnapshot.Instruments[0].Pair)

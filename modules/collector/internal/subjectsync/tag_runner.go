@@ -312,6 +312,9 @@ func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (i
 		instruments, err = applyBoardFilter(tag, boardFilter, instruments)
 	}
 	if err == nil {
+		instruments, err = applyContractType(tag, instruments)
+	}
+	if err == nil {
 		instruments, err = r.applyExclusions(ctx, tag, instruments, timeout)
 	}
 	if err == nil {
@@ -374,6 +377,25 @@ func applyBoardFilter(tag *pb.Tag, allowed map[string]bool, instruments []market
 	}
 	if len(instruments) > 0 && len(kept) == 0 {
 		return nil, fmt.Errorf("tag %s/%s sync.boards %q matched 0 of %d instruments", tag.GetSpaceId(), tag.GetTagId(), tag.GetAttributes()[tagattr.KeySyncBoards], len(instruments))
+	}
+	return kept, nil
+}
+
+// applyContractType 按 sync.contract_type 只留普通永续或只留股票类永续；不写时按普通永续处理。没有股票类合约的来源原样返回。
+// 取值不认识、或把非空快照过滤为空时按同步失败处理，成员不变。
+func applyContractType(tag *pb.Tag, instruments []marketdata.Instrument) ([]marketdata.Instrument, error) {
+	want := tagattr.ContractType(tag)
+	if want != tagattr.ContractPerpetual && want != tagattr.ContractTradFi {
+		return nil, fmt.Errorf("tag %s/%s %s %q is not supported, use %s or %s", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncContractType, want, tagattr.ContractPerpetual, tagattr.ContractTradFi)
+	}
+	kept := make([]marketdata.Instrument, 0, len(instruments))
+	for _, item := range instruments {
+		if item.TradFi == (want == tagattr.ContractTradFi) {
+			kept = append(kept, item)
+		}
+	}
+	if len(instruments) > 0 && len(kept) == 0 {
+		return nil, fmt.Errorf("tag %s/%s %s=%s matched 0 of %d instruments", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncContractType, want, len(instruments))
 	}
 	return kept, nil
 }

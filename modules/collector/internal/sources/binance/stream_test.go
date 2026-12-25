@@ -35,7 +35,7 @@ func TestStreamNamesAndLimits(t *testing.T) {
 	hour, _ := marketdata.ParseFrequency("1h")
 	name, ok = swap.Stream("BTCUSDT", hour)
 	require.True(t, ok)
-	require.Equal(t, "btcusdt_perpetual@continuousKline_1h", name)
+	require.Equal(t, "btcusdt@kline_1h", name)
 	require.Equal(t, []string{"wss://fstream.binance.com/market/stream"}, swap.Endpoints(), "K 线只在 /market 路由")
 	require.Equal(t, []string{"!contractInfo"}, swap.StatusStreams())
 	require.Empty(t, spot.StatusStreams())

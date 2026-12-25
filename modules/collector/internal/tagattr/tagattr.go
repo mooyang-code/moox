@@ -30,9 +30,18 @@ const (
 	KeySyncExcludeCategories = "sync.exclude_categories"
 	// KeySyncExcludeBases 是同步快照时要剔除的基础币（逗号分隔，如 EUR,PAXG），补数据源分类没有覆盖到的。
 	KeySyncExcludeBases = "sync.exclude_bases"
+	// KeySyncContractType 是永续标签收哪一类合约：ContractPerpetual（默认，普通永续）或 ContractTradFi（股票类永续）。
+	// 不写时一律不收股票类永续：它们混进加密永续标签会改变所有按这个标签选币的策略。
+	KeySyncContractType = "sync.contract_type"
 	// KeySyncCron 是标的同步的 cron 表达式；KeySyncTimezone 是它的时区。
 	KeySyncCron     = "sync.cron"
 	KeySyncTimezone = "sync.timezone"
+)
+
+// sync.contract_type 的取值。
+const (
+	ContractPerpetual = "perpetual"
+	ContractTradFi    = "tradfi"
 )
 
 // 同步配置缺省值。
@@ -71,6 +80,14 @@ func ExcludeCategories(tag *storagepb.Tag) []string {
 // ExcludeBases 返回要剔除的基础币（大写、去重、保序）；未配置时返回 nil。空段保留为空串，由调用方拒绝。
 func ExcludeBases(tag *storagepb.Tag) []string {
 	return list(tag, KeySyncExcludeBases, strings.ToUpper)
+}
+
+// ContractType 返回标签收的合约类别（小写）；未配置时是 ContractPerpetual。取值由调用方校验。
+func ContractType(tag *storagepb.Tag) string {
+	if value := lower(tag, KeySyncContractType); value != "" {
+		return value
+	}
+	return ContractPerpetual
 }
 
 // list 读逗号分隔的属性：每段去空白后按 normalize 归一、去重、保序；未配置时返回 nil。

@@ -99,9 +99,9 @@ func (api *SwapAPI) getExchangeInfoWithDomain(ctx context.Context, domain string
 		func() error {
 			return api.client.GetDirectStream(ctx, domain, SwapExchangeInfoEndpoint, query, func(reader io.Reader) error {
 				var decodeErr error
-				// 只要永续合约（含交割中的 PERPETUAL_DELIVERING），状态不限：交易状态由 Collector 的交易状态检测判定。
+				// 只要永续合约（含股票类永续与交割中的 *_DELIVERING），状态不限：交易状态由 Collector 的交易状态检测判定。
 				total, symbols, decodeErr = decodeExchangeInfo(reader, func(raw *exchangeInfoSymbolRaw) bool {
-					return raw.ContractType == "PERPETUAL" || raw.ContractType == "PERPETUAL_DELIVERING"
+					return IsPerpetual(raw.ContractType)
 				})
 				return decodeErr
 			})

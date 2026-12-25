@@ -12,7 +12,7 @@ api:
   swap_base_urls:
     - "https://fapi.binance.com"
 
-# WS 推送（collector-stream）：现货 kline、合约连续合约 K 线（只在 /market 路由）。
+# WS 推送（collector-stream）：现货、合约都是 kline（合约只在 /market 路由）。
 stream:
   spot_endpoints:
     - "wss://stream.binance.com:9443/stream"

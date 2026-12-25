@@ -55,6 +55,15 @@
       "quoteAsset": "USDT"
     },
     {
+      "symbol": "ETFUSDT",
+      "pair": "ETFUSDT",
+      "contractType": "TRADIFI_PERPETUAL",
+      "deliveryDate": 1793952000000,
+      "status": "TRADING",
+      "baseAsset": "ETF",
+      "quoteAsset": "USDT"
+    },
+    {
       "symbol": "GONEUSDT",
       "pair": "GONEUSDT",
       "contractType": "PERPETUAL",

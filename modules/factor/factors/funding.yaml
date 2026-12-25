@@ -1,0 +1,9 @@
+# 资金费类因子：输入列 funding_rate 是这根 K 线内各次结算费率之和（没有结算记 0），只有带资金费率的合约 K 线有。
+- factor_id: funding_avg
+  name: 平均资金费率（每 8 小时）
+  category_id: funding
+  category_name: 资金费类
+  # 只用于 1h 周期：每小时平均乘 8，结算间隔是 1、4、8 小时的合约口径一致。n 取 8 的倍数，避免窗口首尾多算或少算一次结算。
+  spec: |
+    params: {n: {type: int, min: 24, max: 720, default: 168}}
+    output: ts_mean(funding_rate, n) * 8

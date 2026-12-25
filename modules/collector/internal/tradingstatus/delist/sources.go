@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	binanceapi "github.com/mooyang-code/moox/modules/collector/internal/sources/binance/client"
 	"github.com/mooyang-code/moox/packages/events"
 )
 
@@ -102,7 +103,7 @@ func parseBinanceSpotSchedule(schedule binanceDelistSchedule, now time.Time) []N
 }
 
 // BinanceSwap 读币安 U 本位合约信息。单独解码 deliveryDate，不复用标的同步的 GetExchangeInfo（那里不带交割时间）。
-// 永续合约（PERPETUAL，下架流程中为 PERPETUAL_DELIVERING）的交割时间正常是占位的远期值，出现真实的近期交割时间就是即将下架。
+// 永续合约（PERPETUAL 与股票类的 TRADIFI_PERPETUAL，下架流程中带 _DELIVERING 后缀）的交割时间正常是占位的远期值，出现真实的近期交割时间就是即将下架。
 type BinanceSwap struct {
 	Client PlainGetter
 	Now    func() time.Time
@@ -133,8 +134,8 @@ func (s *BinanceSwap) Fetch(ctx context.Context) ([]Notice, error) {
 func parseBinanceSwapExchangeInfo(info binanceSwapExchangeInfo, now time.Time) []Notice {
 	var notices []Notice
 	for _, item := range info.Symbols {
-		// 永续合约进入下架流程后合约类型会变成 PERPETUAL_DELIVERING：两种都要看；季度合约（CURRENT_QUARTER 等）不是下架。
-		if (item.ContractType != "PERPETUAL" && item.ContractType != "PERPETUAL_DELIVERING") || item.QuoteAsset != "USDT" {
+		// 永续合约（含股票类永续）进入下架流程后合约类型会带 _DELIVERING 后缀：都要看；季度合约（CURRENT_QUARTER 等）不是下架。
+		if !binanceapi.IsPerpetual(item.ContractType) || item.QuoteAsset != "USDT" {
 			continue
 		}
 		delistAt := time.UnixMilli(item.DeliveryDate).UTC()

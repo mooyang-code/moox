@@ -55,7 +55,7 @@ func init() {
 	}
 }
 
-// StreamSource 返回某个市场的 WS K 线来源：现货订阅 kline，合约订阅连续合约 K 线（按 pair）。
+// StreamSource 返回某个市场的 WS K 线来源：现货、合约都订阅 kline（合约按 pair）。
 func (a *MarketDataAdapter) StreamSource(marketType string) (stream.Source, error) {
 	cfg, err := ResolveStreamConfig()
 	if err != nil {
@@ -114,9 +114,7 @@ func (s *streamSource) Stream(symbol string, frequency marketdata.Frequency) (st
 	if !ok || symbol == "" {
 		return "", false
 	}
-	if s.swap {
-		return symbol + "_perpetual@continuousKline_" + interval, true
-	}
+	// 现货、永续都按代码订阅。连续合约流的名称里带合约类型，股票类永续（TRADIFI_PERPETUAL）用 _perpetual 收不到任何推送。
 	return symbol + "@kline_" + interval, true
 }
 
