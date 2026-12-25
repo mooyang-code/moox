@@ -488,7 +488,7 @@ type replayBook struct {
 	resolved input.Resolved
 	acc      *accumulator
 	ledger   *ledger.Ledger
-	// pairs 是在持的配对（配对 id → 两条腿的持仓键），见 freezeHalfPricedPairs。
+	// pairs 是出现过的配对（配对 id → 两条腿的持仓键），见 freezeHalfPricedPairs。
 	pairs map[string][]string
 	// previousEquity 是上一期末的权益（算本期收益用）。
 	previousEquity float64
@@ -521,7 +521,6 @@ func (b *replayBook) settle(bar period.PeriodBoundaries, decision engine.Decisio
 	}
 	b.freezeHalfPricedPairs(decision, prices)
 	outcome := b.ledger.Step(ledger.Step{Prices: prices, Targets: targets, Hold: engine.HeldKeys(decision.Targets), OK: ok, Funding: funding})
-	b.dropClosedPairs()
 	barReturn := 0.0
 	if b.previousEquity > 0 {
 		barReturn = outcome.EquityAfter/b.previousEquity - 1
@@ -550,6 +549,7 @@ func (b *replayBook) settle(bar period.PeriodBoundaries, decision engine.Decisio
 // freezeHalfPricedPairs 让配对同进同退：一条腿本根没有价格时，另一条腿也按没有价格处理。在持的两条腿一起停在最后一次都有价的
 // 那一根，恢复后一起结算；一直不恢复时缺价根数相同，由账本在同一根按停住的价格一起清算。要新开的一对两条腿都不开。
 // 否则先下架的一条腿停在最后价、另一条腿照常涨跌，会算出对冲里并不存在的盈亏。
+// 配对记录只增不减：目标里没有了但缺价平不掉的一对，还要停到恢复或清算；同一个（标的，市场）只属于一对，平掉之后留着也没有影响。
 func (b *replayBook) freezeHalfPricedPairs(decision engine.Decision, prices map[string]float64) {
 	if decision.Status == engine.StatusOK {
 		legs := make(map[string][]string)
@@ -567,13 +567,6 @@ func (b *replayBook) freezeHalfPricedPairs(decision engine.Decision, prices map[
 			}
 		}
 	}
-}
-
-// dropClosedPairs 在调仓之后去掉两条腿都没有持仓的配对。只看持仓、不看目标：目标里没有了但缺价平不掉的一对，要停到恢复或清算。
-func (b *replayBook) dropClosedPairs() {
-	maps.DeleteFunc(b.pairs, func(_ string, legs []string) bool {
-		return !slices.ContainsFunc(legs, func(leg string) bool { return b.ledger.Positions[leg] != nil })
-	})
 }
 
 // flush 把本段已结算的周期、事件与进度放入单次 SQLite 事务落盘；落盘成功后才累计指标，确保部分指标只包含已落盘的根。
