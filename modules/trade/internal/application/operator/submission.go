@@ -59,7 +59,9 @@ func submissionAccountError(err error) bool {
 func ActionScopedError(err error) bool {
 	return err != nil && allSubmissionErrors(err, func(leaf error) bool {
 		return submissionAccountError(leaf) || submissionBusinessError(leaf) || isFlattenFinal(leaf) ||
-			leaf == ErrNotInLogicalAccount || leaf == store.ErrConflict || sqlitedb.IsUnique(leaf)
+			leaf == ErrNotInLogicalAccount || leaf == store.ErrConflict ||
+			// IsUnique 顺着错误链找，只对最里层的错误用它，免得合并在一起的数据库故障也被放过
+			(errors.Unwrap(leaf) == nil && sqlitedb.IsUnique(leaf))
 	})
 }
 

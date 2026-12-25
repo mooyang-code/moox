@@ -2,10 +2,13 @@ package rpc
 
 import (
 	"context"
+	"errors"
 
+	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
+	"gorm.io/gorm"
 )
 
 // GetInstrumentQuote 返回账户能交易的一个标的的最新报价，供下单表单换算金额。只读，不影响下单时另取的参考价。
@@ -21,10 +24,16 @@ func (s *ConsoleServer) GetInstrumentQuote(ctx context.Context, req *tradepb.Get
 		return &tradepb.GetInstrumentQuoteRsp{RetInfo: errorInfo(errServiceUnavailable)}, nil
 	}
 	instrumentID, err := accountInstrumentID(ctx, s.Store.ReadOnly(), spaceID, req.GetTradingAccountId(), req.GetInstrumentId())
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = accountapp.ErrAccountNotFound
+	}
 	if err != nil {
 		return &tradepb.GetInstrumentQuoteRsp{RetInfo: instrumentErrorInfo(err)}, nil
 	}
 	record, err := s.Store.ReadOnly().GetInstrumentByIDForAccount(ctx, spaceID, req.GetTradingAccountId(), instrumentID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = errInstrumentNotInAccount
+	}
 	if err != nil {
 		return &tradepb.GetInstrumentQuoteRsp{RetInfo: errorInfo(err)}, nil
 	}

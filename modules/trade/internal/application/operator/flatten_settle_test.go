@@ -557,6 +557,8 @@ func TestActionScopedErrorClassifiesAccountErrors(t *testing.T) {
 	conflict := create()
 	require.ErrorIs(t, conflict, store.ErrConflict)
 	require.True(t, ActionScopedError(conflict), "%v", conflict)
+	mixed := fmt.Errorf("撤单前同步失败：%w", errors.Join(conflict, errors.New("disk I/O error")))
+	require.False(t, ActionScopedError(mixed), "掺着数据库故障的照样算共享故障")
 }
 
 // cancelOnResolve 在解析子单时让调用上下文结束（模拟本次调用的预算刚好到点），并原样带回上下文的错误。

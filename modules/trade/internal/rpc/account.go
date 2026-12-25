@@ -20,8 +20,8 @@ import (
 
 var errSpaceRequired = errors.New("请求没有带上已认证的使用空间")
 
-// errInstrumentNotInAccount 是设置杠杆时执行账户的场所里没有这个合约。
-var errInstrumentNotInAccount = errors.New("这个账户没有该合约")
+// errInstrumentNotInAccount 是设置杠杆、查报价时执行账户的场所里没有这个标的。
+var errInstrumentNotInAccount = errors.New("这个账户没有该标的")
 
 type AccountServer struct {
 	Accounts *accountapp.Service

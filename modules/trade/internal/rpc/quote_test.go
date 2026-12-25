@@ -52,7 +52,11 @@ func TestGetInstrumentQuote(t *testing.T) {
 
 	missing, err := handler.GetInstrumentQuote(ctx, &tradepb.GetInstrumentQuoteReq{TradingAccountId: "paper-1", InstrumentId: "ETH-USDT"})
 	require.NoError(t, err)
-	require.NotEqual(t, tradepb.ErrorCode_SUCCESS, missing.GetRetInfo().GetCode())
+	require.Equal(t, "这个账户没有该标的", missing.GetRetInfo().GetMsg())
+	noAccount, err := handler.GetInstrumentQuote(ctx, &tradepb.GetInstrumentQuoteReq{TradingAccountId: "nope", InstrumentId: "ETH-USDT"})
+	require.NoError(t, err)
+	require.Equal(t, tradepb.ErrorCode_NOT_FOUND, noAccount.GetRetInfo().GetCode())
+	require.NotContains(t, noAccount.GetRetInfo().GetMsg(), "record not found")
 }
 
 // 限制里有全部组合的记录时单独标出来：页面据此指到风控管理页，不靠原因里的文字。
