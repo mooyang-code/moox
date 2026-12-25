@@ -73,6 +73,10 @@ type testTagStore struct {
 	applied map[string][]string
 }
 
+func (*testTagStore) UpdateSubjectAttributes(context.Context, string, []*storagepb.SubjectAttributes) (int, int, error) {
+	return 0, 0, nil
+}
+
 func (s *testTagStore) ListTags(context.Context) ([]*storagepb.Tag, error) { return s.tags, nil }
 
 func (s *testTagStore) ApplyTagSnapshot(_ context.Context, _, tagID string, items []*storagepb.TagSnapshotItem) error {

@@ -23,6 +23,8 @@ import (
 type TagStore interface {
 	ListTags(context.Context) ([]*pb.Tag, error)
 	ApplyTagSnapshot(context.Context, string, string, []*pb.TagSnapshotItem) error
+	// UpdateSubjectAttributes 合并更新已有标的的属性，值没变的不写。
+	UpdateSubjectAttributes(ctx context.Context, spaceID string, items []*pb.SubjectAttributes) (int, int, error)
 	// ListTagMembers 读标签成员（含交易状态）；只在快照带交易所原始状态（币安）时用到。
 	ListTagMembers(ctx context.Context, spaceID, tagID, status string) ([]*pb.TagMember, error)
 }
@@ -327,6 +329,14 @@ func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (i
 		log.InfoContextf(ctx, "tag %s/%s applying snapshot subjects=%d", tag.GetSpaceId(), tag.GetTagId(), len(items))
 		err = r.Store.ApplyTagSnapshot(ctx, tag.GetSpaceId(), tag.GetTagId(), items)
 		subjects = len(items)
+	}
+	if err == nil && tagattr.ContractType(tag) == tagattr.ContractTradFi {
+		// 快照只给新标的写属性。股票类永续的推送要按属性 pair 订阅，标的早已存在（如同名旧币）时也要写上，否则收不到推送。
+		attributes := make([]*pb.SubjectAttributes, 0, len(items))
+		for _, item := range items {
+			attributes = append(attributes, &pb.SubjectAttributes{SubjectId: item.GetSubjectId(), Attributes: item.GetAttributes()})
+		}
+		_, _, err = r.Store.UpdateSubjectAttributes(ctx, tag.GetSpaceId(), attributes)
 	}
 	if err != nil {
 		log.WarnContextf(ctx, "tag %s/%s run failed: %v", tag.GetSpaceId(), tag.GetTagId(), err)

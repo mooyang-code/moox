@@ -235,7 +235,7 @@ func (s *streamSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event,
 	switch payload.EventType {
 	case "contractInfo":
 		// 这个流推送全站合约：季度合约到期不是永续下架，而且它的 pair 与永续同名，所以只看永续。
-		if payload.Contract != "" && !binanceapi.IsPerpetual(payload.Contract) {
+		if !binanceapi.IsPerpetual(strings.ToUpper(strings.TrimSpace(payload.Contract))) {
 			return nil, nil
 		}
 		symbol := streamPair(strings.ToUpper(firstNonEmpty(payload.Pair, payload.Symbol)), payload.Contract)

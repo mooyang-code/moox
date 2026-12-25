@@ -57,6 +57,10 @@ type hkTagStorage struct {
 	members  map[string][]string
 }
 
+func (*hkTagStorage) UpdateSubjectAttributes(context.Context, string, []*pb.SubjectAttributes) (int, int, error) {
+	return 0, 0, nil
+}
+
 func (s *hkTagStorage) ListTags(context.Context) ([]*pb.Tag, error) { return s.tags, nil }
 
 // ListTagMembers 只在快照带交易所原始交易状态时用到，这里的快照都不带。

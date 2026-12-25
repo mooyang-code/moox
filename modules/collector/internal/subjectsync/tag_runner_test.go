@@ -23,6 +23,18 @@ type fakeTagStore struct {
 	members    map[string][]*pb.TagMember
 	membersErr error
 	lastItems  map[string][]string
+	// attributes 记 UpdateSubjectAttributes 写过的属性（标的 → 属性）。
+	attributes map[string]map[string]string
+}
+
+func (f *fakeTagStore) UpdateSubjectAttributes(_ context.Context, _ string, items []*pb.SubjectAttributes) (int, int, error) {
+	if f.attributes == nil {
+		f.attributes = map[string]map[string]string{}
+	}
+	for _, item := range items {
+		f.attributes[item.GetSubjectId()] = item.GetAttributes()
+	}
+	return len(items), 0, nil
 }
 
 func (f *fakeTagStore) ListTags(context.Context) ([]*pb.Tag, error) { return f.tags, nil }
