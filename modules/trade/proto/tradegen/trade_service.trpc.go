@@ -100,6 +100,8 @@ type TradeConsoleServiceService interface {
 
 	SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq) (*SummarizeAccountPnlRsp, error)
 
+	ListPairs(ctx context.Context, req *ListPairsReq) (*ListPairsRsp, error)
+
 	ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq) (*ListOperatorActionsRsp, error)
 	// GetPortfolioPerformance 组合绩效与现金流管理。
 	GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error)
@@ -879,6 +881,24 @@ func TradeConsoleServiceService_SummarizeAccountPnl_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
+func TradeConsoleServiceService_ListPairs_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListPairsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListPairs(ctx, reqbody.(*ListPairsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func TradeConsoleServiceService_ListOperatorActions_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListOperatorActionsReq{}
 	filters, err := f(req)
@@ -1567,6 +1587,10 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_SummarizeAccountPnl_Handler,
 		},
 		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListPairs",
+			Func: TradeConsoleServiceService_ListPairs_Handler,
+		},
+		{
 			Name: "/trpc.moox.trade.TradeConsoleService/ListOperatorActions",
 			Func: TradeConsoleServiceService_ListOperatorActions_Handler,
 		},
@@ -1816,6 +1840,9 @@ func (s *UnimplementedTradeConsoleService) ListDelists(ctx context.Context, req 
 func (s *UnimplementedTradeConsoleService) SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq) (*SummarizeAccountPnlRsp, error) {
 	return nil, errors.New("rpc SummarizeAccountPnl of service TradeConsoleService is not implemented")
 }
+func (s *UnimplementedTradeConsoleService) ListPairs(ctx context.Context, req *ListPairsReq) (*ListPairsRsp, error) {
+	return nil, errors.New("rpc ListPairs of service TradeConsoleService is not implemented")
+}
 func (s *UnimplementedTradeConsoleService) ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq) (*ListOperatorActionsRsp, error) {
 	return nil, errors.New("rpc ListOperatorActions of service TradeConsoleService is not implemented")
 }
@@ -2005,6 +2032,8 @@ type TradeConsoleServiceClientProxy interface {
 	ListDelists(ctx context.Context, req *ListDelistsReq, opts ...client.Option) (rsp *ListDelistsRsp, err error)
 
 	SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq, opts ...client.Option) (rsp *SummarizeAccountPnlRsp, err error)
+
+	ListPairs(ctx context.Context, req *ListPairsReq, opts ...client.Option) (rsp *ListPairsRsp, err error)
 
 	ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq, opts ...client.Option) (rsp *ListOperatorActionsRsp, err error)
 	// GetPortfolioPerformance 组合绩效与现金流管理。
@@ -2868,6 +2897,26 @@ func (c *TradeConsoleServiceClientProxyImpl) SummarizeAccountPnl(ctx context.Con
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &SummarizeAccountPnlRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListPairs(ctx context.Context, req *ListPairsReq, opts ...client.Option) (*ListPairsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListPairs")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListPairs")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListPairsRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

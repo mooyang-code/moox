@@ -1181,6 +1181,7 @@ service TradeConsoleService {
   rpc ListInstrumentHolders(ListInstrumentHoldersReq) returns (ListInstrumentHoldersRsp);
   rpc ListDelists(ListDelistsReq) returns (ListDelistsRsp);
   rpc SummarizeAccountPnl(SummarizeAccountPnlReq) returns (SummarizeAccountPnlRsp);
+  rpc ListPairs(ListPairsReq) returns (ListPairsRsp);
   rpc ListOperatorActions(ListOperatorActionsReq) returns (ListOperatorActionsRsp);
   // 组合绩效与现金流管理。
   rpc GetPortfolioPerformance(GetPortfolioPerformanceReq) returns (GetPortfolioPerformanceRsp);
@@ -1409,6 +1410,62 @@ message SummarizeAccountPnlRsp {
   string funding_note = 8;
   // 资金费实际统计的起点（毫秒时间戳）。
   int64 funding_from = 9;
+}
+
+// 组合里的配对（同一个 pair_id 的一多一空两条腿）：当前目标里的，和最近 7 天内退出目标的。不是配对组合时为空。
+enum PairState {
+  PAIR_STATE_UNSPECIFIED = 0;
+  PAIR_STATE_NORMAL = 1;
+  // 在目标里，两条腿都还没有持仓。
+  PAIR_STATE_OPENING = 2;
+  // 两条腿的比例明显偏离目标，或只有一条腿。
+  PAIR_STATE_UNBALANCED = 3;
+  // 没配平已退回，cooling_until 之前不加仓。
+  PAIR_STATE_COOLING = 4;
+  PAIR_STATE_SUSPENDED = 5;
+  // 已不在目标里，还有持仓没平掉。
+  PAIR_STATE_CLOSING = 6;
+  PAIR_STATE_CLOSED = 7;
+  // 取不到报价，判断不了。
+  PAIR_STATE_UNKNOWN = 8;
+}
+message PairLeg {
+  string instrument_id = 1;
+  // 带符号的持仓数量；停牌读不到时不给。
+  optional string position = 2;
+  optional string price = 3;
+  // 带符号的名义价值。
+  optional string notional = 4;
+}
+message Pair {
+  string pair_id = 1;
+  PairLeg long = 2;
+  PairLeg short = 3;
+  PairState state = 4;
+  int64 cooling_until = 5;
+  // 空腿名义 ÷ 多腿名义：目标值与实际值。
+  string target_ratio = 6;
+  optional string actual_ratio = 7;
+  // 收益从最早一笔还留着的成交算起，没有成交时 since 为 0，下面几项都不给。
+  int64 since = 8;
+  // 资金费净收入，收到为正。
+  optional string funding = 9;
+  // 价差盈亏：两条腿的涨跌合计，不含手续费与资金费。
+  optional string spread = 10;
+  // 手续费，正数为支出，只含结算币和这条腿自己的币（按成交价折算）。
+  optional string fee = 11;
+  // 资金费 + 价差 − 手续费；有一项算不出来时不给。
+  optional string net = 12;
+  // 其他币种的手续费（例如 BNB 抵扣），没有折算、不在 net 里。
+  repeated PnlAmount other_fees = 13;
+  // 算不全时的原因。
+  string note = 14;
+}
+message ListPairsReq { string logical_account_id = 1; }
+message ListPairsRsp {
+  common.RetInfo ret_info = 1;
+  repeated Pair pairs = 2;
+  string settlement_asset = 3;
 }
 
 message ListOperatorActionsReq {

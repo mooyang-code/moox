@@ -66,6 +66,8 @@ func init() {
 		rpcSpec{Path: []string{"trade", "pnl"}, Short: "收益拆解：手续费、已实现盈亏（成交表汇总）与资金费（交易所流水，时间范围最长 90 天，取不全时标明截断）", Service: tradeConsole, Method: "SummarizeAccountPnl",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "逻辑账户 ID（与 --account-id 二选一）"), strFlag("account-id", "trading_account_id", "交易账户 ID（与 --logical-account-id 二选一）"),
 				instantFlag("start-time", "start_time", "起点（RFC3339，默认 7 天前）", false), instantFlag("end-time", "end_time", "终点（RFC3339，默认现在）", false)}},
+		rpcSpec{Path: []string{"trade", "pairs"}, Short: "列出组合的配对：两条腿的持仓与比例、状态，和建仓以来的资金费、价差、手续费（含最近 7 天退出的）", Service: tradeConsole, Method: "ListPairs",
+			Flags: []rpcFlag{reqFlag("logical-account-id", "logical_account_id", "逻辑账户 ID")}},
 		rpcSpec{Path: []string{"trade", "blocked", "list"}, Short: "列出下架名单（全局，名单里的标的只减不增）", Service: tradeConsole, Method: "ListBlockedInstruments", NoSpace: true},
 		rpcSpec{Path: []string{"trade", "holders"}, Short: "列出策略持有某个标的的执行账户（跨空间，全局；零头和模拟盘有标记）", Service: tradeConsole, Method: "ListInstrumentHolders", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("exchange", "exchange", "交易所（binance 或 okx）"), reqFlag("market-type", "market_type", "市场（spot 或 swap）"),

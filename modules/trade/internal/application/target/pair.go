@@ -236,6 +236,16 @@ func (e *Executor) pairGuard() *pairGuard {
 	return &e.pairs
 }
 
+// coolingUntil 返回一对的冷却到期时刻；没在冷却时返回零值。
+func (g *pairGuard) coolingUntil(key pairKey, now time.Time) time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if until := g.cooldown[key]; now.Before(until) {
+		return until
+	}
+	return time.Time{}
+}
+
 // CoolingPairs 返回一个组合里正在冷却的配对 id（排序）。
 func (e *Executor) CoolingPairs(spaceID, logicalAccountID string) []string {
 	guard, now := e.pairGuard(), e.now()
@@ -609,6 +619,14 @@ func (e *Executor) legNotional(ctx context.Context, members []memberState, instr
 	if position.IsZero() {
 		return shared.Zero(), nil
 	}
+	price, err := e.legPrice(ctx, members, instrumentID)
+	if err != nil {
+		return shared.Zero(), err
+	}
+	return position.Abs().Mul(price), nil
+}
+
+func (e *Executor) legPrice(ctx context.Context, members []memberState, instrumentID string) (shared.Decimal, error) {
 	for _, member := range members {
 		instrument, ok := member.instruments[instrumentID]
 		if !ok {
@@ -618,7 +636,7 @@ func (e *Executor) legNotional(ctx context.Context, members []memberState, instr
 		if err != nil {
 			return shared.Zero(), err
 		}
-		return position.Abs().Mul(quote.Price), nil
+		return quote.Price, nil
 	}
 	return shared.Zero(), fmt.Errorf("%w: 标的 %s 没有可用的报价来源", ErrInvalidTarget, strings.TrimSpace(instrumentID))
 }

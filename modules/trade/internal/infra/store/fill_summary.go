@@ -93,10 +93,11 @@ func (s *Store) SummarizeFills(ctx context.Context, spaceID string, query FillSu
 	if err := rows.Err(); err != nil {
 		return FillSummary{}, err
 	}
-	return FillSummary{Fees: sortedAmounts(fees), RealizedPnL: sortedAmounts(pnls), FillCount: count}, nil
+	return FillSummary{Fees: SortedAmounts(fees), RealizedPnL: SortedAmounts(pnls), FillCount: count}, nil
 }
 
-func sortedAmounts(values map[string]shared.Decimal) []AssetAmount {
+// SortedAmounts 把按资产累计的金额转成按资产名排序的列表。
+func SortedAmounts(values map[string]shared.Decimal) []AssetAmount {
 	result := make([]AssetAmount, 0, len(values))
 	for asset, amount := range values {
 		result = append(result, AssetAmount{Asset: asset, Amount: amount})

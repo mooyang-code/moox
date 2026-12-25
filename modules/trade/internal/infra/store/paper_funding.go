@@ -211,7 +211,7 @@ func (s *Store) SummarizePaperFundingFees(ctx context.Context, spaceID, tradingA
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return sortedAmounts(totals), nil
+	return SortedAmounts(totals), nil
 }
 
 // addPaperBalance 把一笔变动加到模拟账户某个资产的余额上；资产还没有余额行时从零开始。

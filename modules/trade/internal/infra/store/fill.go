@@ -221,6 +221,25 @@ func (s *Store) ListFills(ctx context.Context, spaceID string, query FillQuery) 
 	return fillRecordsFromRows(rows), total, nil
 }
 
+// ListFillsOfInstruments 返回一个组合在给定标的上的全部成交明细，按时间升序；超过 limit 时只留最新的并返回 true。
+func (s *Store) ListFillsOfInstruments(ctx context.Context, spaceID, logicalAccountID string, instrumentIDs []string, limit int) ([]FillRecord, bool, error) {
+	if len(instrumentIDs) == 0 {
+		return nil, false, nil
+	}
+	var rows []fillRow
+	if err := s.db.WithContext(ctx).Table("t_order_fills").
+		Where("c_space_id = ? AND c_logical_account_id = ? AND c_instrument_id IN ?", spaceID, logicalAccountID, instrumentIDs).
+		Order("c_traded_at DESC, c_fill_id DESC").Limit(limit + 1).Find(&rows).Error; err != nil {
+		return nil, false, err
+	}
+	truncated := len(rows) > limit
+	if truncated {
+		rows = rows[:limit]
+	}
+	slices.Reverse(rows)
+	return fillRecordsFromRows(rows), truncated, nil
+}
+
 // ListFillsByLogicalAccounts 按组合列表、基础标的（可选）与时间窗批量读取最新 limit 笔成交明细
 // （触发上限时保留最新成交而非最旧成交，返回切片按成交时间升序排列便于主图叠加）。
 func (s *Store) ListFillsByLogicalAccounts(
