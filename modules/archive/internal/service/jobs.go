@@ -253,8 +253,16 @@ func (s *Service) ensureDatasetTask(ctx context.Context, ds Dataset, now time.Ti
 		Dataset: ds,
 		Now:     now,
 	})
+	var taken *store.DirNameTakenError
+	if errors.As(err, &taken) {
+		// 同一市场同一周期可以有多个数据集，建议目录名会相同：后来的加上数据集 ID，不用人工处理。
+		created, err = s.createTaskForDataset(ctx, createTaskInput{
+			Dataset: ds,
+			DirName: uniqueDirName(taken.DirName, ds.DatasetID),
+			Now:     now,
+		})
+	}
 	if err != nil {
-		var taken *store.DirNameTakenError
 		switch {
 		case errors.As(err, &taken):
 			log.WarnContextf(ctx, "归档维护：自动补齐 %s 失败: %v", key, err)
