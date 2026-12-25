@@ -115,6 +115,10 @@ type tagSnapshotFixture struct {
 	applied map[string][]*storagepb.TagSnapshotItem
 }
 
+func (*tagSnapshotFixture) UpdateSubjectAttributes(context.Context, string, []*storagepb.SubjectAttributes) (int, int, error) {
+	return 0, 0, nil
+}
+
 func (f *tagSnapshotFixture) ListTags(context.Context) ([]*storagepb.Tag, error) { return f.tags, nil }
 
 // ListTagMembers 只在快照带交易所原始交易状态时用到，这里的快照都不带。

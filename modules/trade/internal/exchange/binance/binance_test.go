@@ -569,7 +569,9 @@ func TestLoadInstrumentsKeepsDeliveringPerpetual(t *testing.T) {
 		case "/fapi/v1/exchangeInfo":
 			_, _ = io.WriteString(w, `{"symbols":[`+
 				`{"symbol":"BTCUSDT","contractType":"PERPETUAL","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT","marginAsset":"USDT",`+filters+`},`+
-				`{"symbol":"OLDUSDT","contractType":"PERPETUAL_DELIVERING","status":"TRADING","baseAsset":"OLD","quoteAsset":"USDT","marginAsset":"USDT",`+filters+`}]}`)
+				`{"symbol":"OLDUSDT","contractType":"PERPETUAL_DELIVERING","status":"TRADING","baseAsset":"OLD","quoteAsset":"USDT","marginAsset":"USDT",`+filters+`},`+
+				`{"symbol":"ANUUUSDT","contractType":"TRADIFI_PERPETUAL","status":"TRADING","baseAsset":"ANUU","quoteAsset":"USDT","marginAsset":"USDT",`+filters+`},`+
+				`{"symbol":"BTCUSDT_270326","contractType":"CURRENT_QUARTER","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT","marginAsset":"USDT",`+filters+`}]}`)
 		case "/fapi/v1/positionSide/dual":
 			_, _ = io.WriteString(w, `{"dualSidePosition":false}`)
 		case "/fapi/v3/positionRisk":
@@ -582,8 +584,8 @@ func TestLoadInstrumentsKeepsDeliveringPerpetual(t *testing.T) {
 
 	adapter := testAdapter(exchange.MarketTypeSwap, server.URL)
 	instruments, err := adapter.LoadInstruments(context.Background())
-	if err != nil || len(instruments) != 2 {
-		t.Fatalf("instruments = %+v, err = %v", instruments, err)
+	if err != nil || len(instruments) != 3 || instruments[2].ExchangeSymbol != "ANUUUSDT" {
+		t.Fatalf("普通永续、下架中的永续、股票类永续都要收，季度合约不收：%+v, err = %v", instruments, err)
 	}
 	positions, err := adapter.ListPositionSnapshots(context.Background())
 	if err != nil || len(positions) != 1 || positions[0].ExchangeSymbol != "OLDUSDT" {

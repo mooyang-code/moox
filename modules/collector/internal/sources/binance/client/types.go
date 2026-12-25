@@ -41,12 +41,32 @@ type SymbolInfo struct {
 	MaxQty     string
 	TickSize   string
 	LotSize    string
-	// Pair 是永续合约的标的交易对（连续合约 K 线按它订阅），现货为空。
+	// Pair 是永续合约的标的交易对（推送按它订阅），现货为空。
 	Pair string
+	// ContractType 是合约类型原值（PERPETUAL、TRADIFI_PERPETUAL……），现货为空。
+	ContractType string
 	// TradingStatus 是交易所给的原始交易状态（TRADING、BREAK、HALT、DELIVERING……）；
 	// 币安现货盘前交易对原始 status 为 TRADING 但 permissionSets 含 PRE_MARKET，转换时改记为 PRE_MARKET。
 	// 不在 SymbolInfo 上保留原始 PermissionSets：线上现货每条含两百余个 TRD_GRP_* 字符串，保留会显著放大 SCF 内存。
 	TradingStatus string
+}
+
+// 币安 U 本位合约里属于永续的合约类型：普通永续、股票类永续（股票、ETF、商品等传统资产），以及各自下架流程中的写法。
+const (
+	contractPerpetual       = "PERPETUAL"
+	contractTradFiPerpetual = "TRADIFI_PERPETUAL"
+	contractDelivering      = "_DELIVERING"
+)
+
+// IsPerpetual 报告合约类型是不是永续（含股票类永续与下架流程中的 *_DELIVERING）；季度合约不是。
+func IsPerpetual(contractType string) bool {
+	base := strings.TrimSuffix(contractType, contractDelivering)
+	return base == contractPerpetual || base == contractTradFiPerpetual
+}
+
+// IsTradFiPerpetual 报告合约类型是不是股票类永续。
+func IsTradFiPerpetual(contractType string) bool {
+	return strings.TrimSuffix(contractType, contractDelivering) == contractTradFiPerpetual
 }
 
 const (
@@ -372,5 +392,6 @@ func (s *SymbolInfoRaw) ToSymbolInfo() *SymbolInfo {
 		TickSize:      tickSize,
 		LotSize:       lotSize,
 		Pair:          strings.ToUpper(strings.TrimSpace(s.Pair)),
+		ContractType:  strings.ToUpper(strings.TrimSpace(s.ContractType)),
 	}
 }

@@ -412,11 +412,13 @@ type Instrument struct {
 	Status         string
 	BaseAsset      string
 	QuoteAsset     string
-	// Pair 是可选的交易所交易对（币安永续合约的 pair，连续合约 K 线按它订阅）；为空表示与 ProviderSymbol 相同。
+	// Pair 是可选的交易所交易对（币安永续合约的 pair，推送按它订阅；股票类永续带 _TRADIFI 后缀）；为空表示与 ProviderSymbol 相同。
 	Pair string
 	// TradingStatus 是交易所给的交易状态：正常交易统一写 InstrumentTrading，其余保留交易所原值（币安 BREAK、HALT……）。
 	// 为空表示来源不带这个字段（股票），标签同步的“只保留可交易与现有成员”过滤对它不适用。
 	TradingStatus string
+	// TradFi 为真表示股票类永续（币安 TRADIFI_PERPETUAL，标的是股票、ETF、商品等）。自动标签默认不收它们，见标签属性 sync.contract_type。
+	TradFi bool
 }
 
 // InstrumentTrading 是标的快照里“正常交易”的统一状态值（Instrument.TradingStatus）：币安的原始值就是它，

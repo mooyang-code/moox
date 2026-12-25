@@ -115,6 +115,19 @@ func TestFundingRatesWithSymbolIsHalfOpenAndKeepsLateMillisecond(t *testing.T) {
 	require.Equal(t, "BTCUSDT", server.requests[0].symbol)
 }
 
+// 股票类永续除息日的分红调整（rateType=Special）不计入资金费率，常规结算照收。
+func TestFundingRatesSkipDividendAdjustment(t *testing.T) {
+	special := record("EWYUSDT", fundingBase.Add(time.Second), "-0.11567")
+	special.RateType = "Special"
+	regular := record("EWYUSDT", fundingBase, "0.0001")
+	regular.RateType = "Regular"
+	adapter := newFundingTestAdapter(t, &fundingServer{records: []binanceapi.FundingRateRecord{regular, special}})
+	rates, err := adapter.fundingRates(context.Background(), fastLimiter(), "EWYUSDT", fundingBase, fundingBase.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, rates, 1)
+	require.Equal(t, 0.0001, rates[0].Rate)
+}
+
 // 1 小时结算的合约，1000 小时正好 1000 条：满页后还要再翻一页确认。
 func TestFundingRatesWithSymbolPagesPastExactlyFullPage(t *testing.T) {
 	server := &fundingServer{}

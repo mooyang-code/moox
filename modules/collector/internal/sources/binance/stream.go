@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	binanceapi "github.com/mooyang-code/moox/modules/collector/internal/sources/binance/client"
 	"github.com/mooyang-code/moox/modules/collector/internal/stream"
 )
 
@@ -108,6 +109,17 @@ func (s *streamSource) Limits() stream.Limits {
 	}
 }
 
+// tradFiPairSuffix 加在股票类永续的推送交易对后面（ANUUUSDT_TRADIFI），用来和普通永续区分订阅名。
+const tradFiPairSuffix = "_TRADIFI"
+
+// streamPair 返回一个永续合约在推送侧的交易对：标的同步写进标的属性 pair，订阅与收到的事件都按它匹配。
+func streamPair(pair, contractType string) string {
+	if pair != "" && binanceapi.IsTradFiPerpetual(strings.ToUpper(contractType)) {
+		return pair + tradFiPairSuffix
+	}
+	return pair
+}
+
 func (s *streamSource) Stream(symbol string, frequency marketdata.Frequency) (string, bool) {
 	interval, ok := binanceIntervals[frequency]
 	symbol = strings.ToLower(strings.TrimSpace(symbol))
@@ -115,7 +127,13 @@ func (s *streamSource) Stream(symbol string, frequency marketdata.Frequency) (st
 		return "", false
 	}
 	if s.swap {
-		return symbol + "_perpetual@continuousKline_" + interval, true
+		// 连续合约流的名称带合约类型：股票类永续用 _perpetual 收不到任何推送。不改用按代码的 kline 流：
+		// 它的收盘推送更慢（2026-12-25 实测 60 根：中位 278 毫秒、最大 3 秒，连续合约流都在 104 毫秒以内）。
+		contract := "_perpetual"
+		if base, ok := strings.CutSuffix(symbol, strings.ToLower(tradFiPairSuffix)); ok {
+			symbol, contract = base, "_tradifi_perpetual"
+		}
+		return symbol + contract + "@continuousKline_" + interval, true
 	}
 	return symbol + "@kline_" + interval, true
 }
@@ -216,7 +234,11 @@ func (s *streamSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event,
 	eventAt := time.UnixMilli(payload.EventTime).UTC()
 	switch payload.EventType {
 	case "contractInfo":
-		symbol := strings.ToUpper(firstNonEmpty(payload.Pair, payload.Symbol))
+		// 这个流推送全站合约：季度合约到期不是永续下架，而且它的 pair 与永续同名，所以只看永续。
+		if !binanceapi.IsPerpetual(strings.ToUpper(strings.TrimSpace(payload.Contract))) {
+			return nil, nil
+		}
+		symbol := streamPair(strings.ToUpper(firstNonEmpty(payload.Pair, payload.Symbol)), payload.Contract)
 		return []stream.Event{{Kind: stream.EventStatus, Symbol: symbol, EventAt: eventAt, Trading: strings.EqualFold(payload.Status, "TRADING")}}, nil
 	case "kline", "continuous_kline":
 	default:
@@ -227,7 +249,7 @@ func (s *streamSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event,
 	}
 	symbol := payload.Symbol
 	if s.swap {
-		symbol = payload.Pair
+		symbol = streamPair(payload.Pair, payload.Contract)
 	}
 	symbol = strings.ToUpper(strings.TrimSpace(firstNonEmpty(symbol, payload.Kline.Symbol)))
 	kline, err := s.normalize(payload.Kline, receivedAt)

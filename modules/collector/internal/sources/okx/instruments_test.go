@@ -277,6 +277,10 @@ type memoryTagStore struct {
 	applied map[string][]string
 }
 
+func (*memoryTagStore) UpdateSubjectAttributes(context.Context, string, []*pb.SubjectAttributes) (int, int, error) {
+	return 0, 0, nil
+}
+
 func (s *memoryTagStore) ListTags(context.Context) ([]*pb.Tag, error) { return s.tags, nil }
 
 func (s *memoryTagStore) ApplyTagSnapshot(_ context.Context, _, tagID string, items []*pb.TagSnapshotItem) error {

@@ -334,8 +334,9 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 	var lastErr error
 	for _, item := range payload.Symbols {
 		if a.config.Market() == exchange.MarketTypeSwap {
-			// 进入下架流程的永续合约类型变成 PERPETUAL_DELIVERING，仍可交易，持仓还要靠它平掉。
-			perpetual := item.ContractType == "PERPETUAL" || item.ContractType == "PERPETUAL_DELIVERING"
+			// 普通永续与股票类永续（TRADIFI_PERPETUAL）都收。进入下架流程的带 _DELIVERING 后缀，仍可交易，持仓还要靠它平掉。
+			kind := strings.TrimSuffix(item.ContractType, "_DELIVERING")
+			perpetual := kind == "PERPETUAL" || kind == "TRADIFI_PERPETUAL"
 			if !perpetual || item.MarginAsset != "USDT" {
 				continue
 			}

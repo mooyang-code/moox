@@ -23,6 +23,8 @@ import (
 type TagStore interface {
 	ListTags(context.Context) ([]*pb.Tag, error)
 	ApplyTagSnapshot(context.Context, string, string, []*pb.TagSnapshotItem) error
+	// UpdateSubjectAttributes 合并更新已有标的的属性，值没变的不写。
+	UpdateSubjectAttributes(ctx context.Context, spaceID string, items []*pb.SubjectAttributes) (int, int, error)
 	// ListTagMembers 读标签成员（含交易状态）；只在快照带交易所原始状态（币安）时用到。
 	ListTagMembers(ctx context.Context, spaceID, tagID, status string) ([]*pb.TagMember, error)
 }
@@ -312,6 +314,9 @@ func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (i
 		instruments, err = applyBoardFilter(tag, boardFilter, instruments)
 	}
 	if err == nil {
+		instruments, err = applyContractType(tag, instruments)
+	}
+	if err == nil {
 		instruments, err = r.applyExclusions(ctx, tag, instruments, timeout)
 	}
 	if err == nil {
@@ -324,6 +329,14 @@ func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (i
 		log.InfoContextf(ctx, "tag %s/%s applying snapshot subjects=%d", tag.GetSpaceId(), tag.GetTagId(), len(items))
 		err = r.Store.ApplyTagSnapshot(ctx, tag.GetSpaceId(), tag.GetTagId(), items)
 		subjects = len(items)
+	}
+	if err == nil && tagattr.ContractType(tag) == tagattr.ContractTradFi {
+		// 快照只给新标的写属性。股票类永续的推送要按属性 pair 订阅，标的早已存在（如同名旧币）时也要写上，否则收不到推送。
+		attributes := make([]*pb.SubjectAttributes, 0, len(items))
+		for _, item := range items {
+			attributes = append(attributes, &pb.SubjectAttributes{SubjectId: item.GetSubjectId(), Attributes: item.GetAttributes()})
+		}
+		_, _, err = r.Store.UpdateSubjectAttributes(ctx, tag.GetSpaceId(), attributes)
 	}
 	if err != nil {
 		log.WarnContextf(ctx, "tag %s/%s run failed: %v", tag.GetSpaceId(), tag.GetTagId(), err)
@@ -374,6 +387,25 @@ func applyBoardFilter(tag *pb.Tag, allowed map[string]bool, instruments []market
 	}
 	if len(instruments) > 0 && len(kept) == 0 {
 		return nil, fmt.Errorf("tag %s/%s sync.boards %q matched 0 of %d instruments", tag.GetSpaceId(), tag.GetTagId(), tag.GetAttributes()[tagattr.KeySyncBoards], len(instruments))
+	}
+	return kept, nil
+}
+
+// applyContractType 按 sync.contract_type 只留普通永续或只留股票类永续；不写时按普通永续处理。没有股票类合约的来源原样返回。
+// 取值不认识、或把非空快照过滤为空时按同步失败处理，成员不变。
+func applyContractType(tag *pb.Tag, instruments []marketdata.Instrument) ([]marketdata.Instrument, error) {
+	want := tagattr.ContractType(tag)
+	if want != tagattr.ContractPerpetual && want != tagattr.ContractTradFi {
+		return nil, fmt.Errorf("标签 %s/%s 的 %s=%q 不支持，只能写 %s 或 %s", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncContractType, want, tagattr.ContractPerpetual, tagattr.ContractTradFi)
+	}
+	kept := make([]marketdata.Instrument, 0, len(instruments))
+	for _, item := range instruments {
+		if item.TradFi == (want == tagattr.ContractTradFi) {
+			kept = append(kept, item)
+		}
+	}
+	if len(instruments) > 0 && len(kept) == 0 {
+		return nil, fmt.Errorf("标签 %s/%s 的 %s=%s 在 %d 个标的里一个都没有匹配到", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncContractType, want, len(instruments))
 	}
 	return kept, nil
 }

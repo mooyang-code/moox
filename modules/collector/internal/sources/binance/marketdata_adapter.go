@@ -279,7 +279,8 @@ func (a *MarketDataAdapter) FetchInstrumentSnapshot(ctx context.Context, req mar
 			switch {
 			case incoming && !existing:
 				instruments[at].ProviderSymbol, instruments[at].Status, instruments[at].TradingStatus = externalSymbol(symbol), symbol.Status, symbol.TradingStatus
-				instruments[at].BaseAsset, instruments[at].QuoteAsset, instruments[at].Pair = symbol.BaseAsset, symbol.QuoteAsset, symbol.Pair
+				instruments[at].BaseAsset, instruments[at].QuoteAsset, instruments[at].Pair = symbol.BaseAsset, symbol.QuoteAsset, streamPair(symbol.Pair, symbol.ContractType)
+				instruments[at].TradFi = binanceapi.IsTradFiPerpetual(symbol.ContractType)
 				delete(duplicated, subjectID)
 			case existing && !incoming:
 			default:
@@ -296,8 +297,9 @@ func (a *MarketDataAdapter) FetchInstrumentSnapshot(ctx context.Context, req mar
 			Status:         symbol.Status,
 			BaseAsset:      symbol.BaseAsset,
 			QuoteAsset:     symbol.QuoteAsset,
-			Pair:           symbol.Pair,
+			Pair:           streamPair(symbol.Pair, symbol.ContractType),
 			TradingStatus:  symbol.TradingStatus,
+			TradFi:         binanceapi.IsTradFiPerpetual(symbol.ContractType),
 		})
 	}
 	if len(duplicated) > 0 {
