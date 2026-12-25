@@ -386,7 +386,7 @@ func applyBoardFilter(tag *pb.Tag, allowed map[string]bool, instruments []market
 func applyContractType(tag *pb.Tag, instruments []marketdata.Instrument) ([]marketdata.Instrument, error) {
 	want := tagattr.ContractType(tag)
 	if want != tagattr.ContractPerpetual && want != tagattr.ContractTradFi {
-		return nil, fmt.Errorf("tag %s/%s %s %q is not supported, use %s or %s", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncContractType, want, tagattr.ContractPerpetual, tagattr.ContractTradFi)
+		return nil, fmt.Errorf("标签 %s/%s 的 %s=%q 不支持，只能写 %s 或 %s", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncContractType, want, tagattr.ContractPerpetual, tagattr.ContractTradFi)
 	}
 	kept := make([]marketdata.Instrument, 0, len(instruments))
 	for _, item := range instruments {
@@ -395,7 +395,7 @@ func applyContractType(tag *pb.Tag, instruments []marketdata.Instrument) ([]mark
 		}
 	}
 	if len(instruments) > 0 && len(kept) == 0 {
-		return nil, fmt.Errorf("tag %s/%s %s=%s matched 0 of %d instruments", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncContractType, want, len(instruments))
+		return nil, fmt.Errorf("标签 %s/%s 的 %s=%s 在 %d 个标的里一个都没有匹配到", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncContractType, want, len(instruments))
 	}
 	return kept, nil
 }

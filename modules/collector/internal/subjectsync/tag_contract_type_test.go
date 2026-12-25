@@ -25,7 +25,7 @@ func TestApplyContractType(t *testing.T) {
 		require.Equal(t, want, got[0].SubjectID)
 	}
 	_, err := run("stock", items)
-	require.ErrorContains(t, err, "not supported")
+	require.ErrorContains(t, err, "不支持")
 	_, err = run("tradfi", items[:1])
-	require.ErrorContains(t, err, "matched 0")
+	require.ErrorContains(t, err, "一个都没有匹配到")
 }

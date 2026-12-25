@@ -128,6 +128,13 @@ type FundingRateRecord struct {
 	Symbol      string `json:"symbol"`
 	FundingRate string `json:"fundingRate"`
 	FundingTime int64  `json:"fundingTime"`
+	// RateType 是 Regular（常规结算）或 Special（股票类永续除息日的分红调整）。
+	RateType string `json:"rateType"`
+}
+
+// IsSpecial 报告这条是不是分红调整：费率约等于负的股息率，抵消除息跌价，不是持续的资金费率。
+func (r FundingRateRecord) IsSpecial() bool {
+	return strings.EqualFold(strings.TrimSpace(r.RateType), "Special")
 }
 
 // FundingPacer 在每次资金费请求前等待配额，并在请求结束后拿到结果（用于 429/418 退避）。

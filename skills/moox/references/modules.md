@@ -82,6 +82,7 @@
   `probe-egress`（取各采集函数此刻的公网出口 IP）、`inspect|attach-vpc|invoke`（直调腾讯云 SCF 检查网络配置、绑定 VPC 子网或直接调用函数）。
 - 代码包：`collector package list|delete`；可用地域是编在二进制里的静态表（`packages/tencentenv`），没有命令也没有接口。云配置全系统只有 `moox.toml` 的 `[scf_plan.cloud_account]` 那一份（账号 ID、密钥 ID、COS 地域与桶），改完重新部署 Collector 生效，没有接口也没有页面能改；换账号或换 COS 桶、地域后要手工 `collector function upload` 上传一次代码包。
   换过云账号之后，旧账号下建的函数 Collector 管不到，`collector function delete` 也删不到，可先用 `collector function inspect --region <地域> --namespace moox-<空间>-plan --function <函数名>` 核对或到腾讯云控制台手工删。完整采集运维见 [`collector.md`](collector.md)。
+- **币安股票类永续**（股票、ETF、商品的 U 本位永续，如 ANUU-USDT）：自动标签 `binance_tradfi_swap`（`sync.contract_type=tradfi`）只登记标的，别直接绑任务。要采哪几个就建手工标签，属性必须有 `market_type=swap`、`sync.source=binance`，用 `metadata tag members --add` 加标的，再绑任务。其他币安永续标签不写 `sync.contract_type` 时不含它们。
 - **OKX 行情**（crypto，内置数据源，但没有默认标签与任务）：先建自动标签，再按标签建任务。标签属性 `market_type` 写 `spot` 或 `swap`、`sync.source=okx`、`sync.exclude_categories=non_crypto,stablecoin`（去掉股票、商品合约与稳定币），例如
 
 ```bash

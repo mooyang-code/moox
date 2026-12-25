@@ -98,7 +98,7 @@ tags:
 - space_id: crypto
   tag_id: binance_swap
   tag_name: 币安永续
-  description: 币安 U 本位永续全部标的（不含稳定币）
+  description: 币安 U 本位永续全部标的（不含稳定币与股票类永续）
   mode: auto
   builtin: true
   attributes:
@@ -112,7 +112,7 @@ tags:
 - space_id: crypto
   tag_id: binance_tradfi_swap
   tag_name: 币安股票类永续
-  description: 币安以股票、ETF、商品等为标的的 U 本位永续
+  description: 币安以股票、ETF、商品等为标的的 U 本位永续；只登记标的，采集请另建手工标签
   mode: auto
   builtin: false
   attributes:

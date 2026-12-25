@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	binanceapi "github.com/mooyang-code/moox/modules/collector/internal/sources/binance/client"
 	"github.com/mooyang-code/moox/modules/collector/internal/stream"
 )
 
@@ -214,20 +215,20 @@ func (s *streamSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event,
 	eventAt := time.UnixMilli(payload.EventTime).UTC()
 	switch payload.EventType {
 	case "contractInfo":
-		symbol := strings.ToUpper(firstNonEmpty(payload.Pair, payload.Symbol))
+		// 这个流推送全站合约：季度合约到期不是永续下架，而且它的 pair 与永续同名，所以只看永续、按合约代码认。
+		if payload.Contract != "" && !binanceapi.IsPerpetual(payload.Contract) {
+			return nil, nil
+		}
+		symbol := strings.ToUpper(strings.TrimSpace(payload.Symbol))
 		return []stream.Event{{Kind: stream.EventStatus, Symbol: symbol, EventAt: eventAt, Trading: strings.EqualFold(payload.Status, "TRADING")}}, nil
-	case "kline", "continuous_kline":
+	case "kline":
 	default:
 		return nil, nil
 	}
 	if payload.Kline == nil {
 		return nil, fmt.Errorf("binance %s message has no kline", payload.EventType)
 	}
-	symbol := payload.Symbol
-	if s.swap {
-		symbol = payload.Pair
-	}
-	symbol = strings.ToUpper(strings.TrimSpace(firstNonEmpty(symbol, payload.Kline.Symbol)))
+	symbol := strings.ToUpper(strings.TrimSpace(firstNonEmpty(payload.Symbol, payload.Kline.Symbol)))
 	kline, err := s.normalize(payload.Kline, receivedAt)
 	if err != nil {
 		return nil, fmt.Errorf("binance %s %s: %w", payload.EventType, symbol, err)

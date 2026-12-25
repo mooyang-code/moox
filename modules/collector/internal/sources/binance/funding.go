@@ -201,6 +201,9 @@ func (a *MarketDataAdapter) fundingRates(ctx context.Context, limiter *fundingLi
 	rates := make([]marketdata.FundingRate, 0, len(records))
 	skipped := 0
 	for _, record := range records {
+		if record.IsSpecial() {
+			continue // 分红调整不计入 funding_rate，否则一次就会让平均费率失真好几天
+		}
 		rate, parseErr := fundingRateFromRecord(record)
 		if parseErr == nil {
 			rates = append(rates, rate)

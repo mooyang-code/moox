@@ -113,7 +113,7 @@ func incomeLedgerType(value string) exchange.LedgerType {
 	switch value {
 	case "REALIZED_PNL":
 		return exchange.LedgerRealizedPnL
-	case "FUNDING_FEE":
+	case "FUNDING_FEE", "SPECIAL_FUNDING_FEE": // 后者是股票类永续除息日的分红调整
 		return exchange.LedgerFundingFee
 	case "COMMISSION":
 		return exchange.LedgerFee
