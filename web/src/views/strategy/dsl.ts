@@ -296,8 +296,16 @@ export function parseDSL(source: string): DSLParseResult {
           return preview;
         })
       : [];
+  const pairLists = Array.isArray(value.rules)
+    ? value.rules.filter((rule: any) => rule?.type === "pair" && Array.isArray(rule.pairs))
+    : [];
+  const pairCount = pairLists.reduce((sum: number, rule: any) => sum + rule.pairs.length, 0);
   const universe = [
-    value.universe && typeof value.universe === "object" ? describeUniverse(value.universe) : "全部标的",
+    pairCount > 0
+      ? `配对列表（${pairCount} 对）`
+      : value.universe && typeof value.universe === "object"
+        ? describeUniverse(value.universe)
+        : "全部标的",
     ...describeRuleUniverses(value.rules)
   ].join("；");
   return {
@@ -308,7 +316,12 @@ export function parseDSL(source: string): DSLParseResult {
       universe,
       leverage: value.portfolio?.leverage === undefined ? "1" : String(value.portfolio.leverage),
       // 策略池不写 market：池涉及的市场是各成员所需市场的并集，选币和下单按成员自己的 market
-      market: hasPool ? "成员市场的并集（各成员按自己的 market）" : describeMarket(value.market),
+      market: hasPool
+        ? "成员市场的并集（各成员按自己的 market）"
+        : describeMarket(
+            value.market,
+            rules.some(rule => rule.type === "pair")
+          ),
       ...(pool ? { pool } : {}),
       ...(value.factor_params !== undefined ? { tuned: true } : {})
     },
@@ -330,9 +343,10 @@ export function extractDiagnosticLine(diagnostics: readonly string[]): number {
 const marketSelectText: Record<string, string> = { spot: "现货", swap: "永续", both: "现货与永续" };
 
 /** market 的说明：没写时按计算任务的市场；写了就给出选币范围与同一个币两边都有时的下单市场。 */
-function describeMarket(market: unknown): string {
+function describeMarket(market: unknown, pairs: boolean): string {
   if (!market || typeof market !== "object" || Array.isArray(market)) return "按计算任务的市场";
   const { select, prefer } = market as Record<string, unknown>;
+  if (pairs) return select === "both" ? "多腿现货、空腿永续" : "两条腿都在永续";
   const text = (value: unknown) => marketSelectText[String(value)] ?? String(value);
   const parts = [`选币范围 ${select === undefined ? "?" : text(select)}`];
   if (prefer !== undefined && prefer !== select) parts.push(`优先在${text(prefer)}下单`);

@@ -47,6 +47,22 @@ func rowEnv(expression *dsl.Expression, id string, row Row, score float64, vars 
 	return env
 }
 
+// rowHas 报告一行里有没有表达式直接引用的全部列（截面函数的参数由 evaluateNumeric 逐层检查）。已持有的标的不按 score、entry 的列
+// 判缺数，但这些列缺值时不能照样求值：来源名.列名 这类写法读不存在的列会得到 0，而不是报错。
+func rowHas(expression *dsl.Expression, row Row) bool {
+	for _, column := range expression.Columns {
+		if _, ok := row.Values[column]; !ok {
+			return false
+		}
+	}
+	for _, column := range expression.PreviousColumns {
+		if _, ok := row.Previous[column]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // runBool 对一行执行布尔表达式。
 func runBool(expression *dsl.Expression, id string, row Row, score float64) (bool, error) {
 	value, err := expression.Run(rowEnv(expression, id, row, score, nil))
@@ -100,6 +116,10 @@ func evaluateNumeric(expression *dsl.Expression, ids []string, rows map[string]R
 		}
 	}
 	for _, id := range sample {
+		if !rowHas(expression, rows[id]) {
+			result.failed[id] = scoreRuntimeReason
+			continue
+		}
 		value, err := expression.Run(rowEnv(expression, id, rows[id], 0, vars[id]))
 		if err != nil {
 			result.failed[id] = scoreRuntimeReason

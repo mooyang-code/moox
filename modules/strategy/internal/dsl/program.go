@@ -87,7 +87,12 @@ func (r *CompiledRule) Columns() []string {
 	for _, column := range r.Rule.DirectColumns() {
 		set[column] = struct{}{}
 	}
-	return r.ExpandLets(set)
+	columns := r.ExpandLets(set)
+	if len(columns) == 0 && r.Rule.IsPair() {
+		// 只写常数分数的配对也要看两条腿有没有行、是否停牌：没有列就没有地方记原因，缺一根就会被平仓。
+		return []string{SourceColumn(LegLong, PairProbeColumn), SourceColumn(LegShort, PairProbeColumn)}
+	}
+	return columns
 }
 
 // PreviousColumns 返回该规则通过 bars[-1] 引用的上一根列。

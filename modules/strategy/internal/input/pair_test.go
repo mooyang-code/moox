@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/stretchr/testify/require"
 )
@@ -108,4 +109,34 @@ func TestLoadBarPairKeepsHeldPairs(t *testing.T) {
 	require.Equal(t, first.State.Targets, suspended.State.Targets)
 	require.Empty(t, suspended.State.Rules["carry"].MissingStreak)
 	require.Len(t, evaluate(Bar{EventUniverse: all}, engine.State{}).Targets, 2, "停牌的一对不新开")
+}
+
+// 三对里有一对的因子持续失败：占比超过 max_missing 也不冻住其余配对，该出场的照常出场。
+func TestLoadBarPairOneFailureDoesNotFreezeOthers(t *testing.T) {
+	client := newPairClient()
+	client.subjects["dataset_factor_1h"] = append(client.subjects["dataset_factor_1h"], subject("DOGE-USDT", true))
+	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h", "ftask_swap1h"}, parseStrategy(t, spotSwapDSL))
+	require.NoError(t, err)
+	eth := 0.001
+	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+		values := map[string]map[string]float64{}
+		for id, funding := range map[string]float64{"BTC-USDT": 0.001, "ETH-USDT": eth, "DOGE-USDT": 0.001} {
+			values[id] = map[string]float64{"close": 1, "ma_20": 1, "funding_avg": funding}
+		}
+		return rowsAt(barStart, values), 1, nil
+	}
+	evaluate := func(state engine.State, ready map[string]readiness.Result) engine.Decision {
+		loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: barStart, Held: state.HeldMarkets(), Readiness: ready})
+		require.NoError(t, err)
+		decision, err := engine.Evaluate(program, loaded.Frame, state)
+		require.NoError(t, err)
+		return decision
+	}
+	first := evaluate(engine.State{}, nil)
+	require.Len(t, first.Targets, 6)
+	eth = -0.001
+	next := evaluate(first.State, map[string]readiness.Result{"swap": {FailedByFactor: map[string][]string{"funding_avg": {"DOGE-USDT"}}}})
+	require.Len(t, next.Targets, 4)
+	require.NotContains(t, next.State.Targets, "ETH-USDT|spot")
+	require.Equal(t, 1, next.State.Rules["carry"].MissingStreak["DOGE-USDT"])
 }

@@ -70,6 +70,9 @@ func evaluatePairs(program *dsl.Program, frame Frame, previous State) Decision {
 		synthetic.Universe = nil // 整个基础集合没有数据：整期跳过，不能当成全部下架去平仓
 	}
 	sort.Strings(synthetic.Universe)
+	if len(frame.Universe) > 0 && len(synthetic.Universe) == 0 {
+		return skipped(Decision{Summary: Summary{Universe: len(frame.Universe), Rules: map[string]RuleSummary{}}}, previous, SkipNoData, "没有两条腿都在架的配对")
+	}
 	held := indexHeld(before)
 	decision := evaluateFrame(program, dsl.SingleMarket(dsl.MarketSwap), synthetic, nil, before, held, held)
 	sortItems(program, decision.Items)

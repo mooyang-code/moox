@@ -226,10 +226,10 @@ rules:
 portfolio: {leverage: 1.5}
 ```
 
-- `pairs: spot_swap`：选币范围里两个市场都在架的标的各配成一对“现货多、永续空”，比例 1，配对 id 就是标的 ID。要求 `select: both`，必须写 `select`，而且是策略里唯一的规则；可以写只含标签与黑白名单的规则级 `universe`。写了配对列表时不能写 `universe`，省略 `select` 表示全部可持有。
-- 两条腿的列写成 `long.列名`、`short.列名`，各自只需要在自己市场的因子任务里有。`let` 是中间量（数值，按书写顺序求值，后面的能引用前面的，最多 32 个，不能用 `rank`、`zscore`）。裸名字只能是 `ratio`、`let` 的名字、`instrument_id`（值是配对 id），以及 `select.where` 里的 `score`。
+- `pairs: spot_swap`：选币范围里两个市场都在架的标的各配成一对“现货多、永续空”，比例 1，配对 id 就是标的 ID。要求 `select: both`，必须写 `select`，而且是策略里唯一的规则；可以写只含标签与黑白名单的规则级 `universe`。写了配对列表时不能写规则级 `universe`，策略级也只能写 `min_age_bars`；省略 `select` 表示全部可持有。
+- 两条腿的列写成 `long.列名`、`short.列名`，各自只需要在自己市场的因子任务里有。`let` 是中间量（数值，按书写顺序求值，后面的能引用前面的，最多 32 个，不能用 `rank`、`zscore`）。裸名字只能是 `ratio`、`let` 的名字、`instrument_id`（值是配对 id），以及 `select.where`、`filter_after` 里的 `score`；`let` 写了就必须用到。
 - `filter`、`score`、`select`、`hold`、`scale`、`weight` 的含义与 rank 规则相同，只是对象变成一对；`rank(carry)` 在各对之间排名。固定不参与整期守门；`on_missing` 默认 `{keep_bars: 24}`。
-- 不支持：与 rank 规则混写、进策略池、`sources`、`factor_params`、`params()`、`bars[-1]`、`select.group`、规则级 `side` / `market` / `pool` / `holding` / `stop`、`portfolio.max_weight` / `limits`、`universe.max_age_bars` / `age_markets: all`。
+- 不支持：与 rank 规则混写、进策略池、`sources`、`factor_params`、`params()`、`bars[-1]`、`select.group`、规则级 `side` / `market` / `pool` / `holding` / `stop`、`portfolio.max_weight` / `limits` / `min_universe`、`universe.max_age_bars` / `age_markets: all`。
 - 同一个标的在同一个市场只能属于一对。`select: both` 时现货腿合计不能超过 1（各规则 `weight.total ÷ (1 + 最小 ratio)` 相加）。
 - 挂组合账户时，组合只能有一个启用的成员；实盘的现货对永续只支持币安统一账户。启用和确认实盘时都会检查。
 

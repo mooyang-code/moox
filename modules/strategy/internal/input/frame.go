@@ -315,6 +315,9 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 	if err != nil {
 		return barRead{}, err
 	}
+	if program.Strategy.HasPairs() {
+		sets.Notes = nil // 配对策略是有意不用事件名单，不是事件没带
+	}
 	instruments := sets.Instruments()
 	columnsOf := func(market string) []string {
 		columns := append(append([]string(nil), program.ColumnsFor(market)...), program.PreviousColumns...)
@@ -436,7 +439,8 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 	marketPassed := agePassed[resolved.MinAgeBars]
 	// 失败的标的占比超过 max_missing 也按这个市场不可用处理：多市场策略里，逐币的 factor_failed 不冻结，没持仓的币又会退回另一个市场的行，
 	// 缺数分母被摊薄，持有的永续照样被卖。分母与单市场守门尽量一致：只统计本次读行的标的，并扣掉在这个市场年龄不够的（年龄剔除的标的不算缺数），
-	// 但上期在这个市场持仓的豁免（年龄剔除只拦新进入的标的）。判为不可用的市场清掉已读的行和年龄剔除记录，规则级的年龄剔除集合也按剩下的市场重算。
+	// 但上期在这个市场持仓的豁免（年龄剔除只拦新进入的标的）。配对策略不按占比判断：两条腿的市场固定，不会退回另一个市场的行，
+	// 几对里有一对的因子持续失败时，不能把其余配对一起冻住。判为不可用的市场清掉已读的行和年龄剔除记录，规则级的年龄剔除集合也按剩下的市场重算。
 	if len(loads) > 1 {
 		cleared := false
 		for _, load := range loads {
@@ -454,7 +458,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 				_, held := bar.Held[load.market][id]
 				return held
 			}
-			if detail := wholeMarketFailure(load, ready[load.market], instruments, include, program.Strategy.Portfolio.MaxMissing, true); detail != "" {
+			if detail := wholeMarketFailure(load, ready[load.market], instruments, include, program.Strategy.Portfolio.MaxMissing, !program.Strategy.HasPairs()); detail != "" {
 				markUnavailable(load, detail)
 				for _, byMarket := range agePassed {
 					if _, probed := byMarket[load.market]; probed {

@@ -32,7 +32,7 @@ func (s *Service) ConfirmStrategyInstance(ctx context.Context, req *strategypb.C
 		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: invalid(errors.New("实例不在当前空间"))}, nil
 	}
 	if err := s.confirmable(ctx, instance, strings.TrimSpace(req.GetSessionId())); err != nil {
-		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: lookupError(err), Instance: s.instanceProto(instance)}, nil
+		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: operationError(err), Instance: s.instanceProto(instance)}, nil
 	}
 	if instance.ConfirmedAt == nil {
 		if err := s.Store.ConfirmInstance(ctx, instance.InstanceID, *instance.SessionID, s.nowTime()); err != nil {
@@ -60,7 +60,7 @@ func (s *Service) confirmable(ctx context.Context, instance store.Instance, sess
 	}
 	session, err := s.Store.GetSession(ctx, *instance.SessionID)
 	if err != nil {
-		return err
+		return internalErr(err)
 	}
 	if session.MembersJSON != "" && session.WarmedThrough == nil {
 		if s.Warmer != nil {
@@ -71,13 +71,15 @@ func (s *Service) confirmable(ctx context.Context, instance store.Instance, sess
 		return &badRequestError{errors.New("策略池预热未完成，不能开始下单")}
 	}
 	// 试运行期间组合的成员可能换过：配对策略确认前再核对一次账户。
-	if resolved, err := input.ParseResolved([]byte(session.ResolvedJSON)); err == nil && resolved.PairColumns != nil {
+	resolved, err := input.ParseResolved([]byte(session.ResolvedJSON))
+	if err != nil {
+		return internalErr(err)
+	}
+	if resolved.PairColumns != nil {
 		if s.Trade == nil {
-			return errors.New("Trade 账户客户端不可用")
+			return internalErr(errors.New("Trade 账户客户端不可用"))
 		}
-		if err := s.checkAccount(ctx, instance, resolved); err != nil {
-			return &badRequestError{err}
-		}
+		return s.checkAccount(ctx, instance, resolved)
 	}
 	return nil
 }

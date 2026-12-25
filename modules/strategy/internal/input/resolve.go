@@ -168,7 +168,7 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 		referencedIn = func(market string) []string { return byMarket[market] }
 		resolved.PairColumns = make(map[string][]string, len(views))
 		for _, item := range views {
-			resolved.PairColumns[item.market] = viewColumnNames(item)
+			resolved.PairColumns[item.market] = byMarket[item.market]
 		}
 	}
 	// 先报缺列：任务刚改动成员时结果 View 的列由 Storage 异步补齐，此时可变成员也还看不全，缺列是可重试的暂态。

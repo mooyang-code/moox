@@ -391,9 +391,10 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 	}
 	defer func() { _ = source.Close(ctx) }()
 	acc.metrics.Factors = resolved.Factors
-	acc.metrics.Limitations = limitations(r.liquidateAfter(), usesTags(strategy), slices.Contains(markets, dsl.MarketSwap), job.FundingColumn, job.SlippageBps)
+	acc.metrics.Limitations = limitations(r.liquidateAfterFor(program.Strategy), usesTags(strategy), slices.Contains(markets, dsl.MarketSwap), job.FundingColumn, job.SlippageBps)
 	members := cachedMembership(r.Client, job.SpaceID)
 	book := r.newBook(job, resolved, acc)
+	book.ledger.LiquidateAfter = r.liquidateAfterFor(program.Strategy)
 	state := engine.State{}
 	// 声明了 factor_params 的策略（只在“因子现算”下回放）每段一根：本根 ok 时求出的参数交给下一根的因子计算。
 	tuned := compute && len(program.Params) > 0
@@ -1195,6 +1196,18 @@ func (r *Runner) liquidateAfter() int {
 		return r.MissingPriceLiquidateBars
 	}
 	return defaultLiquidateBars
+}
+
+// liquidateAfterFor 是单策略回放的清算根数：配对规则缺数时两条腿一起保持，账本不能更早把缺价的那条腿清掉，否则恢复后按新价重开，
+// 中间的对冲盈亏就丢了。
+func (r *Runner) liquidateAfterFor(strategy dsl.Strategy) int {
+	bars := r.liquidateAfter()
+	if strategy.HasPairs() {
+		for _, rule := range strategy.Rules {
+			bars = max(bars, rule.OnMissing.KeepBars+1)
+		}
+	}
+	return bars
 }
 
 func (r *Runner) initialEquity() float64 {

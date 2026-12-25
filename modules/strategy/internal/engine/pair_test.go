@@ -227,3 +227,53 @@ portfolio: {leverage: 3}
 	decision := evaluatePair(t, program, frame, previous)
 	require.Equal(t, map[string]string{"A|spot": "0.8", "A|swap": "-0.8", "B|spot": "0.2", "B|swap": "-0.2"}, pairWeights(decision))
 }
+
+// 只写常数分数、没有引用任何列：缺行仍按 on_missing 保持，停牌一直保持，不会当根平仓。
+func TestPairConstantScoreStillHolds(t *testing.T) {
+	for _, hold := range []string{"", "    hold: {max_bars: 5000}\n"} {
+		program := pairProgram(t, `name: p
+market: {select: swap}
+rules:
+  - id: carry
+    type: pair
+    pairs: [{id: anuu, long: ANUU, short: ANT, ratio: 2}]
+    score: "1"
+    weight: {total: 1.2}
+`+hold+"portfolio: {leverage: 1.2}\n")
+		held := evaluatePair(t, program, anuuFrame(0, 0), State{})
+		require.Len(t, held.Targets, 2)
+		gap := anuuFrame(0, 0)
+		delete(gap.Markets["swap"].Rows, "ANT")
+		require.Equal(t, pairWeights(held), pairWeights(evaluatePair(t, program, gap, held.State)))
+		suspended := gap
+		swap := suspended.Markets["swap"]
+		swap.Failed = map[string]map[string]string{"close": {"ANT": FailedSuspended}}
+		suspended.Markets["swap"] = swap
+		state := held.State
+		for i := 0; i < 40; i++ {
+			decision := evaluatePair(t, program, suspended, state)
+			require.Equal(t, pairWeights(held), pairWeights(decision), "第 %d 根", i)
+			state = decision.State
+		}
+	}
+}
+
+// 已持有的配对缺 score、entry 的列：不当成 0 参与名次，到期后也不会用缺值当根补回，其他配对照常。
+func TestPairMissingScoreColumnIsNotZero(t *testing.T) {
+	program := pairProgram(t, `name: p
+market: {select: swap}
+rules:
+  - id: carry
+    type: pair
+    pairs: [{id: a, long: ANUU, short: ANT}]
+    score: "1"
+    hold: {entry: "short.funding_avg >= 0", max_bars: 1, allow_reentry: true}
+    weight: {total: 1}
+`, "short.funding_avg")
+	held := evaluatePair(t, program, anuuFrame(0, 0.001), State{})
+	require.Len(t, held.Targets, 2)
+	frame := anuuFrame(0, 0)
+	delete(frame.Markets["swap"].Rows["ANT"].Values, "funding_avg")
+	frame.BarIndex = 1
+	require.Empty(t, evaluatePair(t, program, frame, held.State).Targets)
+}

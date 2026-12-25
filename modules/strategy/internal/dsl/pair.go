@@ -216,7 +216,7 @@ func validateLets(prefix string, rule *Rule) error {
 	if len(rule.Let) > MaxLets {
 		return fmt.Errorf("%s 的 let 至多 %d 项", prefix, MaxLets)
 	}
-	known := map[string]struct{}{identifierRatio: {}}
+	known, used := map[string]struct{}{identifierRatio: {}}, map[string]struct{}{}
 	check := func(where, source string, stage Stage) error {
 		expression, err := analyzeIn(source, stage, pairLegs)
 		if err != nil {
@@ -235,6 +235,7 @@ func validateLets(prefix string, rule *Rule) error {
 			if _, ok := known[column]; !ok {
 				return fmt.Errorf("%s 的 %s 里的 %q 没有定义：读列要写 long.列名 或 short.列名，中间量要先在 let 里定义", prefix, where, column)
 			}
+			used[column] = struct{}{}
 		}
 		return nil
 	}
@@ -255,6 +256,11 @@ func validateLets(prefix string, rule *Rule) error {
 		}
 		if err := check(string(item.stage), item.source, item.stage); err != nil {
 			return err
+		}
+	}
+	for _, item := range rule.Let {
+		if _, ok := used[item.Name]; !ok {
+			return fmt.Errorf("%s 的 let.%s 没有被用到，请删掉", prefix, item.Name)
 		}
 	}
 	return nil
@@ -282,7 +288,9 @@ func validatePairStrategy(s *Strategy) error {
 		return errors.New("配对策略不支持 portfolio.max_weight 与 portfolio.limits：单独截断一条腿会破坏比例，请用规则的 weight.cap 限制每一对")
 	case s.Universe.MaxAgeBars > 0 || s.Universe.AllMarkets():
 		return errors.New("配对策略的年龄只支持 universe.min_age_bars（两条腿都要满足）")
-	case !s.MarketDeclared || (s.Market.Select != MarketSwap && s.Market.Select != MarketBoth):
+	case s.Portfolio.MinUniverse > 0:
+		return errors.New("配对规则不参与整期守门，portfolio.min_universe 不起作用，请删掉")
+	case !s.MarketDeclared || s.Market.Prefer != MarketSwap || (s.Market.Select != MarketSwap && s.Market.Select != MarketBoth):
 		return errors.New("配对策略必须写 market：select: swap（两条腿都在永续），或 select: both, prefer: swap（多腿现货、空腿永续）")
 	}
 	ids, legs := map[string]struct{}{}, map[string]string{}
@@ -292,6 +300,9 @@ func validatePairStrategy(s *Strategy) error {
 			if s.Market.Select != MarketBoth || len(s.Rules) > 1 {
 				return fmt.Errorf("规则 %s 的 pairs: %s 需要 market.select 为 both，并且是策略里唯一的规则", rule.ID, PairsSpotSwap)
 			}
+		}
+		if u := s.Universe; !rule.PairsAuto && len(u.Tags)+len(u.ExcludeTags)+len(u.Include)+len(u.Exclude) > 0 {
+			return fmt.Errorf("规则 %s 写了配对列表，策略级 universe 的标签与黑白名单不起作用，请删掉", rule.ID)
 		}
 		minRatio := quant.One()
 		for i, pair := range rule.Pairs {
