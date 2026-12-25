@@ -78,15 +78,15 @@ func reminderDue(prev, next domain.Check, nowMs int64) bool {
 // changedReminder 是关注项的对象有变化时，离上次推送至少隔多久才提醒。
 const changedReminder = 5 * time.Minute
 
-// attentionTime 匹配关注项详情里的时刻（report.AttentionTime 的格式）。
-var attentionTime = regexp.MustCompile(`\d{2}-\d{2} \d{2}:\d{2} UTC`)
+// attentionNumbers 匹配关注项详情里的数字：时刻、次数、耗时、IP 与端口每轮都可能变，不代表出了新情况。
+var attentionNumbers = regexp.MustCompile(`[0-9.]+`)
 
 // attentionObjectsChanged 报告关注项列出的对象和上一轮比有没有变化：一种关注项只有一条检查，后来出问题的对象只能靠提醒告诉人，
-// 不能等到下一次例行提醒（警告要一天）。只变了时刻的不算。
+// 不能等到下一次例行提醒（警告要一天）。只有数字不同的不算（见文档“已知差别”）。
 func attentionObjectsChanged(prev, next domain.Check) bool {
 	if !strings.HasPrefix(next.CheckID, "attention:") || prev.FailureReason == "" {
 		return false
 	}
-	strip := func(reason string) string { return attentionTime.ReplaceAllString(reason, "") }
+	strip := func(reason string) string { return attentionNumbers.ReplaceAllString(reason, "") }
 	return strip(prev.FailureReason) != strip(next.FailureReason)
 }

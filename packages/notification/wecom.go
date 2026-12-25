@@ -17,6 +17,8 @@ import (
 const (
 	defaultTimeout   = 10 * time.Second
 	maxResponseBytes = 64 << 10
+	// 企业微信 markdown.content 按 UTF-8 字节算的上限，超了整条拒收。
+	maxWeComContentBytes = 4096
 )
 
 type WeComSender struct {
@@ -96,7 +98,7 @@ func (s *WeComSender) Send(ctx context.Context, message Message) error {
 		MessageType: "markdown",
 		Markdown: struct {
 			Content string `json:"content"`
-		}{Content: renderMarkdown(message)},
+		}{Content: fitWeComContent(message)},
 	})
 	if err != nil {
 		return errors.New("notification: failed to encode WeCom request")
@@ -136,13 +138,14 @@ func (s *WeComSender) Send(ctx context.Context, message Message) error {
 	}
 
 	var result struct {
-		ErrorCode int `json:"errcode"`
+		ErrorCode    int    `json:"errcode"`
+		ErrorMessage string `json:"errmsg"`
 	}
 	if err := json.Unmarshal(responseBody, &result); err != nil {
 		return errors.New("notification: invalid WeCom response")
 	}
 	if result.ErrorCode != 0 {
-		return fmt.Errorf("notification: WeCom returned errcode %d", result.ErrorCode)
+		return fmt.Errorf("notification: WeCom returned errcode %d: %s", result.ErrorCode, truncateRunes(result.ErrorMessage, 200))
 	}
 	return nil
 }
@@ -159,6 +162,19 @@ func validateWebhookURL(rawURL string, allowHTTP bool) error {
 		return errors.New("notification: webhook host is not approved for WeCom")
 	}
 	return nil
+}
+
+// fitWeComContent 渲染消息；超过企业微信的字节上限时截短正文，标题、标签和告警标识保留。
+func fitWeComContent(message Message) string {
+	const omitted = "……\n正文太长，后面没有显示，到管理台查看"
+	content := renderMarkdown(message)
+	over := len(content) - maxWeComContentBytes
+	if over <= 0 {
+		return content
+	}
+	keep := max(0, len(message.Body)-over-len(omitted))
+	message.Body = strings.ToValidUTF8(message.Body[:keep], "") + omitted
+	return renderMarkdown(message)
 }
 
 func renderMarkdown(message Message) string {

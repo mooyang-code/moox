@@ -10,6 +10,7 @@ import (
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
 func submissionRecoveryError(result ManualOrderResult, err error) error {
@@ -53,11 +54,12 @@ func submissionAccountError(err error) bool {
 //
 // 另外两类也只关乎这个动作：成员在发起之后被移出组合（ErrNotInLogicalAccount，动作按失败结束）；store.ErrConflict
 // （订单版本冲突、成交单号冲突、会话 CAS 落空等比较后写入落空，多半是私有流或别的动作并发改了同一行，下次恢复重读即可）。
-// ErrConflict 不算业务错误（submissionBusinessError），清仓照样重试。store 不会把 SQLite 忙、锁等待映射成 ErrConflict。
+// ErrConflict 不算业务错误（submissionBusinessError），清仓照样重试。store 不会把 SQLite 忙、锁等待映射成 ErrConflict；
+// 唯一约束冲突会连同 SQLite 原错误一起带上，也算。
 func ActionScopedError(err error) bool {
 	return err != nil && allSubmissionErrors(err, func(leaf error) bool {
 		return submissionAccountError(leaf) || submissionBusinessError(leaf) || isFlattenFinal(leaf) ||
-			leaf == ErrNotInLogicalAccount || leaf == store.ErrConflict
+			leaf == ErrNotInLogicalAccount || leaf == store.ErrConflict || sqlitedb.IsUnique(leaf)
 	})
 }
 

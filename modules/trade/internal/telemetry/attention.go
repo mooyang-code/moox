@@ -70,7 +70,7 @@ const (
 	AttentionRiskUnreadable = "risk_unreadable"
 )
 
-// attentionKinds 是 Trade 声明的全部关注项：名称是告警标题，全部是故障级。每种都要上报，恢复后 Monitor 才能看到值回到 0。
+// attentionKinds 是 Trade 声明的全部关注项：名称是告警标题。每种都要上报，恢复后 Monitor 才能看到值回到 0。
 var attentionKinds = []report.AttentionKind{
 	{Kind: AttentionTargetRejected, Name: "交易目标被拒绝", Severity: report.AttentionCritical},
 	{Kind: AttentionAutoPaused, Name: "组合账户自动暂停", Severity: report.AttentionCritical},

@@ -91,14 +91,14 @@ func TestStep(t *testing.T) {
 	})
 
 	t.Run("警告升为严重、关注项多了对象时不等例行提醒", func(t *testing.T) {
-		fact := Fact{SpaceID: "s", CheckID: "attention:collector:x", Status: domain.CheckStatusDown, Severity: domain.SeverityWarning, Reason: "标签 A 自 12-24 01:00 UTC 起"}
+		fact := Fact{SpaceID: "s", CheckID: "attention:collector:x", Status: domain.CheckStatusDown, Severity: domain.SeverityWarning, Reason: "标签 A 自 12-24 01:00 UTC 起：dial tcp 10.0.0.1:52311 用时 1.2s"}
 		row := run(t, domain.Check{}, []step{{fact, 0, nil, false}, {fact, 30 * time.Second, nil, false}, {fact, time.Minute, []string{domain.AlertEventTriggered}, true}})
-		onlyTime, more, critical := fact, fact, fact
-		onlyTime.Reason = "标签 A 自 12-24 02:00 UTC 起"
+		onlyNumbers, more, critical := fact, fact, fact
+		onlyNumbers.Reason = "标签 A 自 12-24 02:00 UTC 起：dial tcp 10.0.0.1:52977 用时 10.05s"
 		more.Reason = "标签 A 自 12-24 02:00 UTC 起；标签 B"
 		critical.Reason, critical.Severity = more.Reason, domain.SeverityCritical
 		run(t, row, []step{
-			{onlyTime, time.Hour, nil, true},
+			{onlyNumbers, time.Hour, nil, true},
 			{more, 2 * time.Hour, []string{domain.AlertEventReminder}, true},
 			{more, 3 * time.Hour, nil, true},
 			{critical, 3*time.Hour + 30*time.Second, []string{domain.AlertEventReminder}, true},

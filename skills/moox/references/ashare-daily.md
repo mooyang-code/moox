@@ -174,7 +174,7 @@ output: fin_net_profit_parent_ttm / fin_equity_parent
   ./bin/moox-cli factor task apply --file ./my-factors.yaml
   ```
 
-  自己写的因子不在因子库里时，先把它加进 `source_dir` 下的库文件，否则导入报错，提示库文件里没有这个因子（`has no factor "<因子 ID>"`）。
+  自己写的因子不在因子库里时，先把它加进 `source_dir` 下的库文件，否则导入报错，提示“因子库 … 里没有因子 "<因子 ID>"”。
 
 ### 内置的估值、筹码、宏观与市场资金因子
 

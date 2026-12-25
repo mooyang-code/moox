@@ -93,7 +93,7 @@ bf|<任务>|<数据集>|<周期>|<标的>|<秒>
 - **公共字段**（除 `cold_start` 外）：`log_type`、`function`（函数名）、`batch_kind`（`realtime` 定时采集，`backfill` 补采）、`dataset_id`、`frequency`（如 `1m`、`5m`）。空值的字段不写。
 - 以 `_ms` 结尾的都是毫秒数；`since_close_*` 是相对 K 线收盘时刻的偏移（取数开始、取数结束、写入完成），只在有收盘时刻的批次里有。冷启动的 `region` 取运行时的 `TENCENTCLOUD_REGION`，取不到时不写。
 - `outcome`：`success`、`http_429`、`http_5xx`、`network_error`、`storage_error`、`provider_error`、`invalid_request`。
-- `error_type`：取数出错时与 `outcome` 相同（`http_429`、`network_error` 等）；附加字段取不到时是附加字段 ID。其余环节的失败（标的代码、来源分配、规范化、数据不全、写入、时间用完等）不单独写失败项记录，只计入批次摘要的 `failed`，按 `log_type:=market_fetch_batch failed:>0` 查。
+- `error_type`：取数出错时与 `outcome` 相同（`http_429`、`network_error` 等），只有行情源确认这一根没有 K 线时是 `no_closed_bar`（`outcome` 仍是 `provider_error`）；附加字段取不到时是附加字段 ID。其余环节的失败（标的代码、来源分配、规范化、数据不全、写入、时间用完等）不单独写失败项记录，只计入批次摘要的 `failed`，按 `log_type:=market_fetch_batch failed:>0` 查。
 - 偏慢单项只记取数超过 1 秒或重试过的，每批最多 8 条（最慢的优先）。`attempt_trace` 逐次列出“域名:阶段:原因或状态码:耗时:new 或 reused<空闲毫秒>”，用分号分隔，每次后接 `|` 明细（`dns`、`c` 建连、`t` TLS、`w` 写完请求、`f` 首字节、`ip`、`pop`、`cache`、`skew`、`body`）。
 - 合成文本形如 `phase_max=dns=12,connect=80,tls=95,ttfb=300`、`fail=timeout=3,reset=1,in_connect=2,on_reused=1,p50_ms=900,max_ms=3000`、`http=requests=…,attempts=…,retried=…,conn_new=…,conn_reused=…`、`runtime=proc_age_ms=…,invocation_seq=…,goroutines_max=…`，其中各项按词匹配，如 `fail:timeout` 选出有超时失败的批次。
 - panic 会出现两次：带调用栈的 Error 记录随这一批发出，外层打的 `market_data_scf_panic` 随下一次调用发出。

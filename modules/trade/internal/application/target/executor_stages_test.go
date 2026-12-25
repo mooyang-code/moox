@@ -656,7 +656,7 @@ func TestExpiryStatusWriteFailureSchedulesRetry(t *testing.T) {
 	require.Equal(t, expiryRetryDelay, result.RetryAfter)
 }
 
-// 只有现货卖出挂单算“等回款”：永续卖出不产生现货资金，买单缺钱照常是阻塞。
+// 现货卖出和永续只减仓的挂单算“等回款”：永续开空不腾出资金，买单也不算。
 func TestAwaitingRestingCountsReducingOrders(t *testing.T) {
 	lane := func(market, side, account string, reduceOnly bool) *restingLane {
 		return &restingLane{orders: []store.OrderRecord{{MarketType: market, Side: side, TradingAccountID: account, ReduceOnly: reduceOnly}}}

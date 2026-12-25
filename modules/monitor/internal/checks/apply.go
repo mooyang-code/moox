@@ -208,7 +208,7 @@ func severityOrder(severity string) int {
 	return 0
 }
 
-// batchLine 是合并推送里的一行：名称、原因；提醒和恢复带上持续了多久。原因太长时截短，20 行加起来不超过各平台的正文上限。
+// batchLine 是合并推送里的一行：名称、原因；提醒和恢复带上持续了多久。原因太长时截短；整条超过企业微信的字节上限时由发送器再截一次。
 func batchLine(eventType string, item pending) string {
 	const reasonRunes = 80
 	line := item.event.Title

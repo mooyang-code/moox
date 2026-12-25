@@ -349,8 +349,8 @@ func (r *JobRunner) fail(ctx context.Context, job store.ResampleJob, now time.Ti
 		if r.stuck == nil {
 			r.stuck = map[string]string{}
 		}
-		// 不写递增的次数：说明一变就算新情况，会重新发通知。
-		r.stuck[job.JobID] = fmt.Sprintf("合成作业 %s（任务 %s）连续失败 %d 次以上：%s", job.JobID, job.TaskID, attentionAfterFailures, trimError(cause))
+		// 不写递增的次数和报错原文：说明一变就算新情况，会重新发通知。原文在作业记录和日志里。
+		r.stuck[job.JobID] = fmt.Sprintf("合成作业 %s（任务 %s）连续失败 %d 次以上", job.JobID, job.TaskID, attentionAfterFailures)
 		r.reportStuck()
 	}
 	return cause
