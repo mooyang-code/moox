@@ -72,6 +72,11 @@ func (e *Executor) loadLaneInputs(ctx context.Context, target store.LogicalAccou
 		return laneInputs{}, err
 	}
 	constrainDesired(desired, members)
+	pairs, err := targetPairs(target)
+	if err != nil {
+		return laneInputs{}, err
+	}
+	e.applyPairs(target.SpaceID, target.LogicalAccountID, pairs, desired, members)
 	logical, err := e.Store.GetLogicalAccount(ctx, target.SpaceID, target.LogicalAccountID)
 	if err != nil {
 		return laneInputs{}, err
@@ -109,11 +114,7 @@ func (e *Executor) HasDifference(ctx context.Context, target store.LogicalAccoun
 // LaneStatuses 按标的返回执行器现在的结论，给管理台的持仓页用：和 HasDifference 是同一个判断（laneStatus），
 // 页面不再自己算“是否到位”。目标已收敛时只有还有挂单没成交才逐条判断，否则返回空，表示整页到位。只读库、只读已有的报价缓存，不向交易所发请求；判断要用的报价不在缓存里时返回 LaneUnknown。
 func (e *Executor) LaneStatuses(ctx context.Context, target store.LogicalAccountTargetRecord) ([]LaneStatus, error) {
-	equitySource := e.QueryEquity
-	if equitySource == nil {
-		equitySource = e.Equity
-	}
-	reader := &Executor{Store: e.Store.ReadOnly(), Prices: e.Prices, Exchanges: e.Exchanges, Now: e.Now, Equity: equitySource}
+	reader := e.reader()
 	resting, err := reader.restingInstruments(ctx, target)
 	if err != nil {
 		return nil, err
@@ -142,6 +143,15 @@ func (e *Executor) LaneStatuses(ctx context.Context, target store.LogicalAccount
 		statuses = append(statuses, status)
 	}
 	return statuses, nil
+}
+
+// reader 返回只读查询用的执行器：只读连接，配对的冷却与执行器共用同一份。
+func (e *Executor) reader() *Executor {
+	equitySource := e.QueryEquity
+	if equitySource == nil {
+		equitySource = e.Equity
+	}
+	return &Executor{Store: e.Store.ReadOnly(), Prices: e.Prices, Exchanges: e.Exchanges, Now: e.Now, Equity: equitySource, sharedPairs: e.pairGuard()}
 }
 
 // restingInstruments 返回这份目标还有挂单在簿上的标的。

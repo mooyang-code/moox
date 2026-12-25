@@ -80,6 +80,9 @@ func TestTargetChildQueriesUseOwnerStateIndex(t *testing.T) {
 		if name != "TargetEndedRestingInstruments" {
 			args = append(args, "BTC-USDT-SPOT")
 		}
+		if name == "RejectedTargetAccounts" {
+			args = append(args, "", "")
+		}
 		var plan []struct {
 			Detail string `gorm:"column:detail"`
 		}

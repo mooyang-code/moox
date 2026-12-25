@@ -28,6 +28,8 @@ type InstrumentQuantity struct {
 	Quantity string `json:"quantity,omitempty"`
 	// Hold 为 true 表示保持该标的当前持仓数量不动（标的所在市场本期不可用或只缺上一根，策略暂时无法决策），执行器对它既不加仓也不减仓。
 	Hold bool `json:"hold,omitempty"`
+	// PairID 是配对目标两条腿共同的 id，其他目标为空。
+	PairID string `json:"pair_id,omitempty"`
 }
 
 // BlockedTarget 的结构化阻断原因码：状态机、归集判定与关注项归类一律按本字段判断，不解析中文 Reason 文案。
@@ -45,6 +47,7 @@ const (
 	BlockedReasonInstrumentUnavailable = "INSTRUMENT_UNAVAILABLE"
 	BlockedReasonUnfilled              = "UNFILLED"
 	BlockedReasonReversal              = "REVERSAL"
+	BlockedReasonPairCooldown          = "PAIR_COOLDOWN"
 )
 
 type BlockedTarget struct {
@@ -601,7 +604,7 @@ func decodeCurrentTargets(raw string) ([]InstrumentQuantity, error) {
 				return nil, fmt.Errorf("%w: duplicate target field", ErrInvalidRecord)
 			}
 			switch name {
-			case "instrument_id", "quantity", "hold":
+			case "instrument_id", "quantity", "hold", "pair_id":
 			default:
 				return nil, fmt.Errorf("%w: unknown target field %s", ErrInvalidRecord, name)
 			}
@@ -622,7 +625,7 @@ func decodeCurrentTargets(raw string) ([]InstrumentQuantity, error) {
 		if _, err := d.Token(); err != nil {
 			return nil, err
 		}
-		targets = append(targets, InstrumentQuantity{InstrumentID: fields["instrument_id"], Quantity: fields["quantity"], Hold: fields["hold"] == "true"})
+		targets = append(targets, InstrumentQuantity{InstrumentID: fields["instrument_id"], Quantity: fields["quantity"], Hold: fields["hold"] == "true", PairID: fields["pair_id"]})
 	}
 	if _, err := d.Token(); err != nil {
 		return nil, err

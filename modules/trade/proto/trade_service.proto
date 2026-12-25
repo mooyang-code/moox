@@ -312,6 +312,8 @@ message InstrumentQuantity {
   string quantity = 2;
   // hold 为 true 表示保持当前持仓数量不动，此时 quantity 为空。
   bool hold = 3;
+  // 配对目标两条腿共同的 id，其他目标为空。
+  string pair_id = 4;
 }
 
 message BlockedTarget {

@@ -344,3 +344,23 @@ func TestHandleShadowTargetRecoversFromStaleOKX51001ViaBinanceFallback(t *testin
 	require.Len(t, shadows, 1)
 	require.Equal(t, "shadow-pnut-51001", shadows[0].TargetID)
 }
+
+// 配对的一条腿临时停牌：不拒绝整份目标，这一对两条腿都保持，其他标的照常；一条腿已经下架时只标记这条腿保持、保留原权重，
+// 执行器据此把另一条腿平掉。
+func TestCheckTargetInstrumentsHoldsPairWithUntradableLeg(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		tradeStore := openTargetStore(t)
+		seedLogicalTargetAccount(t, tradeStore, true, true)
+		seedDelistedInstrument(t, tradeStore, blocked)
+		request, result, done := checkTargetInstruments(context.Background(), tradeStore, nil, "space-1", &eventpb.LogicalAccountTargetWeightRequested{
+			LogicalAccountId: "logical-1", Targets: []*eventpb.InstrumentWeightTarget{
+				{InstrumentId: "BTC-USDT-SPOT", MarketType: "spot", TargetWeight: "0.3", PairId: "p"},
+				{InstrumentId: "FOO-USDT-SPOT", MarketType: "spot", TargetWeight: "-0.3", PairId: "p"},
+			},
+		})
+		require.False(t, done, "err=%v", result.Err)
+		require.Equal(t, !blocked, request.GetTargets()[0].GetHold(), "停牌时另一条腿也保持，下架时不保持")
+		require.True(t, request.GetTargets()[1].GetHold())
+		require.Equal(t, "-0.3", request.GetTargets()[1].GetTargetWeight())
+	}
+}
