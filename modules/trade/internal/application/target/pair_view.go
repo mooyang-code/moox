@@ -110,6 +110,9 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 		return nil, err
 	}
 	members, err := reader.loadMembers(ctx, spaceID, logicalAccountID, flattens)
+	if errors.Is(err, ErrInvalidTarget) {
+		members, err = nil, nil // 没有启用的成员：停用、移出成员之前必须平仓，按没有持仓处理
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -126,9 +129,19 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 		minimum = settings.MinNotionalSpot
 	}
 	ctx = exchange.WithCachedQuotes(ctx, laneQuoteMaxAge)
-	current := make(map[pairKey]targetPair, len(pairs))
+	current := make(map[pairKey]bool, len(pairs))
+	inUse := make(map[string]bool, 2*len(pairs))
 	for _, pair := range pairs {
-		current[pairKeyOf(spaceID, logicalAccountID, pair)] = pair
+		current[pairKeyOf(spaceID, logicalAccountID, pair)] = true
+		inUse[pair.legs[0].instrumentID], inUse[pair.legs[1].instrumentID] = true, true
+	}
+	// 与 pair_unbalanced 同一口径：名义价值不超过最小下单额的零头不算持有；取不到报价时按持有处理。
+	holds := func(instrumentID string) bool {
+		if !heldLeg(members, instrumentID) {
+			return false
+		}
+		notional, err := reader.legNotional(ctx, members, instrumentID)
+		return err != nil || notional.Cmp(minimum) > 0
 	}
 	for index := range views {
 		view := &views[index]
@@ -145,19 +158,21 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 				leg.Price = &price
 			}
 		}
-		held := heldLeg(members, view.Long.InstrumentID) || heldLeg(members, view.Short.InstrumentID)
 		known := view.Long.PositionKnown && view.Short.PositionKnown
-		if _, targeted := current[key]; !targeted {
+		if !current[key] {
+			// 还在当前目标里的腿属于新的一对，不算这一对没平掉的。
+			left := func(leg PairLegView) bool { return !inUse[leg.InstrumentID] && holds(leg.InstrumentID) }
 			switch {
 			case !known:
 				view.State = PairStateSuspended
-			case held:
+			case left(view.Long) || left(view.Short):
 				view.State = PairStateClosing
 			default:
 				view.State = PairStateClosed
 			}
 			continue
 		}
+		held := holds(view.Long.InstrumentID) || holds(view.Short.InstrumentID)
 		weights := map[string]shared.Decimal{view.Long.InstrumentID: view.Long.weight, view.Short.InstrumentID: view.Short.weight}
 		view.CoolingUntil = e.pairGuard().coolingUntil(key, e.now())
 		switch kind := reader.pairFinding(ctx, pair, weights, members, minimum); {
@@ -165,6 +180,8 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 			view.State = PairStateCooling
 		case !known || kind == PairLegSuspended:
 			view.State = PairStateSuspended
+		case !held && target.Status == StatusExpired:
+			view.State = PairStateClosed // 策略停用后清掉了仓位，目标行还留着
 		case !held:
 			view.State = PairStateOpening
 		case kind == PairUnbalanced:
@@ -187,7 +204,8 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 
 func (v PairView) exited() bool { return v.State == PairStateClosing || v.State == PairStateClosed }
 
-// pairViewsOf 从多份目标的权重里取出全部配对，同一对（id 与两条腿都相同）以最后一份为准。
+// pairViewsOf 从多份目标的权重里取出全部配对，同一对（id 与两个标的都相同）以最后一份为准：
+// 对调多空也算同一对，否则旧方向会拿着新持仓判成两腿不平。
 func pairViewsOf(history []string) ([]PairView, error) {
 	var views []PairView
 	seen := make(map[[3]string]int)
@@ -222,7 +240,7 @@ func pairViewsOf(history []string) ([]PairView, error) {
 				continue
 			}
 			view.TargetRatio = view.Short.weight.Abs().Div(view.Long.weight)
-			key := [3]string{view.ID, view.Long.InstrumentID, view.Short.InstrumentID}
+			key := [3]string{view.ID, min(view.Long.InstrumentID, view.Short.InstrumentID), max(view.Long.InstrumentID, view.Short.InstrumentID)}
 			if index, ok := seen[key]; ok {
 				views[index] = *view
 				continue

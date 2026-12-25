@@ -493,7 +493,8 @@ const visibleTabs = computed(() => {
 });
 async function detectPairs() {
   const id = logicalId.value;
-  if (logical.value?.control_mode !== ControlMode.STRATEGY) return;
+  // 目标不为空时看目标就够了，不多问一次：实盘的这个接口要翻交易所流水
+  if (logical.value?.control_mode !== ControlMode.STRATEGY || target.value?.targets?.length || tab.value === "pairs") return;
   const rsp = await listPairs(id).catch(() => null);
   if (rsp && id === logicalId.value) pairsSeen.value = Boolean(rsp.pairs?.length);
 }

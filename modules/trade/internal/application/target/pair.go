@@ -246,19 +246,19 @@ func (g *pairGuard) coolingUntil(key pairKey, now time.Time) time.Time {
 	return time.Time{}
 }
 
-// CoolingPairs 返回一个组合里正在冷却的配对 id（排序）。
-func (e *Executor) CoolingPairs(spaceID, logicalAccountID string) []string {
-	guard, now := e.pairGuard(), e.now()
-	guard.mu.Lock()
-	defer guard.mu.Unlock()
+// CoolingPairs 返回目标里正在冷却的配对 id。已经退出目标的不算：没有要加的仓了。
+func (e *Executor) CoolingPairs(target store.LogicalAccountTargetRecord) ([]string, error) {
+	pairs, err := targetPairs(target)
+	if err != nil {
+		return nil, err
+	}
 	var ids []string
-	for key, until := range guard.cooldown {
-		if key.spaceID == spaceID && key.logicalAccountID == logicalAccountID && now.Before(until) {
-			ids = append(ids, key.pairID)
+	for _, pair := range pairs {
+		if !e.pairGuard().coolingUntil(pairKeyOf(target.SpaceID, target.LogicalAccountID, pair), e.now()).IsZero() {
+			ids = append(ids, pair.id)
 		}
 	}
-	sort.Strings(ids)
-	return slices.Compact(ids)
+	return ids, nil
 }
 
 // pairPlan 是一轮里各对的处理结果。

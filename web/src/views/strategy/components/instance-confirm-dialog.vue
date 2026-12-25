@@ -33,7 +33,7 @@
       <p v-if="paused" class="line">组合账户已暂停自动执行：确认后也不会下单，直到在交易页恢复自动执行。</p>
       <a-alert v-if="margin" type="warning" class="block">
         {{ margin }}
-        <router-link :to="tradingRiskPath()">去风控管理页</router-link>
+        <router-link :to="{ path: logicalDetailPath(env, logicalId), query: { tab: 'risk' } }">去组合的风控页签</router-link>
       </a-alert>
       <div class="section-title">本次启用最近的影子目标（只换算、未下单）</div>
       <ShadowTargetTable v-if="targets.length" :targets="targets" class="block" />
@@ -55,11 +55,11 @@ import { confirmInstance } from "@/api/strategy";
 import type { StrategyInstance } from "@/api/strategy/types";
 import { getLogicalAccount, getRiskSettings, listShadowTargets } from "@/api/trade";
 import type { LogicalAccount, RiskRule, ShadowTarget } from "@/api/trade/types";
-import { tradingRiskPath } from "@/router/links";
 import EnvMark from "@/components/trade-confirm/env-mark.vue";
 import {
   confirmTier,
   environmentLabel,
+  logicalDetailPath,
   logicalEnvironment,
   nameConfirmed,
   type Environment

@@ -11,7 +11,7 @@ vi.mock("@/api/trade", async () => ({
 }));
 vi.mock("@/hooks/useDisplayZone", () => ({ useDisplayZone: () => computed(() => "Asia/Shanghai") }));
 import { detailContextKey, type DetailContext } from "./context";
-import { pairNote, pairStateView, ratioGap, ratioText } from "./pairs-model";
+import { feeText, pairNote, pairStateView, ratioGap, ratioText } from "./pairs-model";
 import PairsTab from "./pairs-tab.vue";
 
 Object.defineProperty(window, "matchMedia", {
@@ -35,14 +35,18 @@ const pair = (patch: Partial<Pair> = {}): Pair => ({
 });
 
 let wrapper: VueWrapper;
-async function mountTab(pairs: Pair[] | Error) {
+async function mountTab(pairs: Pair[] | Error, env = "paper") {
   if (pairs instanceof Error) mocks.listPairs.mockRejectedValue(pairs);
   else mocks.listPairs.mockResolvedValue({ ret_info: { code: 0, msg: "" }, pairs, settlement_asset: "USDT" });
   const logical = ref({ logical_account_id: "l-1", settlement_asset: "USDT" } as LogicalAccount);
   wrapper = mount(
     defineComponent({
       setup() {
-        provide(detailContextKey, { logical: computed(() => logical.value), dataVersion: ref(0) } as unknown as DetailContext);
+        provide(detailContextKey, {
+          logical: computed(() => logical.value),
+          dataVersion: ref(0),
+          env: computed(() => env)
+        } as unknown as DetailContext);
         return () => h(PairsTab);
       }
     }),
@@ -60,6 +64,7 @@ describe("配对的展示", () => {
     expect(pairStateView(pair({ state: undefined }), "UTC").text).toBe("取不到报价");
     expect(ratioText("1.989434")).toBe("1.989");
     expect(ratioText(undefined)).toBe("—");
+    expect([feeText("7.5"), feeText("0"), feeText(undefined)]).toEqual(["-7.50", "0.00", "—"]);
     expect(ratioGap(pair())).toBeCloseTo(-0.0053, 4);
     expect(ratioGap(pair({ actual_ratio: undefined }))).toBeNull();
     expect(pairNote(pair({ other_fees: [{ asset: "BNB", amount: "0.01" }], note: "取不到现价" }))).toBe(
@@ -96,7 +101,25 @@ describe("配对页签", () => {
   it("算不出来的写“—”并说明原因，不能显示成 0", async () => {
     const text = await mountTab([pair({ spread: undefined, net: undefined, note: "ANUU-USDT-SWAP 取不到现价" })]);
     expect(text).toContain("—");
-    expect(text).toContain("anuu：ANUU-USDT-SWAP 取不到现价");
+    expect(text).toContain("ANUU-USDT / ANT-USDT：ANUU-USDT-SWAP 取不到现价");
+  });
+
+  it("现货腿标出来；实盘不自动刷新，模拟盘每 30 秒刷新", async () => {
+    vi.useFakeTimers();
+    try {
+      const spot = pair({ long: { instrument_id: "BTC-USDT-SPOT", position: "1", notional: "100" } });
+      expect(await mountTab([spot], "prod")).toContain("BTC-USDT 现货");
+      const opened = mocks.listPairs.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(mocks.listPairs.mock.calls.length).toBe(opened);
+      wrapper.unmount();
+      await mountTab([spot], "paper");
+      const paper = mocks.listPairs.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(mocks.listPairs.mock.calls.length).toBeGreaterThan(paper);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("读取失败时说明", async () => {

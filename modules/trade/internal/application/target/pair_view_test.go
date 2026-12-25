@@ -3,6 +3,7 @@ package target
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,4 +105,44 @@ func TestPairViewsCoolingAndPlainTargets(t *testing.T) {
 	views, err = h.executor.PairViews(context.Background(), "space-1", "logical-1")
 	require.NoError(t, err)
 	require.Empty(t, views)
+}
+
+// 退出目标的配对与 pair_unbalanced 用同一口径：腿已归新的一对、只剩不到最小下单额的零头，都不算没平掉。
+func TestPairViewsExitedPairs(t *testing.T) {
+	h := newPairHarness(t)
+	h.executor.Prices = targetPriceStub{price: shared.MustDecimal("100")}
+	views := func() []PairView {
+		t.Helper()
+		result, err := h.executor.PairViews(context.Background(), "space-1", "logical-1")
+		require.NoError(t, err)
+		return result
+	}
+	h.acceptWeights("t1", pairWeights, pairQuantities)
+	h.set(longLeg, "10")
+	h.set(shortLeg, "-20")
+
+	h.acceptWeights("t2", strings.ReplaceAll(pairWeights, `"p"`, `"renamed"`), strings.ReplaceAll(pairQuantities, `"p"`, `"renamed"`))
+	renamed := views()
+	require.Len(t, renamed, 2)
+	require.Equal(t, "renamed", renamed[0].ID)
+	require.Equal(t, PairStateNormal, renamed[0].State)
+	require.Equal(t, PairStateClosed, renamed[1].State, "两条腿都归新的一对，旧的一对不算平仓中")
+
+	h.acceptWeights("t3", `[{"instrument_id":"BTC-USDT-SWAP","target_weight":"-0.5","pair_id":"renamed"},{"instrument_id":"ETH-USDT-SWAP","target_weight":"1","pair_id":"renamed"}]`,
+		`[{"instrument_id":"BTC-USDT-SWAP","quantity":"-10","pair_id":"renamed"},{"instrument_id":"ETH-USDT-SWAP","quantity":"20","pair_id":"renamed"}]`)
+	h.set(longLeg, "-10")
+	h.set(shortLeg, "20")
+	flipped := views()
+	require.Len(t, flipped, 2, "对调多空还是同一对，只留最后的方向")
+	require.Equal(t, shortLeg, flipped[0].Long.InstrumentID)
+	require.Equal(t, PairStateNormal, flipped[0].State)
+
+	empty := h.acceptWeights("t4", "[]", "[]")
+	h.set(longLeg, "0")
+	h.setOrderSettings(t, `{"min_notional_spot":"10","min_notional_swap":"5"}`)
+	h.set(shortLeg, "0.05") // 名义 5，低于最小下单额
+	require.Equal(t, PairStateClosed, views()[0].State)
+	findings, err := h.executor.PairFindings(context.Background(), empty)
+	require.NoError(t, err)
+	require.Empty(t, findings)
 }

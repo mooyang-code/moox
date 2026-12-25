@@ -1,6 +1,7 @@
 import { PairState, type Pair } from "@/api/trade";
 import { hasInt64 } from "@/utils/int64";
 import { formatInstant } from "@/utils/time-zone";
+import { fmtSigned } from "../shared/format";
 
 type Tone = "ok" | "warn" | "bad" | "run" | "";
 
@@ -39,4 +40,10 @@ export function ratioGap(pair: Pair): number | null {
 export function pairNote(pair: Pair): string {
   const fees = (pair.other_fees ?? []).map(item => `${item.amount} ${item.asset}`);
   return [fees.length ? `另有手续费 ${fees.join("、")}，没有折算` : "", pair.note ?? ""].filter(Boolean).join("；");
+}
+
+/** 手续费按支出显示；没有手续费写 0.00，不写成 -0.00。 */
+export function feeText(fee?: string): string {
+  if (fee === undefined) return "—";
+  return Number(fee) ? fmtSigned(-Number(fee)) : "0.00";
 }

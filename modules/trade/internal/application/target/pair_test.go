@@ -104,6 +104,16 @@ func (h *pairHarness) step(after time.Duration) ([]string, Result) {
 	return placed, result
 }
 
+// cooling 是当前目标里正在冷却的配对。
+func (h *pairHarness) cooling() []string {
+	h.t.Helper()
+	target, err := h.store.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
+	require.NoError(h.t, err)
+	ids, err := h.executor.CoolingPairs(target)
+	require.NoError(h.t, err)
+	return ids
+}
+
 func (h *pairHarness) quantity(instrumentID string) string { return h.positions[instrumentID].String() }
 
 // 验收 1：一条腿一直下不了单，另一条腿 2 分钟后退回 0 并冷却，下一份目标不再开仓；24 小时后恢复。哪条腿被拒都一样。
@@ -126,10 +136,10 @@ func TestPairStuckLegIsUnwoundAndCooled(t *testing.T) {
 				require.LessOrEqual(t, result.RetryAfter, pairRecheck)
 				require.NotZero(t, result.RetryAfter)
 			}
-			require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
+			require.Empty(t, h.cooling())
 			h.step(30 * time.Second)
 			require.Equal(t, "0", h.quantity(other), "退回")
-			require.Equal(t, []string{"anuu"}, h.executor.CoolingPairs("space-1", "logical-1"))
+			require.Equal(t, []string{"anuu"}, h.cooling())
 			require.Zero(t, h.reversals, "退回不当成下多了告警")
 			placed, result := h.step(time.Second)
 			require.Empty(t, placed)
@@ -168,7 +178,7 @@ func TestPairPartialLegAlignsTheOther(t *testing.T) {
 	}
 	require.Equal(t, "3", h.quantity(longLeg))
 	require.Equal(t, "-6", h.quantity(shortLeg))
-	require.Len(t, h.executor.CoolingPairs("space-1", "logical-1"), 1)
+	require.Len(t, h.cooling(), 1)
 }
 
 // 落后的腿还在一点点成交时重新计时，不误退。
@@ -179,7 +189,7 @@ func TestPairSlowlyFillingLegIsNotUnwound(t *testing.T) {
 		h.limit[longLeg] = fmt.Sprint(i)
 		h.step(50 * time.Second)
 	}
-	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
+	require.Empty(t, h.cooling())
 	require.Equal(t, "-20", h.quantity(shortLeg))
 }
 
@@ -192,7 +202,7 @@ func TestPairSpotLegStuckUnwindsSwap(t *testing.T) {
 		h.step(15 * time.Second)
 	}
 	require.Equal(t, "0", h.quantity(longLeg))
-	require.Len(t, h.executor.CoolingPairs("space-1", "logical-1"), 1)
+	require.Len(t, h.cooling(), 1)
 }
 
 // 验收 5：一条腿已经不能交易（在下架名单里），另一条腿平到 0；同一份目标里的其他标的照常。
@@ -217,7 +227,7 @@ func TestPairReduceOnlyLegAlignsBoth(t *testing.T) {
 	h.step(0)
 	require.Equal(t, "5", h.quantity(longLeg))
 	require.Equal(t, "-10", h.quantity(shortLeg))
-	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
+	require.Empty(t, h.cooling())
 }
 
 // 验收 6：一条腿临时停牌，另一条腿不动；恢复后照常调仓。
@@ -231,7 +241,7 @@ func TestPairSuspendedLegHoldsBoth(t *testing.T) {
 		placed, _ := h.step(15 * time.Second)
 		require.Empty(t, placed)
 	}
-	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
+	require.Empty(t, h.cooling())
 	h.resumeInstrument(t, longLeg)
 	h.step(0)
 	require.Equal(t, "4", h.quantity(longLeg))
@@ -250,12 +260,12 @@ func TestPairSmallDifferencesDoNotCool(t *testing.T) {
 		require.Empty(t, placed)
 		require.Equal(t, StatusConverged, result.Status)
 	}
-	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
+	require.Empty(t, h.cooling())
 	h.accept(leg(longLeg, "0.82", "p"), leg(shortLeg, "-1.9", "p"))
 	for i := 0; i < 12; i++ {
 		h.step(15 * time.Second)
 	}
-	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
+	require.Empty(t, h.cooling())
 }
 
 // 验收 9：偏差持续中换了新目标，计时不清零；中间停过检查（组合暂停）则重新计时。
@@ -272,7 +282,7 @@ func TestPairTimerSpansTargetsButNotPauses(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		h.step(15 * time.Second)
 	}
-	require.Len(t, h.executor.CoolingPairs("space-1", "logical-1"), 1, "跨目标累计满 2 分钟")
+	require.Len(t, h.cooling(), 1, "跨目标累计满 2 分钟")
 
 	paused := newPairHarness(t)
 	paused.stuck[longLeg] = true
@@ -280,7 +290,7 @@ func TestPairTimerSpansTargetsButNotPauses(t *testing.T) {
 	paused.step(0)
 	paused.step(15 * time.Second)
 	paused.step(10 * time.Minute)
-	require.Empty(t, paused.executor.CoolingPairs("space-1", "logical-1"), "停过检查重新计时")
+	require.Empty(t, paused.cooling(), "停过检查重新计时")
 }
 
 // 只有一条腿是保持（例如另一条腿的排除资产）：两条腿都不动。
@@ -300,7 +310,7 @@ func TestTargetsWithoutPairIDKeepBehavior(t *testing.T) {
 		h.step(15 * time.Second)
 	}
 	require.Equal(t, "-20", h.quantity(shortLeg))
-	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
+	require.Empty(t, h.cooling())
 }
 
 // 验收 12：按实际名义比例找没配平的配对，以及整对平仓后没平掉的持仓；目标变空也认得出是配对组合。
@@ -474,7 +484,7 @@ func TestPairCooldownFollowsTheLegs(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		h.step(15 * time.Second)
 	}
-	require.Equal(t, []string{"p"}, h.executor.CoolingPairs("space-1", "logical-1"))
+	require.Equal(t, []string{"p"}, h.cooling())
 	h.accept(leg(spotLeg, "5", "p"), leg(shortLeg, "-5", "p"))
 	h.step(time.Second)
 	h.step(time.Second)
@@ -492,7 +502,7 @@ func TestPairWaitsForUnknownOrders(t *testing.T) {
 		placed, _ := h.step(15 * time.Second)
 		require.Empty(t, placed)
 	}
-	require.Empty(t, h.executor.CoolingPairs("space-1", "logical-1"))
+	require.Empty(t, h.cooling())
 }
 
 // 多个成员时各看各的最小数量：一个成员够一笔就算持有，全是零头不算。

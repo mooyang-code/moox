@@ -6,7 +6,7 @@
       />
       收益从建仓算起，单位 {{ asset }}
       <InfoTip
-        text="价差是两条腿涨跌相抵后的盈亏，资金费是收到减去付出，净收益 = 资金费 + 价差 − 手续费。成交明细按执行账户的保留天数清理，清理后价差算不出来；套利用的模拟账户建议把保留天数设为 90 天。"
+        text="价差是两条腿涨跌相抵后的盈亏，资金费是收到减去付出，净收益 = 资金费 + 价差 − 手续费。成交明细按执行账户的保留天数清理，清理后价差算不出来；套利用的模拟账户建议把保留天数设为 0（不清理）。"
       />
     </template>
     <template #extra><a-button size="small" :loading="loading" @click="load">刷新</a-button></template>
@@ -18,29 +18,29 @@
       :data="rows"
       :loading="loading && !rows.length"
       :pagination="false"
-      :scroll="{ x: 1080 }"
+      :scroll="{ x: 1075 }"
     >
       <template #empty><a-empty description="没有配对" /></template>
       <template #columns>
-        <a-table-column title="配对" :width="230">
+        <a-table-column title="配对" :width="210">
           <template #cell="{ record }">
             <div v-for="leg in record.legs" :key="leg.side" class="pairs-leg">
               <span class="tx-muted">{{ leg.side }}</span> {{ leg.name }} <span class="tx-num">{{ leg.position }}</span>
             </div>
           </template>
         </a-table-column>
-        <a-table-column title="状态" :width="150">
+        <a-table-column title="状态" :width="185">
           <template #cell="{ record }">
             <StatusMark :tone="record.state.tone">{{ record.state.text }}</StatusMark>
             <div v-if="record.state.hint" class="tx-muted pairs-sub tx-num">{{ record.state.hint }}</div>
           </template>
         </a-table-column>
-        <a-table-column title="名义价值" align="right" :width="130">
+        <a-table-column title="名义价值" align="right" :width="105">
           <template #cell="{ record }">
             <div v-for="leg in record.legs" :key="leg.side" class="tx-num">{{ leg.notional }}</div>
           </template>
         </a-table-column>
-        <a-table-column title="比例" align="right" :width="120">
+        <a-table-column title="比例" align="right" :width="130">
           <template #cell="{ record }">
             <span class="tx-num">{{ ratioText(record.pair.actual_ratio) }}</span>
             <div class="tx-muted pairs-sub tx-num">
@@ -48,22 +48,22 @@
             </div>
           </template>
         </a-table-column>
-        <a-table-column title="资金费" align="right" :width="100">
+        <a-table-column title="资金费" align="right" :width="85">
           <template #cell="{ record }">
             <span class="tx-num" :class="pnlClass(record.pair.funding)">{{ fmtSigned(record.pair.funding) }}</span>
           </template>
         </a-table-column>
-        <a-table-column title="价差" align="right" :width="100">
+        <a-table-column title="价差" align="right" :width="85">
           <template #cell="{ record }">
             <span class="tx-num" :class="pnlClass(record.pair.spread)">{{ fmtSigned(record.pair.spread) }}</span>
           </template>
         </a-table-column>
-        <a-table-column title="手续费" align="right" :width="90">
+        <a-table-column title="手续费" align="right" :width="80">
           <template #cell="{ record }">
-            <span class="tx-num">{{ record.pair.fee ? fmtSigned(-Number(record.pair.fee)) : "—" }}</span>
+            <span class="tx-num">{{ feeText(record.pair.fee) }}</span>
           </template>
         </a-table-column>
-        <a-table-column title="净收益" align="right" :width="160">
+        <a-table-column title="净收益" align="right" :width="195">
           <template #cell="{ record }">
             <b class="tx-num" :class="pnlClass(record.pair.net)">{{ fmtSigned(record.pair.net) }}</b>
             <div v-if="hasInt64(record.pair.since)" class="tx-muted pairs-sub">
@@ -73,7 +73,9 @@
         </a-table-column>
       </template>
     </a-table>
-    <p v-for="row in noted" :key="row.key" class="tx-muted pairs-note">{{ row.pair.pair_id }}：{{ row.note }}</p>
+    <p v-for="row in noted" :key="row.key" class="tx-muted pairs-note">
+      {{ row.legs[0].name }} / {{ row.legs[1].name }}：{{ row.note }}
+    </p>
   </SectionBlock>
 </template>
 
@@ -91,10 +93,10 @@ import { instrumentName } from "../shared/markets";
 import SectionBlock from "../shared/section-block.vue";
 import StatusMark from "../shared/status-mark.vue";
 import { detailContextKey } from "./context";
-import { pairNote, pairStateView, ratioGap, ratioText } from "./pairs-model";
+import { feeText, pairNote, pairStateView, ratioGap, ratioText } from "./pairs-model";
 
 const displayZone = useDisplayZone();
-const { logical, dataVersion } = inject(detailContextKey)!;
+const { logical, dataVersion, env } = inject(detailContextKey)!;
 const asset = computed(() => logical.value.settlement_asset);
 
 const pairs = ref<Pair[]>([]);
@@ -120,7 +122,7 @@ async function load() {
 
 const legOf = (side: string, leg: PairLeg) => ({
   side,
-  name: instrumentName(leg.instrument_id),
+  name: `${instrumentName(leg.instrument_id)}${leg.instrument_id.endsWith("-SPOT") ? " 现货" : ""}`,
   position: fmtQtyShort(leg.position),
   notional: fmtMoney(leg.notional)
 });
@@ -145,7 +147,12 @@ watch(
   { immediate: true }
 );
 watch(dataVersion, () => void load());
-usePolling(() => load(), 30_000);
+// 实盘的资金费要翻交易所流水，占接口额度：只在打开、点刷新和操作后读；模拟盘只读本地库
+usePolling(
+  () => load(),
+  30_000,
+  () => env.value === "paper"
+);
 </script>
 
 <style src="../shared/accounts.css"></style>
@@ -160,10 +167,12 @@ usePolling(() => load(), 30_000);
 
 .pairs-sub {
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .pairs-note {
-  margin: var(--moox-space-2) 0 0;
+  margin: 0;
+  padding: var(--moox-space-2) var(--moox-space-3);
   font-size: 12px;
 }
 </style>

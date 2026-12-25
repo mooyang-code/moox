@@ -44,8 +44,9 @@ export function shadowTargetSummary(target: ShadowTarget): string {
 }
 
 /**
- * 永续开满后会不会马上触发币安普通账户的保证金规则：规则看的是合约权益 ÷ 合约持仓名义，刚开满时约等于 1 ÷ 永续总仓位，
- * 不高于阈值就触发。总仓位取本次试运行影子目标里最大的一份；没有风险或判断不了时返回空串。只提示，不拦截。
+ * 永续开满后会不会马上触发币安普通账户的保证金规则：规则看的是合约钱包权益 ÷ 合约持仓名义，不高于阈值就触发。
+ * 买现货的钱不在合约钱包里，刚开满时约等于（1 − 现货仓位）÷ 永续仓位，按本次试运行影子目标里最低的一份算。
+ * 引擎的权重向零截断、开仓还要扣手续费，所以留一点余量。没有风险或判断不了时返回空串。只提示，不拦截。
  */
 export function marginWarning(
   logical: Pick<LogicalAccount, "members"> | null,
@@ -56,14 +57,16 @@ export function marginWarning(
   const rule = rules.find(item => item.rule === "margin_ratio" && item.enabled);
   const limit = Number(rule?.limit);
   if (!(limit > 0)) return "";
-  const gross = Math.max(
-    0,
-    ...targets.map(target =>
+  const ratios = targets.flatMap(target => {
+    const gross = (suffix: string) =>
       (target.weights || [])
-        .filter(weight => weight.instrument_id.endsWith("-SWAP"))
-        .reduce((sum, weight) => sum + Math.abs(Number(weight.target_weight) || 0), 0)
-    )
-  );
-  if (!gross || 1 / gross > limit) return "";
-  return `永续总仓位约 ${Number(gross.toFixed(2))} 倍，开满后保证金率约 ${(1 / gross).toFixed(2)}，不高于这个组合的阈值 ${limit}，会马上触发保证金规则。请降低策略的总仓位，或到风控管理页给这个组合单独调低阈值。`;
+        .filter(weight => weight.instrument_id.endsWith(suffix))
+        .reduce((sum, weight) => sum + Math.abs(Number(weight.target_weight) || 0), 0);
+    const swap = gross("-SWAP");
+    return swap ? [Math.max(0, 1 - gross("-SPOT")) / swap] : [];
+  });
+  if (!ratios.length) return "";
+  const ratio = Math.min(...ratios);
+  if (ratio > limit + 0.005) return "";
+  return `按影子目标开满后，保证金率约 ${ratio.toFixed(2)}，这个组合低到 ${limit} 就触发保证金规则。请降低策略的总仓位，或给这个组合单独调低阈值。`;
 }

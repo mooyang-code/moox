@@ -110,17 +110,19 @@ describe("保证金提示", () => {
       ]
     });
 
-  it("永续总仓位的倒数不高于阈值才提示，按最大的一份影子目标算，现货腿不算", () => {
+  it("合约钱包权益 ÷ 永续名义不高于阈值才提示，按最低的一份影子目标算，现货占用的钱要扣掉", () => {
     expect(marginWarning(standard, [pair("0.5", "-1")], rules)).toBe("");
-    expect(marginWarning(standard, [pair("0.5", "-1"), pair("0.7", "-1.4")], rules)).toContain("2.1 倍");
-    expect(marginWarning(standard, [pair("0.6667", "-1.3333")], rules)).toContain("0.50");
+    expect(marginWarning(standard, [pair("0.5", "-1"), pair("0.7", "-1.4")], rules)).toContain("0.48");
+    // 2 倍总仓位、比例 2：引擎向零截断后实际发出的权重
+    expect(marginWarning(standard, [pair("0.6666", "-1.3333")], rules)).toContain("0.50");
+    expect(marginWarning(standard, [pair("0.6333", "-1.2666")], rules)).toBe("");
     const spot = shadow({
       weights: [
-        { instrument_id: "BTC-USDT-SPOT", target_weight: "1" },
-        { instrument_id: "BTC-USDT-SWAP", target_weight: "-1" }
+        { instrument_id: "BTC-USDT-SPOT", target_weight: "0.75" },
+        { instrument_id: "BTC-USDT-SWAP", target_weight: "-0.75" }
       ]
     });
-    expect(marginWarning(standard, [spot], rules)).toBe("");
+    expect(marginWarning(standard, [spot], rules)).toContain("0.33");
   });
 
   it("统一账户、规则关闭或没有影子目标时不提示", () => {
@@ -135,7 +137,7 @@ describe("保证金提示", () => {
   it("对话框里只提示不拦截；风控设置读不到时照常确认", async () => {
     api.getRiskSettings.mockResolvedValue({ settings: { effective: rules } });
     let vm = await openWith(combo(standard), [pair("1", "-2")]);
-    expect(document.body.textContent).toContain("会马上触发保证金规则");
+    expect(document.body.textContent).toContain("保证金率约 0.33");
     vm.typedName = "主组合";
     await flushPromises();
     expect(vm.canSubmit).toBe(true);

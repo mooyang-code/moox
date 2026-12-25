@@ -67,6 +67,7 @@ func TestConsoleQueriesDoNotWaitForReadWriteConnection(t *testing.T) {
 		ExecutionServer: &ExecutionServer{
 			Store:     tradeStore,
 			Positions: &positionapp.Query{Store: tradeStore.ReadOnly(), Adapters: readOnlyAdaptersStub{err: errors.New("会话未启动")}},
+			Pairs:     (&targetapp.Executor{Store: tradeStore}).PairViews,
 		},
 		Store:  tradeStore,
 		Delist: &delistapp.Service{Store: tradeStore},
@@ -135,6 +136,10 @@ func TestConsoleQueriesDoNotWaitForReadWriteConnection(t *testing.T) {
 		actions, err := server.ListOperatorActions(ctx, &tradepb.ListOperatorActionsReq{LogicalAccountId: "logical-1"})
 		require.NoError(t, err)
 		require.Equal(t, tradepb.ErrorCode_SUCCESS, actions.GetRetInfo().GetCode(), actions.GetRetInfo())
+
+		pairs, err := server.ListPairs(ctx, &tradepb.ListPairsReq{LogicalAccountId: "logical-1"})
+		require.NoError(t, err)
+		require.Equal(t, tradepb.ErrorCode_SUCCESS, pairs.GetRetInfo().GetCode(), pairs.GetRetInfo())
 
 		pnl, err := server.SummarizeAccountPnl(ctx, &tradepb.SummarizeAccountPnlReq{LogicalAccountId: "logical-1"})
 		require.NoError(t, err)

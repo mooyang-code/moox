@@ -30,6 +30,8 @@ moox-cli factor member add --space-id crypto --task-id <因子任务> --factor-i
 moox-cli factor task enable --space-id crypto --task-id <因子任务>
 ```
 
+`funding_avg` 的定义由 `setup start-space` 登记；`factor list` 里没有时，用只含 `definitions` 的因子任务文件 `factor task apply` 补上（格式见 `config/setup/factor-tasks.yaml`）。
+
 等历史补齐后用 `factor task status` 确认能计算；`funding_avg` 要攒满 168 根才有值。
 
 ## 2. 先回放
@@ -50,7 +52,7 @@ moox-cli strategy replay start --space-id crypto --strategy-id <策略> --factor
 
 ```bash
 moox-cli trade paper create --space-id crypto --account-name <名称> --exchange binance --initial-balance 10000 \
-  --leverage 2 --margin-mode CROSS --markets '["swap"]' --order-retention-days 90 --yes
+  --leverage 2 --margin-mode CROSS --markets '["swap"]' --order-retention-days 0 --yes
 moox-cli trade logical create --space-id crypto --name <名称> --control-mode CONTROL_MODE_STRATEGY --environment ACCOUNT_ENVIRONMENT_PAPER --yes
 moox-cli trade logical add-member --space-id crypto --logical-account-id <组合> --account-id <账户> --enabled --priority 1 --yes
 moox-cli trade logical order-settings --space-id crypto --logical-account-id <组合> \
@@ -60,7 +62,7 @@ moox-cli strategy instance create --space-id crypto --strategy-id <策略> --fac
 
 再 `strategy instance enable`、看过影子目标后 `strategy instance confirm`，最后 `trade logical resume`。
 
-- **订单保留天数要设 90**：收益拆分从成交明细算，默认 5 天清理后价差就算不出来。
+- **订单保留天数要设 0（不清理）**：收益拆分从成交明细算，默认 5 天清理后价差就算不出来。套利的成交很少，不会占多少空间。
 - 组合只能有一个启用的成员账户，否则两条腿的保证金不能互相抵扣。
 - 单笔上限按盘口深浅设，盘口薄的合约要小；不要给套利组合设很小的每小时额度，会被当成下不了单而退回。
 
@@ -81,7 +83,7 @@ moox-cli strategy instance create --space-id crypto --strategy-id <策略> --fac
 moox-cli trade pairs --space-id crypto --logical-account-id <组合>
 ```
 
-管理台在组合详情的“配对”页签看同样的内容（只有配对组合才显示）。
+管理台在组合详情的“配对”页签看同样的内容（只有配对组合才显示）。实盘的资金费要翻交易所流水，页签不自动刷新，也不要用脚本频繁调用这条命令。
 
 - 净收益 = 资金费 + 价差 − 手续费，从最早一笔还留着的成交算起。价差是两条腿涨跌相抵后的盈亏，**不要用成交记录里的“已实现盈亏”相加**：现货成交那一列恒为 0。
 - `note` 不为空说明有一项算不全（成交已清理、取不到现价、资金费没取全），这时不给净收益。
@@ -94,6 +96,6 @@ moox-cli trade pairs --space-id crypto --logical-account-id <组合>
 | 两腿不平 | 比例明显偏离，或只有一条腿 | 建仓的几秒内正常；持续几分钟看 `trade order list` 的拒单原因 |
 | 已退回，暂不加仓（`pair_unbalanced`） | 一条腿下不了单超过 2 分钟，另一条腿已退到相同进度，24 小时后再试 | 查资金、最小下单额、每小时额度；修好后等冷却结束，重启 Trade 也会清掉冷却 |
 | 有一条腿停牌 | 两条腿都不动 | 等恢复；已公告下架的会自动两条腿一起平掉 |
-| 平仓中很久 | 一条腿平不掉 | 到交易页人工处理 |
+| 平仓中很久 | 退出策略的一对还有一条腿没平掉 | 到交易页人工平掉这条腿；动手前确认它不在当前目标里 |
 
 实盘前另外确认：账户能交易股票类永续（币安要单独签协议，由用户自己签）；现货对永续只支持币安统一账户；账户里没有手工的同标的持仓。
