@@ -39,7 +39,7 @@ type spaceExample struct {
 	DSL        string `yaml:"dsl"`
 }
 
-// definitionExample 是只放进策略库的示例：给人看写法、照着建实例，不建实例，也不检查因子任务。
+// definitionExample 是只登记策略定义的示例：给人看写法、照着建，不建实例，也不检查因子任务。
 type definitionExample struct {
 	SpaceID    string `yaml:"space_id"`
 	StrategyID string `yaml:"strategy_id"`
@@ -198,7 +198,7 @@ type setupStartSummary struct {
 	Strategy     string `json:"strategy"`
 	// Paper 是挂模拟组合的示例的结果：created、enabled、unchanged、observation（没部署 Trade 或账户名被占，按观察实例建）。
 	Paper string `json:"paper,omitempty"`
-	// Definitions 是只放进策略库、没有建实例的示例策略 ID。
+	// Definitions 是只登记了定义、没有建实例的示例策略 ID。
 	Definitions []string `json:"definitions,omitempty"`
 	// Recalc 是给因子任务补算历史的结果：submitted（已提交补算作业）、waiting（历史还在补，提示里给了补完后执行的命令）。
 	Recalc string   `json:"recalc,omitempty"`
@@ -250,7 +250,8 @@ func newSetupStartSpaceCommand(deps setupDeps) *cobra.Command {
 		Long: "按任务记录里的采集方式查前置条件：走 collector-stream 接收推送的要部署 collector-stream 与出口代理，走云函数的要在 [scf_plan] 里配好这个空间。" +
 			"任务绑定的标签还没有标的时先立即同步再启用，Collector 正在同步别的标签时排队，最多等 5 分钟。默认因子任务取自 config/setup/factor-tasks.yaml 里这个空间的任务，" +
 			"只建不改：线上已有且内容不同时逐项列出差异、不写入（自己的任务用 moox-cli factor task apply --file 导入）。重复运行不会重复创建。没有因子机时跳过因子和默认策略。" +
-			"部署了 Trade 时，crypto（合约 5m）、A 股、港股、美股的示例挂各自的默认模拟组合（模拟账户，不碰实盘），新建后直接确认按目标下单；没部署 Trade 时按观察实例建。",
+			"部署了 Trade 时，crypto（合约 5m）、A 股、港股、美股的示例挂各自的默认模拟组合（模拟账户，不碰实盘），新建后直接确认按目标下单；没部署 Trade 时按观察实例建。" +
+			"crypto 另外登记两份资金费套利的示例策略定义，不建实例。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(spaceID) == "" {
@@ -433,7 +434,9 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 			return summary, fmt.Errorf("读取示例策略: %w", err)
 		}
 		if err := client.EnsureStrategy(ctx, spaceID, example.StrategyID, string(dsl)); err != nil {
-			return summary, fmt.Errorf("登记示例策略 %s 失败：%w", example.StrategyID, err)
+			// 只是给人参考的定义，登记不上不挡后面的默认示例（例如命令行比服务端新，写法服务端还不认识）。
+			summary.Notes = append(summary.Notes, fmt.Sprintf("示例策略定义 %s 没有登记上：%v", example.StrategyID, err))
+			continue
 		}
 		summary.Definitions = append(summary.Definitions, example.StrategyID)
 	}
