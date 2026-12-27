@@ -311,7 +311,7 @@ func pairPerformance(pair *tradepb.Pair, view targetapp.PairView, fills map[stri
 			notes = append(notes, leg.InstrumentID+" 停牌，持仓读不到")
 		case !result.matched:
 			spreadKnown = false
-			notes = append(notes, leg.InstrumentID+" 的持仓与留着的成交对不上（较早的成交明细已清理，或账户里原来就有持仓），资金费和手续费只含起算时间之后的")
+			notes = append(notes, leg.InstrumentID+" 的持仓与留着的成交对不上（较早的成交明细已清理，或账户里原来就有持仓），资金费只含起算时间之后的，手续费只含还留着的成交")
 		case leg.Price == nil && !leg.Position.IsZero():
 			spreadKnown = false
 			notes = append(notes, leg.InstrumentID+" 取不到现价")
