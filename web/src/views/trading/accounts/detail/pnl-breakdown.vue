@@ -106,10 +106,6 @@ watch(dataVersion, () => void load());
   font-size: 12px;
 }
 
-.pnl-label {
-  white-space: nowrap;
-}
-
 .pnl-amounts {
   text-align: right;
 }

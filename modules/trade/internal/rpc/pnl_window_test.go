@@ -26,12 +26,13 @@ func TestSummarizeAccountPnlExecutionCosts(t *testing.T) {
 	env := newPairEnv(t)
 	env.fill("account-a", "ANUU", "BUY", "1", "40", daysAgo(1))
 	env.fill("account-a", "ANT", "SELL", "1", "160", daysAgo(1))
+	req := &tradepb.SummarizeAccountPnlReq{LogicalAccountId: "logical-1"}
 	costs := func(statements ...string) []*tradepb.ExecutionCost {
 		t.Helper()
 		for _, statement := range statements {
 			env.exec(statement)
 		}
-		rsp, err := env.server.SummarizeAccountPnl(spacecontext.WithSpaceID(context.Background(), "space-1"), &tradepb.SummarizeAccountPnlReq{LogicalAccountId: "logical-1"})
+		rsp, err := env.server.SummarizeAccountPnl(spacecontext.WithSpaceID(context.Background(), "space-1"), req)
 		require.NoError(t, err)
 		require.Equal(t, tradepb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
 		return rsp.GetExecutionCosts()
@@ -50,4 +51,10 @@ func TestSummarizeAccountPnlExecutionCosts(t *testing.T) {
 
 	require.False(t, costs(`UPDATE t_logical_accounts SET c_environment = 'TESTNET'`)[0].GetLive(), "测试网的盘口是假的")
 	require.True(t, costs(`UPDATE t_logical_accounts SET c_environment = 'PRODUCTION'`)[0].GetLive())
+
+	req = &tradepb.SummarizeAccountPnlReq{TradingAccountId: "account-a"}
+	require.False(t, costs()[0].GetLive(), "按执行账户查时看账户自己的环境")
+	live := `UPDATE t_trading_accounts SET c_execution_mode = 'LIVE', c_credential_secret_id = 'secret', c_live_environment = `
+	require.False(t, costs(live + `'TESTNET'`)[0].GetLive())
+	require.True(t, costs(live + `'PRODUCTION'`)[0].GetLive())
 }
