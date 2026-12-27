@@ -26,12 +26,13 @@
         <div v-for="cost in view.costs" :key="cost.market" class="pnl-row">
           <div class="pnl-label">
             {{ cost.market }}成交成本<InfoTip
-              text="滑点：市价、IOC 单的成交价比下单前最新成交价差多少，正数是买贵了或卖便宜了。"
+              text="滑点：市价、IOC 单的成交均价比下单前最新成交价差多少，已含半个买卖价差，正数是买贵了或卖便宜了。挂单只算占比，不算滑点。"
             />
           </div>
           <div class="pnl-amounts">
             <div v-for="item in cost.items" :key="item.label">
-              <span class="tx-muted">{{ item.label }} </span><span class="tx-num">{{ item.text }}</span>
+              <span class="tx-muted cost-label">{{ item.label }}</span>
+              <span class="tx-num">{{ item.text }}</span>
             </div>
           </div>
         </div>
@@ -105,8 +106,16 @@ watch(dataVersion, () => void load());
   font-size: 12px;
 }
 
+.pnl-label {
+  white-space: nowrap;
+}
+
 .pnl-amounts {
   text-align: right;
+}
+
+.cost-label {
+  margin-right: var(--moox-space-2);
 }
 
 .pnl-notice {

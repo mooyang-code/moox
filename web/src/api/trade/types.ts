@@ -650,13 +650,10 @@ export interface ExecutionCost {
   maker_notional: string;
   /** 市价、IOC 单比下单前最新成交价差多少（基点），正数是买贵了或卖便宜了；没有这类单时没有 */
   slippage_bps?: string;
-  /** 市价、IOC 单从提交到结束的耗时与笔数 */
-  latency_p50_ms?: string;
-  latency_p95_ms?: string;
-  order_count?: string;
-  /** 算进来的最早一笔成交（毫秒时间戳） */
-  first_fill_at?: string;
-  simulated?: boolean;
+  /** 算进来的最早一笔单的提交时间（毫秒时间戳） */
+  first_order_at?: string;
+  /** 生产环境的实盘才为真 */
+  live?: boolean;
 }
 
 export interface PairLeg {

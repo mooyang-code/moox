@@ -154,7 +154,7 @@
 ./bin/moox-cli trade logical list|show|target --space-id <空间>     # 组合账户与当前策略目标
 ./bin/moox-cli trade order list --space-id <空间> --logical-account-id <ID> [--owner-type TARGET|OPERATOR|EXTERNAL|SYSTEM]   # 订单，可按来源过滤
 ./bin/moox-cli trade actions --space-id <空间> --logical-account-id <ID> [--action-type REDUCE]   # 人工操作记录（清仓、减仓、下架清仓…）
-./bin/moox-cli trade pnl --space-id <空间> --logical-account-id <ID>   # 收益拆解：手续费、已实现盈亏、资金费（时间范围最长 90 天，取不全时标明截断），和策略下单的滑点、挂单占比、耗时
+./bin/moox-cli trade pnl --space-id <空间> --logical-account-id <ID>   # 收益拆解：手续费、已实现盈亏、资金费（时间范围最长 90 天，取不全时标明截断），和策略下单的滑点、挂单占比
 ./bin/moox-cli trade blocked list|unblock                          # 下架名单查询与解除下架禁止（unblock 默认只预览，--yes 执行）
 ./bin/moox-cli trade transfer resolve --space-id <空间> --transfer-id <ID> --result COMPLETED|FAILED   # 人工裁决卡住的钱包划转（默认只预览，--yes 执行）
 ./bin/moox-cli trade holders --exchange binance --market-type spot --exchange-symbol FOOUSDT   # 策略持有某标的的执行账户（跨空间）
