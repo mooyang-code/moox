@@ -45,7 +45,9 @@ type PairLegView struct {
 	Position      shared.Decimal
 	PositionKnown bool
 	Price         *shared.Decimal
-	weight        shared.Decimal
+	// Holders 是现在持有它的执行账户，停牌、数量读不到的也算。
+	Holders []string
+	weight  shared.Decimal
 }
 
 // Notional 返回带符号的名义价值；没有持仓时为 0，取不到报价时为空。
@@ -158,8 +160,12 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 		for _, leg := range []*PairLegView{&view.Long, &view.Short} {
 			leg.Position, leg.PositionKnown = confirmedQuantity(members, leg.InstrumentID), true
 			for _, member := range members {
-				if member.halted[leg.InstrumentID] { // 持有着但停牌，数量没有读进来
+				halted := member.halted[leg.InstrumentID] // 持有着但停牌，数量没有读进来
+				if halted {
 					leg.PositionKnown = false
+				}
+				if halted || !member.positions[leg.InstrumentID].IsZero() {
+					leg.Holders = append(leg.Holders, member.account.TradingAccountID)
 				}
 			}
 			if price, err := reader.legPrice(ctx, members, leg.InstrumentID); err == nil {

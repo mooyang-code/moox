@@ -292,7 +292,7 @@ func TestListPairsAcrossAccounts(t *testing.T) {
 	env.exec("DELETE FROM t_order_fills WHERE c_trading_account_id = 'account-b'")
 	cleaned := env.pair()
 	require.Nil(t, cleaned.Funding, "现在的成员一笔成交都不剩，不知道它从什么时候开始持有")
-	require.Contains(t, cleaned.GetNote(), "分不清是哪一段的")
+	require.Contains(t, cleaned.GetNote(), "分不清各自从什么时候算起")
 }
 
 // incomeAdapter 模拟交易所资金流水：每次返回窗口内最新的一页，days 是哪几天前有资金费；endless 时永远翻不完。
@@ -341,36 +341,57 @@ func TestPairFundingFromExchange(t *testing.T) {
 	require.Contains(t, fetch(adapterMap{}, 10).note, "没有取到")
 }
 
-// 离开组合的旧账户取不到流水，只影响用过它的配对，不连累只在新账户上建仓的配对。
-func TestLegFundingIgnoresUnrelatedAccounts(t *testing.T) {
-	entry := func(symbol string) exchange.LedgerEntry {
-		return exchange.LedgerEntry{ExchangeSymbol: symbol, Amount: shared.MustDecimal("1"), Time: time.UnixMilli(2000)}
+// 资金费只看成交过这一对的账户；成交不完整时按整对判断，只有一个永续账户才算得出来。
+func TestPairFundingByAccount(t *testing.T) {
+	entry := func(symbol string, at int64) exchange.LedgerEntry {
+		return exchange.LedgerEntry{ExchangeSymbol: symbol, Amount: shared.MustDecimal("1"), Time: time.UnixMilli(at)}
 	}
-	funding := map[string]accountFunding{
-		"old": {from: time.UnixMilli(1000), note: "账户 old 的资金费没有取到", entries: []exchange.LedgerEntry{entry("ETHUSDT")}},
-		"new": {from: time.UnixMilli(1000), member: true, entries: []exchange.LedgerEntry{entry("ETHUSDT"), entry("BTCUSDT")}},
-	}
-	fill := func(instrumentID, accountID string) store.FillRecord {
-		record := pairFill(instrumentID, "BUY", "1", "1", "0", "USDT", 1000)
+	fill := func(accountID, instrumentID, side, quantity string, at int64) store.FillRecord {
+		record := pairFill(instrumentID, side, quantity, "1", "0", "USDT", at)
 		record.TradingAccountID = accountID
 		return record
 	}
-	first := map[string]int64{"old": 1000, "new": 1000}
-	amount, notes := legFunding([]store.FillRecord{fill("ETH-USDT-SWAP", "new")}, funding, first, true)
-	require.Equal(t, "1", amount.String(), "旧账户在别处交易同一个合约，不能串进来")
-	require.Empty(t, notes)
-	_, notes = legFunding([]store.FillRecord{fill("BTC-USDT-SWAP", "old"), fill("BTC-USDT-SWAP", "new")}, funding, first, true)
-	require.Equal(t, []string{"账户 old 的资金费没有取到"}, notes)
-
-	// 反过来，已经在旧账户上平仓的配对不受新成员影响；新成员只看自己的起点之后取没取全。
-	funding = map[string]accountFunding{
-		"old": {from: time.UnixMilli(1000), entries: []exchange.LedgerEntry{entry("ETHUSDT")}},
-		"new": {from: time.UnixMilli(1500), member: true, note: "账户 new 的资金费没有取到"},
+	run := func(long, short targetapp.PairLegView, funding map[string]accountFunding, records ...store.FillRecord) *tradepb.Pair {
+		t.Helper()
+		fills := map[string][]store.FillRecord{}
+		for _, record := range records {
+			fills[record.InstrumentID] = append(fills[record.InstrumentID], record)
+		}
+		pair := &tradepb.Pair{}
+		require.NoError(t, pairPerformance(pair, targetapp.PairView{Long: long, Short: short}, fills, funding, "USDT", false))
+		return pair
 	}
-	amount, notes = legFunding([]store.FillRecord{fill("ETH-USDT-SWAP", "old")}, funding, first, true)
-	require.Equal(t, "1", amount.String())
-	require.Empty(t, notes)
-	funding["new"] = accountFunding{from: time.UnixMilli(1500), member: true}
-	_, notes = legFunding([]store.FillRecord{fill("ETH-USDT-SWAP", "old"), fill("ETH-USDT-SWAP", "new")}, funding, map[string]int64{"old": 1000, "new": 1600}, true)
-	require.Empty(t, notes)
+	leg := func(instrumentID, position string, holders ...string) targetapp.PairLegView {
+		view := pairLegView(instrumentID, position, "1")
+		view.Holders = holders
+		return view
+	}
+	const btc, eth, spot = "BTC-USDT-SWAP", "ETH-USDT-SWAP", "BTC-USDT-SPOT"
+	from := time.UnixMilli(1000)
+
+	// 已在旧账户上平仓：新成员取不到流水、在别处收过同一个合约的资金费，都不影响它。
+	closed := []store.FillRecord{fill("old", btc, "BUY", "1", 1000), fill("old", eth, "SELL", "1", 1000), fill("old", btc, "SELL", "1", 3000), fill("old", eth, "BUY", "1", 3000)}
+	funding := map[string]accountFunding{
+		"old": {from: from, entries: []exchange.LedgerEntry{entry("BTCUSDT", 2000)}},
+		"new": {from: from, note: "账户 new 的资金费没有取到", entries: []exchange.LedgerEntry{entry("BTCUSDT", 2000)}},
+	}
+	pair := run(leg(btc, "0"), leg(eth, "0"), funding, closed...)
+	require.Equal(t, "1", pair.GetFunding())
+	require.Empty(t, pair.GetNote())
+	// 换到新账户重新建仓：各算各的起点，新账户的流水只要盖住自己的起点就够。
+	funding["new"] = accountFunding{from: time.UnixMilli(3500), entries: []exchange.LedgerEntry{entry("BTCUSDT", 3600), entry("BTCUSDT", 5000)}}
+	pair = run(leg(btc, "1", "new"), leg(eth, "-1", "new"), funding, append(closed, fill("new", btc, "BUY", "1", 4000), fill("new", eth, "SELL", "1", 4000))...)
+	require.Equal(t, "2", pair.GetFunding())
+	require.Empty(t, pair.GetNote())
+
+	// 现货、永续分在两个账户，永续较早的成交已清理：只有一个永续账户，从这一对的起点算，不能从它留下的第一笔算。
+	funding = map[string]accountFunding{"swap": {from: from, entries: []exchange.LedgerEntry{entry("BTCUSDT", 2000), entry("BTCUSDT", 7000)}}}
+	pair = run(leg(spot, "9", "spot"), leg(btc, "-9", "swap"), funding, fill("spot", spot, "BUY", "9", 1000), fill("swap", btc, "SELL", "1", 6000))
+	require.Equal(t, "2", pair.GetFunding())
+
+	// 两个永续账户各拿一条腿，成交清理后留下的第一笔不同：给出来会有一段只含一条腿的。
+	funding = map[string]accountFunding{"a": {from: from}, "b": {from: from}}
+	pair = run(leg(btc, "9", "a"), leg(eth, "-9", "b"), funding, fill("a", btc, "BUY", "1", 1000), fill("b", eth, "SELL", "1", 6000))
+	require.Nil(t, pair.Funding)
+	require.Contains(t, pair.GetNote(), "用过多个执行账户")
 }

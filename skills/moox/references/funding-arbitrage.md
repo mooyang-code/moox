@@ -30,7 +30,7 @@ moox-cli factor member add --space-id crypto --task-id <因子任务> --factor-i
 moox-cli factor task enable --space-id crypto --task-id <因子任务>
 ```
 
-`funding_avg` 的定义由 `setup start-space` 登记；`factor list` 里没有时自己建：把 `params: {n: {type: int, min: 24, max: 720, default: 168}}` 与 `output: ts_mean(funding_rate, n) * 8` 两行存成文件，`factor create --factor-id funding_avg --name 平均资金费率 --spec-file <文件>`。
+`funding_avg` 的定义由 `setup start-space` 登记；`factor list` 里没有时自己建：把 `params: {n: {type: int, min: 24, max: 720, default: 168}}` 与 `output: ts_mean(funding_rate, n) * 8` 两行存成文件，先 `factor category upsert --category-id funding --name 资金费类`，再 `factor create --factor-id funding_avg --name "平均资金费率（每 8 小时）" --category-id funding --spec-file <文件>`（名称、分类要与默认定义一致，否则以后导入默认因子会报冲突）。
 
 等历史补齐后用 `factor task status` 确认能计算；`funding_avg` 要攒满 168 根才有值。
 

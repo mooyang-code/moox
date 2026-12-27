@@ -126,6 +126,7 @@ func TestPairViewsExitedPairs(t *testing.T) {
 	require.Len(t, renamed, 1, "只是改了 id，旧的一行不重复列")
 	require.Equal(t, "renamed", renamed[0].ID)
 	require.Equal(t, PairStateNormal, renamed[0].State)
+	require.Len(t, renamed[0].Long.Holders, 1)
 
 	h.acceptWeights("t2b", strings.ReplaceAll(pairWeights, "BTC-USDT-SWAP", spotLeg), strings.ReplaceAll(pairQuantities, "BTC-USDT-SWAP", spotLeg))
 	h.set(longLeg, "0")
@@ -153,6 +154,8 @@ func TestPairViewsExitedPairs(t *testing.T) {
 	h.setOrderSettings(t, `{"min_notional_spot":"10","min_notional_swap":"5"}`)
 	h.set(shortLeg, "0.05") // 名义 5，低于最小下单额
 	require.Equal(t, PairStateClosed, views()[0].State)
+	require.Empty(t, views()[0].Long.Holders)
+	require.Len(t, views(), 2, "只是改了 id 的，平仓以后旧的一行也不出现")
 	findings, err := h.executor.PairFindings(context.Background(), empty)
 	require.NoError(t, err)
 	require.Empty(t, findings)
