@@ -638,6 +638,25 @@ export interface SummarizeAccountPnlRsp {
   funding_note?: string;
   /** 资金费实际统计的起点（毫秒时间戳） */
   funding_from?: string;
+  /** 策略目标单的成交成本，每个市场一条 */
+  execution_costs?: ExecutionCost[];
+}
+
+/** 策略目标单在一个市场上的成交成本；人工单、清仓单、外部单不算 */
+export interface ExecutionCost {
+  market_type: string;
+  /** 成交额与其中按挂单成交的部分 */
+  notional: string;
+  maker_notional: string;
+  /** 市价、IOC 单比下单前最新成交价差多少（基点），正数是买贵了或卖便宜了；没有这类单时没有 */
+  slippage_bps?: string;
+  /** 市价、IOC 单从提交到结束的耗时与笔数 */
+  latency_p50_ms?: string;
+  latency_p95_ms?: string;
+  order_count?: string;
+  /** 算进来的最早一笔成交（毫秒时间戳） */
+  first_fill_at?: string;
+  simulated?: boolean;
 }
 
 export interface PairLeg {

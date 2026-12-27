@@ -112,3 +112,41 @@ describe("收益拆解视图", () => {
     expect(view.notice).toEqual({ level: "info", text: "按 UTC 结算" });
   });
 });
+
+describe("成交成本", () => {
+  it("每个市场一条：滑点、挂单占比、耗时，说明写清从什么时候算起和模拟盘", () => {
+    const view = buildPnlView(
+      rsp({
+        execution_costs: [
+          {
+            market_type: "swap",
+            notional: "1000",
+            maker_notional: "250",
+            slippage_bps: "1.234",
+            latency_p50_ms: "320",
+            latency_p95_ms: "1500",
+            order_count: "8",
+            first_fill_at: "1798182001940",
+            simulated: true
+          },
+          { market_type: "spot", notional: "10", maker_notional: "10", first_fill_at: "1798182009999" }
+        ]
+      }),
+      "UTC"
+    );
+    expect(view.costs).toEqual([
+      {
+        market: "永续",
+        items: [
+          { label: "滑点", text: "1.23 基点" },
+          { label: "挂单成交占比", text: "25.0%" },
+          { label: "下单耗时", text: "一半在 0.3 秒内，95% 在 1.5 秒内" }
+        ]
+      },
+      { market: "现货", items: [{ label: "挂单成交占比", text: "100.0%" }] }
+    ]);
+    expect(view.costNote).toContain("2026-12-25 07:00:01");
+    expect(view.costNote).toContain("模拟盘的滑点是账户里设定的");
+    expect(buildPnlView(rsp(), "UTC")).toMatchObject({ costs: [], costNote: "" });
+  });
+});

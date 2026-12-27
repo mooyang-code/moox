@@ -390,6 +390,8 @@ Collector 每 10 分钟检测币安/OKX 下架计划并广播事件，Trade 收�
 # 收益拆解：手续费（按手续费资产分列）、已实现盈亏与资金费（最长 90 天）
 ./bin/moox-cli trade pnl --space-id crypto --logical-account-id <组合ID> \
   --start-time 2026-11-01T00:00:00Z --end-time 2026-12-01T00:00:00Z
+# 输出里的 execution_costs 是策略下单的成交成本：slippage_bps 是比下单前最新成交价差多少基点，可以填进回放的滑点；
+# simulated 为 true 的是模拟盘设定值，不能用来估算实盘
 
 # 账户资金流水（多市场且都支持流水时须填 --market-type spot|swap）
 ./bin/moox-cli trade ledger --space-id crypto --account-id <执行账户ID> --market-type swap
