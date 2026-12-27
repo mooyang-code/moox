@@ -15,6 +15,7 @@ func TestTradeDelistMethodsCallerBoundary(t *testing.T) {
 		"GetOperatorAction":      {"console": true, "moox-cli": true},
 		"SummarizeAccountPnl":    {"console": true, "moox-cli": true},
 		"ListOperatorActions":    {"console": true, "moox-cli": true},
+		"ListPairs":              {"console": true, "moox-cli": true},
 	}
 	for method, callers := range allowed {
 		for _, caller := range []string{"console", "moox-cli", "strategy", "collector", "trade", "monitor"} {
@@ -23,7 +24,7 @@ func TestTradeDelistMethodsCallerBoundary(t *testing.T) {
 			}
 		}
 	}
-	for _, method := range []string{"ListBlockedInstruments", "ListInstrumentHolders", "ListDelists", "SummarizeAccountPnl", "ListOperatorActions"} {
+	for _, method := range []string{"ListBlockedInstruments", "ListInstrumentHolders", "ListDelists", "SummarizeAccountPnl", "ListOperatorActions", "ListPairs"} {
 		if !c.ReadOnly(service, method) {
 			t.Errorf("%s 应当是只读方法", method)
 		}

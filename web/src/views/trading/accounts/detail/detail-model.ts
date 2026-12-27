@@ -4,6 +4,7 @@ import type { PositionSnapshot } from "../shared/position-snapshot";
 export const detailTabs = [
   { key: "overview", label: "概览" },
   { key: "positions", label: "持仓与目标" },
+  { key: "pairs", label: "配对" },
   { key: "trades", label: "交易记录" },
   { key: "cashflows", label: "出入金" },
   { key: "risk", label: "风控" },

@@ -135,6 +135,13 @@ func (s *Store) LastTargetHadPairs(ctx context.Context, spaceID, logicalAccountI
 	return len(weights) > 0 && strings.Contains(weights[0], `"pair_id"`), err
 }
 
+// ListPairTargetWeights 返回组合在 since 之后接受过的配对目标的权重 JSON，内容相同的只留一份，按最后一次出现的时间升序。
+func (s *Store) ListPairTargetWeights(ctx context.Context, spaceID, logicalAccountID string, since int64) ([]string, error) {
+	var weights []string
+	err := s.db.WithContext(ctx).Raw(queryPairTargetWeights, spaceID, logicalAccountID, since).Scan(&weights).Error
+	return weights, err
+}
+
 // RecordShadowTarget 记录一个影子目标；同一个 target_id 重复投递时忽略，返回是否新增。
 func (s *Store) RecordShadowTarget(ctx context.Context, record TargetHistoryRecord) (bool, error) {
 	record.Shadow = true
@@ -276,6 +283,9 @@ const (
 	queryLastTargetWeights = `SELECT c_weights_json FROM t_logical_account_target_history
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_shadow = 0 AND c_weights_json <> '[]'
 		ORDER BY c_recorded_at DESC LIMIT 1`
+	queryPairTargetWeights = `SELECT c_weights_json FROM t_logical_account_target_history
+		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_recorded_at > ? AND c_shadow = 0 AND instr(c_weights_json, '"pair_id"') > 0
+		GROUP BY c_weights_json ORDER BY MAX(c_recorded_at)`
 	queryShadowTargets = `SELECT ` + targetHistoryColumns + ` FROM t_logical_account_target_history
 		WHERE c_space_id = ? AND c_instance_id = ? AND c_shadow = 1
 		ORDER BY c_bar_end_time DESC LIMIT ?`

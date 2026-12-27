@@ -206,10 +206,11 @@
         </div>
 
         <!-- 页签样式与列表页、因子“计算任务”页一致 -->
-        <PageTitleTabs :model-value="tab" :items="detailTabs" aria-label="账户详情" class="detail-tabs" @change="setTab" />
+        <PageTitleTabs :model-value="tab" :items="visibleTabs" aria-label="账户详情" class="detail-tabs" @change="setTab" />
 
         <OverviewTab v-if="tab === 'overview'" />
         <PositionsTab v-else-if="tab === 'positions'" />
+        <PairsTab v-else-if="tab === 'pairs'" />
         <TradesTab v-else-if="tab === 'trades'" />
         <CashflowsTab v-else-if="tab === 'cashflows'" />
         <RiskTab v-else-if="tab === 'risk'" />
@@ -367,6 +368,7 @@ import {
   getLogicalAccount,
   getPortfolioPerformance,
   isTradeNotFound,
+  listPairs,
   getLogicalAccountTarget,
   listOperatorActions,
   listOrders,
@@ -420,6 +422,7 @@ import { operatorActionTypeText } from "./operator-actions-model";
 import CashflowsTab from "./cashflows-tab.vue";
 import OrderDialog from "./order-dialog.vue";
 import OverviewTab from "./overview-tab.vue";
+import PairsTab from "./pairs-tab.vue";
 import PositionsTab from "./positions-tab.vue";
 import RiskTab from "./risk-tab.vue";
 import { isRestricting, releaseHint, riskEventState, riskEventSummary } from "../../risk/risk-model";
@@ -482,6 +485,24 @@ const exchangesText = computed(() => {
   const names = [...new Set(enabledAccounts.value.map(item => exchangeLabel(item.exchange)))];
   return names.length ? names.join("、") : "-";
 });
+// “配对”页签只给配对组合：当前目标带配对 id，或最近 7 天有过配对（整对平仓后目标是空的，打开页面时问一次后端）
+const pairsSeen = ref(false);
+// 目标里出现过配对，或正停在这个页签上，就一直留着：整对平仓后正是要看收益的时候
+watch(
+  [target, tab],
+  () => {
+    if (tab.value === "pairs" || target.value?.targets?.some(item => item.pair_id)) pairsSeen.value = true;
+  },
+  { immediate: true }
+);
+const visibleTabs = computed(() => detailTabs.filter(item => item.key !== "pairs" || pairsSeen.value));
+async function detectPairs() {
+  const id = logicalId.value;
+  // 目标不为空时看目标就够了，不多问一次：实盘的这个接口要翻交易所流水
+  if (logical.value?.control_mode !== ControlMode.STRATEGY || target.value?.targets?.length || pairsSeen.value) return;
+  const rsp = await listPairs(id).catch(() => null);
+  if (rsp && id === logicalId.value) pairsSeen.value = Boolean(rsp.pairs?.length);
+}
 const targetExpiredNow = computed(() => targetExpired(target.value));
 const coinRows = computed(() =>
   buildCoinRows({
@@ -663,6 +684,7 @@ async function loadFirst() {
   try {
     await reload();
     void resumeRunningAction();
+    void detectPairs();
     const links = await loadStrategyLinks(logical.value ? [logical.value] : []);
     // 关联策略读 Strategy 的实例列表（绑了这个账户的实例，启用中的优先）；读取失败时保留上一次读到的，
     // 没有的话写“策略读取失败”，不当成没有绑定
@@ -698,6 +720,7 @@ watch(
     failedReloads.value = 0;
     readAt.value = 0;
     strategy.value = null;
+    pairsSeen.value = tab.value === "pairs";
     riskEvents.value = [];
     snapshot.value = { swapPositions: [], spotHoldings: [] };
     performanceRequests.invalidate();

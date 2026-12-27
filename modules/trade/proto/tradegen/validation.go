@@ -643,6 +643,13 @@ func (r *SummarizeAccountPnlReq) Validate() error {
 	return nil
 }
 
+func (r *ListPairsReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.LogicalAccountId) == "" {
+		return fmt.Errorf("logical_account_id is required")
+	}
+	return nil
+}
+
 var validOperatorActionTypes = map[string]struct{}{
 	"MANUAL_ORDER": {}, "CANCEL_ORDER": {}, "FLATTEN": {}, "REDUCE": {}, "DELIST_FLATTEN": {},
 }

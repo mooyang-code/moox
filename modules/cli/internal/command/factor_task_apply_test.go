@@ -365,7 +365,7 @@ func TestRepositoryFactorSeedLoads(t *testing.T) {
 	path := filepath.Join(repoRoot(t), filepath.FromSlash(defaultFactorSeed))
 	plan, err := loadFactorPlan(path, storagepolicy.Default(), "")
 	require.NoError(t, err)
-	require.Len(t, plan.Definitions, 14)
+	require.Len(t, plan.Definitions, 15)
 	var ids []string
 	for _, task := range plan.Tasks {
 		ids = append(ids, task.TaskID)

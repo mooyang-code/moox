@@ -26,7 +26,7 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"GetExecutionCapabilities", "ListTradableInstruments", "GetInstrumentQuote",
 			"ListAccountLedger", "FlattenTradingAccount",
 			"UnblockInstrument", "ListBlockedInstruments", "ListInstrumentHolders",
-			"ListDelists", "SummarizeAccountPnl", "ListOperatorActions",
+			"ListDelists", "SummarizeAccountPnl", "ListPairs", "ListOperatorActions",
 			"GetPortfolioPerformance", "ListCashflows", "CreateManualCashflow", "UpdateCashflow",
 			"ListPortfolioTags", "CreatePortfolioTag", "UpdatePortfolioTag", "DeletePortfolioTag",
 			"SetPortfolioTagMembers", "QueryCrossAccountExposure",
@@ -89,6 +89,10 @@ func TestTradeRPCUsesApprovedEnums(t *testing.T) {
 			"TARGET_LANE_STATE_UNKNOWN", "TARGET_LANE_STATE_WILL_ORDER", "TARGET_LANE_STATE_IN_PLACE",
 			"TARGET_LANE_STATE_BELOW_MIN_NOTIONAL", "TARGET_LANE_STATE_MARKET_DEFERRED",
 			"TARGET_LANE_STATE_BELOW_LOT", "TARGET_LANE_STATE_BLOCKED", "TARGET_LANE_STATE_RESTING",
+		},
+		"PairState": {
+			"PAIR_STATE_UNSPECIFIED", "PAIR_STATE_NORMAL", "PAIR_STATE_OPENING", "PAIR_STATE_UNBALANCED", "PAIR_STATE_COOLING",
+			"PAIR_STATE_SUSPENDED", "PAIR_STATE_CLOSING", "PAIR_STATE_CLOSED", "PAIR_STATE_UNKNOWN",
 		},
 	}
 	enums := File_trade_service_proto.Enums()

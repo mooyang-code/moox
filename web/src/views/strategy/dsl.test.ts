@@ -136,6 +136,11 @@ describe("pair template", () => {
       "name: p\nmarket: {select: swap}\nrules:\n  - {id: c, type: pair, pairs: [{id: a, long: A, short: B}], score: '1', weight: 1}\n"
     );
     expect(listed.preview).toMatchObject({ market: "两条腿都在永续", universe: "配对列表（1 对）" });
+    const aged = parseDSL(
+      "name: p\nmarket: {select: spot}\nuniverse: {min_age_bars: 240}\nrules:\n  - {id: c, type: pair, pairs: [{id: a, long: A, short: B}], score: '1', weight: 1}\n"
+    );
+    expect(aged.preview?.universe).toBe("配对列表（1 对）；上市满 240 根");
+    expect(aged.preview?.market).toContain("配对只能写");
     expect(describeRuleType({ type: "pair" })).toBe("配对");
     expect(describeRuleType({ type: "rank", timing: true })).toBe("固定标的择时");
   });

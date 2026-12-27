@@ -45,6 +45,8 @@ type ExecutionServer struct {
 	) (store.OperatorActionRecord, store.OrderRecord, error)
 	// Lanes 按标的返回执行器对目标的结论（targetapp.Executor.LaneStatuses）；为空时 GetLogicalAccountTarget 不带 lanes。
 	Lanes func(context.Context, store.LogicalAccountTargetRecord) ([]targetapp.LaneStatus, error)
+	// Pairs 返回组合的配对现状（targetapp.Executor.PairViews）。
+	Pairs func(context.Context, string, string) ([]targetapp.PairView, error)
 	// Positions 统一查询永续合约持仓与余额类市场（现货、股票）持币；为空时回退到只读 Store（无实时参考价）。
 	Positions *positionapp.Query
 }

@@ -20,6 +20,7 @@ describe("详情页模型", () => {
     expect(tabFromQuery("positions")).toBe("positions");
     expect(tabFromQuery("cashflows")).toBe("cashflows");
     expect(tabFromQuery("risk")).toBe("risk");
+    expect(tabFromQuery("pairs")).toBe("pairs");
     expect(tabFromQuery("settings")).toBe("settings");
     expect(tabFromQuery("nope")).toBe("overview");
     expect(tabFromQuery(undefined)).toBe("overview");

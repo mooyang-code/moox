@@ -74,6 +74,7 @@ import type {
   SubmitOrderReq,
   Position,
   ShadowTarget,
+  ListPairsRsp,
   SummarizeAccountPnlReq,
   SummarizeAccountPnlRsp,
   TargetLane,
@@ -389,6 +390,11 @@ export function listPositions(req: ListPositionsReq) {
 /** 收益拆解：手续费、已实现盈亏按资产分别汇总，资金费从交易所即查，不折算 */
 export function summarizeAccountPnl(req: SummarizeAccountPnlReq) {
   return call<SummarizeAccountPnlReq, SummarizeAccountPnlRsp>("trade", "SummarizeAccountPnl", req);
+}
+
+/** 组合里的配对：比例、状态与建仓以来的收益拆分；不是配对组合时为空 */
+export function listPairs(logicalAccountId: string) {
+  return call<{ logical_account_id: string }, ListPairsRsp>("trade", "ListPairs", { logical_account_id: logicalAccountId });
 }
 
 export function listOperatorActions(req: ListOperatorActionsReq) {

@@ -31,6 +31,10 @@
       </a-descriptions>
       <p class="line">{{ confirmEffect(env) }}</p>
       <p v-if="paused" class="line">组合账户已暂停自动执行：确认后也不会下单，直到在交易页恢复自动执行。</p>
+      <a-alert v-if="margin" type="warning" class="block">
+        {{ margin }}
+        <router-link :to="{ path: logicalDetailPath(env, logicalId), query: { tab: 'risk' } }">去组合的风控页签</router-link>
+      </a-alert>
       <div class="section-title">本次启用最近的影子目标（只换算、未下单）</div>
       <ShadowTargetTable v-if="targets.length" :targets="targets" class="block" />
       <p v-else class="muted block">{{ CONFIRM_COPY.noTargets }}</p>
@@ -49,17 +53,18 @@ import { computed, ref } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { confirmInstance } from "@/api/strategy";
 import type { StrategyInstance } from "@/api/strategy/types";
-import { getLogicalAccount, listShadowTargets } from "@/api/trade";
-import type { LogicalAccount, ShadowTarget } from "@/api/trade/types";
+import { getLogicalAccount, getRiskSettings, listShadowTargets } from "@/api/trade";
+import type { LogicalAccount, RiskRule, ShadowTarget } from "@/api/trade/types";
 import EnvMark from "@/components/trade-confirm/env-mark.vue";
 import {
   confirmTier,
   environmentLabel,
+  logicalDetailPath,
   logicalEnvironment,
   nameConfirmed,
   type Environment
 } from "@/components/trade-confirm/environment";
-import { CONFIRM_COPY, confirmEffect, currentSessionTargets, type ConfirmHooks } from "./instance-confirm";
+import { CONFIRM_COPY, confirmEffect, currentSessionTargets, marginWarning, type ConfirmHooks } from "./instance-confirm";
 import ShadowTargetTable from "./shadow-target-table.vue";
 
 const visible = ref(false);
@@ -68,6 +73,7 @@ const sessionId = ref("");
 const logicalId = ref("");
 const logical = ref<LogicalAccount | null>(null);
 const targets = ref<ShadowTarget[]>([]);
+const rules = ref<RiskRule[]>([]);
 const loading = ref(false);
 const loadError = ref("");
 const submitting = ref(false);
@@ -79,6 +85,7 @@ let loadSeq = 0;
 const env = computed<Environment>(() => (logical.value ? logicalEnvironment(logical.value) : "prod"));
 const tier = computed(() => confirmTier(env.value));
 const comboName = computed(() => logical.value?.name || logicalId.value);
+const margin = computed(() => (env.value === "prod" ? marginWarning(logical.value, targets.value, rules.value) : ""));
 const paused = computed(() => logical.value?.automation_state !== "ACTIVE");
 // 读不到组合账户或影子目标时不能确认：不能把读取失败当成模拟盘或“没有影子目标”放行。
 const canSubmit = computed(
@@ -97,11 +104,14 @@ async function load() {
   logical.value = null;
   targets.value = [];
   try {
-    const [logicalRsp, shadowRsp] = await Promise.all([
+    const [logicalRsp, shadowRsp, riskRsp] = await Promise.all([
       getLogicalAccount(logicalId.value),
-      listShadowTargets(instanceId.value, 20)
+      listShadowTargets(instanceId.value, 20),
+      // 只用于提示，读不到不影响确认
+      getRiskSettings(logicalId.value).catch(() => null)
     ]);
     if (seq !== loadSeq) return;
+    rules.value = riskRsp?.settings?.effective ?? [];
     targets.value = currentSessionTargets(shadowRsp.targets || [], sessionId.value);
     logical.value = logicalRsp.logical_account;
   } catch (error) {

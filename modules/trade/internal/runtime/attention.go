@@ -257,7 +257,7 @@ func (w *AttentionWorker) scanLogicalAccount(
 	return w.noteTarget(ctx, logical, target, now, items, blocked)
 }
 
-// notePairs 上报配对的两条腿没配平：正在冷却的配对一直报到冷却结束；实际名义比例偏离目标、整对平仓后没平掉的持仓，
+// notePairs 上报配对的两条腿没配平：正在冷却的配对一直报到冷却结束或退出目标；实际名义比例偏离目标、整对平仓后没平掉的持仓，
 // 持续 pairGrace 才报。查库出错时沿用上一轮的结论与计时；某一对取不到报价时，已经在报的继续报。
 func (w *AttentionWorker) notePairs(
 	ctx context.Context,
@@ -273,7 +273,11 @@ func (w *AttentionWorker) notePairs(
 	report := func(detail string) {
 		items[telemetry.AttentionPairUnbalanced] = append(items[telemetry.AttentionPairUnbalanced], logical.Name+" "+detail)
 	}
-	for _, pairID := range w.Executor.CoolingPairs(logical.SpaceID, logical.LogicalAccountID) {
+	cooling, err := w.Executor.CoolingPairs(target)
+	if err != nil {
+		return err
+	}
+	for _, pairID := range cooling {
 		report("配对 " + pairID + "：一条腿下不了单，已把另一条腿退回，24 小时内不加仓")
 	}
 	prefix := logical.LogicalAccountID + "|"

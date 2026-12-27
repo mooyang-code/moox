@@ -553,6 +553,7 @@ func initialize(
 		&rpc.ExecutionServer{
 			Store:     tradeStore,
 			Lanes:     targetExecutor.LaneStatuses,
+			Pairs:     targetExecutor.PairViews,
 			Positions: positionQuery,
 			Submit: func(callCtx context.Context, command rpc.SubmitOrderCommand) (store.OperatorActionRecord, store.OrderRecord, error) {
 				result, submitErr := operatorService.PlaceOrder(callCtx, operatorapp.ManualOrderCommand{

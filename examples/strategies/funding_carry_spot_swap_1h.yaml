@@ -1,0 +1,27 @@
+# 写法示例：现货做多、永续做空，赚永续的资金费。在两个市场都有的币里自动配对，选费率最高的 10 对。
+#
+# 收益很薄，不建议直接上实盘：用 2024-12 到 2026-11 的币安数据（426 个币，含已下架的）回放，总仓位 1 倍、10% 调仓阈值，
+# 扣掉手续费后年化约 3%；按默认 5% 阈值会更低。回放时要写 --rebalance-threshold，不写会把手续费高估几倍。
+#
+# 数据：现货、合约各一个 1 小时因子任务。现货要有 quote_volume_mean，合约要有 quote_volume_mean 与 funding_avg。
+# 实盘只支持币安统一账户：现货和合约分在两个钱包时，价格上涨会把合约钱包亏空。
+name: funding_carry_spot_swap_1h
+market: {select: both, prefer: swap}
+bar: 1h
+
+rules:
+  - id: carry
+    name: 现货对永续资金费套利
+    type: pair
+    pairs: spot_swap
+    let: {carry: "short.funding_avg / 2"}
+    score: "carry"
+    select: {top: 10}
+    # 成交额只管入场：写进 filter 时，持有中的一对在门槛附近波动会反复开平
+    hold:
+      entry: "carry >= 0.00003 && long.quote_volume_mean > 200000 && short.quote_volume_mean > 1000000"
+      exit: "carry < 0"
+    # total 是两条腿名义的合计；cap 是每一对的上限，写成 total ÷ top 时各对大小固定
+    weight: {total: 1, cap: 0.1}
+
+portfolio: {leverage: 1}

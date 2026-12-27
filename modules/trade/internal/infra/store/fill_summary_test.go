@@ -177,3 +177,26 @@ func TestListOperatorActionsFiltersAndPages(t *testing.T) {
 	require.Zero(t, total)
 	require.Empty(t, none)
 }
+
+// 按标的取一个组合的全部成交：升序，别的组合（外部单）不算，超过上限只留最新的。
+func TestListFillsOfInstruments(t *testing.T) {
+	s := openTestStore(t)
+	seedLiveSummaryFills(t, s)
+	ids := func(instruments []string, limit int) ([]string, bool) {
+		records, truncated, err := s.ListFillsOfInstruments(context.Background(), "space-1", "logical-1", instruments, limit)
+		require.NoError(t, err)
+		var found []string
+		for _, record := range records {
+			found = append(found, record.FillID)
+		}
+		return found, truncated
+	}
+	all, truncated := ids([]string{"BTC-USDT-SWAP", "ETH-USDT-SWAP"}, 3)
+	require.Equal(t, []string{"f1", "f2", "f3"}, all)
+	require.False(t, truncated)
+	latest, truncated := ids([]string{"BTC-USDT-SWAP"}, 2)
+	require.Equal(t, []string{"f2", "f3"}, latest)
+	require.True(t, truncated)
+	none, _ := ids([]string{"ETH-USDT-SWAP"}, 2)
+	require.Empty(t, none)
+}

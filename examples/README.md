@@ -19,4 +19,6 @@ moox-cli setup init \
 不挂账户的观察实例，由 `moox-cli setup start-space --space-id crypto` 自动创建，说明见 [`skills/moox/references/fresh-deploy.md`](../skills/moox/references/fresh-deploy.md) 的“默认展示策略”。
 A 股、港股、美股空间的默认展示策略是同目录的 `dual_ma_cn_5m.yaml`、`dual_ma_hk_5m.yaml`、`dual_ma_us_5m.yaml`；部署了 Trade 时都挂各自的默认模拟组合。
 
+资金费套利的两份配对示例是 `strategies/funding_carry_leveraged_1h.yaml`（永续对永续）与 `funding_carry_spot_swap_1h.yaml`（现货对永续，只作写法演示），步骤见 [`skills/moox/references/funding-arbitrage.md`](../skills/moox/references/funding-arbitrage.md)。
+
 可执行端到端流程在 [`e2e/`](./e2e/)。业务运行数据、交易所标的和凭据不进入默认配置。

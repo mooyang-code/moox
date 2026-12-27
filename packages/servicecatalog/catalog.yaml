@@ -1010,6 +1010,9 @@ components:
           - name: SummarizeAccountPnl
             read_only: true
             timeout_ms: 15000
+          - name: ListPairs
+            read_only: true
+            timeout_ms: 15000
           - name: ListOperatorActions
             read_only: true
           # 组合绩效与现金流管理。

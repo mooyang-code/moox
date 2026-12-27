@@ -128,7 +128,7 @@ portfolio:
 `;
 
 /** 配对示例：同一个币现货多、永续空，赚资金费；一对两条腿同进同出。 */
-export const pairTemplate = `# 配对示例：现货多、永续空，赚永续的资金费。
+export const pairTemplate = `# 配对示例：现货多、永续空，赚永续的资金费。演示写法用：按 2024-12 到 2026-11 的币安数据回放，扣掉手续费后年化只有约 3%。
 # 创建实例时绑定计算任务：现货、永续各一个；永续任务要有 funding_avg 成员（只用 1h 周期）。
 # 两条腿的列写成 long.列名、short.列名；let 里的中间量后面的表达式都能用。
 # 手工指定配对写成 pairs: [{id: anuu, long: ANUU-USDT, short: ANT-USDT, ratio: 2}]，两条腿都在永续时 market 写 {select: swap}。
@@ -147,9 +147,11 @@ rules:
     pairs: spot_swap
     let: {carry: "short.funding_avg / 2"}
     score: "carry"
-    filter: "long.quote_volume_mean > 1000000 && short.quote_volume_mean > 5000000"
     select: {top: 10}
-    hold: {entry: "carry >= 0.0001", exit: "carry < 0"}
+    # 成交额只管入场：写进 filter 时，持有中的一对在门槛附近波动会反复开平，手续费会吃掉收益
+    hold:
+      entry: "carry >= 0.00003 && long.quote_volume_mean > 200000 && short.quote_volume_mean > 1000000"
+      exit: "carry < 0"
     # total 是两条腿名义的合计；cap 是每一对的上限
     weight: {total: 1, cap: 0.1}
 
@@ -302,7 +304,7 @@ export function parseDSL(source: string): DSLParseResult {
   const pairCount = pairLists.reduce((sum: number, rule: any) => sum + rule.pairs.length, 0);
   const universe = [
     pairCount > 0
-      ? `配对列表（${pairCount} 对）`
+      ? [`配对列表（${pairCount} 对）`, ...describeAges(value.universe ?? {})].join("；")
       : value.universe && typeof value.universe === "object"
         ? describeUniverse(value.universe)
         : "全部标的",
@@ -346,7 +348,10 @@ const marketSelectText: Record<string, string> = { spot: "现货", swap: "永续
 function describeMarket(market: unknown, pairs: boolean): string {
   if (!market || typeof market !== "object" || Array.isArray(market)) return "按计算任务的市场";
   const { select, prefer } = market as Record<string, unknown>;
-  if (pairs) return select === "both" ? "多腿现货、空腿永续" : "两条腿都在永续";
+  if (pairs) {
+    if (select === "both") return "多腿现货、空腿永续";
+    return select === "swap" ? "两条腿都在永续" : "配对只能写 {select: swap} 或 {select: both, prefer: swap}";
+  }
   const text = (value: unknown) => marketSelectText[String(value)] ?? String(value);
   const parts = [`选币范围 ${select === undefined ? "?" : text(select)}`];
   if (prefer !== undefined && prefer !== select) parts.push(`优先在${text(prefer)}下单`);

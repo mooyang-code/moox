@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 23,
-    "methods": 315,
-    "read_only_methods": 144,
-    "retryable_methods": 149,
+    "methods": 316,
+    "read_only_methods": 145,
+    "retryable_methods": 150,
     "callers": 20,
     "principals": 1
   },
@@ -1847,6 +1847,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "ListPairs",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 15000
+        },
+        {
           "name": "ListPortfolioTags",
           "read_only": true,
           "retryable": true,
@@ -2322,6 +2328,7 @@
       "trpc.moox.trade.TradeConsoleService/ListLogicalAccounts",
       "trpc.moox.trade.TradeConsoleService/ListOperatorActions",
       "trpc.moox.trade.TradeConsoleService/ListOrders",
+      "trpc.moox.trade.TradeConsoleService/ListPairs",
       "trpc.moox.trade.TradeConsoleService/ListPortfolioTags",
       "trpc.moox.trade.TradeConsoleService/ListPositions",
       "trpc.moox.trade.TradeConsoleService/ListRiskEvents",
@@ -2642,6 +2649,7 @@
       "trpc.moox.trade.TradeConsoleService/ListLogicalAccounts",
       "trpc.moox.trade.TradeConsoleService/ListOperatorActions",
       "trpc.moox.trade.TradeConsoleService/ListOrders",
+      "trpc.moox.trade.TradeConsoleService/ListPairs",
       "trpc.moox.trade.TradeConsoleService/ListPortfolioTags",
       "trpc.moox.trade.TradeConsoleService/ListPositions",
       "trpc.moox.trade.TradeConsoleService/ListRiskEvents",

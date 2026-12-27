@@ -43,6 +43,7 @@
 | 做空 | 规则写 `side: short`（只能在永续） | 4.5 |
 | 分批换仓，平滑进出 | `holding: {bars, offsets}` | 5.1 |
 | 按周、按月、按交易日换仓 | `holding.calendar` | 5.2 |
+| 一多一空两条腿同进同出：资金费套利、期现价差、强弱对冲 | `type: pair`：`pairs` + `let` + `score` + `hold` | 12.13 |
 | 满足入场条件才买，触发出场条件才卖 | `hold: {entry, exit, max_bars, cooldown_bars, allow_reentry}` | 5.3 |
 | 固定几个币按信号进出（如 BTC 趋势） | 显式 `pool` 加 `hold` | 6 |
 | 每根新开一批、各批持有固定根数 | `holding: {bars, offsets: all}` | 5.1 |
@@ -1205,6 +1206,34 @@ portfolio: {leverage: 1}
 - 每期先按成员净值排名，取前 2 名各分 0.5（9.3 节）；再乘择时系数，净值没站上 48 期均线的成员这一期比例为 0（9.2 节）；最后按步长把每个成员相对上期比例的变化限制在 0.25 以内。
 - 推演：上期 `trend` 0.5、`reversal` 0.5、`carry` 0；本期排名换成 `trend`、`carry`，但 `carry` 的净值在均线之下，择时后目标是 `trend` 0.5、`reversal` 0、`carry` 0；步长之后实际是 `trend` 0.5、`reversal` 0.25、`carry` 0，总敞口降到 0.75，余下留现金。
 - `timing`、`step` 写在 `strategy_pool` 下、与 `allocation` 同级；`drift` 不能写这两项。
+
+### 12.13 配对：一多一空同进同出
+
+做多 2 倍杠杆 ETF 的永续、做空底层股票的永续，赚两边的资金费差：
+
+```yaml
+name: funding_carry_leveraged_1h
+market: {select: swap}                  # 两条腿都在永续；现货做多、永续做空写 {select: both, prefer: swap}
+bar: 1h
+rules:
+  - id: carry
+    type: pair
+    pairs:
+      - {id: anuu, long: ANUU-USDT, short: ANT-USDT, ratio: 2}   # 空腿名义是多腿的 2 倍
+    let: {carry: "(ratio * short.funding_avg - long.funding_avg) / (1 + ratio)"}
+    score: "carry"
+    hold: {entry: "carry >= 0.0001", exit: "carry < 0"}
+    weight: {total: 1.5}                # 两条腿名义的合计
+portfolio: {leverage: 1.5}
+```
+
+- 对象从“一个标的”变成“一对”：过滤、打分、选择、进出场都对整对生效，两条腿同进同出，按 `ratio` 配权。推演：`total: 1.5`、`ratio: 2` 时，多腿 1.5 ÷ 3 = 0.5，空腿 −1.0。
+- 两条腿的列写成 `long.列名`、`short.列名`；`let` 是逐对算的中间量，引擎不预设含义：期现价差写 `short.close / long.close - 1`，强弱对冲写两边涨幅之差。
+- `pairs: spot_swap` 在两个市场都有的币里自动配对，要写 `select`。
+- 成交额这类会在门槛附近来回的条件写进 `hold.entry`，不要写进 `filter`：持有中的一对不满足 `filter` 就平仓，反复开平会让手续费吃掉收益。
+- 一条腿缺数时两条腿一起保持（默认最多 24 根）；实盘与模拟盘里一条腿下不了单，Trade 会在约 2 分钟后把另一条腿退回，见[交易](模块/交易.md)的“配对目标的双腿保护”。
+- 回放要写 `--rebalance-threshold` 与 `--funding-column funding_rate`。两份完整示例在 `examples/strategies/funding_carry_*.yaml`，其中现货对永续扣掉手续费后收益很低，只作写法演示。
+- 全部限制与求值细节见[策略模块](模块/策略.md)的“配对规则”。
 
 ## 13. 报错速查
 

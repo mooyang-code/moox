@@ -119,6 +119,8 @@ definitions:
   - {factor_id: cci, file: price_volume.yaml}
   - {factor_id: min_max, file: price_volume.yaml}
   - {factor_id: quote_volume_mean, file: price_volume.yaml}
+  # 不在默认任务里，资金费套利的示例策略用（步骤见 skills/moox/references/funding-arbitrage.md）。
+  - {factor_id: funding_avg, file: funding.yaml}
   - {factor_id: ma, file: common.yaml}
   - {factor_id: ema, file: common.yaml}
   - {factor_id: macd, file: common.yaml}
