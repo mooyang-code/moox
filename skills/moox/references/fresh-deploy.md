@@ -143,6 +143,8 @@ sudo "$WT/scripts/deploy/install-moox-ca.sh" --ca-file ~/.moox/certs/moox-ca-<�
 
 新建的实例直接确认按目标下单，不停在试运行：只有模拟账户，不碰实盘；组合里有用户自己加的不是模拟账户的成员时不自动确认，输出里给出 `strategy instance confirm` 命令。补历史放行、`ma__10` 攒够 10 根 5m 后开始下单。实例已存在时不再确认（用户可能自己选了试运行）。没部署 Trade 时示例按观察实例建并在输出里说明。A 股、港股、美股的示例同样挂各自的默认模拟组合（见下面三节）。
 
+`setup start-space --space-id crypto` 还会登记两份资金费套利的示例策略定义（`default_funding_carry_leveraged_1h`、`default_funding_carry_spot_swap_1h`，输出里的 `definitions`），**只有定义、没有实例，不会计算也不会下单**；要用时按 [funding-arbitrage.md](funding-arbitrage.md) 先建因子任务，再建实例。已有的定义不改，删掉的重跑会再建。
+
 ### A 股空间（stockcn）
 
 `config init` 第一步验证密钥时同时取到账号 AppId，识别服务器时拿到它们的 VPC、子网与私网 IP，据此自动生成 `[scf_plan]`：配了交易机且存储机开着外部入口时默认生成 crypto 的首尔（`ap-seoul`）、东京（`ap-tokyo`）公网地域（经公网直写存储机 11004 加速首次接入历史补齐，`setup firewall` 自动放行 11004）；同时为 stockcn 生成 VPC 云函数计划，函数入口优先选存储服务器所在地域（函数与 Storage 同地域，写入全程走内网），存储服务器不可用时退而选其他开了外部入口（`external_entry = true`）且有可用 VPC 的主机（如交易服务器）（`[scf_plan.cloud_account]` 的密钥 ID 引用 Admin 里的 `tencent-default`，代码包桶 `moox-scf-<管理台地域>-<AppId>` 首次上传时自动创建）；stockus 与 stockcn 放同一个地域；没有任何可用入口主机时不生成 stockcn、stockus，要手工补（入口主机要有可绑定的 VPC、所在地域支持云函数、同地域的其他主机在同一个 VPC），子用户没有 CAM 读权限取不到 AppId 时整个 `[scf_plan]` 都不生成（页面会提示）。交易机是满足同样条件的 CVM 时，再把它当所在地域的 VPC 入口（地域跟着交易机走，不固定香港），生成 stockhk：定时函数放交易机所在地域，有存储机入口且不同地域时补采放存储机地域，每函数只数沿用市场默认 25；这个地域不再放 crypto 补齐（量大，不能经交易机的小带宽转发）。只给 VPC 地域的入口主机写 `private_address`。空间不启动时 Collector 不建函数，先写好不产生费用；取舍见 [private-network.md](private-network.md)。
@@ -254,7 +256,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
     cd $WT/modules/collector && go list -deps ./cmd/scf/market_data ./cmd/stream | grep -E 'sqlite|gorm|internal/store|internal/fetchplan|moox/modules/cloud|scfinvoker'; echo "exit=$?"
     ```
     没有输出，`exit=1`。不要直接 grep `cloudfunction`：云函数程序引的第三方包 `scf-go-lib/cloudfunction` 是正常依赖。
-14. **策略定义**：`examples/strategies/` 的 8 个示例各用头部注释里说的因子任务试算一次（默认部署已有 `ftask_spot_1m`、`ftask_swap_1m`、`ftask_swap_5m`、`ftask_cn_5m`、`ftask_hk_5m`、`ftask_us_5m`，其余按注释先建任务；`ma_var_5m` 写了 `factor_params`，试算只校验 DSL）：
+14. **策略定义**：`examples/strategies/` 的示例各用头部注释里说的因子任务试算一次（默认部署已有 `ftask_spot_1m`、`ftask_swap_1m`、`ftask_swap_5m`、`ftask_cn_5m`、`ftask_hk_5m`、`ftask_us_5m`，其余按注释先建任务；`ma_var_5m` 写了 `factor_params`，试算只校验 DSL）：
     ```bash
     $CLI strategy validate --space-id crypto --dsl-file $WT/examples/strategies/dual_ma_swap_1m.yaml --factor-task swap=ftask_swap_1m
     ```

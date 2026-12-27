@@ -1,11 +1,13 @@
 # 资金费套利：从建标签到看收益
 
-配对规则（`type: pair`）让一多一空两条腿同进同出，赚两边的资金费差。写法见 [strategy-dsl.md](strategy-dsl.md) 的“配对规则”，两份可直接改的示例在源码的 `examples/strategies/`：
+配对规则（`type: pair`）让一多一空两条腿同进同出，赚两边的资金费差。写法见 [strategy-dsl.md](strategy-dsl.md) 的“配对规则”，两份可直接改的示例在源码的 `examples/strategies/`，首次启动 crypto 空间时也会登记为策略定义（不建实例）：
 
-| 示例 | 两条腿 | 说明 |
-| --- | --- | --- |
-| `funding_carry_leveraged_1h.yaml` | 都是永续，手工指定（ANUU 与 ANT） | 主要示例，下面按它讲 |
-| `funding_carry_spot_swap_1h.yaml` | 现货做多、永续做空，自动配对 | 只作写法演示：2024-12 到 2026-11 的回放扣掉手续费后年化约 3% |
+| 示例 | 策略定义 ID | 两条腿 | 说明 |
+| --- | --- | --- | --- |
+| `funding_carry_leveraged_1h.yaml` | `default_funding_carry_leveraged_1h` | 都是永续，手工指定（ANUU 与 ANT） | 主要示例，下面按它讲 |
+| `funding_carry_spot_swap_1h.yaml` | `default_funding_carry_spot_swap_1h` | 现货做多、永续做空，自动配对 | 只作写法演示：2024-12 到 2026-11 的回放扣掉手续费后年化约 3% |
+
+`strategy list` 里没有时自己建：`strategy create --strategy-id <上表的 ID> --dsl-file examples/strategies/<示例文件>`。不要为此重跑 `setup start-space`：它会把这个空间里停用的采集任务和默认示例实例重新启用。
 
 先跟用户说清楚：资金费会随资金进场收窄，过去的收益不代表以后；**先跑模拟盘，实盘要用户明确同意**。
 
@@ -37,6 +39,7 @@ moox-cli factor task enable --space-id crypto --task-id <因子任务>
 ## 2. 先回放
 
 ```bash
+# 原样用示例时跳过前两条，<策略> 直接写 default_funding_carry_leveraged_1h；要改写法，把 DSL 存成 s.yaml 改好再建
 moox-cli strategy validate --space-id crypto --dsl-file s.yaml --factor-task swap=<因子任务>
 moox-cli strategy create --dsl-file s.yaml
 moox-cli strategy replay start --space-id crypto --strategy-id <策略> --factor-task swap=<因子任务> \

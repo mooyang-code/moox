@@ -1,6 +1,7 @@
 # setup start-space 给各空间创建的默认示例策略与模拟组合种子。
 # observation：不挂账户的观察示例（只计算不下单），没有登记的空间不建观察示例。
 # paper：挂默认模拟组合的示例；部署了 Trade 时建模拟账户与组合并直接确认下单（只有模拟账户，不碰实盘），没部署 Trade 时按观察实例建。
+# definitions：只登记策略定义、不建实例的示例，用来看写法和照着建；已有的不改，删掉的重跑 start-space 会再建。
 # accounts 是组合的子账户（执行账户），按列表顺序设成员优先级 1、2……：加仓先用优先级高的账户，资金用完才用下一个。
 # crypto 的默认组合放 OKX、币安两个合约模拟账户各 5 万 USDT、都是 2 倍杠杆，用来展示一个组合跨两家交易所；股票空间各一个子账户。
 # OKX 排第一：示例策略从币安永续里选币，约一半的币 OKX 没有，这些币只能进币安账户。OKX 有的币先进 OKX，
@@ -17,6 +18,16 @@ observation:
     market: swap
     factor_task: ftask_swap_1m
     dsl: examples/strategies/dual_ma_swap_1m.yaml
+
+definitions:
+  # 资金费套利，两份都要自己先建因子任务才能用，步骤见 skills/moox/references/funding-arbitrage.md。
+  # 永续对永续依赖手工挑的合约（合约可能下架）；现货对永续回放扣掉手续费后年化只有约 3%，只作写法演示。
+  - space_id: crypto
+    strategy_id: default_funding_carry_leveraged_1h
+    dsl: examples/strategies/funding_carry_leveraged_1h.yaml
+  - space_id: crypto
+    strategy_id: default_funding_carry_spot_swap_1h
+    dsl: examples/strategies/funding_carry_spot_swap_1h.yaml
 
 paper:
   - space_id: crypto

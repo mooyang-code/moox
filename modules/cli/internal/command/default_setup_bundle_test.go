@@ -74,6 +74,11 @@ func TestDefaultSetupBundleUsesOnlyFixedFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, examples.Observation, 1)
 	require.Len(t, examples.Paper, 4)
+	require.Len(t, examples.Definitions["crypto"], 2)
+	for _, example := range examples.Definitions["crypto"] {
+		_, err := os.Stat(filepath.Join(repoRoot(t), filepath.FromSlash(example.DSL)))
+		require.NoError(t, err, example.DSL)
+	}
 	for _, example := range examples.Observation {
 		_, err := os.Stat(filepath.Join(repoRoot(t), filepath.FromSlash(example.DSL)))
 		require.NoError(t, err, example.DSL)

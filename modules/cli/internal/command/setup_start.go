@@ -39,6 +39,13 @@ type spaceExample struct {
 	DSL        string `yaml:"dsl"`
 }
 
+// definitionExample 是只登记策略定义的示例：给人看写法、照着建，不建实例，也不检查因子任务。
+type definitionExample struct {
+	SpaceID    string `yaml:"space_id"`
+	StrategyID string `yaml:"strategy_id"`
+	DSL        string `yaml:"dsl"`
+}
+
 // paperExample 是 setup start-space 给一个空间创建的挂模拟组合的示例：模拟账户、组合、策略与实例。
 // Trade 的账户与组合 ID 由服务端生成，按名称识别，重复运行复用已有的；实例用固定 ID。
 type paperExample struct {
@@ -67,11 +74,13 @@ type paperAccount struct {
 type strategyExamplesSeed struct {
 	Observation map[string]spaceExample
 	Paper       map[string]paperExample
+	Definitions map[string][]definitionExample
 }
 
 type strategyExamplesFile struct {
-	Observation []spaceExample `yaml:"observation"`
-	Paper       []paperExample `yaml:"paper"`
+	Observation []spaceExample      `yaml:"observation"`
+	Paper       []paperExample      `yaml:"paper"`
+	Definitions []definitionExample `yaml:"definitions"`
 }
 
 func loadStrategyExamples(path string) (strategyExamplesSeed, error) {
@@ -88,6 +97,7 @@ func loadStrategyExamples(path string) (strategyExamplesSeed, error) {
 	seed := strategyExamplesSeed{
 		Observation: make(map[string]spaceExample, len(file.Observation)),
 		Paper:       make(map[string]paperExample, len(file.Paper)),
+		Definitions: make(map[string][]definitionExample),
 	}
 	for _, item := range file.Observation {
 		if err := validateSpaceExample("observation", item); err != nil {
@@ -137,18 +147,28 @@ func loadStrategyExamples(path string) (strategyExamplesSeed, error) {
 		}
 		seed.Paper[item.SpaceID] = item
 	}
+	for _, item := range file.Definitions {
+		if err := requireExampleFields("definitions", map[string]string{"space_id": item.SpaceID, "strategy_id": item.StrategyID, "dsl": item.DSL}); err != nil {
+			return strategyExamplesSeed{}, err
+		}
+		seed.Definitions[item.SpaceID] = append(seed.Definitions[item.SpaceID], item)
+	}
 	return seed, nil
 }
 
 func validateSpaceExample(section string, item spaceExample) error {
-	for field, value := range map[string]string{
+	return requireExampleFields(section, map[string]string{
 		"space_id":    item.SpaceID,
 		"strategy_id": item.StrategyID,
 		"instance_id": item.InstanceID,
 		"market":      item.Market,
 		"factor_task": item.FactorTask,
 		"dsl":         item.DSL,
-	} {
+	})
+}
+
+func requireExampleFields(section string, fields map[string]string) error {
+	for field, value := range fields {
 		if strings.TrimSpace(value) == "" {
 			return fmt.Errorf("strategy examples %s 缺少 %s", section, field)
 		}
@@ -178,6 +198,8 @@ type setupStartSummary struct {
 	Strategy     string `json:"strategy"`
 	// Paper 是挂模拟组合的示例的结果：created、enabled、unchanged、observation（没部署 Trade 或账户名被占，按观察实例建）。
 	Paper string `json:"paper,omitempty"`
+	// Definitions 是只登记了定义、没有建实例的示例策略 ID。
+	Definitions []string `json:"definitions,omitempty"`
 	// Recalc 是给因子任务补算历史的结果：submitted（已提交补算作业）、waiting（历史还在补，提示里给了补完后执行的命令）。
 	Recalc string   `json:"recalc,omitempty"`
 	Notes  []string `json:"notes,omitempty"`
@@ -228,7 +250,8 @@ func newSetupStartSpaceCommand(deps setupDeps) *cobra.Command {
 		Long: "按任务记录里的采集方式查前置条件：走 collector-stream 接收推送的要部署 collector-stream 与出口代理，走云函数的要在 [scf_plan] 里配好这个空间。" +
 			"任务绑定的标签还没有标的时先立即同步再启用，Collector 正在同步别的标签时排队，最多等 5 分钟。默认因子任务取自 config/setup/factor-tasks.yaml 里这个空间的任务，" +
 			"只建不改：线上已有且内容不同时逐项列出差异、不写入（自己的任务用 moox-cli factor task apply --file 导入）。重复运行不会重复创建。没有因子机时跳过因子和默认策略。" +
-			"部署了 Trade 时，crypto（合约 5m）、A 股、港股、美股的示例挂各自的默认模拟组合（模拟账户，不碰实盘），新建后直接确认按目标下单；没部署 Trade 时按观察实例建。",
+			"部署了 Trade 时，crypto（合约 5m）、A 股、港股、美股的示例挂各自的默认模拟组合（模拟账户，不碰实盘），新建后直接确认按目标下单；没部署 Trade 时按观察实例建。" +
+			"crypto 另外登记两份资金费套利的示例策略定义，不建实例。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(spaceID) == "" {
@@ -404,6 +427,18 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	examples, err := loadStrategyExamples(filepath.Join(repository, filepath.FromSlash(defaultStrategyExamplesSeed)))
 	if err != nil {
 		return summary, fmt.Errorf("读不到默认示例策略种子文件 %s，请在产物包目录或源码仓库根目录运行 setup start-space：%w", defaultStrategyExamplesSeed, err)
+	}
+	for _, example := range examples.Definitions[spaceID] {
+		dsl, err := os.ReadFile(filepath.Join(repository, filepath.FromSlash(example.DSL)))
+		if err != nil {
+			return summary, fmt.Errorf("读取示例策略: %w", err)
+		}
+		if err := client.EnsureStrategy(ctx, spaceID, example.StrategyID, string(dsl)); err != nil {
+			// 只是给人参考的定义，登记不上不挡后面的默认示例（例如命令行比服务端新，写法服务端还不认识）。
+			summary.Notes = append(summary.Notes, fmt.Sprintf("示例策略定义 %s 没有登记上：%v", example.StrategyID, err))
+			continue
+		}
+		summary.Definitions = append(summary.Definitions, example.StrategyID)
 	}
 	if example, ok := examples.Observation[spaceID]; ok && slices.Contains(factorTasks, example.FactorTask) {
 		if summary.Strategy, err = setupStartStrategy(ctx, client, repository, spaceID, example, ""); err != nil {
