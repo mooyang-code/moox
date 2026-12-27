@@ -31,6 +31,8 @@ type fakeStartClient struct {
 	triggers  int
 	created   int
 	strategy  int
+	// definitions 记下登记过的策略定义：ID 到 DSL。
+	definitions map[string]string
 	// subjectMisses 是启用任务前还要返回“没有有效标的”的次数；otherErr 非空时直接返回它。
 	subjectMisses int
 	otherErr      error
@@ -126,8 +128,12 @@ func (f *fakeStartClient) PlanState(context.Context, string) (bool, string, erro
 func (f *fakeStartClient) Instances(context.Context, string) ([]*strategypb.StrategyInstance, error) {
 	return f.instances, nil
 }
-func (f *fakeStartClient) EnsureStrategy(context.Context, string, string, string) error {
+func (f *fakeStartClient) EnsureStrategy(_ context.Context, _, strategyID, dsl string) error {
 	f.strategy++
+	if f.definitions == nil {
+		f.definitions = map[string]string{}
+	}
+	f.definitions[strategyID] = dsl
 	return nil
 }
 func (f *fakeStartClient) CreateInstance(_ context.Context, instance *strategypb.StrategyInstance) error {
@@ -220,6 +226,11 @@ func startRepository(t *testing.T) string {
 	}
 	for _, paper := range seedExamples.Paper {
 		examples = append(examples, paper.spaceExample)
+	}
+	for _, list := range seedExamples.Definitions {
+		for _, item := range list {
+			examples = append(examples, spaceExample{StrategyID: item.StrategyID, DSL: item.DSL})
+		}
 	}
 	for _, example := range examples {
 		name := filepath.Join(root, filepath.FromSlash(example.DSL))
@@ -631,6 +642,31 @@ func TestSetupStartEnablesResampleAfterItsSource(t *testing.T) {
 }
 
 // 没有部署 Trade：观察实例照建，模拟组合示例跳过并说明。
+// 只放定义的示例：内容照文件原样登记，不建实例；没有部署 Trade 也登记，别的空间没有。
+func TestSetupStartRegistersDefinitionExamples(t *testing.T) {
+	deps, snapshot, repository := paperStartFixture(t, false)
+	client := startClient()
+	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err)
+	ids := []string{"default_funding_carry_leveraged_1h", "default_funding_carry_spot_swap_1h"}
+	require.Equal(t, ids, summary.Definitions)
+	seed := loadRepoStrategyExamples(t)
+	for index, item := range seed.Definitions["crypto"] {
+		raw, err := os.ReadFile(filepath.Join(repository, filepath.FromSlash(item.DSL)))
+		require.NoError(t, err)
+		require.Equal(t, string(raw), client.definitions[ids[index]])
+	}
+	for _, instance := range client.instances {
+		require.NotContains(t, ids, instance.GetStrategyId(), "只放定义，不建实例")
+	}
+	require.Len(t, seed.Definitions, 1)
+
+	path := filepath.Join(t.TempDir(), "examples.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("definitions:\n  - {space_id: crypto, strategy_id: x}\n"), 0o600))
+	_, err = loadStrategyExamples(path)
+	require.ErrorContains(t, err, "definitions 缺少 dsl")
+}
+
 func TestSetupStartSkipsPaperExampleWithoutTrade(t *testing.T) {
 	deps, snapshot, repository := paperStartFixture(t, false)
 	client := startClient()

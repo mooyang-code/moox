@@ -1,8 +1,8 @@
 # 资金费套利：从建标签到看收益
 
-配对规则（`type: pair`）让一多一空两条腿同进同出，赚两边的资金费差。写法见 [strategy-dsl.md](strategy-dsl.md) 的“配对规则”，两份可直接改的示例在源码的 `examples/strategies/`：
+配对规则（`type: pair`）让一多一空两条腿同进同出，赚两边的资金费差。写法见 [strategy-dsl.md](strategy-dsl.md) 的“配对规则”，两份可直接改的示例在源码的 `examples/strategies/`，`setup start-space --space-id crypto` 也会把它们放进策略库（只有定义，不建实例；没有时重跑这条命令补上）：
 
-| 示例 | 两条腿 | 说明 |
+| 示例（策略库里的 ID 前面加 `default_`） | 两条腿 | 说明 |
 | --- | --- | --- |
 | `funding_carry_leveraged_1h.yaml` | 都是永续，手工指定（ANUU 与 ANT） | 主要示例，下面按它讲 |
 | `funding_carry_spot_swap_1h.yaml` | 现货做多、永续做空，自动配对 | 只作写法演示：2024-12 到 2026-11 的回放扣掉手续费后年化约 3% |
@@ -38,7 +38,7 @@ moox-cli factor task enable --space-id crypto --task-id <因子任务>
 
 ```bash
 moox-cli strategy validate --space-id crypto --dsl-file s.yaml --factor-task swap=<因子任务>
-moox-cli strategy create --dsl-file s.yaml
+moox-cli strategy create --dsl-file s.yaml   # 原样用示例的不用建，<策略> 直接写 default_funding_carry_leveraged_1h
 moox-cli strategy replay start --space-id crypto --strategy-id <策略> --factor-task swap=<因子任务> \
   --from <起点> --to <终点> --swap-fee-bps 5 --funding-column funding_rate --rebalance-threshold 0.02
 ```
