@@ -21,7 +21,7 @@ const (
 	fundingMaxPages  = 5
 )
 
-// SummarizeAccountPnl 收益拆解：手续费和已实现盈亏从成交表汇总，资金费实盘即查交易所流水，模拟盘直接汇总本地资金费记录。
+// SummarizeAccountPnl 收益拆解：手续费和已实现盈亏从成交表汇总，策略目标单的成交成本从订单表汇总，资金费实盘即查交易所流水，模拟盘直接汇总本地资金费记录。
 // 手续费按手续费资产分别列出，不折算成结算币；资金费翻页取不完或有账户查不到时标明截断。时间范围最长 90 天（请求校验里限制）。
 func (s *ConsoleServer) SummarizeAccountPnl(ctx context.Context, req *tradepb.SummarizeAccountPnlReq) (*tradepb.SummarizeAccountPnlRsp, error) {
 	spaceID, err := requiredSpace(ctx)
@@ -36,6 +36,7 @@ func (s *ConsoleServer) SummarizeAccountPnl(ctx context.Context, req *tradepb.Su
 	}
 	st := s.Store.ReadOnly()
 	var accounts []store.TradingAccountRecord
+	var environment string
 	query := store.FillSummaryQuery{LogicalAccountID: req.GetLogicalAccountId()}
 	switch {
 	case req.GetTradingAccountId() != "":
@@ -43,11 +44,14 @@ func (s *ConsoleServer) SummarizeAccountPnl(ctx context.Context, req *tradepb.Su
 		if err != nil {
 			return &tradepb.SummarizeAccountPnlRsp{RetInfo: errorInfo(err)}, nil
 		}
+		environment = account.Environment
 		accounts, query = []store.TradingAccountRecord{account}, store.FillSummaryQuery{TradingAccountID: account.TradingAccountID}
 	default:
-		if _, err := st.GetLogicalAccount(ctx, spaceID, req.GetLogicalAccountId()); err != nil {
+		logical, err := st.GetLogicalAccount(ctx, spaceID, req.GetLogicalAccountId())
+		if err != nil {
 			return &tradepb.SummarizeAccountPnlRsp{RetInfo: errorInfo(err)}, nil
 		}
+		environment = logical.Environment
 		members, err := st.ListLogicalAccountMembers(ctx, spaceID, req.GetLogicalAccountId(), true)
 		if err != nil {
 			return &tradepb.SummarizeAccountPnlRsp{RetInfo: errorInfo(err)}, nil
@@ -74,10 +78,25 @@ func (s *ConsoleServer) SummarizeAccountPnl(ctx context.Context, req *tradepb.Su
 	if err != nil {
 		return &tradepb.SummarizeAccountPnlRsp{RetInfo: errorInfo(err)}, nil
 	}
+	costs, err := st.ExecutionCosts(ctx, spaceID, query)
+	if err != nil {
+		return &tradepb.SummarizeAccountPnlRsp{RetInfo: errorInfo(err)}, nil
+	}
 	rsp := &tradepb.SummarizeAccountPnlRsp{
 		RetInfo: success(), FillCount: summary.FillCount,
 		Fees: pnlAmountsToPB(summary.Fees), RealizedPnl: pnlAmountsToPB(summary.RealizedPnL),
 		FundingFees: []*tradepb.PnlAmount{},
+	}
+	for _, cost := range costs {
+		item := &tradepb.ExecutionCost{
+			MarketType: cost.MarketType, Notional: fmt.Sprintf("%.2f", cost.Notional), MakerNotional: fmt.Sprintf("%.2f", cost.MakerNotional),
+			FirstOrderAt: cost.FirstOrderAt, Live: environment == string(exchange.AccountEnvironmentProduction),
+		}
+		if cost.SlippageBps.Valid {
+			bps := fmt.Sprintf("%.2f", cost.SlippageBps.Float64)
+			item.SlippageBps = &bps
+		}
+		rsp.ExecutionCosts = append(rsp.ExecutionCosts, item)
 	}
 	s.summarizeFunding(ctx, st, accounts, start, end, rsp)
 	return rsp, nil

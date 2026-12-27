@@ -23,6 +23,20 @@
             <span v-if="!row.amounts.length" class="tx-muted">{{ row.empty }}</span>
           </div>
         </div>
+        <div v-for="cost in view.costs" :key="cost.market" class="pnl-row">
+          <div class="pnl-label">
+            {{ cost.market }}成交成本<InfoTip
+              text="滑点：市价、IOC 单的成交均价比下单前最新成交价差多少，已含半个买卖价差，正数是买贵了或卖便宜了。挂单只算占比，不算滑点。"
+            />
+          </div>
+          <div class="pnl-amounts">
+            <div v-for="item in cost.items" :key="item.label">
+              <span class="tx-muted cost-label">{{ item.label }}</span>
+              <span class="tx-num">{{ item.text }}</span>
+            </div>
+          </div>
+        </div>
+        <p v-if="view.costNote" class="tx-muted pnl-note">{{ view.costNote }}</p>
         <a-alert v-if="view.notice?.level === 'warn'" type="warning" class="pnl-notice">{{ view.notice.text }}</a-alert>
         <p v-else-if="view.notice" class="tx-muted pnl-note">{{ view.notice.text }}</p>
       </template>
@@ -35,6 +49,7 @@
 import { inject, ref, watch } from "vue";
 import { summarizeAccountPnl } from "@/api/trade";
 import { createLatestRequestGuard } from "@/utils/latest-request";
+import InfoTip from "@/components/info-tip/index.vue";
 import SectionBlock from "../shared/section-block.vue";
 import { detailContextKey } from "./context";
 import { buildPnlView, pnlRanges, pnlRequest, type PnlRange, type PnlView } from "./pnl-model";
@@ -93,6 +108,10 @@ watch(dataVersion, () => void load());
 
 .pnl-amounts {
   text-align: right;
+}
+
+.cost-label {
+  margin-right: var(--moox-space-2);
 }
 
 .pnl-notice {

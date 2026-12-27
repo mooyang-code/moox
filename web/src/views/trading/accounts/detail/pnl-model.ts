@@ -1,5 +1,6 @@
-import type { PnlAmount, SummarizeAccountPnlReq, SummarizeAccountPnlRsp } from "@/api/trade";
+import type { ExecutionCost, PnlAmount, SummarizeAccountPnlReq, SummarizeAccountPnlRsp } from "@/api/trade";
 import { pnlClass } from "../shared/format";
+import { marketLabel } from "../shared/markets";
 import { formatInstant } from "@/utils/time-zone";
 import { rangeParams, recordRanges, type RecordRange } from "./record-range";
 
@@ -41,8 +42,17 @@ export interface PnlNotice {
   text: string;
 }
 
+/** 一个市场的成交成本 */
+export interface ExecutionCostRow {
+  market: string;
+  items: { label: string; text: string }[];
+}
+
 export interface PnlView {
   rows: PnlRow[];
+  costs: ExecutionCostRow[];
+  /** 成交成本下面的一行说明 */
+  costNote: string;
   fillCount: number;
   notice: PnlNotice | null;
 }
@@ -67,6 +77,22 @@ function fundingNotice(rsp: SummarizeAccountPnlRsp, zone: string): PnlNotice | n
   return note ? { level: "info", text: note } : null;
 }
 
+function costRow(cost: ExecutionCost): ExecutionCostRow {
+  const notional = Number(cost.notional);
+  const items = [
+    { label: "挂单成交占比", text: notional > 0 ? `${((Number(cost.maker_notional) / notional) * 100).toFixed(1)}%` : "—" }
+  ];
+  if (cost.slippage_bps !== undefined) items.unshift({ label: "滑点", text: `${cost.slippage_bps} 基点` });
+  return { market: marketLabel(cost.market_type), items };
+}
+
+function costNote(costs: ExecutionCost[], zone: string): string {
+  if (!costs.length) return "";
+  const from = formatInstant(Math.min(...costs.map(item => Number(item.first_order_at))), zone);
+  const notLive = costs.some(item => !item.live) ? "；不是实盘成交，不能用来估算实盘的滑点" : "";
+  return `成交成本只算策略下的单，从 ${from} 的单算起${notLive}`;
+}
+
 /** 后端是 proto3 JSON：空数组、false、0 都不出现，这里统一补成空数组和 false。 */
 /** zone 是显示时区（当前空间），用于资金费只统计了一段时的起点时间。 */
 export function buildPnlView(rsp: SummarizeAccountPnlRsp, zone: string): PnlView {
@@ -89,6 +115,8 @@ export function buildPnlView(rsp: SummarizeAccountPnlRsp, zone: string): PnlView
         empty: fundingAvailable ? "无" : "—"
       }
     ],
+    costs: (rsp.execution_costs ?? []).map(costRow),
+    costNote: costNote(rsp.execution_costs ?? [], zone),
     fillCount: Number(rsp.fill_count) || 0,
     notice: fundingNotice(rsp, zone)
   };

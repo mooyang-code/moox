@@ -162,11 +162,11 @@ async function loadSummary() {
 // 连续点几行时只认最后一次：先点的订单后到，不能盖掉后点的
 const orderRequests = createLatestRequestGuard();
 
-async function load() {
+async function load(withSummary = true) {
   const request = requests.begin();
   loading.value = true;
   error.value = "";
-  void loadSummary();
+  if (withSummary) void loadSummary();
   try {
     const rsp = await listFills({ ...queryParams(), page: { page: page.value, size: pageSize } });
     if (!request.isLatest()) return;
@@ -183,7 +183,7 @@ async function load() {
 
 function changePage(value: number) {
   page.value = value;
-  void load();
+  void load(false); // 翻页不改汇总的范围
 }
 async function openOrderOf(fill: Fill) {
   const request = orderRequests.begin();

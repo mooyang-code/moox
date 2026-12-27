@@ -63,7 +63,7 @@ func init() {
 		rpcSpec{Path: []string{"trade", "actions"}, Short: "列出组合的人工操作记录（人工单、撤单、清仓、减仓、下架清仓）", Service: tradeConsole, Method: "ListOperatorActions", Page: rpcPageSize,
 			Flags: []rpcFlag{reqFlag("logical-account-id", "logical_account_id", "逻辑账户 ID"), strFlag("action-type", "action_type", "按动作类型过滤：MANUAL_ORDER、CANCEL_ORDER、FLATTEN、REDUCE、DELIST_FLATTEN"),
 				instantFlag("start-time", "start_time", "起点（RFC3339）", false), instantFlag("end-time", "end_time", "终点（RFC3339）", false)}},
-		rpcSpec{Path: []string{"trade", "pnl"}, Short: "收益拆解：手续费、已实现盈亏（成交表汇总）与资金费（交易所流水，时间范围最长 90 天，取不全时标明截断）", Service: tradeConsole, Method: "SummarizeAccountPnl",
+		rpcSpec{Path: []string{"trade", "pnl"}, Short: "收益拆解：手续费、已实现盈亏、策略下单的滑点与挂单占比，和资金费（交易所流水，时间范围最长 90 天，取不全时标明截断）", Service: tradeConsole, Method: "SummarizeAccountPnl",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "逻辑账户 ID（与 --account-id 二选一）"), strFlag("account-id", "trading_account_id", "交易账户 ID（与 --logical-account-id 二选一）"),
 				instantFlag("start-time", "start_time", "起点（RFC3339，默认 7 天前）", false), instantFlag("end-time", "end_time", "终点（RFC3339，默认现在）", false)}},
 		rpcSpec{Path: []string{"trade", "pairs"}, Short: "列出组合的配对：两条腿的持仓与比例、状态，和建仓以来的资金费、价差、手续费（含最近 7 天退出的）", Service: tradeConsole, Method: "ListPairs",

@@ -112,3 +112,38 @@ describe("收益拆解视图", () => {
     expect(view.notice).toEqual({ level: "info", text: "按 UTC 结算" });
   });
 });
+
+describe("成交成本", () => {
+  it("每个市场一条：滑点、挂单占比，说明写清从什么时候算起；不是实盘的标明", () => {
+    const swap = {
+      market_type: "swap",
+      notional: "1000.00",
+      maker_notional: "250.00",
+      slippage_bps: "1.23",
+      first_order_at: "1798182001940"
+    };
+    const view = buildPnlView(
+      rsp({
+        execution_costs: [
+          swap,
+          { market_type: "spot", notional: "10.00", maker_notional: "10.00", first_order_at: "1798182009999" }
+        ]
+      }),
+      "UTC"
+    );
+    expect(view.costs).toEqual([
+      {
+        market: "永续",
+        items: [
+          { label: "滑点", text: "1.23 基点" },
+          { label: "挂单成交占比", text: "25.0%" }
+        ]
+      },
+      { market: "现货", items: [{ label: "挂单成交占比", text: "100.0%" }] }
+    ]);
+    expect(view.costNote).toContain("2026-12-25 07:00:01");
+    expect(view.costNote).toContain("不能用来估算实盘");
+    expect(buildPnlView(rsp({ execution_costs: [{ ...swap, live: true }] }), "UTC").costNote).not.toContain("实盘");
+    expect(buildPnlView(rsp(), "UTC")).toMatchObject({ costs: [], costNote: "" });
+  });
+});

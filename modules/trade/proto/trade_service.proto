@@ -1410,6 +1410,22 @@ message SummarizeAccountPnlRsp {
   string funding_note = 8;
   // 资金费实际统计的起点（毫秒时间戳）。
   int64 funding_from = 9;
+  // 策略目标单的成交成本，每个市场一条；没有还留着明细的目标单时为空。
+  repeated ExecutionCost execution_costs = 10;
+}
+
+// 策略目标单在一个市场上的成交成本。人工单、清仓单、外部单不算；明细已被历史订单清理删掉的也不算。
+message ExecutionCost {
+  string market_type = 1;
+  // 成交额与其中按挂单成交的部分。
+  string notional = 2;
+  string maker_notional = 3;
+  // 市价、IOC 单的成交均价比下单前最新成交价差多少（基点，按参考价的成交额加权），正数是买贵了或卖便宜了；没有这类单时不传。
+  optional string slippage_bps = 4;
+  // 算进来的最早一笔单的提交时间（毫秒时间戳）。
+  int64 first_order_at = 5;
+  // 生产环境的实盘才为真：模拟盘的滑点是账户设定的值，测试网的盘口是假的，都不能拿来估算实盘。
+  bool live = 6;
 }
 
 // 组合里的配对（同一个 pair_id 的一多一空两条腿）：当前目标里的，和最近 7 天内退出目标的。不是配对组合时为空。
