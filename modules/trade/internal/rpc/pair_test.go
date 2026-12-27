@@ -287,8 +287,12 @@ func TestListPairsAcrossAccounts(t *testing.T) {
 
 	env.settle("account-a", 3, 1)
 	require.Equal(t, "18", env.pair().GetFunding(), "离开组合之后的资金费是别处的，不能算进来")
+	env.settle("account-b", 9, 6)
+	require.Equal(t, "18", env.pair().GetFunding(), "加入组合之前的资金费是别处的，不能算进来")
 	env.exec("DELETE FROM t_order_fills WHERE c_trading_account_id = 'account-b'")
-	require.Equal(t, "18", env.pair().GetFunding(), "现在的成员一笔成交都不剩也要算")
+	cleaned := env.pair()
+	require.Nil(t, cleaned.Funding, "现在的成员一笔成交都不剩，不知道它从什么时候开始持有")
+	require.Contains(t, cleaned.GetNote(), "分不清是哪一段的")
 }
 
 // incomeAdapter 模拟交易所资金流水：每次返回窗口内最新的一页，days 是哪几天前有资金费；endless 时永远翻不完。
@@ -351,9 +355,22 @@ func TestLegFundingIgnoresUnrelatedAccounts(t *testing.T) {
 		record.TradingAccountID = accountID
 		return record
 	}
-	amount, notes := legFunding([]store.FillRecord{fill("ETH-USDT-SWAP", "new")}, funding, 1000)
+	first := map[string]int64{"old": 1000, "new": 1000}
+	amount, notes := legFunding([]store.FillRecord{fill("ETH-USDT-SWAP", "new")}, funding, first, true)
 	require.Equal(t, "1", amount.String(), "旧账户在别处交易同一个合约，不能串进来")
 	require.Empty(t, notes)
-	_, notes = legFunding([]store.FillRecord{fill("BTC-USDT-SWAP", "old"), fill("BTC-USDT-SWAP", "new")}, funding, 1000)
+	_, notes = legFunding([]store.FillRecord{fill("BTC-USDT-SWAP", "old"), fill("BTC-USDT-SWAP", "new")}, funding, first, true)
 	require.Equal(t, []string{"账户 old 的资金费没有取到"}, notes)
+
+	// 反过来，已经在旧账户上平仓的配对不受新成员影响；新成员只看自己的起点之后取没取全。
+	funding = map[string]accountFunding{
+		"old": {from: time.UnixMilli(1000), entries: []exchange.LedgerEntry{entry("ETHUSDT")}},
+		"new": {from: time.UnixMilli(1500), member: true, note: "账户 new 的资金费没有取到"},
+	}
+	amount, notes = legFunding([]store.FillRecord{fill("ETH-USDT-SWAP", "old")}, funding, first, true)
+	require.Equal(t, "1", amount.String())
+	require.Empty(t, notes)
+	funding["new"] = accountFunding{from: time.UnixMilli(1500), member: true}
+	_, notes = legFunding([]store.FillRecord{fill("ETH-USDT-SWAP", "old"), fill("ETH-USDT-SWAP", "new")}, funding, map[string]int64{"old": 1000, "new": 1600}, true)
+	require.Empty(t, notes)
 }

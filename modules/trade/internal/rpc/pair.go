@@ -120,7 +120,7 @@ func decimalText(value shared.Decimal) *string {
 
 // accountFunding 是一个执行账户的资金费流水；早于 from 的没有取全（实盘最长查 90 天，或流水太多没翻完），note 是取不到的原因。
 type accountFunding struct {
-	// member 表示现在还是组合的启用成员：它的流水算到现在，成交清理得一笔不剩也要算。
+	// member 表示现在还是组合的启用成员：它的流水算到现在。
 	member  bool
 	entries []exchange.LedgerEntry
 	from    time.Time
@@ -212,30 +212,43 @@ func paperFunding(ctx context.Context, st *store.Store, account store.TradingAcc
 	return result
 }
 
-// legFunding 汇总一条永续腿从 since 起的资金费：只算这条腿成交过的账户和现在的成员，交易所代码按成交里出现过的匹配
-// （换过交易所的，同一个标的有不同的代码）。取不全时返回原因。
-func legFunding(records []store.FillRecord, funding map[string]accountFunding, since int64) (shared.Decimal, []string) {
+// legFunding 汇总一条永续腿的资金费：每个账户从它在这一对里的第一笔成交（first）算起，之前的是别的组合或手工交易的。
+// 交易所代码按成交里出现过的匹配（换过交易所的，同一个标的有不同的代码）。取不全时返回原因。
+func legFunding(records []store.FillRecord, funding map[string]accountFunding, first map[string]int64, matched bool) (shared.Decimal, []string) {
 	symbols, traded := make(map[string]bool), make(map[string]bool)
 	for _, record := range records {
 		symbols[record.ExchangeSymbol], traded[record.TradingAccountID] = true, true
 	}
-	total := shared.Zero()
+	total, accounts := shared.Zero(), len(traded)
 	var notes []string
 	for accountID, account := range funding {
-		if !account.member && !traded[accountID] {
+		since := first[accountID]
+		if !traded[accountID] {
+			since = records[0].TradedAt
+		}
+		amount, found := shared.Zero(), false
+		for _, entry := range account.entries {
+			if symbols[entry.ExchangeSymbol] && entry.Time.UnixMilli() >= since {
+				amount, found = amount.Add(entry.Amount), true
+			}
+		}
+		if !traded[accountID] {
+			if account.member && (found || account.note != "") {
+				accounts++ // 可能是它的成交已经清理，也可能是在别处交易的
+			}
 			continue
 		}
+		total = total.Add(amount)
 		switch {
 		case account.note != "":
 			notes = append(notes, account.note)
 		case since < account.from.UnixMilli():
 			notes = append(notes, "资金费流水只取到最近一段（最长 90 天）")
 		}
-		for _, entry := range account.entries {
-			if symbols[entry.ExchangeSymbol] && entry.Time.UnixMilli() >= since {
-				total = total.Add(entry.Amount)
-			}
-		}
+	}
+	// 成交不完整时，不知道每个账户是什么时候开始持有的；只有一个账户就不用分。
+	if !matched && accounts > 1 {
+		notes = append(notes, "用过多个执行账户，成交又不完整，资金费分不清是哪一段的")
 	}
 	return total, notes
 }
@@ -251,10 +264,16 @@ func pairPerformance(pair *tradepb.Pair, view targetapp.PairView, fills map[stri
 		notes = append(notes, "成交太多，没有读全")
 	}
 	legs := []targetapp.PairLegView{view.Long, view.Short}
-	// 两条腿用同一个起点：成交清理后各自留下的最早一笔不同，分开算会有一段时间只含一条腿的资金费。
+	// 同一个账户的两条腿用同一个起点：成交清理后各自留下的最早一笔不同，分开算会有一段时间只含一条腿的资金费。
+	first := make(map[string]int64)
 	for _, leg := range legs {
-		if records := fills[leg.InstrumentID]; len(records) > 0 && (pair.Since == 0 || records[0].TradedAt < pair.Since) {
-			pair.Since = records[0].TradedAt
+		for _, record := range fills[leg.InstrumentID] {
+			if at, ok := first[record.TradingAccountID]; !ok || record.TradedAt < at {
+				first[record.TradingAccountID] = record.TradedAt
+			}
+			if pair.Since == 0 || record.TradedAt < pair.Since {
+				pair.Since = record.TradedAt
+			}
 		}
 	}
 	for _, leg := range legs {
@@ -296,7 +315,7 @@ func pairPerformance(pair *tradepb.Pair, view targetapp.PairView, fills map[stri
 		if exchange.MarketType(records[0].MarketType) != exchange.MarketTypeSwap {
 			continue
 		}
-		amount, missing := legFunding(records, funding, pair.Since)
+		amount, missing := legFunding(records, funding, first, result.matched)
 		received = received.Add(amount)
 		if len(missing) > 0 {
 			notes, fundingKnown = append(notes, missing...), false

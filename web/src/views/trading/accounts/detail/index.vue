@@ -720,7 +720,7 @@ watch(
     failedReloads.value = 0;
     readAt.value = 0;
     strategy.value = null;
-    pairsSeen.value = false;
+    pairsSeen.value = tab.value === "pairs";
     riskEvents.value = [];
     snapshot.value = { swapPositions: [], spotHoldings: [] };
     performanceRequests.invalidate();

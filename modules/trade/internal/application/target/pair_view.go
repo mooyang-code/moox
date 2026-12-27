@@ -147,7 +147,7 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 	keyOf := func(view PairView) pairKey {
 		return pairKeyOf(spaceID, logicalAccountID, targetPair{id: view.ID, legs: [2]pairLeg{{instrumentID: view.Long.InstrumentID}, {instrumentID: view.Short.InstrumentID}}})
 	}
-	// 改了配对 id 的，旧的一行与新的一行是同样的持仓和收益，不重复列。
+	// 两条腿都换了搭档的，持仓已经算在新的配对里，旧的一行不再列。
 	views = slices.DeleteFunc(views, func(view PairView) bool {
 		return !current[keyOf(view)] && inUse[view.Long.InstrumentID] && inUse[view.Short.InstrumentID]
 	})
@@ -212,11 +212,11 @@ func (e *Executor) PairViews(ctx context.Context, spaceID, logicalAccountID stri
 
 func (v PairView) exited() bool { return v.State == PairStateClosing || v.State == PairStateClosed }
 
-// pairViewsOf 从多份目标的权重里取出全部配对，同一对（id 与两个标的都相同）以最后一份为准：
-// 对调多空也算同一对，否则旧方向会拿着新持仓判成两腿不平。
+// pairViewsOf 从多份目标的权重里取出全部配对，两个标的相同就是同一对，以最后一份为准：
+// 改了配对 id 的，两行会是同样的持仓和收益；对调多空的，旧方向会拿着新持仓判成两腿不平。
 func pairViewsOf(history []string) ([]PairView, error) {
 	var views []PairView
-	seen := make(map[[3]string]int)
+	seen := make(map[[2]string]int)
 	for _, raw := range history {
 		var items []orderedWeight
 		if err := json.Unmarshal([]byte(raw), &items); err != nil {
@@ -248,7 +248,7 @@ func pairViewsOf(history []string) ([]PairView, error) {
 				continue
 			}
 			view.TargetRatio = view.Short.weight.Abs().Div(view.Long.weight)
-			key := [3]string{view.ID, min(view.Long.InstrumentID, view.Short.InstrumentID), max(view.Long.InstrumentID, view.Short.InstrumentID)}
+			key := [2]string{min(view.Long.InstrumentID, view.Short.InstrumentID), max(view.Long.InstrumentID, view.Short.InstrumentID)}
 			if index, ok := seen[key]; ok {
 				views[index] = *view
 				continue
