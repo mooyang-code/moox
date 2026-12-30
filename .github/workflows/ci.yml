@@ -200,6 +200,7 @@ jobs:
       - name: Run docs checks
         run: |
           make test-docs-architecture
+          bash scripts/check/check-calendar-release-list.sh --docs-only
           CI=true pnpm install --frozen-lockfile
           pnpm docs:build
 

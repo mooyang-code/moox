@@ -96,7 +96,8 @@ func goldenNormalize(value any) any {
 				"annualized_volatility", "sharpe_ratio", "sortino_ratio", "calmar_ratio",
 				"max_drawdown_peak_at", "max_drawdown_trough_at", "max_drawdown_recovered_at",
 				"max_drawdown_bars", "max_drawdown_recovery_bars",
-				"positive_bars", "negative_bars", "flat_bars", "bar_win_rate", "bar_payoff_ratio":
+				"positive_bars", "negative_bars", "flat_bars", "bar_win_rate", "bar_payoff_ratio",
+				"calendar_version", "program_version":
 				continue
 			case "limitations":
 				if list, ok := item.([]any); ok {

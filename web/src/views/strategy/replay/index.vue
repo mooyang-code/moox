@@ -225,21 +225,53 @@
               :initial-equity="metrics?.initial_equity"
               :bankrupt-at="metrics?.bankrupt_at"
             />
-            <a-collapse v-if="metrics" :default-active-key="['limits']" class="limits">
-              <a-collapse-item key="limits" header="局限性">
-                <ul>
-                  <li v-for="note in metrics.limitations" :key="note">{{ note }}</li>
-                </ul>
-                <div v-if="Object.keys(metrics.skip_reasons || {}).length" class="muted">
-                  跳过原因：<span v-for="(count, reason) in metrics.skip_reasons" :key="reason"
-                    >{{ skipReasonLabel(String(reason)) }} × {{ count }}；</span
-                  >
-                </div>
-                <div v-if="Object.keys(metrics.factors || {}).length" class="muted">
+            <a-collapse
+              v-if="metrics || replayVersions.programVersion || replayVersions.calendarVersion"
+              :default-active-key="['evidence']"
+              class="limits"
+            >
+              <a-collapse-item key="evidence" header="回放证据与局限性">
+                <dl class="evidence-grid">
+                  <div>
+                    <dt>DSL 版本</dt>
+                    <dd class="mono" :title="selected.dsl_hash">{{ shortHash(selected.dsl_hash) }}</dd>
+                  </div>
+                  <div>
+                    <dt>交易日历</dt>
+                    <dd>{{ replayCalendarLabel(selected.calendar, replayVersions.calendarVersion) }}</dd>
+                  </div>
+                  <div v-if="replayVersions.programVersion">
+                    <dt>程序版本</dt>
+                    <dd class="mono">{{ replayVersions.programVersion }}</dd>
+                  </div>
+                  <div>
+                    <dt>成交假设</dt>
+                    <dd>
+                      {{ replayFeeText(selected) }} · {{ replayThresholdText(selected.rebalance_threshold)
+                      }}<template v-if="replayFunding(selected)"> · 资金费 {{ replayFunding(selected) }}</template>
+                    </dd>
+                  </div>
+                  <div v-if="metrics">
+                    <dt>运行覆盖</dt>
+                    <dd>
+                      共 {{ metrics.bars }} 期（正常 {{ metrics.ok_bars }} / 跳过 {{ metrics.skipped_bars }}，未达成
+                      {{ metrics.unfilled_bars }} / 清算 {{ metrics.liquidations }}）
+                    </dd>
+                  </div>
+                </dl>
+                <div v-if="metrics && Object.keys(metrics.factors || {}).length" class="evidence-block muted">
                   因子定义指纹：<span v-for="(hash, factor) in metrics.factors" :key="factor" :title="hash"
                     >{{ factor }} {{ shortHash(hash) }}；</span
                   >
                 </div>
+                <div v-if="metrics && Object.keys(metrics.skip_reasons || {}).length" class="evidence-block muted">
+                  跳过原因：<span v-for="(count, reason) in metrics.skip_reasons" :key="reason"
+                    >{{ skipReasonLabel(String(reason)) }} × {{ count }}；</span
+                  >
+                </div>
+                <ul v-if="metrics?.limitations?.length" class="evidence-limitations">
+                  <li v-for="note in metrics.limitations" :key="note">{{ note }}</li>
+                </ul>
               </a-collapse-item>
             </a-collapse>
             <a-collapse v-if="selected.dsl_yaml" class="limits">
@@ -486,7 +518,9 @@ import {
   mergeBars,
   parseBarDetail,
   parseMetrics,
+  parseReplayVersions,
   recentRange,
+  replayCalendarLabel,
   replayFeeText,
   replayThresholdText,
   replayFormFromReplay,
@@ -618,6 +652,7 @@ function writeQuery(patch: Partial<ReplayQueryState>, mode: "push" | "replace" =
 }
 
 const metrics = computed(() => parseMetrics(selected.value?.metrics_json));
+const replayVersions = computed(() => parseReplayVersions(selected.value?.metrics_json));
 const partialMetrics = computed(() => selected.value?.status === "cancelled" || selected.value?.status === "failed");
 // 等待提示只针对正在显示、刚被取消、还没有指标的那个回放，超过等待期限即失效。
 const awaitingShown = computed(() => {
@@ -1268,6 +1303,31 @@ onBeforeUnmount(() => {
 }
 .limits {
   margin-bottom: 12px;
+}
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px 20px;
+  margin: 0 0 10px;
+}
+.evidence-grid > div {
+  min-width: 0;
+}
+.evidence-grid dt {
+  margin-bottom: 2px;
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+.evidence-grid dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.evidence-block {
+  margin-bottom: 6px;
+}
+.evidence-limitations {
+  margin: 6px 0 0;
+  padding-left: 18px;
 }
 .pool-detail {
   margin-bottom: 12px;

@@ -45,7 +45,11 @@ const stubs = {
   "a-tooltip": { template: "<span><slot /></span>" },
   "a-empty": true,
   "icon-left": true,
-  "icon-refresh": true
+  "icon-refresh": true,
+  InstanceReviewDrawer: {
+    props: ["visible"],
+    template: '<div class="review-drawer-stub" :data-visible="String(visible)" />'
+  }
 };
 
 describe("strategy detail page result paging", () => {
@@ -140,5 +144,24 @@ describe("strategy detail page result paging", () => {
     const wrapper = mount(DetailPage, { global: { stubs } });
     await flushPromises();
     expect(wrapper.text()).not.toContain("详情加载失败");
+  });
+
+  it("仅计算或未确认下单的实例禁用「实例复核」按钮，已确认交易实例点击后打开复核抽屉", async () => {
+    const wrapper = mount(DetailPage, { global: { stubs } });
+    await flushPromises();
+    const disabledBtn = wrapper.findAll("button").find(item => item.text() === "实例复核")!;
+    expect(disabledBtn.attributes("disabled")).toBeDefined();
+
+    ctx.store.instance.logical_account_id = "la-1";
+    ctx.store.instance.confirmed_at = "1760000000000";
+    ctx.store.instance.enabled = true;
+    await flushPromises();
+
+    const enabledBtn = wrapper.findAll("button").find(item => item.text() === "实例复核")!;
+    expect(enabledBtn.attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(".review-drawer-stub").attributes("data-visible")).toBe("false");
+
+    await enabledBtn.trigger("click");
+    expect(wrapper.find(".review-drawer-stub").attributes("data-visible")).toBe("true");
   });
 });

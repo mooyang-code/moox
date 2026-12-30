@@ -20,6 +20,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/ledger"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
+	"github.com/mooyang-code/moox/packages/buildinfo"
 	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
 
@@ -116,7 +117,11 @@ func (r *Runner) Execute(ctx context.Context, job store.Replay) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			r.logf(ctx, "回放 %s 执行异常：%v", job.ReplayID, recovered)
-			if err := r.finish(ctx, job.ReplayID, store.ReplayFailed, nil, "回放执行异常，请查看策略模块日志"); err != nil && !errors.Is(err, store.ErrNotFound) {
+			panicEvidence, _ := json.Marshal(Metrics{
+				CalendarVersion: period.CalendarDataVersion(job.Calendar),
+				ProgramVersion:  buildinfo.Current(),
+			})
+			if err := r.finish(ctx, job.ReplayID, store.ReplayFailed, panicEvidence, "回放执行异常，请查看策略模块日志"); err != nil && !errors.Is(err, store.ErrNotFound) {
 				r.logf(ctx, "写入回放 %s 的终态失败：%v", job.ReplayID, err)
 			}
 		}
@@ -125,6 +130,8 @@ func (r *Runner) Execute(ctx context.Context, job store.Replay) {
 	if ctx.Err() != nil {
 		return
 	}
+	metrics.CalendarVersion = period.CalendarDataVersion(job.Calendar)
+	metrics.ProgramVersion = buildinfo.Current()
 	raw, marshalErr := json.Marshal(metrics)
 	if marshalErr != nil {
 		r.logf(ctx, "回放 %s 的指标无法编码：%v", job.ReplayID, marshalErr)

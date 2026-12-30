@@ -292,7 +292,18 @@ func baselineReplayDump(t *testing.T, scenario baselineReplayScenario) (map[stri
 	require.NoError(t, err)
 	require.Equal(t, store.ReplaySucceeded, done.Status, "场景 %s 应完成：%s", scenario.name, done.Error)
 	bars := barsOf(t, repo, "b1")
-	return map[string]any{"dsl": scenario.dsl, "metrics": baselineDecode(t, done.MetricsJSON), "bars": baselineBarRecords(t, bars)}, bars
+	return map[string]any{"dsl": scenario.dsl, "metrics": baselineMetrics(t, done.MetricsJSON), "bars": baselineBarRecords(t, bars)}, bars
+}
+
+// baselineMetrics 解码回放指标并抹去随构建与日历更新变化的环境版本字段，保证数值金样与发布版本无关。
+func baselineMetrics(t *testing.T, raw []byte) any {
+	t.Helper()
+	value := baselineDecode(t, raw)
+	if obj, ok := value.(map[string]any); ok {
+		delete(obj, "calendar_version")
+		delete(obj, "program_version")
+	}
+	return value
 }
 
 // baselineDecode 把库里存的 JSON 解成通用值，数值保留原文。

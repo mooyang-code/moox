@@ -105,3 +105,12 @@ func MarketName(calendarID string) string { return loadedSessionMarket(calendarI
 
 // MarketSpacedName 返回接在汉字后面的市场名（以拉丁字母开头的前置空格）；非交易时段市场返回空串。
 func MarketSpacedName(calendarID string) string { return loadedSessionMarket(calendarID).spacedName() }
+
+// CalendarDataVersion 返回内嵌交易日历清单的 data_version；非交易时段日历（如 crypto_24x7）或日历未加载时返回空串。
+func CalendarDataVersion(calendarID string) string {
+	market := loadedSessionMarket(calendarID)
+	if market == nil {
+		return ""
+	}
+	return market.calendar.DataVersion()
+}

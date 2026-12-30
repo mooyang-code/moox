@@ -355,3 +355,31 @@ func TestLoadReusesParsedCalendar(t *testing.T) {
 		t.Fatal("两次 Load 应复用同一份已解析的日历数据")
 	}
 }
+
+func TestCalendarDataVersionMatchesManifest(t *testing.T) {
+	t.Parallel()
+
+	if got := (TradingCalendar{}).DataVersion(); got != "" {
+		t.Fatalf("零值日历的 DataVersion() = %q，期望空串", got)
+	}
+	for id, rawManifest := range map[string][]byte{
+		"cn_stock": embeddedManifest,
+		"hk_stock": embeddedHKManifest,
+		"us_stock": embeddedUSManifest,
+	} {
+		calendar, err := Load(id)
+		if err != nil {
+			t.Fatalf("Load(%q) 出错：%v", id, err)
+		}
+		manifest, err := parseCalendarManifest(rawManifest)
+		if err != nil {
+			t.Fatalf("parseCalendarManifest(%q) 出错：%v", id, err)
+		}
+		if manifest.DataVersion == "" {
+			t.Fatalf("日历 %q 的 manifest 缺少 data_version", id)
+		}
+		if got := calendar.DataVersion(); got != manifest.DataVersion {
+			t.Fatalf("日历 %q 的 DataVersion() = %q，期望 %q", id, got, manifest.DataVersion)
+		}
+	}
+}

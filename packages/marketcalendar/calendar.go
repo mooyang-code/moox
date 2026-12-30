@@ -144,6 +144,7 @@ type calendarFile struct {
 
 type calendarData struct {
 	calendarID    string
+	dataVersion   string
 	tradingDays   []CivilDate
 	tradingDaySet map[CivilDate]struct{}
 	// earlyCloses 是提前收市日当天的收市时刻（距本地零点的时长）；earlyCloseDates 是这些日期的升序列表。
@@ -216,6 +217,14 @@ func (c TradingCalendar) LastDate() CivilDate {
 		return CivilDate{}
 	}
 	return c.data.tradingDays[len(c.data.tradingDays)-1]
+}
+
+// DataVersion 返回清单里记录的日历数据版本（manifest.data_version）；未加载或清单未填写时返回空串。
+func (c TradingCalendar) DataVersion() string {
+	if c.data == nil {
+		return ""
+	}
+	return c.data.dataVersion
 }
 
 // Status 判断日期是否交易日；覆盖范围之外的日期返回 OutOfCoverage 与错误，不当作休市日。
@@ -338,6 +347,7 @@ func loadCalendar(dataRaw, manifestRaw []byte) (TradingCalendar, error) {
 	}
 	return TradingCalendar{data: &calendarData{
 		calendarID:      data.calendarID,
+		dataVersion:     strings.TrimSpace(manifest.DataVersion),
 		tradingDays:     append([]CivilDate(nil), data.dates...),
 		tradingDaySet:   data.set,
 		earlyCloses:     data.earlyCloses,

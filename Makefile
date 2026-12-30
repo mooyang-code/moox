@@ -1,4 +1,4 @@
-.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-gofmt check-error-language check-go-static check-go-race check-web-format check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
+.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-calendar-release-list check-gofmt check-error-language check-go-static check-go-race check-web-format check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
 
 build:
 	./scripts/build/build.sh
@@ -6,7 +6,7 @@ build:
 build-storage-linux:
 	bash scripts/build/build-linux-local.sh storage
 
-check-boundaries: check-module-boundaries check-package-boundaries check-factor-split check-timer-startup check-logship
+check-boundaries: check-module-boundaries check-package-boundaries check-factor-split check-timer-startup check-logship check-calendar-release-list
 
 check-factor-split:
 	bash scripts/test/contract/test-check-factor-split.sh
@@ -28,6 +28,11 @@ check-package-boundaries:
 # modules/*/cmd 下的常驻组件 main 都直接引入 packages/logship。
 check-logship:
 	./scripts/check/check-logship.sh
+
+# 依赖 packages/marketcalendar 的 modules/*/cmd 入口须在年度日历发布清单中全部归类，并与文档同步。
+check-calendar-release-list:
+	bash scripts/test/contract/test-check-calendar-release-list.sh
+	./scripts/check/check-calendar-release-list.sh
 
 test-storage-boundary:
 	bash scripts/test/contract/test-storage-boundary-contract.sh

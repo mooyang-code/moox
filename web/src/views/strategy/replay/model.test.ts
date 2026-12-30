@@ -11,7 +11,9 @@ import {
   mergeBars,
   parseBarDetail,
   parseMetrics,
+  parseReplayVersions,
   returnDistribution,
+  replayCalendarLabel,
   replayFormFromReplay,
   replayMetricsLine,
   recentRange,
@@ -666,5 +668,19 @@ describe("策略池回放", () => {
       negative: 0,
       flat: 0
     });
+  });
+
+  it("extracts replay calendar_version and program_version even on zero-bar failures", () => {
+    expect(parseReplayVersions('{"calendar_version":"2026-11-07","program_version":"v0.9.1"}')).toEqual({
+      calendarVersion: "2026-11-07",
+      programVersion: "v0.9.1"
+    });
+    expect(parseReplayVersions("{}")).toEqual({ calendarVersion: "", programVersion: "" });
+    expect(parseMetrics('{"bars":5,"calendar_version":"2026-11-07","program_version":"v0.9.1"}')).toMatchObject({
+      calendar_version: "2026-11-07",
+      program_version: "v0.9.1"
+    });
+    expect(replayCalendarLabel("cn_stock", "2026-11-07")).toBe("A 股（cn_stock） · 数据版本 2026-11-07");
+    expect(replayCalendarLabel("crypto_24x7", "")).toBe("加密货币 7×24（crypto_24x7）");
   });
 });
