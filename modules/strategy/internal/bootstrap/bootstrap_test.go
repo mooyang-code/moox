@@ -35,10 +35,12 @@ func TestInitializeMarksInterruptedReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := repo.CreateReplay(ctx, store.Replay{ReplayID: "p1", DSLYaml: "name: demo", DSLHash: "sha256:demo", Calendar: "crypto_24x7", Bar: "1h", SpaceID: "crypto", Tasks: map[string]store.ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}}, StartTime: seedTime, EndTime: seedTime.Add(time.Hour), CreatedAt: seedTime}); err != nil {
+	// 创建时间用当前时间：Initialize 会启动保留清理，写死的日期超过保留天数后，回放会在断言前被删掉。
+	now := time.Now().UTC()
+	if err := repo.CreateReplay(ctx, store.Replay{ReplayID: "p1", DSLYaml: "name: demo", DSLHash: "sha256:demo", Calendar: "crypto_24x7", Bar: "1h", SpaceID: "crypto", Tasks: map[string]store.ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}}, StartTime: seedTime, EndTime: seedTime.Add(time.Hour), CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := repo.ClaimNextReplay(ctx, seedTime); err != nil {
+	if _, _, err := repo.ClaimNextReplay(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.Close(); err != nil {
