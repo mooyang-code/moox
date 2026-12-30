@@ -51,9 +51,13 @@ type Metrics struct {
 	FirstBarEnd  time.Time `json:"first_bar_end,omitzero"`
 	LastBarEnd   time.Time `json:"last_bar_end,omitzero"`
 	// BankruptAt 是权益首次不超过 0（模拟爆仓）的那一期的 bar_end；没有爆仓时省略。此后各期空仓。
-	BankruptAt  time.Time         `json:"bankrupt_at,omitzero"`
-	Factors     map[string]string `json:"factors,omitempty"`
-	Limitations []string          `json:"limitations"`
+	BankruptAt time.Time `json:"bankrupt_at,omitzero"`
+	// CalendarVersion 是执行该回放时内嵌交易日历清单的 data_version（加密货币 7×24 日历为空）。
+	CalendarVersion string `json:"calendar_version,omitempty"`
+	// ProgramVersion 是执行该回放的 strategy 程序版本号（packages/buildinfo.Current）。
+	ProgramVersion string            `json:"program_version,omitempty"`
+	Factors        map[string]string `json:"factors,omitempty"`
+	Limitations    []string          `json:"limitations"`
 }
 
 // accumulator 逐期累计绩效。

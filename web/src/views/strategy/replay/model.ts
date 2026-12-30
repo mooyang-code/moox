@@ -44,6 +44,39 @@ export interface ReplayMetrics {
   last_bar_end: string;
   /** 权益首次不超过 0（模拟爆仓）的那一期的 bar_end；没有爆仓为空串。此后各期空仓。 */
   bankrupt_at: string;
+  /** 执行回放时内嵌交易日历清单的 data_version（加密货币 7×24 日历为空串）。 */
+  calendar_version: string;
+  /** 执行回放的 strategy 程序版本号。 */
+  program_version: string;
+}
+
+export interface ReplayEvidenceVersions {
+  calendarVersion: string;
+  programVersion: string;
+}
+
+/** 提取回放指标 JSON 中的日历数据版本与程序版本；即便是提前失败（bars=0）的回放也能读取。 */
+export function parseReplayVersions(raw?: string): ReplayEvidenceVersions {
+  const value = parseObject(raw);
+  return {
+    calendarVersion: typeof value.calendar_version === "string" ? value.calendar_version.trim() : "",
+    programVersion: typeof value.program_version === "string" ? value.program_version.trim() : ""
+  };
+}
+
+const CALENDAR_LABELS: Record<string, string> = {
+  crypto_24x7: "加密货币 7×24（crypto_24x7）",
+  cn_stock: "A 股（cn_stock）",
+  hk_stock: "港股（hk_stock）",
+  us_stock: "美股（us_stock）"
+};
+
+/** 展示回放所用的交易日历与清单版本。 */
+export function replayCalendarLabel(calendar?: string, calendarVersion?: string): string {
+  const id = (calendar ?? "").trim();
+  const base = CALENDAR_LABELS[id] || id || "未记录";
+  const ver = (calendarVersion ?? "").trim();
+  return ver ? `${base} · 数据版本 ${ver}` : base;
 }
 
 function optionalFiniteNumber(value: unknown): number | null {
@@ -92,7 +125,9 @@ export function parseMetrics(raw?: string): ReplayMetrics | null {
       limitations: Array.isArray(value.limitations) ? value.limitations : [],
       first_bar_end: value.first_bar_end ?? "",
       last_bar_end: value.last_bar_end ?? "",
-      bankrupt_at: value.bankrupt_at ?? ""
+      bankrupt_at: value.bankrupt_at ?? "",
+      calendar_version: typeof value.calendar_version === "string" ? value.calendar_version : "",
+      program_version: typeof value.program_version === "string" ? value.program_version : ""
     };
   } catch {
     return null;

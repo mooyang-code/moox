@@ -192,7 +192,7 @@ func poolBaselineCompare(t *testing.T, repo *store.Store, id, name, raw string, 
 	for _, member := range members {
 		memberDSL[member.ID] = member.DSLYaml
 	}
-	dump := map[string]any{"dsl": raw, "members": memberDSL, "metrics": baselineDecode(t, done.MetricsJSON), "bars": baselineBarRecords(t, barsOf(t, repo, id))}
+	dump := map[string]any{"dsl": raw, "members": memberDSL, "metrics": baselineMetrics(t, done.MetricsJSON), "bars": baselineBarRecords(t, barsOf(t, repo, id))}
 	baselineCompare(t, filepath.Join("testdata", "baseline", "pool_"+name+".json"), baselineJSON(t, dump))
 }
 

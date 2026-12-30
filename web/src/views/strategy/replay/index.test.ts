@@ -2038,4 +2038,51 @@ describe("strategy replay page URL state and create drawer", () => {
 
     wrapper.unmount();
   });
+
+  it("在回放证据与局限性区域集中展示日历版本、程序版本、因子指纹与运行覆盖", async () => {
+    const evReplay = replay(
+      "r_ev",
+      "succeeded",
+      JSON.stringify({
+        bars: 12,
+        ok_bars: 10,
+        skipped_bars: 2,
+        skip_reasons: { missing: 2 },
+        initial_equity: 1,
+        final_equity: 1.05,
+        total_return: 0.05,
+        max_drawdown: 0.01,
+        average_turnover: 0.1,
+        average_holdings: 2,
+        total_fee: 0.001,
+        unfilled_bars: 1,
+        liquidations: 0,
+        calendar_version: "2026-11-07",
+        program_version: "v0.9.1",
+        factors: { ma: "sha256:abcdef1234567890" },
+        limitations: ["研究回放：按当期 close 成交"]
+      }),
+      {
+        calendar: "cn_stock",
+        dsl_hash: "sha256:1234567890abcdef"
+      }
+    );
+    api.listReplays.mockResolvedValue({ items: [evReplay], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(evReplay);
+    api.listReplayBars.mockResolvedValue(bars);
+
+    const all: Record<string, unknown> = { ...stubs };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    const evidenceText = wrapper.find(".evidence-grid").text();
+    expect(evidenceText).toContain("A 股（cn_stock） · 数据版本 2026-11-07");
+    expect(evidenceText).toContain("v0.9.1");
+    expect(evidenceText).toContain("共 12 期（正常 10 / 跳过 2，未达成 1 / 清算 0）");
+    expect(wrapper.text()).toContain("因子定义指纹：ma abcdef123456…；");
+    expect(wrapper.text()).toContain("研究回放：按当期 close 成交");
+
+    wrapper.unmount();
+  });
 });

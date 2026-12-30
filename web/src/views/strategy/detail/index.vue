@@ -13,6 +13,14 @@
         <div class="page-actions">
           <a-switch v-model="autoRefresh" size="small" aria-label="自动刷新" /><span class="muted" aria-hidden="true"
             >自动刷新</span
+          ><a-tooltip
+            :content="
+              reviewEligibility.eligible
+                ? '按当前会话固化的 DSL 回放确认下单以来区间并对比组合实际净值'
+                : reviewEligibility.reason
+            "
+          >
+            <a-button :disabled="!reviewEligibility.eligible" @click="reviewVisible = true">实例复核</a-button> </a-tooltip
           ><a-button :disabled="!detail.instance" @click="openReplay">回放</a-button
           ><a-button :loading="refreshing" aria-label="刷新实例详情" @click="refreshDetail"
             ><template #icon><icon-refresh /></template>刷新</a-button
@@ -121,6 +129,14 @@
         </a-collapse>
       </template>
       <a-empty v-else-if="!detail.detailLoading" description="实例不存在或无法读取" />
+      <InstanceReviewDrawer
+        v-if="detail.instance"
+        :visible="reviewVisible"
+        :instance="detail.instance"
+        :logical-account="logicalAccount"
+        :current-strategy-dsl-hash="detail.strategy?.dsl_hash"
+        @close="reviewVisible = false"
+      />
     </div>
   </div>
 </template>
@@ -144,6 +160,8 @@ import { tradingAccountDetailPath } from "@/router/links";
 import { instancesLink, replayLink } from "@/views/strategy/links";
 import { runningVersionText } from "@/views/strategy/model";
 import { useInstanceResults } from "@/views/strategy/use-instance-results";
+import InstanceReviewDrawer from "@/views/strategy/detail/instance-review-drawer.vue";
+import { instanceReviewEligibility } from "@/views/strategy/detail/instance-review-model";
 
 defineOptions({ name: "StrategyDetail" });
 const route = useRoute();
@@ -152,6 +170,7 @@ const spaceStore = useSpaceStore();
 const instanceId = computed(() => String(route.params.instanceId || ""));
 const controlUncertain = ref(false);
 const autoRefresh = ref(true);
+const reviewVisible = ref(false);
 
 // 读取到的实例不属于当前空间（例如从别的空间的链接进入）：停止刷新并回到实例列表。
 function leaveIfOtherSpace() {
@@ -184,6 +203,7 @@ const {
   onLoaded: () => void leaveIfOtherSpace(),
   onReset: () => {
     controlUncertain.value = false;
+    reviewVisible.value = false;
   }
 });
 const {
@@ -191,6 +211,7 @@ const {
   error: logicalAccountError,
   reload: reloadLogicalAccount
 } = useLogicalAccount(computed(() => detail.instance?.logical_account_id));
+const reviewEligibility = computed(() => instanceReviewEligibility(detail.instance));
 
 // 引用的计算任务已经不在的实例不再读因子参数：读取只会报错。
 const hasFactors = computed(
