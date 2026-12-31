@@ -331,4 +331,55 @@ func TestLegAttributionHandCalculatedReversalSlippageBankruptcyAndBuyScale(t *te
 		require.InDelta(t, expectedBuy, out.TradedByKey["A|spot"], 1e-9)
 		require.InDelta(t, out.Traded, out.TradedByKey["A|spot"], 1e-12)
 	})
+
+	t.Run("next_open_bankruptcy_and_missing_liquidation_and_spot_bankrupt_sell_excluded_from_capacity", func(t *testing.T) {
+		// 1) next_open 日内爆仓（flattenBankrupt）：平仓成交不计入 TradedByKey，但费用与滑点计入对应腿。
+		nextBook := NewLedger(100, 100, 100, 3)
+		nextBook.SlippageRate = 0.005
+		nextBook.Step(Step{
+			OK:          true,
+			Prices:      map[string]float64{"A|swap": 100},
+			ClosePrices: map[string]float64{"A|swap": 100},
+			Targets:     map[string]float64{"A|swap": 2.0},
+		})
+		// 次根开盘正常成交微调，收盘价跌至 40 触发日内收盘爆仓并按 ClosePrices 强平（flattenBankrupt）。
+		outNext := nextBook.Step(Step{
+			OK:          true,
+			Prices:      map[string]float64{"A|swap": 100},
+			ClosePrices: map[string]float64{"A|swap": 40},
+			Targets:     map[string]float64{"A|swap": 2.0},
+		})
+		require.True(t, outNext.Bankrupt)
+		require.Greater(t, outNext.LongFee, 0.0)
+		require.Empty(t, outNext.TradedByKey, "next_open 日内爆仓 flattenBankrupt 不得计入容量 TradedByKey")
+
+		// 2) 缺价超限强制清算（LiquidateAfter）：清算成交不计入 TradedByKey。
+		liqBook := NewLedger(100, 100, 100, 2)
+		liqBook.SlippageRate = 0.005
+		liqBook.Step(Step{OK: true, Prices: map[string]float64{"A|spot": 100}, Targets: map[string]float64{"A|spot": 0.8}})
+		liqBook.Step(Step{OK: true, Prices: map[string]float64{}, Targets: map[string]float64{"A|spot": 0.8}})
+		outLiq := liqBook.Step(Step{OK: true, Prices: map[string]float64{}, Targets: map[string]float64{"A|spot": 0.8}})
+		require.Equal(t, []string{"A|spot"}, outLiq.Liquidated)
+		require.Greater(t, outLiq.LongFee, 0.0)
+		require.Empty(t, outLiq.TradedByKey, "缺价强制清算不得计入容量 TradedByKey")
+
+		// 3) close 模式下同时持有现货与高杠杆永续，永续巨亏触发爆仓并顺带卖出全部现货：现货强平卖出也不得计入 TradedByKey。
+		mixBook := NewLedger(100, 100, 100, 3)
+		mixBook.SlippageRate = 0.005
+		mixBook.Step(Step{
+			OK:      true,
+			Prices:  map[string]float64{"S|spot": 100, "P|swap": 100},
+			Targets: map[string]float64{"S|spot": 0.5, "P|swap": 3.0},
+		})
+		require.Contains(t, mixBook.Positions, "S|spot")
+		require.Contains(t, mixBook.Positions, "P|swap")
+		outMix := mixBook.Step(Step{
+			OK:      true,
+			Prices:  map[string]float64{"S|spot": 100, "P|swap": 60},
+			Targets: map[string]float64{"S|spot": 0.5, "P|swap": 3.0},
+		})
+		require.True(t, outMix.Bankrupt)
+		require.Empty(t, mixBook.Positions)
+		require.Empty(t, outMix.TradedByKey, "爆仓时卖出全部现货与永续均不得计入容量 TradedByKey")
+	})
 }

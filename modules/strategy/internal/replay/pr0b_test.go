@@ -829,7 +829,7 @@ func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 		now := origin.Add(10 * time.Hour)
 		job := store.Replay{ReplayID: "pair_no", SpaceID: "space", Calendar: "crypto_24x7", Bar: "1h", FillMode: store.ReplayFillNextOpen, CreatedAt: now}
 		resolved := input.Resolved{Calendar: "crypto_24x7", Bar: "1h"}
-		acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+		acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
 		runner := &Runner{Store: repo, Now: func() time.Time { return now }}
 		book := runner.newBook(job, resolved, time.Hour, acc, false, true)
 
@@ -879,7 +879,7 @@ func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 		now := origin.Add(10 * time.Hour)
 		job := store.Replay{ReplayID: "bk_ev", SpaceID: "space", Calendar: "crypto_24x7", Bar: "1h", FillMode: store.ReplayFillNextOpen, CreatedAt: now}
 		resolved := input.Resolved{Calendar: "crypto_24x7", Bar: "1h"}
-		acc := newAccumulatorForBar(100, "crypto_24x7", "1h", time.Hour)
+		acc := newAccumulatorForBar(100, "crypto_24x7", "1h", time.Hour, false)
 		runner := &Runner{Store: repo, InitialEquity: 100, Now: func() time.Time { return now }}
 		book := runner.newBook(job, resolved, time.Hour, acc, false, false)
 

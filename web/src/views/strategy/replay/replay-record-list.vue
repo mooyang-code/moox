@@ -32,7 +32,10 @@
           </span>
           <span class="replay-line muted mono">{{ replayTasksText(item) }}</span>
           <span class="replay-line muted">{{ replayRangeLabel(item, displayZone) }}</span>
-          <span v-if="replayMetricsLine(item.metrics_json)" class="replay-line">{{ replayMetricsLine(item.metrics_json) }}</span>
+          <span v-if="maskedReplayId && item.replay_id === maskedReplayId" class="replay-line muted">已遮盖 OOS</span>
+          <span v-else-if="replayMetricsLine(item.metrics_json)" class="replay-line">{{
+            replayMetricsLine(item.metrics_json)
+          }}</span>
           <span v-if="item.status === 'running' && toInstantMs(item.progress_time) !== null" class="replay-line muted">
             进度 {{ formatInstant(item.progress_time, displayZone) }}
           </span>
@@ -80,6 +83,8 @@ defineProps<{
   total: number;
   /** 勾选了要对比的回放编号 */
   comparing: string[];
+  /** 当前处于 OOS 遮盖状态的回放编号：列表行隐藏全样本收益与回撤避免泄露 */
+  maskedReplayId?: string;
 }>();
 const emit = defineEmits<{ select: [string]; pageChange: [number]; create: []; toggleCompare: [Replay]; compare: [] }>();
 </script>

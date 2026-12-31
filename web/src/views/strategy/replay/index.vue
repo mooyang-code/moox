@@ -33,6 +33,7 @@
             :page="replayPage"
             :page-size="replayPageSize"
             :total="replayTotal"
+            :masked-replay-id="isOosMasked ? selectedId : ''"
             @select="pick"
             :comparing="compareList.map(item => item.replay_id)"
             @page-change="changeReplayPage"
@@ -145,7 +146,7 @@
                 selected.error === "interrupted" ? "进程重启中断，已写入的周期保留，可重新发起" : selected.error
               }}</a-alert
             >
-            <a-alert v-if="metrics && partialMetrics" type="warning" class="top-alert"
+            <a-alert v-if="metrics && partialMetrics && !isOosMasked" type="warning" class="top-alert"
               >回放{{ selected.status === "cancelled" ? "已取消" : "失败" }}，以下是截至中断时的部分指标（共
               {{ metrics.bars }} 根）。</a-alert
             >
@@ -313,6 +314,7 @@
             <ReplaySplitCard
               v-model:masked="oosMasked"
               v-model:split-time-ms="splitTimeMs"
+              v-model:manual-split="manualSplit"
               :replay-id="selected.replay_id"
               :bars="series"
               :zone="displayZone"
@@ -357,13 +359,16 @@
                     >{{ factor }} {{ shortHash(hash) }}；</span
                   >
                 </div>
-                <div v-if="metrics && Object.keys(metrics.skip_reasons || {}).length" class="evidence-block muted">
+                <div
+                  v-if="metrics && !isOosMasked && Object.keys(metrics.skip_reasons || {}).length"
+                  class="evidence-block muted"
+                >
                   跳过原因：<span v-for="(count, reason) in metrics.skip_reasons" :key="reason"
                     >{{ skipReasonLabel(String(reason)) }} × {{ count }}；</span
                   >
                 </div>
-                <ul v-if="metrics?.limitations?.length" class="evidence-limitations">
-                  <li v-for="note in metrics.limitations" :key="note">{{ note }}</li>
+                <ul v-if="visibleLimitations.length" class="evidence-limitations">
+                  <li v-for="note in visibleLimitations" :key="note">{{ note }}</li>
                 </ul>
               </a-collapse-item>
             </a-collapse>
@@ -625,6 +630,7 @@ import {
   drawdownSubtext,
   drawdownTooltip,
   mergeBars,
+  normalizeZero,
   parseBarDetail,
   parseMetrics,
   parseReplayVersions,
@@ -680,10 +686,12 @@ const selected = ref<Replay | null>(null);
 const detailLoading = ref(false);
 const oosMasked = ref(false);
 const splitTimeMs = ref<number | null>(null);
+const manualSplit = ref(false);
 const isOosMasked = computed(() => oosMasked.value && splitTimeMs.value !== null);
 watch(selectedId, () => {
   oosMasked.value = false;
   splitTimeMs.value = null;
+  manualSplit.value = false;
 });
 const chartBars = computed(() => {
   if (!isOosMasked.value) return series.value;
@@ -700,6 +708,19 @@ const visibleBankruptAt = computed(() => {
   const ms = toInstantMs(bankruptAt);
   return ms !== null && ms <= splitTimeMs.value! ? bankruptAt : "";
 });
+const visibleLimitations = computed(() => {
+  const list = metrics.value?.limitations ?? [];
+  if (!isOosMasked.value) return list;
+  // 遮盖 OOS 时剔除依赖全样本终态或带后段时刻的动态运行说明，保留静态模型假设；若爆仓在样本内，由顶部 visibleBankruptAt 告警覆盖。
+  return list.filter(
+    note =>
+      !note.includes("模拟爆仓") &&
+      !note.includes("期末权益不为正") &&
+      !note.includes("不给出年化收益") &&
+      !note.includes("回放区间的终点按新索引截短") &&
+      !note.includes("重建了")
+  );
+});
 const visibleTableRows = computed(() => {
   if (!isOosMasked.value) return tableRows.value;
   const cutoff = splitTimeMs.value!;
@@ -713,9 +734,9 @@ const visibleTablePagination = computed(() => ({
   pageSize: tablePageSize,
   total: isOosMasked.value ? chartBars.value.length : tableTotal.value
 }));
-watch(isOosMasked, masked => {
-  if (!masked) return;
-  const maxPage = Math.max(1, Math.ceil(chartBars.value.length / tablePageSize));
+watch([isOosMasked, () => chartBars.value.length], ([masked, len]) => {
+  if (!masked || len === 0) return;
+  const maxPage = Math.max(1, Math.ceil(len / tablePageSize));
   if (tablePage.value > maxPage) {
     changeTablePage(maxPage);
   }
@@ -723,8 +744,15 @@ watch(isOosMasked, masked => {
 const replayKline = useReplayKline({
   spaceId: () => spaceStore.selectedSpaceId,
   selectedReplay: () => selected.value,
-  series: () => series.value,
-  knownTasks: () => tasks.value
+  series: () => chartBars.value,
+  knownTasks: () => tasks.value,
+  cutoffMs: () => (isOosMasked.value ? splitTimeMs.value : null)
+});
+watch([isOosMasked, splitTimeMs], ([masked, ms], [wasMasked, prevMs]) => {
+  // 刚开启遮盖或切分点前移时立即重置（含作废在途 K 线请求）；切分点后移（如运行中轮询推进默认 70%）不放大泄露，无需打断当前弹窗。
+  if (masked && (!wasMasked || prevMs === null || (ms !== null && ms < prevMs))) {
+    replayKline.reset();
+  }
 });
 const listLoading = ref(false);
 // readAt 是回放列表最近一次成功读取的时间（轮询也算）。
@@ -846,10 +874,6 @@ function toggleCompare(replay: Replay) {
 /** 回放对象的说明：定义名称（或 ID），或未保存的 DSL 文本。 */
 function sourceLabel(replay: Replay): string {
   return replaySourceLabel(replay, strategyStore.strategyCatalog);
-}
-
-function normalizeZero(value: number, digits: number) {
-  return Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value;
 }
 
 function pct(value: number | null) {

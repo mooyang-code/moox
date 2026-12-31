@@ -420,4 +420,76 @@ describe("replay-kline 纯逻辑与联动加载", () => {
     expect(kline.visible.value).toBe(false);
     expect(kline.records.value).toHaveLength(0);
   });
+
+  it("提供 cutoffMs（OOS 遮盖）时截断 K 线查询右界并过滤切分点之后的 K 线与买卖信号", async () => {
+    const cutoff = BASE + 3 * HOUR; // 仅保留 [BASE, BASE+3h) 内的 3 根 K 线与 bar_end_time <= cutoff 的信号
+    const series = Array.from({ length: 10 }, (_, i) => makeBar(BASE + (i + 1) * HOUR));
+    const win = computeReplayKlineWindow(makeReplay(), series, String(BASE + 2 * HOUR), 20, cutoff);
+    expect(win).toEqual({ startMs: BASE, endMs: cutoff, truncated: false, totalBars: 10 });
+
+    const knownTasks: FactorTask[] = [
+      {
+        task_id: "ft_swap",
+        space_id: "crypto",
+        source_dataset_id: "ds_kline_swap",
+        frequency: "1h",
+        name: "永续因子",
+        result_dataset_id: "ds_f_swap",
+        status: "enabled"
+      }
+    ];
+    // 即使接口额外返回了切分点之后的 K 线，前端也必须按 timestamp < cutoffMs 兜底过滤
+    mocks.queryTimeSeriesRows.mockResolvedValueOnce({
+      rows: [
+        makeOhlcvRow(BASE, 100),
+        makeOhlcvRow(BASE + HOUR, 102),
+        makeOhlcvRow(BASE + 2 * HOUR, 104),
+        makeOhlcvRow(BASE + 3 * HOUR, 130),
+        makeOhlcvRow(BASE + 4 * HOUR, 150)
+      ],
+      page_result: { has_more: false }
+    });
+    mocks.listReplayInstrumentEvents.mockResolvedValueOnce([
+      {
+        bar_end_time: String(BASE + 2 * HOUR),
+        bar_start_time: String(BASE + HOUR),
+        action: "open_long",
+        prev_quantity: 0,
+        quantity: 1,
+        price: 102,
+        value: 102
+      },
+      {
+        bar_end_time: String(BASE + 5 * HOUR),
+        bar_start_time: String(BASE + 4 * HOUR),
+        action: "close_long",
+        prev_quantity: 1,
+        quantity: 0,
+        price: 150,
+        value: 0
+      }
+    ]);
+
+    const kline = useReplayKline({
+      spaceId: () => "crypto",
+      selectedReplay: () => makeReplay(),
+      series: () => series.slice(0, 3),
+      knownTasks: () => knownTasks,
+      cutoffMs: () => cutoff
+    });
+    await kline.openInstrumentKline("BTC-USDT", "swap", String(BASE + 2 * HOUR));
+
+    expect(mocks.queryTimeSeriesRows).toHaveBeenCalledWith(
+      expect.objectContaining({
+        time_range: {
+          start_time: new Date(BASE).toISOString(),
+          end_time: new Date(cutoff).toISOString()
+        }
+      })
+    );
+    expect(kline.visible.value).toBe(true);
+    expect(kline.records.value.map(r => r.timestamp)).toEqual([BASE, BASE + HOUR, BASE + 2 * HOUR]);
+    expect(kline.markers.value).toHaveLength(1);
+    expect(kline.markers.value[0]).toMatchObject({ timestamp: BASE + HOUR, label: "开多" });
+  });
 });

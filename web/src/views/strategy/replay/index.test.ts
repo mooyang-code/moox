@@ -274,6 +274,8 @@ describe("strategy replay page", () => {
       api.listReplayBars,
       api.startReplay,
       api.cancelReplay,
+      api.pinReplay,
+      api.evaluateReplaySplit,
       api.listFactorTasks,
       api.loadAllStrategies,
       api.reportError
@@ -1637,6 +1639,8 @@ describe("strategy replay page URL state and create drawer", () => {
       api.listReplayBars,
       api.startReplay,
       api.cancelReplay,
+      api.pinReplay,
+      api.evaluateReplaySplit,
       api.listFactorTasks,
       api.loadAllStrategies
     ])
@@ -2345,7 +2349,8 @@ describe("strategy replay page URL state and create drawer", () => {
       JSON.stringify({
         bars: 6,
         ok_bars: 6,
-        skipped_bars: 0,
+        skipped_bars: 2,
+        skip_reasons: { missing: 2 },
         initial_equity: 100,
         final_equity: 120,
         total_return: 0.2,
@@ -2379,7 +2384,13 @@ describe("strategy replay page URL state and create drawer", () => {
         ex_post_beta_samples: 60,
         capacity_p10: 500000,
         capacity_samples: 40,
-        limitations: []
+        limitations: [
+          "多空归因与事后 Beta 口径说明（静态假设）",
+          "权益在 2026-01-07 这一期不为正（模拟爆仓），此后各期空仓：目标不再成交，权益保持不变",
+          "期末权益不为正，不给出年化收益",
+          "排队期间 View 重建了索引，回放区间的终点按新索引截短：区间内最后一根 K 线结束于 2026-01-07",
+          "回放过程中 View 重建了 1 次索引，每次都按新索引复查了剩余区间后继续"
+        ]
       }),
       { tasks: { swap: { factor_task_id: "ftask_swap", dataset_id: "dataset_factor_swap" } } }
     );
@@ -2455,6 +2466,11 @@ describe("strategy replay page URL state and create drawer", () => {
     expect(text).toContain("50.00 万 USDT");
     expect(text).toContain("IS / OOS 样本内外切分");
     expect(text).toContain("模拟爆仓");
+    expect(text).toContain("期末权益不为正，不给出年化收益");
+    expect(text).toContain("回放区间的终点按新索引截短");
+    expect(text).toContain("回放过程中 View 重建了 1 次索引");
+    expect(text).toContain("跳过原因：");
+    expect(wrapper.find(".replay-side").text()).toContain("累计收益 20.00% · 最大回撤 5.00%");
 
     // 点击 70 / 30 预设触发切分接口。
     const presetBtn = wrapper.findAll("button").find(btn => btn.text().trim() === "70 / 30")!;
@@ -2466,7 +2482,7 @@ describe("strategy replay page URL state and create drawer", () => {
     expect(wrapper.text()).toContain("0.70");
     expect(wrapper.text()).toContain("样本外发生爆仓");
 
-    // 真实点击“遮盖 OOS”开关：隐藏全样本汇总卡片、稳定性卡片、归因卡片、OOS 爆仓告警与 OOS note，截断图表与周期表。
+    // 真实点击“遮盖 OOS”开关：隐藏全样本汇总卡片、左侧列表全样本行、稳定性卡片、归因卡片、OOS 爆仓告警/局限说明、跳过计数与 OOS note，截断图表与周期表。
     const maskSwitch = wrapper.find("button.switch-stub");
     expect(maskSwitch.exists()).toBe(true);
     await maskSwitch.trigger("click");
@@ -2477,8 +2493,15 @@ describe("strategy replay page URL state and create drawer", () => {
     expect(maskedText).not.toContain("分年 / 分季稳定性");
     expect(maskedText).not.toContain("多空归因、事后 Beta 与资金容量");
     expect(maskedText).not.toContain("模拟爆仓");
+    expect(maskedText).not.toContain("期末权益不为正");
+    expect(maskedText).not.toContain("回放区间的终点按新索引截短");
+    expect(maskedText).not.toContain("回放过程中 View 重建了 1 次索引");
+    expect(maskedText).not.toContain("跳过原因：");
     expect(maskedText).not.toContain("样本外发生爆仓");
+    expect(maskedText).toContain("多空归因与事后 Beta 口径说明（静态假设）");
     expect(maskedText).toContain("样本内区间不足一周");
+    expect(wrapper.find(".replay-side").text()).toContain("已遮盖 OOS");
+    expect(wrapper.find(".replay-side").text()).not.toContain("累计收益 20.00%");
     expect(wrapper.find(".metrics").exists()).toBe(false);
     expect((wrapper.vm as any).chartBars).toHaveLength(4);
     expect((wrapper.vm as any).visibleTableRows).toHaveLength(4);
@@ -2548,6 +2571,382 @@ describe("strategy replay page URL state and create drawer", () => {
     (wrapper.vm as any).series = makeBars(10);
     await nextTick();
     expect((wrapper.vm as any).splitTimeMs).toBe(Date.UTC(2026, 0, 8));
+
+    wrapper.unmount();
+  });
+
+  it("连续切换切分比例预设不被自身 watcher 作废，在途改日期时丢弃迟到的过期切分响应", async () => {
+    const sampleBars = Array.from({ length: 10 }, (_, idx) => ({
+      bar_end_time: String(Date.UTC(2026, 0, idx + 2)),
+      status: "ok",
+      targets: [],
+      positions_json: "{}",
+      summary_json: "{}",
+      params_json: "{}",
+      bar_return: 0.01,
+      equity: 1 + idx * 0.01,
+      turnover: 0.1,
+      fee: 0,
+      spot_value: 1,
+      swap_value: 0,
+      swap_gross_value: 0,
+      holdings: 1,
+      frozen: 0,
+      skip_reason: "",
+      unfilled: 0,
+      liquidated: 0
+    }));
+    const r = replay("r_race", "succeeded", JSON.stringify({ bars: 10, ok_bars: 10, total_return: 0.1 }));
+    api.listReplays.mockResolvedValue({ items: [r], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(r);
+    api.listReplayBars.mockResolvedValue({ items: sampleBars, page: { total: 10 } });
+
+    const deferred = () => {
+      let resolve!: (val: any) => void;
+      const promise = new Promise<any>(res => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+    const makeEval = (splitMs: number, consistency: number, isReturn: number) => ({
+      split_time: String(splitMs),
+      in_sample: {
+        bars: 5,
+        ok_bars: 5,
+        first_bar_end: String(Date.UTC(2026, 0, 2)),
+        last_bar_end: String(splitMs),
+        total_return: isReturn,
+        annualized_return: null,
+        max_drawdown: 0.01,
+        sharpe_ratio: 1.5,
+        daily_sharpe_ratio: 1.4,
+        average_turnover: 0.1
+      },
+      out_of_sample: {
+        bars: 5,
+        ok_bars: 5,
+        first_bar_end: String(splitMs + 86_400_000),
+        last_bar_end: String(Date.UTC(2026, 0, 11)),
+        total_return: 0.04,
+        annualized_return: null,
+        max_drawdown: 0.01,
+        sharpe_ratio: 1.0,
+        daily_sharpe_ratio: 1.0,
+        average_turnover: 0.1
+      },
+      sharpe_consistency: consistency,
+      daily_sharpe_consistency: consistency,
+      note: ""
+    });
+
+    const d70 = deferred();
+    const d50 = deferred();
+    const d80 = deferred();
+    api.evaluateReplaySplit.mockReturnValueOnce(d70.promise).mockReturnValueOnce(d50.promise).mockReturnValueOnce(d80.promise);
+
+    api.space!.selectedSpace = { timezone: "UTC" };
+    const all: Record<string, unknown> = { ...stubs };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    // 1) 点 70 / 30 并等待返回
+    await wrapper
+      .findAll("button")
+      .find(b => b.text().trim() === "70 / 30")!
+      .trigger("click");
+    d70.resolve(makeEval(Date.UTC(2026, 0, 8), 0.71, 0.07));
+    await flushPromises();
+    expect(wrapper.text()).toContain("0.71");
+
+    // 2) 已有结果后紧接着点 50 / 50（延迟返回）：watcher 不得自杀作废本次请求
+    await wrapper
+      .findAll("button")
+      .find(b => b.text().trim() === "50 / 50")!
+      .trigger("click");
+    await nextTick();
+    d50.resolve(makeEval(Date.UTC(2026, 0, 6), 0.55, 0.05));
+    await flushPromises();
+    expect(api.evaluateReplaySplit).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain("0.55");
+    expect(wrapper.text()).not.toContain("0.71");
+
+    // 3) 点 80 / 20 处于在途态（此时 evaluation 为空），在响应前通过日期选择器改切分点：迟到响应必须被丢弃
+    await wrapper
+      .findAll("button")
+      .find(b => b.text().trim() === "80 / 20")!
+      .trigger("click");
+    await nextTick();
+    const picker = wrapper.find("input.date-picker-stub");
+    await picker.setValue("2026-01-04 00:00");
+    await nextTick();
+    d80.resolve(makeEval(Date.UTC(2026, 0, 9), 0.88, 0.08));
+    await flushPromises();
+    expect((wrapper.vm as any).splitTimeMs).toBe(Date.UTC(2026, 0, 4));
+    expect(wrapper.text()).not.toContain("0.88");
+    expect(wrapper.text()).toContain("点击“重算切分”或上方比例按钮计算样本内外对比");
+
+    wrapper.unmount();
+  });
+
+  it("手动切分点在卡片重建后不回退 70%，且 OOS 遮盖期间前移切分点自动回夹周期表页码", async () => {
+    const sampleBars = Array.from({ length: 200 }, (_, idx) => ({
+      bar_end_time: String(Date.UTC(2026, 0, 1) + (idx + 1) * 3_600_000),
+      status: "ok",
+      targets: [],
+      positions_json: "{}",
+      summary_json: "{}",
+      params_json: "{}",
+      bar_return: 0.001,
+      equity: 1 + idx * 0.001,
+      turnover: 0.1,
+      fee: 0,
+      spot_value: 1,
+      swap_value: 0,
+      swap_gross_value: 0,
+      holdings: 1,
+      frozen: 0,
+      skip_reason: "",
+      unfilled: 0,
+      liquidated: 0
+    }));
+    const r = replay("r_keep", "succeeded", JSON.stringify({ bars: 200, ok_bars: 200, total_return: 0.2 }));
+    const r2 = replay("r_cmp", "succeeded", JSON.stringify({ bars: 200, ok_bars: 200, total_return: 0.1 }));
+    api.listReplays.mockResolvedValue({ items: [r, r2], page: { total: 2 } });
+    api.getReplay.mockResolvedValue(r);
+    api.listReplayBars.mockImplementation(async (_id: string, query?: { page?: number; size?: number }) => {
+      const size = query?.size ?? 50;
+      const num = query?.page ?? 1;
+      const start = (num - 1) * size;
+      return { items: sampleBars.slice(start, start + size), page: { total: sampleBars.length } };
+    });
+    api.evaluateReplaySplit.mockResolvedValue({
+      split_time: String(Date.UTC(2026, 0, 1) + 160 * 3_600_000),
+      in_sample: {
+        bars: 160,
+        ok_bars: 160,
+        first_bar_end: sampleBars[0].bar_end_time,
+        last_bar_end: sampleBars[159].bar_end_time,
+        total_return: 0.15,
+        annualized_return: null,
+        max_drawdown: 0.01,
+        sharpe_ratio: 1.2,
+        daily_sharpe_ratio: 1.1,
+        average_turnover: 0.1
+      },
+      out_of_sample: {
+        bars: 40,
+        ok_bars: 40,
+        first_bar_end: sampleBars[160].bar_end_time,
+        last_bar_end: sampleBars[199].bar_end_time,
+        total_return: 0.04,
+        annualized_return: null,
+        max_drawdown: 0.01,
+        sharpe_ratio: 1.0,
+        daily_sharpe_ratio: 1.0,
+        average_turnover: 0.1
+      },
+      sharpe_consistency: 0.83,
+      daily_sharpe_consistency: 0.9,
+      note: ""
+    });
+
+    const all: Record<string, unknown> = { ...stubs };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    // 选择 80 / 20（idx = floor(199 * 0.8) = 159 -> 160 根）并开启 OOS 遮盖
+    await wrapper
+      .findAll("button")
+      .find(b => b.text().trim() === "80 / 20")!
+      .trigger("click");
+    await flushPromises();
+    const split80 = Number(sampleBars[159].bar_end_time);
+    expect((wrapper.vm as any).splitTimeMs).toBe(split80);
+
+    await wrapper.find("button.switch-stub").trigger("click");
+    await nextTick();
+    expect((wrapper.vm as any).chartBars).toHaveLength(160);
+
+    // 场景 A：打开对比再关闭（ReplaySplitCard 卸载并重建），手动 80/20 切分点与遮盖范围必须保持不变
+    (wrapper.vm as any).compareList = [r, r2];
+    (wrapper.vm as any).compareVisible = true;
+    await nextTick();
+    (wrapper.vm as any).compareVisible = false;
+    await nextTick();
+    expect((wrapper.vm as any).splitTimeMs).toBe(split80);
+    expect((wrapper.vm as any).chartBars).toHaveLength(160);
+
+    // 场景 B：再次点击左侧当前已选中的同一回放（触发 detailLoading 卸载并重建卡片），手动切分点不得回退 70%
+    const activeRow = wrapper.find("button.replay-row[aria-current='true']");
+    expect(activeRow.exists()).toBe(true);
+    await activeRow.trigger("click");
+    await flushPromises();
+    expect((wrapper.vm as any).splitTimeMs).toBe(split80);
+    expect((wrapper.vm as any).chartBars).toHaveLength(160);
+
+    // 场景 C0：遮盖中停在第 3 页时重读同一回放（retryDetail 走 keepTablePage 且短暂清空 series），页码必须保持第 3 页不掉回第 1 页
+    await (wrapper.vm as any).changeTablePage(3);
+    await flushPromises();
+    expect((wrapper.vm as any).tablePage).toBe(3);
+    await (wrapper.vm as any).retryDetail();
+    await flushPromises();
+    expect((wrapper.vm as any).tablePage).toBe(3);
+
+    // 场景 C：遮盖保持开启状态下翻到第 4 页，再前移切分点到 50 / 50（100 根 = 2 页），页码必须自动回夹到第 2 页而非空表
+    await (wrapper.vm as any).changeTablePage(4);
+    await flushPromises();
+    expect((wrapper.vm as any).tablePage).toBe(4);
+    await wrapper
+      .findAll("button")
+      .find(b => b.text().trim() === "50 / 50")!
+      .trigger("click");
+    await flushPromises();
+    expect((wrapper.vm as any).chartBars).toHaveLength(100);
+    expect((wrapper.vm as any).tablePage).toBe(2);
+    expect((wrapper.vm as any).visibleTableRows).toHaveLength(50);
+
+    wrapper.unmount();
+  });
+
+  it("OOS 遮盖与标的 K 线弹窗及已取消部分指标联动：在途请求开遮盖作废、遮盖下透传 cutoffMs、后移不误关而前移重置", async () => {
+    const startMs = Date.UTC(2026, 8, 1, 0, 0, 0);
+    const hour = 3_600_000;
+    const cancelledReplay = replay("r_kline_mask", "cancelled", JSON.stringify({ bars: 10, ok_bars: 10, total_return: 0.12 }), {
+      start_time: String(startMs),
+      end_time: String(startMs + 10 * hour),
+      tasks: { spot: { factor_task_id: "ft_spot", dataset_id: "ds_f_spot" } }
+    });
+    const sampleBars = Array.from({ length: 10 }, (_, idx) => ({
+      bar_end_time: String(startMs + (idx + 1) * hour),
+      status: "ok",
+      targets: [{ instrument_id: "BTC-USDT", target_weight: "1", market: "spot", hold: false }],
+      positions_json: JSON.stringify({ cash: 0, positions: {} }),
+      summary_json: "{}",
+      params_json: "{}",
+      bar_return: 0.01,
+      equity: 1 + idx * 0.01,
+      turnover: 0.1,
+      fee: 0,
+      spot_value: 1,
+      swap_value: 0,
+      swap_gross_value: 0,
+      holdings: 1,
+      frozen: 0,
+      skip_reason: "",
+      unfilled: 0,
+      liquidated: 0
+    }));
+    const makeOhlcv = (count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        key: {
+          space_id: "crypto",
+          dataset_id: "ds_kline_spot",
+          time_series: {
+            subject_id: "BTC-USDT",
+            frequency: "1h",
+            data_time: new Date(startMs + idx * hour).toISOString(),
+            series_tag: "venue:binance"
+          }
+        },
+        fields: [
+          { field_id: "open", value: { double_value: 100 } },
+          { field_id: "high", value: { double_value: 102 } },
+          { field_id: "low", value: { double_value: 99 } },
+          { field_id: "close", value: { double_value: 101 } },
+          { field_id: "volume", value: { double_value: 10 } }
+        ]
+      }));
+
+    api.listReplays.mockResolvedValue({ items: [cancelledReplay], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(cancelledReplay);
+    api.listReplayBars.mockResolvedValue({ items: sampleBars, page: { total: 10 } });
+    api.getFactorTask.mockResolvedValue({
+      task_id: "ft_spot",
+      space_id: "crypto",
+      source_dataset_id: "ds_kline_spot",
+      frequency: "1h",
+      name: "ft_spot",
+      result_dataset_id: "ds_f_spot",
+      status: "enabled"
+    });
+    api.listReplayInstrumentEvents.mockResolvedValue([]);
+
+    let resolveInflight!: (val: any) => void;
+    const inflightPromise = new Promise<any>(res => {
+      resolveInflight = res;
+    });
+    api.queryTimeSeriesRows.mockReset();
+    api.queryTimeSeriesRows
+      .mockReturnValueOnce(inflightPromise)
+      .mockResolvedValueOnce({ rows: makeOhlcv(7), page_result: { has_more: false } });
+
+    const { defineComponent, h, provide, inject } = await import("vue");
+    const RowsKey = Symbol("rows_mask");
+    const cellTable = defineComponent({
+      props: ["data"],
+      setup(props, { slots }) {
+        provide(RowsKey, () => props.data || []);
+        return () => h("div", { class: "table" }, [slots.columns?.()]);
+      }
+    });
+    const cellColumn = defineComponent({
+      props: ["title"],
+      setup(_props, { slots }) {
+        const getRows = inject<() => any[]>(RowsKey, () => []);
+        return () =>
+          h(
+            "div",
+            getRows().map(row => slots.cell?.({ record: row }))
+          );
+      }
+    });
+    const all: Record<string, unknown> = { ...stubs, "a-table": cellTable, "a-table-column": cellColumn };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    // 未遮盖时：已取消回放展示部分指标总根数提示
+    expect(wrapper.text()).toContain("以下是截至中断时的部分指标（共 10 根）");
+
+    // 1) 未遮盖时点击标的，K 线请求仍在途期间开启 OOS 遮盖：在途请求必须立即作废，响应到达后不得弹出全样本 K 线
+    const btcLink = wrapper.findAll("button.instrument-link")[0];
+    expect(btcLink).toBeDefined();
+    await btcLink.trigger("click");
+    await nextTick();
+    await wrapper.find("button.switch-stub").trigger("click");
+    await nextTick();
+    resolveInflight({ rows: makeOhlcv(10), page_result: { has_more: false } });
+    await flushPromises();
+    expect(wrapper.find(".kline-modal-stub").attributes("data-visible")).toBe("false");
+    // 开启遮盖后隐藏已取消回放的全样本总根数提示
+    expect(wrapper.text()).not.toContain("以下是截至中断时的部分指标");
+
+    // 2) 遮盖中再次点击样本内标的：页面层必须把 splitTimeMs（默认 70% -> idx=6 -> startMs+7h）透传为 cutoffMs
+    const maskedSplit = startMs + 7 * hour;
+    expect((wrapper.vm as any).splitTimeMs).toBe(maskedSplit);
+    const maskedLink = wrapper.findAll("button.instrument-link")[0];
+    await maskedLink.trigger("click");
+    await flushPromises();
+    expect(api.queryTimeSeriesRows).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        time_range: {
+          start_time: new Date(startMs).toISOString(),
+          end_time: new Date(maskedSplit).toISOString()
+        }
+      })
+    );
+    expect(wrapper.find(".kline-modal-stub").attributes("data-visible")).toBe("true");
+
+    // 3) 切分点后移（不放大泄露，如运行中轮询推进默认 70%）不误关弹窗；切分点前移立即重置关闭弹窗
+    (wrapper.vm as any).splitTimeMs = startMs + 8 * hour;
+    await nextTick();
+    expect(wrapper.find(".kline-modal-stub").attributes("data-visible")).toBe("true");
+
+    (wrapper.vm as any).splitTimeMs = startMs + 5 * hour;
+    await nextTick();
+    expect(wrapper.find(".kline-modal-stub").attributes("data-visible")).toBe("false");
 
     wrapper.unmount();
   });
