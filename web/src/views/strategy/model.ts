@@ -163,7 +163,9 @@ const itemReasons: Record<string, string> = {
   exit_condition: "触发 hold.exit 出场",
   exit_max_bars: "持满 max_bars 出场",
   exit_filter: "不再满足 filter，出场",
-  exit_missing: "缺数出场"
+  exit_missing: "缺数出场",
+  weight_non_positive: "权重列不大于 0，未分配权重",
+  weight_truncated_zero: "权重过小截断为 0"
 };
 
 function reasonText(reason: string): string {

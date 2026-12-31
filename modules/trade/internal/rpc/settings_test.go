@@ -44,6 +44,7 @@ func TestUpdateOrderSettingsStoresAndReturnsEffectiveValues(t *testing.T) {
 		Settings: &tradepb.OrderSettings{
 			RebalanceThresholdMode: "EQUITY_RATIO", RebalanceThresholdRatio: "0.02",
 			RestingRatio: "0.3", RestingTtlSeconds: 600,
+			RestingAllowOpen: true, RestingAllowClose: true,
 		},
 	})
 	require.NoError(t, err)
@@ -51,18 +52,24 @@ func TestUpdateOrderSettingsStoresAndReturnsEffectiveValues(t *testing.T) {
 	settings := response.GetLogicalAccount().GetOrderSettings()
 	require.Equal(t, "EQUITY_RATIO", settings.GetRebalanceThresholdMode())
 	require.Equal(t, "0.3", settings.GetRestingRatio())
+	require.True(t, settings.GetRestingAllowOpen())
+	require.True(t, settings.GetRestingAllowClose())
 	require.Equal(t, "100000", settings.GetMaxChildNotional(), "没写的项显示默认值")
 	got, err := handler.GetLogicalAccount(ctx, &tradepb.GetLogicalAccountReq{LogicalAccountId: "logical-1"})
 	require.NoError(t, err)
 	require.Equal(t, "EQUITY_RATIO", got.GetLogicalAccount().GetOrderSettings().GetRebalanceThresholdMode())
+	require.True(t, got.GetLogicalAccount().GetOrderSettings().GetRestingAllowOpen())
+	require.True(t, got.GetLogicalAccount().GetOrderSettings().GetRestingAllowClose())
 }
 
 func TestUpdateOrderSettingsRejectsInvalidValues(t *testing.T) {
 	handler, ctx := newSettingsHandler(t)
 	for name, settings := range map[string]*tradepb.OrderSettings{
-		"挂单比例大于 1": {RestingRatio: "1.5"},
-		"未知阈值模式":   {RebalanceThresholdMode: "SOMETIMES"},
-		"空设置里的坏数字": {MinNotionalSpot: "abc"},
+		"挂单比例大于 1":      {RestingRatio: "1.5"},
+		"未知阈值模式":        {RebalanceThresholdMode: "SOMETIMES"},
+		"空设置里的坏数字":      {MinNotionalSpot: "abc"},
+		"开建仓挂单但挂单寿命为 0": {RestingRatio: "0.5", RestingTtlSeconds: 0, RestingAllowOpen: true},
+		"开清仓挂单但挂单比例为 0": {RestingRatio: "0", RestingTtlSeconds: 60, RestingAllowClose: true},
 	} {
 		response, err := handler.UpdateLogicalAccountOrderSettings(ctx, &tradepb.UpdateLogicalAccountOrderSettingsReq{
 			LogicalAccountId: "logical-1", Settings: settings,

@@ -1201,3 +1201,12 @@ func TestRPCUnifiedErrorCodeMapping(t *testing.T) {
 	_, timelineErr := service.seriesTagFromTimeline(ctx, "crypto", "ds1", "1m")
 	require.Error(t, timelineErr, "seriesTagFromTimeline 读库失败不得返回 (\"\", nil)")
 }
+
+// 仅选 funding_count 的 K 线直采任务同样不允许使用 scf 采集方式。
+func TestCheckFundingIngestRejectsSCFForFundingCount(t *testing.T) {
+	require.ErrorContains(t, checkFundingIngest(domain.IngestSCF, []string{"close", domain.FieldFundingCount}), domain.FieldFundingCount)
+	require.ErrorContains(t, checkFundingIngest(domain.IngestSCF, []string{"close", domain.FieldFundingRate}), domain.FieldFundingRate)
+	require.NoError(t, checkFundingIngest(domain.IngestStreaming, []string{"close", domain.FieldFundingCount}))
+	require.NoError(t, checkFundingIngest(domain.IngestLocal, []string{"close", domain.FieldFundingCount}))
+	require.NoError(t, checkFundingIngest(domain.IngestSCF, []string{"close"}))
+}

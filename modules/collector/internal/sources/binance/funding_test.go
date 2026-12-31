@@ -91,9 +91,12 @@ func TestFundingRatesOnlySwapSupportsIt(t *testing.T) {
 	require.Nil(t, spot.FundingCache())
 	swap := NewMarketDataAdapter(AdapterConfig{InstrumentType: marketdata.InstrumentSwap})
 	require.True(t, swap.SupportsFundingRates())
-	require.Len(t, swap.FieldSpecs(), 1)
+	require.Len(t, swap.FieldSpecs(), 2)
 	require.Equal(t, "funding_rate", swap.FieldSpecs()[0].ID)
 	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, swap.FieldSpecs()[0].Frequencies)
+	require.Equal(t, "funding_count", swap.FieldSpecs()[1].ID)
+	require.Equal(t, marketdata.FieldTypeInt, swap.FieldSpecs()[1].Type)
+	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, swap.FieldSpecs()[1].Frequencies)
 	require.NotNil(t, swap.FundingCache())
 	require.Equal(t, "binance-swap", swap.FundingCache().Market())
 }

@@ -26,6 +26,8 @@ func TestDefaultsMatchThePlan(t *testing.T) {
 		require.Equal(t, 4, settings.MaxAttempts)
 		require.True(t, settings.RestingRatio.IsZero())
 		require.Zero(t, settings.RestingTTL)
+		require.False(t, settings.RestingAllowOpen)
+		require.False(t, settings.RestingAllowClose)
 	}
 }
 
@@ -46,6 +48,15 @@ func TestParseRejectsInvalidValues(t *testing.T) {
 		`{"order_mode":"LIMIT"}`, `{"slippage_step":"0"}`, `{"slippage_step":"0.5"}`,
 		`{"slippage_step":"0.02","slippage_max":"0.01"}`, `{"max_attempts":-1}`, `{"max_attempts":11}`,
 		`{"resting_ttl_seconds":-5}`,
+		`{"resting_allow_open":true,"resting_ttl_seconds":60}`,
+		`{"resting_allow_open":true,"resting_ratio":"0","resting_ttl_seconds":60}`,
+		`{"resting_allow_open":true,"resting_ratio":"0.5","resting_ttl_seconds":0}`,
+		`{"resting_allow_open":true,"resting_ratio":"0.5","resting_ttl_seconds":4}`,
+		`{"resting_allow_open":true,"resting_ratio":"0.5","resting_ttl_seconds":3601}`,
+		`{"resting_allow_close":true,"resting_ratio":"0","resting_ttl_seconds":60}`,
+		`{"resting_allow_close":true,"resting_ratio":"0.5","resting_ttl_seconds":0}`,
+		`{"resting_allow_close":true,"resting_ratio":"0.5","resting_ttl_seconds":4}`,
+		`{"resting_allow_close":true,"resting_ratio":"0.5","resting_ttl_seconds":3601}`,
 		`{"randomize_split":"yes"}`, `{"max_attempts":"4"}`,
 	} {
 		_, err := Parse(raw)
@@ -98,4 +109,30 @@ func TestStockUsesSpotItems(t *testing.T) {
 		require.Equal(t, "100", settings.MinNotional(market).String(), market)
 	}
 	require.Equal(t, "1", settings.MinNotional("swap").String())
+}
+
+// 允许建仓/清仓挂单开关：合法范围 [5, 3600] 秒且挂单比例 > 0 时通过，规范 JSON 与 Settings.Document() 往返无丢失。
+func TestRestingAllowOpenCloseValidationAndRoundTrip(t *testing.T) {
+	for _, raw := range []string{
+		`{"resting_ratio":"0.5","resting_ttl_seconds":5,"resting_allow_open":true}`,
+		`{"resting_ratio":"1","resting_ttl_seconds":3600,"resting_allow_close":true}`,
+		`{"resting_ratio":"0.8","resting_ttl_seconds":300,"resting_allow_open":true,"resting_allow_close":true}`,
+	} {
+		var doc Document
+		require.NoError(t, shared.DecodeStrictObject(raw, &doc), raw)
+		canonical, err := doc.Canonical()
+		require.NoError(t, err, raw)
+		require.JSONEq(t, raw, canonical)
+		parsed, err := Parse(canonical)
+		require.NoError(t, err, raw)
+		require.Equal(t, doc.RestingAllowOpen, parsed.RestingAllowOpen)
+		require.Equal(t, doc.RestingAllowClose, parsed.RestingAllowClose)
+		docOut := parsed.Document()
+		require.Equal(t, doc.RestingAllowOpen, docOut.RestingAllowOpen)
+		require.Equal(t, doc.RestingAllowClose, docOut.RestingAllowClose)
+		again, err := docOut.Validate()
+		require.NoError(t, err, raw)
+		require.Equal(t, parsed.RestingAllowOpen, again.RestingAllowOpen)
+		require.Equal(t, parsed.RestingAllowClose, again.RestingAllowClose)
+	}
 }

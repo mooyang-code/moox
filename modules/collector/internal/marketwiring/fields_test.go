@@ -15,10 +15,20 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "binance", offer.ProviderID)
 	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, offer.Spec.Frequencies)
+	countOffer, ok := offers.Find("crypto", "swap", "binance", "funding_count")
+	require.True(t, ok)
+	require.Equal(t, "binance", countOffer.ProviderID)
+	require.Equal(t, marketdata.FieldTypeInt, countOffer.Spec.Type)
+	require.Equal(t, "zero", countOffer.Spec.Fill)
+	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, countOffer.Spec.Frequencies)
 	_, ok = offers.Find("crypto", "swap", "okx", "funding_rate")
 	require.False(t, ok, "币安的资金费率只给币安的任务")
+	_, ok = offers.Find("crypto", "swap", "okx", "funding_count")
+	require.False(t, ok, "币安的资金费结算次数只给币安的任务")
 	_, ok = offers.Find("crypto", "spot", "binance", "funding_rate")
 	require.False(t, ok, "现货实例不提供资金费率")
+	_, ok = offers.Find("crypto", "spot", "binance", "funding_count")
+	require.False(t, ok, "现货实例不提供资金费结算次数")
 	_, ok = offers.Find("stockcn", "equity", "eastmoney-equity", "funding_rate")
 	require.False(t, ok)
 
@@ -36,11 +46,14 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Same(t, swap, source.(interface {
 		FundingCache() *marketfetch.FundingCache
 	}).FundingCache(), "拉取管线的资金费率来源用的是同一份缓存")
-	require.Equal(t, []string{"funding_rate"}, swapPipeline.ExtraFieldIDs)
+	countSource, ok := marketdata.FindFieldSource(swapPipeline.Fields, "funding_count")
+	require.True(t, ok)
+	require.Same(t, source, countSource, "funding_count 与 funding_rate 共用同一份缓存来源")
+	require.Equal(t, []string{"funding_rate", "funding_count"}, swapPipeline.ExtraFieldIDs)
 	spotPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSpot, "1m", "binance", nil, false)
 	require.NoError(t, err)
 	require.Empty(t, spotPipeline.Fields)
-	require.Equal(t, []string{"funding_rate"}, spotPipeline.ExtraFieldIDs, "现货管线没有来源，选了资金费率按配置错误处理")
+	require.Equal(t, []string{"funding_rate", "funding_count"}, spotPipeline.ExtraFieldIDs, "现货管线没有来源，选了资金费字段按配置错误处理")
 }
 
 // A 股股票的附加字段来自九个只提供字段的来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币、个股资金流、公司公告），除 adj_factor 同时适用于 1d 与 1h 外其余只适用于日线；它们的运行参数能从数据源配置文件加载。

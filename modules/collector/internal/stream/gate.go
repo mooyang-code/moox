@@ -55,7 +55,7 @@ type GateConfig struct {
 	Report        func(PeriodStat)
 	Metrics       *Metrics
 	// Funding 是行情源的资金费率缓存（进程内唯一）；为空表示行情源没有这项能力。
-	// 数据集选了 funding_rate 时，提交前只读缓存，不调 REST。
+	// 数据集选了 funding_rate 或 funding_count 时，提交前只读缓存，不调 REST。
 	Funding *marketfetch.FundingCache
 }
 
@@ -92,13 +92,19 @@ type periodSlot struct {
 	err         string
 	reported    bool
 
-	// 资金费率：wantsFunding 表示数据集选了 funding_rate；fundingWait 表示已向缓存登记等待；
-	// commitWanted 表示有一次提交因缓存没就绪而挂起；fundingGaveUp 表示到 D 仍没就绪，这一期不再提交。
-	wantsFunding  bool
-	fundingWait   bool
-	fundingCancel func()
-	commitWanted  bool
-	fundingGaveUp bool
+	// 资金费附加字段：wantsFundingRate / wantsFundingCount 分别表示数据集是否选中 funding_rate / funding_count；
+	// fundingWait 表示已向缓存登记等待；commitWanted 表示有一次提交因缓存没就绪而挂起；
+	// fundingGaveUp 表示到 D 仍没就绪，这一期不再提交。
+	wantsFundingRate  bool
+	wantsFundingCount bool
+	fundingWait       bool
+	fundingCancel     func()
+	commitWanted      bool
+	fundingGaveUp     bool
+}
+
+func (s *periodSlot) wantsFunding() bool {
+	return s.wantsFundingRate || s.wantsFundingCount
 }
 
 // Gate 按周期收集一个（数据集, 频率）的定稿 K 线：去重，到齐即提交，到最晚提交时刻 D 提交已到的，提交后截止前到的增量再提交。
@@ -219,7 +225,8 @@ func (g *Gate) ensureSlot(period time.Time) *periodSlot {
 			slot.index[strings.ToUpper(symbol)] = position
 		}
 	}
-	slot.wantsFunding = domain.HasOutputField(dataset.OutputFields, domain.FieldFundingRate)
+	slot.wantsFundingRate = domain.HasOutputField(dataset.OutputFields, domain.FieldFundingRate)
+	slot.wantsFundingCount = domain.HasOutputField(dataset.OutputFields, domain.FieldFundingCount)
 	slot.deadline = slot.close.Add(time.Duration(dataset.LatenessS) * time.Second)
 	slot.due = slot.deadline.Add(-g.cfg.CommitReserve)
 	if slot.due.Before(slot.close) {
@@ -303,9 +310,18 @@ func (g *Gate) commit(slot *periodSlot) {
 	for position := range slot.got {
 		if slot.got[position] && !slot.sent[position] {
 			bar := slot.bars[position]
-			if slot.wantsFunding {
-				value, _ := g.cfg.Funding.Sum(providerSymbol(g.cfg.Market, bar.SubjectID), slot.period, slot.close)
-				bar.Extra = map[string]marketdata.FieldValue{domain.FieldFundingRate: marketdata.DoubleField(value)}
+			if slot.wantsFunding() {
+				symbol := providerSymbol(g.cfg.Market, bar.SubjectID)
+				extra := make(map[string]marketdata.FieldValue, 2)
+				if slot.wantsFundingRate {
+					value, _ := g.cfg.Funding.Sum(symbol, slot.period, slot.close)
+					extra[domain.FieldFundingRate] = marketdata.DoubleField(value)
+				}
+				if slot.wantsFundingCount {
+					count, _ := g.cfg.Funding.Count(symbol, slot.period, slot.close)
+					extra[domain.FieldFundingCount] = marketdata.IntField(count)
+				}
+				bar.Extra = extra
 			}
 			bars = append(bars, bar)
 			positions = append(positions, position)
@@ -331,7 +347,7 @@ func (g *Gate) commit(slot *periodSlot) {
 // fundingReady 判断这一期能否提交：不需要资金费，或缓存里本根覆盖的小时槽都已就绪。
 // 没就绪时这次提交先挂起，缓存就绪后经 post 回到 Gate 的协程再提交（Gate 不阻塞）；到 D 仍没有就放弃这一期，交给缺口补采。
 func (g *Gate) fundingReady(slot *periodSlot) bool {
-	if !slot.wantsFunding {
+	if !slot.wantsFunding() {
 		return true
 	}
 	if slot.fundingGaveUp {

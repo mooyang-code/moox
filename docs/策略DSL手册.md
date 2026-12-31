@@ -273,11 +273,21 @@ select: {top: 10, buffer: 2}
 
 ```yaml
 weight: {total: 0.8, method: equal, cap: 0.1}
+# 或按数值列比例配权（如逆波动率）：
+weight: {total: 0.8, method: column, column: inv_vol_30d, cap: 0.1}
 ```
 
 - `total`：这条规则的预算（占权益的比例）。各规则的 `total` 之和不能超过 `portfolio.leverage`。只写预算时可以简写成 `weight: 0.8`。
-- `method: equal`（默认）平分；`method: rank` 按名次线性配权（最优 N 份、最差 1 份）。
-- `cap`：规则内单标的上限。超过 `cap` 的权重被裁到 `cap`，**多出来的部分在规则内按原权重比例分给还没封顶的标的**，迭代到没有新的超限，仍分不出去的留现金。
+- `method`：
+  - `equal`（默认）平分；
+  - `rank` 按名次线性配权（最优 N 份、最差 1 份）；
+  - `column` 按 `weight.column` 指定的数值列正值比例配权（`w_i = total × v_i / Σ v_j`），支持主帧列、附加来源列（`来源名.列名`）以及配对规则的 `let` / `long.*` / `short.*` / `ratio`。仅 `method: column` 时允许且必须写 `column`；该列自动计入规则必需列（包括 `hold + calendar` 的非建仓根，与 `select.group.by` 同口径：缺数触发 `exit_missing`）。
+- `method: column` 的边界语义：
+  - 列值 `<= 0` 或非有限的标的被剔除出分母，明细记 `dropped(weight_non_positive)`；普通 `rank` 与 `holding` 规则中，已选中的非正值标的仍占选中名额、不顺延补位（仅 `hold` 规则补位时跳过列值 `<= 0` 的候选并顺延下一名）；全部选中标的均 `<= 0` 时预算留作现金并写入摘要说明，不触发 `config_error`；
+  - 极小比例经 4 位输出精度截断为 0 时，明细记 `dropped(weight_truncated_zero)`，但保留多规则叠加前的微小内部权重；
+  - `hold` 规则补位时，候选的权重列 `<= 0` 直接跳过（不占持有数与分组名额）；冻结持仓先取本根有限值、缺失时沿用状态里最近一次已知有限值（含 `<= 0`，防旧正值泄漏），两处均无时用本期非冻结正值的精确均值占位并记入摘要；`hold + calendar` 建仓根即使全部非正也显式固化 `"0"` 份额，非建仓根不重算；
+  - 先按列配权（含 `cap`），再执行 `filter_after`，剔除份额留现金不重分。
+- `cap`：规则内单标的上限。超过 `cap` 的权重被裁到 `cap`，**多出来的部分在规则内按原权重比例分给还没封顶的标的**，迭代到没有新的超限，仍分不出去的留现金（`method: column` 剔除非正值后有效正值数不足时同样写入摘要说明）。
 - 保存时要求 `cap × 选中数量 ≥ total`（预算分得完）。
 
 规则内的 `cap` 和组合级的 `max_weight`、`limits` 是三层不同的封顶，区别见第 8 节。

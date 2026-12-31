@@ -199,6 +199,10 @@ message OrderSettings {
   string resting_ratio = 14;
   // 0 表示挂单保留到下一份目标到达为止
   int32 resting_ttl_seconds = 15;
+  // 允许普通建仓（0 → 非 0）按挂单比例先挂单；开启时要求挂单比例大于 0 且寿命在 5～3600 秒之间
+  bool resting_allow_open = 16;
+  // 允许普通清仓（目标为 0 或标的不在目标里）按挂单比例先挂单；开启时同样要求比例大于 0 且寿命在 5～3600 秒，且会延迟策略止损出场
+  bool resting_allow_close = 17;
 }
 
 // 组合账户的资金设置，数值用字符串；写入时的校验见 domain/fundsettings。

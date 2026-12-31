@@ -159,7 +159,7 @@ func TestTradeUnblockTransferAndSettingsFlags(t *testing.T) {
 
 	// trade logical order-settings 的下单参数。
 	_, _, err = runSpecCommand(t, specByPath(t, "trade", "logical", "order-settings"), "--space-id", "crypto", "--logical-account-id", "la-1",
-		"--randomize-split", "--max-attempts", "6", "--resting-ratio", "0.3", "--resting-ttl-seconds", "120", "--yes")
+		"--randomize-split", "--max-attempts", "6", "--resting-ratio", "0.3", "--resting-ttl-seconds", "120", "--resting-allow-open", "--resting-allow-close", "--yes")
 	require.NoError(t, err)
 	var orderReq struct {
 		Settings map[string]any `json:"settings"`
@@ -170,6 +170,8 @@ func TestTradeUnblockTransferAndSettingsFlags(t *testing.T) {
 	assert.Equal(t, float64(6), orderReq.Settings["max_attempts"])
 	assert.Equal(t, "0.3", orderReq.Settings["resting_ratio"])
 	assert.Equal(t, float64(120), orderReq.Settings["resting_ttl_seconds"])
+	assert.Equal(t, true, orderReq.Settings["resting_allow_open"])
+	assert.Equal(t, true, orderReq.Settings["resting_allow_close"])
 
 	// trade fills 支持 --logical-account-id。
 	_, _, err = runSpecCommand(t, specByPath(t, "trade", "fills"), "--space-id", "crypto", "--logical-account-id", "la-1")

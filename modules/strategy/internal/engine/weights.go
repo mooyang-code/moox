@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"math/big"
 	"sort"
 
@@ -86,6 +87,113 @@ func applyCapRat(ordered []string, weights map[string]quant.Decimal, cap *big.Ra
 		weights[id] = quant.FromRat(current[id])
 	}
 	return weights
+}
+
+// columnValues 从本根行里读取 ordered 各标的的指定数值列（只收录有限值，含 <= 0，缺值或 NaN/Inf 不入 map）。
+func columnValues(ordered []string, column string, rows map[string]Row) map[string]float64 {
+	values := make(map[string]float64, len(ordered))
+	for _, id := range ordered {
+		if value, ok := rows[id].Values[column]; ok && !math.IsNaN(value) && !math.IsInf(value, 0) {
+			values[id] = value
+		}
+	}
+	return values
+}
+
+// allocateColumn 按指定列的正值比例分配规则预算；支持 cap 封顶重分配与精确有理数覆盖（ratOverrides，用于 hold 冻结标的均值占位）。
+// 返回权重 map（仅含正值标的）、非正或无效值的标的列表（保持 ordered 顺序）与正值标的数。
+func allocateColumn(ordered []string, weight dsl.Weight, values map[string]float64, ratOverrides map[string]*big.Rat) (map[string]quant.Decimal, []string, int) {
+	var capRat *big.Rat
+	if weight.HasCap {
+		capRat = weight.Cap.Rat()
+	}
+	return allocateColumnRat(ordered, weight.Total.Rat(), capRat, values, ratOverrides)
+}
+
+// allocateColumnRat 用“剩余预算 × 原始值 ÷ 剩余原始值之和”逐轮封顶：
+// 每轮直接基于原始有理数 raw[id] 判断与重算，分母位数永不随迭代次数膨胀，且与精确迭代重分配数学等价，
+// 严格满足每项 ≤ capRat 且总和 ≤ totalRat（分不完的留现金）。
+func allocateColumnRat(ordered []string, totalRat, capRat *big.Rat, values map[string]float64, ratOverrides map[string]*big.Rat) (weights map[string]quant.Decimal, nonPositive []string, positiveCount int) {
+	weights = make(map[string]quant.Decimal, len(ordered))
+	if len(ordered) == 0 {
+		return weights, nil, 0
+	}
+	raw := make(map[string]*big.Rat, len(ordered))
+	uncapped := make([]string, 0, len(ordered))
+	for _, id := range ordered {
+		if override := ratOverrides[id]; override != nil && override.Sign() > 0 {
+			raw[id] = new(big.Rat).Set(override)
+			uncapped = append(uncapped, id)
+			continue
+		}
+		v, ok := values[id]
+		if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			nonPositive = append(nonPositive, id)
+			continue
+		}
+		r := new(big.Rat).SetFloat64(v)
+		if r == nil || r.Sign() <= 0 {
+			nonPositive = append(nonPositive, id)
+			continue
+		}
+		raw[id] = r
+		uncapped = append(uncapped, id)
+	}
+	positiveCount = len(uncapped)
+	if positiveCount == 0 {
+		return weights, nonPositive, 0
+	}
+	final := make(map[string]*big.Rat, positiveCount)
+	if capRat == nil {
+		sum := new(big.Rat)
+		for _, id := range uncapped {
+			sum.Add(sum, raw[id])
+		}
+		for _, id := range uncapped {
+			w := new(big.Rat).Mul(totalRat, raw[id])
+			w.Quo(w, sum)
+			final[id] = w
+		}
+	} else {
+		remBudget := new(big.Rat).Set(totalRat)
+		for len(uncapped) > 0 && remBudget.Sign() > 0 {
+			remSum := new(big.Rat)
+			for _, id := range uncapped {
+				remSum.Add(remSum, raw[id])
+			}
+			if remSum.Sign() <= 0 {
+				break
+			}
+			next := make([]string, 0, len(uncapped))
+			capCount := int64(0)
+			for _, id := range uncapped {
+				lhs := new(big.Rat).Mul(remBudget, raw[id])
+				rhs := new(big.Rat).Mul(capRat, remSum)
+				if lhs.Cmp(rhs) > 0 {
+					final[id] = new(big.Rat).Set(capRat)
+					capCount++
+				} else {
+					next = append(next, id)
+				}
+			}
+			if capCount == 0 {
+				for _, id := range uncapped {
+					w := new(big.Rat).Mul(remBudget, raw[id])
+					w.Quo(w, remSum)
+					final[id] = w
+				}
+				break
+			}
+			remBudget.Sub(remBudget, new(big.Rat).Mul(capRat, new(big.Rat).SetInt64(capCount)))
+			uncapped = next
+		}
+	}
+	for _, id := range ordered {
+		if w, ok := final[id]; ok {
+			weights[id] = quant.FromRat(w)
+		}
+	}
+	return weights, nonPositive, positiveCount
 }
 
 // orderByRank 把标的按分数排序：top 取降序、bottom 取升序，同分按 instrument_id 升序。

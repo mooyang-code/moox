@@ -202,3 +202,60 @@ func TestGateFundingWithoutCapabilityGivesUp(t *testing.T) {
 	require.Equal(t, 2, stat.Missing)
 	require.Contains(t, stat.Err, "不具备")
 }
+
+// 仅选 funding_count 或同时选 funding_rate + funding_count 时，Gate 分别精确写入对应字段；
+// FundingFixProto 透传 OldCount/NewCount。
+func TestGateFundingCountOnlyAndCombinedFields(t *testing.T) {
+	period := hourClose.Add(-time.Hour)
+	for _, tc := range []struct {
+		name      string
+		fields    []string
+		wantRate  bool
+		wantCount bool
+	}{
+		{"only_count", []string{"close", domain.FieldFundingCount}, false, true},
+		{"both", []string{"close", domain.FieldFundingRate, domain.FieldFundingCount}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := &gateFundingSource{rates: []marketdata.FundingRate{
+				{ProviderSymbol: "BTCUSDT", FundingTime: period.Add(time.Millisecond), Rate: 0.0},
+			}}
+			plan, dataset := testStreamPlan("1h", 15, copyOf(period.Add(-time.Hour), "BTC-USDT", "ETH-USDT"))
+			dataset.OutputFields = tc.fields
+			clock := NewFakeClock(hourClose.Add(-10 * time.Second))
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			queue := NewCommitQueue(clock)
+			go queue.Run(ctx)
+			cache := marketfetch.NewFundingCache(source, fundingClock{clock})
+			require.NoError(t, cache.Await(ctx, period, hourClose))
+			committer := &recordingCommitter{}
+			gate, err := NewGate(GateConfig{SpaceID: "crypto", Market: gateMarket, DatasetID: dataset.DatasetID, Frequency: marketdata.FrequencyHour, Committer: committer, Queue: queue, Clock: clock, Funding: cache, Report: func(PeriodStat) {}})
+			require.NoError(t, err)
+			gate.Start(ctx)
+			gate.SetPlan(plan, dataset)
+			gate.Sync()
+			h := &gateHarness{t: t, clock: clock, gate: gate, committer: committer}
+			h.advance(10 * time.Second)
+			h.final("BTCUSDT", period, 1)
+			h.final("ETHUSDT", period, 2)
+			calls := h.waitCalls(1)
+			require.Len(t, calls[0].Bars, 2)
+			btcExtra := calls[0].Bars[0].Extra
+			ethExtra := calls[0].Bars[1].Extra
+			_, hasRate := btcExtra[domain.FieldFundingRate]
+			require.Equal(t, tc.wantRate, hasRate)
+			if tc.wantCount {
+				require.Equal(t, marketdata.IntField(1), btcExtra[domain.FieldFundingCount])
+				require.Equal(t, marketdata.IntField(0), ethExtra[domain.FieldFundingCount])
+			}
+		})
+	}
+
+	protoFix := FundingFixProto(marketfetch.FundingFix{
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: period, UpdatedAt: hourClose,
+		OldValue: 0, NewValue: 0, OldCount: 0, NewCount: 1,
+	})
+	require.Equal(t, int64(0), protoFix.GetOldCount())
+	require.Equal(t, int64(1), protoFix.GetNewCount())
+}

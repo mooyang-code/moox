@@ -921,7 +921,7 @@ message StreamSuspect {
   string reason = 3;
 }
 
-// StreamFundingFix 是资金费缓存复核发现的一条更正记录：同一（行情市场, 合约, 小时槽）的结算之和较上次取数发生变化。
+// StreamFundingFix 是资金费缓存复核发现的一条更正记录：同一（行情市场, 合约, 小时槽）的结算之和或有效结算次数较上次取数发生变化。
 message StreamFundingFix {
   // market 是行情市场键（如 binance-swap）。
   string market = 1;
@@ -933,6 +933,10 @@ message StreamFundingFix {
   int64 updated_at = 4;
   double old_value = 5;
   double new_value = 6;
+  // old_count 是复核前槽中原有的有效结算次数。
+  int64 old_count = 7;
+  // new_count 是本次复核取到的新有效结算次数。
+  int64 new_count = 8;
 }
 
 message ReportStreamPeriodsReq {

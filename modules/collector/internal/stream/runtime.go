@@ -216,7 +216,7 @@ func (r *Runtime) Apply(items []PlanItem) error {
 	return firstErr
 }
 
-// applyFunding 按全部计划项（推送与本地拉取）启停资金费率整点取数：只有计划里有数据集选了 funding_rate 时才启用，
+// applyFunding 按全部计划项（推送与本地拉取）启停资金费率整点取数：只有计划里有数据集选了 funding_rate 或 funding_count 时才启用，
 // 取数节奏按其中最长的一根准备小时槽；并接通资金费复核更正回调，使纯 local 模式也能采集并上报更正。
 func (r *Runtime) applyFunding(items []PlanItem) {
 	if r.cfg.FundingFor == nil {
@@ -234,7 +234,7 @@ func (r *Runtime) applyFunding(items []PlanItem) {
 		}
 		longest := time.Duration(0)
 		for _, dataset := range item.Plan.Datasets {
-			if !domain.HasOutputField(dataset.OutputFields, domain.FieldFundingRate) {
+			if !domain.HasFundingField(dataset.OutputFields) {
 				continue
 			}
 			if frequency, err := marketdata.ParseFrequency(dataset.Frequency); err == nil {

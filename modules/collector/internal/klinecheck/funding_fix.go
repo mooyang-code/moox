@@ -21,6 +21,8 @@ type fundingFixCandidate struct {
 	frequency string
 	market    marketfetch.PlanMarket
 	marketKey string
+	hasRate   bool
+	hasCount  bool
 }
 
 type fundingFixGroupKey struct {
@@ -42,22 +44,29 @@ type chunkTargetKey struct {
 	fromMS    int64
 }
 
-// planHasFundingRate 判断补采路由计划里的指定数据集是否显式选了 funding_rate。
-func planHasFundingRate(plan *marketfetch.Plan, datasetID, frequency string) bool {
+// planFundingFields 返回补采路由计划里的指定数据集分别是否显式选了 funding_rate 与 funding_count。
+func planFundingFields(plan *marketfetch.Plan, datasetID, frequency string) (hasRate, hasCount bool) {
 	if plan == nil {
-		return false
+		return false, false
 	}
 	wantKey := DatasetKey(datasetID, frequency)
 	for _, dataset := range plan.Datasets {
 		if marketfetch.PlanDatasetKeyOf(dataset) == wantKey {
-			return domain.HasOutputField(dataset.OutputFields, domain.FieldFundingRate)
+			return domain.HasOutputField(dataset.OutputFields, domain.FieldFundingRate),
+				domain.HasOutputField(dataset.OutputFields, domain.FieldFundingCount)
 		}
 	}
-	return false
+	return false, false
+}
+
+// planHasFundingField 判断补采路由计划里的指定数据集是否显式选了任一资金费附加字段（funding_rate 或 funding_count）。
+func planHasFundingField(plan *marketfetch.Plan, datasetID, frequency string) bool {
+	hasRate, hasCount := planFundingFields(plan, datasetID, frequency)
+	return hasRate || hasCount
 }
 
 // SubmitFundingFixes 处理 collector-stream 上报的一批资金费复核更正：
-// 对空间内每个启用的、选了 funding_rate、采集方式为 stream 或 local、行情市场相同的 K 线任务，
+// 对空间内每个启用的、选了 funding_rate 或 funding_count、采集方式为 stream 或 local、行情市场相同的 K 线任务，
 // 用执行端同一套市场标的规则反查受影响标的并定位覆盖该小时的 K 线 [bar_start, bar_end)，
 // 跳过 bar_end + 迟到容忍 > updated_at 的未提交 K 线；对其余按（数据集，bar_start）合并去重，
 // 剔除未结束 funding_fix 作业里仍在排队（queued）的（数据集，标的，分块起点）后建强制补采作业（不设避让）；
@@ -94,6 +103,8 @@ func (b *Backfiller) SubmitFundingFixes(ctx context.Context, spaceID string, fix
 			UpdatedAt:      fix.UpdatedAt.UTC(),
 			OldValue:       fix.OldValue,
 			NewValue:       fix.NewValue,
+			OldCount:       fix.OldCount,
+			NewCount:       fix.NewCount,
 		})
 	}
 	if len(byMarket) == 0 {
@@ -127,6 +138,9 @@ func (b *Backfiller) SubmitFundingFixes(ctx context.Context, spaceID string, fix
 		}
 		segSymbols := make(map[int]map[string][]string)
 		for _, fix := range byMarket[candidate.marketKey] {
+			if !(candidate.hasRate && fix.RateChanged()) && !(candidate.hasCount && fix.CountChanged()) {
+				continue
+			}
 			barStart := alignDown(spaceID, freq, fix.Hour)
 			barEnd := freq.BarEnd(barStart)
 			if !barStart.Before(barEnd) {
@@ -254,7 +268,7 @@ func (b *Backfiller) SubmitFundingFixes(ctx context.Context, spaceID string, fix
 }
 
 // fundingFixCandidates 返回该空间符合资金费更正条件的 K 线数据集候选：
-// 启用、选了 funding_rate、采集方式为 stream 或 local、且行情市场在本次上报的更正集合里。
+// 启用、选了 funding_rate 或 funding_count、采集方式为 stream 或 local、且行情市场在本次上报的更正集合里。
 func (b *Backfiller) fundingFixCandidates(ctx context.Context, spaceID string, timeline Timeline, byMarket map[string][]marketfetch.FundingFix) ([]fundingFixCandidate, error) {
 	var candidates []fundingFixCandidate
 	var errs []error
@@ -276,7 +290,9 @@ func (b *Backfiller) fundingFixCandidates(ctx context.Context, spaceID string, t
 				errs = append(errs, fmt.Errorf("parse task %s: %w", task.TaskID, parseErr))
 				continue
 			}
-			if !domain.HasOutputField(params.OutputFields, domain.FieldFundingRate) {
+			hasRate := domain.HasOutputField(params.OutputFields, domain.FieldFundingRate)
+			hasCount := domain.HasOutputField(params.OutputFields, domain.FieldFundingCount)
+			if !hasRate && !hasCount {
 				continue
 			}
 			datasetID := taskresult.PersistedResultIDs(task.TaskID, task.ResultDatasetID).DatasetID
@@ -302,6 +318,8 @@ func (b *Backfiller) fundingFixCandidates(ctx context.Context, spaceID string, t
 				frequency: params.Frequency,
 				market:    plan.Market,
 				marketKey: marketKey,
+				hasRate:   hasRate,
+				hasCount:  hasCount,
 			})
 		}
 		return candidates, errors.Join(errs...)
@@ -328,7 +346,8 @@ func (b *Backfiller) fundingFixCandidates(ctx context.Context, spaceID string, t
 		if plan.Executor != marketfetch.PlanExecutorStreaming && plan.Executor != marketfetch.PlanExecutorLocal {
 			continue
 		}
-		if !planHasFundingRate(plan, datasetID, frequency) {
+		hasRate, hasCount := planFundingFields(plan, datasetID, frequency)
+		if !hasRate && !hasCount {
 			continue
 		}
 		marketKey := strings.ToLower(strings.TrimSpace(plan.Market.Key()))
@@ -340,6 +359,8 @@ func (b *Backfiller) fundingFixCandidates(ctx context.Context, spaceID string, t
 			frequency: frequency,
 			market:    plan.Market,
 			marketKey: marketKey,
+			hasRate:   hasRate,
+			hasCount:  hasCount,
 		})
 	}
 	return candidates, errors.Join(errs...)

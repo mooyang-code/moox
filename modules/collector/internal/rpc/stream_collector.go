@@ -224,11 +224,13 @@ func (s *StreamService) ReportStreamPeriods(ctx context.Context, req *pb.ReportS
 				UpdatedAt:      time.UnixMilli(item.GetUpdatedAt()).UTC(),
 				OldValue:       item.GetOldValue(),
 				NewValue:       item.GetNewValue(),
+				OldCount:       item.GetOldCount(),
+				NewCount:       item.GetNewCount(),
 			}
 			fixes = append(fixes, fix)
 			byMarket[market]++
-			log.InfoContextf(ctx, "collector-stream funding fix received space=%s market=%s symbol=%s hour=%s old=%.12g new=%.12g",
-				spaceID, fix.Market, fix.ProviderSymbol, fix.Hour.Format(time.RFC3339), fix.OldValue, fix.NewValue)
+			log.InfoContextf(ctx, "collector-stream funding fix received space=%s market=%s symbol=%s hour=%s old=%.12g new=%.12g old_count=%d new_count=%d",
+				spaceID, fix.Market, fix.ProviderSymbol, fix.Hour.Format(time.RFC3339), fix.OldValue, fix.NewValue, fix.OldCount, fix.NewCount)
 		}
 		for market, count := range byMarket {
 			s.metrics.ObserveFundingFixes(spaceID, market, count)

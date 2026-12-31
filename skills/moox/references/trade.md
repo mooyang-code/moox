@@ -176,7 +176,7 @@
 
 `trade logical order-settings` 和 `trade logical fund-settings` **内置 Merge 机制**：仅修改传入的 Flag，其余已存配置原样保留；修改前均默认预览，加 `--yes` 保存并立即对后续收敛生效。
 
-### 4.1 下单设置（`trade logical order-settings`，全部 13 项）
+### 4.1 下单设置（`trade logical order-settings`，全部 15 项）
 
 | Flag | 默认值 | 范围 / 可选值 | 说明 |
 | --- | --- | --- | --- |
@@ -191,8 +191,10 @@
 | `--slippage-step` | `0.015` | `(0, 0.5)` | 伪市价单每次追加的滑点步长 |
 | `--slippage-max` | `0.06` | `>= slippage-step` 且 `< 0.5` | 伪市价单滑点上限 |
 | `--max-attempts` | `4` | `1`～`10` | 伪市价连续未完全成交的最大尝试次数 |
-| `--resting-ratio` | `0` | `[0, 1]` | 限价 GTC 挂单金额占比（仅对调仓/加减仓生效，建仓/清仓不挂） |
-| `--resting-ttl-seconds` | `0` | `0`～`604800` | 挂单寿命秒数（0 表示保留到下份目标到达或过期） |
+| `--resting-ratio` | `0` | `[0, 1]` | 限价 GTC 挂单金额占比（超单笔上限时仅首片挂单；默认仅调仓/加减仓生效） |
+| `--resting-ttl-seconds` | `0` | `0`～`604800` | 挂单寿命秒数（0 表示保留到下份目标到达或过期；开启建仓/清仓挂单时须 5～3600 秒） |
+| `--resting-allow-open` | `false` | bool | 允许普通建仓（0 → 非 0）先挂单；须 `--resting-ratio > 0` 且寿命 5～3600 秒（配对目标与有交易时段的日线组合自动退回吃单） |
+| `--resting-allow-close` | `false` | bool | 允许单成员普通清仓先挂单；**会延迟策略 `stop`/`hold.exit` 出场**，风控/下架/配对退场/多成员清仓仍强制吃单 |
 
 ```bash
 ./bin/moox-cli trade logical order-settings --space-id crypto --logical-account-id <组合ID> \

@@ -247,8 +247,8 @@ func TestStreamCollectorReportsFundingFixesMetricsAndHandler(t *testing.T) {
 	rsp, err := stream.ReportStreamPeriods(ctx, &pb.ReportStreamPeriodsReq{
 		SpaceId: "crypto",
 		FundingFixes: []*pb.StreamFundingFix{
-			{Market: "Binance-Swap", ProviderSymbol: "btcusdt", Hour: hour.UnixMilli(), UpdatedAt: updatedAt.UnixMilli(), OldValue: 0, NewValue: 0.0001},
-			{Market: "binance-swap", ProviderSymbol: "ETHUSDT", Hour: hour.UnixMilli(), UpdatedAt: updatedAt.UnixMilli(), OldValue: 0.0001, NewValue: 0.0002},
+			{Market: "Binance-Swap", ProviderSymbol: "btcusdt", Hour: hour.UnixMilli(), UpdatedAt: updatedAt.UnixMilli(), OldValue: 0, NewValue: 0.0001, OldCount: 0, NewCount: 1},
+			{Market: "binance-swap", ProviderSymbol: "ETHUSDT", Hour: hour.UnixMilli(), UpdatedAt: updatedAt.UnixMilli(), OldValue: 0.0001, NewValue: 0.0002, OldCount: 1, NewCount: 2},
 			{Market: "", ProviderSymbol: "BADUSDT", Hour: hour.UnixMilli(), UpdatedAt: updatedAt.UnixMilli()},
 		},
 	})
@@ -257,9 +257,11 @@ func TestStreamCollectorReportsFundingFixesMetricsAndHandler(t *testing.T) {
 	require.Equal(t, "crypto", gotSpace)
 	require.Len(t, gotFixes, 2)
 	require.Equal(t, marketfetch.FundingFix{
-		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour, UpdatedAt: updatedAt, OldValue: 0, NewValue: 0.0001,
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour, UpdatedAt: updatedAt, OldValue: 0, NewValue: 0.0001, OldCount: 0, NewCount: 1,
 	}, gotFixes[0])
 	require.Equal(t, "ETHUSDT", gotFixes[1].ProviderSymbol)
+	require.Equal(t, int64(1), gotFixes[1].OldCount)
+	require.Equal(t, int64(2), gotFixes[1].NewCount)
 
 	families, err := reg.Gather()
 	require.NoError(t, err)

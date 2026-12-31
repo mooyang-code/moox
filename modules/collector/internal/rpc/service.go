@@ -591,7 +591,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 		}
 	} else if strings.EqualFold(strings.TrimSpace(task.DataType), domain.DataTypeKline) {
-		if err := checkFundingRateIngest(task.Ingest, requestedParams.OutputFields); err != nil {
+		if err := checkFundingIngest(task.Ingest, requestedParams.OutputFields); err != nil {
 			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 		}
 	}
@@ -1040,11 +1040,16 @@ func checkStreamFrequency(ingest, frequency string) error {
 	return nil
 }
 
-// checkFundingRateIngest 拒绝选了 funding_rate 的直采任务使用 scf 采集方式：
+// checkFundingIngest 拒绝选了 funding_rate 或 funding_count 的直采任务使用 scf 采集方式：
 // SCF 无常驻资金费缓存与复核通道，且多实例独立限速易打满交易所配额。
-func checkFundingRateIngest(ingest string, outputFields []string) error {
-	if ingest == domain.IngestSCF && domain.HasOutputField(outputFields, domain.FieldFundingRate) {
-		return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持 scf 采集方式，请改用推送（stream）或本地拉取（local）", domain.FieldFundingRate)
+func checkFundingIngest(ingest string, outputFields []string) error {
+	if ingest != domain.IngestSCF {
+		return nil
+	}
+	for _, field := range []string{domain.FieldFundingRate, domain.FieldFundingCount} {
+		if domain.HasOutputField(outputFields, field) {
+			return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持 scf 采集方式，请改用推送（stream）或本地拉取（local）", field)
+		}
 	}
 	return nil
 }
@@ -1082,7 +1087,7 @@ func validateCollectionTask(task domain.CollectionTask) error {
 		if err := checkStreamFrequency(task.Ingest, params.Frequency); err != nil {
 			return err
 		}
-		if err := checkFundingRateIngest(task.Ingest, params.OutputFields); err != nil {
+		if err := checkFundingIngest(task.Ingest, params.OutputFields); err != nil {
 			return err
 		}
 	case "kline_resample":

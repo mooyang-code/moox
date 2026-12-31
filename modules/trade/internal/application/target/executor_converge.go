@@ -37,8 +37,8 @@ type stageRun struct {
 	// 其余账户照常下单；只要还有账户在等，目标不能定终态，也不进入归集。
 	transferWaiting bool
 	transferRetry   time.Duration
-	// openBuyAccounts 是本目标里还有现货买单在等这笔资金的执行账户（顺延到下一个整点、等划转、因合约钱包可划转资金不足被缩小或挡下）：
-	// 这些账户不归集，否则刚划进现货钱包的资金又被划回合约钱包，剩下的买单再也买不了。
+	// openBuyAccounts 是本目标里还有未完成现货操作（买单顺延/等划转/资金不足，或簿上仍有现货买卖挂单）的执行账户：
+	// 这些账户不归集，否则刚划进现货钱包的资金又被划回合约钱包导致挂单转吃单缺钱，或提前归集后卖出回款滞留现货钱包。
 	// 因为被拒单、反向次数超限等非资金原因被挡的买单不算：资金用不上，应该照常归集。
 	openBuyAccounts map[string]struct{}
 	// awaiting 是减仓还没做完、资金没有腾出来的执行账户和它们的原因：减仓因停牌、跌停、T+1 顺延，或减仓挂单还没成交。
@@ -54,6 +54,20 @@ func (run *stageRun) awaitingProceeds(action laneAction, members []memberState) 
 		}
 	}
 	return ""
+}
+
+// spotRestingAccounts 返回簿上仍有本目标现货（含股票）挂单（买、卖均计）的执行账户：
+// 这些账户暂不归集，避免挂单期间提前把资金划回合约钱包导致到期转吃单缺钱，或提前归集后卖单回款滞留现货钱包。
+func spotRestingAccounts(resting map[string]*restingLane) map[string]struct{} {
+	accounts := make(map[string]struct{})
+	for _, lane := range resting {
+		for _, record := range lane.orders {
+			if exchange.RuleFor(record.MarketType).PositionFromBalance {
+				accounts[record.TradingAccountID] = struct{}{}
+			}
+		}
+	}
+	return accounts
 }
 
 // awaitingResting 返回簿上有减仓挂单的执行账户，成交后会腾出资金：现货、股票的卖单，永续的只减仓单。
@@ -272,7 +286,7 @@ func (e *Executor) handleTargetChildren(
 					resting[current.InstrumentID] = lane
 				}
 				lane.add(current)
-				if expires := restingExpiresAt(current, orderSettings); !expires.IsZero() && !e.now().Before(expires) {
+				if expires := restingExpiresAt(current, *target, orderSettings); !expires.IsZero() && !e.now().Before(expires) {
 					expiredResting = append(expiredResting, current)
 				}
 			} else {
@@ -365,7 +379,7 @@ func (e *Executor) planActions(
 		for index := range actions {
 			_, actions[index].rested = rested[actions[index].instrument.InstrumentID]
 		}
-		picked := pickResting(env, *target, actions, desired, members, e.restingNotional(ctx))
+		picked := pickResting(env, *target, e.now(), actions, desired, members, e.restingNotional(ctx))
 		for index := range actions {
 			_, actions[index].resting = picked[actions[index].instrument.InstrumentID]
 		}

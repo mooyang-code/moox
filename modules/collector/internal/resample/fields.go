@@ -56,6 +56,7 @@ var StandardFieldRules = []FieldRule{
 	{Name: fieldTradeNum, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_INT, Op: ReduceSumInt, Nullable: true, NonNegative: true},
 	{Name: fieldAmount, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceSumAllPresent, Nullable: true, NonNegative: true},
 	{Name: fieldFundingRate, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceSumAllPresent, Nullable: true, AlignEpochBucket: true},
+	{Name: fieldFundingCount, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_INT, Op: ReduceSumInt, Nullable: true, NonNegative: true, AlignEpochBucket: true},
 }
 
 // StandardFieldRule 按列名查找标准归约规则（大小写不敏感）。

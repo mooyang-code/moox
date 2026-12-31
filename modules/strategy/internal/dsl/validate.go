@@ -229,8 +229,18 @@ func validateWeight(prefix string, weight *Weight) error {
 	if weight.Method == "" {
 		weight.Method = WeightMethodEqual
 	}
-	if weight.Method != WeightMethodEqual && weight.Method != WeightMethodRank {
-		return fmt.Errorf("%s 的 weight.method 必须是 equal 或 rank", prefix)
+	if weight.Method != WeightMethodEqual && weight.Method != WeightMethodRank && weight.Method != WeightMethodColumn {
+		return fmt.Errorf("%s 的 weight.method 必须是 equal、rank 或 column", prefix)
+	}
+	if weight.Method == WeightMethodColumn {
+		if strings.TrimSpace(weight.Column) == "" {
+			return fmt.Errorf("%s 的 weight.method 为 column 时必须设置 weight.column", prefix)
+		}
+		if err := checkDirectColumn(weight.Column, prefix+" 的 weight.column"); err != nil {
+			return err
+		}
+	} else if weight.Column != "" {
+		return fmt.Errorf("%s 的 weight.column 只能在 weight.method 为 column 时使用", prefix)
 	}
 	if weight.Total.IsZero() || weight.Total.IsNegative() {
 		return fmt.Errorf("%s 需要大于 0 的 weight.total", prefix)
@@ -266,6 +276,13 @@ func validateRankRule(prefix string, rule *Rule, sources map[string]struct{}) er
 		if source, _ := SplitSourceColumn(sel.Group.By); source != "" {
 			if _, declared := sources[source]; !declared {
 				return fmt.Errorf("%s 的 select.group.by 写了 %s，但 %s 不是已在 sources 声明的来源", prefix, sel.Group.By, source)
+			}
+		}
+	}
+	if !rule.IsPair() && rule.Weight.Method == WeightMethodColumn {
+		if source, _ := SplitSourceColumn(rule.Weight.Column); source != "" {
+			if _, declared := sources[source]; !declared {
+				return fmt.Errorf("%s 的 weight.column 写了 %s，但 %s 不是已在 sources 声明的来源", prefix, rule.Weight.Column, source)
 			}
 		}
 	}

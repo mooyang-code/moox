@@ -15,15 +15,16 @@ import (
 var ErrResampleSourceIncomplete = errors.New("resample source window incomplete")
 
 const (
-	fieldOpen        = "open"
-	fieldHigh        = "high"
-	fieldLow         = "low"
-	fieldClose       = "close"
-	fieldVolume      = "volume"
-	fieldQuoteVolume = "quote_volume"
-	fieldTradeNum    = "trade_num"
-	fieldAmount      = "amount"
-	fieldFundingRate = domain.FieldFundingRate
+	fieldOpen         = "open"
+	fieldHigh         = "high"
+	fieldLow          = "low"
+	fieldClose        = "close"
+	fieldVolume       = "volume"
+	fieldQuoteVolume  = "quote_volume"
+	fieldTradeNum     = "trade_num"
+	fieldAmount       = "amount"
+	fieldFundingRate  = domain.FieldFundingRate
+	fieldFundingCount = domain.FieldFundingCount
 )
 
 // sourceFields 按列规则表返回需要从源数据集读取的列名。

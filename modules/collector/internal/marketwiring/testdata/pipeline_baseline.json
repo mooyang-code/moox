@@ -15,7 +15,8 @@
     "breaker_threshold": 3,
     "field_sources": 0,
     "extra_field_ids": [
-      "funding_rate"
+      "funding_rate",
+      "funding_count"
     ],
     "sources": {
       "binance": {
@@ -47,7 +48,8 @@
     "breaker_threshold": 24,
     "field_sources": 0,
     "extra_field_ids": [
-      "funding_rate"
+      "funding_rate",
+      "funding_count"
     ],
     "sources": {
       "binance": {
@@ -79,7 +81,8 @@
     "breaker_threshold": 3,
     "field_sources": 1,
     "extra_field_ids": [
-      "funding_rate"
+      "funding_rate",
+      "funding_count"
     ],
     "sources": {
       "binance": {
@@ -111,7 +114,8 @@
     "breaker_threshold": 3,
     "field_sources": 1,
     "extra_field_ids": [
-      "funding_rate"
+      "funding_rate",
+      "funding_count"
     ],
     "sources": {
       "binance": {
@@ -143,7 +147,8 @@
     "breaker_threshold": 24,
     "field_sources": 1,
     "extra_field_ids": [
-      "funding_rate"
+      "funding_rate",
+      "funding_count"
     ],
     "sources": {
       "binance": {

@@ -317,19 +317,27 @@ func (s *fakeFundingSource) setFailures(n int) {
 	s.failures = n
 }
 
-// 适用频率扩到 5m、15m、30m、1h、1d；1m、1w、1mo 仍不支持。
+// 适用频率扩到 5m、15m、30m、1h、1d；1m、1w、1mo 仍不支持；同时包含 funding_rate 与 funding_count。
 func TestFundingFieldSpecsFrequencies(t *testing.T) {
 	specs := FundingFieldSpecs()
-	require.Len(t, specs, 1)
-	spec := specs[0]
-	require.Equal(t, domain.FieldFundingRate, spec.ID)
-	require.Equal(t, "zero", spec.Fill)
-	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, spec.Frequencies)
-	for _, freq := range []string{"5m", "15m", "30m", "1h", "1d"} {
-		require.True(t, spec.SupportsFrequency(freq), "应支持 %s", freq)
-	}
-	for _, freq := range []string{"1m", "1w", "1mo"} {
-		require.False(t, spec.SupportsFrequency(freq), "不应支持 %s", freq)
+	require.Len(t, specs, 2)
+	rateSpec := specs[0]
+	require.Equal(t, domain.FieldFundingRate, rateSpec.ID)
+	require.Equal(t, marketdata.FieldTypeDouble, rateSpec.Type)
+	require.Equal(t, "zero", rateSpec.Fill)
+	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, rateSpec.Frequencies)
+	countSpec := specs[1]
+	require.Equal(t, domain.FieldFundingCount, countSpec.ID)
+	require.Equal(t, marketdata.FieldTypeInt, countSpec.Type)
+	require.Equal(t, "zero", countSpec.Fill)
+	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, countSpec.Frequencies)
+	for _, spec := range specs {
+		for _, freq := range []string{"5m", "15m", "30m", "1h", "1d"} {
+			require.True(t, spec.SupportsFrequency(freq), "%s 应支持 %s", spec.ID, freq)
+		}
+		for _, freq := range []string{"1m", "1w", "1mo"} {
+			require.False(t, spec.SupportsFrequency(freq), "%s 不应支持 %s", spec.ID, freq)
+		}
 	}
 }
 
@@ -447,6 +455,7 @@ func TestFundingCacheRecheckDiffRulesAtH55(t *testing.T) {
 	clock := &fakeFundingClock{now: h1.Add(time.Minute)} // 01:01
 	source := &fakeFundingSource{rates: []marketdata.FundingRate{
 		fundingAt("BTCUSDT", h1.Add(time.Millisecond), 0.0001),
+		fundingAt("EPSUSDT", h1, 0.0),
 		fundingAt("DOGEUSDT", h1, 0.0002),
 		fundingAt("XRPUSDT", h1, -0.0003),
 		fundingAt("ADAUSDT", h1, 0.0004),
@@ -473,15 +482,15 @@ func TestFundingCacheRecheckDiffRulesAtH55(t *testing.T) {
 	mu.Unlock()
 
 	// 修改源数据，在 01:55 触发 H+55m 复核：
-	// - BTCUSDT: 差 5e-13 (<= 1e-12) -> 不记
-	// - EPSUSDT: 0 -> 1e-12 (== 1e-12, 非严格大于) -> 不记
-	// - NEWZERO: 无 -> 0 -> 不记
-	// - ZEROUSDT: 0 -> 消失 -> 不记
-	// - ETHUSDT: 无 -> 0.0003 -> 记更正 (0 -> 0.0003)
-	// - DOGEUSDT: 0.0002 -> 0.0002 + 2e-12 (> 1e-12) -> 记更正
-	// - XRPUSDT: -0.0003 -> 0 -> 记更正 (-0.0003 -> 0)
-	// - ADAUSDT: 0.0004 -> 消失 -> 记更正 (0.0004 -> 0)
-	// - LTCUSDT: 0.0005 -> -0.0001 -> 记更正 (0.0005 -> -0.0001)
+	// - BTCUSDT: 差 5e-13 (<= 1e-12) 且次数不变 (1->1) -> 不记
+	// - EPSUSDT: 0 -> 1e-12 (== 1e-12, 非严格大于) 且次数不变 (1->1) -> 不记
+	// - NEWZERO: 无 -> 0 (0 费率晚公布，次数 0->1) -> 记更正
+	// - ZEROUSDT: 0 -> 消失 (0 费率撤销，次数 1->0) -> 记更正
+	// - ETHUSDT: 无 -> 0.0003 -> 记更正 (0 -> 0.0003, 0->1)
+	// - DOGEUSDT: 0.0002 -> 0.0002 + 2e-12 (> 1e-12) -> 记更正 (1->1)
+	// - XRPUSDT: -0.0003 -> 0 -> 记更正 (-0.0003 -> 0, 1->1)
+	// - ADAUSDT: 0.0004 -> 消失 -> 记更正 (0.0004 -> 0, 1->0)
+	// - LTCUSDT: 0.0005 -> -0.0001 -> 记更正 (0.0005 -> -0.0001, 1->1)
 	source.set(
 		fundingAt("BTCUSDT", h1.Add(time.Millisecond), 0.0001+5e-13),
 		fundingAt("EPSUSDT", h1, fundingFixEpsilon),
@@ -495,7 +504,7 @@ func TestFundingCacheRecheckDiffRulesAtH55(t *testing.T) {
 	require.Eventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(got) == 5
+		return len(got) == 7
 	}, time.Second, time.Millisecond)
 
 	mu.Lock()
@@ -503,11 +512,13 @@ func TestFundingCacheRecheckDiffRulesAtH55(t *testing.T) {
 	mu.Unlock()
 	expectedAt := h1.Add(55 * time.Minute)
 	require.Equal(t, []FundingFix{
-		{Market: "binance-swap", ProviderSymbol: "ADAUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0.0004, NewValue: 0},
-		{Market: "binance-swap", ProviderSymbol: "DOGEUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0.0002, NewValue: 0.0002 + 2e-12},
-		{Market: "binance-swap", ProviderSymbol: "ETHUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0, NewValue: 0.0003},
-		{Market: "binance-swap", ProviderSymbol: "LTCUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0.0005, NewValue: -0.0001},
-		{Market: "binance-swap", ProviderSymbol: "XRPUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: -0.0003, NewValue: 0},
+		{Market: "binance-swap", ProviderSymbol: "ADAUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0.0004, NewValue: 0, OldCount: 1, NewCount: 0},
+		{Market: "binance-swap", ProviderSymbol: "DOGEUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0.0002, NewValue: 0.0002 + 2e-12, OldCount: 1, NewCount: 1},
+		{Market: "binance-swap", ProviderSymbol: "ETHUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0, NewValue: 0.0003, OldCount: 0, NewCount: 1},
+		{Market: "binance-swap", ProviderSymbol: "LTCUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0.0005, NewValue: -0.0001, OldCount: 1, NewCount: 1},
+		{Market: "binance-swap", ProviderSymbol: "NEWZERO", Hour: h1, UpdatedAt: expectedAt, OldValue: 0, NewValue: 0, OldCount: 0, NewCount: 1},
+		{Market: "binance-swap", ProviderSymbol: "XRPUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: -0.0003, NewValue: 0, OldCount: 1, NewCount: 1},
+		{Market: "binance-swap", ProviderSymbol: "ZEROUSDT", Hour: h1, UpdatedAt: expectedAt, OldValue: 0, NewValue: 0, OldCount: 1, NewCount: 0},
 	}, fixes)
 
 	// 槽内值已更新为最新值。
@@ -556,7 +567,7 @@ func TestFundingCacheSecondRecheckAtH23h55m(t *testing.T) {
 	firstFixes := cache.DrainFixes()
 	require.Len(t, firstFixes, 1)
 	require.Equal(t, FundingFix{
-		Market: "binance-swap", ProviderSymbol: "ETHUSDT", Hour: h1, UpdatedAt: h1.Add(55 * time.Minute), OldValue: 0, NewValue: 0.0003,
+		Market: "binance-swap", ProviderSymbol: "ETHUSDT", Hour: h1, UpdatedAt: h1.Add(55 * time.Minute), OldValue: 0, NewValue: 0.0003, OldCount: 0, NewCount: 1,
 	}, firstFixes[0])
 
 	// 逐小时推进到 Day1 00:55（即 h1+23h55m）：每小时先到 :02 取数、再到 :55 复核，保证每个小时槽都完整经历首次取数与 H+55m 复核。
@@ -590,7 +601,7 @@ func TestFundingCacheSecondRecheckAtH23h55m(t *testing.T) {
 	secondFixes := cache.DrainFixes()
 	require.Len(t, secondFixes, 1)
 	require.Equal(t, FundingFix{
-		Market: "binance-swap", ProviderSymbol: "SOLUSDT", Hour: h2, UpdatedAt: h2.Add(23*time.Hour + 55*time.Minute), OldValue: 0, NewValue: -0.00025,
+		Market: "binance-swap", ProviderSymbol: "SOLUSDT", Hour: h2, UpdatedAt: h2.Add(23*time.Hour + 55*time.Minute), OldValue: 0, NewValue: -0.00025, OldCount: 0, NewCount: 1,
 	}, secondFixes[0])
 }
 
@@ -758,6 +769,59 @@ func TestFundingCacheFailedH55PreservesOldValueForSecondRecheck(t *testing.T) {
 	fixes := cache.DrainFixes()
 	require.Len(t, fixes, 1)
 	require.Equal(t, FundingFix{
-		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: h1, UpdatedAt: h1.Add(23*time.Hour + 55*time.Minute), OldValue: 0.0001, NewValue: 0.0004,
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: h1, UpdatedAt: h1.Add(23*time.Hour + 55*time.Minute), OldValue: 0.0001, NewValue: 0.0004, OldCount: 1, NewCount: 1,
 	}, fixes[0])
+}
+
+// funding_count 实时缓存与补采逐根一致（含 0 费率结算），且 FetchFields 按 req.Fields 精确输出。
+func TestFundingCountRealtimeAndBackfillConsistency(t *testing.T) {
+	day := cacheBase
+	rates := []marketdata.FundingRate{
+		fundingAt("BTCUSDT", day.Add(2*time.Millisecond), 0.0), // 0 费率结算仍计 1 次
+		fundingAt("BTCUSDT", day.Add(8*time.Hour), 0.0001),
+		fundingAt("BTCUSDT", day.Add(16*time.Hour+time.Millisecond), -0.0002),
+		fundingAt("ETHUSDT", day.Add(8*time.Hour), 0.0003),
+		fundingAt("ETHUSDT", day.Add(9*time.Hour), 0.0004), // 1h 结算
+	}
+	clock := &fakeFundingClock{now: day.Add(24*time.Hour + 5*time.Minute)}
+	cache := NewFundingCache(&fakeFundingSource{rates: rates}, clock)
+
+	// 1. 仅选 funding_count：不输出 funding_rate，实时与补采一致。
+	rtOnlyCount, err := cache.FetchFields(context.Background(), marketdata.FieldRequest{
+		ProviderSymbol: "BTCUSDT", Frequency: "1h", Start: day, End: day.Add(24 * time.Hour),
+		Fields: []string{domain.FieldFundingCount}, Realtime: true,
+	})
+	require.NoError(t, err)
+	bfOnlyCount, err := cache.FetchFields(context.Background(), marketdata.FieldRequest{
+		ProviderSymbol: "BTCUSDT", Frequency: "1h", Start: day, End: day.Add(24 * time.Hour),
+		Fields: []string{domain.FieldFundingCount}, Realtime: false,
+	})
+	require.NoError(t, err)
+	require.Equal(t, bfOnlyCount, rtOnlyCount)
+	require.Equal(t, marketdata.IntField(1), rtOnlyCount[day][domain.FieldFundingCount], "0 费率结算 count 仍为 1")
+	_, hasRate := rtOnlyCount[day][domain.FieldFundingRate]
+	require.False(t, hasRate, "只选 funding_count 时不输出 funding_rate")
+	require.Equal(t, marketdata.IntField(0), rtOnlyCount[day.Add(time.Hour)][domain.FieldFundingCount])
+
+	// 2. 仅选 funding_rate：不输出 funding_count。
+	rtOnlyRate, err := cache.FetchFields(context.Background(), marketdata.FieldRequest{
+		ProviderSymbol: "BTCUSDT", Frequency: "1d", Start: day, End: day.Add(24 * time.Hour),
+		Fields: []string{domain.FieldFundingRate}, Realtime: true,
+	})
+	require.NoError(t, err)
+	_, hasCount := rtOnlyRate[day][domain.FieldFundingCount]
+	require.False(t, hasCount, "只选 funding_rate 时不输出 funding_count")
+
+	// 3. 同时选中两者：1d 聚合 24 小时槽的 Count 与 Sum 一致。
+	both, err := cache.FetchFields(context.Background(), marketdata.FieldRequest{
+		ProviderSymbol: "BTCUSDT", Frequency: "1d", Start: day, End: day.Add(24 * time.Hour),
+		Fields: []string{domain.FieldFundingRate, domain.FieldFundingCount}, Realtime: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, marketdata.IntField(3), both[day][domain.FieldFundingCount])
+	require.InDelta(t, -0.0001, both[day][domain.FieldFundingRate].Double, 1e-12)
+
+	cnt, ok := cache.Count("ETHUSDT", day, day.Add(24*time.Hour))
+	require.True(t, ok)
+	require.Equal(t, int64(2), cnt)
 }
