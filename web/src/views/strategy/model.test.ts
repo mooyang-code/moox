@@ -106,6 +106,8 @@ describe("strategy model helpers", () => {
     expect(itemReasonLabel("missing_kept")).toBe("本期缺数，按 on_missing 保持持仓不动（missing_kept）");
     expect(itemReasonLabel("aged_out_max")).toBe("已不是新标的（超过 max_age_bars）（aged_out_max）");
     expect(itemReasonLabel("age_markets")).toContain("没在全部绑定市场上市");
+    expect(itemReasonLabel("weight_non_positive")).toBe("权重列不大于 0，未分配权重（weight_non_positive）");
+    expect(itemReasonLabel("weight_truncated_zero")).toBe("权重过小截断为 0（weight_truncated_zero）");
   });
 });
 

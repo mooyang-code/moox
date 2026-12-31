@@ -10,7 +10,7 @@
 
 | 空间 (`--space-id`) | 市场与默认采集方式 | 数据源与周期 | 标的标签与定时同步 | 关键特性 |
 | --- | --- | --- | --- | --- |
-| `crypto` | 默认 `stream`（WS 推送 + 本地执行端补采） | Binance / OKX 现货与永续（`1m`～`1mo`，`stream` 上限 `1d`）；币安永续支持附加字段 `funding_rate`（`5m`/`15m`/`30m`/`1h`/`1d`，`1m` 不支持），内置任务“Binance 合约 K 线 1h（含资金费率）”`dasftksvjhj2jom4vho0` 随 `setup start-space` 启用 | 币安/OKX 现货与永续自动标签；每小时经出口代理同步，推送侧疑似下架立即触发；自动过滤 OKX 上线/连续交易未到期的 `preopen` 新币与币安现货 `PRE_MARKET` 盘前交易对 | 可在 `moox.toml` `[scf_plan]` 配境外公网地域（如首尔、东京）加速首次接入的历史补齐；`funding_rate` 任务须使用 `stream`/`local`（拒绝 `ingest=scf`，补历史固定走本地执行端）；`collector-stream` 在 `H+55m` / `H+23h55m` 复核资金费差异并自动触发 `funding_fix` 强制补采。 |
+| `crypto` | 默认 `stream`（WS 推送 + 本地执行端补采） | Binance / OKX 现货与永续（`1m`～`1mo`，`stream` 上限 `1d`）；币安永续支持附加字段 `funding_rate`（资金费率）与 `funding_count`（有效结算次数，均为 `5m`/`15m`/`30m`/`1h`/`1d`，`1m` 不支持），内置任务“Binance 合约 K 线 1h（含资金费率）”`dasftksvjhj2jom4vho0` 随 `setup start-space` 启用 | 币安/OKX 现货与永续自动标签；每小时经出口代理同步，推送侧疑似下架立即触发；自动过滤 OKX 上线/连续交易未到期的 `preopen` 新币与币安现货 `PRE_MARKET` 盘前交易对 | 可在 `moox.toml` `[scf_plan]` 配境外公网地域（如首尔、东京）加速首次接入的历史补齐；选了 `funding_rate` 或 `funding_count` 的任务须使用 `stream`/`local`（拒绝 `ingest=scf`，补历史固定走本地执行端）；`collector-stream` 在 `H+55m` / `H+23h55m` 复核资金费率与结算次数差异并自动触发 `funding_fix` 强制补采。 |
 | `stockcn` | 默认 `scf`（腾讯云函数） | 路由多源（1m/5m/1h/1d）；1d 支持 118 个附加字段，1h 仅支持后复权因子 `adj_factor`（详见 [`ashare-daily.md`](ashare-daily.md)） | `cn_hs300`（08:40）、`cn_a_share`（每小时 :23）、`cn_a_sh_sz`（每小时 :27）；标的属性每日 08:10 刷新；交易状态 09:05 / 12:05 腾讯快照检测 | A 股日线在交易日 D+1 的北京时间 08:00 到期采集；内嵌 5m 默认启动，1d/1h 需手动启用。 |
 | `stockhk` | 默认 `scf` | 仅支持 `5m`；实时与 16:15 重取用东方财富（主）+ 腾讯分时（备）；补历史/缺口用通达信 MAC（延迟 60m，回看 3 年，受 300d 保留期限制补齐 299 天）→ 东方财富 → 腾讯 | `hk_hsi`（恒生指数成分，香港时间 08:20 同步）；交易状态 09:05 / 12:05 检测 | 固定每函数 25 只（约 4 函数）；允许迟到 30s；每个交易日 16:15 自动提交当天整天 `close_refetch` 强制重取修正 16:00 收市竞价与备源近似行。 |
 | `stockus` | 默认 `scf` | 仅支持 `5m`；唯一数据源 CNBC（拉 1M 合成 5m，常规时段 09:30–16:00，半日市 13:00，不含收盘竞价，成交额为估算值，回看 300 天） | `us_spx`（标普 500，datahub + 东方财富对交易所）与 `us_ndx`（纳斯达克 100），交易日纽约时间 08:00 同步；交易状态 09:05 检测 | 固定每函数 50 只（标普 500 共 11 函数）；允许迟到 30s；收市后 20 分钟（纽约 16:20 / 半日市 13:20）自动提交 `close_refetch` 整天重取。 |
@@ -55,11 +55,12 @@
 ./bin/moox-cli collector task inventory --space-id crypto
 
 # 创建 K 线采集任务（--output-field 会替换默认字段，选附加字段时须连基础字段一起列全；
-# 币安永续 5m/15m/30m/1h/1d 均可选 funding_rate，须走 stream/local 且拒绝 ingest=scf）
+# 币安永续 5m/15m/30m/1h/1d 均可选 funding_rate、funding_count，须走 stream/local 且拒绝 ingest=scf）
 ./bin/moox-cli collector task create --space-id crypto \
   --name "币安永续15m含资金费" --tag-id binance_swap --frequency 15m \
   --output-field open --output-field high --output-field low --output-field close \
-  --output-field volume --output-field quote_volume --output-field trade_num --output-field funding_rate
+  --output-field volume --output-field quote_volume --output-field trade_num \
+  --output-field funding_rate --output-field funding_count
 
 # 修改采集任务（内置 Merge 保留已有参数；停用或改输出字段/公告分组时默认预览，需 --yes；
 # --notice-groups 支持简写 "组1关键词A|关键词B,组2" 或二维 JSON 数组 '[["业绩预告"],["减持"]]'，最终按 [][]string 发送）
@@ -76,7 +77,7 @@
 核心硬约束：
 - **一任务一结果**：同一结果数据集只由一条采集任务写入；若仍有启用的下游 `kline_resample` 合成任务引用该任务，删除会被拒绝（须先停/删合成任务）。
 - **直采拒绝 K 线偏移**：带 `@` 的偏移频率（如 `1h@15m`）只能由 K 线合成产出，直采任务填 `@` 直接报错。
-- **资金费适用范围与执行端**：`funding_rate` 仅支持币安永续的 `5m`/`15m`/`30m`/`1h`/`1d`（`1m` 不支持），结算只计入从结算整点开始的那一根短周期 K 线；任务校验拒绝 `funding_rate + ingest=scf`，且带资金费的补历史固定走本地执行端。
+- **资金费适用范围与执行端**：`funding_rate` 与 `funding_count` 仅支持币安永续的 `5m`/`15m`/`30m`/`1h`/`1d`（`1m` 不支持），结算只计入从结算整点开始的那一根短周期 K 线；任务校验拒绝选了任一资金费字段且 `ingest=scf`，且带资金费字段的补历史固定走本地执行端。
 - **输出字段只能减少，不能新增**：`collector task update --output-fields` 禁止新增列（避免下游因子任务列不匹配）；要新增附加字段须新建采集任务和对应因子任务。
 - **公告分组 `notice_groups`**：最多 4 组，规范 JSON ≤400 字节；同一空间内最多只允许一条任务配置 `notice_groups`（含停用任务）；修改后下一轮对账自动下发，**历史数据不会自动重算**，须手工 `collector kline backfill --force` 重拉。
 - **删除任务后不能再补采**其历史结果数据集（路由随任务消失）。
@@ -101,7 +102,7 @@
 
 交接机制与故障降级：
 - 切换后下一轮对账自动选定未来生效周期 P（至少提前 3 分钟）：P 之前旧执行端写、P 起新执行端写，并在旧窗口过期 5 秒后自动切换数据集的 `allowed_lateness_seconds`。
-- **切到 `stream` / `local` 要求 `collector-stream` 在线**，**切到 `scf` 拒绝选了 `funding_rate` 的任务**；若 `collector-stream` 失联（心跳超时 180s 触发 `attention:collector:stream_heartbeat_lost`），先执行 `ingest-mode set --space-id <空间> --ingest scf` 预览，确认后加 `--yes` 紧急切回 SCF（此时无需等待失联的 `collector-stream` 确认即可放行交接；带 `funding_rate` 的任务无法切回 SCF）。
+- **切到 `stream` / `local` 要求 `collector-stream` 在线**，**切到 `scf` 拒绝选了 `funding_rate` 或 `funding_count` 的任务**；若 `collector-stream` 失联（心跳超时 180s 触发 `attention:collector:stream_heartbeat_lost`），先执行 `ingest-mode set --space-id <空间> --ingest scf` 预览，确认后加 `--yes` 紧急切回 SCF（此时无需等待失联的 `collector-stream` 确认即可放行交接；带 `funding_rate` / `funding_count` 的任务无法切回 SCF）。
 
 ---
 
@@ -110,9 +111,9 @@
 由细粒度源 K 线实时及历史合成粗粒度目标 K 线（如 `1m` → `5m`/`15m`/`1h`，或带偏移的 `15m` → `1h@15m`、`1h@15m` → `4h@15m`）。
 
 - **偏移周期写法与校验**：目标频率支持 `<周期>@<偏移>`（如 `1h@15m`、`4h@2h`，整小时写 `h`、偏移为 0 省略 `@`、仅限 `epoch_utc` 日内周期，`1d` 及以上和 `session` 交易时段市场不支持偏移；直采任务填 `@` 会被拒绝）。目标的每个桶边界必须都是源的桶边界：**`目标周期 % 源周期 == 0` 且 `(目标偏移 − 源偏移) % 源周期 == 0`**（如 `5m`/`15m` → `1h@15m` 允许，`30m` → `1h@15m` 被拒）。
-- **规则表附加字段传播（`funding_rate`）**：合成只传播声明式规则表（`StandardFieldRules`）里已登记的列，当前支持 **`funding_rate`**（源数据集带该列时可勾选合成并复制 `fill=zero` 列属性；其余不在规则表中的附加字段如财务、行业列仍不参与合成）：
-  - 采用 `sum_all_present`（`ReduceSumAllPresent`，可为负），常规 OHLCV 按桶主窗口 `[start, start + P)` 聚合，`funding_rate` 按**同序号整点桶平移窗口** `[start − Δ, start − Δ + P)`（`Δ = 目标偏移 − 源偏移`）求和（例如 `15m → 1h@15m` 的 `08:15`～`09:15` 那根取 `08:00`～`09:00` 四根 15m 之和，即 `08:00` 的结算）；
-  - 平移窗口内缺少任意一根源行（含确认缺失 `SourceAbsence`）时该列置空，其余列照常写入；源数据集在 `[from, to)` 补写（如 `funding_fix` 资金费更正）且 `Δ > 0` 时，合成补写跟随区间自动扩至 `[from, to + Δ)`。
+- **规则表附加字段传播（`funding_rate`、`funding_count`）**：合成只传播声明式规则表（`StandardFieldRules`）里已登记的列，当前支持 **`funding_rate`** 与 **`funding_count`**（源数据集带对应列时可勾选合成并复制 `fill=zero` 列属性；其余不在规则表中的附加字段如财务、行业列仍不参与合成）：
+  - `funding_rate` 采用 `sum_all_present`（`ReduceSumAllPresent`，可为负），`funding_count` 采用 `sum_int`（`ReduceSumInt`，整型求和）；常规 OHLCV 按桶主窗口 `[start, start + P)` 聚合，资金费两列均按**同序号整点桶平移窗口** `[start − Δ, start − Δ + P)`（`Δ = 目标偏移 − 源偏移`）求和（例如 `15m → 1h@15m` 的 `08:15`～`09:15` 那根取 `08:00`～`09:00` 四根 15m 之和，即 `08:00` 的结算）；
+  - 平移窗口内缺少任意一根源行（含确认缺失 `SourceAbsence`）时对应资金费列置空，其余列照常写入；源数据集在 `[from, to)` 补写（如 `funding_fix` 资金费更正）且 `Δ > 0` 时，合成补写跟随区间自动扩至 `[from, to + Δ)`。
 - **历史深度受源保留期限制**：合成目标不单独做源站补历史，由源数据集历史补齐与补写事件联动重算，最早可合成时间不早于源数据集在 Storage 的保留期（默认 `1m`/`5m` 35 天、`15m` 105 天、`1h` 420 天）。需要长历史偏移小时线时，先在 `moox.toml` 调长该空间源基础周期（如 `15m` 或 `5m`）的保留期、`setup deploy --host storage` 部署生效后再启用源任务；`collector resample preview` 会返回 `bars_per_day` 与按源保留期推算的 `earliest_resample_at` 提示。
 
 ```bash
@@ -152,9 +153,9 @@
 
 | 偏移 N | 源直采周期 | 说明 |
 | --- | --- | --- |
-| 15 的倍数（15、30、45） | `15m` | 首选；偏移 30 也可用 `30m`，根数更少，同样能选 `funding_rate` |
+| 15 的倍数（15、30、45） | `15m` | 首选；偏移 30 也可用 `30m`，根数更少，同样能选 `funding_rate` / `funding_count` |
 | 5 的倍数（如 10、20） | `5m` | |
-| 其他（如 7） | `1m` | `1m` 不能选 `funding_rate`，这种偏移拿不到资金费 |
+| 其他（如 7） | `1m` | `1m` 不能选 `funding_rate` / `funding_count`，这种偏移拿不到资金费字段 |
 
 `4h@<N>m` 可以直接从上表的源合成，也可以逐级从 `1h@<N>m` 合成（`1h@15m → 4h@15m`）；`4h@2h` 这类整小时偏移用 `1h` 作源即可。`30m → 1h@15m`、`1h → 4h@15m` 会被拒绝。
 
@@ -195,7 +196,7 @@
 
 - **历史怎么来**：源数据集有历史补齐记录时，合成任务就绪后会自动跟随合成，不用手动提交：源还在补时，等源的放行段补完提交一个放行段作业，源全部补完再提交一个全量作业；源早已补完时就绪后直接提交全量作业。所以源补齐期间 `resample jobs` 是空的，属于正常，不要因此去手动补。只有源没有补齐记录，或者要重算某一段时，才用 `collector resample backfill`（时间左闭右开、按目标桶对齐，单个作业最多 10080 个桶，超过就分段提交）。
 - **数据时间**：`data_time` 是桶的开盘时刻，`1h@15m` 的 K 线落在 `00:15`、`01:15`…`23:15`。查询或补算的 `--from`、`--to` 也要对齐到 `xx:15`。
-- **资金费**：偏移 K 线的 `funding_rate` 取同序号整点桶，即 `08:15～09:15` 那根取 `08:00` 的结算。源 K 线有确认缺失时这一列为空，不伪造 0。资金费更正会沿着源补写自动重算偏移 K 线，无需手工处理。
+- **资金费**：偏移 K 线的 `funding_rate` 与 `funding_count` 均取同序号整点桶，即 `08:15～09:15` 那根取 `08:00` 的结算。源 K 线有确认缺失时对应列为空，不伪造 0。资金费更正会沿着源补写自动重算偏移 K 线，无需手工处理。
 
 **接着建因子任务与策略**
 
@@ -252,7 +253,8 @@
   --from 2026-11-20T00:00:00Z --to 2026-11-21T00:00:00Z --avoid auto
 
 # 查看、重试或取消补采作业（--source 可筛选 manual/auto/seed/close_refetch/catchup/funding_fix）
-# 其中 funding_fix 由 collector-stream 资金费复核发现差异（> 1e-12）自动合并按 (数据集, bar_start) 建立的强制补采作业，
+# 其中 funding_fix 由 collector-stream 资金费复核发现差异（费率差 > 1e-12 或结算次数变化，按变化字段精确匹配对应数据集）
+# 自动合并按 (数据集, bar_start) 建立的强制补采作业，
 # 不设避让、不阻塞恢复追赶；补写事件仅 manual 强制作业记 origin=force，其余（含 funding_fix、close_refetch）保留作业来源
 ./bin/moox-cli collector kline backfill-list --space-id crypto --attention
 ./bin/moox-cli collector kline backfill-list --space-id crypto --source funding_fix

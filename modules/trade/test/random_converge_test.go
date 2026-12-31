@@ -406,8 +406,13 @@ func TestRandomTargetsConverge(t *testing.T) {
 			// 本目标的子单数。
 			list, _, err := db.ListOrders(ctx, testSpace, store.OrderQuery{LogicalAccountID: logicalID, Limit: 500})
 			require.NoError(t, err)
-			// 建仓不挂：未开启 resting_allow_open 时，目标开始时没有持仓（或只剩零头）的标的，这份目标里不应出现 GTC 单。
+			// 建仓/清仓不挂：未开启对应开关时，目标开始无持仓（建仓）或目标数量为 0（清仓）的标的，这份目标里不应出现 GTC 单。
+			targetQty := make(map[string]shared.Decimal, len(record.Targets))
+			for _, item := range record.Targets {
+				targetQty[item.InstrumentID] = decimal(item.Quantity)
+			}
 			allowOpen, _ := settings["resting_allow_open"].(bool)
+			allowClose, _ := settings["resting_allow_close"].(bool)
 			for _, o := range list {
 				if o.OwnerID != targetID || o.TimeInForce != string(exchange.FillPolicyGTC) {
 					continue
@@ -415,6 +420,9 @@ func TestRandomTargetsConverge(t *testing.T) {
 				coin := strings.SplitN(o.InstrumentID, "-", 2)[0]
 				if !allowOpen && math.Abs(startWeights[coin+"|"+o.MarketType])*before < 5 {
 					report("建仓单被挂出去", seed, step, "%s 设置=%s 目标=%v%s", o.InstrumentID, settingsJSON, targets, describe())
+				}
+				if !allowClose && targetQty[o.InstrumentID].IsZero() {
+					report("清仓单被挂出去", seed, step, "%s 设置=%s 目标=%v%s", o.InstrumentID, settingsJSON, targets, describe())
 				}
 			}
 			perInstrument := map[string][2]int{}

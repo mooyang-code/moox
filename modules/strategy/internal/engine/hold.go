@@ -42,6 +42,9 @@ type HoldState struct {
 	// WeightValues 是 weight.method=column 时持有标的最近一次已知的有限权重列值（含 <= 0，避免旧正值泄漏）：
 	// 冻结且本根缺失权重列（含无行或有行只缺该列）时沿用它参与归一化分母。
 	WeightValues map[string]float64 `json:"weight_values,omitempty"`
+	// TruncatedZero 记录与日历同写时在建仓根因 18 位精度截断为 "0" 份额的持有标的：
+	// 让非建仓根沿用 "0" 份额时能准确区分截断为 0（weight_truncated_zero）与列值非正（weight_non_positive）。
+	TruncatedZero map[string]bool `json:"truncated_zero,omitempty"`
 }
 
 // holdDecision 报告本根是否判 filter、exit、max_bars 与补位，并返回之后记下的“上次判进出场的序号”。
@@ -315,11 +318,12 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	var base map[string]string
 	var knownWeightValues map[string]float64
 	var truncatedZero map[string]bool
+	recomputing := false
 	if rule.Rule.Weight.Method == dsl.WeightMethodColumn {
 		var ratOverrides map[string]*big.Rat
 		var frozenNotes []string
 		knownWeightValues, ratOverrides, frozenNotes = holdWeightValues(rule, held, frame.Rows, sets.frozen, prior.WeightValues)
-		recomputing := !rule.Rule.Holding.IsCalendar() || decide || prior.Weights == nil
+		recomputing = !rule.Rule.Holding.IsCalendar() || decide || prior.Weights == nil
 		if recomputing {
 			result.notes = append(result.notes, frozenNotes...)
 		}
@@ -387,16 +391,21 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 			weight = weight.Neg()
 			weights[id] = weight
 		}
+		origReason := reasonHoldKept
+		if _, ok := fresh[id]; ok {
+			origReason = reasonHoldEntered
+		}
 		if truncateWeightWith(weight, tolerance).IsZero() {
+			if result.truncatedReasons == nil {
+				result.truncatedReasons = make(map[string]string)
+			}
+			result.truncatedReasons[id] = origReason
 			explain.reject(id, StageDropped, reasonWeightTruncatedZero, scoreOf(id), rankOf[id])
 			continue
 		}
 		explain.weight(id, weight, scoreOf(id), rankOf[id], true)
 		item := explain.items[id]
-		item.Reason = reasonHoldKept
-		if _, ok := fresh[id]; ok {
-			item.Reason = reasonHoldEntered
-		}
+		item.Reason = origReason
 		explain.items[id] = item
 	}
 	result.weights = weights
@@ -404,6 +413,17 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	sort.Strings(held)
 	result.state.Held = held
 	state := &HoldState{Decided: decided, Weights: base}
+	if len(truncatedZero) > 0 && rule.Rule.Holding.IsCalendar() {
+		saved := make(map[string]bool, len(truncatedZero))
+		for _, id := range held {
+			if truncatedZero[id] {
+				saved[id] = true
+			}
+		}
+		if len(saved) > 0 {
+			state.TruncatedZero = saved
+		}
+	}
 	if len(knownWeightValues) > 0 {
 		state.WeightValues = make(map[string]float64, len(held))
 		for _, id := range held {
@@ -562,6 +582,12 @@ func holdCalendarWeights(rule *dsl.CompiledRule, held []string, rankOf map[strin
 		for _, id := range held {
 			if raw, ok := prior.Weights[id]; ok {
 				base[id] = raw
+				if prior.TruncatedZero[id] {
+					if truncatedZero == nil {
+						truncatedZero = make(map[string]bool)
+					}
+					truncatedZero[id] = true
+				}
 			}
 		}
 	}

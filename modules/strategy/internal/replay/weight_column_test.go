@@ -35,8 +35,11 @@ portfolio:
 	targets, err := trigger.DecodeTargets(bars[0].TargetsJSON)
 	require.NoError(t, err)
 	require.Len(t, targets, 2)
-	// A 和 B 价格不同，按 close 列配权必然不等权（区别于 equal 的 0.5/0.5）。
-	require.NotEqual(t, targets[0].TargetWeight, targets[1].TargetWeight)
-	require.NotEqual(t, "0", targets[0].TargetWeight)
-	require.NotEqual(t, "0", targets[1].TargetWeight)
+	// startReplay 从 origin+2h 起算：hour=2 时 A close=102、B close=54，
+	// 按 close 列比例配权精确为 102/156=0.6538 与 54/156=0.3461（4 位截断）。
+	got := map[string]string{}
+	for _, tgt := range targets {
+		got[tgt.InstrumentID] = tgt.TargetWeight
+	}
+	require.Equal(t, map[string]string{"A": "0.6538", "B": "0.3461"}, got)
 }

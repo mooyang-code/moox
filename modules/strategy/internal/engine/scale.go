@@ -58,10 +58,7 @@ func applyScale(rule *dsl.CompiledRule, frame Frame, result *ruleResult, toleran
 			display := truncateWeightWith(weight, tolerance)
 			if result.items[i].Stage == StageDropped && !display.IsZero() {
 				result.items[i].Stage = StageWeighted
-				result.items[i].Reason = ""
-				if rule.Rule.Hold != nil {
-					result.items[i].Reason = reasonHoldKept
-				}
+				result.items[i].Reason = result.truncatedReasons[id]
 			}
 			if result.items[i].Stage == StageWeighted {
 				result.items[i].Weight = display.String()

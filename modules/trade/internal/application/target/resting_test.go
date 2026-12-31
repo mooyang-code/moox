@@ -676,3 +676,86 @@ func TestRestingSpotOpenPreventsPrematureWalletCollectionUntilFilled(t *testing.
 	require.Equal(t, StatusConverged, res5.Status)
 	require.Equal(t, 1, transfer.collectCalls, "全部完成后才归集现货钱包")
 }
+
+// P1-2 回归：建仓/清仓挂单开关都关闭且寿命为 0 的既有配置，簿上有同向现货挂单时仍照常归集，不阻塞历史配置资金回流。
+func TestRestingDisabledSwitchesStillCollectSpotWalletWithZeroTTL(t *testing.T) {
+	f := newMixedExecutorFixture(t)
+	f.setOrderSettings(t, `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0","resting_ratio":"1","resting_ttl_seconds":0}`)
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_execution_mode = 'LIVE', c_live_environment = 'PRODUCTION',
+		c_credential_secret_id = 'secret-1', c_account_mode = 'BINANCE_STANDARD'`).Error)
+	f.setSpotBalance("BTC", "1")
+	f.setSpotBalance("ETH", "0")
+	f.now = time.Now().UTC()
+	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SPOT", Quantity: "3"}})
+	f.order(t, store.OrderRecord{
+		SpaceID: "space-1", OrderID: "spot-legacy-rest-1", TradingAccountID: "account-a", LogicalAccountID: "logical-1", InstanceID: "runner-1",
+		ClientOrderID: "spot-legacy-rest-1", ExchangeOrderID: "ex-spot-legacy-rest-1", Exchange: "binance", MarketType: "spot",
+		InstrumentID: "BTC-USDT-SPOT", ExchangeSymbol: "BTCUSDT", OrderType: "LIMIT", TimeInForce: "GTC",
+		Side: "BUY", Quantity: "2", LimitPrice: strPtr("99.9"), ReferencePrice: "100", FilledQuantity: "0",
+		OwnerType: "TARGET", OwnerID: "target-current", State: "OPEN", SubmittedAt: f.now.UnixMilli(), Version: 1,
+	})
+	transfer := &fakeTransfer{}
+	executor := f.restingExecutor()
+	executor.Transfers = transfer
+
+	res, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusConverged, res.Status)
+	require.Equal(t, 1, transfer.collectCalls, "两个新开关均关闭时，寿命 0 的旧配置应保持原有归集行为")
+}
+
+// P2-6 覆盖：开启 resting_allow_close 后，普通账户现货清仓卖单挂单期间不提前归集，卖单成交后再归集回款。
+func TestRestingSpotClosePreventsPrematureWalletCollectionUntilFilled(t *testing.T) {
+	f := newMixedExecutorFixture(t)
+	f.setOrderSettings(t, `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0","resting_ratio":"1","resting_ttl_seconds":60,"resting_allow_close":true}`)
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_execution_mode = 'LIVE', c_live_environment = 'PRODUCTION',
+		c_credential_secret_id = 'secret-1', c_account_mode = 'BINANCE_STANDARD'`).Error)
+	f.setSpotBalance("BTC", "3")
+	f.setSpotBalance("ETH", "0")
+	f.now = time.Now().UTC()
+	// 记一笔先前目标的成交买单，使 BTC 成为受管现货资产（避免被当作用户自持资产跳过清仓）。
+	f.order(t, store.OrderRecord{
+		SpaceID: "space-1", OrderID: "spot-prev-buy", TradingAccountID: "account-a", LogicalAccountID: "logical-1", InstanceID: "runner-1",
+		ClientOrderID: "spot-prev-buy", ExchangeOrderID: "ex-spot-prev-buy", Exchange: "binance", MarketType: "spot",
+		InstrumentID: "BTC-USDT-SPOT", ExchangeSymbol: "BTCUSDT", OrderType: "MARKET", Side: "BUY",
+		Quantity: "3", FilledQuantity: "3", ReferencePrice: "100", OwnerType: "TARGET", OwnerID: "target-prev",
+		State: "FILLED", SubmittedAt: f.now.Add(-time.Hour).UnixMilli(), Version: 1,
+	})
+	f.target(t, nil)
+	transfer := &fakeTransfer{}
+	executor := f.restingExecutor()
+	executor.Transfers = transfer
+
+	// 1. 下现货清仓卖一 GTC 挂单。
+	res1, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, "place", res1.Action)
+	require.Len(t, f.orders.specs, 1)
+	require.Equal(t, exchange.OrderTypeLimit, f.orders.specs[0].Type)
+	require.Equal(t, exchange.FillPolicyGTC, f.orders.specs[0].FillPolicy)
+	require.Equal(t, exchange.SideSell, f.orders.specs[0].Side)
+	require.Zero(t, transfer.collectCalls)
+
+	// 2. 卖单在簿覆盖全部持仓：目标 CONVERGED，但不得提前归集（避免同一目标仅归集一次导致后续卖出回款滞留现货钱包）。
+	f.orders.specs = nil
+	f.order(t, store.OrderRecord{
+		SpaceID: "space-1", OrderID: "spot-close-rest-1", TradingAccountID: "account-a", LogicalAccountID: "logical-1", InstanceID: "runner-1",
+		ClientOrderID: "spot-close-rest-1", ExchangeOrderID: "ex-spot-close-rest-1", Exchange: "binance", MarketType: "spot",
+		InstrumentID: "BTC-USDT-SPOT", ExchangeSymbol: "BTCUSDT", OrderType: "LIMIT", TimeInForce: "GTC",
+		Side: "SELL", Quantity: "3", LimitPrice: strPtr("100.1"), ReferencePrice: "100", FilledQuantity: "0",
+		OwnerType: "TARGET", OwnerID: "target-current", State: "OPEN", SubmittedAt: f.now.UnixMilli(), Version: 1,
+	})
+	res2, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusConverged, res2.Status)
+	require.Empty(t, f.orders.specs)
+	require.Zero(t, transfer.collectCalls, "簿上还有本目标现货卖单时不得提前归集")
+
+	// 3. 卖单成交，持仓清零且簿上无挂单：执行归集把卖出回款划回合约钱包。
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_state = 'FILLED', c_filled_quantity = '3', c_finished_at = ? WHERE c_order_id = 'spot-close-rest-1'`, f.now.UnixMilli()).Error)
+	f.setSpotBalance("BTC", "0")
+	res3, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusConverged, res3.Status)
+	require.Equal(t, 1, transfer.collectCalls, "现货清仓卖单成交后应归集卖出回款")
+}

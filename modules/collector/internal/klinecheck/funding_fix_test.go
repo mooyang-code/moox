@@ -683,3 +683,58 @@ func TestSubmitFundingFixesSupportsFundingCountOnlyTaskAndPlan(t *testing.T) {
 	require.NotEmpty(t, h.localInvoke.events, "仅选 funding_count 的补采必须走本地执行端")
 	require.Empty(t, h.scfInvoke.events, "仅选 funding_count 的补采不得切到 SCF")
 }
+
+// P2-3 回归：只有结算次数变化（0 费率晚公布）时，只给选了 funding_count 的数据集建强制补采，
+// 不给只选 funding_rate 的数据集浪费资金费查询配额；反之仅费率变化时也只触发选了 funding_rate 的数据集。
+func TestSubmitFundingFixesMatchesChangedFieldOnly(t *testing.T) {
+	hour := time.Now().UTC().Add(24 * time.Hour).Truncate(24 * time.Hour).Add(8 * time.Hour)
+	updatedAt := hour.Add(55 * time.Minute)
+	rateFields := []string{"close", domain.FieldFundingRate}
+	countFields := []string{"close", domain.FieldFundingCount}
+	h := newFundingFixHarness(t, updatedAt.Add(time.Minute),
+		[]fetchplan.TaskGroup{
+			swapGroup("ds_rate_only", "15m", domain.IngestStreaming, rateFields, "BTC-USDT"),
+			swapGroup("ds_count_only", "15m", domain.IngestStreaming, countFields, "BTC-USDT"),
+		},
+		[]domain.CollectionTask{
+			swapTask("t_rate_only", "ds_rate_only", "15m", domain.IngestStreaming, true, rateFields),
+			swapTask("t_count_only", "ds_count_only", "15m", domain.IngestStreaming, true, countFields),
+		},
+	)
+	ctx := context.Background()
+
+	// 1. Tasks 路径：0 费率晚公布（仅 count 变，rate 不变）只命中 ds_count_only。
+	jobsCount, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{{
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour, UpdatedAt: updatedAt,
+		OldValue: 0, NewValue: 0, OldCount: 0, NewCount: 1,
+	}})
+	require.NoError(t, err)
+	require.Len(t, jobsCount, 1)
+	job1, _, err := h.db.Backfill().GetJob(ctx, jobsCount[0])
+	require.NoError(t, err)
+	require.Equal(t, "ds_count_only", job1.DatasetID)
+
+	// 2. Tasks 路径：同次数费率修正（仅 rate 变，count 不变）只命中 ds_rate_only。
+	jobsRate, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{{
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour, UpdatedAt: updatedAt,
+		OldValue: 0.0001, NewValue: 0.0002, OldCount: 1, NewCount: 1,
+	}})
+	require.NoError(t, err)
+	require.Len(t, jobsRate, 1)
+	job2, _, err := h.db.Backfill().GetJob(ctx, jobsRate[0])
+	require.NoError(t, err)
+	require.Equal(t, "ds_rate_only", job2.DatasetID)
+
+	// 3. Plan 回退路径（Tasks == nil）：同样按变化字段精确筛选。
+	h.backfiller.Tasks = nil
+	h.now = updatedAt.Add(time.Hour + time.Minute)
+	jobsPlanCount, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{{
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour.Add(time.Hour), UpdatedAt: updatedAt.Add(time.Hour),
+		OldValue: 0, NewValue: 0, OldCount: 0, NewCount: 1,
+	}})
+	require.NoError(t, err)
+	require.Len(t, jobsPlanCount, 1)
+	job3, _, err := h.db.Backfill().GetJob(ctx, jobsPlanCount[0])
+	require.NoError(t, err)
+	require.Equal(t, "ds_count_only", job3.DatasetID)
+}

@@ -21,6 +21,9 @@ type ruleResult struct {
 	notes []string
 	// stops 是本期止损止盈触发的持仓单位数，按原因计。
 	stops map[string]int
+	// truncatedReasons 记录因 4 位展示精度截断为 0 而记成 StageDropped(weight_truncated_zero) 的标的原本应有的入选原因，
+	// 供 applyScale 放大后恢复为 StageWeighted 时还原准确原因（如 hold_entered / hold_kept / holding[:原因]）。
+	truncatedReasons map[string]string
 }
 
 // 明细原因：holding 规则下只由延续批次持有的标的记 holding，本期又在某个阶段被淘汰时记 holding:<原因>；
@@ -310,13 +313,25 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 			weight = weight.Neg()
 			weights[id] = weight
 		}
+		held = append(held, id)
+		_, isFresh := fresh[id]
 		if truncateWeightWith(weight, tolerance).IsZero() {
-			// 多条规则叠加后仍可能超过 4 位输出精度，保留内部权重但明细诚实记为截断为 0。
+			// 多条规则叠加或 scale 放大后仍可能超过 4 位输出精度，保留内部权重与持有状态（确保持仓止损与缓冲生效），
+			// 明细诚实记为截断为 0，并记住原本的入选原因供 applyScale 放大后还原。
+			origReason := ""
+			if !isFresh {
+				origReason = reasonHolding
+				if previous, ok := explain.items[id]; ok && previous.Reason != "" && previous.Reason != reasonNotRebalanced {
+					origReason = reasonHolding + ":" + previous.Reason
+				}
+			}
+			if result.truncatedReasons == nil {
+				result.truncatedReasons = make(map[string]string)
+			}
+			result.truncatedReasons[id] = origReason
 			explain.reject(id, StageDropped, reasonWeightTruncatedZero, scoreOf(id), rankOf[id])
 			continue
 		}
-		held = append(held, id)
-		_, isFresh := fresh[id]
 		explain.weight(id, weight, scoreOf(id), rankOf[id], isFresh)
 	}
 	// 上期持有的冻结标的仍记为持有：保持结束后 buffer 照常给它缓冲资格。

@@ -397,7 +397,11 @@ func (e *Executor) Converge(
 	if stop != nil {
 		return *stop, nil
 	}
-	run := &stageRun{blocked: append(blocked, exposures...), openBuyAccounts: spotRestingAccounts(resting), awaiting: awaitingResting(resting), deferredItems: plan.cooledItems()}
+	openBuyAccounts := make(map[string]struct{})
+	if orderSettings.RestingAllowOpen || orderSettings.RestingAllowClose {
+		openBuyAccounts = spotRestingAccounts(resting)
+	}
+	run := &stageRun{blocked: append(blocked, exposures...), openBuyAccounts: openBuyAccounts, awaiting: awaitingResting(resting), deferredItems: plan.cooledItems()}
 	if early, handled, err := e.runStages(ctx, spaceID, logicalAccount, &target, members, desired, env, actions, run); handled || err != nil {
 		return early, err
 	}

@@ -55,6 +55,16 @@ type FundingFix struct {
 	NewCount int64
 }
 
+// RateChanged 判断本次更正的资金费率之和变化是否超过复核比对容差。
+func (f FundingFix) RateChanged() bool {
+	return math.Abs(f.NewValue-f.OldValue) > fundingFixEpsilon
+}
+
+// CountChanged 判断本次更正的有效结算次数是否发生变化。
+func (f FundingFix) CountChanged() bool {
+	return f.NewCount != f.OldCount
+}
+
 // FundingClock 是资金费缓存使用的时钟，测试注入假时钟。
 type FundingClock interface {
 	Now() time.Time

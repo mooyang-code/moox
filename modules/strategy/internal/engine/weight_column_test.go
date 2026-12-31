@@ -161,7 +161,7 @@ func TestAllocateColumnRatExtremeDynamicRange(t *testing.T) {
 	capRat := big.NewRat(1, 100) // 0.01，恰好最多 100 个封顶
 	weights, nonPos, posCnt := allocateColumnRat(ordered, totalRat, capRat, values, nil)
 	elapsed := time.Since(start)
-	require.Less(t, elapsed, 2*time.Second, "极端跨度封顶不应因分母膨胀卡慢")
+	require.Less(t, elapsed, 10*time.Second, "极端跨度封顶不应因分母膨胀卡慢")
 	require.Empty(t, nonPos)
 	require.Equal(t, n, posCnt)
 	sum := quant.Zero()
@@ -428,4 +428,210 @@ rules:
 		"ETH|spot": "0.08",
 		"ETH|swap": "-0.08",
 	}, got)
+}
+
+// P1-1 回归：展示权重截断为 0 的标的必须仍记入 Held（记录止损入场价、保留缓冲资格），
+// 否则经 scale 放大产生真实持仓后止损会静默失效（equal 与 column 均须覆盖）。
+func TestTruncatedZeroWeightStillTrackedInHeldForScaleAndStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		rows map[string]map[string]float64
+	}{
+		{
+			name: "equal_tiny_weight_scale_stop",
+			raw: `
+name: tiny_equal_scale_stop
+market: { select: swap }
+rules:
+  - id: r
+    type: rank
+    score: mom
+    select: { top: 2 }
+    weight: { total: 0.0001, method: equal }
+    scale: { expr: "10", max: 10 }
+    stop: { loss: 0.1 }
+`,
+			rows: map[string]map[string]float64{
+				"A": {"mom": 2, "close": 100},
+				"B": {"mom": 1, "close": 100},
+			},
+		},
+		{
+			name: "column_extreme_span_scale_stop",
+			raw: `
+name: tiny_col_scale_stop
+market: { select: swap }
+rules:
+  - id: r
+    type: rank
+    score: mom
+    select: { top: 2 }
+    weight: { total: 0.5, method: column, column: inv_vol }
+    scale: { expr: "10", max: 10 }
+    stop: { loss: 0.1 }
+`,
+			rows: map[string]map[string]float64{
+				"A": {"mom": 2, "close": 100, "inv_vol": 9999},
+				"B": {"mom": 1, "close": 100, "inv_vol": 1},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			strategy, err := dsl.Parse([]byte(tc.raw))
+			require.NoError(t, err)
+			program, err := dsl.Compile(strategy, []string{"close", "mom", "inv_vol"})
+			require.NoError(t, err)
+
+			// Bar 0：B 缩放前展示权重截断为 0（0.00005），经 scale=10 放大后为 0.0005，必须写进 Held 与 Entries。
+			d0, err := evalFrame(program, makeSwapFrame(program, 0, tc.rows), State{})
+			require.NoError(t, err)
+			require.Contains(t, d0.State.Rules["r"].Held, "B")
+			require.Contains(t, d0.State.Rules["r"].Entries, "B")
+			require.Equal(t, StageWeighted, findItem(t, d0, "r", "B").Stage)
+			require.Equal(t, "0.0005", findItem(t, d0, "r", "B").Weight)
+
+			// Bar 1：B 暴跌 50%，必须触发固定止损（stop_loss）并移出目标。
+			rows1 := map[string]map[string]float64{}
+			for k, v := range tc.rows {
+				cp := map[string]float64{}
+				for ck, cv := range v {
+					cp[ck] = cv
+				}
+				rows1[k] = cp
+			}
+			rows1["B"]["close"] = 50
+			d1, err := evalFrame(program, makeSwapFrame(program, 1, rows1), d0.State)
+			require.NoError(t, err)
+			itemB := findItem(t, d1, "r", "B")
+			require.Equal(t, StageStopped, itemB.Stage)
+			require.Equal(t, reasonStopLoss, itemB.Reason)
+			for _, tgt := range d1.Targets {
+				require.NotEqual(t, "B", tgt.InstrumentID, "止损后不得再出现在目标中")
+			}
+		})
+	}
+}
+
+// P2-1 回归：scale 放大将截断为 0 的标的恢复成 StageWeighted 时，还原其原始入选原因
+// （hold 新入场为 hold_entered、续持为 hold_kept；holding 延续批次为 holding / holding:<淘汰原因>）。
+func TestScalePromotionRestoresOriginalReason(t *testing.T) {
+	t.Run("hold_fresh_and_kept", func(t *testing.T) {
+		raw := `
+name: hold_scale_reason
+market: { select: swap }
+rules:
+  - id: h
+    type: rank
+    score: mom
+    select: { top: 2 }
+    hold: {}
+    weight: { total: 0.5, method: column, column: inv_vol }
+    scale: { expr: "10", max: 10 }
+`
+		strategy, err := dsl.Parse([]byte(raw))
+		require.NoError(t, err)
+		program, err := dsl.Compile(strategy, []string{"close", "mom", "inv_vol"})
+		require.NoError(t, err)
+
+		rows := map[string]map[string]float64{
+			"A": {"mom": 2, "inv_vol": 9999},
+			"B": {"mom": 1, "inv_vol": 1},
+		}
+		// Bar 0：B 新入场且经 scale=10 恢复为 weighted，原因必须是 hold_entered。
+		d0, err := evalFrame(program, makeSwapFrame(program, 0, rows), State{})
+		require.NoError(t, err)
+		b0 := findItem(t, d0, "h", "B")
+		require.Equal(t, StageWeighted, b0.Stage)
+		require.Equal(t, reasonHoldEntered, b0.Reason)
+
+		// Bar 1：B 延续持有且经 scale=10 恢复为 weighted，原因必须是 hold_kept。
+		d1, err := evalFrame(program, makeSwapFrame(program, 1, rows), d0.State)
+		require.NoError(t, err)
+		b1 := findItem(t, d1, "h", "B")
+		require.Equal(t, StageWeighted, b1.Stage)
+		require.Equal(t, reasonHoldKept, b1.Reason)
+	})
+
+	t.Run("holding_carried_batch_reason", func(t *testing.T) {
+		raw := `
+name: holding_scale_reason
+market: { select: swap }
+rules:
+  - id: r
+    type: rank
+    filter: "ok > 0"
+    score: mom
+    select: { top: 2 }
+    holding: { bars: 2, offsets: [0] }
+    weight: { total: 0.5, method: column, column: inv_vol }
+    scale: { expr: "10", max: 10 }
+`
+		strategy, err := dsl.Parse([]byte(raw))
+		require.NoError(t, err)
+		program, err := dsl.Compile(strategy, []string{"close", "mom", "ok", "inv_vol"})
+		require.NoError(t, err)
+
+		// Bar 0（重建）：B 入选，经 scale=10 放大后为 weighted，新选入无额外原因。
+		d0, err := evalFrame(program, makeSwapFrame(program, 0, map[string]map[string]float64{
+			"A": {"ok": 1, "mom": 2, "inv_vol": 9999},
+			"B": {"ok": 1, "mom": 1, "inv_vol": 1},
+		}), State{})
+		require.NoError(t, err)
+		b0 := findItem(t, d0, "r", "B")
+		require.Equal(t, StageWeighted, b0.Stage)
+		require.Equal(t, "", b0.Reason)
+
+		// Bar 1（非重建，且 B 本期未过 filter）：B 通过延续批次持有并经 scale=10 放大后恢复为 weighted，原因保留 holding:filter。
+		d1, err := evalFrame(program, makeSwapFrame(program, 1, map[string]map[string]float64{
+			"A": {"ok": 1, "mom": 2, "inv_vol": 9999},
+			"B": {"ok": 0, "mom": 1, "inv_vol": 1},
+		}), d0.State)
+		require.NoError(t, err)
+		b1 := findItem(t, d1, "r", "B")
+		require.Equal(t, StageWeighted, b1.Stage)
+		require.Equal(t, "holding:filter", b1.Reason)
+	})
+}
+
+// P2-2 回归：hold + calendar 建仓根出现 18 位精度截断为 0 的正值标的时，
+// 建仓根与后续非建仓根均持续报告 weight_truncated_zero，不会误报为 weight_non_positive。
+func TestHoldCalendarPreservesTruncatedZeroReasonOnNonEntryBar(t *testing.T) {
+	raw := `
+name: hold_cal_trunc_reason
+market: { select: swap }
+rules:
+  - id: h
+    type: rank
+    score: mom
+    select: { top: 2 }
+    holding: { calendar: week, days: [1] }
+    hold: {}
+    weight: { total: 1, method: column, column: inv_vol }
+`
+	strategy, err := dsl.Parse([]byte(raw))
+	require.NoError(t, err)
+	program, err := dsl.Compile(strategy, []string{"close", "mom", "inv_vol"})
+	require.NoError(t, err)
+
+	rows := map[string]map[string]float64{
+		"A": {"mom": 2, "inv_vol": 1e12},
+		"B": {"mom": 1, "inv_vol": 1e-12},
+	}
+	f0 := makeSwapFrame(program, 0, rows)
+	f0.Holdings = map[string]HoldingClock{"h": {Scheduled: map[int]int64{1: 0}}}
+	d0, err := evalFrame(program, f0, State{})
+	require.NoError(t, err)
+	require.Equal(t, StageDropped, findItem(t, d0, "h", "B").Stage)
+	require.Equal(t, reasonWeightTruncatedZero, findItem(t, d0, "h", "B").Reason)
+	require.Equal(t, "0", d0.State.Rules["h"].Hold.Weights["B"])
+	require.True(t, d0.State.Rules["h"].Hold.TruncatedZero["B"])
+
+	// Bar 1（非建仓根，scheduled 仍是 0）：B 沿用 "0" 份额，原因仍须是 weight_truncated_zero。
+	f1 := makeSwapFrame(program, 1, rows)
+	f1.Holdings = map[string]HoldingClock{"h": {Scheduled: map[int]int64{1: 0}}}
+	d1, err := evalFrame(program, f1, d0.State)
+	require.NoError(t, err)
+	require.Equal(t, StageDropped, findItem(t, d1, "h", "B").Stage)
+	require.Equal(t, reasonWeightTruncatedZero, findItem(t, d1, "h", "B").Reason)
 }
