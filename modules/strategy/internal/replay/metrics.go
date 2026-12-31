@@ -7,6 +7,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/ledger"
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/perfmetrics"
 )
 
@@ -87,6 +88,7 @@ type accumulator struct {
 	grossExposureBars int
 	bankruptFrozen    bool
 	turnoverSum       float64
+	turnoverBars      int
 	holdingsSum       float64
 	periodsPerYr      float64
 	minBars           int
@@ -153,6 +155,10 @@ func minAnnualizedBars(calendar, bar string, duration time.Duration) int {
 }
 
 func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledger.Outcome, holdings int) {
+	a.addWithExec(barEnd, ok, ok, reason, outcome, holdings)
+}
+
+func (a *accumulator) addWithExec(barEnd time.Time, ok, executed bool, reason string, outcome ledger.Outcome, holdings int) {
 	m := &a.metrics
 	if m.Bars == 0 {
 		m.FirstBarEnd = barEnd
@@ -161,10 +167,13 @@ func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledg
 	m.Bars++
 	if ok {
 		m.OKBars++
-		a.turnoverSum += outcome.Turnover
 	} else {
 		m.SkippedBars++
 		m.SkipReasons[reason]++
+	}
+	if executed {
+		a.turnoverSum += outcome.Turnover
+		a.turnoverBars++
 	}
 	if len(outcome.Unfilled) > 0 {
 		m.UnfilledBars++
@@ -242,8 +251,8 @@ func (a *accumulator) finish() Metrics {
 	margin := perfmetrics.ComputeMargin(m.InitialEquity, m.FinalEquity, m.TotalTraded, m.TotalFee, m.TotalSlippage, m.TotalFunding)
 	m.GrossMarginBps = margin.GrossMarginBps
 	m.NetMarginBps = margin.NetMarginBps
-	if m.OKBars > 0 {
-		m.AverageTurnover = a.turnoverSum / float64(m.OKBars)
+	if a.turnoverBars > 0 {
+		m.AverageTurnover = a.turnoverSum / float64(a.turnoverBars)
 	}
 	if m.Bars > 0 {
 		m.AverageHoldings = a.holdingsSum / float64(m.Bars)
@@ -325,18 +334,37 @@ func periodsPerYear(calendar, bar string, duration time.Duration) float64 {
 	return float64(365*24*time.Hour) / float64(duration)
 }
 
-// limitations 是每份回放报告都要标注的局限；用到永续时再注明资金费与强平。
-// slippageBps 是回放的滑点（基点）：为 0 时说明不含滑点，否则说明成交价按收盘价加减这个比例。
-// rebalanceThreshold 是调仓阈值：为 0 时说明每根精确调仓。
-func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn string, slippageBps, rebalanceThreshold float64) []string {
+type limitationOptions struct {
+	LiquidateAfter     int
+	UsesTags           bool
+	UsesSwap           bool
+	HasEquity          bool
+	Calendar           string
+	FundingColumn      string
+	SlippageBps        float64
+	RebalanceThreshold float64
+	FillMode           string
+	HasAdjFactor       bool
+	HasLimitPct        bool
+	CompactBars        bool
+}
+
+// limitations 是每份回放报告都要标注的局限；用到永续、股票除权/涨跌停、次根开盘成交或紧凑落盘时另作说明。
+func limitations(opts limitationOptions) []string {
 	fill, cost := "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同", "手续费只按实际成交额计；不含滑点与盘口冲击"
-	if slippageBps > 0 {
+	if opts.FillMode == store.ReplayFillNextOpen {
+		fill = "研究回放（Delay 1）：按次根开盘价（next_open）成交，消除收盘信号即刻按同根收盘价成交的理想化偏差；首根开盘不调仓，最后一根的目标因区间内无次根开盘价而未执行；每期记录的目标列为当期新产出信号，当期换手、持仓与未达成对应上一期信号的执行结果"
+		if opts.SlippageBps > 0 {
+			fill = "研究回放（Delay 1）：按次根开盘价（next_open）加减滑点成交；首根开盘不调仓，最后一根的目标因区间内无次根开盘价而未执行；每期记录的目标列为当期新产出信号，当期换手、持仓与未达成对应上一期信号的执行结果"
+			cost = "成交价按次根 open 加减 " + strconv.FormatFloat(opts.SlippageBps, 'f', -1, 64) + " bps 滑点（买入上浮、卖出下浮），手续费按开盘价的成交额计；手续费不含滑点成本，滑点从权益扣除并单列 total_slippage；不含盘口冲击"
+		}
+	} else if opts.SlippageBps > 0 {
 		fill = "研究回放：按当期 close 加减滑点成交的理想化假设，与实盘在 bar_end 之后成交不同"
-		cost = "成交价按当期 close 加减 " + strconv.FormatFloat(slippageBps, 'f', -1, 64) + " bps 滑点（买入上浮、卖出下浮），手续费按收盘价的成交额计；手续费不含滑点成本，滑点从权益扣除并单列 total_slippage；不含盘口冲击"
+		cost = "成交价按当期 close 加减 " + strconv.FormatFloat(opts.SlippageBps, 'f', -1, 64) + " bps 滑点（买入上浮、卖出下浮），手续费按收盘价的成交额计；手续费不含滑点成本，滑点从权益扣除并单列 total_slippage；不含盘口冲击"
 	}
 	rebalance := exactRebalanceLimitation
-	if rebalanceThreshold > 0 {
-		rebalance = "差额不超过目标金额的 " + strconv.FormatFloat(roundPlaces(rebalanceThreshold*100, 4), 'f', -1, 64) + "% 时不调仓（开仓、清仓与反向照常成交）"
+	if opts.RebalanceThreshold > 0 {
+		rebalance = "差额不超过目标金额的 " + strconv.FormatFloat(roundPlaces(opts.RebalanceThreshold*100, 4), 'f', -1, 64) + "% 时不调仓（开仓、清仓与反向照常成交）"
 	}
 	notes := []string{
 		fill,
@@ -346,19 +374,36 @@ func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn stri
 		rebalance,
 	}
 	// 清算阈值为 0 表示不清算（股票成员的账本：停牌时按最后价格保持持仓）。
-	if liquidateAfter > 0 {
-		notes = append(notes, "持有标的连续缺价 "+strconv.Itoa(liquidateAfter)+" 期后在 ok 期按最后价清算（研究假设）")
+	if opts.LiquidateAfter > 0 {
+		notes = append(notes, "持有标的连续缺价 "+strconv.Itoa(opts.LiquidateAfter)+" 期后在 ok 期按最后价清算（研究假设）")
 	} else {
 		notes = append(notes, "缺价（停牌）的持仓按最后价格保持，不清算；成员净值只用于分配")
 	}
-	if usesTags {
+	if opts.UsesTags {
 		notes = append(notes, "标签只有当前成员关系：按标签选池存在幸存者偏差")
 	}
+	if opts.HasEquity {
+		if opts.HasAdjFactor {
+			notes = append(notes, "股票持仓按后复权因子（adj_factor）在除权除息日等比例调整持仓数量（红利再投资口径），保持权益连续（无复权因子值的个别标的如北交所仍按未复权处理）")
+		} else {
+			notes = append(notes, "股票数据集不含复权因子列（adj_factor），回放未处理除权除息，分红或送转日将产生假亏损")
+		}
+	}
+	if opts.HasLimitPct {
+		notes = append(notes, "回放按涨跌幅限制列（limit_pct）与前收盘价复权折算校验涨跌停不可成交（涨停不可买、跌停不可卖），未模拟 T+1、整手与印花税；不识别新股上市初期无涨跌幅限制，不还原 2026-07-06 前主板 ST 的 5%，且首根仅向前预读 1 根（首根前一日停牌标的或日内盘中起跑首日不校验）")
+	} else if opts.Calendar == "cn_stock" {
+		notes = append(notes, "A 股数据集不含涨跌幅限制列（limit_pct），回放未校验涨跌停不可成交")
+	}
 	switch {
-	case usesSwap && fundingColumn != "":
-		notes = append(notes, "永续按收盘价逐期结算盈亏、不占用现金：资金费按 "+fundingColumn+" 列结算（上一根收盘调仓之前的持仓乘本根费率），不模拟强平与保证金率")
-	case usesSwap:
+	case opts.UsesSwap && opts.FundingColumn != "" && opts.FillMode == store.ReplayFillNextOpen:
+		notes = append(notes, "永续按收盘价逐期结算盈亏、不占用现金：资金费按 "+opts.FundingColumn+" 列结算（上一根期末、本根开盘调仓前的持仓乘本根费率），不模拟强平与保证金率")
+	case opts.UsesSwap && opts.FundingColumn != "":
+		notes = append(notes, "永续按收盘价逐期结算盈亏、不占用现金：资金费按 "+opts.FundingColumn+" 列结算（上一根收盘调仓之前的持仓乘本根费率），不模拟强平与保证金率")
+	case opts.UsesSwap:
 		notes = append(notes, "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率")
+	}
+	if opts.CompactBars {
+		notes = append(notes, "紧凑落盘模式：逐期明细不保存目标权重与持仓快照，仅保留曲线、指标、摘要与仓位变动事件")
 	}
 	notes = append(notes, riskMetricsLimitation, qualityMetricsLimitation)
 	return notes

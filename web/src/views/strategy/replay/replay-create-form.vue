@@ -74,6 +74,13 @@
       </a-radio-group>
       <template #extra>{{ inputHint }}</template>
     </a-form-item>
+    <a-form-item label="成交价模式">
+      <a-radio-group v-model="form.fill_mode" type="button" size="small">
+        <a-radio value="close">当期收盘价</a-radio>
+        <a-radio value="next_open">次根开盘价（Delay 1）</a-radio>
+      </a-radio-group>
+      <template #extra>{{ fillModeHint }}</template>
+    </a-form-item>
     <a-form-item label="区间" required>
       <!-- 表单项内容区是横向 flex：包一层纵向容器，选择器与说明上下排列。 -->
       <div class="range-block">
@@ -105,7 +112,11 @@
     </a-form-item>
     <a-form-item label="滑点（bps）">
       <a-input-number v-model="form.slippage_bps" :min="0" :max="200" :step="1" />
-      <template #extra>成交价在收盘价上按方向加减这个比例：买入上浮、卖出下浮；0 表示按收盘价成交。</template>
+      <template #extra>{{
+        form.fill_mode === "next_open"
+          ? "成交价在次根开盘价上按方向加减这个比例：买入上浮、卖出下浮；0 表示按次根开盘价成交。"
+          : "成交价在收盘价上按方向加减这个比例：买入上浮、卖出下浮；0 表示按收盘价成交。"
+      }}</template>
     </a-form-item>
     <a-form-item label="调仓阈值（%）">
       <a-input-number v-model="form.rebalance_threshold_pct" :min="0" :max="50" :step="1" />
@@ -113,7 +124,17 @@
     </a-form-item>
     <a-form-item v-if="usesSwap && !pooled" label="资金费列（可选）">
       <a-input v-model="form.funding_column" placeholder="funding_rate" allow-clear />
-      <template #extra>写了就按这一列（本根累计的资金费率）给永续持仓结算资金费：上一根收盘调仓之前的持仓乘本根费率。</template>
+      <template #extra>{{
+        form.fill_mode === "next_open"
+          ? "写了就按这一列（本根累计的资金费率）给永续持仓结算资金费：上一根期末（本根开盘调仓前）持仓乘本根费率。"
+          : "写了就按这一列（本根累计的资金费率）给永续持仓结算资金费：上一根收盘调仓之前的持仓乘本根费率。"
+      }}</template>
+    </a-form-item>
+    <a-form-item label="紧凑落盘">
+      <a-switch v-model="form.compact_bars" />
+      <template #extra
+        >开启后不保存逐期目标与持仓快照，仅保留曲线、指标、摘要与仓位变动事件，用于宽截面长历史回放以大幅减少磁盘占用。</template
+      >
     </a-form-item>
   </a-form>
 </template>
@@ -198,6 +219,11 @@ const inputHint = computed(() => {
     return "经主机网关调因子引擎，按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制；附加来源仍读 View。不支持策略池与股票。";
   return "读计算任务的结果 View：区间受 View 保留的根数限制。";
 });
+const fillModeHint = computed(() =>
+  form.value.fill_mode === "next_open"
+    ? "当期收盘产生信号，下一根 K 线开盘价执行调仓（Delay 1），消除收盘信号按同根收盘价成交的理想化偏差；要求 View 含 open 列。"
+    : "按当期收盘价成交的理想化假设；A 股或短周期策略建议改用次根开盘价（Delay 1）交叉验证。"
+);
 // 永续手续费只在主帧读永续时用到
 const mainMarkets = computed(() => replayMainMarkets(form.value));
 const usesSwap = computed(() => mainMarkets.value.includes("swap"));

@@ -74,13 +74,16 @@ func engineRetError(method string, info *commonpb.RetInfo) error {
 }
 
 // ComputeColumns 返回“因子现算”请求引擎在某个市场返回的列：与 View 来源读主帧的列相同（close、当期列、bars[-1] 列，用到 params() 时
-// 加 __params），计资金费时永续再加资金费列。
-func ComputeColumns(program *dsl.Program, fundingColumn, market string) []string {
+// 加 __params），next_open 模式另加 open 列，计资金费时永续再加资金费列。
+func ComputeColumns(program *dsl.Program, fundingColumn, fillMode, market string) []string {
 	columns := mainColumns(program, market)
-	if fundingColumn != "" && market == dsl.MarketSwap {
-		columns = uniqueStrings(append(columns, fundingColumn))
+	if fillMode == store.ReplayFillNextOpen {
+		columns = append(columns, "open")
 	}
-	return columns
+	if fundingColumn != "" && market == dsl.MarketSwap {
+		columns = append(columns, fundingColumn)
+	}
+	return uniqueStrings(columns)
 }
 
 // ComputeStepPeriods 返回“因子现算”每步请求的期数：按“序列数 × 列数 × 每个值约 48 字节”估算一期的大小，单步控制在 3 MiB 以内、
@@ -209,7 +212,7 @@ func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolve
 	}
 	notes := make([]string, 0, len(source.sessions))
 	for _, session := range source.sessions {
-		columns := ComputeColumns(program, job.FundingColumn, session.market.market)
+		columns := ComputeColumns(program, job.FundingColumn, job.FillMode, session.market.market)
 		widest = max(widest, len(columns))
 		rsp, err := r.Engine.OpenReplay(ctx, &factorpb.OpenReplayReq{
 			ReplayId: session.id, TaskId: session.task.FactorTaskID, From: bars[0].StorageStart.UTC().Format(time.RFC3339),
@@ -260,6 +263,9 @@ func (s *computeSource) adopt(session *computeSession, rsp *factorpb.OpenReplayR
 			return "", fmt.Errorf("因子引擎里成员 %s 的定义（%s）与发起回放时（%s）不一致：引擎的任务目录可能还没更新，请稍后重新发起",
 				factor.GetMemberKey(), readiness.Contract(factor.GetDefinitionHash(), factor.GetKind()), pinned)
 		}
+	}
+	if s.job.FillMode == store.ReplayFillNextOpen && len(rsp.GetSourceFields()) > 0 && !slices.Contains(rsp.GetSourceFields(), "open") {
+		return "", fmt.Errorf("因子引擎的%s源数据缺少 open 列，无法按次根开盘价（next_open）回放", s.marketPrefix(session))
 	}
 	session.periods = rsp.GetPeriodTimes()
 	if len(session.periods) == 0 {

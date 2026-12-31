@@ -174,7 +174,10 @@ function normalizeReplay(value: Partial<Replay> | null | undefined): Replay {
     instance_id: value?.instance_id ?? "",
     session_id: value?.session_id ?? "",
     calendar: value?.calendar ?? "",
-    input: value?.input || "view"
+    input: value?.input || "view",
+    fill_mode: value?.fill_mode || "close",
+    compact_bars: Boolean(value?.compact_bars),
+    pinned: Boolean(value?.pinned)
   };
 }
 
@@ -511,6 +514,15 @@ export async function listReplayInstrumentEvents(
 
 export async function cancelReplay(replay_id: string) {
   const response = await callStrategy<{ replay_id: string }, { replay?: Replay }>("CancelReplay", { replay_id });
+  return normalizeReplay(response.replay);
+}
+
+/** 固定或取消固定回放基准（已固定的回放不受保留期与条数上限清理）。 */
+export async function pinReplay(replay_id: string, pinned: boolean) {
+  const response = await callStrategy<{ replay_id: string; pinned: boolean }, { replay?: Replay }>("PinReplay", {
+    replay_id,
+    pinned
+  });
   return normalizeReplay(response.replay);
 }
 

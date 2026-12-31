@@ -93,6 +93,10 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	if err != nil {
 		return &strategypb.StartReplayRsp{RetInfo: invalid(err)}, nil
 	}
+	fillMode, err := replayFillModeOf(req.GetFillMode())
+	if err != nil {
+		return &strategypb.StartReplayRsp{RetInfo: invalid(err)}, nil
+	}
 	compute := inputSource == store.ReplayInputCompute
 	// 先做一次低成本计数：排队已满时不必再解析绑定、让 Storage 现算覆盖统计；事务内的计数仍是最终判定。
 	if active, err := s.Store.CountActiveReplays(ctx, scoped); err != nil {
@@ -138,6 +142,9 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	if fundingColumn != "" && resolved.Market.Single() && !slices.Contains(resolved.ViewColumns, fundingColumn) {
 		return &strategypb.StartReplayRsp{RetInfo: invalid(fmt.Errorf("永续的 View 没有资金费列 %s", fundingColumn))}, nil
 	}
+	if fillMode == store.ReplayFillNextOpen && !compute && !slices.Contains(resolved.ViewColumns, "open") {
+		return &strategypb.StartReplayRsp{RetInfo: invalid(errors.New("回放绑定的 View 缺少 open 列，无法按次根开盘价（next_open）成交"))}, nil
+	}
 	// A 股日线按上海日期回放：区间两端换成所在上海日期的零点，记录与执行都用换算后的区间（行键是交易日期的 UTC 零点，见 input.ReplayRange）。
 	if start, end, err = period.ReplayRange(resolved.Calendar, resolved.Bar, start, end); err != nil {
 		return &strategypb.StartReplayRsp{RetInfo: invalid(err)}, nil
@@ -153,7 +160,7 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 		if end, generations, series, err = s.Resolver.ComputeReplayWindow(ctx, scoped, resolved, start, end, s.nowTime()); err == nil {
 			widest := 0
 			for _, market := range resolved.Markets() {
-				widest = max(widest, len(replay.ComputeColumns(program, fundingColumn, market)))
+				widest = max(widest, len(replay.ComputeColumns(program, fundingColumn, fillMode, market)))
 			}
 			_, err = replay.ComputeStepPeriods(series, widest, len(program.Params) > 0, 1)
 		}
@@ -184,7 +191,7 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	for key, task := range bindings {
 		replayTasks[key] = store.ReplayTask{FactorTaskID: task.FactorTaskID, DatasetID: task.DatasetID, ViewGeneration: generations[key]}
 	}
-	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), RebalanceThreshold: req.GetRebalanceThreshold(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
+	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, FillMode: fillMode, CompactBars: req.GetCompactBars(), StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), RebalanceThreshold: req.GetRebalanceThreshold(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
 	if err := s.Store.CreateReplay(ctx, replay); err != nil {
 		return &strategypb.StartReplayRsp{RetInfo: writeError(err)}, nil
 	}
@@ -196,6 +203,18 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 		return &strategypb.StartReplayRsp{RetInfo: failure(err)}, nil
 	}
 	return &strategypb.StartReplayRsp{RetInfo: success(), Replay: replayProto(created), BarCount: int32(len(bars)), FirstBarEnd: millis(bars[0].BarEnd), LastBarEnd: millis(bars[len(bars)-1].BarEnd)}, nil
+}
+
+// replayFillModeOf 确定回放的成交价模式：不写按 close（当期收盘价）；next_open 按次根开盘价（Delay 1）成交。
+func replayFillModeOf(raw string) (string, error) {
+	mode := strings.TrimSpace(raw)
+	if mode == "" {
+		return store.ReplayFillClose, nil
+	}
+	if mode != store.ReplayFillClose && mode != store.ReplayFillNextOpen {
+		return "", fmt.Errorf("fill_mode 只能是 %s（当期收盘价）或 %s（次根开盘价）", store.ReplayFillClose, store.ReplayFillNextOpen)
+	}
+	return mode, nil
 }
 
 // replayInputOf 确定回放主帧的输入来源：不写按 view；声明了 factor_params 的策略必须用 compute（可变成员的参数随策略逐期变化，
@@ -465,4 +484,25 @@ func (s *Service) CancelReplay(ctx context.Context, req *strategypb.CancelReplay
 		return &strategypb.CancelReplayRsp{RetInfo: failure(err)}, nil
 	}
 	return &strategypb.CancelReplayRsp{RetInfo: success(), Replay: replayProto(cancelled)}, nil
+}
+
+func (s *Service) PinReplay(ctx context.Context, req *strategypb.PinReplayReq) (*strategypb.PinReplayRsp, error) {
+	if err := s.ready(); err != nil {
+		return &strategypb.PinReplayRsp{RetInfo: failure(err)}, nil
+	}
+	if req == nil {
+		return &strategypb.PinReplayRsp{RetInfo: invalid(errNilRequest)}, nil
+	}
+	target, err := s.scopedReplay(ctx, req.GetReplayId())
+	if err != nil {
+		return &strategypb.PinReplayRsp{RetInfo: lookupError(err)}, nil
+	}
+	if err := s.Store.SetReplayPinned(ctx, target.ReplayID, req.GetPinned(), s.nowTime()); err != nil {
+		return &strategypb.PinReplayRsp{RetInfo: failure(err)}, nil
+	}
+	updated, err := s.Store.GetReplay(ctx, target.ReplayID)
+	if err != nil {
+		return &strategypb.PinReplayRsp{RetInfo: failure(err)}, nil
+	}
+	return &strategypb.PinReplayRsp{RetInfo: success(), Replay: replayProto(updated)}, nil
 }

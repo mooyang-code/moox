@@ -159,7 +159,7 @@ export interface Replay {
   /** 现货与股票的单边手续费、永续的单边手续费（bps）。 */
   spot_fee_bps: number;
   swap_fee_bps: number;
-  /** 滑点（bps）：成交价在收盘价上按方向加减这个比例，买入上浮、卖出下浮。 */
+  /** 滑点（bps）：成交价在基准成交价（close 模式为收盘价、next_open 模式为次根开盘价）上按方向加减这个比例，买入上浮、卖出下浮。 */
   slippage_bps: number;
   /** 调仓阈值（比例）：差额不超过目标金额的这个比例时不调仓；0 表示每根精确调仓。 */
   rebalance_threshold: number;
@@ -180,10 +180,19 @@ export interface Replay {
   calendar: string;
   /** 主帧的因子数据来源：view 读结果 View；compute 是因子现算（经主机网关调因子引擎，按因子机本地 K 线与回放中的参数现算）。 */
   input: ReplayInput | string;
+  /** 成交价模式：close 当期收盘价；next_open 次根开盘价（Delay 1）。 */
+  fill_mode: ReplayFillMode | string;
+  /** 紧凑落盘模式：不保存逐期 targets_json 与 positions_json，仅保留曲线、指标、摘要与事件。 */
+  compact_bars: boolean;
+  /** 是否固定为基准（不受保留期与条数上限清理）。 */
+  pinned: boolean;
 }
 
 /** 回放主帧的因子数据来源。 */
 export type ReplayInput = "view" | "compute";
+
+/** 回放成交价模式。 */
+export type ReplayFillMode = "close" | "next_open";
 
 /** 回放中一个周期的记录；brief 列表不含目标、持仓与摘要 JSON。 */
 export interface ReplayBar {
@@ -242,7 +251,7 @@ export interface StartReplayRequest {
   end_time: number;
   spot_fee_bps: number;
   swap_fee_bps: number;
-  /** 滑点（bps，0～200）：成交价在收盘价上按方向加减这个比例。 */
+  /** 滑点（bps，0～200）：成交价在基准成交价（close 模式为收盘价、next_open 模式为次根开盘价）上按方向加减这个比例。 */
   slippage_bps: number;
   /** 调仓阈值（比例，0～0.5）；0 表示每根精确调仓。 */
   rebalance_threshold: number;
@@ -250,6 +259,10 @@ export interface StartReplayRequest {
   funding_column?: string;
   /** 主帧的因子数据来源，不写按 view；声明了 factor_params 的策略必须用 compute。 */
   input?: ReplayInput;
+  /** 成交价模式，不写按 close；next_open 按次根开盘价（Delay 1）成交。 */
+  fill_mode?: ReplayFillMode;
+  /** 紧凑落盘模式：不保存逐期 targets_json 与 positions_json。 */
+  compact_bars?: boolean;
 }
 
 /** 发起回放的结果：任务与实际回放的根数、首末根 bar_end。 */

@@ -48,7 +48,9 @@ const base: ReplayFormState = {
   slippage_bps: 0,
   rebalance_threshold_pct: 5,
   funding_column: "",
-  input: "view"
+  input: "view",
+  fill_mode: "close",
+  compact_bars: false
 };
 
 describe("replay form model", () => {

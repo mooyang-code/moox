@@ -1,4 +1,4 @@
-import type { ReplayInput, StrategyTaskRequirement } from "@/api/strategy/types";
+import type { ReplayFillMode, ReplayInput, StrategyTaskRequirement } from "@/api/strategy/types";
 import type { FactorTask } from "@/api/factor/types";
 import { MARKET_ORDER, mainMarkets, requirementTaskKeys, taskKeyMarkets } from "@/views/strategy/market-mode";
 import { freqSeconds } from "@/views/factor/shared/health";
@@ -27,6 +27,10 @@ export interface ReplayFormState {
   funding_column: string;
   /** 主帧的因子数据来源：view 读结果 View，compute 是因子现算。 */
   input: ReplayInput;
+  /** 成交价模式：close 当期收盘价，next_open 次根开盘价（Delay 1）。 */
+  fill_mode: ReplayFillMode;
+  /** 紧凑落盘模式：不保存逐期目标与持仓快照，仅保留曲线、指标、摘要与事件。 */
+  compact_bars: boolean;
   /** 从实例发起时实例引用的策略定义（页面按实例 ID 读回）；只用来判断是不是策略池，没读到时为空。 */
   instance_strategy_id?: string;
   /** 后端按定义或 DSL 草稿推出的要绑定的任务（页面读回；从实例发起时按实例引用的定义）；还没读到时为空。 */

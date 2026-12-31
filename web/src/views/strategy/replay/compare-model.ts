@@ -7,7 +7,14 @@ import { barSeconds } from "@/utils/frequency";
 import { toInstantMs } from "@/utils/time-zone";
 import { buildKlineChartRecords, timeSeriesRowsToTableRows } from "@/views/data/view-browse/view-browse-utils";
 import { MARKET_ORDER } from "@/views/strategy/market-mode";
-import { parseMetrics, replayFeeText, replayRangeLabel, replayThresholdText, type ReplayMetrics } from "./model";
+import {
+  parseMetrics,
+  replayFeeText,
+  replayFillModeLabel,
+  replayRangeLabel,
+  replayThresholdText,
+  type ReplayMetrics
+} from "./model";
 import { pickReplaySeriesTag } from "./replay-kline";
 
 /** 一次最多对比几个回放：再多曲线就分不清了。 */
@@ -108,6 +115,7 @@ export function compareRows(replays: Replay[], zone: string): CompareRow[] {
   });
   return [
     { label: "区间", values: replays.map(item => replayRangeLabel(item, zone).replace(/ \d{2}:\d{2}(:\d{2})?( UTC\S*)?/g, "")) },
+    { label: "成交价模式", values: replays.map(item => replayFillModeLabel(item.fill_mode)) },
     { label: "手续费", values: replays.map(item => replayFeeText(item)) },
     { label: "调仓阈值", values: replays.map(item => replayThresholdText(item.rebalance_threshold)) },
     row("累计收益", item => pct(item.total_return)),

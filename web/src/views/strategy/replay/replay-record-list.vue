@@ -27,6 +27,7 @@
         >
           <span class="replay-line">
             <a-tag size="small" :color="replayStatusColor(item.status)">{{ replayStatusLabel(item.status) }}</a-tag>
+            <a-tag v-if="item.pinned" size="small" color="gold" class="pinned-tag">已固定</a-tag>
             <span class="replay-source">{{ replaySourceLabel(item, strategies) }}</span>
           </span>
           <span class="replay-line muted mono">{{ replayTasksText(item) }}</span>

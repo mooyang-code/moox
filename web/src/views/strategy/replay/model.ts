@@ -626,11 +626,17 @@ function parseObject(raw?: string): any {
   }
 }
 
+function unfilledReasonLabel(reason: string): string {
+  return ({ limit_up: "涨停不可买", limit_down: "跌停不可卖" } as Record<string, string>)[reason] ?? reason;
+}
+
 /** 解析一期的完整记录（positions_json 与 summary_json）；brief 记录或无法解析时返回空明细。 */
 export function parseBarDetail(bar: ReplayBar): ReplayBarDetail {
   const positions = parseObject(bar.positions_json);
   const summary = parseObject(bar.summary_json);
   const ledger = summary.ledger && typeof summary.ledger === "object" ? summary.ledger : {};
+  const unfilledReasons: Record<string, string> =
+    ledger.unfilled_reasons && typeof ledger.unfilled_reasons === "object" ? ledger.unfilled_reasons : {};
   const equity = bar.equity > 0 ? bar.equity : 0;
   const items: ReplayPosition[] = Object.entries(
     positions.positions && typeof positions.positions === "object" ? positions.positions : {}
@@ -665,7 +671,10 @@ export function parseBarDetail(bar: ReplayBar): ReplayBarDetail {
     fee: Number(ledger.fee ?? 0),
     slippage: Number(ledger.slippage ?? 0),
     funding: Number(ledger.funding ?? 0),
-    unfilled: list(ledger.unfilled).map(positionLabel),
+    unfilled: list(ledger.unfilled).map(id => {
+      const reason = unfilledReasons[id];
+      return reason ? `${positionLabel(id)}（${unfilledReasonLabel(reason)}）` : positionLabel(id);
+    }),
     liquidated: list(ledger.liquidated).map(positionLabel),
     buyScale: ledger.buy_scale === undefined || ledger.buy_scale === null ? null : Number(ledger.buy_scale),
     notes: list(summary.decision?.notes),
@@ -676,6 +685,11 @@ export function parseBarDetail(bar: ReplayBar): ReplayBarDetail {
 /** 回放主帧的因子数据来源说明。 */
 export function replayInputLabel(input?: string): string {
   return input === "compute" ? "因子现算" : "结果 View";
+}
+
+/** 回放成交价模式说明。 */
+export function replayFillModeLabel(fillMode?: string): string {
+  return fillMode === "next_open" ? "次根开盘价（Delay 1）" : "当期收盘价";
 }
 
 /** 一期生效的逐期提交参数（params_json）：每个成员的每个参数一条“成员 参数 = 值”，有按标的覆盖时注明个数；按成员、参数名排序。 */
@@ -764,6 +778,8 @@ export function replayFormFromReplay(replay: Replay) {
     slippage_bps: replay.slippage_bps ?? 0,
     rebalance_threshold_pct: thresholdPercent(replay.rebalance_threshold),
     funding_column: replay.funding_column ?? "",
-    input: replay.input === "compute" ? ("compute" as const) : ("view" as const)
+    input: replay.input === "compute" ? ("compute" as const) : ("view" as const),
+    fill_mode: replay.fill_mode === "next_open" ? ("next_open" as const) : ("close" as const),
+    compact_bars: Boolean(replay.compact_bars)
   };
 }

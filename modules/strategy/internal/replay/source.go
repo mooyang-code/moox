@@ -69,6 +69,8 @@ type viewMarket struct {
 	passed map[int]map[string]struct{}
 	// sources 是各附加来源的行读取器（来源名 → 读取器）：每段按 as-of 读来源应读的那几根，并进主帧的行。
 	sources map[string]*input.RangeLoader
+	// seedPrev 为真时首次 Load 对该市场多读 segment[0].PreviousStart 一根，用于给首根 bar 预热前一交易日收盘价与复权因子（涨跌停校验）。
+	seedPrev bool
 }
 
 func newViewMarket(market *replayMarket, task store.ReplayTask, rows, history *input.RangeLoader) *viewMarket {
@@ -106,22 +108,33 @@ func mainColumns(program *dsl.Program, market string) []string {
 }
 
 // newViewSource 构造单策略回放的 View 来源：每个市场一个行读取器与一个年龄判定的历史读取器，加上附加来源的读取器。
-// 计资金费时永续的行另读费率列。
+// 按回放模式与 View 实际列自动补读 open（next_open 模式）、adj_factor（除权除息）、limit_pct（涨跌停）及永续资金费列。
 func (r *Runner) newViewSource(ctx context.Context, job store.Replay, resolved input.Resolved, program *dsl.Program, views map[string]upstream.ViewInfo,
 	markets []*replayMarket, end time.Time, acc *accumulator, abort func(context.Context) error) (*viewSource, error) {
 	columnsOf := func(market string) []string {
 		columns := mainColumns(program, market)
-		if job.FundingColumn == "" || market != dsl.MarketSwap {
-			return columns
+		if job.FillMode == store.ReplayFillNextOpen {
+			columns = append(columns, "open")
 		}
-		return uniqueStrings(append(columns, job.FundingColumn))
+		if viewHasColumn(views[market], "adj_factor") {
+			columns = append(columns, "adj_factor")
+		}
+		if viewHasColumn(views[market], "limit_pct") {
+			columns = append(columns, "limit_pct")
+		}
+		if job.FundingColumn != "" && market == dsl.MarketSwap {
+			columns = append(columns, job.FundingColumn)
+		}
+		return uniqueStrings(columns)
 	}
 	source := &viewSource{runner: r, job: job, resolved: resolved, program: program, end: end, acc: acc, abort: abort}
 	for _, market := range markets {
 		view := views[market.market]
-		source.markets = append(source.markets, newViewMarket(market, job.Tasks[market.market],
+		vm := newViewMarket(market, job.Tasks[market.market],
 			&input.RangeLoader{Client: r.Client, SpaceID: job.SpaceID, View: view, Subjects: market.subjects, Columns: columnsOf(market.market), Abort: abort},
-			&input.RangeLoader{Client: r.Client, SpaceID: job.SpaceID, View: view, Subjects: market.subjects, Columns: []string{"close"}, Abort: abort}))
+			&input.RangeLoader{Client: r.Client, SpaceID: job.SpaceID, View: view, Subjects: market.subjects, Columns: []string{"close"}, Abort: abort})
+		vm.seedPrev = viewHasColumn(view, "limit_pct")
+		source.markets = append(source.markets, vm)
 	}
 	if err := attachSources(ctx, r.Client, job.SpaceID, resolved, program, source.markets, abort); err != nil {
 		return nil, err
@@ -163,15 +176,15 @@ func (s *viewSource) switchView(taskKey string, view upstream.ViewInfo) {
 
 // Load 读一段 bar（View 来源不用 nextParams）。
 func (s *viewSource) Load(ctx context.Context, segment []period.PeriodBoundaries, _ engine.ParamSet) (map[string]marketSegment, error) {
-	readFrom := segment[0].StorageStart
-	if s.program.UsesPreviousBar && !segment[0].PreviousStart.IsZero() {
-		readFrom = segment[0].PreviousStart
-	}
 	revisionRereads := 0
 reload:
 	for {
 		loaded := make(map[string]marketSegment, len(s.markets))
 		for _, market := range s.markets {
+			readFrom := segment[0].StorageStart
+			if (s.program.UsesPreviousBar || market.seedPrev) && !segment[0].PreviousStart.IsZero() {
+				readFrom = segment[0].PreviousStart
+			}
 			market.history.ExpectedRevision = 0
 			rows, err := market.rows.Load(ctx, readFrom, segment[len(segment)-1].StorageStart.Add(time.Nanosecond))
 			var ages *presence
@@ -219,6 +232,9 @@ reload:
 			s.switchView(taskKey, view)
 			s.acc.setNote(noteIndexSwitch, fmt.Sprintf("回放过程中 View 重建了 %d 次索引，每次都按新索引复查了剩余区间后继续", s.switches))
 			continue reload
+		}
+		for _, market := range s.markets {
+			market.seedPrev = false
 		}
 		return loaded, nil
 	}
