@@ -45,6 +45,7 @@ type MarketDataAdapter struct {
 	// 以下字段供测试隔离注入；生产零值自动使用进程级默认实现。
 	weight             *weightGovernor
 	fundingCache       *marketfetch.FundingCache
+	futuresDataLimiter *fundingLimiter
 	realtimeRetryDelay time.Duration
 }
 

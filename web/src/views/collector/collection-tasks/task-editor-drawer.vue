@@ -428,15 +428,24 @@ const selectedTagRoutes = computed<TaskTagRoute[]>(() =>
   editorSubjectTags.value.map(tag => ({ tag_id: tag.tag_id, source: tagSource(tag), market: tagMarketType(tag) }))
 );
 const crossMarketSelected = computed(() => isCrossMarketSelection(selectedTagRoutes.value));
-// 选了不支持推送（premium_index / mark_basis）或不支持云函数（funding_rate / funding_count）的附加字段时提前给出采集方式提示。
+// 选了不支持推送（premium_index / mark_basis / 持仓量与多空比）或不支持云函数（funding_rate / funding_count / 持仓量与多空比）的附加字段时提前给出采集方式提示。
 const extraFieldIngestWarning = computed(() => {
   if (editing.value || editor.data_type !== "kline") return "";
   const chosen = new Set(selectedOutputFields.value.map(id => id.trim().toLowerCase()));
   const hasBasis = chosen.has("premium_index") || chosen.has("mark_basis");
   const hasFunding = chosen.has("funding_rate") || chosen.has("funding_count");
-  if (!hasBasis && !hasFunding) return "";
+  const hasPositionMetrics =
+    chosen.has("open_interest") ||
+    chosen.has("oi_value") ||
+    chosen.has("ls_account_ratio") ||
+    chosen.has("top_ls_account_ratio") ||
+    chosen.has("top_ls_position_ratio");
+  if (!hasBasis && !hasFunding && !hasPositionMetrics) return "";
   const effectiveSpace = (editor.space_id || selectedSpaceId.value || "").trim().toLowerCase();
   const effectiveIngest = ingest.value || (effectiveSpace === "crypto" ? "stream" : "");
+  if (hasPositionMetrics && effectiveIngest !== "local") {
+    return "所选持仓量/多空比字段（open_interest / oi_value / *ls_*_ratio）不支持推送与云函数拉取，请将采集方式改为「本地拉取（local）」。";
+  }
   if (hasBasis && effectiveIngest === "stream") {
     return hasFunding
       ? "所选 premium_index / mark_basis 不支持推送（crypto 默认值），且同时选了资金费字段不支持云函数，请将采集方式改为「本地拉取（local）」。"

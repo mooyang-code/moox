@@ -22,6 +22,10 @@ const (
 	pathHistoryMarkPriceCandles = "/api/v5/market/history-mark-price-candles"
 	pathIndexCandles            = "/api/v5/market/index-candles"
 	pathHistoryIndexCandles     = "/api/v5/market/history-index-candles"
+	pathRubikOpenInterest       = "/api/v5/rubik/stat/contracts/open-interest-history"
+	pathRubikLSAccount          = "/api/v5/rubik/stat/contracts/long-short-account-ratio-contract"
+	pathRubikTopLSAccount       = "/api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader"
+	pathRubikTopLSPosition      = "/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader"
 	pathInstruments             = "/api/v5/public/instruments"
 )
 
@@ -101,19 +105,26 @@ var limits struct {
 	markCandles, historyMark *rate.Limiter
 	indexCandles             *rate.Limiter
 	historyIndex             *rate.Limiter
+	rubikOI, rubikLSAcc      *rate.Limiter
+	rubikTopAcc, rubikTopPos *rate.Limiter
 }
 
 // limiterFor 返回接口的令牌桶；速率取 okx.yaml，读不到配置时用内置默认
-// （candles 15/s、history-candles 2/s、mark-price-candles 8/s、history-mark-price-candles 2/s、index-candles 8/s、history-index-candles 1/s）。
+// （candles 15/s、history-candles 2/s、mark-price-candles 8/s、history-mark-price-candles 2/s、
+// index-candles 8/s、history-index-candles 1/s、rubik-open-interest 2/s、三个 rubik 多空比端点各 1.8/s）。
 func limiterFor(path string) *rate.Limiter {
 	limits.once.Do(func() {
 		candles, history := 15.0, 2.0
 		mark, historyMark := 8.0, 2.0
 		index, historyIndex := 8.0, 1.0
+		rubikOI, rubikLSAcc := 2.0, 1.8
+		rubikTopAcc, rubikTopPos := 1.8, 1.8
 		if cfg, err := LoadConfig(); err == nil {
 			candles, history = cfg.CandlesRPS, cfg.HistoryCandlesRPS
 			mark, historyMark = cfg.MarkCandlesRPS, cfg.HistoryMarkCandlesRPS
 			index, historyIndex = cfg.IndexCandlesRPS, cfg.HistoryIndexCandlesRPS
+			rubikOI, rubikLSAcc = cfg.RubikOpenInterestRPS, cfg.RubikLSAccountRPS
+			rubikTopAcc, rubikTopPos = cfg.RubikTopLSAccountRPS, cfg.RubikTopLSPositionRPS
 		}
 		limits.candles = rate.NewLimiter(rate.Limit(candles), 1)
 		limits.history = rate.NewLimiter(rate.Limit(history), 1)
@@ -121,6 +132,10 @@ func limiterFor(path string) *rate.Limiter {
 		limits.historyMark = rate.NewLimiter(rate.Limit(historyMark), 1)
 		limits.indexCandles = rate.NewLimiter(rate.Limit(index), 1)
 		limits.historyIndex = rate.NewLimiter(rate.Limit(historyIndex), 1)
+		limits.rubikOI = rate.NewLimiter(rate.Limit(rubikOI), 1)
+		limits.rubikLSAcc = rate.NewLimiter(rate.Limit(rubikLSAcc), 1)
+		limits.rubikTopAcc = rate.NewLimiter(rate.Limit(rubikTopAcc), 1)
+		limits.rubikTopPos = rate.NewLimiter(rate.Limit(rubikTopPos), 1)
 	})
 	switch path {
 	case pathHistoryCandles:
@@ -133,6 +148,14 @@ func limiterFor(path string) *rate.Limiter {
 		return limits.indexCandles
 	case pathHistoryIndexCandles:
 		return limits.historyIndex
+	case pathRubikOpenInterest:
+		return limits.rubikOI
+	case pathRubikLSAccount:
+		return limits.rubikLSAcc
+	case pathRubikTopLSAccount:
+		return limits.rubikTopAcc
+	case pathRubikTopLSPosition:
+		return limits.rubikTopPos
 	default:
 		return limits.candles
 	}

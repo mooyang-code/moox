@@ -591,7 +591,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 		}
 	} else if strings.EqualFold(strings.TrimSpace(task.DataType), domain.DataTypeKline) {
-		if err := checkFundingIngest(task.Ingest, requestedParams.OutputFields); err != nil {
+		if err := checkSCFExtraFields(task.Ingest, requestedParams.OutputFields); err != nil {
 			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 		}
 		if err := checkStreamExtraFields(task.Ingest, requestedParams.OutputFields); err != nil {
@@ -1043,21 +1043,23 @@ func checkStreamFrequency(ingest, frequency string) error {
 	return nil
 }
 
-// checkFundingIngest 拒绝选了 funding_rate 或 funding_count 的直采任务使用 scf 采集方式：
-// SCF 无常驻资金费缓存与复核通道，且多实例独立限速易打满交易所配额。
-func checkFundingIngest(ingest string, outputFields []string) error {
+// checkSCFExtraFields 拒绝选了云函数不支持的附加字段（资金费、持仓量与多空比）的直采任务使用 scf 采集方式：
+// 资金费无常驻缓存且共用 500/5m 配额，持仓量/多空比受交易所强 IP 限频与单批次时长限制，须在本地单进程统一节流。
+func checkSCFExtraFields(ingest string, outputFields []string) error {
 	if ingest != domain.IngestSCF {
 		return nil
 	}
-	for _, field := range []string{domain.FieldFundingRate, domain.FieldFundingCount} {
-		if domain.HasOutputField(outputFields, field) {
-			return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持 scf 采集方式，请改用推送（stream）或本地拉取（local）", field)
-		}
+	unsupported := domain.SCFUnsupportedExtraFields(outputFields)
+	if len(unsupported) == 0 {
+		return nil
 	}
-	return nil
+	if len(domain.StreamUnsupportedExtraFields(outputFields)) > 0 {
+		return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持 scf 采集方式，且同时包含推送不支持的附加字段，请改用本地拉取（local）", strings.Join(unsupported, "、"))
+	}
+	return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持 scf 采集方式，请改用推送（stream）或本地拉取（local）", strings.Join(unsupported, "、"))
 }
 
-// checkStreamExtraFields 拒绝选了推送不支持的附加字段（如 premium_index、mark_basis）的直采任务使用 stream 采集方式：
+// checkStreamExtraFields 拒绝选了推送不支持的附加字段（如 premium_index、mark_basis、open_interest 等）的直采任务使用 stream 采集方式：
 // collector-stream 的 WS 推送只处理 OHLCV 与资金费缓存，不调用通用 REST FieldSource。
 func checkStreamExtraFields(ingest string, outputFields []string) error {
 	if ingest != domain.IngestStreaming {
@@ -1067,8 +1069,8 @@ func checkStreamExtraFields(ingest string, outputFields []string) error {
 	if len(unsupported) == 0 {
 		return nil
 	}
-	if domain.HasFundingField(outputFields) {
-		return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持推送采集（stream），且同时包含资金费字段不支持 scf，请改用本地拉取（local）", strings.Join(unsupported, "、"))
+	if len(domain.SCFUnsupportedExtraFields(outputFields)) > 0 {
+		return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持推送采集（stream），且同时包含 scf 不支持的附加字段，请改用本地拉取（local）", strings.Join(unsupported, "、"))
 	}
 	return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持推送采集（stream），请改用本地拉取（local）或定时云函数（scf）", strings.Join(unsupported, "、"))
 }
@@ -1106,7 +1108,7 @@ func validateCollectionTask(task domain.CollectionTask) error {
 		if err := checkStreamFrequency(task.Ingest, params.Frequency); err != nil {
 			return err
 		}
-		if err := checkFundingIngest(task.Ingest, params.OutputFields); err != nil {
+		if err := checkSCFExtraFields(task.Ingest, params.OutputFields); err != nil {
 			return err
 		}
 		if err := checkStreamExtraFields(task.Ingest, params.OutputFields); err != nil {
@@ -1196,6 +1198,12 @@ func (s *Service) validateCollectionTaskTagRoutes(ctx context.Context, task doma
 				return fmt.Errorf("输出字段 %s 在标签 %s 的市场 %s（数据源 %s）下没有来源", field.ID, route.id, route.market, route.source)
 			}
 		}
+	}
+	// OKX 持仓量与多空比（Rubik 统计接口）收盘后需等待定稿稳定，显式设置 allowed_lateness_seconds 时不得低于下限。
+	if len(routes) > 0 && strings.EqualFold(routes[0].source, "okx") && marketfetch.HasOIFields(params.OutputFields) &&
+		params.AllowedLatenessSeconds > 0 && params.AllowedLatenessSeconds < marketfetch.OKXRubikMinLatenessSeconds {
+		return fmt.Errorf("OKX 永续持仓量/多空比收盘后需等待 %d 秒定稿，allowed_lateness_seconds 留空（默认 %d 秒）或不得小于 %d 秒（当前 %d 秒）",
+			int(marketfetch.OKXRubikSettleDelay/time.Second), marketfetch.OKXRubikDefaultLatenessSeconds, marketfetch.OKXRubikMinLatenessSeconds, params.AllowedLatenessSeconds)
 	}
 	return nil
 }

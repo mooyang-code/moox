@@ -280,6 +280,86 @@ func (c *IndexCandleStick) ToIndexKline(requirePositiveClose bool) (*IndexKline,
 	}, nil
 }
 
+// FuturesDataRequest 是币安 /futures/data/* 统计接口的查询参数。
+type FuturesDataRequest struct {
+	Symbol    string
+	Period    string
+	Limit     int
+	StartTime time.Time
+	EndTime   time.Time
+}
+
+// OpenInterestHistRecord 是 /futures/data/openInterestHist 返回的一条原始记录。
+type OpenInterestHistRecord struct {
+	Symbol               string `json:"symbol"`
+	SumOpenInterest      string `json:"sumOpenInterest"`
+	SumOpenInterestValue string `json:"sumOpenInterestValue"`
+	Timestamp            int64  `json:"timestamp"`
+}
+
+// OpenInterestPoint 是解析校验后的单条持仓量记录（timestamp 为采样时刻，即所在周期收盘边界）。
+type OpenInterestPoint struct {
+	Timestamp    time.Time
+	OpenInterest float64
+	OIValue      float64
+}
+
+// ToPoint 将原始持仓量记录解析为强类型 OpenInterestPoint，拒绝非正时间戳或非法/负数数值。
+func (r OpenInterestHistRecord) ToPoint() (OpenInterestPoint, error) {
+	if r.Timestamp <= 0 {
+		return OpenInterestPoint{}, fmt.Errorf("%w: 币安持仓量时间戳无效（timestamp=%d）", ErrMalformedResponse, r.Timestamp)
+	}
+	oi, err := parseNonNegativeFloat("sumOpenInterest", r.SumOpenInterest)
+	if err != nil {
+		return OpenInterestPoint{}, err
+	}
+	oiVal, err := parseNonNegativeFloat("sumOpenInterestValue", r.SumOpenInterestValue)
+	if err != nil {
+		return OpenInterestPoint{}, err
+	}
+	return OpenInterestPoint{
+		Timestamp:    time.UnixMilli(r.Timestamp).UTC(),
+		OpenInterest: oi,
+		OIValue:      oiVal,
+	}, nil
+}
+
+// LongShortRatioRecord 是 /futures/data/{global,top}LongShort*Ratio 返回的一条原始记录。
+type LongShortRatioRecord struct {
+	Symbol         string `json:"symbol"`
+	LongShortRatio string `json:"longShortRatio"`
+	Timestamp      int64  `json:"timestamp"`
+}
+
+// LongShortRatioPoint 是解析校验后的单条多空比记录（timestamp 为采样时刻，即所在周期收盘边界）。
+type LongShortRatioPoint struct {
+	Timestamp time.Time
+	Ratio     float64
+}
+
+// ToPoint 将原始多空比记录解析为强类型 LongShortRatioPoint，拒绝非正时间戳或非法/负数数值。
+func (r LongShortRatioRecord) ToPoint() (LongShortRatioPoint, error) {
+	if r.Timestamp <= 0 {
+		return LongShortRatioPoint{}, fmt.Errorf("%w: 币安多空比时间戳无效（timestamp=%d）", ErrMalformedResponse, r.Timestamp)
+	}
+	ratio, err := parseNonNegativeFloat("longShortRatio", r.LongShortRatio)
+	if err != nil {
+		return LongShortRatioPoint{}, err
+	}
+	return LongShortRatioPoint{
+		Timestamp: time.UnixMilli(r.Timestamp).UTC(),
+		Ratio:     ratio,
+	}, nil
+}
+
+func parseNonNegativeFloat(label, raw string) (float64, error) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0, fmt.Errorf("%w: 币安合约统计字段 %s 非法：%q", ErrMalformedResponse, label, raw)
+	}
+	return v, nil
+}
+
 // APIError 币安 API 错误响应
 type APIError struct {
 	Code    int    `json:"code"`

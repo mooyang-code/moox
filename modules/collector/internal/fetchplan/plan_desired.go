@@ -371,8 +371,18 @@ func ingestOf(group TaskGroup) string {
 }
 
 // latenessFor 是数据集截止时间的唯一计算入口：任务值 → 当前采集方式的默认值（推送按频率 1m 5 秒、1h 8 秒；
-// 拉取按市场键、品种的覆盖或空间默认，crypto 币安合约 20 秒）。计划内容与 Storage 属性都只用它。
+// 拉取按市场键、品种的覆盖或空间默认，crypto 币安合约 20 秒；OKX 永续持仓量/多空比因需 240 秒定稿稳定等待，
+// 默认 480 秒且下限 270 秒）。计划内容与 Storage 属性都只用它。
 func (o PlanOptions) latenessFor(group TaskGroup, ingest string) int {
+	if strings.EqualFold(group.Provider, "okx") && marketfetch.HasOIFields(group.OutputFields) {
+		if group.AllowedLatenessSeconds >= marketfetch.OKXRubikMinLatenessSeconds {
+			return group.AllowedLatenessSeconds
+		}
+		if group.AllowedLatenessSeconds > 0 {
+			return marketfetch.OKXRubikMinLatenessSeconds
+		}
+		return marketfetch.OKXRubikDefaultLatenessSeconds
+	}
 	if group.AllowedLatenessSeconds > 0 {
 		return group.AllowedLatenessSeconds
 	}

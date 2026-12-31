@@ -1024,11 +1024,11 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 			log.WarnContextf(ctx, "collector backfill chunk release failed chunk=%s: %v", chunk.ChunkID, releaseErr)
 		}
 	}
-	hasFunding := planHasFundingField(plan, chunk.DatasetID, chunk.Frequency)
+	pinLocal := planHasSCFUnsupportedExtraField(plan, chunk.DatasetID, chunk.Frequency)
 	executor := marketfetch.PlanExecutorSCF
-	if hasFunding {
-		// 选了 funding_rate 或 funding_count 的补采与首次补历史固定走本地执行端：进程内共享单一限速器与退避，
-		// 避免多 SCF 实例共享出口 IP 并发打满币安资金费 500 次/5 分钟配额。
+	if pinLocal {
+		// 选了云函数不支持的附加字段（资金费、持仓量与多空比）的补采与首次补历史固定走本地执行端：
+		// 进程内共享单一限速器与退避，避免多 SCF 实例并发打满交易所 IP 配额。
 		executor = marketfetch.PlanExecutorLocal
 	} else if b.Executor != nil {
 		if executor, err = b.Executor(ctx, spaceID, chunk.DatasetID); err != nil {
@@ -1036,11 +1036,11 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 			return
 		}
 	}
-	// 历史补齐的分块：选了资金费字段时已固定走本地执行端，不得切到 SCF；
+	// 历史补齐的分块：选了强 IP 限频附加字段时已固定走本地执行端，不得切到 SCF；
 	// 其余数据集在市场配了云函数地域时按地域轮流走补采函数（与任务的采集方式无关），没有再按任务的采集方式。
 	// 轮流从 chunk.ID 取模的那个地域起：某个地域的函数建不出来（配额、命名空间满）时换下一个，不让这部分分块无限退回。
 	var seedRegions []string
-	if seed && !hasFunding {
+	if seed && !pinLocal {
 		if provider := b.Functions(spaceID); provider != nil {
 			if regions := b.seedRegions(provider, spaceID, plan.Market.MarketType); len(regions) > 0 {
 				executor = marketfetch.PlanExecutorSCF

@@ -25,7 +25,11 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.False(t, ok, "币安的资金费率只给币安的任务")
 	_, ok = offers.Find("crypto", "swap", "okx", "funding_count")
 	require.False(t, ok, "币安的资金费结算次数只给币安的任务")
-	for _, fieldID := range []string{"premium_index", "mark_basis"} {
+	for _, fieldID := range []string{
+		"premium_index", "mark_basis",
+		"open_interest", "oi_value",
+		"ls_account_ratio", "top_ls_account_ratio", "top_ls_position_ratio",
+	} {
 		bnOffer, ok := offers.Find("crypto", "swap", "binance", fieldID)
 		require.True(t, ok, "币安永续应提供 %s", fieldID)
 		require.Equal(t, "binance", bnOffer.ProviderID)
@@ -36,6 +40,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 		okxOffer, ok := offers.Find("crypto", "swap", "okx", fieldID)
 		require.True(t, ok, "OKX 永续应提供 %s", fieldID)
 		require.Equal(t, "okx", okxOffer.ProviderID)
+		require.Equal(t, marketdata.FieldTypeDouble, okxOffer.Spec.Type)
 		require.Equal(t, "prev", okxOffer.Spec.Fill)
 		require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, okxOffer.Spec.Frequencies)
 
@@ -60,7 +65,10 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Same(t, swap, FundingCacheForMarket(swapMarket), "没写 source_id 时按默认来源")
 	require.Nil(t, FundingCacheForMarket(marketfetch.PlanMarket{MarketID: "crypto", InstrumentType: "spot", Provider: "binance", SourceID: "spot_http", MarketType: "spot"}))
 
-	wantCryptoExtras := []string{"funding_rate", "funding_count", "premium_index", "mark_basis"}
+	wantCryptoExtras := []string{
+		"funding_rate", "funding_count", "premium_index", "mark_basis",
+		"open_interest", "oi_value", "ls_account_ratio", "top_ls_account_ratio", "top_ls_position_ratio",
+	}
 	swapPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSwap, "1m", "binance", nil, false)
 	require.NoError(t, err)
 	source, ok := marketdata.FindFieldSource(swapPipeline.Fields, "funding_rate")
@@ -79,6 +87,11 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Same(t, source, markSource)
 	_, isDeriver := markSource.(marketdata.FieldDeriver)
 	require.True(t, isDeriver)
+	for _, oiID := range []string{"open_interest", "oi_value", "ls_account_ratio", "top_ls_account_ratio", "top_ls_position_ratio"} {
+		oiSource, ok := marketdata.FindFieldSource(swapPipeline.Fields, oiID)
+		require.True(t, ok, "币安永续管线应挂接 %s", oiID)
+		require.Same(t, source, oiSource)
+	}
 	require.Equal(t, wantCryptoExtras, swapPipeline.ExtraFieldIDs)
 
 	okxSwapPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSwap, "1h", "okx", nil, false)
@@ -89,6 +102,11 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Equal(t, "okx", okxPremium.Descriptor().ID)
 	_, ok = marketdata.FindFieldSource(okxSwapPipeline.Fields, "mark_basis")
 	require.True(t, ok)
+	for _, oiID := range []string{"open_interest", "oi_value", "ls_account_ratio", "top_ls_account_ratio", "top_ls_position_ratio"} {
+		okxOI, ok := marketdata.FindFieldSource(okxSwapPipeline.Fields, oiID)
+		require.True(t, ok, "OKX 永续管线应挂接 %s", oiID)
+		require.Same(t, okxPremium, okxOI)
+	}
 	_, ok = marketdata.FindFieldSource(okxSwapPipeline.Fields, "funding_rate")
 	require.False(t, ok, "OKX 永续管线不绑定币安资金费来源")
 	_, okxDeriver := okxPremium.(marketdata.FieldDeriver)

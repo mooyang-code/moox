@@ -8,6 +8,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/stream"
+	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,4 +43,47 @@ func TestSchedulerRunsLocalPlansWithoutProcessEnvironment(t *testing.T) {
 	require.Len(t, observed[1].Items, 50)
 	require.True(t, observed[0].RequirePeriodCommit)
 	require.Len(t, observed[1].Targets, 50, "目标随条目切开")
+}
+
+// 本地执行端（RunPlan 与 Invoke）自动放行调用方预算（allowed_lateness_seconds > 60s 与补采 90s），不被 SCF 60 秒上限截断。
+func TestLocalExecutorRespectsParentDeadlineAboveSCFCap(t *testing.T) {
+	t.Setenv("MOOX_FETCH_TIMEOUT_SECONDS", "")
+	var observedBudget time.Duration
+	executor := New([]string{"crypto"}, 2, func() *marketfetch.Handler {
+		return &marketfetch.Handler{
+			NewStorage: func() (marketfetch.Storage, error) { return nopStorage{}, nil },
+			Execute: func(ctx context.Context, _ marketfetch.Request, _ marketfetch.Storage) (*marketfetch.BatchCompleted, error) {
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok)
+				observedBudget = time.Until(deadline)
+				return &marketfetch.BatchCompleted{Status: "succeeded"}, nil
+			},
+		}
+	})
+	scheduled := time.Now().UTC().Truncate(time.Minute)
+	plan := &marketfetch.Plan{
+		V: 1, Executor: marketfetch.PlanExecutorLocal,
+		Fetch:  marketfetch.PlanFetch{Concurrency: 2},
+		Market: marketfetch.PlanMarket{MarketID: "crypto", InstrumentType: "swap", Provider: "binance", SourceID: "swap_http", MarketType: "swap"},
+		Datasets: []marketfetch.PlanDataset{{
+			DatasetID: "bars_oi_1m", Frequency: "1m", LatenessS: 300,
+			Copies: []marketfetch.PlanCopy{{From: 1000, Hash: "h", Count: 1, Subjects: []marketfetch.PlanSubject{{ID: "BTC-USDT", Index: 0}}}},
+		}},
+	}
+	rsp, err := executor.RunPlan(context.Background(), "crypto", plan, marketfetch.PlanRun{
+		RequestID: "r-local-budget", FunctionName: FunctionName("crypto") + "-binance-swap",
+		Scheduled: scheduled, Entry: scheduled,
+	})
+	require.NoError(t, err)
+	require.True(t, rsp.Success)
+	require.Greater(t, observedBudget, 180*time.Second, "localexec.RunPlan 必须沿用 LatenessS=300s，不得被 60s 截断")
+
+	// 本地补采 Invoke 传入 90s 超时上下文时，同样不被 SCF 60s 上限截断。
+	observedBudget = 0
+	bfCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	bfRsp, err := executor.Invoke(bfCtx, &pb.InvokeMarketFetchReq{SpaceId: "crypto", Event: backfillEvent(t)})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, bfRsp.GetRetInfo().GetCode())
+	require.Greater(t, observedBudget, 75*time.Second, "localexec.Invoke 必须沿用补采 90s 截止时间，不得被 60s 截断")
 }

@@ -78,7 +78,13 @@ func (a *MarketDataAdapter) fetchSwapFields(ctx context.Context, req marketdata.
 	wantFunding := len(req.Fields) == 0 || domain.HasFundingField(req.Fields)
 	wantPremium := domain.HasOutputField(req.Fields, domain.FieldPremiumIndex)
 	wantMark := domain.HasOutputField(req.Fields, marketfetch.DerivedInputMarkClose)
-	if !wantFunding && !wantPremium && !wantMark {
+	wantOI := domain.HasOutputField(req.Fields, domain.FieldOpenInterest)
+	wantOIVal := domain.HasOutputField(req.Fields, domain.FieldOIValue)
+	wantLSAcc := domain.HasOutputField(req.Fields, domain.FieldLSAccountRatio)
+	wantTopLSAcc := domain.HasOutputField(req.Fields, domain.FieldTopLSAccountRatio)
+	wantTopLSPos := domain.HasOutputField(req.Fields, domain.FieldTopLSPositionRatio)
+	wantAnyOI := wantOI || wantOIVal || wantLSAcc || wantTopLSAcc || wantTopLSPos
+	if !wantFunding && !wantPremium && !wantMark && !wantAnyOI {
 		return map[time.Time]map[string]marketdata.FieldValue{}, nil
 	}
 
@@ -104,7 +110,7 @@ func (a *MarketDataAdapter) fetchSwapFields(ctx context.Context, req marketdata.
 		}
 	}
 
-	if wantPremium || wantMark {
+	if wantPremium || wantMark || wantAnyOI {
 		if err := validateBinanceRoute(req.MarketID, ""); err != nil {
 			return nil, err
 		}
@@ -116,12 +122,15 @@ func (a *MarketDataAdapter) fetchSwapFields(ctx context.Context, req marketdata.
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", marketdata.ErrUnsupportedFrequency, err)
 		}
-		if !marketfetch.SupportsBasisFrequency(string(freq)) {
+		if (wantPremium || wantMark) && !marketfetch.SupportsBasisFrequency(string(freq)) {
 			return nil, fmt.Errorf("%w: 币安永续溢价/基差不支持频率 %s", marketdata.ErrUnsupportedFrequency, req.Frequency)
+		}
+		if wantAnyOI && !marketfetch.SupportsOIFrequency(string(freq)) {
+			return nil, fmt.Errorf("%w: 币安永续持仓量/多空比不支持频率 %s", marketdata.ErrUnsupportedFrequency, req.Frequency)
 		}
 		start, end := req.Start.UTC(), req.End.UTC()
 		if !end.After(start) {
-			return nil, fmt.Errorf("%w: 币安永续溢价/基差查询区间为空", marketdata.ErrInvalidRequest)
+			return nil, fmt.Errorf("%w: 币安永续附加字段查询区间为空", marketdata.ErrInvalidRequest)
 		}
 		if wantPremium {
 			series, err := a.fetchIndexKlineSeries(ctx, symbol, freq, start, end, binanceapi.SwapPremiumIndexKlineEndpoint, req.Realtime)
@@ -139,6 +148,42 @@ func (a *MarketDataAdapter) fetchSwapFields(ctx context.Context, req marketdata.
 			}
 			for barStart, val := range series {
 				mergeField(barStart, marketfetch.DerivedInputMarkClose, marketdata.DoubleField(val))
+			}
+		}
+		if wantOI || wantOIVal {
+			series, err := a.fetchOpenInterestSeries(ctx, symbol, freq, start, end, req.Realtime)
+			if err != nil {
+				return nil, err
+			}
+			for barStart, pt := range series {
+				if wantOI {
+					mergeField(barStart, domain.FieldOpenInterest, marketdata.DoubleField(pt.OpenInterest))
+				}
+				if wantOIVal {
+					mergeField(barStart, domain.FieldOIValue, marketdata.DoubleField(pt.OIValue))
+				}
+			}
+		}
+		ratioTargets := []struct {
+			want     bool
+			fieldID  string
+			endpoint string
+			label    string
+		}{
+			{wantLSAcc, domain.FieldLSAccountRatio, binanceapi.SwapGlobalLongShortAccountRatioEndpoint, "全市场多空人数比"},
+			{wantTopLSAcc, domain.FieldTopLSAccountRatio, binanceapi.SwapTopLongShortAccountRatioEndpoint, "大户多空人数比"},
+			{wantTopLSPos, domain.FieldTopLSPositionRatio, binanceapi.SwapTopLongShortPositionRatioEndpoint, "大户多空持仓比"},
+		}
+		for _, target := range ratioTargets {
+			if !target.want {
+				continue
+			}
+			series, err := a.fetchLongShortRatioSeries(ctx, symbol, freq, start, end, target.endpoint, target.label, req.Realtime)
+			if err != nil {
+				return nil, err
+			}
+			for barStart, val := range series {
+				mergeField(barStart, target.fieldID, marketdata.DoubleField(val))
 			}
 		}
 	}

@@ -59,10 +59,19 @@ func planFundingFields(plan *marketfetch.Plan, datasetID, frequency string) (has
 	return false, false
 }
 
-// planHasFundingField 判断补采路由计划里的指定数据集是否显式选了任一资金费附加字段（funding_rate 或 funding_count）。
-func planHasFundingField(plan *marketfetch.Plan, datasetID, frequency string) bool {
-	hasRate, hasCount := planFundingFields(plan, datasetID, frequency)
-	return hasRate || hasCount
+// planHasSCFUnsupportedExtraField 判断补采路由计划里的指定数据集是否显式选了不支持云函数执行的附加字段
+// （资金费、持仓量与多空比等强 IP 限频字段，须固定走本地单进程执行端）。
+func planHasSCFUnsupportedExtraField(plan *marketfetch.Plan, datasetID, frequency string) bool {
+	if plan == nil {
+		return false
+	}
+	wantKey := DatasetKey(datasetID, frequency)
+	for _, dataset := range plan.Datasets {
+		if marketfetch.PlanDatasetKeyOf(dataset) == wantKey {
+			return len(domain.SCFUnsupportedExtraFields(dataset.OutputFields)) > 0
+		}
+	}
+	return false
 }
 
 // SubmitFundingFixes 处理 collector-stream 上报的一批资金费复核更正：

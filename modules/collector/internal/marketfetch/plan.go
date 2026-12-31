@@ -321,6 +321,12 @@ type PlannedRequest struct {
 	Period    time.Time
 	// StorageDeadline 是 Storage 为该周期设定的截止时间（收盘 + 最小允许迟到时间）。
 	StorageDeadline time.Time
+	// EarliestStart 是本请求允许开始取数的最早时刻（零值表示仅按 Plan.Fetch.NotBeforeMS 等待）：
+	// 例如 OKX 持仓量/多空比在收盘后需等待 4 分钟定稿，单独拆批并在收盘 + 4 分钟后起取，不阻塞同市场普通 K 线任务。
+	EarliestStart time.Time
+	// IsOI 标识本请求为持仓量/多空比附加字段拆出的独立批次：
+	// 起取时刻相同时（如币安整点同时到期 5m 与 1h），普通 K 线批次一律先于 OI 批次执行，避免慢速 OI 挤占同刻普通周期的截止预算。
+	IsOI bool
 }
 
 // frequencyDue 判断触发时刻是否是该频率的 K 线边界，并返回刚收盘那根 K 线的开始时间。
@@ -387,26 +393,57 @@ func (p *Plan) BuildRequests(spaceID, functionName, requestID string, scheduled 
 		if !due {
 			continue
 		}
-		planned, ok, err := p.buildFrequencyRequest(spaceID, functionName, requestID, frequencyName, frequency, period)
-		if err != nil {
-			return nil, err
+		var regularDatasets, oiDatasets []PlanDataset
+		for _, dataset := range p.Datasets {
+			if dataset.Frequency != frequencyName {
+				continue
+			}
+			if HasOIFields(dataset.OutputFields) {
+				oiDatasets = append(oiDatasets, dataset)
+			} else {
+				regularDatasets = append(regularDatasets, dataset)
+			}
 		}
-		if !ok {
-			continue
+		// 选了持仓量/多空比的数据集独立拆批：既避免同频率低延迟普通任务拉低其 StorageDeadline，
+		// 也允许 OKX 持仓量/多空比单独延后至收盘 + 4 分钟定稿后再拉取，不拖慢普通 K 线任务。
+		if len(regularDatasets) > 0 {
+			planned, ok, err := p.buildDatasetsRequest(spaceID, functionName, requestID, frequencyName, frequency, period, regularDatasets, "", time.Time{}, false)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				requests = append(requests, planned)
+			}
 		}
-		requests = append(requests, planned)
+		if len(oiDatasets) > 0 {
+			var earliest time.Time
+			if strings.EqualFold(p.Market.Provider, "okx") {
+				earliest = frequency.BarEnd(period.UTC()).Add(OKXRubikSettleDelay)
+			}
+			planned, ok, err := p.buildDatasetsRequest(spaceID, functionName, requestID, frequencyName, frequency, period, oiDatasets, "|oi", earliest, true)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				requests = append(requests, planned)
+			}
+		}
 	}
 	return requests, nil
 }
 
 func (p *Plan) buildFrequencyRequest(spaceID, functionName, requestID, frequencyName string, frequency marketdata.Frequency, period time.Time) (PlannedRequest, bool, error) {
+	return p.buildDatasetsRequest(spaceID, functionName, requestID, frequencyName, frequency, period, p.Datasets, "", time.Time{}, false)
+}
+
+func (p *Plan) buildDatasetsRequest(spaceID, functionName, requestID, frequencyName string, frequency marketdata.Frequency, period time.Time, datasets []PlanDataset, batchSuffix string, earliestStart time.Time, isOI bool) (PlannedRequest, bool, error) {
 	periodText := period.UTC().Format(time.RFC3339Nano)
 	var targets []domain.WriteTarget
 	subjects := make(map[string]struct{})
 	subjectNoticeGroups := make(map[string][][]string)
 	lateness := 0
 	firstDataset := ""
-	for _, dataset := range p.Datasets {
+	for _, dataset := range datasets {
 		if dataset.Frequency != frequencyName {
 			continue
 		}
@@ -462,14 +499,14 @@ func (p *Plan) buildFrequencyRequest(spaceID, functionName, requestID, frequency
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].ID < targets[j].ID })
 	request := Request{
-		BatchID: fmt.Sprintf("%s|%s|%d", functionName, frequencyName, period.Unix()), BatchKind: domain.BatchKindRealtime, SpaceID: spaceID,
+		BatchID: fmt.Sprintf("%s|%s|%d%s", functionName, frequencyName, period.Unix(), batchSuffix), BatchKind: domain.BatchKindRealtime, SpaceID: spaceID,
 		MarketID: p.Market.MarketID, InstrumentType: p.Market.InstrumentType, DatasetID: firstDataset, Frequency: frequencyName,
 		Provider: provider, SourceID: sourceID, MarketType: p.Market.MarketType, FunctionName: functionName,
 		RequestID: requestID, RequirePeriodCommit: true, Concurrency: p.Fetch.Concurrency, Items: items, Targets: targets,
 	}
 	bindRequestTargetPeriodIdentity(&request)
 	deadline := frequency.BarEnd(period.UTC()).Add(time.Duration(lateness) * time.Second)
-	return PlannedRequest{Request: request, Frequency: frequencyName, Period: period.UTC(), StorageDeadline: deadline}, true, nil
+	return PlannedRequest{Request: request, Frequency: frequencyName, Period: period.UTC(), StorageDeadline: deadline, EarliestStart: earliestStart, IsOI: isOI}, true, nil
 }
 
 func planInstanceID(frequency, subjectID string) string { return frequency + "|" + subjectID }

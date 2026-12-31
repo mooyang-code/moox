@@ -239,29 +239,33 @@ func TestGetDataTypeConfigsListsFrequencyAndFields(t *testing.T) {
 	require.Equal(t, []string{
 		"open", "high", "low", "close", "volume", "quote_volume", "trade_num", "amount",
 		"funding_rate", "funding_count", "premium_index", "mark_basis",
+		"open_interest", "oi_value", "ls_account_ratio", "top_ls_account_ratio", "top_ls_position_ratio",
 	}, resampleIDs)
 	require.NotContains(t, resampleIDs, "close_time", "重采样基础字段不含原始采集元信息列")
 	require.NotContains(t, resampleIDs, "amount_quality")
-	fundingOption := resampleBase[len(resampleBase)-4]
-	require.Equal(t, "funding_rate", fundingOption.GetFieldId())
-	require.Equal(t, "资金费率", fundingOption.GetDisplayName())
-	require.Equal(t, marketdata.GroupDerivatives, fundingOption.GetGroup())
-	require.Equal(t, "double", fundingOption.GetValueType())
-	fundingCountOption := resampleBase[len(resampleBase)-3]
-	require.Equal(t, "funding_count", fundingCountOption.GetFieldId())
-	require.Equal(t, "资金费结算次数", fundingCountOption.GetDisplayName())
-	require.Equal(t, marketdata.GroupDerivatives, fundingCountOption.GetGroup())
-	require.Equal(t, "int", fundingCountOption.GetValueType())
-	premiumOption := resampleBase[len(resampleBase)-2]
-	require.Equal(t, "premium_index", premiumOption.GetFieldId())
-	require.Equal(t, "永续溢价指数", premiumOption.GetDisplayName())
-	require.Equal(t, marketdata.GroupDerivatives, premiumOption.GetGroup())
-	require.Equal(t, "double", premiumOption.GetValueType())
-	markBasisOption := resampleBase[len(resampleBase)-1]
-	require.Equal(t, "mark_basis", markBasisOption.GetFieldId())
-	require.Equal(t, "标记基差", markBasisOption.GetDisplayName())
-	require.Equal(t, marketdata.GroupDerivatives, markBasisOption.GetGroup())
-	require.Equal(t, "double", markBasisOption.GetValueType())
+	byID := map[string]*pb.OutputFieldOption{}
+	for _, opt := range resampleBase {
+		byID[opt.GetFieldId()] = opt
+	}
+	for _, want := range []struct {
+		id, name, valType string
+	}{
+		{"funding_rate", "资金费率", "double"},
+		{"funding_count", "资金费结算次数", "int"},
+		{"premium_index", "永续溢价指数", "double"},
+		{"mark_basis", "标记基差", "double"},
+		{"open_interest", "持仓量（币）", "double"},
+		{"oi_value", "持仓价值（USD）", "double"},
+		{"ls_account_ratio", "全市场多空人数比", "double"},
+		{"top_ls_account_ratio", "大户多空人数比", "double"},
+		{"top_ls_position_ratio", "大户多空持仓比", "double"},
+	} {
+		opt := byID[want.id]
+		require.NotNil(t, opt, want.id)
+		require.Equal(t, want.name, opt.GetDisplayName(), want.id)
+		require.Equal(t, marketdata.GroupDerivatives, opt.GetGroup(), want.id)
+		require.Equal(t, want.valType, opt.GetValueType(), want.id)
+	}
 }
 
 // UpdateTask 更新重采样任务时必须校验重采样参数与输出字段，防止写入 close_time 或跨市场字段把任务打进 error。
@@ -430,7 +434,7 @@ func TestStreamExtraFieldsIngestValidation(t *testing.T) {
 	err = checkStreamExtraFields(domain.IngestStreaming, []string{"close", domain.FieldMarkBasis, domain.FieldFundingRate})
 	require.ErrorContains(t, err, domain.FieldMarkBasis)
 	require.ErrorContains(t, err, "local")
-	require.ErrorContains(t, err, "不支持 scf")
+	require.ErrorContains(t, err, "scf 不支持的附加字段")
 
 	// validateCollectionTask：组合校验拒绝 stream 和 scf，仅放行 local。
 	baseTask := domain.CollectionTask{
@@ -548,4 +552,95 @@ func TestStreamExtraFieldsIngestValidation(t *testing.T) {
 	require.NoError(t, createErr)
 	require.NotEqual(t, pb.ErrorCode_SUCCESS, createRsp.GetRetInfo().GetCode())
 	require.Contains(t, createRsp.GetRetInfo().GetMsg(), "__mark_close")
+
+	// 持仓量与多空比（open_interest / oi_value / *ls_*_ratio）：同时拒绝 stream 与 scf，仅放行 local（CreateTask / SetIngestMode / UpdateTask）。
+	for _, field := range []string{
+		domain.FieldOpenInterest, domain.FieldOIValue,
+		domain.FieldLSAccountRatio, domain.FieldTopLSAccountRatio, domain.FieldTopLSPositionRatio,
+	} {
+		oiTask := baseTask
+		oiTask.CollectParams = fmt.Sprintf(`{"frequency":"1h","output_fields":["close",%q]}`, field)
+		oiTask.Ingest = domain.IngestStreaming
+		require.ErrorContains(t, validateCollectionTask(oiTask), field)
+		oiTask.Ingest = domain.IngestSCF
+		require.ErrorContains(t, validateCollectionTask(oiTask), field)
+		oiTask.Ingest = domain.IngestLocal
+		require.NoError(t, validateCollectionTask(oiTask))
+	}
+
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "oi-task", TaskName: "永续持仓 1h", DataType: domain.DataTypeKline,
+		Ingest: domain.IngestLocal, TagIDs: []string{"binance_swap"},
+		CollectParams: `{"frequency":"1h","output_fields":["open","high","low","close","volume","open_interest","ls_account_ratio"]}`,
+		Enabled:       true, PrepareState: domain.PrepareStateReady, ResultDatasetID: "dataset_oi_1h",
+	}))
+	oiStreamRsp, callErr := svc.SetIngestMode(ctx, &pb.SetIngestModeReq{
+		SpaceId: "crypto", DatasetId: "dataset_oi_1h", Ingest: domain.IngestStreaming,
+	})
+	require.NoError(t, callErr)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, oiStreamRsp.GetRetInfo().GetCode())
+	require.Contains(t, oiStreamRsp.GetRetInfo().GetMsg(), domain.FieldOpenInterest)
+
+	oiSCFRsp, callErr := svc.SetIngestMode(ctx, &pb.SetIngestModeReq{
+		SpaceId: "crypto", DatasetId: "dataset_oi_1h", Ingest: domain.IngestSCF,
+	})
+	require.NoError(t, callErr)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, oiSCFRsp.GetRetInfo().GetCode())
+	require.Contains(t, oiSCFRsp.GetRetInfo().GetMsg(), domain.FieldOpenInterest)
+
+	// 存量异常任务（scf + open_interest）在 UpdateTask 路径同样必须被拒绝。
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "legacy-scf-oi", TaskName: "异常 SCF 持仓", DataType: domain.DataTypeKline,
+		Ingest: domain.IngestSCF, TagIDs: []string{"binance_swap"},
+		CollectParams: `{"frequency":"1h","output_fields":["close","open_interest"]}`,
+		Enabled:       true, PrepareState: domain.PrepareStateReady, ResultDatasetID: "dataset_legacy_scf_oi",
+	}))
+	oiUpdateSvc := &Service{
+		persistence: db,
+		taskRepo:    db.Tasks(),
+		datasetSrc: validationDatasetSource{
+			"dataset_legacy_scf_oi": storagesource.DatasetInfo{
+				DataSourceID: "binance", DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Status: "active", Freq: "1h",
+				SubjectTags: []string{"binance_swap"}, Attributes: map[string]string{"market_type": "swap"},
+			},
+		},
+	}
+	oiUpdateParams, structErr := structpb.NewStruct(map[string]any{"frequency": "1h", "output_fields": []any{"close", domain.FieldOpenInterest}})
+	require.NoError(t, structErr)
+	oiUpdRsp, oiUpdErr := oiUpdateSvc.UpdateTask(ctx, &pb.UpdateTaskReq{
+		SpaceId: "crypto", TaskId: "legacy-scf-oi",
+		Task: &pb.CollectionTask{
+			SpaceId: "crypto", TaskId: "legacy-scf-oi", TaskName: "异常 SCF 持仓",
+			DataType: domain.DataTypeKline, CollectParams: oiUpdateParams,
+		},
+	})
+	require.NoError(t, oiUpdErr)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, oiUpdRsp.GetRetInfo().GetCode())
+	require.Contains(t, oiUpdRsp.GetRetInfo().GetMsg(), domain.FieldOpenInterest)
+	require.Contains(t, oiUpdRsp.GetRetInfo().GetMsg(), "不支持 scf")
+
+	// OKX 永续选了持仓量/多空比时：allowed_lateness_seconds 留空（0，计划默认 480s）或 >= 270s 放行，显式 < 270s 拒绝。
+	okxLatenessSvc := &Service{
+		persistence: db,
+		taskRepo:    db.Tasks(),
+		fieldOffers: marketdata.FieldOffers{
+			{
+				MarketID: "crypto", Instrument: "swap", ProviderID: "okx", ProviderName: "OKX", KlineSource: true,
+				Spec: marketdata.FieldSpec{ID: domain.FieldOpenInterest, Name: "持仓量（币）", Group: marketdata.GroupDerivatives, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1h"}},
+			},
+		},
+		datasetSrc: tagValidationSource{tags: map[string]*storagepb.Tag{
+			"okx_swap": {TagId: "okx_swap", Attributes: map[string]string{"sync.source": "okx", "market_type": "swap"}},
+		}},
+	}
+	okxOITask := domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "okx-oi-lateness", TaskName: "OKX 持仓 1h",
+		DataType: domain.DataTypeKline, Ingest: domain.IngestLocal, TagIDs: []string{"okx_swap"},
+	}
+	okxOITask.CollectParams = `{"frequency":"1h","output_fields":["close","open_interest"],"allowed_lateness_seconds":120}`
+	require.ErrorContains(t, okxLatenessSvc.validateCollectionTaskTagRoutes(ctx, okxOITask), "不得小于 270 秒")
+	okxOITask.CollectParams = `{"frequency":"1h","output_fields":["close","open_interest"]}`
+	require.NoError(t, okxLatenessSvc.validateCollectionTaskTagRoutes(ctx, okxOITask), "留空允许由计划默认采用 480 秒")
+	okxOITask.CollectParams = `{"frequency":"1h","output_fields":["close","open_interest"],"allowed_lateness_seconds":480}`
+	require.NoError(t, okxLatenessSvc.validateCollectionTaskTagRoutes(ctx, okxOITask))
 }

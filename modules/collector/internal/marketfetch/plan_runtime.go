@@ -93,9 +93,27 @@ func (h *Handler) RunPlan(ctx context.Context, plan *Plan, run PlanRun) (*model.
 	for index := range planned {
 		planned[index].Request.FetchLimits = plan.Fetch.Limits()
 	}
-	// 截止时间最近的先执行：整点同时到期多个频率时，短周期不能被长周期占去预算。
-	// 截止时间相同则周期短的先执行（1m 先于 1h）。
+	planStart := time.Time{}
+	if plan.Fetch.NotBeforeMS > 0 {
+		planStart = scheduled.UTC().Truncate(time.Minute).Add(time.Duration(plan.Fetch.NotBeforeMS) * time.Millisecond)
+	}
+	effectiveStart := func(item PlannedRequest) time.Time {
+		if item.EarliestStart.After(planStart) {
+			return item.EarliestStart
+		}
+		return planStart
+	}
+	// 最早可取数时刻靠前的先执行（普通 K 线不被需定稿等待的 OKX 持仓量/多空比阻塞）；
+	// 起取时刻相同时，普通 K 线批次一律先于持仓量/多空比批次（避免币安同刻 5m OI 挤掉 1h 普通 K 线），
+	// 其次截止时间最近的先执行（短周期不被长周期占去预算），再按周期短优先。
 	sort.SliceStable(planned, func(i, j int) bool {
+		si, sj := effectiveStart(planned[i]), effectiveStart(planned[j])
+		if !si.Equal(sj) {
+			return si.Before(sj)
+		}
+		if planned[i].IsOI != planned[j].IsOI {
+			return !planned[i].IsOI
+		}
 		if !planned[i].StorageDeadline.Equal(planned[j].StorageDeadline) {
 			return planned[i].StorageDeadline.Before(planned[j].StorageDeadline)
 		}
@@ -108,28 +126,43 @@ func (h *Handler) RunPlan(ctx context.Context, plan *Plan, run PlanRun) (*model.
 	// 关闭客户端的 defer 写在发送日志的 defer 之前：后者先执行，发送时客户端还在。
 	defer closeGateway()
 	defer h.sendLogsOnReturn(ctx, gateway)()
-	wait := plan.StartDelay(entry, scheduled.UTC().Truncate(time.Minute))
 	for index := range planned {
 		planned[index].Request.TimerLateMS = int(entry.Sub(scheduled).Milliseconds())
 		planned[index].Request.EntryAt = entry
 	}
-	if delay := wait; delay > 0 {
-		timer := time.NewTimer(delay)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			return respond(false, ctx.Err().Error(), nil)
-		}
-	}
 	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: spaceID})
 	results := make([]PlanRunResult, 0, len(planned))
 	allSucceeded := true
-	for _, item := range planned {
+	for index, item := range planned {
 		result := PlanRunResult{Frequency: item.Frequency, Period: item.Period.Format(time.RFC3339)}
 		now := time.Now()
 		if h.Now != nil {
 			now = h.Now()
+		}
+		if startAt := effectiveStart(item); !startAt.IsZero() {
+			ref := now
+			if index == 0 && h.Now == nil && entry.After(now) {
+				ref = entry
+			}
+			if delay := startAt.Sub(ref); delay > 0 {
+				if !startAt.Before(item.StorageDeadline) {
+					result.Status, result.Message = "expired", "earliest start is not before the period deadline"
+					results = append(results, result)
+					allSucceeded = false
+					continue
+				}
+				timer := time.NewTimer(delay)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					return respond(false, ctx.Err().Error(), results)
+				}
+				now = time.Now()
+				if h.Now != nil {
+					now = h.Now()
+				}
+			}
 		}
 		if !now.Before(item.StorageDeadline) {
 			// 事件迟到到周期截止之后：Storage 会拒绝，数据交给补采，这里不再抓取。

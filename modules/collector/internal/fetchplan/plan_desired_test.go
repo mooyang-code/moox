@@ -388,6 +388,16 @@ func TestPerMarketOverridesMatchTheMarketKeyBeforeTheType(t *testing.T) {
 	require.Equal(t, 30, options.latenessFor(group("binance", "swap"), ingestSCF))
 	require.Equal(t, 20, options.latenessFor(group("okx", "swap"), ingestSCF))
 	require.Equal(t, 15, options.latenessFor(group("okx", "spot"), ingestSCF))
+
+	// OKX 永续持仓量/多空比：未设置时默认 480 秒，显式低于 270 秒抬升到 270 秒，>=270 秒保留用户值；币安不受此下限影响。
+	okxOI := TaskGroup{Provider: "okx", MarketType: "swap", Frequency: "1h", OutputFields: []string{"close", "open_interest"}}
+	require.Equal(t, marketfetch.OKXRubikDefaultLatenessSeconds, options.latenessFor(okxOI, marketfetch.PlanExecutorLocal))
+	okxOI.AllowedLatenessSeconds = 120
+	require.Equal(t, marketfetch.OKXRubikMinLatenessSeconds, options.latenessFor(okxOI, marketfetch.PlanExecutorLocal))
+	okxOI.AllowedLatenessSeconds = 600
+	require.Equal(t, 600, options.latenessFor(okxOI, marketfetch.PlanExecutorLocal))
+	binanceOI := TaskGroup{Provider: "binance", MarketType: "swap", Frequency: "1h", OutputFields: []string{"close", "open_interest"}}
+	require.Equal(t, 30, options.latenessFor(binanceOI, marketfetch.PlanExecutorLocal))
 }
 
 // writePlanMarketFile 在覆盖目录里写一个市场数据文件（name 形如 stockcn/route.yaml），并让 MOOX_MARKET_CONFIG_DIR 指向这个目录。

@@ -768,6 +768,18 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
           provider_name: "Binance",
           value_type: "double",
           fill: "prev"
+        },
+        {
+          field_id: "open_interest",
+          display_name: "持仓量（币）",
+          group: "合约指标",
+          market_id: "crypto",
+          instrument_type: "swap",
+          frequencies: ["1h"],
+          provider_id: "binance",
+          provider_name: "Binance",
+          value_type: "double",
+          fill: "prev"
         }
       ]
     });
@@ -809,6 +821,21 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
     await ingestSelect.setValue("scf");
     await flushPromises();
     expect(wrapper.text()).toContain("所选资金费字段不支持云函数拉取");
+
+    // 勾选 open_interest：无论默认 stream 还是 scf 均提示仅支持 local，切到 local 后警告消失。
+    await ingestSelect.setValue("");
+    wrapper.findComponent(pickerStub).vm.$emit("update:selected", ["open", "close", "open_interest"]);
+    await flushPromises();
+    expect(wrapper.text()).toContain("所选持仓量/多空比字段");
+    expect(wrapper.text()).toContain("不支持推送与云函数拉取");
+
+    await ingestSelect.setValue("scf");
+    await flushPromises();
+    expect(wrapper.text()).toContain("所选持仓量/多空比字段");
+
+    await ingestSelect.setValue("local");
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("所选持仓量/多空比字段");
     wrapper.unmount();
   });
 });

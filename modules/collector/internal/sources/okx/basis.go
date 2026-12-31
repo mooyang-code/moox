@@ -35,12 +35,13 @@ const (
 	transientRetryDelay = 150 * time.Millisecond
 )
 
-// FieldSpecs 按实例返回附加字段：OKX USDT 线性永续提供永续溢价指数与标记基差，现货没有。
+// FieldSpecs 按实例返回附加字段：OKX USDT 线性永续提供永续溢价指数、标记基差与持仓量/多空比，现货没有。
 func (a *MarketDataAdapter) FieldSpecs() []marketdata.FieldSpec {
 	if !a.swap() {
 		return nil
 	}
-	return marketfetch.BasisFieldSpecs()
+	specs := marketfetch.BasisFieldSpecs()
+	return append(specs, marketfetch.OIFieldSpecs()...)
 }
 
 // DerivedFrom 实现 marketdata.FieldDeriver：
@@ -90,7 +91,7 @@ func (a *MarketDataAdapter) retryDelay() time.Duration {
 	return defaultPriceRealtimeRetryDelay
 }
 
-// FetchFields 拉取 OKX 永续的标记价格（__mark_close）和/或现货指数（__index_close）收盘价供 DeriveField 派生。
+// FetchFields 拉取 OKX 永续的标记价格/现货指数（供 DeriveField 派生）以及持仓量/多空比统计。
 func (a *MarketDataAdapter) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
 	if !a.swap() {
 		return nil, fmt.Errorf("%w: OKX %s 没有永续附加字段", marketdata.ErrInvalidRequest, a.instrument)
@@ -103,7 +104,13 @@ func (a *MarketDataAdapter) FetchFields(ctx context.Context, req marketdata.Fiel
 	}
 	wantMark := domain.HasOutputField(req.Fields, marketfetch.DerivedInputMarkClose)
 	wantIndex := domain.HasOutputField(req.Fields, marketfetch.DerivedInputIndexClose)
-	if !wantMark && !wantIndex {
+	wantOI := domain.HasOutputField(req.Fields, domain.FieldOpenInterest)
+	wantOIVal := domain.HasOutputField(req.Fields, domain.FieldOIValue)
+	wantLSAcc := domain.HasOutputField(req.Fields, domain.FieldLSAccountRatio)
+	wantTopLSAcc := domain.HasOutputField(req.Fields, domain.FieldTopLSAccountRatio)
+	wantTopLSPos := domain.HasOutputField(req.Fields, domain.FieldTopLSPositionRatio)
+	wantAnyOI := wantOI || wantOIVal || wantLSAcc || wantTopLSAcc || wantTopLSPos
+	if !wantMark && !wantIndex && !wantAnyOI {
 		return map[time.Time]map[string]marketdata.FieldValue{}, nil
 	}
 	symbol := strings.ToUpper(strings.TrimSpace(req.ProviderSymbol))
@@ -121,54 +128,96 @@ func (a *MarketDataAdapter) FetchFields(ctx context.Context, req marketdata.Fiel
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", marketdata.ErrUnsupportedFrequency, err)
 	}
-	if !marketfetch.SupportsBasisFrequency(string(freq)) {
+	if (wantMark || wantIndex) && !marketfetch.SupportsBasisFrequency(string(freq)) {
 		return nil, fmt.Errorf("%w: OKX 永续溢价/基差不支持频率 %s", marketdata.ErrUnsupportedFrequency, req.Frequency)
+	}
+	if wantAnyOI && !marketfetch.SupportsOIFrequency(string(freq)) {
+		return nil, fmt.Errorf("%w: OKX 永续持仓量/多空比不支持频率 %s", marketdata.ErrUnsupportedFrequency, req.Frequency)
 	}
 	start, end := req.Start.UTC(), req.End.UTC()
 	if !end.After(start) {
-		return nil, fmt.Errorf("%w: OKX 永续溢价/基差查询区间为空", marketdata.ErrInvalidRequest)
+		return nil, fmt.Errorf("%w: OKX 永续附加字段查询区间为空", marketdata.ErrInvalidRequest)
 	}
 
 	retryDelay := a.retryDelay()
 	var (
-		markSeries  map[time.Time]float64
-		indexSeries map[time.Time]float64
-		firstErr    error
+		markSeries     map[time.Time]float64
+		indexSeries    map[time.Time]float64
+		oiSeries       map[time.Time]rubikOIPoint
+		lsAccSeries    map[time.Time]float64
+		topLSAccSeries map[time.Time]float64
+		topLSPosSeries map[time.Time]float64
+		firstErr       error
 	)
-	if wantMark && wantIndex {
-		// 标记价与指数价是相互独立的 OKX 端点和独立令牌桶，同时选中时并行拉取减半回补耗时；
-		// 在调用 cancel() 之前先用 sync.Once 锁住首个根因错误，避免被另一侧因 subCtx 取消产生的 context.Canceled 遮蔽。
+
+	type fetchTask func(taskCtx context.Context) error
+	tasks := make([]fetchTask, 0, 6)
+	if wantMark {
+		tasks = append(tasks, func(taskCtx context.Context) error {
+			var callErr error
+			markSeries, callErr = fetchPriceCandles(taskCtx, a.client, a.domain(), pathMarkPriceCandles, pathHistoryMarkPriceCandles, symbol, freq, start, end, req.Realtime, retryDelay)
+			return callErr
+		})
+	}
+	if wantIndex {
+		tasks = append(tasks, func(taskCtx context.Context) error {
+			var callErr error
+			indexSeries, callErr = fetchPriceCandles(taskCtx, a.client, a.domain(), pathIndexCandles, pathHistoryIndexCandles, indexInst, freq, start, end, req.Realtime, retryDelay)
+			return callErr
+		})
+	}
+	if wantOI || wantOIVal {
+		tasks = append(tasks, func(taskCtx context.Context) error {
+			var callErr error
+			oiSeries, callErr = fetchRubikOISeries(taskCtx, a.client, a.domain(), symbol, freq, start, end, a.now, req.Realtime, retryDelay)
+			return callErr
+		})
+	}
+	if wantLSAcc {
+		tasks = append(tasks, func(taskCtx context.Context) error {
+			var callErr error
+			lsAccSeries, callErr = fetchRubikRatioSeries(taskCtx, a.client, a.domain(), pathRubikLSAccount, symbol, freq, start, end, a.now, req.Realtime, retryDelay)
+			return callErr
+		})
+	}
+	if wantTopLSAcc {
+		tasks = append(tasks, func(taskCtx context.Context) error {
+			var callErr error
+			topLSAccSeries, callErr = fetchRubikRatioSeries(taskCtx, a.client, a.domain(), pathRubikTopLSAccount, symbol, freq, start, end, a.now, req.Realtime, retryDelay)
+			return callErr
+		})
+	}
+	if wantTopLSPos {
+		tasks = append(tasks, func(taskCtx context.Context) error {
+			var callErr error
+			topLSPosSeries, callErr = fetchRubikRatioSeries(taskCtx, a.client, a.domain(), pathRubikTopLSPosition, symbol, freq, start, end, a.now, req.Realtime, retryDelay)
+			return callErr
+		})
+	}
+
+	if len(tasks) == 1 {
+		firstErr = tasks[0](ctx)
+	} else {
+		// 各个端点持有独立令牌桶，多路并行缩短耗时；调用 cancel() 之前先用 sync.Once 锁住首个根因错误，
+		// 避免被其余分支因 subCtx 取消产生的 context.Canceled 遮蔽。
 		subCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		var errOnce sync.Once
-		recordErr := func(callErr error) {
-			if callErr == nil {
-				return
-			}
-			errOnce.Do(func() {
-				firstErr = callErr
-				cancel()
-			})
-		}
 		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			var callErr error
-			markSeries, callErr = fetchPriceCandles(subCtx, a.client, a.domain(), pathMarkPriceCandles, pathHistoryMarkPriceCandles, symbol, freq, start, end, req.Realtime, retryDelay)
-			recordErr(callErr)
-		}()
-		go func() {
-			defer wg.Done()
-			var callErr error
-			indexSeries, callErr = fetchPriceCandles(subCtx, a.client, a.domain(), pathIndexCandles, pathHistoryIndexCandles, indexInst, freq, start, end, req.Realtime, retryDelay)
-			recordErr(callErr)
-		}()
+		wg.Add(len(tasks))
+		for _, fn := range tasks {
+			fn := fn
+			go func() {
+				defer wg.Done()
+				if callErr := fn(subCtx); callErr != nil {
+					errOnce.Do(func() {
+						firstErr = callErr
+						cancel()
+					})
+				}
+			}()
+		}
 		wg.Wait()
-	} else if wantMark {
-		markSeries, firstErr = fetchPriceCandles(ctx, a.client, a.domain(), pathMarkPriceCandles, pathHistoryMarkPriceCandles, symbol, freq, start, end, req.Realtime, retryDelay)
-	} else {
-		indexSeries, firstErr = fetchPriceCandles(ctx, a.client, a.domain(), pathIndexCandles, pathHistoryIndexCandles, indexInst, freq, start, end, req.Realtime, retryDelay)
 	}
 	if firstErr != nil {
 		return nil, firstErr
@@ -186,6 +235,23 @@ func (a *MarketDataAdapter) FetchFields(ctx context.Context, req marketdata.Fiel
 	}
 	for barStart, val := range indexSeries {
 		put(barStart, marketfetch.DerivedInputIndexClose, val)
+	}
+	for barStart, pt := range oiSeries {
+		if wantOI {
+			put(barStart, domain.FieldOpenInterest, pt.openInterest)
+		}
+		if wantOIVal {
+			put(barStart, domain.FieldOIValue, pt.oiValue)
+		}
+	}
+	for barStart, val := range lsAccSeries {
+		put(barStart, domain.FieldLSAccountRatio, val)
+	}
+	for barStart, val := range topLSAccSeries {
+		put(barStart, domain.FieldTopLSAccountRatio, val)
+	}
+	for barStart, val := range topLSPosSeries {
+		put(barStart, domain.FieldTopLSPositionRatio, val)
 	}
 	return out, nil
 }

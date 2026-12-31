@@ -42,6 +42,10 @@ type Handler struct {
 	LogReserve time.Duration
 	// NewGateway 建这次调用到外部入口的网关客户端（Storage 写入与日志发送共用）；为空时按 SCF 环境建。测试注入替身。
 	NewGateway func() (Gateway, error)
+	// RespectParentDeadline 为真时（本地执行端 collector-stream），单次调用的预算直接沿用调用方 ctx 的截止时间
+	// （实时定时拉取为周期 StorageDeadline，本地补采为 chunkInvokeLimit），不受云函数 60 秒执行上限截断；
+	// 为假时（云函数 SCF）沿用 MOOX_FETCH_TIMEOUT_SECONDS（默认 60 秒）约束。
+	RespectParentDeadline bool
 }
 
 // Gateway 是一次调用用的入口网关客户端（*gatewayclient.Client）。
@@ -170,7 +174,7 @@ func (h *Handler) handleRequest(ctx context.Context, req Request) (*model.Respon
 	if h.NewStorage == nil {
 		return nil, fmt.Errorf("market Storage factory is required")
 	}
-	budgetCtx, cancel := executionContext(ctx)
+	budgetCtx, cancel := h.executionContext(ctx)
 	defer cancel()
 	storage, err := h.NewStorage()
 	if err != nil {
@@ -369,6 +373,18 @@ func storageCommitReserve(storage, logs time.Duration) time.Duration {
 		storage = defaultStorageTimeout
 	}
 	return storage + max(logs, minLogResponseReserve)
+}
+
+func (h *Handler) executionContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if h != nil && h.RespectParentDeadline {
+		if deadline, ok := parent.Deadline(); ok {
+			if time.Until(deadline) <= 0 {
+				return context.WithTimeout(parent, time.Millisecond)
+			}
+			return context.WithCancel(parent)
+		}
+	}
+	return executionContext(parent)
 }
 
 func executionContext(parent context.Context) (context.Context, context.CancelFunc) {
