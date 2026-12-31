@@ -9,6 +9,7 @@ import (
 
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
+	"github.com/stretchr/testify/require"
 )
 
 // 定时任务每次运行是一轮：任务与它失败时的日志同号，启动时那一轮与唤醒的那一轮号不同。
@@ -20,8 +21,16 @@ func TestPeriodicWorkerStartsTracePerRun(t *testing.T) {
 		return errors.New("boom")
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- worker.Run(ctx) }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = worker.Run(ctx)
+	}()
+	// 在 tracetest.Observe 恢复默认 logger 之前停掉协程，避免提前失败时残留并发写日志。
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 	receive := func() string {
 		select {
 		case id := <-traces:
@@ -34,6 +43,11 @@ func TestPeriodicWorkerStartsTracePerRun(t *testing.T) {
 	first := receive()
 	worker.Wake()
 	second := receive()
+	// runOnce 仅在 ctx.Err() == nil 时记录失败日志；必须等两轮失败日志都写出后再 cancel，
+	// 避免第二轮 Task 刚发出 trace 就被 cancel 抢先，导致第二轮日志被静默跳过。
+	require.Eventually(t, func() bool {
+		return logs.FilterMessageSnippet("测试任务有失败").Len() >= 2
+	}, time.Second, time.Millisecond, "两轮失败日志应在取消前写出")
 	cancel()
 	<-done
 
