@@ -182,6 +182,16 @@ const (
 	FieldPremiumIndex = "premium_index"
 	// FieldMarkBasis 是可选输出字段“标记基差”：(close - mark_close) / mark_close，无量纲比率（可正可负），fill=prev。
 	FieldMarkBasis = "mark_basis"
+	// FieldOpenInterest 是可选输出字段“持仓量（币）”：永续未平仓合约总量（基础币计价，非负），取本根收盘快照，fill=prev。
+	FieldOpenInterest = "open_interest"
+	// FieldOIValue 是可选输出字段“持仓价值（USD）”：永续未平仓合约名义价值（USD/USDT 计价，非负），取本根收盘快照，fill=prev。
+	FieldOIValue = "oi_value"
+	// FieldLSAccountRatio 是可选输出字段“全市场多空人数比”：合约全市场多头账户数 / 空头账户数（非负），取本根收盘快照，fill=prev。
+	FieldLSAccountRatio = "ls_account_ratio"
+	// FieldTopLSAccountRatio 是可选输出字段“大户多空人数比”：大户多头账户数 / 空头账户数（非负），取本根收盘快照，fill=prev。
+	FieldTopLSAccountRatio = "top_ls_account_ratio"
+	// FieldTopLSPositionRatio 是可选输出字段“大户多空持仓比”：大户多头持仓量 / 空头持仓量（非负），取本根收盘快照，fill=prev。
+	FieldTopLSPositionRatio = "top_ls_position_ratio"
 )
 
 // HasOutputField 判断输出字段里是否显式选了 field。
@@ -203,7 +213,27 @@ func HasFundingField(fields []string) bool {
 // collector-stream 的 WS 推送模式只处理 OHLCV 与资金费缓存，不调用通用 REST FieldSource。
 func StreamUnsupportedExtraFields(fields []string) []string {
 	var unsupported []string
-	for _, field := range []string{FieldPremiumIndex, FieldMarkBasis} {
+	for _, field := range []string{
+		FieldPremiumIndex, FieldMarkBasis,
+		FieldOpenInterest, FieldOIValue,
+		FieldLSAccountRatio, FieldTopLSAccountRatio, FieldTopLSPositionRatio,
+	} {
+		if HasOutputField(fields, field) {
+			unsupported = append(unsupported, field)
+		}
+	}
+	return unsupported
+}
+
+// SCFUnsupportedExtraFields 返回输出字段中不支持云函数定时拉取（scf）的附加字段列表（按固定顺序）。
+// 资金费（无常驻缓存且共用 500/5m 配额）与持仓量/多空比（币安 1000/5m、OKX 5/2s 强 IP 限频）须固定由本地单进程拉取与补采。
+func SCFUnsupportedExtraFields(fields []string) []string {
+	var unsupported []string
+	for _, field := range []string{
+		FieldFundingRate, FieldFundingCount,
+		FieldOpenInterest, FieldOIValue,
+		FieldLSAccountRatio, FieldTopLSAccountRatio, FieldTopLSPositionRatio,
+	} {
 		if HasOutputField(fields, field) {
 			unsupported = append(unsupported, field)
 		}

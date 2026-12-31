@@ -705,6 +705,11 @@ var resampleExtraOutputFields = []OutputField{
 	{"funding_count", typeInt, "资金费结算次数", marketdata.GroupDerivatives},
 	{"premium_index", typeDouble, "永续溢价指数", marketdata.GroupDerivatives},
 	{"mark_basis", typeDouble, "标记基差", marketdata.GroupDerivatives},
+	{"open_interest", typeDouble, "持仓量（币）", marketdata.GroupDerivatives},
+	{"oi_value", typeDouble, "持仓价值（USD）", marketdata.GroupDerivatives},
+	{"ls_account_ratio", typeDouble, "全市场多空人数比", marketdata.GroupDerivatives},
+	{"top_ls_account_ratio", typeDouble, "大户多空人数比", marketdata.GroupDerivatives},
+	{"top_ls_position_ratio", typeDouble, "大户多空持仓比", marketdata.GroupDerivatives},
 }
 
 // KlineOutputField 按字段名取基础 K 线字段或可合成附加字段的显示元信息；未登记时返回 false。

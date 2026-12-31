@@ -118,13 +118,19 @@ func useLimits(t *testing.T, candles, history rate.Limit) {
 	oldCandles, oldHistory := limits.candles, limits.history
 	oldMark, oldHistoryMark := limits.markCandles, limits.historyMark
 	oldIndex, oldHistoryIndex := limits.indexCandles, limits.historyIndex
+	oldRubikOI, oldRubikLSAcc := limits.rubikOI, limits.rubikLSAcc
+	oldRubikTopAcc, oldRubikTopPos := limits.rubikTopAcc, limits.rubikTopPos
 	limits.candles, limits.history = rate.NewLimiter(candles, 1), rate.NewLimiter(history, 1)
 	limits.markCandles, limits.historyMark = rate.NewLimiter(candles, 1), rate.NewLimiter(history, 1)
 	limits.indexCandles, limits.historyIndex = rate.NewLimiter(candles, 1), rate.NewLimiter(history, 1)
+	limits.rubikOI, limits.rubikLSAcc = rate.NewLimiter(candles, 1), rate.NewLimiter(candles, 1)
+	limits.rubikTopAcc, limits.rubikTopPos = rate.NewLimiter(candles, 1), rate.NewLimiter(candles, 1)
 	t.Cleanup(func() {
 		limits.candles, limits.history = oldCandles, oldHistory
 		limits.markCandles, limits.historyMark = oldMark, oldHistoryMark
 		limits.indexCandles, limits.historyIndex = oldIndex, oldHistoryIndex
+		limits.rubikOI, limits.rubikLSAcc = oldRubikOI, oldRubikLSAcc
+		limits.rubikTopAcc, limits.rubikTopPos = oldRubikTopAcc, oldRubikTopPos
 	})
 }
 
@@ -135,6 +141,8 @@ func testConfig() *Config {
 		CandlesRPS: 15, HistoryCandlesRPS: 2,
 		MarkCandlesRPS: 8, HistoryMarkCandlesRPS: 2,
 		IndexCandlesRPS: 8, HistoryIndexCandlesRPS: 1,
+		RubikOpenInterestRPS: 2, RubikLSAccountRPS: 1.8,
+		RubikTopLSAccountRPS: 1.8, RubikTopLSPositionRPS: 1.8,
 	}
 	cfg.Stream = cfg.Stream.withDefaults()
 	return &cfg

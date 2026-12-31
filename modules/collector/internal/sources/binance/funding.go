@@ -42,19 +42,22 @@ func (a *MarketDataAdapter) FundingCache() *marketfetch.FundingCache {
 	return swapFundingCache
 }
 
-// FieldSpecs 按实例返回附加字段：永续提供资金费率、资金费结算次数、永续溢价指数与标记基差，现货没有。
+// FieldSpecs 按实例返回附加字段：永续提供资金费率、资金费结算次数、永续溢价指数、标记基差与持仓量/多空比，现货没有。
 func (a *MarketDataAdapter) FieldSpecs() []marketdata.FieldSpec {
 	if !a.SupportsFundingRates() {
 		return nil
 	}
 	specs := marketfetch.FundingFieldSpecs()
-	return append(specs, marketfetch.BasisFieldSpecs()...)
+	specs = append(specs, marketfetch.BasisFieldSpecs()...)
+	return append(specs, marketfetch.OIFieldSpecs()...)
 }
 
 // FetchFields 按 req.Fields 精确分派币安永续附加字段取数：
 //   - 资金费字段（funding_rate / funding_count，或 req.Fields 为空时的默认行为）走进程级资金费缓存；
 //   - 永续溢价指数（premium_index）查 /fapi/v1/premiumIndexKlines；
-//   - 标记基差的派生输入（__mark_close）查 /fapi/v1/markPriceKlines，随后由 DeriveField 逐根算出 mark_basis。
+//   - 标记基差的派生输入（__mark_close）查 /fapi/v1/markPriceKlines，随后由 DeriveField 逐根算出 mark_basis；
+//   - 持仓量与多空比（open_interest / oi_value / ls_account_ratio / top_ls_account_ratio / top_ls_position_ratio）
+//     查 /futures/data/* 统计接口（近 30 天保留期，进程级共享限速）。
 func (a *MarketDataAdapter) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
 	if !a.SupportsFundingRates() {
 		return nil, fmt.Errorf("%w: 币安 %s 没有永续附加字段", marketdata.ErrInvalidRequest, a.defaultInstrumentType)
@@ -98,7 +101,11 @@ func (l *fundingLimiter) broadcast() {
 }
 
 // Wait 等到可以发下一次请求；realtime 为真时优先于补采请求。
+// 当下一次可用时刻（含 429/418 退避）已超过 ctx 剩余预算时，不干等到超时，立即返回 ErrRateLimited。
 func (l *fundingLimiter) Wait(ctx context.Context, realtime bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	if realtime {
 		l.realtimeWaiting++
@@ -110,6 +117,11 @@ func (l *fundingLimiter) Wait(ctx context.Context, realtime bool) error {
 		}
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			leave()
+			l.mu.Unlock()
+			return err
+		}
 		now := l.now()
 		ready := l.next
 		if l.pausedUntil.After(ready) {
@@ -122,8 +134,14 @@ func (l *fundingLimiter) Wait(ctx context.Context, realtime bool) error {
 			return nil
 		}
 		delay := ready.Sub(now)
-		if delay <= 0 {
-			// 配额已空出，但有实时请求在等：等它取走后被唤醒。
+		if delay > 0 {
+			if deadline, ok := ctx.Deadline(); ok && delay > time.Until(deadline) {
+				leave()
+				l.mu.Unlock()
+				return fmt.Errorf("%w: 币安限速等待 %s 超过剩余预算", marketdata.ErrRateLimited, delay.Round(time.Millisecond))
+			}
+		} else {
+			// 配额已空出，但有实时请求在等：等它取走后被唤醒，不按退避越界快速失败。
 			delay = l.interval
 		}
 		changed := l.changed
@@ -243,7 +261,8 @@ func fundingFailureReason(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		return marketdata.FundingFailureCanceled
-	case errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode == http.StatusTeapot):
+	case errors.Is(err, marketdata.ErrRateLimited),
+		errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode == http.StatusTeapot):
 		return marketdata.FundingFailureRateLimited
 	case errors.As(err, &statusErr):
 		return marketdata.FundingFailureHTTP

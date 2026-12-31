@@ -100,7 +100,7 @@ func (s *Service) SetIngestMode(ctx context.Context, req *pb.SetIngestModeReq) (
 						err = checkStreamExtraFields(ingest, params.OutputFields)
 					}
 				case domain.IngestSCF:
-					err = checkFundingIngest(ingest, params.OutputFields)
+					err = checkSCFExtraFields(ingest, params.OutputFields)
 				}
 			}
 			if err != nil {

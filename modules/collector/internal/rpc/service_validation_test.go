@@ -1202,11 +1202,20 @@ func TestRPCUnifiedErrorCodeMapping(t *testing.T) {
 	require.Error(t, timelineErr, "seriesTagFromTimeline 读库失败不得返回 (\"\", nil)")
 }
 
-// 仅选 funding_count 的 K 线直采任务同样不允许使用 scf 采集方式。
-func TestCheckFundingIngestRejectsSCFForFundingCount(t *testing.T) {
-	require.ErrorContains(t, checkFundingIngest(domain.IngestSCF, []string{"close", domain.FieldFundingCount}), domain.FieldFundingCount)
-	require.ErrorContains(t, checkFundingIngest(domain.IngestSCF, []string{"close", domain.FieldFundingRate}), domain.FieldFundingRate)
-	require.NoError(t, checkFundingIngest(domain.IngestStreaming, []string{"close", domain.FieldFundingCount}))
-	require.NoError(t, checkFundingIngest(domain.IngestLocal, []string{"close", domain.FieldFundingCount}))
-	require.NoError(t, checkFundingIngest(domain.IngestSCF, []string{"close"}))
+// 仅选 funding_count 或持仓量/多空比的 K 线直采任务同样不允许使用 scf 采集方式。
+func TestCheckSCFExtraFieldsRejectsUnsupportedFields(t *testing.T) {
+	require.ErrorContains(t, checkSCFExtraFields(domain.IngestSCF, []string{"close", domain.FieldFundingCount}), domain.FieldFundingCount)
+	require.ErrorContains(t, checkSCFExtraFields(domain.IngestSCF, []string{"close", domain.FieldFundingRate}), domain.FieldFundingRate)
+	for _, field := range []string{
+		domain.FieldOpenInterest, domain.FieldOIValue,
+		domain.FieldLSAccountRatio, domain.FieldTopLSAccountRatio, domain.FieldTopLSPositionRatio,
+	} {
+		err := checkSCFExtraFields(domain.IngestSCF, []string{"close", field})
+		require.ErrorContains(t, err, field)
+		require.ErrorContains(t, err, "local")
+		require.NoError(t, checkSCFExtraFields(domain.IngestLocal, []string{"close", field}))
+	}
+	require.NoError(t, checkSCFExtraFields(domain.IngestStreaming, []string{"close", domain.FieldFundingCount}))
+	require.NoError(t, checkSCFExtraFields(domain.IngestLocal, []string{"close", domain.FieldFundingCount}))
+	require.NoError(t, checkSCFExtraFields(domain.IngestSCF, []string{"close"}))
 }

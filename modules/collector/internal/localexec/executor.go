@@ -75,6 +75,7 @@ func (e *Executor) Invoke(ctx context.Context, req *pb.InvokeMarketFetchReq) (*p
 	}
 	handler := e.newHandler()
 	handler.SpaceID = spaceID
+	handler.RespectParentDeadline = true
 	response, err := marketserverless.Execute(ctx, req.GetEvent(), marketserverless.Env{SpaceID: spaceID, FunctionName: FunctionName(spaceID), Handler: handler})
 	if err != nil {
 		return fail(pb.ErrorCode_INNER_ERR, err.Error())
@@ -98,5 +99,6 @@ func (e *Executor) RunPlan(ctx context.Context, spaceID string, plan *marketfetc
 	}
 	handler := e.newHandler()
 	handler.SpaceID = spaceID
+	handler.RespectParentDeadline = true
 	return handler.RunPlan(ctx, plan, run)
 }

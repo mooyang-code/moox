@@ -608,6 +608,76 @@ func TestSeedAndBackfillWithFundingRatePinToLocalExecutor(t *testing.T) {
 	require.Equal(t, "ds_plain", h.scfInvoke.events[0]["data"].(map[string]any)["dataset_id"])
 }
 
+// 仅选持仓量/多空比（未同选资金费）的首次补历史（seed=true）与普通补采同样固定走本地执行端，
+// 即使配置了多个 SCF 地域且 b.Executor 返回 SCF，也不得切到云函数并发打满交易所 IP 配额。
+func TestSeedAndBackfillWithOIAndLongShortPinToLocalExecutor(t *testing.T) {
+	now := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour)
+	fieldsOI := []string{"close", domain.FieldOpenInterest}
+	fieldsLS := []string{"close", domain.FieldLSAccountRatio}
+	fieldsPlain := []string{"close"}
+
+	h := newFundingFixHarness(t, now,
+		[]fetchplan.TaskGroup{
+			swapGroup("ds_oi", "1h", domain.IngestLocal, fieldsOI, "BTC-USDT"),
+			swapGroup("ds_ls", "1h", domain.IngestLocal, fieldsLS, "BTC-USDT"),
+			swapGroup("ds_plain_oi_cmp", "1h", domain.IngestLocal, fieldsPlain, "BTC-USDT"),
+		},
+		[]domain.CollectionTask{
+			swapTask("t_oi", "ds_oi", "1h", domain.IngestLocal, true, fieldsOI),
+			swapTask("t_ls", "ds_ls", "1h", domain.IngestLocal, true, fieldsLS),
+			swapTask("t_plain_oi_cmp", "ds_plain_oi_cmp", "1h", domain.IngestLocal, true, fieldsPlain),
+		},
+	)
+	// 即使 b.Executor 返回 SCF（模拟配置偏差）且配有多 SCF 地域，OI/多空比的 seed 与补缺口都必须钉死在 Local。
+	h.backfiller.Executor = func(context.Context, string, string) (string, error) {
+		return marketfetch.PlanExecutorSCF, nil
+	}
+	ctx := context.Background()
+	barStart := now.Add(-2 * time.Hour)
+	barEnd := barStart.Add(time.Hour)
+
+	require.NoError(t, h.db.Backfill().CreateJob(ctx, store.BackfillJob{
+		JobID: "seed-oi", SpaceID: "crypto", Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap,
+		DatasetID: "ds_oi", Frequency: "1h", From: barStart, To: barEnd,
+	}, []store.BackfillChunk{{
+		DatasetID: "ds_oi", Frequency: "1h", SubjectID: "BTC-USDT",
+		From: barStart, To: barEnd, ChunkID: "c-seed-oi",
+	}}))
+	require.NoError(t, h.db.Backfill().CreateJob(ctx, store.BackfillJob{
+		JobID: "seed-ls", SpaceID: "crypto", Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap,
+		DatasetID: "ds_ls", Frequency: "1h", From: barStart, To: barEnd,
+	}, []store.BackfillChunk{{
+		DatasetID: "ds_ls", Frequency: "1h", SubjectID: "BTC-USDT",
+		From: barStart, To: barEnd, ChunkID: "c-seed-ls",
+	}}))
+	require.NoError(t, h.db.Backfill().CreateJob(ctx, store.BackfillJob{
+		JobID: "gap-oi", SpaceID: "crypto", Source: store.BackfillSourceAuto, Kind: store.BackfillKindGap,
+		DatasetID: "ds_oi", Frequency: "1h", From: barStart.Add(-time.Hour), To: barStart,
+	}, []store.BackfillChunk{{
+		DatasetID: "ds_oi", Frequency: "1h", SubjectID: "BTC-USDT",
+		From: barStart.Add(-time.Hour), To: barStart, ChunkID: "c-gap-oi",
+	}}))
+	require.NoError(t, h.db.Backfill().CreateJob(ctx, store.BackfillJob{
+		JobID: "seed-plain-oi-cmp", SpaceID: "crypto", Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap,
+		DatasetID: "ds_plain_oi_cmp", Frequency: "1h", From: barStart, To: barEnd,
+	}, []store.BackfillChunk{{
+		DatasetID: "ds_plain_oi_cmp", Frequency: "1h", SubjectID: "BTC-USDT",
+		From: barStart, To: barEnd, ChunkID: "c-seed-plain-oi-cmp",
+	}}))
+
+	require.NoError(t, h.backfiller.Tick(ctx, "crypto"))
+	h.backfiller.Wait()
+	require.NoError(t, h.backfiller.Tick(ctx, "crypto"))
+
+	localDS := make([]string, 0, len(h.localInvoke.events))
+	for _, ev := range h.localInvoke.events {
+		localDS = append(localDS, ev["data"].(map[string]any)["dataset_id"].(string))
+	}
+	require.ElementsMatch(t, []string{"ds_oi", "ds_ls", "ds_oi"}, localDS, "OI/多空比的首次补历史与补缺口必须全部走本地执行端")
+	require.Len(t, h.scfInvoke.events, 1, "只有未选强限频附加字段的普通任务才走多地域 SCF 首次补历史")
+	require.Equal(t, "ds_plain_oi_cmp", h.scfInvoke.events[0]["data"].(map[string]any)["dataset_id"])
+}
+
 // 并发调用 SubmitFundingFixes 对同一批更正不会因为竞态创建重复作业。
 func TestSubmitFundingFixesConcurrentCallsDoNotDuplicateJobs(t *testing.T) {
 	hour := time.Now().UTC().Add(24 * time.Hour).Truncate(24 * time.Hour).Add(8 * time.Hour)
@@ -637,7 +707,7 @@ func TestSubmitFundingFixesConcurrentCallsDoNotDuplicateJobs(t *testing.T) {
 	require.EqualValues(t, 1, totalCreated.Load())
 }
 
-// 仅选 funding_count 的任务同样触发资金费复核更正补采（含 Tasks 列表路径、planHasFundingField 路径），
+// 仅选 funding_count 的任务同样触发资金费复核更正补采（含 Tasks 列表路径、planFundingFields 路径），
 // 且首次补历史固定走本地执行端而非 SCF。
 func TestSubmitFundingFixesSupportsFundingCountOnlyTaskAndPlan(t *testing.T) {
 	hour := time.Now().UTC().Add(24 * time.Hour).Truncate(24 * time.Hour).Add(8 * time.Hour)
@@ -657,7 +727,7 @@ func TestSubmitFundingFixesSupportsFundingCountOnlyTaskAndPlan(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 
-	// 2. Tasks 为 nil 时回落到 planHasFundingField，同样能识别仅选 funding_count 的数据集。
+	// 2. Tasks 为 nil 时回落到 planFundingFields，同样能识别仅选 funding_count 的数据集。
 	h.backfiller.Tasks = nil
 	h.now = updatedAt.Add(time.Hour + time.Minute)
 	jobs2, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{{

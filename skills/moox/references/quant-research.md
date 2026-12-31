@@ -41,7 +41,7 @@
 ```
 
 - **A 股日线与 1h 附加字段**：先读 [`ashare-daily.md`](ashare-daily.md)（确认 `adj_factor`、`sw_l1`～`sw_l3`、81 项 `fin_*`、`turnover_rate`、`total_shares`、`float_shares`、`limit_pct`、`mkt_*`、`cn_*`、`ff_*`、`notice_*` 的历史深度与生效口径，例如大盘资金流仅近约 120 个交易日、财务无营业成本/毛利列改用营业利润率）。
-- **加密市场附加字段**：币安永续支持在建任务时加选 `funding_rate`、`funding_count`（`fill=zero`，拒绝 `ingest=scf`），Binance 与 OKX 永续均支持加选 `premium_index`（永续溢价指数）与 `mark_basis`（标记基差，两者均 `fill=prev`、适用 `5m`/`15m`/`30m`/`1h`/`1d`、拒绝 `ingest=stream`；与资金费同选须用 `--ingest local`）。使用前先用 `metadata dataset columns` 确认目标数据集已开通对应列；跨交易所比较 `premium_index` 时注意币安直采官方冲击价溢价指数，OKX 采用 `(close - index_close) / index_close`。各市场采集差异见 [`collector.md`](collector.md)。
+- **加密市场附加字段**：币安永续支持在建任务时加选 `funding_rate`、`funding_count`（`fill=zero`，拒绝 `ingest=scf`）；Binance 与 OKX 永续均支持加选 `premium_index`（永续溢价指数）、`mark_basis`（标记基差，拒绝 `ingest=stream`）以及 `open_interest`（基础币持仓量）、`oi_value`（USD 持仓价值）、`ls_account_ratio`（全市场多空人数比）、`top_ls_account_ratio`（大户多空人数比）与 `top_ls_position_ratio`（大户多空持仓比，仅支持 `--ingest local`），均设 `fill=prev`、适用 `5m`/`15m`/`30m`/`1h`/`1d`。使用前先用 `metadata dataset columns` 确认目标数据集已开通对应列；跨交易所比较时注意：① `premium_index` 币安直采官方冲击价溢价指数、OKX 采用 `(close - index_close) / index_close`；② `top_ls_*_ratio` 币安按保证金前 20%、OKX 按持仓价值前 5%；③ 持仓量与多空比公开 REST 历史深度受限（币安仅近 30 天、OKX 约 1440 根即 `1h` 约 60 天 / `1d` 约 4 年，且 OKX 实时采集在收盘后 4 分钟定稿写入），长历史研究须靠持续实时积累配合 Archive 归档沉淀，并在开工前用 `factor local inspect` 核对覆盖窗口。各市场采集差异见 [`collector.md`](collector.md)。
 
 ### 1.3 策略 DSL 与现有策略池现状
 

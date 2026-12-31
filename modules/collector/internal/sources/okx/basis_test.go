@@ -79,11 +79,16 @@ func (m priceMarket) handle(path string, query url.Values) okxReply {
 func TestOKXBasisSpecsAndDeriver(t *testing.T) {
 	swap := testAdapter(marketdata.InstrumentSwap, &fakeOKX{}, testLatest)
 	specs := swap.FieldSpecs()
-	require.Len(t, specs, 2)
+	require.Len(t, specs, 7)
 	require.Equal(t, domain.FieldPremiumIndex, specs[0].ID)
 	require.Equal(t, "prev", specs[0].Fill)
 	require.Equal(t, domain.FieldMarkBasis, specs[1].ID)
 	require.Equal(t, "prev", specs[1].Fill)
+	require.Equal(t, domain.FieldOpenInterest, specs[2].ID)
+	require.Equal(t, domain.FieldOIValue, specs[3].ID)
+	require.Equal(t, domain.FieldLSAccountRatio, specs[4].ID)
+	require.Equal(t, domain.FieldTopLSAccountRatio, specs[5].ID)
+	require.Equal(t, domain.FieldTopLSPositionRatio, specs[6].ID)
 
 	require.Equal(t, []string{marketfetch.DerivedInputMarkClose}, swap.DerivedFrom(domain.FieldMarkBasis))
 	require.Equal(t, []string{marketfetch.DerivedInputIndexClose}, swap.DerivedFrom(domain.FieldPremiumIndex))

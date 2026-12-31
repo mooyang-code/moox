@@ -22,6 +22,10 @@ const (
 	endpointHistoryMarkPriceCandles = "history-mark-price-candles"
 	endpointIndexCandles            = "index-candles"
 	endpointHistoryIndexCandles     = "history-index-candles"
+	endpointRubikOpenInterest       = "rubik-open-interest"
+	endpointRubikLSAccount          = "rubik-ls-account"
+	endpointRubikTopLSAccount       = "rubik-top-ls-account"
+	endpointRubikTopLSPosition      = "rubik-top-ls-position"
 )
 
 // Config 是 crypto/sources/okx.yaml 解析后的配置。
@@ -29,13 +33,17 @@ type Config struct {
 	// SpotDomain、SwapDomain 是 REST 域名（不带协议），取各自 base_urls 的第一个。
 	SpotDomain string
 	SwapDomain string
-	// 各公共 K 线 / 标记价 / 指数价接口的进程级每秒请求数。
+	// 各公共 K 线 / 标记价 / 指数价 / Rubik 统计接口的进程级每秒请求数。
 	CandlesRPS             float64
 	HistoryCandlesRPS      float64
 	MarkCandlesRPS         float64
 	HistoryMarkCandlesRPS  float64
 	IndexCandlesRPS        float64
 	HistoryIndexCandlesRPS float64
+	RubikOpenInterestRPS   float64
+	RubikLSAccountRPS      float64
+	RubikTopLSAccountRPS   float64
+	RubikTopLSPositionRPS  float64
 	Stream                 StreamConfig
 }
 
@@ -86,6 +94,10 @@ func LoadConfig() (Config, error) {
 		HistoryMarkCandlesRPS:  2,
 		IndexCandlesRPS:        8,
 		HistoryIndexCandlesRPS: 1,
+		RubikOpenInterestRPS:   2,
+		RubikLSAccountRPS:      1.8,
+		RubikTopLSAccountRPS:   1.8,
+		RubikTopLSPositionRPS:  1.8,
 	}
 	if api := file.API; api != nil {
 		if cfg.SpotDomain, err = firstDomain(api.SpotBaseURLs, cfg.SpotDomain); err != nil {
@@ -111,8 +123,16 @@ func LoadConfig() (Config, error) {
 				cfg.IndexCandlesRPS = rps
 			case endpointHistoryIndexCandles:
 				cfg.HistoryIndexCandlesRPS = rps
+			case endpointRubikOpenInterest:
+				cfg.RubikOpenInterestRPS = rps
+			case endpointRubikLSAccount:
+				cfg.RubikLSAccountRPS = rps
+			case endpointRubikTopLSAccount:
+				cfg.RubikTopLSAccountRPS = rps
+			case endpointRubikTopLSPosition:
+				cfg.RubikTopLSPositionRPS = rps
 			default:
-				return Config{}, fmt.Errorf("okx.yaml：endpoint_rps 不认识接口 %q（仅支持 candles、history-candles、mark-price-candles、history-mark-price-candles、index-candles、history-index-candles）", name)
+				return Config{}, fmt.Errorf("okx.yaml：endpoint_rps 不认识接口 %q（仅支持 candles、history-candles、mark-price-candles、history-mark-price-candles、index-candles、history-index-candles、rubik-open-interest、rubik-ls-account、rubik-top-ls-account、rubik-top-ls-position）", name)
 			}
 		}
 	}

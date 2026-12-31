@@ -447,8 +447,8 @@ func newFundingFixHandler(life *lifecycle.Controller, plans pausedSpacesReader, 
 	}
 }
 
-// backfillExecutor 按任务的采集方式选补采执行端：选了资金费字段时固定走本地执行端（共享单一限速器，避免 SCF 打满币安配额），
-// 其余按采集方式选择（scf 走补采函数，stream 与 local 调 collector-stream 里的本地执行端）。
+// backfillExecutor 按任务的采集方式选补采执行端：选了云函数不支持的附加字段（资金费、持仓量与多空比）时固定走本地执行端
+// （共享单一进程级限速器，避免多 SCF 实例打满交易所配额），其余按采集方式选择（scf 走补采函数，stream 与 local 调 collector-stream 里的本地执行端）。
 // 任务已删除、只保留了数据的数据集查不到任务，按空间的默认采集方式（defaultIngest）选。
 func backfillExecutor(tasks *store.TaskRepository, defaultIngest func(string) string) func(context.Context, string, string) (string, error) {
 	return func(ctx context.Context, spaceID, datasetID string) (string, error) {
@@ -459,7 +459,7 @@ func backfillExecutor(tasks *store.TaskRepository, defaultIngest func(string) st
 		ingest := defaultIngest(spaceID)
 		if len(listed) > 0 {
 			if params, parseErr := domain.ParseCollectParams(listed[0].CollectParams, listed[0].DataType); parseErr == nil &&
-				domain.HasFundingField(params.OutputFields) {
+				len(domain.SCFUnsupportedExtraFields(params.OutputFields)) > 0 {
 				return marketfetch.PlanExecutorLocal, nil
 			}
 			ingest = listed[0].Ingest

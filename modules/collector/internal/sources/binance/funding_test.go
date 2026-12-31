@@ -91,7 +91,7 @@ func TestFundingRatesOnlySwapSupportsIt(t *testing.T) {
 	require.Nil(t, spot.FundingCache())
 	swap := NewMarketDataAdapter(AdapterConfig{InstrumentType: marketdata.InstrumentSwap})
 	require.True(t, swap.SupportsFundingRates())
-	require.Len(t, swap.FieldSpecs(), 4)
+	require.Len(t, swap.FieldSpecs(), 9)
 	require.Equal(t, "funding_rate", swap.FieldSpecs()[0].ID)
 	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, swap.FieldSpecs()[0].Frequencies)
 	require.Equal(t, "funding_count", swap.FieldSpecs()[1].ID)
@@ -105,6 +105,13 @@ func TestFundingRatesOnlySwapSupportsIt(t *testing.T) {
 	require.Equal(t, marketdata.FieldTypeDouble, swap.FieldSpecs()[3].Type)
 	require.Equal(t, "prev", swap.FieldSpecs()[3].Fill)
 	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, swap.FieldSpecs()[3].Frequencies)
+	for i, id := range []string{"open_interest", "oi_value", "ls_account_ratio", "top_ls_account_ratio", "top_ls_position_ratio"} {
+		spec := swap.FieldSpecs()[4+i]
+		require.Equal(t, id, spec.ID)
+		require.Equal(t, marketdata.FieldTypeDouble, spec.Type)
+		require.Equal(t, "prev", spec.Fill)
+		require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, spec.Frequencies)
+	}
 	require.NotNil(t, swap.FundingCache())
 	require.Equal(t, "binance-swap", swap.FundingCache().Market())
 }
@@ -228,10 +235,12 @@ func TestFundingLimiterBacksOffAfterRateLimit(t *testing.T) {
 	require.Equal(t, 5*time.Second, limiter.backoff)
 	require.Equal(t, fundingBase.Add(5*time.Second), limiter.pausedUntil, "退避期间暂停全部请求")
 
-	// 暂停期间等待拿不到配额（假时间不前进，用短超时确认它在等）。
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	// 暂停期间等待超过剩余预算时立即报 ErrRateLimited，不干等到超时。
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	require.ErrorIs(t, limiter.Wait(ctx, true), context.DeadlineExceeded)
+	started := time.Now()
+	require.ErrorIs(t, limiter.Wait(ctx, true), marketdata.ErrRateLimited)
+	require.Less(t, time.Since(started), 50*time.Millisecond, "退避远超预算时应快速失败")
 	clock.advance(limiter, 5*time.Second)
 	require.NoError(t, limiter.Wait(context.Background(), true), "退避结束后放行")
 
@@ -278,8 +287,23 @@ func TestFundingLimiterPrefersRealtime(t *testing.T) {
 func TestFundingLimiterWaitHonoursContext(t *testing.T) {
 	limiter := newFundingLimiter(time.Hour, time.Second, time.Second)
 	require.NoError(t, limiter.Wait(context.Background(), true))
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	require.ErrorIs(t, limiter.Wait(ctx, true), context.DeadlineExceeded)
-	require.Zero(t, limiter.realtimeWaiting, "放弃等待后不能留下实时排队计数")
+
+	// 1. 预算不足以覆盖限速等待时，立即报 ErrRateLimited 且不留排队计数，且失败原因归为 rate_limited。
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer shortCancel()
+	started := time.Now()
+	waitErr := limiter.Wait(shortCtx, true)
+	require.ErrorIs(t, waitErr, marketdata.ErrRateLimited)
+	require.Equal(t, marketdata.FundingFailureRateLimited, fundingFailureReason(waitErr))
+	require.Less(t, time.Since(started), 50*time.Millisecond)
+	require.Zero(t, limiter.realtimeWaiting, "快速失败后不能留下实时排队计数")
+
+	// 2. 无截止但被调用方主动取消时，返回 context.Canceled 且不留排队计数。
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(15 * time.Millisecond)
+		cancel()
+	}()
+	require.ErrorIs(t, limiter.Wait(cancelCtx, true), context.Canceled)
+	require.Zero(t, limiter.realtimeWaiting, "取消等待后不能留下实时排队计数")
 }

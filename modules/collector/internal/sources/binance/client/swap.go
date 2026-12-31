@@ -121,6 +121,8 @@ const (
 	FundingRatePageLimit = 1000
 	// IndexKlinePageLimit 是溢价指数与标记价格 K 线单页请求上限（与 K 线权重档位一致，1000 以内权重 ≤ 5）。
 	IndexKlinePageLimit = 1000
+	// FuturesDataPageLimit 是 /futures/data/* 统计接口单页最大返回条数（官方上限 500）。
+	FuturesDataPageLimit = 500
 	// fundingRateChunk 是不带 symbol 查询时每次请求覆盖的最长时间：一个 8 小时结算点约 600 多个合约，4 小时内通常装得下。
 	fundingRateChunk = 4 * time.Hour
 )
@@ -306,4 +308,76 @@ func (api *SwapAPI) fundingRatePage(ctx context.Context, pacer FundingPacer, sym
 		return nil, fmt.Errorf("获取永续合约资金费率失败（symbol=%s 区间=[%d,%d)）: %w", symbol, from, to, err)
 	}
 	return rows, nil
+}
+
+// GetOpenInterestHistWithDomain 按显式指定的永续端点获取历史未平仓合约量统计（单次物理请求，不做隐藏重试）。
+// API: GET https://fapi.binance.com/futures/data/openInterestHist
+func (api *SwapAPI) GetOpenInterestHistWithDomain(ctx context.Context, req *FuturesDataRequest, domain string) ([]OpenInterestPoint, error) {
+	params, resolvedDomain, err := api.prepareFuturesDataRequest("持仓量", req, domain)
+	if err != nil {
+		return nil, err
+	}
+	var rawRows []OpenInterestHistRecord
+	if err := api.client.GetDirect(ctx, resolvedDomain, SwapOpenInterestHistEndpoint, params, &rawRows); err != nil {
+		return nil, fmt.Errorf("获取永续合约持仓量失败: %w", err)
+	}
+	points := make([]OpenInterestPoint, 0, len(rawRows))
+	for _, raw := range rawRows {
+		pt, parseErr := raw.ToPoint()
+		if parseErr != nil {
+			return nil, fmt.Errorf("转换永续合约持仓量失败: %w", parseErr)
+		}
+		points = append(points, pt)
+	}
+	return points, nil
+}
+
+// GetLongShortRatioWithDomain 按显式指定的永续端点与路径获取多空比统计（单次物理请求，不做隐藏重试）。
+// 支持 /futures/data/globalLongShortAccountRatio、topLongShortAccountRatio、topLongShortPositionRatio。
+func (api *SwapAPI) GetLongShortRatioWithDomain(ctx context.Context, endpoint, label string, req *FuturesDataRequest, domain string) ([]LongShortRatioPoint, error) {
+	params, resolvedDomain, err := api.prepareFuturesDataRequest(label, req, domain)
+	if err != nil {
+		return nil, err
+	}
+	var rawRows []LongShortRatioRecord
+	if err := api.client.GetDirect(ctx, resolvedDomain, endpoint, params, &rawRows); err != nil {
+		return nil, fmt.Errorf("获取永续合约%s失败: %w", label, err)
+	}
+	points := make([]LongShortRatioPoint, 0, len(rawRows))
+	for _, raw := range rawRows {
+		pt, parseErr := raw.ToPoint()
+		if parseErr != nil {
+			return nil, fmt.Errorf("转换永续合约%s失败: %w", label, parseErr)
+		}
+		points = append(points, pt)
+	}
+	return points, nil
+}
+
+func (api *SwapAPI) prepareFuturesDataRequest(label string, req *FuturesDataRequest, domain string) (url.Values, string, error) {
+	if api == nil || api.client == nil || req == nil {
+		return nil, "", fmt.Errorf("永续合约%s请求无效", label)
+	}
+	symbol := FormatSymbol(req.Symbol)
+	period := strings.TrimSpace(req.Period)
+	if symbol == "" || period == "" {
+		return nil, "", fmt.Errorf("永续合约%s缺少 symbol 或 period", label)
+	}
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		domain = api.client.SwapDomain()
+	}
+	params := url.Values{}
+	params.Set("symbol", symbol)
+	params.Set("period", period)
+	if req.Limit > 0 {
+		params.Set("limit", strconv.Itoa(req.Limit))
+	}
+	if !req.StartTime.IsZero() {
+		params.Set("startTime", strconv.FormatInt(req.StartTime.UnixMilli(), 10))
+	}
+	if !req.EndTime.IsZero() {
+		params.Set("endTime", strconv.FormatInt(req.EndTime.UnixMilli(), 10))
+	}
+	return params, domain, nil
 }

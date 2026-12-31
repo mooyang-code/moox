@@ -59,6 +59,11 @@ var StandardFieldRules = []FieldRule{
 	{Name: fieldFundingCount, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_INT, Op: ReduceSumInt, Nullable: true, NonNegative: true, AlignEpochBucket: true},
 	{Name: fieldPremiumIndex, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceLast, Nullable: true},
 	{Name: fieldMarkBasis, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceLast, Nullable: true},
+	{Name: fieldOpenInterest, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceLast, Nullable: true, NonNegative: true},
+	{Name: fieldOIValue, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceLast, Nullable: true, NonNegative: true},
+	{Name: fieldLSAccountRatio, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceLast, Nullable: true, NonNegative: true},
+	{Name: fieldTopLSAccountRatio, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceLast, Nullable: true, NonNegative: true},
+	{Name: fieldTopLSPositionRatio, ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Op: ReduceLast, Nullable: true, NonNegative: true},
 }
 
 // StandardFieldRule 按列名查找标准归约规则（大小写不敏感）。

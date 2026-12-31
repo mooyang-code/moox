@@ -19,13 +19,17 @@ const (
 
 // API 端点
 const (
-	SpotKlineEndpoint             = "/api/v3/klines"              // 现货K线
-	SpotExchangeInfoEndpoint      = "/api/v3/exchangeInfo"        // 现货交易规则和交易对
-	SwapKlineEndpoint             = "/fapi/v1/klines"             // 永续合约K线
-	SwapExchangeInfoEndpoint      = "/fapi/v1/exchangeInfo"       // 永续合约交易规则和交易对
-	SwapFundingRateEndpoint       = "/fapi/v1/fundingRate"        // 永续合约历史资金费率（公共接口，不带 symbol 时返回全部合约）
-	SwapPremiumIndexKlineEndpoint = "/fapi/v1/premiumIndexKlines" // 永续合约溢价指数 K 线（无量纲，可正可负）
-	SwapMarkPriceKlineEndpoint    = "/fapi/v1/markPriceKlines"    // 永续合约标记价格 K 线
+	SpotKlineEndpoint                       = "/api/v3/klines"                            // 现货K线
+	SpotExchangeInfoEndpoint                = "/api/v3/exchangeInfo"                      // 现货交易规则和交易对
+	SwapKlineEndpoint                       = "/fapi/v1/klines"                           // 永续合约K线
+	SwapExchangeInfoEndpoint                = "/fapi/v1/exchangeInfo"                     // 永续合约交易规则和交易对
+	SwapFundingRateEndpoint                 = "/fapi/v1/fundingRate"                      // 永续合约历史资金费率（公共接口，不带 symbol 时返回全部合约）
+	SwapPremiumIndexKlineEndpoint           = "/fapi/v1/premiumIndexKlines"               // 永续合约溢价指数 K 线（无量纲，可正可负）
+	SwapMarkPriceKlineEndpoint              = "/fapi/v1/markPriceKlines"                  // 永续合约标记价格 K 线
+	SwapOpenInterestHistEndpoint            = "/futures/data/openInterestHist"            // 永续合约历史未平仓量统计（近 30 天，1000 次/5 分钟）
+	SwapGlobalLongShortAccountRatioEndpoint = "/futures/data/globalLongShortAccountRatio" // 永续合约全市场多空人数比（近 30 天，1000 次/5 分钟）
+	SwapTopLongShortAccountRatioEndpoint    = "/futures/data/topLongShortAccountRatio"    // 永续合约大户多空人数比（近 30 天，1000 次/5 分钟）
+	SwapTopLongShortPositionRatioEndpoint   = "/futures/data/topLongShortPositionRatio"   // 永续合约大户多空持仓比（近 30 天，1000 次/5 分钟）
 )
 
 // Client 币安客户端

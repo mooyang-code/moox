@@ -59,12 +59,12 @@
 ./bin/moox-cli collector status --space-id crypto                     # 总体健康、各数据集巡检进度与缺口
 ./bin/moox-cli collector task list|show|update|disable|inventory --space-id <空间>   # 任务查询、改名与启停
 ./bin/moox-cli collector task create --help                           # 新建 K 线采集任务
-# 币安永续 5m/15m/30m/1h/1d 可选 funding_rate、funding_count（拒绝 ingest=scf），Binance / OKX 永续均可选 premium_index、mark_basis（拒绝 ingest=stream，与资金费同选须用 --ingest local）：
-# --output-field 会替换默认字段，要把默认字段一起列出，例如 --output-field open,high,low,close,volume,quote_volume,trade_num,funding_rate,funding_count,premium_index,mark_basis --ingest local；建完用 ingest-mode get 确认
+# 币安永续 5m/15m/30m/1h/1d 可选 funding_rate、funding_count（拒绝 ingest=scf），Binance / OKX 永续均可选 premium_index、mark_basis（拒绝 ingest=stream）以及 open_interest、oi_value、ls_account_ratio、top_ls_account_ratio、top_ls_position_ratio（仅支持 --ingest local，币安 REST 限近 30 天、OKX 限约 1440 根）：
+# --output-field 会替换默认字段，要把默认字段一起列出，例如 --output-field open,high,low,close,volume,quote_volume,trade_num,funding_rate,premium_index,mark_basis,open_interest,oi_value,ls_account_ratio --ingest local；建完用 ingest-mode get 确认
 # 股票任务（A 股、港股、美股）不传 --output-field 时按市场默认输出完整基础行情字段；若要加选附加字段（如 A 股日线的复权/行业/财务/公告等），用 --output-field 把基础字段和所需附加字段一起列出（先查 collector data-type list）
 # 合成任务：先 collector resample preview --space-id <空间> --source-task-id <源任务> --target-frequency 1h@15m 看能否合成（支持 epoch_utc 日内 K 线偏移），再
 # collector task create --space-id <空间> --name "<名称>" --source-task-id <源任务> --frequency 1h@15m（不带 --tag-id；标的、源参数跟源任务走；
-# 不给 --output-field 就输出合成的全部可合成列——含规则表内已登记的 funding_rate、funding_count、premium_index、mark_basis，其余未登记的附加字段不合成）；要历史数据再用 collector resample backfill
+# 不给 --output-field 就输出合成的全部可合成列——含规则表内已登记的 funding_rate、funding_count、premium_index、mark_basis、open_interest、oi_value、ls_account_ratio、top_ls_account_ratio、top_ls_position_ratio，其余未登记的附加字段不合成）；要历史数据再用 collector resample backfill
 ./bin/moox-cli collector kline check|backfill|backfill-list|backfill-status --space-id <空间> ...   # 检查、补采与查看补采作业
 ./bin/moox-cli collector kline backfill-cancel|backfill-retry --space-id <空间> ...     # 取消补采作业；重试失败的分块
 ./bin/moox-cli collector kline absences-clear --space-id <空间> ...    # 行情源后来补上数据时清除“行情源本来没有”的确认
@@ -92,9 +92,9 @@
 ```
 
   - 细分类 `stocks`、`commodities`、`forex`、`bonds` 只在 OKX 确实有这类产品时才能写，否则标签同步每次都失败（2026-12-05 没有外汇、债券）；普通费率组里的稳定币（USD1、USDS 等）分类认不出来，写进 `sync.exclude_bases`。
-  - 支持 1m、5m、15m、30m、1h、1d 推送，1w、1M 只能走 REST。OKX 不给成交笔数，`trade_num` 为空；资金费率选不了；永续支持 `premium_index`、`mark_basis`（须用 `--ingest local` 或 `scf`）。任务名用不超过 10 个字的中文（结果数据集直接用它作显示名；太长时显示名是“采集结果”加 6 位摘要，不好认）。
+  - 支持 1m、5m、15m、30m、1h、1d 推送，1w、1M 只能走 REST。OKX 不给成交笔数，`trade_num` 为空；资金费率选不了；永续支持 `premium_index`、`mark_basis`（须用 `--ingest local` 或 `scf`）以及 `open_interest`、`oi_value`、`ls_account_ratio`、`top_ls_account_ratio`、`top_ls_position_ratio`（须用 `--ingest local`）。任务名用不超过 10 个字的中文（结果数据集直接用它作显示名；太长时显示名是“采集结果”加 6 位摘要，不好认）。
   - 币安、OKX 的同品种任务互不影响：各自的计划项（`stream-crypto-okx-swap`）、云函数、补采函数与交易状态检测（OKX 每小时第 27 分）。
-- 附加字段（K 线行情之外的可选列：加密永续的 `funding_rate`、`funding_count`、`premium_index`、`mark_basis`，A 股日线的复权因子、申万行业、财务）只能在建任务时用 `--output-field` 选全，任务建好后只能减少、不能新增；`collector data-type list` 中 `kline` 的 `extra_fields` 列出每个字段适用的市场、品种和频率。A 股日线的完整步骤见 [`ashare-daily.md`](ashare-daily.md)。
+- 附加字段（K 线行情之外的可选列：加密永续的 `funding_rate`、`funding_count`、`premium_index`、`mark_basis`、`open_interest`、`oi_value`、`ls_account_ratio`、`top_ls_account_ratio`、`top_ls_position_ratio`，A 股日线的复权因子、申万行业、财务）只能在建任务时用 `--output-field` 选全，任务建好后只能减少、不能新增；`collector data-type list` 中 `kline` 的 `extra_fields` 列出每个字段适用的市场、品种和频率。A 股日线的完整步骤见 [`ashare-daily.md`](ashare-daily.md)。
 - **东方财富限流**：控制机上 Collector 直连东方财富（A 股标的列表、美股交易所对照）默认每秒 2 个请求、顺序发出；连续 5 次传输层失败或一次 429、403 就对该主机冷却（首次 10 分钟，翻倍，最长 60 分钟），期间不发请求，结束后自动探测恢复；push2 单独冷却会回退 push2test、不告警，push2 与 push2test 都冷却才上报关注项 `attention:collector:eastmoney_cooling_down`。被限流后等冷却结束，不要手工狂打、不要重启 Collector；**禁止在生产主机上跑没有上限的临时脚本访问东方财富**，实测用临时云函数（南京出口）并设请求总数上限，或写进 Collector 复用限流器；一次性探测也要总请求数硬上限、每秒不超过 1～2 个、连续失败 3 次立即停止（`docs/模块/采集.md` 第 6a 节）。
 - **补历史遇东方财富断连**：补齐分块在某个补采函数上连续 3 块断连，这个函数冷却（10 分钟起，翻倍，最长 2 小时），配了 `backfill_region` 的空间平时只用它，它冷却时分块转到市场的其他直达地域接着补，冷却到期只放一块探测；`collector status` 的补齐说明显示“补采暂停，HH:MM 再试”时什么都不用做，不要手工 `backfill-retry`，等不及可 `collector history-seed skip` 放行（`docs/模块/采集.md` 第 3b 节“补采函数冷却”）。港股 5m 的补历史和较早的缺口由通达信补（补采候选链 `backfill_providers`，补历史 299 天），平时碰不到东方财富断连；终点在最近 60 分钟内的缺口和 16:15 整天重取仍走东方财富，它们断连同样会让补采函数冷却、连带暂停通达信的补历史分块，过一阵自行恢复（第 4c 节）。
 - 长历史导入：[`initial-import.md`](initial-import.md)。取 K 线数据：[`data-query.md`](data-query.md)。
