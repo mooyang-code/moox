@@ -106,18 +106,20 @@ strategy_pool:
     - {id: a, strategy: strategy_xxx}       # id 是 snake_case；strategy 是已有策略的 ID
     - {id: b, strategy: strategy_yyy}
   allocation:
-    method: rotation                        # fixed（写 ratios: {a: 0.6, b: 0.4}，覆盖所有成员）、rotation 或 drift（见下）
+    method: rotation                        # fixed（写 ratios）、rotation、inv_vol（逆波动率风险平价）或 drift（见下）
     rotation:
       factors: [{name: return, window: 24, weight: 1}, {name: ma_ratio, window: 72, weight: 1}]   # return / ma_ratio / drawdown，可选 order: asc|desc
       top: 1                                # 前几名，并列的平分
-  timing: {window: 24}                      # 可选：净值在 24 期均线之上取 1，否则取 0
-  step: 0.2                                 # 可选：每期每个成员的比例变化上限
+    # inv_vol: {window: 168, total: 1.0, vol_floor: 0.001, cap: 0.5}  # method: inv_vol 必填 window（10～2016），其余可选；total 上限 portfolio.leverage
+  timing: {window: 24}                      # 可选：净值在 24 期均线之上取 1，否则取 0（fixed、rotation、inv_vol 可用）
+  step: 0.2                                 # 可选：每期每个成员的比例变化上限（fixed、rotation、inv_vol 可用）
   fees: {spot_bps: 10, swap_bps: 5, equity_bps: 3}   # 可选：成员模拟账本的手续费（股票成员用 equity_bps）
   # fees.funding_column: funding_rate       # 可选：永续持仓按这一列（本根累计的资金费率）计资金费
 portfolio: {leverage: 1, max_weight: 0.1}
 ```
 
 - 现货、永续成员必须显式写 `market`；股票策略不写 `market`，池绑定 `equity` 任务时按股票成员处理（股票与现货、永续成员不能混用，股票池只做多、`leverage ≤ 1`，停牌不清算）。成员不能是池、不能用 `factor_params`、不能写 `sources`，写了 `bar` 的要与池一致（这些保存池定义时就检查）；没写 `market` 的现货、永续成员保存时放行，启用时拒绝。池不写 `market`、`universe`、`factor_params`。
+- 逆波动率风险平价（`method: inv_vol`，不能写 `ratios`、`rotation`、`switch`、`drift` 专属字段；可叠加 `timing`、`step`、`exposure`、`gross`）：仅用截至上一期末的成员净值序列算最近 `window`（10～2016）期简单收益率样本标准差 σᵢ，有效波动率取 `max(σᵢ, vol_floor)`（默认 `0.001`，范围 `(0, 10]`），按 `1/σ̃ᵢ` 归一化到 `total`（默认 `1.0`，上限 `portfolio.leverage`；`total` 是步长之前的目标总和，叠加 `step` 的过渡期内合计可能暂时超过它，硬上限仍是 `portfolio.leverage`），再按可选 `cap`（须满足 `cap ≤ total` 且 `cap × 成员数 ≥ total`）逐轮截断重分配。任一未爆仓成员净值序列不足 `window + 1` 时回退至未爆仓成员等权分摊 `total`（受 `cap` 封顶），爆仓成员比例恒为 0；`MaxWindow()` 纳入 `window + 1`；每期 `summary_json.pool.members[].volatility` 记录真实单期波动率 σᵢ。
 - 组合约束（按成员汇总的分配比例，要求每个成员单方向：规则全部做多或全部做空）：
   ```yaml
   strategy_pool:
@@ -134,7 +136,7 @@ portfolio: {leverage: 1, max_weight: 0.1}
     gross: {min: 1.0, max: 1.8}             # 总敞口区间（min、max 至少写一个）；第一根不放大；min、max 都不超过 portfolio.leverage
   ```
   超出区间按超出方向修正：净敞口高于 `max` 时 `reduce_larger` 缩多头、`raise_smaller` 放大空头；低于 `min` 时反过来。三者只改合成用的比例，步长仍按约束之前的比例算。
-- 漂移分配（`method: drift`，要求每个成员单方向；不能写 `timing`、`step`、`rotation`）：分配系数随成员持仓的名义价值漂移，再按两侧各自的规则拉回 `ratios` 的侧内构成：
+- 漂移分配（`method: drift`，要求每个成员单方向；不能写 `timing`、`step`、`rotation`、`inv_vol`）：分配系数随成员持仓的名义价值漂移，再按两侧各自的规则拉回 `ratios` 的侧内构成：
   ```yaml
   strategy_pool:
     allocation:
@@ -153,7 +155,7 @@ portfolio: {leverage: 1, max_weight: 0.1}
           drift_by: notional                # notional（默认）| nav：侧内构成按成员资金收益漂移
     freeze: {watch: short, window_bars: 1, threshold: 0.10, bars: 4}   # 可选，只用于 drift：watch 写 long、short 或 [成员 id…]
   ```
-  `period_bars`、`anchor` 只能配 periodic、both，`threshold` 只能配 threshold、both，`spread_bars` 不能配 none。`start`、`initial`、`sides`、`freeze` 写在 fixed、rotation 下保存即拒绝。时刻必须是池周期上某根 bar 的起点（带偏移时须按偏移对齐，如 `1h@15m` 必须落在 `xx:15`；`bar` 带偏移时保存阶段即校验，无偏移时因池不写 market 在启用时检查）；从 `start` 到最新已收盘的一根不能超过 20000 根，View 的历史要覆盖到起点，否则启用时拒绝。
+  `period_bars`、`anchor` 只能配 periodic、both，`threshold` 只能配 threshold、both，`spread_bars` 不能配 none。`start`、`initial`、`sides`、`freeze` 写在 `fixed`、`rotation`、`inv_vol` 下保存即拒绝。时刻必须是池周期上某根 bar 的起点（带偏移时须按偏移对齐，如 `1h@15m` 必须落在 `xx:15`；`bar` 带偏移时保存阶段即校验，无偏移时因池不写 market 在启用时检查）；从 `start` 到最新已收盘的一根不能超过 20000 根，View 的历史要覆盖到起点，否则启用时拒绝。
 - 实例要绑定的因子任务是成员所需市场的并集（现货、永续各最多一个）；View 要有 `close` 列，数据集保留期要装得下预热。
 - 启用后先在后台预热（用历史推进成员净值），预热完成前不求值（事件稍后重投）也不能 `confirm`；停用再启用时池的 DSL、绑定解析、成员都没变就沿用规则状态，只把停用期间漏掉的根用历史补上，变了（或停用太久、状态早于预热起点）才从头预热。
 - 成员净值、比例、择时与贡献写在每期结果的 `summary_json.pool`，页面在实例结果里显示。

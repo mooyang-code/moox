@@ -155,7 +155,7 @@ type Input struct {
 // 计算顺序（设计第 6 节末尾的 12 步）：
 //   - 第 1 步：成员目标（没通过的沿用上期权重）；
 //   - 第 2 步：成员账本按本根收盘价估值（Mark，不调仓，结算资金费）；
-//   - 第 3 步：比例。fixed、rotation 用上一期末为止的净值序列（不用本根估值），再乘择时、按步长限制；drift 按本根估值漂移（见 drift.go）；
+//   - 第 3 步：比例。fixed、rotation、inv_vol 用上一期末为止的净值序列（不用本根估值），再乘择时、按步长限制；drift 按本根估值漂移（见 drift.go）；
 //   - 第 4～5 步：drift 的波动冻结与侧内再平衡；
 //   - 第 6～7 步：净敞口与总杠杆区间；
 //   - 第 8～9 步：条件转移，池目标 = Σ 比例 × 成员目标；
@@ -231,7 +231,7 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 			return engine.Decision{}, fmt.Errorf("成员 %s：%w", id, err)
 		}
 	}
-	// 第 3～7 步：比例。fixed、rotation 只用上一期末为止的净值序列（本根的净值在第 10 步才追加）。
+	// 第 3～7 步：比例。fixed、rotation、inv_vol 只用上一期末为止的净值序列（本根的净值在第 10 步才追加）。
 	var alloc allocation
 	var ratios map[string]quant.Decimal
 	var adjustments []engine.PoolAdjustment
@@ -535,6 +535,10 @@ func summary(cfg Config, ids []string, results map[string]MemberResult, state St
 			if rank, ok := alloc.rank[id]; ok {
 				rank = math.Round(rank*1e6) / 1e6
 				member.Rank = &rank
+			}
+			if vol, ok := alloc.volatility[id]; ok {
+				vol = math.Round(vol*1e8) / 1e8
+				member.Volatility = &vol
 			}
 			gross, net := quant.Zero(), quant.Zero()
 			member.Targets = make(map[string]string, len(perMember[id]))

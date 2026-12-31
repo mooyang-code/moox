@@ -219,10 +219,12 @@ export const RULE_MARKET_LABELS: Record<string, string> = { spot: "现货", swap
 /** 策略池的只读展示预览：成员、分配方式、择时与步长。 */
 export interface DSLPoolPreview {
   memberIds: string[];
-  /** fixed、rotation、drift，或写错的原文；没写为空串。 */
+  /** fixed、rotation、inv_vol、drift，或写错的原文；没写为空串。 */
   method: string;
-  /** 轮动取前几名；fixed 或没写为 0。 */
+  /** 轮动取前几名；非 rotation 或没写为 0。 */
   top: number;
+  /** inv_vol 滚动波动率窗口；非 inv_vol 或没写时不出现。 */
+  invVolWindow?: number;
   /** 择时窗口；没写择时为 0。 */
   timingWindow: number;
   /** 步长上限的原文；没写为空串。 */
@@ -372,6 +374,8 @@ function extractPoolPreview(pool: unknown): DSLPoolPreview | undefined {
   const method = typeof allocation.method === "string" ? allocation.method : "";
   const rawTop = Number(allocation.rotation?.top);
   const top = method === "rotation" && Number.isInteger(rawTop) && rawTop >= 1 ? rawTop : 0;
+  const rawInvVolWindow = Number(allocation.inv_vol?.window);
+  const invVolWindow = method === "inv_vol" && Number.isInteger(rawInvVolWindow) && rawInvVolWindow >= 1 ? rawInvVolWindow : 0;
   const timingWindow = Number(raw.timing?.window);
   const driftStart = allocation.start ?? allocation.initial?.at;
   const extras = [
@@ -384,6 +388,7 @@ function extractPoolPreview(pool: unknown): DSLPoolPreview | undefined {
     memberIds,
     method,
     top,
+    ...(invVolWindow ? { invVolWindow } : {}),
     timingWindow: Number.isInteger(timingWindow) && timingWindow > 0 ? timingWindow : 0,
     step: raw.step === undefined || raw.step === null ? "" : String(raw.step),
     ...(method === "drift" && driftStart !== undefined && driftStart !== null ? { driftStart: String(driftStart) } : {}),
@@ -391,16 +396,18 @@ function extractPoolPreview(pool: unknown): DSLPoolPreview | undefined {
   };
 }
 
-/** 策略池的一句话说明：3 个成员，轮动（前 1 名），择时 24 根，步长 0.2；drift 写起点，再列出组合约束与冻结。 */
+/** 策略池的一句话说明：3 个成员，轮动（前 1 名），择时 24 根，步长 0.2；inv_vol 写窗口；drift 写起点，再列出组合约束与冻结。 */
 export function describePool(pool: DSLPoolPreview): string {
   const method =
     pool.method === "rotation"
       ? `轮动${pool.top ? `（前 ${pool.top} 名）` : ""}`
-      : pool.method === "fixed"
-        ? "固定比例"
-        : pool.method === "drift"
-          ? `漂移分配${pool.driftStart ? `（起点 ${pool.driftStart}）` : ""}`
-          : "分配方式未定";
+      : pool.method === "inv_vol"
+        ? `逆波动率${pool.invVolWindow ? `（窗口 ${pool.invVolWindow} 根）` : ""}`
+        : pool.method === "fixed"
+          ? "固定比例"
+          : pool.method === "drift"
+            ? `漂移分配${pool.driftStart ? `（起点 ${pool.driftStart}）` : ""}`
+            : "分配方式未定";
   const parts = [`${pool.memberIds.length} 个成员`, method];
   if (pool.timingWindow) parts.push(`择时 ${pool.timingWindow} 根`);
   if (pool.step) parts.push(`步长 ${pool.step}`);

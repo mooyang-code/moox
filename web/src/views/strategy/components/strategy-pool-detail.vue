@@ -158,7 +158,7 @@ const range = computed(() => equityRange(equity.value));
 
 const methodText = computed(() => {
   const methods = new Set(props.periods.map(period => period.method).filter(Boolean));
-  const labels: Record<string, string> = { rotation: "轮动", fixed: "固定比例", drift: "漂移分配" };
+  const labels: Record<string, string> = { rotation: "轮动", inv_vol: "逆波动率", fixed: "固定比例", drift: "漂移分配" };
   return [...methods].map(method => labels[method] ?? method).join("、");
 });
 const headText = computed(() =>

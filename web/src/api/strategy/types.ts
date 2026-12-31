@@ -125,7 +125,7 @@ export interface StrategyTaskRequirement {
   problems: string[];
   /** 策略声明了 factor_params（动态调参） */
   tuned: boolean;
-  /** 策略池的分配方式：fixed | rotation | drift，非池为空 */
+  /** 策略池的分配方式：fixed | rotation | inv_vol | drift，非池为空 */
   poolAllocationMethod: string;
   /** 策略池为 drift 时的 allocation.start 或 allocation.initial.at，其余为空 */
   poolDriftStart: string;

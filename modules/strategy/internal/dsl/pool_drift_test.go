@@ -85,7 +85,7 @@ func TestParsePoolDriftRejectsIllegal(t *testing.T) {
 		"spread_bars 配 none":      {side("{rebalance: none, spread_bars: 3}"), "spread_bars 只能与"},
 		"没写 rebalance 写 spread":   {side("{spread_bars: 3}"), "spread_bars 只能与"},
 		// 非法值
-		"未知 method":         {"  allocation: {method: drifting, ratios: {a: 1, b: 0}}\n", "只能是 fixed、rotation 或 drift"},
+		"未知 method":         {"  allocation: {method: drifting, ratios: {a: 1, b: 0}}\n", "只能是 fixed、rotation、inv_vol 或 drift"},
 		"sides 未知一侧":        {"  allocation:\n    method: drift\n    ratios: {a: 0.5, b: 0.5}\n    sides: {both: {rebalance: none}}\n", "只能写 long 与 short"},
 		"rebalance 非法":      {side("{rebalance: daily}"), "rebalance 只能是"},
 		"drift_by 非法":       {side("{drift_by: value}"), "drift_by 只能是"},

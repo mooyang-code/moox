@@ -57,7 +57,7 @@ MooX 策略 DSL 是**面向多市场的通用声明式语言**：所有规则统
 | 同一标的在多交易通道（`spot` / `swap`）中选择下单通道 | `market: {select, prefer}` | 2 |
 | 总杠杆上限、单标的上限 | `portfolio.leverage`、`max_weight` | 8 |
 | 单标的多头、空头分别封顶，超出的转给别的标的 | `portfolio.limits` | 8.3 |
-| 多个策略按比例或按业绩分钱 | `strategy_pool`：`fixed`、`rotation`、`drift` | 9 |
+| 多个策略按比例、波动率或业绩分钱 | `strategy_pool`：`fixed`、`rotation`、`inv_vol`、`drift` | 9 |
 | 控制多空净敞口、总敞口 | 池的 `exposure`、`gross` | 9.5 |
 | 某个成员空仓时把它的比例转给另一个成员 | 池的 `allocation.switch` | 9.5 |
 | 某侧组合波动太大时暂停再平衡 | 池的 `freeze` | 9.7 |
@@ -657,12 +657,13 @@ portfolio: {leverage: 1}
 
 **每期怎么算**（一句话版）：每个成员各自求值、得到成员目标 → 成员账本按本根收盘价估值 → 算本期分配比例 → 成员账本按成员目标调仓、追加期末净值 → 每个成员的目标乘各自的比例后按（标的, 通道）相加，得到池目标，再走组合约束（`limits`、`max_weight`、`leverage`）。没通过的成员（缺因子、被跳过）沿用它上期的目标；只有所有成员都没通过时，池才整期跳过。
 
-### 9.1 三种分配方式
+### 9.1 四种分配方式
 
 | `method` | 比例怎么来 | 适合 |
 | --- | --- | --- |
 | `fixed` | 直接用 `ratios`，不随业绩变；可配 `timing`、`step` | 固定比例 |
 | `rotation` | 每期按成员净值上的因子排名，取前 `top` 名平分；可配 `timing`、`step` | 业绩轮动 |
+| `inv_vol` | 每期按成员净值滚动简单收益率波动率的倒数分摊 `total`；可配 `timing`、`step`、`exposure`、`gross` | 逆波动率风险平价、低波动均衡组合 |
 | `drift` | 比例随各成员持仓价值的自然变化漂移，再按两侧各自的规则拉回目标构成 | 多空长期持有、让盈利成员自然变大 |
 
 `ratios` 要覆盖所有成员（不分配的写 0），可以不归一，总敞口受 `portfolio.leverage` 约束。
@@ -699,6 +700,24 @@ allocation:
 | `drawdown(w)` | 最近 w+1 个净值上的最大回撤，越小越好 |
 
 每个因子在未爆仓的成员之间排名（并列取平均名次），按因子权重加权得综合名次分，取最小的前 `top` 名（与第 `top` 名并列的一并入选）平分 1。序列不够长、算不出某个因子时，这一期不排名，未爆仓的成员均分。
+
+### 9.3a inv_vol：逆波动率风险平价
+
+```yaml
+allocation:
+  method: inv_vol
+  inv_vol:
+    window: 168           # 滚动波动率窗口（bar 数，10～2016），只用上一期末为止的成员净值序列
+    total: 1.0            # 可选：目标比例总和，默认 1.0，上限 portfolio.leverage
+    vol_floor: 0.001      # 可选：单期波动率下限，默认 0.001，范围 (0, 10]（防长期空仓/常收益成员除以 0 独占全部仓位）
+    cap: 0.5              # 可选：单成员比例上限（须满足 cap ≤ total 且 cap × 成员数 ≥ total）
+timing: {window: 72}      # 可选，照常叠加
+step: 0.1                 # 可选，每期平滑换仓步长，防波动率抖动导致频繁调权
+```
+
+- **数学口径**：仅用截至**上一期末**的成员净值序列算最近 `window` 期简单收益率的无偏样本标准差 σᵢ（零前视偏差）；有效波动率 σ̃ᵢ = max(σᵢ, `vol_floor`)，未爆仓成员按 1/σ̃ᵢ 归一化到 `total`，再按可选 `cap` 逐轮精确截断并将超出部分按比例分给其余未封顶成员（若部分成员爆仓导致所有剩余成员均触及 `cap`，多余预算留现金）。`total` 是步长之前的目标总和，叠加 `step` 的过渡期内合计可能暂时超过它，硬上限仍是 `portfolio.leverage`。
+- **预热与爆仓**：任一未爆仓成员净值序列长度不足 `window + 1` 时回退至未爆仓成员等权分摊 `total`（同样受 `cap` 封顶）；爆仓成员比例恒为 0 且不参与波动率统计；`MaxWindow()` 纳入 `window + 1`（预热推进 `window + 2` 期以在正式首期前完成首次真实波动率配权）。
+- **互斥与明细**：不能与 `ratios`、`rotation`、`switch`、`drift` 专属字段同写；可叠加 `timing`、`step`、`exposure`、`gross`；每期 `summary_json.pool.members[].volatility` 记录各成员的真实单期波动率 σᵢ，管理台策略池明细表同步展示「滚动波动率」列。
 
 ### 9.4 成员净值：是模拟曲线，不是实盘收益
 
@@ -771,9 +790,9 @@ allocation:
 
 - 条件目前只有 `empty: 成员 id`。“有效目标”是成员本期参与合成的目标：成员没通过、沿用上期目标时按沿用后的目标判断。比例恒为 0 的“监控成员”照常求值，只用来做条件判断。
 - `from` 的比例按 `to` 各成员本根的比例分给它们（都为 0 时平分）；`from` 与 `to` 必须同方向，保存时校验，要改净敞口请用 `exposure`。
-- 只能与 `method: fixed` 或 `drift` 同写，不支持 `rotation`。
+- 只能与 `method: fixed` 或 `drift` 同写，不支持 `rotation`、`inv_vol`。
 
-在 `fixed`、`rotation` 下，这三项只作用于**本期合成用的比例**，下一期步长用的上期比例仍是步长之后、这几步之前的值。`drift` 下不同：`exposure`、`gross` 修正后的系数会写入状态，下一根从它漂移；只有 `switch` 的转移与 `limits` 不写回（见 9.6）。
+在 `fixed`、`rotation`、`inv_vol` 下，这三项只作用于**本期合成用的比例**，下一期步长用的上期比例仍是步长之后、这几步之前的值。`drift` 下不同：`exposure`、`gross` 修正后的系数会写入状态，下一根从它漂移；只有 `switch` 的转移与 `limits` 不写回（见 9.6）。
 
 ### 9.6 drift：漂移分配
 
@@ -848,7 +867,7 @@ freeze: {watch: short, window_bars: 1, threshold: 0.10, bars: 4}
 
 池目标合成之后，走与普通策略相同的组合约束：先 `limits`（分组权重是成员的合成比例乘成员目标），再 `max_weight`、`leverage`。成员冻结的标的保持上期池目标。
 
-每期结果摘要的 `summary_json.pool` 记：各成员的状态、期末净值、基础比例、步长前后的比例、实际合成比例（`composed`，与 `ratio` 不同时才有）、总敞口与净敞口、各（标的、通道）的贡献；`adjustments` 记 `exposure`、`gross` 各段的修正；`drift` 记漂移阶段、各侧触发原因与冻结状态；研究回放里这些在 `decision.pool` 与 `decision.limits`。
+每期结果摘要的 `summary_json.pool` 记：各成员的状态、期末净值、基础比例、步长前后的比例、实际合成比例（`composed`，与 `ratio` 不同时才有）、轮动综合名次分（`rank`）或逆波动率滚动波动率（`volatility`）、总敞口与净敞口、各（标的、通道）的贡献；`adjustments` 记 `exposure`、`gross` 各段的修正；`drift` 记漂移阶段、各侧触发原因与冻结状态；研究回放里这些在 `decision.pool` 与 `decision.limits`。
 
 ### 9.10 预热与回放
 
@@ -1243,7 +1262,7 @@ portfolio: {leverage: 1.5}
 | `portfolio.limits 至少写 long_max、short_max 之一` | `limits` 里没有任何上限 | 至少写一个上限 |
 | 提示成员同时有多头与空头规则 | 写了 `drift`、`switch`、`exposure`、`gross`，成员必须单方向 | 把成员拆成纯多头和纯空头 |
 | `adjust 是 auto，需要写 pivot` | `auto` 要用 `pivot` 判断缩还是放 | 写上 `pivot` |
-| `allocation.method 是 drift，不能写 timing / step` | 择时与步长只用于 `fixed`、`rotation` | 去掉，或改用 `fixed` |
+| `allocation.method 是 drift，不能写 timing / step` | 择时与步长只用于 `fixed`、`rotation`、`inv_vol` | 去掉，或改用 `fixed`、`rotation`、`inv_vol` |
 | `allocation.start 与 initial 只能写一个` | 两种起点只能选一种 | 删掉其中一个 |
 | `strategy_pool.freeze 只能与 allocation.method: drift 一起写` | `freeze` 只作用于漂移 | 改用 `drift` |
 | `rules 与 strategy_pool 只能写一个` | 一个策略不能既有规则又有池 | 拆成两个策略，池引用规则策略当成员 |

@@ -15,7 +15,7 @@ import (
 //   1. 净敞口区间（exposure）各段按书写顺序执行；
 //   2. 总杠杆区间（gross），池的第一根不放大；
 //   3. 条件转移（switch），第一个成立的生效，把 from 的比例转给同方向的 to。
-// fixed、rotation 下三步都只作用于本期合成用的比例：写给下一期步长限制的上期比例（State.Ratios）仍是步长之后、这三步之前的值。
+// fixed、rotation、inv_vol 下三步都只作用于本期合成用的比例：写给下一期步长限制的上期比例（State.Ratios）仍是步长之后、这三步之前的值。
 // 1、2 两步在比例的 float64 副本上计算，算完四舍五入到 12 位小数再换回 Decimal；没写 exposure、gross 时不做这次换算。
 // drift 的分配系数本来就是 float64，在漂移与侧内再平衡之后直接执行 1、2 两步（constrainValues），结果写入状态（见 drift.go）。
 

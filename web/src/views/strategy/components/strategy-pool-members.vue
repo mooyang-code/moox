@@ -15,6 +15,7 @@
           </th>
           <th v-if="hasComposed" class="num" title="组合约束或条件转移之后，实际用于合成">合成比例</th>
           <th v-if="hasRank" class="num">综合名次分</th>
+          <th v-if="hasVolatility" class="num" title="截至上一期末统计窗口内成员净值简单收益率样本标准差（单期）">滚动波动率</th>
           <th class="num">总敞口</th>
           <th class="num">净敞口</th>
           <th></th>
@@ -45,6 +46,9 @@
             <td class="num strong">{{ pct(member.ratio) }}</td>
             <td v-if="hasComposed" class="num">{{ member.composed === null ? "-" : pct(member.composed) }}</td>
             <td v-if="hasRank" class="num">{{ member.rank === null ? "-" : String(Number(member.rank.toFixed(4))) }}</td>
+            <td v-if="hasVolatility" class="num">
+              {{ member.volatility === null ? "-" : percent(member.volatility, 3) }}
+            </td>
             <td class="num">{{ pct(member.gross) }}</td>
             <td class="num">{{ pct(member.net) }}</td>
             <td class="toggle-cell">
@@ -110,13 +114,14 @@ const props = defineProps<{
 
 const expanded = ref<Set<string>>(new Set());
 const hasRank = computed(() => props.period.members.some(member => member.rank !== null));
+const hasVolatility = computed(() => props.period.members.some(member => member.volatility !== null));
 const drift = computed(() => props.period.method === "drift");
 const hasDrifted = computed(() => props.period.members.some(member => member.drifted !== null));
 const hasComposed = computed(() => props.period.members.some(member => member.composed !== null));
 const notes = computed(() => poolPeriodNotes(props.period));
-// 成员、状态、净值、基础比例、步长前、实际、总敞口、净敞口、操作，再加可选的择时、漂移后、合成与名次分。
+// 成员、状态、净值、基础比例、步长前、实际、总敞口、净敞口、操作，再加可选的择时、漂移后、合成、名次分与滚动波动率。
 const columnCount = computed(
-  () => 9 + [props.showTiming, hasDrifted.value, hasComposed.value, hasRank.value].filter(Boolean).length
+  () => 9 + [props.showTiming, hasDrifted.value, hasComposed.value, hasRank.value, hasVolatility.value].filter(Boolean).length
 );
 
 function colorOf(id: string): string {

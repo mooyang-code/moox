@@ -189,7 +189,7 @@ type Summary struct {
 
 // PoolSummary 是策略池一期的明细。
 type PoolSummary struct {
-	// Method 是分配方式（fixed、rotation 或 drift）；Timing 为真表示叠加了择时。
+	// Method 是分配方式（fixed、rotation、inv_vol 或 drift）；Timing 为真表示叠加了择时。
 	Method string `json:"method"`
 	Timing bool   `json:"timing,omitempty"`
 	// Members 按池里的成员顺序。
@@ -289,6 +289,9 @@ type PoolMemberSummary struct {
 	Composed string `json:"composed,omitempty"`
 	// Rank 是轮动的综合名次分（各因子名次按权重加权，越小越靠前），只有 rotation 且历史足够时才有。
 	Rank *float64 `json:"rank,omitempty"`
+	// Volatility 是 inv_vol（逆波动率风险平价）统计窗口内成员净值简单收益率的样本标准差（单期，截至上一期末）；
+	// 只有 inv_vol 且未爆仓、净值历史足够时才有。
+	Volatility *float64 `json:"volatility,omitempty"`
 	// Gross 与 Net 是成员目标乘比例之后的总敞口与净敞口；Targets 是各（标的|市场）的贡献权重（比例 × 成员目标权重）。
 	Gross   string            `json:"gross"`
 	Net     string            `json:"net"`

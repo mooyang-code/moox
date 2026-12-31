@@ -246,13 +246,49 @@ describe("策略池详情里的漂移与组合约束", () => {
     expect(notes).toContain("BTC-USDT 多头超出 5.00%（第 1 轮）→ trend_a");
   });
 
-  it("fixed、rotation 没写约束时不出漂移列、合成列与分配说明", () => {
+  it("fixed、rotation 没写约束时不出漂移列、合成列、滚动波动率列与分配说明", () => {
     const wrapper = mountDetail();
     const headers = wrapper.findAll(".pool-table > thead th").map(item => item.text());
     expect(headers).toEqual(expect.arrayContaining(["基础比例", "步长前比例", "实际比例"]));
     expect(headers).not.toContain("漂移后系数");
     expect(headers).not.toContain("合成比例");
+    expect(headers).not.toContain("滚动波动率");
     expect(wrapper.find(".pool-notes").exists()).toBe(false);
+  });
+
+  it("inv_vol 渲染逆波动率标题与滚动波动率列（含 0 值与爆仓缺省）", async () => {
+    const invVolItems = [
+      poolResult(
+        "r_iv",
+        "2026-11-01T03:00:00Z",
+        [
+          member("mom", {
+            base: "0.3333",
+            ratio_before: "0.3333",
+            ratio: "0.3333",
+            volatility: 0.02,
+            targets: { "BTC-USDT|swap": "0.3333" }
+          }),
+          member("carry", { base: "0.6667", ratio_before: "0.6667", ratio: "0.6667", volatility: 0 }),
+          member("dead", { bankrupt: true, base: "0", ratio_before: "0", ratio: "0" })
+        ],
+        {},
+        { method: "inv_vol", timing: false }
+      )
+    ];
+    const wrapper = mountDetail(invVolItems);
+    expect(wrapper.find(".pool-head").text()).toContain("逆波动率");
+    const headers = wrapper.findAll(".pool-table > thead th").map(item => item.text());
+    expect(headers).toContain("滚动波动率");
+    const rows = wrapper.findAll(".member-row");
+    expect(rows[0].text()).toContain("2.000%");
+    expect(rows[1].text()).toContain("0.000%");
+    // 爆仓成员无 volatility，该单元格显示 "-"
+    const volIndex = headers.indexOf("滚动波动率");
+    expect(rows[2].findAll("td")[volIndex].text()).toBe("-");
+    // 展开贡献权重行的 colspan 应精确等于列数
+    await rows[0].find("button.toggle").trigger("click");
+    expect(wrapper.find(".targets-row td").attributes("colspan")).toBe(String(headers.length));
   });
 });
 
