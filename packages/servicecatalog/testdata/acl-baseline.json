@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 23,
-    "methods": 318,
-    "read_only_methods": 146,
-    "retryable_methods": 151,
+    "methods": 319,
+    "read_only_methods": 147,
+    "retryable_methods": 152,
     "callers": 20,
     "principals": 1
   },
@@ -1480,6 +1480,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "CompareReplays",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 30000
+        },
+        {
           "name": "ConfirmStrategyInstance",
           "read_only": false,
           "retryable": false,
@@ -2283,6 +2289,7 @@
       "trpc.moox.storage.Metadata/UpsertTag",
       "trpc.moox.storage.PrimaryStore/UpsertFields",
       "trpc.moox.strategy.StrategyMgr/CancelReplay",
+      "trpc.moox.strategy.StrategyMgr/CompareReplays",
       "trpc.moox.strategy.StrategyMgr/ConfirmStrategyInstance",
       "trpc.moox.strategy.StrategyMgr/CreateStrategy",
       "trpc.moox.strategy.StrategyMgr/CreateStrategyInstance",
@@ -2604,6 +2611,7 @@
       "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows",
       "trpc.moox.storage.PrimaryStore/UpsertFields",
       "trpc.moox.strategy.StrategyMgr/CancelReplay",
+      "trpc.moox.strategy.StrategyMgr/CompareReplays",
       "trpc.moox.strategy.StrategyMgr/ConfirmStrategyInstance",
       "trpc.moox.strategy.StrategyMgr/ControlLifecycle",
       "trpc.moox.strategy.StrategyMgr/CreateStrategy",

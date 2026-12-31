@@ -101,6 +101,14 @@ func init() {
 				reqFlag("replay-id", "replay_id", "回放 ID"),
 				instantFlag("split-time", "split_time", "切分时刻（RFC3339）：bar_end_time <= split_time 归样本内，之后归样本外", true),
 			}},
+		rpcSpec{Path: []string{"strategy", "replay", "compare"}, Short: "对多条回放按共同区间日频对齐对比、计算全样本/下跌日相关矩阵与策略池边际贡献", Service: strategyMgr, Method: "CompareReplays",
+			Flags: []rpcFlag{
+				{Name: "replay-id", Field: "replay_ids", Kind: rpcStrings, Required: true, Usage: "参与对比的回放 ID（2～10 个，可重复或用逗号分隔）"},
+				strFlag("benchmark-id", "benchmark_id", "可选：指定某条回放作为基准，输出其余回放的超额收益与信息比率（IR）"),
+				jsonFlag("base-weights", "base_weights", `可选：边际贡献预览的基准组合权重 JSON，如 '{"r1":0.5,"r2":0.5}'（服务端自动归一化）`),
+				strFlag("candidate-id", "candidate_id", "可选：边际贡献预览的候选回放 ID（须在 --replay-id 中且不在 --base-weights 中）"),
+				{Name: "candidate-weight", Field: "candidate_weight", Kind: rpcFloat, Usage: "可选：候选回放加入后的目标占比（0 < w < 1）"},
+			}},
 
 		rpcSpec{Path: []string{"strategy", "display", "get"}, Short: "查看实例的展示设置", Service: strategyMgr, Method: "GetStrategyDisplaySettings",
 			Flags: []rpcFlag{reqFlag("instance-id", "instance_id", "实例 ID")}},

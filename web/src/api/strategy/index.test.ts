@@ -19,6 +19,7 @@ vi.mock("@/api/http", () => ({ call, RequestError }));
 
 import { TotalState } from "@/api/page";
 import {
+  compareReplays,
   confirmInstance,
   createInstance,
   evaluateReplaySplit,
@@ -367,6 +368,93 @@ describe("strategy API", () => {
     expect(split.sharpe_consistency).toBe(0.6667);
     expect(split.daily_sharpe_consistency).toBeNull();
     expect(split.note).toBe("样本外区间不足一周");
+
+    call.mockResolvedValueOnce({
+      calendar: "crypto_24x7",
+      annualization_days: 365,
+      overlap_days: 65,
+      overlap_start_time: "1788220800000",
+      overlap_end_time: "1793836800000",
+      curve_times: ["1788220800000", "1788307200000"],
+      items: [
+        {
+          replay_id: "p1",
+          total_return: 0.15,
+          annualized_return: 0.82,
+          annualized_volatility: 0.2,
+          daily_sharpe_ratio: 2.1,
+          max_drawdown: 0.04,
+          calmar_ratio: 20.5,
+          excess_total_return: 0.05,
+          excess_annualized_return: 0.25,
+          tracking_error: 0.1,
+          information_ratio: 2.5,
+          cumulative_returns: [0, 0.02],
+          bankrupt_in_overlap: false
+        },
+        {
+          replay_id: "p2",
+          total_return: 0.1,
+          max_drawdown: 0.03,
+          cumulative_returns: [0, 0.01]
+        }
+      ],
+      full_correlation: {
+        samples: 65,
+        min_samples: 60,
+        insufficient_sample: false,
+        rows: [
+          { replay_id: "p1", cells: [{ value: 1 }, { value: 0.25 }] },
+          { replay_id: "p2", cells: [{ value: 0.25 }, { value: 1 }] }
+        ]
+      },
+      downside_correlation: {
+        samples: 18,
+        min_samples: 20,
+        insufficient_sample: true,
+        rows: [
+          { replay_id: "p1", cells: [{ value: 1 }, {}] },
+          { replay_id: "p2", cells: [{}, { value: 1 }] }
+        ]
+      },
+      benchmark_id: "p2",
+      marginal: {
+        normalized_base_weights: { p1: 1 },
+        candidate_id: "p2",
+        candidate_weight: 0.2,
+        before: { total_return: 0.15, daily_sharpe_ratio: 2.1, max_drawdown: 0.04 },
+        after: { total_return: 0.145, daily_sharpe_ratio: 2.3, max_drawdown: 0.032 },
+        delta_total_return: -0.005,
+        delta_daily_sharpe_ratio: 0.2,
+        delta_max_drawdown: -0.008,
+        candidate_base_correlation: 0.25,
+        base_downside_samples: 18,
+        note: "固定比例近似"
+      },
+      note: "下跌日不足"
+    });
+    const cmp = await compareReplays({
+      replay_ids: ["p1", "p2"],
+      benchmark_id: "p2",
+      base_weights: { p1: 1 },
+      candidate_id: "p2",
+      candidate_weight: 0.2
+    });
+    expect(call).toHaveBeenLastCalledWith("strategy", "CompareReplays", {
+      replay_ids: ["p1", "p2"],
+      benchmark_id: "p2",
+      base_weights: { p1: 1 },
+      candidate_id: "p2",
+      candidate_weight: 0.2
+    });
+    expect(cmp.overlap_days).toBe(65);
+    expect(cmp.items[0].information_ratio).toBe(2.5);
+    expect(cmp.items[1].information_ratio).toBeNull();
+    expect(cmp.full_correlation.rows[0].values).toEqual([1, 0.25]);
+    expect(cmp.downside_correlation.insufficient_sample).toBe(true);
+    expect(cmp.downside_correlation.rows[0].values).toEqual([1, null]);
+    expect(cmp.marginal?.delta_daily_sharpe_ratio).toBe(0.2);
+    expect(cmp.marginal?.delta_max_drawdown).toBe(-0.008);
   });
 });
 

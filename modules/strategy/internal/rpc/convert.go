@@ -203,6 +203,95 @@ func replaySplitSegmentProto(seg replay.SplitSegment) *strategypb.ReplaySplitSeg
 	}
 }
 
+func compareCorrelationMatrixProto(mat replay.CompareCorrelationMatrix) *strategypb.CorrelationMatrix {
+	rows := make([]*strategypb.CorrelationMatrixRow, len(mat.Rows))
+	for i, row := range mat.Rows {
+		cells := make([]*strategypb.CorrelationCell, len(row.Values))
+		for j, v := range row.Values {
+			cells[j] = &strategypb.CorrelationCell{Value: v}
+		}
+		rows[i] = &strategypb.CorrelationMatrixRow{
+			ReplayId: row.ReplayID,
+			Cells:    cells,
+		}
+	}
+	return &strategypb.CorrelationMatrix{
+		Samples:            int32(mat.Samples),
+		MinSamples:         int32(mat.MinSamples),
+		InsufficientSample: mat.InsufficientSample,
+		Rows:               rows,
+	}
+}
+
+func comparePortfolioStatsProto(st replay.ComparePortfolioStats) *strategypb.PortfolioComparisonStats {
+	return &strategypb.PortfolioComparisonStats{
+		TotalReturn:          st.TotalReturn,
+		AnnualizedReturn:     st.AnnualizedReturn,
+		AnnualizedVolatility: st.AnnualizedVolatility,
+		DailySharpeRatio:     st.DailySharpeRatio,
+		MaxDrawdown:          st.MaxDrawdown,
+	}
+}
+
+func compareReplaysRspProto(res replay.CompareResult) *strategypb.CompareReplaysRsp {
+	curveTimes := make([]int64, len(res.CurveTimes))
+	for i, t := range res.CurveTimes {
+		curveTimes[i] = millis(t)
+	}
+	items := make([]*strategypb.ReplayCompareSeries, len(res.Items))
+	for i, item := range res.Items {
+		items[i] = &strategypb.ReplayCompareSeries{
+			ReplayId:               item.ReplayID,
+			TotalReturn:            item.TotalReturn,
+			AnnualizedReturn:       item.AnnualizedReturn,
+			AnnualizedVolatility:   item.AnnualizedVolatility,
+			DailySharpeRatio:       item.DailySharpeRatio,
+			MaxDrawdown:            item.MaxDrawdown,
+			CalmarRatio:            item.CalmarRatio,
+			ExcessTotalReturn:      item.ExcessTotalReturn,
+			ExcessAnnualizedReturn: item.ExcessAnnualizedReturn,
+			TrackingError:          item.TrackingError,
+			InformationRatio:       item.InformationRatio,
+			CumulativeReturns:      item.CumulativeReturns,
+			BankruptInOverlap:      item.BankruptInOverlap,
+		}
+	}
+	var marginal *strategypb.MarginalContribution
+	if res.Marginal != nil {
+		marginal = &strategypb.MarginalContribution{
+			NormalizedBaseWeights:            res.Marginal.NormalizedBaseWeights,
+			CandidateId:                      res.Marginal.CandidateID,
+			CandidateWeight:                  res.Marginal.CandidateWeight,
+			Before:                           comparePortfolioStatsProto(res.Marginal.Before),
+			After:                            comparePortfolioStatsProto(res.Marginal.After),
+			DeltaTotalReturn:                 res.Marginal.DeltaTotalReturn,
+			DeltaAnnualizedReturn:            res.Marginal.DeltaAnnualizedReturn,
+			DeltaAnnualizedVolatility:        res.Marginal.DeltaAnnualizedVolatility,
+			DeltaDailySharpeRatio:            res.Marginal.DeltaDailySharpeRatio,
+			DeltaMaxDrawdown:                 res.Marginal.DeltaMaxDrawdown,
+			CandidateBaseCorrelation:         res.Marginal.CandidateBaseCorrelation,
+			CandidateBaseDownsideCorrelation: res.Marginal.CandidateBaseDownsideCorrelation,
+			BaseDownsideSamples:              int32(res.Marginal.BaseDownsideSamples),
+			Note:                             res.Marginal.Note,
+		}
+	}
+	return &strategypb.CompareReplaysRsp{
+		RetInfo:             success(),
+		Calendar:            res.Calendar,
+		AnnualizationDays:   int32(res.AnnualizationDays),
+		OverlapDays:         int32(res.OverlapDays),
+		OverlapStartTime:    millis(res.OverlapStartTime),
+		OverlapEndTime:      millis(res.OverlapEndTime),
+		CurveTimes:          curveTimes,
+		Items:               items,
+		FullCorrelation:     compareCorrelationMatrixProto(res.FullCorrelation),
+		DownsideCorrelation: compareCorrelationMatrixProto(res.DownsideCorrelation),
+		BenchmarkId:         res.BenchmarkID,
+		Marginal:            marginal,
+		Note:                res.Note,
+	}
+}
+
 // millis 把时刻写成 RPC 里的 Unix 毫秒，零时间写 0。
 func millis(value time.Time) int64 {
 	if value.IsZero() {

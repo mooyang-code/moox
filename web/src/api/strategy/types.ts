@@ -263,6 +263,85 @@ export interface ReplaySplitEvaluation {
   note: string;
 }
 
+/** 服务端 CompareReplays 请求参数。 */
+export interface CompareReplaysRequest {
+  replay_ids: string[];
+  benchmark_id?: string;
+  base_weights?: Record<string, number>;
+  candidate_id?: string;
+  candidate_weight?: number;
+}
+
+/** 单条回放在共同对齐区间上的重算绩效、超额指标与归零累计收益曲线。 */
+export interface ReplayCompareSeries {
+  replay_id: string;
+  total_return: number;
+  annualized_return: number | null;
+  annualized_volatility: number | null;
+  daily_sharpe_ratio: number | null;
+  max_drawdown: number;
+  calmar_ratio: number | null;
+  excess_total_return: number | null;
+  excess_annualized_return: number | null;
+  tracking_error: number | null;
+  information_ratio: number | null;
+  cumulative_returns: number[];
+  bankrupt_in_overlap: boolean;
+}
+
+export interface CorrelationMatrixRow {
+  replay_id: string;
+  values: Array<number | null>;
+}
+
+export interface CorrelationMatrix {
+  samples: number;
+  min_samples: number;
+  insufficient_sample: boolean;
+  rows: CorrelationMatrixRow[];
+}
+
+export interface PortfolioComparisonStats {
+  total_return: number;
+  annualized_return: number | null;
+  annualized_volatility: number | null;
+  daily_sharpe_ratio: number | null;
+  max_drawdown: number;
+}
+
+export interface MarginalContribution {
+  normalized_base_weights: Record<string, number>;
+  candidate_id: string;
+  candidate_weight: number;
+  before: PortfolioComparisonStats;
+  after: PortfolioComparisonStats;
+  delta_total_return: number;
+  delta_annualized_return: number | null;
+  delta_annualized_volatility: number | null;
+  delta_daily_sharpe_ratio: number | null;
+  delta_max_drawdown: number;
+  candidate_base_correlation: number | null;
+  candidate_base_downside_correlation: number | null;
+  base_downside_samples: number;
+  note: string;
+}
+
+/** 服务端 CompareReplays 共同区间日频对齐对比响应。 */
+export interface ReplayComparison {
+  calendar: string;
+  annualization_days: number;
+  overlap_days: number;
+  overlap_start_time: string;
+  overlap_end_time: string;
+  curve_times: string[];
+  items: ReplayCompareSeries[];
+  full_correlation: CorrelationMatrix;
+  downside_correlation: CorrelationMatrix;
+  benchmark_id: string;
+  marginal: MarginalContribution | null;
+  note: string;
+}
+
 /** strategy_id、dsl_yaml、instance_id 三选一。 */
 export interface StartReplayRequest {
   strategy_id?: string;
