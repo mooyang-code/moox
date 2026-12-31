@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ func TestPR1aYearlyQuarterlyWorstYearAndRecentTwoYears(t *testing.T) {
 	// 1. 分年、分季累计收益连乘与整段 TotalReturn 误差 < 1e-8；
 	// 2. worst_year 命中亏损年份 2024；
 	// 3. recent_two_years 覆盖 (2024-06-30, 2026-06-30] 且独立于整段统计。
-	acc := newAccumulatorForBar(100.0, period.DefaultCalendar, "1d", 24*time.Hour)
+	acc := newAccumulatorForBar(100.0, period.DefaultCalendar, "1d", 24*time.Hour, false)
 	start := time.Date(2023, 6, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 
@@ -123,7 +124,7 @@ func TestPR1aYearlyQuarterlyWorstYearAndRecentTwoYears(t *testing.T) {
 	require.InDelta(t, 0.4, got.LegAttribution.Short.AverageExposure, 1e-4)
 
 	// 短于 2 年的回放不应生成 recent_two_years。
-	shortAcc := newAccumulatorForBar(100.0, period.DefaultCalendar, "1d", 24*time.Hour)
+	shortAcc := newAccumulatorForBar(100.0, period.DefaultCalendar, "1d", 24*time.Hour, false)
 	for i := 0; i < 60; i++ {
 		barEnd := start.AddDate(0, 0, i+1)
 		shortAcc.addDetailed(barEnd, true, true, "", ledger.Outcome{EquityBefore: 100, EquityAfter: 100 + float64(i)*0.1}, 1, barContext{})
@@ -164,9 +165,9 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 			orthRets[i] = 0.001 + orthRets[i] - (cov/varB)*(benchRets[i]-meanB)
 		}
 
-		accOne := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour)
-		accZero := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour)
-		accShort := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour)
+		accOne := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour, false)
+		accZero := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour, false)
+		accShort := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour, false)
 		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		eqOne, eqZero := 100.0, 100.0
 		for i := 0; i < days; i++ {
@@ -203,7 +204,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 	t.Run("stock_equal_weight_with_split_adjustment", func(t *testing.T) {
 		// 构造 35 个 A 股交易日、两只股票（第 15 日股票 A 10 送 10 除权：收盘价腰斩、adj_factor 翻倍）。
 		// 策略净值严格等于全池复权等权收益，验证 Beta 严格为 1.0000，不被除权假跌污染。
-		acc := newAccumulatorForBarWithAdj(100, "cn_stock", "1d", 24*time.Hour, true)
+		acc := newAccumulatorForBar(100, "cn_stock", "1d", 24*time.Hour, true)
 		shanghai := period.MarketLocation("cn_stock")
 		pA, pB := 20.0, 40.0
 		adjA, adjB := 1.0, 1.0
@@ -239,7 +240,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 	t.Run("benchmark_missing_day_skips_mismatched_horizon_stock_and_crypto", func(t *testing.T) {
 		// 股票基准缺日：第 15 日全市场无行情（closePrices 为空），第 16 日策略与第 15 日比较（1 天）而基准 prevDay 是第 14 日（跨 2 天）。
 		// 校验 ew.prevDay != prev.Day 必须跳过该错位对；如去掉校验且在第 16 日注入巨额偏离收益，Beta 会严重偏离 1.0。
-		acc := newAccumulatorForBarWithAdj(100, "cn_stock", "1d", 24*time.Hour, false)
+		acc := newAccumulatorForBar(100, "cn_stock", "1d", 24*time.Hour, false)
 		shanghai := period.MarketLocation("cn_stock")
 		p := 10.0
 		eq := 100.0
@@ -274,7 +275,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 		require.InDelta(t, 1.0, *got.ExPostBeta, 1e-4)
 
 		// 加密 BTC-USDT 缺日：第 15 日 BTC 缺价，第 15、16 日两条均不得跨日错配。
-		cryptoAcc := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour)
+		cryptoAcc := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour, false)
 		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		btc := 50000.0
 		eqC := 100.0
@@ -309,6 +310,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 // pr1aRichClient 是带 quote_volume/amount、BTC-USDT 与可配置价格序列的测试客户端，用于端到端验证 PR 1a 全部指标。
 type pr1aRichClient struct {
 	marketType string
+	calendar   string
 	bar        string
 	subjects   []string
 	columns    []string
@@ -316,16 +318,22 @@ type pr1aRichClient struct {
 	origin     time.Time
 	days       int
 	stepDur    time.Duration
+	timestamps []time.Time
 }
 
 func (c *pr1aRichClient) GetDataset(_ context.Context, _, datasetID string) (upstream.DatasetInfo, error) {
-	return upstream.DatasetInfo{
+	info := upstream.DatasetInfo{
 		DatasetID:   datasetID,
 		Status:      "active",
 		Frequency:   c.bar,
 		Retention:   "forever",
 		SubjectTags: []string{"tag_" + c.marketType},
-	}, nil
+	}
+	if c.calendar != "" {
+		info.Alignment = "session"
+		info.Attributes = map[string]string{"calendar": c.calendar}
+	}
+	return info, nil
 }
 
 func (c *pr1aRichClient) GetView(context.Context, string, string) (upstream.ViewInfo, error) {
@@ -353,6 +361,12 @@ func (c *pr1aRichClient) ViewGeneration(ctx context.Context, spaceID, datasetID 
 }
 
 func (c *pr1aRichClient) ViewCoverage(context.Context, string, upstream.ViewInfo, bool) (upstream.Coverage, error) {
+	if len(c.timestamps) > 0 {
+		return upstream.Coverage{
+			IndexedFrom: c.timestamps[0].Add(-24 * time.Hour),
+			IndexedTo:   c.timestamps[len(c.timestamps)-1].Add(48 * time.Hour),
+		}, nil
+	}
 	return upstream.Coverage{
 		IndexedFrom: c.origin.Add(-24 * time.Hour),
 		IndexedTo:   c.origin.Add(time.Duration(c.days+5) * c.stepDur),
@@ -369,10 +383,9 @@ func (c *pr1aRichClient) ListDatasetSubjects(context.Context, string, string) ([
 
 func (c *pr1aRichClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
 	var rows []upstream.Row
-	for step := 0; step < c.days+5; step++ {
-		ts := c.origin.Add(time.Duration(step) * c.stepDur)
+	emit := func(step int, ts time.Time) {
 		if ts.Before(query.Start) || !ts.Before(query.End) {
-			continue
+			return
 		}
 		for _, sub := range query.Subjects {
 			vals := c.valueFn(sub.SubjectID, step)
@@ -387,6 +400,15 @@ func (c *pr1aRichClient) QueryRows(_ context.Context, _ string, query upstream.Q
 			}
 			rows = append(rows, upstream.Row{SubjectID: sub.SubjectID, DataTime: ts, Values: filtered})
 		}
+	}
+	if len(c.timestamps) > 0 {
+		for step, ts := range c.timestamps {
+			emit(step, ts)
+		}
+		return rows, 1, nil
+	}
+	for step := 0; step < c.days+5; step++ {
+		emit(step, c.origin.Add(time.Duration(step)*c.stepDur))
 	}
 	return rows, 1, nil
 }
@@ -634,27 +656,35 @@ func TestPR1aCapacityExactZeroMissingPriorityAndPool(t *testing.T) {
 		require.Equal(t, 0.0, amtZero)
 		require.Equal(t, 7000.0, eqAmts["000003.XSHE|equity"])
 
-		// 加密优先 quote_volume、忽略 amount；显式 quote_volume=0 保留为 0 不回退 amount。
+		// 加密优先 quote_volume、忽略 amount；显式 quote_volume=0 保留为 0 不回退 amount；多序列歧义（Ambiguous）必须跳过。
 		swMarket := newReplayMarket("swap", nil)
 		swSeg := map[string]marketSegment{
-			"swap": {rows: input.RangeRows{Bars: map[int64]map[string]upstream.Row{
-				key: {
-					"BTC-USDT": {Values: map[string]float64{"quote_volume": 12000, "amount": 999999}},
-					"ALT-USDT": {Values: map[string]float64{"quote_volume": 0, "amount": 888888}},
+			"swap": {rows: input.RangeRows{
+				Bars: map[int64]map[string]upstream.Row{
+					key: {
+						"BTC-USDT":  {Values: map[string]float64{"quote_volume": 12000, "amount": 999999}},
+						"ALT-USDT":  {Values: map[string]float64{"quote_volume": 0, "amount": 888888}},
+						"AMBG-USDT": {Values: map[string]float64{"quote_volume": 50000}},
+					},
 				},
-			}}},
+				Ambiguous: map[int64]map[string]string{
+					key: {"AMBG-USDT": "duplicate"},
+				},
+			}},
 		}
 		swAmts := barAmounts([]*replayMarket{swMarket}, swSeg, key)
 		require.Equal(t, 12000.0, swAmts["BTC-USDT|swap"])
 		swZero, hasSwZero := swAmts["ALT-USDT|swap"]
 		require.True(t, hasSwZero)
 		require.Equal(t, 0.0, swZero)
+		_, hasAmbiguous := swAmts["AMBG-USDT|swap"]
+		require.False(t, hasAmbiguous, "多序列歧义标的不得写入 barAmounts")
 	})
 
 	t.Run("exact_p10_and_liquidation_excluded", func(t *testing.T) {
 		// 10 个调仓期，每期容量分别为 100, 200, ..., 1000 → 精确 p10 = 100 + 0.9*(200-100) = 190（拦住 p10→p50 等变异）。
 		// 再加 1 期缺价清算（Traded > 0 但 TradedByKey 为空），不得计入 CapacitySamples。
-		acc := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour)
+		acc := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour, false)
 		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		for i := 1; i <= 10; i++ {
 			barEnd := base.AddDate(0, 0, i)
@@ -770,7 +800,7 @@ portfolio:
 
 func TestPR1aLeapDayRecentTwoYearsAndSplitBankruptcyAndCNStock(t *testing.T) {
 	// 1. 闰日收尾（2024-02-29）：近 2 年应从 2022-03-01 起至 2024-02-29 共 731 天（覆盖完整两年含闰日）。
-	acc := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour)
+	acc := newAccumulatorForBar(100, period.DefaultCalendar, "1d", 24*time.Hour, false)
 	start := time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC) // 最后一根 barEnd = 2024-03-01 00:00Z → dayKey = 2024-02-29
 	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
@@ -978,4 +1008,220 @@ type countingQueryClient struct {
 func (c *countingQueryClient) QueryRows(ctx context.Context, spaceID string, query upstream.Query) ([]upstream.Row, uint64, error) {
 	c.queryCalls++
 	return c.Client.QueryRows(ctx, spaceID, query)
+}
+
+func TestPR1aComputeModeHasAmountAndExplicitReference(t *testing.T) {
+	// compute 模式下：策略显式引用 quote_volume 时启用容量估算并产出 capacity_p10；未引用时不强制拉取成交额列并省略容量。
+	runCase := func(t *testing.T, id, dslText string) Metrics {
+		t.Helper()
+		repo := openStore(t)
+		client := &pr1aRichClient{
+			marketType: "spot",
+			bar:        "1h",
+			subjects:   []string{"A", "B", "C"},
+			columns:    []string{"close", "mom", "quote_volume"},
+			origin:     origin,
+			days:       24,
+			stepDur:    time.Hour,
+			valueFn: func(_ string, _ int) map[string]float64 {
+				return map[string]float64{"close": 100, "mom": 1, "quote_volume": 50000}
+			},
+		}
+		engine := &fakeEngine{
+			tuned: func(sub string, hour int, _ float64) map[string]float64 {
+				px := 100.0 + float64(hour)
+				mom := 1.0
+				qv := 50000.0
+				if sub == "A" {
+					mom = 10.0
+					qv = 20000.0
+				}
+				return map[string]float64{"close": px, "mom": mom, "quote_volume": qv}
+			},
+		}
+		job := startComputeReplay(t, repo, client, id, dslText, 6)
+		(&Runner{Store: repo, Client: client, Engine: engine, InitialEquity: 100}).Execute(context.Background(), job)
+		done, err := repo.GetReplay(context.Background(), id)
+		require.NoError(t, err)
+		require.Equal(t, store.ReplaySucceeded, done.Status, done.Error)
+		var m Metrics
+		require.NoError(t, json.Unmarshal(done.MetricsJSON, &m))
+		return m
+	}
+
+	withRef := runCase(t, "cmp_with_qv", `name: cmp_with_qv
+rules:
+  - id: r
+    type: rank
+    filter: "quote_volume > 0"
+    score: "mom"
+    select: {top: 1}
+    weight: {total: 1}
+`)
+	require.NotNil(t, withRef.CapacityP10, "compute 模式显式引用 quote_volume 时应计算 capacity_p10")
+	require.Greater(t, withRef.CapacitySamples, 0)
+	require.Contains(t, strings.Join(withRef.Limitations, "\n"), "低分位容量仅在策略显式引用成交额列时给出")
+
+	withoutRef := runCase(t, "cmp_no_qv", `name: cmp_no_qv
+rules:
+  - id: r
+    type: rank
+    score: "mom"
+    select: {top: 1}
+    weight: {total: 1}
+`)
+	require.Nil(t, withoutRef.CapacityP10, "compute 模式未引用成交额列时应省略 capacity_p10")
+	require.Zero(t, withoutRef.CapacitySamples)
+}
+
+func TestPR1aStockRunnerHasAdjFactorBetaAndLimitations(t *testing.T) {
+	// 端到端 Runner 股票单策略（含/不含 adj_factor）与策略池（含 adj_factor）：
+	// 锁定 runner.go / pool.go 的 hasAdjFactor 传参、ex_post_beta_benchmark 与 attributionLimitation 文案。
+	shanghai := period.MarketLocation("cn_stock")
+	start := time.Date(2026, 1, 5, 0, 0, 0, 0, shanghai)
+	end := time.Date(2026, 3, 25, 0, 0, 0, 0, shanghai)
+	periodBars, err := period.ReplayBars("cn_stock", "1d", start, end, 200)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(periodBars), 35)
+	timestamps := make([]time.Time, len(periodBars))
+	for i, b := range periodBars {
+		timestamps[i] = b.StorageStart
+	}
+
+	makeClient := func(withAdj bool) *pr1aRichClient {
+		cols := []string{"open", "close", "amount", "mom"}
+		if withAdj {
+			cols = append(cols, "adj_factor")
+		}
+		return &pr1aRichClient{
+			marketType: "equity",
+			calendar:   "cn_stock",
+			bar:        "1d",
+			subjects:   []string{"000001.XSHE", "600000.XSHG"},
+			columns:    cols,
+			timestamps: timestamps,
+			valueFn: func(subject string, step int) map[string]float64 {
+				// 给出非零波动的价格序列，并在第 15 日给 000001 安排 10 送 10 除权。
+				p := 20.0 * math.Exp(0.015*math.Sin(float64(step)*0.4)+0.002*float64(step))
+				adj := 1.0
+				mom := 10.0
+				if subject == "600000.XSHG" {
+					p = 40.0 * math.Exp(0.012*math.Cos(float64(step)*0.5)+0.001*float64(step))
+					mom = 1.0
+				} else if withAdj && step >= 15 {
+					p *= 0.5
+					adj = 2.0
+				}
+				vals := map[string]float64{"open": p, "close": p, "amount": 500000, "mom": mom}
+				if withAdj {
+					vals["adj_factor"] = adj
+				}
+				return vals
+			},
+		}
+	}
+
+	singleDSL := `name: cn_single
+bar: 1d
+rules:
+  - id: r
+    type: rank
+    score: "mom"
+    select: {top: 1}
+    weight: {total: 1}
+`
+	runSingle := func(t *testing.T, id string, withAdj bool) Metrics {
+		t.Helper()
+		repo := openStore(t)
+		job := store.Replay{
+			ReplayID:  id,
+			DSLYaml:   singleDSL,
+			DSLHash:   dsl.Hash([]byte(singleDSL)),
+			Calendar:  "cn_stock",
+			Bar:       "1d",
+			SpaceID:   "cn",
+			Tasks:     map[string]store.ReplayTask{"equity": {FactorTaskID: "ftask_pr1a", DatasetID: "dataset_factor_pr1a", ViewGeneration: "gen1"}},
+			Input:     store.ReplayInputView,
+			FillMode:  store.ReplayFillClose,
+			StartTime: start,
+			EndTime:   end,
+			Factors:   map[string]string{"mom": "sha256:mom|fixed"},
+			CreatedAt: start,
+		}
+		require.NoError(t, repo.CreateReplay(context.Background(), job))
+		claimed, ok, err := repo.ClaimNextReplay(context.Background(), start)
+		require.NoError(t, err)
+		require.True(t, ok)
+		(&Runner{Store: repo, Client: makeClient(withAdj), InitialEquity: 100}).Execute(context.Background(), claimed)
+		done, err := repo.GetReplay(context.Background(), id)
+		require.NoError(t, err)
+		require.Equal(t, store.ReplaySucceeded, done.Status, done.Error)
+		var m Metrics
+		require.NoError(t, json.Unmarshal(done.MetricsJSON, &m))
+		return m
+	}
+
+	mAdj := runSingle(t, "cn_with_adj", true)
+	require.NotNil(t, mAdj.ExPostBeta)
+	require.Equal(t, "数据集全部标的等权（复权）", mAdj.ExPostBetaBenchmark)
+	require.Contains(t, strings.Join(mAdj.Limitations, "\n"), "股票对数据集全部标的复权等权")
+	require.NotContains(t, strings.Join(mAdj.Limitations, "\n"), "股票对数据集全部标的未复权等权")
+
+	mRaw := runSingle(t, "cn_without_adj", false)
+	require.NotNil(t, mRaw.ExPostBeta)
+	require.Equal(t, "数据集全部标的等权（未复权）", mRaw.ExPostBetaBenchmark)
+	require.Contains(t, strings.Join(mRaw.Limitations, "\n"), "股票对数据集全部标的未复权等权")
+	require.NotContains(t, strings.Join(mRaw.Limitations, "\n"), "股票对数据集全部标的复权等权")
+
+	// 策略池路径同样校验 hasAdjFactor 透传至复权等权 Beta 基准与局限说明。
+	poolClient := makeClient(true)
+	poolDSL := `name: cn_pool_adj
+bar: 1d
+strategy_pool:
+  members:
+    - {id: a, strategy: cn_single}
+  allocation:
+    method: fixed
+    ratios: {a: 1}
+`
+	poolStrategy, err := dsl.Parse([]byte(poolDSL))
+	require.NoError(t, err)
+	memberStrategy, err := dsl.Parse([]byte(singleDSL))
+	require.NoError(t, err)
+	pooled, err := input.ResolvePool(context.Background(), poolClient, "cn", []string{"ftask_pr1a"}, poolStrategy, []input.PoolMemberDef{
+		{ID: "a", StrategyID: "cn_single", DSLYaml: singleDSL, DSLHash: dsl.Hash([]byte(singleDSL)), Strategy: memberStrategy},
+	})
+	require.NoError(t, err)
+	membersJSON, err := pooled.MembersJSON()
+	require.NoError(t, err)
+	repo := openStore(t)
+	poolJob := store.Replay{
+		ReplayID:    "cn_pool_adj",
+		DSLYaml:     poolDSL,
+		DSLHash:     dsl.Hash([]byte(poolDSL)),
+		Calendar:    "cn_stock",
+		Bar:         "1d",
+		SpaceID:     "cn",
+		Tasks:       map[string]store.ReplayTask{"equity": {FactorTaskID: "ftask_pr1a", DatasetID: "dataset_factor_pr1a", ViewGeneration: "gen1"}},
+		Input:       store.ReplayInputView,
+		FillMode:    store.ReplayFillClose,
+		StartTime:   start,
+		EndTime:     end,
+		MembersJSON: membersJSON,
+		Factors:     pooled.Resolved.Factors,
+		CreatedAt:   start,
+	}
+	require.NoError(t, repo.CreateReplay(context.Background(), poolJob))
+	claimed, ok, err := repo.ClaimNextReplay(context.Background(), start)
+	require.NoError(t, err)
+	require.True(t, ok)
+	(&Runner{Store: repo, Client: poolClient, InitialEquity: 100}).Execute(context.Background(), claimed)
+	done, err := repo.GetReplay(context.Background(), "cn_pool_adj")
+	require.NoError(t, err)
+	require.Equal(t, store.ReplaySucceeded, done.Status, done.Error)
+	var mPool Metrics
+	require.NoError(t, json.Unmarshal(done.MetricsJSON, &mPool))
+	require.NotNil(t, mPool.ExPostBeta)
+	require.Equal(t, "数据集全部标的等权（复权）", mPool.ExPostBetaBenchmark)
+	require.Contains(t, strings.Join(mPool.Limitations, "\n"), "股票对数据集全部标的复权等权")
 }

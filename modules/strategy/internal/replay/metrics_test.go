@@ -599,7 +599,7 @@ func TestRefactorParityWithLegacyMetrics(t *testing.T) {
 func TestMarginIdentityWithLedgerAndZeroTradedOmission(t *testing.T) {
 	book := ledger.NewLedger(1.0, 5, 4, 3)
 	book.SlippageRate = 0.0002 // 2 bps
-	acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+	acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
 
 	pricesSeq := []map[string]float64{
 		{"BTC|spot": 100, "ETH|swap": 50},
@@ -679,7 +679,7 @@ func TestMarginIdentityWithLedgerAndZeroTradedOmission(t *testing.T) {
 	assertNear(t, "net_margin_bps_identity", *m.NetMarginBps, roundedReconstructed, 2e-4)
 
 	// 零成交回放：省略毛/净 Margin 与 Fitness。
-	idle := newAccumulatorForBar(1.0, "crypto_24x7", "1d", 24*time.Hour)
+	idle := newAccumulatorForBar(1.0, "crypto_24x7", "1d", 24*time.Hour, false)
 	for i := 1; i <= 10; i++ {
 		idle.add(origin.AddDate(0, 0, i), true, "", ledger.Outcome{EquityBefore: 1, EquityAfter: 1}, 0)
 	}
@@ -689,7 +689,7 @@ func TestMarginIdentityWithLedgerAndZeroTradedOmission(t *testing.T) {
 	}
 
 	// 微小成交额（落在 (1e-9, 5e-9) 经 round8 归零）应同步省略毛/净 Margin，不产生 total_traded=0 却带非空 Margin 的矛盾。
-	tinyTraded := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+	tinyTraded := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
 	tinyTraded.add(origin.Add(time.Hour), true, "", ledger.Outcome{EquityBefore: 1.0, EquityAfter: 1.0 + 1e-10, Traded: 2e-9}, 1)
 	mt := tinyTraded.finish()
 	if mt.TotalTraded != 0 || mt.GrossMarginBps != nil || mt.NetMarginBps != nil {
@@ -697,7 +697,7 @@ func TestMarginIdentityWithLedgerAndZeroTradedOmission(t *testing.T) {
 	}
 
 	// 零盈亏但有成交：JSON 应显式保留 gross_margin_bps=0 与 net_margin_bps=0，且 total_slippage=0 被省略。
-	zeroPnL := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+	zeroPnL := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
 	zeroPnL.add(origin.Add(time.Hour), true, "", ledger.Outcome{EquityBefore: 1.0, EquityAfter: 1.0, Traded: 0.5}, 1)
 	mz := zeroPnL.finish()
 	rawJSON, err := json.Marshal(mz)
@@ -718,7 +718,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	}
 	// 1. A 股 1d：日频 Sharpe 与逐 bar Sharpe 严格相等，且线性年化 Fitness 精确匹配手算值。
 	dailyRets := []float64{0.015, -0.008, 0.022, 0.005, -0.012, 0.018, 0.009, -0.004, 0.011, 0.007}
-	aDaily := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour)
+	aDaily := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour, false)
 	eq := 1.0
 	for i, r := range dailyRets {
 		eq *= 1 + r
@@ -755,7 +755,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 		{"crypto_1h_offset_15m", "1h@15m", 15 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			acc := newAccumulatorForBar(1.0, "crypto_24x7", tc.bar, time.Hour)
+			acc := newAccumulatorForBar(1.0, "crypto_24x7", tc.bar, time.Hour, false)
 			start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).Add(tc.offset)
 			curEq := 1.0
 			for day, targetEq := range dayEndEquities {
@@ -790,7 +790,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	// 3. 经由 accumulator 的端到端杠杆缩放不变性（线性年化口径）：日收益、总敞口、换手同乘 2 倍，无论高于还是低于 12.5% 下限，Fitness 均不变。
 	for _, baseTO := range []float64{0.10, 0.02} {
 		runScaled := func(scale float64) Metrics {
-			acc := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour)
+			acc := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour, false)
 			cur := 1.0
 			for i, r := range dailyRets {
 				cur *= 1 + r*scale
@@ -814,7 +814,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 
 	// 4. 锁住天数折算与敞口/换手口径：含 skipped 期与空仓期的加密 1h，以及 A 股 5m（每日 48 根）。
 	t.Run("skipped_and_cash_bars_fitness", func(t *testing.T) {
-		acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+		acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
 		start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 		curEq := 1.0
 		// 8 天 × 24 根 = 192 根：每天前 6 根 skipped（仍持 2x 敞口、换手 0），中间 6 根空仓（ok、敞口 0、换手 0），后 12 根 ok（持 2x 敞口、每根换手 0.02）。
@@ -848,7 +848,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	})
 
 	t.Run("cn_stock_5m_48_bars_per_day", func(t *testing.T) {
-		acc := newAccumulatorForBar(1.0, "cn_stock", "5m", 5*time.Minute)
+		acc := newAccumulatorForBar(1.0, "cn_stock", "5m", 5*time.Minute, false)
 		// 6 个交易日 × 48 根/日 = 288 根（>= minBars 240）。
 		tradingDays := []int{1, 2, 3, 4, 7, 8}
 		dayTargets := []float64{1.01, 1.005, 1.025, 1.02, 1.038, 1.045}
@@ -894,7 +894,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		usAcc := newAccumulatorForBar(1.0, "us_stock", "1d", 24*time.Hour)
+		usAcc := newAccumulatorForBar(1.0, "us_stock", "1d", 24*time.Hour, false)
 		usDates := []int{4, 5, 6, 9, 10, 11} // 跨越 2026-03-08 美国夏令时切换
 		usEq := 1.0
 		for i, day := range usDates {
@@ -915,7 +915,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		hkAcc := newAccumulatorForBar(1.0, "hk_stock", "5m", 5*time.Minute)
+		hkAcc := newAccumulatorForBar(1.0, "hk_stock", "5m", 5*time.Minute, false)
 		// 模拟 1 个半日市（仅上午 30 根，收于 12:00 HKT）+ 5 个完整日（各 66 根，收于 16:00 HKT），共 360 根（>= minBars 330）。
 		hkDays := []struct {
 			day     int
@@ -965,7 +965,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 		{"1w", 7 * 24 * time.Hour},
 		{"1mo", 30 * 24 * time.Hour},
 	} {
-		accCoarse := newAccumulatorForBar(1.0, "crypto_24x7", tc.bar, tc.dur)
+		accCoarse := newAccumulatorForBar(1.0, "crypto_24x7", tc.bar, tc.dur, false)
 		eqC := 1.0
 		for i := 1; i <= 6; i++ {
 			eqC *= 1 + dailyRets[i-1]
@@ -981,7 +981,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	}
 
 	// 7. 极低总敞口（< 1%）：有日频 Sharpe，但省略参考 Fitness。
-	lowExp := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour)
+	lowExp := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour, false)
 	eqL := 1.0
 	for i, r := range dailyRets {
 		eqL *= 1 + r*0.001
@@ -994,7 +994,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	}
 
 	// 8. 爆仓冻结日频采样器（日线与日内 1h 中途爆仓）：省略 DailySharpe 与 Fitness，且日频波动不被后续零收益稀释。
-	bankrupt := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour)
+	bankrupt := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour, false)
 	seq := []struct {
 		eq float64
 		bp bool
@@ -1012,8 +1012,8 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	}
 
 	// 日内 1h 在第 7 天正午爆仓，之后追加 10 天空仓零权益，日频波动与截断处停止的回放完全一致。
-	bpShort := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
-	bpLong := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+	bpShort := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
+	bpLong := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
 	bpStart := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	for h := 0; h < 7*24+12; h++ {
 		barEnd := bpStart.Add(time.Duration(h+1) * time.Hour)

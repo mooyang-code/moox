@@ -173,12 +173,8 @@ func newAccumulator(initialEquity, periodsPerYear float64, minBars int) *accumul
 	}
 }
 
-// newAccumulatorForBar 按日历与周期构造指标累计器，并启用与该日历一致的日频重采样与事后 Beta 基准追踪。
-func newAccumulatorForBar(initialEquity float64, calendar, bar string, duration time.Duration) *accumulator {
-	return newAccumulatorForBarWithAdj(initialEquity, calendar, bar, duration, false)
-}
-
-func newAccumulatorForBarWithAdj(initialEquity float64, calendar, bar string, duration time.Duration, hasAdjFactor bool) *accumulator {
+// newAccumulatorForBar 按日历、周期与是否含复权列构造指标累计器，并启用与该日历一致的日频重采样与事后 Beta 基准追踪。
+func newAccumulatorForBar(initialEquity float64, calendar, bar string, duration time.Duration, hasAdjFactor bool) *accumulator {
 	acc := newAccumulator(initialEquity, periodsPerYear(calendar, bar, duration), minAnnualizedBars(calendar, bar, duration))
 	acc.dayKeyFn = periodDayKey(calendar, bar, duration)
 	if dailyPerYr, dayKey := dailyConfig(calendar, bar, duration); dailyPerYr > 0 && dayKey != nil {

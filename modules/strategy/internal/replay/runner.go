@@ -530,7 +530,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 
 // newAccumulator 构造回放的指标累计器；排队期间换代截短了终点时先记下说明。
 func (r *Runner) newAccumulator(resolved input.Resolved, duration time.Duration, job store.Replay, end time.Time, bars []period.PeriodBoundaries, hasAdjFactor bool) *accumulator {
-	acc := newAccumulatorForBarWithAdj(r.initialEquity(), resolved.Calendar, resolved.Bar, duration, hasAdjFactor)
+	acc := newAccumulatorForBar(r.initialEquity(), resolved.Calendar, resolved.Bar, duration, hasAdjFactor)
 	if end.Before(job.EndTime) {
 		acc.setNote(noteTruncated, fmt.Sprintf("排队期间 View 重建了索引，回放区间的终点按新索引截短：区间内最后一根 K 线结束于 %s", period.BarEndLabel(resolved.Calendar, resolved.Bar, bars[len(bars)-1].BarEnd)))
 	}

@@ -63,11 +63,15 @@ export function computeReplayKlineWindow(
   replay: Pick<Replay, "start_time" | "end_time">,
   series: ReplayBar[],
   focusBarEndTime?: string,
-  maxBars = MAX_KLINE_LIMIT
+  maxBars = MAX_KLINE_LIMIT,
+  cutoffMs?: number | null
 ): ReplayKlineWindow | null {
   const replayStart = toInstantMs(replay.start_time);
-  const replayEnd = toInstantMs(replay.end_time);
-  if (replayStart === null || replayEnd === null || replayEnd <= replayStart) return null;
+  const rawReplayEnd = toInstantMs(replay.end_time);
+  if (replayStart === null || rawReplayEnd === null) return null;
+  const replayEnd =
+    cutoffMs !== undefined && cutoffMs !== null && Number.isFinite(cutoffMs) ? Math.min(rawReplayEnd, cutoffMs) : rawReplayEnd;
+  if (replayEnd <= replayStart) return null;
 
   const limit = Math.max(1, Math.floor(maxBars));
   if (series.length <= limit) {
@@ -99,7 +103,8 @@ export function computeReplayKlineWindow(
   const endIdx = Math.min(series.length - 1, startIdx + limit - 1);
 
   const startMs = startIdx > 0 ? (toInstantMs(series[startIdx - 1].bar_end_time) ?? replayStart) : replayStart;
-  const endMs = toInstantMs(series[endIdx].bar_end_time) ?? replayEnd;
+  const rawEndMs = toInstantMs(series[endIdx].bar_end_time) ?? replayEnd;
+  const endMs = Math.min(rawEndMs, replayEnd);
   if (endMs <= startMs) {
     return { startMs: replayStart, endMs: replayEnd, truncated: true, totalBars: series.length };
   }
@@ -170,6 +175,8 @@ export interface UseReplayKlineOptions {
   selectedReplay: () => Replay | null;
   series: () => ReplayBar[];
   knownTasks: () => FactorTask[];
+  /** 可选右边界截断时间戳（如 OOS 遮盖开启时的切分点）：限制 K 线查询区间并过滤切分点之后的买卖/清算信号。 */
+  cutoffMs?: () => number | null;
 }
 
 /** 策略回放单标的 K 线信号打点联动状态管理：取源数据集 OHLCV（仅查 View）并叠加全区间买卖/清算信号。 */
@@ -271,7 +278,9 @@ export function useReplayKline(options: UseReplayKlineOptions) {
       return;
     }
 
-    const window = computeReplayKlineWindow(replay, options.series(), focusBarEndTime);
+    const rawCutoff = options.cutoffMs?.() ?? null;
+    const cutoffMs = rawCutoff !== null && Number.isFinite(rawCutoff) ? rawCutoff : null;
+    const window = computeReplayKlineWindow(replay, options.series(), focusBarEndTime, MAX_KLINE_LIMIT, cutoffMs);
     if (!window) {
       Message.warning("回放时间区间无效，无法查看 K 线");
       return;
@@ -340,15 +349,27 @@ export function useReplayKline(options: UseReplayKlineOptions) {
 
       const hitLimit = rawRows.length > MAX_KLINE_LIMIT;
       const boundedTableRows = hitLimit ? tableRows.slice(0, MAX_KLINE_LIMIT) : tableRows;
-      const klineRecords = buildKlineChartRecords(boundedTableRows, id, seriesTag);
+      const rawKlineRecords = buildKlineChartRecords(boundedTableRows, id, seriesTag);
+      const klineRecords = cutoffMs !== null ? rawKlineRecords.filter(r => r.timestamp < cutoffMs) : rawKlineRecords;
       if (klineRecords.length === 0) {
         Message.warning("源数据集缺少 open/high/low/close 字段，无法生成 K 线图");
         return;
       }
 
+      const visibleEvents =
+        cutoffMs !== null
+          ? events.filter(ev => {
+              const ms = toInstantMs(ev.bar_end_time);
+              return ms !== null && ms <= cutoffMs;
+            })
+          : events;
+
       // 触及单次 5000 根行数上限时按已拉取末根时间戳收紧右边界，避免把未拉取尾部的清算事件误锚定到第 5000 根 K 线。
-      const effectiveWindowEndMs = hitLimit ? klineRecords[klineRecords.length - 1].timestamp : window.endMs;
-      const aligned = alignReplayEventsToKline(events, klineRecords, { windowEndMs: effectiveWindowEndMs });
+      let effectiveWindowEndMs = hitLimit ? klineRecords[klineRecords.length - 1].timestamp : window.endMs;
+      if (cutoffMs !== null) {
+        effectiveWindowEndMs = Math.min(effectiveWindowEndMs, cutoffMs);
+      }
+      const aligned = alignReplayEventsToKline(visibleEvents, klineRecords, { windowEndMs: effectiveWindowEndMs });
       subjectId.value = id;
       subtitle.value = replayMarketLabel(resolvedTask.market);
       freq.value = task.frequency;

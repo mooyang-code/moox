@@ -71,7 +71,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { evaluateReplaySplit } from "@/api/strategy";
 import type { ReplayBar, ReplaySplitEvaluation } from "@/api/strategy/types";
 import ZonedDatePicker from "@/components/zoned-date-picker/zoned-date-picker.vue";
-import { formatInstant, toInstantMs } from "@/utils/time-zone";
+import { formatInstant } from "@/utils/time-zone";
 import { defaultSplitTimeMs, normalizeZero } from "@/views/strategy/replay/model";
 
 const props = defineProps<{
@@ -80,25 +80,30 @@ const props = defineProps<{
   zone: string;
   masked: boolean;
   splitTimeMs: number | null;
+  manualSplit?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "update:masked", value: boolean): void;
   (e: "update:splitTimeMs", value: number | null): void;
+  (e: "update:manualSplit", value: boolean): void;
 }>();
 
 const loading = ref(false);
 const error = ref("");
 const evaluation = ref<ReplaySplitEvaluation | null>(null);
-const manualSplit = ref(false);
 let reqSeq = 0;
+// 记录当前在途或已展示结果对应的切分时刻：仅当 splitTimeMs 偏离该时刻时作废旧请求/旧结果，避免预设按钮自杀或过期响应覆写。
+let requestedMs: number | null = null;
 
 onBeforeUnmount(() => {
   reqSeq += 1;
+  requestedMs = null;
 });
 
 function invalidateEvaluation() {
   reqSeq += 1;
+  requestedMs = null;
   evaluation.value = null;
   error.value = "";
   loading.value = false;
@@ -107,7 +112,6 @@ function invalidateEvaluation() {
 watch(
   () => props.replayId,
   () => {
-    manualSplit.value = false;
     invalidateEvaluation();
   }
 );
@@ -119,7 +123,7 @@ watch(
       // 曲线随轮询增长后，旧切分结果已过期，作废旧结果；用户尚未手动选择时同步更新默认 70% 切分点。
       invalidateEvaluation();
     }
-    if (len >= 2 && (!manualSplit.value || props.splitTimeMs === null)) {
+    if (len >= 2 && (!props.manualSplit || props.splitTimeMs === null)) {
       const def = defaultSplitTimeMs(props.bars, 0.7);
       if (def !== null && def !== props.splitTimeMs) emit("update:splitTimeMs", def);
     }
@@ -130,8 +134,7 @@ watch(
 watch(
   () => props.splitTimeMs,
   nextMs => {
-    const evalMs = evaluation.value ? toInstantMs(evaluation.value.split_time) : null;
-    if (evaluation.value && (nextMs === null || evalMs !== nextMs)) {
+    if (requestedMs !== null && nextMs !== requestedMs) {
       invalidateEvaluation();
     }
   }
@@ -140,7 +143,7 @@ watch(
 function applyRatio(ratioVal: number) {
   const ts = defaultSplitTimeMs(props.bars, ratioVal);
   if (ts !== null) {
-    manualSplit.value = true;
+    emit("update:manualSplit", true);
     emit("update:splitTimeMs", ts);
     void runSplitAt(ts);
   }
@@ -151,7 +154,7 @@ function onPickerChange(value: number | null) {
     // 禁止清空切分点以防静默解除 OOS 遮盖：忽略空值。
     return;
   }
-  manualSplit.value = true;
+  emit("update:manualSplit", true);
   emit("update:splitTimeMs", value);
 }
 
@@ -162,6 +165,8 @@ function runSplit() {
 async function runSplitAt(splitMs: number) {
   if (!props.replayId || !Number.isFinite(splitMs) || splitMs <= 0) return;
   const seq = ++reqSeq;
+  requestedMs = splitMs;
+  evaluation.value = null;
   loading.value = true;
   error.value = "";
   try {
@@ -170,6 +175,7 @@ async function runSplitAt(splitMs: number) {
     evaluation.value = res;
   } catch (err) {
     if (seq !== reqSeq) return;
+    requestedMs = null;
     evaluation.value = null;
     error.value = `切分样本内外失败：${err instanceof Error ? err.message : "未知错误"}`;
   } finally {
