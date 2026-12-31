@@ -34,12 +34,13 @@ type AdapterConfig struct {
 
 // MarketDataAdapter 是 OKX 一个品种（现货或永续）的行情源：REST K 线、标的快照、WS 推送。
 type MarketDataAdapter struct {
-	instrument marketdata.InstrumentType
-	client     JSONGetter
-	cfg        Config
-	cfgErr     error
-	rateLimit  marketdata.RateLimitPolicy
-	now        func() time.Time
+	instrument         marketdata.InstrumentType
+	client             JSONGetter
+	cfg                Config
+	cfgErr             error
+	rateLimit          marketdata.RateLimitPolicy
+	now                func() time.Time
+	realtimeRetryDelay time.Duration
 }
 
 func NewMarketDataAdapter(cfg AdapterConfig) *MarketDataAdapter {

@@ -81,8 +81,13 @@ func (p *KlinePipeline) wantedFields(req Request, item domain.CollectionItem) (f
 		deriver, _ := source.(marketdata.FieldDeriver)
 		var fetch fieldFetch
 		var inputs []string
-		for _, spec := range source.FieldSpecs() {
+		specs := source.FieldSpecs()
+		publicIDs := make(map[string]struct{}, len(specs))
+		for _, spec := range specs {
 			id := strings.ToLower(strings.TrimSpace(spec.ID))
+			if id != "" {
+				publicIDs[id] = struct{}{}
+			}
 			if _, ok := remaining[id]; !ok {
 				continue
 			}
@@ -101,7 +106,11 @@ func (p *KlinePipeline) wantedFields(req Request, item domain.CollectionItem) (f
 			}
 		}
 		for _, input := range inputs {
-			if _, chosen := selected[input]; !chosen {
+			// 非公开内部派生输入键（未登记在 FieldSpecs 中，如 __mark_close、__index_close）一律算完即丢，
+			// 即使调用方绕过 RPC 写入了该键也不能落库；公开字段（如 float_shares）在被显式选中时保留。
+			_, chosen := selected[input]
+			_, isPublic := publicIDs[input]
+			if !chosen || !isPublic {
 				fetch.inputs = append(fetch.inputs, input)
 			}
 			fetch.fields = appendField(fetch.fields, input)

@@ -96,7 +96,9 @@ func (s *Service) SetIngestMode(ctx context.Context, req *pb.SetIngestModeReq) (
 			if err == nil {
 				switch ingest {
 				case domain.IngestStreaming:
-					err = checkStreamFrequency(ingest, params.Frequency)
+					if err = checkStreamFrequency(ingest, params.Frequency); err == nil {
+						err = checkStreamExtraFields(ingest, params.OutputFields)
+					}
 				case domain.IngestSCF:
 					err = checkFundingIngest(ingest, params.OutputFields)
 				}

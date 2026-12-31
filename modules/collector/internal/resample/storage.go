@@ -25,6 +25,8 @@ const (
 	fieldAmount       = "amount"
 	fieldFundingRate  = domain.FieldFundingRate
 	fieldFundingCount = domain.FieldFundingCount
+	fieldPremiumIndex = domain.FieldPremiumIndex
+	fieldMarkBasis    = domain.FieldMarkBasis
 )
 
 // sourceFields 按列规则表返回需要从源数据集读取的列名。

@@ -11,6 +11,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources"
 	binanceapi "github.com/mooyang-code/moox/modules/collector/internal/sources/binance/client"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -41,6 +42,10 @@ type MarketDataAdapter struct {
 	symbolCollector       *SymbolCollector
 	now                   func() time.Time
 	rateLimit             marketdata.RateLimitPolicy
+	// 以下字段供测试隔离注入；生产零值自动使用进程级默认实现。
+	weight             *weightGovernor
+	fundingCache       *marketfetch.FundingCache
+	realtimeRetryDelay time.Duration
 }
 
 func NewMarketDataAdapter(cfg AdapterConfig) *MarketDataAdapter {

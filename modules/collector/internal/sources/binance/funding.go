@@ -42,21 +42,24 @@ func (a *MarketDataAdapter) FundingCache() *marketfetch.FundingCache {
 	return swapFundingCache
 }
 
-// FieldSpecs 按实例返回附加字段：永续提供资金费率，现货没有。
+// FieldSpecs 按实例返回附加字段：永续提供资金费率、资金费结算次数、永续溢价指数与标记基差，现货没有。
 func (a *MarketDataAdapter) FieldSpecs() []marketdata.FieldSpec {
 	if !a.SupportsFundingRates() {
 		return nil
 	}
-	return marketfetch.FundingFieldSpecs()
+	specs := marketfetch.FundingFieldSpecs()
+	return append(specs, marketfetch.BasisFieldSpecs()...)
 }
 
-// FetchFields 用资金费率缓存回答附加字段取数。
+// FetchFields 按 req.Fields 精确分派币安永续附加字段取数：
+//   - 资金费字段（funding_rate / funding_count，或 req.Fields 为空时的默认行为）走进程级资金费缓存；
+//   - 永续溢价指数（premium_index）查 /fapi/v1/premiumIndexKlines；
+//   - 标记基差的派生输入（__mark_close）查 /fapi/v1/markPriceKlines，随后由 DeriveField 逐根算出 mark_basis。
 func (a *MarketDataAdapter) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
-	cache := a.FundingCache()
-	if cache == nil {
-		return nil, fmt.Errorf("%w: 币安 %s 没有资金费", marketdata.ErrInvalidRequest, a.defaultInstrumentType)
+	if !a.SupportsFundingRates() {
+		return nil, fmt.Errorf("%w: 币安 %s 没有永续附加字段", marketdata.ErrInvalidRequest, a.defaultInstrumentType)
 	}
-	return cache.FetchFields(ctx, req)
+	return a.fetchSwapFields(ctx, req)
 }
 
 const (

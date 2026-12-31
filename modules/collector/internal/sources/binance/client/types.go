@@ -2,12 +2,17 @@ package binance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// ErrMalformedResponse 表示币安接口返回了字段缺失或数值非法的响应行。
+var ErrMalformedResponse = errors.New("币安响应格式异常")
 
 // KlineRequest 是向币安请求 K 线的参数。
 type KlineRequest struct {
@@ -179,6 +184,99 @@ func (c *CandleStick) ToKline() (*Kline, error) {
 		Volume:      volume,
 		QuoteVolume: quoteVolume,
 		TradeCount:  c.TradeCount,
+	}, nil
+}
+
+// IndexKline 是币安溢价指数或标记价格单根 K 线（无成交量与成交额）。
+type IndexKline struct {
+	OpenTime  time.Time
+	CloseTime time.Time
+	Open      float64
+	High      float64
+	Low       float64
+	Close     float64
+}
+
+// IndexCandleStick 是币安 /fapi/v1/premiumIndexKlines 与 /fapi/v1/markPriceKlines 返回的数组行：
+// [openTime, open, high, low, close, "0", closeTime, "0", 0, "0", "0", "0"]。
+type IndexCandleStick struct {
+	OpenTime  int64
+	Open      string
+	High      string
+	Low       string
+	Close     string
+	CloseTime int64
+}
+
+// UnmarshalJSON 解析溢价指数/标记价格 K 线数组（至少包含到 closeTime 共 7 列）。
+func (c *IndexCandleStick) UnmarshalJSON(data []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("%w: 解析指数 K 线数组失败: %v", ErrMalformedResponse, err)
+	}
+	if len(raw) < 7 {
+		return fmt.Errorf("%w: 指数 K 线字段不足，期望至少 7 个，实际 %d 个", ErrMalformedResponse, len(raw))
+	}
+	if err := json.Unmarshal(raw[0], &c.OpenTime); err != nil {
+		return fmt.Errorf("%w: 解析 openTime 失败: %v", ErrMalformedResponse, err)
+	}
+	if err := json.Unmarshal(raw[1], &c.Open); err != nil {
+		return fmt.Errorf("%w: 解析 open 失败: %v", ErrMalformedResponse, err)
+	}
+	if err := json.Unmarshal(raw[2], &c.High); err != nil {
+		return fmt.Errorf("%w: 解析 high 失败: %v", ErrMalformedResponse, err)
+	}
+	if err := json.Unmarshal(raw[3], &c.Low); err != nil {
+		return fmt.Errorf("%w: 解析 low 失败: %v", ErrMalformedResponse, err)
+	}
+	if err := json.Unmarshal(raw[4], &c.Close); err != nil {
+		return fmt.Errorf("%w: 解析 close 失败: %v", ErrMalformedResponse, err)
+	}
+	if err := json.Unmarshal(raw[6], &c.CloseTime); err != nil {
+		return fmt.Errorf("%w: 解析 closeTime 失败: %v", ErrMalformedResponse, err)
+	}
+	return nil
+}
+
+// ToIndexKline 将原始数组行解析为强类型 IndexKline；requirePositiveClose 为真时要求收盘值严格为正（标记价格），
+// 为假时允许负值与 0（溢价指数）。
+func (c *IndexCandleStick) ToIndexKline(requirePositiveClose bool) (*IndexKline, error) {
+	if c.OpenTime <= 0 || c.CloseTime < c.OpenTime {
+		return nil, fmt.Errorf("%w: 指数 K 线时间戳无效（openTime=%d closeTime=%d）", ErrMalformedResponse, c.OpenTime, c.CloseTime)
+	}
+	parseFinite := func(label, raw string) (float64, error) {
+		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, fmt.Errorf("%w: 指数 K 线 %s 不是有限数值：%q", ErrMalformedResponse, label, raw)
+		}
+		return v, nil
+	}
+	open, err := parseFinite("open", c.Open)
+	if err != nil {
+		return nil, err
+	}
+	high, err := parseFinite("high", c.High)
+	if err != nil {
+		return nil, err
+	}
+	low, err := parseFinite("low", c.Low)
+	if err != nil {
+		return nil, err
+	}
+	closeVal, err := parseFinite("close", c.Close)
+	if err != nil {
+		return nil, err
+	}
+	if requirePositiveClose && !(closeVal > 0) {
+		return nil, fmt.Errorf("%w: 标记价格 close 必须为正：%g", ErrMalformedResponse, closeVal)
+	}
+	return &IndexKline{
+		OpenTime:  time.UnixMilli(c.OpenTime).UTC(),
+		CloseTime: time.UnixMilli(c.CloseTime).UTC(),
+		Open:      open,
+		High:      high,
+		Low:       low,
+		Close:     closeVal,
 	}, nil
 }
 

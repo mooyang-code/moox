@@ -5,14 +5,22 @@ api:
     - "https://openapi.okx.com"
   swap_base_urls:
     - "https://openapi.okx.com"
-  # 进程级限速（每秒请求数，现货、永续适配器与本地执行端的并发槽共用）。官方公共接口按出口 IP 计：
-  # candles 每 2 秒 40 次、history-candles 每 2 秒 20 次，超了回 50011。history-candles 取 2：
-  # 补采函数最多 4 个分块同时跑、各实例按经验共用出口 IP，4 × 2 = 8 次每秒在官方每 IP 10 次之内。
-  # 调大 collector-stream 的 local_executor.concurrency（默认 4）前先算：并发 × 每个 1000 根的分块的页数（4 页，跨上市时间
-  # 或 1440 根边界时 5～6 页）÷ history-candles 速率要在 15 秒（单次取数的超时）之内，否则各分块都在后几页等不到令牌、一起按限速失败。
+  # 进程级限速（每秒请求数，现货、永续适配器与本地执行端的并发槽共用）。官方公共接口按出口 IP 分端点计：
+  #   - candles：每 2 秒 40 次（20/s），单进程取 15/s；
+  #   - history-candles：每 2 秒 20 次（10/s），补采最多 4 分块并发 × 2 = 8/s < 10/s；
+  #   - mark-price-candles / index-candles：各每 2 秒 20 次（10/s），单进程取 8/s（突发 1，2 秒最多 17 次 < 20）；
+  #   - history-mark-price-candles：每 2 秒 20 次（10/s），4 分块并发 × 2 = 8/s < 10/s；
+  #   - history-index-candles：每 2 秒 10 次（5/s），4 分块并发 × 1 = 4/s < 5/s。
+  # 注意：调大 collector-stream 的 local_executor.concurrency（默认 4）前先核算：
+  #   - K 线每 1000 根分块需 4 页（单页 300 根，跨上市/1440 根边界 5～6 页）÷ history-candles 速率要在 15 秒内；
+  #   - 标记/指数 K 线单页上限仅 100 根，1000 根分块需 10 页以上（补采受单块批次预算控制，不套用 K 线 15 秒单次上限）。
   endpoint_rps:
     candles: 15
     history-candles: 2
+    mark-price-candles: 8
+    history-mark-price-candles: 2
+    index-candles: 8
+    history-index-candles: 1
 
 # WS 推送（collector-stream）：K 线频道只在 business 地址。每连接 100 个流（500 个以上会积压）；每条订阅报文固定 1 个流，不在这里配。
 stream:

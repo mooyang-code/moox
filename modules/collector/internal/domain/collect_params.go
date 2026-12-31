@@ -178,6 +178,10 @@ const (
 	FieldFundingRate = "funding_rate"
 	// FieldFundingCount 是可选输出字段“资金费结算次数”：统计本根 K 线 [开始, 收盘) 内有效资金费结算条数，只在显式选中时采集与写入。
 	FieldFundingCount = "funding_count"
+	// FieldPremiumIndex 是可选输出字段“永续溢价指数”：无量纲比率（可正可负），反映永续相对现货指数的溢价水平，fill=prev。
+	FieldPremiumIndex = "premium_index"
+	// FieldMarkBasis 是可选输出字段“标记基差”：(close - mark_close) / mark_close，无量纲比率（可正可负），fill=prev。
+	FieldMarkBasis = "mark_basis"
 )
 
 // HasOutputField 判断输出字段里是否显式选了 field。
@@ -193,6 +197,18 @@ func HasOutputField(fields []string, field string) bool {
 // HasFundingField 判断输出字段里是否显式选了任一资金费附加字段（funding_rate 或 funding_count）。
 func HasFundingField(fields []string) bool {
 	return HasOutputField(fields, FieldFundingRate) || HasOutputField(fields, FieldFundingCount)
+}
+
+// StreamUnsupportedExtraFields 返回输出字段中不支持推送采集（stream）的附加字段列表（按固定顺序）。
+// collector-stream 的 WS 推送模式只处理 OHLCV 与资金费缓存，不调用通用 REST FieldSource。
+func StreamUnsupportedExtraFields(fields []string) []string {
+	var unsupported []string
+	for _, field := range []string{FieldPremiumIndex, FieldMarkBasis} {
+		if HasOutputField(fields, field) {
+			unsupported = append(unsupported, field)
+		}
+	}
+	return unsupported
 }
 
 func normalizeOutputFields(fields []string) []string {

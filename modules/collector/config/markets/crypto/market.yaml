@@ -31,9 +31,12 @@ scf_plan:
   # 键是行情市场键 <数据源>-<品种>（也可以只写品种，同品种各家共用），查找顺序 市场键 → 品种 → 空间 → 全局。
   # 币安 REST 要到收盘后才返回定稿值（合约约 8 秒、现货约 3 秒），所以币安按品种推迟取数；
   # 合约 8 秒起取数，再加整点可能的停顿，SCF 模式下币安合约数据集的截止放宽到 20 秒。
-  # OKX REST 收盘后 2.6 秒内返回定稿值（2026-12-05 经代理实测，含往返时间；现货、永续相近），两个品种都 3 秒起取数，截止用空间默认的 15 秒。
+  # OKX REST 普通 K 线收盘后 2.6 秒内返回定稿值（2026-12-05 实测）；永续标记价格与指数价格 K 线（mark-price-candles /
+  # index-candles）实测最晚约收盘后 5 秒翻为 confirm=1，且单端点限速 20 次/2 秒（进程默认 8 次/秒）。
+  # 因此 okx-spot 保持 3 秒起取、15 秒截止；okx-swap 推迟至 5.5 秒起取、截止放宽到 25 秒（扣写入预留 4.75s 与附加字段预留 2s
+  # 后剩约 12.75s，默认每云函数 50 个标的需 6.25s 留足余量；全量 ~200+ 标的的 local 任务需按标的数调大任务级 allowed_lateness_seconds）。
   markets:
     binance-spot: {fetch: {not_before_ms: 3000}}
     binance-swap: {fetch: {not_before_ms: 8000}, lateness_s: 20}
     okx-spot: {fetch: {not_before_ms: 3000}}
-    okx-swap: {fetch: {not_before_ms: 3000}}
+    okx-swap: {fetch: {not_before_ms: 5500}, lateness_s: 25}

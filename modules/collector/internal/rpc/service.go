@@ -594,6 +594,9 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 		if err := checkFundingIngest(task.Ingest, requestedParams.OutputFields); err != nil {
 			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 		}
+		if err := checkStreamExtraFields(task.Ingest, requestedParams.OutputFields); err != nil {
+			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		}
 	}
 	task, err = canonicalizeCollectionTask(task)
 	if err != nil {
@@ -1054,6 +1057,22 @@ func checkFundingIngest(ingest string, outputFields []string) error {
 	return nil
 }
 
+// checkStreamExtraFields 拒绝选了推送不支持的附加字段（如 premium_index、mark_basis）的直采任务使用 stream 采集方式：
+// collector-stream 的 WS 推送只处理 OHLCV 与资金费缓存，不调用通用 REST FieldSource。
+func checkStreamExtraFields(ingest string, outputFields []string) error {
+	if ingest != domain.IngestStreaming {
+		return nil
+	}
+	unsupported := domain.StreamUnsupportedExtraFields(outputFields)
+	if len(unsupported) == 0 {
+		return nil
+	}
+	if domain.HasFundingField(outputFields) {
+		return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持推送采集（stream），且同时包含资金费字段不支持 scf，请改用本地拉取（local）", strings.Join(unsupported, "、"))
+	}
+	return fmt.Errorf("包含输出字段 %s 的 K 线直采任务不支持推送采集（stream），请改用本地拉取（local）或定时云函数（scf）", strings.Join(unsupported, "、"))
+}
+
 func validateCollectionTask(task domain.CollectionTask) error {
 	if strings.TrimSpace(task.TaskID) == "" {
 		return fmt.Errorf("缺少 task_id")
@@ -1088,6 +1107,9 @@ func validateCollectionTask(task domain.CollectionTask) error {
 			return err
 		}
 		if err := checkFundingIngest(task.Ingest, params.OutputFields); err != nil {
+			return err
+		}
+		if err := checkStreamExtraFields(task.Ingest, params.OutputFields); err != nil {
 			return err
 		}
 	case "kline_resample":
