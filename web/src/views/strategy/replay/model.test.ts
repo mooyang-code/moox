@@ -123,7 +123,8 @@ describe("replay model helpers", () => {
       targets: [],
       positions_json:
         '{"cash":0.5,"positions":{"B":{"quantity":2,"last_price":0.25,"value":0.5,"frozen":true,"missing_bars":2},"A":{"quantity":1,"last_price":1,"value":1}}}',
-      summary_json: '{"decision":{"notes":["说明"]},"ledger":{"traded":0.3,"fee":0.001,"unfilled":["C"],"liquidated":["D"]}}',
+      summary_json:
+        '{"decision":{"notes":["说明"]},"ledger":{"traded":0.3,"fee":0.001,"slippage":0.000015,"funding":-0.00002,"unfilled":["C"],"liquidated":["D"]}}',
       bar_return: 0,
       equity: 2,
       turnover: 0,
@@ -141,6 +142,8 @@ describe("replay model helpers", () => {
     expect(detail).toMatchObject({
       traded: 0.3,
       fee: 0.001,
+      slippage: 0.000015,
+      funding: -0.00002,
       unfilled: ["C"],
       liquidated: ["D"],
       notes: ["说明"],
@@ -379,9 +382,16 @@ describe("策略池回放", () => {
         annualized_return: 0.8,
         max_drawdown: 0.1,
         annualized_volatility: 0.25,
+        daily_annualized_volatility: 0.21,
         sharpe_ratio: 1.85,
+        daily_sharpe_ratio: 1.72,
         sortino_ratio: 2.4,
         calmar_ratio: 8,
+        fitness: 1.35,
+        total_traded: 12.5,
+        total_slippage: 0.0025,
+        gross_margin_bps: 18.4,
+        net_margin_bps: 12.1,
         max_drawdown_peak_at: "2026-09-01T01:00:00Z",
         max_drawdown_trough_at: "2026-09-01T04:00:00Z",
         max_drawdown_recovered_at: "2026-09-01T08:00:00Z",
@@ -396,7 +406,39 @@ describe("策略池回放", () => {
       })
     )!;
     expect(m.sharpe_ratio).toBe(1.85);
+    expect(m.daily_sharpe_ratio).toBe(1.72);
+    expect(m.daily_annualized_volatility).toBe(0.21);
+    expect(m.fitness).toBe(1.35);
+    expect(m.total_traded).toBe(12.5);
+    expect(m.total_slippage).toBe(0.0025);
+    expect(m.gross_margin_bps).toBe(18.4);
+    expect(m.net_margin_bps).toBe(12.1);
     expect(m.sortino_ratio).toBe(2.4);
+
+    // 旧版回放缺少 total_traded 与 total_slippage：两者均解析为 null，避免误显示为 0.00%。
+    const legacy = parseMetrics(JSON.stringify({ bars: 10, total_return: 0.05, total_fee: 0.001 }))!;
+    expect(legacy.total_traded).toBeNull();
+    expect(legacy.total_slippage).toBeNull();
+    expect(legacy.gross_margin_bps).toBeNull();
+    expect(legacy.daily_sharpe_ratio).toBeNull();
+    expect(legacy.fitness).toBeNull();
+
+    // 新版回放含 total_traded 但滑点为 0（后端 omitempty 省略 total_slippage）：total_slippage 归 0；且零值与负值 Margin/Fitness 正确保留。
+    const newZeroSlip = parseMetrics(
+      JSON.stringify({
+        bars: 10,
+        total_traded: 5.5,
+        gross_margin_bps: 0,
+        net_margin_bps: -3.25,
+        daily_sharpe_ratio: -0.8,
+        fitness: -0.42
+      })
+    )!;
+    expect(newZeroSlip.total_traded).toBe(5.5);
+    expect(newZeroSlip.total_slippage).toBe(0);
+    expect(newZeroSlip.gross_margin_bps).toBe(0);
+    expect(newZeroSlip.net_margin_bps).toBe(-3.25);
+    expect(newZeroSlip.fitness).toBe(-0.42);
     expect(m.calmar_ratio).toBe(8);
     expect(m.annualized_volatility).toBe(0.25);
     expect(m.bar_win_rate).toBe(0.6111);
@@ -492,9 +534,9 @@ describe("策略池回放", () => {
           summary_json: "{}",
           params_json: "{}",
           bar_return: -0.05,
-          equity: 0.95,
-          turnover: 0.12,
-          fee: 0.001,
+          equity: 0.95001234,
+          turnover: 0.12000123,
+          fee: 0.00000045,
           spot_value: 0.2,
           swap_value: -0.1,
           swap_gross_value: 1.5,
@@ -510,7 +552,10 @@ describe("策略池回放", () => {
     expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv).toContain("永续净名义价值,永续总名义价值,总敞口率(%),净敞口率(%)");
     expect(csv).toContain("'=SUM(A1)");
-    expect(csv).toContain("1.5000");
+    expect(csv).toContain("0.95001234");
+    expect(csv).toContain("12.000123");
+    expect(csv).toContain("0.00000045");
+    expect(csv).toContain("1.50000000");
 
     // 现货/股票模式导出 14 列（不含永续列）并正确转义逗号、双引号与换行
     const spotCsv = buildReplaySeriesCsv(

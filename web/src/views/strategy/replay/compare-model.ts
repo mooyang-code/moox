@@ -92,10 +92,12 @@ export interface CompareRow {
   values: string[];
 }
 
+const normalizeZero = (value: number, digits: number) => (Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value);
+
 const pct = (value: number | null | undefined) =>
-  value === null || value === undefined || !Number.isFinite(value) ? "—" : `${(value * 100).toFixed(2)}%`;
+  value === null || value === undefined || !Number.isFinite(value) ? "—" : `${normalizeZero(value * 100, 2).toFixed(2)}%`;
 const num = (value: number | null | undefined) =>
-  value === null || value === undefined || !Number.isFinite(value) ? "—" : value.toFixed(2);
+  value === null || value === undefined || !Number.isFinite(value) ? "—" : normalizeZero(value, 2).toFixed(2);
 
 /** 指标并排：每行一个指标，每列一个回放；还没有指标的写“—”。 */
 export function compareRows(replays: Replay[], zone: string): CompareRow[] {
@@ -112,7 +114,15 @@ export function compareRows(replays: Replay[], zone: string): CompareRow[] {
     row("年化收益", item => pct(item.annualized_return)),
     row("最大回撤", item => pct(item.max_drawdown)),
     row("年化波动", item => pct(item.annualized_volatility)),
+    row("日频波动", item => pct(item.daily_annualized_volatility)),
     row("夏普", item => num(item.sharpe_ratio)),
+    row("日频夏普", item => num(item.daily_sharpe_ratio)),
+    row("毛 / 净 Margin (bps)", item =>
+      item.gross_margin_bps !== null || item.net_margin_bps !== null
+        ? `${num(item.gross_margin_bps)} / ${num(item.net_margin_bps)}`
+        : "—"
+    ),
+    row("参考 Fitness", item => num(item.fitness)),
     row("卡玛", item => num(item.calmar_ratio)),
     row("胜率", item => pct(item.bar_win_rate)),
     row("平均换手", item => pct(item.average_turnover)),

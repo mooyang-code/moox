@@ -2,8 +2,8 @@
   "bars": [
     {
       "bar_end": 1788231600,
-      "equity": 99.9001,
-      "fee": 0.0999,
+      "equity": 99.9000999,
+      "fee": 0.0999001,
       "frozen": 0,
       "holdings": 1,
       "liquidated": 0,
@@ -16,13 +16,13 @@
             "last_price": 54,
             "market": "spot",
             "quantity": 1.85000185,
-            "value": 99.9001
+            "value": 99.9000999
           }
         }
       },
-      "return": -0.001,
+      "return": -0.000999,
       "skip_reason": "",
-      "spot_value": 99.9001,
+      "spot_value": 99.9000999,
       "status": "ok",
       "summary": {
         "decision": {
@@ -47,14 +47,14 @@
           "universe": 3
         },
         "ledger": {
-          "equity_after": 99.9001,
+          "equity_after": 99.9000999,
           "equity_before": 100,
-          "fee": 0.0999,
-          "spot_value": 99.9001,
+          "fee": 0.0999001,
+          "spot_value": 99.9000999,
           "swap_gross_value": 0,
           "swap_value": 0,
-          "traded": 99.9001,
-          "turnover": 0.4995
+          "traded": 99.9000999,
+          "turnover": 0.4995005
         },
         "skip_reason": ""
       },
@@ -67,12 +67,12 @@
           "target_weight": "1"
         }
       ],
-      "turnover": 0.4995,
+      "turnover": 0.4995005,
       "unfilled": 0
     },
     {
       "bar_end": 1788235200,
-      "equity": 99.9001,
+      "equity": 99.9000999,
       "fee": 0,
       "frozen": 1,
       "holdings": 1,
@@ -94,13 +94,13 @@
             "market": "spot",
             "missing_bars": 1,
             "quantity": 1.85000185,
-            "value": 99.9001
+            "value": 99.9000999
           }
         }
       },
       "return": 0,
       "skip_reason": "no_data",
-      "spot_value": 99.9001,
+      "spot_value": 99.9000999,
       "status": "skipped",
       "summary": {
         "decision": {
@@ -123,10 +123,10 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 99.9001,
-          "equity_before": 99.9001,
+          "equity_after": 99.9000999,
+          "equity_before": 99.9000999,
           "fee": 0,
-          "spot_value": 99.9001,
+          "spot_value": 99.9000999,
           "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
@@ -142,7 +142,7 @@
     },
     {
       "bar_end": 1788238800,
-      "equity": 107.3001,
+      "equity": 107.3001073,
       "fee": 0,
       "frozen": 0,
       "holdings": 1,
@@ -162,13 +162,13 @@
             "last_price": 58,
             "market": "spot",
             "quantity": 1.85000185,
-            "value": 107.3001
+            "value": 107.3001073
           }
         }
       },
-      "return": 0.0741,
+      "return": 0.07407407,
       "skip_reason": "",
-      "spot_value": 107.3001,
+      "spot_value": 107.3001073,
       "status": "ok",
       "summary": {
         "decision": {
@@ -193,10 +193,10 @@
           "universe": 3
         },
         "ledger": {
-          "equity_after": 107.3001,
-          "equity_before": 107.3001,
+          "equity_after": 107.3001073,
+          "equity_before": 107.3001073,
           "fee": 0,
-          "spot_value": 107.3001,
+          "spot_value": 107.3001073,
           "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
@@ -218,7 +218,7 @@
     },
     {
       "bar_end": 1788242400,
-      "equity": 107.3001,
+      "equity": 107.3001073,
       "fee": 0,
       "frozen": 1,
       "holdings": 1,
@@ -240,13 +240,13 @@
             "market": "spot",
             "missing_bars": 1,
             "quantity": 1.85000185,
-            "value": 107.3001
+            "value": 107.3001073
           }
         }
       },
       "return": 0,
       "skip_reason": "no_data",
-      "spot_value": 107.3001,
+      "spot_value": 107.3001073,
       "status": "skipped",
       "summary": {
         "decision": {
@@ -269,10 +269,10 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 107.3001,
-          "equity_before": 107.3001,
+          "equity_after": 107.3001073,
+          "equity_before": 107.3001073,
           "fee": 0,
-          "spot_value": 107.3001,
+          "spot_value": 107.3001073,
           "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
@@ -288,8 +288,8 @@
     },
     {
       "bar_end": 1788246000,
-      "equity": 96.0079,
-      "fee": 0.1922,
+      "equity": 96.00788822,
+      "fee": 0.19220798,
       "frozen": 0,
       "holdings": 1,
       "liquidated": 0,
@@ -308,13 +308,13 @@
             "last_price": 106,
             "market": "spot",
             "quantity": 0.90573479,
-            "value": 96.0079
+            "value": 96.00788822
           }
         }
       },
-      "return": -0.1052,
+      "return": -0.10523959,
       "skip_reason": "",
-      "spot_value": 96.0079,
+      "spot_value": 96.00788822,
       "status": "ok",
       "summary": {
         "decision": {
@@ -342,14 +342,14 @@
           "universe": 3
         },
         "ledger": {
-          "equity_after": 96.0079,
-          "equity_before": 96.2001,
-          "fee": 0.1922,
-          "spot_value": 96.0079,
+          "equity_after": 96.00788822,
+          "equity_before": 96.2000962,
+          "fee": 0.19220798,
+          "spot_value": 96.00788822,
           "swap_gross_value": 0,
           "swap_value": 0,
-          "traded": 192.208,
-          "turnover": 0.999
+          "traded": 192.20798442,
+          "turnover": 0.999001
         },
         "skip_reason": ""
       },
@@ -362,12 +362,12 @@
           "target_weight": "1"
         }
       ],
-      "turnover": 0.999,
+      "turnover": 0.999001,
       "unfilled": 0
     },
     {
       "bar_end": 1788249600,
-      "equity": 96.9136,
+      "equity": 96.91362301,
       "fee": 0,
       "frozen": 0,
       "holdings": 1,
@@ -387,13 +387,13 @@
             "last_price": 107,
             "market": "spot",
             "quantity": 0.90573479,
-            "value": 96.9136
+            "value": 96.91362301
           }
         }
       },
-      "return": 0.0094,
+      "return": 0.00943396,
       "skip_reason": "",
-      "spot_value": 96.9136,
+      "spot_value": 96.91362301,
       "status": "ok",
       "summary": {
         "decision": {
@@ -418,10 +418,10 @@
           "universe": 3
         },
         "ledger": {
-          "equity_after": 96.9136,
-          "equity_before": 96.9136,
+          "equity_after": 96.91362301,
+          "equity_before": 96.91362301,
           "fee": 0,
-          "spot_value": 96.9136,
+          "spot_value": 96.91362301,
           "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,

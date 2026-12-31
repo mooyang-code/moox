@@ -85,7 +85,7 @@ func goldenDump(t *testing.T, scenario goldenScenario) map[string]any {
 	return map[string]any{"metrics": metrics, "bars": bars}
 }
 
-// goldenNormalize 抹平加市场维度与扩展绩效指标后新增的字段、说明与键后缀，使新旧输出可以直接比较。
+// goldenNormalize 抹平加市场维度、扩展绩效指标与 8 位输出精度升级后新增的字段、说明、键后缀与小数位差，使新旧输出可以直接比较。
 func goldenNormalize(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
@@ -93,7 +93,9 @@ func goldenNormalize(value any) any {
 		for key, item := range typed {
 			switch key {
 			case "market", "instrument_id", "spot_value", "swap_value", "swap_gross_value",
-				"annualized_volatility", "sharpe_ratio", "sortino_ratio", "calmar_ratio",
+				"annualized_volatility", "daily_annualized_volatility", "sharpe_ratio", "daily_sharpe_ratio",
+				"sortino_ratio", "calmar_ratio", "fitness",
+				"total_traded", "total_slippage", "gross_margin_bps", "net_margin_bps",
 				"max_drawdown_peak_at", "max_drawdown_trough_at", "max_drawdown_recovered_at",
 				"max_drawdown_bars", "max_drawdown_recovery_bars",
 				"positive_bars", "negative_bars", "flat_bars", "bar_win_rate", "bar_payoff_ratio",
@@ -103,12 +105,20 @@ func goldenNormalize(value any) any {
 				if list, ok := item.([]any); ok {
 					filtered := make([]any, 0, len(list))
 					for _, note := range list {
-						if text, ok := note.(string); ok && (text == riskMetricsLimitation || text == exactRebalanceLimitation) {
+						if text, ok := note.(string); ok && (text == riskMetricsLimitation || text == qualityMetricsLimitation || text == exactRebalanceLimitation) {
 							continue
 						}
 						filtered = append(filtered, goldenNormalize(note))
 					}
 					out[key] = filtered
+					continue
+				}
+			case "equity", "return", "turnover", "fee",
+				"cash", "value",
+				"equity_before", "equity_after", "traded", "slippage", "buy_scale",
+				"initial_equity", "final_equity", "total_return", "average_turnover", "total_fee", "total_funding":
+				if num, ok := item.(float64); ok {
+					out[strings.TrimSuffix(key, "|spot")] = round4(num)
 					continue
 				}
 			}

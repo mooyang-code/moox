@@ -18,9 +18,13 @@ export interface ReplayMetrics {
   annualized_return: number | null;
   max_drawdown: number;
   annualized_volatility: number | null;
+  daily_annualized_volatility: number | null;
   sharpe_ratio: number | null;
+  daily_sharpe_ratio: number | null;
   sortino_ratio: number | null;
   calmar_ratio: number | null;
+  /** 按平均总敞口换算至 BRAIN 等价口径的参考 Fitness（仅作参考，不作硬准入）。 */
+  fitness: number | null;
   max_drawdown_peak_at: string;
   max_drawdown_trough_at: string;
   max_drawdown_recovered_at: string;
@@ -33,9 +37,17 @@ export interface ReplayMetrics {
   bar_payoff_ratio: number | null;
   average_turnover: number;
   average_holdings: number;
+  /** 累计总成交额（买卖名义金额绝对值之和）；旧版回放未记录时为 null。 */
+  total_traded: number | null;
   total_fee: number;
+  /** 累计滑点成本；新版回放未计滑点时为 0，旧版回放未记录时为 null。 */
+  total_slippage: number | null;
   /** 资金费净收入（收入为正）；没计资金费时为 0。 */
   total_funding: number;
+  /** 单位总成交额的毛盈亏（bps）；零成交时为 null。 */
+  gross_margin_bps: number | null;
+  /** 单位总成交额的净盈亏（bps）；零成交时为 null。 */
+  net_margin_bps: number | null;
   unfilled_bars: number;
   liquidations: number;
   factors: Record<string, string>;
@@ -91,6 +103,14 @@ export function parseMetrics(raw?: string): ReplayMetrics | null {
   try {
     const value = JSON.parse(raw);
     if (!value || typeof value !== "object" || !Number(value.bars)) return null;
+    // 新版后端始终输出 total_traded（无 omitempty），据此区分“新回放滑点为 0 被省略”与“旧版回放未记录”。
+    const totalTraded = optionalFiniteNumber(value.total_traded);
+    const totalSlippage =
+      value.total_slippage !== undefined && value.total_slippage !== null
+        ? optionalFiniteNumber(value.total_slippage)
+        : totalTraded !== null
+          ? 0
+          : null;
     return {
       bars: Number(value.bars ?? 0),
       ok_bars: Number(value.ok_bars ?? 0),
@@ -102,9 +122,12 @@ export function parseMetrics(raw?: string): ReplayMetrics | null {
       annualized_return: optionalFiniteNumber(value.annualized_return),
       max_drawdown: Number(value.max_drawdown ?? 0),
       annualized_volatility: optionalFiniteNumber(value.annualized_volatility),
+      daily_annualized_volatility: optionalFiniteNumber(value.daily_annualized_volatility),
       sharpe_ratio: optionalFiniteNumber(value.sharpe_ratio),
+      daily_sharpe_ratio: optionalFiniteNumber(value.daily_sharpe_ratio),
       sortino_ratio: optionalFiniteNumber(value.sortino_ratio),
       calmar_ratio: optionalFiniteNumber(value.calmar_ratio),
+      fitness: optionalFiniteNumber(value.fitness),
       max_drawdown_peak_at: typeof value.max_drawdown_peak_at === "string" ? value.max_drawdown_peak_at : "",
       max_drawdown_trough_at: typeof value.max_drawdown_trough_at === "string" ? value.max_drawdown_trough_at : "",
       max_drawdown_recovered_at: typeof value.max_drawdown_recovered_at === "string" ? value.max_drawdown_recovered_at : "",
@@ -117,8 +140,12 @@ export function parseMetrics(raw?: string): ReplayMetrics | null {
       bar_payoff_ratio: optionalFiniteNumber(value.bar_payoff_ratio),
       average_turnover: Number(value.average_turnover ?? 0),
       average_holdings: Number(value.average_holdings ?? 0),
+      total_traded: totalTraded,
       total_fee: Number(value.total_fee ?? 0),
+      total_slippage: totalSlippage,
       total_funding: Number(value.total_funding ?? 0),
+      gross_margin_bps: optionalFiniteNumber(value.gross_margin_bps),
+      net_margin_bps: optionalFiniteNumber(value.net_margin_bps),
       unfilled_bars: Number(value.unfilled_bars ?? 0),
       liquidations: Number(value.liquidations ?? 0),
       factors: value.factors ?? {},
@@ -445,17 +472,17 @@ export function buildReplaySeriesCsv(
       csvCell(timeText),
       csvCell(bar.status, true),
       csvCell(bar.skip_reason, true),
-      csvCell(eq.toFixed(4)),
-      csvCell((finiteOrZero(bar.bar_return) * 100).toFixed(4)),
+      csvCell(eq.toFixed(8)),
+      csvCell((finiteOrZero(bar.bar_return) * 100).toFixed(6)),
       csvCell(ddPct.toFixed(4)),
-      csvCell((finiteOrZero(bar.turnover) * 100).toFixed(4)),
-      csvCell(finiteOrZero(bar.fee).toFixed(6)),
-      csvCell(spot.toFixed(4))
+      csvCell((finiteOrZero(bar.turnover) * 100).toFixed(6)),
+      csvCell(finiteOrZero(bar.fee).toFixed(8)),
+      csvCell(spot.toFixed(8))
     ];
     const exposureCols = options.usesSwap
       ? [
-          csvCell(swapNet.toFixed(4)),
-          csvCell(swapGross.toFixed(4)),
+          csvCell(swapNet.toFixed(8)),
+          csvCell(swapGross.toFixed(8)),
           csvCell((eq > 0 ? ((spot + swapGross) / eq) * 100 : 0).toFixed(2)),
           csvCell((eq > 0 ? ((spot + swapNet) / eq) * 100 : 0).toFixed(2))
         ]
@@ -576,6 +603,10 @@ export interface ReplayBarDetail {
   maxWeightScale: number;
   traded: number;
   fee: number;
+  /** 本期滑点成本（未计滑点时为 0）。 */
+  slippage: number;
+  /** 本期账本资金费（支出为正、收入为负，与 ledger.Outcome.Funding 同号）。 */
+  funding: number;
   unfilled: string[];
   liquidated: string[];
   /** 现金不足时买入实际执行的比例（0~1）；没有缩减时为 null。 */
@@ -632,6 +663,8 @@ export function parseBarDetail(bar: ReplayBar): ReplayBarDetail {
     maxWeightScale,
     traded: Number(ledger.traded ?? 0),
     fee: Number(ledger.fee ?? 0),
+    slippage: Number(ledger.slippage ?? 0),
+    funding: Number(ledger.funding ?? 0),
     unfilled: list(ledger.unfilled).map(positionLabel),
     liquidated: list(ledger.liquidated).map(positionLabel),
     buyScale: ledger.buy_scale === undefined || ledger.buy_scale === null ? null : Number(ledger.buy_scale),

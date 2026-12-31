@@ -164,6 +164,22 @@
                 }}</strong>
               </div>
               <div class="metric">
+                <span>日频夏普</span>
+                <strong
+                  :title="
+                    metrics.daily_sharpe_ratio === null
+                      ? metrics.total_traded === null
+                        ? '旧版本回放未计算'
+                        : '按每日末权益重采样年化（加密 365 天 / 股票 244 天）；周期大于 1 天、区间不足一周、不足 2 日、零波动或爆仓时省略'
+                      : '按每日末权益重采样年化（加密 365 天 / 股票 244 天），与实盘日频口径可比'
+                  "
+                  >{{ ratio(metrics.daily_sharpe_ratio) }}</strong
+                >
+                <small v-if="metrics.daily_annualized_volatility !== null" class="metric-sub"
+                  >日频波动 {{ pct(metrics.daily_annualized_volatility) }}</small
+                >
+              </div>
+              <div class="metric">
                 <span>索提诺比率</span>
                 <strong :title="metrics.sortino_ratio === null ? '区间不足一周、零亏损或爆仓时省略' : undefined">{{
                   ratio(metrics.sortino_ratio)
@@ -174,6 +190,18 @@
                 <strong :title="metrics.calmar_ratio === null ? '无年化收益或零回撤时省略' : undefined">{{
                   ratio(metrics.calmar_ratio)
                 }}</strong>
+              </div>
+              <div class="metric">
+                <span>参考 Fitness</span>
+                <strong
+                  :title="
+                    metrics.fitness === null && metrics.total_traded === null
+                      ? '旧版本回放未计算'
+                      : '按线性年化日收益与平均总敞口换算至 BRAIN 口径：日频夏普 × √(|2·线性年化日收益/G| / max(12.5%, 2·日单边换手/G))；仅作参考、不作硬准入，平均总敞口不足 1% 或缺少日频夏普时省略'
+                  "
+                  >{{ ratio(metrics.fitness) }}</strong
+                >
+                <small class="metric-sub">参考指标，不作硬准入</small>
               </div>
               <div class="metric">
                 <span>周期胜率 / 盈亏比</span>
@@ -193,6 +221,29 @@
               <div class="metric">
                 <span>总手续费</span>
                 <strong>{{ pct(metrics.total_fee / (metrics.initial_equity || 1)) }}</strong>
+              </div>
+              <div v-if="(metrics.total_slippage ?? 0) > 0 || (selected.slippage_bps ?? 0) > 0" class="metric">
+                <span>总滑点</span>
+                <strong :title="metrics.total_slippage === null ? '旧版回放未记录累计滑点' : undefined">{{
+                  metrics.total_slippage === null ? "-" : pct(metrics.total_slippage / (metrics.initial_equity || 1))
+                }}</strong>
+              </div>
+              <div class="metric">
+                <span>毛 / 净 Margin (bps)</span>
+                <strong
+                  :title="
+                    metrics.total_traded === null
+                      ? '旧版本回放未计算'
+                      : '单位总成交额盈亏（基点）：净 Margin = 毛 Margin − 手续费 bps − 滑点 bps + 资金费净收入/总成交额 × 10000；实用参考为毛 Margin ≥ 2 × 单边总成本'
+                  "
+                  >{{ bps(metrics.gross_margin_bps) }} / {{ bps(metrics.net_margin_bps) }}</strong
+                >
+                <small
+                  v-if="metrics.total_traded !== null && metrics.total_traded > 0"
+                  class="metric-sub"
+                  :title="`买卖名义金额绝对值之和 / 初始权益（原始累计成交额 ${formatPrecision(metrics.total_traded, 4, 8)}）`"
+                  >总成交 {{ formatTradedMultiple(metrics.total_traded / (metrics.initial_equity || 1)) }} 倍初始权益</small
+                >
               </div>
               <div v-if="replayFunding(selected)" class="metric">
                 <span>资金费净收入</span>
@@ -303,7 +354,12 @@
                       >现货市值 {{ record.spot_value.toFixed(4) }} · 永续净名义价值 {{ record.swap_value.toFixed(4) }} ·
                       永续总名义价值 {{ (record.swap_gross_value ?? 0).toFixed(4) }} ·
                     </template>
-                    成交额 {{ barDetail(record).traded.toFixed(4) }} · 手续费 {{ barDetail(record).fee.toFixed(6) }}
+                    成交额 {{ formatPrecision(barDetail(record).traded, 4, 8) }} · 手续费 {{ barDetail(record).fee.toFixed(8)
+                    }}<template v-if="barDetail(record).slippage > 0">
+                      · 滑点 {{ barDetail(record).slippage.toFixed(8) }}</template
+                    ><template v-if="barDetail(record).funding !== 0">
+                      · 资金费净收入 {{ formatSignedDecimal(-barDetail(record).funding, 8) }}</template
+                    >
                   </div>
                   <div v-if="barDetail(record).buyScale !== null">
                     现金不足，买入按目标的 {{ pct(barDetail(record).buyScale) }} 成交
@@ -694,18 +750,51 @@ function sourceLabel(replay: Replay): string {
 }
 const tablePagination = computed(() => ({ current: tablePage.value, pageSize: tablePageSize, total: tableTotal.value }));
 
+function normalizeZero(value: number, digits: number) {
+  return Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value;
+}
+
 function pct(value: number | null) {
-  return value !== null && Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : "-";
+  return value !== null && Number.isFinite(value) ? `${normalizeZero(value * 100, 2).toFixed(2)}%` : "-";
 }
 
 function signedPct(value: number) {
   if (!Number.isFinite(value)) return "-";
-  const sign = value > 0 ? "+" : "";
-  return `${sign}${(value * 100).toFixed(2)}%`;
+  const cleaned = normalizeZero(value * 100, 2);
+  const sign = cleaned > 0 ? "+" : "";
+  return `${sign}${cleaned.toFixed(2)}%`;
 }
 
 function ratio(value: number | null) {
-  return value !== null && Number.isFinite(value) ? value.toFixed(2) : "-";
+  return value !== null && Number.isFinite(value) ? normalizeZero(value, 2).toFixed(2) : "-";
+}
+
+function bps(value: number | null) {
+  return value !== null && Number.isFinite(value) ? normalizeZero(value, 2).toFixed(2) : "-";
+}
+
+function formatTradedMultiple(multiple: number) {
+  if (!Number.isFinite(multiple) || multiple <= 0) return "0.00";
+  if (multiple < 0.0001) return "<0.0001";
+  if (multiple < 0.01) return multiple.toFixed(4);
+  return multiple.toFixed(2);
+}
+
+function formatPrecision(value: number, minDigits: number, maxDigits: number) {
+  if (!Number.isFinite(value)) return "-";
+  const fixed = value.toFixed(maxDigits);
+  const trimmed = fixed.replace(/0+$/, "");
+  const dot = trimmed.indexOf(".");
+  if (dot < 0) return value.toFixed(minDigits);
+  const decimals = trimmed.length - dot - 1;
+  return decimals < minDigits ? value.toFixed(minDigits) : trimmed;
+}
+
+function formatSignedDecimal(value: number, digits: number) {
+  if (!Number.isFinite(value)) return "-";
+  const cleaned = normalizeZero(value, digits);
+  const sign = cleaned > 0 ? "+" : "";
+  return `${sign}${cleaned.toFixed(digits)}`;
 }
 
 function exportSeriesCsv() {

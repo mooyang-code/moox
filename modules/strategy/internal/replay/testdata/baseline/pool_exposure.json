@@ -2,33 +2,33 @@
   "bars": [
     {
       "bar_end": 1788231600,
-      "equity": 0.9994,
-      "fee": 0.0006,
+      "equity": 0.99940036,
+      "fee": 0.00059964,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4997,
+        "cash": 0.49970018,
         "positions": {
           "A|swap": {
             "instrument_id": "A",
             "last_price": 106,
             "market": "swap",
             "quantity": -0.00188566,
-            "value": -0.1999
+            "value": -0.19988007
           },
           "B|spot": {
             "instrument_id": "B",
             "last_price": 54,
             "market": "spot",
             "quantity": 0.00925371,
-            "value": 0.4997
+            "value": 0.49970018
           }
         }
       },
-      "return": -0.0006,
+      "return": -0.00059964,
       "skip_reason": "",
-      "spot_value": 0.4997,
+      "spot_value": 0.49970018,
       "status": "ok",
       "summary": {
         "decision": {
@@ -85,19 +85,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9994,
+          "equity_after": 0.99940036,
           "equity_before": 1,
-          "fee": 0.0006,
-          "spot_value": 0.4997,
-          "swap_gross_value": 0.1999,
-          "swap_value": -0.1999,
-          "traded": 0.6996,
-          "turnover": 0.3498
+          "fee": 0.00059964,
+          "spot_value": 0.49970018,
+          "swap_gross_value": 0.19988007,
+          "swap_value": -0.19988007,
+          "traded": 0.69958025,
+          "turnover": 0.34979013
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1999,
-      "swap_value": -0.1999,
+      "swap_gross_value": 0.19988007,
+      "swap_value": -0.19988007,
       "targets": [
         {
           "instrument_id": "A",
@@ -110,38 +110,38 @@
           "target_weight": "0.5"
         }
       ],
-      "turnover": 0.3498,
+      "turnover": 0.34979013,
       "unfilled": 0
     },
     {
       "bar_end": 1788235200,
-      "equity": 1.0158,
-      "fee": 0.0002,
+      "equity": 1.01580935,
+      "fee": 0.00021277,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.5079,
+        "cash": 0.50790467,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 56,
             "market": "spot",
             "quantity": 0.00906973,
-            "value": 0.5079
+            "value": 0.50790467
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 53,
             "market": "swap",
             "quantity": -0.00383324,
-            "value": -0.2032
+            "value": -0.20316187
           }
         }
       },
-      "return": 0.0164,
+      "return": 0.01641883,
       "skip_reason": "",
-      "spot_value": 0.5079,
+      "spot_value": 0.50790467,
       "status": "ok",
       "summary": {
         "decision": {
@@ -198,19 +198,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 1.0158,
-          "equity_before": 1.016,
-          "fee": 0.0002,
-          "spot_value": 0.5079,
-          "swap_gross_value": 0.2032,
-          "swap_value": -0.2032,
-          "traded": 0.4152,
-          "turnover": 0.2043
+          "equity_after": 1.01580935,
+          "equity_before": 1.01602211,
+          "fee": 0.00021277,
+          "spot_value": 0.50790467,
+          "swap_gross_value": 0.20316187,
+          "swap_value": -0.20316187,
+          "traded": 0.41523052,
+          "turnover": 0.20434128
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.2032,
-      "swap_value": -0.2032,
+      "swap_gross_value": 0.20316187,
+      "swap_value": -0.20316187,
       "targets": [
         {
           "instrument_id": "B",
@@ -223,38 +223,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.2043,
+      "turnover": 0.20434128,
       "unfilled": 0
     },
     {
       "bar_end": 1788238800,
-      "equity": 1.0263,
-      "fee": 0,
+      "equity": 1.02626661,
+      "fee": 0.0000157,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.5131,
+        "cash": 0.51313331,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 58,
             "market": "spot",
             "quantity": 0.00884713,
-            "value": 0.5131
+            "value": 0.51313331
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 55,
             "market": "swap",
             "quantity": -0.00373188,
-            "value": -0.2053
+            "value": -0.20525332
           }
         }
       },
-      "return": 0.0103,
+      "return": 0.01029452,
       "skip_reason": "",
-      "spot_value": 0.5131,
+      "spot_value": 0.51313331,
       "status": "ok",
       "summary": {
         "decision": {
@@ -311,19 +311,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 1.0263,
-          "equity_before": 1.0263,
-          "fee": 0,
-          "spot_value": 0.5131,
-          "swap_gross_value": 0.2053,
-          "swap_value": -0.2053,
-          "traded": 0.0185,
-          "turnover": 0.009
+          "equity_after": 1.02626661,
+          "equity_before": 1.02628231,
+          "fee": 0.0000157,
+          "spot_value": 0.51313331,
+          "swap_gross_value": 0.20525332,
+          "swap_value": -0.20525332,
+          "traded": 0.01848585,
+          "turnover": 0.00900622
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.2053,
-      "swap_value": -0.2053,
+      "swap_gross_value": 0.20525332,
+      "swap_value": -0.20525332,
       "targets": [
         {
           "instrument_id": "B",
@@ -336,38 +336,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.009,
+      "turnover": 0.00900622,
       "unfilled": 0
     },
     {
       "bar_end": 1788242400,
-      "equity": 0.9471,
-      "fee": 0.0009,
+      "equity": 0.9470983,
+      "fee": 0.00092755,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4735,
+        "cash": 0.47354915,
         "positions": {
           "A|spot": {
             "instrument_id": "A",
             "last_price": 105,
             "market": "spot",
             "quantity": 0.00450999,
-            "value": 0.4735
+            "value": 0.47354915
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 57,
             "market": "swap",
             "quantity": -0.00332315,
-            "value": -0.1894
+            "value": -0.18941966
           }
         }
       },
-      "return": -0.0771,
+      "return": -0.07714206,
       "skip_reason": "",
-      "spot_value": 0.4735,
+      "spot_value": 0.47354915,
       "status": "ok",
       "summary": {
         "decision": {
@@ -424,19 +424,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9471,
-          "equity_before": 0.948,
-          "fee": 0.0009,
-          "spot_value": 0.4735,
-          "swap_gross_value": 0.1894,
-          "swap_value": -0.1894,
-          "traded": 0.9392,
-          "turnover": 0.4953
+          "equity_after": 0.9470983,
+          "equity_before": 0.94802585,
+          "fee": 0.00092755,
+          "spot_value": 0.47354915,
+          "swap_gross_value": 0.18941966,
+          "swap_value": -0.18941966,
+          "traded": 0.93920287,
+          "turnover": 0.49534666
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1894,
-      "swap_value": -0.1894,
+      "swap_gross_value": 0.18941966,
+      "swap_value": -0.18941966,
       "targets": [
         {
           "instrument_id": "A",
@@ -449,38 +449,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.4953,
+      "turnover": 0.49534666,
       "unfilled": 0
     },
     {
       "bar_end": 1788246000,
-      "equity": 0.944,
-      "fee": 0.001,
+      "equity": 0.94400829,
+      "fee": 0.0009537,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.472,
+        "cash": 0.47200414,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 52,
             "market": "spot",
             "quantity": 0.009077,
-            "value": 0.472
+            "value": 0.47200414
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 59,
             "market": "swap",
             "quantity": -0.00320003,
-            "value": -0.1888
+            "value": -0.18880166
           }
         }
       },
-      "return": -0.0033,
+      "return": -0.0032626,
       "skip_reason": "",
-      "spot_value": 0.472,
+      "spot_value": 0.47200414,
       "status": "ok",
       "summary": {
         "decision": {
@@ -537,19 +537,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.944,
-          "equity_before": 0.945,
-          "fee": 0.001,
-          "spot_value": 0.472,
-          "swap_gross_value": 0.1888,
-          "swap_value": -0.1888,
-          "traded": 0.9573,
-          "turnover": 0.5065
+          "equity_after": 0.94400829,
+          "equity_before": 0.94496198,
+          "fee": 0.0009537,
+          "spot_value": 0.47200414,
+          "swap_gross_value": 0.18880166,
+          "swap_value": -0.18880166,
+          "traded": 0.95732759,
+          "turnover": 0.50654291
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1888,
-      "swap_value": -0.1888,
+      "swap_gross_value": 0.18880166,
+      "swap_value": -0.18880166,
       "targets": [
         {
           "instrument_id": "B",
@@ -562,38 +562,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.5065,
+      "turnover": 0.50654291,
       "unfilled": 0
     },
     {
       "bar_end": 1788249600,
-      "equity": 0.9876,
-      "fee": 0.0002,
+      "equity": 0.98757853,
+      "fee": 0.00018399,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4938,
+        "cash": 0.49378926,
         "positions": {
           "A|swap": {
             "instrument_id": "A",
             "last_price": 111,
             "market": "swap",
             "quantity": -0.00177942,
-            "value": -0.1975
+            "value": -0.19751571
           },
           "B|spot": {
             "instrument_id": "B",
             "last_price": 54,
             "market": "spot",
             "quantity": 0.00914425,
-            "value": 0.4938
+            "value": 0.49378926
           }
         }
       },
-      "return": 0.0462,
+      "return": 0.04615451,
       "skip_reason": "",
-      "spot_value": 0.4938,
+      "spot_value": 0.49378926,
       "status": "ok",
       "summary": {
         "decision": {
@@ -650,19 +650,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9876,
-          "equity_before": 0.9878,
-          "fee": 0.0002,
-          "spot_value": 0.4938,
-          "swap_gross_value": 0.1975,
-          "swap_value": -0.1975,
-          "traded": 0.3643,
-          "turnover": 0.1844
+          "equity_after": 0.98757853,
+          "equity_before": 0.98776252,
+          "fee": 0.00018399,
+          "spot_value": 0.49378926,
+          "swap_gross_value": 0.19751571,
+          "swap_value": -0.19751571,
+          "traded": 0.36434825,
+          "turnover": 0.1844311
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1975,
-      "swap_value": -0.1975,
+      "swap_gross_value": 0.19751571,
+      "swap_value": -0.19751571,
       "targets": [
         {
           "instrument_id": "A",
@@ -675,38 +675,38 @@
           "target_weight": "0.5"
         }
       ],
-      "turnover": 0.1844,
+      "turnover": 0.1844311,
       "unfilled": 0
     },
     {
       "bar_end": 1788253200,
-      "equity": 1.0039,
-      "fee": 0.0002,
+      "equity": 1.00387742,
+      "fee": 0.00021017,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.5019,
+        "cash": 0.50193871,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 56,
             "market": "spot",
             "quantity": 0.00896319,
-            "value": 0.5019
+            "value": 0.50193871
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 53,
             "market": "swap",
             "quantity": -0.00378822,
-            "value": -0.2008
+            "value": -0.20077548
           }
         }
       },
-      "return": 0.0165,
+      "return": 0.0165039,
       "skip_reason": "",
-      "spot_value": 0.5019,
+      "spot_value": 0.50193871,
       "status": "ok",
       "summary": {
         "decision": {
@@ -763,19 +763,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 1.0039,
-          "equity_before": 1.0041,
-          "fee": 0.0002,
-          "spot_value": 0.5019,
-          "swap_gross_value": 0.2008,
-          "swap_value": -0.2008,
-          "traded": 0.4102,
-          "turnover": 0.2043
+          "equity_after": 1.00387742,
+          "equity_before": 1.0040876,
+          "fee": 0.00021017,
+          "spot_value": 0.50193871,
+          "swap_gross_value": 0.20077548,
+          "swap_value": -0.20077548,
+          "traded": 0.41020965,
+          "turnover": 0.20426985
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.2008,
-      "swap_value": -0.2008,
+      "swap_gross_value": 0.20077548,
+      "swap_value": -0.20077548,
       "targets": [
         {
           "instrument_id": "B",
@@ -788,38 +788,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.2043,
+      "turnover": 0.20426985,
       "unfilled": 0
     },
     {
       "bar_end": 1788256800,
-      "equity": 1.0142,
-      "fee": 0,
+      "equity": 1.01421186,
+      "fee": 0.00001551,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.5071,
+        "cash": 0.50710593,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 58,
             "market": "spot",
             "quantity": 0.00874321,
-            "value": 0.5071
+            "value": 0.50710593
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 55,
             "market": "swap",
             "quantity": -0.00368804,
-            "value": -0.2028
+            "value": -0.20284237
           }
         }
       },
-      "return": 0.0103,
+      "return": 0.01029452,
       "skip_reason": "",
-      "spot_value": 0.5071,
+      "spot_value": 0.50710593,
       "status": "ok",
       "summary": {
         "decision": {
@@ -876,19 +876,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 1.0142,
-          "equity_before": 1.0142,
-          "fee": 0,
-          "spot_value": 0.5071,
-          "swap_gross_value": 0.2028,
-          "swap_value": -0.2028,
-          "traded": 0.0183,
-          "turnover": 0.009
+          "equity_after": 1.01421186,
+          "equity_before": 1.01422737,
+          "fee": 0.00001551,
+          "spot_value": 0.50710593,
+          "swap_gross_value": 0.20284237,
+          "swap_value": -0.20284237,
+          "traded": 0.01826871,
+          "turnover": 0.00900622
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.2028,
-      "swap_value": -0.2028,
+      "swap_gross_value": 0.20284237,
+      "swap_value": -0.20284237,
       "targets": [
         {
           "instrument_id": "B",
@@ -901,38 +901,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.009,
+      "turnover": 0.00900622,
       "unfilled": 0
     },
     {
       "bar_end": 1788260400,
-      "equity": 0.936,
-      "fee": 0.0009,
+      "equity": 0.93597347,
+      "fee": 0.00091666,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.468,
+        "cash": 0.46798673,
         "positions": {
           "A|spot": {
             "instrument_id": "A",
             "last_price": 110,
             "market": "spot",
             "quantity": 0.00425442,
-            "value": 0.468
+            "value": 0.46798673
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 57,
             "market": "swap",
             "quantity": -0.00328412,
-            "value": -0.1872
+            "value": -0.18719469
           }
         }
       },
-      "return": -0.0771,
+      "return": -0.07714206,
       "skip_reason": "",
-      "spot_value": 0.468,
+      "spot_value": 0.46798673,
       "status": "ok",
       "summary": {
         "decision": {
@@ -989,19 +989,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.936,
-          "equity_before": 0.9369,
-          "fee": 0.0009,
-          "spot_value": 0.468,
-          "swap_gross_value": 0.1872,
-          "swap_value": -0.1872,
-          "traded": 0.9282,
-          "turnover": 0.4953
+          "equity_after": 0.93597347,
+          "equity_before": 0.93689013,
+          "fee": 0.00091666,
+          "spot_value": 0.46798673,
+          "swap_gross_value": 0.18719469,
+          "swap_value": -0.18719469,
+          "traded": 0.92817078,
+          "turnover": 0.49534666
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1872,
-      "swap_value": -0.1872,
+      "swap_gross_value": 0.18719469,
+      "swap_value": -0.18719469,
       "targets": [
         {
           "instrument_id": "A",
@@ -1014,38 +1014,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.4953,
+      "turnover": 0.49534666,
       "unfilled": 0
     },
     {
       "bar_end": 1788264000,
-      "equity": 0.9327,
-      "fee": 0.0009,
+      "equity": 0.93271745,
+      "fee": 0.00094221,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4664,
+        "cash": 0.46635872,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 52,
             "market": "spot",
             "quantity": 0.00896844,
-            "value": 0.4664
+            "value": 0.46635872
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 59,
             "market": "swap",
             "quantity": -0.00316175,
-            "value": -0.1865
+            "value": -0.18654349
           }
         }
       },
-      "return": -0.0035,
+      "return": -0.00347875,
       "skip_reason": "",
-      "spot_value": 0.4664,
+      "spot_value": 0.46635872,
       "status": "ok",
       "summary": {
         "decision": {
@@ -1102,19 +1102,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9327,
-          "equity_before": 0.9337,
-          "fee": 0.0009,
-          "spot_value": 0.4664,
-          "swap_gross_value": 0.1865,
-          "swap_value": -0.1865,
-          "traded": 0.9458,
-          "turnover": 0.5065
+          "equity_after": 0.93271745,
+          "equity_before": 0.93365966,
+          "fee": 0.00094221,
+          "spot_value": 0.46635872,
+          "swap_gross_value": 0.18654349,
+          "swap_value": -0.18654349,
+          "traded": 0.94581932,
+          "turnover": 0.50651183
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1865,
-      "swap_value": -0.1865,
+      "swap_gross_value": 0.18654349,
+      "swap_value": -0.18654349,
       "targets": [
         {
           "instrument_id": "B",
@@ -1127,38 +1127,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.5065,
+      "turnover": 0.50651183,
       "unfilled": 0
     },
     {
       "bar_end": 1788267600,
-      "equity": 0.9758,
-      "fee": 0.0002,
+      "equity": 0.97576657,
+      "fee": 0.00018179,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4879,
+        "cash": 0.48788328,
         "positions": {
           "A|swap": {
             "instrument_id": "A",
             "last_price": 116,
             "market": "swap",
             "quantity": -0.00168236,
-            "value": -0.1952
+            "value": -0.19515331
           },
           "B|spot": {
             "instrument_id": "B",
             "last_price": 54,
             "market": "spot",
             "quantity": 0.00903488,
-            "value": 0.4879
+            "value": 0.48788328
           }
         }
       },
-      "return": 0.0462,
+      "return": 0.04615451,
       "skip_reason": "",
-      "spot_value": 0.4879,
+      "spot_value": 0.48788328,
       "status": "ok",
       "summary": {
         "decision": {
@@ -1215,19 +1215,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9758,
-          "equity_before": 0.9759,
-          "fee": 0.0002,
-          "spot_value": 0.4879,
-          "swap_gross_value": 0.1952,
-          "swap_value": -0.1952,
-          "traded": 0.36,
-          "turnover": 0.1844
+          "equity_after": 0.97576657,
+          "equity_before": 0.97594836,
+          "fee": 0.00018179,
+          "spot_value": 0.48788328,
+          "swap_gross_value": 0.19515331,
+          "swap_value": -0.19515331,
+          "traded": 0.35999046,
+          "turnover": 0.1844311
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1952,
-      "swap_value": -0.1952,
+      "swap_gross_value": 0.19515331,
+      "swap_value": -0.19515331,
       "targets": [
         {
           "instrument_id": "A",
@@ -1240,38 +1240,38 @@
           "target_weight": "0.5"
         }
       ],
-      "turnover": 0.1844,
+      "turnover": 0.1844311,
       "unfilled": 0
     },
     {
       "bar_end": 1788271200,
-      "equity": 0.9919,
-      "fee": 0.0002,
+      "equity": 0.99194637,
+      "fee": 0.00020759,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.496,
+        "cash": 0.49597319,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 56,
             "market": "spot",
             "quantity": 0.00885666,
-            "value": 0.496
+            "value": 0.49597319
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 53,
             "market": "swap",
             "quantity": -0.00374319,
-            "value": -0.1984
+            "value": -0.19838927
           }
         }
       },
-      "return": 0.0166,
+      "return": 0.01658163,
       "skip_reason": "",
-      "spot_value": 0.496,
+      "spot_value": 0.49597319,
       "status": "ok",
       "summary": {
         "decision": {
@@ -1328,19 +1328,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9919,
-          "equity_before": 0.9922,
-          "fee": 0.0002,
-          "spot_value": 0.496,
-          "swap_gross_value": 0.1984,
-          "swap_value": -0.1984,
-          "traded": 0.4052,
-          "turnover": 0.2042
+          "equity_after": 0.99194637,
+          "equity_before": 0.99215396,
+          "fee": 0.00020759,
+          "spot_value": 0.49597319,
+          "swap_gross_value": 0.19838927,
+          "swap_value": -0.19838927,
+          "traded": 0.40520479,
+          "turnover": 0.20420459
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1984,
-      "swap_value": -0.1984,
+      "swap_gross_value": 0.19838927,
+      "swap_value": -0.19838927,
       "targets": [
         {
           "instrument_id": "B",
@@ -1353,38 +1353,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.2042,
+      "turnover": 0.20420459,
       "unfilled": 0
     },
     {
       "bar_end": 1788274800,
-      "equity": 1.0022,
-      "fee": 0,
+      "equity": 1.00215798,
+      "fee": 0.00001533,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.5011,
+        "cash": 0.50107899,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 58,
             "market": "spot",
             "quantity": 0.00863929,
-            "value": 0.5011
+            "value": 0.50107899
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 55,
             "market": "swap",
             "quantity": -0.00364421,
-            "value": -0.2004
+            "value": -0.2004316
           }
         }
       },
-      "return": 0.0103,
+      "return": 0.01029452,
       "skip_reason": "",
-      "spot_value": 0.5011,
+      "spot_value": 0.50107899,
       "status": "ok",
       "summary": {
         "decision": {
@@ -1441,19 +1441,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 1.0022,
-          "equity_before": 1.0022,
-          "fee": 0,
-          "spot_value": 0.5011,
-          "swap_gross_value": 0.2004,
-          "swap_value": -0.2004,
-          "traded": 0.0181,
-          "turnover": 0.009
+          "equity_after": 1.00215798,
+          "equity_before": 1.00217331,
+          "fee": 0.00001533,
+          "spot_value": 0.50107899,
+          "swap_gross_value": 0.2004316,
+          "swap_value": -0.2004316,
+          "traded": 0.01805159,
+          "turnover": 0.00900622
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.2004,
-      "swap_value": -0.2004,
+      "swap_gross_value": 0.2004316,
+      "swap_value": -0.2004316,
       "targets": [
         {
           "instrument_id": "B",
@@ -1466,38 +1466,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.009,
+      "turnover": 0.00900622,
       "unfilled": 0
     },
     {
       "bar_end": 1788278400,
-      "equity": 0.9248,
-      "fee": 0.0009,
+      "equity": 0.92484945,
+      "fee": 0.00090576,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4624,
+        "cash": 0.46242473,
         "positions": {
           "A|spot": {
             "instrument_id": "A",
             "last_price": 115,
             "market": "spot",
             "quantity": 0.00402108,
-            "value": 0.4624
+            "value": 0.46242473
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 57,
             "market": "swap",
             "quantity": -0.00324509,
-            "value": -0.185
+            "value": -0.18496989
           }
         }
       },
-      "return": -0.0771,
+      "return": -0.07714206,
       "skip_reason": "",
-      "spot_value": 0.4624,
+      "spot_value": 0.46242473,
       "status": "ok",
       "summary": {
         "decision": {
@@ -1554,19 +1554,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9248,
-          "equity_before": 0.9258,
-          "fee": 0.0009,
-          "spot_value": 0.4624,
-          "swap_gross_value": 0.185,
-          "swap_value": -0.185,
-          "traded": 0.9171,
-          "turnover": 0.4953
+          "equity_after": 0.92484945,
+          "equity_before": 0.92575522,
+          "fee": 0.00090576,
+          "spot_value": 0.46242473,
+          "swap_gross_value": 0.18496989,
+          "swap_value": -0.18496989,
+          "traded": 0.9171395,
+          "turnover": 0.49534666
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.185,
-      "swap_value": -0.185,
+      "swap_gross_value": 0.18496989,
+      "swap_value": -0.18496989,
       "targets": [
         {
           "instrument_id": "A",
@@ -1579,38 +1579,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.4953,
+      "turnover": 0.49534666,
       "unfilled": 0
     },
     {
       "bar_end": 1788282000,
-      "equity": 0.9214,
-      "fee": 0.0009,
+      "equity": 0.92144961,
+      "fee": 0.00093076,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4607,
+        "cash": 0.4607248,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 52,
             "market": "spot",
             "quantity": 0.00886009,
-            "value": 0.4607
+            "value": 0.4607248
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 59,
             "market": "swap",
             "quantity": -0.00312356,
-            "value": -0.1843
+            "value": -0.18428992
           }
         }
       },
-      "return": -0.0037,
+      "return": -0.0036761,
       "skip_reason": "",
-      "spot_value": 0.4607,
+      "spot_value": 0.4607248,
       "status": "ok",
       "summary": {
         "decision": {
@@ -1667,19 +1667,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9214,
-          "equity_before": 0.9224,
-          "fee": 0.0009,
-          "spot_value": 0.4607,
-          "swap_gross_value": 0.1843,
-          "swap_value": -0.1843,
-          "traded": 0.9343,
-          "turnover": 0.5065
+          "equity_after": 0.92144961,
+          "equity_before": 0.92238036,
+          "fee": 0.00093076,
+          "spot_value": 0.4607248,
+          "swap_gross_value": 0.18428992,
+          "swap_value": -0.18428992,
+          "traded": 0.93434075,
+          "turnover": 0.50648344
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1843,
-      "swap_value": -0.1843,
+      "swap_gross_value": 0.18428992,
+      "swap_value": -0.18428992,
       "targets": [
         {
           "instrument_id": "B",
@@ -1692,38 +1692,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.5065,
+      "turnover": 0.50648344,
       "unfilled": 0
     },
     {
       "bar_end": 1788285600,
-      "equity": 0.964,
-      "fee": 0.0002,
+      "equity": 0.96397866,
+      "fee": 0.00017959,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.482,
+        "cash": 0.48198933,
         "positions": {
           "A|swap": {
             "instrument_id": "A",
             "last_price": 121,
             "market": "swap",
             "quantity": -0.00159335,
-            "value": -0.1928
+            "value": -0.19279573
           },
           "B|spot": {
             "instrument_id": "B",
             "last_price": 54,
             "market": "spot",
             "quantity": 0.00892573,
-            "value": 0.482
+            "value": 0.48198933
           }
         }
       },
-      "return": 0.0462,
+      "return": 0.04615451,
       "skip_reason": "",
-      "spot_value": 0.482,
+      "spot_value": 0.48198933,
       "status": "ok",
       "summary": {
         "decision": {
@@ -1780,19 +1780,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.964,
-          "equity_before": 0.9642,
-          "fee": 0.0002,
-          "spot_value": 0.482,
-          "swap_gross_value": 0.1928,
-          "swap_value": -0.1928,
-          "traded": 0.3556,
-          "turnover": 0.1844
+          "equity_after": 0.96397866,
+          "equity_before": 0.96415826,
+          "fee": 0.00017959,
+          "spot_value": 0.48198933,
+          "swap_gross_value": 0.19279573,
+          "swap_value": -0.19279573,
+          "traded": 0.35564153,
+          "turnover": 0.1844311
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1928,
-      "swap_value": -0.1928,
+      "swap_gross_value": 0.19279573,
+      "swap_value": -0.19279573,
       "targets": [
         {
           "instrument_id": "A",
@@ -1805,38 +1805,38 @@
           "target_weight": "0.5"
         }
       ],
-      "turnover": 0.1844,
+      "turnover": 0.1844311,
       "unfilled": 0
     },
     {
       "bar_end": 1788289200,
-      "equity": 0.98,
-      "fee": 0.0002,
+      "equity": 0.98003175,
+      "fee": 0.00020502,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.49,
+        "cash": 0.49001587,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 56,
             "market": "spot",
             "quantity": 0.00875028,
-            "value": 0.49
+            "value": 0.49001587
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 53,
             "market": "swap",
             "quantity": -0.00369823,
-            "value": -0.196
+            "value": -0.19600635
           }
         }
       },
-      "return": 0.0167,
+      "return": 0.01665294,
       "skip_reason": "",
-      "spot_value": 0.49,
+      "spot_value": 0.49001587,
       "status": "ok",
       "summary": {
         "decision": {
@@ -1893,19 +1893,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.98,
-          "equity_before": 0.9802,
-          "fee": 0.0002,
-          "spot_value": 0.49,
-          "swap_gross_value": 0.196,
-          "swap_value": -0.196,
-          "traded": 0.4002,
-          "turnover": 0.2041
+          "equity_after": 0.98003175,
+          "equity_before": 0.98023677,
+          "fee": 0.00020502,
+          "spot_value": 0.49001587,
+          "swap_gross_value": 0.19600635,
+          "swap_value": -0.19600635,
+          "traded": 0.40022035,
+          "turnover": 0.20414474
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.196,
-      "swap_value": -0.196,
+      "swap_gross_value": 0.19600635,
+      "swap_value": -0.19600635,
       "targets": [
         {
           "instrument_id": "B",
@@ -1918,38 +1918,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.2041,
+      "turnover": 0.20414474,
       "unfilled": 0
     },
     {
       "bar_end": 1788292800,
-      "equity": 0.9901,
-      "fee": 0,
+      "equity": 0.9901207,
+      "fee": 0.00001515,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4951,
+        "cash": 0.49506035,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 58,
             "market": "spot",
             "quantity": 0.00853552,
-            "value": 0.4951
+            "value": 0.49506035
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 55,
             "market": "swap",
             "quantity": -0.00360044,
-            "value": -0.198
+            "value": -0.19802414
           }
         }
       },
-      "return": 0.0103,
+      "return": 0.01029452,
       "skip_reason": "",
-      "spot_value": 0.4951,
+      "spot_value": 0.49506035,
       "status": "ok",
       "summary": {
         "decision": {
@@ -2006,19 +2006,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9901,
-          "equity_before": 0.9901,
-          "fee": 0,
-          "spot_value": 0.4951,
-          "swap_gross_value": 0.198,
-          "swap_value": -0.198,
-          "traded": 0.0178,
-          "turnover": 0.009
+          "equity_after": 0.9901207,
+          "equity_before": 0.99013585,
+          "fee": 0.00001515,
+          "spot_value": 0.49506035,
+          "swap_gross_value": 0.19802414,
+          "swap_value": -0.19802414,
+          "traded": 0.01783476,
+          "turnover": 0.00900622
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.198,
-      "swap_value": -0.198,
+      "swap_gross_value": 0.19802414,
+      "swap_value": -0.19802414,
       "targets": [
         {
           "instrument_id": "B",
@@ -2031,38 +2031,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.009,
+      "turnover": 0.00900622,
       "unfilled": 0
     },
     {
       "bar_end": 1788296400,
-      "equity": 0.9137,
-      "fee": 0.0009,
+      "equity": 0.91374075,
+      "fee": 0.00089488,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4569,
+        "cash": 0.45687038,
         "positions": {
           "A|spot": {
             "instrument_id": "A",
             "last_price": 120,
             "market": "spot",
             "quantity": 0.00380725,
-            "value": 0.4569
+            "value": 0.45687038
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 57,
             "market": "swap",
             "quantity": -0.00320611,
-            "value": -0.1827
+            "value": -0.18274815
           }
         }
       },
-      "return": -0.0771,
+      "return": -0.07714206,
       "skip_reason": "",
-      "spot_value": 0.4569,
+      "spot_value": 0.45687038,
       "status": "ok",
       "summary": {
         "decision": {
@@ -2119,19 +2119,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9137,
-          "equity_before": 0.9146,
-          "fee": 0.0009,
-          "spot_value": 0.4569,
-          "swap_gross_value": 0.1827,
-          "swap_value": -0.1827,
-          "traded": 0.9061,
-          "turnover": 0.4953
+          "equity_after": 0.91374075,
+          "equity_before": 0.91463564,
+          "fee": 0.00089488,
+          "spot_value": 0.45687038,
+          "swap_gross_value": 0.18274815,
+          "swap_value": -0.18274815,
+          "traded": 0.90612341,
+          "turnover": 0.49534666
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1827,
-      "swap_value": -0.1827,
+      "swap_gross_value": 0.18274815,
+      "swap_value": -0.18274815,
       "targets": [
         {
           "instrument_id": "A",
@@ -2144,38 +2144,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.4953,
+      "turnover": 0.49534666,
       "unfilled": 0
     },
     {
       "bar_end": 1788300000,
-      "equity": 0.9102,
-      "fee": 0.0009,
+      "equity": 0.91021644,
+      "fee": 0.00091934,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4551,
+        "cash": 0.45510822,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 52,
             "market": "spot",
             "quantity": 0.00875208,
-            "value": 0.4551
+            "value": 0.45510822
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 59,
             "market": "swap",
             "quantity": -0.00308548,
-            "value": -0.182
+            "value": -0.18204329
           }
         }
       },
-      "return": -0.0039,
+      "return": -0.00385701,
       "skip_reason": "",
-      "spot_value": 0.4551,
+      "spot_value": 0.45510822,
       "status": "ok",
       "summary": {
         "decision": {
@@ -2232,19 +2232,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9102,
-          "equity_before": 0.9111,
-          "fee": 0.0009,
-          "spot_value": 0.4551,
-          "swap_gross_value": 0.182,
-          "swap_value": -0.182,
-          "traded": 0.9229,
-          "turnover": 0.5065
+          "equity_after": 0.91021644,
+          "equity_before": 0.91113579,
+          "fee": 0.00091934,
+          "spot_value": 0.45510822,
+          "swap_gross_value": 0.18204329,
+          "swap_value": -0.18204329,
+          "traded": 0.92290293,
+          "turnover": 0.5064574
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.182,
-      "swap_value": -0.182,
+      "swap_gross_value": 0.18204329,
+      "swap_value": -0.18204329,
       "targets": [
         {
           "instrument_id": "B",
@@ -2257,38 +2257,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.5065,
+      "turnover": 0.5064574,
       "unfilled": 0
     },
     {
       "bar_end": 1788303600,
-      "equity": 0.9522,
-      "fee": 0.0002,
+      "equity": 0.95222704,
+      "fee": 0.0001774,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4761,
+        "cash": 0.47611352,
         "positions": {
           "A|swap": {
             "instrument_id": "A",
             "last_price": 126,
             "market": "swap",
             "quantity": -0.00151147,
-            "value": -0.1904
+            "value": -0.19044541
           },
           "B|spot": {
             "instrument_id": "B",
             "last_price": 54,
             "market": "spot",
             "quantity": 0.00881692,
-            "value": 0.4761
+            "value": 0.47611352
           }
         }
       },
-      "return": 0.0462,
+      "return": 0.04615451,
       "skip_reason": "",
-      "spot_value": 0.4761,
+      "spot_value": 0.47611352,
       "status": "ok",
       "summary": {
         "decision": {
@@ -2345,19 +2345,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9522,
-          "equity_before": 0.9524,
-          "fee": 0.0002,
-          "spot_value": 0.4761,
-          "swap_gross_value": 0.1904,
-          "swap_value": -0.1904,
-          "traded": 0.3513,
-          "turnover": 0.1844
+          "equity_after": 0.95222704,
+          "equity_before": 0.95240444,
+          "fee": 0.0001774,
+          "spot_value": 0.47611352,
+          "swap_gross_value": 0.19044541,
+          "swap_value": -0.19044541,
+          "traded": 0.351306,
+          "turnover": 0.1844311
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1904,
-      "swap_value": -0.1904,
+      "swap_gross_value": 0.19044541,
+      "swap_value": -0.19044541,
       "targets": [
         {
           "instrument_id": "A",
@@ -2370,38 +2370,38 @@
           "target_weight": "0.5"
         }
       ],
-      "turnover": 0.1844,
+      "turnover": 0.1844311,
       "unfilled": 0
     },
     {
       "bar_end": 1788307200,
-      "equity": 0.9681,
-      "fee": 0.0002,
+      "equity": 0.96814693,
+      "fee": 0.00020247,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4841,
+        "cash": 0.48407347,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 56,
             "market": "spot",
             "quantity": 0.00864417,
-            "value": 0.4841
+            "value": 0.48407347
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 53,
             "market": "swap",
             "quantity": -0.00365338,
-            "value": -0.1936
+            "value": -0.19362939
           }
         }
       },
-      "return": 0.0167,
+      "return": 0.01671859,
       "skip_reason": "",
-      "spot_value": 0.4841,
+      "spot_value": 0.48407347,
       "status": "ok",
       "summary": {
         "decision": {
@@ -2458,19 +2458,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9681,
-          "equity_before": 0.9683,
-          "fee": 0.0002,
-          "spot_value": 0.4841,
-          "swap_gross_value": 0.1936,
-          "swap_value": -0.1936,
-          "traded": 0.3953,
-          "turnover": 0.2041
+          "equity_after": 0.96814693,
+          "equity_before": 0.9683494,
+          "fee": 0.00020247,
+          "spot_value": 0.48407347,
+          "swap_gross_value": 0.19362939,
+          "swap_value": -0.19362939,
+          "traded": 0.39526015,
+          "turnover": 0.20408964
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1936,
-      "swap_value": -0.1936,
+      "swap_gross_value": 0.19362939,
+      "swap_value": -0.19362939,
       "targets": [
         {
           "instrument_id": "B",
@@ -2483,38 +2483,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.2041,
+      "turnover": 0.20408964,
       "unfilled": 0
     },
     {
       "bar_end": 1788310800,
-      "equity": 0.9781,
-      "fee": 0,
+      "equity": 0.97811354,
+      "fee": 0.00001496,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4891,
+        "cash": 0.48905677,
         "positions": {
           "B|spot": {
             "instrument_id": "B",
             "last_price": 58,
             "market": "spot",
             "quantity": 0.00843201,
-            "value": 0.4891
+            "value": 0.48905677
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 55,
             "market": "swap",
             "quantity": -0.00355678,
-            "value": -0.1956
+            "value": -0.19562271
           }
         }
       },
-      "return": 0.0103,
+      "return": 0.01029452,
       "skip_reason": "",
-      "spot_value": 0.4891,
+      "spot_value": 0.48905677,
       "status": "ok",
       "summary": {
         "decision": {
@@ -2571,19 +2571,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9781,
-          "equity_before": 0.9781,
-          "fee": 0,
-          "spot_value": 0.4891,
-          "swap_gross_value": 0.1956,
-          "swap_value": -0.1956,
-          "traded": 0.0176,
-          "turnover": 0.009
+          "equity_after": 0.97811354,
+          "equity_before": 0.9781285,
+          "fee": 0.00001496,
+          "spot_value": 0.48905677,
+          "swap_gross_value": 0.19562271,
+          "swap_value": -0.19562271,
+          "traded": 0.01761848,
+          "turnover": 0.00900622
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1956,
-      "swap_value": -0.1956,
+      "swap_gross_value": 0.19562271,
+      "swap_value": -0.19562271,
       "targets": [
         {
           "instrument_id": "B",
@@ -2596,38 +2596,38 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.009,
+      "turnover": 0.00900622,
       "unfilled": 0
     },
     {
       "bar_end": 1788314400,
-      "equity": 0.9027,
-      "fee": 0.0009,
+      "equity": 0.90265985,
+      "fee": 0.00088403,
       "frozen": 0,
       "holdings": 2,
       "liquidated": 0,
       "positions": {
-        "cash": 0.4513,
+        "cash": 0.45132992,
         "positions": {
           "A|spot": {
             "instrument_id": "A",
             "last_price": 125,
             "market": "spot",
             "quantity": 0.00361064,
-            "value": 0.4513
+            "value": 0.45132992
           },
           "B|swap": {
             "instrument_id": "B",
             "last_price": 57,
             "market": "swap",
             "quantity": -0.00316723,
-            "value": -0.1805
+            "value": -0.18053197
           }
         }
       },
-      "return": -0.0771,
+      "return": -0.07714206,
       "skip_reason": "",
-      "spot_value": 0.4513,
+      "spot_value": 0.45132992,
       "status": "ok",
       "summary": {
         "decision": {
@@ -2684,19 +2684,19 @@
           "universe": 0
         },
         "ledger": {
-          "equity_after": 0.9027,
-          "equity_before": 0.9035,
-          "fee": 0.0009,
-          "spot_value": 0.4513,
-          "swap_gross_value": 0.1805,
-          "swap_value": -0.1805,
-          "traded": 0.8951,
-          "turnover": 0.4953
+          "equity_after": 0.90265985,
+          "equity_before": 0.90354388,
+          "fee": 0.00088403,
+          "spot_value": 0.45132992,
+          "swap_gross_value": 0.18053197,
+          "swap_value": -0.18053197,
+          "traded": 0.89513488,
+          "turnover": 0.49534666
         },
         "skip_reason": ""
       },
-      "swap_gross_value": 0.1805,
-      "swap_value": -0.1805,
+      "swap_gross_value": 0.18053197,
+      "swap_value": -0.18053197,
       "targets": [
         {
           "instrument_id": "A",
@@ -2709,7 +2709,7 @@
           "target_weight": "-0.2"
         }
       ],
-      "turnover": 0.4953,
+      "turnover": 0.49534666,
       "unfilled": 0
     }
   ],
@@ -2720,16 +2720,17 @@
   },
   "metrics": {
     "average_holdings": 2,
-    "average_turnover": 0.2773,
+    "average_turnover": 0.27734686,
     "bar_payoff_ratio": 0.5688,
     "bar_win_rate": 0.5833,
     "bars": 24,
     "factors": {
       "mom": "sha256:mom|fixed"
     },
-    "final_equity": 0.9027,
+    "final_equity": 0.90265985,
     "first_bar_end": "2026-09-01T03:00:00Z",
     "flat_bars": 0,
+    "gross_margin_bps": -68.7885,
     "initial_equity": 1,
     "last_bar_end": "2026-09-02T02:00:00Z",
     "limitations": [
@@ -2741,6 +2742,7 @@
       "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
       "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率",
       "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
+      "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
       "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级账本按回放任务的费率承接",
       "区间不足一周，不给出年化收益"
     ],
@@ -2750,11 +2752,13 @@
     "max_drawdown_peak_at": "2026-09-01T05:00:00Z",
     "max_drawdown_trough_at": "2026-09-02T02:00:00Z",
     "negative_bars": 10,
+    "net_margin_bps": -77.2945,
     "ok_bars": 24,
     "positive_bars": 14,
     "skipped_bars": 0,
-    "total_fee": 0.0107,
-    "total_return": -0.0973,
+    "total_fee": 0.01071199,
+    "total_return": -0.09734015,
+    "total_traded": 12.5934134,
     "unfilled_bars": 0
   }
 }

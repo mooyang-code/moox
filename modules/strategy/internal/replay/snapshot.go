@@ -17,9 +17,9 @@ func snapshotLedger(book *ledger.Ledger) map[string]any {
 	positions := make(map[string]snapshotPosition, len(book.Positions))
 	for id, position := range book.Positions {
 		copied := *position
-		copied.Quantity, copied.Value = roundPlaces(copied.Quantity, quantityPlaces), round4(copied.Value)
+		copied.Quantity, copied.Value = roundPlaces(copied.Quantity, quantityPlaces), round8(copied.Value)
 		instrument, market := engine.SplitTargetKey(id)
 		positions[id] = snapshotPosition{InstrumentID: instrument, Market: market, Position: copied}
 	}
-	return map[string]any{"cash": round4(book.Cash), "positions": positions}
+	return map[string]any{"cash": round8(book.Cash), "positions": positions}
 }
