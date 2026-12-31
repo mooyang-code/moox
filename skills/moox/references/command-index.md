@@ -152,8 +152,10 @@
 | `factor import` | 按目录批量导入因子定义（目录下全部 *.yaml；任一因子已存在或编译失败时整批拒绝） |
 | `factor list` | 列出因子定义 |
 | `factor local check` | 离线编译检查 YAML 因子库文件，输出类型、输入列、回看期与规范文本 |
-| `factor local eval` | 离线在本地 K 线 CSV 上试算因子表达式并输出 CSV |
+| `factor local eval` | 离线在本地 K 线 CSV 或归档 .csv.gz 目录上试算因子表达式并输出 CSV |
 | `factor local functions` | 离线列出因子表达式支持的全部函数（与引擎同源） |
+| `factor local inspect` | 离线执行数据 6 Tips 体检（覆盖率、起止范围、真实更新频率、零值与分位数分布） |
+| `factor local report` | 离线生成单因子或批量多因子信号评估报告（IC/RankIC、分层单调性、多空、衰减与分组中性化） |
 | `factor member add` | 给计算任务加因子成员（固定参数用 --param 名=数值；传 --status enabled 可一步加入并启用） |
 | `factor member disable` | 停用因子成员（默认只预览，--yes 才执行） |
 | `factor member enable` | 启用因子成员 |

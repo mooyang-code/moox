@@ -3,7 +3,7 @@
 MooX 的因子用一份 YAML 表达式定义（spec）描述，由 Go 写的表达式引擎计算；旧的 Python 因子（`compute(df, params, context)`）已经退役。
 用户拿着原来的 Python 因子来时，按本文把它转写成标准写法、逐值核对、确认后写入系统。
 
-全文的 `SKILL_ROOT` 指当前加载的 `SKILL.md` 所在目录的真实绝对路径（例如产物包里的 `skills/moox`），每个脚本命令块执行前先替换。纯产物包用户优先直接使用内置的 `./bin/moox-cli factor local functions|check|eval`（纯 Go 编译进 `moox-cli`，**零 Go 工具链依赖、无需源码仓库、不连网**）与线上 `./bin/moox-cli factor validate|preview`。
+全文的 `SKILL_ROOT` 指当前加载的 `SKILL.md` 所在目录的真实绝对路径（例如产物包里的 `skills/moox`），每个脚本命令块执行前先替换。纯产物包用户优先直接使用内置的 `./bin/moox-cli factor local functions|check|eval|inspect|report`（纯 Go 编译进 `moox-cli`，**零 Go 工具链依赖、无需源码仓库、不连网**）与线上 `./bin/moox-cli factor validate|preview`。
 
 ## 1. 工具
 
@@ -11,8 +11,10 @@ MooX 的因子用一份 YAML 表达式定义（spec）描述，由 Go 写的表�
 | --- | --- | --- |
 | `./bin/moox-cli factor local functions [--json \| --markdown]` | **离线**列出全部内置函数、参数范围、回看规则（与引擎同源；线上含已启用 UDF 用 `./bin/moox-cli factor functions`） | 无（内置于 `moox-cli`） |
 | `./bin/moox-cli factor local check --library lib.yaml [--factor-id ID]` | **离线**编译定义，输出类型、输入列、输出列、回看与规范文本，截面因子另给 `cross_section_points`；线上校验用 `./bin/moox-cli factor validate` | 无（内置于 `moox-cli`） |
-| `./bin/moox-cli factor local eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m [--param ID.参数=值] [--observed-grid] --output dsl.csv` | **离线**试算，支持 `1m`～`1d` 规范周期及 `epoch_utc` 日内偏移周期（如 `--freq 1h@15m`、`--freq 4h@2h`，生成网格前会校验输入 CSV 首行按偏移对齐）；`--observed-grid` 按输入 CSV 实际交易时刻建网格（适用于含休市跳空的 A/港/美股）；线上在真实源数据试算用 `./bin/moox-cli factor preview` | 无（内置于 `moox-cli`） |
-| `"$SKILL_ROOT/scripts/factor-expr.sh" functions\|check\|eval …` | 兼容包装脚本：自动优先调用 `$MOOX_CLI` 或 `./bin/moox-cli factor local`，仅在缺少支持 `factor local` 的 `moox-cli` 且身处源码仓库时回退 `go build` | 优先 `moox-cli` |
+| `./bin/moox-cli factor local eval --library lib.yaml --factor-id ID --input bars_or_dir --freq 1h [--from T] [--to T] [--param ID.参数=值] [--observed-grid] [--fill-gaps \| --no-fill-gaps] --output dsl.csv` | **离线**试算，支持单 CSV/`.csv.gz` 与归档目录、`1m`～`1d` 规范周期及日内偏移周期（如 `--freq 1h@15m`、`--freq 4h@2h`）；默认 `--fill-gaps` 按生产规则补齐单标的内部缺期供窗口计算并支持 `is_filled`（仅输出真实行，与生产实时/回放一致；`--no-fill-gaps` 切回旧空洞屏蔽，用于对照旧 Python 因子）；`--observed-grid` 适用于含休市跳空的 A/港/美股；线上试算用 `./bin/moox-cli factor preview` | 无（内置于 `moox-cli`） |
+| `./bin/moox-cli factor local inspect --input bars_or_dir [--columns col1,col2] [--from T] [--to T] [--format markdown\|json\|csv]` | **离线** 6 Tips 数据体检：全池截面覆盖率与行内非空率、`N=1,5,22,66,252` 真实更新频率探测（保留原始时间轴、识别稀疏事件列）、零值/正负号占比与 `p1..p99` 分位数分布 | 无（内置于 `moox-cli`） |
+| `./bin/moox-cli factor local report --library lib.yaml [--factor-id ID] --input bars_or_dir --freq 1d --observed-grid [--horizons 1,5,20] [--adj-col adj_factor] [--group-col sw_l1] [--workers 4] [--format markdown\|json\|csv]` | **离线**单/批量因子信号研究报告（加密 7×24 去掉 `--observed-grid`）：IC / RankIC（均值、ICIR、胜率与 Newey-West HAC 滞后 H−1 的 t-stat，H 较大时有限样本 `|t|≈2` 仍略偏松）、无前视偏差的非重叠分层单调性与 1x 多空组合（夏普、回撤、换手、毛 Margin）、信号自相关与增量前瞻衰减、分组中性化与首前瞻期分行业 IC；`--from` 按原始行过滤，需自行预留回看期（`--observed-grid` 日内年化按 A 股 4h/日估算） | 无（内置于 `moox-cli`） |
+| `"$SKILL_ROOT/scripts/factor-expr.sh" functions\|check\|eval\|inspect\|report …` | 兼容包装脚本：自动优先调用 `$MOOX_CLI` 或 `./bin/moox-cli factor local`，仅在缺少支持 `factor local` 的 `moox-cli` 且身处源码仓库时回退 `go build` | 优先 `moox-cli` |
 | `python3 "$SKILL_ROOT/scripts/factor_py_check.py" synthetic` | 生成合成 OHLCV K 线 | Python 标准库 |
 | `python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv` | 把 `moox-cli data kline get`、`moox-cli data rows export` 的 JSON 转成 CSV（自动兼容字符串/布尔列并跳过 `__params`） | Python 标准库 |
 | `python3 "$SKILL_ROOT/scripts/factor_py_check.py" run-python` | 按旧契约运行原 Python 因子，context 与旧 worker 相同（见第 6 节第 10 条） | pandas、numpy（用户原环境） |
@@ -20,7 +22,7 @@ MooX 的因子用一份 YAML 表达式定义（spec）描述，由 Go 写的表�
 
 CSV 统一格式：`data_time`（RFC3339 UTC）、`subject_id`、`series_tag`、各数值列，空值写空串。
 
-**离线边界与虚拟列 `is_filled`：** `factor local eval` 不连接引擎本地存储，不支持 `udf.`；默认按均匀网格对原始 CSV 执行 `gapMask`（股票市场用 `--observed-grid` 避免休市被当作空洞）。生产同步器会按字段 `fill` 规则（`prev` / `zero`）填充缺失周期，并在表达式中提供虚拟列 **`is_filled`**（填充行为 `1`，真实行为 `0`；线上 `factor preview` 同样支持 `is_filled`）。含缺期或依赖 `is_filled` 的因子请优先用 `./bin/moox-cli factor preview` 在真实数据上试算核对。
+**离线边界与虚拟列 `is_filled`：** `factor local eval` / `report` 不连接引擎本地存储，不支持 `udf.`；默认开启 `--fill-gaps`，按生产同步器同源的字段 `fill` 规则（读取归档目录 `dataset.json` 或默认 `prev_close` / `zero` / `prev`）填充单标的内部缺期并提供虚拟列 **`is_filled`**（填充行为 `1`，真实行为 `0`），股票市场可配合 `--observed-grid` 跳过休市日；传 `--no-fill-gaps` 可切回旧的回看窗口空洞屏蔽模式。线上真数据验证仍可用 `./bin/moox-cli factor preview`。
 
 ## 2. 新旧对照
 
@@ -33,7 +35,7 @@ CSV 统一格式：`data_time`（RFC3339 UTC）、`subject_id`、`series_tag`、
 | 输出 | DataFrame 的列 | 单输出写 `output: <表达式>`（列名就是成员键）；共用参数的多输出写 `outputs:` 输出名 → 表达式（至少两个），最多 64 个 |
 | 分组 | 时序因子要自己 `groupby("series_tag")`；截面因子自己 `groupby(data_time)` | 自动：时序算子按 (subject_id, series_tag) 序列滚动，截面算子按 (data_time, series_tag) 分组 |
 | 窗口 | `rolling(n, min_periods=…)`，常见 `min_periods=1` | 严格窗口：窗口内有一个 NaN 结果就是 NaN，没有 `min_periods` |
-| 时间轴 | 只有存在的行，`rolling` 按行数滚动 | 生产本地存储按字段 `fill` 规则补成连续网格；离线 `eval` 不做这层填充，仍把原始 CSV 的缺期窗口屏蔽为空 |
+| 时间轴 | 只有存在的行，`rolling` 按行数滚动 | 生产本地存储按字段 `fill` 规则补成连续网格；离线 `eval`/`report` 默认 `--fill-gaps` 与生产一致（传 `--no-fill-gaps` 可切回旧空洞屏蔽） |
 | 空值 | NaN / ±Inf 写成 null | 同样：NaN、±Inf 一律记为 NaN，写入时为 null |
 | 截面全集 | `allow_partial_universe` | 不变：false 时本期全集不完整就整因子跳过，true 时剔除不可用标的照常计算（只对截面因子有效） |
 
@@ -376,7 +378,7 @@ n 按最长的缺值间隔取，验收时统计窗口内没有有效值的点数
 | 一致 | 两边都有值，`|a−b| ≤ atol + rtol·max(|a|,|b|)`（默认 rtol 1e−9、atol 1e−12） | 必须有 |
 | 双空 | 两边都是 null | 允许 |
 | 暖机新空 | 原来有值、DSL 为空，且距该序列第一根 K 线不足“该输出的回看 − 1”个周期（旧的 `min_periods=1`） | 允许，这是严格窗口的预期差异 |
-| 空洞新空 | 原来有值、DSL 为空，且按因子回看的窗口里缺了 K 线 | 允许，这是离线 eval 的空洞屏蔽，不能据此判断生产也为空 |
+| 空洞新空 | 原来有值、DSL 为空，且按因子回看的窗口里缺了 K 线 | 允许，这是离线 `eval --no-fill-gaps` 的空洞屏蔽（默认 `--fill-gaps` 与生产引擎一致会先填充再算），不能据此判断生产也为空 |
 | 其余新空 | 原来有值、DSL 为空，不属于上面两类 | 默认失败；只有逐条确认是退化窗口（分母为 0、窗口内常数等）后，才加 `--allow-new-null` |
 | 旧空新值 | 原来为空、DSL 有值 | 失败，说明写法不等价 |
 | 离散跳变 | 排名类列（`--discrete`）超出容差 | 不超过双方有值点的 1%（`--max-discrete-ratio`）时允许 |
@@ -397,8 +399,8 @@ n 按最长的缺值间隔取，验收时统计窗口内没有有效值的点数
      - 迁移整套策略的做法见 [strategy-migration.md](strategy-migration.md)。
 2. **NaN 参与比较**：pandas 里 `NaN > 0` 是 False，`np.where(change > 0, a, 0)` 在 change 为 NaN（例如第一行）时取 0；DSL 的比较遇到 NaN 得 NaN，`where` 结果也是 NaN。
    通常只影响暖机期；如果用户需要旧行为，写成 `where(fill_nan(change, 0) > 0, a, 0)`，并告诉用户这是有意保留的旧语义。
-3. **空洞**：旧代码按存在的行滚动，跨过缺失 K 线时窗口实际覆盖更长的时间；离线 `eval` 在规则网格上屏蔽缺期窗口，生产引擎则先按 `fill` 规则生成填充行再计算。
-   主验收用连续且与生产实际输入一致的数据；带空洞的原始 CSV 只验证离线工具行为（`synthetic --gaps N`），不能证明与生产结果等价。
+3. **空洞**：旧 Python 代码按存在的行滚动，跨过缺失 K 线时窗口实际覆盖更长的时间；生产引擎与离线 `eval` 默认 `--fill-gaps` 均先按 `fill` 规则生成填充行参与窗口计算（且仅输出真实行）。
+   与旧 Python 因子比对时，在 `eval` 加上 `--no-fill-gaps`（切回旧的规则网格空洞屏蔽）即可让 `compare` 将缺根窗口归入“空洞新空”；主验收仍应使用连续且与生产实际输入一致的数据，带空洞的原始 CSV 配合 `--no-fill-gaps` 只用于核对非空洞段等价性（`synthetic --gaps N`），生产复核（第 9 节）保持默认 `--fill-gaps`。
    空洞会让一致样本变少，排名类的跳变比例可能超过 1%，这不代表写法错误。
 4. **公式照抄，不“修正”**：例如旧 Bias 是 `close / 均值`（没有减 1），转写时保持 `close / ts_mean(close, window)`；要改公式是另一件事，必须用户明确要求。
 5. **输出列名**：列名由成员键推导（因子 ID、参数段、输出名，见第 3 节“成员键与列名”），不能另起别名，也没有列名模板。旧列名里带参数值的（例如 `bias_20`）写不出原名，转写后是 `bias`（默认参数）或 `bias__30` 这类名字；
@@ -465,7 +467,7 @@ SKILL_ROOT='/absolute/path/resolved-from-the-loaded-SKILL.md'
 python3 "$SKILL_ROOT/scripts/factor_py_check.py" synthetic --subjects 5 --bars 600 --output ./factor-convert/synthetic.csv
 ```
 
-真实数据有缺失 K 线时，`compare` 会把符合窗口判定的差异归入“空洞新空”；挑无空洞且字段有效的时间段做主验收。
+真实数据有缺失 K 线时，按 7.5 节给 `eval` 加 `--no-fill-gaps` 后，`compare` 会把符合窗口判定的差异归入“空洞新空”；挑无空洞且字段有效的时间段做主验收。
 
 ### 7.5 两边各算一遍
 
@@ -476,14 +478,14 @@ W=./factor-convert/zf_abs_mean
 python3 "$SKILL_ROOT/scripts/factor_py_check.py" run-python --factor-file "$W/zf_abs_mean.py" \
   --params '{"window": 20}' --inputs open,high,low,close --type timeseries --freq 1m \
   --input ./factor-convert/bars.csv --output "$W/py.csv"
-# DSL：--freq 写源数据的规范频率（支持偏移频率如 1h@15m；带偏移时输入 CSV 首行 data_time 须按偏移对齐，如 xx:15:00Z，否则报错），
-# 缺失的 K 线才会按引擎的网格语义处理
+# DSL：--freq 写源数据的规范频率（支持偏移频率如 1h@15m；带偏移时输入 CSV 首行 data_time 须按偏移对齐，如 xx:15:00Z，否则报错）。
+# 与旧 Python 因子比对时加 --no-fill-gaps，让缺失 K 线窗口按“空洞新空”隔离（第 9 节生产复核保持默认 --fill-gaps）。
 "$SKILL_ROOT/scripts/factor-expr.sh" eval --library "$W/lib.yaml" --factor-id zf_abs_mean \
-  --input ./factor-convert/bars.csv --freq 1m --output "$W/dsl.csv"
+  --input ./factor-convert/bars.csv --freq 1m --no-fill-gaps --output "$W/dsl.csv"
 ```
 
 截面因子用 `--type cross_section`（旧契约：一次拿到全部标的，多一列 `subject_id`）。
-`eval` 共用表达式编译器与执行器，但不模拟生产的本地填充、任务生命周期、连续水位和截面标的齐全检查。生产里严格截面因子（`allow_partial_universe: false`）遇到本期可用标的不全会整因子跳过；截面主验收要求每个时刻全部标的齐全。
+`eval` 共用表达式编译器与执行器，默认 `--fill-gaps` 已对齐生产的本地填充规则（且仅输出真实行；注意离线填充行仍计入当期截面，生产实时会剔除当期缺数的标的），仍不模拟任务生命周期、连续水位和截面标的齐全检查。生产里严格截面因子（`allow_partial_universe: false`）遇到本期可用标的不全会整因子跳过；截面主验收要求每个时刻全部标的齐全。
 
 ### 7.6 比较
 

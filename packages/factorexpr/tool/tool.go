@@ -1,4 +1,4 @@
-// Package tool 提供因子表达式离线工具的核心实现（functions、check、eval），
+// Package tool 提供因子表达式离线工具的核心实现（functions、check、eval、inspect、report），
 // 供独立命令 packages/factorexpr/cmd/factorexpr 与 moox-cli factor local 共用，纯 Go 无 CGO 依赖。
 package tool
 
@@ -24,10 +24,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Run 按命令行参数执行 functions、check 或 eval。
+// Run 按命令行参数执行 functions、check、eval、inspect 或 report。
 func Run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法：factorexpr functions|check|eval [参数]")
+		return errors.New("用法：factorexpr functions|check|eval|inspect|report [参数]")
 	}
 	switch args[0] {
 	case "functions":
@@ -36,8 +36,12 @@ func Run(args []string, out io.Writer) error {
 		return RunCheckArgs(args[1:], out)
 	case "eval":
 		return RunEvalArgs(args[1:], out)
+	case "inspect":
+		return RunInspectArgs(args[1:], out)
+	case "report":
+		return RunReportArgs(args[1:], out)
 	default:
-		return fmt.Errorf("未知子命令 %q（functions、check、eval）", args[0])
+		return fmt.Errorf("未知子命令 %q（functions、check、eval、inspect、report）", args[0])
 	}
 }
 
@@ -372,91 +376,6 @@ func RunCheck(opts CheckOptions, out io.Writer) error {
 
 // ---------------------------------------------------------------- eval
 
-type csvRow struct {
-	time   time.Time
-	key    exec.SeriesKey
-	values map[string]float64
-}
-
-// readBars 读取 K 线 CSV：data_time 必填（RFC3339），subject_id、series_tag 可选；仅按数值（或布尔 true=1 / false=0）读取因子实际引用的 requiredColumns，忽略未引用的字符串/时间等附加元数据列，空值、null、NaN 记为 NaN。
-func readBars(path string, requiredColumns []string) ([]csvRow, map[string]int, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer file.Close()
-	reader := csv.NewReader(file)
-	header, err := reader.Read()
-	if err != nil {
-		return nil, nil, fmt.Errorf("读取 %s 表头：%w", path, err)
-	}
-	index := map[string]int{}
-	for i, name := range header {
-		name = strings.TrimSpace(strings.TrimPrefix(name, "\xef\xbb\xbf"))
-		index[name] = i
-	}
-	if _, ok := index["data_time"]; !ok {
-		return nil, nil, fmt.Errorf("%s 缺少 data_time 列", path)
-	}
-	var valueColumns []string
-	seenNeed := map[string]bool{}
-	for _, need := range requiredColumns {
-		if _, ok := index[need]; ok && !seenNeed[need] {
-			seenNeed[need] = true
-			valueColumns = append(valueColumns, need)
-		}
-	}
-	var rows []csvRow
-	seen := map[string]bool{}
-	for line := 2; ; line++ {
-		record, err := reader.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s 第 %d 行：%w", path, line, err)
-		}
-		at, err := parseTime(record[index["data_time"]])
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s 第 %d 行 data_time：%w", path, line, err)
-		}
-		row := csvRow{time: at, key: exec.SeriesKey{Subject: "S"}, values: map[string]float64{}}
-		if i, ok := index["subject_id"]; ok {
-			row.key.Subject = record[i]
-		}
-		if i, ok := index["series_tag"]; ok {
-			row.key.Tag = record[i]
-		}
-		identity := fmt.Sprintf("%s\x00%s\x00%d", row.key.Subject, row.key.Tag, at.UnixNano())
-		if seen[identity] {
-			return nil, nil, fmt.Errorf("%s 第 %d 行与前面的行身份重复（subject_id、series_tag、data_time）", path, line)
-		}
-		seen[identity] = true
-		for _, name := range valueColumns {
-			raw := strings.TrimSpace(record[index[name]])
-			if raw == "" || strings.EqualFold(raw, "null") || strings.EqualFold(raw, "nan") {
-				row.values[name] = math.NaN()
-				continue
-			}
-			if strings.EqualFold(raw, "true") {
-				row.values[name] = 1
-				continue
-			}
-			if strings.EqualFold(raw, "false") {
-				row.values[name] = 0
-				continue
-			}
-			v, err := strconv.ParseFloat(raw, 64)
-			if err != nil {
-				return nil, nil, fmt.Errorf("%s 第 %d 行列 %s 不是数值：%q", path, line, name, raw)
-			}
-			row.values[name] = v
-		}
-		rows = append(rows, row)
-	}
-	return rows, index, nil
-}
-
 func parseTime(raw string) (time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02"} {
@@ -485,9 +404,9 @@ func parseEvalFrequency(raw string) (frequency.Bar, error) {
 	return bar, nil
 }
 
-// grid 返回从最早到最晚按 bar 等距的时间网格（与连续市场引擎一致）：缺失的 K 线在网格上读作 NaN。
+// barGrid 返回从最早到最晚按 bar 等距的时间网格（与连续市场引擎一致）。
 // 生成网格前校验首行时间是否对齐到 bar（含偏移，例如 1h@15m 首行必须落在 xx:15）。
-func grid(rows []csvRow, bar frequency.Bar) ([]time.Time, error) {
+func barGrid(rows []barDataRow, bar frequency.Bar) ([]time.Time, error) {
 	first, last := rows[0].time, rows[0].time
 	for _, row := range rows {
 		if row.time.Before(first) {
@@ -516,8 +435,8 @@ func grid(rows []csvRow, bar frequency.Bar) ([]time.Time, error) {
 	return times, nil
 }
 
-// observedTimes 按输入 CSV 实际出现的全部时刻去重升序排列（用于股票日线/分时等含休市跳空的交易时段序列）。
-func observedTimes(rows []csvRow) []time.Time {
+// observedBarTimes 按输入数据实际出现的全部时刻去重升序排列（用于股票日线/分时等含休市跳空的交易时段序列）。
+func observedBarTimes(rows []barDataRow) []time.Time {
 	seen := make(map[int64]time.Time, len(rows))
 	for _, row := range rows {
 		seen[row.time.UnixNano()] = row.time
@@ -530,9 +449,8 @@ func observedTimes(rows []csvRow) []time.Time {
 	return times
 }
 
-// gapMask 是这个离线工具自己的空洞屏蔽：因子在某标的某时刻的回看窗口（按因子的回看，从该标的第一根 K 线起算，之前的头部不算空洞）里，
-// 该标的任一序列缺了 K 线，这个因子在该标的该时刻的全部输出都屏蔽。生产不这样做：因子引擎先按填充规则补齐缺的 K 线再计算，不屏蔽。
-// 返回 masked[因子][序列键] 为需要屏蔽的网格下标集合。
+// gapMask 是关闭缺期填充（--no-fill-gaps）时的旧空洞屏蔽：因子在某标的某时刻的回看窗口（从该标的第一根 K 线起算）里，
+// 该标的任一序列缺了 K 线，这个因子在该标的该时刻的全部输出都屏蔽。默认 --fill-gaps 模式下已对齐生产填充规则，不走屏蔽。
 func gapMask(panel *exec.Panel, lookbacks map[string]int, pad, length int) map[string]map[exec.SeriesKey]map[int]bool {
 	series := panel.Series()
 	firstOf := map[exec.SeriesKey]int{}
@@ -577,39 +495,59 @@ type EvalOptions struct {
 	Input        string
 	Output       string
 	Freq         string
+	From         string
+	To           string
 	Workers      int
 	FactorIDs    []string
 	Params       []string
 	ObservedGrid bool
+	// NoFillGaps 为假（默认）时按生产 seriesstore 规则填充单标的内部缺期并支持虚拟列 is_filled；为真时退回旧空洞屏蔽模式。
+	NoFillGaps bool
 }
 
 func RunEvalArgs(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	library := fs.String("library", "", "YAML 因子库文件")
-	input := fs.String("input", "", "K 线 CSV（data_time、可选 subject_id 与 series_tag、各输入列）")
+	input := fs.String("input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（data_time、可选 subject_id 与 series_tag、各输入列）")
 	output := fs.String("output", "", "输出 CSV（默认标准输出）")
 	freqText := fs.String("freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d，必填）")
+	from := fs.String("from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
+	to := fs.String("to", "", "结束数据时间（不含，RFC3339 或 UTC 日期）")
 	workers := fs.Int("workers", 4, "并行度")
-	observedGrid := fs.Bool("observed-grid", false, "按输入 CSV 实际出现的交易时刻建网格（适用于含周末/休市跳空的股票序列）")
+	observedGrid := fs.Bool("observed-grid", false, "按输入数据实际出现的交易时刻建网格（适用于含周末/休市跳空的股票序列）")
+	fillGaps := fs.Bool("fill-gaps", true, "按生产 seriesstore 规则（prev_close/zero/prev）填充单标的内部缺期并支持 is_filled（默认开启）")
+	noFillGaps := fs.Bool("no-fill-gaps", false, "关闭缺期填充，保留旧的回看窗口空洞屏蔽模式")
 	var ids, paramFlags listFlag
 	fs.Var(&ids, "factor-id", "要试算的因子（可重复或逗号分隔，必填）")
 	fs.Var(&paramFlags, "param", "参数取值 因子ID.参数名=值（可重复或逗号分隔），对全部标的生效；没给的参数用默认值")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	fillGapsSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "fill-gaps" {
+			fillGapsSet = true
+		}
+	})
+	if fillGapsSet && *fillGaps && *noFillGaps {
+		return errors.New("--fill-gaps 与 --no-fill-gaps 不能同时冲突指定")
+	}
 	return RunEval(EvalOptions{
 		Library:      *library,
 		Input:        *input,
 		Output:       *output,
 		Freq:         *freqText,
+		From:         *from,
+		To:           *to,
 		Workers:      *workers,
 		FactorIDs:    ids,
 		Params:       paramFlags,
 		ObservedGrid: *observedGrid,
+		NoFillGaps:   *noFillGaps || !*fillGaps,
 	}, out)
 }
 
-func RunEval(opts EvalOptions, out io.Writer) error {
+func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
 	if strings.TrimSpace(opts.Library) == "" || strings.TrimSpace(opts.Input) == "" || len(opts.FactorIDs) == 0 || strings.TrimSpace(opts.Freq) == "" {
 		return errors.New("--library、--input、--factor-id、--freq 必填")
 	}
@@ -617,6 +555,10 @@ func RunEval(opts EvalOptions, out io.Writer) error {
 		opts.Workers = 4
 	}
 	bar, err := parseEvalFrequency(opts.Freq)
+	if err != nil {
+		return err
+	}
+	filter, err := parseTimeFilter(opts.From, opts.To)
 	if err != nil {
 		return err
 	}
@@ -647,52 +589,48 @@ func RunEval(opts EvalOptions, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rows, columns, err := readBars(opts.Input, program.Columns)
+
+	fillGaps := !opts.NoFillGaps
+	readCols := append([]string(nil), program.Columns...)
+	if fillGaps {
+		readCols = append(readCols, "close")
+	}
+	loaded, err := readBarsInput(opts.Input, readBarsOptions{
+		numericColumns: readCols,
+		filter:         filter,
+	})
 	if err != nil {
 		return err
 	}
-	if len(rows) == 0 {
+	if len(loaded.rows) == 0 {
 		return errors.New("输入没有数据行")
 	}
 	for _, need := range program.Columns {
-		if _, ok := columns[need]; !ok {
+		if need == FilledColumn {
+			continue
+		}
+		if !loaded.columns[need] {
 			return fmt.Errorf("输入 CSV 缺少因子需要的列 %s", need)
 		}
 	}
 	var times []time.Time
 	if opts.ObservedGrid {
-		times = observedTimes(rows)
+		times = observedBarTimes(loaded.rows)
 	} else {
-		times, err = grid(rows, bar)
+		times, err = barGrid(loaded.rows, bar)
 		if err != nil {
 			return err
 		}
 	}
-	position := make(map[int64]int, len(times))
-	for i, at := range times {
-		position[at.UnixNano()] = i
-	}
-	keySet := map[exec.SeriesKey]bool{}
-	var keys []exec.SeriesKey
-	for _, row := range rows {
-		if !keySet[row.key] {
-			keySet[row.key] = true
-			keys = append(keys, row.key)
-		}
-	}
 	// 网格前面补 lookback−1 个空位：每个有源行的时刻都能作为目标，窗口不满的结果自然是 NaN（与引擎的严格窗口一致）。
 	pad := program.Lookback - 1
-	panel, err := exec.NewPanel(len(times)+pad, program.Columns, keys)
+	built, err := buildPanelFromBars(&loaded, times, program.Columns, pad, fillGaps)
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		s, _ := panel.SeriesIndex(row.key)
-		t := position[row.time.UnixNano()] + pad
-		for c, name := range program.Columns {
-			panel.Set(c, s, t, row.values[name])
-		}
-		panel.MarkPresent(s, t)
+	panel := built.panel
+	if err := checkEvenGridHolidayGuard(opts.ObservedGrid, fillGaps, len(panel.Series()), len(times), built.emptyGridPeriods); err != nil {
+		return err
 	}
 	params := map[string][]float64{}
 	for factorID, given := range values {
@@ -709,14 +647,21 @@ func RunEval(opts EvalOptions, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	masked := gapMask(panel, lookbacks, pad, len(times))
+	var masked map[string]map[exec.SeriesKey]map[int]bool
+	if !fillGaps {
+		masked = gapMask(panel, lookbacks, pad, len(times))
+	}
 	writer := out
 	if opts.Output != "" {
 		file, err := os.Create(opts.Output)
 		if err != nil {
 			return err
 		}
-		defer file.Close()
+		defer func() {
+			if closeErr := closeOutputFile(file, opts.Output); retErr == nil && closeErr != nil {
+				retErr = closeErr
+			}
+		}()
 		writer = file
 	}
 	w := csv.NewWriter(writer)
@@ -729,13 +674,14 @@ func RunEval(opts EvalOptions, out io.Writer) error {
 	}
 	for s, key := range result.Series {
 		for t := result.Start; t <= result.End; t++ {
-			if !result.Present(s, t) {
+			// 与生产实时/回放口径一致：填充行仅参与窗口计算，不作为独立输出行写出。
+			if !result.Present(s, t) || !built.realPresent[s][t-pad] {
 				continue
 			}
 			record := []string{times[t-pad].Format(time.RFC3339), key.Subject, key.Tag}
 			for c := range result.Columns {
 				v := result.Value(c, s, t)
-				if masked[result.Columns[c].FactorID][key][t-pad] {
+				if masked != nil && masked[result.Columns[c].FactorID][key][t-pad] {
 					v = math.NaN()
 				}
 				if math.IsNaN(v) || math.IsInf(v, 0) {
