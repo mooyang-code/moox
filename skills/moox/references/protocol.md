@@ -1,12 +1,12 @@
 # 协议与命名边界
 
-Storage 元数据保存在 primary 的 SQLite（`modules/storage/schema/metadata.sql`，共 8 张表），由
-`modules/storage/internal/service/metadata/sqlite/store.go` 按库结构比对与 `data-format` 格式文件严格校验（不一致拒绝启动、需全新部署，没有自动迁移）。全部数据集都存在 storage-primary 进程内的同一个 Pebble 库里，
+Storage 元数据保存在 primary 的 SQLite（`modules/storage/schema/metadata.sql`，共 9 张表），由
+`modules/storage/internal/service/metadata/sqlite/store.go` 按库结构比对与 `data-format` 格式文件严格校验（不一致拒绝启动，无自动在线迁移；仅在发布说明明确支持时可离线执行 `moox-storage-cli migrate-metadata`）。全部数据集都存在 storage-primary 进程内的同一个 Pebble 库里，
 Dataset 不记录所属节点；数据集建好即为 active，可以直接写入，没有激活步骤。
 
 ## 当前模型
 
-- 元数据：Space、DataSource、Subject、Tag、TagMember、Dataset、DatasetColumn；每个数据集恰好有一个查询索引（View），按 `(space_id, dataset_id)` 寻址，不单独登记。
+- 元数据：Space、DataSource、Subject、Tag、TagMember、TagHistory（`t_subject_tag_history`）、Dataset、DatasetColumn；每个数据集恰好有一个查询索引（View），按 `(space_id, dataset_id)` 寻址，不单独登记。
 - 因子：全局 Factor 定义；Space 内的 FactorTask、任务成员与结果 Dataset。成员键、结果列名和任务相关 ID 由 `packages/factorname` 推导。
 - 归档：ArchiveTask、ArchiveRun、ArchivePartition，由 `modules/archive/proto` 定义。
 - 事实读写与 View 查询共用一套 `RowKey` 与 `Row`（`key`、`fields`）：`RowKey` 包含 `space_id`、`dataset_id` 以及时序键 `TimeSeriesRowKey`（`subject_id`、`frequency`、`data_time`、`series_tag`）或记录键 `RecordRowKey`（`record_id`、`version`）。时序键的 `frequency` 必须与 Dataset 固定频率一致；`TimeSeriesRowKey.series_tag` 不是 optional，空值即默认序列。

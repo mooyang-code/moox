@@ -4,16 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	coremetadata "github.com/mooyang-code/moox/modules/storage/internal/service/metadata"
 	storageschema "github.com/mooyang-code/moox/modules/storage/schema"
 	"github.com/mooyang-code/moox/packages/dataformat"
-	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
@@ -50,7 +47,8 @@ func (s *Store) WithReadSnapshot(ctx context.Context, fn func(context.Context) e
 
 // Options 保存 SQLite 元数据存储打开配置。
 type Options struct {
-	Path string
+	Path     string
+	ReadOnly bool
 }
 
 // Store 封装 SQLite 元数据表的直接读写能力。
@@ -66,6 +64,8 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	db, err := sqlitedb.OpenSQL(sqlitedb.Options{
 		Path:          opts.Path,
 		BusyTimeoutMS: 5000,
+		ReadOnly:      opts.ReadOnly,
+		SkipCreateDir: opts.ReadOnly,
 	})
 	if err != nil {
 		return nil, err
@@ -107,20 +107,11 @@ func RecordPrimaryFormat(storageRoot string, hasExistingData bool) error {
 	if strings.TrimSpace(storageRoot) == "" {
 		return nil
 	}
-	eventsDigest, err := events.StorageMessagesFormatDigest()
+	rec, err := ExpectedPrimaryFormat()
 	if err != nil {
-		return fmt.Errorf("计算事件格式摘要失败：%w", err)
+		return err
 	}
-	return sqlitedb.RecordFormatAt(
-		filepath.Join(storageRoot, dataformat.FileName),
-		"storage-primary",
-		storageschema.AllSQL(),
-		map[string]string{
-			dataformat.PartStoragePebbleLayout: strconv.Itoa(dataformat.StoragePebbleLayoutVersion),
-			dataformat.PartEvents:              eventsDigest,
-		},
-		hasExistingData,
-	)
+	return dataformat.VerifyOrWriteFile(filepath.Join(storageRoot, dataformat.FileName), rec, hasExistingData)
 }
 
 func (s *Store) nowUTC() time.Time {

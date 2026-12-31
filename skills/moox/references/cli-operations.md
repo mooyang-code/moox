@@ -6,10 +6,10 @@
 ## 前置条件
 
 - 命令在产物包（或仓库）根目录执行，读取当前目录的 `moox.toml`（`--file` 指定）；`moox-cli` 与存储机上 `<部署根>/bin/moox-storage-cli` 必须来自同一版本。
-- Storage 维护命令（`repair-view`）不调用 Admin、不连接 EventBus，不需要任何 EventBus 凭据。
+- Storage 维护命令（`repair-view`、`migrate-metadata`、`export-tag-history`、`import-tag-history`、`derive-tag-history`）不调用 Admin、不连接 EventBus，不需要任何 EventBus 凭据。
 - 不要把任何 token、签名私钥写进命令、脚本、日志或 Skill。
-- `--yes` 才会执行修改；不带 `--yes` 时 `moox-cli storage …` 自动加 `--dry-run` 只预览。
-- 路径参数（`--storage-conf`、`--view-conf`）缺省时按部署根补齐（`<部署根>/config/storage-primary/storage.yaml`、`<部署根>/config/storage-view/storage.yaml`），不要再手写路径。
+- `--yes` 才会执行修改；不带 `--yes` 时写类 `moox-cli storage …` 自动加 `--dry-run` 只预览（只读的 `export-tag-history` 不加 `--dry-run`，未指定 `--output` 时直接透传 JSONL 标准输出流）。
+- 路径参数（`--storage-conf`、`--view-conf`）缺省时按部署根补齐（`<部署根>/config/storage-primary/storage.yaml`、`<部署根>/config/storage-view/storage.yaml`），不要再手写路径；`--input`/`--output` 为存储机路径，`setup wipe` 前导出请写到部署根之外并用 `host get` 取回。
 - 命令输出 sanitized JSON，同时保存在存储机 `<部署根>/logs/storage-maintenance/<动作>-<时间>.log`；应保留 `view_indexes_removed` 和 `restarted` 等字段用于运维记录。退出码与存储机上的程序一致。
 - 用 `--host <主机 ID>` 可以指定在哪台主机上执行（默认 `storage-primary` 所在主机）；`--help` 只显示本地说明，不连接主机。
 
