@@ -138,15 +138,13 @@
     </a-form-item>
     <a-form-item label="紧凑落盘">
       <a-switch v-model="form.compact_bars" />
-      <template #extra
-        >开启后不保存逐期目标与持仓快照，仅保留曲线、指标、摘要与仓位变动事件，用于宽截面长历史回放以大幅减少磁盘占用。</template
-      >
+      <template #extra>{{ compactBarsHint }}</template>
     </a-form-item>
   </a-form>
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { Modal } from "@arco-design/web-vue";
 import { formatBar } from "@/utils/frequency";
 import type { Strategy } from "@/api/strategy/types";
@@ -154,6 +152,7 @@ import type { FactorTask } from "@/api/factor/types";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { EQUAL_WEIGHT_BENCHMARK_DSL } from "@/views/strategy/replay/compare-model";
+import { classifyWideSignalDSL } from "@/views/strategy/dsl";
 import { recentRange } from "@/views/strategy/replay/model";
 import {
   type ReplayFormState,
@@ -232,6 +231,85 @@ const fillModeHint = computed(() =>
     ? "当期收盘产生信号，下一根 K 线开盘价执行调仓（Delay 1），消除收盘信号按同根收盘价成交的理想化偏差；要求 View 含 open 列。"
     : "按当期收盘价成交的理想化假设；A 股或短周期策略建议改用次根开盘价（Delay 1）交叉验证。"
 );
+// 宽截面连续信号配权（method: signal 且候选 > 50）默认开启紧凑落盘：
+// - 同一来源下用户手动关闭或由历史回放“按此配置重新发起”预填（preserve_compact_bars）后不再覆盖；
+// - 草稿编辑中途出现 YAML 语法错误时保持上一次宽截面判断，不重置手动关闭状态；
+// - 离开宽截面来源时，仅撤回此前由系统自动勾选的那一次，不改动用户手动开启的开关。
+const activeDSLYaml = computed(() => {
+  if (form.value.instance_id) {
+    return props.strategies.find(item => item.strategy_id === form.value.instance_strategy_id)?.dsl_yaml ?? "";
+  }
+  if (form.value.source === "dsl") return form.value.dsl_yaml;
+  return props.strategies.find(item => item.strategy_id === form.value.strategy_id)?.dsl_yaml ?? "";
+});
+const activeSourceKey = computed(() => {
+  if (form.value.instance_id) return `instance:${form.value.instance_id}`;
+  if (form.value.source === "dsl") return "dsl";
+  return `definition:${form.value.strategy_id}`;
+});
+const wideSignal = ref(false);
+let applyingAutoCompact = false;
+let autoCompactApplied = false;
+let manualCompactForSource = "";
+function setAutoCompact(next: boolean) {
+  applyingAutoCompact = true;
+  form.value.compact_bars = next;
+  applyingAutoCompact = false;
+}
+watch(
+  () => form.value.compact_bars,
+  () => {
+    if (applyingAutoCompact) return;
+    autoCompactApplied = false;
+    manualCompactForSource = activeSourceKey.value;
+  },
+  { flush: "sync" }
+);
+watch(
+  [activeSourceKey, activeDSLYaml, () => form.value.preserve_compact_bars],
+  ([sourceKey, dslYaml, preserve], prev) => {
+    const prevSourceKey = prev?.[0] ?? "";
+    const sourceChanged = prev !== undefined && sourceKey !== prevSourceKey;
+    if (sourceChanged && manualCompactForSource !== sourceKey) {
+      manualCompactForSource = "";
+    }
+    const status = classifyWideSignalDSL(dslYaml);
+    if (status === "wide") {
+      wideSignal.value = true;
+    } else if (status === "narrow") {
+      wideSignal.value = false;
+      if (sourceKey === "dsl" && !dslYaml.trim() && !preserve) {
+        manualCompactForSource = "";
+      }
+    } else if (sourceChanged) {
+      wideSignal.value = false;
+    }
+    if (preserve) {
+      form.value.preserve_compact_bars = false;
+      manualCompactForSource = sourceKey;
+      autoCompactApplied = false;
+      return;
+    }
+    if (wideSignal.value) {
+      if (manualCompactForSource !== sourceKey && !form.value.compact_bars) {
+        setAutoCompact(true);
+        autoCompactApplied = true;
+      }
+    } else if (autoCompactApplied && status === "narrow") {
+      setAutoCompact(false);
+      autoCompactApplied = false;
+    }
+  },
+  { immediate: true }
+);
+const compactBarsHint = computed(() => {
+  if (wideSignal.value) {
+    return form.value.compact_bars
+      ? "当前策略使用 method: signal 且候选超过 50 个标的，已开启紧凑落盘以防撑爆数据库；如需逐期明细可手动关闭。"
+      : "当前策略使用 method: signal 且候选超过 50 个标的，建议开启紧凑落盘以防撑爆数据库（当前已关闭）。";
+  }
+  return "开启后不保存逐期目标与持仓快照，仅保留曲线、指标、摘要与仓位变动事件，用于宽截面长历史回放以大幅减少磁盘占用。";
+});
 // 永续手续费只在主帧读永续时用到
 const mainMarkets = computed(() => replayMainMarkets(form.value));
 const usesSwap = computed(() => mainMarkets.value.includes("swap"));
@@ -242,6 +320,8 @@ function taskLabel(market: string) {
 /** 填入全池等权基准 DSL 模板并开启紧凑落盘（已有非空且不同的草稿时先二次确认，避免覆盖未保存编辑）。 */
 function fillEqualWeightBenchmark() {
   const apply = () => {
+    autoCompactApplied = false;
+    manualCompactForSource = "dsl";
     form.value.dsl_yaml = EQUAL_WEIGHT_BENCHMARK_DSL;
     form.value.compact_bars = true;
   };

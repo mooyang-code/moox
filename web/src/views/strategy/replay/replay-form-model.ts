@@ -31,6 +31,8 @@ export interface ReplayFormState {
   fill_mode: ReplayFillMode;
   /** 紧凑落盘模式：不保存逐期目标与持仓快照，仅保留曲线、指标、摘要与事件。 */
   compact_bars: boolean;
+  /** 由历史回放“按此配置重新发起”预填时为真：保留原回放的 compact_bars 选择，不由宽截面规则自动覆写，直到用户切换来源。 */
+  preserve_compact_bars?: boolean;
   /** 从实例发起时实例引用的策略定义（页面按实例 ID 读回）；只用来判断是不是策略池，没读到时为空。 */
   instance_strategy_id?: string;
   /** 后端按定义或 DSL 草稿推出的要绑定的任务（页面读回；从实例发起时按实例引用的定义）；还没读到时为空。 */

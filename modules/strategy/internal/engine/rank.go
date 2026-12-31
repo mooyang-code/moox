@@ -35,6 +35,7 @@ const (
 	reasonNotExpected         = "not_expected"
 	reasonPeriodSkipped       = "period_skipped"
 	reasonWeightNonPositive   = "weight_non_positive"
+	reasonSignalNonPositive   = "signal_non_positive"
 	reasonWeightTruncatedZero = "weight_truncated_zero"
 )
 
@@ -188,12 +189,17 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	}
 	// 选择个数：比例的分母是通过 filter 且分数有效的样本数（select.where 之前）。
 	count := rule.Rule.Select.Count(len(live))
-	// 只在本根实际做选择时说明（普通规则每根都选；holding 只在建仓、补建批次的 bar 上选）。
+	// 只在本根实际做选择且未跳过守门时说明（普通规则每根都选；holding 只在建仓、补建批次的 bar 上选）。
+	// weight.method=signal 推迟到配权后与 len(chosen)==0 / posCount==0 / signalCapShortNote 统一择最精确的一条输出，避免重复说明。
 	capShortEmitted := false
-	if rule.Rule.Holding == nil || len(rebuild) > 0 {
+	capShortText := ""
+	if !sets.waived && (rule.Rule.Holding == nil || len(rebuild) > 0) {
 		if note := capShortNote(rule, count); note != "" {
-			result.notes = append(result.notes, note)
-			capShortEmitted = true
+			capShortText = note
+			if rule.Rule.Weight.Method != dsl.WeightMethodSignal {
+				result.notes = append(result.notes, note)
+				capShortEmitted = true
+			}
 		}
 	}
 	// skipReasons 记下候选因分组名额、二次排序没能入选的原因（见 select.go）。
@@ -217,7 +223,7 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	fresh := make(map[string]struct{})
 	notChosenReason := reasonNotSelected
 	if rule.Rule.Holding != nil {
-		outcome, err := evaluateHolding(rule, frame, sets, previous, rebuild, ordered, scored.values, pick, explain, rankOf, stops, count, capShortEmitted)
+		outcome, err := evaluateHolding(rule, frame, sets, previous, rebuild, ordered, scored.values, pick, explain, rankOf, stops, count, capShortEmitted, capShortText)
 		if err != nil {
 			return ruleResult{}, err
 		}
@@ -234,7 +240,8 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 		}
 		chosen = pick(eligible, bufferHeld)
 		var nonPosSet map[string]struct{}
-		if rule.Rule.Weight.Method == dsl.WeightMethodColumn {
+		switch rule.Rule.Weight.Method {
+		case dsl.WeightMethodColumn:
 			var nonPositive []string
 			var posCount int
 			weights, nonPositive, posCount = allocateColumn(chosen, rule.Rule.Weight, columnValues(chosen, rule.Rule.Weight.Column, frame.Rows), nil)
@@ -252,7 +259,30 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 					result.notes = append(result.notes, note)
 				}
 			}
-		} else {
+		case dsl.WeightMethodSignal:
+			var nonPositive []string
+			var posCount int
+			weights, nonPositive, posCount = allocateSignal(chosen, rule.Rule.Weight, scored.values, rule.Rule.Side)
+			if len(nonPositive) > 0 {
+				nonPosSet = make(map[string]struct{}, len(nonPositive))
+				for _, id := range nonPositive {
+					nonPosSet[id] = struct{}{}
+					explain.reject(id, StageDropped, reasonSignalNonPositive, scoreOf(id), rankOf[id])
+				}
+			}
+			switch {
+			case len(chosen) == 0 && !sets.waived:
+				result.notes = append(result.notes, fmt.Sprintf("规则 %s 本期未选中任何标的，本规则预算留作现金（若与对向规则配对做市场中性，组合净敞口将偏离 0）", rule.Rule.ID))
+			case len(chosen) > 0 && posCount == 0:
+				result.notes = append(result.notes, fmt.Sprintf("规则 %s 的有效信号强度对全部 %d 个选中标的不大于 0，本规则预算留作现金（若与对向规则配对做市场中性，组合净敞口将偏离 0）", rule.Rule.ID, len(chosen)))
+			case posCount > 0 && capShortText != "" && posCount >= count:
+				result.notes = append(result.notes, capShortText)
+			case posCount > 0:
+				if note := signalCapShortNote(rule, posCount); note != "" {
+					result.notes = append(result.notes, note)
+				}
+			}
+		default:
 			weights = allocate(chosen, rule.Rule.Weight)
 		}
 		for _, id := range chosen {
@@ -454,7 +484,7 @@ type holdingOutcome struct {
 // 满 bars 根的批次到期并在同一 bar 重建。启用后的第一根 ok bar 上建立全部批次；建仓 bar 没有产生 ok 决策（守门跳过、
 // 无数据、停机）时，到期的批次不会被丢弃清仓，而是在之后第一根 ok bar 上补建。补建与首次建立的批次，建仓序号都按
 // 各自的 offset 对齐到最近一个应建仓的 bar，下一次照常在 offset 上重建。rebuild 是 holdingRebuilds 给出的本期批次。
-func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous RuleState, rebuild []int, ordered []string, scores map[string]float64, pick func(eligible, bufferHeld []string) []string, explain *explanation, rankOf map[string]int, stops *stopTracker, count int, capShortEmitted bool) (holdingOutcome, error) {
+func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous RuleState, rebuild []int, ordered []string, scores map[string]float64, pick func(eligible, bufferHeld []string) []string, explain *explanation, rankOf map[string]int, stops *stopTracker, count int, capShortEmitted bool, capShortText string) (holdingOutcome, error) {
 	holding := rule.Rule.Holding
 	// 止损：先判断上期全部批次的成员（含本期要重建的批次，触发后同样进入冷却），冻结成员不判断。
 	stoppedIn := make(map[int]map[string]bool)
@@ -534,7 +564,8 @@ func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previou
 		outcome.chosen = chosen
 		var base map[string]quant.Decimal
 		var nonPosSet map[string]struct{}
-		if rule.Rule.Weight.Method == dsl.WeightMethodColumn {
+		switch rule.Rule.Weight.Method {
+		case dsl.WeightMethodColumn:
 			var capRat *big.Rat
 			if rule.Rule.Weight.HasCap {
 				capRat = new(big.Rat).Quo(rule.Rule.Weight.Cap.Rat(), rule.Rule.Weight.Total.Rat())
@@ -557,7 +588,35 @@ func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previou
 					outcome.notes = append(outcome.notes, note)
 				}
 			}
-		} else {
+		case dsl.WeightMethodSignal:
+			var capRat *big.Rat
+			if rule.Rule.Weight.HasCap {
+				capRat = new(big.Rat).Quo(rule.Rule.Weight.Cap.Rat(), rule.Rule.Weight.Total.Rat())
+			}
+			var nonPositive []string
+			var posCount int
+			base, nonPositive, posCount = allocateSignalRat(chosen, big.NewRat(1, 1), capRat, scores, rule.Rule.Side)
+			if len(nonPositive) > 0 {
+				nonPosSet = make(map[string]struct{}, len(nonPositive))
+				for _, id := range nonPositive {
+					nonPosSet[id] = struct{}{}
+					score := scores[id]
+					explain.reject(id, StageDropped, reasonSignalNonPositive, &score, rankOf[id])
+				}
+			}
+			switch {
+			case len(chosen) == 0:
+				outcome.notes = append(outcome.notes, fmt.Sprintf("规则 %s 本期未选中任何标的，本期新建批次留作现金（若与对向规则配对做市场中性，组合净敞口将偏离 0）", rule.Rule.ID))
+			case len(chosen) > 0 && posCount == 0:
+				outcome.notes = append(outcome.notes, fmt.Sprintf("规则 %s 的有效信号强度对全部 %d 个选中标的不大于 0，本期新建批次留作现金（若与对向规则配对做市场中性，组合净敞口将偏离 0）", rule.Rule.ID, len(chosen)))
+			case posCount > 0 && capShortText != "" && posCount >= count:
+				outcome.notes = append(outcome.notes, capShortText)
+			case posCount > 0:
+				if note := signalCapShortNote(rule, posCount); note != "" {
+					outcome.notes = append(outcome.notes, note)
+				}
+			}
+		default:
 			base = baseShares(chosen, quant.One(), rule.Rule.Weight.Method)
 			if rule.Rule.Weight.HasCap {
 				// 先配权（含 cap）再 filter_after：cap 在完整选中集合上按批次份额落实并保存（份额上限 = cap / total，各批次叠加后

@@ -223,6 +223,170 @@ describe("回放表单的因子数据来源", () => {
       confirmSpy.mockRestore();
     }
   });
+
+  it("宽截面 method: signal（候选 > 50）默认勾选紧凑落盘，小截面不自动勾选，且允许同一来源下手动关闭", async () => {
+    const wideSignalDSL = `name: wide_sig
+rules:
+  - id: long_r
+    score: alpha
+    select: { top: 0.5 }
+    weight: { total: 0.5, method: signal }
+  - id: short_r
+    side: short
+    score: alpha
+    select: { bottom: 0.5 }
+    weight: { total: 0.5, method: signal }
+`;
+    const narrowSignalDSL = `name: narrow_sig
+rules:
+  - id: long_r
+    score: alpha
+    select: { top: 20 }
+    weight: { total: 1, method: signal }
+`;
+    // 1. 已保存定义：宽截面 signal 自动勾选紧凑落盘
+    const form = reactive({ ...base(), strategy_id: "wide_1", compact_bars: false });
+    const wrapper = mountWithDefinitions({
+      props: {
+        modelValue: form,
+        strategies: [
+          { strategy_id: "wide_1", name: "宽截面1", dsl_yaml: wideSignalDSL },
+          { strategy_id: "wide_2", name: "宽截面2", dsl_yaml: wideSignalDSL },
+          { strategy_id: "narrow_1", name: "窄截面", dsl_yaml: narrowSignalDSL }
+        ] as never,
+        tasks: [{ task_id: "ftask_a", frequency: "1h" }] as never,
+        tasksLoading: false
+      },
+      global: { plugins: [ArcoVue] }
+    });
+    await flushPromises();
+    expect(form.compact_bars).toBe(true);
+    expect(wrapper.text()).toContain("已开启紧凑落盘以防撑爆数据库");
+
+    // 同一来源下手动关闭紧凑落盘后，修改其他字段不覆盖用户选择，提示切换为建议文案
+    form.compact_bars = false;
+    form.slippage_bps = 5;
+    await flushPromises();
+    expect(form.compact_bars).toBe(false);
+    expect(wrapper.text()).toContain("当前已关闭");
+
+    // 切换到另一份宽截面 signal 定义时重新默认勾选
+    form.strategy_id = "wide_2";
+    await flushPromises();
+    expect(form.compact_bars).toBe(true);
+
+    // 从宽截面（系统自动勾选）切到窄截面时自动撤回紧凑落盘，避免窄策略无声丢失逐期明细
+    form.strategy_id = "narrow_1";
+    await flushPromises();
+    expect(form.compact_bars).toBe(false);
+
+    // 若用户手动开启紧凑落盘后再切换窄定义，不撤回用户显式选择
+    form.compact_bars = true;
+    await flushPromises();
+    form.strategy_id = "wide_1";
+    await flushPromises();
+    form.strategy_id = "narrow_1";
+    await flushPromises();
+    expect(form.compact_bars).toBe(true);
+
+    // 2. 窄截面 signal 定义（top: 20 <= 50）不自动勾选
+    const narrowForm = reactive({ ...base(), strategy_id: "narrow_1", compact_bars: false });
+    mountWithDefinitions({
+      props: {
+        modelValue: narrowForm,
+        strategies: [{ strategy_id: "narrow_1", name: "窄截面", dsl_yaml: narrowSignalDSL }] as never,
+        tasks: [{ task_id: "ftask_a", frequency: "1h" }] as never,
+        tasksLoading: false
+      },
+      global: { plugins: [ArcoVue] }
+    });
+    await flushPromises();
+    expect(narrowForm.compact_bars).toBe(false);
+
+    // 3. DSL 草稿模式粘贴宽截面 signal 时自动勾选；同草稿手动关闭后经历非法 YAML 中间态并恢复合法时仍保持关闭
+    const draftForm = reactive({ ...base(), source: "dsl" as const, dsl_yaml: "", compact_bars: false });
+    mountWithDefinitions({
+      props: {
+        modelValue: draftForm,
+        strategies: [] as never,
+        tasks: [{ task_id: "ftask_a", frequency: "1h" }] as never,
+        tasksLoading: false
+      },
+      global: { plugins: [ArcoVue] }
+    });
+    await flushPromises();
+    expect(draftForm.compact_bars).toBe(false);
+    draftForm.dsl_yaml = wideSignalDSL;
+    await flushPromises();
+    expect(draftForm.compact_bars).toBe(true);
+    draftForm.compact_bars = false;
+    await flushPromises();
+    // 编辑中间态出现 YAML 语法错误
+    draftForm.dsl_yaml = wideSignalDSL + "portfolio: {";
+    await flushPromises();
+    expect(draftForm.compact_bars).toBe(false);
+    // 补全为合法 YAML 后仍尊重用户手动关闭
+    draftForm.dsl_yaml = wideSignalDSL + "portfolio: { leverage: 1 }\n";
+    await flushPromises();
+    expect(draftForm.compact_bars).toBe(false);
+
+    // 4. “按此配置重新发起”（preserve_compact_bars=true）连续触发均保留原回放 compact_bars=false
+    const rerunForm = reactive({
+      ...base(),
+      source: "dsl" as const,
+      dsl_yaml: wideSignalDSL,
+      compact_bars: false,
+      preserve_compact_bars: true
+    });
+    mountWithDefinitions({
+      props: {
+        modelValue: rerunForm,
+        strategies: [{ strategy_id: "wide_1", name: "宽截面1", dsl_yaml: wideSignalDSL }] as never,
+        tasks: [{ task_id: "ftask_a", frequency: "1h" }] as never,
+        tasksLoading: false
+      },
+      global: { plugins: [ArcoVue] }
+    });
+    await flushPromises();
+    expect(rerunForm.compact_bars).toBe(false);
+    expect(rerunForm.preserve_compact_bars).toBe(false);
+    // 第二次重跑同样保留 false
+    rerunForm.compact_bars = false;
+    rerunForm.preserve_compact_bars = true;
+    await flushPromises();
+    expect(rerunForm.compact_bars).toBe(false);
+    // 用户切换到已保存宽截面定义后，恢复自动勾选
+    rerunForm.source = "definition";
+    rerunForm.strategy_id = "wide_1";
+    await flushPromises();
+    expect(rerunForm.compact_bars).toBe(true);
+
+    // 5. 实例回放：策略列表异步到达后按引用定义自动勾选紧凑落盘
+    const instForm = reactive({
+      ...base(),
+      instance_id: "inst_wide",
+      instance_strategy_id: "wide_1",
+      strategy_id: "",
+      compact_bars: false
+    });
+    const instWrapper = mountWithDefinitions({
+      props: {
+        modelValue: instForm,
+        strategies: [] as never,
+        tasks: [{ task_id: "ftask_a", frequency: "1h" }] as never,
+        tasksLoading: false
+      },
+      global: { plugins: [ArcoVue] }
+    });
+    await flushPromises();
+    expect(instForm.compact_bars).toBe(false);
+    registerFixtureDefinitions([{ strategy_id: "wide_1", dsl_yaml: wideSignalDSL }]);
+    await instWrapper.setProps({
+      strategies: [{ strategy_id: "wide_1", name: "宽截面1", dsl_yaml: wideSignalDSL }] as never
+    });
+    await flushPromises();
+    expect(instForm.compact_bars).toBe(true);
+  });
 });
 
 const reqMock = vi.hoisted(() => ({ error: "", reload: vi.fn() }));

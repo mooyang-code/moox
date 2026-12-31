@@ -465,3 +465,129 @@ export function summarizeDSL(source: string): string {
     .join("、");
   return `${bar} · ${preview.rules.length} 条规则：${rules}`;
 }
+
+/** 宽截面 signal 配权阈值：候选超过该数量时回放页默认开启紧凑落盘。 */
+export const WIDE_SIGNAL_CANDIDATE_THRESHOLD = 50;
+
+export type WideSignalDSLStatus = "wide" | "narrow" | "invalid";
+
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(item => String(item).trim()).filter(Boolean);
+}
+
+/** 按后端 Strategy.RuleUniverse 与 decodeRule(pool) 同口径逐字段合并 tags、include、exclude，计算规则的有限白名单集合（无固定上限返回 null）。 */
+function ruleBoundedSet(rule: Record<string, unknown>, strategyUniverse: unknown): Set<string> | null {
+  const su =
+    strategyUniverse && typeof strategyUniverse === "object" && !Array.isArray(strategyUniverse)
+      ? (strategyUniverse as Record<string, unknown>)
+      : {};
+  let tags = stringArray(su.tags);
+  let include = stringArray(su.include);
+  let exclude = stringArray(su.exclude);
+
+  if (rule.pool !== undefined) {
+    // 后端 decodeRule：显式 pool 覆盖策略级标签与黑白名单，清空 exclude。
+    if (Array.isArray(rule.pool)) {
+      tags = [];
+      include = stringArray(rule.pool);
+      exclude = [];
+    } else if (rule.pool && typeof rule.pool === "object") {
+      tags = stringArray((rule.pool as Record<string, unknown>).tags);
+      include = [];
+      exclude = [];
+    } else {
+      return null;
+    }
+  } else if (rule.universe && typeof rule.universe === "object" && !Array.isArray(rule.universe)) {
+    const ru = rule.universe as Record<string, unknown>;
+    if ("tags" in ru && ru.tags !== undefined) tags = stringArray(ru.tags);
+    if ("include" in ru && ru.include !== undefined) include = stringArray(ru.include);
+    if ("exclude" in ru && ru.exclude !== undefined) exclude = stringArray(ru.exclude);
+  }
+
+  // 后端 input/sets.go：白名单 = tags 成员 ∪ include；存在 tags 或两者均为空时无静态有限上限。
+  if (tags.length > 0 || include.length === 0) return null;
+  const excluded = new Set(exclude);
+  const out = new Set<string>();
+  for (const id of include) {
+    if (!excluded.has(id)) out.add(id);
+  }
+  return out;
+}
+
+/**
+ * 分类策略 DSL 的宽截面连续信号状态：
+ * - "invalid"：非空文本但 YAML 语法无法解析（用于草稿编辑中间态保持既有判断）；
+ * - "wide"：包含 weight.method: signal 且候选超过 50 个标的（全市场/标签池比例 select 视为宽截面；整数或 range 按各 signal 规则最大候选数求和并与有限白名单并集取小）；
+ * - "narrow"：空文本、策略池、非 signal 或候选不超过 50 个标的。
+ */
+export function classifyWideSignalDSL(source: string): WideSignalDSLStatus {
+  if (!source.trim()) return "narrow";
+  const document = parseDocument(source, { uniqueKeys: true });
+  if (document.errors.length > 0) return "invalid";
+  let value: Record<string, unknown> | null;
+  try {
+    value = document.toJS() as Record<string, unknown> | null;
+  } catch {
+    return "invalid";
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "invalid";
+  if (value.strategy_pool != null || !Array.isArray(value.rules)) return "narrow";
+
+  let sumCandidates = 0;
+  let allBounded = true;
+  const boundedUnion = new Set<string>();
+  let hasSignalRule = false;
+  for (const item of value.rules) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rule = item as Record<string, unknown>;
+    const weight =
+      rule.weight && typeof rule.weight === "object" && !Array.isArray(rule.weight)
+        ? (rule.weight as Record<string, unknown>)
+        : null;
+    if (weight?.method !== "signal") continue;
+    hasSignalRule = true;
+    const sel =
+      rule.select && typeof rule.select === "object" && !Array.isArray(rule.select)
+        ? (rule.select as Record<string, unknown>)
+        : null;
+    if (!sel) continue;
+    const bound = ruleBoundedSet(rule, value.universe);
+    if (bound) {
+      for (const id of bound) boundedUnion.add(id);
+    } else {
+      allBounded = false;
+    }
+    let ruleMax = 0;
+    if (Array.isArray(sel.range) && sel.range.length === 2) {
+      const start = Number(sel.range[0]);
+      const end = Number(sel.range[1]);
+      if (Number.isFinite(start) && Number.isFinite(end) && end >= start && start >= 1) {
+        const span = Math.floor(end - start + 1);
+        ruleMax = bound ? Math.min(span, bound.size) : span;
+      }
+    } else {
+      const top = Number(sel.top);
+      const bottom = Number(sel.bottom);
+      const pick = Number.isFinite(top) && top > 0 ? top : Number.isFinite(bottom) && bottom > 0 ? bottom : 0;
+      if (pick >= 1) {
+        const count = Math.floor(pick);
+        ruleMax = bound ? Math.min(count, bound.size) : count;
+      } else if (pick > 0 && pick < 1) {
+        if (!bound) return "wide";
+        const countMin = Number.isInteger(Number(sel.count_min)) && Number(sel.count_min) > 0 ? Number(sel.count_min) : 0;
+        ruleMax = Math.min(bound.size, Math.max(Math.ceil(bound.size * pick), countMin));
+      }
+    }
+    sumCandidates += ruleMax;
+  }
+  if (!hasSignalRule) return "narrow";
+  const effective = allBounded ? Math.min(sumCandidates, boundedUnion.size) : sumCandidates;
+  return effective > WIDE_SIGNAL_CANDIDATE_THRESHOLD ? "wide" : "narrow";
+}
+
+/** 判断策略 DSL 是否包含宽截面连续信号配权（weight.method: signal 且候选超过 50 个标的）。 */
+export function isWideSignalDSL(source: string): boolean {
+  return classifyWideSignalDSL(source) === "wide";
+}

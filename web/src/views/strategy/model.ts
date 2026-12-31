@@ -165,6 +165,7 @@ const itemReasons: Record<string, string> = {
   exit_filter: "不再满足 filter，出场",
   exit_missing: "缺数出场",
   weight_non_positive: "权重列不大于 0，未分配权重",
+  signal_non_positive: "有效信号强度不大于 0，未分配权重",
   weight_truncated_zero: "权重过小截断为 0"
 };
 

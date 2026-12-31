@@ -25,6 +25,8 @@ const (
 	WeightMethodRank = "rank"
 	// WeightMethodColumn 按指定数值列的正值比例配权。
 	WeightMethodColumn = "column"
+	// WeightMethodSignal 按规则 score 的方向化正信号强度比例配权（long 取 score，short 取 -score；非正值前置剔除）。
+	WeightMethodSignal = "signal"
 
 	// DefaultMaxMissing 是缺数守门的默认阈值：缺数标的占预期集合的比例超过它则整期跳过。
 	DefaultMaxMissing = "0.2"

@@ -255,7 +255,7 @@ select:
 - `then.score` 可以用 `rank`、`zscore`，在第一段选中的集合上计算；第一段选中、二次排序没取到的标的，明细记 `select.then`。
 - `then.top`、`then.bottom` 与第一段同口径：整数是个数，(0, 1) 是比例，可配 `count_round`、`count_min`。比例的分母是**第一段选中且二次排序分数有效的个数**——第一段选出 7 个、`then: {top: 0.5}` 取 3 个。
 - 二次排序的分数全部无效时，这条规则本期不出目标（预算留现金），不整期跳过。
-- `then` 与 `buffer`、`hold` 互斥。
+- `then` 与 `buffer`、`hold`、`weight.method: signal` 互斥。
 
 **二次筛选：`where`**
 
@@ -275,19 +275,28 @@ select: {top: 10, buffer: 2}
 weight: {total: 0.8, method: equal, cap: 0.1}
 # 或按数值列比例配权（如逆波动率）：
 weight: {total: 0.8, method: column, column: inv_vol_30d, cap: 0.1}
+# 或按规则 score 连续信号强度比例配权（多空配合去均值因子即等价 BRAIN scale(demean(x))）：
+weight: {total: 0.5, method: signal, cap: 0.05}
 ```
 
 - `total`：这条规则的预算（占权益的比例）。各规则的 `total` 之和不能超过 `portfolio.leverage`。只写预算时可以简写成 `weight: 0.8`。
 - `method`：
   - `equal`（默认）平分；
   - `rank` 按名次线性配权（最优 N 份、最差 1 份）；
-  - `column` 按 `weight.column` 指定的数值列正值比例配权（`w_i = total × v_i / Σ v_j`），支持主帧列、附加来源列（`来源名.列名`）以及配对规则的 `let` / `long.*` / `short.*` / `ratio`。仅 `method: column` 时允许且必须写 `column`；该列自动计入规则必需列（包括 `hold + calendar` 的非建仓根，与 `select.group.by` 同口径：缺数触发 `exit_missing`）。
+  - `column` 按 `weight.column` 指定的数值列正值比例配权（`w_i = total × v_i / Σ v_j`），支持主帧列、附加来源列（`来源名.列名`）以及配对规则的 `let` / `long.*` / `short.*` / `ratio`。仅 `method: column` 时允许且必须写 `column`；该列自动计入规则必需列（包括 `hold + calendar` 的非建仓根，与 `select.group.by` 同口径：缺数触发 `exit_missing`）；
+  - `signal` 按规则 `score` 的方向化有效信号强度比例配权：
+    - `side: long` 取 `u_i = s_i`，`side: short` 取 `u_i = -s_i`（**绝不取绝对值**），仅严格满足 `u_i > 0` 的标的构成集合 `C+` 参与配权；`u_i ≤ 0` 的标的在配权前剔除，明细记 `dropped(signal_non_positive)`。写空头规则时应保留原始有符号分数并用 `select: {bottom: ...}`，不要把 `score` 取反配 `top`，否则 `u_i = -score_i` 全部非正、整侧留作现金；
+    - 若 `C+` 为空（全部选中标的强度 `≤ 0`），本规则本期目标全部为 `0`（预算留作现金），**绝不退化为等权**；
+    - 各 `u_i > 0` 规范化至 14 位有效数字后转为精确有理数（吸收绝大多数跨架构浮点尾数差异并低于输出量化容差 `1e-13`），算 `w_i = total × u_i / Σ u_j`，再仅在 `C+` 内执行可选 `cap` 逐轮封顶重分配（杜绝把超额资金分给非正信号标的），空头规则最后统一取负号；
+    - 配合因子层已去均值信号（如 `cs_demean(x)`），多头规则（`side: long, select: {top: 10000}, weight: {total: 0.5, method: signal}`）与空头规则（`side: short, select: {bottom: 10000}, weight: {total: 0.5, method: signal}`）在未触发 `cap`、**4 位输出精度截断前**与 BRAIN `scale(demean(x))` 等价（误差 `< 1e-12`）；宽截面（数百至数千标的）经 4 位小数向零截断后，微小权重会记 `dropped(weight_truncated_zero)` 并留出少量现金，使偏态截面的最终净敞口略偏离 0；当配权阶段未选中标的、全非正或 `cap` 耗尽正信号导致留现金时，在摘要 `notes` 中显式注明组合净敞口偏离 0；
+    - **互斥边界（保存即拒绝）**：不能与 `hold`（冻结持仓无当期分数）、`select.then`（存在两段分数）、`type: pair` 或 `weight.column` 同写；允许与 `holding`（分批换仓在建仓 bar 固化当批基准权重）、`buffer`、`select.group`、`select.where`、`select.range`、`filter_after`、`scale`、`on_missing`、`stop` 同写；
+    - **宽截面体积保护**：回放页对使用 `method: signal` 且候选超过 50 个标的的回放默认勾选 `compact_bars`（紧凑落盘），同一来源下可手动关闭且“按此配置重新发起”保留原回放配置；策略池成员使用 `signal` 时池回放表单不自动勾选，实例回放按所引用定义的当前版本判断。
 - `method: column` 的边界语义：
   - 列值 `<= 0` 或非有限的标的被剔除出分母，明细记 `dropped(weight_non_positive)`；普通 `rank` 与 `holding` 规则中，已选中的非正值标的仍占选中名额、不顺延补位（仅 `hold` 规则补位时跳过列值 `<= 0` 的候选并顺延下一名）；全部选中标的均 `<= 0` 时预算留作现金并写入摘要说明，不触发 `config_error`；
   - 极小比例经 4 位输出精度截断为 0 时，明细记 `dropped(weight_truncated_zero)`，但保留多规则叠加前的微小内部权重；
   - `hold` 规则补位时，候选的权重列 `<= 0` 直接跳过（不占持有数与分组名额）；冻结持仓先取本根有限值、缺失时沿用状态里最近一次已知有限值（含 `<= 0`，防旧正值泄漏），两处均无时用本期非冻结正值的精确均值占位并记入摘要；`hold + calendar` 建仓根即使全部非正也显式固化 `"0"` 份额，非建仓根不重算；
   - 先按列配权（含 `cap`），再执行 `filter_after`，剔除份额留现金不重分。
-- `cap`：规则内单标的上限。超过 `cap` 的权重被裁到 `cap`，**多出来的部分在规则内按原权重比例分给还没封顶的标的**，迭代到没有新的超限，仍分不出去的留现金（`method: column` 剔除非正值后有效正值数不足时同样写入摘要说明）。
+- `cap`：规则内单标的上限。超过 `cap` 的权重被裁到 `cap`，**多出来的部分在规则内按原权重比例分给还没封顶的标的**，迭代到没有新的超限，仍分不出去的留现金（`method: column`、`method: signal` 剔除非正值后有效正值数不足时同样写入摘要说明）。
 - 保存时要求 `cap × 选中数量 ≥ total`（预算分得完）。
 
 规则内的 `cap` 和组合级的 `max_weight`、`limits` 是三层不同的封顶，区别见第 8 节。
@@ -323,7 +332,7 @@ rank 规则默认**每根都按本期名次重新选**，名次一变仓位就�
 | 日历换仓 | `holding: {calendar, …}` | 按交易日、周、月的建仓日重选 | 周度、月度或固定交易日调仓 |
 | 进出场持有 | `hold: {entry, exit, max_bars, …}` | 满足 `entry` 才入场，持有中 `exit` 为真才出场，空位按名次补 | 入场与出场用不同条件 |
 
-互斥关系：`buffer` 与 `holding`、`hold`、`then`、`range` 互斥；`holding.bars/offsets` 与 `holding.calendar` 互斥；`hold` 与 `holding.bars/offsets`、`then`、`range`、`filter_after` 互斥，但可以与 `holding.calendar`（只能写一个 `days`）同写。
+互斥关系：`buffer` 与 `holding`、`hold`、`then`、`range` 互斥；`holding.bars/offsets` 与 `holding.calendar` 互斥；`hold` 与 `holding.bars/offsets`、`then`、`range`、`filter_after`、`weight.method: signal` 互斥，但可以与 `holding.calendar`（只能写一个 `days`）同写。
 
 ### 5.1 holding：分批换仓
 

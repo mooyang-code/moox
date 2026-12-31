@@ -171,6 +171,9 @@ func validatePairRule(prefix string, rule *Rule) error {
 	if rule.Select.Group != nil {
 		return fmt.Errorf("%s 是配对规则，不支持 select.group", prefix)
 	}
+	if rule.Weight.Method == WeightMethodSignal {
+		return fmt.Errorf("%s 是配对规则，不支持 weight.method: signal", prefix)
+	}
 	if rule.PairsAuto == (len(rule.Pairs) > 0) {
 		return fmt.Errorf("%s 的 pairs 必须是非空的配对列表，或 %s", prefix, PairsSpotSwap)
 	}
