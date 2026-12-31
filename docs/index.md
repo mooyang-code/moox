@@ -4,7 +4,7 @@ title: MooX
 hero:
   name: MooX
   text: 自托管的分布式实时量化平台
-  tagline: 行情采集、数据存储、因子计算、策略选股、交易执行、运行监控与日志检索
+  tagline: 行情采集、数据存储、因子计算、策略选标、交易执行、运行监控与日志检索
   image:
     src: /logo.svg
     alt: MooX
