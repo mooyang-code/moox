@@ -131,9 +131,9 @@
 
 - **做什么**：声明式 DSL（`rank` 规则、止损止盈），每个周期在因子结果上求值，输出截面目标权重；可历史回放。
 - **在哪**：管理台机。
-- **常用**：写与校验 DSL、创建定义与实例按 [`strategy-dsl.md`](strategy-dsl.md)；
+- **常用**：写与校验 DSL、创建定义与实例按 [`strategy-dsl.md`](strategy-dsl.md)；AI 协同因子挖掘、体检、压测、回放对比与上线前评审全流程见 [`quant-research.md`](quant-research.md)；
   `strategy list|show|validate|create|update|delete`、`strategy instance list|show|create|update|enable|disable|confirm|delete`、`strategy result list|show`、`strategy target list`、
-  `strategy display get|set`；策略服务里的历史回放 `strategy replay start|list|show|bars|events|cancel`；
+  `strategy display get|set`；策略服务里的历史回放 `strategy replay start|list|show|bars|events|split|compare|pin|unpin|cancel`；
   迁移整套 Python 选币策略：[`strategy-migration.md`](strategy-migration.md)。
 - **市场模式**：DSL 顶层 `market` 的 `select`（从现货、永续还是两边选币）与 `prefer`（两边都能交易时优先在哪个市场下单）只有 5 种合法组合，
   决定实例要绑几个因子任务（[`strategy-dsl.md`](strategy-dsl.md) 的“market：市场模式”）。
