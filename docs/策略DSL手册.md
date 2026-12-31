@@ -2,6 +2,8 @@
 
 这份手册按**功能**讲策略 DSL：每个功能说清楚“能做什么、怎么写、运行时到底发生什么”，并给出可以直接改的例子和逐步推演。
 
+MooX 策略 DSL 是**面向多市场的通用声明式语言**：所有规则统一面向抽象的“标的（`instrument_id`）”与因子列，不绑定任何单一资产类别；具体的标的编码、交易日历、附加字段与成交结算口径由各空间的采集与交易配置决定。
+
 三份文档的分工：
 
 | 文档 | 用途 |
@@ -27,7 +29,7 @@
 
 规则里引用的列名就是因子任务结果数据集的列名，由成员键推导：`因子ID[__参数段][__输出名]`，参数全为默认值时省略参数段，否则带参数段（例如内置因子 `ma` 的默认窗口是 20：默认成员的列是 `ma`，窗口取 10 的成员的列是 `ma__10`）。创建实例选好因子任务后，页面和校验报错都会列出这个任务的全部列。
 
-本手册示例里的列，除注明“示意列名”的以外，都取自内置因子库（`modules/factor/factors/*.yaml`）：`roc__20` 是 `roc`（变动率）窗口取 20 的成员，`return_std` 是收益率波动（默认窗口 20），`return_std__24` 是窗口取 24 的成员，`quote_volume_mean` 是成交额均值，`zf_mean_q` 是振幅均值分位（0 到 1），`bias` 是收盘价除以均线。用之前要先把对应的成员加进因子任务。
+本手册示例里的列，除注明“示意列名”的以外，都取自通用内置因子库（`modules/factor/factors/*.yaml`）：`roc__20` 是 `roc`（变动率）窗口取 20 的成员，`return_std` 是收益率波动（默认窗口 20），`return_std__24` 是窗口取 24 的成员，`quote_volume_mean` 是成交额均值，`zf_mean_q` 是振幅均值分位（0 到 1），`bias` 是收盘价除以均线。用之前要先把对应的成员加进因子任务。
 
 ## 1. 功能地图
 
@@ -38,35 +40,36 @@
 | 按几个因子的综合名次选 | `score: "0.6 * rank(a) + 0.4 * rank(b)"` | 4.2 |
 | 选前 10%、后 10% | `select.top: 0.1`，配 `count_round`、`count_min` | 4.3 |
 | 先粗选再细选 | `select.then` | 4.3 |
-| 限制同一行业最多几只 | `select.group` | 4.3 |
+| 限制同一分组（如行业/板块）最多几个 | `select.group` | 4.3 |
 | 减少换手：上期持有的名次略掉也继续拿 | `select.buffer` | 4.3 |
-| 做空 | 规则写 `side: short`（只能在永续） | 4.5 |
+| 做空 | 规则写 `side: short`（仅支持双向持仓通道） | 4.5 |
 | 分批换仓，平滑进出 | `holding: {bars, offsets}` | 5.1 |
 | 按周、按月、按交易日换仓 | `holding.calendar` | 5.2 |
-| 一多一空两条腿同进同出：资金费套利、期现价差、强弱对冲 | `type: pair`：`pairs` + `let` + `score` + `hold` | 12.13 |
+| 一多一空两条腿同进同出：价差、费率差、强弱对冲 | `type: pair`：`pairs` + `let` + `score` + `hold` | 12.13 |
 | 满足入场条件才买，触发出场条件才卖 | `hold: {entry, exit, max_bars, cooldown_bars, allow_reentry}` | 5.3 |
-| 固定几个币按信号进出（如 BTC 趋势） | 显式 `pool` 加 `hold` | 6 |
+| 固定几个标的按信号进出（如基准标的趋势） | 显式 `pool` 加 `hold` | 6 |
 | 每根新开一批、各批持有固定根数 | `holding: {bars, offsets: all}` | 5.1 |
 | 止损、跟踪止损、止盈 | `stop` | 7.1 |
 | 按行情给仓位打折 | `scale` | 7.2 |
 | 偶尔缺数时先冻结持仓，不立刻清掉 | `on_missing` | 7.3 |
 | 规则经常没候选，不要让整期跳过 | `allow_empty` | 3.3 |
-| 只做上市满 N 根的老币，或只做新币 | `universe.min_age_bars`、`max_age_bars` | 3.2、3.3 |
-| 同一个币在现货和永续里选择下单市场 | `market: {select, prefer}` | 2 |
-| 总杠杆上限、单币上限 | `portfolio.leverage`、`max_weight` | 8 |
+| 只做上市满 N 根的成熟标的，或只做新上市标的 | `universe.min_age_bars`、`max_age_bars` | 3.2、3.3 |
+| 同一标的在多交易通道（`spot` / `swap`）中选择下单通道 | `market: {select, prefer}` | 2 |
+| 总杠杆上限、单标的上限 | `portfolio.leverage`、`max_weight` | 8 |
 | 单标的多头、空头分别封顶，超出的转给别的标的 | `portfolio.limits` | 8.3 |
 | 多个策略按比例或按业绩分钱 | `strategy_pool`：`fixed`、`rotation`、`drift` | 9 |
 | 控制多空净敞口、总敞口 | 池的 `exposure`、`gross` | 9.5 |
 | 某个成员空仓时把它的比例转给另一个成员 | 池的 `allocation.switch` | 9.5 |
-| 空头组合波动太大时暂停再平衡 | 池的 `freeze` | 9.7 |
+| 某侧组合波动太大时暂停再平衡 | 池的 `freeze` | 9.7 |
+| 跨周期联合：低频附加列选标 + 高频择时/仓位缩放 | `sources` + `来源名.列名` | 12.10、12.11 |
 | 上线前在历史上回放；调参策略或超出 View 保留根数的长区间 | `strategy replay start`；`--input compute`（因子现算）、`--slippage-bps`、`--rebalance-threshold`（调仓阈值） | 11 |
 
-## 2. 顶层结构与市场模式
+## 2. 顶层结构与市场通道模式
 
 ```yaml
 name: demo_strategy            # 策略名
 bar: 1h                        # 可选断言：与 View 周期不一致时拒绝启用
-market: {select: swap}         # 可选：市场模式；不写按绑定的因子任务的市场取默认值
+market: {select: swap}         # 可选：多通道空间的路由模式；不写按绑定的因子任务通道取默认值
 universe: {min_age_bars: 24}   # 可选：策略级默认标的池
 rules: [...]                   # 至少一条规则（或写 strategy_pool，二选一）
 portfolio: {leverage: 1}       # 可选：组合级约束
@@ -77,33 +80,37 @@ sources: {daily: {bar: 1d}}    # 可选：附加列来源（见策略模块文�
 - 解析严格：重复键、未知字段、多文档一律拒绝，错误信息是中文，会指出出错的路径。
 - 实例的周期由绑定 View 的频率决定，`bar` 只是断言。
 - 限制：DSL 文本不超过 64 KiB；单条表达式不超过 1024 个字符、256 个语法节点；`portfolio.leverage` 不超过 10。
-- 保存定义时只做语法与结构校验；列是否存在、市场类型在**启用实例**时才解析。想提前发现列名写错，用带因子任务的校验（第 11 节）。
+- 保存定义时只做语法与结构校验；列是否存在、通道类型在**启用实例**时才解析。想提前发现列名写错，用带因子任务的校验（第 11 节）。
 
-### 市场模式
+### 市场通道模式（`market`）
+
+引擎按交易能力将市场通道抽象为三类键：仅多头单向通道（`spot`）、支持做空与杠杆的双向通道（`swap`）、以及单通道标准市场（`equity`，仅多头、不区分多通道）。
+
+对于同时存在 `spot` 与 `swap` 两个可互换通道的空间，可以用 `market` 指定选标来源与下单优先级：
 
 ```yaml
 market:
-  select: spot | swap | both   # 从哪个市场的币里选
-  prefer: spot | swap          # 一个币在两个市场都可用时，优先在哪个市场下单
+  select: spot | swap | both   # 从哪个通道的标的中选择
+  prefer: spot | swap          # 同一标的在两个通道都可用时，优先在哪个通道下单
 ```
 
-| select | prefer | 含义 | 要绑定的因子任务 |
+| `select` | `prefer` | 含义 | 要绑定的因子任务 |
 | --- | --- | --- | --- |
-| spot | spot | 纯现货 | 现货 1 个 |
-| swap | swap | 纯永续 | 永续 1 个 |
-| both | spot | 两边都选，现货优先 | 现货、永续各 1 个 |
-| both | swap | 两边都选，永续优先 | 现货、永续各 1 个 |
-| spot | swap | 现货里选币，有永续就用永续下单 | 现货、永续各 1 个 |
+| `spot` | `spot` | 仅 `spot` 通道 | `spot` 1 个 |
+| `swap` | `swap` | 仅 `swap` 通道 | `swap` 1 个 |
+| `both` | `spot` | 两通道都选，`spot` 优先 | `spot`、`swap` 各 1 个 |
+| `both` | `swap` | 两通道都选，`swap` 优先 | `spot`、`swap` 各 1 个 |
+| `spot` | `swap` | 从 `spot` 通道选标，有 `swap` 时优先在 `swap` 下单 | `spot`、`swap` 各 1 个 |
 
 要点：
 
-- **做空只能在永续**，所以纯现货策略不能写 `side: short`。
-- 同一个币的现货和永续是两个独立的目标，权重不互相抵消。
-- 上期已持有的币，本期沿用它所在的市场，直到权重归零；这样永续偶尔缺数时不会来回倒仓。
-- 一个市场本期整体不可用（因子被跳过、整体晚到、失败的标的占比超过 `max_missing`）时：这个市场已持有的仓位保持不动，新开仓用另一个市场。
-- 规则里写 `market: spot` 或 `market: swap`，这条规则只用该市场的因子值选择，目标也落在该市场；用于“现货做多一组、永续做空另一组”。写了它的策略必须显式写 `market`。
-- 想要只用一个市场下单、年龄却要两个市场都够：写两个市场（`market: {select: both, prefer: swap}`）再给规则写规则级 `market`，两个市场都绑任务、都判年龄，目标只落在规则写的那个市场。
-- 不写 `market` 时，现货任务就是 spot/spot；绑定了两个任务必须写。股票策略不写 `market`。
+- **做空仅支持双向通道（`swap`）**，仅多头通道（`spot`、`equity`）不能写 `side: short`。
+- 同一标的在 `spot` 与 `swap` 通道上是两个独立的目标，权重不互相抵消。
+- 上期已持有的标的，本期沿用它所在的通道直到权重归零，避免某一通道偶发缺数时来回倒仓。
+- 某一通道本期整体不可用（因子被跳过、整体晚到、失败标的占比超过 `max_missing`）时：该通道已有仓位保持不动，新开仓走另一可用通道。
+- 规则里写 `market: spot` 或 `market: swap`，这条规则只用该通道的因子值选标，目标也落在该通道；用于“`spot` 做多一组、`swap` 做空另一组”。写了规则级 `market` 的策略必须在顶层显式写 `market`。
+- 想要只在一个通道下单、但上市年龄要求两个通道都满足：顶层写双通道（如 `market: {select: both, prefer: swap}`）再给规则写规则级 `market`，两个通道都绑任务、都判年龄，目标只落在规则指定的通道。
+- 省略顶层 `market` 时，按绑定的单个因子任务通道自动推导；绑定两个通道任务时必须显式写 `market`。单通道市场（`equity`）的策略不写 `market`。
 
 ## 3. 标的池与年龄
 
@@ -111,35 +118,35 @@ market:
 
 ```yaml
 universe:
-  tags: [majors]            # 标签白名单
-  include: [BTC-USDT]       # 标的白名单；与 tags 取并集
-  exclude_tags: [stable]    # 排除的标签
-  exclude: [LUNA-USDT]      # 排除的标的
+  tags: [core_pool]         # 标签白名单
+  include: [ASSET_A]        # 标的白名单；与 tags 取并集
+  exclude_tags: [excluded]  # 排除的标签
+  exclude: [ASSET_X]        # 排除的标的
   min_age_bars: 24          # 上市满这么多根才参与
 ```
 
 - `tags`、`include` 任一非空时取并集作为白名单；都为空表示全部；然后再减去 `exclude_tags` 和 `exclude`。标的与标签 ID 区分大小写。
-- 规则里写 `pool`（`[BTC-USDT]` 或 `{tags: [...]}`）是规则级 `universe` 的简写：解析时直接改写为覆盖标签与黑白名单的规则级 `universe`（`include` 或 `tags`，并清空策略级继承的排除项），年龄字段仍沿用策略级或规则级 `universe`；`min_age_bars` 对所有规则生效，但不会剔除规则上期已持有的标的。
+- 规则里写 `pool`（`[ASSET_A]` 或 `{tags: [...]}`）是规则级 `universe` 的简写：解析时直接改写为覆盖标签与黑白名单的规则级 `universe`（`include` 或 `tags`，并清空策略级继承的排除项），年龄字段仍沿用策略级或规则级 `universe`；`min_age_bars` 对所有规则生效，但不会剔除规则上期已持有的标的。
 - 规则里也可以写自己的 `universe`，写了的字段逐项覆盖策略级，没写的沿用策略级。
 
-### 3.2 年龄：只做老币
+### 3.2 年龄：要求上市满 N 根
 
-`min_age_bars: N` 表示这个标的在 N 根之前已经有数据才参与（`min_age_bars: 1` 就是“已有数据”，N 越大越要求老币）。新币上市初期数据短、因子不稳，这是最常用的保护。
+`min_age_bars: N` 表示这个标的在 N 根之前已经有数据才参与（`min_age_bars: 1` 就是“已有数据”，N 越大越偏向历史数据充分的成熟标的）。新上市标的初期数据短、因子不稳，这是最常用的保护。
 
 ```yaml
-universe: {min_age_bars: 720}     # 1h 周期：上市满 30 天才参与
+universe: {min_age_bars: 720}     # 1h 周期示例：历史满 720 根才参与
 ```
 
-年龄只在**建仓时**判断，已经持有的标的不会因为年龄被踢出。想做多空对冲时，现货和永续两个市场的上市时间可能不同，用 `age_markets` 说清楚怎么算：
+年龄只在**建仓时**判断，已经持有的标的不会因为年龄被踢出。双通道对冲场景下，两个通道的数据起始时间可能不同，用 `age_markets` 说明口径：
 
 | `age_markets` | `min_age_bars` 的口径 |
 | --- | --- |
-| `each`（默认） | 任一市场通过就算通过 |
-| `all` | 标的必须在绑定的**每个**市场都有数据，年龄按最晚上线的那个市场算；`min_age_bars: 1` 配 `all` 就是“各市场都已上线”。要求实例绑定两个市场，只绑一个市场时写 `all` 启用即拒绝 |
+| `each`（默认） | 任一通道通过就算通过 |
+| `all` | 标的必须在绑定的**每个**通道都有数据，年龄按最晚有数据的那个通道算；`min_age_bars: 1` 配 `all` 就是“各通道均已有数据”。要求实例绑定两个通道，只绑一个通道时写 `all` 启用即拒绝 |
 
-### 3.3 年龄上限与 allow_empty：只做新币
+### 3.3 年龄上限与 allow_empty：只做新上市标的
 
-`max_age_bars: N` 只保留年龄小于 N 根的新标的。这类规则经常整根没有候选，如果每次都触发“可用标的太少”的整期跳过，其他规则也会被拖累，所以**写了 `max_age_bars` 的规则必须同时写 `allow_empty: true`**。
+`max_age_bars: N` 只保留年龄小于 N 根的新上市标的。这类规则经常整根没有候选，如果每次都触发“可用标的太少”的整期跳过，其他规则也会被拖累，所以**写了 `max_age_bars` 的规则必须同时写 `allow_empty: true`**。
 
 `allow_empty: true` 的规则不参与整期守门（`universe_too_small`、`min_universe`、`max_missing`）：候选为空或缺数时这条规则本期不出目标，预算留现金，其他规则照常运行。
 
@@ -148,7 +155,7 @@ rules:
   - id: fresh_listings
     type: rank
     allow_empty: true
-    universe: {min_age_bars: 24, max_age_bars: 720}   # 上市 1 天到 30 天的新币
+    universe: {min_age_bars: 24, max_age_bars: 720}   # 历史在 24 根到 720 根之间的新上市标的
     score: "rank(roc__24)"
     select: {top: 3}
     weight: {total: 0.2}
@@ -156,9 +163,9 @@ rules:
 
 `min_age_bars` 必须小于 `max_age_bars`。
 
-已持有的标的变老后同样剔除：每根重选的规则与写了 `hold` 的规则，持有的币满 720 根当根出场（原因 `aged_out_max`，`hold` 规则按 `cooldown_bars` 冷却）；写了 `holding` 的规则不再把它选进新建的批次，已建的批次持有到重建为止。
+已持有的标的超过年龄上限后同样剔除：每根重选的规则与写了 `hold` 的规则，持有的标的满 720 根当根出场（原因 `aged_out_max`，`hold` 规则按 `cooldown_bars` 冷却）；写了 `holding` 的规则不再把它选进新建的批次，已建的批次持有到重建为止。
 
-## 4. rank 规则：截面选股
+## 4. rank 规则：截面选标
 
 ```yaml
 - id: momentum_long             # 稳定标识，改 id 等于规则状态从零开始
@@ -174,7 +181,7 @@ rules:
 
 ### 4.1 filter
 
-布尔表达式，只保留结果为真的标的，被淘汰的明细阶段记为 `filtered`。filter 是**资格**：选股用，也是 `hold` 规则里继续持有的条件（持有中的标的不再满足 filter 就出场）。
+布尔表达式，只保留结果为真的标的，被淘汰的明细阶段记为 `filtered`。filter 是**资格**：用于截面选标，也是 `hold` 规则里继续持有的条件（持有中的标的不再满足 filter 就出场）。
 
 ```yaml
 filter: "quote_volume_mean > 20000 && close > 0"
@@ -212,7 +219,7 @@ score: "-return_std"                                            # 取负号即�
 
 `top` 与 `bottom` 二选一（或只写 `range`）；其他修饰如下。
 
-**比例选币：`count_round`、`count_min`**
+**按比例选标：`count_round`、`count_min`**
 
 ```yaml
 select: {top: 0.1, count_round: ceil, count_min: 1}
@@ -224,15 +231,15 @@ select: {top: 0.1, count_round: ceil, count_min: 1}
 **分组名额：`group`**
 
 ```yaml
-select: {top: 10, group: {by: industry, max: 3}}                   # 每个行业最多 3 个
-select: {top: 6, group: {by: industry, quotas: [2, 1, 1], rest: 1}} # 按组内最优名次给行业排序，前三个行业名额 2、1、1，其余行业各 1
+select: {top: 10, group: {by: sector_id, max: 3}}                   # 每个分组最多 3 个
+select: {top: 6, group: {by: sector_id, quotas: [2, 1, 1], rest: 1}} # 按组内最优名次给分组排序，前三组名额 2、1、1，其余组各 1
 ```
 
-`industry` 是示意列名：内置因子库没有行业列，要用自己的因子或数据集里的数值列；A 股的申万行业代码在日线数据集里（`daily.sw_l1`，见 12.11）。
+`sector_id` 是示意列名：使用自定义因子或所属空间数据集里提供的数值分组列（如行业、板块或资产分类代码）。
 
 按名次从前往后逐个接受，所属组已满就跳过（明细 `group_full`）。`by` 必须是数值列：主帧 View 的列，或附加来源的列（见下）；分组值为空的标的按缺数处理。`max` 与 `quotas` 二选一，`rest` 只能配 `quotas`。
 
-写了 `sources` 时，`by` 也可以写附加来源的列（`来源名.列名`），例如小时线主帧按日线来源里的行业代码分组：`group: {by: daily.sw_l1, max: 2}`。分组值取这一根主帧读到的最新一根来源值；来源读不到或这一列为空的标的同样按缺数处理（明细 `missing:daily.sw_l1`）。完整例子见 12.10、12.11。
+写了 `sources` 时，`by` 也可以写附加来源的列（`来源名.列名`），例如高频主帧按低频来源里的分组代码列限制集中度：`group: {by: daily.sector_id, max: 2}`。分组值取这一根主帧按 as-of 读到的最新一根来源值；来源读不到或这一列为空的标的同样按缺数处理（明细 `missing:daily.sector_id`）。完整例子见 12.10、12.11。
 
 **二次排序：`then`**
 
@@ -286,8 +293,8 @@ weight: {total: 0.8, method: equal, cap: 0.1}
   weight: {total: 0.5}
 ```
 
-- `side: short` 时，被选中的标的权重取负；选股逻辑不变：分数最高的 N 个就是被做空的 N 个，想做空“最弱的”就把分数取负或用 `bottom`。
-- 空头只走永续；纯现货与股票策略不能做空：显式写了 `market` 的策略在保存时就拒绝，没写 `market` 的要到启用（或带任务的校验）时才拒绝。
+- `side: short` 时，被选中的标的权重取负；选标逻辑不变：分数最高的 N 个就是被做空的 N 个，想做空“最弱的”就把分数取负或用 `bottom`。
+- 空头仅支持双向持仓通道（`swap`）；仅多头通道（`spot`、`equity`）不能做空：顶层显式写了 `market` 的策略在保存时就拒绝，省略 `market` 的要到启用（或带任务的校验）时才拒绝。
 - 多空对冲的写法是两条规则：一条 `side: long`，一条 `side: short`，各自配预算。各规则 `weight.total` 之和（空头也按绝对值计）不能超过 `portfolio.leverage`，例如多空各 0.5 要 `leverage: 1`。
 
 ### 4.6 filter_after
@@ -302,8 +309,8 @@ rank 规则默认**每根都按本期名次重新选**，名次一变仓位就�
 | --- | --- | --- | --- |
 | 每根重选（默认） | 什么都不写 | 每根按本期名次重建 | 信号稳定、换手不敏感 |
 | 名次缓冲 | `select.buffer: B` | 上期持有的在前 N+B 名内继续拿 | 只想少换一点 |
-| 分批换仓 | `holding: {bars, offsets}` | 预算拆成几个批次，每个批次每隔 `bars` 根重选一次 | 想把“选股时点”平均开，避免踩单点 |
-| 日历换仓 | `holding: {calendar, …}` | 按交易日、周、月的建仓日重选 | 周度、月度调仓 |
+| 分批换仓 | `holding: {bars, offsets}` | 预算拆成几个批次，每个批次每隔 `bars` 根重选一次 | 想把“选标时点”平均开，避免踩单点 |
+| 日历换仓 | `holding: {calendar, …}` | 按交易日、周、月的建仓日重选 | 周度、月度或固定交易日调仓 |
 | 进出场持有 | `hold: {entry, exit, max_bars, …}` | 满足 `entry` 才入场，持有中 `exit` 为真才出场，空位按名次补 | 入场与出场用不同条件 |
 
 互斥关系：`buffer` 与 `holding`、`hold`、`then`、`range` 互斥；`holding.bars/offsets` 与 `holding.calendar` 互斥；`hold` 与 `holding.bars/offsets`、`then`、`range`、`filter_after` 互斥，但可以与 `holding.calendar`（只能写一个 `days`）同写。
@@ -315,7 +322,7 @@ holding: {bars: 24, offsets: [0, 12]}      # 24 根为一个周期，两个批�
 ```
 
 - 规则预算在批次之间均分。每个批次**只在自己的 offset 上重选**，选出的标的持有 `bars` 根，之后到下一个 offset 才换。
-- 批次相位按 bar 序号对 `bars` 取模：加密的 bar 序号是 `bar_end` 自 Unix 纪元起的根数，所以 1h、`bars: 24` 时，`offset 0` 就是 `bar_end` 落在 UTC 零点的那一根。
+- 批次相位按 bar 序号对 `bars` 取模：连续 24×7 交易日历的序号按 `bar_end` 自 Unix 纪元起的根数计（例如 1h、`bars: 24` 时 `offset 0` 对齐 UTC 零点）；按交易时段开市的日历按交易日历内的连续周期序号计。
 - 想改相位不改周期，加 `anchor: "2026-01-02T08:00:00Z"`（写某根 bar 的 `bar_start`），只改相位，不改批次数。
 - 首次求值成功的那一根，所有批次一起按本期名次建好，不会空仓等一个周期。
 - 延续期间只因**缺数**或**止损**把标的移出批次；本期被 filter 淘汰的标的仍按批次持有，直到该批次下次重选。缺数和 `filter_after` 剔除的份额留现金，不重新分配。
@@ -363,9 +370,9 @@ holding:
 ```
 
 - `days` 的每个值是一个批次，预算按批次数均分；周（月）的交易日不够指定序号时，这一期该批次不重建。
-- 加密按 UTC 自然日（每天都是交易日，周从周一、月从 1 日开始）；股票（A 股、港股、美股）按各自的内嵌交易日历。
+- 连续 24×7 交易空间按 UTC 自然日计（每日均为交易日，周从周一、月从 1 日开始）；按交易时段开市的空间依据各自的内嵌交易日历计。
 - 建仓那一根没有结果（被整期跳过、停机漏掉）时，在之后第一根有结果的 bar 补建；到下一个建仓日仍没补上，就按下一个建仓日正常重建。
-- 例子：`{calendar: week, days: [1]}` 每周一重选；`{calendar: month, days: [1, -1]}` 月初、月末各一个批次，各占一半预算。
+- 例子：`{calendar: week, days: [1]}` 每周第一个交易日重选；`{calendar: month, days: [1, -1]}` 月初、月末各一个批次，各占一半预算。
 
 ### 5.3 hold：进出场持有
 
@@ -430,12 +437,12 @@ holding:
 
 ## 6. 固定标的择时
 
-不选股，只对固定的几个标的判断进出：用显式 `pool` 给出标的，进出场条件写在 `hold` 里（5.3）。
+不做截面排序，只对固定的几个标的判断进出：用显式 `pool` 给出标的，进出场条件写在 `hold` 里（5.3）。
 
 ```yaml
-- id: btc_trend
+- id: benchmark_trend
   type: rank
-  pool: [BTC-USDT]                          # 固定列表，或 {tags: [...]}（标签池的注意事项见下表）
+  pool: [ASSET_A]                           # 固定列表，或 {tags: [...]}（标签池的注意事项见下表）
   score: "0"                                # 不排序，写常数即可
   select: {top: 10000}                      # 足够大的上限：池里满足条件的都持有
   hold:
@@ -446,7 +453,7 @@ holding:
 
 - 每根先对持有的标的判 `exit`，再对其余标的判 `entry`；`entry` 与 `exit` 同根都成立时不入场，本根出场的标的本根不补回。
 - 本期持有的标的平分规则预算：`total: 0.2`、池里有 2 个同时持有，每个 0.1。
-- 持有标的的 `exit` 输入普通缺数（因子失败、当期列为空）按缺数出场（`exit_missing`）；写了 `on_missing` 才冻结保持，见 7.3。所在市场本期整体不可用、或只缺上一根的持有标的不出场，冻结保持（7.4）。只缺 `entry` 用到的列（例如上一根）不出场。
+- 持有标的的 `exit` 输入普通缺数（因子失败、当期列为空）按缺数出场（`exit_missing`）；写了 `on_missing` 才冻结保持，见 7.3。所在通道本期整体不可用、或只缺上一根的持有标的不出场，冻结保持（7.4）。只缺 `entry` 用到的列（例如上一根）不出场。
 - 判断“穿越”要用 `bars[-1]` 取上一根的值；第一期没有上一根，`bars[-1]` 的值都缺失。
 - 可以配 `stop`、`scale`、`on_missing`、`market`、`side`；止损等同出场并进入冷却，明细原因是 `exit_stop:<止损原因>`（例如 `exit_stop:stop_loss`）。
 
@@ -454,9 +461,9 @@ holding:
 
 | 情形 | 行为 | 建议 |
 | --- | --- | --- |
-| 池里本期没有可评估的标的：全部年龄不够（`min_age_bars`），或池与本期基础集合没有交集（标的停用、退市，标签池没有成员，ID 写错） | 这条规则没有可评估的候选，整期跳过（`universe_too_small`），其他规则这一根也不出目标 | 池里放上市足够久、仍在交易的标的，或给这条规则写 `allow_empty: true` |
-| 池里的标的数少于 `portfolio.min_universe` | 固定列表（与只由 `include` 构成的白名单同口径，按去重后的标的数计）保存即拒；`{tags}` 池保存不拒，运行时成员少于 `min_universe` 就每根整期跳过（`universe_too_small`）。两种都要写 `allow_empty: true`。写了之后这条规则不参与任何整期跳过的检查，持有的标的普通缺数时按 `exit_missing` 出场（市场不可用、只缺上一根的仍冻结保持） | 同时写 `on_missing: {keep_bars: N}`，缺数时先冻结而不是卖出 |
-| 有标的被冻结（市场不可用、只缺上一根、`on_missing`） | 冻结的那一份按上期权重保持，其余持有标的按含冻结的个数平分预算。冻结标的上期份额大于本期平分份额时，规则合计会超过 `weight.total`（例如预算 0.5：上期 A 独占 0.5，本期 A 冻结、B 入场得 0.25，合计 0.75），只受 `portfolio.leverage` 封顶，冻结解除后恢复 | `leverage` 留出余量，或接受这几根暂时超出 |
+| 池里本期没有可评估的标的：全部年龄不够（`min_age_bars`），或池与本期基础集合没有交集（标的停用、下架/退市，标签池没有成员，ID 写错） | 这条规则没有可评估的候选，整期跳过（`universe_too_small`），其他规则这一根也不出目标 | 池里放历史足够长、仍在交易的标的，或给这条规则写 `allow_empty: true` |
+| 池里的标的数少于 `portfolio.min_universe` | 固定列表（与只由 `include` 构成的白名单同口径，按去重后的标的数计）保存即拒；`{tags}` 池保存不拒，运行时成员少于 `min_universe` 就每根整期跳过（`universe_too_small`）。两种都要写 `allow_empty: true`。写了之后这条规则不参与任何整期跳过的检查，持有的标的普通缺数时按 `exit_missing` 出场（通道不可用、只缺上一根的仍冻结保持） | 同时写 `on_missing: {keep_bars: N}`，缺数时先冻结而不是卖出 |
+| 有标的被冻结（通道不可用、只缺上一根、`on_missing`） | 冻结的那一份按上期权重保持，其余持有标的按含冻结的个数平分预算。冻结标的上期份额大于本期平分份额时，规则合计会超过 `weight.total`（例如预算 0.5：上期 A 独占 0.5，本期 A 冻结、B 入场得 0.25，合计 0.75），只受 `portfolio.leverage` 封顶，冻结解除后恢复 | `leverage` 留出余量，或接受这几根暂时超出 |
 
 ## 7. 止损、仓位系数、缺数处理
 
@@ -503,8 +510,8 @@ on_missing: {keep_bars: 3}     # 持有标的连续缺数不超过 3 根时冻�
 | 层次 | 做法 |
 | --- | --- |
 | 单个标的缺数 | 没有持有：这根不入选。持有中：移出持有；写了 `on_missing` 则冻结 |
-| 持仓冻结 | 市场本期整体不可用，只缺上一根（`bars[-1]`）而当期输入齐全，或持有的标的停牌（明细 `held(suspended_hold)`，不计入缺数占比、也不延后 `holding` 批次换仓，见策略模块文档“停牌持仓冻结”）：持有的标的**不判出场、不调仓**，保持上期目标权重，明细阶段 `held` |
-| 整期跳过 | 缺数（含除停牌外的冻结持仓）的标的占比超过 `portfolio.max_missing`（默认 0.2），或可用标的少于 `portfolio.min_universe`：这一根不产出新目标，已有目标继续有效 |
+| 持仓冻结 | 通道本期整体不可用，只缺上一根（`bars[-1]`）而当期输入齐全，或持有的标的处于暂停交易状态（明细 `held(suspended_hold)`，不计入缺数占比、也不延后 `holding` 批次换仓，见策略模块文档“停牌持仓冻结”）：持有的标的**不判出场、不调仓**，保持上期目标权重，明细阶段 `held` |
+| 整期跳过 | 缺数（含除暂停交易外的冻结持仓）的标的占比超过 `portfolio.max_missing`（默认 0.2），或可用标的少于 `portfolio.min_universe`：这一根不产出新目标，已有目标继续有效 |
 
 常见的整期跳过原因（`skipped(原因)`，页面“结果”里可见）：
 
@@ -517,8 +524,8 @@ on_missing: {keep_bars: 3}     # 持有标的连续缺数不超过 3 根时冻�
 | `ambiguous_series` | 同一标的同一根出现多个序列 | 查数据集，同一标的只保留一个序列 |
 | `history_insufficient` | View 的历史不够判断年龄 | 等数据积累，或降低 `min_age_bars` |
 | `factor_changed` | 绑定的因子定义变了 | 重新启用实例 |
-| `market_failed` | 本期没有可用的市场：选币市场（单市场策略就是它自己）或全部市场的因子被整体跳过、或失败比例超限 | 数据类原因，查因子与采集；数据重置、新建任务后通常自动恢复 |
-| `market_missing` | 双任务策略只来了一个 View 的事件 | 等另一个 View，持续出现查因子任务 |
+| `market_failed` | 本期没有可用的通道：选标通道（单通道策略即其本身）或全部通道的因子被整体跳过、或失败比例超限 | 数据类原因，查因子与采集；数据重置、新建任务后通常自动恢复 |
+| `market_missing` | 双通道或带来源策略只来了一侧 View 的事件 | 等另一侧 View，持续出现查因子任务 |
 | `catchup`、`expired` | 事件晚到：追赶补算或已过有效期，只推进规则状态、不出目标 | 正常现象，持续出现查链路延迟 |
 
 `degraded` 的实例在下一个正常周期自动恢复。每种原因的完整语义见 [策略模块](模块/策略.md)“失败语义”。
@@ -528,7 +535,7 @@ on_missing: {keep_bars: 3}     # 持有标的连续缺数不超过 3 根时冻�
 ```yaml
 portfolio:
   leverage: 1.5        # 总敞口上限，默认 1
-  max_weight: 0.1      # 单币上限（现货、永续合计）
+  max_weight: 0.1      # 单标的上限（跨通道合计）
   min_universe: 20     # rank 规则可用标的少于它则整期跳过
   max_missing: 0.2     # 缺数占比超过它则整期跳过，默认 0.2
   limits: {long_max: 0.08, short_max: 0.05, overflow: {to: momentum_long}}
@@ -538,17 +545,17 @@ portfolio:
 
 | 字段 | 说明 |
 | --- | --- |
-| `leverage` | 总敞口（多头加空头的绝对值）上限，默认 1，不超过 10；纯现货与股票不允许大于 1，只有市场模式含永续才可以；各规则 `weight.total` 之和不超过它。超过时整体按比例缩小，不放大 |
-| `max_weight` | 单币上限，同一个币的现货与永续**合计**（绝对值之和，“现货多 + 永续空”的对冲也按绝对值之和截断）；两边都不为零时按比例缩小，只有一边时取上限；超出部分留现金 |
+| `leverage` | 总敞口（多头加空头的绝对值）上限，默认 1，不超过 10；仅多头通道（`spot`、`equity`）不允许大于 1，只有通道模式包含双向杠杆通道（`swap`）才可以；各规则 `weight.total` 之和不超过它。超过时整体按比例缩小，不放大 |
+| `max_weight` | 单标的上限，同一标的在各通道（如 `spot` 与 `swap`）上**合计**（绝对值之和，“`spot` 多 + `swap` 空”的对冲也按绝对值之和截断）；两边都不为零时按比例缩小，只有一边时取上限；超出部分留现金 |
 | `min_universe` | rank 规则进入 `filter` 的可用标的少于它则整期跳过 |
 | `max_missing` | 任一规则缺数占比超过它则整期跳过；显式写 0 表示不容忍任何缺数 |
 | `limits` | 单标的多头、空头分别封顶，超出部分转给指定来源的其他标的，见 8.3 |
 
 ### 8.2 执行顺序
 
-多条规则各自配权后相加（同一个标的的权重相加）→ **`limits`** → **`max_weight`** → 现货预算 → **`leverage`**。冻结的标的先按上期目标预留预算，其余标的在剩余预算内缩小。
+多条规则各自配权后相加（同一个标的的权重相加）→ **`limits`** → **`max_weight`** → `spot` 预算 → **`leverage`**。冻结的标的先按上期目标预留预算，其余标的在剩余预算内缩小。
 
-现货预算这一步只在 `leverage` 大于 1 且市场模式含现货时才单独执行：现货部分的总权重不能超过 1（减去冻结保持的现货目标），超过时现货目标整体按比例缩小，永续不受影响；`leverage` 不大于 1 时，这一步已经被总敞口约束包含。
+`spot` 预算这一步只在 `leverage` 大于 1 且通道模式含 `spot` 时才单独执行：`spot` 部分的总权重不能超过 1（减去冻结保持的 `spot` 目标），超过时 `spot` 目标整体按比例缩小，`swap` 不受影响；`leverage` 不大于 1 时，这一步已经被总敞口约束包含。
 
 ### 8.3 limits：单标的上限与超限转移
 
@@ -565,8 +572,8 @@ portfolio:
 
 规则：
 
-- 一个标的的**多头敞口**是它各市场正权重之和，**空头敞口**是各市场负权重绝对值之和（同一个币的现货与永续同方向合计判上限）。
-- 超出 `long_max` 或 `short_max` 的标的，先把它的权重**按比例削到上限**（现货、永续各削同一比例）。
+- 一个标的的**多头敞口**是它各通道正权重之和，**空头敞口**是各通道负权重绝对值之和（同一标的在 `spot` 与 `swap` 上同方向合计判上限）。
+- 超出 `long_max` 或 `short_max` 的标的，先把它的权重**按比例削到上限**（各通道削同一比例）。
 - `overflow.to` 指向一个来源：普通策略写**规则 id**，策略池写**成员 id**。削掉的量按方向汇总，转给这个来源本期**同方向**的其他标的，**按该来源各标的的权重比例分**。
 - 去向不包括：已经被削到上限的标的、冻结的标的，以及该来源本期没有同方向持仓的情形（这时全部留现金）。池里本期比例为 0 的成员没有可分的标的，不能当去向。
 - 分配之后又超限的部分再分一轮，**最多三轮**，之后仍分不出去的留现金。
@@ -598,7 +605,7 @@ portfolio:
 
 结果三个标的都是 0.3。
 
-**推演 4：现货与永续合计**。X 的现货 0.3、永续 0.3，`long_max: 0.4`，不写 `overflow`：合计 0.6，超出 0.2，现货与永续各按比例削到 0.2，超出部分留现金。
+**推演 4：多通道合计**。X 在 `spot` 上权重 0.3、`swap` 上权重 0.3，`long_max: 0.4`，不写 `overflow`：合计 0.6，超出 0.2，两个通道各按比例削到 0.2，超出部分留现金。
 
 **在策略池里**：来源是成员，“该来源的各标的权重”是**成员本期的合成比例乘以成员目标**。比例为 0 的成员分组权重为 0，不能当去向。
 
@@ -607,8 +614,8 @@ portfolio:
 | | 作用范围 | 超出的部分 |
 | --- | --- | --- |
 | 规则内 `weight.cap` | 一条规则内的单标的 | 规则内按原权重比例分给没封顶的标的，迭代到没有新的超限，仍分不出去留现金 |
-| `limits` | 整个组合，同一标的各市场同方向合计，多空分别设 | 转给 `overflow.to` 的同方向其他标的，最多三轮，已封顶的不接收，剩下留现金 |
-| `max_weight` | 整个组合，同一标的现货与永续绝对值合计 | 直接留现金，不转移 |
+| `limits` | 整个组合，同一标的各通道同方向合计，多空分别设 | 转给 `overflow.to` 的同方向其他标的，最多三轮，已封顶的不接收，剩下留现金 |
+| `max_weight` | 整个组合，同一标的各通道绝对值合计 | 直接留现金，不转移 |
 | `leverage` | 总敞口 | 整体按比例缩小，不放大 |
 
 `limits` 与规则内的 `cap` 思路一致：**封顶是严格的**，分出去的部分只给还没封顶的标的。
@@ -617,7 +624,7 @@ portfolio:
 
 策略池把**多个已有策略**当成员，按成员的模拟净值分配资金，合成一份目标权重。适合：
 
-- 把几个互补的策略（一个做多、一个做空）装进同一个账户，固定比例分钱；
+- 把几个互补的策略（例如一个做多、一个做空，或不同因子风格）装进同一个账户，固定比例分钱；
 - 让业绩好的策略多拿资金（轮动）；
 - 让多空比例随各自盈亏自然漂移、再按规则拉回（漂移），并控制多空净敞口与总敞口。
 
@@ -636,9 +643,9 @@ strategy_pool:
 portfolio: {leverage: 1}
 ```
 
-**成员约束**：成员最多 20 个，是已有的策略定义；不能是池（不嵌套），不能写 `factor_params`、`sources`；现货、永续成员必须显式写 `market`（股票成员不写）；池本身不写 `market`、`universe`、`factor_params`。池要绑定的因子任务是**成员所需市场的并集**（现货、永续各最多一个），每个绑定的 View 都要有 `close` 列，因为成员账本按收盘价估值。
+**成员约束**：成员最多 20 个，是已有的策略定义；不能是池（不嵌套），不能写 `factor_params`、`sources`；多通道（`spot`/`swap`）空间的成员必须显式写 `market`（单通道 `equity` 成员不写）；池本身不写 `market`、`universe`、`factor_params`。池要绑定的因子任务是**成员所需通道的并集**（每个通道键最多一个任务），每个绑定的 View 都要有 `close` 列，因为成员账本按收盘价估值。
 
-**每期怎么算**（一句话版）：每个成员各自求值、得到成员目标 → 成员账本按本根收盘价估值 → 算本期分配比例 → 成员账本按成员目标调仓、追加期末净值 → 每个成员的目标乘各自的比例后按（标的, 市场）相加，得到池目标，再走组合约束（`limits`、`max_weight`、`leverage`）。没通过的成员（缺因子、被跳过）沿用它上期的目标；只有所有成员都没通过时，池才整期跳过。
+**每期怎么算**（一句话版）：每个成员各自求值、得到成员目标 → 成员账本按本根收盘价估值 → 算本期分配比例 → 成员账本按成员目标调仓、追加期末净值 → 每个成员的目标乘各自的比例后按（标的, 通道）相加，得到池目标，再走组合约束（`limits`、`max_weight`、`leverage`）。没通过的成员（缺因子、被跳过）沿用它上期的目标；只有所有成员都没通过时，池才整期跳过。
 
 ### 9.1 三种分配方式
 
@@ -685,14 +692,14 @@ allocation:
 
 ### 9.4 成员净值：是模拟曲线，不是实盘收益
 
-每个成员有自己的模拟账本：初始权益 1，按成员目标在收盘价调仓，扣手续费，永续逐期结算价差。**它只用来分配资金，不代表实盘收益**：不模拟最小下单额、拆单、强平与保证金率。
+每个成员有自己的模拟账本：初始权益 1，按成员目标在收盘价调仓，扣手续费，双向通道（`swap`）逐期结算价差。**它只用来分配资金，不代表实盘收益**：不模拟最小下单额、拆单、强平与保证金率。
 
 ```yaml
 fees: {spot_bps: 10, swap_bps: 5, equity_bps: 3, funding_column: funding_rate}
 ```
 
-- `fees` 是成员账本的单边手续费（默认现货 10、永续 5、股票 3 个基点）。
-- 写了 `funding_column`（取值是本根内各次结算费率之和）时，永续持仓按这一列结算资金费：费率为正时多头付、空头收；第 k 根的费率按第 k−1 根收盘调仓**之前**的持仓结算。只读永续的 View，要求池绑定了永续、且永续 View 有这一列。
+- `fees` 是成员账本按通道类型设定的单边手续费（默认 `spot_bps: 10`、`swap_bps: 5`、`equity_bps: 3`，单位为基点）。
+- 写了 `funding_column`（取值是本根内累计的持仓费率）时，`swap` 通道持仓按这一列结算持仓费用：费率为正时多头付、空头收；第 k 根的费率按第 k−1 根收盘调仓**之前**的持仓结算。只读 `swap` 的 View，要求池绑定了 `swap` 且该 View 含这一列。
 - 成员账本权益不为正即模拟爆仓：从下一根起比例为 0，明细标 `bankrupt`。
 
 ### 9.5 组合约束：switch、exposure、gross
@@ -760,7 +767,7 @@ allocation:
 
 ### 9.6 drift：漂移分配
 
-`drift` 的想法：成员比例不再每根回到固定值，而是随成员持仓价值的自然变化漂移——持有的东西涨了，它在池里的占比就变大——然后每一侧（多头侧、空头侧）按自己的规则拉回目标构成。
+`drift` 的想法：成员比例不再每根回到固定值，而是随成员持仓价值的自然变化漂移——持有的标的涨了，它在池里的占比就变大——然后每一侧（多头侧、空头侧）按自己的规则拉回目标构成。
 
 ```yaml
 strategy_pool:
@@ -831,7 +838,7 @@ freeze: {watch: short, window_bars: 1, threshold: 0.10, bars: 4}
 
 池目标合成之后，走与普通策略相同的组合约束：先 `limits`（分组权重是成员的合成比例乘成员目标），再 `max_weight`、`leverage`。成员冻结的标的保持上期池目标。
 
-每期结果摘要的 `summary_json.pool` 记：各成员的状态、期末净值、基础比例、步长前后的比例、实际合成比例（`composed`，与 `ratio` 不同时才有）、总敞口与净敞口、各（标的、市场）的贡献；`adjustments` 记 `exposure`、`gross` 各段的修正；`drift` 记漂移阶段、各侧触发原因与冻结状态；研究回放里这些在 `decision.pool` 与 `decision.limits`。
+每期结果摘要的 `summary_json.pool` 记：各成员的状态、期末净值、基础比例、步长前后的比例、实际合成比例（`composed`，与 `ratio` 不同时才有）、总敞口与净敞口、各（标的、通道）的贡献；`adjustments` 记 `exposure`、`gross` 各段的修正；`drift` 记漂移阶段、各侧触发原因与冻结状态；研究回放里这些在 `decision.pool` 与 `decision.limits`。
 
 ### 9.10 预热与回放
 
@@ -865,7 +872,7 @@ freeze: {watch: short, window_bars: 1, threshold: 0.10, bars: 4}
 
 ```yaml
 filter: "quote_volume_mean > 20000 && close > ma__60"       # 两个条件同时满足
-filter: "instrument_id matches '^[A-Z]+-USDT$'"             # 只要 USDT 计价
+filter: "instrument_id matches '^PREFIX_.*$'"               # 按标的 ID 命名规则正则过滤
 hold: {entry: "bars[-1].bias <= 1 && bars[0].bias > 1"}     # 上穿（entry 写在 hold 里）
 score: "rank(roc__20) - rank(return_std__24)"               # 综合名次
 scale: {expr: "close > ma__120 ? 1 : 0.5"}                  # 长均线上方满仓，下方半仓
@@ -878,21 +885,21 @@ scale: {expr: "close > ma__120 ? 1 : 0.5"}                  # 长均线上方满
 **1. 先校验语法与列名**
 
 ```bash
-moox-cli strategy validate --space-id <空间> --dsl-file s.yaml --factor-task swap=<永续因子任务>
+moox-cli strategy validate --space-id <空间> --dsl-file s.yaml --factor-task <通道键>=<因子任务>
 ```
 
-只校验语法与结构，并在选定任务的结果 View 最近一期上试算一次，结果不落库。引用了不存在的列时，报错带最接近的列名和该任务的全部列。
+其中 `<通道键>` 为所属空间与策略所需的通道键（如 `spot`、`swap` 或 `equity`；双通道或带 `sources` 时可多次传 `--factor-task`）。该命令只校验语法与结构，并在选定任务的结果 View 最近一期上试算一次，结果不落库。引用了不存在的列时，报错带最接近的列名和该任务的全部列。
 
 **2. 历史回放，看策略在历史上的表现**
 
 ```bash
-moox-cli strategy replay start --space-id <空间> --dsl-file s.yaml --factor-task swap=<永续因子任务> \
+moox-cli strategy replay start --space-id <空间> --dsl-file s.yaml --factor-task <通道键>=<因子任务> \
   --from 2026-01-01T00:00:00Z --to 2026-03-01T00:00:00Z --spot-fee-bps 10 --swap-fee-bps 6 --slippage-bps 2 --rebalance-threshold 0.05
 moox-cli strategy replay show --space-id <空间> --replay-id <回放ID>
 ```
 
 - `--rebalance-threshold` 填组合下单设置里的调仓阈值（默认 5%）：差额不超过目标的这个比例时不调仓。不写就是每根精确调仓，长期持有、对冲类策略的手续费会高估很多。
-- 回放默认在 View 的历史数据上逐期求值；`--input compute`（因子现算）改为调因子引擎按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制，声明了 `factor_params` 的策略只能这样回放（每期求出的参数交给下一期的因子计算，逐期记录里有生效的参数），不支持策略池与股票；现货加永续两个任务时每个任务各开一个引擎会话、同步推进。其余与 View 来源相同，用理论账本按收盘价成交；`--slippage-bps` 让成交价在收盘价上按方向加减这个比例（买入上浮、卖出下浮），不写为 0。**默认不计资金费，不模拟强平与保证金率**；加 `--funding-column <列名>` 才计资金费（策略池写在池的 `fees.funding_column` 里）。
+- 回放默认在 View 的历史数据上逐期求值；`--input compute`（因子现算）改为调因子引擎按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制，声明了 `factor_params` 的策略只能这样回放（每期求出的参数交给下一期的因子计算，逐期记录里有生效的参数），暂不支持策略池与按交易时段开市的日历空间；绑定双通道任务（`spot` + `swap`）时每个任务各开一个引擎会话、同步推进。其余与 View 来源相同，用理论账本按收盘价成交；`--slippage-bps` 让成交价在收盘价上按方向加减这个比例（买入上浮、卖出下浮），不写为 0。**默认不计持仓费率，不模拟强平与保证金率**；加 `--funding-column <列名>` 才对双向通道按该列结算持仓费用（策略池写在池的 `fees.funding_column` 里）。
 - 回放只用已闭合的 K 线，终点截到最新一根之前，根数不超过 20000。起点要留够 `min_age_bars` 与 `bars[-1]` 所需的历史，否则提交时提示可用起点。
 - 回放用来比较策略版本，不承诺复现历史上的实时结果；与实时的差别见 [策略模块](模块/策略.md)“回放与实时的已知差别”。
 - 每期记录里有解释明细：每个标的的最终阶段与原因，以及 `decision.limits`、`decision.pool`。
@@ -901,7 +908,7 @@ moox-cli strategy replay show --space-id <空间> --replay-id <回放ID>
 
 ```bash
 moox-cli strategy create --dsl-file s.yaml
-moox-cli strategy instance create --space-id <空间> --strategy-id <ID> --factor-task swap=<永续因子任务>
+moox-cli strategy instance create --space-id <空间> --strategy-id <ID> --factor-task <通道键>=<因子任务>
 moox-cli strategy instance enable --space-id <空间> --instance-id <实例ID> --yes
 ```
 
@@ -909,12 +916,12 @@ moox-cli strategy instance enable --space-id <空间> --instance-id <实例ID> -
 
 ## 12. 示例配方
 
-下面每个例子都是完整的策略，列名换成你的因子任务里的列即可。仓库的 `examples/strategies/` 里另有几份可以直接创建的策略，`setup start-space` 给各空间建的默认双均线策略就取自那里。
+下面每个例子都是市场无关的完整策略模板，把列名与标的 ID 换成所属空间因子任务里的实际列和标的即可。仓库的 `examples/strategies/` 里另有几份可以直接创建的策略，`setup start-space` 给各空间建的默认双均线策略就取自那里。
 
-### 12.1 动量 Top N，现货做多
+### 12.1 动量 Top N，单向做多
 
 ```yaml
-name: spot_momentum_top10
+name: momentum_top10
 universe: {min_age_bars: 720}
 rules:
   - id: momentum
@@ -926,10 +933,10 @@ rules:
 portfolio: {leverage: 1, max_weight: 0.15}
 ```
 
-### 12.2 永续多空对冲
+### 12.2 双向通道多空对冲
 
 ```yaml
-name: swap_long_short
+name: long_short_hedge
 market: {select: swap}
 universe: {min_age_bars: 720}
 rules:
@@ -951,7 +958,6 @@ portfolio: {leverage: 1}
 
 ```yaml
 name: quiet_hold
-market: {select: swap}
 rules:
   - id: quiet_long
     type: rank
@@ -997,24 +1003,24 @@ rules:
 portfolio: {leverage: 1}
 ```
 
-### 12.6 BTC 趋势择时加行业分散选股
+### 12.6 核心标的趋势择时加分组分散选标
 
 ```yaml
 name: trend_plus_rotation
 rules:
-  - id: btc_trend
+  - id: benchmark_trend
     type: rank
-    pool: [BTC-USDT]
+    pool: [ASSET_A]
     score: "0"
     select: {top: 10000}
     hold:
       entry: "bars[-1].bias <= 1 && bars[0].bias > 1"
       exit: "bars[0].bias < 1"
     weight: {total: 0.2}
-  - id: alt_rotation
+  - id: cross_rotation
     type: rank
     score: "rank(roc__20)"
-    select: {top: 6, group: {by: industry, max: 2}}   # industry 是示意列名，见 4.3
+    select: {top: 6, group: {by: sector_id, max: 2}}   # sector_id 是示意分组列名，见 4.3
     weight: {total: 0.8, cap: 0.2}
 portfolio: {leverage: 1}
 ```
@@ -1087,42 +1093,42 @@ strategy_pool:
 portfolio: {leverage: 1.8}
 ```
 
-### 12.10 日线选股、小时线逐标的择时
+### 12.10 日线选标、小时线逐标的择时
 
 ```yaml
 name: daily_pick_hourly_timing
 bar: 1h
 sources:
-  daily: {bar: 1d}                 # 日线因子任务，实例启用时按 daily:市场 绑定
+  daily: {bar: 1d}                 # 日线因子任务，实例启用时按 daily:<通道键> 绑定
 rules:
   - id: pick
     type: rank
-    filter: "daily.total_mv > 3000000000 && daily.zone_trend + daily.zone_range > 0"
+    filter: "daily.size_score > 0 && daily.zone_trend + daily.zone_range > 0"
     score: "rank(daily.roc__20) - rank(daily.return_std)"
-    select: {top: 5, group: {by: daily.sw_l1, max: 2}}                  # 每个申万一级行业最多 2 个
+    select: {top: 5, group: {by: daily.sector_id, max: 2}}              # 每个分组最多 2 个
     holding: {calendar: trading_days, every: 5, days: [1], at: first}   # 每 5 个交易日的第一根小时线重选
     weight: {total: 1}
     scale: {expr: "daily.zone_trend * sig_breakout + daily.zone_range * sig_revert"}
 portfolio: {max_missing: 0.2}
 ```
 
-- 选股只在建仓日判断：`filter`、`score`、`select`（含行业名额）只在每 5 个交易日的第一根小时线上执行，选出的标的持有到下一个建仓日；仓位系数 `scale` 每根小时线都重新取值，乘掉的部分留现金。
-- `scale` 是“日线分区列 × 小时信号列”相加：`daily.zone_trend`、`daily.zone_range` 是日线因子给每个标的标出的分区（0/1，同一天只有一个为 1），`sig_breakout`、`sig_revert` 是小时线因子里对应分区用的 0/1 信号。标的处在哪个分区，就只看那个分区的信号。这四列是示意列名，内置因子库没有，要自己写因子；`daily.total_mv`（总市值）、`daily.roc__20`、`daily.return_std` 是内置因子，`daily.sw_l1` 是 A 股日线数据集的申万一级行业列（见 12.11）。
+- 选标只在建仓日判断：`filter`、`score`、`select`（含分组名额）只在每 5 个交易日的第一根小时线上执行，选出的标的持有到下一个建仓日；仓位系数 `scale` 每根小时线都重新取值，乘掉的部分留现金。
+- `scale` 是“低频分区列 × 高频信号列”相加：`daily.zone_trend`、`daily.zone_range` 是低频因子给每个标的标出的状态分区（0/1，同一天只有一个为 1），`sig_breakout`、`sig_revert` 是高频因子里对应分区用的 0/1 信号。标的处在哪个分区，就只看那个分区的信号。上述 `size_score`、`sector_id`、`zone_trend`、`zone_range`、`sig_breakout`、`sig_revert` 为示意列名，需按目标空间的数据集或自定义因子提供；`daily.roc__20`、`daily.return_std` 取自通用内置因子库。
 - “突破置位、跌破复位并保持”这类信号不在策略里写状态，而是在因子里用事件记忆算子（`ts_last_valid`、`ts_bars_since`、`ts_value_when` 等）写成 0/1 列：突破那根记 1、跌破那根记 0、其余为空，再取最近一次有效值。
 
-### 12.11 A 股：日线行业与财务选股，5m 主帧
+### 12.11 跨周期来源：低频附加列与分组选标，高频主帧 + 宏观/流动性系数择时
 
-A 股日线可以带复权因子、申万行业、财务、换手率、股本、大盘资金流与宏观货币字段（见[采集](模块/采集.md)第 4b 节）。这些列随日线因子任务进入结果数据集，策略写 `sources` 后用 `daily.列名` 读取。
+当目标空间在低频数据集（如日线）上提供了行业/板块分组、基本面指标、价格调整因子或宏观流动性等附加列时（各空间可用附加字段见 [采集模块](模块/采集.md) 及对应空间文档），这些列会随低频因子任务进入结果 View，策略声明 `sources` 后即可用 `daily.列名` 跨周期读取。
 
-先在日线因子任务里加两个因子（内置因子库 `stockcn_daily.yaml` 里已有，定义如下；因子表达式的写法见 `skills/moox/references/factor-dsl.md`）：
+先在低频因子任务里组合所需的派生因子（示意因子定义如下，因子表达式语法见 `skills/moox/references/factor-dsl.md`）：
 
 ```yaml
-# 因子 roe_ttm：滚动十二个月的净资产收益率
-output: fin_net_profit_parent_ttm / fin_equity_parent
+# 示意因子 quality_score：基于低频附加列计算的复合质量比值
+output: fundamental_metric_a / fundamental_metric_b
 ```
 
 ```yaml
-# 因子 mom_adj：复权后的 20 日涨幅
+# 示意因子 mom_adj：经累计价格调整因子（如 adj_factor）校正后的 20 期涨幅
 params:
   window: {type: int, min: 2, max: 250, default: 20}
 let:
@@ -1133,52 +1139,28 @@ output: adj_close / delay(adj_close, window) - 1
 策略：
 
 ```yaml
-name: ashare_industry_fundamental
+name: multi_source_group_and_scale
 bar: 5m
 sources:
-  daily: {bar: 1d}                 # A 股日线因子任务，创建实例时按 daily:equity 绑定
+  daily: {bar: 1d}                 # 低频因子任务，创建实例时按 daily:<通道键> 绑定
 rules:
   - id: pick
     type: rank
-    filter: "daily.roe_ttm > 0"
-    score: "rank(daily.roe_ttm) + rank(daily.mom_adj)"
-    select: {top: 20, group: {by: daily.sw_l1, max: 3}}                 # 每个申万一级行业最多 3 只
+    filter: "daily.quality_score > 0"
+    score: "rank(daily.quality_score) + rank(daily.mom_adj)"
+    select: {top: 20, group: {by: daily.group_id, max: 3}}              # 每个分组最多 3 个
     holding: {calendar: trading_days, every: 5, days: [1], at: first}   # 每 5 个交易日的第一根 5m 重选
     weight: {total: 1}
+    scale:
+      expr: "(daily.macro_liquidity > 0 ? 1 : 0.6) * (daily.market_flow_ma > 0 ? 1 : 0.7)"
+    on_missing: {keep_bars: 12}    # 来源偶发迟到或单日缺数时先冻结保持，避免误清仓
 portfolio: {max_missing: 0.2}
 ```
 
-- **行业分组**：`daily.sw_l1` 是申万一级行业代码（整数，如 `480000`），是日线数据集的列，不需要另写因子；二级、三级用 `daily.sw_l2`、`daily.sw_l3`。申万只发布代码，没有中文名。没有申万记录的股票这一列为空，按缺数处理（明细 `missing:daily.sw_l1`），计入 `max_missing` 的缺数占比。
-- **财务字段**：`fin_` 开头的列是“这个交易日已经披露的最新一期”的值，带 `_ttm` 的是滚动十二个月的值。可以像上面那样先在因子里组合，也可以在策略里直接读（`daily.fin_net_profit_parent_ttm > 0`）。金融类公司没有的科目、缺上年数据的滚动值为空，同样按缺数处理。市值与估值用内置因子（见下面“市值、估值、筹码”一条）。
-- **复权价**：K 线存的是不复权价，`adj_factor` 是后复权因子，`close * adj_factor` 是后复权价。算涨幅、均线偏离这类比值时直接用后复权价，结果与前复权相同。
-  需要前复权价本身时，以当前这一根为基准换算：k 根之前的前复权收盘价是 `delay(close, k) * delay(adj_factor, k) / adj_factor`。不要在策略表达式里拿不复权的 `close` 跨除权日比较。
-- **日线次日 08:00 才到**：交易日 D 的日线在北京时间 D+1 日 08:00 采集。D 日盘中每一根 5m 读的是 D−1 日的日线（当天 08:00 已到齐）；D 日 15:00 收盘的那一根要读 D 日的日线，会等到 D+1 日 08:00 之后才求值，结果在次日开盘前给出。
-  所以这个例子里“每 5 个交易日的第一根”用的是上一交易日收盘后的日线数据。
-- **日线缺了一天**：日线实时采集失败时，下一轮自动补采扫描（D+1 日 08:00 过允许迟到后几分钟内）就会建补采作业，补采失败的每 5 分钟重新发现、重新补；补上之前来源列按缺数处理。不想因此清仓的规则配 `on_missing: {keep_bars: N}`（7.3 节），或者手工补采。
-- **绑定**：创建实例时给两个因子任务，`--factor-task equity=<5m 因子任务> --factor-task daily:equity=<日线因子任务>`。A 股的来源只能是 `1d`，主帧必须是日内周期。
-- **市值、估值、筹码**：内置因子库里有 `total_mv`、`float_mv`、`pe_ttm`、`pb`、`ps_ttm`、`dv_ratio` 和 `chip_profit_ratio`、`chip_avg_cost`、`chip_concentration`（清单与口径见 `skills/moox/references/ashare-daily.md` 第 4 节），加进日线因子任务后同样用 `daily.因子名` 读。例如在上面的规则里选小市值、剔除亏损股、只要多数筹码获利的：
-
-  ```yaml
-      filter: "daily.pe_ttm > 0 && daily.chip_profit_ratio > 0.5"
-      score: "rank(-daily.float_mv)"
-  ```
-
-  股本只有开通以后的值，市值和估值因子在那之前为空：`filter`、`score` 用到的列全为空的周期按缺数过多整期跳过，所以用到它们的策略只能从开通日起回放。筹码因子默认回看 210 个交易日，历史不够的周期同样没有值。偏离平均成本写 `daily.close / daily.chip_avg_cost - 1`。
-- **大盘资金流与宏观流动性择时（`scale`）**：内置因子库 `stockcn_daily.yaml` 另有宏观类 `cn_m1_m2_spread`（M1-M2 同比剪刀差）与市场资金类 `mkt_main_flow_ma`、`mkt_main_flow_ratio_ma`（大盘主力净流入/占比均值，默认 5 日），可在 `scale` 里按市场流动性与资金情绪给仓位打折：
-
-  ```yaml
-  rules:
-    - id: pick
-      type: rank
-      filter: "daily.roe_ttm > 0"
-      score: "rank(daily.roe_ttm) + rank(daily.mom_adj)"
-      select: {top: 20}
-      weight: {total: 1}
-      scale:
-        expr: "(daily.cn_m1_m2_spread > -2 ? 1 : 0.6) * (daily.mkt_main_flow_ratio_ma > -1.5 ? 1 : 0.7)"
-  ```
-
-  大盘资金流接口仅提供最近约 120 个交易日历史（上线初期引用 `mkt_*` 的策略只能回放该窗口扣除因子回看后的区间）；宏观货币供应量自 `2008-02-16` 起有值、按统计月次月 16 日生效。`scale` 引用的列缺数时持有标的按缺数出场，需要容忍偶发缺数可配合 `on_missing: {keep_bars: N}`。
+- **分组列**：`daily.group_id` 代表低频数据集提供的数值分组编码列（如行业/板块/分类编号），无需另写因子即可直接用于 `select.group.by`。缺失分组编码的标的按缺数处理（明细 `missing:daily.group_id`），计入 `max_missing` 的缺数占比。
+- **价格调整因子**：若底层 K 线存的是原始成交价并附带累计价格调整因子（如 `adj_factor`），算涨幅或均线偏离等比值时应统一用 `close * adj_factor` 计算，避免跨价格调整事件直接比较原始 `close`。
+- **基本面与披露时点（as-of）**：策略按 `ClosedPeriod` 严格读取当前主帧收线时刻已闭合的最近一根低频来源 bar，确保不使用未来数据。若部分标的在特定历史窗口内缺少某项附加列，按缺数处理；引用低频宏观/流动性列做 `scale` 仓位系数时，若允许偶发缺数不立刻清仓，可配合 `on_missing: {keep_bars: N}`（7.3 节）。
+- **低频来源的周期与绑定**：来源周期必须长于主帧周期（连续周期空间要求来源周期为主帧周期的整数倍；交易时段空间要求日线来源配日内主帧）。创建实例时按主帧通道键与 `来源名:通道键` 分别绑定：`--factor-task <通道键>=<高频因子任务> --factor-task daily:<通道键>=<低频因子任务>`。
 
 ### 12.12 业绩轮动，叠加择时与步长
 
@@ -1209,30 +1191,30 @@ portfolio: {leverage: 1}
 
 ### 12.13 配对：一多一空同进同出
 
-做多 2 倍杠杆 ETF 的永续、做空底层股票的永续，赚两边的资金费差：
+对两条存在统计或结构关联的标的（如强弱对冲、跨通道价差或持仓费率差）按固定名义比例一多一空同进同出：
 
 ```yaml
-name: funding_carry_leveraged_1h
-market: {select: swap}                  # 两条腿都在永续；现货做多、永续做空写 {select: both, prefer: swap}
+name: pair_hedged_1h
+market: {select: swap}                  # 两条腿均在双向通道；单向通道做多 + 双向通道做空可写 {select: both, prefer: swap}
 bar: 1h
 rules:
-  - id: carry
+  - id: spread_carry
     type: pair
     pairs:
-      - {id: anuu, long: ANUU-USDT, short: ANT-USDT, ratio: 2}   # 空腿名义是多腿的 2 倍
-    let: {carry: "(ratio * short.funding_avg - long.funding_avg) / (1 + ratio)"}
-    score: "carry"
-    hold: {entry: "carry >= 0.0001", exit: "carry < 0"}
+      - {id: pair_a, long: ASSET_LONG, short: ASSET_SHORT, ratio: 2}   # 空腿名义是多腿的 2 倍
+    let: {edge: "(ratio * short.carry_rate - long.carry_rate) / (1 + ratio)"}
+    score: "edge"
+    hold: {entry: "edge >= 0.0001", exit: "edge < 0"}
     weight: {total: 1.5}                # 两条腿名义的合计
 portfolio: {leverage: 1.5}
 ```
 
 - 对象从“一个标的”变成“一对”：过滤、打分、选择、进出场都对整对生效，两条腿同进同出，按 `ratio` 配权。推演：`total: 1.5`、`ratio: 2` 时，多腿 1.5 ÷ 3 = 0.5，空腿 −1.0。
-- 两条腿的列写成 `long.列名`、`short.列名`；`let` 是逐对算的中间量，引擎不预设含义：期现价差写 `short.close / long.close - 1`，强弱对冲写两边涨幅之差。
-- `pairs: spot_swap` 在两个市场都有的币里自动配对，要写 `select`。
+- 两条腿的列写成 `long.列名`、`short.列名`；`let` 是逐对算的中间量（`carry_rate` 为示意列名），引擎不预设含义：价差可写 `short.close / long.close - 1`，强弱对冲可写两边涨幅之差。
+- `pairs: spot_swap` 在 `spot` 与 `swap` 两个通道均存在的标的里自动配对，此时必须写 `select`。
 - 成交额这类会在门槛附近来回的条件写进 `hold.entry`，不要写进 `filter`：持有中的一对不满足 `filter` 就平仓，反复开平会让手续费吃掉收益。
 - 一条腿缺数时两条腿一起保持（默认最多 24 根）；实盘与模拟盘里一条腿下不了单，Trade 会在约 2 分钟后把另一条腿退回，见[交易](模块/交易.md)的“配对目标的双腿保护”。
-- 回放要写 `--rebalance-threshold` 与 `--funding-column funding_rate`。两份完整示例在 `examples/strategies/funding_carry_*.yaml`，其中现货对永续扣掉手续费后收益很低，只作写法演示。
+- 回放时建议配合 `--rebalance-threshold`（以及需要结算持仓费率时加 `--funding-column <列名>`）。完整示例见仓库 `examples/strategies/`。
 - 全部限制与求值细节见[策略模块](模块/策略.md)的“配对规则”。
 
 ## 13. 报错速查
@@ -1242,11 +1224,11 @@ portfolio: {leverage: 1.5}
 | 保存即拒绝，提示“包含未知字段” | 解析严格，拼错键名或写了不存在的字段；规则上没有 `entry`、`exit`、`candidates`、`tranche`、`params` 这些字段 | 按本手册字段名核对；进出场条件写进 `hold`，每根开一批用 `holding: {bars, offsets: all}`（5.1） |
 | 保存即拒绝，提示 type “不受支持，只能是 rank 或 pair” | 规则类型只有 `rank` 与 `pair`（配对，写法见 [策略](模块/策略.md) 的“配对规则”），没有 `signal`、`tranche` 这类类型 | 固定几个标的按信号进出写成显式 `pool` 加 `hold`（第 6 节）；每根开一批、各批持有固定根数写成 `holding: {bars, offsets: all}`（5.1） |
 | 回放提交被拒，提示声明了 `factor_params` 的策略只能用“因子现算”来源 | 可变成员的参数随策略逐期变化，View 里的历史值不能复用 | `strategy replay start` 加 `--input compute`（第 11 节） |
-| 回放提交被拒，提示“因子现算”不支持策略池或股票市场 | 这几种只能读结果 View | 去掉 `--input compute` |
+| 回放提交被拒，提示“因子现算”不支持策略池或交易时段日历市场 | 这几种只能读结果 View | 去掉 `--input compute` |
 | `hold.allow_reentry 不能与大于 0 的 cooldown_bars 同时使用` | 允许当根补回与冷却语义冲突 | 去掉冷却，或不写 `allow_reentry` |
 | 提示互斥（hold 与 buffer、then、range、filter_after、holding.bars） | 这些写法语义冲突 | 按提示二选一 |
 | 提示“weight.cap 乘以最多可持有的标的数小于 weight.total，预算永远分不完” | 预算分不完 | 调大 `cap` 或 `select.top`，或调小 `total` |
-| 提示使用了 `max_age_bars` 必须写 `allow_empty: true` | 只保留新标的的规则经常没有候选 | 在这条规则上写 `allow_empty: true` |
+| 提示使用了 `max_age_bars` 必须写 `allow_empty: true` | 只保留新上市标的的规则经常没有候选 | 在这条规则上写 `allow_empty: true` |
 | `portfolio.limits.overflow.to … 不是规则 / 成员` | 转移去向写了不存在的 id | 写成存在的规则 id（池里写成员 id） |
 | `portfolio.limits 至少写 long_max、short_max 之一` | `limits` 里没有任何上限 | 至少写一个上限 |
 | 提示成员同时有多头与空头规则 | 写了 `drift`、`switch`、`exposure`、`gross`，成员必须单方向 | 把成员拆成纯多头和纯空头 |
@@ -1255,7 +1237,7 @@ portfolio: {leverage: 1.5}
 | `allocation.start 与 initial 只能写一个` | 两种起点只能选一种 | 删掉其中一个 |
 | `strategy_pool.freeze 只能与 allocation.method: drift 一起写` | `freeze` 只作用于漂移 | 改用 `drift` |
 | `rules 与 strategy_pool 只能写一个` | 一个策略不能既有规则又有池 | 拆成两个策略，池引用规则策略当成员 |
-| 池实例启用被拒，提示成员没有显式写 market | 现货、永续成员必须写 `market` | 给成员策略补上 `market` |
+| 池实例启用被拒，提示成员没有显式写 market | 多通道（`spot`/`swap`）空间的成员必须写 `market` | 给成员策略补上 `market` |
 | 启用被拒，提示列不存在 | 规则引用的列不在因子任务结果里 | 按成员键推导列名；默认参数的成员省略参数段 |
 | 启用被拒，提示 holding.anchor 不是 bar 起点 | 锚点要写某根 bar 的 `bar_start` | 改成 bar 起点 |
 | 整期 `skipped(config_error)`，提示分数全部无效 | `score` 引用的列写错或全为空 | 核对列名，看因子是否在算 |
