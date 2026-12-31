@@ -29,29 +29,41 @@ const (
 			SELECT rowid FROM t_strategy_results
 			WHERE c_instance_id = ? AND c_bar_end_time < ? AND c_publish_status <> 'pending'
 			LIMIT ?)`
-	// sqlSelectFinishedReplaysBefore 取一批创建时间早于截止时间、已结束的回放。
+	// sqlSelectFinishedReplaysBefore 取一批创建时间早于截止时间、已结束且未置顶的回放。
 	sqlSelectFinishedReplaysBefore = `
 		SELECT c_replay_id FROM t_strategy_replays
-		WHERE c_ctime < ? AND c_status IN ('succeeded', 'failed', 'cancelled')
+		WHERE c_ctime < ? AND c_status IN ('succeeded', 'failed', 'cancelled') AND c_pinned = 0
 		ORDER BY c_ctime LIMIT 20`
-	// sqlSelectFinishedReplaysBeyond 取每个空间里排在最近 keep 个之后的已结束回放。
+	// sqlSelectFinishedReplaysBeyond 取每个空间里排在最近 keep 个之后的已结束且未置顶回放（置顶回放不占配额也不被清理）。
 	sqlSelectFinishedReplaysBeyond = `
 		SELECT c_replay_id FROM (
 			SELECT c_replay_id, ROW_NUMBER() OVER (PARTITION BY c_space_id ORDER BY c_ctime DESC, c_replay_id DESC) AS c_rank
 			FROM t_strategy_replays
-			WHERE c_status IN ('succeeded', 'failed', 'cancelled')
+			WHERE c_status IN ('succeeded', 'failed', 'cancelled') AND c_pinned = 0
 		)
 		WHERE c_rank > ?`
-	// sqlDeleteReplayEventsBatch 分批删除一个回放的单标的事件记录。
+	// sqlSelectReplayPinned 清理前复查回放是否已被并发置顶。
+	sqlSelectReplayPinned = `SELECT c_pinned FROM t_strategy_replays WHERE c_replay_id = ?`
+	// sqlDeleteReplayEventsBatch 分批删除一个未置顶回放的单标的事件记录。
 	sqlDeleteReplayEventsBatch = `
 		DELETE FROM t_strategy_replay_events
-		WHERE rowid IN (SELECT rowid FROM t_strategy_replay_events WHERE c_replay_id = ? LIMIT ?)`
-	// sqlDeleteReplayBarsBatch 分批删除一个回放的周期记录。
+		WHERE rowid IN (
+			SELECT e.rowid FROM t_strategy_replay_events e
+			WHERE e.c_replay_id = ?
+				AND EXISTS (SELECT 1 FROM t_strategy_replays r WHERE r.c_replay_id = e.c_replay_id AND r.c_pinned = 0)
+			LIMIT ?
+		)`
+	// sqlDeleteReplayBarsBatch 分批删除一个未置顶回放的周期记录。
 	sqlDeleteReplayBarsBatch = `
 		DELETE FROM t_strategy_replay_bars
-		WHERE rowid IN (SELECT rowid FROM t_strategy_replay_bars WHERE c_replay_id = ? LIMIT ?)`
-	// sqlDeleteReplay 删除回放任务本身。
-	sqlDeleteReplay = `DELETE FROM t_strategy_replays WHERE c_replay_id = ?`
+		WHERE rowid IN (
+			SELECT b.rowid FROM t_strategy_replay_bars b
+			WHERE b.c_replay_id = ?
+				AND EXISTS (SELECT 1 FROM t_strategy_replays r WHERE r.c_replay_id = b.c_replay_id AND r.c_pinned = 0)
+			LIMIT ?
+		)`
+	// sqlDeleteReplay 删除未置顶的回放任务本身。
+	sqlDeleteReplay = `DELETE FROM t_strategy_replays WHERE c_replay_id = ? AND c_pinned = 0`
 )
 
 // DeleteResultsBefore 按实例删除收线早于 cutoff 的结果。每个实例最近一条 ok 及其之后的结果总是保留，长期停用或一直跳过的实例仍看得到最后的状态。
@@ -141,8 +153,16 @@ func (s *Store) DeleteReplaysBeyond(ctx context.Context, keep int) (int64, error
 	return deleted, nil
 }
 
-// deleteReplay 先分批删除回放的事件索引与周期记录，再删除任务本身，单条语句不会长时间占住唯一的数据库连接。
+// deleteReplay 先复查未置顶，再分批删除回放的事件索引与周期记录，最后删除任务本身；
+// 每一批与主记录删除均携带 c_pinned = 0 保护，防止与并发 PinReplay 竞态误删已固定的回放。
 func (s *Store) deleteReplay(ctx context.Context, replayID string) (int64, error) {
+	var pinned []int
+	if err := s.db.WithContext(ctx).Raw(sqlSelectReplayPinned, replayID).Scan(&pinned).Error; err != nil {
+		return 0, err
+	}
+	if len(pinned) == 0 || pinned[0] != 0 {
+		return 0, nil
+	}
 	for _, statement := range []string{sqlDeleteReplayEventsBatch, sqlDeleteReplayBarsBatch} {
 		for {
 			result := s.db.WithContext(ctx).Exec(statement, replayID, retentionBatch)

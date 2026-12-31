@@ -588,13 +588,13 @@ func TestExtractReplayEventsEdgeBranches(t *testing.T) {
 	tinyQty := 4.9e-9
 	openEvents, err := extractReplayEvents("r1", barEnd, nil, map[string]*ledger.Position{
 		"BTC-USDT|spot": {Quantity: tinyQty, LastPrice: 102000, Value: 0.0005},
-	}, map[string]float64{"BTC-USDT|spot": 102000}, nil)
+	}, map[string]float64{"BTC-USDT|spot": 102000}, map[string]float64{"BTC-USDT|spot": 102000}, nil)
 	if err != nil || len(openEvents) != 1 || openEvents[0].Action != store.EventOpenLong || openEvents[0].Quantity != tinyQty || openEvents[0].Price != 102000 {
 		t.Fatalf("微小实仓开仓事件不符：%+v err=%v", openEvents, err)
 	}
 	closeEvents, err := extractReplayEvents("r1", barEnd, map[string]prevPosition{
 		"BTC-USDT|spot": {quantity: tinyQty, lastPrice: 102000},
-	}, nil, map[string]float64{"BTC-USDT|spot": 105000}, nil)
+	}, nil, map[string]float64{"BTC-USDT|spot": 105000}, map[string]float64{"BTC-USDT|spot": 105000}, nil)
 	if err != nil || len(closeEvents) != 1 || closeEvents[0].Action != store.EventCloseLong || closeEvents[0].PrevQuantity != tinyQty || closeEvents[0].Quantity != 0 || closeEvents[0].Price != 105000 || closeEvents[0].Value != 0 {
 		t.Fatalf("微小实仓平仓事件不符：%+v err=%v", closeEvents, err)
 	}
@@ -602,7 +602,7 @@ func TestExtractReplayEventsEdgeBranches(t *testing.T) {
 	// 2. liquidatedKeys 含某键但 prev==0、curr>0 时，deriveInstrumentAction 判为 open_long，价格与市值必须取当期持仓
 	mixedEvents, err := extractReplayEvents("r1", barEnd, nil, map[string]*ledger.Position{
 		"ETH-USDT|swap": {Quantity: 2, LastPrice: 3000, Value: 6000},
-	}, map[string]float64{"ETH-USDT|swap": 3000}, []string{"ETH-USDT|swap"})
+	}, map[string]float64{"ETH-USDT|swap": 3000}, map[string]float64{"ETH-USDT|swap": 3000}, []string{"ETH-USDT|swap"})
 	if err != nil || len(mixedEvents) != 1 || mixedEvents[0].Action != store.EventOpenLong || mixedEvents[0].Price != 3000 || mixedEvents[0].Value != 6000 {
 		t.Fatalf("prev==0 且 curr>0 时应按 open_long 取当期价与市值：%+v err=%v", mixedEvents, err)
 	}
@@ -610,13 +610,13 @@ func TestExtractReplayEventsEdgeBranches(t *testing.T) {
 	// 3. 平仓当期缺价时回退 prevPrice；liquidated 强制取 prevPrice 且 value=0
 	fallbackClose, err := extractReplayEvents("r1", barEnd, map[string]prevPosition{
 		"SOL-USDT|spot": {quantity: 3, lastPrice: 180},
-	}, nil, map[string]float64{}, nil)
+	}, nil, map[string]float64{}, map[string]float64{}, nil)
 	if err != nil || len(fallbackClose) != 1 || fallbackClose[0].Action != store.EventCloseLong || fallbackClose[0].Price != 180 || fallbackClose[0].Value != 0 {
 		t.Fatalf("平仓缺价应回退 prevPrice：%+v err=%v", fallbackClose, err)
 	}
 	liqEvents, err := extractReplayEvents("r1", barEnd, map[string]prevPosition{
 		"SOL-USDT|swap": {quantity: -4, lastPrice: 175},
-	}, nil, map[string]float64{"SOL-USDT|swap": 999}, []string{"SOL-USDT|swap"})
+	}, nil, map[string]float64{"SOL-USDT|swap": 999}, map[string]float64{"SOL-USDT|swap": 999}, []string{"SOL-USDT|swap"})
 	if err != nil || len(liqEvents) != 1 || liqEvents[0].Action != store.EventLiquidated || liqEvents[0].Price != 175 || liqEvents[0].Value != 0 {
 		t.Fatalf("清算事件应取 prevPrice 且 value=0：%+v err=%v", liqEvents, err)
 	}
@@ -624,7 +624,7 @@ func TestExtractReplayEventsEdgeBranches(t *testing.T) {
 	// 4. 缺少市场后缀的键必须报错（不回退裸键）
 	if _, err := extractReplayEvents("r1", barEnd, nil, map[string]*ledger.Position{
 		"BTC-USDT": {Quantity: 1, LastPrice: 100, Value: 100},
-	}, map[string]float64{"BTC-USDT": 100}, nil); err == nil {
+	}, map[string]float64{"BTC-USDT": 100}, map[string]float64{"BTC-USDT": 100}, nil); err == nil {
 		t.Fatal("缺少市场后缀的持仓键应报错")
 	}
 }

@@ -29,6 +29,12 @@ const (
 	ReplayInputCompute = "compute"
 )
 
+// 回放的成交价模式：close 按当期收盘价成交（默认）；next_open 按下一根开盘价成交（Delay 1）。
+const (
+	ReplayFillClose    = "close"
+	ReplayFillNextOpen = "next_open"
+)
+
 // ReplayTask 是回放在一个市场读取的因子任务及其结果数据集。
 type ReplayTask struct {
 	FactorTaskID string `json:"factor_task_id"`
@@ -55,7 +61,13 @@ type Replay struct {
 	// Tasks 是各任务键（市场 spot、swap、equity；附加来源是 来源名:市场）读取的因子任务与结果 View。
 	Tasks map[string]ReplayTask
 	// Input 是主帧的输入来源（ReplayInputView 或 ReplayInputCompute）；登记时为空按 view。附加来源总是读 View。
-	Input     string
+	Input string
+	// FillMode 是成交价模式（ReplayFillClose 或 ReplayFillNextOpen）；登记时为空按 close。
+	FillMode string
+	// CompactBars 为真时启用紧凑落盘模式：仍完整写曲线字段、摘要与事件索引，但 c_targets_json 写 '[]'、c_positions_json 写 '{}'。
+	CompactBars bool
+	// Pinned 为真时置顶该回放，不受保留天数与每空间个数上限清理淘汰。
+	Pinned    bool
 	StartTime time.Time
 	EndTime   time.Time
 	// SpotFeeBps 是现货与股票的单边手续费，SwapFeeBps 是永续的（基点）。
@@ -133,6 +145,9 @@ type replayRow struct {
 	SpaceID            string         `gorm:"column:c_space_id"`
 	TasksJSON          string         `gorm:"column:c_tasks_json"`
 	Input              string         `gorm:"column:c_input"`
+	FillMode           string         `gorm:"column:c_fill_mode"`
+	CompactBars        int            `gorm:"column:c_compact_bars"`
+	Pinned             int            `gorm:"column:c_pinned"`
 	StartTime          int64          `gorm:"column:c_start_time"`
 	EndTime            int64          `gorm:"column:c_end_time"`
 	SpotFeeBps         float64        `gorm:"column:c_spot_fee_bps"`
@@ -151,8 +166,13 @@ type replayRow struct {
 }
 
 func (r replayRow) replay() Replay {
+	fillMode := r.FillMode
+	if fillMode == "" {
+		fillMode = ReplayFillClose
+	}
 	replay := Replay{
 		ReplayID: r.ReplayID, StrategyID: nullableString(r.StrategyID), InstanceID: nullableString(r.InstanceID), SessionID: nullableString(r.SessionID), DSLYaml: r.DSLYaml, DSLHash: r.DSLHash, Calendar: r.Calendar, Bar: r.Bar, SpaceID: r.SpaceID, Input: r.Input,
+		FillMode: fillMode, CompactBars: r.CompactBars != 0, Pinned: r.Pinned != 0,
 		StartTime: fromMillis(r.StartTime), EndTime: fromMillis(r.EndTime), SpotFeeBps: r.SpotFeeBps, SwapFeeBps: r.SwapFeeBps, SlippageBps: r.SlippageBps, RebalanceThreshold: r.RebalanceThreshold, FundingColumn: r.FundingColumn, MembersJSON: r.MembersJSON.String, Status: r.Status,
 		MetricsJSON: json.RawMessage(r.MetricsJSON), Error: r.Error, CreatedAt: fromMillis(r.CreatedAt), UpdatedAt: fromMillis(r.UpdatedAt),
 	}
@@ -173,18 +193,20 @@ func (r replayRow) replay() Replay {
 const (
 	// sqlInsertReplay 写入一条排队中的回放。
 	sqlInsertReplay = `
-	INSERT INTO t_strategy_replays (c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_rebalance_threshold, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, '{}', '', ?, ?)`
+	INSERT INTO t_strategy_replays (c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_fill_mode, c_compact_bars, c_pinned, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_rebalance_threshold, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, '{}', '', ?, ?)`
 	// sqlCountActiveReplays 统计空间内排队与运行中的回放。
 	sqlCountActiveReplays = `SELECT COUNT(*) FROM t_strategy_replays WHERE c_space_id = ? AND c_status IN ('queued', 'running')`
 	// sqlSelectReplayByID 按回放 ID 读取回放。
-	sqlSelectReplayByID = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_rebalance_threshold, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_replay_id = ?`
+	sqlSelectReplayByID = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_fill_mode, c_compact_bars, c_pinned, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_rebalance_threshold, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_replay_id = ?`
 	// sqlCountReplaysOfSpace 统计空间内的全部回放。
 	sqlCountReplaysOfSpace = `SELECT COUNT(*) FROM t_strategy_replays WHERE c_space_id = ?`
-	// sqlListReplaysOfSpace 按创建时间倒序分页列出空间内的回放，不读取 DSL 全文与成员快照（c_dsl_yaml 返回空串，c_members_json 返回 NULL）。
-	sqlListReplaysOfSpace = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, '' AS c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_rebalance_threshold, c_funding_column, NULL AS c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_space_id = ? ORDER BY c_ctime DESC, c_replay_id LIMIT ? OFFSET ?`
+	// sqlListReplaysOfSpace 按置顶优先、创建时间倒序分页列出空间内的回放，不读取 DSL 全文与成员快照（c_dsl_yaml 返回空串，c_members_json 返回 NULL）。
+	sqlListReplaysOfSpace = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, '' AS c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_fill_mode, c_compact_bars, c_pinned, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_rebalance_threshold, c_funding_column, NULL AS c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_space_id = ? ORDER BY c_pinned DESC, c_ctime DESC, c_replay_id LIMIT ? OFFSET ?`
 	// sqlSelectNextQueuedReplay 读取最早的一条排队中的回放。
-	sqlSelectNextQueuedReplay = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_rebalance_threshold, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_status = 'queued' ORDER BY c_ctime, c_replay_id LIMIT 1`
+	sqlSelectNextQueuedReplay = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_fill_mode, c_compact_bars, c_pinned, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_rebalance_threshold, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_status = 'queued' ORDER BY c_ctime, c_replay_id LIMIT 1`
+	// sqlSetReplayPinned 设置或取消回放的置顶保护。
+	sqlSetReplayPinned = `UPDATE t_strategy_replays SET c_pinned = ?, c_mtime = ? WHERE c_replay_id = ?`
 	// sqlClaimReplay 比较交换把排队中的回放改为运行中。
 	sqlClaimReplay = `UPDATE t_strategy_replays SET c_status = 'running', c_mtime = ? WHERE c_replay_id = ? AND c_status = 'queued'`
 	// sqlUpdateReplayProgress 推进运行中回放的进度。
@@ -261,6 +283,21 @@ func (s *Store) CreateReplay(ctx context.Context, replay Replay) error {
 	if input != ReplayInputView && input != ReplayInputCompute {
 		return fmt.Errorf("回放的输入来源 %q 无效：只能是 %s 或 %s", replay.Input, ReplayInputView, ReplayInputCompute)
 	}
+	fillMode := strings.TrimSpace(replay.FillMode)
+	if fillMode == "" {
+		fillMode = ReplayFillClose
+	}
+	if fillMode != ReplayFillClose && fillMode != ReplayFillNextOpen {
+		return fmt.Errorf("回放的成交价模式 %q 无效：只能是 %s 或 %s", replay.FillMode, ReplayFillClose, ReplayFillNextOpen)
+	}
+	compactBars := 0
+	if replay.CompactBars {
+		compactBars = 1
+	}
+	pinned := 0
+	if replay.Pinned {
+		pinned = 1
+	}
 	now, err := requireTime(replay.CreatedAt)
 	if err != nil {
 		return err
@@ -295,7 +332,7 @@ func (s *Store) CreateReplay(ctx context.Context, replay Replay) error {
 			return invalidErrf("空间 %s 已有 %d 个排队或运行中的回放，请等它们完成或取消后再发起", replay.SpaceID, active)
 		}
 		nowMs := millis(now)
-		return tx.Exec(sqlInsertReplay, replay.ReplayID, stringValue(replay.StrategyID), stringValue(replay.InstanceID), stringValue(replay.SessionID), replay.DSLYaml, replay.DSLHash, replay.Calendar, bar, replay.SpaceID, string(tasksJSON), input, millis(replay.StartTime), millis(replay.EndTime), replay.SpotFeeBps, replay.SwapFeeBps, replay.SlippageBps, replay.RebalanceThreshold, replay.FundingColumn, membersJSON, string(factorsJSON), nowMs, nowMs).Error
+		return tx.Exec(sqlInsertReplay, replay.ReplayID, stringValue(replay.StrategyID), stringValue(replay.InstanceID), stringValue(replay.SessionID), replay.DSLYaml, replay.DSLHash, replay.Calendar, bar, replay.SpaceID, string(tasksJSON), input, fillMode, compactBars, pinned, millis(replay.StartTime), millis(replay.EndTime), replay.SpotFeeBps, replay.SwapFeeBps, replay.SlippageBps, replay.RebalanceThreshold, replay.FundingColumn, membersJSON, string(factorsJSON), nowMs, nowMs).Error
 	})
 }
 
@@ -422,6 +459,26 @@ func (s *Store) CancelReplay(ctx context.Context, replayID string, at time.Time)
 		return err
 	}
 	result := s.db.WithContext(ctx).Exec(sqlCancelReplay, millis(now), replayID)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetReplayPinned 设置或取消回放的置顶状态；置顶回放不受按天数与每空间个数上限的清理淘汰。
+func (s *Store) SetReplayPinned(ctx context.Context, replayID string, pinned bool, at time.Time) error {
+	now, err := requireTime(at)
+	if err != nil {
+		return err
+	}
+	flag := 0
+	if pinned {
+		flag = 1
+	}
+	result := s.db.WithContext(ctx).Exec(sqlSetReplayPinned, flag, millis(now), replayID)
 	if result.Error != nil {
 		return result.Error
 	}

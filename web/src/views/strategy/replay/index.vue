@@ -4,7 +4,9 @@
       <div class="result-toolbar">
         <span class="result-count">
           共 {{ replayTotal }} 个回放<span v-if="readAt">；状态读取：{{ readAt }}</span>
-          <InfoTip text="基于计算任务的研究回放：现货理论账本、按当期收盘价成交，用于比较策略版本，不承诺复现实时结果。" />
+          <InfoTip
+            text="基于计算任务的研究回放：理论账本支持当期收盘价或次根开盘价（Delay 1）成交，用于比较策略版本，不承诺复现实时结果。"
+          />
         </span>
         <a-space wrap
           ><a-button :loading="listLoading" aria-label="刷新回放" @click="manualRefresh"
@@ -62,6 +64,7 @@
               <div class="detail-title">
                 <div class="detail-name">
                   <a-tag :color="replayStatusColor(selected.status)">{{ replayStatusLabel(selected.status) }}</a-tag>
+                  <a-tag v-if="selected.pinned" color="gold">已固定基准</a-tag>
                   <a-link
                     v-if="selected.strategy_id"
                     class="detail-source"
@@ -76,6 +79,9 @@
                 </div>
               </div>
               <a-space wrap>
+                <a-button v-if="selected.replay_id === selectedId" size="small" :loading="pinning" @click="togglePin">{{
+                  selected.pinned ? "取消固定" : "固定基准"
+                }}</a-button>
                 <a-button size="small" :disabled="!series.length" @click="exportSeriesCsv">导出周期 CSV</a-button>
                 <a-button size="small" @click="rerunWithConfig">按此配置重新发起</a-button>
                 <a-button
@@ -105,6 +111,14 @@
               <div>
                 <dt>因子数据来源</dt>
                 <dd>{{ replayInputLabel(selected.input) }}</dd>
+              </div>
+              <div>
+                <dt>成交价模式</dt>
+                <dd>{{ replayFillModeLabel(selected.fill_mode) }}</dd>
+              </div>
+              <div v-if="selected.compact_bars">
+                <dt>落盘模式</dt>
+                <dd>紧凑落盘（未保存逐期目标与持仓快照）</dd>
               </div>
               <div>
                 <dt>区间</dt>
@@ -263,10 +277,14 @@
             <a-alert v-if="replayUsesSwap(selected) && replayFunding(selected)" type="warning" class="top-alert"
               >模拟曲线按
               {{ replayFunding(selected) }}
-              列计资金费、未计强平：永续按收盘价逐期结算盈亏，成交按收盘价，不模拟实盘的最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
+              列计资金费、未计强平：永续按收盘价逐期结算盈亏，{{
+                selected.fill_mode === "next_open" ? "成交按次根开盘价" : "成交按收盘价"
+              }}，不模拟实盘的最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
             >
             <a-alert v-else-if="replayUsesSwap(selected)" type="warning" class="top-alert"
-              >模拟曲线未计资金费与强平：永续按收盘价逐期结算盈亏，成交按收盘价，不模拟实盘的最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
+              >模拟曲线未计资金费与强平：永续按收盘价逐期结算盈亏，{{
+                selected.fill_mode === "next_open" ? "成交按次根开盘价" : "成交按收盘价"
+              }}，不模拟实盘的最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
             >
             <ReplayCharts
               :replay-id="selected.replay_id"
@@ -298,7 +316,8 @@
                   <div>
                     <dt>成交假设</dt>
                     <dd>
-                      {{ replayFeeText(selected) }} · {{ replayThresholdText(selected.rebalance_threshold)
+                      {{ replayFillModeLabel(selected.fill_mode) }} · {{ replayFeeText(selected) }} ·
+                      {{ replayThresholdText(selected.rebalance_threshold)
                       }}<template v-if="replayFunding(selected)"> · 资金费 {{ replayFunding(selected) }}</template>
                     </dd>
                   </div>
@@ -347,9 +366,11 @@
               <template #expand-row="{ record }">
                 <div class="bar-detail">
                   <div>
-                    现金 {{ pct(barDetail(record).cash) }}（占期末权益<template v-if="replayUsesSwap(selected)"
-                      >，含永续已结算的盈亏</template
-                    >）·
+                    <template v-if="!selected.compact_bars"
+                      >现金 {{ pct(barDetail(record).cash) }}（占期末权益<template v-if="replayUsesSwap(selected)"
+                        >，含永续已结算的盈亏</template
+                      >）·
+                    </template>
                     <template v-if="replayUsesSwap(selected)"
                       >现货市值 {{ record.spot_value.toFixed(4) }} · 永续净名义价值 {{ record.swap_value.toFixed(4) }} ·
                       永续总名义价值 {{ (record.swap_gross_value ?? 0).toFixed(4) }} ·
@@ -361,6 +382,10 @@
                       · 资金费净收入 {{ formatSignedDecimal(-barDetail(record).funding, 8) }}</template
                     >
                   </div>
+                  <div v-if="selected.fill_mode === 'next_open'" class="muted">
+                    次根开盘成交（Delay
+                    1）：本期成交、持仓、换手与未达成对应上一期信号，本行信号列为本期新产出（将在次根开盘执行）
+                  </div>
                   <div v-if="barDetail(record).buyScale !== null">
                     现金不足，买入按目标的 {{ pct(barDetail(record).buyScale) }} 成交
                   </div>
@@ -370,8 +395,9 @@
                     生效参数：{{ barDetail(record).params.join("；") || "按成员自己的参数（这一期没有逐期提交的参数）" }}
                   </div>
                   <div v-for="note in barDetail(record).notes" :key="note" class="muted">{{ note }}</div>
+                  <div v-if="selected.compact_bars" class="muted">紧凑落盘模式：未保存逐期目标与持仓快照</div>
                   <a-table
-                    v-if="barDetail(record).positions.length"
+                    v-else-if="barDetail(record).positions.length"
                     size="mini"
                     :data="barDetail(record).positions"
                     :pagination="false"
@@ -466,7 +492,7 @@
                 <a-table-column title="未达成 / 清算" :width="110"
                   ><template #cell="{ record }">{{ record.unfilled }} / {{ record.liquidated }}</template></a-table-column
                 >
-                <a-table-column title="目标">
+                <a-table-column :title="selected.fill_mode === 'next_open' ? '本期信号（次根开盘执行）' : '目标'">
                   <template #cell="{ record }">
                     <span v-if="record.targets.length" class="targets">
                       <template v-for="(target, idx) in record.targets" :key="`${target.instrument_id}|${target.market}|${idx}`">
@@ -489,6 +515,7 @@
                         </button>
                       </template>
                     </span>
+                    <span v-else-if="selected.compact_bars" class="targets muted">紧凑模式未存</span>
                     <span v-else class="targets">-</span>
                   </template>
                 </a-table-column>
@@ -532,7 +559,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
-import { cancelReplay, getInstance, getReplay, listReplayBars, listReplays, startReplay } from "@/api/strategy";
+import { cancelReplay, getInstance, getReplay, listReplayBars, listReplays, pinReplay, startReplay } from "@/api/strategy";
 import type { PagedList } from "@/api/strategy";
 import type { Replay, ReplayBar } from "@/api/strategy/types";
 import { reportError, serverNow } from "@/api/http";
@@ -578,6 +605,7 @@ import {
   recentRange,
   replayCalendarLabel,
   replayFeeText,
+  replayFillModeLabel,
   replayThresholdText,
   replayFormFromReplay,
   replayFunding,
@@ -636,6 +664,7 @@ const readAt = ref("");
 const tasksLoading = ref(false);
 const starting = ref(false);
 const cancelling = ref(false);
+const pinning = ref(false);
 // 错误按来源分别记录：某一处成功只清除自己的错误，不会误清其它来源的提示；切换空间时全部清空。
 const errors = reactive<Record<"strategies" | "tasks" | "list" | "detail" | "table" | "start", string>>({
   strategies: "",
@@ -664,7 +693,9 @@ const form = reactive<ReplayFormState>({
   slippage_bps: 0,
   rebalance_threshold_pct: 5,
   funding_column: "",
-  input: "view"
+  input: "view",
+  fill_mode: "close",
+  compact_bars: false
 });
 // 请求作废：被更晚发出的同类请求取代、或页面卸载（含切换空间整页重建）后，返回的结果与错误一律丢弃。
 // 列表：手动加载、翻页与轮询共用 listGuard，只应用最后发出的一次；加载态只跟踪手动加载（listLoadingGuard），
@@ -1079,7 +1110,9 @@ async function start() {
       slippage_bps: Number(form.slippage_bps) || 0,
       rebalance_threshold: (Number(form.rebalance_threshold_pct) || 0) / 100,
       ...(fundingColumn ? { funding_column: fundingColumn } : {}),
-      input: form.input
+      input: form.input,
+      fill_mode: form.fill_mode,
+      compact_bars: form.compact_bars
     });
     if (!mounted.isCurrent()) return;
     Message.success(
@@ -1129,6 +1162,31 @@ async function cancel() {
     if (mounted.isCurrent()) reportError(err);
   } finally {
     cancelling.value = false;
+  }
+}
+
+async function togglePin() {
+  if (!selected.value || selected.value.replay_id !== selectedId.value) return;
+  const mounted = pageScope.begin();
+  const replayId = selected.value.replay_id;
+  const nextPinned = !selected.value.pinned;
+  pinning.value = true;
+  try {
+    const updated = await pinReplay(replayId, nextPinned);
+    if (!mounted.isCurrent()) return;
+    if (selected.value?.replay_id === replayId) {
+      selected.value = { ...selected.value, pinned: updated.pinned, updated_at: updated.updated_at };
+    }
+    Message.success(updated.pinned ? "已固定为基准（不受保留期与条数上限清理）" : "已取消固定基准");
+    if (updated.pinned && replayPage.value !== 1) {
+      replayPage.value = 1;
+      writeQuery({ page: 1 });
+    }
+    await loadReplays();
+  } catch (err) {
+    if (mounted.isCurrent()) reportError(err);
+  } finally {
+    pinning.value = false;
   }
 }
 

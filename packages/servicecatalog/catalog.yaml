@@ -709,6 +709,7 @@ components:
           - name: ListReplayInstrumentEvents
             read_only: true
           - name: CancelReplay
+          - name: PinReplay
           - name: GetStrategyDisplaySettings
             read_only: true
           - name: SetStrategyDisplaySettings

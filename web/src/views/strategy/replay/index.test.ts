@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   listReplayInstrumentEvents: vi.fn(),
   startReplay: vi.fn(),
   cancelReplay: vi.fn(),
+  pinReplay: vi.fn(),
   getFactorTask: vi.fn(),
   listFactorTasks: vi.fn(),
   queryTimeSeriesRows: vi.fn(),
@@ -33,7 +34,8 @@ vi.mock("@/api/strategy", () => ({
   listReplayBars: api.listReplayBars,
   listReplayInstrumentEvents: api.listReplayInstrumentEvents,
   startReplay: api.startReplay,
-  cancelReplay: api.cancelReplay
+  cancelReplay: api.cancelReplay,
+  pinReplay: api.pinReplay
 }));
 vi.mock("@/api/factor", async () => {
   const { allFactorTasksFrom } = await import("../../../../tests/factor-task-pages");
@@ -2164,6 +2166,160 @@ describe("strategy replay page URL state and create drawer", () => {
     expect(evidenceText).toContain("共 12 期（正常 10 / 跳过 2，未达成 1 / 清算 0）");
     expect(wrapper.text()).toContain("因子定义指纹：ma abcdef123456…；");
     expect(wrapper.text()).toContain("研究回放：按当期 close 成交");
+
+    wrapper.unmount();
+  });
+
+  it("支持固定/取消固定基准回放，并正确展示 next_open 与紧凑落盘提示", async () => {
+    const compactReplay = replay(
+      "r_pin",
+      "succeeded",
+      JSON.stringify({
+        bars: 3,
+        ok_bars: 3,
+        skipped_bars: 0,
+        initial_equity: 1,
+        final_equity: 1.05,
+        total_return: 0.05,
+        max_drawdown: 0,
+        average_turnover: 0.1,
+        average_holdings: 2,
+        total_traded: 0.6,
+        total_fee: 0.001,
+        unfilled_bars: 0,
+        liquidations: 0,
+        limitations: ["紧凑落盘模式：逐期明细不保存目标权重与持仓快照"]
+      }),
+      { fill_mode: "next_open", compact_bars: true, pinned: false }
+    );
+    const pinnedReplay = { ...compactReplay, pinned: true };
+    api.listReplays.mockResolvedValue({ items: [compactReplay], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(compactReplay);
+    api.listReplayBars.mockResolvedValue({
+      items: [
+        {
+          bar_end_time: "1788224400000",
+          status: "ok",
+          targets: [],
+          positions_json: "{}",
+          summary_json: JSON.stringify({ ledger: { traded: 0.2, fee: 0.0002 } }),
+          params_json: "{}",
+          bar_return: 0.01,
+          equity: 1.01,
+          turnover: 0.1,
+          fee: 0.0002,
+          spot_value: 1.01,
+          swap_value: 0,
+          swap_gross_value: 0,
+          holdings: 2,
+          frozen: 0,
+          skip_reason: "",
+          unfilled: 0,
+          liquidated: 0
+        }
+      ],
+      page: { total: 1 }
+    });
+    api.pinReplay.mockResolvedValueOnce(pinnedReplay);
+
+    const all: Record<string, unknown> = { ...stubs };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("次根开盘价（Delay 1）");
+    expect(wrapper.text()).toContain("紧凑落盘（未保存逐期目标与持仓快照）");
+
+    const pinBtn = wrapper.findAll("button").find(btn => btn.text().trim() === "固定基准")!;
+    expect(pinBtn).toBeDefined();
+    await pinBtn.trigger("click");
+    await flushPromises();
+
+    expect(api.pinReplay).toHaveBeenCalledWith("r_pin", true);
+    expect(wrapper.text()).toContain("已固定基准");
+    expect(wrapper.text()).toContain("取消固定");
+
+    wrapper.unmount();
+  });
+
+  it("next_open 永续回放切换全部成交价文案，并明确提示信号与执行错期", async () => {
+    const swapNextOpen = replay(
+      "r_swap_next",
+      "succeeded",
+      JSON.stringify({
+        bars: 3,
+        ok_bars: 3,
+        skipped_bars: 0,
+        initial_equity: 1,
+        final_equity: 1.03,
+        total_return: 0.03,
+        max_drawdown: 0,
+        average_turnover: 0.1,
+        average_holdings: 1,
+        total_traded: 0.4,
+        total_fee: 0.0005,
+        unfilled_bars: 0,
+        liquidations: 0,
+        limitations: ["研究回放（Delay 1）：按次根开盘价（next_open）成交"]
+      }),
+      {
+        tasks: { swap: { factor_task_id: "ftask_swap", dataset_id: "dataset_factor_swap" } },
+        fill_mode: "next_open",
+        compact_bars: false,
+        pinned: false
+      }
+    );
+    api.listReplays.mockResolvedValue({ items: [swapNextOpen], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(swapNextOpen);
+    api.listReplayBars.mockResolvedValue({
+      items: [
+        {
+          bar_end_time: "1788224400000",
+          status: "ok",
+          targets: [{ instrument_id: "BTC-USDT", target_weight: "1", market: "swap", hold: false }],
+          positions_json: JSON.stringify({ cash: 1, positions: {} }),
+          summary_json: JSON.stringify({ ledger: { traded: 0, fee: 0 } }),
+          params_json: "{}",
+          bar_return: 0,
+          equity: 1,
+          turnover: 0,
+          fee: 0,
+          spot_value: 0,
+          swap_value: 0,
+          swap_gross_value: 0,
+          holdings: 0,
+          frozen: 0,
+          skip_reason: "",
+          unfilled: 0,
+          liquidated: 0
+        }
+      ],
+      page: { total: 1 }
+    });
+
+    const { defineComponent, h } = await import("vue");
+    const colTitleTable = defineComponent({
+      props: { data: { type: Array, default: () => [] } },
+      setup(props, { slots }) {
+        return () => h("div", [slots.columns?.(), ...(props.data as any[]).map(row => slots["expand-row"]?.({ record: row }))]);
+      }
+    });
+    const colTitleColumn = defineComponent({
+      props: { title: { type: String, default: "" } },
+      setup(props) {
+        return () => h("span", { class: "col-title" }, props.title);
+      }
+    });
+    const all: Record<string, unknown> = { ...stubs, "a-table": colTitleTable, "a-table-column": colTitleColumn };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    const text = wrapper.text();
+    expect(text).toContain("成交按次根开盘价");
+    expect(text).not.toContain("成交按收盘价");
+    expect(text).toContain("本期信号（次根开盘执行）");
+    expect(text).toContain("本期成交、持仓、换手与未达成对应上一期信号");
 
     wrapper.unmount();
   });

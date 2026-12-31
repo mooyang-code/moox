@@ -64,6 +64,8 @@ type StrategyMgrService interface {
 
 	CancelReplay(ctx context.Context, req *CancelReplayReq) (*CancelReplayRsp, error)
 
+	PinReplay(ctx context.Context, req *PinReplayReq) (*PinReplayRsp, error)
+
 	GetStrategyDisplaySettings(ctx context.Context, req *GetStrategyDisplaySettingsReq) (*GetStrategyDisplaySettingsRsp, error)
 
 	SetStrategyDisplaySettings(ctx context.Context, req *SetStrategyDisplaySettingsReq) (*SetStrategyDisplaySettingsRsp, error)
@@ -469,6 +471,24 @@ func StrategyMgrService_CancelReplay_Handler(svr interface{}, ctx context.Contex
 	return rsp, nil
 }
 
+func StrategyMgrService_PinReplay_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &PinReplayReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(StrategyMgrService).PinReplay(ctx, reqbody.(*PinReplayReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func StrategyMgrService_GetStrategyDisplaySettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetStrategyDisplaySettingsReq{}
 	filters, err := f(req)
@@ -635,6 +655,10 @@ var StrategyMgrServer_ServiceDesc = server.ServiceDesc{
 			Func: StrategyMgrService_CancelReplay_Handler,
 		},
 		{
+			Name: "/trpc.moox.strategy.StrategyMgr/PinReplay",
+			Func: StrategyMgrService_PinReplay_Handler,
+		},
+		{
 			Name: "/trpc.moox.strategy.StrategyMgr/GetStrategyDisplaySettings",
 			Func: StrategyMgrService_GetStrategyDisplaySettings_Handler,
 		},
@@ -730,6 +754,9 @@ func (s *UnimplementedStrategyMgr) ListReplayInstrumentEvents(ctx context.Contex
 func (s *UnimplementedStrategyMgr) CancelReplay(ctx context.Context, req *CancelReplayReq) (*CancelReplayRsp, error) {
 	return nil, errors.New("rpc CancelReplay of service StrategyMgr is not implemented")
 }
+func (s *UnimplementedStrategyMgr) PinReplay(ctx context.Context, req *PinReplayReq) (*PinReplayRsp, error) {
+	return nil, errors.New("rpc PinReplay of service StrategyMgr is not implemented")
+}
 func (s *UnimplementedStrategyMgr) GetStrategyDisplaySettings(ctx context.Context, req *GetStrategyDisplaySettingsReq) (*GetStrategyDisplaySettingsRsp, error) {
 	return nil, errors.New("rpc GetStrategyDisplaySettings of service StrategyMgr is not implemented")
 }
@@ -798,6 +825,8 @@ type StrategyMgrClientProxy interface {
 	ListReplayInstrumentEvents(ctx context.Context, req *ListReplayInstrumentEventsReq, opts ...client.Option) (rsp *ListReplayInstrumentEventsRsp, err error)
 
 	CancelReplay(ctx context.Context, req *CancelReplayReq, opts ...client.Option) (rsp *CancelReplayRsp, err error)
+
+	PinReplay(ctx context.Context, req *PinReplayReq, opts ...client.Option) (rsp *PinReplayRsp, err error)
 
 	GetStrategyDisplaySettings(ctx context.Context, req *GetStrategyDisplaySettingsReq, opts ...client.Option) (rsp *GetStrategyDisplaySettingsRsp, err error)
 
@@ -1251,6 +1280,26 @@ func (c *StrategyMgrClientProxyImpl) CancelReplay(ctx context.Context, req *Canc
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &CancelReplayRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *StrategyMgrClientProxyImpl) PinReplay(ctx context.Context, req *PinReplayReq, opts ...client.Option) (*PinReplayRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.strategy.StrategyMgr/PinReplay")
+	msg.WithCalleeServiceName(StrategyMgrServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("strategy")
+	msg.WithCalleeService("StrategyMgr")
+	msg.WithCalleeMethod("PinReplay")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &PinReplayRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

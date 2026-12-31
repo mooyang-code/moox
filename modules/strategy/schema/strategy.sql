@@ -179,7 +179,10 @@ CREATE INDEX IF NOT EXISTS idx_t_strategy_result_items_ctime ON t_strategy_resul
 -- 费率分两列：c_spot_fee_bps 用于现货与股票，c_swap_fee_bps 用于永续；c_slippage_bps 是滑点（成交价在收盘价上按方向加减的比例）；
 -- c_rebalance_threshold 是调仓阈值（差额不超过目标金额的这个比例时不调，0 表示每根精确调仓）；
 -- c_members_json 是策略池回放固化的成员快照（单策略回放为 NULL），c_funding_column 是单策略回放计资金费用的列名（空串表示不计）；
--- c_input 是主帧的输入来源：view 读结果 View，compute 是“因子现算”（经主机网关调因子引擎现算，附加来源仍读 View）
+-- c_input 是主帧的输入来源：view 读结果 View，compute 是“因子现算”（经主机网关调因子引擎现算，附加来源仍读 View）；
+-- c_fill_mode 是成交价模式：close 按当期收盘价成交（默认），next_open 按下一根开盘价成交（Delay 1）；
+-- c_compact_bars=1 为紧凑落盘模式：仍完整写曲线字段、摘要与事件索引，但 c_targets_json 写 '[]'、c_positions_json 写 '{}'；
+-- c_pinned=1 为置顶回放：不受按天数与每空间个数上限的清理淘汰
 CREATE TABLE IF NOT EXISTS t_strategy_replays (
     c_replay_id TEXT NOT NULL PRIMARY KEY,
     c_strategy_id TEXT,
@@ -192,6 +195,9 @@ CREATE TABLE IF NOT EXISTS t_strategy_replays (
     c_space_id TEXT NOT NULL,
     c_tasks_json TEXT NOT NULL,
     c_input TEXT NOT NULL DEFAULT 'view',
+    c_fill_mode TEXT NOT NULL DEFAULT 'close',
+    c_compact_bars INTEGER NOT NULL DEFAULT 0,
+    c_pinned INTEGER NOT NULL DEFAULT 0,
     c_start_time INTEGER NOT NULL,
     c_end_time INTEGER NOT NULL,
     c_spot_fee_bps REAL NOT NULL DEFAULT 0,
@@ -209,6 +215,9 @@ CREATE TABLE IF NOT EXISTS t_strategy_replays (
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
     CHECK (c_input IN ('view', 'compute')),
+    CHECK (c_fill_mode IN ('close', 'next_open')),
+    CHECK (c_compact_bars IN (0, 1)),
+    CHECK (c_pinned IN (0, 1)),
     CHECK (c_spot_fee_bps >= 0 AND c_spot_fee_bps <= 1000),
     CHECK (c_swap_fee_bps >= 0 AND c_swap_fee_bps <= 1000),
     CHECK (c_slippage_bps >= 0 AND c_slippage_bps <= 200),

@@ -146,10 +146,20 @@ func newPoolPass(shared *sharedReads, spaceID string, resolved input.Resolved, m
 	columns = uniqueStrings(columns)
 	fundingColumn := cfg.Spec.Fees.FundingColumn
 	columnsOf := func(market string) []string {
-		if fundingColumn == "" || market != dsl.MarketSwap {
-			return columns
+		cols := append([]string(nil), columns...)
+		if follow && job.FillMode == store.ReplayFillNextOpen {
+			cols = append(cols, "open")
 		}
-		return uniqueStrings(append(append([]string(nil), columns...), fundingColumn))
+		if follow && viewHasColumn(views[market], "adj_factor") {
+			cols = append(cols, "adj_factor")
+		}
+		if follow && viewHasColumn(views[market], "limit_pct") {
+			cols = append(cols, "limit_pct")
+		}
+		if fundingColumn != "" && market == dsl.MarketSwap {
+			cols = append(cols, fundingColumn)
+		}
+		return uniqueStrings(cols)
 	}
 	pass := &poolPass{cfg: cfg, resolved: resolved, shared: shared, membership: cachedMembership(shared, spaceID), funding: fundingColumn}
 	if follow {
@@ -171,9 +181,11 @@ func newPoolPass(shared *sharedReads, spaceID string, resolved input.Resolved, m
 		for _, market := range member.Resolved.Markets() {
 			view := views[market]
 			item.markets = append(item.markets, markets[market])
-			item.source.markets = append(item.source.markets, newViewMarket(markets[market], job.Tasks[market],
+			vm := newViewMarket(markets[market], job.Tasks[market],
 				&input.RangeLoader{Client: shared, SpaceID: spaceID, View: view, Subjects: subjects[market], Columns: columnsOf(market), Abort: abort},
-				&input.RangeLoader{Client: shared, SpaceID: spaceID, View: view, Subjects: subjects[market], Columns: []string{"close"}, Abort: abort}))
+				&input.RangeLoader{Client: shared, SpaceID: spaceID, View: view, Subjects: subjects[market], Columns: []string{"close"}, Abort: abort})
+			vm.seedPrev = follow && viewHasColumn(view, "limit_pct")
+			item.source.markets = append(item.source.markets, vm)
 		}
 		pass.members = append(pass.members, item)
 		if pass.group != nil {
@@ -279,7 +291,7 @@ func RunPool(ctx context.Context, run PoolRun) (PoolRunResult, error) {
 		runner.Logf = func(_ context.Context, format string, args ...any) { run.Logf(format, args...) }
 	}
 	resolved := run.Resolved
-	views, subjects, err := loadMarketViews(ctx, shared, run.SpaceID, resolved)
+	views, subjects, err := loadMarketViews(ctx, shared, run.SpaceID, resolved, store.ReplayFillClose)
 	if err != nil {
 		return PoolRunResult{}, err
 	}
@@ -362,7 +374,7 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 		return Metrics{}, err
 	}
 	shared := &sharedReads{Client: r.Client}
-	views, subjects, err := loadMarketViews(ctx, shared, job.SpaceID, resolved)
+	views, subjects, err := loadMarketViews(ctx, shared, job.SpaceID, resolved, job.FillMode)
 	if err != nil {
 		return Metrics{}, err
 	}
@@ -391,6 +403,9 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 	for _, program := range pooled.Programs {
 		tags = tags || usesTags(program.Strategy)
 	}
+	markets := resolved.Markets()
+	hasAdjFactor := viewsHaveColumn(views, markets, "adj_factor")
+	hasLimitPct := viewsHaveColumn(views, markets, "limit_pct")
 	poolNote := "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级账本按回放任务的费率承接"
 	if job.SlippageBps > 0 {
 		poolNote = "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees，不计滑点），只用来分配资金；池目标由池级账本按回放任务的费率与滑点承接"
@@ -398,9 +413,35 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 	if job.RebalanceThreshold > 0 {
 		poolNote += "；调仓阈值只作用于池级账本"
 	}
-	acc.metrics.Limitations = append(limitations(r.liquidateAfter(), tags, resolved.Market.Has(dsl.MarketSwap), cfg.Spec.Fees.FundingColumn, job.SlippageBps, job.RebalanceThreshold), poolNote)
+	var poolOnlyFeatures []string
+	if job.FillMode == store.ReplayFillNextOpen {
+		poolOnlyFeatures = append(poolOnlyFeatures, "次根开盘成交")
+	}
+	if hasAdjFactor {
+		poolOnlyFeatures = append(poolOnlyFeatures, "复权因子")
+	}
+	if hasLimitPct {
+		poolOnlyFeatures = append(poolOnlyFeatures, "涨跌停约束")
+	}
+	if len(poolOnlyFeatures) > 0 {
+		poolNote += "；" + strings.Join(poolOnlyFeatures, "、") + "只作用于池级账本"
+	}
+	acc.metrics.Limitations = append(limitations(limitationOptions{
+		LiquidateAfter:     r.liquidateAfter(),
+		UsesTags:           tags,
+		UsesSwap:           resolved.Market.Has(dsl.MarketSwap),
+		HasEquity:          resolved.Market.Has(dsl.MarketEquity),
+		Calendar:           resolved.Calendar,
+		FundingColumn:      cfg.Spec.Fees.FundingColumn,
+		SlippageBps:        job.SlippageBps,
+		RebalanceThreshold: job.RebalanceThreshold,
+		FillMode:           job.FillMode,
+		HasAdjFactor:       hasAdjFactor,
+		HasLimitPct:        hasLimitPct,
+		CompactBars:        job.CompactBars,
+	}), poolNote)
 	pass := newPoolPass(shared, job.SpaceID, resolved, pooled.Members, pooled.Programs, cfg, views, subjects, job, r, end, acc, abort, true)
-	book := r.newBook(job, resolved, acc)
+	book := r.newBook(job, resolved, barSpec.Base.NominalDuration(), acc, hasAdjFactor, hasLimitPct)
 	exitWith := func(err error) (Metrics, error) {
 		if flushErr := book.flush(ctx); flushErr != nil {
 			r.logf(ctx, "回放 %s 退出前落盘已算出的周期失败：%v", job.ReplayID, flushErr)
@@ -418,12 +459,35 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 			return exitWith(err)
 		}
 		bars, segment = truncateBars(bars, start, chunk, pass.end(), resolved, acc)
-		for _, bar := range segment {
+		if start == 0 {
+			book.seedPreviousDay(segment[0], pass.prices, pass.segments)
+		}
+		for idx, bar := range segment {
 			decision, prices, funding, err := pass.step(ctx, bar, state)
 			if err != nil {
 				return exitWith(err)
 			}
-			if err := book.settle(bar, decision, prices, funding, nil); err != nil {
+			key := bar.StorageStart.Unix()
+			var openPrices, adjFactors, limitPcts map[string]float64
+			if job.FillMode == store.ReplayFillNextOpen {
+				openPrices = barColumn(pass.prices, pass.segments, key, "open")
+			}
+			if hasAdjFactor {
+				adjFactors = barColumn(pass.prices, pass.segments, key, "adj_factor")
+			}
+			if hasLimitPct {
+				limitPcts = barColumn(pass.prices, pass.segments, key, "limit_pct")
+			}
+			if err := book.settle(settleInput{
+				bar:         bar,
+				decision:    decision,
+				closePrices: prices,
+				openPrices:  openPrices,
+				adjFactors:  adjFactors,
+				limitPcts:   limitPcts,
+				funding:     funding,
+				isLastBar:   start+idx == len(bars)-1,
+			}); err != nil {
 				return exitWith(err)
 			}
 			state = decision.State

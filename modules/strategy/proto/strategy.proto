@@ -127,9 +127,12 @@ message Replay {
   double spot_fee_bps = 21;              // 现货与股票的单边手续费
   double swap_fee_bps = 22;              // 永续的单边手续费
   string funding_column = 23;            // 永续持仓结算资金费用的列（本根累计的资金费率）；空串表示不计
-  double slippage_bps = 24;              // 滑点（基点）：成交价在收盘价上按方向加减这个比例
+  double slippage_bps = 24;              // 滑点（基点）：成交价在基准成交价（close 模式为收盘价、next_open 模式为次根开盘价）上按方向加减这个比例
   string input = 25;                     // 主帧的输入来源：view（读结果 View）| compute（因子现算：经主机网关调因子引擎按因子机本地 K 线现算）
   double rebalance_threshold = 26;       // 调仓阈值：差额不超过目标金额的这个比例时不调仓；0 表示每根精确调仓
+  string fill_mode = 27;                 // 成交价模式：close（默认，当期收盘价）| next_open（Delay 1，下一根开盘价）
+  bool compact_bars = 28;                // 紧凑落盘模式：保留曲线、摘要与事件索引，跳过逐期 targets_json 与 positions_json
+  bool pinned = 29;                      // 置顶保护：不受按天数与每空间个数上限的清理淘汰
 }
 
 // ReplayBar 是回放中一个周期的记录。
@@ -256,9 +259,11 @@ message StartReplayReq {
   double spot_fee_bps = 9;               // 现货与股票的单边手续费（基点）
   double swap_fee_bps = 10;              // 永续的单边手续费（基点）
   string funding_column = 11;            // 可选：永续持仓按 View 里的这一列（本根累计的资金费率，例如 funding_rate）结算资金费；策略池不能写，改写池 DSL 的 fees.funding_column
-  double slippage_bps = 12;              // 可选：滑点（基点，0～200）；成交价在收盘价上按方向加减这个比例，买入上浮、卖出下浮
+  double slippage_bps = 12;              // 可选：滑点（基点，0～200）；成交价在基准成交价（close 模式为收盘价、next_open 模式为次根开盘价）上按方向加减这个比例，买入上浮、卖出下浮
   string input = 13;                     // 可选：主帧的输入来源，view（默认，读结果 View）| compute（因子现算）；声明了 factor_params 的策略必须用 compute；compute 不支持策略池与股票市场
   double rebalance_threshold = 14;       // 可选：调仓阈值（0～0.5）；差额不超过目标金额的这个比例时不调仓，开仓、清仓与反向照常成交；0 表示每根精确调仓
+  string fill_mode = 15;                 // 可选：成交价模式，close（默认，当期收盘价）| next_open（Delay 1，下一根开盘价，要求主帧含 open 列）
+  bool compact_bars = 16;                // 可选：紧凑落盘模式；true 时不写逐期 targets_json 与 positions_json，专防宽截面长回放撑爆数据库
 }
 message StartReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; int32 bar_count = 3; int64 first_bar_end = 4; int64 last_bar_end = 5; }
 message GetReplayReq { string replay_id = 1; }
@@ -272,9 +277,9 @@ message ReplayInstrumentEvent {
   int64 bar_end_time = 1;                // 发生仓位状态变化或清算的周期结束时刻（Unix 毫秒）
   int64 bar_start_time = 2;              // 对应 Storage K 线的起始时刻（Unix 毫秒；按回放日历与周期换算，无法换算时为 0）
   string action = 3;                     // open_long | close_long | open_short | close_short | reverse_long_to_short | reverse_short_to_long | liquidated
-  double prev_quantity = 4;              // 变动前的持仓数量（多头为正、空头为负）
+  double prev_quantity = 4;              // 变动前的持仓数量（多头为正、空头为负；除权日平仓时记录除权前原数量，与除权后价格相乘不等于成交额）
   double quantity = 5;                   // 变动后的持仓数量（多头为正、空头为负；清仓或清算为 0）
-  double price = 6;                      // 参考价格（开仓与反手取当期持仓 last_price，平仓优先取当期收盘价，仅缺价清算回退前价）
+  double price = 6;                      // 参考成交价（close 模式为收盘价，next_open 模式为开盘价；日内收盘爆仓强平取收盘价；缺价清算回退前价）
   double value = 7;                      // 变动后的持仓市值或永续名义价值（空头为负；清仓或清算为 0）
 }
 message ListReplayInstrumentEventsReq {
@@ -285,6 +290,8 @@ message ListReplayInstrumentEventsReq {
 message ListReplayInstrumentEventsRsp { common.RetInfo ret_info = 1; repeated ReplayInstrumentEvent events = 2; }
 message CancelReplayReq { string replay_id = 1; }
 message CancelReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; }
+message PinReplayReq { string replay_id = 1; bool pinned = 2; }
+message PinReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; }
 
 // DisplayHidden 是实例外显设置里隐藏的内容（默认全部展示）：按因子分类、成员键与列名勾选隐藏。
 // 只影响控制台展示与默认导出，不影响 View 的列和策略能读到的数据。
@@ -321,6 +328,7 @@ service StrategyMgr {
   rpc ListReplayBars(ListReplayBarsReq) returns (ListReplayBarsRsp);
   rpc ListReplayInstrumentEvents(ListReplayInstrumentEventsReq) returns (ListReplayInstrumentEventsRsp);
   rpc CancelReplay(CancelReplayReq) returns (CancelReplayRsp);
+  rpc PinReplay(PinReplayReq) returns (PinReplayRsp);
   rpc GetStrategyDisplaySettings(GetStrategyDisplaySettingsReq) returns (GetStrategyDisplaySettingsRsp);
   rpc SetStrategyDisplaySettings(SetStrategyDisplaySettingsReq) returns (SetStrategyDisplaySettingsRsp);
   // GetLifecycle 读策略模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。

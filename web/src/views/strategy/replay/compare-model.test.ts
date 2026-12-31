@@ -72,20 +72,24 @@ describe("回放对比", () => {
   it("指标并排：没有指标的写“—”", () => {
     const rows = compareRows(
       [
-        replay("a", {
-          bars: 10,
-          total_return: 0.125,
-          max_drawdown: 0.08,
-          daily_annualized_volatility: 0.19,
-          daily_sharpe_ratio: 1.65,
-          gross_margin_bps: 22.5,
-          net_margin_bps: -0.001,
-          fitness: 1.18
-        }),
+        {
+          ...replay("a", {
+            bars: 10,
+            total_return: 0.125,
+            max_drawdown: 0.08,
+            daily_annualized_volatility: 0.19,
+            daily_sharpe_ratio: 1.65,
+            gross_margin_bps: 22.5,
+            net_margin_bps: -0.001,
+            fitness: 1.18
+          }),
+          fill_mode: "next_open"
+        },
         replay("b", {})
       ],
       "UTC"
     );
+    expect(rows.find(row => row.label === "成交价模式")?.values).toEqual(["次根开盘价（Delay 1）", "当期收盘价"]);
     expect(rows.find(row => row.label === "累计收益")?.values).toEqual(["12.50%", "—"]);
     expect(rows.find(row => row.label === "最大回撤")?.values).toEqual(["8.00%", "—"]);
     expect(rows.find(row => row.label === "日频波动")?.values).toEqual(["19.00%", "—"]);

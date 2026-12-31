@@ -250,8 +250,28 @@ func checkFundingColumn(views map[string]upstream.ViewInfo, column string) error
 	return fmt.Errorf("永续的 View %s 没有资金费列 %s", view.DatasetID, column)
 }
 
-// loadMarketViews 读取绑定的每个市场的结果 View（要有 close 列，账本按它估值）与数据集的全部标的绑定（含已停用，回放中都视为活跃）。
-func loadMarketViews(ctx context.Context, client upstream.Client, spaceID string, resolved input.Resolved) (map[string]upstream.ViewInfo, map[string][]upstream.Subject, error) {
+// viewHasColumn 报告 View 是否包含指定列。
+func viewHasColumn(view upstream.ViewInfo, name string) bool {
+	for _, column := range view.Columns {
+		if column.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// viewsHaveColumn 报告给定市场集合中是否至少有一个 View 包含指定列。
+func viewsHaveColumn(views map[string]upstream.ViewInfo, markets []string, name string) bool {
+	for _, market := range markets {
+		if viewHasColumn(views[market], name) {
+			return true
+		}
+	}
+	return false
+}
+
+// loadMarketViews 读取绑定的每个市场的结果 View（要有 close 列，next_open 模式另要求 open 列）与数据集的全部标的绑定（含已停用，回放中都视为活跃）。
+func loadMarketViews(ctx context.Context, client upstream.Client, spaceID string, resolved input.Resolved, fillMode string) (map[string]upstream.ViewInfo, map[string][]upstream.Subject, error) {
 	markets := resolved.Markets()
 	views := make(map[string]upstream.ViewInfo, len(markets))
 	subjects := make(map[string][]upstream.Subject, len(markets))
@@ -261,14 +281,11 @@ func loadMarketViews(ctx context.Context, client upstream.Client, spaceID string
 		if err != nil {
 			return nil, nil, err
 		}
-		hasClose := false
-		for _, column := range view.Columns {
-			if column.Name == "close" {
-				hasClose = true
-			}
-		}
-		if !hasClose {
+		if !viewHasColumn(view, "close") {
 			return nil, nil, fmt.Errorf("View %s 没有 close 列，无法估值", task.DatasetID)
+		}
+		if fillMode == store.ReplayFillNextOpen && !viewHasColumn(view, "open") {
+			return nil, nil, fmt.Errorf("View %s 没有 open 列，无法按次根开盘价（next_open）回放", task.DatasetID)
 		}
 		bindings, err := client.ListDatasetSubjects(ctx, spaceID, view.DatasetID)
 		if err != nil {
@@ -349,7 +366,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 			return Metrics{}, err
 		}
 	} else {
-		if views, subjects, err = loadMarketViews(ctx, r.Client, job.SpaceID, resolved); err != nil {
+		if views, subjects, err = loadMarketViews(ctx, r.Client, job.SpaceID, resolved, job.FillMode); err != nil {
 			return Metrics{}, err
 		}
 		if err := checkFundingColumn(views, job.FundingColumn); err != nil {
@@ -398,10 +415,25 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 		source = viewInput
 	}
 	defer func() { _ = source.Close(ctx) }()
+	hasAdjFactor := !compute && viewsHaveColumn(views, markets, "adj_factor")
+	hasLimitPct := !compute && viewsHaveColumn(views, markets, "limit_pct")
 	acc.metrics.Factors = resolved.Factors
-	acc.metrics.Limitations = limitations(r.liquidateAfterFor(program.Strategy), usesTags(strategy), slices.Contains(markets, dsl.MarketSwap), job.FundingColumn, job.SlippageBps, job.RebalanceThreshold)
+	acc.metrics.Limitations = limitations(limitationOptions{
+		LiquidateAfter:     r.liquidateAfterFor(program.Strategy),
+		UsesTags:           usesTags(strategy),
+		UsesSwap:           slices.Contains(markets, dsl.MarketSwap),
+		HasEquity:          slices.Contains(markets, dsl.MarketEquity),
+		Calendar:           resolved.Calendar,
+		FundingColumn:      job.FundingColumn,
+		SlippageBps:        job.SlippageBps,
+		RebalanceThreshold: job.RebalanceThreshold,
+		FillMode:           job.FillMode,
+		HasAdjFactor:       hasAdjFactor,
+		HasLimitPct:        hasLimitPct,
+		CompactBars:        job.CompactBars,
+	})
 	members := cachedMembership(r.Client, job.SpaceID)
-	book := r.newBook(job, resolved, acc)
+	book := r.newBook(job, resolved, barSpec.Base.NominalDuration(), acc, hasAdjFactor, hasLimitPct)
 	book.ledger.LiquidateAfter = r.liquidateAfterFor(program.Strategy)
 	state := engine.State{}
 	// 声明了 factor_params 的策略（只在“因子现算”下回放）每段一根：本根 ok 时求出的参数交给下一根的因子计算。
@@ -424,7 +456,10 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 		}
 		next = nil
 		bars, segment = truncateBars(bars, start, chunk, source.End(), resolved, acc)
-		for _, bar := range segment {
+		if start == 0 {
+			book.seedPreviousDay(segment[0], replayMarkets, segments)
+		}
+		for idx, bar := range segment {
 			decision, frame, err := evaluateBarFn(ctx, program, resolved, replayMarkets, members, segments, bar, state)
 			if err != nil {
 				return exitWith(err)
@@ -442,7 +477,27 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 				decision.Summary.Notes = append(decision.Summary.Notes, rejected...)
 				r.logf(ctx, "回放 %s 周期 %s：%s", job.ReplayID, bar.BarEnd.UTC().Format(time.RFC3339), strings.Join(rejected, "；"))
 			}
-			if err := book.settle(bar, decision, barPrices(replayMarkets, segments, key), barFunding(replayMarkets, segments, key, job.FundingColumn), source.Applied(key)); err != nil {
+			var openPrices, adjFactors, limitPcts map[string]float64
+			if job.FillMode == store.ReplayFillNextOpen {
+				openPrices = barColumn(replayMarkets, segments, key, "open")
+			}
+			if hasAdjFactor {
+				adjFactors = barColumn(replayMarkets, segments, key, "adj_factor")
+			}
+			if hasLimitPct {
+				limitPcts = barColumn(replayMarkets, segments, key, "limit_pct")
+			}
+			if err := book.settle(settleInput{
+				bar:         bar,
+				decision:    decision,
+				closePrices: barPrices(replayMarkets, segments, key),
+				openPrices:  openPrices,
+				adjFactors:  adjFactors,
+				limitPcts:   limitPcts,
+				funding:     barFunding(replayMarkets, segments, key, job.FundingColumn),
+				params:      source.Applied(key),
+				isLastBar:   start+idx == len(bars)-1,
+			}); err != nil {
 				return exitWith(err)
 			}
 			if decision.Status == engine.StatusOK {
@@ -482,19 +537,172 @@ type prevPosition struct {
 type pendingMetric struct {
 	barEnd     time.Time
 	ok         bool
+	executed   bool
 	skipReason string
 	outcome    ledger.Outcome
 	holdings   int
 }
 
+// priceLimitTolerance 是 A 股涨跌停判定容差（0.005 元，与最小价格变动 0.01 元及参考文档口径一致）。
+const priceLimitTolerance = 0.005
+
+// priceLimitTracker 按交易日维护全标的的前一交易日收盘价与后复权因子，用于判定涨停（不可买）与跌停（不可卖）。
+type priceLimitTracker struct {
+	dayKey       func(time.Time) string
+	currDay      string
+	currClose    map[string]float64
+	currAdj      map[string]float64
+	prevDayClose map[string]float64
+	prevDayAdj   map[string]float64
+}
+
+func newPriceLimitTracker(calendar, bar string, duration time.Duration) *priceLimitTracker {
+	_, dayKey := dailyConfig(calendar, bar, duration)
+	if dayKey == nil {
+		loc := period.MarketLocation(calendar)
+		dayKey = func(barEnd time.Time) string {
+			return barEnd.In(loc).Format("2006-01-02")
+		}
+	}
+	return &priceLimitTracker{
+		dayKey:       dayKey,
+		currClose:    map[string]float64{},
+		currAdj:      map[string]float64{},
+		prevDayClose: map[string]float64{},
+		prevDayAdj:   map[string]float64{},
+	}
+}
+
+// seed 用首根 bar 的前一根（须落在前一交易日）初始化前收与前复权因子，使首根 bar 也能校验涨跌停。
+func (t *priceLimitTracker) seed(prevBarEnd, firstBarEnd time.Time, closes, adjs map[string]float64) {
+	if t == nil || len(closes) == 0 {
+		return
+	}
+	prevDay, firstDay := t.dayKey(prevBarEnd), t.dayKey(firstBarEnd)
+	if prevDay == "" || firstDay == "" || prevDay == firstDay {
+		return
+	}
+	t.currDay = firstDay
+	for key, closePrice := range closes {
+		if closePrice <= 0 || math.IsNaN(closePrice) || math.IsInf(closePrice, 0) {
+			continue
+		}
+		t.prevDayClose[key] = closePrice
+		if adj := adjs[key]; adj > 0 && !math.IsNaN(adj) && !math.IsInf(adj, 0) {
+			t.prevDayAdj[key] = adj
+		}
+	}
+}
+
+func (t *priceLimitTracker) rollDay(barEnd time.Time) {
+	day := t.dayKey(barEnd)
+	if day == t.currDay {
+		return
+	}
+	if t.currDay != "" {
+		// 合并而非覆盖：停牌标的在停牌日无行，复牌时仍沿用停牌前最后一个交易日的收盘价与复权因子。
+		for key, closePrice := range t.currClose {
+			t.prevDayClose[key] = closePrice
+			if adj, ok := t.currAdj[key]; ok && adj > 0 {
+				t.prevDayAdj[key] = adj
+			} else {
+				delete(t.prevDayAdj, key)
+			}
+		}
+		clear(t.currClose)
+		clear(t.currAdj)
+	}
+	t.currDay = day
+}
+
+// limitsFor 按 A 股涨跌停口径判定本期成交价 execPrices 是否触及涨停（noBuy）或跌停（noSell）。
+// 除权除息日先按前收 × (prev_adj / curr_adj) 折算前参考价，再四舍五入到分并留 0.005 元容差。
+func (t *priceLimitTracker) limitsFor(barEnd time.Time, execPrices, adjFactors, limitPcts map[string]float64) (map[string]bool, map[string]bool) {
+	if t == nil {
+		return nil, nil
+	}
+	t.rollDay(barEnd)
+	if len(limitPcts) == 0 || len(t.prevDayClose) == 0 {
+		return nil, nil
+	}
+	var noBuy, noSell map[string]bool
+	for key, limitPct := range limitPcts {
+		if limitPct <= 0 || math.IsNaN(limitPct) || math.IsInf(limitPct, 0) {
+			continue
+		}
+		execPrice := execPrices[key]
+		prevClose := t.prevDayClose[key]
+		if execPrice <= 0 || prevClose <= 0 {
+			continue
+		}
+		prevRef := prevClose
+		if prevAdj, currAdj := t.prevDayAdj[key], adjFactors[key]; prevAdj > 0 && currAdj > 0 {
+			prevRef = prevClose * (prevAdj / currAdj)
+		}
+		// 舍入前加 1e-6 消除浮点二进制表示在半分钱（.5）处向下偏差（如 4.35*0.9=3.9149999999999996 → 3.92），对齐 A 股四舍五入到分规则。
+		limitUp := math.Round(prevRef*(1+limitPct)*100+1e-6) / 100
+		limitDown := math.Round(prevRef*(1-limitPct)*100+1e-6) / 100
+		if execPrice >= limitUp-priceLimitTolerance {
+			if noBuy == nil {
+				noBuy = map[string]bool{}
+			}
+			noBuy[key] = true
+		}
+		if execPrice <= limitDown+priceLimitTolerance {
+			if noSell == nil {
+				noSell = map[string]bool{}
+			}
+			noSell[key] = true
+		}
+	}
+	return noBuy, noSell
+}
+
+// recordClose 记下本根收盘价与复权因子（日内多根会持续更新为当日最新收盘，跨日时滚入 prevDayClose/prevDayAdj）。
+func (t *priceLimitTracker) recordClose(closePrices, adjFactors map[string]float64) {
+	if t == nil {
+		return
+	}
+	for key, closePrice := range closePrices {
+		if closePrice <= 0 {
+			continue
+		}
+		t.currClose[key] = closePrice
+		if adj := adjFactors[key]; adj > 0 && !math.IsNaN(adj) && !math.IsInf(adj, 0) {
+			t.currAdj[key] = adj
+		} else {
+			delete(t.currAdj, key)
+		}
+	}
+}
+
+type settleInput struct {
+	bar         period.PeriodBoundaries
+	decision    engine.Decision
+	closePrices map[string]float64
+	openPrices  map[string]float64
+	adjFactors  map[string]float64
+	limitPcts   map[string]float64
+	funding     map[string]float64
+	params      engine.ParamSet
+	isLastBar   bool
+}
+
 // replayBook 是回放的理论账本与按段批量落盘缓冲：按决策的目标调仓、提取单标的仓位状态变化事件、暂存本段记录与待累计指标，
 // 在段末或提前退出前经 flush 一次性落盘并累计指标。单策略回放与策略池回放（池级账本承接合成后的池目标）共用。
 type replayBook struct {
-	runner   *Runner
-	job      store.Replay
-	resolved input.Resolved
-	acc      *accumulator
-	ledger   *ledger.Ledger
+	runner       *Runner
+	job          store.Replay
+	resolved     input.Resolved
+	acc          *accumulator
+	ledger       *ledger.Ledger
+	fillMode     string
+	compactBars  bool
+	hasAdjFactor bool
+	limits       *priceLimitTracker
+	// next_open 模式下暂存上一根的决策，在下一根开盘价上执行；首根 hasPending 为 false，不调仓。
+	hasPending bool
+	pendingDec engine.Decision
 	// pairs 是出现过的配对（配对 id → 两条腿的持仓键），见 freezeHalfPricedPairs。
 	pairs map[string][]string
 	// previousEquity 是上一期末的权益（算本期收益用）。
@@ -504,49 +712,159 @@ type replayBook struct {
 	pending        []pendingMetric
 }
 
-// newBook 构造回放的账本：费率、滑点与调仓阈值用回放任务的。
-func (r *Runner) newBook(job store.Replay, resolved input.Resolved, acc *accumulator) *replayBook {
+// newBook 构造回放的账本：费率、滑点、调仓阈值、成交价模式与紧凑落盘开关均取回放任务的。
+func (r *Runner) newBook(job store.Replay, resolved input.Resolved, duration time.Duration, acc *accumulator, hasAdjFactor, hasLimitPct bool) *replayBook {
 	book := ledger.NewLedger(r.initialEquity(), job.SpotFeeBps, job.SwapFeeBps, r.liquidateAfter())
 	book.SlippageRate = job.SlippageBps / 10000
 	book.RebalanceThreshold = job.RebalanceThreshold
-	return &replayBook{runner: r, job: job, resolved: resolved, acc: acc, ledger: book, pairs: map[string][]string{}, previousEquity: r.initialEquity()}
+	fillMode := job.FillMode
+	if fillMode == "" {
+		fillMode = store.ReplayFillClose
+	}
+	var limits *priceLimitTracker
+	if hasLimitPct {
+		limits = newPriceLimitTracker(resolved.Calendar, resolved.Bar, duration)
+	}
+	return &replayBook{
+		runner:         r,
+		job:            job,
+		resolved:       resolved,
+		acc:            acc,
+		ledger:         book,
+		fillMode:       fillMode,
+		compactBars:    job.CompactBars,
+		hasAdjFactor:   hasAdjFactor,
+		limits:         limits,
+		pairs:          map[string][]string{},
+		previousEquity: r.initialEquity(),
+	}
 }
 
-// settle 让账本承接一期的决策（skipped 期只估值、不调仓），构造本期记录与单标的仓位状态变化事件并暂存到本段缓冲，
-// 由 flush 一次性落盘后再累计指标：确保部分指标始终与已写入库表的周期一致。
-// params 是这一期因子实际生效的逐期提交参数（只有“因子现算”来源有），随这一期记录写入。
-func (b *replayBook) settle(bar period.PeriodBoundaries, decision engine.Decision, prices, funding map[string]float64, params engine.ParamSet) error {
-	ok := decision.Status == engine.StatusOK
+func (b *replayBook) seedPreviousDay(firstBar period.PeriodBoundaries, readers []*replayMarket, segments map[string]marketSegment) {
+	if b.limits == nil || firstBar.PreviousStart.IsZero() {
+		return
+	}
+	prevBar, err := period.FromStorageStart(b.resolved.Calendar, b.resolved.Bar, firstBar.PreviousStart)
+	if err != nil {
+		return
+	}
+	prevKey := firstBar.PreviousStart.Unix()
+	closes := barColumn(readers, segments, prevKey, "close")
+	if len(closes) == 0 {
+		return
+	}
+	var adjs map[string]float64
+	if b.hasAdjFactor {
+		adjs = barColumn(readers, segments, prevKey, "adj_factor")
+	}
+	b.limits.seed(prevBar.BarEnd, firstBar.BarEnd, closes, adjs)
+}
+
+func decisionTargets(decision engine.Decision) map[string]float64 {
 	targets := make(map[string]float64, len(decision.Targets))
 	for _, target := range decision.Targets {
 		weight, _ := strconv.ParseFloat(target.Weight.String(), 64)
 		targets[engine.TargetKey(target.InstrumentID, target.Market)] = weight
 	}
+	return targets
+}
+
+// settle 让账本承接一期的决策（close 模式按当期收盘价调仓；next_open 模式在当期开盘执行上一期决策并估值至收盘），
+// 构造本期记录与单标的仓位状态变化事件并暂存到本段缓冲，由 flush 一次性落盘后再累计指标：确保部分指标始终与已写入库表的周期一致。
+func (b *replayBook) settle(in settleInput) error {
+	ok := in.decision.Status == engine.StatusOK
 	prevPositions := make(map[string]prevPosition, len(b.ledger.Positions))
 	for key, pos := range b.ledger.Positions {
 		prevPositions[key] = prevPosition{quantity: pos.Quantity, lastPrice: pos.LastPrice}
 	}
-	b.freezeHalfPricedPairs(decision, prices)
-	outcome := b.ledger.Step(ledger.Step{Prices: prices, Targets: targets, Hold: engine.HeldKeys(decision.Targets), OK: ok, Funding: funding})
+	var (
+		outcome         ledger.Outcome
+		executed        bool
+		eventFillPrices map[string]float64
+		closeFillPrices map[string]float64
+	)
+	if b.fillMode == store.ReplayFillNextOpen {
+		execDec := engine.Decision{Status: engine.StatusSkipped}
+		if b.hasPending {
+			execDec = b.pendingDec
+		}
+		execOK := execDec.Status == engine.StatusOK
+		if in.openPrices == nil {
+			in.openPrices = map[string]float64{}
+		}
+		if in.closePrices == nil {
+			in.closePrices = map[string]float64{}
+		}
+		openForLedger := b.freezeHalfPricedPairs(execDec, in.openPrices)
+		closeForLedger := b.freezeHalfPricedPairs(execDec, in.closePrices)
+		noBuy, noSell := b.limits.limitsFor(in.bar.BarEnd, openForLedger, in.adjFactors, in.limitPcts)
+		outcome = b.ledger.Step(ledger.Step{
+			Prices:      openForLedger,
+			ClosePrices: closeForLedger,
+			AdjFactors:  in.adjFactors,
+			NoBuy:       noBuy,
+			NoSell:      noSell,
+			Targets:     decisionTargets(execDec),
+			Hold:        engine.HeldKeys(execDec.Targets),
+			OK:          execOK,
+			Funding:     in.funding,
+		})
+		executed = execOK || (outcome.Bankrupt && outcome.Turnover > 0)
+		// recordClose 使用未受配对冻结删键影响的原始收盘价，确保配对存活腿的前收仍准确更新。
+		b.limits.recordClose(in.closePrices, in.adjFactors)
+		b.pendingDec, b.hasPending = in.decision, true
+		if in.isLastBar && ok {
+			in.decision.Summary.Notes = append(slices.Clone(in.decision.Summary.Notes), "次根开盘成交（next_open）：本根为回放区间最后一根，目标权重因无次根开盘价未执行")
+		}
+		eventFillPrices = openForLedger
+		closeFillPrices = openForLedger
+		if len(outcome.CloseFlattened) > 0 {
+			// 仅对收盘阶段爆仓强平的持仓按收盘价记平仓事件，同根开盘正常平掉的其他持仓仍保留开盘成交价。
+			closeFillPrices = maps.Clone(openForLedger)
+			for _, key := range outcome.CloseFlattened {
+				if p := closeForLedger[key]; p > 0 {
+					closeFillPrices[key] = p
+				}
+			}
+		}
+	} else {
+		closeForLedger := b.freezeHalfPricedPairs(in.decision, in.closePrices)
+		noBuy, noSell := b.limits.limitsFor(in.bar.BarEnd, closeForLedger, in.adjFactors, in.limitPcts)
+		outcome = b.ledger.Step(ledger.Step{
+			Prices:     closeForLedger,
+			AdjFactors: in.adjFactors,
+			NoBuy:      noBuy,
+			NoSell:     noSell,
+			Targets:    decisionTargets(in.decision),
+			Hold:       engine.HeldKeys(in.decision.Targets),
+			OK:         ok,
+			Funding:    in.funding,
+		})
+		executed = ok
+		b.limits.recordClose(in.closePrices, in.adjFactors)
+		eventFillPrices = closeForLedger
+		closeFillPrices = closeForLedger
+	}
 	barReturn := 0.0
 	if b.previousEquity > 0 {
 		barReturn = outcome.EquityAfter/b.previousEquity - 1
 	}
 	b.previousEquity = outcome.EquityAfter
-	record, err := buildReplayBar(b.job.ReplayID, bar.BarEnd, decision, b.ledger, outcome, barReturn, params)
+	record, err := buildReplayBar(b.job.ReplayID, in.bar.BarEnd, in.decision, b.ledger, outcome, barReturn, in.params, b.compactBars)
 	if err != nil {
 		return err
 	}
-	barEvents, err := extractReplayEvents(b.job.ReplayID, bar.BarEnd, prevPositions, b.ledger.Positions, prices, outcome.Liquidated)
+	barEvents, err := extractReplayEvents(b.job.ReplayID, in.bar.BarEnd, prevPositions, b.ledger.Positions, eventFillPrices, closeFillPrices, outcome.Liquidated)
 	if err != nil {
 		return err
 	}
 	b.bars = append(b.bars, record)
 	b.events = append(b.events, barEvents...)
 	b.pending = append(b.pending, pendingMetric{
-		barEnd:     bar.BarEnd,
+		barEnd:     in.bar.BarEnd,
 		ok:         ok,
-		skipReason: decision.SkipReason,
+		executed:   executed,
+		skipReason: in.decision.SkipReason,
 		outcome:    outcome,
 		holdings:   b.ledger.Holdings(),
 	})
@@ -557,7 +875,8 @@ func (b *replayBook) settle(bar period.PeriodBoundaries, decision engine.Decisio
 // 那一根，恢复后一起结算；一直不恢复时缺价根数相同，由账本在同一根按停住的价格一起清算。要新开的一对两条腿都不开。
 // 否则先下架的一条腿停在最后价、另一条腿照常涨跌，会算出对冲里并不存在的盈亏。
 // 配对记录只增不减：目标里没有了但缺价平不掉的一对，还要停到恢复或清算；同一个（标的，市场）只属于一对，平掉之后留着也没有影响。
-func (b *replayBook) freezeHalfPricedPairs(decision engine.Decision, prices map[string]float64) {
+// 不原地修改入参 prices：仅在实际需要删键时返回拷贝，以免污染涨跌停前收记录。
+func (b *replayBook) freezeHalfPricedPairs(decision engine.Decision, prices map[string]float64) map[string]float64 {
 	if decision.Status == engine.StatusOK {
 		legs := make(map[string][]string)
 		for _, target := range decision.Targets {
@@ -567,13 +886,20 @@ func (b *replayBook) freezeHalfPricedPairs(decision engine.Decision, prices map[
 		}
 		maps.Copy(b.pairs, legs)
 	}
+	out := prices
+	cloned := false
 	for _, legs := range b.pairs {
 		if slices.ContainsFunc(legs, func(leg string) bool { _, priced := prices[leg]; return !priced }) {
+			if !cloned {
+				out = maps.Clone(prices)
+				cloned = true
+			}
 			for _, leg := range legs {
-				delete(prices, leg)
+				delete(out, leg)
 			}
 		}
 	}
+	return out
 }
 
 // flush 把本段已结算的周期、事件与进度放入单次 SQLite 事务落盘；落盘成功后才累计指标，确保部分指标只包含已落盘的根。
@@ -587,7 +913,7 @@ func (b *replayBook) flush(ctx context.Context) error {
 		return err
 	}
 	for _, item := range pending {
-		b.acc.add(item.barEnd, item.ok, item.skipReason, item.outcome, item.holdings)
+		b.acc.addWithExec(item.barEnd, item.ok, item.executed, item.skipReason, item.outcome, item.holdings)
 		if item.outcome.Bankrupt {
 			b.acc.setNote(noteBankrupt, fmt.Sprintf("权益在 %s 这一期不为正（模拟爆仓），此后各期空仓：目标不再成交，权益保持不变", period.BarEndLabel(b.resolved.Calendar, b.resolved.Bar, item.barEnd)))
 		}
@@ -596,8 +922,8 @@ func (b *replayBook) flush(ctx context.Context) error {
 }
 
 // extractReplayEvents 对比调仓前后持仓与缺价清算列表，仅记录仓位状态变化（开仓、平仓、反手、缺价清算），不记录持仓期间的加减仓。
-// 开仓与反手取当期持仓 LastPrice；平仓优先取当期真实收盘价 prices[key]，仅缺价（如 liquidated）回退 prevPrice。
-func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prevPosition, curr map[string]*ledger.Position, prices map[string]float64, liquidatedKeys []string) ([]store.ReplayInstrumentEvent, error) {
+// 开仓与反手优先取实际成交价 fillPrices[key]（close 模式为收盘价，next_open 模式为开盘价），平仓优先取 closeFillPrices[key]，缺价时回退持仓价。
+func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prevPosition, curr map[string]*ledger.Position, fillPrices, closeFillPrices map[string]float64, liquidatedKeys []string) ([]store.ReplayInstrumentEvent, error) {
 	keySet := make(map[string]struct{}, len(prev)+len(curr)+len(liquidatedKeys))
 	for key := range prev {
 		keySet[key] = struct{}{}
@@ -641,10 +967,15 @@ func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prev
 		case store.EventLiquidated:
 			price = prevPos.lastPrice
 		case store.EventOpenLong, store.EventOpenShort, store.EventReverseLongToShort, store.EventReverseShortToLong:
-			price = currPos.LastPrice
-			value = round8(currPos.Value)
+			if p := fillPrices[key]; p > 0 {
+				price = p
+				value = round8(currPos.Quantity * p)
+			} else {
+				price = currPos.LastPrice
+				value = round8(currPos.Value)
+			}
 		case store.EventCloseLong, store.EventCloseShort:
-			if p := prices[key]; p > 0 {
+			if p := closeFillPrices[key]; p > 0 {
 				price = p
 			} else {
 				price = prevPos.lastPrice
@@ -698,22 +1029,27 @@ func deriveInstrumentAction(prevQty, currQty float64, liquidated bool) string {
 	}
 }
 
-// barPrices 是一根 bar 上各（标的，市场）的收盘价：按各 View 的原始行取，不受选币池构造的去重影响（另一个市场的持仓也要估值）；
-// 同一标的同一周期有多个序列时，这根 bar 上它的价格不可信，按缺价处理。
-func barPrices(readers []*replayMarket, segments map[string]marketSegment, key int64) map[string]float64 {
-	prices := make(map[string]float64)
+// barColumn 是一根 bar 上各（标的，市场）的指定正数值列（如 close、open、adj_factor、limit_pct）：
+// 按各 View 的原始行取，不受选币池构造的去重影响；同一标的同一周期有多个序列时按缺值处理。
+func barColumn(readers []*replayMarket, segments map[string]marketSegment, key int64, column string) map[string]float64 {
+	values := make(map[string]float64)
 	for _, market := range readers {
 		rows := segments[market.market].rows
 		for subjectID, row := range rows.Bars[key] {
 			if _, ambiguous := rows.Ambiguous[key][subjectID]; ambiguous {
 				continue
 			}
-			if price, ok := row.Values["close"]; ok && price > 0 {
-				prices[engine.TargetKey(subjectID, market.market)] = price
+			if val, ok := row.Values[column]; ok && val > 0 && !math.IsNaN(val) && !math.IsInf(val, 0) {
+				values[engine.TargetKey(subjectID, market.market)] = val
 			}
 		}
 	}
-	return prices
+	return values
+}
+
+// barPrices 是一根 bar 上各（标的，市场）的收盘价。
+func barPrices(readers []*replayMarket, segments map[string]marketSegment, key int64) map[string]float64 {
+	return barColumn(readers, segments, key, "close")
 }
 
 // barFunding 是一根 bar 上各永续（标的，市场）本根累计的资金费率：column 为空时返回 nil（不计资金费），否则返回非 nil 的映射，
@@ -1054,18 +1390,28 @@ func factorDrift(pinned, current map[string]string) string {
 	return ""
 }
 
-func buildReplayBar(replayID string, barEnd time.Time, decision engine.Decision, book *ledger.Ledger, outcome ledger.Outcome, barReturn float64, params engine.ParamSet) (store.ReplayBar, error) {
-	targets := decision.Targets
-	if decision.Status != engine.StatusOK {
-		targets = nil
-	}
-	_, targetsJSON, err := trigger.EncodeTargets(targets)
-	if err != nil {
-		return store.ReplayBar{}, err
-	}
-	positions, err := json.Marshal(snapshotLedger(book))
-	if err != nil {
-		return store.ReplayBar{}, err
+func buildReplayBar(replayID string, barEnd time.Time, decision engine.Decision, book *ledger.Ledger, outcome ledger.Outcome, barReturn float64, params engine.ParamSet, compact bool) (store.ReplayBar, error) {
+	var (
+		targetsJSON json.RawMessage
+		positions   json.RawMessage
+		err         error
+	)
+	if compact {
+		targetsJSON = json.RawMessage("[]")
+		positions = json.RawMessage("{}")
+	} else {
+		targets := decision.Targets
+		if decision.Status != engine.StatusOK {
+			targets = nil
+		}
+		_, targetsJSON, err = trigger.EncodeTargets(targets)
+		if err != nil {
+			return store.ReplayBar{}, err
+		}
+		positions, err = json.Marshal(snapshotLedger(book))
+		if err != nil {
+			return store.ReplayBar{}, err
+		}
 	}
 	summary, err := json.Marshal(map[string]any{"skip_reason": decision.SkipReason, "decision": decision.Summary, "ledger": roundedOutcome(outcome)})
 	if err != nil {

@@ -24,9 +24,11 @@ type Position struct {
 	Quantity  float64 `json:"quantity"`
 	LastPrice float64 `json:"last_price"`
 	// Value 是 Quantity × LastPrice：现货是市值，永续是名义价值（空头为负）。
-	Value       float64 `json:"value"`
-	Frozen      bool    `json:"frozen,omitempty"`
-	MissingBars int     `json:"missing_bars,omitempty"`
+	Value float64 `json:"value"`
+	// LastAdjFactor 是上次估值或建仓时记录的后复权因子；未提供复权因子时为 0（省略）。
+	LastAdjFactor float64 `json:"last_adj_factor,omitempty"`
+	Frozen        bool    `json:"frozen,omitempty"`
+	MissingBars   int     `json:"missing_bars,omitempty"`
 }
 
 // Ledger 是理论账本：现金与持仓数量，不读 Trade。持仓键是 engine.TargetKey（标的 + 市场），同一个币的现货与永续是两个持仓，
@@ -70,15 +72,22 @@ func NewLedger(initialCash, spotFeeBps, swapFeeBps float64, liquidateAfter int) 
 	return &Ledger{Cash: initialCash, Positions: map[string]*Position{}, SpotFeeRate: spotFeeBps / 10000, SwapFeeRate: swapFeeBps / 10000, LiquidateAfter: liquidateAfter}
 }
 
-// Step 的输入：当期各（标的, 市场）的收盘价（只含有价的）与目标权重，键是 engine.TargetKey。OK 为 false 表示本期 skipped。
+// Step 的输入：当期各（标的, 市场）的价格（只含有价的）与目标权重，键是 engine.TargetKey。OK 为 false 表示本期 skipped。
+// ClosePrices 非 nil 时表示“次根开盘成交（next_open）”两段步进：Prices 为本期开盘成交价（调仓前按它估值、除权、结算资金费，
+// 再按它执行本期目标），调仓后按 ClosePrices 估值至本期收盘价并更新次期资金费快照；为 nil 时按单段收盘价（Prices）估值并调仓。
+// AdjFactors 是本期各（标的, 市场）的后复权因子（可选）；NoBuy / NoSell 标记本期不可买入（涨停）或不可卖出（跌停）的键。
 // Hold 是只保持数量的键（冻结的持仓，engine.HeldKeys）：不交易、不计费，也不算目标未达成。
 // Funding 是本根累计的资金费率（键是永续的 engine.TargetKey，只含有值的）；nil 表示不计资金费，空映射表示计资金费但本根没有费率。
 type Step struct {
-	Prices  map[string]float64
-	Targets map[string]float64
-	Hold    []string
-	OK      bool
-	Funding map[string]float64
+	Prices      map[string]float64
+	ClosePrices map[string]float64
+	AdjFactors  map[string]float64
+	NoBuy       map[string]bool
+	NoSell      map[string]bool
+	Targets     map[string]float64
+	Hold        []string
+	OK          bool
+	Funding     map[string]float64
 }
 
 // Outcome 是一期账本变化。
@@ -91,9 +100,13 @@ type Outcome struct {
 	// Slippage 是本根成交的滑点成本（成交的名义金额乘滑点比例，已从现金扣除）；不计滑点时为 0、不输出。
 	Slippage float64 `json:"slippage,omitempty"`
 	// Funding 是本根结算的资金费（正数为支出、负数为收入），已经计入 EquityBefore。
-	Funding    float64  `json:"funding,omitempty"`
-	Unfilled   []string `json:"unfilled,omitempty"`
-	Liquidated []string `json:"liquidated,omitempty"`
+	Funding  float64  `json:"funding,omitempty"`
+	Unfilled []string `json:"unfilled,omitempty"`
+	// UnfilledReasons 记录因涨跌停等显式原因未达成的标的键 → 原因码（"limit_up" | "limit_down"）；没有时省略。
+	UnfilledReasons map[string]string `json:"unfilled_reasons,omitempty"`
+	// CloseFlattened 记录 next_open 收盘阶段爆仓强平的持仓键（仅内部供事件提取按收盘价记价，不落入 JSON）。
+	CloseFlattened []string `json:"-"`
+	Liquidated     []string `json:"liquidated,omitempty"`
 	// BuyScale 只在现金不足、现货买入被按比例缩减时给出（现金为 0 时为 0）。
 	BuyScale *float64 `json:"buy_scale,omitempty"`
 	// Bankrupt 只在权益首次降到不超过 0 的那一期为真（模拟爆仓）；此后各期空仓。
@@ -147,9 +160,13 @@ func (l *Ledger) values() (spot, swapNet, swapGross float64) {
 	return spot, swapNet, swapGross
 }
 
-// Step 推进一期，等于依次调用 Mark 与 Rebalance（不能与它们混用）。
+// Step 推进一期：ClosePrices 为 nil 时等于依次调用 Mark 与 Rebalance（不能与它们混用）；
+// ClosePrices 非 nil 时按“次根开盘成交（next_open）”两段推进：开盘价估值/除权/资金费 → 开盘价调仓 → 收盘价估值并更新资金费快照。
 func (l *Ledger) Step(step Step) Outcome {
-	return l.rebalance(l.mark(step.Prices, step.Funding), step)
+	if step.ClosePrices != nil {
+		return l.stepNextOpen(step)
+	}
+	return l.rebalance(l.markWithAdj(step.Prices, step.Funding, step.AdjFactors), step)
 }
 
 // Mark 是一期的估值：永续按价差结算进现金，无价持仓冻结并累计缺价期数，按上一根的快照结算资金费，判定爆仓。
@@ -158,7 +175,7 @@ func (l *Ledger) Mark(prices, funding map[string]float64) (Outcome, error) {
 	if l.marked {
 		return Outcome{}, errors.New("账本本根已经估值，同一根不能重复调用 Mark")
 	}
-	outcome := l.mark(prices, funding)
+	outcome := l.markWithAdj(prices, funding, nil)
 	l.marked = true
 	return outcome, nil
 }
@@ -173,10 +190,28 @@ func (l *Ledger) Rebalance(outcome Outcome, step Step) (Outcome, error) {
 	return l.rebalance(outcome, step), nil
 }
 
-func (l *Ledger) mark(prices, funding map[string]float64) Outcome {
+// applyPositionAdjFactor 在除权除息日按后复权因子比值 r = adj_t / adj_{t-1} 同步调整持仓数量与参考价（红利再投资口径），
+// 保持调整前后持仓市值 Q × P 不变，从而在后续按不复权价估值时得到连续的真实含权收益。
+func applyPositionAdjFactor(position *Position, adj float64) {
+	if adj <= 0 || math.IsNaN(adj) || math.IsInf(adj, 0) {
+		return
+	}
+	if position.LastAdjFactor > 0 && adj != position.LastAdjFactor {
+		ratio := adj / position.LastAdjFactor
+		if ratio > 0 && !math.IsNaN(ratio) && !math.IsInf(ratio, 0) {
+			position.Quantity *= ratio
+			position.LastPrice /= ratio
+			position.Value = position.Quantity * position.LastPrice
+		}
+	}
+	position.LastAdjFactor = adj
+}
+
+func (l *Ledger) markWithAdj(prices, funding, adjFactors map[string]float64) Outcome {
 	for _, id := range l.sortedIDs() {
 		position := l.Positions[id]
 		if price, ok := prices[id]; ok && price > 0 {
+			applyPositionAdjFactor(position, adjFactors[id])
 			if isSwapKey(id) {
 				l.Cash += position.Quantity * (price - position.LastPrice)
 			}
@@ -201,9 +236,105 @@ func (l *Ledger) mark(prices, funding map[string]float64) Outcome {
 	return outcome
 }
 
-// settleFunding 按上一根的快照结算本根的资金费，并记下新快照（本根估值后、调仓前的永续名义价值），返回支出（收入为负）。
-// 快照里的仓位在上一根收盘时平掉了也照付；上一根收盘新开的仓位不在快照里，不付。费率缺失或无效时按 0。
-func (l *Ledger) settleFunding(funding map[string]float64) float64 {
+// stepNextOpen 按“次根开盘成交（next_open）”两段推进一期：
+//  1. 开盘前对已有持仓应用本期除权因子、按开盘价（step.Prices）估值并结算本期开盘时刻资金费；
+//  2. 在开盘价上执行上期信号目标（step.Targets / Hold / OK，受 NoBuy / NoSell 涨跌停约束）；
+//  3. 按本期收盘价（step.ClosePrices）将调仓后持仓估值至期末、判定日内爆仓并更新次期资金费快照。
+func (l *Ledger) stepNextOpen(step Step) Outcome {
+	for _, id := range l.sortedIDs() {
+		position := l.Positions[id]
+		if openPrice, ok := step.Prices[id]; ok && openPrice > 0 {
+			applyPositionAdjFactor(position, step.AdjFactors[id])
+			if isSwapKey(id) {
+				l.Cash += position.Quantity * (openPrice - position.LastPrice)
+			}
+			position.LastPrice = openPrice
+			position.Frozen = false
+			position.MissingBars = 0
+		} else {
+			position.Frozen = true
+			// 仅当开盘与收盘均缺价（整根停牌/无行情）时才累计一次缺价根数，避免开收盘重复计数。
+			if closePrice, hasClose := step.ClosePrices[id]; !hasClose || closePrice <= 0 {
+				position.MissingBars++
+			}
+		}
+		position.Value = position.Quantity * position.LastPrice
+	}
+	outcome := Outcome{}
+	if step.Funding != nil {
+		outcome.Funding = l.payFunding(step.Funding)
+	}
+	outcome.EquityBefore = l.Equity()
+	if !l.Bankrupt && outcome.EquityBefore <= 0 && (len(l.Positions) > 0 || l.Cash < 0) {
+		l.Bankrupt, outcome.Bankrupt = true, true
+	}
+	if l.Bankrupt && !step.OK && len(l.Positions) > 0 {
+		l.flattenBankrupt(step.Prices, &outcome)
+	}
+	outcome = l.rebalance(outcome, step)
+
+	for _, id := range l.sortedIDs() {
+		position := l.Positions[id]
+		if closePrice, ok := step.ClosePrices[id]; ok && closePrice > 0 {
+			applyPositionAdjFactor(position, step.AdjFactors[id])
+			if isSwapKey(id) {
+				l.Cash += position.Quantity * (closePrice - position.LastPrice)
+			}
+			position.LastPrice = closePrice
+			position.Frozen = false
+			position.MissingBars = 0
+		} else {
+			position.Frozen = true
+		}
+		position.Value = position.Quantity * position.LastPrice
+	}
+	// 日内从开盘到收盘期间权益跌穿 0（杠杆永续盘中爆仓），或开盘已爆仓但当时缺价的持仓在收盘恢复有价：
+	// 立即按收盘价平掉可成交持仓，确保此后各期空仓、权益不再反向变动。
+	if !l.Bankrupt && l.Equity() <= 0 && (len(l.Positions) > 0 || l.Cash < 0) {
+		l.Bankrupt, outcome.Bankrupt = true, true
+	}
+	if l.Bankrupt && len(l.Positions) > 0 {
+		outcome.CloseFlattened = l.flattenBankrupt(step.ClosePrices, &outcome)
+	}
+	if step.Funding != nil {
+		l.snapshotFundingBasis()
+	}
+	outcome.EquityAfter = l.Equity()
+	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue = l.values()
+	return outcome
+}
+
+// flattenBankrupt 在爆仓后按给定价格平掉全部有价持仓，把成交额、费用、滑点与换手累入 outcome，并返回实际平掉的持仓键。
+func (l *Ledger) flattenBankrupt(prices map[string]float64, outcome *Outcome) []string {
+	var flattened []string
+	for _, id := range l.sortedIDs() {
+		position := l.Positions[id]
+		price, ok := prices[id]
+		if !ok || price <= 0 {
+			continue
+		}
+		notional := math.Abs(position.Value)
+		fee := notional * l.feeRate(id)
+		slip := notional * l.SlippageRate
+		if isSwapKey(id) {
+			l.Cash -= fee + slip
+		} else {
+			l.Cash += position.Value - slip - fee
+		}
+		outcome.Traded += notional
+		outcome.Fee += fee
+		outcome.Slippage += slip
+		delete(l.Positions, id)
+		flattened = append(flattened, id)
+	}
+	if outcome.EquityBefore > 0 {
+		outcome.Turnover = outcome.Traded / 2 / outcome.EquityBefore
+	}
+	return flattened
+}
+
+// payFunding 只按上一根快照结算本根资金费（不覆写 FundingBasis），返回支出（收入为负）。
+func (l *Ledger) payFunding(funding map[string]float64) float64 {
 	paid := 0.0
 	for _, key := range l.FundingKeys() {
 		rate, ok := funding[key]
@@ -214,6 +345,12 @@ func (l *Ledger) settleFunding(funding map[string]float64) float64 {
 	}
 	l.Cash -= paid
 	l.FundingBasis = nil
+	return paid
+}
+
+// snapshotFundingBasis 记录当前永续持仓的带符号名义价值，供下一根结算资金费。
+func (l *Ledger) snapshotFundingBasis() {
+	l.FundingBasis = nil
 	for _, id := range l.sortedIDs() {
 		if position := l.Positions[id]; isSwapKey(id) && position.Value != 0 {
 			if l.FundingBasis == nil {
@@ -222,6 +359,13 @@ func (l *Ledger) settleFunding(funding map[string]float64) float64 {
 			l.FundingBasis[id] = position.Value
 		}
 	}
+}
+
+// settleFunding 按上一根的快照结算本根的资金费，并记下新快照（本根估值后、调仓前的永续名义价值），返回支出（收入为负）。
+// 快照里的仓位在上一根收盘时平掉了也照付；上一根收盘新开的仓位不在快照里，不付。费率缺失或无效时按 0。
+func (l *Ledger) settleFunding(funding map[string]float64) float64 {
+	paid := l.payFunding(funding)
+	l.snapshotFundingBasis()
 	return paid
 }
 
@@ -262,7 +406,7 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	}
 	equity := l.Equity()
 	if l.Bankrupt {
-		step.Targets, step.Hold = nil, nil
+		step.Targets, step.Hold, step.NoBuy, step.NoSell = nil, nil, nil, nil
 	}
 	hold := make(map[string]struct{}, len(step.Hold))
 	for _, id := range step.Hold {
@@ -330,14 +474,22 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 			}
 		}
 	}
-	// 目标金额：保持数量的键就是当前市值；现货数量不为负，负权重按空仓处理。
+	// 目标金额：保持数量的键就是当前市值；现货数量不为负，负权重按空仓处理；
+	// 触及涨停（NoBuy）禁止加仓/新买，触及跌停（NoSell）禁止减仓/卖出。
 	want := func(id string, adjusted float64) float64 {
 		if _, ok := hold[id]; ok {
 			return value(id)
 		}
 		amount := step.Targets[id] * adjusted
 		if amount < 0 && !isSwapKey(id) {
-			return 0
+			amount = 0
+		}
+		current := value(id)
+		if step.NoBuy[id] && amount > current+dust {
+			return current
+		}
+		if step.NoSell[id] && amount < current-dust {
+			return current
 		}
 		return amount
 	}
@@ -361,9 +513,30 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	// 扣掉费用与滑点后权益可能变负：这时按空仓处理，不能让负的权益乘上目标权重，反向开出一笔小仓
 	// （下一根必然判为爆仓，中间这一期的方向却是错的）。
 	adjusted = math.Max(adjusted, 0)
+	var unfilledReasons map[string]string
+	setUnfilledReason := func(id, reason string) {
+		unfilled[id] = struct{}{}
+		if unfilledReasons == nil {
+			unfilledReasons = make(map[string]string)
+		}
+		unfilledReasons[id] = reason
+	}
 	desired := make(map[string]float64, len(ids))
 	for _, id := range ids {
 		desired[id] = want(id, adjusted)
+		if _, ok := hold[id]; ok {
+			continue
+		}
+		rawTarget := step.Targets[id] * adjusted
+		if rawTarget < 0 && !isSwapKey(id) {
+			rawTarget = 0
+		}
+		current := value(id)
+		if step.NoBuy[id] && rawTarget > current+dust {
+			setUnfilledReason(id, "limit_up")
+		} else if step.NoSell[id] && rawTarget < current-dust {
+			setUnfilledReason(id, "limit_down")
+		}
 	}
 	for _, id := range ids {
 		if isSwapKey(id) {
@@ -380,14 +553,14 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 		outcome.Traded += sell
 		outcome.Fee += fee
 		outcome.Slippage += slip
-		l.adjust(id, -sell, tradable[id], dust)
+		l.adjust(id, -sell, tradable[id], step.AdjFactors[id], dust)
 	}
 	for _, id := range ids {
 		if !isSwapKey(id) {
 			continue
 		}
 		if delta := desired[id] - value(id); math.Abs(delta) > dust {
-			fee, slip := l.tradeSwap(id, delta, tradable[id], dust)
+			fee, slip := l.tradeSwap(id, delta, tradable[id], step.AdjFactors[id], dust)
 			outcome.Fee += fee
 			outcome.Slippage += slip
 			outcome.Traded += math.Abs(delta)
@@ -433,7 +606,7 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 			outcome.Traded += buy
 			outcome.Fee += fee
 			outcome.Slippage += slip
-			l.adjust(id, buy, tradable[id], dust)
+			l.adjust(id, buy, tradable[id], step.AdjFactors[id], dust)
 		}
 		if l.Cash < 0 && l.Cash > -1e-9*math.Max(equity, 1) {
 			l.Cash = 0
@@ -443,6 +616,7 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 		outcome.Unfilled = append(outcome.Unfilled, id)
 	}
 	sortKeys(outcome.Unfilled)
+	outcome.UnfilledReasons = unfilledReasons
 	outcome.EquityAfter = l.Equity()
 	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue = l.values()
 	if outcome.EquityBefore > 0 {
@@ -453,13 +627,16 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 }
 
 // adjust 按金额增减现货持仓（price 为成交价）；剩余价值不超过粉尘阈值时删除持仓。
-func (l *Ledger) adjust(id string, amount, price, dust float64) {
+func (l *Ledger) adjust(id string, amount, price, adjFactor, dust float64) {
 	position, ok := l.Positions[id]
 	if !ok {
 		position = &Position{LastPrice: price}
 		l.Positions[id] = position
 	}
 	position.LastPrice = price
+	if adjFactor > 0 && !math.IsNaN(adjFactor) && !math.IsInf(adjFactor, 0) {
+		position.LastAdjFactor = adjFactor
+	}
 	position.Quantity += amount / price
 	position.Value = position.Quantity * price
 	if position.Value <= dust {
@@ -469,7 +646,7 @@ func (l *Ledger) adjust(id string, amount, price, dust float64) {
 
 // tradeSwap 按名义金额变化 delta（正为加多或减空，负为加空或减多）调整永续持仓，返回手续费与滑点成本：数量按已结算的当期价算，
 // 只改数量、扣手续费与滑点。
-func (l *Ledger) tradeSwap(id string, delta, price, dust float64) (float64, float64) {
+func (l *Ledger) tradeSwap(id string, delta, price, adjFactor, dust float64) (float64, float64) {
 	position, ok := l.Positions[id]
 	if !ok {
 		position = &Position{LastPrice: price}
@@ -479,6 +656,9 @@ func (l *Ledger) tradeSwap(id string, delta, price, dust float64) (float64, floa
 	slip := math.Abs(delta) * l.SlippageRate
 	l.Cash -= fee + slip
 	position.LastPrice = price
+	if adjFactor > 0 && !math.IsNaN(adjFactor) && !math.IsInf(adjFactor, 0) {
+		position.LastAdjFactor = adjFactor
+	}
 	position.Quantity += delta / price
 	position.Value = position.Quantity * price
 	if math.Abs(position.Value) <= dust {

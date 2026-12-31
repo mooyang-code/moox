@@ -14,6 +14,7 @@ import {
   parseReplayVersions,
   returnDistribution,
   replayCalendarLabel,
+  replayFillModeLabel,
   replayFormFromReplay,
   replayMetricsLine,
   recentRange,
@@ -727,5 +728,71 @@ describe("策略池回放", () => {
     });
     expect(replayCalendarLabel("cn_stock", "2026-11-07")).toBe("A 股（cn_stock） · 数据版本 2026-11-07");
     expect(replayCalendarLabel("crypto_24x7", "")).toBe("加密货币 7×24（crypto_24x7）");
+  });
+
+  it("formats fill_mode, limit_up/limit_down unfilled reasons, and preserves compact_bars in replayFormFromReplay", () => {
+    expect(replayFillModeLabel("close")).toBe("当期收盘价");
+    expect(replayFillModeLabel("next_open")).toBe("次根开盘价（Delay 1）");
+    expect(replayFillModeLabel("")).toBe("当期收盘价");
+
+    const detail = parseBarDetail({
+      bar_end_time: "1788224400000",
+      status: "ok",
+      targets: [],
+      positions_json: "{}",
+      summary_json: JSON.stringify({
+        ledger: {
+          traded: 0,
+          fee: 0,
+          unfilled: ["600001.SH|equity", "600002.SH|equity", "600003.SH|equity"],
+          unfilled_reasons: { "600001.SH|equity": "limit_up", "600002.SH|equity": "limit_down" }
+        }
+      }),
+      params_json: "{}",
+      bar_return: 0,
+      equity: 1,
+      turnover: 0,
+      fee: 0,
+      spot_value: 0,
+      swap_value: 0,
+      swap_gross_value: 0,
+      holdings: 0,
+      frozen: 0,
+      skip_reason: "",
+      unfilled: 3,
+      liquidated: 0
+    });
+    expect(detail.unfilled).toEqual(["600001.SH（股票）（涨停不可买）", "600002.SH（股票）（跌停不可卖）", "600003.SH（股票）"]);
+
+    const form = replayFormFromReplay({
+      replay_id: "r1",
+      strategy_id: "s1",
+      dsl_yaml: "name: demo",
+      space_id: "cn",
+      tasks: { equity: { factor_task_id: "ft_cn", dataset_id: "ds_cn" } },
+      start_time: "1788220800000",
+      end_time: "1788307200000",
+      spot_fee_bps: 5,
+      swap_fee_bps: 0,
+      slippage_bps: 2,
+      rebalance_threshold: 0.05,
+      funding_column: "",
+      status: "succeeded",
+      progress_time: "0",
+      metrics_json: "{}",
+      error: "",
+      created_at: "0",
+      updated_at: "0",
+      dsl_hash: "h",
+      instance_id: "",
+      session_id: "",
+      calendar: "cn_stock",
+      input: "view",
+      fill_mode: "next_open",
+      compact_bars: true,
+      pinned: true
+    });
+    expect(form.fill_mode).toBe("next_open");
+    expect(form.compact_bars).toBe(true);
   });
 });

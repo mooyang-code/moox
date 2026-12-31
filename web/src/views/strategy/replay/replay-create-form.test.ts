@@ -43,7 +43,9 @@ describe("回放表单的区间", () => {
       slippage_bps: 0,
       rebalance_threshold_pct: 5,
       funding_column: "",
-      input: "view"
+      input: "view",
+      fill_mode: "close",
+      compact_bars: false
     };
     const wrapper = mountWithDefinitions({
       props: {
@@ -84,7 +86,9 @@ describe("回放表单的资金费列", () => {
     slippage_bps: 0,
     rebalance_threshold_pct: 5,
     funding_column: "",
-    input: "view"
+    input: "view",
+    fill_mode: "close",
+    compact_bars: false
   });
   const mountForm = (form: ReplayFormState) =>
     mountWithDefinitions({
@@ -137,7 +141,9 @@ describe("回放表单的因子数据来源", () => {
     slippage_bps: 0,
     rebalance_threshold_pct: 5,
     funding_column: "",
-    input: "view"
+    input: "view",
+    fill_mode: "close",
+    compact_bars: false
   });
 
   it("声明了 factor_params 的策略自动切到因子现算，结果 View 不能选", async () => {
