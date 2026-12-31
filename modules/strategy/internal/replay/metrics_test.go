@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/ledger"
+	"github.com/mooyang-code/moox/packages/perfmetrics"
 )
 
 func assertNear(t *testing.T, label string, got, want, tol float64) {
@@ -589,5 +590,452 @@ func TestRefactorParityWithLegacyMetrics(t *testing.T) {
 				t.Fatalf("refactor mismatch:\n got: %s\nwant: %s", gotJSON, wantJSON)
 			}
 		})
+	}
+}
+
+// 真实账本驱动 accumulator：独立按持仓价差反算毛盈亏并与毛 Margin 对拍（锁住资金费符号与滑点累计），同时验证零成交、极小成交归零与 JSON 编码边界。
+func TestMarginIdentityWithLedgerAndZeroTradedOmission(t *testing.T) {
+	book := ledger.NewLedger(1.0, 5, 4, 3)
+	book.SlippageRate = 0.0002 // 2 bps
+	acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+
+	pricesSeq := []map[string]float64{
+		{"BTC|spot": 100, "ETH|swap": 50},
+		{"BTC|spot": 102, "ETH|swap": 49},
+		{"BTC|spot": 101, "ETH|swap": 52},
+		{"BTC|spot": 105, "ETH|swap": 47},
+		{"BTC|spot": 103, "ETH|swap": 49},
+	}
+	targetsSeq := []map[string]float64{
+		{"BTC|spot": 0.6, "ETH|swap": -0.6},
+		{"BTC|spot": 0.5, "ETH|swap": 0.5}, // 永续空翻多，确保价差与资金费方向均被覆盖
+		{"BTC|spot": 0.7, "ETH|swap": -0.5},
+		{"BTC|spot": 0.4, "ETH|swap": -0.4},
+		{"BTC|spot": 0.0, "ETH|swap": 0.0},
+	}
+	fundingSeq := []map[string]float64{
+		{"ETH|swap": 0.0001},
+		{"ETH|swap": 0.0003},
+		{"ETH|swap": -0.0002},
+		{"ETH|swap": 0.0004},
+		{"ETH|swap": 0.0002},
+	}
+
+	// 独立于账本费用/滑点/资金费的纯价差盈亏累计，用来打破恒等式同义反复，锁住资金费符号与滑点累计。
+	rawPricePnL := 0.0
+	expectedFundingPaid := 0.0
+	expectedSlippage := 0.0
+	for i := range pricesSeq {
+		for key, pos := range book.Positions {
+			if px, ok := pricesSeq[i][key]; ok && px > 0 {
+				rawPricePnL += pos.Quantity * (px - pos.LastPrice)
+			}
+		}
+		out := book.Step(ledger.Step{Prices: pricesSeq[i], Targets: targetsSeq[i], OK: true, Funding: fundingSeq[i]})
+		expectedFundingPaid += out.Funding
+		expectedSlippage += out.Traded * book.SlippageRate
+		acc.add(origin.Add(time.Duration(i+1)*time.Hour), true, "", out, book.Holdings())
+	}
+
+	// 锁住成本与资金费累计（若 TotalFunding 反号或 TotalSlippage 翻倍，此处与下方独立毛 Margin 校验均会立即失败）。
+	if expectedFundingPaid == 0 {
+		t.Fatal("测试样例应产生非零资金费")
+	}
+	if diff := math.Abs(acc.metrics.TotalFunding - (-expectedFundingPaid)); diff >= 1e-12 {
+		t.Fatalf("TotalFunding 符号或累计有误：got=%.12f want=%.12f", acc.metrics.TotalFunding, -expectedFundingPaid)
+	}
+	if diff := math.Abs(acc.metrics.TotalSlippage - expectedSlippage); diff >= 1e-12 {
+		t.Fatalf("TotalSlippage 累计有误：got=%.12f want=%.12f", acc.metrics.TotalSlippage, expectedSlippage)
+	}
+
+	// 取整前：独立价差盈亏推出的毛 Margin 与 ComputeMargin 输出逐位一致（误差 < 1e-9）。
+	rawMargin := perfmetrics.ComputeMargin(acc.metrics.InitialEquity, acc.metrics.FinalEquity, acc.metrics.TotalTraded, acc.metrics.TotalFee, acc.metrics.TotalSlippage, acc.metrics.TotalFunding)
+	if rawMargin.GrossMarginBps == nil || rawMargin.NetMarginBps == nil {
+		t.Fatalf("有成交回放应算出 Margin：%+v", rawMargin)
+	}
+	independentGrossBps := (rawPricePnL / acc.metrics.TotalTraded) * 10000
+	if diff := math.Abs(*rawMargin.GrossMarginBps - independentGrossBps); diff >= 1e-9 {
+		t.Fatalf("毛 Margin 与独立价差盈亏不一致：got=%.12f independent=%.12f diff=%g", *rawMargin.GrossMarginBps, independentGrossBps, diff)
+	}
+	reconstructed := *rawMargin.GrossMarginBps -
+		(acc.metrics.TotalFee/acc.metrics.TotalTraded)*10000 -
+		(acc.metrics.TotalSlippage/acc.metrics.TotalTraded)*10000 +
+		(acc.metrics.TotalFunding/acc.metrics.TotalTraded)*10000
+	if diff := math.Abs(*rawMargin.NetMarginBps - reconstructed); diff >= 1e-9 {
+		t.Fatalf("未取整 Margin 恒等式误差过大：net=%.12f reconstructed=%.12f diff=%g", *rawMargin.NetMarginBps, reconstructed, diff)
+	}
+
+	// 汇总输出：保留总成交额、总费用、总滑点、总资金费与毛/净 Margin，且在 4 位 bps 取整容差内满足恒等式。
+	m := acc.finish()
+	if m.TotalTraded <= 0 || m.TotalFee <= 0 || m.TotalSlippage <= 0 || m.GrossMarginBps == nil || m.NetMarginBps == nil {
+		t.Fatalf("汇总应输出完整成本与 Margin 字段：%+v", m)
+	}
+	roundedReconstructed := *m.GrossMarginBps -
+		(m.TotalFee/m.TotalTraded)*10000 -
+		(m.TotalSlippage/m.TotalTraded)*10000 +
+		(m.TotalFunding/m.TotalTraded)*10000
+	assertNear(t, "net_margin_bps_identity", *m.NetMarginBps, roundedReconstructed, 2e-4)
+
+	// 零成交回放：省略毛/净 Margin 与 Fitness。
+	idle := newAccumulatorForBar(1.0, "crypto_24x7", "1d", 24*time.Hour)
+	for i := 1; i <= 10; i++ {
+		idle.add(origin.AddDate(0, 0, i), true, "", ledger.Outcome{EquityBefore: 1, EquityAfter: 1}, 0)
+	}
+	mi := idle.finish()
+	if mi.TotalTraded != 0 || mi.GrossMarginBps != nil || mi.NetMarginBps != nil || mi.Fitness != nil {
+		t.Fatalf("零成交空仓应省略 Margin 与 Fitness：%+v", mi)
+	}
+
+	// 微小成交额（落在 (1e-9, 5e-9) 经 round8 归零）应同步省略毛/净 Margin，不产生 total_traded=0 却带非空 Margin 的矛盾。
+	tinyTraded := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+	tinyTraded.add(origin.Add(time.Hour), true, "", ledger.Outcome{EquityBefore: 1.0, EquityAfter: 1.0 + 1e-10, Traded: 2e-9}, 1)
+	mt := tinyTraded.finish()
+	if mt.TotalTraded != 0 || mt.GrossMarginBps != nil || mt.NetMarginBps != nil {
+		t.Fatalf("total_traded 修约归零时应同步省略 Margin：%+v", mt)
+	}
+
+	// 零盈亏但有成交：JSON 应显式保留 gross_margin_bps=0 与 net_margin_bps=0，且 total_slippage=0 被省略。
+	zeroPnL := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+	zeroPnL.add(origin.Add(time.Hour), true, "", ledger.Outcome{EquityBefore: 1.0, EquityAfter: 1.0, Traded: 0.5}, 1)
+	mz := zeroPnL.finish()
+	rawJSON, err := json.Marshal(mz)
+	if err != nil {
+		t.Fatalf("序列化失败：%v", err)
+	}
+	if !strings.Contains(string(rawJSON), `"gross_margin_bps":0`) || !strings.Contains(string(rawJSON), `"net_margin_bps":0`) || strings.Contains(string(rawJSON), `"total_slippage"`) {
+		t.Fatalf("零盈亏有成交 JSON 编码不符合预期：%s", rawJSON)
+	}
+}
+
+// 日频重采样、日频 Sharpe 与参考 Fitness（线性年化口径）：验证 1d 等价性、1h/1h@15m UTC 归日、杠杆缩放不变性、
+// skipped/空仓/A 股 5m 天数折算、美股夏令时与港股半日市、1w/1mo 省略、极低敞口省略与日内/日线爆仓截断。
+func TestDailySharpeAndBrainFitness(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. A 股 1d：日频 Sharpe 与逐 bar Sharpe 严格相等，且线性年化 Fitness 精确匹配手算值。
+	dailyRets := []float64{0.015, -0.008, 0.022, 0.005, -0.012, 0.018, 0.009, -0.004, 0.011, 0.007}
+	aDaily := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour)
+	eq := 1.0
+	for i, r := range dailyRets {
+		eq *= 1 + r
+		barEnd := time.Date(2026, 9, 1+i, 15, 0, 0, 0, shanghai).UTC()
+		aDaily.add(barEnd, true, "", ledger.Outcome{
+			EquityAfter: eq,
+			SpotValue:   eq,
+			Turnover:    0.10,
+			Traded:      0.20 * eq,
+		}, 1)
+	}
+	ma := aDaily.finish()
+	if ma.SharpeRatio == nil || ma.DailySharpeRatio == nil || ma.DailyAnnualizedVolatility == nil || ma.Fitness == nil {
+		t.Fatalf("A 股 1d 应输出完整日频指标与 Fitness：%+v", ma)
+	}
+	if *ma.DailySharpeRatio != *ma.SharpeRatio {
+		t.Fatalf("日线回放 DailySharpe(%v) 应等于 Sharpe(%v)", *ma.DailySharpeRatio, *ma.SharpeRatio)
+	}
+	if *ma.DailyAnnualizedVolatility != *ma.AnnualizedVolatility {
+		t.Fatalf("日线回放 DailyVol(%v) 应等于 Vol(%v)", *ma.DailyAnnualizedVolatility, *ma.AnnualizedVolatility)
+	}
+	aDailyStats := perfmetrics.ComputeReturnStats(dailyRets, 244)
+	wantAFit := perfmetrics.BrainFitness(*aDailyStats.SharpeRatio, aDailyStats.MeanReturn*244, 0.10, 1.0)
+	assertNear(t, "cn_stock_1d_fitness", *ma.Fitness, round4(*wantAFit), 1e-6)
+
+	// 2. 加密常规 1h 与偏移 1h@15m：23:00~00:00 与 23:15~00:15 均归属开盘 UTC 日；日频 Sharpe 与线性年化 Fitness 逐位一致。
+	dayEndEquities := []float64{1.02, 1.01, 1.04, 1.03, 1.06, 1.05, 1.08, 1.07}
+	for _, tc := range []struct {
+		name   string
+		bar    string
+		offset time.Duration
+	}{
+		{"crypto_1h", "1h", 0},
+		{"crypto_1h_offset_15m", "1h@15m", 15 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			acc := newAccumulatorForBar(1.0, "crypto_24x7", tc.bar, time.Hour)
+			start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).Add(tc.offset)
+			curEq := 1.0
+			for day, targetEq := range dayEndEquities {
+				for h := 0; h < 24; h++ {
+					stepTarget := curEq + (targetEq-curEq)*float64(h+1)/24.0
+					barEnd := start.Add(time.Duration(day*24+h+1) * time.Hour)
+					acc.add(barEnd, true, "", ledger.Outcome{
+						EquityAfter:    stepTarget,
+						SwapGrossValue: 2.0 * stepTarget, // 2x 总敞口
+						Turnover:       0.01,             // 日单边换手 0.24
+						Traded:         0.02 * stepTarget,
+					}, 2)
+				}
+				curEq = targetEq
+			}
+			m := acc.finish()
+			if m.DailySharpeRatio == nil || m.DailyAnnualizedVolatility == nil || m.Fitness == nil {
+				t.Fatalf("%s 应输出日频指标与 Fitness：%+v", tc.name, m)
+			}
+			pts := make([]perfmetrics.Point, len(dayEndEquities))
+			for i, v := range dayEndEquities {
+				pts[i] = perfmetrics.Point{Time: start.AddDate(0, 0, i+1), Value: v}
+			}
+			wantDaily := perfmetrics.ComputeReturnStats(perfmetrics.DailyReturnsFromInitial(1.0, pts), 365)
+			assertNear(t, tc.name+"_daily_sharpe", *m.DailySharpeRatio, round4(*wantDaily.SharpeRatio), 1e-6)
+			assertNear(t, tc.name+"_daily_vol", *m.DailyAnnualizedVolatility, round4(*wantDaily.AnnualizedVolatility), 1e-6)
+			wantFit := perfmetrics.BrainFitness(*wantDaily.SharpeRatio, wantDaily.MeanReturn*365, 0.24, 2.0)
+			assertNear(t, tc.name+"_fitness", *m.Fitness, round4(*wantFit), 1e-6)
+		})
+	}
+
+	// 3. 经由 accumulator 的端到端杠杆缩放不变性（线性年化口径）：日收益、总敞口、换手同乘 2 倍，无论高于还是低于 12.5% 下限，Fitness 均不变。
+	for _, baseTO := range []float64{0.10, 0.02} {
+		runScaled := func(scale float64) Metrics {
+			acc := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour)
+			cur := 1.0
+			for i, r := range dailyRets {
+				cur *= 1 + r*scale
+				barEnd := time.Date(2026, 9, 1+i, 15, 0, 0, 0, shanghai).UTC()
+				acc.add(barEnd, true, "", ledger.Outcome{
+					EquityAfter:    cur,
+					SwapGrossValue: scale * cur,
+					Turnover:       baseTO * scale,
+					Traded:         2 * baseTO * scale * cur,
+				}, 2)
+			}
+			return acc.finish()
+		}
+		m1x, m2x := runScaled(1.0), runScaled(2.0)
+		if m1x.Fitness == nil || m2x.Fitness == nil || m1x.DailySharpeRatio == nil || m2x.DailySharpeRatio == nil {
+			t.Fatalf("杠杆不变性测试应输出完整指标：1x=%+v 2x=%+v", m1x, m2x)
+		}
+		assertNear(t, "leverage_invariance_daily_sharpe", *m1x.DailySharpeRatio, *m2x.DailySharpeRatio, 1e-4)
+		assertNear(t, "leverage_invariance_fitness", *m1x.Fitness, *m2x.Fitness, 1e-4)
+	}
+
+	// 4. 锁住天数折算与敞口/换手口径：含 skipped 期与空仓期的加密 1h，以及 A 股 5m（每日 48 根）。
+	t.Run("skipped_and_cash_bars_fitness", func(t *testing.T) {
+		acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+		start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+		curEq := 1.0
+		// 8 天 × 24 根 = 192 根：每天前 6 根 skipped（仍持 2x 敞口、换手 0），中间 6 根空仓（ok、敞口 0、换手 0），后 12 根 ok（持 2x 敞口、每根换手 0.02）。
+		for day, targetEq := range dayEndEquities {
+			for h := 0; h < 24; h++ {
+				barEnd := start.Add(time.Duration(day*24+h+1) * time.Hour)
+				stepEq := curEq + (targetEq-curEq)*float64(h+1)/24.0
+				switch {
+				case h < 6:
+					acc.add(barEnd, false, "no_data", ledger.Outcome{EquityAfter: stepEq, SwapGrossValue: 2.0 * stepEq}, 2)
+				case h < 12:
+					acc.add(barEnd, true, "", ledger.Outcome{EquityAfter: stepEq}, 0)
+				default:
+					acc.add(barEnd, true, "", ledger.Outcome{EquityAfter: stepEq, SwapGrossValue: 2.0 * stepEq, Turnover: 0.02, Traded: 0.04 * stepEq}, 2)
+				}
+			}
+			curEq = targetEq
+		}
+		m := acc.finish()
+		if m.DailySharpeRatio == nil || m.Fitness == nil {
+			t.Fatalf("含 skipped 与空仓期的 1h 回放应输出日频 Sharpe 与 Fitness：%+v", m)
+		}
+		// 每天平均敞口 = (6*2 + 6*0 + 12*2) / 24 = 1.5；每天总换手 = 12 * 0.02 = 0.24（按总根数 192/24=8 天折算，而非 ok_bars）。
+		pts := make([]perfmetrics.Point, len(dayEndEquities))
+		for i, v := range dayEndEquities {
+			pts[i] = perfmetrics.Point{Time: start.AddDate(0, 0, i+1), Value: v}
+		}
+		wantDaily := perfmetrics.ComputeReturnStats(perfmetrics.DailyReturnsFromInitial(1.0, pts), 365)
+		wantFit := perfmetrics.BrainFitness(*wantDaily.SharpeRatio, wantDaily.MeanReturn*365, 0.24, 1.5)
+		assertNear(t, "skipped_cash_fitness", *m.Fitness, round4(*wantFit), 1e-6)
+	})
+
+	t.Run("cn_stock_5m_48_bars_per_day", func(t *testing.T) {
+		acc := newAccumulatorForBar(1.0, "cn_stock", "5m", 5*time.Minute)
+		// 6 个交易日 × 48 根/日 = 288 根（>= minBars 240）。
+		tradingDays := []int{1, 2, 3, 4, 7, 8}
+		dayTargets := []float64{1.01, 1.005, 1.025, 1.02, 1.038, 1.045}
+		cur := 1.0
+		for dIdx, day := range tradingDays {
+			morningStart := time.Date(2026, 9, day, 9, 35, 0, 0, shanghai)
+			afternoonStart := time.Date(2026, 9, day, 13, 5, 0, 0, shanghai)
+			target := dayTargets[dIdx]
+			for b := 0; b < 48; b++ {
+				var barEnd time.Time
+				if b < 24 {
+					barEnd = morningStart.Add(time.Duration(b) * 5 * time.Minute).UTC()
+				} else {
+					barEnd = afternoonStart.Add(time.Duration(b-24) * 5 * time.Minute).UTC()
+				}
+				stepEq := cur + (target-cur)*float64(b+1)/48.0
+				acc.add(barEnd, true, "", ledger.Outcome{
+					EquityAfter: stepEq,
+					SpotValue:   stepEq,
+					Turnover:    0.005, // 48 * 0.005 = 0.24 / 交易日
+					Traded:      0.01 * stepEq,
+				}, 1)
+			}
+			cur = target
+		}
+		m := acc.finish()
+		if m.DailySharpeRatio == nil || m.Fitness == nil {
+			t.Fatalf("A 股 5m 6 个交易日应输出日频 Sharpe 与 Fitness：%+v", m)
+		}
+		pts := make([]perfmetrics.Point, len(dayTargets))
+		for i, v := range dayTargets {
+			pts[i] = perfmetrics.Point{Time: time.Date(2026, 9, tradingDays[i], 15, 0, 0, 0, shanghai).UTC(), Value: v}
+		}
+		wantDaily := perfmetrics.ComputeReturnStats(perfmetrics.DailyReturnsFromInitial(1.0, pts), 244)
+		wantFit := perfmetrics.BrainFitness(*wantDaily.SharpeRatio, wantDaily.MeanReturn*244, 0.24, 1.0)
+		assertNear(t, "cn_stock_5m_daily_sharpe", *m.DailySharpeRatio, round4(*wantDaily.SharpeRatio), 1e-6)
+		assertNear(t, "cn_stock_5m_fitness", *m.Fitness, round4(*wantFit), 1e-6)
+	})
+
+	// 5. 美股夏令时切换（2026-03-08 切换 EDT）与港股半日市：按市场当地交易日归组，点数与交易日数一致。
+	t.Run("us_stock_dst_and_hk_half_day", func(t *testing.T) {
+		ny, err := time.LoadLocation("America/New_York")
+		if err != nil {
+			t.Fatal(err)
+		}
+		usAcc := newAccumulatorForBar(1.0, "us_stock", "1d", 24*time.Hour)
+		usDates := []int{4, 5, 6, 9, 10, 11} // 跨越 2026-03-08 美国夏令时切换
+		usEq := 1.0
+		for i, day := range usDates {
+			usEq *= 1 + dailyRets[i]
+			// 16:00 纽约当地时间（冬令时 21:00Z，夏令时 20:00Z）均按纽约日期归组。
+			barEnd := time.Date(2026, 3, day, 16, 0, 0, 0, ny).UTC()
+			usAcc.add(barEnd, true, "", ledger.Outcome{EquityAfter: usEq, SpotValue: usEq, Turnover: 0.1}, 1)
+		}
+		if usAcc.daily.Len() != len(usDates) {
+			t.Fatalf("美股跨夏令时应归为 %d 个交易日，实际 %d", len(usDates), usAcc.daily.Len())
+		}
+		mus := usAcc.finish()
+		if mus.DailySharpeRatio == nil || *mus.DailySharpeRatio != *mus.SharpeRatio {
+			t.Fatalf("美股日线跨夏令时 DailySharpe 应等于 Sharpe：%+v", mus)
+		}
+
+		hk, err := time.LoadLocation("Asia/Hong_Kong")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hkAcc := newAccumulatorForBar(1.0, "hk_stock", "5m", 5*time.Minute)
+		// 模拟 1 个半日市（仅上午 30 根，收于 12:00 HKT）+ 5 个完整日（各 66 根，收于 16:00 HKT），共 360 根（>= minBars 330）。
+		hkDays := []struct {
+			day     int
+			halfDay bool
+			target  float64
+		}{
+			{24, true, 1.01}, {28, false, 1.005}, {29, false, 1.02}, {30, false, 1.018}, {31, false, 1.03}, {2, false, 1.035},
+		}
+		hkEq := 1.0
+		for _, d := range hkDays {
+			month := time.December
+			year := 2026
+			if d.day == 2 {
+				month = time.January
+				year = 2027
+			}
+			barsInDay := 66
+			if d.halfDay {
+				barsInDay = 30
+			}
+			for b := 0; b < barsInDay; b++ {
+				var barEnd time.Time
+				if b < 30 {
+					barEnd = time.Date(year, month, d.day, 9, 35, 0, 0, hk).Add(time.Duration(b) * 5 * time.Minute).UTC()
+				} else {
+					barEnd = time.Date(year, month, d.day, 13, 5, 0, 0, hk).Add(time.Duration(b-30) * 5 * time.Minute).UTC()
+				}
+				stepEq := hkEq + (d.target-hkEq)*float64(b+1)/float64(barsInDay)
+				hkAcc.add(barEnd, true, "", ledger.Outcome{EquityAfter: stepEq, SpotValue: stepEq, Turnover: 0.002}, 1)
+			}
+			hkEq = d.target
+		}
+		if hkAcc.daily.Len() != len(hkDays) {
+			t.Fatalf("港股含半日市应归为 %d 个交易日，实际 %d", len(hkDays), hkAcc.daily.Len())
+		}
+		mhk := hkAcc.finish()
+		if mhk.DailySharpeRatio == nil || mhk.Fitness == nil {
+			t.Fatalf("港股 5m 含半日市 6 日应输出日频 Sharpe 与 Fitness：%+v", mhk)
+		}
+	})
+
+	// 6. 粗周期（1w、1mo，周期大于 1 天）：省略日频指标与 Fitness，不错误按 365 升采样年化。
+	for _, tc := range []struct {
+		bar string
+		dur time.Duration
+	}{
+		{"1w", 7 * 24 * time.Hour},
+		{"1mo", 30 * 24 * time.Hour},
+	} {
+		accCoarse := newAccumulatorForBar(1.0, "crypto_24x7", tc.bar, tc.dur)
+		eqC := 1.0
+		for i := 1; i <= 6; i++ {
+			eqC *= 1 + dailyRets[i-1]
+			accCoarse.add(origin.Add(time.Duration(i)*tc.dur), true, "", ledger.Outcome{EquityAfter: eqC, SpotValue: eqC, Turnover: 0.1, Traded: 0.2 * eqC}, 1)
+		}
+		mc := accCoarse.finish()
+		if mc.SharpeRatio == nil {
+			t.Fatalf("%s 仍应输出逐 bar Sharpe：%+v", tc.bar, mc)
+		}
+		if mc.DailySharpeRatio != nil || mc.DailyAnnualizedVolatility != nil || mc.Fitness != nil {
+			t.Fatalf("周期大于 1 天（%s）应省略日频指标与 Fitness：%+v", tc.bar, mc)
+		}
+	}
+
+	// 7. 极低总敞口（< 1%）：有日频 Sharpe，但省略参考 Fitness。
+	lowExp := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour)
+	eqL := 1.0
+	for i, r := range dailyRets {
+		eqL *= 1 + r*0.001
+		barEnd := time.Date(2026, 9, 1+i, 15, 0, 0, 0, shanghai).UTC()
+		lowExp.add(barEnd, true, "", ledger.Outcome{EquityAfter: eqL, SpotValue: 0.002 * eqL, Turnover: 0.001, Traded: 0.002 * eqL}, 1)
+	}
+	ml := lowExp.finish()
+	if ml.DailySharpeRatio == nil || ml.Fitness != nil {
+		t.Fatalf("平均总敞口低于 1%% 应有日频 Sharpe 且省略 Fitness：%+v", ml)
+	}
+
+	// 8. 爆仓冻结日频采样器（日线与日内 1h 中途爆仓）：省略 DailySharpe 与 Fitness，且日频波动不被后续零收益稀释。
+	bankrupt := newAccumulatorForBar(1.0, "cn_stock", "1d", 24*time.Hour)
+	seq := []struct {
+		eq float64
+		bp bool
+	}{{1.05, false}, {1.08, false}, {0.9, false}, {0.5, false}, {0.0, true}, {0.0, false}, {0.0, false}}
+	for i, s := range seq {
+		barEnd := time.Date(2026, 9, 1+i, 15, 0, 0, 0, shanghai).UTC()
+		bankrupt.add(barEnd, true, "", ledger.Outcome{EquityAfter: s.eq, SpotValue: s.eq, Bankrupt: s.bp}, 1)
+	}
+	mb := bankrupt.finish()
+	if mb.DailySharpeRatio != nil || mb.Fitness != nil {
+		t.Fatalf("爆仓应省略 DailySharpe 与 Fitness：%+v", mb)
+	}
+	if mb.DailyAnnualizedVolatility == nil || *mb.DailyAnnualizedVolatility != *mb.AnnualizedVolatility {
+		t.Fatalf("爆仓前日线日频波动应与逐 bar 波动一致且不被后续 0 污染：%+v", mb)
+	}
+
+	// 日内 1h 在第 7 天正午爆仓，之后追加 10 天空仓零权益，日频波动与截断处停止的回放完全一致。
+	bpShort := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+	bpLong := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour)
+	bpStart := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	for h := 0; h < 7*24+12; h++ {
+		barEnd := bpStart.Add(time.Duration(h+1) * time.Hour)
+		isLast := h == 7*24+11
+		eqVal := 1.0 + 0.02*math.Sin(float64(h)/10.0)
+		if isLast {
+			eqVal = 0
+		}
+		out := ledger.Outcome{EquityAfter: eqVal, SpotValue: eqVal, Bankrupt: isLast}
+		bpShort.add(barEnd, true, "", out, 1)
+		bpLong.add(barEnd, true, "", out, 1)
+	}
+	for h := 7*24 + 12; h < 17*24; h++ {
+		barEnd := bpStart.Add(time.Duration(h+1) * time.Hour)
+		bpLong.add(barEnd, true, "", ledger.Outcome{EquityAfter: 0}, 0)
+	}
+	ms1h, ml1h := bpShort.finish(), bpLong.finish()
+	if ms1h.DailyAnnualizedVolatility == nil || ml1h.DailyAnnualizedVolatility == nil {
+		t.Fatalf("日内爆仓前样本足够时应给出日频波动：short=%+v long=%+v", ms1h, ml1h)
+	}
+	if *ms1h.DailyAnnualizedVolatility != *ml1h.DailyAnnualizedVolatility {
+		t.Fatalf("日内爆仓后零收益污染了日频波动：short=%v long=%v", *ms1h.DailyAnnualizedVolatility, *ml1h.DailyAnnualizedVolatility)
+	}
+	if ml1h.DailySharpeRatio != nil || ml1h.Fitness != nil {
+		t.Fatalf("日内爆仓应省略日频 Sharpe 与 Fitness：%+v", ml1h)
 	}
 }

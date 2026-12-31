@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"math"
 	"strconv"
 	"time"
 
@@ -12,44 +13,57 @@ import (
 const (
 	// riskMetricsLimitation 说明风险调整指标与周期胜率/盈亏比的计算口径。
 	riskMetricsLimitation = "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径"
+	// qualityMetricsLimitation 说明日频夏普、参考 Fitness 与毛/净 Margin 的计算口径。
+	qualityMetricsLimitation = "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）"
 	// exactRebalanceLimitation 是没有设调仓阈值时的说明。
 	exactRebalanceLimitation = "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高"
 )
 
 // Metrics 是回放的绩效与局限性说明，写入 metrics_json。
 type Metrics struct {
-	Bars                    int            `json:"bars"`
-	OKBars                  int            `json:"ok_bars"`
-	SkippedBars             int            `json:"skipped_bars"`
-	SkipReasons             map[string]int `json:"skip_reasons,omitempty"`
-	InitialEquity           float64        `json:"initial_equity"`
-	FinalEquity             float64        `json:"final_equity"`
-	TotalReturn             float64        `json:"total_return"`
-	AnnualizedReturn        *float64       `json:"annualized_return,omitempty"`
-	MaxDrawdown             float64        `json:"max_drawdown"`
-	AnnualizedVolatility    *float64       `json:"annualized_volatility,omitempty"`
-	SharpeRatio             *float64       `json:"sharpe_ratio,omitempty"`
-	SortinoRatio            *float64       `json:"sortino_ratio,omitempty"`
-	CalmarRatio             *float64       `json:"calmar_ratio,omitempty"`
-	MaxDrawdownPeakAt       time.Time      `json:"max_drawdown_peak_at,omitzero"`
-	MaxDrawdownTroughAt     time.Time      `json:"max_drawdown_trough_at,omitzero"`
-	MaxDrawdownRecoveredAt  time.Time      `json:"max_drawdown_recovered_at,omitzero"`
-	MaxDrawdownBars         int            `json:"max_drawdown_bars,omitempty"`
-	MaxDrawdownRecoveryBars *int           `json:"max_drawdown_recovery_bars,omitempty"`
-	PositiveBars            int            `json:"positive_bars"`
-	NegativeBars            int            `json:"negative_bars"`
-	FlatBars                int            `json:"flat_bars"`
-	BarWinRate              *float64       `json:"bar_win_rate,omitempty"`
-	BarPayoffRatio          *float64       `json:"bar_payoff_ratio,omitempty"`
-	AverageTurnover         float64        `json:"average_turnover"`
-	AverageHoldings         float64        `json:"average_holdings"`
-	TotalFee                float64        `json:"total_fee"`
+	Bars                      int            `json:"bars"`
+	OKBars                    int            `json:"ok_bars"`
+	SkippedBars               int            `json:"skipped_bars"`
+	SkipReasons               map[string]int `json:"skip_reasons,omitempty"`
+	InitialEquity             float64        `json:"initial_equity"`
+	FinalEquity               float64        `json:"final_equity"`
+	TotalReturn               float64        `json:"total_return"`
+	AnnualizedReturn          *float64       `json:"annualized_return,omitempty"`
+	MaxDrawdown               float64        `json:"max_drawdown"`
+	AnnualizedVolatility      *float64       `json:"annualized_volatility,omitempty"`
+	DailyAnnualizedVolatility *float64       `json:"daily_annualized_volatility,omitempty"`
+	SharpeRatio               *float64       `json:"sharpe_ratio,omitempty"`
+	DailySharpeRatio          *float64       `json:"daily_sharpe_ratio,omitempty"`
+	SortinoRatio              *float64       `json:"sortino_ratio,omitempty"`
+	CalmarRatio               *float64       `json:"calmar_ratio,omitempty"`
+	// Fitness 按平均总敞口换算至 BRAIN 等价口径，仅作参考，不作硬准入。
+	Fitness                 *float64  `json:"fitness,omitempty"`
+	MaxDrawdownPeakAt       time.Time `json:"max_drawdown_peak_at,omitzero"`
+	MaxDrawdownTroughAt     time.Time `json:"max_drawdown_trough_at,omitzero"`
+	MaxDrawdownRecoveredAt  time.Time `json:"max_drawdown_recovered_at,omitzero"`
+	MaxDrawdownBars         int       `json:"max_drawdown_bars,omitempty"`
+	MaxDrawdownRecoveryBars *int      `json:"max_drawdown_recovery_bars,omitempty"`
+	PositiveBars            int       `json:"positive_bars"`
+	NegativeBars            int       `json:"negative_bars"`
+	FlatBars                int       `json:"flat_bars"`
+	BarWinRate              *float64  `json:"bar_win_rate,omitempty"`
+	BarPayoffRatio          *float64  `json:"bar_payoff_ratio,omitempty"`
+	AverageTurnover         float64   `json:"average_turnover"`
+	AverageHoldings         float64   `json:"average_holdings"`
+	// TotalTraded 是全回放累计总成交额（买卖名义金额绝对值之和），用于核算毛/净 Margin（bps）。
+	TotalTraded float64 `json:"total_traded"`
+	TotalFee    float64 `json:"total_fee"`
+	// TotalSlippage 是全回放累计滑点成本（未计滑点时省略）。
+	TotalSlippage float64 `json:"total_slippage,omitempty"`
 	// TotalFunding 是资金费净收入（收入为正、支出为负），与账本 Outcome.Funding 的符号相反；没有计资金费时省略。
-	TotalFunding float64   `json:"total_funding,omitempty"`
-	UnfilledBars int       `json:"unfilled_bars"`
-	Liquidations int       `json:"liquidations"`
-	FirstBarEnd  time.Time `json:"first_bar_end,omitzero"`
-	LastBarEnd   time.Time `json:"last_bar_end,omitzero"`
+	TotalFunding float64 `json:"total_funding,omitempty"`
+	// GrossMarginBps 与 NetMarginBps 分别是单位总成交额的毛/净盈亏（bps）；零成交时省略。
+	GrossMarginBps *float64  `json:"gross_margin_bps,omitempty"`
+	NetMarginBps   *float64  `json:"net_margin_bps,omitempty"`
+	UnfilledBars   int       `json:"unfilled_bars"`
+	Liquidations   int       `json:"liquidations"`
+	FirstBarEnd    time.Time `json:"first_bar_end,omitzero"`
+	LastBarEnd     time.Time `json:"last_bar_end,omitzero"`
 	// BankruptAt 是权益首次不超过 0（模拟爆仓）的那一期的 bar_end；没有爆仓时省略。此后各期空仓。
 	BankruptAt time.Time `json:"bankrupt_at,omitzero"`
 	// CalendarVersion 是执行该回放时内嵌交易日历清单的 data_version（加密货币 7×24 日历为空）。
@@ -62,15 +76,20 @@ type Metrics struct {
 
 // accumulator 逐期累计绩效。
 type accumulator struct {
-	metrics        Metrics
-	previousEquity float64
-	drawdown       perfmetrics.DrawdownTracker
-	returns        perfmetrics.ReturnTracker
-	bankruptFrozen bool
-	turnoverSum    float64
-	holdingsSum    float64
-	periodsPerYr   float64
-	minBars        int
+	metrics           Metrics
+	previousEquity    float64
+	drawdown          perfmetrics.DrawdownTracker
+	returns           perfmetrics.ReturnTracker
+	daily             perfmetrics.DailySampler
+	dailyEnabled      bool
+	dailyPeriodsYr    float64
+	grossExposureSum  float64
+	grossExposureBars int
+	bankruptFrozen    bool
+	turnoverSum       float64
+	holdingsSum       float64
+	periodsPerYr      float64
+	minBars           int
 	// notes 是按 key 区分的局限说明，noteOrder 是它们首次出现的顺序；finish 时接在固定的说明之后。
 	notes     map[string]string
 	noteOrder []string
@@ -83,6 +102,38 @@ func newAccumulator(initialEquity, periodsPerYear float64, minBars int) *accumul
 		drawdown:       perfmetrics.NewDrawdownTracker(initialEquity),
 		periodsPerYr:   periodsPerYear,
 		minBars:        minBars,
+	}
+}
+
+// newAccumulatorForBar 按日历与周期构造指标累计器，并启用与该日历一致的日频重采样（周期大于 1 天时省略日频指标）。
+func newAccumulatorForBar(initialEquity float64, calendar, bar string, duration time.Duration) *accumulator {
+	acc := newAccumulator(initialEquity, periodsPerYear(calendar, bar, duration), minAnnualizedBars(calendar, bar, duration))
+	if dailyPerYr, dayKey := dailyConfig(calendar, bar, duration); dailyPerYr > 0 && dayKey != nil {
+		acc.daily = perfmetrics.NewDailySampler(dayKey)
+		acc.dailyEnabled = true
+		acc.dailyPeriodsYr = dailyPerYr
+	}
+	return acc
+}
+
+// dailyConfig 返回日频重采样的年化交易/自然日数与 barEnd 到日期键的映射。
+// 股票交易时段日历按市场当地交易日归组（244 天/年）；加密货币等 7×24 日历按 bar 开盘时刻所在的 UTC 自然日归组（365 天/年）；
+// 周期大于 1 天（如 1w、1mo）无法向日频升采样，返回 0 省略日频指标。
+func dailyConfig(calendar, bar string, duration time.Duration) (float64, func(time.Time) string) {
+	if period.SessionCalendar(calendar) {
+		if period.TradingDayBars(calendar, bar) <= 0 {
+			return 0, nil
+		}
+		loc := period.MarketLocation(calendar)
+		return float64(period.StockTradingDaysPerYear), func(barEnd time.Time) string {
+			return barEnd.In(loc).Format("2006-01-02")
+		}
+	}
+	if duration <= 0 || duration > 24*time.Hour {
+		return 0, nil
+	}
+	return 365, func(barEnd time.Time) string {
+		return barEnd.Add(-duration).UTC().Format("2006-01-02")
 	}
 }
 
@@ -122,7 +173,9 @@ func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledg
 	if outcome.Bankrupt {
 		m.BankruptAt = barEnd
 	}
+	m.TotalTraded += outcome.Traded
 	m.TotalFee += outcome.Fee
+	m.TotalSlippage += outcome.Slippage
 	m.TotalFunding -= outcome.Funding
 	a.holdingsSum += float64(holdings)
 
@@ -131,6 +184,16 @@ func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledg
 	if !a.bankruptFrozen {
 		if prevEquity > 0 {
 			a.returns.Add(outcome.EquityAfter/prevEquity - 1)
+		}
+		if a.dailyEnabled {
+			a.daily.Add(barEnd, outcome.EquityAfter)
+		}
+		if outcome.EquityAfter > 0 {
+			gross := (outcome.SpotValue + outcome.SwapGrossValue) / outcome.EquityAfter
+			if !math.IsNaN(gross) && !math.IsInf(gross, 0) && gross >= 0 {
+				a.grossExposureSum += gross
+				a.grossExposureBars++
+			}
 		}
 		if outcome.Bankrupt || outcome.EquityAfter <= 0 {
 			// 爆仓或权益归零/转负当期的亏损样本纳入统计，此后各期空仓零收益不再喂入，避免稀释波动率与正负期占比。
@@ -176,6 +239,9 @@ func (a *accumulator) finish() Metrics {
 		m.Limitations = append(append([]string(nil), m.Limitations...), note)
 	}
 	a.computeRiskMetrics(&m)
+	margin := perfmetrics.ComputeMargin(m.InitialEquity, m.FinalEquity, m.TotalTraded, m.TotalFee, m.TotalSlippage, m.TotalFunding)
+	m.GrossMarginBps = margin.GrossMarginBps
+	m.NetMarginBps = margin.NetMarginBps
 	if m.OKBars > 0 {
 		m.AverageTurnover = a.turnoverSum / float64(m.OKBars)
 	}
@@ -201,11 +267,32 @@ func (a *accumulator) computeRiskMetrics(m *Metrics) {
 	m.BarPayoffRatio = rs.PayoffRatio
 	m.AnnualizedVolatility = rs.AnnualizedVolatility
 	m.CalmarRatio = perfmetrics.CalmarRatio(m.AnnualizedReturn, m.MaxDrawdown)
+
+	var dailyStats perfmetrics.ReturnStats
+	hasDaily := false
+	if a.dailyEnabled && m.Bars >= a.minBars && a.dailyPeriodsYr > 0 {
+		dailyReturns := perfmetrics.DailyReturnsFromInitial(m.InitialEquity, a.daily.Points())
+		dailyStats = perfmetrics.ComputeReturnStats(dailyReturns, a.dailyPeriodsYr)
+		m.DailyAnnualizedVolatility = dailyStats.AnnualizedVolatility
+		hasDaily = true
+	}
 	if a.bankruptFrozen || m.FinalEquity <= 0 {
 		return
 	}
 	m.SharpeRatio = rs.SharpeRatio
 	m.SortinoRatio = rs.SortinoRatio
+	if hasDaily {
+		m.DailySharpeRatio = dailyStats.SharpeRatio
+	}
+	if m.DailySharpeRatio != nil && a.grossExposureBars > 0 && a.periodsPerYr > 0 && a.dailyPeriodsYr > 0 && m.Bars > 0 {
+		avgGross := a.grossExposureSum / float64(a.grossExposureBars)
+		elapsedDays := float64(m.Bars) * a.dailyPeriodsYr / a.periodsPerYr
+		if elapsedDays > 0 {
+			linearAnnReturn := dailyStats.MeanReturn * a.dailyPeriodsYr
+			dailyMooxTurnover := a.turnoverSum / elapsedDays
+			m.Fitness = perfmetrics.BrainFitness(*m.DailySharpeRatio, linearAnnReturn, dailyMooxTurnover, avgGross)
+		}
+	}
 }
 
 // annualize 计算年化收益；不给出时返回说明原因的局限性条目。
@@ -245,7 +332,7 @@ func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn stri
 	fill, cost := "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同", "手续费只按实际成交额计；不含滑点与盘口冲击"
 	if slippageBps > 0 {
 		fill = "研究回放：按当期 close 加减滑点成交的理想化假设，与实盘在 bar_end 之后成交不同"
-		cost = "成交价按当期 close 加减 " + strconv.FormatFloat(slippageBps, 'f', -1, 64) + " bps 滑点（买入上浮、卖出下浮），手续费按收盘价的成交额计；费用不含滑点成本，滑点只体现在权益里；不含盘口冲击"
+		cost = "成交价按当期 close 加减 " + strconv.FormatFloat(slippageBps, 'f', -1, 64) + " bps 滑点（买入上浮、卖出下浮），手续费按收盘价的成交额计；手续费不含滑点成本，滑点从权益扣除并单列 total_slippage；不含盘口冲击"
 	}
 	rebalance := exactRebalanceLimitation
 	if rebalanceThreshold > 0 {
@@ -273,6 +360,6 @@ func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn stri
 	case usesSwap:
 		notes = append(notes, "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率")
 	}
-	notes = append(notes, riskMetricsLimitation)
+	notes = append(notes, riskMetricsLimitation, qualityMetricsLimitation)
 	return notes
 }

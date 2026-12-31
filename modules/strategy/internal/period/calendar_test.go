@@ -68,3 +68,23 @@ func TestAdvanceBarEndSkipsWeekendForTwoBarValidity(t *testing.T) {
 		t.Fatalf("两根 bar 的有效期 = %s，期望 %s", got, want)
 	}
 }
+
+func TestMarketLocation(t *testing.T) {
+	cases := []struct {
+		calendar string
+		want     string
+	}{
+		{"cn_stock", "Asia/Shanghai"},
+		{"hk_stock", "Asia/Hong_Kong"},
+		{"us_stock", "America/New_York"},
+		{"crypto_24x7", "UTC"},
+		{"", "UTC"},
+		{"unknown_calendar", "UTC"},
+	}
+	for _, tc := range cases {
+		got := MarketLocation(tc.calendar)
+		if got == nil || got.String() != tc.want {
+			t.Fatalf("MarketLocation(%q) = %v，期望 %s", tc.calendar, got, tc.want)
+		}
+	}
+}

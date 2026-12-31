@@ -458,7 +458,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 
 // newAccumulator 构造回放的指标累计器；排队期间换代截短了终点时先记下说明。
 func (r *Runner) newAccumulator(resolved input.Resolved, duration time.Duration, job store.Replay, end time.Time, bars []period.PeriodBoundaries) *accumulator {
-	acc := newAccumulator(r.initialEquity(), periodsPerYear(resolved.Calendar, resolved.Bar, duration), minAnnualizedBars(resolved.Calendar, resolved.Bar, duration))
+	acc := newAccumulatorForBar(r.initialEquity(), resolved.Calendar, resolved.Bar, duration)
 	if end.Before(job.EndTime) {
 		acc.setNote(noteTruncated, fmt.Sprintf("排队期间 View 重建了索引，回放区间的终点按新索引截短：区间内最后一根 K 线结束于 %s", period.BarEndLabel(resolved.Calendar, resolved.Bar, bars[len(bars)-1].BarEnd)))
 	}
@@ -642,7 +642,7 @@ func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prev
 			price = prevPos.lastPrice
 		case store.EventOpenLong, store.EventOpenShort, store.EventReverseLongToShort, store.EventReverseShortToLong:
 			price = currPos.LastPrice
-			value = round4(currPos.Value)
+			value = round8(currPos.Value)
 		case store.EventCloseLong, store.EventCloseShort:
 			if p := prices[key]; p > 0 {
 				price = p
@@ -1083,8 +1083,8 @@ func buildReplayBar(replayID string, barEnd time.Time, decision engine.Decision,
 	}
 	return store.ReplayBar{
 		ReplayID: replayID, BarEndTime: barEnd, Status: decision.Status, TargetsJSON: targetsJSON, PositionsJSON: positions, SummaryJSON: summary, ParamsJSON: paramsJSON,
-		Return: round4(barReturn), Equity: round4(outcome.EquityAfter), Turnover: round4(outcome.Turnover), Fee: round4(outcome.Fee),
-		SpotValue: round4(outcome.SpotValue), SwapValue: round4(outcome.SwapValue), SwapGrossValue: round4(outcome.SwapGrossValue), Holdings: book.Holdings(), Frozen: frozen, SkipReason: decision.SkipReason, Unfilled: len(outcome.Unfilled), Liquidated: len(outcome.Liquidated),
+		Return: round8(barReturn), Equity: round8(outcome.EquityAfter), Turnover: round8(outcome.Turnover), Fee: round8(outcome.Fee),
+		SpotValue: round8(outcome.SpotValue), SwapValue: round8(outcome.SwapValue), SwapGrossValue: round8(outcome.SwapGrossValue), Holdings: book.Holdings(), Frozen: frozen, SkipReason: decision.SkipReason, Unfilled: len(outcome.Unfilled), Liquidated: len(outcome.Liquidated),
 	}, nil
 }
 

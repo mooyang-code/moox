@@ -1824,7 +1824,7 @@ describe("strategy replay page URL state and create drawer", () => {
     expect(nav.route.query.replay_id).toBe("r2");
   });
 
-  it("renders 12 performance cards, swap_gross_value, weight bar, and exports UTF-8 BOM CSV", async () => {
+  it("renders 15 performance cards, swap_gross_value, weight bar, and exports UTF-8 BOM CSV", async () => {
     const richMetrics = JSON.stringify({
       bars: 10,
       ok_bars: 9,
@@ -1835,9 +1835,12 @@ describe("strategy replay page URL state and create drawer", () => {
       annualized_return: 1.1,
       max_drawdown: 0.08,
       annualized_volatility: 0.22,
+      daily_annualized_volatility: 0.19,
       sharpe_ratio: 1.95,
+      daily_sharpe_ratio: 1.82,
       sortino_ratio: 2.6,
       calmar_ratio: 13.75,
+      fitness: 1.48,
       max_drawdown_peak_at: "2026-09-01T01:00:00Z",
       max_drawdown_trough_at: "2026-09-01T03:00:00Z",
       max_drawdown_recovered_at: "2026-09-01T06:00:00Z",
@@ -1850,7 +1853,10 @@ describe("strategy replay page URL state and create drawer", () => {
       bar_payoff_ratio: 1.45,
       average_turnover: 0.1,
       average_holdings: 2,
+      total_traded: 15.5,
       total_fee: 0.002,
+      gross_margin_bps: 24.5,
+      net_margin_bps: 16.2,
       unfilled_bars: 0,
       liquidations: 0,
       limitations: []
@@ -1884,8 +1890,12 @@ describe("strategy replay page URL state and create drawer", () => {
       const wrapper = mountPage();
       await flushPromises();
 
-      expect(wrapper.findAll(".metric")).toHaveLength(12);
+      expect(wrapper.findAll(".metric")).toHaveLength(15);
       expect(wrapper.text()).toContain("1.95");
+      expect(wrapper.text()).toContain("1.82");
+      expect(wrapper.text()).toContain("1.48");
+      expect(wrapper.text()).toContain("24.50 / 16.20");
+      expect(wrapper.text()).toContain("总成交 15.50 倍初始权益");
       expect(wrapper.text()).toContain("2.60");
       expect(wrapper.text()).toContain("峰值→谷底 2 期，恢复 3 期");
       expect(wrapper.text()).toContain("永续总名义价值 200.0000");
@@ -1902,6 +1912,78 @@ describe("strategy replay page URL state and create drawer", () => {
       clickSpy.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+
+  it("旧版含滑点回放缺少 total_traded/total_slippage 时显示“-”而非 0.00%，并提示旧版本未计算", async () => {
+    const legacyMetrics = JSON.stringify({
+      bars: 10,
+      ok_bars: 10,
+      skipped_bars: 0,
+      initial_equity: 1,
+      final_equity: 1.05,
+      total_return: 0.05,
+      max_drawdown: 0.02,
+      average_turnover: 0.1,
+      average_holdings: 1,
+      total_fee: 0.001,
+      unfilled_bars: 0,
+      liquidations: 0,
+      limitations: []
+    });
+    const legacyReplay = replay("r_legacy_slip", "succeeded", legacyMetrics, { slippage_bps: 2 });
+    api.listReplays.mockResolvedValue({ items: [legacyReplay], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(legacyReplay);
+    api.listReplayBars.mockResolvedValue({ items: [bar("{}")], page: { total: 1 } });
+
+    const wrapper = mountPage();
+    await flushPromises();
+
+    const cards = wrapper.findAll(".metric");
+    const slipCard = cards.find(card => card.find("span").text() === "总滑点");
+    expect(slipCard).toBeDefined();
+    expect(slipCard!.find("strong").text()).toBe("-");
+    expect(slipCard!.find("strong").attributes("title")).toBe("旧版回放未记录累计滑点");
+    expect(slipCard!.text()).not.toContain("0.00%");
+
+    const dailySharpeCard = cards.find(card => card.find("span").text() === "日频夏普");
+    expect(dailySharpeCard!.find("strong").text()).toBe("-");
+    expect(dailySharpeCard!.find("strong").attributes("title")).toBe("旧版本回放未计算");
+    wrapper.unmount();
+  });
+
+  it("新版微额成交与零/负 Margin 正确渲染倍率与正负值，不抹零", async () => {
+    const microMetrics = JSON.stringify({
+      bars: 10,
+      ok_bars: 10,
+      skipped_bars: 0,
+      initial_equity: 100,
+      final_equity: 99.99,
+      total_return: -0.0001,
+      max_drawdown: 0.0001,
+      average_turnover: 0.00001,
+      average_holdings: 1,
+      total_traded: 0.005, // 占初始权益 0.00005 (< 0.0001)
+      total_fee: 0.00001,
+      total_slippage: 0.00001,
+      gross_margin_bps: 0,
+      net_margin_bps: -4.25,
+      fitness: -0.35,
+      unfilled_bars: 0,
+      liquidations: 0,
+      limitations: []
+    });
+    const microReplay = replay("r_micro", "succeeded", microMetrics, { slippage_bps: 2 });
+    api.listReplays.mockResolvedValue({ items: [microReplay], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(microReplay);
+    api.listReplayBars.mockResolvedValue({ items: [bar("{}")], page: { total: 1 } });
+
+    const wrapper = mountPage();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("0.00 / -4.25");
+    expect(wrapper.text()).toContain("-0.35");
+    expect(wrapper.text()).toContain("总成交 <0.0001 倍初始权益");
+    wrapper.unmount();
   });
 
   it("点击持仓与目标标的可加载源 K 线并叠加单标的信号打点", async () => {

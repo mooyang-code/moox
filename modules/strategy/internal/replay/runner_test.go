@@ -844,7 +844,8 @@ func TestReplayTargetsMatchLiveAssembly(t *testing.T) {
 	}
 }
 
-// 输出精度规范：回放写入的金额与占比最多 4 位小数，持仓数量最多 8 位；内部账本仍用全精度（见 TestReplayRunsEndToEnd）。
+// 输出精度规范：回放写入的逐期金额/占比与持仓数量最多 8 位小数（单位初始权益下的小额手续费/滑点不被抹成 0），
+// 汇总比率类指标与 Margin（bps）最多 4 位小数；内部账本仍用全精度（见 TestReplayRunsEndToEnd）。
 func TestReplayOutputsFollowPrecisionRules(t *testing.T) {
 	repo := openStore(t)
 	job := startReplay(t, repo, "p1", replayDSL, 10)
@@ -864,14 +865,23 @@ func TestReplayOutputsFollowPrecisionRules(t *testing.T) {
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
-	for label, value := range map[string]float64{"initial": metrics.InitialEquity, "final": metrics.FinalEquity, "total_return": metrics.TotalReturn, "drawdown": metrics.MaxDrawdown, "turnover": metrics.AverageTurnover, "holdings": metrics.AverageHoldings, "fee": metrics.TotalFee} {
-		places("指标 "+label, value, 4)
+	for label, value := range map[string]float64{"initial": metrics.InitialEquity, "final": metrics.FinalEquity, "total_return": metrics.TotalReturn, "turnover": metrics.AverageTurnover, "traded": metrics.TotalTraded, "fee": metrics.TotalFee} {
+		places("指标(8位) "+label, value, 8)
+	}
+	for label, value := range map[string]float64{"drawdown": metrics.MaxDrawdown, "holdings": metrics.AverageHoldings} {
+		places("指标(4位) "+label, value, 4)
+	}
+	if metrics.GrossMarginBps != nil {
+		places("指标(4位) gross_margin_bps", *metrics.GrossMarginBps, 4)
+	}
+	if metrics.NetMarginBps != nil {
+		places("指标(4位) net_margin_bps", *metrics.NetMarginBps, 4)
 	}
 	for _, bar := range barsOf(t, repo, "p1") {
-		places("equity", bar.Equity, 4)
-		places("return", bar.Return, 4)
-		places("turnover", bar.Turnover, 4)
-		places("fee", bar.Fee, 4)
+		places("equity", bar.Equity, 8)
+		places("return", bar.Return, 8)
+		places("turnover", bar.Turnover, 8)
+		places("fee", bar.Fee, 8)
 		var snapshot struct {
 			Cash      float64 `json:"cash"`
 			Positions map[string]struct {
@@ -882,11 +892,54 @@ func TestReplayOutputsFollowPrecisionRules(t *testing.T) {
 		if err := json.Unmarshal(bar.PositionsJSON, &snapshot); err != nil {
 			t.Fatal(err)
 		}
-		places("cash", snapshot.Cash, 4)
+		places("cash", snapshot.Cash, 8)
 		for id, position := range snapshot.Positions {
 			places(id+" quantity", position.Quantity, 8)
-			places(id+" value", position.Value, 4)
+			places(id+" value", position.Value, 8)
 		}
+	}
+
+	// 初始权益为 1、5 bps 手续费 + 2 bps 滑点的小额调仓，落库手续费与滑点不得因 4 位取整被抹成 0。
+	smallRepo := openStore(t)
+	smallDSL := `name: tiny_fee
+rules:
+  - id: r
+    type: rank
+    score: "mom"
+    select: {top: 1}
+    weight: {total: 0.02}
+portfolio:
+  max_missing: 1
+`
+	smallJob := startMarketReplay(t, smallRepo, &fakeClient{marketType: "spot"}, "p_small", smallDSL, 4, map[string]store.ReplayTask{"spot": spotTask}, 5, 0)
+	smallJob.SlippageBps = 2
+	(&Runner{Store: smallRepo, Client: &fakeClient{marketType: "spot"}, ChunkBars: 4, InitialEquity: 1}).Execute(context.Background(), smallJob)
+	smallDone, err := smallRepo.GetReplay(context.Background(), "p_small")
+	if err != nil || smallDone.Status != store.ReplaySucceeded {
+		t.Fatalf("小额回放应完成：%+v err=%v", smallDone, err)
+	}
+	smallBars := barsOf(t, smallRepo, "p_small")
+	if len(smallBars) == 0 || smallBars[0].Fee <= 0 {
+		t.Fatalf("首根 2%% 成交 × 5bps 手续费（约 0.00001）落库后不得归零：%+v", smallBars)
+	}
+	var firstSummary struct {
+		Ledger struct {
+			Fee      float64 `json:"fee"`
+			Slippage float64 `json:"slippage"`
+		} `json:"ledger"`
+	}
+	if err := json.Unmarshal(smallBars[0].SummaryJSON, &firstSummary); err != nil {
+		t.Fatal(err)
+	}
+	if firstSummary.Ledger.Fee <= 0 || firstSummary.Ledger.Slippage <= 0 {
+		t.Fatalf("首根 summary_json 的微额费用与滑点（2%% × 2bps = 0.000004）落库后不得归零：%+v", firstSummary.Ledger)
+	}
+	var smallMetrics Metrics
+	if err := json.Unmarshal(smallDone.MetricsJSON, &smallMetrics); err != nil {
+		t.Fatal(err)
+	}
+	if smallMetrics.TotalFee <= 0 || smallMetrics.TotalSlippage <= 0 || smallMetrics.GrossMarginBps == nil || smallMetrics.NetMarginBps == nil {
+		t.Fatalf("小额回放应保留总手续费、总滑点与 Margin：%+v", smallMetrics)
 	}
 }
 
