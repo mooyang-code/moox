@@ -25,13 +25,16 @@ type Section struct {
 // 内核不保存跨调用的状态，可以被多个 goroutine 同时调用。
 type Cross func(in Section, out []float64) string
 
-// CrossKernel 按节点的编译期常量（例如 cs_quantile 的 q）与参考标的（cs_ref）准备截面内核；不是截面算子时返回 nil。
+// CrossKernel 按节点的编译期常量（例如 cs_quantile 的 q、cs_winsorize/gs_winsorize 的 k）与参考标的（cs_ref）准备截面内核；不是截面算子时返回 nil。
 func CrossKernel(op string, floats []float64, subject string) Cross {
+	if op == "cs_winsorize" {
+		return rowwise(crossWinsorize(floats[0]))
+	}
 	if kernel, ok := cross[op]; ok {
 		return kernel
 	}
-	if kernel, ok := grouped[op]; ok {
-		return kernel
+	if prepare, ok := grouped[op]; ok {
+		return prepare(floats)
 	}
 	if aggregate := AggregateKernel(op, floats, subject); aggregate != nil {
 		return broadcast(aggregate)
@@ -159,5 +162,98 @@ func crossScale(values, out []float64) {
 	}
 	for _, i := range indexes {
 		out[i] = factorexpr.Finite(values[i] / total)
+	}
+}
+
+// cs_winsorize / gs_winsorize：按 μ ± k·σ（样本标准差 ddof=1）截断极值；
+// 有效样本少于 2、截面/组内为常数或 σ == 0 时原样返回有效 x；输入为 NaN 的行不参与且输出 NaN。
+func crossWinsorize(k float64) func(values, out []float64) {
+	return func(values, out []float64) {
+		fillNaN(out)
+		indexes := valid(values)
+		if len(indexes) == 0 {
+			return
+		}
+		if len(indexes) < 2 {
+			for _, i := range indexes {
+				out[i] = factorexpr.Finite(values[i])
+			}
+			return
+		}
+		validVals := make([]float64, len(indexes))
+		for idx, i := range indexes {
+			validVals[idx] = values[i]
+		}
+		if allEqual(validVals) {
+			for _, i := range indexes {
+				out[i] = factorexpr.Finite(values[i])
+			}
+			return
+		}
+		mOff, anchor, shifted, maxAbsD, ok := centeredDiffs(validVals)
+		if !ok || maxAbsD == 0 {
+			for _, i := range indexes {
+				out[i] = factorexpr.Finite(values[i])
+			}
+			return
+		}
+		diffAt := func(idx int) float64 {
+			if shifted {
+				return (validVals[idx] - anchor) - mOff
+			}
+			return validVals[idx] - mOff
+		}
+		var half float64
+		if maxAbsD >= 1e150 || maxAbsD <= 1e-150 {
+			ss := exactSumOf(len(validVals), func(idx int) float64 {
+				d := diffAt(idx) / maxAbsD
+				return d * d
+			})
+			normSD := math.Sqrt(ss / float64(len(validVals)-1))
+			if normSD == 0 || math.IsNaN(normSD) || math.IsInf(normSD, 0) {
+				for _, i := range indexes {
+					out[i] = factorexpr.Finite(values[i])
+				}
+				return
+			}
+			// 先乘 k 再还原 maxAbsD，避免在接近 MaxFloat64 且 k < 1 时 sd 先溢出而 k*sd 本身有限。
+			half = scaleRatioMul(k*normSD, maxAbsD, 1)
+		} else {
+			ss := exactSumOf(len(validVals), func(idx int) float64 {
+				d := diffAt(idx)
+				return d * d
+			})
+			sd := math.Sqrt(ss / float64(len(validVals)-1))
+			if sd == 0 || math.IsNaN(sd) || math.IsInf(sd, 0) {
+				for _, i := range indexes {
+					out[i] = factorexpr.Finite(values[i])
+				}
+				return
+			}
+			half = k * sd
+		}
+		if math.IsNaN(half) || math.IsInf(half, 0) {
+			for _, i := range indexes {
+				out[i] = factorexpr.Finite(values[i])
+			}
+			return
+		}
+		var lo, hi float64
+		if shifted {
+			lo = anchor + (mOff - half)
+			hi = anchor + (mOff + half)
+		} else {
+			lo = mOff - half
+			hi = mOff + half
+		}
+		for _, i := range indexes {
+			v := values[i]
+			if v < lo {
+				v = lo
+			} else if v > hi {
+				v = hi
+			}
+			out[i] = factorexpr.Finite(v)
+		}
 	}
 }

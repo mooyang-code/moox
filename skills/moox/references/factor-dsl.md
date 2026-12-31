@@ -106,7 +106,7 @@ rules:
 
 ### 函数清单
 
-以 `factor-expr.sh functions` 的输出为准；下表由 `"$SKILL_ROOT/scripts/factor-expr.sh" functions --markdown` 生成（2026-11-11），
+以 `factor-expr.sh functions` 的输出为准；下表由 `"$SKILL_ROOT/scripts/factor-expr.sh" functions --markdown` 生成（2026-12-31），
 函数有增减时重新生成整张表，不要手改。
 
 | 类别 | 函数 | 参数 | 回看 | 说明 |
@@ -164,6 +164,8 @@ rules:
 | 时序 | `ts_quantile_relaxed` | x（序列）、n（常量 1～100000）、q（常量 0～1）、m（常量 1～100000） | L(x)+n−1 | 窗口内 q 分位数，线性插值；序列开头的宽松窗口规则同 ts_mean_relaxed |
 | 时序 | `ts_rank` | x（序列）、n（常量 1～100000） | L(x)+n−1 | 当期值在窗口内的百分位，并列取平均名次（pandas rank(pct=True)） |
 | 时序 | `ts_rank_relaxed` | x（序列）、n（常量 1～100000）、m（常量 1～100000） | L(x)+n−1 | 当期值在窗口内的百分位，分母是窗口内的有效个数（pandas rolling(n, min_periods=m).rank(pct=True)）；序列开头的宽松窗口规则同 ts_mean_relaxed |
+| 时序 | `ts_reg_beta` | y（序列）、x（序列）、n（常量 2～100000） | 各参数回看的最大值+n−1 | 窗口内 y 对 x 带截距最小二乘回归的斜率 Cov(y,x)/Var(x)；Var(x) 为 0 或窗口含 NaN 时为 NaN |
+| 时序 | `ts_reg_resid` | y（序列）、x（序列）、n（常量 2～100000） | 各参数回看的最大值+n−1 | 窗口内 y 对 x 带截距最小二乘回归在当期的残差 y_t − (α + β·x_t)；Var(x) 为 0 或窗口含 NaN 时为 NaN |
 | 时序 | `ts_resi` | y（序列）、n（常量 2～100000） | L(x)+n−1 | 对时间序号 1..n 做最小二乘后当期的残差 |
 | 时序 | `ts_rsquare` | y（序列）、n（常量 2～100000） | L(x)+n−1 | 对时间序号 1..n 做最小二乘的 R² |
 | 时序 | `ts_skew` | x（序列）、n（常量 3～100000） | L(x)+n−1 | 窗口内无偏偏度 |
@@ -192,6 +194,7 @@ rules:
 | 截面 | `cs_scale` | x（序列） | L(x) | 截面缩放 x / sum(\|x\|)；分母为 0 时为 NaN |
 | 截面（聚合广播） | `cs_std` | x（序列） | L(x) | 截面样本标准差（ddof=1），广播到截面每一行；有效样本少于 2 时为 NaN |
 | 截面（聚合广播） | `cs_sum` | x（序列） | L(x) | 截面求和，广播到截面每一行；没有有效样本时为 NaN |
+| 截面 | `cs_winsorize` | x（序列）、k（常量 0～100） | L(x) | 截面按 μ ± k·σ（样本标准差 ddof=1）截断极值；有效样本少于 2 或 σ = 0 时原样返回 x，NaN 保持 NaN；k 为大于 0 且不超过 100 的字面量（典型 3 或 4） |
 | 截面 | `cs_zscore` | x（序列） | L(x) | 截面标准化 (x − mean) / std（ddof=1）；样本少于 2 或标准差为 0 时为 NaN |
 | 截面（聚合广播） | `gs_count` | c（布尔序列）、g（分组键序列） | 各参数回看的最大值 | 组内条件为真的个数，c 为 NaN 的行不计；广播到组内每一行；组内 c 全为 NaN 时为 NaN |
 | 截面 | `gs_cumshare` | x（序列）、g（分组键序列） | 各参数回看的最大值 | 组内按 x 降序排列（并列按标的 ID），累计到本行（含本行）的 x 之和占组内总和的比例；x 应为非负量，组内有负数或总和为 0 时整组为 NaN |
@@ -201,6 +204,7 @@ rules:
 | 截面 | `gs_rank` | x（序列）、g（分组键序列） | 各参数回看的最大值 | 组内百分位（与 cs_rank 同口径） |
 | 截面 | `gs_resid` | y（序列）、g（分组键序列）、x（序列，变参，0～8 个） | 各参数回看的最大值 | 同 cs_resid，但截距换成分组哑变量（每组一个截距，g 为 NaN 的行输出 NaN）：先在组内对 y 与各 x 去均值，再做不带截距的回归；不给 x 时等于 gs_demean(y, g)。有效行数不超过 k+组数或奇异时整个截面为 NaN，计入失败指标（cs_resid_singular） |
 | 截面（聚合广播） | `gs_sum` | x（序列）、g（分组键序列） | 各参数回看的最大值 | 组内求和，广播到组内每一行；组内没有有效样本时为 NaN |
+| 截面 | `gs_winsorize` | x（序列）、k（常量 0～100）、g（分组键序列） | 各参数回看的最大值 | 组内按组均值与组标准差（ddof=1）以 μ ± k·σ 截断极值；组内有效样本少于 2 或 σ = 0 时原样返回 x，x 或 g 为 NaN 输出 NaN；k 为大于 0 且不超过 100 的字面量（典型 3 或 4） |
 | 截面（聚合广播） | `gs_wmean` | x（序列）、w（序列）、g（分组键序列） | 各参数回看的最大值 | 组内加权均值 Σw·x / Σw，w ≤ 0 或为 NaN、x 为 NaN 的行不参与；广播到组内每一行；没有可用的行时为 NaN |
 | 截面 | `gs_zscore` | x（序列）、g（分组键序列） | 各参数回看的最大值 | 组内标准化（ddof=1）；组内样本少于 2 或标准差为 0 时为 NaN |
 | 截面（聚合广播） | `gx_rank` | v（序列）、g（分组键序列） | 各参数回看的最大值 | 组间百分位：每组取 v 的组内均值作为该组的值（v 通常是 gs_* 的结果，组内为常数；组内全为 NaN 的组不参与），在组之间按 cs_rank 的口径排名，再广播回组内每一行 |
@@ -212,7 +216,7 @@ rules:
 
 | 类别 | 函数 | 输入为 NaN 的行 | 输出 |
 | --- | --- | --- | --- |
-| 逐行变换 | `cs_rank`、`cs_zscore`、`cs_demean`、`cs_scale`、`gs_rank`、`gs_demean`、`gs_zscore`、`gs_cumshare`、`cs_resid`、`gs_resid` | 不参与统计 | 该行为 NaN |
+| 逐行变换 | `cs_rank`、`cs_zscore`、`cs_demean`、`cs_scale`、`cs_winsorize`、`gs_rank`、`gs_demean`、`gs_zscore`、`gs_winsorize`、`gs_cumshare`、`cs_resid`、`gs_resid` | 不参与统计 | 该行为 NaN |
 | 聚合广播 | `cs_mean`、`cs_sum`、`cs_count`、`cs_std`、`cs_median`、`cs_quantile`、`cs_min`、`cs_max`、`cs_corr`、`cs_ref`、`gs_mean`、`gs_sum`、`gs_count`、`gs_median`、`gs_wmean`、`gx_rank`、`gx_zscore` | 不参与统计 | 统计量写给同一截面（分组函数是同一组）的每一行，包括输入为 NaN 的行；没有有效样本时整个截面为 NaN（`cs_sum`、`cs_count` 也是 NaN，不是 0） |
 
 - **条件截面**不需要新参数：`cs_rank(where(c, x, nan))` 只在 c 为真的标的里排名，其余为 NaN；`cs_mean(where(c, ret, nan))` 是满足条件的标的的均值。
@@ -229,7 +233,7 @@ rules:
   再写 `ts_mean(ic, w) / ts_std(ic, w)`（只用已实现收益，不需要未来数据）。
 - **分组截面**（`gs_*`、`gx_*`）：最后一个参数 g 是分组键，必须是依赖输入列的数值序列（既可以是源数据集里的行业代码列如 `sw_l1`，也可以是动态分桶表达式如 `min(floor(cs_rank(x) * 5), 4)`），不能是常量或参数。
   每个截面内按 g 的取值分组，g 为 NaN 的行不属于任何组，**所有分组函数在这些行上都输出 NaN**（没有源行的序列 g 也是 NaN，这一点与 `cs_mean` 等不同）。
-  - `gs_rank`、`gs_demean`、`gs_zscore`、`gs_mean`、`gs_sum`、`gs_count`（只收布尔）、`gs_median`：组内按对应 `cs_` 函数的口径计算。
+  - `gs_rank`、`gs_demean`、`gs_zscore`、`gs_winsorize` 与 `gs_mean`、`gs_sum`、`gs_count`（只收布尔）、`gs_median`：组内按对应 `cs_` 函数的口径计算；`gs_winsorize(x, k, g)` 的 `k` 只收大于 0 且不超过 100 的字面量，组内有效样本少于 2 或 σ = 0 时原样保留有效 `x`。
   - `gs_wmean(x, w, g)`：组内 Σw·x / Σw，w ≤ 0 或为 NaN 的行不参与。
   - `gs_cumshare(x, g)`：组内按 x 降序排列（并列按标的 ID），累计到本行（含本行）的 x 之和占组内总和的比例；x 应为非负量，组内有负数或总和为 0 时整组为 NaN。
   - `gx_rank(v, g)`、`gx_zscore(v, g)`：组间比较。每组取 v 的有效均值作为该组的值（v 通常是 `gs_*` 的结果，组内为常数），
@@ -281,7 +285,7 @@ let:
 ### 宽松窗口算子（`*_relaxed`）
 
 引擎的时序算子默认是**严格窗口**：窗口里没凑满、或有 NaN，结果就是 NaN。宽松窗口算子是底层能力，让序列开头、窗口还没攒满时也能出值：
-`ema_relaxed(x, n, k)`，以及下列滚动算子的 `_relaxed` 版本（`ts_slope`、`ts_rsquare`、`ts_resi`、`ts_decay_linear` 没有宽松版）：`ts_sum`、`ts_mean`、`ts_min`、`ts_max`、`ts_std`、`ts_var`、`ts_zscore`、`ts_rank`、
+`ema_relaxed(x, n, k)`，以及下列滚动算子的 `_relaxed` 版本（`ts_slope`、`ts_rsquare`、`ts_resi`、`ts_reg_beta`、`ts_reg_resid`、`ts_decay_linear` 没有宽松版）：`ts_sum`、`ts_mean`、`ts_min`、`ts_max`、`ts_std`、`ts_var`、`ts_zscore`、`ts_rank`、
 `ts_median`、`ts_skew`、`ts_kurt`、`ts_argmax`、`ts_argmin`、`ts_product`、`ts_count` 的 `(x, n, m)`，`ts_quantile_relaxed(x, n, q, m)`，
 `ts_corr_relaxed(x, y, n, m)`、`ts_cov_relaxed(x, y, n, m)`。
 
@@ -696,8 +700,8 @@ members:
 | `ts_mean` / `ts_sum` / `ts_std_dev` / `ts_rank` / `ts_corr` / `ts_covariance` / `ts_decay_linear` | `ts_mean` / `ts_sum` / `ts_std` / `ts_rank` / `ts_corr` / `ts_cov` / `ts_decay_linear` | 均为严格窗口（窗内任一 NaN 即返回 NaN），样本标准差与协方差使用 `ddof=1` |
 | `signed_power(x, e)` / `clamp(x, lo, hi)` / `if_else(c, a, b)` | `signed_power(x, e)` / `clip(x, lo, hi)` / `where(c, a, b)` | MooX 比较遇 NaN 返回 NaN，`where(nan, a, b)` 返回 NaN（不是取 `b`） |
 | `vector_neut(y, x)` / `regression_neut(y, x)` | `cs_resid(y, x1[, x2 ... x8])` / `gs_resid(y, g[, x1 ... x8])` | 带截距（或每组一截距）联合 OLS 残差，口径对齐 `regression_neut`；BRAIN `vector_neut` 为无截距投影，两者在非去均值输入上存在截距差异 |
-| `winsorize(x, std=k)` / `group_winsorize(x, std=k, g)` | 见 11.2 等价配方（尚未内置独立一等算子） | 保留单样本/零方差时返回原值 `x`、NaN 保持 NaN 的语义 |
-| `ts_regression(y, x, n, rettype=2/0)` | 见 11.2 等价配方（尚未内置独立一等算子） | 基准序列用 `cs_ref(close, "BTC-USDT")` 等提取；自变量窗口逐位相同（`ts_var == 0`）时返回 NaN |
+| `winsorize(x, std=k)` / `group_winsorize(x, std=k, g)` | `cs_winsorize(x, k)` / `gs_winsorize(x, k, g)` | 内置一等算子，`k` 为 `(0, 100]` 字面量；有效样本 `< 2` 或 `σ = 0` 原样返回 `x`，`x` 或 `g` 为 NaN 输出 NaN |
+| `ts_regression(y, x, n, rettype=2/0)` | `ts_reg_beta(y, x, n)` / `ts_reg_resid(y, x, n)` | 内置一等算子（`n ≥ 2`），带截距双遍中心化 OLS；基准序列用 `cs_ref(close, "BTC-USDT")` 提取；自变量窗口逐位相同（`Var(x) == 0`）或含 NaN 返回 NaN |
 | `bucket(rank(x), range="0,1,0.2")` | `min(floor(cs_rank(x) * 5), 4)` 或 `clip(ceil(cs_rank(x) * 5 - 1e-9) - 1, 0, 4)` | 见 11.2 边界与小截面均分说明；一个截面最多 1000 个组 |
 | `days_from_last_change(x)` | `ts_bars_since(x != delay(x, 1), n)` | 见 11.2 窗口有界与中间缺值说明；可配 `ts_value_when` 取变更当日价格 |
 | `trade_when(entry, alpha, exit)` | `ts_last_valid` 状态位 + `ts_value_when` 组合 | 见 11.2，切忌在 `ts_last_valid` 内把退出写成 `nan` |
@@ -707,26 +711,16 @@ members:
 #### 1. 截面 / 组内去极值（`cs_winsorize` / `gs_winsorize`）
 
 ```yaml
-# 截面 3σ 去极值（cs_winsorize 等价配方）
-let:
-  mu: cs_mean(x)
-  sd: fill_nan(cs_std(x), 0)
-  win: where(is_nan(x), nan, where(sd > 0, clip(x, mu - 3 * sd, mu + 3 * sd), x))
-output: cs_zscore(win)
+# 截面 3σ 去极值 + 标准化（优先直接使用一等算子 cs_winsorize）
+output: cs_zscore(cs_winsorize(x, 3))
 ```
 
 ```yaml
-# 组内 3σ 去极值（gs_winsorize 等价配方，当前内置算子尚未提供 gs_std）
-let:
-  mu: gs_mean(x, sw_l1)
-  cnt: gs_count(not is_nan(x), sw_l1)
-  d: x - mu
-  sd: where(cnt >= 2, sqrt(gs_sum(d * d, sw_l1) / (cnt - 1)), 0)
-  win: where(is_nan(x) or is_nan(sw_l1), nan, where(sd > 0, clip(x, mu - 3 * sd, mu + 3 * sd), x))
-output: gs_zscore(win, sw_l1)
+# 组内 3σ 去极值 + 标准化（支持静态行业列 sw_l1 或动态分桶表达式）
+output: gs_zscore(gs_winsorize(x, 3, sw_l1), sw_l1)
 ```
 
-- **注意项**：不能把 `sd` 保持为 `nan` 再直接写 `where(sd > 0, ...)`——因为 MooX 中 `nan > 0` 为 `nan`，会导致单样本截面/单样本组（`cnt < 2`，`cs_std` 为 `nan`）被错误写成 `nan` 而非保留原值 `x`（组内全常数时 `sd == 0`，不受此影响，同样保留原值 `x`）。外层 `where(is_nan(x) ..., nan, ...)` 显式标注空值与无组行（`sw_l1` 为 `nan`）返回 `nan` 以便阅读；组内计数必须写 `gs_count(not is_nan(x), sw_l1)` 而非 `gs_count(close > 0, sw_l1)`，以免把 `x` 为 `nan` 的行算进分母 `cnt - 1`。若截面超过 1000 组（`gs_too_many_groups`），`cnt` 与 `sd` 均为 `nan`，整截面自动返回 `nan`。另注意由样本标准差上界性质，组内有效样本数 `≤ 10` 时最大 z 分数严格小于 3（`(n-1)/sqrt(n) < 3`），3σ 截断不会触发，需从 11 个样本起才可能截断离群值。
+- **注意项**：`cs_winsorize(x, k)` 与 `gs_winsorize(x, k, g)` 的 `k` 只收 `(0, 100]` 的字面量（不可传参数），有效样本少于 2 或 `σ == 0` 时原样保留有效 `x`，`x` 或 `g` 为 `nan` 输出 `nan`，截面超过 1000 组（`gs_too_many_groups`）整截面返回 `nan`。由样本标准差上界性质，组内有效样本数 `≤ 10` 时最大 z 分数严格小于 3（`(n-1)/sqrt(n) < 3`），3σ 截断不会触发，需从 11 个样本起才可能截断离群值。
 
 #### 2. 双序列滚动回归 Beta 与特质残差（`ts_reg_beta` / `ts_reg_resid`）
 
@@ -734,14 +728,12 @@ output: gs_zscore(win, sw_l1)
 let:
   ret: pct_change(close, 1)
   mkt: pct_change(cs_ref(close, "BTC-USDT"), 1)
-  beta: ts_cov(ret, mkt, 20) / ts_var(mkt, 20)
-  alpha: ts_mean(ret, 20) - beta * ts_mean(mkt, 20)
 outputs:
-  beta: beta
-  resid: ret - (alpha + beta * mkt)
+  beta: ts_reg_beta(ret, mkt, 20)
+  resid: ts_reg_resid(ret, mkt, 20)
 ```
 
-- **注意项**：`ts_cov` 与 `ts_var` 同为 `ddof=1`（分母 `n - 1` 精确相消），且内部均先去均值再求和，数值稳定；当窗口内自变量 `mkt` **逐位相同**（如价格不变导致收益全为 0，`ts_var == 0`）或任一序列含 NaN 时自动返回 NaN。若输入存在浮点舍入导致的近似常数（例如复利固定涨 1% 产生的 `1e-16` 级尾差），`ts_var` 非严格为 0 仍会除出极大斜率，可按需加方差下限保护（例如 `where(ts_var(mkt, 20) > 1e-12, beta, nan)`）。使用 `cs_ref` 时因子升级为截面因子，`cross_section_points` 会按滚动窗口长度累加（上例为 21），建议设 `allow_partial_universe: true`。
+- **注意项**：`ts_reg_beta(y, x, n)` 与 `ts_reg_resid(y, x, n)` 均采用中心化双遍精确求和（残差按 `(y_t - mean(y)) - beta * (x_t - mean(x))` 计算，避免大均值小方差与大截距相消），窗口 `n ≥ 2` 支持整数参数；当窗口内自变量 `mkt` **逐位相同**（如价格不变导致收益全为 0，`Var(x) == 0`）或任一序列含 NaN 时自动返回 NaN，而当因变量 `y` 为常数且 `x` 非退化时斜率与残差精确为 `0`。若输入存在浮点舍入导致的近似常数（例如复利固定涨 1% 产生的 `1e-16` 级尾差），`Var(x)` 非严格为 0 仍会除出极大斜率，可按需加方差下限保护（例如 `where(ts_var(mkt, 20) > 1e-12, ts_reg_beta(ret, mkt, 20), nan)`）。使用 `cs_ref` 时因子升级为截面因子，`cross_section_points` 会按滚动窗口长度累加（上例为 21），建议设 `allow_partial_universe: true`。
 
 #### 3. 动态分桶（`bucket(rank(x))`）
 

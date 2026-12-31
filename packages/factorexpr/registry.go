@@ -154,14 +154,18 @@ func (f *Function) argSpecs(count int) []ArgSpec {
 }
 
 // GroupArg 返回分组键在节点序列参数（ProgramNode.Args）中的位置；没有分组键时为 −1。
-// 截面算子的序列参数都写在编译期常量与标的字面量之前，所以它就是分组键之前的参数个数。
+// 只统计会进入 ProgramNode.Args 的序列/数值/布尔参数，跳过编译期常量与标的字面量（如 gs_winsorize(x, k, g) 中 g 位于下标 1）。
 func (f *Function) GroupArg() int {
 	if f == nil {
 		return -1
 	}
-	for i, arg := range f.Args {
-		if arg.Kind == ArgGroup {
-			return i
+	seriesIndex := 0
+	for _, arg := range f.Args {
+		switch arg.Kind {
+		case ArgGroup:
+			return seriesIndex
+		case ArgNumber, ArgSeries, ArgBool, ArgBoolSeries:
+			seriesIndex++
 		}
 	}
 	return -1
@@ -344,6 +348,20 @@ var functionList = []*Function{
 	rolling("ts_slope", []ArgSpec{{Name: "y", Kind: ArgSeries}, window(2)}, "对时间序号 1..n 做最小二乘的斜率", "ts_slope(close, 20)"),
 	rolling("ts_rsquare", []ArgSpec{{Name: "y", Kind: ArgSeries}, window(2)}, "对时间序号 1..n 做最小二乘的 R²", "ts_rsquare(close, 20)"),
 	rolling("ts_resi", []ArgSpec{{Name: "y", Kind: ArgSeries}, window(2)}, "对时间序号 1..n 做最小二乘后当期的残差", "ts_resi(close, 20)"),
+	{Name: "ts_reg_beta", Category: CategoryTimeSeries,
+		Args:     []ArgSpec{{Name: "y", Kind: ArgSeries}, {Name: "x", Kind: ArgSeries}, window(2)},
+		Result:   ResultNumber,
+		Lookback: "各参数回看的最大值+n−1",
+		Doc:      "窗口内 y 对 x 带截距最小二乘回归的斜率 Cov(y,x)/Var(x)；Var(x) 为 0 或窗口含 NaN 时为 NaN",
+		Example:  "ts_reg_beta(pct_change(close), pct_change(volume), 20)",
+		back:     windowBack},
+	{Name: "ts_reg_resid", Category: CategoryTimeSeries,
+		Args:     []ArgSpec{{Name: "y", Kind: ArgSeries}, {Name: "x", Kind: ArgSeries}, window(2)},
+		Result:   ResultNumber,
+		Lookback: "各参数回看的最大值+n−1",
+		Doc:      "窗口内 y 对 x 带截距最小二乘回归在当期的残差 y_t − (α + β·x_t)；Var(x) 为 0 或窗口含 NaN 时为 NaN",
+		Example:  "ts_reg_resid(pct_change(close), pct_change(volume), 20)",
+		back:     windowBack},
 
 	// 时序：窗口内事件记忆（只在最近 n 根里回看，窗口里没有事件时为 NaN）
 	rolling("ts_last_valid", []ArgSpec{argSeries, window(1)},
@@ -418,6 +436,18 @@ var functionList = []*Function{
 	cross("cs_zscore", "截面标准化 (x − mean) / std（ddof=1）；样本少于 2 或标准差为 0 时为 NaN", "cs_zscore(pct_change(close, 20))"),
 	cross("cs_demean", "截面去均值 x − mean", "cs_demean(pct_change(close))"),
 	cross("cs_scale", "截面缩放 x / sum(|x|)；分母为 0 时为 NaN", "cs_scale(cs_demean(x))"),
+	{Name: "cs_winsorize", Category: CategoryCrossSection,
+		Args:     []ArgSpec{argSeries, {Name: "k", Kind: ArgConstant, Min: 0, Max: 100, LiteralOnly: true}},
+		Result:   ResultNumber,
+		Lookback: "L(x)",
+		Doc:      "截面按 μ ± k·σ（样本标准差 ddof=1）截断极值；有效样本少于 2 或 σ = 0 时原样返回 x，NaN 保持 NaN；k 为大于 0 且不超过 100 的字面量（典型 3 或 4）",
+		Example:  "cs_winsorize(pct_change(close, 20), 3)",
+		validate: func(_ []int, floats []float64) string {
+			if floats[0] <= 0 {
+				return "cs_winsorize 的 k 必须大于 0"
+			}
+			return ""
+		}},
 
 	// 截面：聚合广播
 	aggregate("cs_mean", []ArgSpec{argSeries}, "截面均值，广播到截面每一行（含输入为 NaN 的行）；没有有效样本时为 NaN", "cs_mean(pct_change(close))"),
@@ -442,6 +472,18 @@ var functionList = []*Function{
 	cross("gs_rank", "组内百分位（与 cs_rank 同口径）", "gs_rank(pct_change(close, 20), industry)").withGroup(),
 	cross("gs_demean", "组内去均值 x − 组内均值", "gs_demean(pct_change(close), industry)").withGroup(),
 	cross("gs_zscore", "组内标准化（ddof=1）；组内样本少于 2 或标准差为 0 时为 NaN", "gs_zscore(pct_change(close, 20), industry)").withGroup(),
+	{Name: "gs_winsorize", Category: CategoryCrossSection,
+		Args:     []ArgSpec{argSeries, {Name: "k", Kind: ArgConstant, Min: 0, Max: 100, LiteralOnly: true}, argGroup},
+		Result:   ResultNumber,
+		Lookback: "各参数回看的最大值",
+		Doc:      "组内按组均值与组标准差（ddof=1）以 μ ± k·σ 截断极值；组内有效样本少于 2 或 σ = 0 时原样返回 x，x 或 g 为 NaN 输出 NaN；k 为大于 0 且不超过 100 的字面量（典型 3 或 4）",
+		Example:  "gs_winsorize(pct_change(close, 20), 3, industry)",
+		validate: func(_ []int, floats []float64) string {
+			if floats[0] <= 0 {
+				return "gs_winsorize 的 k 必须大于 0"
+			}
+			return ""
+		}},
 	cross("gs_cumshare", "组内按 x 降序排列（并列按标的 ID），累计到本行（含本行）的 x 之和占组内总和的比例；x 应为非负量，组内有负数或总和为 0 时整组为 NaN",
 		"gs_cumshare(amount, industry)").withGroup(),
 	aggregate("gs_mean", []ArgSpec{argSeries, argGroup}, "组内均值，广播到组内每一行（含输入为 NaN 的行）；组内没有有效样本时为 NaN", "x - gs_mean(x, industry)"),

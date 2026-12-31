@@ -32,7 +32,7 @@ func expectRow(t *testing.T, label string, got, want []float64) {
 		t.Fatalf("%s: len %d, want %d", label, len(got), len(want))
 	}
 	for i := range want {
-		if !sameValue(got[i], want[i]) && math.Abs(got[i]-want[i]) > 1e-12 {
+		if !sameValue(got[i], want[i]) && (math.IsNaN(got[i]) || math.IsNaN(want[i]) || math.Abs(got[i]-want[i]) > 1e-12) {
 			t.Errorf("%s[%d] = %v, want %v (all %v)", label, i, got[i], want[i], got)
 		}
 	}

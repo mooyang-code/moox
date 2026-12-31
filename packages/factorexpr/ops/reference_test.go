@@ -215,6 +215,8 @@ func refCases(n int) []refCase {
 		{op: "ts_resi", floor: dataScale, args: 1, tol: 1e-9, ref: window1(func(w []float64) float64 { return refRegression(w).resi })},
 		{op: "ts_corr", floor: unit, args: 2, tol: 1e-10, ref: func(w, v []float64, _ int) float64 { return refCorr(w, v) }},
 		{op: "ts_cov", args: 2, tol: 1e-10, ref: func(w, v []float64, _ int) float64 { return refCov(w, v) }},
+		{op: "ts_reg_beta", floor: unit, args: 2, tol: 1e-10, ref: func(w, v []float64, _ int) float64 { b, _ := refBigOLS(w, v); return b }},
+		{op: "ts_reg_resid", floor: dataScale, args: 2, tol: 1e-10, ref: func(w, v []float64, _ int) float64 { _, r := refBigOLS(w, v); return r }},
 	}
 }
 
@@ -310,7 +312,7 @@ func TestKernelsMatchReference(t *testing.T) {
 		for _, rc := range refCases(0) {
 			minimum := 1
 			switch rc.op {
-			case "ts_var", "ts_std", "ts_zscore", "ts_corr", "ts_cov", "ts_slope", "ts_rsquare", "ts_resi":
+			case "ts_var", "ts_std", "ts_zscore", "ts_corr", "ts_cov", "ts_slope", "ts_rsquare", "ts_resi", "ts_reg_beta", "ts_reg_resid":
 				minimum = 2
 			case "ts_skew":
 				minimum = 3

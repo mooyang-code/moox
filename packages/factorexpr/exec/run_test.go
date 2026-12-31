@@ -16,9 +16,10 @@ var purityExpressions = []string{
 	"ts_sum(x, 7)", "ts_mean(x, 7)", "ts_min(x, 7)", "ts_max(x, 7)", "ts_product(x / 100, 5)",
 	"ts_std(x, 7)", "ts_var(x, 7)", "ts_zscore(x, 7)", "ts_rank(x, 7)", "ts_quantile(x, 9, 0.3)",
 	"ts_median(x, 8)", "ts_skew(x, 9)", "ts_kurt(x, 9)", "ts_argmax(x, 7)", "ts_argmin(x, 7)",
-	"ts_corr(x, y, 9)", "ts_cov(x, y, 9)", "ts_decay_linear(x, 7)", "ts_count(x > y, 7)",
+	"ts_corr(x, y, 9)", "ts_cov(x, y, 9)", "ts_reg_beta(x, y, 9)", "ts_reg_resid(x, y, 9)", "ts_decay_linear(x, 7)", "ts_count(x > y, 7)",
 	"ts_slope(x, 9)", "ts_rsquare(x, 9)", "ts_resi(x, 9)", "ema(x, 20)", "sma(x, 10, 1)",
-	"delay(x, 3)", "delta(x, 2)", "pct_change(x, 2)", "cs_rank(x)", "cs_zscore(x)", "cs_demean(x)", "cs_scale(x)",
+	"delay(x, 3)", "delta(x, 2)", "pct_change(x, 2)", "cs_rank(x)", "cs_zscore(x)", "cs_demean(x)", "cs_scale(x)", "cs_winsorize(x, 3)",
+	"gs_winsorize(x, 3, floor(abs(y) * 2))", "gs_winsorize(x, 2.5, where(y > 1.5, nan, floor(abs(y) * 2)))",
 	"where(ema(x, 20) > 0, 1, 0)", "ts_rank(ts_mean(x, 5) - y, 10)", "cs_rank(ts_mean(x, 5))",
 	"where(y > 0, x / y, 0)", "abs(x) + sqrt(abs(y)) * log(abs(x) + 1)",
 	"floor(x) + ceil(y) + round(x * y)", "where(x > 0, x, nan)",
@@ -284,6 +285,118 @@ func TestCrossSectionGroupsByTag(t *testing.T) {
 	for i, key := range result.Series {
 		if got := result.Value(0, i, 0); !sameBits(got, want[key.Subject]) {
 			t.Errorf("%s: cs_rank = %v, want %v", key.Subject, got, want[key.Subject])
+		}
+	}
+}
+
+// 端到端验证：
+//  1. 同一程序内 cs_winsorize(x, 1) 与 cs_winsorize(x, 3)（以及 gs_winsorize k=1 vs k=3）不因常量去重混淆；
+//  2. ts_reg_beta(y, x, w) / ts_reg_resid(y, x, w) 按不同标的传入不同动态窗口 w 逐点对齐对应字面量窗口；
+//  3. 周期为 5 的轮换序列上 ts_rank(ts_reg_beta(y, x, 5), 10) 恒为 0.55（滑窗顺序无关，保住并列）。
+func TestWinsorizeDedupDynamicRegWindowAndRankTiePreservation(t *testing.T) {
+	// 1. 不同 k 的 cs_winsorize / gs_winsorize 必须产出不同截断值
+	keys := make([]SeriesKey, 12)
+	for i := range keys {
+		keys[i] = SeriesKey{Subject: fmt.Sprintf("S%02d", i), Tag: "t"}
+	}
+	winPanel, err := NewPanel(1, []string{"x", "g"}, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range keys {
+		v := float64(i + 1)
+		if i == 11 {
+			v = 500
+		}
+		winPanel.Set(0, i, 0, v)
+		winPanel.Set(1, i, 0, 1)
+		winPanel.MarkPresent(i, 0)
+	}
+	winProg := compileProgram(t, map[string]string{
+		"cs1": "cs_winsorize(x, 1)",
+		"cs3": "cs_winsorize(x, 3)",
+		"gs1": "gs_winsorize(x, 1, g)",
+		"gs3": "gs_winsorize(x, 3, g)",
+	})
+	winRes := run(t, winProg, winPanel, 0, 0, 2)
+	cs1 := winRes.Value(columnByName(winRes, "cs1"), 11, 0)
+	cs3 := winRes.Value(columnByName(winRes, "cs3"), 11, 0)
+	gs1 := winRes.Value(columnByName(winRes, "gs1"), 11, 0)
+	gs3 := winRes.Value(columnByName(winRes, "gs3"), 11, 0)
+	if !(cs1 < cs3 && cs3 < 500) || !sameBits(cs1, gs1) || !sameBits(cs3, gs3) {
+		t.Fatalf("dedup mismatch: cs1=%g cs3=%g gs1=%g gs3=%g", cs1, cs3, gs1, gs3)
+	}
+
+	// 2. 按标的传入不同动态窗口 w（S0 用 4，S1 用 7）与对应字面量窗口逐位一致
+	dynPanel, err := NewPanel(25, []string{"x", "y"}, []SeriesKey{{"S0", "t"}, {"S1", "t"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for s := 0; s < 2; s++ {
+		for tm := 0; tm < 25; tm++ {
+			xVal := 1e9 + math.Sin(float64(tm*2+s+1))*5 + float64(tm%5)
+			yVal := 2e9 + float64(s+2)*xVal + math.Cos(float64(tm*3+s))
+			dynPanel.Set(0, s, tm, xVal)
+			dynPanel.Set(1, s, tm, yVal)
+			dynPanel.MarkPresent(s, tm)
+		}
+	}
+	fDyn, err := factorexpr.Compile("params: {w: {type: int, min: 2, max: 10, default: 5}}\noutputs:\n  b: ts_reg_beta(y, x, w)\n  r: ts_reg_resid(y, x, w)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fLit4, err := factorexpr.Compile("outputs:\n  b: ts_reg_beta(y, x, 4)\n  r: ts_reg_resid(y, x, 4)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fLit7, err := factorexpr.Compile("outputs:\n  b: ts_reg_beta(y, x, 7)\n  r: ts_reg_resid(y, x, 7)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dynProg, err := factorexpr.NewProgram([]factorexpr.ProgramInput{
+		{Key: "dyn", FactorID: "dyn", Factor: fDyn},
+		{Key: "l4", FactorID: "l4", Factor: fLit4},
+		{Key: "l7", FactorID: "l7", Factor: fLit7},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dynRes, err := Run(context.Background(), dynProg, dynPanel, Options{
+		Start:   10,
+		End:     24,
+		Workers: 2,
+		Params:  map[string][]float64{factorexpr.ParamSlot("dyn", "w"): {4, 7}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Columns: 0=dyn.b, 1=dyn.r, 2=l4.b, 3=l4.r, 4=l7.b, 5=l7.r
+	for tm := 10; tm <= 24; tm++ {
+		if !sameBits(dynRes.Value(0, 0, tm), dynRes.Value(2, 0, tm)) || !sameBits(dynRes.Value(1, 0, tm), dynRes.Value(3, 0, tm)) {
+			t.Fatalf("S0(w=4) tm=%d mismatch: got (%g,%g) want (%g,%g)", tm, dynRes.Value(0, 0, tm), dynRes.Value(1, 0, tm), dynRes.Value(2, 0, tm), dynRes.Value(3, 0, tm))
+		}
+		if !sameBits(dynRes.Value(0, 1, tm), dynRes.Value(4, 1, tm)) || !sameBits(dynRes.Value(1, 1, tm), dynRes.Value(5, 1, tm)) {
+			t.Fatalf("S1(w=7) tm=%d mismatch: got (%g,%g) want (%g,%g)", tm, dynRes.Value(0, 1, tm), dynRes.Value(1, 1, tm), dynRes.Value(4, 1, tm), dynRes.Value(5, 1, tm))
+		}
+	}
+
+	// 3. 周期为 5 的滑窗上 ts_rank(ts_reg_beta(y, x, 5), 10) 必须全期恒为 0.55（验证并列保真）
+	cycPanel, err := NewPanel(30, []string{"x", "y"}, []SeriesKey{{"S0", "t"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	patX := []float64{1e6 + 0.13, 1e6 + 1.47, 1e6 - 0.89, 1e6 + 2.31, 1e6 - 1.62}
+	patY := []float64{2e6 + 0.51, 2e6 + 2.83, 2e6 - 1.19, 2e6 + 4.07, 2e6 - 2.94}
+	for tm := 0; tm < 30; tm++ {
+		cycPanel.Set(0, 0, tm, patX[tm%5])
+		cycPanel.Set(1, 0, tm, patY[tm%5])
+		cycPanel.MarkPresent(0, tm)
+	}
+	cycProg := compileProgram(t, map[string]string{"rk": "ts_rank(ts_reg_beta(y, x, 5), 10)"})
+	cycRes := run(t, cycProg, cycPanel, 13, 29, 2)
+	for tm := 13; tm <= 29; tm++ {
+		if got := cycRes.Value(0, 0, tm); got != 0.55 {
+			t.Fatalf("tm=%d ts_rank(ts_reg_beta) = %.17g, want exact 0.55", tm, got)
 		}
 	}
 }

@@ -289,7 +289,10 @@ func apply(src *exprSource, node ast.Node, fn *Function, args []*Node, argNodes 
 	}
 	if fn.validate != nil {
 		if reason := fn.validate(result.Ints, result.Floats); reason != "" {
-			return nil, src.errAt(node, "%s（按参数默认值）", reason)
+			if result.HasParamSlots() {
+				return nil, src.errAt(node, "%s（按参数默认值）", reason)
+			}
+			return nil, src.errAt(node, "%s", reason)
 		}
 	}
 	if fn.Category == CategoryElementwise {
