@@ -119,7 +119,7 @@ func ResolvePool(ctx context.Context, client upstream.Client, spaceID string, ta
 	need := dsl.PoolWarmBars(pool, memberStrategies(members), period.WarmClock(calendarOf(first), bar)) + poolLookback(members)
 	for _, item := range views {
 		if bars, ok := period.RetentionBars(item.dataset.Retention, calendarOf(first), bar); ok && need > bars {
-			return PoolResolved{}, fmt.Errorf("View %s 的数据集保留 %d 根，策略池预热需要 %d 根（预热 %d 期 + 成员最长回看 %d 根），请调大保留期或缩短轮动、择时的窗口",
+			return PoolResolved{}, fmt.Errorf("View %s 的数据集保留 %d 根，策略池预热需要 %d 根（预热 %d 期 + 成员最长回看 %d 根），请调大保留期或缩短轮动、逆波动率、择时的窗口",
 				item.view.DatasetID, bars, need, need-poolLookback(members), poolLookback(members))
 		}
 	}

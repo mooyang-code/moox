@@ -267,8 +267,8 @@ func scalarNumber(node *yaml.Node, path string) (float64, error) {
 
 // validatePoolConstraints 校验组合约束的结构（成员方向在 ValidatePoolMembers 里检查）。leverage 是 portfolio.leverage。
 func validatePoolConstraints(pool *StrategyPool, ids map[string]struct{}, leverage float64) error {
-	if len(pool.Allocation.Switch) > 0 && pool.Allocation.Method != AllocationFixed && pool.Allocation.Method != AllocationDrift {
-		return fmt.Errorf("strategy_pool.allocation.switch 只能与 method: fixed 或 drift 一起写（rotation 不支持）")
+	if pool.Allocation.Switch != nil && pool.Allocation.Method != AllocationFixed && pool.Allocation.Method != AllocationDrift {
+		return fmt.Errorf("strategy_pool.allocation.switch 只能与 method: fixed 或 drift 一起写（rotation、inv_vol 不支持）")
 	}
 	for i, entry := range pool.Allocation.Switch {
 		prefix := fmt.Sprintf("allocation.switch[%d]", i)

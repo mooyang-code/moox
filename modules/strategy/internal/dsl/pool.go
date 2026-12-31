@@ -13,13 +13,15 @@ import (
 )
 
 // 策略池（设计 3.5）：一个策略要么写 rules，要么写 strategy_pool，两者互斥。池由若干成员策略组成，
-// 每个成员独立求值并在模拟账本里维护自己的净值，池按固定比例、净值轮动或漂移分配资金（fixed、rotation 可再叠加择时与步长限制）。
+// 每个成员独立求值并在模拟账本里维护自己的净值，池按固定比例、净值轮动、逆波动率风险平价或漂移分配资金（fixed、rotation、inv_vol 可再叠加择时与步长限制）。
 
 const (
 	// AllocationFixed 按 allocation.ratios 的固定比例分配。
 	AllocationFixed = "fixed"
 	// AllocationRotation 按成员净值序列上的轮动因子排名，取前 top 名平分。
 	AllocationRotation = "rotation"
+	// AllocationInvVol 按成员净值滚动简单收益率波动率的倒数分配资金（逆波动率风险平价）。
+	AllocationInvVol = "inv_vol"
 
 	// 轮动因子（都作用在成员净值序列上）。
 	FactorReturn   = "return"   // 区间收益：净值 ÷ window 期之前的净值 − 1
@@ -32,7 +34,9 @@ const (
 
 	// MaxPoolMembers 是策略池成员数的上限：每个成员每期各自求值并各自维护账本。
 	MaxPoolMembers = 20
-	// MaxPoolWindow 是轮动因子与择时窗口的上限（预热要把它们读满）。
+	// MinInvVolWindow 是逆波动率滚动波动率窗口的下限（bar 数）。
+	MinInvVolWindow = 10
+	// MaxPoolWindow 是轮动因子、逆波动率与择时窗口的上限（预热要把它们读满）。
 	MaxPoolWindow = 2016
 	// MaxPoolFeeBps 是成员账本手续费的上限（基点）。
 	MaxPoolFeeBps = 1000
@@ -41,6 +45,13 @@ const (
 	DefaultPoolSpotFeeBps   = 10
 	DefaultPoolSwapFeeBps   = 5
 	DefaultPoolEquityFeeBps = 3
+)
+
+var (
+	// DefaultInvVolFloor 是 inv_vol 未显式写 vol_floor 时的默认单期波动率下限（0.1%）。
+	DefaultInvVolFloor = quant.Must("0.001")
+	// MaxInvVolFloor 是 inv_vol.vol_floor 的取值上限（单期 1000% 波动率）。
+	MaxInvVolFloor = quant.Must("10")
 )
 
 // StrategyPool 是策略池的定义。
@@ -73,12 +84,23 @@ type PoolAllocation struct {
 	// Ratios 是 fixed 用的固定比例（成员 id → 比例），可以不归一，总敞口受 portfolio.leverage 约束。
 	Ratios   map[string]quant.Decimal
 	Rotation *PoolRotation
+	InvVol   *PoolInvVol
 	// Switch 是条件转移（按顺序判断，第一个成立的生效），只用于 fixed 与 drift。
 	Switch []PoolSwitch
 	// Sides 是 drift 两侧（键是 long、short）的侧内再平衡；Start 与 Initial 是漂移起点，二选一（见 pool_drift.go）。
 	Sides   map[string]*PoolSide
 	Start   string
 	Initial *PoolInitial
+}
+
+// PoolInvVol 是 inv_vol（逆波动率风险平价）的参数：用截至上一期末的成员净值序列计算最近 Window 期简单收益率样本标准差 σ_i，
+// 取有效波动率 max(σ_i, VolFloor)，按 1/σ̃_i 归一化到 Total，并可选按 Cap 迭代封顶。
+type PoolInvVol struct {
+	Window   int
+	Total    quant.Decimal
+	VolFloor quant.Decimal
+	Cap      quant.Decimal
+	HasCap   bool
 }
 
 // PoolRotation 是 rotation 的参数：多个因子在成员之间排名，按因子权重加权，取前 Top 名（并列的平分）平分 1。
@@ -127,13 +149,16 @@ func (p StrategyPool) MemberIDs() []string {
 	return ids
 }
 
-// MaxWindow 返回轮动因子、择时与波动冻结里最长的窗口（都没有时为 0）。
+// MaxWindow 返回轮动因子、逆波动率（window+1，计算 window 期简单收益率需 window+1 个净值）、择时与波动冻结里最长的窗口（都没有时为 0）。
 func (p StrategyPool) MaxWindow() int {
 	longest := 0
 	if p.Allocation.Rotation != nil {
 		for _, factor := range p.Allocation.Rotation.Factors {
 			longest = max(longest, factor.Window)
 		}
+	}
+	if p.Allocation.InvVol != nil {
+		longest = max(longest, p.Allocation.InvVol.Window+1)
 	}
 	if p.Timing != nil {
 		longest = max(longest, p.Timing.Window)
@@ -195,7 +220,7 @@ func calendarPeriodDays(holding *Holding, stock bool) int {
 	}
 }
 
-// PoolWarmBars 是策略池预热需要推进的期数：轮动因子与择时里最长的窗口、成员里最长的持有期（含 hold.max_bars 与日历周期），
+// PoolWarmBars 是策略池预热需要推进的期数：轮动因子、逆波动率（window+1）与择时里最长的窗口、成员里最长的持有期（含 hold.max_bars 与日历周期），
 // 取大者再加 1。窗口决定成员净值序列要读满多少期；持有期决定长持有期的成员从空仓起步时前段净值的偏差要多久才消化，所以也要算进去。
 func PoolWarmBars(pool Strategy, members []Strategy, clock BarClock) int {
 	longest := pool.Pool.MaxWindow()
@@ -297,6 +322,8 @@ func decodePoolAllocation(node *yaml.Node, path string) (PoolAllocation, error) 
 			allocation.Ratios, err = decodePoolRatios(f.value, fieldPath)
 		case "rotation":
 			allocation.Rotation, err = decodePoolRotation(f.value, fieldPath)
+		case "inv_vol":
+			allocation.InvVol, err = decodePoolInvVol(f.value, fieldPath)
 		case "switch":
 			allocation.Switch, err = decodePoolSwitch(f.value, fieldPath)
 		case "sides":
@@ -385,6 +412,37 @@ func decodeRotationFactors(node *yaml.Node, path string) ([]RotationFactor, erro
 		factors = append(factors, factor)
 	}
 	return factors, nil
+}
+
+func decodePoolInvVol(node *yaml.Node, path string) (*PoolInvVol, error) {
+	fields, err := mappingFields(node, path)
+	if err != nil {
+		return nil, err
+	}
+	inv := &PoolInvVol{
+		Total:    quant.One(),
+		VolFloor: DefaultInvVolFloor,
+	}
+	for _, f := range fields {
+		fieldPath := path + "." + f.key
+		switch f.key {
+		case "window":
+			inv.Window, err = scalarInt(f.value, fieldPath)
+		case "total":
+			inv.Total, err = scalarDecimal(f.value, fieldPath)
+		case "vol_floor":
+			inv.VolFloor, err = scalarDecimal(f.value, fieldPath)
+		case "cap":
+			inv.Cap, err = scalarDecimal(f.value, fieldPath)
+			inv.HasCap = err == nil
+		default:
+			return nil, fmt.Errorf("%s 包含未知字段 %q", path, f.key)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return inv, nil
 }
 
 func decodePoolTiming(node *yaml.Node, path string) (*PoolTiming, error) {
@@ -482,7 +540,7 @@ func validatePool(s *Strategy) error {
 		}
 		ids[member.ID] = struct{}{}
 	}
-	if err := validatePoolAllocation(pool, ids); err != nil {
+	if err := validatePoolAllocation(pool, ids, s.Portfolio.Leverage); err != nil {
 		return err
 	}
 	if err := validatePoolDrift(pool, ids); err != nil {
@@ -509,27 +567,74 @@ func validatePool(s *Strategy) error {
 	return validateLimitsTarget(s.Portfolio, ids, "池的成员 id")
 }
 
-func validatePoolAllocation(pool *StrategyPool, ids map[string]struct{}) error {
+func validatePoolAllocation(pool *StrategyPool, ids map[string]struct{}, portfolioLeverage quant.Decimal) error {
 	allocation := &pool.Allocation
 	switch allocation.Method {
 	case AllocationFixed, AllocationDrift:
 		if allocation.Rotation != nil {
 			return fmt.Errorf("strategy_pool.allocation.method 是 %s，不能写 rotation", allocation.Method)
 		}
+		if allocation.InvVol != nil {
+			return fmt.Errorf("strategy_pool.allocation.method 是 %s，不能写 inv_vol", allocation.Method)
+		}
 		if len(allocation.Ratios) == 0 {
 			return fmt.Errorf("strategy_pool.allocation.method 是 %s，需要写 ratios（成员 id → 比例）", allocation.Method)
 		}
 		return validatePoolRatios("allocation.ratios", allocation.Ratios, pool, ids)
 	case AllocationRotation:
-		if len(allocation.Ratios) > 0 {
+		if allocation.Ratios != nil {
 			return errors.New("strategy_pool.allocation.method 是 rotation，不能写 ratios")
 		}
+		if allocation.InvVol != nil {
+			return errors.New("strategy_pool.allocation.method 是 rotation，不能写 inv_vol")
+		}
 		return validatePoolRotation(allocation.Rotation, len(pool.Members))
+	case AllocationInvVol:
+		if allocation.Ratios != nil {
+			return errors.New("strategy_pool.allocation.method 是 inv_vol，不能写 ratios")
+		}
+		if allocation.Rotation != nil {
+			return errors.New("strategy_pool.allocation.method 是 inv_vol，不能写 rotation")
+		}
+		return validatePoolInvVol(allocation.InvVol, len(pool.Members), portfolioLeverage)
 	case "":
-		return errors.New("strategy_pool.allocation.method 必须写 fixed、rotation 或 drift")
+		return errors.New("strategy_pool.allocation.method 必须写 fixed、rotation、inv_vol 或 drift")
 	default:
-		return fmt.Errorf("strategy_pool.allocation.method %q 不受支持，只能是 fixed、rotation 或 drift", allocation.Method)
+		return fmt.Errorf("strategy_pool.allocation.method %q 不受支持，只能是 fixed、rotation、inv_vol 或 drift", allocation.Method)
 	}
+}
+
+func validatePoolInvVol(inv *PoolInvVol, members int, portfolioLeverage quant.Decimal) error {
+	if inv == nil {
+		return errors.New("strategy_pool.allocation.method 是 inv_vol，需要写 inv_vol（至少包含 window）")
+	}
+	if inv.Window < MinInvVolWindow || inv.Window > MaxPoolWindow {
+		return fmt.Errorf("strategy_pool.allocation.inv_vol.window 必须在 %d 到 %d 之间", MinInvVolWindow, MaxPoolWindow)
+	}
+	if inv.Total.IsZero() || inv.Total.IsNegative() {
+		return errors.New("strategy_pool.allocation.inv_vol.total 必须大于 0")
+	}
+	if inv.Total.Cmp(MaxLeverage) > 0 {
+		return fmt.Errorf("strategy_pool.allocation.inv_vol.total 不能超过 %s", MaxLeverage.String())
+	}
+	if !portfolioLeverage.IsZero() && !portfolioLeverage.IsNegative() && inv.Total.Cmp(portfolioLeverage) > 0 {
+		return fmt.Errorf("strategy_pool.allocation.inv_vol.total（未写时默认 1）不能超过 portfolio.leverage（%s）", portfolioLeverage.String())
+	}
+	if inv.VolFloor.IsZero() || inv.VolFloor.IsNegative() || inv.VolFloor.Cmp(MaxInvVolFloor) > 0 {
+		return fmt.Errorf("strategy_pool.allocation.inv_vol.vol_floor 必须大于 0 且不超过 %s", MaxInvVolFloor.String())
+	}
+	if inv.HasCap {
+		if inv.Cap.IsZero() || inv.Cap.IsNegative() {
+			return errors.New("strategy_pool.allocation.inv_vol.cap 必须大于 0")
+		}
+		if inv.Cap.Cmp(inv.Total) > 0 {
+			return errors.New("strategy_pool.allocation.inv_vol.cap 不能超过 inv_vol.total")
+		}
+		if inv.Cap.Mul(quant.Must(strconv.Itoa(members))).Cmp(inv.Total) < 0 {
+			return errors.New("strategy_pool.allocation.inv_vol.cap 乘以成员数小于 inv_vol.total，预算永远分不完")
+		}
+	}
+	return nil
 }
 
 func validatePoolRotation(rotation *PoolRotation, members int) error {

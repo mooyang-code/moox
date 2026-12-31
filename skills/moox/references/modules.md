@@ -139,7 +139,7 @@
   决定实例要绑几个因子任务（[`strategy-dsl.md`](strategy-dsl.md) 的“market：市场模式”）。
 - **双任务**：同时涉及现货和永续时，现货、永续各绑一个因子任务（`--factor-task spot=… --factor-task swap=…`，两个结果 View 本期都到齐才求值，
   一个市场的因子本期被跳过时只让这个市场不可用）。
-- **策略池**：定义里写 `strategy_pool`（与 `rules` 互斥），成员引用已有策略定义，各自在模拟账本里算净值，按 `fixed` 比例或 `rotation` 轮动分配资金；
+- **策略池**：定义里写 `strategy_pool`（与 `rules` 互斥），成员引用已有策略定义，各自在模拟账本里算净值，按 `fixed` 固定比例、`rotation` 轮动、`inv_vol` 逆波动率风险平价或 `drift` 漂移分配资金；
   启用后先预热，预热完成前不求值、不能 `confirm`；研究回放支持，只能用结果 View 来源（[`strategy-dsl.md`](strategy-dsl.md) 的“strategy_pool：策略池”）。
 - **试运行与实盘确认**：试运行实例的影子目标用 `trade shadow list --space-id <空间> --instance-id <实例>` 看，确认实盘用 `strategy instance confirm --space-id <空间> --instance-id <实例> --session-id <会话> --yes`（不带 `--yes` 只预览，会话号从预览里取），见 [`strategy-dsl.md`](strategy-dsl.md)。
 - **注意**：一个因子任务可以被多个实例引用，只有写了 `factor_params` 的实例启用时独占关联它（一个任务只关联一个实例）；实例的任务在创建时选定、之后不能改；改定义前先停用引用它的实例。不挂账户的实例只计算目标、不下单。

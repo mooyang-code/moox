@@ -224,7 +224,7 @@ func validatePoolRatios(path string, ratios map[string]quant.Decimal, pool *Stra
 }
 
 // validatePoolDrift 校验只属于 drift 的字段：method 不是 drift 时一律不能写；是 drift 时校验 sides、start/initial 与 freeze，
-// 并拒绝 timing、step（它们是 fixed、rotation 调整比例的方式）。
+// 并拒绝 timing、step（它们是 fixed、rotation、inv_vol 调整比例的方式）。
 func validatePoolDrift(pool *StrategyPool, ids map[string]struct{}) error {
 	allocation := &pool.Allocation
 	if allocation.Method != AllocationDrift {
@@ -240,9 +240,9 @@ func validatePoolDrift(pool *StrategyPool, ids map[string]struct{}) error {
 	}
 	switch {
 	case pool.Timing != nil:
-		return errors.New("strategy_pool.allocation.method 是 drift，不能写 timing：择时是 fixed、rotation 调整比例的方式")
+		return errors.New("strategy_pool.allocation.method 是 drift，不能写 timing：择时是 fixed、rotation、inv_vol 调整比例的方式")
 	case pool.HasStep:
-		return errors.New("strategy_pool.allocation.method 是 drift，不能写 step：步长是 fixed、rotation 调整比例的方式")
+		return errors.New("strategy_pool.allocation.method 是 drift，不能写 step：步长是 fixed、rotation、inv_vol 调整比例的方式")
 	case allocation.Start != "" && allocation.Initial != nil:
 		return errors.New("strategy_pool.allocation.start 与 initial 只能写一个")
 	}

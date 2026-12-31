@@ -123,6 +123,16 @@ describe("策略池预览", () => {
     const initial = `${drift}    initial: {at: "2026-01-17", ratios: {a: 0.5, b: 0.5}}\n`;
     expect(summarizeDSL(initial)).toBe("1h · 策略池：2 个成员，漂移分配（起点 2026-01-17）");
     expect(summarizeDSL(drift)).toBe("1h · 策略池：2 个成员，漂移分配");
+    const invVol = `${head}${members}  allocation:\n    method: inv_vol\n    inv_vol: {window: 168, total: 1.0, vol_floor: 0.001, cap: 0.5}\n  timing: {window: 72}\n  step: 0.1\n`;
+    expect(parseDSL(invVol).preview?.pool).toEqual({
+      memberIds: ["a", "b"],
+      method: "inv_vol",
+      top: 0,
+      invVolWindow: 168,
+      timingWindow: 72,
+      step: "0.1"
+    });
+    expect(summarizeDSL(invVol)).toBe("1h · 策略池：2 个成员，逆波动率（窗口 168 根），择时 72 根，步长 0.1");
   });
 });
 

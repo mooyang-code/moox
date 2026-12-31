@@ -83,7 +83,34 @@ describe("策略池期解析", () => {
       { key: "ETH-USDT|swap", instrumentId: "ETH-USDT", market: "swap", weight: -0.3 },
       { key: "BTC-USDT|spot", instrumentId: "BTC-USDT", market: "spot", weight: 0.2 }
     ]);
-    expect(b).toMatchObject({ equity: null, base: null, timing: null, ratio: 0, rank: null, gross: null, targets: [] });
+    expect(b).toMatchObject({
+      equity: null,
+      base: null,
+      timing: null,
+      ratio: 0,
+      rank: null,
+      volatility: null,
+      gross: null,
+      targets: []
+    });
+  });
+
+  it("解析 inv_vol 成员的滚动波动率（含 0 与缺省）", () => {
+    const period = parsePoolPeriod(
+      result(
+        "rv",
+        "2026-11-01T00:00:00Z",
+        [
+          member("low_vol", { base: "0.6667", ratio: "0.6667", volatility: 0.01 }),
+          member("flat_vol", { base: "0.3333", ratio: "0.3333", volatility: 0 }),
+          member("dead", { bankrupt: true, ratio: "0" })
+        ],
+        {},
+        { method: "inv_vol" }
+      )
+    )!;
+    expect(period.method).toBe("inv_vol");
+    expect(period.members.map(item => item.volatility)).toEqual([0.01, 0, null]);
   });
 
   it("skipped 成员保留原因与详情，池整体跳过的期也有成员明细", () => {

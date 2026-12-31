@@ -64,6 +64,8 @@ export interface PoolMemberDetail {
   /** 实际用于合成的比例：组合约束或条件转移让它与 ratio 不同时才有，否则为 null。 */
   composed: number | null;
   rank: number | null;
+  /** inv_vol 统计窗口内成员净值简单收益率样本标准差（单期，截至上一期末）；非 inv_vol 或预热/爆仓时为 null。 */
+  volatility: number | null;
   gross: number | null;
   net: number | null;
   /** 按贡献权重绝对值从大到小排列。 */
@@ -189,6 +191,7 @@ function parseMember(raw: any): PoolMemberDetail | null {
     drifted: poolNumber(raw.drifted),
     composed: poolNumber(raw.composed),
     rank: poolNumber(raw.rank),
+    volatility: poolNumber(raw.volatility),
     gross: poolNumber(raw.gross),
     net: poolNumber(raw.net),
     targets

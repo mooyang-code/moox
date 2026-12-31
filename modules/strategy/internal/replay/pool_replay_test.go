@@ -493,3 +493,45 @@ func TestCreateReplayRejectsInvalidMembersSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// inv_vol 策略池端到端回放：前 window+1 期等权回退（无 volatility），窗口满后按逆波动率配权并记录 volatility，且与预热 RunPool 逐期逐字节一致。
+func TestPoolReplayInvVolMatchesWarmup(t *testing.T) {
+	members := poolMembers(t)
+	list := []input.PoolMemberDef{members["a"], members["c"]}
+	raw := poolYaml(`  allocation:
+    method: inv_vol
+    inv_vol: {window: 10, total: 1, vol_floor: 0.001, cap: 0.7}
+  timing: {window: 6}
+  step: 0.15
+  fees: {spot_bps: 10, swap_bps: 5}
+`, "", list...)
+
+	const hours = 16
+	client := &fakeClient{marketType: "spot"}
+	repo := openStore(t)
+	job := startPoolReplay(t, repo, client, "pool_inv_vol", raw, list, hours)
+	(&Runner{Store: repo, Client: client, ChunkBars: 5, InitialEquity: 1}).Execute(context.Background(), job)
+
+	done, err := repo.GetReplay(context.Background(), "pool_inv_vol")
+	if err != nil || done.Status != store.ReplaySucceeded {
+		t.Fatalf("inv_vol 池回放应成功：%+v err=%v", done, err)
+	}
+	bars := barsOf(t, repo, "pool_inv_vol")
+	warm := warmPool(t, client, raw, list, hours, 5)
+	requireSameAsWarmUp(t, bars, warm)
+
+	// 验证前 11 期（0..10）处于预热回退态无 volatility，第 12 期（idx=11）及之后切入 inv_vol 并记录 volatility。
+	for i, dec := range warm {
+		if dec.Summary.Pool == nil || dec.Summary.Pool.Method != dsl.AllocationInvVol {
+			t.Fatalf("第 %d 期池摘要 method 不符：%+v", i+1, dec.Summary.Pool)
+		}
+		for _, m := range dec.Summary.Pool.Members {
+			if i <= 10 && m.Volatility != nil {
+				t.Fatalf("第 %d 期预热期成员 %s 不应有 volatility：%v", i+1, m.ID, *m.Volatility)
+			}
+			if i >= 11 && m.Volatility == nil {
+				t.Fatalf("第 %d 期稳态期成员 %s 应有 volatility", i+1, m.ID)
+			}
+		}
+	}
+}
