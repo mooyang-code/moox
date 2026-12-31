@@ -227,7 +227,7 @@ rules:
 - **截面相关** `cs_corr(x, y)`：x、y 都有效的行上的皮尔逊相关，有效对数少于 3 或任一方方差为 0 时为 NaN。
   秩相关写成 `cs_corr(cs_rank(x), cs_rank(y))`；“滚动秩相关的信息比”：`ic = cs_corr(delay(cs_rank(f), k), cs_rank(pct_change(close, k)))`，
   再写 `ts_mean(ic, w) / ts_std(ic, w)`（只用已实现收益，不需要未来数据）。
-- **分组截面**（`gs_*`、`gx_*`）：最后一个参数 g 是分组键，必须是源数据集里的数值列（例如行业代码），不能是常量或参数。
+- **分组截面**（`gs_*`、`gx_*`）：最后一个参数 g 是分组键，必须是依赖输入列的数值序列（既可以是源数据集里的行业代码列如 `sw_l1`，也可以是动态分桶表达式如 `min(floor(cs_rank(x) * 5), 4)`），不能是常量或参数。
   每个截面内按 g 的取值分组，g 为 NaN 的行不属于任何组，**所有分组函数在这些行上都输出 NaN**（没有源行的序列 g 也是 NaN，这一点与 `cs_mean` 等不同）。
   - `gs_rank`、`gs_demean`、`gs_zscore`、`gs_mean`、`gs_sum`、`gs_count`（只收布尔）、`gs_median`：组内按对应 `cs_` 函数的口径计算。
   - `gs_wmean(x, w, g)`：组内 Σw·x / Σw，w ≤ 0 或为 NaN 的行不参与。
@@ -679,6 +679,130 @@ members:
 | zf_mean_q | `rolling_rank(rolling_mean((high - low) / open, w), w)` | `ts_rank(ts_mean(amp, window), window)` | 39 |
 | zf_std | `rolling_std(np.where(pct_change(close) > 0, amp, -amp), w)` | `ts_std(where(pct_change(close) > 0, amp, -amp), window)` | 21 |
 | zscore_abs_mean_q | `rolling_rank(rolling_mean(abs((close - m) / s), w), w)` | `ts_rank(ts_mean(abs((close - m) / s), window), window)` | 58 |
+
+## 11. WorldQuant BRAIN 常用写法对照与等价配方
+
+研究 WorldQuant BRAIN 风格多因子时，绝大多数常用表达式都能直接映射到 MooX 内置算子或简短的 `let` 组合配方；全部 18 条跨类别回归用例与本节全部 YAML 片段的编译校验见 `packages/factorexpr/brain_recipes_test.go`。
+
+### 11.1 常用算子速查对照
+
+| WorldQuant BRAIN | MooX 表达式（DSL） | 口径差异与注意项 |
+| --- | --- | --- |
+| `rank(x)` / `zscore(x)` / `demean(x)` / `scale(x)` | `cs_rank(x)` / `cs_zscore(x)` / `cs_demean(x)` / `cs_scale(x)` | `cs_rank` 取值 `(0, 1]`（名次 ÷ 有效样本数，并列取平均）；`cs_scale` 为 `x / sum(|x|)`，分母为 0 得 NaN |
+| `group_neutralize(x, g)` | `gs_demean(x, g)` 或 `gs_resid(x, g)` | `g` 支持静态行业列（如 `sw_l1`）与动态分桶表达式；全截面有效行数不超过组数（如每组仅 1 个有效样本）时 `gs_resid` 整截面得 NaN、`gs_demean` 仍给 0；若同截面存在其他样本数 ≥ 2 的组，单样本组在 `gs_resid` 中同样为 0 |
+| `group_rank(x, g)` / `group_zscore(x, g)` / `group_mean(x, w, g)` | `gs_rank(x, g)` / `gs_zscore(x, g)` / `gs_wmean(x, w, g)`（等权用 `gs_mean(x, g)`） | MooX 另提供 `gs_cumshare`（累计占比）与组间比较 `gx_rank` / `gx_zscore` |
+| `vwap` | 加密：`quote_volume / volume`；A 股：`amount / volume` | 成交额列名按市场区分；`volume == 0` 时结果为 NaN |
+| `ts_delay(x, k)` / `ts_delta(x, k)` / `returns` | `delay(x, k)` / `delta(x, k)` / `pct_change(close, 1)` | A 股日线须先乘复权因子 `adj_close = close * adj_factor` 再求 `pct_change` / `delta` |
+| `ts_mean` / `ts_sum` / `ts_std_dev` / `ts_rank` / `ts_corr` / `ts_covariance` / `ts_decay_linear` | `ts_mean` / `ts_sum` / `ts_std` / `ts_rank` / `ts_corr` / `ts_cov` / `ts_decay_linear` | 均为严格窗口（窗内任一 NaN 即返回 NaN），样本标准差与协方差使用 `ddof=1` |
+| `signed_power(x, e)` / `clamp(x, lo, hi)` / `if_else(c, a, b)` | `signed_power(x, e)` / `clip(x, lo, hi)` / `where(c, a, b)` | MooX 比较遇 NaN 返回 NaN，`where(nan, a, b)` 返回 NaN（不是取 `b`） |
+| `vector_neut(y, x)` / `regression_neut(y, x)` | `cs_resid(y, x1[, x2 ... x8])` / `gs_resid(y, g[, x1 ... x8])` | 带截距（或每组一截距）联合 OLS 残差，口径对齐 `regression_neut`；BRAIN `vector_neut` 为无截距投影，两者在非去均值输入上存在截距差异 |
+| `winsorize(x, std=k)` / `group_winsorize(x, std=k, g)` | 见 11.2 等价配方（尚未内置独立一等算子） | 保留单样本/零方差时返回原值 `x`、NaN 保持 NaN 的语义 |
+| `ts_regression(y, x, n, rettype=2/0)` | 见 11.2 等价配方（尚未内置独立一等算子） | 基准序列用 `cs_ref(close, "BTC-USDT")` 等提取；自变量窗口逐位相同（`ts_var == 0`）时返回 NaN |
+| `bucket(rank(x), range="0,1,0.2")` | `min(floor(cs_rank(x) * 5), 4)` 或 `clip(ceil(cs_rank(x) * 5 - 1e-9) - 1, 0, 4)` | 见 11.2 边界与小截面均分说明；一个截面最多 1000 个组 |
+| `days_from_last_change(x)` | `ts_bars_since(x != delay(x, 1), n)` | 见 11.2 窗口有界与中间缺值说明；可配 `ts_value_when` 取变更当日价格 |
+| `trade_when(entry, alpha, exit)` | `ts_last_valid` 状态位 + `ts_value_when` 组合 | 见 11.2，切忌在 `ts_last_valid` 内把退出写成 `nan` |
+
+### 11.2 五类高频等价配方与注意项
+
+#### 1. 截面 / 组内去极值（`cs_winsorize` / `gs_winsorize`）
+
+```yaml
+# 截面 3σ 去极值（cs_winsorize 等价配方）
+let:
+  mu: cs_mean(x)
+  sd: fill_nan(cs_std(x), 0)
+  win: where(is_nan(x), nan, where(sd > 0, clip(x, mu - 3 * sd, mu + 3 * sd), x))
+output: cs_zscore(win)
+```
+
+```yaml
+# 组内 3σ 去极值（gs_winsorize 等价配方，当前内置算子尚未提供 gs_std）
+let:
+  mu: gs_mean(x, sw_l1)
+  cnt: gs_count(not is_nan(x), sw_l1)
+  d: x - mu
+  sd: where(cnt >= 2, sqrt(gs_sum(d * d, sw_l1) / (cnt - 1)), 0)
+  win: where(is_nan(x) or is_nan(sw_l1), nan, where(sd > 0, clip(x, mu - 3 * sd, mu + 3 * sd), x))
+output: gs_zscore(win, sw_l1)
+```
+
+- **注意项**：不能把 `sd` 保持为 `nan` 再直接写 `where(sd > 0, ...)`——因为 MooX 中 `nan > 0` 为 `nan`，会导致单样本截面/单样本组（`cnt < 2`，`cs_std` 为 `nan`）被错误写成 `nan` 而非保留原值 `x`（组内全常数时 `sd == 0`，不受此影响，同样保留原值 `x`）。外层 `where(is_nan(x) ..., nan, ...)` 显式标注空值与无组行（`sw_l1` 为 `nan`）返回 `nan` 以便阅读；组内计数必须写 `gs_count(not is_nan(x), sw_l1)` 而非 `gs_count(close > 0, sw_l1)`，以免把 `x` 为 `nan` 的行算进分母 `cnt - 1`。若截面超过 1000 组（`gs_too_many_groups`），`cnt` 与 `sd` 均为 `nan`，整截面自动返回 `nan`。另注意由样本标准差上界性质，组内有效样本数 `≤ 10` 时最大 z 分数严格小于 3（`(n-1)/sqrt(n) < 3`），3σ 截断不会触发，需从 11 个样本起才可能截断离群值。
+
+#### 2. 双序列滚动回归 Beta 与特质残差（`ts_reg_beta` / `ts_reg_resid`）
+
+```yaml
+let:
+  ret: pct_change(close, 1)
+  mkt: pct_change(cs_ref(close, "BTC-USDT"), 1)
+  beta: ts_cov(ret, mkt, 20) / ts_var(mkt, 20)
+  alpha: ts_mean(ret, 20) - beta * ts_mean(mkt, 20)
+outputs:
+  beta: beta
+  resid: ret - (alpha + beta * mkt)
+```
+
+- **注意项**：`ts_cov` 与 `ts_var` 同为 `ddof=1`（分母 `n - 1` 精确相消），且内部均先去均值再求和，数值稳定；当窗口内自变量 `mkt` **逐位相同**（如价格不变导致收益全为 0，`ts_var == 0`）或任一序列含 NaN 时自动返回 NaN。若输入存在浮点舍入导致的近似常数（例如复利固定涨 1% 产生的 `1e-16` 级尾差），`ts_var` 非严格为 0 仍会除出极大斜率，可按需加方差下限保护（例如 `where(ts_var(mkt, 20) > 1e-12, beta, nan)`）。使用 `cs_ref` 时因子升级为截面因子，`cross_section_points` 会按滚动窗口长度累加（上例为 21），建议设 `allow_partial_universe: true`。
+
+#### 3. 动态分桶（`bucket(rank(x))`）
+
+```yaml
+let:
+  lev: fin_total_liabilities / fin_total_assets
+  # 5 分桶（编号 0..4）；必须用 min(..., 4) 拦截唯一最高名次 cs_rank == 1.0 落入桶 5
+  # 如需“行业 × 杠杆”联合分桶，可改写为 ind_lev: sw_l1 * 10 + lev_bucket 并传入 gs_demean（总组数须 ≤ 1000）
+  lev_bucket: min(floor(cs_rank(lev) * 5), 4)
+output: gs_demean(cs_rank(delta(fin_operating_profit_ttm / fin_revenue_ttm, 20)), lev_bucket)
+```
+
+- **注意项**：`cs_rank(x)` 取值范围是 `[1/m, 1.0]`；最高名次无并列时精确等于 `1.0`，直接写 `floor(cs_rank(x) * n)` 会溢出到第 `n` 号桶，因此必须套 `min(..., n - 1)`。`floor` 写法简洁，但在小截面上最低桶偏少、最高桶偏多（例如 5 只标的时 5 桶人数为 `[0, 1, 1, 1, 2]`）；若小截面希望每桶人数尽量均分（标的数为 `n` 的整数倍时严格等分），优先使用 `clip(ceil(cs_rank(x) * n - 1e-9) - 1, 0, n - 1)`。
+
+#### 4. 距上次变更根数（`days_from_last_change`）
+
+```yaml
+let:
+  adj_close: close * adj_factor
+  # 先短窗前向填充偶发单日缺值，避免“旧值 → NaN → 新值”跨缺口时漏判变更
+  period: ts_last_valid(fin_report_period, 5)
+  changed: period != delay(period, 1)
+  days_since: ts_bars_since(changed, 60)
+  px_at_change: ts_value_when(changed, adj_close, 60)
+outputs:
+  days_since: days_since
+  report_drift: adj_close / px_at_change - 1
+```
+
+- **注意项**：MooX 因子引擎无跨窗口隐藏状态，`ts_bars_since` / `ts_value_when` 必须显式给出有限回看窗口 `n`（最大 100000）。变更当根返回 `0`，距今超过 `n - 1` 根（窗口内无变更事件）返回 `NaN`；若需把无事件视为上限值，外层再套 `fill_nan(days_since, 60)`。由于 `x` 或 `delay(x, 1)` 为 NaN 时 `!=` 结果为 NaN（`ts_bars_since` 不计为真），若原始字段出现「旧值 → NaN → 新值」会漏掉此次变更（套 `fill_nan(..., 60)` 还会被误判为“长期未变”），因此建议先用 `ts_last_valid(fin_report_period, 5)` 填补连续不超过 4 根的缺失再做 `!= delay(..., 1)` 比较（窗口按实际可能的最大连续缺根数加 1 选取）。
+
+#### 5. 条件入场、持有与退出（`trade_when(entry, alpha, exit)`）
+
+```yaml
+let:
+  adj_close: close * adj_factor
+  ret5: pct_change(adj_close, 5)
+  vol_ratio: volume / ts_mean(volume, 10)
+  alpha: -ret5
+  # 1) 把未知（NaN）条件显式归为假，防止暖机或偶发缺值污染事件流
+  entry_ok: fill_nan(where(vol_ratio > 1.5, 1, 0), 0) == 1 and not is_nan(alpha)
+  exit_ok: fill_nan(where(ret5 > 0.08, 1, 0), 0) == 1
+  # 2) 用独立状态事件位（退出=0、入场=1、其余=nan）记录最近一次事件；退出写在外层故优先于入场
+  active: fill_nan(ts_last_valid(where(exit_ok, 0, where(entry_ok, 1, nan)), 20), 0)
+  held_alpha: ts_value_when(entry_ok, alpha, 20)
+output: where(active == 1, held_alpha, nan)
+```
+
+- **关键防坑**：**绝对不能**写成 `ts_last_valid(where(exit_ok, nan, where(entry_ok, alpha, nan)), 20)`——因为 `ts_last_valid` 会跳过 `nan`，退出当天写入的 `nan` 会被当成“无事件”，继续沿用退出前的旧 `alpha`！采用“状态位 `active` + 最近入场值 `held_alpha` 共用同一窗口 `n`”后，退出事件立即把状态位置 `0` 并在窗口内持续清空信号，超过 `n` 根无新入场时自动过期为 `nan`。
+- **与 BRAIN 语义的一处口径差异**：上例把 `not is_nan(alpha)` 放进 `entry_ok`，表示“入场条件满足但 `alpha` 本身为 `nan` 时忽略本次入场、维持既有持仓”；若需要完全贴合 BRAIN“入场触发且 `alpha` 为 `nan` 时用 `nan` 覆盖并清空旧持仓”的语义，先定义 `entry_raw: fill_nan(where(vol_ratio > 1.5, 1, 0), 0) == 1`（必须同样把 NaN 归为假，否则 MooX 三值逻辑下 `true or nan` 仍为 `nan`，会在缺失日吞掉退出事件），再把 `entry_ok` 写为 `entry_raw and not is_nan(alpha)`、`exit_ok` 写为 `fill_nan(where(ret5 > 0.08, 1, 0), 0) == 1 or (entry_raw and is_nan(alpha))`。
+
+### 11.3 明确不在范围内的项
+
+| 类别 | BRAIN 典型字段/算子 | 不在范围内的原因与 MooX 替代路径 |
+| --- | --- | --- |
+| 期权隐含波动率（IV） | `implied_volatility_call_30`、`implied_volatility_put_30` | 当前无期权数据源；待确定期权市场为主战场后按需独立接入 |
+| 社交媒体 / 新闻情绪 | `scl12_*`、`nws_*` | 当前无社媒/舆情数据源；A 股公告事件已通过采集层关键词分组聚合为 `notice_count`、`notice_g1`～`notice_g4` |
+| 融券 / 借券成本 | `short_interest`、`borrow_fee` | 当前无融券与借券数据源；加密永续资金费率已直接提供 `funding_rate` 附加字段 |
+| 毛利率 / 营业成本 | `gross_profit / revenue` | 当前 A 股财务采集科目不含营业成本与毛利，改用营业利润率 `fin_operating_profit_ttm / fin_revenue_ttm` 替代 |
+| 三维嵌套数组算子 | `vec_avg`、`vec_sum`、`vec_max`、`vec_stddev` | MooX 保持二维标量列架构，不支持单元格内嵌数组；事件型多记录数据统一在采集层聚合为标量列 |
+| 跨期状态换手截断 | `hump(x, h)` | MooX 因子层保持无跨期状态纯函数；换手抑制由策略层 `buffer` / `hold` / `holding`（及回放 `rebalance_threshold`）与交易层 `rebalance_threshold_mode` / `rebalance_threshold_ratio` 承接 |
 
 ## 自定义算子（`udf.`）
 
