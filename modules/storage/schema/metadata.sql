@@ -141,6 +141,66 @@ BEGIN
     UPDATE t_subject_tags SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
+-- 标签成员历史事件：记录标签级基线锚点与成员增删改事件，用于离线研究的时点成员还原（不含 t_subjects.c_status 标的级停用）。
+-- 锚点还原规则：c_source='baseline' 的 anchor 表示此刻重新建立全量基线，早于它的旧成员状态在此处作废，且最新 baseline 锚点之后只采信 live_trigger/baseline 事件（忽略晚于它的 derived/import 事件）；
+-- c_source='derived'/'import' 的 anchor 仅标明历史覆盖起点，不清空先前状态。
+-- 仅对 t_spaces 建级联外键，不对 t_tags/t_subjects 建外键，避免删除退市标的或旧标签时销毁历史记录。
+CREATE TABLE IF NOT EXISTS t_subject_tag_history (
+    c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    c_space_id TEXT NOT NULL,
+    c_tag_id TEXT NOT NULL,
+    c_subject_id TEXT NOT NULL DEFAULT '',
+    c_event_type TEXT NOT NULL,
+    c_trading_status TEXT NOT NULL DEFAULT '',
+    c_effective_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_source TEXT NOT NULL DEFAULT 'live_trigger',
+    c_evidence_hash TEXT NOT NULL DEFAULT '',
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    CHECK (c_event_type IN ('anchor', 'active', 'inactive', 'removed')),
+    CHECK ((c_event_type = 'anchor' AND c_subject_id = '' AND c_trading_status = '') OR (c_event_type != 'anchor' AND c_subject_id != '' AND c_trading_status IN ('trading', 'suspended', 'delisted'))),
+    CHECK (c_source IN ('live_trigger', 'baseline', 'derived', 'import')),
+    FOREIGN KEY (c_space_id) REFERENCES t_spaces (c_space_id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_t_subject_tag_history_lookup
+ON t_subject_tag_history (c_space_id, c_tag_id, c_effective_at, c_id);
+CREATE INDEX IF NOT EXISTS idx_t_subject_tag_history_subject
+ON t_subject_tag_history (c_space_id, c_tag_id, c_subject_id, c_effective_at);
+
+CREATE TRIGGER IF NOT EXISTS trg_t_tags_history_anchor
+AFTER INSERT ON t_tags
+FOR EACH ROW
+BEGIN
+    INSERT INTO t_subject_tag_history (c_space_id, c_tag_id, c_subject_id, c_event_type, c_trading_status, c_source)
+    VALUES (NEW.c_space_id, NEW.c_tag_id, '', 'anchor', '', 'baseline');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_t_subject_tags_history_insert
+AFTER INSERT ON t_subject_tags
+FOR EACH ROW
+BEGIN
+    INSERT INTO t_subject_tag_history (c_space_id, c_tag_id, c_subject_id, c_event_type, c_trading_status, c_source)
+    VALUES (NEW.c_space_id, NEW.c_tag_id, NEW.c_subject_id, NEW.c_status, NEW.c_trading_status, 'live_trigger');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_t_subject_tags_history_update
+AFTER UPDATE OF c_status, c_trading_status ON t_subject_tags
+FOR EACH ROW
+WHEN NEW.c_status != OLD.c_status OR NEW.c_trading_status != OLD.c_trading_status
+BEGIN
+    INSERT INTO t_subject_tag_history (c_space_id, c_tag_id, c_subject_id, c_event_type, c_trading_status, c_source)
+    VALUES (NEW.c_space_id, NEW.c_tag_id, NEW.c_subject_id, NEW.c_status, NEW.c_trading_status, 'live_trigger');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_t_subject_tags_history_delete
+AFTER DELETE ON t_subject_tags
+FOR EACH ROW
+WHEN EXISTS (SELECT 1 FROM t_spaces WHERE c_space_id = OLD.c_space_id)
+BEGIN
+    INSERT INTO t_subject_tag_history (c_space_id, c_tag_id, c_subject_id, c_event_type, c_trading_status, c_source)
+    VALUES (OLD.c_space_id, OLD.c_tag_id, OLD.c_subject_id, 'removed', OLD.c_trading_status, 'live_trigger');
+END;
+
 -- ************ Dataset 与 DatasetColumn ************
 CREATE TABLE IF NOT EXISTS t_datasets (
     c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,

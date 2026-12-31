@@ -138,3 +138,102 @@ func TestStorageMaintenanceStripsGlobalOperatorDirFlag(t *testing.T) {
 	require.NotContains(t, fake.ran[0], "--operator-dir", "--operator-dir 不得泄漏给远端 moox-storage-cli")
 	require.NotContains(t, fake.ran[0], "/tmp/custom-op")
 }
+
+func TestStorageMaintenanceRegistersTagHistoryActions(t *testing.T) {
+	byAction := make(map[string]storageMaintenanceAction, len(storageMaintenanceActions))
+	for _, a := range storageMaintenanceActions {
+		byAction[a.Action] = a
+	}
+
+	migrate, ok := byAction["migrate-metadata"]
+	require.True(t, ok)
+	require.Equal(t, []string{
+		"--storage-conf", "/data/moox/config/storage-primary/storage.yaml",
+		"--dry-run",
+	}, storageRemoteArgs(migrate, "/data/moox", nil))
+
+	exportAct, ok := byAction["export-tag-history"]
+	require.True(t, ok)
+	require.Equal(t, []string{
+		"--space-id", "crypto",
+		"--storage-conf", "/data/moox/config/storage-primary/storage.yaml",
+	}, storageRemoteArgs(exportAct, "/data/moox", []string{"--space-id", "crypto"}), "只读导出不自动追加 --dry-run")
+
+	for _, name := range []string{"import-tag-history", "derive-tag-history"} {
+		act, exists := byAction[name]
+		require.True(t, exists, "missing action %s", name)
+		args := storageRemoteArgs(act, "/data/moox", []string{"--input", "/tmp/in.jsonl"})
+		require.Contains(t, args, "--storage-conf")
+		require.Contains(t, args, "--dry-run")
+	}
+}
+
+func TestStorageExportStreamsDirectWithoutOutputFlag(t *testing.T) {
+	t.Setenv("MOOX_STORAGE_CLI", "")
+	fake := &hostFakeSSH{result: setupssh.Result{Stdout: "{\"event_type\":\"anchor\"}\n"}}
+	useHostFake(t, fake)
+
+	var exportCmd *cobra.Command
+	for _, action := range storageMaintenanceActions {
+		if action.Action == "export-tag-history" {
+			exportCmd = action.command()
+		}
+	}
+	require.NotNil(t, exportCmd)
+
+	// 未传 --output 时直接透传远端二进制 stdout/stderr，不走 storageRemoteScript 的 2>&1 合流。
+	var out, errOut bytes.Buffer
+	exportCmd.SetOut(&out)
+	exportCmd.SetErr(&errOut)
+	exportCmd.SetContext(context.Background())
+	require.NoError(t, exportCmd.RunE(exportCmd, []string{"--host", "storage", "--space-id", "crypto"}))
+	require.Len(t, fake.ran, 1)
+	require.Equal(t, []string{
+		"/data/moox/bin/moox-storage-cli", "export-tag-history",
+		"--space-id", "crypto",
+		"--storage-conf", "/data/moox/config/storage-primary/storage.yaml",
+	}, fake.ran[0])
+	require.Equal(t, "{\"event_type\":\"anchor\"}\n", out.String())
+
+	// 显式传 --output - / --output=- / -output - / --output "" 也走直接透传。
+	for _, flagArgs := range [][]string{
+		{"--host", "storage", "--output", "-"},
+		{"--host", "storage", "--output=-"},
+		{"--host", "storage", "-output", "-"},
+		{"--host", "storage", "--output="},
+	} {
+		out.Reset()
+		prevLen := len(fake.ran)
+		require.NoError(t, exportCmd.RunE(exportCmd, flagArgs))
+		require.Len(t, fake.ran, prevLen+1)
+		require.Equal(t, "/data/moox/bin/moox-storage-cli", fake.ran[prevLen][0], "args=%v 应直接透传 stdout", flagArgs)
+	}
+
+	// 传了实际文件路径的 --output 时走 storageRemoteScript 记录维护日志。
+	out.Reset()
+	prevLen := len(fake.ran)
+	require.NoError(t, exportCmd.RunE(exportCmd, []string{"--host", "storage", "--output", "/tmp/out.jsonl"}))
+	require.Len(t, fake.ran, prevLen+1)
+	require.Equal(t, []string{"sh", "-c"}, fake.ran[prevLen][:2])
+}
+
+func TestRunStorageMaintenanceBinaryAllowsZeroArgMigrate(t *testing.T) {
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args")
+	var script string
+	if runtime.GOOS == "windows" {
+		script = filepath.Join(dir, "storage-cli.cmd")
+		body := "@echo off\r\n(\r\nfor %%A in (%*) do @echo %%~A\r\n) > \"" + argsFile + "\"\r\n"
+		require.NoError(t, os.WriteFile(script, []byte(body), 0o644))
+	} else {
+		script = filepath.Join(dir, "storage-cli")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+argsFile+"\"\n"), 0o755))
+	}
+	t.Setenv("MOOX_STORAGE_CLI", script)
+
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, runStorageMaintenanceBinaryAction(context.Background(), nil, &stdout, &stderr, "migrate-metadata", nil))
+	raw, err := os.ReadFile(argsFile)
+	require.NoError(t, err)
+	require.Equal(t, "migrate-metadata\n", strings.ReplaceAll(string(raw), "\r\n", "\n"))
+}

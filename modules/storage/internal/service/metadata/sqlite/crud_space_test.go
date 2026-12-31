@@ -126,7 +126,7 @@ func TestDeleteSpaceCascadesRichMetadataGraph(t *testing.T) {
 	}
 	for _, table := range []string{
 		"t_spaces", "t_data_sources", "t_subjects", "t_tags", "t_subject_tags",
-		"t_datasets", "t_dataset_columns", "t_space_revisions",
+		"t_subject_tag_history", "t_datasets", "t_dataset_columns", "t_space_revisions",
 	} {
 		var count int
 		if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE c_space_id = 'target'").Scan(&count); err != nil {

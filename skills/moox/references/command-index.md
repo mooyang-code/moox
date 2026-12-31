@@ -324,10 +324,14 @@
 | `space show` | 查看一个空间 |
 | `space update` | 修改空间（停用后 Collector 不再采它；停用时默认只预览，--yes 才执行） |
 
-## storage：查询索引（View）维护
+## storage：存储维护：查询索引修复、元数据迁移与标签历史
 
 | 命令 | 说明 |
 | --- | --- |
+| `storage derive-tag-history` | 按外部上市/下架清单 CSV 派生标签历史事件（默认只预览，--yes 才执行） |
+| `storage export-tag-history` | 按确定顺序导出标签成员历史事件（JSONL） |
+| `storage import-tag-history` | 幂等导入标签成员历史事件（JSONL，默认只预览，--yes 才执行） |
+| `storage migrate-metadata` | 对已有元数据库执行增量 schema 迁移与标签历史基线补写（默认只预览，--yes 才执行） |
 | `storage repair-view` | 重建指定数据集的查询索引（默认只预览，--yes 才执行） |
 
 ## strategy：策略定义、实例、结果、历史回放与展示设置（调用 StrategyMgr）

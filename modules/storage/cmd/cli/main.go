@@ -43,15 +43,23 @@ func runCommand(args []string, stdout io.Writer, stderr io.Writer) error {
 		stderr = io.Discard
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("expected command: init or repair-view")
+		return fmt.Errorf("expected command: init, repair-view, migrate-metadata, export-tag-history, import-tag-history or derive-tag-history")
 	}
 	switch args[0] {
 	case "init":
 		return runInit(args[1:], stdout, stderr)
 	case "repair-view":
 		return runRepairView(args[1:], stdout, stderr)
+	case "migrate-metadata":
+		return runMigrateMetadata(args[1:], stdout, stderr)
+	case "export-tag-history":
+		return runExportTagHistory(args[1:], stdout, stderr)
+	case "import-tag-history":
+		return runImportTagHistory(args[1:], stdout, stderr)
+	case "derive-tag-history":
+		return runDeriveTagHistory(args[1:], stdout, stderr)
 	default:
-		return fmt.Errorf("unknown command %q: use init or repair-view", args[0])
+		return fmt.Errorf("unknown command %q: use init, repair-view, migrate-metadata, export-tag-history, import-tag-history or derive-tag-history", args[0])
 	}
 }
 

@@ -106,8 +106,8 @@
 - **常用**：
   - 元数据：`metadata source|dataset list|show|create|update|delete`（列与标的用 `metadata dataset columns|add-column|subjects`）、`metadata subject list|show|upsert|resolve`、`metadata tag list|show|upsert|delete|list-members|member-status|members|clone`；种子导入 `metadata apply`。
   - 读数据：`data kline get`、`data rows export|count`、`data view query|state|wait-applied`、`data records search`。
-  - 维护：`storage repair-view`
-    （经 SSH 在存储机上执行，不带 `--yes` 只预览；见 [`cli-operations.md`](cli-operations.md)、[`view-catchup.md`](view-catchup.md)）。
+  - 维护：`storage repair-view|migrate-metadata|export-tag-history|import-tag-history|derive-tag-history`
+    （经 SSH 在存储机上执行，写类命令不带 `--yes` 只预览；见 [`cli-operations.md`](cli-operations.md)、[`view-catchup.md`](view-catchup.md)）。
 - **其他**：`metadata spaces` 列出一份种子文件里可导入的业务空间。
 - **注意**：新建数据集（即新建 View）、加标的、调大 `view_rows_per_series` 都会增加存储机内存，按 [`storage.md`](storage.md) 估算并提醒用户。保留期等配置改在 `moox.toml` 后要重新部署对应主机才生效（`setup deploy --host <主机>`）。
 - 协议与命名规则：[`protocol.md`](protocol.md)。

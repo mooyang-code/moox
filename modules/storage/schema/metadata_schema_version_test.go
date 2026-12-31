@@ -23,11 +23,20 @@ func TestMetadataSchemaContract(t *testing.T) {
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS t_tags (",
 		"CREATE TABLE IF NOT EXISTS t_subject_tags (",
+		"CREATE TABLE IF NOT EXISTS t_subject_tag_history (",
 		"c_subject_tags_json TEXT NOT NULL DEFAULT '[]'",
 		"CHECK (c_mode IN ('auto', 'manual'))",
 		"CHECK (c_status IN ('active', 'inactive'))",
+		"CHECK (c_event_type IN ('anchor', 'active', 'inactive', 'removed'))",
+		"CHECK (c_source IN ('live_trigger', 'baseline', 'derived', 'import'))",
 		"CREATE TRIGGER IF NOT EXISTS trg_t_tags_mtime",
+		"CREATE TRIGGER IF NOT EXISTS trg_t_tags_history_anchor",
 		"CREATE TRIGGER IF NOT EXISTS trg_t_subject_tags_mtime",
+		"CREATE TRIGGER IF NOT EXISTS trg_t_subject_tags_history_insert",
+		"CREATE TRIGGER IF NOT EXISTS trg_t_subject_tags_history_update",
+		"CREATE TRIGGER IF NOT EXISTS trg_t_subject_tags_history_delete",
+		"idx_t_subject_tag_history_lookup",
+		"idx_t_subject_tag_history_subject",
 		"c_name TEXT NOT NULL",
 		"c_freq TEXT NOT NULL DEFAULT '',",
 		"c_revision INTEGER NOT NULL DEFAULT 1,",
@@ -121,8 +130,8 @@ func TestMetadataSchemaDDLExecutes(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name LIKE 't\_%' ESCAPE '\'`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 8 {
-		t.Fatalf("metadata tables = %d, want 8", tables)
+	if tables != 9 {
+		t.Fatalf("metadata tables = %d, want 9", tables)
 	}
 	for _, table := range []string{
 		"t_" + "primary" + "_" + "store" + "_" + "nodes",
@@ -171,6 +180,18 @@ func TestMetadataSchemaDDLExecutes(t *testing.T) {
 		}
 	}
 	assertColumnDefault(t, subjectTagColumns, "c_inactive_at", "0")
+
+	tagHistoryColumns := pragmaTableInfo(t, db, "t_subject_tag_history")
+	for _, col := range []string{"c_effective_at", "c_ctime"} {
+		column := requireColumn(t, tagHistoryColumns, col, "INTEGER")
+		if column.notNull != 1 {
+			t.Errorf("t_subject_tag_history.%s notnull = %d, want 1", col, column.notNull)
+		}
+	}
+	assertColumnDefault(t, tagHistoryColumns, "c_subject_id", "''")
+	assertColumnDefault(t, tagHistoryColumns, "c_trading_status", "''")
+	assertColumnDefault(t, tagHistoryColumns, "c_source", "'live_trigger'")
+	assertColumnDefault(t, tagHistoryColumns, "c_evidence_hash", "''")
 
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO t_spaces (c_space_id, c_name) VALUES ('space', 'Space');
