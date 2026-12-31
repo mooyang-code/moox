@@ -170,20 +170,27 @@ func cumulativeShare(values, out []float64) {
 	}
 }
 
-// grouped 是带分组键的截面内核（gs_*、gx_*）。
-var grouped = map[string]Cross{
-	"gs_rank":     perGroup(rowwise(crossRank)),
-	"gs_demean":   perGroup(rowwise(crossDemean)),
-	"gs_zscore":   perGroup(rowwise(crossZscore)),
-	"gs_cumshare": perGroup(rowwise(cumulativeShare)),
-	"gs_mean":     perGroup(broadcast(aggregates["cs_mean"])),
-	"gs_sum":      perGroup(broadcast(aggregates["cs_sum"])),
-	"gs_count":    perGroup(broadcast(aggregates["cs_count"])),
-	"gs_median":   perGroup(broadcast(aggregates["cs_median"])),
-	"gs_wmean":    perGroup(broadcast(weightedMean)),
-	"gx_rank":     acrossGroups(crossRank),
-	"gx_zscore":   acrossGroups(crossZscore),
-	"gs_resid": func(in Section, out []float64) string {
-		return residuals(in, out, true)
+func fixedCross(kernel Cross) func(floats []float64) Cross {
+	return func([]float64) Cross { return kernel }
+}
+
+// grouped 是带分组键的截面内核工厂（gs_*、gx_*）；按节点的编译期常量（如 gs_winsorize 的 k）构造内核。
+var grouped = map[string]func(floats []float64) Cross{
+	"gs_rank":     fixedCross(perGroup(rowwise(crossRank))),
+	"gs_demean":   fixedCross(perGroup(rowwise(crossDemean))),
+	"gs_zscore":   fixedCross(perGroup(rowwise(crossZscore))),
+	"gs_cumshare": fixedCross(perGroup(rowwise(cumulativeShare))),
+	"gs_winsorize": func(floats []float64) Cross {
+		return perGroup(rowwise(crossWinsorize(floats[0])))
 	},
+	"gs_mean":   fixedCross(perGroup(broadcast(aggregates["cs_mean"]))),
+	"gs_sum":    fixedCross(perGroup(broadcast(aggregates["cs_sum"]))),
+	"gs_count":  fixedCross(perGroup(broadcast(aggregates["cs_count"]))),
+	"gs_median": fixedCross(perGroup(broadcast(aggregates["cs_median"]))),
+	"gs_wmean":  fixedCross(perGroup(broadcast(weightedMean))),
+	"gx_rank":   fixedCross(acrossGroups(crossRank)),
+	"gx_zscore": fixedCross(acrossGroups(crossZscore)),
+	"gs_resid": fixedCross(func(in Section, out []float64) string {
+		return residuals(in, out, true)
+	}),
 }

@@ -439,3 +439,105 @@ func TestNewFunctionsRejectInvalidArguments(t *testing.T) {
 		t.Fatalf("CheckParams(m=20) = %v", err)
 	}
 }
+
+// cs_winsorize、gs_winsorize、ts_reg_beta、ts_reg_resid 的编译校验、参数约束、回看与规范文本检查。
+func TestWinsorizeAndRegChecks(t *testing.T) {
+	valid := []struct {
+		expression, canonical string
+		wantType              FactorType
+		wantLookback          int
+	}{
+		{`cs_winsorize(close, 3)`, "cs_winsorize(close,3)", FactorTypeCrossSection, 1},
+		{`cs_winsorize(close, 1e-300)`, "cs_winsorize(close,1e-300)", FactorTypeCrossSection, 1},
+		{`cs_winsorize(close, 100)`, "cs_winsorize(close,100)", FactorTypeCrossSection, 1},
+		{`cs_winsorize(pct_change(close, 5), 2.5)`, "cs_winsorize(pct_change(close,5),2.5)", FactorTypeCrossSection, 6},
+		{`gs_winsorize(close, 3, industry)`, "gs_winsorize(close,industry,3)", FactorTypeCrossSection, 1},
+		{`gs_winsorize(close, 100, industry)`, "gs_winsorize(close,industry,100)", FactorTypeCrossSection, 1},
+		{`gs_winsorize(close, 4, min(floor(cs_rank(volume) * 5), 4))`, "", FactorTypeCrossSection, 1},
+		{`ts_reg_beta(close, volume, 20)`, "ts_reg_beta(close,volume,20)", FactorTypeTimeSeries, 20},
+		{`ts_reg_resid(pct_change(close, 1), pct_change(volume, 2), 10)`, "ts_reg_resid(pct_change(close,1),pct_change(volume,2),10)", FactorTypeTimeSeries, 12},
+	}
+	for _, tc := range valid {
+		factor, err := Compile(outputSpec(tc.expression))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.expression, err)
+		}
+		if factor.Type != tc.wantType {
+			t.Errorf("%s: type = %s, want %s", tc.expression, factor.Type, tc.wantType)
+		}
+		if factor.Lookback != tc.wantLookback {
+			t.Errorf("%s: lookback = %d, want %d", tc.expression, factor.Lookback, tc.wantLookback)
+		}
+		if tc.canonical != "" && factor.Outputs[0].Root.Canonical() != tc.canonical {
+			t.Errorf("%s: canonical = %s, want %s", tc.expression, factor.Outputs[0].Root.Canonical(), tc.canonical)
+		}
+	}
+
+	// ts_reg_beta / ts_reg_resid 支持整数参数窗口；换序 y/x 或改变 k 均改变规范文本。
+	paramReg := mustCompile(t, "params: {w: {type: int, min: 5, max: 60, default: 20}}\noutput: ts_reg_beta(close, volume, w)\n")
+	if paramReg.Lookback != 60 || paramReg.Type != FactorTypeTimeSeries {
+		t.Fatalf("paramReg lookback=%d type=%s", paramReg.Lookback, paramReg.Type)
+	}
+	paramResid := mustCompile(t, "params: {w: {type: int, min: 2, max: 40, default: 10}}\noutput: ts_reg_resid(close, volume, w)\n")
+	if paramResid.Lookback != 40 || paramResid.Type != FactorTypeTimeSeries {
+		t.Fatalf("paramResid lookback=%d type=%s", paramResid.Lookback, paramResid.Type)
+	}
+	if mustCompile(t, outputSpec(`ts_reg_beta(close, volume, 20)`)).CanonicalText() ==
+		mustCompile(t, outputSpec(`ts_reg_beta(volume, close, 20)`)).CanonicalText() {
+		t.Fatal("swapping y and x in ts_reg_beta must change canonical text")
+	}
+	if mustCompile(t, outputSpec(`cs_winsorize(close, 3)`)).CanonicalText() ==
+		mustCompile(t, outputSpec(`cs_winsorize(close, 4)`)).CanonicalText() {
+		t.Fatal("different k in cs_winsorize must change canonical text")
+	}
+
+	// GroupArg 校验：gs_winsorize(x, k, g) 跳过常量 k，g 在 ProgramNode.Args 中的下标必须为 1。
+	fn, ok := LookupFunction("gs_winsorize")
+	if !ok || fn.GroupArg() != 1 {
+		t.Fatalf("gs_winsorize GroupArg = %d, want 1", fn.GroupArg())
+	}
+	if csFn, _ := LookupFunction("cs_winsorize"); csFn.GroupArg() != -1 {
+		t.Fatalf("cs_winsorize GroupArg = %d, want -1", csFn.GroupArg())
+	}
+
+	invalid := []struct {
+		name, text, want string
+	}{
+		{"cs_winsorize k zero", outputSpec(`cs_winsorize(close, 0)`), "cs_winsorize 的 k 必须大于 0"},
+		{"cs_winsorize k neg zero", outputSpec(`cs_winsorize(close, -0.0)`), "cs_winsorize 的 k 必须大于 0"},
+		{"cs_winsorize k folded zero", outputSpec(`cs_winsorize(close, 1 - 1)`), "cs_winsorize 的 k 必须大于 0"},
+		{"cs_winsorize k neg", outputSpec(`cs_winsorize(close, -3)`), "0～100 之间的字面量"},
+		{"cs_winsorize k too big", outputSpec(`cs_winsorize(close, 101)`), "0～100 之间的字面量"},
+		{"cs_winsorize k nan", outputSpec(`cs_winsorize(close, nan)`), "不能是 nan"},
+		{"cs_winsorize k param", "params: {k: {type: float, min: 1, max: 5, default: 3}}\noutput: cs_winsorize(close, k)\n", "只能写字面量，不能使用参数 k"},
+		{"cs_winsorize k series", outputSpec(`cs_winsorize(close, volume)`), "0～100 之间的字面量"},
+		{"cs_winsorize x const", outputSpec(`cs_winsorize(1, 3)`), "必须依赖输入列"},
+		{"gs_winsorize k zero", outputSpec(`gs_winsorize(close, 0, industry)`), "gs_winsorize 的 k 必须大于 0"},
+		{"gs_winsorize k neg zero", outputSpec(`gs_winsorize(close, -0.0, industry)`), "gs_winsorize 的 k 必须大于 0"},
+		{"gs_winsorize k folded zero", outputSpec(`gs_winsorize(close, 1 - 1, industry)`), "gs_winsorize 的 k 必须大于 0"},
+		{"gs_winsorize k neg", outputSpec(`gs_winsorize(close, -1, industry)`), "0～100 之间的字面量"},
+		{"gs_winsorize k too big", outputSpec(`gs_winsorize(close, 101, industry)`), "0～100 之间的字面量"},
+		{"gs_winsorize k nan", outputSpec(`gs_winsorize(close, nan, industry)`), "不能是 nan"},
+		{"gs_winsorize k param", "params: {k: {type: float, min: 1, max: 5, default: 3}}\noutput: gs_winsorize(close, k, industry)\n", "只能写字面量，不能使用参数 k"},
+		{"gs_winsorize g const", outputSpec(`gs_winsorize(close, 3, 1)`), "参数 g 必须依赖输入列"},
+		{"gs_winsorize g bool", outputSpec(`gs_winsorize(close, 3, close > open)`), "需要数值序列，得到布尔序列"},
+		{"gs_winsorize missing g", outputSpec(`gs_winsorize(close, 3)`), "需要 3 个参数，写了 2 个"},
+		{"ts_reg_beta n=1", outputSpec(`ts_reg_beta(close, volume, 1)`), "2～100000"},
+		{"ts_reg_resid n=1", outputSpec(`ts_reg_resid(close, volume, 1)`), "2～100000"},
+		{"ts_reg_beta y const", outputSpec(`ts_reg_beta(1, volume, 10)`), "必须依赖输入列"},
+		{"ts_reg_resid x const", outputSpec(`ts_reg_resid(close, 1, 10)`), "必须依赖输入列"},
+		{"ts_reg_beta param min=1", "params: {w: {type: int, min: 1, max: 20, default: 10}}\noutput: ts_reg_beta(close, volume, w)\n", "范围在 2～100000 内"},
+		{"ts_reg_resid param min=1", "params: {w: {type: int, min: 1, max: 20, default: 10}}\noutput: ts_reg_resid(close, volume, w)\n", "范围在 2～100000 内"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Compile(tc.text)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want containing %q", err, tc.want)
+			}
+			if tc.name == "cs_winsorize k zero" && strings.Contains(err.Error(), "按参数默认值") {
+				t.Fatalf("literal-only validate error should not append 参数默认值 suffix: %v", err)
+			}
+		})
+	}
+}

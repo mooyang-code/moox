@@ -127,6 +127,12 @@ var rolling = map[string]Rolling{
 	"ts_cov": func(ints []int, _ []float64) SeriesKernel {
 		return windowed2(ints[0], covariance)
 	},
+	"ts_reg_beta": func(ints []int, _ []float64) SeriesKernel {
+		return windowed2(ints[0], regBeta)
+	},
+	"ts_reg_resid": func(ints []int, _ []float64) SeriesKernel {
+		return windowed2(ints[0], regResid)
+	},
 	"ts_quantile": func(ints []int, floats []float64) SeriesKernel {
 		q := floats[0]
 		return sortedWindow(ints[0], func(sorted []float64) float64 { return quantileLinear(sorted, q) })

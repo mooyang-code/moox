@@ -1854,3 +1854,183 @@ func TestFactorDSLSection11SnippetsCompile(t *testing.T) {
 		})
 	}
 }
+
+// TestBrainFirstClassOpsMatchComposedRecipes 验证新增的四个一等算子（cs_winsorize、gs_winsorize、
+// ts_reg_beta、ts_reg_resid）与等价组合配方逐点一致（误差 < 1e-12），且覆盖单样本、常值、NaN 与零方差边界。
+func TestBrainFirstClassOpsMatchComposedRecipes(t *testing.T) {
+	const tol = 1e-12
+
+	// 1. cs_winsorize(x, 3) 与等价配方一致
+	t.Run("cs_winsorize_parity", func(t *testing.T) {
+		fBuiltin, err := factorexpr.Compile("output: cs_winsorize(x, 3)\n")
+		if err != nil {
+			t.Fatalf("compile builtin: %v", err)
+		}
+		fComposed, err := factorexpr.Compile(`let:
+  mu: cs_mean(x)
+  sd: fill_nan(cs_std(x), 0)
+output: where(is_nan(x), nan, where(sd > 0, clip(x, mu - 3 * sd, mu + 3 * sd), x))
+`)
+		if err != nil {
+			t.Fatalf("compile composed: %v", err)
+		}
+		prog, err := factorexpr.NewProgram([]factorexpr.ProgramInput{
+			{Key: "builtin", FactorID: "builtin", Factor: fBuiltin},
+			{Key: "composed", FactorID: "composed", Factor: fComposed},
+		})
+		if err != nil {
+			t.Fatalf("NewProgram: %v", err)
+		}
+		subs := make([]string, 14)
+		for i := range subs {
+			subs[i] = fmt.Sprintf("S%02d", i+1)
+		}
+		// tm=0 含极端离群值与 NaN；tm=1 全常值；tm=2 仅 1 个有效值
+		panel := buildTestPanel(t, 3, []string{"x"}, subs, func(s int, _ string, tm int) map[string]float64 {
+			switch tm {
+			case 0:
+				if s == 13 {
+					return map[string]float64{"x": math.NaN()}
+				}
+				if s == 12 {
+					return map[string]float64{"x": 500.0}
+				}
+				return map[string]float64{"x": float64(s + 1)}
+			case 1:
+				if s == 13 {
+					return map[string]float64{"x": math.NaN()}
+				}
+				return map[string]float64{"x": 9.5}
+			default:
+				if s == 0 {
+					return map[string]float64{"x": 42.0}
+				}
+				return map[string]float64{"x": math.NaN()}
+			}
+		})
+		res := runBrainProgram(t, prog, panel, 0, 2)
+		for tm := 0; tm < 3; tm++ {
+			for s := range subs {
+				assertNearOrNaN(t, fmt.Sprintf("tm=%d %s", tm, subs[s]), res.Value(0, s, tm), res.Value(1, s, tm), tol)
+			}
+		}
+	})
+
+	// 2. gs_winsorize(x, 3, g) 与等价配方一致（含动态分桶、混合 NaN、单样本组、常值组、全 NaN 组、g=NaN）
+	t.Run("gs_winsorize_parity", func(t *testing.T) {
+		fBuiltin, err := factorexpr.Compile("output: gs_winsorize(x, 3, g)\n")
+		if err != nil {
+			t.Fatalf("compile builtin: %v", err)
+		}
+		fComposed, err := factorexpr.Compile(`let:
+  mu: gs_mean(x, g)
+  cnt: gs_count(not is_nan(x), g)
+  d: x - mu
+  sd: where(cnt >= 2, sqrt(gs_sum(d * d, g) / (cnt - 1)), 0)
+output: where(is_nan(x) or is_nan(g), nan, where(sd > 0, clip(x, mu - 3 * sd, mu + 3 * sd), x))
+`)
+		if err != nil {
+			t.Fatalf("compile composed: %v", err)
+		}
+		prog, err := factorexpr.NewProgram([]factorexpr.ProgramInput{
+			{Key: "builtin", FactorID: "builtin", Factor: fBuiltin},
+			{Key: "composed", FactorID: "composed", Factor: fComposed},
+		})
+		if err != nil {
+			t.Fatalf("NewProgram: %v", err)
+		}
+		subs := make([]string, 20)
+		for i := range subs {
+			subs[i] = fmt.Sprintf("S%02d", i+1)
+		}
+		panel := buildTestPanel(t, 1, []string{"x", "g"}, subs, func(s int, _ string, _ int) map[string]float64 {
+			switch {
+			case s < 12:
+				v := float64(s + 1)
+				if s == 11 {
+					v = 300.0
+				}
+				return map[string]float64{"x": v, "g": 10}
+			case s == 12:
+				return map[string]float64{"x": math.NaN(), "g": 10}
+			case s == 13:
+				return map[string]float64{"x": 7.5, "g": 20}
+			case s == 14 || s == 15:
+				return map[string]float64{"x": 3.0, "g": 30}
+			case s == 16:
+				return map[string]float64{"x": 6.0, "g": 40}
+			case s == 17:
+				return map[string]float64{"x": math.NaN(), "g": 40}
+			case s == 18:
+				return map[string]float64{"x": math.NaN(), "g": 50}
+			default:
+				return map[string]float64{"x": 5.0, "g": math.NaN()}
+			}
+		})
+		res := runBrainProgram(t, prog, panel, 0, 0)
+		for s := range subs {
+			assertNearOrNaN(t, subs[s], res.Value(0, s, 0), res.Value(1, s, 0), tol)
+		}
+	})
+
+	// 3. ts_reg_beta(y, x, 20) / ts_reg_resid(y, x, 20) 与等价组合配方一致
+	t.Run("ts_reg_parity", func(t *testing.T) {
+		fBuiltin, err := factorexpr.Compile(`let:
+  ret: pct_change(close, 1)
+  mkt: pct_change(cs_ref(close, "BTC-USDT"), 1)
+outputs:
+  beta: ts_reg_beta(ret, mkt, 20)
+  resid: ts_reg_resid(ret, mkt, 20)
+`)
+		if err != nil {
+			t.Fatalf("compile builtin: %v", err)
+		}
+		fComposed, err := factorexpr.Compile(`let:
+  ret: pct_change(close, 1)
+  mkt: pct_change(cs_ref(close, "BTC-USDT"), 1)
+  b: ts_cov(ret, mkt, 20) / ts_var(mkt, 20)
+  a: ts_mean(ret, 20) - b * ts_mean(mkt, 20)
+outputs:
+  beta: b
+  resid: ret - (a + b * mkt)
+`)
+		if err != nil {
+			t.Fatalf("compile composed: %v", err)
+		}
+		prog, err := factorexpr.NewProgram([]factorexpr.ProgramInput{
+			{Key: "builtin", FactorID: "builtin", Factor: fBuiltin},
+			{Key: "composed", FactorID: "composed", Factor: fComposed},
+		})
+		if err != nil {
+			t.Fatalf("NewProgram: %v", err)
+		}
+		subs := []string{"BTC-USDT", "ETH-USDT", "SOL-USDT"}
+		const length = 50
+		px := map[string][]float64{
+			"BTC-USDT": make([]float64, length),
+			"ETH-USDT": make([]float64, length),
+			"SOL-USDT": make([]float64, length),
+		}
+		px["BTC-USDT"][0], px["ETH-USDT"][0], px["SOL-USDT"][0] = 50000, 3000, 150
+		for tm := 1; tm < length; tm++ {
+			m := 0.01*math.Sin(float64(tm)*0.6) + 0.004*math.Cos(float64(tm)*1.7)
+			if tm >= 28 {
+				m = 0 // 构造零方差段验证同返 NaN
+			}
+			px["BTC-USDT"][tm] = px["BTC-USDT"][tm-1] * (1 + m)
+			px["ETH-USDT"][tm] = px["ETH-USDT"][tm-1] * (1 + 0.002 + 1.5*m)
+			px["SOL-USDT"][tm] = px["SOL-USDT"][tm-1] * (1 - 0.001 + 1.8*m + 0.003*math.Sin(float64(tm)*2.3))
+		}
+		panel := buildTestPanel(t, length, []string{"close"}, subs, func(_ int, sub string, tm int) map[string]float64 {
+			return map[string]float64{"close": px[sub][tm]}
+		})
+		res := runBrainProgram(t, prog, panel, 20, length-1)
+		// Columns: 0=builtin beta, 1=builtin resid, 2=composed beta, 3=composed resid
+		for tm := 20; tm < length; tm++ {
+			for s := range subs {
+				assertNearOrNaN(t, fmt.Sprintf("tm=%d %s beta", tm, subs[s]), res.Value(0, s, tm), res.Value(2, s, tm), tol)
+				assertNearOrNaN(t, fmt.Sprintf("tm=%d %s resid", tm, subs[s]), res.Value(1, s, tm), res.Value(3, s, tm), tol)
+			}
+		}
+	})
+}

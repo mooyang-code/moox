@@ -379,6 +379,10 @@ func TestFunctionsMarkdown(t *testing.T) {
 	}
 	for _, want := range []string{
 		"| 截面（聚合广播） | `cs_quantile` | x（序列）、q（常量 0～1） |",
+		"| 截面 | `cs_winsorize` | x（序列）、k（常量 0～100） |",
+		"| 截面 | `gs_winsorize` | x（序列）、k（常量 0～100）、g（分组键序列） |",
+		"| 时序 | `ts_reg_beta` | y（序列）、x（序列）、n（常量 2～100000） |",
+		"| 时序 | `ts_reg_resid` | y（序列）、x（序列）、n（常量 2～100000） |",
 		"| 时序 | `pct_change` | x（序列）、k（常量 1～100000，可选，默认 1） |",
 		"sign(x) · \\|x\\|^e",
 	} {
