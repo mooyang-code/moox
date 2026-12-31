@@ -135,6 +135,14 @@ func (s *Store) LastTargetHadPairs(ctx context.Context, spaceID, logicalAccountI
 	return len(weights) > 0 && strings.Contains(weights[0], `"pair_id"`), err
 }
 
+// PriorTargetHadPairs 报告组合排除当前目标（excludeTargetID）之外，最近一份不为空的正式目标是不是配对目标。
+// 覆盖“空目标清仓”与“配对持仓直接切普通非空目标”两条退场路径，避免配对两条腿各自挂单造成单腿裸露。
+func (s *Store) PriorTargetHadPairs(ctx context.Context, spaceID, logicalAccountID, excludeTargetID string) (bool, error) {
+	var weights []string
+	err := s.db.WithContext(ctx).Raw(queryPriorTargetWeights, spaceID, logicalAccountID, excludeTargetID).Scan(&weights).Error
+	return len(weights) > 0 && strings.Contains(weights[0], `"pair_id"`), err
+}
+
 // ListPairTargetWeights 返回组合在 since 之后接受过的配对目标的权重 JSON，内容相同的只留一份，按最后一次出现的时间升序。
 func (s *Store) ListPairTargetWeights(ctx context.Context, spaceID, logicalAccountID string, since int64) ([]string, error) {
 	var weights []string
@@ -282,6 +290,9 @@ const (
 		ORDER BY c_recorded_at`
 	queryLastTargetWeights = `SELECT c_weights_json FROM t_logical_account_target_history
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_shadow = 0 AND c_weights_json <> '[]'
+		ORDER BY c_recorded_at DESC LIMIT 1`
+	queryPriorTargetWeights = `SELECT c_weights_json FROM t_logical_account_target_history
+		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_target_id <> ? AND c_shadow = 0 AND c_weights_json <> '[]'
 		ORDER BY c_recorded_at DESC LIMIT 1`
 	queryPairTargetWeights = `SELECT c_weights_json FROM t_logical_account_target_history
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_recorded_at > ? AND c_shadow = 0 AND instr(c_weights_json, '"pair_id"') > 0

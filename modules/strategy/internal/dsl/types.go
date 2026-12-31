@@ -23,6 +23,8 @@ const (
 	WeightMethodEqual = "equal"
 	// WeightMethodRank 按名次线性配权：最优 N 份、最差 1 份，方向与 select 一致。
 	WeightMethodRank = "rank"
+	// WeightMethodColumn 按指定数值列的正值比例配权。
+	WeightMethodColumn = "column"
 
 	// DefaultMaxMissing 是缺数守门的默认阈值：缺数标的占预期集合的比例超过它则整期跳过。
 	DefaultMaxMissing = "0.2"
@@ -75,9 +77,11 @@ type Select struct {
 }
 
 // Weight 描述配权：Total 是规则预算上限，Cap 是规则内单标的上限（HasCap 为 false 表示不限）。
+// Method 为 column 时，Column 指定按正值比例配权的列名（支持主帧列、来源名.列名，以及配对规则的 let/long.*/short.*/ratio）。
 type Weight struct {
 	Total  quant.Decimal
 	Method string
+	Column string
 	Cap    quant.Decimal
 	HasCap bool
 }

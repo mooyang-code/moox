@@ -35,7 +35,7 @@ const (
 	fundingFetchTimeout = time.Minute
 )
 
-// FundingFix 是一次资金费复核发现的更正记录：同一小时槽重取后，该合约在本小时内的结算之和与槽中原值不一致。
+// FundingFix 是一次资金费复核发现的更正记录：同一小时槽重取后，该合约在本小时内的结算之和或结算次数与槽中原值不一致。
 type FundingFix struct {
 	// Market 是行情市场键（如 binance-swap）。
 	Market string
@@ -49,6 +49,10 @@ type FundingFix struct {
 	OldValue float64
 	// NewValue 是本次复核取到的新结算之和（本次无记录或为 0 时为 0）。
 	NewValue float64
+	// OldCount 是复核前槽中原有的有效结算次数（原无记录时为 0）。
+	OldCount int64
+	// NewCount 是本次复核取到的新有效结算次数（本次无记录时为 0）。
+	NewCount int64
 }
 
 // FundingClock 是资金费缓存使用的时钟，测试注入假时钟。
@@ -65,8 +69,8 @@ func (systemFundingClock) AfterFunc(d time.Duration, f func()) func() bool {
 	return time.AfterFunc(d, f).Stop
 }
 
-// FundingCache 是进程内按小时的全市场资金费结算缓存：键是（小时, 合约），值是这一小时内的结算之和。
-// 推送提交与实时拉取只读缓存；没就绪的小时槽异步按需补取。启用后（计划里有数据集选了 funding_rate）
+// FundingCache 是进程内按小时的全市场资金费结算缓存：键是（小时, 合约），值是这一小时内的结算之和与有效结算次数。
+// 推送提交与实时拉取只读缓存；没就绪的小时槽异步按需补取。启用后（计划里有数据集选了 funding_rate 或 funding_count）
 // 每个整点后约 2 分钟首次取数，H+55m 重取并与原值比对，同时在同一个 :55 调度里对已就绪的 H-23h 槽
 // 做第二次复核比对，发现差异时产出 FundingFix 更正记录。补采按合约直接查，不经缓存。
 type FundingCache struct {
@@ -86,6 +90,7 @@ type FundingCache struct {
 type fundingHour struct {
 	ready     bool
 	rates     map[string]float64
+	counts    map[string]int64
 	fetching  bool
 	scheduled bool
 	failures  int
@@ -185,6 +190,22 @@ func (c *FundingCache) Sum(symbol string, start, end time.Time) (float64, bool) 
 	return total, true
 }
 
+// Count 返回合约在 [start, end) 覆盖的各小时槽的有效结算次数之和；本区间没有结算时为 0。任何一个小时槽未就绪时返回 false。
+func (c *FundingCache) Count(symbol string, start, end time.Time) (int64, bool) {
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var total int64
+	for _, hour := range fundingHours(start, end) {
+		slot := c.slots[hour.Unix()]
+		if slot == nil || !slot.ready {
+			return 0, false
+		}
+		total += slot.counts[symbol]
+	}
+	return total, true
+}
+
 // Prepare 确保 [start, end) 覆盖的小时槽都在取数。全部已就绪时返回 true，不调用 notify；
 // 否则在全部就绪后调用一次 notify（在缓存的取数协程里调用，必须很快返回）。返回的 cancel 撤销等待。
 func (c *FundingCache) Prepare(start, end time.Time, notify func()) (ready bool, cancel func()) {
@@ -231,7 +252,7 @@ func (c *FundingCache) Query(ctx context.Context, symbol string, start, end time
 	return c.source.FundingRates(ctx, symbol, start, end)
 }
 
-// Activate 启动整点取数与复核；maxStep 是计划里选了 funding_rate 的最长一根（不足 1h 按 1h 算）。
+// Activate 启动整点取数与复核；maxStep 是计划里选了资金费字段的最长一根（不足 1h 按 1h 算）。
 // 启动时，以及已启用后最长一根变长（例如原来只有 1h、又加了 1d）时，补取最长一根需要的小时槽。
 func (c *FundingCache) Activate(maxStep time.Duration) {
 	if maxStep < fundingSlotSpan {
@@ -402,12 +423,16 @@ func (c *FundingCache) fetch(hour time.Time, slot *fundingHour) {
 	for symbol, value := range marketdata.SumFundingRates(rates, hour, hour.Add(fundingSlotSpan)) {
 		sums[strings.ToUpper(strings.TrimSpace(symbol))] += value
 	}
+	counts := make(map[string]int64, len(rates))
+	for symbol, count := range marketdata.CountFundingRates(rates, hour, hour.Add(fundingSlotSpan)) {
+		counts[strings.ToUpper(strings.TrimSpace(symbol))] += count
+	}
 	updatedAt := c.clock.Now().UTC()
 	market := c.market
 	var fixes []FundingFix
 	var handler func(FundingFix)
 	if slot.ready && c.active {
-		fixes = diffFundingRates(market, hour.UTC(), updatedAt, slot.rates, sums)
+		fixes = diffFundingRates(market, hour.UTC(), updatedAt, slot.rates, sums, slot.counts, counts)
 		if len(fixes) > 0 {
 			handler = c.onFix
 			if handler == nil {
@@ -415,7 +440,7 @@ func (c *FundingCache) fetch(hour time.Time, slot *fundingHour) {
 			}
 		}
 	}
-	slot.rates, slot.ready, slot.failures = sums, true, 0
+	slot.rates, slot.counts, slot.ready, slot.failures = sums, counts, true, 0
 	var notify []func()
 	for _, waiter := range slot.liveWaiters() {
 		waiter.remaining--
@@ -438,12 +463,29 @@ func (c *FundingCache) fetch(hour time.Time, slot *fundingHour) {
 	}
 }
 
-// diffFundingRates 逐合约比对同一小时槽的新旧结算之和（取两边并集），差值绝对值超过 fundingFixEpsilon 记为更正。
-func diffFundingRates(market string, hour, updatedAt time.Time, oldRates, newRates map[string]float64) []FundingFix {
+// diffFundingRates 逐合约比对同一小时槽的新旧结算之和与结算次数（取四张表的合约并集）：
+// 费率差值绝对值超过 fundingFixEpsilon，或有效结算次数发生变化（含 0 费率晚公布）时均记为更正。
+func diffFundingRates(market string, hour, updatedAt time.Time, oldRates, newRates map[string]float64, oldCounts, newCounts map[string]int64) []FundingFix {
+	symbols := make(map[string]struct{}, len(oldRates)+len(newRates)+len(oldCounts)+len(newCounts))
+	for symbol := range oldRates {
+		symbols[symbol] = struct{}{}
+	}
+	for symbol := range newRates {
+		symbols[symbol] = struct{}{}
+	}
+	for symbol := range oldCounts {
+		symbols[symbol] = struct{}{}
+	}
+	for symbol := range newCounts {
+		symbols[symbol] = struct{}{}
+	}
 	var fixes []FundingFix
-	for symbol, newVal := range newRates {
+	for symbol := range symbols {
 		oldVal := oldRates[symbol]
-		if math.Abs(newVal-oldVal) > fundingFixEpsilon {
+		newVal := newRates[symbol]
+		oldCnt := oldCounts[symbol]
+		newCnt := newCounts[symbol]
+		if math.Abs(newVal-oldVal) > fundingFixEpsilon || oldCnt != newCnt {
 			fixes = append(fixes, FundingFix{
 				Market:         market,
 				ProviderSymbol: symbol,
@@ -451,21 +493,8 @@ func diffFundingRates(market string, hour, updatedAt time.Time, oldRates, newRat
 				UpdatedAt:      updatedAt,
 				OldValue:       oldVal,
 				NewValue:       newVal,
-			})
-		}
-	}
-	for symbol, oldVal := range oldRates {
-		if _, exists := newRates[symbol]; exists {
-			continue
-		}
-		if math.Abs(oldVal) > fundingFixEpsilon {
-			fixes = append(fixes, FundingFix{
-				Market:         market,
-				ProviderSymbol: symbol,
-				Hour:           hour,
-				UpdatedAt:      updatedAt,
-				OldValue:       oldVal,
-				NewValue:       0,
+				OldCount:       oldCnt,
+				NewCount:       newCnt,
 			})
 		}
 	}

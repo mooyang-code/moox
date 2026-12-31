@@ -59,6 +59,8 @@ func orderSettingsFromPB(value *tradepb.OrderSettings) ordersettings.Document {
 		MaxAttempts:             int(value.GetMaxAttempts()),
 		RestingRatio:            value.GetRestingRatio(),
 		RestingTTLSeconds:       int(value.GetRestingTtlSeconds()),
+		RestingAllowOpen:        value.GetRestingAllowOpen(),
+		RestingAllowClose:       value.GetRestingAllowClose(),
 	}
 }
 
@@ -84,6 +86,8 @@ func orderSettingsToPB(stored string) (*tradepb.OrderSettings, string) {
 		MaxAttempts:             int32(value.MaxAttempts),
 		RestingRatio:            value.RestingRatio,
 		RestingTtlSeconds:       int32(value.RestingTTLSeconds),
+		RestingAllowOpen:        value.RestingAllowOpen,
+		RestingAllowClose:       value.RestingAllowClose,
 	}, ""
 }
 

@@ -93,6 +93,18 @@ func capShortNote(rule *dsl.CompiledRule, count int) string {
 	return fmt.Sprintf("规则 %s 的 select 按比例换算出 %d 个，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金", rule.Rule.ID, count, weight.Cap.String(), count, weight.Total.String())
 }
 
+// columnCapShortNote 在 weight.method=column 且配了 cap 时，剔除非正值后有效正值个数 posCount > 0 且 cap × posCount < total 时返回摘要说明。
+func columnCapShortNote(rule *dsl.CompiledRule, posCount int) string {
+	weight := rule.Rule.Weight
+	if weight.Method != dsl.WeightMethodColumn || !weight.HasCap || posCount <= 0 {
+		return ""
+	}
+	if weight.Cap.Mul(quant.Must(fmt.Sprint(posCount))).Cmp(weight.Total) >= 0 {
+		return ""
+	}
+	return fmt.Sprintf("规则 %s 的权重列 %s 仅有 %d 个正值标的，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金", rule.Rule.ID, weight.Column, posCount, weight.Cap.String(), posCount, weight.Total.String())
+}
+
 // inRange 只保留名次落在 select.range 闭区间里的候选（保持原顺序）；没写 range 时原样返回。
 func inRange(sel dsl.Select, ordered []string, rankOf map[string]int) []string {
 	if !sel.HasRange() {

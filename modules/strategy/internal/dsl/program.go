@@ -55,13 +55,21 @@ func (r *CompiledRule) stageTargets() []**Expression {
 	return []**Expression{&r.Filter, &r.Score, &r.SelectWhere, &r.FilterAfter, &r.ThenScore, &r.HoldEntry, &r.HoldExit, &r.Scale}
 }
 
-// DirectColumns 是规则直接写列名（不经表达式）引用的当期列：select.group.by（主帧的列名，或写作 来源名.列名 的来源列，
-// 与表达式引用的来源列走同一条路：计入必需列、SourceColumns 与缺数划分）。
+// DirectColumns 是规则直接写列名（不经表达式）引用的当期列：select.group.by 与 method=column 时的 weight.column
+// （主帧的列名，或写作 来源名.列名 的来源列，以及配对规则的 let/long.*/short.*/ratio；
+// 与表达式引用的列走同一条路：计入必需列、SourceColumns 与缺数划分）。
 func (r Rule) DirectColumns() []string {
+	set := make(map[string]struct{}, 2)
 	if r.Select.Group != nil {
-		return []string{r.Select.Group.By}
+		set[r.Select.Group.By] = struct{}{}
 	}
-	return nil
+	if r.Weight.Method == WeightMethodColumn && r.Weight.Column != "" {
+		set[r.Weight.Column] = struct{}{}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return sortedKeys(set)
 }
 
 // Expressions 按固定顺序返回非空的阶段表达式。

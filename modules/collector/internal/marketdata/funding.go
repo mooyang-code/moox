@@ -51,6 +51,18 @@ func SumFundingRates(rates []FundingRate, start, end time.Time) map[string]float
 	return sums
 }
 
+// CountFundingRates 按合约统计结算时刻落在 [start, end) 内的有效资金费结算条数；没有结算的合约不出现在结果里（调用方按 0 处理）。
+func CountFundingRates(rates []FundingRate, start, end time.Time) map[string]int64 {
+	counts := make(map[string]int64)
+	for _, rate := range rates {
+		if rate.FundingTime.Before(start) || !rate.FundingTime.Before(end) {
+			continue
+		}
+		counts[rate.ProviderSymbol]++
+	}
+	return counts
+}
+
 // 资金费取数失败的原因（指标标签）。
 const (
 	FundingFailureRateLimited = "rate_limited"

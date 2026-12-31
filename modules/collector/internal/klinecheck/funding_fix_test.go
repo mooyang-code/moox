@@ -636,3 +636,50 @@ func TestSubmitFundingFixesConcurrentCallsDoNotDuplicateJobs(t *testing.T) {
 	wg.Wait()
 	require.EqualValues(t, 1, totalCreated.Load())
 }
+
+// 仅选 funding_count 的任务同样触发资金费复核更正补采（含 Tasks 列表路径、planHasFundingField 路径），
+// 且首次补历史固定走本地执行端而非 SCF。
+func TestSubmitFundingFixesSupportsFundingCountOnlyTaskAndPlan(t *testing.T) {
+	hour := time.Now().UTC().Add(24 * time.Hour).Truncate(24 * time.Hour).Add(8 * time.Hour)
+	updatedAt := hour.Add(55 * time.Minute)
+	fields := []string{"close", domain.FieldFundingCount}
+	h := newFundingFixHarness(t, updatedAt.Add(time.Minute),
+		[]fetchplan.TaskGroup{swapGroup("ds_count_15m", "15m", domain.IngestStreaming, fields, "BTC-USDT")},
+		[]domain.CollectionTask{swapTask("t_count_15m", "ds_count_15m", "15m", domain.IngestStreaming, true, fields)},
+	)
+	ctx := context.Background()
+
+	// 1. 0 费率晚公布（OldValue=NewValue=0, OldCount=0->NewCount=1）通过 Tasks 路径命中并建作业。
+	jobs, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{{
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour, UpdatedAt: updatedAt,
+		OldValue: 0, NewValue: 0, OldCount: 0, NewCount: 1,
+	}})
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+
+	// 2. Tasks 为 nil 时回落到 planHasFundingField，同样能识别仅选 funding_count 的数据集。
+	h.backfiller.Tasks = nil
+	h.now = updatedAt.Add(time.Hour + time.Minute)
+	jobs2, err := h.backfiller.SubmitFundingFixes(ctx, "crypto", []marketfetch.FundingFix{{
+		Market: "binance-swap", ProviderSymbol: "BTCUSDT", Hour: hour.Add(time.Hour), UpdatedAt: updatedAt.Add(time.Hour),
+		OldValue: 0, NewValue: 0, OldCount: 0, NewCount: 1,
+	}})
+	require.NoError(t, err)
+	require.Len(t, jobs2, 1)
+
+	// 3. 仅选 funding_count 的 seed 作业必须走本地执行端，不得切到 SCF。
+	barStart := hour.Add(-2 * time.Hour)
+	barEnd := barStart.Add(15 * time.Minute)
+	require.NoError(t, h.db.Backfill().CreateJob(ctx, store.BackfillJob{
+		JobID: "seed-count-only", SpaceID: "crypto", Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap,
+		DatasetID: "ds_count_15m", Frequency: "15m", From: barStart, To: barEnd,
+	}, []store.BackfillChunk{{
+		DatasetID: "ds_count_15m", Frequency: "15m", SubjectID: "BTC-USDT",
+		From: barStart, To: barEnd, ChunkID: "c-seed-count",
+	}}))
+	require.NoError(t, h.backfiller.Tick(ctx, "crypto"))
+	h.backfiller.Wait()
+	require.NoError(t, h.backfiller.Tick(ctx, "crypto"))
+	require.NotEmpty(t, h.localInvoke.events, "仅选 funding_count 的补采必须走本地执行端")
+	require.Empty(t, h.scfInvoke.events, "仅选 funding_count 的补采不得切到 SCF")
+}

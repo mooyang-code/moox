@@ -243,8 +243,9 @@ func TestPickRestingIsReproducibleAndFollowsPerDirectionBudget(t *testing.T) {
 	}
 	target := store.LogicalAccountTargetRecord{LogicalAccountID: "logical-1", TargetID: "target-1"}
 
-	picked := pickResting(env, target, actions, desired, members, notional)
-	require.Equal(t, picked, pickResting(env, target, actions, desired, members, notional), "同一个种子结果相同")
+	now := time.Now().UTC()
+	picked := pickResting(env, target, now, actions, desired, members, notional)
+	require.Equal(t, picked, pickResting(env, target, now, actions, desired, members, notional), "同一个种子结果相同")
 	buys, sells := 0, 0
 	for _, action := range actions {
 		if _, ok := picked[action.instrument.InstrumentID]; ok {
@@ -262,7 +263,7 @@ func TestPickRestingIsReproducibleAndFollowsPerDirectionBudget(t *testing.T) {
 	different := false
 	for index := 0; index < 20 && !different; index++ {
 		other.TargetID = fmt.Sprintf("target-%d", index)
-		different = fmt.Sprint(pickResting(env, other, actions, desired, members, notional)) != fmt.Sprint(picked)
+		different = fmt.Sprint(pickResting(env, other, now, actions, desired, members, notional)) != fmt.Sprint(picked)
 	}
 	require.True(t, different, "换一个目标挑选的标的不同")
 }
@@ -276,12 +277,13 @@ func TestRestingEligibleExcludesOpeningClosingAndReversal(t *testing.T) {
 	target := func(quantity string) map[string]desiredTarget {
 		return map[string]desiredTarget{"BTC-USDT-SWAP": {Quantity: shared.MustDecimal(quantity)}}
 	}
-	require.True(t, restingEligible(action, target("10"), members("5")), "加仓")
-	require.False(t, restingEligible(action, target("10"), members("0")), "建仓")
-	require.False(t, restingEligible(action, target("0"), members("5")), "清仓")
-	require.False(t, restingEligible(action, target("10"), members("-5")), "反向")
+	require.True(t, restingEligible(action, target("10"), members("5"), false, false, false), "加仓")
+	require.False(t, restingEligible(action, target("10"), members("0"), false, false, false), "建仓")
+	require.False(t, restingEligible(action, target("0"), members("5"), false, false, false), "清仓")
+	require.False(t, restingEligible(action, nil, members("5"), false, false, false), "无目标清仓")
+	require.False(t, restingEligible(action, target("10"), members("-5"), false, false, false), "反向")
 	action.hasResting = true
-	require.False(t, restingEligible(action, target("10"), members("5")), "已有挂单")
+	require.False(t, restingEligible(action, target("10"), members("5"), false, false, false), "已有挂单")
 }
 
 // 系统单（BNB 补买、稳定币调平）不是外部单也不是人工单：不会暂停组合，也不会被当成本目标的子单。
@@ -423,4 +425,254 @@ func TestPickRestingSkipsDustBelowMinNotional(t *testing.T) {
 	require.True(t, belowMinNotional(laneAction{instrument: instrument}, members("0.0048"), shared.MustDecimal("1000")))
 	require.False(t, belowMinNotional(laneAction{instrument: instrument}, members("0.006"), shared.MustDecimal("1000")))
 	require.False(t, belowMinNotional(laneAction{instrument: instrument}, members("-1"), shared.MustDecimal("1000")))
+}
+
+// 建仓、清仓双开关独立生效：
+//   - 仅开 resting_allow_open：0 → 非 0 走限价 GTC 挂单，清仓（目标消失）仍走吃单；
+//   - 仅开 resting_allow_close：目标消失（!ok）走带 ReduceOnly 的限价 GTC 挂单，建仓仍走吃单；
+//   - 反向开仓、多成员异号持仓、下架名单 reduceOnly、多成员清仓始终强制吃单。
+func TestRestingAllowOpenAndCloseIndependentlyAndSafetyGuards(t *testing.T) {
+	openOnlySettings := `{"order_mode":"MARKET","min_notional_swap":"0","resting_ratio":"1","resting_ttl_seconds":300,"resting_allow_open":true}`
+	closeOnlySettings := `{"order_mode":"MARKET","min_notional_swap":"0","resting_ratio":"1","resting_ttl_seconds":300,"resting_allow_close":true}`
+	bothSettings := `{"order_mode":"MARKET","min_notional_swap":"0","resting_ratio":"1","resting_ttl_seconds":300,"resting_allow_open":true,"resting_allow_close":true}`
+
+	// 1. 仅允许建仓挂单：建仓挂买一 GTC，空目标清仓仍吃单。
+	fOpen := swapPolicyFixture(t, openOnlySettings)
+	fOpen.now = time.Now().UTC()
+	fOpen.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "10"}})
+	_, err := fOpen.restingExecutor().Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Len(t, fOpen.orders.specs, 1)
+	require.Equal(t, exchange.OrderTypeLimit, fOpen.orders.specs[0].Type)
+	require.Equal(t, exchange.FillPolicyGTC, fOpen.orders.specs[0].FillPolicy)
+	require.Equal(t, "99.9", fOpen.orders.specs[0].LimitPrice.String())
+
+	fOpenNoClose := swapPolicyFixture(t, openOnlySettings)
+	fOpenNoClose.now = time.Now().UTC()
+	fOpenNoClose.position(t, "account-a", "BTCUSDT", "10")
+	fOpenNoClose.target(t, nil)
+	_, err = fOpenNoClose.restingExecutor().Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, exchange.OrderTypeMarket, fOpenNoClose.orders.specs[0].Type, "未开清仓开关时清仓必须吃单")
+
+	// 2. 仅允许清仓挂单：标的从目标中消失（!ok）触发清仓挂单且带 ReducePositionOnly；建仓仍吃单。
+	fClose := swapPolicyFixture(t, closeOnlySettings)
+	fClose.now = time.Now().UTC()
+	fClose.position(t, "account-a", "BTCUSDT", "10")
+	fClose.target(t, nil)
+	_, err = fClose.restingExecutor().Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Len(t, fClose.orders.specs, 1)
+	require.Equal(t, exchange.OrderTypeLimit, fClose.orders.specs[0].Type, "空目标清仓应挂卖一 GTC")
+	require.Equal(t, exchange.FillPolicyGTC, fClose.orders.specs[0].FillPolicy)
+	require.Equal(t, exchange.SideSell, fClose.orders.specs[0].Side)
+	require.Equal(t, "100.1", fClose.orders.specs[0].LimitPrice.String())
+	require.True(t, fClose.orders.specs[0].ReducePositionOnly, "永续清仓挂单必须带只减仓标记")
+
+	fCloseNoOpen := swapPolicyFixture(t, closeOnlySettings)
+	fCloseNoOpen.now = time.Now().UTC()
+	fCloseNoOpen.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "10"}})
+	_, err = fCloseNoOpen.restingExecutor().Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, exchange.OrderTypeMarket, fCloseNoOpen.orders.specs[0].Type, "未开建仓开关时建仓必须吃单")
+
+	// 3. 反向开仓仍强制吃单。
+	fRev := swapPolicyFixture(t, bothSettings)
+	fRev.now = time.Now().UTC()
+	fRev.position(t, "account-a", "BTCUSDT", "10")
+	fRev.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "-10"}})
+	_, err = fRev.restingExecutor().Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, exchange.OrderTypeMarket, fRev.orders.specs[0].Type, "反向开仓不得挂单")
+
+	// 4. restingEligible 细粒度安全守卫：下架 reduceOnly、多成员清仓、多成员异号持仓一律返回 false；单成员持仓 + 另一成员零头允许清仓挂单。
+	inst := store.InstrumentRecord{InstrumentID: "BTC-USDT-SWAP", MinExchangeQuantity: "1", ExchangeQuantityStep: "1"}
+	act := laneAction{instrument: inst, delta: shared.MustDecimal("-10"), reducing: true}
+	require.False(t, restingEligible(act, nil, []memberState{
+		{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("10")}, reduceOnly: map[string]bool{"BTC-USDT-SWAP": true}},
+	}, true, true, false), "下架名单标的必须吃单")
+	require.False(t, restingEligible(act, nil, []memberState{
+		{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("10")}},
+		{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("5")}},
+	}, true, true, false), "多成员清仓不得挂单")
+	require.True(t, restingEligible(act, nil, []memberState{
+		{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("10")}},
+		{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("0.2")}},
+	}, true, true, false), "仅 1 个成员持有可交易量、另一成员为不可交易零头时允许清仓挂单")
+	require.False(t, restingEligible(act, nil, []memberState{
+		{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("10")}},
+		{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("-2")}},
+	}, true, true, false), "多成员异号持仓不得挂单")
+	require.False(t, restingEligible(act, nil, []memberState{
+		{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("10")}},
+	}, true, true, true), "配对退场抑制时不得挂单")
+}
+
+// 配对退场双腿保护（P0-2 & P1-A）：
+//   - 上一份非空正式目标是配对目标时，无论是空目标清仓还是直接切换到普通非空目标，整组合建仓与清仓都禁止挂单；
+//   - 上一份非空正式目标是普通目标时，建仓/清仓挂单照常生效。
+func TestRestingOpenCloseSuppressedWhenPriorTargetHadPairs(t *testing.T) {
+	bothSettings := `{"order_mode":"MARKET","min_notional_swap":"0","resting_ratio":"1","resting_ttl_seconds":300,"resting_allow_open":true,"resting_allow_close":true}`
+	ctx := context.Background()
+
+	recordHistory := func(t *testing.T, f *targetFixture, targetID, weightsJSON string, recordedAt time.Time) {
+		t.Helper()
+		require.NoError(t, f.store.Transaction(ctx, func(tx *store.Tx) error {
+			return tx.InsertTargetHistory(store.TargetHistoryRecord{
+				SpaceID: "space-1", TargetID: targetID, LogicalAccountID: "logical-1",
+				InstanceID: "runner-1", SessionID: "session-1", SessionStartedAt: 1_000, StrategyID: "strat-1",
+				BarEndTime: recordedAt.Add(-time.Minute).UnixMilli(), ValidUntil: recordedAt.Add(time.Hour).UnixMilli(),
+				RequestHash: "hash-" + targetID, SignalTime: recordedAt.UnixMilli(),
+				WeightsJSON: weightsJSON, Equity: "10000", EquitySourceTime: recordedAt.UnixMilli(),
+				ReferencePricesJSON: "{}", QuantityTargetsJSON: "[]", RecordedAt: recordedAt.UnixMilli(),
+			})
+		}))
+	}
+
+	// 1. 配对目标 → 空目标清仓：PriorTargetHadPairs=true，强制吃单。
+	fEmpty := swapPolicyFixture(t, bothSettings)
+	fEmpty.now = time.Now().UTC()
+	fEmpty.position(t, "account-a", "BTCUSDT", "10")
+	recordHistory(t, fEmpty, "target-prev-pair", `[{"instrument_id":"BTC-USDT-SWAP","market_type":"swap","target_weight":"0.5","pair_id":"p1"}]`, fEmpty.now.Add(-time.Hour))
+	fEmpty.target(t, nil)
+	_, err := fEmpty.restingExecutor().Converge(ctx, "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, exchange.OrderTypeMarket, fEmpty.orders.specs[0].Type, "配对空目标清仓必须走吃单")
+
+	// 2. 配对目标 → 直接切普通非空目标（历史表里已写入当前普通非空目标）：
+	// PriorTargetHadPairs 排除当前 target_id 后仍检出上一份配对，旧腿平仓与新腿建仓均强制吃单。
+	fSwitch := swapPolicyFixture(t, bothSettings)
+	fSwitch.now = time.Now().UTC()
+	fSwitch.position(t, "account-a", "BTCUSDT", "10")
+	recordHistory(t, fSwitch, "target-prev-pair", `[{"instrument_id":"BTC-USDT-SWAP","market_type":"swap","target_weight":"0.5","pair_id":"p1"}]`, fSwitch.now.Add(-time.Hour))
+	recordHistory(t, fSwitch, "target-current", `[{"instrument_id":"ETH-USDT-SWAP","market_type":"swap","target_weight":"0.5"}]`, fSwitch.now)
+	fSwitch.target(t, []store.InstrumentQuantity{{InstrumentID: "ETH-USDT-SWAP", Quantity: "5"}})
+	_, err = fSwitch.restingExecutor().Converge(ctx, "space-1", "logical-1")
+	require.NoError(t, err)
+	require.NotEmpty(t, fSwitch.orders.specs)
+	for _, spec := range fSwitch.orders.specs {
+		require.Equal(t, exchange.OrderTypeMarket, spec.Type, "配对切普通目标时旧腿与新腿均不得挂单：%s", spec.InstrumentID)
+	}
+
+	// 3. 普通目标 → 普通清仓：PriorTargetHadPairs=false，清仓挂单照常生效。
+	fNormal := swapPolicyFixture(t, bothSettings)
+	fNormal.now = time.Now().UTC()
+	fNormal.position(t, "account-a", "BTCUSDT", "10")
+	recordHistory(t, fNormal, "target-prev-normal", `[{"instrument_id":"BTC-USDT-SWAP","market_type":"swap","target_weight":"0.5"}]`, fNormal.now.Add(-time.Hour))
+	fNormal.target(t, nil)
+	_, err = fNormal.restingExecutor().Converge(ctx, "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, exchange.OrderTypeLimit, fNormal.orders.specs[0].Type, "非配对历史目标时允许清仓挂单")
+}
+
+// 周期安全线与准入前统一检查（P0-3 & P1-B）：
+//   - 1h 目标（ValidUntil - BarEndTime = 2h）配 TTL=3600s 时，实际到期被夹在 BarEndTime + 30m（半根 K 线）；
+//   - 距离安全线不足 5s（或已超过）时，所有候选（含同向加仓）统一跳过挂单直接吃单。
+func TestRestingOpenCloseHalfBarDeadlineCapAndUniformSkip(t *testing.T) {
+	settings, err := ordersettings.Parse(`{"resting_ratio":"1","resting_ttl_seconds":3600,"resting_allow_open":true}`)
+	require.NoError(t, err)
+	barEnd := time.Date(2026, 10, 21, 8, 0, 0, 0, time.UTC)
+	target := store.LogicalAccountTargetRecord{
+		LogicalAccountID: "logical-1", TargetID: "target-1",
+		BarEndTime: barEnd.UnixMilli(), ValidUntil: barEnd.Add(2 * time.Hour).UnixMilli(),
+	}
+	submittedAt := barEnd.Add(time.Minute)
+	record := store.OrderRecord{SubmittedAt: submittedAt.UnixMilli()}
+	expires := restingExpiresAt(record, target, settings)
+	wantCap := barEnd.Add(30 * time.Minute)
+	require.Equal(t, wantCap, expires, "TTL=3600s 应被周期安全线 30m 封顶")
+
+	// 距安全线只剩 4 秒（< MinOpenCloseRestingTTL=5s）：连同向加仓也统一跳过挂单，防止白挂即撤。
+	env := &laneEnv{settings: settings}
+	actions := []laneAction{{
+		instrument: store.InstrumentRecord{InstrumentID: "BTC-USDT-SWAP", MarketType: "swap"},
+		delta:      shared.MustDecimal("10"),
+	}}
+	desired := map[string]desiredTarget{"BTC-USDT-SWAP": {Quantity: shared.MustDecimal("110")}}
+	members := []memberState{{positions: map[string]shared.Decimal{"BTC-USDT-SWAP": shared.MustDecimal("100")}}}
+	notional := func(laneAction) (shared.Decimal, bool) { return shared.MustDecimal("1000"), true }
+
+	require.Empty(t, pickResting(env, target, wantCap.Add(-4*time.Second), actions, desired, members, notional), "距安全线不足 5s 统一不挂单")
+	require.Empty(t, pickResting(env, target, wantCap.Add(time.Minute), actions, desired, members, notional), "超过安全线统一不挂单")
+	require.Contains(t, pickResting(env, target, wantCap.Add(-10*time.Second), actions, desired, members, notional), "BTC-USDT-SWAP", "距安全线充足时允许挂单")
+}
+
+// 现货零头残留后重新建仓：allowOpen=true 时跳过 belowMinNotional 排除，允许建仓挂单。
+func TestRestingAllowOpenSkipsSpotDustBelowMinNotional(t *testing.T) {
+	settingsOpen, err := ordersettings.Parse(`{"resting_ratio":"1","resting_ttl_seconds":300,"resting_allow_open":true}`)
+	require.NoError(t, err)
+	settingsDefault, err := ordersettings.Parse(`{"resting_ratio":"1","resting_ttl_seconds":300}`)
+	require.NoError(t, err)
+	inst := store.InstrumentRecord{InstrumentID: "ETH-USDT-SPOT", MarketType: "spot", BaseAsset: "ETH", MinExchangeQuantity: "0.0001", MinNotional: "10"}
+	actions := []laneAction{{instrument: inst, delta: shared.MustDecimal("1")}}
+	desired := map[string]desiredTarget{"ETH-USDT-SPOT": {Quantity: shared.MustDecimal("1.004")}}
+	members := []memberState{{positions: map[string]shared.Decimal{"ETH-USDT-SPOT": shared.MustDecimal("0.004")}}} // $4 < $10 零头
+	notional := func(laneAction) (shared.Decimal, bool) { return shared.MustDecimal("1000"), true }
+	target := store.LogicalAccountTargetRecord{LogicalAccountID: "logical-1", TargetID: "target-1"}
+
+	require.Empty(t, pickResting(&laneEnv{settings: settingsDefault}, target, time.Now().UTC(), actions, desired, members, notional))
+	require.Contains(t, pickResting(&laneEnv{settings: settingsOpen}, target, time.Now().UTC(), actions, desired, members, notional), "ETH-USDT-SPOT")
+}
+
+// 普通账户现货建仓挂单闭环（P0-4）：
+// 挂单覆盖全部差额 → 目标 CONVERGED 但不提前归集现货资金 → TTL 到期撤单 → 转吃单成交 → 最终归集。
+func TestRestingSpotOpenPreventsPrematureWalletCollectionUntilFilled(t *testing.T) {
+	f := newMixedExecutorFixture(t)
+	f.setOrderSettings(t, `{"order_mode":"MARKET","min_notional_spot":"0","min_notional_swap":"0","resting_ratio":"1","resting_ttl_seconds":60,"resting_allow_open":true}`)
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_execution_mode = 'LIVE', c_live_environment = 'PRODUCTION',
+		c_credential_secret_id = 'secret-1', c_account_mode = 'BINANCE_STANDARD'`).Error)
+	f.setSpotBalance("ETH", "0")
+	f.now = time.Now().UTC()
+	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SPOT", Quantity: "3"}})
+	transfer := &fakeTransfer{}
+	executor := f.restingExecutor()
+	executor.Transfers = transfer
+
+	// 1. 下现货建仓买一 GTC 挂单。
+	res1, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, "place", res1.Action)
+	require.Len(t, f.orders.specs, 1)
+	require.Equal(t, exchange.OrderTypeLimit, f.orders.specs[0].Type)
+	require.Equal(t, exchange.FillPolicyGTC, f.orders.specs[0].FillPolicy)
+	require.Zero(t, transfer.collectCalls)
+
+	// 2. 模拟挂单在簿（覆盖全部差额 3）：目标定为 CONVERGED，但因有现货挂单不得归集！
+	f.orders.specs = nil
+	f.order(t, store.OrderRecord{
+		SpaceID: "space-1", OrderID: "spot-rest-1", TradingAccountID: "account-a", LogicalAccountID: "logical-1", InstanceID: "runner-1",
+		ClientOrderID: "spot-rest-1", ExchangeOrderID: "ex-spot-rest-1", Exchange: "binance", MarketType: "spot",
+		InstrumentID: "BTC-USDT-SPOT", ExchangeSymbol: "BTCUSDT", OrderType: "LIMIT", TimeInForce: "GTC",
+		Side: "BUY", Quantity: "3", LimitPrice: strPtr("99.9"), ReferencePrice: "100", FilledQuantity: "0",
+		OwnerType: "TARGET", OwnerID: "target-current", State: "OPEN", SubmittedAt: f.now.UnixMilli(), Version: 1,
+	})
+	res2, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusConverged, res2.Status)
+	require.Empty(t, f.orders.specs)
+	require.Zero(t, transfer.collectCalls, "簿上还有本目标现货挂单时绝不能提前归集现货钱包")
+
+	// 3. TTL（60s）到期：撤掉挂单进入等待。
+	f.now = f.now.Add(61 * time.Second)
+	res3, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, "wait", res3.Action)
+	require.Equal(t, []string{"spot-rest-1"}, f.orders.canceled)
+	require.Zero(t, transfer.collectCalls)
+
+	// 4. 挂单已撤（CANCELED）：本标的已挂过单（rested=true），改下吃单。
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_state = 'CANCELED', c_finished_at = ? WHERE c_order_id = 'spot-rest-1'`, f.now.UnixMilli()).Error)
+	res4, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, "place", res4.Action)
+	require.Len(t, f.orders.specs, 1)
+	require.Equal(t, exchange.OrderTypeMarket, f.orders.specs[0].Type, "挂单到期被撤后改吃单")
+
+	// 5. 吃单成交，持仓到位，簿上无挂单：最终执行归集！
+	f.orders.specs = nil
+	f.setSpotBalance("BTC", "3")
+	res5, err := executor.Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusConverged, res5.Status)
+	require.Equal(t, 1, transfer.collectCalls, "全部完成后才归集现货钱包")
 }

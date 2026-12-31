@@ -233,14 +233,19 @@ func TestGetDataTypeConfigsListsFrequencyAndFields(t *testing.T) {
 		require.NotEmpty(t, field.GetValueType(), field.GetFieldId())
 		resampleIDs = append(resampleIDs, field.GetFieldId())
 	}
-	require.Equal(t, []string{"open", "high", "low", "close", "volume", "quote_volume", "trade_num", "amount", "funding_rate"}, resampleIDs)
+	require.Equal(t, []string{"open", "high", "low", "close", "volume", "quote_volume", "trade_num", "amount", "funding_rate", "funding_count"}, resampleIDs)
 	require.NotContains(t, resampleIDs, "close_time", "重采样基础字段不含原始采集元信息列")
 	require.NotContains(t, resampleIDs, "amount_quality")
-	fundingOption := resampleBase[len(resampleBase)-1]
+	fundingOption := resampleBase[len(resampleBase)-2]
 	require.Equal(t, "funding_rate", fundingOption.GetFieldId())
 	require.Equal(t, "资金费率", fundingOption.GetDisplayName())
 	require.Equal(t, marketdata.GroupDerivatives, fundingOption.GetGroup())
 	require.Equal(t, "double", fundingOption.GetValueType())
+	fundingCountOption := resampleBase[len(resampleBase)-1]
+	require.Equal(t, "funding_count", fundingCountOption.GetFieldId())
+	require.Equal(t, "资金费结算次数", fundingCountOption.GetDisplayName())
+	require.Equal(t, marketdata.GroupDerivatives, fundingCountOption.GetGroup())
+	require.Equal(t, "int", fundingCountOption.GetValueType())
 }
 
 // UpdateTask 更新重采样任务时必须校验重采样参数与输出字段，防止写入 close_time 或跨市场字段把任务打进 error。

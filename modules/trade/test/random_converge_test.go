@@ -193,6 +193,17 @@ func TestRandomTargetsConverge(t *testing.T) {
 		}
 		if r.Intn(3) == 0 {
 			settings["resting_ratio"] = []string{"0.3", "1"}[r.Intn(2)]
+			if r.Intn(2) == 0 {
+				settings["resting_ttl_seconds"] = 15
+				switch r.Intn(3) {
+				case 0:
+					settings["resting_allow_open"] = true
+				case 1:
+					settings["resting_allow_close"] = true
+				case 2:
+					settings["resting_allow_open"], settings["resting_allow_close"] = true, true
+				}
+			}
 		}
 		if r.Intn(4) == 0 {
 			settings["rebalance_threshold_mode"], settings["rebalance_threshold_ratio"] = "EQUITY_RATIO", "0.01"
@@ -395,13 +406,14 @@ func TestRandomTargetsConverge(t *testing.T) {
 			// 本目标的子单数。
 			list, _, err := db.ListOrders(ctx, testSpace, store.OrderQuery{LogicalAccountID: logicalID, Limit: 500})
 			require.NoError(t, err)
-			// 建仓不挂：目标开始时没有持仓（或只剩零头）的标的，这份目标里不应出现 GTC 单。
+			// 建仓不挂：未开启 resting_allow_open 时，目标开始时没有持仓（或只剩零头）的标的，这份目标里不应出现 GTC 单。
+			allowOpen, _ := settings["resting_allow_open"].(bool)
 			for _, o := range list {
 				if o.OwnerID != targetID || o.TimeInForce != string(exchange.FillPolicyGTC) {
 					continue
 				}
 				coin := strings.SplitN(o.InstrumentID, "-", 2)[0]
-				if math.Abs(startWeights[coin+"|"+o.MarketType])*before < 5 {
+				if !allowOpen && math.Abs(startWeights[coin+"|"+o.MarketType])*before < 5 {
 					report("建仓单被挂出去", seed, step, "%s 设置=%s 目标=%v%s", o.InstrumentID, settingsJSON, targets, describe())
 				}
 			}

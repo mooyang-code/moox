@@ -16,18 +16,39 @@ const served: OrderSettings = {
   slippage_max: "0.06",
   max_attempts: 4,
   resting_ratio: "0",
-  resting_ttl_seconds: 0
+  resting_ttl_seconds: 0,
+  resting_allow_open: false,
+  resting_allow_close: false
 };
 
 describe("order settings form", () => {
   it("shows what the server returns and keeps no defaults of its own", () => {
-    expect(orderSettingsToModel(served)).toMatchObject({ rebalance_threshold_mode: "TARGET_RATIO", order_mode: "PSEUDO_MARKET" });
+    expect(orderSettingsToModel(served)).toMatchObject({
+      rebalance_threshold_mode: "TARGET_RATIO",
+      order_mode: "PSEUDO_MARKET",
+      resting_allow_open: false,
+      resting_allow_close: false
+    });
     // 没有设置（读取出错，此时禁止保存）时各项留空，不拿前端副本冒充默认值
     const empty = orderSettingsToModel();
-    expect(empty).toMatchObject({ rebalance_threshold_mode: "", order_mode: "", max_attempts: 0 });
+    expect(empty).toMatchObject({
+      rebalance_threshold_mode: "",
+      order_mode: "",
+      max_attempts: 0,
+      resting_allow_open: false,
+      resting_allow_close: false
+    });
   });
 
   it("round-trips the served settings unchanged", () => {
     expect(buildOrderSettingsRequest(orderSettingsToModel(served))).toEqual(served);
+    const openClose: OrderSettings = {
+      ...served,
+      resting_ratio: "0.8",
+      resting_ttl_seconds: 300,
+      resting_allow_open: true,
+      resting_allow_close: true
+    };
+    expect(buildOrderSettingsRequest(orderSettingsToModel(openClose))).toEqual(openClose);
   });
 });

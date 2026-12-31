@@ -193,8 +193,10 @@ portfolio: {leverage: 1, max_weight: 0.1}
   filter: "ma__5 > ma__10"                 # 布尔表达式，淘汰的标的记为 filtered
   score: "rank(ma__5 / ma__10 - 1)"        # 数值表达式；rank(x)、zscore(x) 在通过 filter 的样本上计算，可嵌套
   select: {top: 10000, buffer: 2}          # top 与 bottom 二选一；where 二次筛选；buffer 是排名缓冲区
-  weight: {total: 1, method: equal, cap: 0.05}   # method: equal | rank；cap 是规则内单标的上限
+  weight: {total: 1, method: equal, cap: 0.05}   # method: equal | rank | column（column 须写 column: 列名）；cap 是规则内单标的上限
 ```
+
+- `weight.method: column` 配 `column: <列名>`（支持主帧列、`来源名.列名` 及配对规则的 `let`/`long.*`/`short.*`/`ratio`）：按正值比例分配规则预算并支持 `cap` 封顶重分配；`<= 0` 记 `weight_non_positive`，4 位精度截断为 0 记 `weight_truncated_zero`；`hold` 补位跳过非正候选，冻结持仓沿用最近一次已知有限值（含 `<= 0`），`hold + calendar` 非建仓根同样检查该列缺失（缺数触发 `exit_missing`）。
 
 - 保存时要求 `cap × 选中数量 ≥ total`（预算分得完；写了 `then` 时选中数量取 `min(一阶段个数, then 个数)`；个数要到运行时才知道的写法跳过这项检查，即 `then` 写比例，或没写 `then` 而 `top`/`bottom` 写比例，分不完的留现金）。`select.top` 写成大于标的数的值就等于全选。
 - `select` 的扩展：`top: 0.1`（(0, 1) 是比例，分母是通过 filter 且分数有效的样本数）配 `count_round: floor | ceil | round`、`count_min`；`range: [10, 13]` 名次闭区间（与 top/bottom、buffer 互斥）；`group: {by: 列, max: 3}` 或 `{by: 列, quotas: [2, 1], rest: 1}` 分组名额（分组值 NaN 的不入选）；`then: {score: "表达式", top: 5}` 在第一段结果上二次排序（与 buffer、hold 互斥；`top`、`bottom` 也可以写 (0, 1) 的比例，分母是第一段选中且分数有效的个数，配 `count_round`、`count_min`）。

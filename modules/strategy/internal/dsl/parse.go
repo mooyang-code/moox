@@ -391,6 +391,8 @@ func decodeWeight(node *yaml.Node, path string) (Weight, error) {
 			weight.Total, err = scalarDecimal(f.value, fieldPath)
 		case "method":
 			weight.Method, err = scalarRequiredText(f.value, fieldPath)
+		case "column":
+			weight.Column, err = scalarRequiredText(f.value, fieldPath)
 		case "cap":
 			weight.Cap, err = scalarDecimal(f.value, fieldPath)
 			weight.HasCap = true

@@ -173,8 +173,12 @@ func normalizeUniqueSorted(items []string) []string {
 	return result
 }
 
-// FieldFundingRate 是可选输出字段“资金费率”：只在显式选中时采集与写入，输出字段为空（表示默认字段）时不包含。
-const FieldFundingRate = "funding_rate"
+const (
+	// FieldFundingRate 是可选输出字段“资金费率”：只在显式选中时采集与写入，输出字段为空（表示默认字段）时不包含。
+	FieldFundingRate = "funding_rate"
+	// FieldFundingCount 是可选输出字段“资金费结算次数”：统计本根 K 线 [开始, 收盘) 内有效资金费结算条数，只在显式选中时采集与写入。
+	FieldFundingCount = "funding_count"
+)
 
 // HasOutputField 判断输出字段里是否显式选了 field。
 func HasOutputField(fields []string, field string) bool {
@@ -184,6 +188,11 @@ func HasOutputField(fields []string, field string) bool {
 		}
 	}
 	return false
+}
+
+// HasFundingField 判断输出字段里是否显式选了任一资金费附加字段（funding_rate 或 funding_count）。
+func HasFundingField(fields []string) bool {
+	return HasOutputField(fields, FieldFundingRate) || HasOutputField(fields, FieldFundingCount)
 }
 
 func normalizeOutputFields(fields []string) []string {

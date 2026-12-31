@@ -19,7 +19,9 @@ const servedOrder = (): OrderSettings => ({
   slippage_max: "0.06",
   max_attempts: 4,
   resting_ratio: "0",
-  resting_ttl_seconds: 0
+  resting_ttl_seconds: 0,
+  resting_allow_open: false,
+  resting_allow_close: false
 });
 
 const servedFund = (): FundSettings => ({

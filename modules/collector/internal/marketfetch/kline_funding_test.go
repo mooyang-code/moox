@@ -260,6 +260,35 @@ func TestPeriodRowsWritesFundingRateAndRejectsMissingValue(t *testing.T) {
 	require.Empty(t, fundingValues(rows))
 }
 
+// 推送的周期提交：数据集选了 funding_count 时写入整型列，缺失时整批报错。
+func TestPeriodRowsWritesFundingCountAndRejectsMissingValue(t *testing.T) {
+	period := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+	plan := swapTestPlan(period)
+	plan.Datasets[0].OutputFields = []string{"close", domain.FieldFundingCount}
+	committer := NewKlineCommitter(&capturingPeriodStorage{}, plan.Market)
+	btc := testSwapBar("BTC-USDT", "", period, 1)
+	btc.Extra = map[string]marketdata.FieldValue{domain.FieldFundingCount: marketdata.IntField(1)}
+	eth := testSwapBar("ETH-USDT", "", period, 2)
+	eth.Extra = map[string]marketdata.FieldValue{domain.FieldFundingCount: marketdata.IntField(0)}
+	batch := KlineBatch{SpaceID: "crypto", BatchID: "b", Market: plan.Market, Dataset: plan.Datasets[0], Period: period, Bars: []marketdata.NormalizedKline{btc, eth}}
+	_, rows, _, err := committer.periodRows(batch)
+	require.NoError(t, err)
+	var counts []int64
+	for _, row := range rows {
+		for _, f := range row.GetFields() {
+			if f.GetFieldId() == domain.FieldFundingCount {
+				counts = append(counts, f.GetValue().GetIntValue())
+			}
+		}
+	}
+	require.Equal(t, []int64{1, 0}, counts)
+
+	eth.Extra = nil
+	batch.Bars = []marketdata.NormalizedKline{btc, eth}
+	_, _, _, err = committer.periodRows(batch)
+	require.ErrorContains(t, err, "缺资金费结算次数")
+}
+
 func TestFundingFailureClassification(t *testing.T) {
 	item := domain.CollectionItem{SubjectID: "BTC-USDT"}
 	require.Equal(t, domain.ItemOutcomeProviderError, fieldFailure(item, domain.FieldFundingRate, context.DeadlineExceeded).Outcome, "等待超时也归为 provider_error")

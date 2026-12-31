@@ -64,11 +64,29 @@
 
     <section class="settings-group">
       <h4>挂单</h4>
-      <a-form-item label="挂单比例" extra="加仓、减仓、调仓的名义金额中按此比例改成挂单；建仓和清仓不挂单；0 表示不挂单">
+      <a-form-item
+        label="挂单比例"
+        extra="按此比例把符合条件的动作改成买一/卖一 GTC 挂单（超过单笔上限时仅首片挂单）；默认仅用于加减仓调仓，0 表示不挂单"
+      >
         <a-input v-model="model.resting_ratio"><template #suffix>%</template></a-input>
       </a-form-item>
-      <a-form-item label="挂单寿命（秒）" extra="0 表示保留到下一份目标到达为止；到期撤单，剩余量重新计入差额">
+      <a-form-item
+        label="挂单寿命（秒）"
+        extra="0 表示保留到下一份目标到达为止；到期撤单并转吃单。开启建仓或清仓挂单时须在 5～3600 秒之间，且实际最晚在半根 K 线处撤单转吃单"
+      >
         <a-input-number v-model="model.resting_ttl_seconds" :min="0" :precision="0" />
+      </a-form-item>
+      <a-form-item
+        label="允许建仓挂单"
+        extra="开启后普通建仓（0 → 非 0）按挂单比例先挂单；配对目标与有交易时段的日线组合自动退回吃单。换仓期旧仓挂单与新仓吃单可能短暂抬高总敞口"
+      >
+        <a-switch v-model="model.resting_allow_open" />
+      </a-form-item>
+      <a-form-item
+        label="允许清仓挂单"
+        extra="开启后单成员普通清仓先挂单，但会延迟策略 stop / hold.exit 出场（最多一个寿命）；风控清仓、下架清仓、配对退场与多成员持仓仍强制吃单"
+      >
+        <a-switch v-model="model.resting_allow_close" />
       </a-form-item>
     </section>
 

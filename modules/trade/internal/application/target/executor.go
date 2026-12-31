@@ -379,6 +379,17 @@ func (e *Executor) Converge(
 		return Result{}, err
 	}
 	env.pairs, env.retreating = plan.instruments(), plan.cooled
+	if (orderSettings.RestingAllowOpen || orderSettings.RestingAllowClose) && !orderSettings.RestingRatio.IsZero() {
+		if len(pairs) > 0 {
+			env.suppressOpenCloseResting = true
+		} else {
+			hadPairs, pairErr := e.Store.PriorTargetHadPairs(ctx, spaceID, logicalAccountID, target.TargetID)
+			if pairErr != nil {
+				return Result{}, pairErr
+			}
+			env.suppressOpenCloseResting = hadPairs
+		}
+	}
 	actions, blocked, stop, err := e.planActions(ctx, spaceID, logicalAccount, &target, members, desired, env, resting, orderSettings)
 	if err != nil {
 		return Result{}, err
@@ -386,7 +397,7 @@ func (e *Executor) Converge(
 	if stop != nil {
 		return *stop, nil
 	}
-	run := &stageRun{blocked: append(blocked, exposures...), openBuyAccounts: map[string]struct{}{}, awaiting: awaitingResting(resting), deferredItems: plan.cooledItems()}
+	run := &stageRun{blocked: append(blocked, exposures...), openBuyAccounts: spotRestingAccounts(resting), awaiting: awaitingResting(resting), deferredItems: plan.cooledItems()}
 	if early, handled, err := e.runStages(ctx, spaceID, logicalAccount, &target, members, desired, env, actions, run); handled || err != nil {
 		return early, err
 	}

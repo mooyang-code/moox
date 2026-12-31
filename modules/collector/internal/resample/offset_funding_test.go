@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/taskresult"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/stretchr/testify/require"
 )
@@ -513,4 +514,138 @@ func TestRealtimePeriodTriggerAndFallbackCloseAtMinute15(t *testing.T) {
 	require.InDelta(t, -0.0001, fr2, 1e-12)
 	require.Len(t, storage.reported, 2)
 	require.Equal(t, utc("2026-10-21T09:15:00Z").Unix(), storage.reported[1].GetPeriodTime())
+}
+
+func intFieldOf(row *storagepb.Row, name string) (int64, bool) {
+	for _, field := range row.GetFields() {
+		if field.GetFieldId() == name {
+			if _, isNull := field.GetValue().GetValue().(*storagepb.TypedValue_NullValue); isNull {
+				return 0, false
+			}
+			return field.GetValue().GetIntValue(), true
+		}
+	}
+	return 0, false
+}
+
+// funding_count 重采样验证：
+//   - 无偏移（15m -> 1h）按 ReduceSumInt 累加；
+//   - 带偏移（15m -> 1h@15m）按 AlignEpochBucket 取同序号整点桶累加，首根缺更早行时仅 funding_count 为 NULL；
+//   - Catalog 建列保留 fill=zero 属性，类型为 INT。
+func TestResampleFundingCountOffsetAndZeroFill(t *testing.T) {
+	ctx := context.Background()
+	cols := cryptoColumnTypes()
+	cols[domain.FieldFundingRate] = storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE
+	cols[domain.FieldFundingCount] = storagepb.FieldValueType_FIELD_VALUE_TYPE_INT
+	sourceInfo := storagesource.DatasetInfo{
+		DataSourceID:     "binance",
+		Alignment:        "epoch_utc",
+		ColumnTypes:      cols,
+		ColumnAttributes: map[string]map[string]string{domain.FieldFundingRate: {"fill": "zero"}, domain.FieldFundingCount: {"fill": "zero"}},
+		Attributes:       map[string]string{"market_type": "swap"},
+		SubjectTags:      []string{"binance_swap"},
+	}
+
+	meta := newCatalogMetadataFake("")
+	catalog := &Catalog{Metadata: meta, View: catalogViewStateFake{metadata: meta}}
+	taskRow := domain.CollectionTask{
+		SpaceID:         "crypto",
+		TaskID:          "task-fc-1h15",
+		TaskName:        "永续含结算次数 1h@15m",
+		DataType:        "kline_resample",
+		CollectParams:   `{"source_dataset_id":"dataset_src","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1h@15m","output_fields":["open","high","low","close","volume","funding_count"]}`,
+		Enabled:         true,
+		PrepareState:    domain.PrepareStateReady,
+		ResultDatasetID: taskresult.ResultIDs("task-fc-1h15").DatasetID,
+	}
+	parsedParams, err := domain.ParseCollectParams(taskRow.CollectParams, taskRow.DataType)
+	require.NoError(t, err)
+	require.NoError(t, catalog.PrepareTarget(ctx, taskRow, parsedParams, sourceInfo))
+	var fcCol *storagepb.DatasetColumn
+	for _, col := range meta.datasetColumns[taskRow.ResultDatasetID] {
+		if col.GetColumnName() == domain.FieldFundingCount {
+			fcCol = col
+		}
+	}
+	require.NotNil(t, fcCol)
+	require.Equal(t, storagepb.FieldValueType_FIELD_VALUE_TYPE_INT, fcCol.GetValueType())
+	require.Equal(t, map[string]string{"fill": "zero"}, fcCol.GetAttributes())
+
+	storage := newFakeStorage()
+	mgr := openState(t)
+	base := utc("2026-10-21T08:00:00Z")
+	// 放 08:00..10:00 共 9 根 15m，其中 08:00 计 1 次、09:00 计 2 次，其余为 0。
+	for i := 0; i < 9; i++ {
+		at := base.Add(time.Duration(i) * 15 * time.Minute)
+		var cnt int64
+		if at.Equal(base) {
+			cnt = 1
+		} else if at.Equal(base.Add(time.Hour)) {
+			cnt = 2
+		}
+		for _, sym := range []string{"BTC", "ETH"} {
+			if sym == "ETH" && at.Equal(base) {
+				continue // ETH 缺 08:00，测试 08:15 桶平移窗口缺头行
+			}
+			row := &storagepb.Row{
+				Key: rowKey("crypto", "dataset_src", sym, "15m", at, "venue:binance"),
+				Fields: []*storagepb.FieldValue{
+					doubleField("open", 100), doubleField("high", 110), doubleField("low", 90),
+					doubleField("close", 105), doubleField("volume", 10),
+					intField(domain.FieldFundingCount, cnt),
+				},
+			}
+			storage.rows[keyText(row.GetKey())] = row
+		}
+	}
+
+	rt, err := NewTaskForSource(taskRow, sourceInfo)
+	require.NoError(t, err)
+	eng := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return base.Add(3 * time.Hour) }}
+
+	// 08:15 桶（平移窗口 08:00~09:00）：BTC=1，ETH 缺 08:00 -> NULL。
+	b1 := barclock.Bucket{Key: base.Add(15 * time.Minute), Start: base.Add(15 * time.Minute), End: base.Add(75 * time.Minute)}
+	res1, err := eng.RunBucket(ctx, rt, b1, []string{"BTC", "ETH"})
+	require.NoError(t, err)
+	require.Equal(t, 2, res1.Written)
+	rowBTC1 := storage.target("crypto", taskRow.ResultDatasetID, "BTC", "1h@15m", "venue:binance", b1.Start)
+	require.NotNil(t, rowBTC1)
+	gotBTC1, ok := intFieldOf(rowBTC1, domain.FieldFundingCount)
+	require.True(t, ok)
+	require.Equal(t, int64(1), gotBTC1)
+
+	rowETH1 := storage.target("crypto", taskRow.ResultDatasetID, "ETH", "1h@15m", "venue:binance", b1.Start)
+	require.NotNil(t, rowETH1)
+	_, ok = intFieldOf(rowETH1, domain.FieldFundingCount)
+	require.False(t, ok, "平移窗口缺头行时 funding_count 应为 NULL")
+
+	// 09:15 桶（平移窗口 09:00~10:00）：BTC=2，ETH=2。
+	b2 := barclock.Bucket{Key: base.Add(75 * time.Minute), Start: base.Add(75 * time.Minute), End: base.Add(135 * time.Minute)}
+	res2, err := eng.RunBucket(ctx, rt, b2, []string{"BTC", "ETH"})
+	require.NoError(t, err)
+	require.Equal(t, 2, res2.Written)
+	for _, sym := range []string{"BTC", "ETH"} {
+		row := storage.target("crypto", taskRow.ResultDatasetID, sym, "1h@15m", "venue:binance", b2.Start)
+		require.NotNil(t, row)
+		got, has := intFieldOf(row, domain.FieldFundingCount)
+		require.True(t, has)
+		require.Equal(t, int64(2), got)
+	}
+
+	// 无偏移 15m -> 1h：09:00~10:00 桶 BTC=2。
+	plainTask := taskRow
+	plainTask.TaskID = "task-fc-1h"
+	plainTask.CollectParams = `{"source_dataset_id":"dataset_src","source_frequency":"15m","source_series_tag":"venue:binance","target_frequency":"1h","output_fields":["open","high","low","close","volume","funding_count"]}`
+	plainTask.ResultDatasetID = taskresult.ResultIDs("task-fc-1h").DatasetID
+	rtPlain, err := NewTaskForSource(plainTask, sourceInfo)
+	require.NoError(t, err)
+	bPlain := barclock.Bucket{Key: base.Add(time.Hour), Start: base.Add(time.Hour), End: base.Add(2 * time.Hour)}
+	resPlain, err := eng.RunBucket(ctx, rtPlain, bPlain, []string{"BTC"})
+	require.NoError(t, err)
+	require.Equal(t, 1, resPlain.Written)
+	rowPlain := storage.target("crypto", plainTask.ResultDatasetID, "BTC", "1h", "venue:binance", bPlain.Start)
+	require.NotNil(t, rowPlain)
+	gotCnt, ok := intFieldOf(rowPlain, domain.FieldFundingCount)
+	require.True(t, ok)
+	require.Equal(t, int64(2), gotCnt)
 }

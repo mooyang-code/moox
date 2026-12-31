@@ -72,7 +72,8 @@ func missingCauses(id string, row Row, hasRow bool, columns, previousColumns []s
 	return causes
 }
 
-// heldColumns 是规则对「该规则已持有的标的」检查的列：hold 规则的持仓只看 filter、hold.exit、scale 与 select.group.by，
+// heldColumns 是规则对「该规则已持有的标的」检查的列：hold 规则的持仓只看 filter、hold.exit、scale、select.group.by 与
+// method=column 时的 weight.column（含 hold + calendar 的非建仓根，与 select.group.by 同口径：缺数触发 exit_missing），
 // score、entry 缺值时不出场，只是不能参与补位。集合划分与冻结判定共用这一个口径。
 func heldColumns(rule *dsl.CompiledRule) (columns, previous []string) {
 	if rule.Rule.Hold == nil {

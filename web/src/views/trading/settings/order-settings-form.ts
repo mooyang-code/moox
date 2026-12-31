@@ -16,6 +16,8 @@ export interface OrderSettingsModel {
   max_attempts: number;
   resting_ratio: string;
   resting_ttl_seconds: number;
+  resting_allow_open: boolean;
+  resting_allow_close: boolean;
 }
 
 export const thresholdModeOptions = [
@@ -48,7 +50,9 @@ export function orderSettingsToModel(settings?: Partial<OrderSettings>): OrderSe
     slippage_max: ratioToPercent(settings?.slippage_max ?? ""),
     max_attempts: settings?.max_attempts ?? 0,
     resting_ratio: ratioToPercent(settings?.resting_ratio ?? ""),
-    resting_ttl_seconds: settings?.resting_ttl_seconds ?? 0
+    resting_ttl_seconds: settings?.resting_ttl_seconds ?? 0,
+    resting_allow_open: settings?.resting_allow_open ?? false,
+    resting_allow_close: settings?.resting_allow_close ?? false
   };
 }
 
@@ -66,6 +70,8 @@ export function buildOrderSettingsRequest(model: OrderSettingsModel): OrderSetti
     slippage_max: percentToRatio(model.slippage_max),
     max_attempts: model.max_attempts,
     resting_ratio: percentToRatio(model.resting_ratio),
-    resting_ttl_seconds: model.resting_ttl_seconds
+    resting_ttl_seconds: model.resting_ttl_seconds,
+    resting_allow_open: model.resting_allow_open,
+    resting_allow_close: model.resting_allow_close
   };
 }

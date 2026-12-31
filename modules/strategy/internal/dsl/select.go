@@ -210,7 +210,7 @@ func decodeSelectGroup(node *yaml.Node, path string) (*SelectGroup, error) {
 	case group.Rest < 0 || group.Rest > MaxCount:
 		return nil, fmt.Errorf("%s.rest 必须在 0 到 %d 之间", path, MaxCount)
 	}
-	if err := checkGroupColumn(group.By, path+".by"); err != nil {
+	if err := checkDirectColumn(group.By, path+".by"); err != nil {
 		return nil, err
 	}
 	for i, quota := range group.Quotas {
@@ -273,9 +273,9 @@ func ValidColumnName(name string) bool {
 	return columnNamePattern.MatchString(name) && !strings.HasPrefix(name, "__")
 }
 
-// checkGroupColumn 检查 select.group.by 的写法：主帧 View 的普通列名，或 来源名.列名（附加来源的列）。
-// 来源是否已在 sources 声明由 validateRankRule 核对。
-func checkGroupColumn(name, path string) error {
+// checkDirectColumn 检查直接写列名的字段（select.group.by、weight.column）：主帧 View 的普通列名，或 来源名.列名（附加来源或配对腿的列）。
+// 来源是否已在 sources 声明由 validateRankRule / validateLets 核对。
+func checkDirectColumn(name, path string) error {
 	source, column := SplitSourceColumn(name)
 	if source == "" {
 		return checkColumnName(name, path)

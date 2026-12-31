@@ -232,7 +232,9 @@ async function gateway(route: Route) {
               slippage_max: "0.05",
               max_attempts: 3,
               resting_ratio: "0",
-              resting_ttl_seconds: 0
+              resting_ttl_seconds: 0,
+              resting_allow_open: false,
+              resting_allow_close: false
             },
             fund_settings: {
               reserve_ratio: "0.05",

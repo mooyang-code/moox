@@ -38,7 +38,7 @@ func applyScale(rule *dsl.CompiledRule, frame Frame, result *ruleResult, toleran
 	}
 	at := make(map[string]int, len(result.items))
 	for i, item := range result.items {
-		if item.Stage == StageWeighted {
+		if item.Stage == StageWeighted || (item.Stage == StageDropped && item.Reason == reasonWeightTruncatedZero) {
 			at[item.InstrumentID] = i
 		}
 	}
@@ -55,8 +55,18 @@ func applyScale(rule *dsl.CompiledRule, frame Frame, result *ruleResult, toleran
 			result.weights[id] = weight
 		}
 		if i, ok := at[id]; ok {
-			result.items[i].Weight = truncateWeightWith(weight, tolerance).String()
-			result.items[i].Scale = formatScore(scale)
+			display := truncateWeightWith(weight, tolerance)
+			if result.items[i].Stage == StageDropped && !display.IsZero() {
+				result.items[i].Stage = StageWeighted
+				result.items[i].Reason = ""
+				if rule.Rule.Hold != nil {
+					result.items[i].Reason = reasonHoldKept
+				}
+			}
+			if result.items[i].Stage == StageWeighted {
+				result.items[i].Weight = display.String()
+				result.items[i].Scale = formatScore(scale)
+			}
 		}
 	}
 }

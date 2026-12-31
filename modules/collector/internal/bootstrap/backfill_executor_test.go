@@ -31,11 +31,16 @@ func TestBackfillExecutorFollowsTheTaskOrTheSpaceDefault(t *testing.T) {
 		SpaceID: "crypto", TaskID: "swap-funding-scf", TaskName: "swap-funding-scf", DataType: domain.DataTypeKline, Ingest: domain.IngestSCF, Enabled: true,
 		CollectParams: `{"frequency":"15m","output_fields":["close","funding_rate"]}`, ResultDatasetID: "ds_funding_scf",
 	}))
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "swap-funding-count-scf", TaskName: "swap-funding-count-scf", DataType: domain.DataTypeKline, Ingest: domain.IngestSCF, Enabled: true,
+		CollectParams: `{"frequency":"1h","output_fields":["close","funding_count"]}`, ResultDatasetID: "ds_funding_count_scf",
+	}))
 	executor := backfillExecutor(db.Tasks(), markets.DefaultIngest)
 
 	for _, item := range []struct{ space, dataset, want, why string }{
 		{"crypto", "ds_scf", marketfetch.PlanExecutorSCF, "任务写明 scf"},
 		{"crypto", "ds_funding_scf", marketfetch.PlanExecutorLocal, "选了 funding_rate 固定走本地执行端"},
+		{"crypto", "ds_funding_count_scf", marketfetch.PlanExecutorLocal, "仅选 funding_count 同样固定走本地执行端"},
 		{"crypto", "ds_deleted", marketfetch.PlanExecutorLocal, "任务已删除：crypto 默认推送"},
 		{"stockcn", "ds_deleted", marketfetch.PlanExecutorSCF, "任务已删除：A 股默认云函数"},
 	} {

@@ -152,6 +152,7 @@ func evaluateFrame(program *dsl.Program, mode dsl.Market, frame Frame, views map
 			group = make(map[string]quant.Decimal, len(result.weights))
 			groups[rule.Rule.ID] = group
 		}
+		weightedCount := 0
 		for id, weight := range result.weights {
 			market := ruleMarket
 			if market == "" {
@@ -162,10 +163,14 @@ func evaluateFrame(program *dsl.Program, mode dsl.Market, frame Frame, views map
 			if group != nil {
 				group[key] = group[key].Add(weight)
 			}
-			allocated = allocated.Add(abs(truncateWeightWith(weight, tolerance)))
+			display := abs(truncateWeightWith(weight, tolerance))
+			if !display.IsZero() {
+				weightedCount++
+			}
+			allocated = allocated.Add(display)
 		}
 		summary := decision.Summary.Rules[rule.Rule.ID]
-		summary.Filtered, summary.Scored, summary.Selected, summary.Weighted = result.filtered, result.scored, result.selected, len(result.weights)
+		summary.Filtered, summary.Scored, summary.Selected, summary.Weighted = result.filtered, result.scored, result.selected, weightedCount
 		summary.Allocated = allocated.String()
 		summary.StopLoss, summary.TrailingStop, summary.TakeProfit = result.stops[reasonStopLoss], result.stops[reasonTrailingStop], result.stops[reasonTakeProfit]
 		decision.Summary.Rules[rule.Rule.ID] = summary

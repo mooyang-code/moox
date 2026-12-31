@@ -20,6 +20,10 @@ export interface OrderSettings {
   resting_ratio: string;
   /** 0 表示挂单保留到下一份目标到达为止 */
   resting_ttl_seconds: number;
+  /** 允许普通建仓（0 → 非 0）先挂单 */
+  resting_allow_open: boolean;
+  /** 允许普通清仓（目标为 0 或标的不在目标里）先挂单；会延迟策略止损出场 */
+  resting_allow_close: boolean;
 }
 
 /** 组合账户的资金设置，数值用字符串；字段含义见 Trade 的 domain/fundsettings。 */

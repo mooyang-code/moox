@@ -26,11 +26,13 @@ type ruleResult struct {
 // 明细原因：holding 规则下只由延续批次持有的标的记 holding，本期又在某个阶段被淘汰时记 holding:<原因>；
 // 非建仓 bar 上未持有的标的记 not_rebalanced。
 const (
-	reasonHolding       = "holding"
-	reasonNotSelected   = "not_selected"
-	reasonNotRebalanced = "not_rebalanced"
-	reasonNotExpected   = "not_expected"
-	reasonPeriodSkipped = "period_skipped"
+	reasonHolding             = "holding"
+	reasonNotSelected         = "not_selected"
+	reasonNotRebalanced       = "not_rebalanced"
+	reasonNotExpected         = "not_expected"
+	reasonPeriodSkipped       = "period_skipped"
+	reasonWeightNonPositive   = "weight_non_positive"
+	reasonWeightTruncatedZero = "weight_truncated_zero"
 )
 
 // explanation 收集一条规则的解释明细，保证每个标的只有一条。
@@ -184,9 +186,11 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	// 选择个数：比例的分母是通过 filter 且分数有效的样本数（select.where 之前）。
 	count := rule.Rule.Select.Count(len(live))
 	// 只在本根实际做选择时说明（普通规则每根都选；holding 只在建仓、补建批次的 bar 上选）。
+	capShortEmitted := false
 	if rule.Rule.Holding == nil || len(rebuild) > 0 {
 		if note := capShortNote(rule, count); note != "" {
 			result.notes = append(result.notes, note)
+			capShortEmitted = true
 		}
 	}
 	// skipReasons 记下候选因分组名额、二次排序没能入选的原因（见 select.go）。
@@ -210,11 +214,12 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	fresh := make(map[string]struct{})
 	notChosenReason := reasonNotSelected
 	if rule.Rule.Holding != nil {
-		outcome, err := evaluateHolding(rule, frame, sets, previous, rebuild, ordered, scored.values, pick, explain, rankOf, stops)
+		outcome, err := evaluateHolding(rule, frame, sets, previous, rebuild, ordered, scored.values, pick, explain, rankOf, stops, count, capShortEmitted)
 		if err != nil {
 			return ruleResult{}, err
 		}
 		chosen, weights, result.state.Batches, fresh = outcome.chosen, outcome.weights, outcome.batches, outcome.fresh
+		result.notes = append(result.notes, outcome.notes...)
 		if !outcome.rebuilt {
 			notChosenReason = reasonNotRebalanced
 		}
@@ -225,8 +230,32 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 			eligible, bufferHeld = withoutExcluded(ordered, stops), withoutExcluded(previous.Held, stops)
 		}
 		chosen = pick(eligible, bufferHeld)
-		weights = allocate(chosen, rule.Rule.Weight)
+		var nonPosSet map[string]struct{}
+		if rule.Rule.Weight.Method == dsl.WeightMethodColumn {
+			var nonPositive []string
+			var posCount int
+			weights, nonPositive, posCount = allocateColumn(chosen, rule.Rule.Weight, columnValues(chosen, rule.Rule.Weight.Column, frame.Rows), nil)
+			if len(nonPositive) > 0 {
+				nonPosSet = make(map[string]struct{}, len(nonPositive))
+				for _, id := range nonPositive {
+					nonPosSet[id] = struct{}{}
+					explain.reject(id, StageDropped, reasonWeightNonPositive, scoreOf(id), rankOf[id])
+				}
+			}
+			if len(chosen) > 0 && posCount == 0 {
+				result.notes = append(result.notes, fmt.Sprintf("规则 %s 的权重列 %s 对全部 %d 个选中标的不大于 0，本规则预算留作现金", rule.Rule.ID, rule.Rule.Weight.Column, len(chosen)))
+			} else if posCount > 0 && (!capShortEmitted || posCount < count) {
+				if note := columnCapShortNote(rule, posCount); note != "" {
+					result.notes = append(result.notes, note)
+				}
+			}
+		} else {
+			weights = allocate(chosen, rule.Rule.Weight)
+		}
 		for _, id := range chosen {
+			if _, skip := nonPosSet[id]; skip {
+				continue
+			}
 			if rule.FilterAfter != nil {
 				ok, err := runBool(rule.FilterAfter, id, frame.Rows[id], scored.values[id])
 				if err != nil {
@@ -274,11 +303,17 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 		weight := weights[id]
 		if weight.IsZero() {
 			delete(weights, id)
+			explain.reject(id, StageDropped, reasonWeightTruncatedZero, scoreOf(id), rankOf[id])
 			continue
 		}
 		if short {
 			weight = weight.Neg()
 			weights[id] = weight
+		}
+		if truncateWeightWith(weight, tolerance).IsZero() {
+			// 多条规则叠加后仍可能超过 4 位输出精度，保留内部权重但明细诚实记为截断为 0。
+			explain.reject(id, StageDropped, reasonWeightTruncatedZero, scoreOf(id), rankOf[id])
+			continue
 		}
 		held = append(held, id)
 		_, isFresh := fresh[id]
@@ -396,6 +431,7 @@ type holdingOutcome struct {
 	fresh   map[string]struct{}
 	weights map[string]quant.Decimal
 	batches []HoldingBatch
+	notes   []string
 }
 
 // evaluateHolding 实现分批换仓：bar 序号落在某个 offset 上时用本期选择重建该批次，其余批次按基准权重延续。
@@ -403,7 +439,7 @@ type holdingOutcome struct {
 // 满 bars 根的批次到期并在同一 bar 重建。启用后的第一根 ok bar 上建立全部批次；建仓 bar 没有产生 ok 决策（守门跳过、
 // 无数据、停机）时，到期的批次不会被丢弃清仓，而是在之后第一根 ok bar 上补建。补建与首次建立的批次，建仓序号都按
 // 各自的 offset 对齐到最近一个应建仓的 bar，下一次照常在 offset 上重建。rebuild 是 holdingRebuilds 给出的本期批次。
-func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous RuleState, rebuild []int, ordered []string, scores map[string]float64, pick func(eligible, bufferHeld []string) []string, explain *explanation, rankOf map[string]int, stops *stopTracker) (holdingOutcome, error) {
+func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous RuleState, rebuild []int, ordered []string, scores map[string]float64, pick func(eligible, bufferHeld []string) []string, explain *explanation, rankOf map[string]int, stops *stopTracker, count int, capShortEmitted bool) (holdingOutcome, error) {
 	holding := rule.Rule.Holding
 	// 止损：先判断上期全部批次的成员（含本期要重建的批次，触发后同样进入冷却），冻结成员不判断。
 	stoppedIn := make(map[int]map[string]bool)
@@ -481,17 +517,47 @@ func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previou
 		}
 		chosen := pick(eligible, nil)
 		outcome.chosen = chosen
-		base := baseShares(chosen, quant.One(), rule.Rule.Weight.Method)
-		if rule.Rule.Weight.HasCap {
-			// 先配权（含 cap）再 filter_after：cap 在完整选中集合上按批次份额落实并保存（份额上限 = cap / total，各批次叠加后
-			// 不超过 cap），filter_after 剔除与延续期间缺数移除的份额都只留现金。若每期对剩余份额重新套 cap，被裁剪的余量会
-			// 重新分给延续的持仓，等于剔除或缺数的份额没有留作现金。
-			base = applyCapRat(chosen, base, new(big.Rat).Quo(rule.Rule.Weight.Cap.Rat(), rule.Rule.Weight.Total.Rat()))
+		var base map[string]quant.Decimal
+		var nonPosSet map[string]struct{}
+		if rule.Rule.Weight.Method == dsl.WeightMethodColumn {
+			var capRat *big.Rat
+			if rule.Rule.Weight.HasCap {
+				capRat = new(big.Rat).Quo(rule.Rule.Weight.Cap.Rat(), rule.Rule.Weight.Total.Rat())
+			}
+			var nonPositive []string
+			var posCount int
+			base, nonPositive, posCount = allocateColumnRat(chosen, big.NewRat(1, 1), capRat, columnValues(chosen, rule.Rule.Weight.Column, frame.Rows), nil)
+			if len(nonPositive) > 0 {
+				nonPosSet = make(map[string]struct{}, len(nonPositive))
+				for _, id := range nonPositive {
+					nonPosSet[id] = struct{}{}
+					score := scores[id]
+					explain.reject(id, StageDropped, reasonWeightNonPositive, &score, rankOf[id])
+				}
+			}
+			if len(chosen) > 0 && posCount == 0 {
+				outcome.notes = append(outcome.notes, fmt.Sprintf("规则 %s 的权重列 %s 对全部 %d 个选中标的不大于 0，本期新建批次留作现金", rule.Rule.ID, rule.Rule.Weight.Column, len(chosen)))
+			} else if posCount > 0 && (!capShortEmitted || posCount < count) {
+				if note := columnCapShortNote(rule, posCount); note != "" {
+					outcome.notes = append(outcome.notes, note)
+				}
+			}
+		} else {
+			base = baseShares(chosen, quant.One(), rule.Rule.Weight.Method)
+			if rule.Rule.Weight.HasCap {
+				// 先配权（含 cap）再 filter_after：cap 在完整选中集合上按批次份额落实并保存（份额上限 = cap / total，各批次叠加后
+				// 不超过 cap），filter_after 剔除与延续期间缺数移除的份额都只留现金。若每期对剩余份额重新套 cap，被裁剪的余量会
+				// 重新分给延续的持仓，等于剔除或缺数的份额没有留作现金。
+				base = applyCapRat(chosen, base, new(big.Rat).Quo(rule.Rule.Weight.Cap.Rat(), rule.Rule.Weight.Total.Rat()))
+			}
 		}
 		raw := make(map[string]string, len(base))
 		for _, id := range chosen {
+			if _, skip := nonPosSet[id]; skip {
+				continue
+			}
+			score := scores[id]
 			if rule.FilterAfter != nil {
-				score := scores[id]
 				ok, err := runBool(rule.FilterAfter, id, frame.Rows[id], score)
 				if err != nil {
 					return outcome, fmt.Errorf("filter_after 在 %s 上执行失败：%w", id, err)
@@ -500,6 +566,10 @@ func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previou
 					explain.reject(id, StageDropped, "filter_after", &score, rankOf[id])
 					continue
 				}
+			}
+			if base[id].IsZero() {
+				explain.reject(id, StageDropped, reasonWeightTruncatedZero, &score, rankOf[id])
+				continue
 			}
 			raw[id] = base[id].String()
 			outcome.fresh[id] = struct{}{}

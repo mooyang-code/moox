@@ -37,6 +37,9 @@ const (
 const (
 	// MaxChildNotionalCeiling 是单笔上限能设置的最大值，也是下单校验的全局硬上限。
 	MaxChildNotionalCeiling = "1000000"
+	// MinOpenCloseRestingTTL 与 MaxOpenCloseRestingTTL 是允许建仓或清仓挂单时，挂单寿命的强制上下限。
+	MinOpenCloseRestingTTL = 5 * time.Second
+	MaxOpenCloseRestingTTL = 3600 * time.Second
 
 	defaultThresholdRatio   = "0.05"
 	defaultMinNotionalSpot  = "10"
@@ -68,6 +71,10 @@ type Document struct {
 	RestingRatio         string `json:"resting_ratio,omitempty"`
 	// RestingTTLSeconds 为 0 表示挂单保留到下一份目标到达为止。
 	RestingTTLSeconds int `json:"resting_ttl_seconds,omitempty"`
+	// RestingAllowOpen 允许普通建仓（0 → 非 0）按挂单比例先挂单。
+	RestingAllowOpen bool `json:"resting_allow_open,omitempty"`
+	// RestingAllowClose 允许普通清仓（目标为 0 或标的不在目标里）按挂单比例先挂单；会延迟策略 stop / hold.exit 出场。
+	RestingAllowClose bool `json:"resting_allow_close,omitempty"`
 }
 
 // Settings 是校验后的有效设置，没写的项已经填上默认值。
@@ -87,7 +94,9 @@ type Settings struct {
 	MaxAttempts      int
 	RestingRatio     shared.Decimal
 	// RestingTTL 为 0 表示挂单保留到下一份目标到达为止。
-	RestingTTL time.Duration
+	RestingTTL        time.Duration
+	RestingAllowOpen  bool
+	RestingAllowClose bool
 }
 
 // Default 返回全部取默认值的设置。
@@ -184,6 +193,17 @@ func (d Document) Validate() (Settings, error) {
 		return Settings{}, fmt.Errorf("挂单寿命必须在 0 到 %d 秒之间（0 表示保留到下一份目标到达）", maxRestingTTLSeconds)
 	}
 	settings.RestingTTL = time.Duration(d.RestingTTLSeconds) * time.Second
+	settings.RestingAllowOpen = d.RestingAllowOpen
+	settings.RestingAllowClose = d.RestingAllowClose
+	if d.RestingAllowOpen || d.RestingAllowClose {
+		if settings.RestingRatio.IsZero() {
+			return Settings{}, fmt.Errorf("允许建仓或清仓挂单时，挂单比例必须大于 0")
+		}
+		if settings.RestingTTL < MinOpenCloseRestingTTL || settings.RestingTTL > MaxOpenCloseRestingTTL {
+			return Settings{}, fmt.Errorf("允许建仓或清仓挂单时，挂单寿命必须在 %d 到 %d 秒之间（不能为 0）",
+				int(MinOpenCloseRestingTTL/time.Second), int(MaxOpenCloseRestingTTL/time.Second))
+		}
+	}
 	return settings, nil
 }
 
@@ -224,6 +244,8 @@ func (s Settings) Document() Document {
 		MaxAttempts:             s.MaxAttempts,
 		RestingRatio:            s.RestingRatio.String(),
 		RestingTTLSeconds:       int(s.RestingTTL / time.Second),
+		RestingAllowOpen:        s.RestingAllowOpen,
+		RestingAllowClose:       s.RestingAllowClose,
 	}
 	if s.BatchIntervalSet {
 		document.BatchIntervalSeconds = int(s.BatchInterval / time.Second)

@@ -127,9 +127,12 @@ func (c *KlineCommitter) periodRows(batch KlineBatch) (Request, []*storagepb.Row
 		if rowErr != nil {
 			return req, nil, result, fmt.Errorf("subject %s: %w", subject, rowErr)
 		}
-		// 推送路径只有资金费率一种附加字段，由 collector-stream 按周期提交前填好；缺了不能写出缺列的行。
+		// 推送路径的资金费附加字段由 collector-stream 按周期提交前填好；缺了不能写出缺列的行。
 		if _, ok := bar.Extra[domain.FieldFundingRate]; !ok && domain.HasOutputField(dataset.OutputFields, domain.FieldFundingRate) {
 			return req, nil, result, fmt.Errorf("标的 %s 缺资金费率，不能提交", subject)
+		}
+		if _, ok := bar.Extra[domain.FieldFundingCount]; !ok && domain.HasOutputField(dataset.OutputFields, domain.FieldFundingCount) {
+			return req, nil, result, fmt.Errorf("标的 %s 缺资金费结算次数，不能提交", subject)
 		}
 		expanded, missing, _ := expandTargetRows(req, item, []*storagepb.Row{row}, bar.Extra, nil)
 		if len(missing) > 0 {

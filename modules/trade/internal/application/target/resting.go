@@ -19,7 +19,7 @@ import (
 //   - 挑选：每轮按每个方向（买、卖）的金额预算挑选标的，每个标的每轮最多一片，用“组合 ID + 目标 ID”做种子，结果可复现；
 //   - 不阻塞：本目标的挂单不让其他标的等待；挂单的剩余量当作“已在路上”，从差额里扣掉，避免再下一笔吃单造成超买；
 //   - 到期撤单：超过挂单寿命的挂单撤掉，剩余量重新计入差额，同一目标里这个标的之后改吃单；寿命为 0 时保留到下一份目标到达或目标过期；
-//   - 建仓、清仓不挂单。
+//   - 建仓、清仓默认不挂单，开启 resting_allow_open / resting_allow_close 时按短 TTL + 周期安全线（半根 K 线）挂单。
 
 // BookSource 是能给出买一价、卖一价的报价来源。挂单要用；报价来源没有实现它时，挂单退回普通下单。
 type BookSource interface {
@@ -79,12 +79,30 @@ func (lane *restingLane) add(record store.OrderRecord) {
 	lane.signedRemaining = lane.signedRemaining.Add(remaining)
 }
 
+// openCloseDeadline 返回启用建仓或清仓挂单开关时的周期安全线：BarEndTime + (ValidUntil - BarEndTime) / 4。
+// 策略目标有效期默认为 2 根 K 线，1/4 即半根 K 线处，保证挂单到期后同目标内一定留有足够时间转吃单，避免跨周期无限重挂。
+func openCloseDeadline(target store.LogicalAccountTargetRecord) time.Time {
+	if target.BarEndTime <= 0 || target.ValidUntil <= target.BarEndTime {
+		return time.Time{}
+	}
+	barEnd := time.UnixMilli(target.BarEndTime).UTC()
+	validUntil := time.UnixMilli(target.ValidUntil).UTC()
+	return barEnd.Add(validUntil.Sub(barEnd) / 4)
+}
+
 // restingExpiresAt 返回挂单的到期时间；寿命为 0（保留到下一份目标）时返回零值。
-func restingExpiresAt(record store.OrderRecord, settings ordersettings.Settings) time.Time {
+// 启用建仓或清仓挂单开关时，统一以 openCloseDeadline 封顶。
+func restingExpiresAt(record store.OrderRecord, target store.LogicalAccountTargetRecord, settings ordersettings.Settings) time.Time {
 	if settings.RestingTTL <= 0 || record.SubmittedAt <= 0 {
 		return time.Time{}
 	}
-	return time.UnixMilli(record.SubmittedAt).Add(settings.RestingTTL)
+	expires := time.UnixMilli(record.SubmittedAt).UTC().Add(settings.RestingTTL)
+	if settings.RestingAllowOpen || settings.RestingAllowClose {
+		if capAt := openCloseDeadline(target); !capAt.IsZero() && capAt.Before(expires) {
+			expires = capAt
+		}
+	}
+	return expires
 }
 
 // reconcileResting 用本目标的挂单调整这一轮的动作：
@@ -142,38 +160,79 @@ func reconcileResting(
 	return kept, cancel
 }
 
-// restingEligible 判断动作能不能改成挂单：只有加仓、减仓、调仓（持仓和目标同向且目标不为 0）才挂，
-// 建仓（持仓为 0）、清仓（目标为 0）、反向开仓不挂；这个标的已经有挂单的、本目标在它上面挂过单而且挂单已结束的也不再挂。
-func restingEligible(action laneAction, desired map[string]desiredTarget, members []memberState) bool {
+// restingEligible 判断动作能不能改成挂单：
+//   - 已有挂单、本目标已挂过单、保持标的（Hold）、下架/不可交易标的、反向开仓、多成员异号持仓一律不挂单；
+//   - 同向加仓、减仓、调仓按既有规则允许挂单；
+//   - 建仓（目标非零且持仓为 0 或低于最小下单量零头）：仅 allowOpen && !suppressOpenClose 时允许；
+//   - 清仓（目标为 0 或标的不在目标里）：仅 allowClose && !suppressOpenClose 且仅有 1 个成员持有可交易持仓时允许。
+func restingEligible(
+	action laneAction,
+	desired map[string]desiredTarget,
+	members []memberState,
+	allowOpen, allowClose, suppressOpenClose bool,
+) bool {
 	if action.hasResting || action.rested {
 		return false
 	}
 	instrumentID := action.instrument.InstrumentID
 	target, ok := desired[instrumentID]
-	if !ok || target.Hold || target.Quantity.IsZero() {
+	if ok && target.Hold {
 		return false
 	}
+	if !ok {
+		// 策略清仓时目标里直接移除该标的，不发数量 0 项。
+		target = desiredTarget{Quantity: shared.Zero()}
+	}
+	for _, member := range members {
+		if member.reduceOnly[instrumentID] || member.skip[instrumentID] {
+			return false
+		}
+	}
+	_, minimum, minErr := action.instrument.BaseQuantityRules()
 	confirmed := shared.Zero()
+	holders := 0
+	posSign := 0
 	for _, member := range members {
 		position := member.positions[instrumentID]
-		if !position.IsZero() && !sameSign(position, target.Quantity) {
+		if position.IsZero() {
+			continue
+		}
+		sign := position.Cmp(shared.Zero())
+		if posSign == 0 {
+			posSign = sign
+		} else if posSign != sign {
 			return false
+		}
+		if !target.Quantity.IsZero() && !sameSign(position, target.Quantity) {
+			return false
+		}
+		if minErr != nil || position.Abs().Cmp(minimum) >= 0 {
+			holders++
 		}
 		confirmed = confirmed.Add(position)
 	}
-	// 不够一笔最小下单量的零头不算持仓：现货手续费从买到的币里扣，平仓后总会剩一点，下一次建仓不能因此当成加仓去挂单。
-	if _, minimum, err := action.instrument.BaseQuantityRules(); err == nil && confirmed.Abs().Cmp(minimum) < 0 {
-		return false
+	if target.Quantity.IsZero() {
+		if !allowClose || suppressOpenClose || holders != 1 {
+			return false
+		}
+		return !confirmed.IsZero()
 	}
-	return !confirmed.IsZero()
+	// 不够一笔最小下单量的零头不算持仓：现货手续费从买到的币里扣，平仓后总会剩一点，下一次仍按建仓判定。
+	isOpening := confirmed.IsZero() || (minErr == nil && confirmed.Abs().Cmp(minimum) < 0)
+	if isOpening {
+		return allowOpen && !suppressOpenClose
+	}
+	return true
 }
 
 // pickResting 挑出这一轮改成挂单的标的（键：内部标的 ID）。
 // 每个方向单独算预算 = 挂单比例 × 该方向可挂单的名义金额合计；标的按“组合 ID + 目标 ID + 标的”的哈希排序（结果可复现），
 // 依次挑选，挑选后累计金额四舍五入不超过预算就挑，所以多个标的时挂单金额占比接近设置的比例。
+// 启用建仓或清仓挂单开关且距离周期安全线不足 MinOpenCloseRestingTTL 时，全部候选直接跳过挂单转吃单。
 func pickResting(
 	env *laneEnv,
 	target store.LogicalAccountTargetRecord,
+	now time.Time,
 	actions []laneAction,
 	desired map[string]desiredTarget,
 	members []memberState,
@@ -184,6 +243,13 @@ func pickResting(
 	if ratio.IsZero() {
 		return picked
 	}
+	if env.settings.RestingAllowOpen || env.settings.RestingAllowClose {
+		if capAt := openCloseDeadline(target); !capAt.IsZero() && capAt.Sub(now) < ordersettings.MinOpenCloseRestingTTL {
+			return picked
+		}
+	}
+	allowOpen := env.settings.RestingAllowOpen && !env.suppressOpenCloseResting
+	allowClose := env.settings.RestingAllowClose && !env.suppressOpenCloseResting
 	type candidate struct {
 		instrumentID string
 		order        string
@@ -191,22 +257,25 @@ func pickResting(
 	}
 	byDirection := map[bool][]candidate{}
 	for _, action := range actions {
-		if _, paired := env.pairs[action.instrument.InstrumentID]; paired || !restingEligible(action, desired, members) {
+		instrumentID := action.instrument.InstrumentID
+		if _, paired := env.pairs[instrumentID]; paired || !restingEligible(action, desired, members, env.settings.RestingAllowOpen, env.settings.RestingAllowClose, env.suppressOpenCloseResting) {
 			continue
 		}
 		value, ok := notional(action)
 		if !ok || value.Cmp(shared.Zero()) <= 0 {
 			continue
 		}
-		if belowMinNotional(action, members, value.Div(action.delta.Abs())) {
+		isClose := desired[instrumentID].Quantity.IsZero()
+		skipMinNotional := (!isClose && allowOpen) || (isClose && allowClose)
+		if !skipMinNotional && belowMinNotional(action, members, value.Div(action.delta.Abs())) {
 			continue
 		}
 		if value.Cmp(env.settings.MaxChildNotional) > 0 {
 			value = env.settings.MaxChildNotional
 		}
-		sum := sha256.Sum256([]byte(target.LogicalAccountID + "|" + target.TargetID + "|" + action.instrument.InstrumentID))
+		sum := sha256.Sum256([]byte(target.LogicalAccountID + "|" + target.TargetID + "|" + instrumentID))
 		byDirection[action.delta.IsNegative()] = append(byDirection[action.delta.IsNegative()], candidate{
-			instrumentID: action.instrument.InstrumentID, order: hex.EncodeToString(sum[:]), notional: value,
+			instrumentID: instrumentID, order: hex.EncodeToString(sum[:]), notional: value,
 		})
 	}
 	half := shared.MustDecimal("0.5")
@@ -282,7 +351,7 @@ func (e *Executor) restingWake(target store.LogicalAccountTargetRecord, resting 
 	now := e.now()
 	for _, lane := range resting {
 		for _, record := range lane.orders {
-			expires := restingExpiresAt(record, settings)
+			expires := restingExpiresAt(record, target, settings)
 			if expires.IsZero() {
 				continue
 			}

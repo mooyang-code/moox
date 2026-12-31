@@ -702,6 +702,7 @@ var KlineOutputFields = []OutputField{
 // 它们不加入直采默认基础字段表 KlineOutputFields，但通过 KlineOutputField 供合成任务（GetDataTypeConfigs、预览与建列）统一读取。
 var resampleExtraOutputFields = []OutputField{
 	{"funding_rate", typeDouble, "资金费率", marketdata.GroupDerivatives},
+	{"funding_count", typeInt, "资金费结算次数", marketdata.GroupDerivatives},
 }
 
 // KlineOutputField 按字段名取基础 K 线字段或可合成附加字段的显示元信息；未登记时返回 false。

@@ -127,6 +127,8 @@ func FundingFixProto(fix marketfetch.FundingFix) *pb.StreamFundingFix {
 		ProviderSymbol: fix.ProviderSymbol,
 		OldValue:       fix.OldValue,
 		NewValue:       fix.NewValue,
+		OldCount:       fix.OldCount,
+		NewCount:       fix.NewCount,
 	}
 	if !fix.Hour.IsZero() {
 		msg.Hour = fix.Hour.UTC().UnixMilli()

@@ -258,6 +258,18 @@ func validateLets(prefix string, rule *Rule) error {
 			return err
 		}
 	}
+	if rule.Weight.Method == WeightMethodColumn {
+		col := rule.Weight.Column
+		if leg, _ := SplitSourceColumn(col); leg != "" {
+			if _, ok := pairLegs[leg]; !ok {
+				return fmt.Errorf("%s 的 weight.column 写了 %s：配对规则读列要写 long.列名 或 short.列名", prefix, col)
+			}
+		} else if _, ok := known[col]; !ok {
+			return fmt.Errorf("%s 的 weight.column 里的 %q 没有定义：读列要写 long.列名 或 short.列名，中间量要先在 let 里定义", prefix, col)
+		} else {
+			used[col] = struct{}{}
+		}
+	}
 	for _, item := range rule.Let {
 		if _, ok := used[item.Name]; !ok {
 			return fmt.Errorf("%s 的 let.%s 没有被用到，请删掉", prefix, item.Name)
@@ -355,6 +367,11 @@ func compilePairRule(rule Rule, available map[string]struct{}) (CompiledRule, er
 			return CompiledRule{}, fmt.Errorf("规则 %s 的 %s 表达式无效：%w", rule.ID, item.stage, err)
 		}
 		*targets[i] = expression
+	}
+	for _, column := range rule.DirectColumns() {
+		if _, ok := known[column]; !ok {
+			return CompiledRule{}, fmt.Errorf("规则 %s 引用的列 %q 不存在于绑定的 View", rule.ID, column)
+		}
 	}
 	return compiled, nil
 }

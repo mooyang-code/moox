@@ -42,6 +42,8 @@ type laneEnv struct {
 	pairs map[string]struct{}
 	// retreating 是配对冷却中的腿，只会下退回的单。
 	retreating map[string]struct{}
+	// suppressOpenCloseResting 为真时禁止建仓与清仓挂单（当前目标或上一份非空正式目标是配对目标，防止退场配对单腿裸露）。
+	suppressOpenCloseResting bool
 }
 
 func (env *laneEnv) isRetreating(instrumentID string) bool {

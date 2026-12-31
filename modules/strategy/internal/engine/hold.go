@@ -3,8 +3,10 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"sort"
+	"strings"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
@@ -37,6 +39,9 @@ type HoldState struct {
 	Weights map[string]string `json:"weights,omitempty"`
 	// Groups 是写了 select.group 时持有标的最近一次已知的分组值：冻结且本根没有行时，用它占所属组的名额。
 	Groups map[string]float64 `json:"groups,omitempty"`
+	// WeightValues 是 weight.method=column 时持有标的最近一次已知的有限权重列值（含 <= 0，避免旧正值泄漏）：
+	// 冻结且本根缺失权重列（含无行或有行只缺该列）时沿用它参与归一化分母。
+	WeightValues map[string]float64 `json:"weight_values,omitempty"`
 }
 
 // holdDecision 报告本根是否判 filter、exit、max_bars 与补位，并返回之后记下的“上次判进出场的序号”。
@@ -217,11 +222,14 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	// 3. 补位：空位 = 目标数 − 留下的持有数（含冻结），不为负；持有数超过目标时不裁减。
 	fresh := make(map[string]struct{})
 	notChosen := reasonNotRebalanced
+	target := 0
+	capShortEmitted := false
 	if decide {
 		notChosen = reasonNotSelected
-		target := rule.Rule.Select.Count(len(live))
+		target = rule.Rule.Select.Count(len(live))
 		if note := capShortNote(rule, target); note != "" {
 			result.notes = append(result.notes, note)
+			capShortEmitted = true
 		}
 		quota := newGroupQuota(rule.Rule.Select.Group, append(append([]string(nil), ordered...), sortedMissingFromRank(held, rankOf)...), frame.Rows, frozenGroups(prior.Groups, sets.frozen))
 		for _, id := range rankedFirst(held, rankOf) {
@@ -265,6 +273,11 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 					reason, stage = reasonHoldNotEntered, StageIdle
 				}
 			}
+			if reason == "" && rule.Rule.Weight.Method == dsl.WeightMethodColumn {
+				if v, ok := frame.Rows[id].Values[rule.Rule.Weight.Column]; !ok || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+					reason, stage = reasonWeightNonPositive, StageDropped
+				}
+			}
 			if reason == "" {
 				reason = quota.admit(id)
 			}
@@ -300,9 +313,52 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	// 其余 bar 沿用基准权重，不按本根名次重新配权；出场空出的份额留现金，到下一个建仓 bar 再分。
 	var weights map[string]quant.Decimal
 	var base map[string]string
-	if rule.Rule.Holding.IsCalendar() {
+	var knownWeightValues map[string]float64
+	var truncatedZero map[string]bool
+	if rule.Rule.Weight.Method == dsl.WeightMethodColumn {
+		var ratOverrides map[string]*big.Rat
+		var frozenNotes []string
+		knownWeightValues, ratOverrides, frozenNotes = holdWeightValues(rule, held, frame.Rows, sets.frozen, prior.WeightValues)
+		recomputing := !rule.Rule.Holding.IsCalendar() || decide || prior.Weights == nil
+		if recomputing {
+			result.notes = append(result.notes, frozenNotes...)
+		}
+		if rule.Rule.Holding.IsCalendar() {
+			var calNotes []string
+			var err error
+			weights, base, truncatedZero, calNotes, err = holdCalendarWeights(rule, held, rankOf, decide, prior, knownWeightValues, ratOverrides, target, capShortEmitted)
+			if err != nil {
+				return ruleResult{}, err
+			}
+			result.notes = append(result.notes, calNotes...)
+		} else {
+			order := rankedFirst(held, rankOf)
+			var nonPositive []string
+			var posCount int
+			weights, nonPositive, posCount = allocateColumn(order, rule.Rule.Weight, knownWeightValues, ratOverrides)
+			if len(order) > 0 && posCount == 0 {
+				result.notes = append(result.notes, fmt.Sprintf("规则 %s 的权重列 %s 对全部 %d 个持有标的不大于 0，本规则预算留作现金", rule.Rule.ID, rule.Rule.Weight.Column, len(order)))
+			} else if posCount > 0 && (!capShortEmitted || posCount < target) {
+				if note := columnCapShortNote(rule, posCount); note != "" {
+					result.notes = append(result.notes, note)
+				}
+			}
+			for _, id := range nonPositive {
+				if _, isFrozen := sets.frozen[id]; isFrozen {
+					continue
+				}
+				explain.reject(id, StageDropped, reasonWeightNonPositive, scoreOf(id), rankOf[id])
+			}
+			truncatedZero = make(map[string]bool)
+			for id, w := range weights {
+				if w.IsZero() {
+					truncatedZero[id] = true
+				}
+			}
+		}
+	} else if rule.Rule.Holding.IsCalendar() {
 		var err error
-		weights, base, err = holdCalendarWeights(rule, held, rankOf, decide, prior)
+		weights, base, _, _, err = holdCalendarWeights(rule, held, rankOf, decide, prior, nil, nil, target, capShortEmitted)
 		if err != nil {
 			return ruleResult{}, err
 		}
@@ -318,11 +374,22 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 		weight := weights[id]
 		if weight.IsZero() {
 			delete(weights, id)
+			if rule.Rule.Weight.Method == dsl.WeightMethodColumn {
+				reason := reasonWeightNonPositive
+				if truncatedZero[id] {
+					reason = reasonWeightTruncatedZero
+				}
+				explain.reject(id, StageDropped, reason, scoreOf(id), rankOf[id])
+			}
 			continue
 		}
 		if short {
 			weight = weight.Neg()
 			weights[id] = weight
+		}
+		if truncateWeightWith(weight, tolerance).IsZero() {
+			explain.reject(id, StageDropped, reasonWeightTruncatedZero, scoreOf(id), rankOf[id])
+			continue
 		}
 		explain.weight(id, weight, scoreOf(id), rankOf[id], true)
 		item := explain.items[id]
@@ -337,6 +404,17 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	sort.Strings(held)
 	result.state.Held = held
 	state := &HoldState{Decided: decided, Weights: base}
+	if len(knownWeightValues) > 0 {
+		state.WeightValues = make(map[string]float64, len(held))
+		for _, id := range held {
+			if value, ok := knownWeightValues[id]; ok {
+				state.WeightValues[id] = value
+			}
+		}
+		if len(state.WeightValues) == 0 {
+			state.WeightValues = nil
+		}
+	}
 	if group := rule.Rule.Select.Group; group != nil {
 		for _, id := range held {
 			if value, ok := groupValue(group, id, frame.Rows, frozenGroups(prior.Groups, sets.frozen)); ok {
@@ -384,19 +462,101 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	return result, nil
 }
 
+// holdWeightValues 为 weight.method=column 的 hold 规则准备每个持有标的的权重列值：
+//   - 先取本根行的有限值（含 <= 0，防止旧正值泄漏）；
+//   - 冻结且本根缺失权重列（含无行，或有行但缺这一列）时，回退读取 priorValues 里最近一次已知的有限值；
+//   - 冻结且两处均无已知值时，用本期全部非冻结正值的 *big.Rat 精确均值占位参与归一化并产出说明（避免 float64 求和溢出）。
+func holdWeightValues(rule *dsl.CompiledRule, held []string, rows map[string]Row, frozen map[string]struct{}, priorValues map[string]float64) (known map[string]float64, ratOverrides map[string]*big.Rat, notes []string) {
+	col := rule.Rule.Weight.Column
+	known = make(map[string]float64, len(held))
+	var missingFrozen []string
+	for _, id := range held {
+		if value, ok := rows[id].Values[col]; ok && !math.IsNaN(value) && !math.IsInf(value, 0) {
+			known[id] = value
+			continue
+		}
+		if _, isFrozen := frozen[id]; isFrozen {
+			if value, ok := priorValues[id]; ok && !math.IsNaN(value) && !math.IsInf(value, 0) {
+				known[id] = value
+				continue
+			}
+			missingFrozen = append(missingFrozen, id)
+		}
+	}
+	if len(missingFrozen) == 0 {
+		return known, nil, nil
+	}
+	sort.Strings(missingFrozen)
+	sumRat := new(big.Rat)
+	posCnt := int64(0)
+	for _, id := range held {
+		if _, isFrozen := frozen[id]; isFrozen {
+			continue
+		}
+		if value, ok := known[id]; ok && value > 0 {
+			if r := new(big.Rat).SetFloat64(value); r != nil {
+				sumRat.Add(sumRat, r)
+				posCnt++
+			}
+		}
+	}
+	if posCnt > 0 {
+		meanRat := new(big.Rat).Quo(sumRat, new(big.Rat).SetInt64(posCnt))
+		ratOverrides = make(map[string]*big.Rat, len(missingFrozen))
+		for _, id := range missingFrozen {
+			ratOverrides[id] = meanRat
+		}
+		notes = append(notes, fmt.Sprintf("规则 %s 的冻结标的 %s 缺少权重列 %s 且无历史值，按本期正值均值占位参与归一化", rule.Rule.ID, strings.Join(missingFrozen, "、"), col))
+	}
+	return known, ratOverrides, notes
+}
+
 // holdCalendarWeights 返回与日历同写时本根的权重与要记进状态的基准份额。判进出场的 bar 上按持有集合重新定份额；
 // 其余 bar 沿用上次的份额，只保留仍在持有里的标的（出场的份额留现金）。
-func holdCalendarWeights(rule *dsl.CompiledRule, held []string, rankOf map[string]int, decide bool, prior *HoldState) (map[string]quant.Decimal, map[string]string, error) {
+// method=column 时，非正值或截断为 0 的持有标的也会显式以 "0" 记进 base，避免全部非正时 base 退化为 nil 导致非建仓根误重算。
+func holdCalendarWeights(rule *dsl.CompiledRule, held []string, rankOf map[string]int, decide bool, prior *HoldState, knownValues map[string]float64, ratOverrides map[string]*big.Rat, target int, capShortEmitted bool) (map[string]quant.Decimal, map[string]string, map[string]bool, []string, error) {
 	weight := rule.Rule.Weight
 	base := make(map[string]string, len(held))
+	var truncatedZero map[string]bool
+	var notes []string
 	if decide || prior.Weights == nil {
 		order := rankedFirst(held, rankOf)
-		shares := baseShares(order, quant.One(), weight.Method)
-		if weight.HasCap {
-			shares = applyCapRat(order, shares, new(big.Rat).Quo(weight.Cap.Rat(), weight.Total.Rat()))
-		}
-		for id, share := range shares {
-			base[id] = share.String()
+		if weight.Method == dsl.WeightMethodColumn {
+			var capRat *big.Rat
+			if weight.HasCap {
+				capRat = new(big.Rat).Quo(weight.Cap.Rat(), weight.Total.Rat())
+			}
+			shares, nonPositive, posCount := allocateColumnRat(order, big.NewRat(1, 1), capRat, knownValues, ratOverrides)
+			if len(order) > 0 && posCount == 0 {
+				notes = append(notes, fmt.Sprintf("规则 %s 的权重列 %s 对全部 %d 个持有标的不大于 0，本规则预算留作现金", rule.Rule.ID, weight.Column, len(order)))
+			} else if posCount > 0 && (!capShortEmitted || posCount < target) {
+				if note := columnCapShortNote(rule, posCount); note != "" {
+					notes = append(notes, note)
+				}
+			}
+			nonPosSet := make(map[string]struct{}, len(nonPositive))
+			for _, id := range nonPositive {
+				nonPosSet[id] = struct{}{}
+			}
+			truncatedZero = make(map[string]bool)
+			for _, id := range order {
+				if share, ok := shares[id]; ok && !share.IsZero() {
+					base[id] = share.String()
+				} else {
+					base[id] = "0"
+					if _, isNonPos := nonPosSet[id]; !isNonPos {
+						truncatedZero[id] = true
+					}
+				}
+			}
+		} else {
+			shares := baseShares(order, quant.One(), weight.Method)
+			if weight.HasCap {
+				shares = applyCapRat(order, shares, new(big.Rat).Quo(weight.Cap.Rat(), weight.Total.Rat()))
+			}
+			for id, share := range shares {
+				base[id] = share.String()
+			}
 		}
 	} else {
 		for _, id := range held {
@@ -409,14 +569,14 @@ func holdCalendarWeights(rule *dsl.CompiledRule, held []string, rankOf map[strin
 	for id, raw := range base {
 		share, err := quant.Parse(raw)
 		if err != nil {
-			return nil, nil, fmt.Errorf("hold 状态里 %s 的基准权重无效：%w", id, err)
+			return nil, nil, nil, nil, fmt.Errorf("hold 状态里 %s 的基准权重无效：%w", id, err)
 		}
 		weights[id] = share.Mul(weight.Total)
 	}
 	if len(base) == 0 {
 		base = nil
 	}
-	return weights, base, nil
+	return weights, base, truncatedZero, notes, nil
 }
 
 // frozenGroups 只保留冻结标的记下的分组值：冻结且本根没有行的持仓沿用它占名额；本根有行、分组值为非数的持仓仍按 group_none 处理。
