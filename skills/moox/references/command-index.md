@@ -156,6 +156,7 @@
 | `factor local functions` | 离线列出因子表达式支持的全部函数（与引擎同源） |
 | `factor local inspect` | 离线执行数据 6 Tips 体检（覆盖率、起止范围、真实更新频率、零值与分位数分布） |
 | `factor local report` | 离线生成单因子或批量多因子信号评估报告（IC/RankIC、分层单调性、多空、衰减与分组中性化） |
+| `factor local stress` | 离线执行因子六维鲁棒性压力测试（去量级、Delay+1、参数邻域、流动性收缩、分组中性化与 Deflated Sharpe） |
 | `factor member add` | 给计算任务加因子成员（固定参数用 --param 名=数值；传 --status enabled 可一步加入并启用） |
 | `factor member disable` | 停用因子成员（默认只预览，--yes 才执行） |
 | `factor member enable` | 启用因子成员 |

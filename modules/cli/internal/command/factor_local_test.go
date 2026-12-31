@@ -101,6 +101,29 @@ func TestFactorLocalFunctionsCheckAndEval(t *testing.T) {
 	_, err = run("eval", "--library", libPath, "--factor-id", "ma", "--input", barsPath, "--freq", "45m", "--fill-gaps=true", "--no-fill-gaps")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "冲突")
+
+	// stress --format json（不污染当前工作目录，使用独立 trial-log 并校验参数边界拦截）
+	trialLog := filepath.Join(dir, "trials.jsonl")
+	out, err = run("stress", "--library", libPath, "--factor-id", "ma", "--input", repCSV, "--freq", "1d",
+		"--horizon", "1", "--quantiles", "5", "--adj-col", "adj_factor", "--group-col", "sw_l1",
+		"--idea-id", "ma_cli_test", "--trial-log", trialLog, "--format", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"idea_id": "ma_cli_test"`)
+	assert.Contains(t, out, `"de_magnitude"`)
+	assert.Contains(t, out, `"param_scan"`)
+	assert.Contains(t, out, `"trial_dsr"`)
+
+	_, err = run("stress", "--library", libPath, "--input", repCSV, "--freq", "1d", "--horizon", "0", "--no-trial-log")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--horizon")
+
+	_, err = run("stress", "--library", libPath, "--input", repCSV, "--freq", "1d", "--trials", "-1", "--no-trial-log")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--trials")
+
+	_, err = run("stress", "--library", libPath, "--input", repCSV, "--freq", "1d", "--format", "csv", "--no-trial-log")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--format")
 }
 
 func TestFactorEngineSeriesInspectionRPCs(t *testing.T) {
