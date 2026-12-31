@@ -648,8 +648,9 @@ output: -cs_rank(ts_corr(cs_rank(adj_close), cs_rank(volume), 10))
 			if s == 5 {
 				return map[string]float64{"close": 1000.0, "adj_factor": 1.0, "volume": 1e9}
 			}
-			px := 10.0 + 3.0*math.Sin(float64(tm*2+s*5)) + float64(s)*0.2
-			vol := 500.0 + 200.0*math.Cos(float64(tm*3-s*4)) + float64(s)*15.0
+			// 使用非周期对齐频率，确保各标的窗口相关系数间距远大于浮点舍入误差，避免跨架构（ARM64 FMA / AMD64）秩次抖动。
+			px := 10.0 + 3.0*math.Sin(float64(tm)*1.7+float64(s)*2.3) + float64(s)*0.37
+			vol := 500.0 + 200.0*math.Cos(float64(tm)*2.9-float64(s)*1.9) + float64(s)*23.0
 			return map[string]float64{"close": px, "adj_factor": 1.0, "volume": vol}
 		})
 		res := runBrainProgram(t, prog, panel, 9, length-1)
