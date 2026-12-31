@@ -16,8 +16,12 @@ const (
 	// defaultEndpoint 是 K 线推送的默认地址：K 线频道只在 business 地址，不在 public。
 	defaultEndpoint = "wss://ws.okx.com/ws/v5/business"
 
-	endpointCandles        = "candles"
-	endpointHistoryCandles = "history-candles"
+	endpointCandles                 = "candles"
+	endpointHistoryCandles          = "history-candles"
+	endpointMarkPriceCandles        = "mark-price-candles"
+	endpointHistoryMarkPriceCandles = "history-mark-price-candles"
+	endpointIndexCandles            = "index-candles"
+	endpointHistoryIndexCandles     = "history-index-candles"
 )
 
 // Config 是 crypto/sources/okx.yaml 解析后的配置。
@@ -25,10 +29,14 @@ type Config struct {
 	// SpotDomain、SwapDomain 是 REST 域名（不带协议），取各自 base_urls 的第一个。
 	SpotDomain string
 	SwapDomain string
-	// CandlesRPS、HistoryCandlesRPS 是两个 K 线接口的进程级每秒请求数。
-	CandlesRPS        float64
-	HistoryCandlesRPS float64
-	Stream            StreamConfig
+	// 各公共 K 线 / 标记价 / 指数价接口的进程级每秒请求数。
+	CandlesRPS             float64
+	HistoryCandlesRPS      float64
+	MarkCandlesRPS         float64
+	HistoryMarkCandlesRPS  float64
+	IndexCandlesRPS        float64
+	HistoryIndexCandlesRPS float64
+	Stream                 StreamConfig
 }
 
 // StreamConfig 是 WS 推送的地址与限额（okx.yaml 的 stream 段）；每条订阅报文固定 1 个流，不可配置（见 streamSource.Limits）。
@@ -69,7 +77,16 @@ func LoadConfig() (Config, error) {
 	if !found {
 		return Config{}, fmt.Errorf("未找到 crypto/sources/okx.yaml")
 	}
-	cfg := Config{SpotDomain: defaultDomain, SwapDomain: defaultDomain, CandlesRPS: 15, HistoryCandlesRPS: 2}
+	cfg := Config{
+		SpotDomain:             defaultDomain,
+		SwapDomain:             defaultDomain,
+		CandlesRPS:             15,
+		HistoryCandlesRPS:      2,
+		MarkCandlesRPS:         8,
+		HistoryMarkCandlesRPS:  2,
+		IndexCandlesRPS:        8,
+		HistoryIndexCandlesRPS: 1,
+	}
 	if api := file.API; api != nil {
 		if cfg.SpotDomain, err = firstDomain(api.SpotBaseURLs, cfg.SpotDomain); err != nil {
 			return Config{}, err
@@ -86,8 +103,16 @@ func LoadConfig() (Config, error) {
 				cfg.CandlesRPS = rps
 			case endpointHistoryCandles:
 				cfg.HistoryCandlesRPS = rps
+			case endpointMarkPriceCandles:
+				cfg.MarkCandlesRPS = rps
+			case endpointHistoryMarkPriceCandles:
+				cfg.HistoryMarkCandlesRPS = rps
+			case endpointIndexCandles:
+				cfg.IndexCandlesRPS = rps
+			case endpointHistoryIndexCandles:
+				cfg.HistoryIndexCandlesRPS = rps
 			default:
-				return Config{}, fmt.Errorf("okx.yaml：endpoint_rps 不认识接口 %q（只有 candles、history-candles）", name)
+				return Config{}, fmt.Errorf("okx.yaml：endpoint_rps 不认识接口 %q（仅支持 candles、history-candles、mark-price-candles、history-mark-price-candles、index-candles、history-index-candles）", name)
 			}
 		}
 	}

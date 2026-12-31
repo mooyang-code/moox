@@ -184,6 +184,9 @@
             >推送由 collector-stream 接收交易所推送；云函数拉取由云函数定时取数；本地拉取由 collector-stream
             定时取数。建好以后用命令行 collector ingest-mode set 切换。</span
           >
+          <a-alert v-if="extraFieldIngestWarning" type="warning" show-icon class="cross-market-hint">{{
+            extraFieldIngestWarning
+          }}</a-alert>
         </a-form-item>
 
         <template v-if="editor.data_type === 'kline_resample'">
@@ -425,6 +428,27 @@ const selectedTagRoutes = computed<TaskTagRoute[]>(() =>
   editorSubjectTags.value.map(tag => ({ tag_id: tag.tag_id, source: tagSource(tag), market: tagMarketType(tag) }))
 );
 const crossMarketSelected = computed(() => isCrossMarketSelection(selectedTagRoutes.value));
+// 选了不支持推送（premium_index / mark_basis）或不支持云函数（funding_rate / funding_count）的附加字段时提前给出采集方式提示。
+const extraFieldIngestWarning = computed(() => {
+  if (editing.value || editor.data_type !== "kline") return "";
+  const chosen = new Set(selectedOutputFields.value.map(id => id.trim().toLowerCase()));
+  const hasBasis = chosen.has("premium_index") || chosen.has("mark_basis");
+  const hasFunding = chosen.has("funding_rate") || chosen.has("funding_count");
+  if (!hasBasis && !hasFunding) return "";
+  const effectiveSpace = (editor.space_id || selectedSpaceId.value || "").trim().toLowerCase();
+  const effectiveIngest = ingest.value || (effectiveSpace === "crypto" ? "stream" : "");
+  if (hasBasis && effectiveIngest === "stream") {
+    return hasFunding
+      ? "所选 premium_index / mark_basis 不支持推送（crypto 默认值），且同时选了资金费字段不支持云函数，请将采集方式改为「本地拉取（local）」。"
+      : "所选 premium_index / mark_basis 不支持推送（crypto 默认值），请将采集方式改为「本地拉取（local）」或「云函数拉取（scf）」。";
+  }
+  if (hasFunding && effectiveIngest === "scf") {
+    return hasBasis
+      ? "所选资金费字段不支持云函数拉取，且溢价/基差不支持推送，请将采集方式改为「本地拉取（local）」。"
+      : "所选资金费字段（funding_rate / funding_count）不支持云函数拉取，请改用「推送（stream）」或「本地拉取（local）」。";
+  }
+  return "";
+});
 // 编辑态合成任务的源任务只读展示：从源任务清单里找名字，找不到时退回任务 ID。
 const editingSourceTaskName = computed(() => {
   const source = sourceTasks.value.find(task => task.task_id === sourceTaskId.value);

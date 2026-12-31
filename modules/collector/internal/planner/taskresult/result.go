@@ -703,6 +703,8 @@ var KlineOutputFields = []OutputField{
 var resampleExtraOutputFields = []OutputField{
 	{"funding_rate", typeDouble, "资金费率", marketdata.GroupDerivatives},
 	{"funding_count", typeInt, "资金费结算次数", marketdata.GroupDerivatives},
+	{"premium_index", typeDouble, "永续溢价指数", marketdata.GroupDerivatives},
+	{"mark_basis", typeDouble, "标记基差", marketdata.GroupDerivatives},
 }
 
 // KlineOutputField 按字段名取基础 K 线字段或可合成附加字段的显示元信息；未登记时返回 false。

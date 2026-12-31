@@ -25,6 +25,27 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.False(t, ok, "币安的资金费率只给币安的任务")
 	_, ok = offers.Find("crypto", "swap", "okx", "funding_count")
 	require.False(t, ok, "币安的资金费结算次数只给币安的任务")
+	for _, fieldID := range []string{"premium_index", "mark_basis"} {
+		bnOffer, ok := offers.Find("crypto", "swap", "binance", fieldID)
+		require.True(t, ok, "币安永续应提供 %s", fieldID)
+		require.Equal(t, "binance", bnOffer.ProviderID)
+		require.Equal(t, marketdata.FieldTypeDouble, bnOffer.Spec.Type)
+		require.Equal(t, "prev", bnOffer.Spec.Fill)
+		require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, bnOffer.Spec.Frequencies)
+
+		okxOffer, ok := offers.Find("crypto", "swap", "okx", fieldID)
+		require.True(t, ok, "OKX 永续应提供 %s", fieldID)
+		require.Equal(t, "okx", okxOffer.ProviderID)
+		require.Equal(t, "prev", okxOffer.Spec.Fill)
+		require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, okxOffer.Spec.Frequencies)
+
+		_, ok = offers.Find("crypto", "spot", "binance", fieldID)
+		require.False(t, ok, "币安现货不提供 %s", fieldID)
+		_, ok = offers.Find("crypto", "spot", "okx", fieldID)
+		require.False(t, ok, "OKX 现货不提供 %s", fieldID)
+		_, ok = offers.Find("stockcn", "equity", "eastmoney-equity", fieldID)
+		require.False(t, ok)
+	}
 	_, ok = offers.Find("crypto", "spot", "binance", "funding_rate")
 	require.False(t, ok, "现货实例不提供资金费率")
 	_, ok = offers.Find("crypto", "spot", "binance", "funding_count")
@@ -39,6 +60,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Same(t, swap, FundingCacheForMarket(swapMarket), "没写 source_id 时按默认来源")
 	require.Nil(t, FundingCacheForMarket(marketfetch.PlanMarket{MarketID: "crypto", InstrumentType: "spot", Provider: "binance", SourceID: "spot_http", MarketType: "spot"}))
 
+	wantCryptoExtras := []string{"funding_rate", "funding_count", "premium_index", "mark_basis"}
 	swapPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSwap, "1m", "binance", nil, false)
 	require.NoError(t, err)
 	source, ok := marketdata.FindFieldSource(swapPipeline.Fields, "funding_rate")
@@ -49,11 +71,34 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	countSource, ok := marketdata.FindFieldSource(swapPipeline.Fields, "funding_count")
 	require.True(t, ok)
 	require.Same(t, source, countSource, "funding_count 与 funding_rate 共用同一份缓存来源")
-	require.Equal(t, []string{"funding_rate", "funding_count"}, swapPipeline.ExtraFieldIDs)
+	premiumSource, ok := marketdata.FindFieldSource(swapPipeline.Fields, "premium_index")
+	require.True(t, ok)
+	require.Same(t, source, premiumSource)
+	markSource, ok := marketdata.FindFieldSource(swapPipeline.Fields, "mark_basis")
+	require.True(t, ok)
+	require.Same(t, source, markSource)
+	_, isDeriver := markSource.(marketdata.FieldDeriver)
+	require.True(t, isDeriver)
+	require.Equal(t, wantCryptoExtras, swapPipeline.ExtraFieldIDs)
+
+	okxSwapPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSwap, "1h", "okx", nil, false)
+	require.NoError(t, err)
+	require.Len(t, okxSwapPipeline.Fields, 1)
+	okxPremium, ok := marketdata.FindFieldSource(okxSwapPipeline.Fields, "premium_index")
+	require.True(t, ok)
+	require.Equal(t, "okx", okxPremium.Descriptor().ID)
+	_, ok = marketdata.FindFieldSource(okxSwapPipeline.Fields, "mark_basis")
+	require.True(t, ok)
+	_, ok = marketdata.FindFieldSource(okxSwapPipeline.Fields, "funding_rate")
+	require.False(t, ok, "OKX 永续管线不绑定币安资金费来源")
+	_, okxDeriver := okxPremium.(marketdata.FieldDeriver)
+	require.True(t, okxDeriver)
+	require.Equal(t, wantCryptoExtras, okxSwapPipeline.ExtraFieldIDs)
+
 	spotPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSpot, "1m", "binance", nil, false)
 	require.NoError(t, err)
 	require.Empty(t, spotPipeline.Fields)
-	require.Equal(t, []string{"funding_rate", "funding_count"}, spotPipeline.ExtraFieldIDs, "现货管线没有来源，选了资金费字段按配置错误处理")
+	require.Equal(t, wantCryptoExtras, spotPipeline.ExtraFieldIDs, "现货管线没有来源，选了合约附加字段按配置错误处理")
 }
 
 // A 股股票的附加字段来自九个只提供字段的来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币、个股资金流、公司公告），除 adj_factor 同时适用于 1d 与 1h 外其余只适用于日线；它们的运行参数能从数据源配置文件加载。

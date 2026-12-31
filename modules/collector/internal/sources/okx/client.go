@@ -16,9 +16,13 @@ import (
 )
 
 const (
-	pathCandles        = "/api/v5/market/candles"
-	pathHistoryCandles = "/api/v5/market/history-candles"
-	pathInstruments    = "/api/v5/public/instruments"
+	pathCandles                 = "/api/v5/market/candles"
+	pathHistoryCandles          = "/api/v5/market/history-candles"
+	pathMarkPriceCandles        = "/api/v5/market/mark-price-candles"
+	pathHistoryMarkPriceCandles = "/api/v5/market/history-mark-price-candles"
+	pathIndexCandles            = "/api/v5/market/index-candles"
+	pathHistoryIndexCandles     = "/api/v5/market/history-index-candles"
+	pathInstruments             = "/api/v5/public/instruments"
 )
 
 // JSONGetter 是不带额外请求头的 JSON GET（httpclient.HTTPClient 实现它）。
@@ -84,27 +88,54 @@ func codeError(code, msg string) error {
 	}
 }
 
-// 进程级限速：OKX 公共行情接口按出口 IP 限速，现货、永续两个适配器实例与本地执行端的并发槽都从这两个令牌桶取令牌，
-// 随请求下发的每秒请求数只管外层的取数节奏，放宽不了这里。突发为 1：任意 2 秒内最多比速率多 1 次，不会碰到官方上限。
+// 进程级限速：OKX 公共行情接口按出口 IP 分端点限速：
+//   - candles：每 2 秒 40 次；
+//   - history-candles / mark-price-candles / history-mark-price-candles / index-candles：各自每 2 秒 20 次；
+//   - history-index-candles：每 2 秒 10 次。
+//
+// 现货、永续两个适配器实例与本地执行端的并发槽都从对应令牌桶取令牌，随请求下发的每秒请求数只管外层的取数节奏，放宽不了这里。
+// 突发为 1：任意 2 秒内最多比速率多 1 次，不会碰到官方上限。
 var limits struct {
-	once             sync.Once
-	candles, history *rate.Limiter
+	once                     sync.Once
+	candles, history         *rate.Limiter
+	markCandles, historyMark *rate.Limiter
+	indexCandles             *rate.Limiter
+	historyIndex             *rate.Limiter
 }
 
-// limiterFor 返回接口的令牌桶；速率取 okx.yaml，读不到配置时用内置默认（每秒 15 次、2 次）。
+// limiterFor 返回接口的令牌桶；速率取 okx.yaml，读不到配置时用内置默认
+// （candles 15/s、history-candles 2/s、mark-price-candles 8/s、history-mark-price-candles 2/s、index-candles 8/s、history-index-candles 1/s）。
 func limiterFor(path string) *rate.Limiter {
 	limits.once.Do(func() {
 		candles, history := 15.0, 2.0
+		mark, historyMark := 8.0, 2.0
+		index, historyIndex := 8.0, 1.0
 		if cfg, err := LoadConfig(); err == nil {
 			candles, history = cfg.CandlesRPS, cfg.HistoryCandlesRPS
+			mark, historyMark = cfg.MarkCandlesRPS, cfg.HistoryMarkCandlesRPS
+			index, historyIndex = cfg.IndexCandlesRPS, cfg.HistoryIndexCandlesRPS
 		}
 		limits.candles = rate.NewLimiter(rate.Limit(candles), 1)
 		limits.history = rate.NewLimiter(rate.Limit(history), 1)
+		limits.markCandles = rate.NewLimiter(rate.Limit(mark), 1)
+		limits.historyMark = rate.NewLimiter(rate.Limit(historyMark), 1)
+		limits.indexCandles = rate.NewLimiter(rate.Limit(index), 1)
+		limits.historyIndex = rate.NewLimiter(rate.Limit(historyIndex), 1)
 	})
-	if path == pathHistoryCandles {
+	switch path {
+	case pathHistoryCandles:
 		return limits.history
+	case pathMarkPriceCandles:
+		return limits.markCandles
+	case pathHistoryMarkPriceCandles:
+		return limits.historyMark
+	case pathIndexCandles:
+		return limits.indexCandles
+	case pathHistoryIndexCandles:
+		return limits.historyIndex
+	default:
+		return limits.candles
 	}
-	return limits.candles
 }
 
 // admit 在发 K 线请求前等令牌；等的时间超过本次调用剩下的时间就按限速报错（外层据此放慢）。

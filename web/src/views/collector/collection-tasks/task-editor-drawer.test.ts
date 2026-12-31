@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
   messageSuccess: vi.fn(),
   messageWarning: vi.fn(),
   loadDataTypeDetail: vi.fn(),
-  loadSourceTasks: vi.fn()
+  loadSourceTasks: vi.fn(),
+  availableDataTypeConfigs: null as unknown as ReturnType<typeof ref<Array<{ data_type: string; type_name: string }>>>,
+  tags: null as unknown as ReturnType<typeof ref<Array<{ tag_id: string; tag_name: string; attributes: Record<string, string> }>>>
 }));
 
 vi.mock("@/api/collector", async importOriginal => ({
@@ -34,20 +36,26 @@ vi.mock("@/store/modules/user-info", async () => {
 vi.mock("@arco-design/web-vue", () => ({
   Message: { error: mocks.messageError, success: mocks.messageSuccess, warning: mocks.messageWarning }
 }));
-vi.mock("./use-collection-catalog", () => ({
-  useCollectionCatalog: () => ({
-    selectedSpaceId: ref("crypto"),
-    availableDataTypeConfigs: ref([]),
-    tags: ref([]),
-    loadingTags: ref(false),
-    sourceTasks: ref([]),
-    loadingSourceTasks: ref(false),
-    loadDataTypeDetail: mocks.loadDataTypeDetail,
-    loadSourceTasks: mocks.loadSourceTasks,
-    dataTypeLabel: (value?: string) => value || "-",
-    taskRouteSummary: () => "-"
-  })
-}));
+vi.mock("./use-collection-catalog", () => {
+  const configs = ref<Array<{ data_type: string; type_name: string }>>([]);
+  const tagList = ref<Array<{ tag_id: string; tag_name: string; attributes: Record<string, string> }>>([]);
+  mocks.availableDataTypeConfigs = configs;
+  mocks.tags = tagList;
+  return {
+    useCollectionCatalog: () => ({
+      selectedSpaceId: ref("crypto"),
+      availableDataTypeConfigs: configs,
+      tags: tagList,
+      loadingTags: ref(false),
+      sourceTasks: ref([]),
+      loadingSourceTasks: ref(false),
+      loadDataTypeDetail: mocks.loadDataTypeDetail,
+      loadSourceTasks: mocks.loadSourceTasks,
+      dataTypeLabel: (value?: string) => value || "-",
+      taskRouteSummary: () => "-"
+    })
+  };
+});
 
 import { formatBar } from "@/utils/frequency";
 import TaskEditorDrawer from "./task-editor-drawer.vue";
@@ -80,6 +88,37 @@ const pickerStub = defineComponent({
   props: ["visible", "selected"],
   emits: ["update:selected", "update:visible"],
   setup: () => () => h("div")
+});
+
+const selectStub = defineComponent({
+  name: "ASelect",
+  props: ["modelValue", "placeholder", "multiple"],
+  emits: ["update:modelValue", "change"],
+  setup(props, { emit, slots }) {
+    return () =>
+      h(
+        "select",
+        {
+          value: Array.isArray(props.modelValue) ? (props.modelValue[0] ?? "") : (props.modelValue ?? ""),
+          "data-placeholder": props.placeholder,
+          onChange: (e: Event) => {
+            const val = (e.target as HTMLSelectElement).value;
+            const emitted = props.multiple !== undefined && props.multiple !== false ? (val ? [val] : []) : val;
+            emit("update:modelValue", emitted);
+            emit("change", emitted);
+          }
+        },
+        slots.default?.()
+      );
+  }
+});
+
+const optionStub = defineComponent({
+  name: "AOption",
+  props: ["value"],
+  setup(props, { slots }) {
+    return () => h("option", { value: props.value }, slots.default?.());
+  }
 });
 
 const inputStub = defineComponent({
@@ -160,6 +199,8 @@ const drawerStub = defineComponent({
 
 describe("TaskEditorDrawer 重采样输出字段校验", () => {
   beforeEach(() => {
+    mocks.availableDataTypeConfigs.value = [];
+    mocks.tags.value = [];
     mocks.UpdateTask.mockReset().mockResolvedValue({});
     mocks.CreateTask.mockReset().mockResolvedValue({});
     mocks.previewKlineResampleSource.mockReset().mockResolvedValue({
@@ -198,6 +239,8 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
           "a-col": { template: "<div><slot /></div>" },
           "a-input": inputStub,
           "a-input-number": inputNumberStub,
+          "a-select": selectStub,
+          "a-option": optionStub,
           "a-descriptions": descriptionsStub,
           "a-descriptions-item": descriptionsItemStub,
           "a-alert": alertStub,
@@ -682,5 +725,90 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("新建 crypto K 线任务勾选 premium_index 或组合资金费字段时提前提示采集方式限制", async () => {
+    mocks.availableDataTypeConfigs.value = [{ data_type: "kline", type_name: "K线行情" }];
+    mocks.tags.value = [
+      {
+        tag_id: "binance_swap",
+        tag_name: "币安永续",
+        attributes: { "sync.source": "binance", market_type: "swap" }
+      }
+    ];
+    mocks.loadDataTypeDetail.mockResolvedValue({
+      data_type: "kline",
+      type_name: "K线行情",
+      frequency_options: [{ value: "1h", label: "1h" }],
+      base_output_fields: [
+        { field_id: "open", display_name: "开盘价", group: "行情价格", value_type: "double" },
+        { field_id: "close", display_name: "收盘价", group: "行情价格", value_type: "double" }
+      ],
+      extra_fields: [
+        {
+          field_id: "funding_rate",
+          display_name: "资金费率",
+          group: "合约指标",
+          market_id: "crypto",
+          instrument_type: "swap",
+          frequencies: ["1h"],
+          provider_id: "binance",
+          provider_name: "Binance",
+          value_type: "double",
+          fill: "zero"
+        },
+        {
+          field_id: "premium_index",
+          display_name: "永续溢价指数",
+          group: "合约指标",
+          market_id: "crypto",
+          instrument_type: "swap",
+          frequencies: ["1h"],
+          provider_id: "binance",
+          provider_name: "Binance",
+          value_type: "double",
+          fill: "prev"
+        }
+      ]
+    });
+    const wrapper = await mountEditor({ mode: "create" });
+    const typeSelect = wrapper.find('select[data-placeholder="请选择执行任务类型"]');
+    expect(typeSelect.exists()).toBe(true);
+    await typeSelect.setValue("kline");
+    await flushPromises();
+
+    const freqSelect = wrapper.find('select[data-placeholder="请选择频率"]');
+    expect(freqSelect.exists()).toBe(true);
+    await freqSelect.setValue("1h");
+    await flushPromises();
+
+    const tagSelect = wrapper.find('select[data-placeholder="请选择一个或多个标签"]');
+    expect(tagSelect.exists()).toBe(true);
+    await tagSelect.setValue("binance_swap");
+    await flushPromises();
+
+    wrapper.findComponent(pickerStub).vm.$emit("update:selected", ["open", "close", "premium_index"]);
+    await flushPromises();
+    expect(wrapper.text()).toContain("不支持推送（crypto 默认值）");
+    expect(wrapper.text()).toContain("本地拉取（local）");
+    expect(wrapper.text()).toContain("云函数拉取（scf）");
+
+    wrapper.findComponent(pickerStub).vm.$emit("update:selected", ["open", "close", "funding_rate", "premium_index"]);
+    await flushPromises();
+    expect(wrapper.text()).toContain("同时选了资金费字段不支持云函数");
+    expect(wrapper.text()).toContain("请将采集方式改为「本地拉取（local）」");
+
+    // 切到 local 后警告消失；切到 scf 时提示资金费字段不支持云函数。
+    const ingestSelect = wrapper.find('select[data-placeholder="按市场默认"]');
+    expect(ingestSelect.exists()).toBe(true);
+    await ingestSelect.setValue("local");
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("不支持推送");
+    expect(wrapper.text()).not.toContain("不支持云函数");
+
+    await ingestSelect.setValue("scf");
+    await flushPromises();
+    expect(wrapper.text()).toContain("所选资金费字段不支持云函数拉取");
+    wrapper.unmount();
   });
 });

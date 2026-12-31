@@ -114,15 +114,28 @@ func (m candleMarket) row(ts int64) []string {
 // useLimits 把进程级令牌桶换成给定速率（突发 1），测试结束换回。
 func useLimits(t *testing.T, candles, history rate.Limit) {
 	t.Helper()
-	limiterFor(pathCandles) // 先让 once 跑过，之后直接换掉两个令牌桶
+	limiterFor(pathCandles) // 先让 once 跑过，之后直接换掉全部令牌桶
 	oldCandles, oldHistory := limits.candles, limits.history
+	oldMark, oldHistoryMark := limits.markCandles, limits.historyMark
+	oldIndex, oldHistoryIndex := limits.indexCandles, limits.historyIndex
 	limits.candles, limits.history = rate.NewLimiter(candles, 1), rate.NewLimiter(history, 1)
-	t.Cleanup(func() { limits.candles, limits.history = oldCandles, oldHistory })
+	limits.markCandles, limits.historyMark = rate.NewLimiter(candles, 1), rate.NewLimiter(history, 1)
+	limits.indexCandles, limits.historyIndex = rate.NewLimiter(candles, 1), rate.NewLimiter(history, 1)
+	t.Cleanup(func() {
+		limits.candles, limits.history = oldCandles, oldHistory
+		limits.markCandles, limits.historyMark = oldMark, oldHistoryMark
+		limits.indexCandles, limits.historyIndex = oldIndex, oldHistoryIndex
+	})
 }
 
 // testConfig 是不读 okx.yaml 的配置。
 func testConfig() *Config {
-	cfg := Config{SpotDomain: defaultDomain, SwapDomain: defaultDomain, CandlesRPS: 15, HistoryCandlesRPS: 2}
+	cfg := Config{
+		SpotDomain: defaultDomain, SwapDomain: defaultDomain,
+		CandlesRPS: 15, HistoryCandlesRPS: 2,
+		MarkCandlesRPS: 8, HistoryMarkCandlesRPS: 2,
+		IndexCandlesRPS: 8, HistoryIndexCandlesRPS: 1,
+	}
 	cfg.Stream = cfg.Stream.withDefaults()
 	return &cfg
 }
@@ -131,5 +144,6 @@ func testConfig() *Config {
 func testAdapter(instrument marketdata.InstrumentType, client JSONGetter, now time.Time) *MarketDataAdapter {
 	adapter := NewMarketDataAdapter(AdapterConfig{InstrumentType: instrument, Config: testConfig(), Now: func() time.Time { return now }})
 	adapter.client = client
+	adapter.realtimeRetryDelay = time.Millisecond
 	return adapter
 }

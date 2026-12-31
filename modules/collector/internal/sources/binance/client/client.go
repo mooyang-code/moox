@@ -19,11 +19,13 @@ const (
 
 // API 端点
 const (
-	SpotKlineEndpoint        = "/api/v3/klines"        // 现货K线
-	SpotExchangeInfoEndpoint = "/api/v3/exchangeInfo"  // 现货交易规则和交易对
-	SwapKlineEndpoint        = "/fapi/v1/klines"       // 永续合约K线
-	SwapExchangeInfoEndpoint = "/fapi/v1/exchangeInfo" // 永续合约交易规则和交易对
-	SwapFundingRateEndpoint  = "/fapi/v1/fundingRate"  // 永续合约历史资金费率（公共接口，不带 symbol 时返回全部合约）
+	SpotKlineEndpoint             = "/api/v3/klines"              // 现货K线
+	SpotExchangeInfoEndpoint      = "/api/v3/exchangeInfo"        // 现货交易规则和交易对
+	SwapKlineEndpoint             = "/fapi/v1/klines"             // 永续合约K线
+	SwapExchangeInfoEndpoint      = "/fapi/v1/exchangeInfo"       // 永续合约交易规则和交易对
+	SwapFundingRateEndpoint       = "/fapi/v1/fundingRate"        // 永续合约历史资金费率（公共接口，不带 symbol 时返回全部合约）
+	SwapPremiumIndexKlineEndpoint = "/fapi/v1/premiumIndexKlines" // 永续合约溢价指数 K 线（无量纲，可正可负）
+	SwapMarkPriceKlineEndpoint    = "/fapi/v1/markPriceKlines"    // 永续合约标记价格 K 线
 )
 
 // Client 币安客户端

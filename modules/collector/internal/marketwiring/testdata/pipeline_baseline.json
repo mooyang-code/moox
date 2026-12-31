@@ -16,7 +16,9 @@
     "field_sources": 0,
     "extra_field_ids": [
       "funding_rate",
-      "funding_count"
+      "funding_count",
+      "premium_index",
+      "mark_basis"
     ],
     "sources": {
       "binance": {
@@ -49,7 +51,9 @@
     "field_sources": 0,
     "extra_field_ids": [
       "funding_rate",
-      "funding_count"
+      "funding_count",
+      "premium_index",
+      "mark_basis"
     ],
     "sources": {
       "binance": {
@@ -82,7 +86,9 @@
     "field_sources": 1,
     "extra_field_ids": [
       "funding_rate",
-      "funding_count"
+      "funding_count",
+      "premium_index",
+      "mark_basis"
     ],
     "sources": {
       "binance": {
@@ -115,7 +121,9 @@
     "field_sources": 1,
     "extra_field_ids": [
       "funding_rate",
-      "funding_count"
+      "funding_count",
+      "premium_index",
+      "mark_basis"
     ],
     "sources": {
       "binance": {
@@ -148,7 +156,9 @@
     "field_sources": 1,
     "extra_field_ids": [
       "funding_rate",
-      "funding_count"
+      "funding_count",
+      "premium_index",
+      "mark_basis"
     ],
     "sources": {
       "binance": {

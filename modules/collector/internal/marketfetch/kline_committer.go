@@ -134,6 +134,12 @@ func (c *KlineCommitter) periodRows(batch KlineBatch) (Request, []*storagepb.Row
 		if _, ok := bar.Extra[domain.FieldFundingCount]; !ok && domain.HasOutputField(dataset.OutputFields, domain.FieldFundingCount) {
 			return req, nil, result, fmt.Errorf("标的 %s 缺资金费结算次数，不能提交", subject)
 		}
+		// 推送模式不支持通用 REST 附加字段（如 premium_index、mark_basis）；若意外进入推送提交路径必须拒绝，不能写出缺列行。
+		for _, field := range domain.StreamUnsupportedExtraFields(dataset.OutputFields) {
+			if _, ok := bar.Extra[field]; !ok {
+				return req, nil, result, fmt.Errorf("标的 %s 缺 %s（推送模式不支持该附加字段，请改用 local 或 scf）", subject, field)
+			}
+		}
 		expanded, missing, _ := expandTargetRows(req, item, []*storagepb.Row{row}, bar.Extra, nil)
 		if len(missing) > 0 {
 			return req, nil, result, fmt.Errorf("subject %s has no supported output fields", subject)

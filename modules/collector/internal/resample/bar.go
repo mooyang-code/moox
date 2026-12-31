@@ -221,9 +221,17 @@ func Aggregate(spec TaskSpec, subjectID string, bucket barclock.Bucket, expected
 func reduceRule(rule FieldRule, ordered []SourceBar) (FieldValue, error) {
 	switch rule.Op {
 	case ReduceFirst:
-		return ordered[0].Values[rule.Name], nil
+		val, ok := ordered[0].Values[rule.Name]
+		if !ok || val.Null {
+			return FieldValue{Null: true}, nil
+		}
+		return val, nil
 	case ReduceLast:
-		return ordered[len(ordered)-1].Values[rule.Name], nil
+		val, ok := ordered[len(ordered)-1].Values[rule.Name]
+		if !ok || val.Null {
+			return FieldValue{Null: true}, nil
+		}
+		return val, nil
 	case ReduceMax:
 		best := ordered[0].Values[rule.Name].Float
 		for i := 1; i < len(ordered); i++ {

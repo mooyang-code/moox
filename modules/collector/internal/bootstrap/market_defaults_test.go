@@ -32,7 +32,7 @@ func TestSCFPlanSpaceDefaultsComeFromMarketFiles(t *testing.T) {
 				"binance-spot": {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 3000}},
 				"binance-swap": {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 8000}, LatenessS: 20},
 				"okx-spot":     {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 3000}},
-				"okx-swap":     {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 3000}},
+				"okx-swap":     {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 5500}, LatenessS: 25},
 			},
 		},
 	}, defaultSCFPlan().Spaces)

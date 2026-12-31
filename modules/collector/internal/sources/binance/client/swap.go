@@ -119,9 +119,62 @@ func (api *SwapAPI) getExchangeInfoWithDomain(ctx context.Context, domain string
 const (
 	// FundingRatePageLimit 是资金费接口单次最多返回的条数。
 	FundingRatePageLimit = 1000
+	// IndexKlinePageLimit 是溢价指数与标记价格 K 线单页请求上限（与 K 线权重档位一致，1000 以内权重 ≤ 5）。
+	IndexKlinePageLimit = 1000
 	// fundingRateChunk 是不带 symbol 查询时每次请求覆盖的最长时间：一个 8 小时结算点约 600 多个合约，4 小时内通常装得下。
 	fundingRateChunk = 4 * time.Hour
 )
+
+// GetPremiumIndexKlinesWithDomain 按显式指定的永续端点获取溢价指数 K 线（单次物理请求，不做隐藏重试）。
+// API: GET https://fapi.binance.com/fapi/v1/premiumIndexKlines
+func (api *SwapAPI) GetPremiumIndexKlinesWithDomain(ctx context.Context, req *KlineRequest, domain string) ([]*IndexKline, error) {
+	return api.getIndexKlinesWithDomain(ctx, SwapPremiumIndexKlineEndpoint, "溢价指数", false, req, domain)
+}
+
+// GetMarkPriceKlinesWithDomain 按显式指定的永续端点获取标记价格 K 线（单次物理请求，不做隐藏重试）。
+// API: GET https://fapi.binance.com/fapi/v1/markPriceKlines
+func (api *SwapAPI) GetMarkPriceKlinesWithDomain(ctx context.Context, req *KlineRequest, domain string) ([]*IndexKline, error) {
+	return api.getIndexKlinesWithDomain(ctx, SwapMarkPriceKlineEndpoint, "标记价格", true, req, domain)
+}
+
+func (api *SwapAPI) getIndexKlinesWithDomain(ctx context.Context, endpoint, label string, requirePositiveClose bool, req *KlineRequest, domain string) ([]*IndexKline, error) {
+	if api == nil || api.client == nil || req == nil {
+		return nil, fmt.Errorf("永续合约%s K 线请求无效", label)
+	}
+	symbol := FormatSymbol(req.Symbol)
+	if symbol == "" || strings.TrimSpace(req.Interval) == "" {
+		return nil, fmt.Errorf("永续合约%s K 线缺少 symbol 或 interval", label)
+	}
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		domain = api.client.SwapDomain()
+	}
+	params := url.Values{}
+	params.Set("symbol", symbol)
+	params.Set("interval", strings.TrimSpace(req.Interval))
+	if req.Limit > 0 {
+		params.Set("limit", strconv.Itoa(req.Limit))
+	}
+	if !req.StartTime.IsZero() {
+		params.Set("startTime", strconv.FormatInt(req.StartTime.UnixMilli(), 10))
+	}
+	if !req.EndTime.IsZero() {
+		params.Set("endTime", strconv.FormatInt(req.EndTime.UnixMilli(), 10))
+	}
+	var rawRows []IndexCandleStick
+	if err := api.client.GetDirect(ctx, domain, endpoint, params, &rawRows); err != nil {
+		return nil, fmt.Errorf("获取永续合约%s K 线失败: %w", label, err)
+	}
+	rows := make([]*IndexKline, 0, len(rawRows))
+	for _, raw := range rawRows {
+		row, err := raw.ToIndexKline(requirePositiveClose)
+		if err != nil {
+			return nil, fmt.Errorf("转换永续合约%s K 线失败: %w", label, err)
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
 
 // FundingRateRecord 是一条资金费结算记录（接口原文）。
 type FundingRateRecord struct {

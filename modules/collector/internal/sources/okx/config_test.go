@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 编进二进制的 okx.yaml：同一个 REST 域名、两个 K 线接口的进程级速率、推送限额。
+// 编进二进制的 okx.yaml：同一个 REST 域名、6 个公共行情接口的进程级速率、推送限额。
 func TestLoadConfigFromTheEmbeddedFile(t *testing.T) {
 	cfg, err := LoadConfig()
 	require.NoError(t, err)
@@ -17,6 +17,10 @@ func TestLoadConfigFromTheEmbeddedFile(t *testing.T) {
 	require.Equal(t, "openapi.okx.com", cfg.SwapDomain)
 	require.Equal(t, 15.0, cfg.CandlesRPS)
 	require.Equal(t, 2.0, cfg.HistoryCandlesRPS)
+	require.Equal(t, 8.0, cfg.MarkCandlesRPS)
+	require.Equal(t, 2.0, cfg.HistoryMarkCandlesRPS)
+	require.Equal(t, 8.0, cfg.IndexCandlesRPS)
+	require.Equal(t, 1.0, cfg.HistoryIndexCandlesRPS)
 	require.Equal(t, StreamConfig{
 		SpotEndpoints: []string{"wss://ws.okx.com/ws/v5/business"}, SwapEndpoints: []string{"wss://ws.okx.com/ws/v5/business"},
 		StreamsPerConn: 100, MessagesPerSecond: 50, MaxConnAgeHours: 24,
@@ -35,11 +39,15 @@ func TestLoadConfigValidatesOverrides(t *testing.T) {
 		t.Setenv(markets.ConfigDirEnv, dir)
 	}
 
-	write(t, "api:\n  endpoint_rps:\n    history-candles: 1\n")
+	write(t, "api:\n  endpoint_rps:\n    history-candles: 1\n    mark-price-candles: 6\n    history-index-candles: 0.5\n")
 	cfg, err := LoadConfig()
 	require.NoError(t, err)
 	require.Equal(t, 15.0, cfg.CandlesRPS, "没写的用默认")
 	require.Equal(t, 1.0, cfg.HistoryCandlesRPS)
+	require.Equal(t, 6.0, cfg.MarkCandlesRPS)
+	require.Equal(t, 2.0, cfg.HistoryMarkCandlesRPS)
+	require.Equal(t, 8.0, cfg.IndexCandlesRPS)
+	require.Equal(t, 0.5, cfg.HistoryIndexCandlesRPS)
 	require.Equal(t, defaultDomain, cfg.SpotDomain)
 	require.Equal(t, 100, cfg.Stream.StreamsPerConn)
 

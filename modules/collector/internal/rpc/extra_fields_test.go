@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
+	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
@@ -15,6 +17,7 @@ import (
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	collectorschema "github.com/mooyang-code/moox/modules/collector/schema"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -233,19 +236,32 @@ func TestGetDataTypeConfigsListsFrequencyAndFields(t *testing.T) {
 		require.NotEmpty(t, field.GetValueType(), field.GetFieldId())
 		resampleIDs = append(resampleIDs, field.GetFieldId())
 	}
-	require.Equal(t, []string{"open", "high", "low", "close", "volume", "quote_volume", "trade_num", "amount", "funding_rate", "funding_count"}, resampleIDs)
+	require.Equal(t, []string{
+		"open", "high", "low", "close", "volume", "quote_volume", "trade_num", "amount",
+		"funding_rate", "funding_count", "premium_index", "mark_basis",
+	}, resampleIDs)
 	require.NotContains(t, resampleIDs, "close_time", "重采样基础字段不含原始采集元信息列")
 	require.NotContains(t, resampleIDs, "amount_quality")
-	fundingOption := resampleBase[len(resampleBase)-2]
+	fundingOption := resampleBase[len(resampleBase)-4]
 	require.Equal(t, "funding_rate", fundingOption.GetFieldId())
 	require.Equal(t, "资金费率", fundingOption.GetDisplayName())
 	require.Equal(t, marketdata.GroupDerivatives, fundingOption.GetGroup())
 	require.Equal(t, "double", fundingOption.GetValueType())
-	fundingCountOption := resampleBase[len(resampleBase)-1]
+	fundingCountOption := resampleBase[len(resampleBase)-3]
 	require.Equal(t, "funding_count", fundingCountOption.GetFieldId())
 	require.Equal(t, "资金费结算次数", fundingCountOption.GetDisplayName())
 	require.Equal(t, marketdata.GroupDerivatives, fundingCountOption.GetGroup())
 	require.Equal(t, "int", fundingCountOption.GetValueType())
+	premiumOption := resampleBase[len(resampleBase)-2]
+	require.Equal(t, "premium_index", premiumOption.GetFieldId())
+	require.Equal(t, "永续溢价指数", premiumOption.GetDisplayName())
+	require.Equal(t, marketdata.GroupDerivatives, premiumOption.GetGroup())
+	require.Equal(t, "double", premiumOption.GetValueType())
+	markBasisOption := resampleBase[len(resampleBase)-1]
+	require.Equal(t, "mark_basis", markBasisOption.GetFieldId())
+	require.Equal(t, "标记基差", markBasisOption.GetDisplayName())
+	require.Equal(t, marketdata.GroupDerivatives, markBasisOption.GetGroup())
+	require.Equal(t, "double", markBasisOption.GetValueType())
 }
 
 // UpdateTask 更新重采样任务时必须校验重采样参数与输出字段，防止写入 close_time 或跨市场字段把任务打进 error。
@@ -395,4 +411,141 @@ func TestPreviewKlineResampleSourceUsesDatasetMetadataAndColumns(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Contains(t, badRsp.GetValidationError(), "不能整除")
+}
+
+// 永续溢价/基差（premium_index、mark_basis）的采集方式约束：
+//   - 拒绝 stream 推送采集（CreateTask / UpdateTask / SetIngestMode）；
+//   - 单选溢价/基差支持 local 与 scf；
+//   - 同时选 funding_rate 与 premium_index/mark_basis 只支持 local（同时拒绝 stream 与 scf）。
+func TestStreamExtraFieldsIngestValidation(t *testing.T) {
+	require.NoError(t, checkStreamExtraFields(domain.IngestLocal, []string{"close", domain.FieldPremiumIndex, domain.FieldMarkBasis}))
+	require.NoError(t, checkStreamExtraFields(domain.IngestSCF, []string{"close", domain.FieldPremiumIndex, domain.FieldMarkBasis}))
+	require.NoError(t, checkStreamExtraFields(domain.IngestStreaming, []string{"close", domain.FieldFundingRate}))
+
+	err := checkStreamExtraFields(domain.IngestStreaming, []string{"close", domain.FieldPremiumIndex})
+	require.ErrorContains(t, err, domain.FieldPremiumIndex)
+	require.ErrorContains(t, err, "local")
+	require.ErrorContains(t, err, "scf")
+
+	err = checkStreamExtraFields(domain.IngestStreaming, []string{"close", domain.FieldMarkBasis, domain.FieldFundingRate})
+	require.ErrorContains(t, err, domain.FieldMarkBasis)
+	require.ErrorContains(t, err, "local")
+	require.ErrorContains(t, err, "不支持 scf")
+
+	// validateCollectionTask：组合校验拒绝 stream 和 scf，仅放行 local。
+	baseTask := domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "t1", TaskName: "永续含溢价", DataType: domain.DataTypeKline,
+		TagIDs: []string{"binance_swap"},
+	}
+	premiumOnly := baseTask
+	premiumOnly.CollectParams = `{"frequency":"1h","output_fields":["close","premium_index","mark_basis"]}`
+	premiumOnly.Ingest = domain.IngestStreaming
+	require.ErrorContains(t, validateCollectionTask(premiumOnly), "premium_index")
+	premiumOnly.Ingest = domain.IngestLocal
+	require.NoError(t, validateCollectionTask(premiumOnly))
+	premiumOnly.Ingest = domain.IngestSCF
+	require.NoError(t, validateCollectionTask(premiumOnly))
+
+	bothFundingAndBasis := baseTask
+	bothFundingAndBasis.CollectParams = `{"frequency":"1h","output_fields":["close","funding_rate","premium_index"]}`
+	bothFundingAndBasis.Ingest = domain.IngestStreaming
+	require.ErrorContains(t, validateCollectionTask(bothFundingAndBasis), "不支持推送采集")
+	bothFundingAndBasis.Ingest = domain.IngestSCF
+	require.ErrorContains(t, validateCollectionTask(bothFundingAndBasis), "不支持 scf")
+	bothFundingAndBasis.Ingest = domain.IngestLocal
+	require.NoError(t, validateCollectionTask(bothFundingAndBasis))
+
+	// SetIngestMode：已有 local 任务含 premium_index 时，禁止切到 stream。
+	ctx := context.Background()
+	db := openCollectorTestStore(t)
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "basis-task", TaskName: "永续溢价 1h", DataType: domain.DataTypeKline,
+		Ingest: domain.IngestLocal, TagIDs: []string{"binance_swap"},
+		CollectParams: `{"frequency":"1h","output_fields":["open","high","low","close","volume","premium_index"]}`,
+		Enabled:       true, PrepareState: domain.PrepareStateReady, ResultDatasetID: "dataset_basis_1h",
+	}))
+	streamSvc := NewStreamService(db, StreamSettings{}, fetchplan.NewStreamMetrics(prometheus.NewRegistry()), nil)
+	hbRsp, hbErr := streamSvc.StreamHeartbeat(ctx, &pb.StreamHeartbeatReq{SpaceId: "crypto", InstanceId: "hk-1", SentAt: time.Now().UnixMilli()})
+	require.NoError(t, hbErr)
+	require.Equal(t, pb.ErrorCode_SUCCESS, hbRsp.GetRetInfo().GetCode())
+	svc := &Service{persistence: db, taskRepo: db.Tasks(), stream: streamSvc}
+	rsp, callErr := svc.SetIngestMode(ctx, &pb.SetIngestModeReq{
+		SpaceId: "crypto", DatasetId: "dataset_basis_1h", Ingest: domain.IngestStreaming,
+	})
+	require.NoError(t, callErr)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode())
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "premium_index")
+
+	// 切到 scf 允许（不含资金费字段）。
+	scfRsp, callErr := svc.SetIngestMode(ctx, &pb.SetIngestModeReq{
+		SpaceId: "crypto", DatasetId: "dataset_basis_1h", Ingest: domain.IngestSCF,
+	})
+	require.NoError(t, callErr)
+	require.Equal(t, pb.ErrorCode_SUCCESS, scfRsp.GetRetInfo().GetCode(), scfRsp.GetRetInfo().GetMsg())
+
+	// UpdateTask 完整 RPC 路径：若存量 stream 任务带有 premium_index / mark_basis（例如异常配置或构造请求），UpdateTask 必须拒绝。
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "legacy-stream-basis", TaskName: "异常流式溢价", DataType: domain.DataTypeKline,
+		Ingest: domain.IngestStreaming, TagIDs: []string{"binance_swap"},
+		CollectParams: `{"frequency":"1h","output_fields":["close","premium_index"]}`,
+		Enabled:       true, PrepareState: domain.PrepareStateReady, ResultDatasetID: "dataset_legacy_stream_basis",
+	}))
+	updateSvc := &Service{
+		persistence: db,
+		taskRepo:    db.Tasks(),
+		datasetSrc: validationDatasetSource{
+			"dataset_legacy_stream_basis": storagesource.DatasetInfo{
+				DataSourceID: "binance", DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Status: "active", Freq: "1h",
+				SubjectTags: []string{"binance_swap"}, Attributes: map[string]string{"market_type": "swap"},
+			},
+		},
+	}
+	updateParams, structErr := structpb.NewStruct(map[string]any{"frequency": "1h", "output_fields": []any{"close", domain.FieldPremiumIndex}})
+	require.NoError(t, structErr)
+	updRsp, updErr := updateSvc.UpdateTask(ctx, &pb.UpdateTaskReq{
+		SpaceId: "crypto", TaskId: "legacy-stream-basis",
+		Task: &pb.CollectionTask{
+			SpaceId: "crypto", TaskId: "legacy-stream-basis", TaskName: "异常流式溢价",
+			DataType: domain.DataTypeKline, CollectParams: updateParams,
+		},
+	})
+	require.NoError(t, updErr)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, updRsp.GetRetInfo().GetCode())
+	require.Contains(t, updRsp.GetRetInfo().GetMsg(), domain.FieldPremiumIndex)
+	require.Contains(t, updRsp.GetRetInfo().GetMsg(), "不支持推送采集")
+
+	// CreateTask 完整 RPC 路径：试图在 output_fields 传入内部派生输入键 __mark_close 时，建列校验必须直接拒绝。
+	meta := &taskResultMetadataFake{datasets: map[string]*storagepb.Dataset{}}
+	resultMgr := taskresult.NewManagerWithAPI(meta)
+	resultMgr.SetFieldOffers(marketdata.FieldOffers{
+		{
+			MarketID: "crypto", Instrument: "swap", ProviderID: "binance", ProviderName: "Binance", KlineSource: true,
+			Spec: marketdata.FieldSpec{ID: domain.FieldMarkBasis, Name: "标记基差", Group: marketdata.GroupDerivatives, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1h"}},
+		},
+	})
+	createSvc := &Service{
+		persistence:   db,
+		taskRepo:      db.Tasks(),
+		resultManager: resultMgr,
+		fieldOffers: marketdata.FieldOffers{
+			{
+				MarketID: "crypto", Instrument: "swap", ProviderID: "binance", ProviderName: "Binance", KlineSource: true,
+				Spec: marketdata.FieldSpec{ID: domain.FieldMarkBasis, Name: "标记基差", Group: marketdata.GroupDerivatives, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1h"}},
+			},
+		},
+		datasetSrc: tagValidationSource{tags: map[string]*storagepb.Tag{
+			"binance_swap": {TagId: "binance_swap", Attributes: map[string]string{"sync.source": "binance", "market_type": "swap"}},
+		}},
+	}
+	maliciousParams, structErr := structpb.NewStruct(map[string]any{"frequency": "1h", "output_fields": []any{"close", domain.FieldMarkBasis, "__mark_close"}})
+	require.NoError(t, structErr)
+	createRsp, createErr := createSvc.CreateTask(ctx, &pb.CreateTaskReq{
+		Task: &pb.CollectionTask{
+			SpaceId: "crypto", TaskName: "恶意内部键", DataType: domain.DataTypeKline,
+			Ingest: domain.IngestLocal, TagIds: []string{"binance_swap"}, CollectParams: maliciousParams,
+		},
+	})
+	require.NoError(t, createErr)
+	require.NotEqual(t, pb.ErrorCode_SUCCESS, createRsp.GetRetInfo().GetCode())
+	require.Contains(t, createRsp.GetRetInfo().GetMsg(), "__mark_close")
 }
