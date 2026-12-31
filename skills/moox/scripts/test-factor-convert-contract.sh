@@ -57,6 +57,39 @@ if python3 "${CHECK}" compare --expected "${TMP}/b.csv" --actual "${TMP}/wrong.c
   fail "写错的转写必须判失败"
 fi
 
+# 回归 0：含缺根（synthetic --gaps）的完整转换比对流程：
+# 1) 旧 Python 因子按行滚动 + eval --no-fill-gaps：compare 通过且空洞点归入“空洞新空”；
+# 2) 默认 eval（--fill-gaps）：仅输出真实行（行数与输入完全一致），且不因空洞置空。
+python3 "${CHECK}" synthetic --subjects 3 --bars 180 --gaps 5 --output "${TMP}/bars_gap.csv"
+python3 - "${TMP}/bars_gap.csv" "${TMP}/py_gap.csv" <<'PY'
+import csv, sys
+from collections import defaultdict
+by_key = defaultdict(list)
+with open(sys.argv[1], newline="", encoding="utf-8") as f:
+    for r in csv.DictReader(f):
+        by_key[(r["subject_id"], r["series_tag"])].append(r)
+with open(sys.argv[2], "w", newline="", encoding="utf-8") as f:
+    w = csv.writer(f)
+    w.writerow(["data_time", "subject_id", "series_tag", "bias"])
+    for (sub, tag), rows in sorted(by_key.items()):
+        rows.sort(key=lambda x: x["data_time"])
+        buf = []
+        for r in rows:
+            c = float(r["close"])
+            buf.append(c)
+            if len(buf) > 20:
+                buf.pop(0)
+            val = c / (sum(buf) / len(buf)) if len(buf) == 20 else ""
+            w.writerow([r["data_time"], sub, tag, f"{val:.16g}" if val != "" else ""])
+PY
+"${FX}" check --library "${TMP}/lib.yaml" --factor-id bias > "${TMP}/gap_check.jsonl"
+"${FX}" eval --library "${TMP}/lib.yaml" --factor-id bias --input "${TMP}/bars_gap.csv" --freq 1m --no-fill-gaps --output "${TMP}/dsl_gap_nofill.csv"
+python3 "${CHECK}" compare --expected "${TMP}/py_gap.csv" --actual "${TMP}/dsl_gap_nofill.csv" --freq 1m --check "${TMP}/gap_check.jsonl" --factor-id bias --report "${TMP}/gap_cmp.json" >/dev/null || fail "synthetic --gaps 配合 eval --no-fill-gaps 比较应当通过"
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["columns"]["bias"]["old_value_new_null_gap"] > 0, r' "${TMP}/gap_cmp.json" || fail "synthetic --gaps 比较报告应识别出空洞新空"
+
+"${FX}" eval --library "${TMP}/lib.yaml" --factor-id bias --input "${TMP}/bars_gap.csv" --freq 1m --output "${TMP}/dsl_gap_fill.csv"
+[[ "$(wc -l < "${TMP}/dsl_gap_fill.csv" | tr -d ' ')" == "$(wc -l < "${TMP}/bars_gap.csv" | tr -d ' ')" ]] || fail "默认 --fill-gaps 下的 eval 必须仅输出真实行，不得多出填充行"
+
 # 样例由 protojson.MarshalOptions{UseProtoNames: true, Multiline: true} 序列化 storagepb.ReadTimeSeriesRowsRsp 得到（与 moox-cli data rows export 一致）。
 cat > "${TMP}/rows.json" <<'EOF'
 {

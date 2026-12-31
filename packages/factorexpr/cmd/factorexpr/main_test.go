@@ -79,12 +79,27 @@ func TestCheckReportsDerivedFieldsAndErrors(t *testing.T) {
 
 func TestEvalTimeSeriesStrictWindowAndGrid(t *testing.T) {
 	library := writeFile(t, "lib.yaml", testLibrary)
-	// 00:03 缺一根：按 1m 网格补成 NaN；与流水线一样，因子回看窗口（3 根）覆盖空洞的时刻全部输出都屏蔽，
-	// 包括窗口为 2 的 ma_2；结果只在有源行的时刻输出。
+	// 00:03 缺一根：
+	// 1) 默认 --fill-gaps 模式按生产 seriesstore 规则用 prev_close 补齐 00:03（close=4）参与窗口计算，且仅输出真实行（不输出 00:03）；
+	// 2) --no-fill-gaps 模式保留旧空洞屏蔽行为（回看覆盖空洞的 00:04/00:05 屏蔽为空）。
 	bars := writeFile(t, "bars.csv", "data_time,close\n"+
 		"2026-10-01T00:00:00Z,1\n2026-10-01T00:01:00Z,2\n2026-10-01T00:02:00Z,4\n2026-10-01T00:04:00Z,8\n2026-10-01T00:05:00Z,10\n")
 	var out bytes.Buffer
 	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", "1m"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	wantFilled := "data_time,subject_id,series_tag,ma_2,ma_3,ma_w\n" +
+		"2026-10-01T00:00:00Z,S,,,,\n" +
+		"2026-10-01T00:01:00Z,S,,1.5,,1.5\n" +
+		"2026-10-01T00:02:00Z,S,,3,2.3333333333333335,3\n" +
+		"2026-10-01T00:04:00Z,S,,6,5.333333333333333,6\n" +
+		"2026-10-01T00:05:00Z,S,,9,7.333333333333333,9\n"
+	if out.String() != wantFilled {
+		t.Fatalf("filled got\n%s\nwant\n%s", out.String(), wantFilled)
+	}
+
+	out.Reset()
+	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", "1m", "--no-fill-gaps"}, &out); err != nil {
 		t.Fatal(err)
 	}
 	want := "data_time,subject_id,series_tag,ma_2,ma_3,ma_w\n" +
@@ -94,7 +109,7 @@ func TestEvalTimeSeriesStrictWindowAndGrid(t *testing.T) {
 		"2026-10-01T00:04:00Z,S,,,,\n" +
 		"2026-10-01T00:05:00Z,S,,,,\n"
 	if out.String() != want {
-		t.Fatalf("got\n%s\nwant\n%s", out.String(), want)
+		t.Fatalf("no-fill-gaps got\n%s\nwant\n%s", out.String(), want)
 	}
 	// --param 改变参数取值：ma_w 按 window = 3 计算，与 ma_3 相同。
 	out.Reset()
@@ -183,14 +198,14 @@ func TestEvalSupportsCanonicalFrequenciesAndObservedGrid(t *testing.T) {
 
 func TestEvalOffsetFrequencyAndAlignment(t *testing.T) {
 	library := writeFile(t, "lib.yaml", testLibrary)
-	// 1h@15m：07:15、08:15、09:15 正常求值，缺 10:15 后 11:15 受回看空洞屏蔽。
+	// 1h@15m：07:15、08:15、09:15 正常求值，缺 10:15 时：--no-fill-gaps 下 11:15 受回看空洞屏蔽，默认 --fill-gaps 按 09:15 的 close=30 补齐 10:15。
 	bars := writeFile(t, "bars_off.csv", "data_time,close\n"+
 		"2026-10-01T07:15:00Z,10\n"+
 		"2026-10-01T08:15:00Z,20\n"+
 		"2026-10-01T09:15:00Z,30\n"+
 		"2026-10-01T11:15:00Z,50\n")
 	var out bytes.Buffer
-	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", "1h@15m"}, &out); err != nil {
+	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", "1h@15m", "--no-fill-gaps"}, &out); err != nil {
 		t.Fatalf("1h@15m eval failed: %v", err)
 	}
 	want := "data_time,subject_id,series_tag,ma_2,ma_3,ma_w\n" +
@@ -200,6 +215,14 @@ func TestEvalOffsetFrequencyAndAlignment(t *testing.T) {
 		"2026-10-01T11:15:00Z,S,,,,\n"
 	if out.String() != want {
 		t.Fatalf("got\n%s\nwant\n%s", out.String(), want)
+	}
+	out.Reset()
+	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", "1h@15m"}, &out); err != nil {
+		t.Fatalf("1h@15m fill-gaps eval failed: %v", err)
+	}
+	if strings.Contains(out.String(), "2026-10-01T10:15:00Z") ||
+		!strings.Contains(out.String(), "2026-10-01T11:15:00Z,S,,40,36.666666666666664,40\n") {
+		t.Fatalf("1h@15m fill-gaps out = %s", out.String())
 	}
 
 	// 4h@2h：02:00、06:00、10:00 正常求值。

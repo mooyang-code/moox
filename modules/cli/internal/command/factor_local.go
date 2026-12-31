@@ -1,6 +1,8 @@
 package command
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/mooyang-code/moox/packages/factorexpr/tool"
@@ -23,13 +25,16 @@ func newFactorLocalCommand() *cobra.Command {
 	localCmd := &cobra.Command{
 		Use:   "local",
 		Short: "因子表达式离线工具（纯本机执行，不读 moox.toml、不连网、零 Go 依赖）",
-		Long: "内置与因子引擎同源的编译器与执行器，用于在本地离线列出可用函数、校验 YAML 因子定义或在本地 K 线 CSV 上试算输出，\n" +
+		Long: "内置与因子引擎同源的编译器与执行器，用于在本地离线列出可用函数、校验 YAML 因子定义、\n" +
+			"对 CSV / 归档 .csv.gz 目录做 6 Tips 数据体检、试算输出与单/多因子信号研究报告，\n" +
 			"无需安装 Go 工具链，也不依赖服务端连接。",
 	}
 	localCmd.AddCommand(
 		newFactorLocalFunctionsCommand(),
 		newFactorLocalCheckCommand(),
 		newFactorLocalEvalCommand(),
+		newFactorLocalInspectCommand(),
+		newFactorLocalReportCommand(),
 	)
 	return localCmd
 }
@@ -72,38 +77,153 @@ func newFactorLocalCheckCommand() *cobra.Command {
 }
 
 func newFactorLocalEvalCommand() *cobra.Command {
-	var library, input, output, freq string
+	var library, input, output, freq, from, to string
 	var workers int
-	var observedGrid bool
+	var observedGrid, fillGaps, noFillGaps bool
 	var factorIDs, params []string
 	cmd := &cobra.Command{
 		Use:          "eval",
-		Short:        "离线在本地 K 线 CSV 上试算因子表达式并输出 CSV",
+		Short:        "离线在本地 K 线 CSV 或归档 .csv.gz 目录上试算因子表达式并输出 CSV",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("fill-gaps") && fillGaps && noFillGaps {
+				return errors.New("--fill-gaps 与 --no-fill-gaps 不能同时冲突指定")
+			}
 			return tool.RunEval(tool.EvalOptions{
 				Library:      library,
 				Input:        input,
 				Output:       output,
 				Freq:         freq,
+				From:         from,
+				To:           to,
 				Workers:      workers,
 				FactorIDs:    splitCSVFlags(factorIDs),
 				Params:       splitCSVFlags(params),
 				ObservedGrid: observedGrid,
+				NoFillGaps:   noFillGaps || !fillGaps,
 			}, cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().StringVar(&library, "library", "", "YAML 因子库文件（必填）")
 	cmd.Flags().StringArrayVar(&factorIDs, "factor-id", nil, "要试算的因子 ID（可重复或逗号分隔，必填）")
-	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV（data_time、可选 subject_id 与 series_tag、各输入列，必填）")
+	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
 	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d，必填）")
+	cmd.Flags().StringVar(&from, "from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
+	cmd.Flags().StringVar(&to, "to", "", "结束输入数据时间（不含，RFC3339 或 UTC 日期）")
 	cmd.Flags().StringArrayVar(&params, "param", nil, "参数取值 因子ID.参数名=值（可重复或逗号分隔）")
 	cmd.Flags().IntVar(&workers, "workers", 4, "本地计算并行度")
-	cmd.Flags().BoolVar(&observedGrid, "observed-grid", false, "按输入 CSV 实际出现的交易时刻建网格（适用于含周末/休市跳空的股票序列）")
+	cmd.Flags().BoolVar(&observedGrid, "observed-grid", false, "按输入数据实际出现的交易时刻建网格（适用于含周末/休市跳空的股票序列）")
+	cmd.Flags().BoolVar(&fillGaps, "fill-gaps", true, "按生产 seriesstore 规则（prev_close/zero/prev）填充单标的内部缺期并支持 is_filled")
+	cmd.Flags().BoolVar(&noFillGaps, "no-fill-gaps", false, "关闭缺期填充，保留旧的回看窗口空洞屏蔽模式")
 	cmd.Flags().StringVar(&output, "output", "", "输出 CSV 文件路径（留空打印到标准输出）")
 	_ = cmd.MarkFlagRequired("library")
 	_ = cmd.MarkFlagRequired("factor-id")
+	_ = cmd.MarkFlagRequired("input")
+	_ = cmd.MarkFlagRequired("freq")
+	return cmd
+}
+
+func newFactorLocalInspectCommand() *cobra.Command {
+	var input, from, to, freq, format, output string
+	var columns []string
+	cmd := &cobra.Command{
+		Use:          "inspect",
+		Short:        "离线执行数据 6 Tips 体检（覆盖率、起止范围、真实更新频率、零值与分位数分布）",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return tool.RunInspect(tool.InspectOptions{
+				Input:   input,
+				Columns: splitCSVFlags(columns),
+				From:    from,
+				To:      to,
+				Freq:    freq,
+				Format:  format,
+				Output:  output,
+			}, cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
+	cmd.Flags().StringArrayVar(&columns, "columns", nil, "待体检的列名（可重复或逗号分隔；留空体检全部非系统列）")
+	cmd.Flags().StringVar(&from, "from", "", "起始数据时间（含，RFC3339 或 UTC 日期）")
+	cmd.Flags().StringVar(&to, "to", "", "结束数据时间（不含，RFC3339 或 UTC 日期）")
+	cmd.Flags().StringVar(&freq, "freq", "", "数据频率标签（可选，不传时尝试从 dataset.json 读取）")
+	cmd.Flags().StringVar(&format, "format", "markdown", "输出格式：markdown | json | csv")
+	cmd.Flags().StringVar(&output, "output", "", "输出文件路径（留空打印到标准输出）")
+	_ = cmd.MarkFlagRequired("input")
+	return cmd
+}
+
+func newFactorLocalReportCommand() *cobra.Command {
+	var library, input, freq, from, to, horizonsText, decayText, priceCol, adjCol, groupCol, seriesTag, format, output string
+	var workers, quantiles int
+	var observedGrid, fillGaps, noFillGaps bool
+	var factorIDs, params []string
+	cmd := &cobra.Command{
+		Use:          "report",
+		Short:        "离线生成单因子或批量多因子信号评估报告（IC/RankIC、分层单调性、多空、衰减与分组中性化）",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("fill-gaps") && fillGaps && noFillGaps {
+				return errors.New("--fill-gaps 与 --no-fill-gaps 不能同时冲突指定")
+			}
+			if quantiles < 2 || quantiles > 20 {
+				return fmt.Errorf("--quantiles 必须在 2～20 之间，得到 %d", quantiles)
+			}
+			horizons, err := tool.ParsePositiveIntList(horizonsText, "--horizons")
+			if err != nil {
+				return err
+			}
+			decayLags, err := tool.ParsePositiveIntList(decayText, "--decay-lags")
+			if err != nil {
+				return err
+			}
+			return tool.RunReport(tool.ReportOptions{
+				Library:      library,
+				FactorIDs:    splitCSVFlags(factorIDs),
+				Input:        input,
+				Freq:         freq,
+				From:         from,
+				To:           to,
+				Horizons:     horizons,
+				DecayLags:    decayLags,
+				Quantiles:    quantiles,
+				PriceCol:     priceCol,
+				AdjCol:       adjCol,
+				GroupCol:     groupCol,
+				SeriesTag:    seriesTag,
+				Params:       splitCSVFlags(params),
+				Workers:      workers,
+				ObservedGrid: observedGrid,
+				NoFillGaps:   noFillGaps || !fillGaps,
+				Format:       format,
+				Output:       output,
+			}, cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().StringVar(&library, "library", "", "YAML 因子库文件（必填）")
+	cmd.Flags().StringArrayVar(&factorIDs, "factor-id", nil, "要评估的因子 ID（可重复或逗号分隔；留空评估库内全部因子）")
+	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
+	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，必填）")
+	cmd.Flags().StringVar(&from, "from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
+	cmd.Flags().StringVar(&to, "to", "", "结束输入数据时间（不含，RFC3339 或 UTC 日期）")
+	cmd.Flags().StringVar(&horizonsText, "horizons", "1,5,20", "前瞻期数列表（逗号分隔正整数，默认 1,5,20）")
+	cmd.Flags().StringVar(&decayText, "decay-lags", "1,2,3,5,10", "信号自相关与增量前瞻衰减滞后期（默认 1,2,3,5,10）")
+	cmd.Flags().IntVar(&quantiles, "quantiles", 5, "分层组数（2～20，默认 5）")
+	cmd.Flags().StringVar(&priceCol, "price-col", "close", "用于计算前瞻收益的价格列名（默认 close）")
+	cmd.Flags().StringVar(&adjCol, "adj-col", "", "股票后复权因子列名（如 adj_factor；留空按未复权价格算前瞻收益）")
+	cmd.Flags().StringVar(&groupCol, "group-col", "", "行业/板块分组列名（如 sw_l1；传入后额外输出分组中性化与分行业 IC）")
+	cmd.Flags().StringVar(&seriesTag, "series-tag", "", "仅评估指定 series_tag（可选）")
+	cmd.Flags().StringArrayVar(&params, "param", nil, "参数取值 因子ID.参数名=值（可重复或逗号分隔）")
+	cmd.Flags().IntVar(&workers, "workers", 4, "本地计算并行度")
+	cmd.Flags().BoolVar(&observedGrid, "observed-grid", false, "按输入数据实际交易时刻建网格（适用于含休市跳空的股票序列）")
+	cmd.Flags().BoolVar(&fillGaps, "fill-gaps", true, "按生产 seriesstore 规则填充单标的内部缺期并支持 is_filled")
+	cmd.Flags().BoolVar(&noFillGaps, "no-fill-gaps", false, "关闭缺期填充，保留旧的回看窗口空洞屏蔽模式")
+	cmd.Flags().StringVar(&format, "format", "markdown", "输出格式：markdown | json | csv")
+	cmd.Flags().StringVar(&output, "output", "", "输出文件路径（留空打印到标准输出）")
+	_ = cmd.MarkFlagRequired("library")
 	_ = cmd.MarkFlagRequired("input")
 	_ = cmd.MarkFlagRequired("freq")
 	return cmd

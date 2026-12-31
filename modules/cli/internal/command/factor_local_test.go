@@ -59,6 +59,48 @@ func TestFactorLocalFunctionsCheckAndEval(t *testing.T) {
 	raw, err := os.ReadFile(outCSV)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "2026-10-01T01:30:00Z,BTC-USDT,,20\n")
+
+	// inspect --format json
+	out, err = run("inspect", "--input", barsPath, "--columns", "close", "--format", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"column": "close"`)
+	assert.Contains(t, out, `"inferred_frequency": "per_bar"`)
+
+	// report --format json（在 5 标的 × 10 日数据上验证端到端 CLI 注册与参数透传）
+	repCSV := filepath.Join(dir, "panel.csv")
+	var panelBuf bytes.Buffer
+	panelBuf.WriteString("data_time,subject_id,close,adj_factor,sw_l1\n")
+	for d := 0; d < 10; d++ {
+		ts := "2026-10-" + string([]byte{byte('0' + (d+1)/10), byte('0' + (d+1)%10)}) + "T00:00:00Z"
+		for s := 1; s <= 5; s++ {
+			px := float64(10*s) * (1 + 0.02*float64(d)*float64(s))
+			panelBuf.WriteString(ts + ",S" + string(rune('0'+s)) + "," + json.Number(
+				func() string {
+					b, _ := json.Marshal(px)
+					return string(b)
+				}()).String() + ",1.0,G1\n")
+		}
+	}
+	require.NoError(t, os.WriteFile(repCSV, panelBuf.Bytes(), 0o600))
+	out, err = run("report", "--library", libPath, "--factor-id", "ma", "--input", repCSV, "--freq", "1d",
+		"--horizons", "1,2", "--quantiles", "5", "--adj-col", "adj_factor", "--group-col", "sw_l1", "--format", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"factor_id": "ma"`)
+	assert.Contains(t, out, `"adj_col": "adj_factor"`)
+	assert.Contains(t, out, `"group_col": "sw_l1"`)
+
+	// 边界参数校验：--quantiles 0、非法 --format、--fill-gaps=true 与 --no-fill-gaps 冲突均必须报错。
+	_, err = run("report", "--library", libPath, "--input", repCSV, "--freq", "1d", "--quantiles", "0")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--quantiles")
+
+	_, err = run("report", "--library", libPath, "--input", repCSV, "--freq", "1d", "--format", "invalid")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--format")
+
+	_, err = run("eval", "--library", libPath, "--factor-id", "ma", "--input", barsPath, "--freq", "45m", "--fill-gaps=true", "--no-fill-gaps")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "冲突")
 }
 
 func TestFactorEngineSeriesInspectionRPCs(t *testing.T) {
