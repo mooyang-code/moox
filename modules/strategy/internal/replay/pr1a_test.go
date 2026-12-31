@@ -543,7 +543,7 @@ portfolio:
 	require.Less(t, *m.CapacityP10, 1_000_000.0)
 
 	// 5. EvaluateSplit 在第 25 天切分：验证 (1+IS)*(1+OOS)-1 == TotalReturn 及一致性比值。
-	bars, err := repo.ListAllReplayBarsForSplit(context.Background(), "pr1a_swap_ls")
+	bars, err := repo.ListAllReplayBarsBrief(context.Background(), "pr1a_swap_ls")
 	require.NoError(t, err)
 	require.Len(t, bars, days)
 

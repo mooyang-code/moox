@@ -68,6 +68,8 @@ type StrategyMgrService interface {
 
 	EvaluateReplaySplit(ctx context.Context, req *EvaluateReplaySplitReq) (*EvaluateReplaySplitRsp, error)
 
+	CompareReplays(ctx context.Context, req *CompareReplaysReq) (*CompareReplaysRsp, error)
+
 	GetStrategyDisplaySettings(ctx context.Context, req *GetStrategyDisplaySettingsReq) (*GetStrategyDisplaySettingsRsp, error)
 
 	SetStrategyDisplaySettings(ctx context.Context, req *SetStrategyDisplaySettingsReq) (*SetStrategyDisplaySettingsRsp, error)
@@ -509,6 +511,24 @@ func StrategyMgrService_EvaluateReplaySplit_Handler(svr interface{}, ctx context
 	return rsp, nil
 }
 
+func StrategyMgrService_CompareReplays_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &CompareReplaysReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(StrategyMgrService).CompareReplays(ctx, reqbody.(*CompareReplaysReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func StrategyMgrService_GetStrategyDisplaySettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetStrategyDisplaySettingsReq{}
 	filters, err := f(req)
@@ -683,6 +703,10 @@ var StrategyMgrServer_ServiceDesc = server.ServiceDesc{
 			Func: StrategyMgrService_EvaluateReplaySplit_Handler,
 		},
 		{
+			Name: "/trpc.moox.strategy.StrategyMgr/CompareReplays",
+			Func: StrategyMgrService_CompareReplays_Handler,
+		},
+		{
 			Name: "/trpc.moox.strategy.StrategyMgr/GetStrategyDisplaySettings",
 			Func: StrategyMgrService_GetStrategyDisplaySettings_Handler,
 		},
@@ -784,6 +808,9 @@ func (s *UnimplementedStrategyMgr) PinReplay(ctx context.Context, req *PinReplay
 func (s *UnimplementedStrategyMgr) EvaluateReplaySplit(ctx context.Context, req *EvaluateReplaySplitReq) (*EvaluateReplaySplitRsp, error) {
 	return nil, errors.New("rpc EvaluateReplaySplit of service StrategyMgr is not implemented")
 }
+func (s *UnimplementedStrategyMgr) CompareReplays(ctx context.Context, req *CompareReplaysReq) (*CompareReplaysRsp, error) {
+	return nil, errors.New("rpc CompareReplays of service StrategyMgr is not implemented")
+}
 func (s *UnimplementedStrategyMgr) GetStrategyDisplaySettings(ctx context.Context, req *GetStrategyDisplaySettingsReq) (*GetStrategyDisplaySettingsRsp, error) {
 	return nil, errors.New("rpc GetStrategyDisplaySettings of service StrategyMgr is not implemented")
 }
@@ -856,6 +883,8 @@ type StrategyMgrClientProxy interface {
 	PinReplay(ctx context.Context, req *PinReplayReq, opts ...client.Option) (rsp *PinReplayRsp, err error)
 
 	EvaluateReplaySplit(ctx context.Context, req *EvaluateReplaySplitReq, opts ...client.Option) (rsp *EvaluateReplaySplitRsp, err error)
+
+	CompareReplays(ctx context.Context, req *CompareReplaysReq, opts ...client.Option) (rsp *CompareReplaysRsp, err error)
 
 	GetStrategyDisplaySettings(ctx context.Context, req *GetStrategyDisplaySettingsReq, opts ...client.Option) (rsp *GetStrategyDisplaySettingsRsp, err error)
 
@@ -1349,6 +1378,26 @@ func (c *StrategyMgrClientProxyImpl) EvaluateReplaySplit(ctx context.Context, re
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &EvaluateReplaySplitRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *StrategyMgrClientProxyImpl) CompareReplays(ctx context.Context, req *CompareReplaysReq, opts ...client.Option) (*CompareReplaysRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.strategy.StrategyMgr/CompareReplays")
+	msg.WithCalleeServiceName(StrategyMgrServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("strategy")
+	msg.WithCalleeService("StrategyMgr")
+	msg.WithCalleeMethod("CompareReplays")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &CompareReplaysRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

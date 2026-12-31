@@ -24,12 +24,18 @@
         </a-select>
       </a-form-item>
       <a-form-item v-else label="DSL 文本" required>
-        <a-textarea
-          v-model="form.dsl_yaml"
-          aria-label="回放用的 DSL 文本"
-          :auto-size="{ minRows: 6, maxRows: 16 }"
-          placeholder="粘贴未保存的策略 DSL，直接回放"
-        />
+        <div class="dsl-field">
+          <div class="dsl-presets">
+            <a-button size="mini" type="outline" @click="fillEqualWeightBenchmark">填入全池等权基准模板</a-button>
+            <span class="muted">score: &quot;0&quot;, select.top: 10000（自动启用紧凑落盘，便于做对比基准）</span>
+          </div>
+          <a-textarea
+            v-model="form.dsl_yaml"
+            aria-label="回放用的 DSL 文本"
+            :auto-size="{ minRows: 6, maxRows: 16 }"
+            placeholder="粘贴未保存的策略 DSL，直接回放"
+          />
+        </div>
       </a-form-item>
     </template>
     <a-form-item v-if="form.instance_id" label="计算任务">
@@ -141,11 +147,13 @@
 
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import { Modal } from "@arco-design/web-vue";
 import { formatBar } from "@/utils/frequency";
 import type { Strategy } from "@/api/strategy/types";
 import type { FactorTask } from "@/api/factor/types";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { EQUAL_WEIGHT_BENCHMARK_DSL } from "@/views/strategy/replay/compare-model";
 import { recentRange } from "@/views/strategy/replay/model";
 import {
   type ReplayFormState,
@@ -231,6 +239,26 @@ function taskLabel(market: string) {
   return marketLabel(market);
 }
 
+/** 填入全池等权基准 DSL 模板并开启紧凑落盘（已有非空且不同的草稿时先二次确认，避免覆盖未保存编辑）。 */
+function fillEqualWeightBenchmark() {
+  const apply = () => {
+    form.value.dsl_yaml = EQUAL_WEIGHT_BENCHMARK_DSL;
+    form.value.compact_bars = true;
+  };
+  const current = form.value.dsl_yaml.trim();
+  if (current && current !== EQUAL_WEIGHT_BENCHMARK_DSL.trim()) {
+    Modal.confirm({
+      title: "覆盖当前 DSL 草稿？",
+      content: "将用全池等权基准模板替换当前未保存的 DSL 文本，并开启紧凑落盘。",
+      okText: "确认覆盖",
+      cancelText: "取消",
+      onOk: apply
+    });
+    return;
+  }
+  apply();
+}
+
 /** 一个市场可选的任务：已被别的市场选走的不再出现。 */
 function taskChoices(market: string) {
   const taken = new Set(markets.value.filter(item => item !== market).map(item => form.value.tasks[item]));
@@ -264,6 +292,17 @@ const quickRanges = [1, 7, 30].map(days => ({ label: `近 ${days} 天`, range: (
   display: grid;
   gap: 6px;
   width: 100%;
+}
+.dsl-field {
+  width: 100%;
+}
+.dsl-presets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  font-size: 12px;
 }
 .range-hint {
   font-size: 12px;

@@ -712,6 +712,10 @@ components:
           - name: PinReplay
           - name: EvaluateReplaySplit
             read_only: true
+          # 多回放对比可能批量扫描多条非紧凑回放的数万根周期记录，比默认 5 秒久：给 30 秒，在 StrategyMgr 服务端时限（60 秒）之内。
+          - name: CompareReplays
+            read_only: true
+            timeout_ms: 30000
           - name: GetStrategyDisplaySettings
             read_only: true
           - name: SetStrategyDisplaySettings

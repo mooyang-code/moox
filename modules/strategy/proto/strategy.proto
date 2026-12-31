@@ -323,6 +323,91 @@ message EvaluateReplaySplitRsp {
   string note = 7;                              // 口径提示（如任一段样本不足一周、is_sharpe 非正省略一致性比值等）
 }
 
+// CompareReplaysReq 对多条已有回放按共同区间做日频内连接对齐对比、双相关矩阵与策略池边际贡献预览。
+message CompareReplaysReq {
+  repeated string replay_ids = 1;        // 参与对比的回放 ID（2～10 个，须属于当前空间且日历一致）
+  string benchmark_id = 2;               // 可选：指定 replay_ids 中的某条回放作为基准，为所有回放输出相对基准超额指标（基准自身累计/年化超额与跟踪误差均为 0，IR 省略）
+  map<string, double> base_weights = 3;  // 可选：边际贡献预览的基准组合权重（键须在 replay_ids 内、值 > 0，服务端自动归一化）
+  string candidate_id = 4;               // 可选：边际贡献预览的候选回放 ID（须在 replay_ids 内且不在 base_weights 中）
+  double candidate_weight = 5;           // 可选：候选回放加入后的目标占比（0 < w < 1，原基准按 1-w 等比缩放）
+}
+
+// ReplayCompareSeries 是单条回放在共同对齐区间上的重算绩效、超额指标与归零累计收益曲线。
+// 指标口径说明：annualized_return 为几何复利年化；excess_total_return 为策略与基准共同区间累计收益之差；
+// excess_annualized_return 为日超额收益均值 × 年化天数（线性年化，与 information_ratio 分子一致）。
+message ReplayCompareSeries {
+  string replay_id = 1;
+  double total_return = 2;
+  optional double annualized_return = 3;
+  optional double annualized_volatility = 4;
+  optional double daily_sharpe_ratio = 5;
+  double max_drawdown = 6;
+  optional double calmar_ratio = 7;
+  optional double excess_total_return = 8;
+  optional double excess_annualized_return = 9;
+  optional double tracking_error = 10;
+  optional double information_ratio = 11;
+  repeated double cumulative_returns = 12;
+  bool bankrupt_in_overlap = 13;
+}
+
+message CorrelationCell {
+  optional double value = 1;             // 皮尔逊相关系数（[-1, 1]）；零波动或样本不足 2 日时省略
+}
+
+message CorrelationMatrixRow {
+  string replay_id = 1;
+  repeated CorrelationCell cells = 2;
+}
+
+message CorrelationMatrix {
+  int32 samples = 1;                     // 实际参与计算的天数（全样本为对齐日收益数；下跌日为等权参考组合日收益 < 0 的天数）
+  int32 min_samples = 2;                 // 给出统计结论所需的最低天数（全样本 60，下跌日 20）
+  bool insufficient_sample = 3;          // samples < min_samples 时为 true，提示样本不足不出高/低相关结论
+  repeated CorrelationMatrixRow rows = 4;
+}
+
+message PortfolioComparisonStats {
+  double total_return = 1;
+  optional double annualized_return = 2;
+  optional double annualized_volatility = 3;
+  optional double daily_sharpe_ratio = 4;
+  double max_drawdown = 5;
+}
+
+message MarginalContribution {
+  map<string, double> normalized_base_weights = 1;
+  string candidate_id = 2;
+  double candidate_weight = 3;
+  PortfolioComparisonStats before = 4;
+  PortfolioComparisonStats after = 5;
+  double delta_total_return = 6;
+  optional double delta_annualized_return = 7;
+  optional double delta_annualized_volatility = 8;
+  optional double delta_daily_sharpe_ratio = 9;
+  double delta_max_drawdown = 10;
+  optional double candidate_base_correlation = 11;
+  optional double candidate_base_downside_correlation = 12;
+  int32 base_downside_samples = 13;
+  string note = 14;
+}
+
+message CompareReplaysRsp {
+  common.RetInfo ret_info = 1;
+  string calendar = 2;
+  int32 annualization_days = 3;
+  int32 overlap_days = 4;
+  int64 overlap_start_time = 5;          // 共同对齐起点锚点时刻（Unix 毫秒）
+  int64 overlap_end_time = 6;            // 共同对齐末日结束时刻（Unix 毫秒）
+  repeated int64 curve_times = 7;        // 归零曲线时间轴（Unix 毫秒，首项为 overlap_start_time）
+  repeated ReplayCompareSeries items = 8;
+  CorrelationMatrix full_correlation = 9;
+  CorrelationMatrix downside_correlation = 10;
+  string benchmark_id = 11;
+  MarginalContribution marginal = 12;
+  string note = 13;
+}
+
 // DisplayHidden 是实例外显设置里隐藏的内容（默认全部展示）：按因子分类、成员键与列名勾选隐藏。
 // 只影响控制台展示与默认导出，不影响 View 的列和策略能读到的数据。
 message DisplayHidden {
@@ -360,6 +445,7 @@ service StrategyMgr {
   rpc CancelReplay(CancelReplayReq) returns (CancelReplayRsp);
   rpc PinReplay(PinReplayReq) returns (PinReplayRsp);
   rpc EvaluateReplaySplit(EvaluateReplaySplitReq) returns (EvaluateReplaySplitRsp);
+  rpc CompareReplays(CompareReplaysReq) returns (CompareReplaysRsp);
   rpc GetStrategyDisplaySettings(GetStrategyDisplaySettingsReq) returns (GetStrategyDisplaySettingsRsp);
   rpc SetStrategyDisplaySettings(SetStrategyDisplaySettingsReq) returns (SetStrategyDisplaySettingsRsp);
   // GetLifecycle 读策略模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。

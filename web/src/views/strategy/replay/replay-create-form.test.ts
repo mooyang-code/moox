@@ -185,6 +185,44 @@ describe("回放表单的因子数据来源", () => {
       reqMock.error = "";
     }
   });
+
+  it("DSL 草稿模式支持一键填入全池等权基准模板并自动开启紧凑落盘；已有自定义草稿时先二次确认", async () => {
+    const confirmSpy = vi
+      .spyOn(ArcoVue.Modal, "confirm")
+      .mockImplementation((config: any) => ({ close: vi.fn(), update: vi.fn(), _config: config }) as never);
+    try {
+      // 空草稿：直接填入，不弹确认框。
+      const form = reactive({ ...base(), source: "dsl" as const, dsl_yaml: "", compact_bars: false });
+      const wrapper = mountForm(form, "name: a\n");
+      await flushPromises();
+      const btn = wrapper.findAll("button").find(b => b.text().includes("填入全池等权基准模板"));
+      expect(btn).toBeDefined();
+      await btn!.trigger("click");
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(form.dsl_yaml).toContain('score: "0"');
+      expect(form.dsl_yaml).toContain("top: 10000");
+      expect(form.compact_bars).toBe(true);
+
+      // 已是相同模板时再次点击：也不弹确认框。
+      await btn!.trigger("click");
+      expect(confirmSpy).not.toHaveBeenCalled();
+
+      // 已有自定义未保存草稿时点击：先弹二次确认，确认前不覆盖；用户确认后才替换并开启紧凑落盘。
+      form.dsl_yaml = "name: my_custom_draft\nrules: []\n";
+      form.compact_bars = false;
+      await btn!.trigger("click");
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(form.dsl_yaml).toBe("name: my_custom_draft\nrules: []\n");
+      expect(form.compact_bars).toBe(false);
+
+      const modalCfg = confirmSpy.mock.calls[0][0] as { onOk?: () => void };
+      modalCfg.onOk?.();
+      expect(form.dsl_yaml).toContain('score: "0"');
+      expect(form.compact_bars).toBe(true);
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
 });
 
 const reqMock = vi.hoisted(() => ({ error: "", reload: vi.fn() }));

@@ -522,7 +522,7 @@ func (s *Service) EvaluateReplaySplit(ctx context.Context, req *strategypb.Evalu
 	if err != nil {
 		return &strategypb.EvaluateReplaySplitRsp{RetInfo: invalid(err)}, nil
 	}
-	bars, err := s.Store.ListAllReplayBarsForSplit(ctx, target.ReplayID)
+	bars, err := s.Store.ListAllReplayBarsBrief(ctx, target.ReplayID)
 	if err != nil {
 		return &strategypb.EvaluateReplaySplitRsp{RetInfo: failure(err)}, nil
 	}
@@ -539,4 +539,55 @@ func (s *Service) EvaluateReplaySplit(ctx context.Context, req *strategypb.Evalu
 		DailySharpeConsistency: eval.DailySharpeConsistency,
 		Note:                   eval.Note,
 	}, nil
+}
+
+func (s *Service) CompareReplays(ctx context.Context, req *strategypb.CompareReplaysReq) (*strategypb.CompareReplaysRsp, error) {
+	if err := s.ready(); err != nil {
+		return &strategypb.CompareReplaysRsp{RetInfo: failure(err)}, nil
+	}
+	if req == nil {
+		return &strategypb.CompareReplaysRsp{RetInfo: invalid(errNilRequest)}, nil
+	}
+	rawIDs := req.GetReplayIds()
+	if len(rawIDs) < 2 {
+		return &strategypb.CompareReplaysRsp{RetInfo: invalid(errors.New("至少需要 2 条回放才能进行对比"))}, nil
+	}
+	if len(rawIDs) > replay.MaxCompareReplays {
+		return &strategypb.CompareReplaysRsp{RetInfo: invalid(fmt.Errorf("单次最多支持对比 %d 条回放", replay.MaxCompareReplays))}, nil
+	}
+
+	seen := make(map[string]struct{}, len(rawIDs))
+	entries := make([]replay.CompareEntry, 0, len(rawIDs))
+	for _, rawID := range rawIDs {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			return &strategypb.CompareReplaysRsp{RetInfo: invalid(errors.New("replay_ids 不能包含空 ID"))}, nil
+		}
+		if _, dup := seen[id]; dup {
+			return &strategypb.CompareReplaysRsp{RetInfo: invalid(fmt.Errorf("replay_ids 包含重复的回放 %s", id))}, nil
+		}
+		seen[id] = struct{}{}
+
+		target, err := s.scopedReplay(ctx, id)
+		if err != nil {
+			return &strategypb.CompareReplaysRsp{RetInfo: lookupError(err)}, nil
+		}
+		bars, err := s.Store.ListAllReplayBarsBrief(ctx, target.ReplayID)
+		if err != nil {
+			return &strategypb.CompareReplaysRsp{RetInfo: failure(err)}, nil
+		}
+		entries = append(entries, replay.CompareEntry{Replay: target, Bars: bars})
+	}
+
+	result, err := replay.CompareReplays(replay.CompareInput{
+		Entries:         entries,
+		BenchmarkID:     req.GetBenchmarkId(),
+		BaseWeights:     req.GetBaseWeights(),
+		CandidateID:     req.GetCandidateId(),
+		CandidateWeight: req.GetCandidateWeight(),
+	})
+	if err != nil {
+		return &strategypb.CompareReplaysRsp{RetInfo: invalid(err)}, nil
+	}
+	return compareReplaysRspProto(result), nil
 }

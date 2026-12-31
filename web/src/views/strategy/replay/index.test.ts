@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   cancelReplay: vi.fn(),
   pinReplay: vi.fn(),
   evaluateReplaySplit: vi.fn(),
+  compareReplays: vi.fn(),
   getFactorTask: vi.fn(),
   listFactorTasks: vi.fn(),
   queryTimeSeriesRows: vi.fn(),
@@ -37,7 +38,8 @@ vi.mock("@/api/strategy", () => ({
   startReplay: api.startReplay,
   cancelReplay: api.cancelReplay,
   pinReplay: api.pinReplay,
-  evaluateReplaySplit: api.evaluateReplaySplit
+  evaluateReplaySplit: api.evaluateReplaySplit,
+  compareReplays: api.compareReplays
 }));
 vi.mock("@/api/factor", async () => {
   const { allFactorTasksFrom } = await import("../../../../tests/factor-task-pages");
@@ -276,6 +278,7 @@ describe("strategy replay page", () => {
       api.cancelReplay,
       api.pinReplay,
       api.evaluateReplaySplit,
+      api.compareReplays,
       api.listFactorTasks,
       api.loadAllStrategies,
       api.reportError
@@ -1641,6 +1644,7 @@ describe("strategy replay page URL state and create drawer", () => {
       api.cancelReplay,
       api.pinReplay,
       api.evaluateReplaySplit,
+      api.compareReplays,
       api.listFactorTasks,
       api.loadAllStrategies
     ])

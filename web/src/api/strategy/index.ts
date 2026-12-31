@@ -3,10 +3,16 @@ import { ErrorCode } from "@/api/ret-info";
 import type { Page, PageResult } from "@/api/page";
 import { readAllPages } from "@/api/read-all-pages";
 import type {
+  CompareReplaysRequest,
+  CorrelationMatrix,
   DisplayHidden,
   InstrumentWeight,
+  MarginalContribution,
+  PortfolioComparisonStats,
   Replay,
   ReplayBar,
+  ReplayCompareSeries,
+  ReplayComparison,
   ReplayInstrumentEvent,
   ReplaySplitEvaluation,
   ReplaySplitSegment,
@@ -584,6 +590,160 @@ export async function evaluateReplaySplit(replay_id: string, split_time: number)
     out_of_sample: normalizeReplaySplitSegment(response.out_of_sample),
     sharpe_consistency: optionalNumber(response.sharpe_consistency),
     daily_sharpe_consistency: optionalNumber(response.daily_sharpe_consistency),
+    note: response.note ?? ""
+  };
+}
+
+interface RawCompareSeries {
+  replay_id?: string;
+  total_return?: number;
+  annualized_return?: number;
+  annualized_volatility?: number;
+  daily_sharpe_ratio?: number;
+  max_drawdown?: number;
+  calmar_ratio?: number;
+  excess_total_return?: number;
+  excess_annualized_return?: number;
+  tracking_error?: number;
+  information_ratio?: number;
+  cumulative_returns?: number[];
+  bankrupt_in_overlap?: boolean;
+}
+
+interface RawCorrelationMatrix {
+  samples?: number;
+  min_samples?: number;
+  insufficient_sample?: boolean;
+  rows?: Array<{ replay_id?: string; cells?: Array<{ value?: number }> }>;
+}
+
+interface RawPortfolioStats {
+  total_return?: number;
+  annualized_return?: number;
+  annualized_volatility?: number;
+  daily_sharpe_ratio?: number;
+  max_drawdown?: number;
+}
+
+interface RawMarginalContribution {
+  normalized_base_weights?: Record<string, number>;
+  candidate_id?: string;
+  candidate_weight?: number;
+  before?: RawPortfolioStats;
+  after?: RawPortfolioStats;
+  delta_total_return?: number;
+  delta_annualized_return?: number;
+  delta_annualized_volatility?: number;
+  delta_daily_sharpe_ratio?: number;
+  delta_max_drawdown?: number;
+  candidate_base_correlation?: number;
+  candidate_base_downside_correlation?: number;
+  base_downside_samples?: number;
+  note?: string;
+}
+
+function normalizeCompareSeries(raw: RawCompareSeries | null | undefined): ReplayCompareSeries {
+  return {
+    replay_id: raw?.replay_id ?? "",
+    total_return: Number(raw?.total_return ?? 0),
+    annualized_return: optionalNumber(raw?.annualized_return),
+    annualized_volatility: optionalNumber(raw?.annualized_volatility),
+    daily_sharpe_ratio: optionalNumber(raw?.daily_sharpe_ratio),
+    max_drawdown: Number(raw?.max_drawdown ?? 0),
+    calmar_ratio: optionalNumber(raw?.calmar_ratio),
+    excess_total_return: optionalNumber(raw?.excess_total_return),
+    excess_annualized_return: optionalNumber(raw?.excess_annualized_return),
+    tracking_error: optionalNumber(raw?.tracking_error),
+    information_ratio: optionalNumber(raw?.information_ratio),
+    cumulative_returns: (raw?.cumulative_returns ?? []).map(v => Number(v)),
+    bankrupt_in_overlap: Boolean(raw?.bankrupt_in_overlap)
+  };
+}
+
+function normalizeCorrelationMatrix(raw: RawCorrelationMatrix | null | undefined): CorrelationMatrix {
+  return {
+    samples: Number(raw?.samples ?? 0),
+    min_samples: Number(raw?.min_samples ?? 0),
+    insufficient_sample: Boolean(raw?.insufficient_sample),
+    rows: (raw?.rows ?? []).map(row => ({
+      replay_id: row.replay_id ?? "",
+      values: (row.cells ?? []).map(cell => optionalNumber(cell?.value))
+    }))
+  };
+}
+
+function normalizePortfolioStats(raw: RawPortfolioStats | null | undefined): PortfolioComparisonStats {
+  return {
+    total_return: Number(raw?.total_return ?? 0),
+    annualized_return: optionalNumber(raw?.annualized_return),
+    annualized_volatility: optionalNumber(raw?.annualized_volatility),
+    daily_sharpe_ratio: optionalNumber(raw?.daily_sharpe_ratio),
+    max_drawdown: Number(raw?.max_drawdown ?? 0)
+  };
+}
+
+function normalizeMarginalContribution(raw: RawMarginalContribution | null | undefined): MarginalContribution | null {
+  if (!raw || !raw.candidate_id) return null;
+  const weights: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw.normalized_base_weights ?? {})) {
+    weights[k] = Number(v);
+  }
+  return {
+    normalized_base_weights: weights,
+    candidate_id: raw.candidate_id,
+    candidate_weight: Number(raw.candidate_weight ?? 0),
+    before: normalizePortfolioStats(raw.before),
+    after: normalizePortfolioStats(raw.after),
+    delta_total_return: Number(raw.delta_total_return ?? 0),
+    delta_annualized_return: optionalNumber(raw.delta_annualized_return),
+    delta_annualized_volatility: optionalNumber(raw.delta_annualized_volatility),
+    delta_daily_sharpe_ratio: optionalNumber(raw.delta_daily_sharpe_ratio),
+    delta_max_drawdown: Number(raw.delta_max_drawdown ?? 0),
+    candidate_base_correlation: optionalNumber(raw.candidate_base_correlation),
+    candidate_base_downside_correlation: optionalNumber(raw.candidate_base_downside_correlation),
+    base_downside_samples: Number(raw.base_downside_samples ?? 0),
+    note: raw.note ?? ""
+  };
+}
+
+/** 服务端按共同区间日频内连接对齐对比多条回放、双相关矩阵与可选策略池边际贡献。 */
+export async function compareReplays(req: CompareReplaysRequest): Promise<ReplayComparison> {
+  const payload: CompareReplaysRequest = {
+    replay_ids: req.replay_ids,
+    ...(req.benchmark_id ? { benchmark_id: req.benchmark_id } : {}),
+    ...(req.base_weights && Object.keys(req.base_weights).length ? { base_weights: req.base_weights } : {}),
+    ...(req.candidate_id ? { candidate_id: req.candidate_id } : {}),
+    ...(req.candidate_weight !== undefined && req.candidate_weight > 0 ? { candidate_weight: req.candidate_weight } : {})
+  };
+  const response = await callStrategy<
+    CompareReplaysRequest,
+    {
+      calendar?: string;
+      annualization_days?: number;
+      overlap_days?: number;
+      overlap_start_time?: string;
+      overlap_end_time?: string;
+      curve_times?: string[];
+      items?: RawCompareSeries[];
+      full_correlation?: RawCorrelationMatrix;
+      downside_correlation?: RawCorrelationMatrix;
+      benchmark_id?: string;
+      marginal?: RawMarginalContribution;
+      note?: string;
+    }
+  >("CompareReplays", payload);
+  return {
+    calendar: response.calendar ?? "",
+    annualization_days: Number(response.annualization_days ?? 0),
+    overlap_days: Number(response.overlap_days ?? 0),
+    overlap_start_time: instant(response.overlap_start_time),
+    overlap_end_time: instant(response.overlap_end_time),
+    curve_times: (response.curve_times ?? []).map(instant),
+    items: (response.items ?? []).map(normalizeCompareSeries),
+    full_correlation: normalizeCorrelationMatrix(response.full_correlation),
+    downside_correlation: normalizeCorrelationMatrix(response.downside_correlation),
+    benchmark_id: response.benchmark_id ?? "",
+    marginal: normalizeMarginalContribution(response.marginal),
     note: response.note ?? ""
   };
 }

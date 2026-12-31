@@ -346,6 +346,7 @@
 | `strategy list` | 列出策略定义 |
 | `strategy replay bars` | 查看回放逐期明细 |
 | `strategy replay cancel` | 取消回放 |
+| `strategy replay compare` | 对多条回放按共同区间日频对齐对比、计算全样本/下跌日相关矩阵与策略池边际贡献 |
 | `strategy replay events` | 查看回放单标的仓位状态变化与清算事件 |
 | `strategy replay list` | 列出策略历史回放 |
 | `strategy replay pin` | 固定回放基准（不受保留期与条数上限清理） |
