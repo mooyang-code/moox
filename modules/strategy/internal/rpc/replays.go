@@ -506,3 +506,37 @@ func (s *Service) PinReplay(ctx context.Context, req *strategypb.PinReplayReq) (
 	}
 	return &strategypb.PinReplayRsp{RetInfo: success(), Replay: replayProto(updated)}, nil
 }
+
+func (s *Service) EvaluateReplaySplit(ctx context.Context, req *strategypb.EvaluateReplaySplitReq) (*strategypb.EvaluateReplaySplitRsp, error) {
+	if err := s.ready(); err != nil {
+		return &strategypb.EvaluateReplaySplitRsp{RetInfo: failure(err)}, nil
+	}
+	if req == nil {
+		return &strategypb.EvaluateReplaySplitRsp{RetInfo: invalid(errNilRequest)}, nil
+	}
+	target, err := s.scopedReplay(ctx, req.GetReplayId())
+	if err != nil {
+		return &strategypb.EvaluateReplaySplitRsp{RetInfo: lookupError(err)}, nil
+	}
+	splitTime, err := instantOf(req.GetSplitTime(), "split_time")
+	if err != nil {
+		return &strategypb.EvaluateReplaySplitRsp{RetInfo: invalid(err)}, nil
+	}
+	bars, err := s.Store.ListAllReplayBarsForSplit(ctx, target.ReplayID)
+	if err != nil {
+		return &strategypb.EvaluateReplaySplitRsp{RetInfo: failure(err)}, nil
+	}
+	eval, err := replay.EvaluateSplit(target, bars, splitTime)
+	if err != nil {
+		return &strategypb.EvaluateReplaySplitRsp{RetInfo: invalid(err)}, nil
+	}
+	return &strategypb.EvaluateReplaySplitRsp{
+		RetInfo:                success(),
+		SplitTime:              millis(eval.SplitTime),
+		InSample:               replaySplitSegmentProto(eval.InSample),
+		OutOfSample:            replaySplitSegmentProto(eval.OutOfSample),
+		SharpeConsistency:      eval.SharpeConsistency,
+		DailySharpeConsistency: eval.DailySharpeConsistency,
+		Note:                   eval.Note,
+	}, nil
+}

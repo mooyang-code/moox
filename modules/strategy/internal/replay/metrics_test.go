@@ -577,6 +577,8 @@ func TestRefactorParityWithLegacyMetrics(t *testing.T) {
 				acc.add(origin.Add(time.Duration(i)*time.Hour), st.ok, st.reason, st.outcome, st.holdings)
 			}
 			got := acc.finish()
+			// TestRefactorParityWithLegacyMetrics 核对旧指标口径不变；PR 1a 新增的分期与分腿字段有独立单测覆盖。
+			got.Yearly, got.Quarterly, got.WorstYear, got.RecentTwoYears, got.LegAttribution = nil, nil, nil, nil, nil
 			want := legacyCompute(tc.initial, tc.periodsPerYr, tc.minBars, steps)
 			gotJSON, err := json.Marshal(got)
 			if err != nil {

@@ -108,7 +108,7 @@ func mainColumns(program *dsl.Program, market string) []string {
 }
 
 // newViewSource 构造单策略回放的 View 来源：每个市场一个行读取器与一个年龄判定的历史读取器，加上附加来源的读取器。
-// 按回放模式与 View 实际列自动补读 open（next_open 模式）、adj_factor（除权除息）、limit_pct（涨跌停）及永续资金费列。
+// 按回放模式与 View 实际列自动补读 open（next_open 模式）、adj_factor（除权除息）、limit_pct（涨跌停）、amount/quote_volume（资金容量）及永续资金费列。
 func (r *Runner) newViewSource(ctx context.Context, job store.Replay, resolved input.Resolved, program *dsl.Program, views map[string]upstream.ViewInfo,
 	markets []*replayMarket, end time.Time, acc *accumulator, abort func(context.Context) error) (*viewSource, error) {
 	columnsOf := func(market string) []string {
@@ -121,6 +121,12 @@ func (r *Runner) newViewSource(ctx context.Context, job store.Replay, resolved i
 		}
 		if viewHasColumn(views[market], "limit_pct") {
 			columns = append(columns, "limit_pct")
+		}
+		if viewHasColumn(views[market], "amount") {
+			columns = append(columns, "amount")
+		}
+		if viewHasColumn(views[market], "quote_volume") {
+			columns = append(columns, "quote_volume")
 		}
 		if job.FundingColumn != "" && market == dsl.MarketSwap {
 			columns = append(columns, job.FundingColumn)

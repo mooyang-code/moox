@@ -2637,6 +2637,20 @@
     "gross_margin_bps": -77.3045,
     "initial_equity": 1,
     "last_bar_end": "2026-09-02T02:00:00Z",
+    "leg_attribution": {
+      "long": {
+        "average_exposure": 1,
+        "fee": 0.00976597,
+        "net_pnl": -0.08526136,
+        "price_pnl": -0.07549538
+      },
+      "short": {
+        "average_exposure": 0,
+        "fee": 0,
+        "net_pnl": 0,
+        "price_pnl": 0
+      }
+    },
     "limitations": [
       "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同",
       "区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
@@ -2646,6 +2660,7 @@
       "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
       "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
       "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
+      "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（加密对 BTC-USDT，不足 30 日或爆仓省略）；低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）",
       "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级账本按回放任务的费率承接",
       "区间不足一周，不给出年化收益"
     ],
@@ -2658,10 +2673,53 @@
     "net_margin_bps": -87.3045,
     "ok_bars": 24,
     "positive_bars": 16,
+    "quarterly": [
+      {
+        "average_turnover": 0.21398515,
+        "bars": 24,
+        "end_bar_end": "2026-09-02T02:00:00Z",
+        "gross_margin_bps": -77.3045,
+        "max_drawdown": 0.1414,
+        "net_margin_bps": -87.3045,
+        "ok_bars": 24,
+        "period": "2026-Q3",
+        "start_bar_end": "2026-09-01T03:00:00Z",
+        "total_return": -0.08526136,
+        "total_traded": 9.76597401
+      }
+    ],
     "skipped_bars": 0,
     "total_fee": 0.00976597,
     "total_return": -0.08526136,
     "total_traded": 9.76597401,
-    "unfilled_bars": 0
+    "unfilled_bars": 0,
+    "worst_year": {
+      "average_turnover": 0.21398515,
+      "bars": 24,
+      "end_bar_end": "2026-09-02T02:00:00Z",
+      "gross_margin_bps": -77.3045,
+      "max_drawdown": 0.1414,
+      "net_margin_bps": -87.3045,
+      "ok_bars": 24,
+      "period": "2026",
+      "start_bar_end": "2026-09-01T03:00:00Z",
+      "total_return": -0.08526136,
+      "total_traded": 9.76597401
+    },
+    "yearly": [
+      {
+        "average_turnover": 0.21398515,
+        "bars": 24,
+        "end_bar_end": "2026-09-02T02:00:00Z",
+        "gross_margin_bps": -77.3045,
+        "max_drawdown": 0.1414,
+        "net_margin_bps": -87.3045,
+        "ok_bars": 24,
+        "period": "2026",
+        "start_bar_end": "2026-09-01T03:00:00Z",
+        "total_return": -0.08526136,
+        "total_traded": 9.76597401
+      }
+    ]
   }
 }

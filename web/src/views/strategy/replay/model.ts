@@ -6,6 +6,36 @@ import { formatInstant, msToWallClock, toInstantMs } from "@/utils/time-zone";
 
 const RETURN_FLAT_EPS = 1e-12;
 
+export interface ReplayPeriodBreakdown {
+  period: string;
+  start_bar_end: string;
+  end_bar_end: string;
+  bars: number;
+  ok_bars: number;
+  total_return: number;
+  annualized_return: number | null;
+  max_drawdown: number;
+  daily_sharpe_ratio: number | null;
+  average_turnover: number;
+  total_traded: number;
+  gross_margin_bps: number | null;
+  net_margin_bps: number | null;
+}
+
+export interface ReplayLegMetrics {
+  price_pnl: number;
+  fee: number;
+  slippage: number;
+  funding: number;
+  net_pnl: number;
+  average_exposure: number;
+}
+
+export interface ReplayLegAttribution {
+  long: ReplayLegMetrics;
+  short: ReplayLegMetrics;
+}
+
 export interface ReplayMetrics {
   bars: number;
   ok_bars: number;
@@ -48,6 +78,23 @@ export interface ReplayMetrics {
   gross_margin_bps: number | null;
   /** 单位总成交额的净盈亏（bps）；零成交时为 null。 */
   net_margin_bps: number | null;
+  /** 按自然年拆解的稳定性指标表。 */
+  yearly: ReplayPeriodBreakdown[];
+  /** 按自然季拆解的稳定性指标表。 */
+  quarterly: ReplayPeriodBreakdown[];
+  /** 累计收益最低的自然年摘要。 */
+  worst_year: ReplayPeriodBreakdown | null;
+  /** 回放跨度超过 2 年时的近 2 年表现摘要。 */
+  recent_two_years: ReplayPeriodBreakdown | null;
+  /** 多空分腿盈亏归因与平均敞口。 */
+  leg_attribution: ReplayLegAttribution | null;
+  /** 事后 Beta（加密对 BTC-USDT，股票对全池复权等权；不足 30 日或爆仓省略）。 */
+  ex_post_beta: number | null;
+  ex_post_beta_benchmark: string;
+  ex_post_beta_samples: number;
+  /** 低分位资金容量（p10，按单标的 1% 成交额估算；缺成交额列或无调仓时省略）。 */
+  capacity_p10: number | null;
+  capacity_samples: number;
   unfilled_bars: number;
   liquidations: number;
   factors: Record<string, string>;
@@ -95,6 +142,97 @@ function optionalFiniteNumber(value: unknown): number | null {
   if (value === undefined || value === null || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parsePeriodBreakdown(raw: unknown): ReplayPeriodBreakdown | null {
+  if (!raw || typeof raw !== "object") return null;
+  const v = raw as Record<string, unknown>;
+  const period = typeof v.period === "string" ? v.period : "";
+  if (!period) return null;
+  return {
+    period,
+    start_bar_end: typeof v.start_bar_end === "string" ? v.start_bar_end : "",
+    end_bar_end: typeof v.end_bar_end === "string" ? v.end_bar_end : "",
+    bars: Number(v.bars ?? 0),
+    ok_bars: Number(v.ok_bars ?? 0),
+    total_return: Number(v.total_return ?? 0),
+    annualized_return: optionalFiniteNumber(v.annualized_return),
+    max_drawdown: Number(v.max_drawdown ?? 0),
+    daily_sharpe_ratio: optionalFiniteNumber(v.daily_sharpe_ratio),
+    average_turnover: Number(v.average_turnover ?? 0),
+    total_traded: Number(v.total_traded ?? 0),
+    gross_margin_bps: optionalFiniteNumber(v.gross_margin_bps),
+    net_margin_bps: optionalFiniteNumber(v.net_margin_bps)
+  };
+}
+
+function parsePeriodBreakdownList(raw: unknown): ReplayPeriodBreakdown[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReplayPeriodBreakdown[] = [];
+  for (const item of raw) {
+    const parsed = parsePeriodBreakdown(item);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+function parseLegMetrics(raw: unknown): ReplayLegMetrics {
+  const v = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  return {
+    price_pnl: Number(v.price_pnl ?? 0),
+    fee: Number(v.fee ?? 0),
+    slippage: Number(v.slippage ?? 0),
+    funding: Number(v.funding ?? 0),
+    net_pnl: Number(v.net_pnl ?? 0),
+    average_exposure: Number(v.average_exposure ?? 0)
+  };
+}
+
+function parseLegAttribution(raw: unknown): ReplayLegAttribution | null {
+  if (!raw || typeof raw !== "object") return null;
+  const v = raw as Record<string, unknown>;
+  if (!v.long && !v.short) return null;
+  return {
+    long: parseLegMetrics(v.long),
+    short: parseLegMetrics(v.short)
+  };
+}
+
+/** 按回放日历返回低分位资金容量的计价币单位。 */
+export function capacityUnitLabel(calendar?: string): string {
+  switch ((calendar ?? "").trim()) {
+    case "cn_stock":
+      return "元";
+    case "hk_stock":
+      return "港元";
+    case "us_stock":
+      return "美元";
+    default:
+      return "USDT";
+  }
+}
+
+/** 把落入指定小数位舍入阈值以内的极小浮点值归一为 0，避免出现 -0.00% 或 +0.00%。 */
+export function normalizeZero(value: number, digits: number): number {
+  return Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value;
+}
+
+/** 格式化低分位资金容量（按万/亿缩略展示并附带计价币单位；英文单位与“万/亿”之间保留空格）。 */
+export function formatCapacity(value: number | null, calendar?: string): string {
+  if (value === null || !Number.isFinite(value)) return "-";
+  const unit = capacityUnitLabel(calendar);
+  const scaleSep = /^[A-Za-z]/.test(unit) ? " " : "";
+  const abs = Math.abs(value);
+  if (abs >= 1e8) return `${(value / 1e8).toFixed(2)} 亿${scaleSep}${unit}`;
+  if (abs >= 1e4) return `${(value / 1e4).toFixed(2)} 万${scaleSep}${unit}`;
+  return `${normalizeZero(value, 2).toFixed(2)} ${unit}`;
+}
+
+/** 计算默认的 IS/OOS 切分时刻（按 bar 序列位置取 ratio 处，确保两段至少各有 1 根 K 线）。 */
+export function defaultSplitTimeMs(bars: ReplayBar[], ratio = 0.7): number | null {
+  if (bars.length < 2) return null;
+  const idx = Math.max(0, Math.min(bars.length - 2, Math.floor((bars.length - 1) * ratio)));
+  return toInstantMs(bars[idx].bar_end_time);
 }
 
 /** 解析回放指标；任务未完成或指标缺失时返回 null。 */
@@ -146,6 +284,16 @@ export function parseMetrics(raw?: string): ReplayMetrics | null {
       total_funding: Number(value.total_funding ?? 0),
       gross_margin_bps: optionalFiniteNumber(value.gross_margin_bps),
       net_margin_bps: optionalFiniteNumber(value.net_margin_bps),
+      yearly: parsePeriodBreakdownList(value.yearly),
+      quarterly: parsePeriodBreakdownList(value.quarterly),
+      worst_year: parsePeriodBreakdown(value.worst_year),
+      recent_two_years: parsePeriodBreakdown(value.recent_two_years),
+      leg_attribution: parseLegAttribution(value.leg_attribution),
+      ex_post_beta: optionalFiniteNumber(value.ex_post_beta),
+      ex_post_beta_benchmark: typeof value.ex_post_beta_benchmark === "string" ? value.ex_post_beta_benchmark : "",
+      ex_post_beta_samples: Number(value.ex_post_beta_samples ?? 0),
+      capacity_p10: optionalFiniteNumber(value.capacity_p10),
+      capacity_samples: Number(value.capacity_samples ?? 0),
       unfilled_bars: Number(value.unfilled_bars ?? 0),
       liquidations: Number(value.liquidations ?? 0),
       factors: value.factors ?? {},

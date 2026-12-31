@@ -156,6 +156,12 @@ func newPoolPass(shared *sharedReads, spaceID string, resolved input.Resolved, m
 		if follow && viewHasColumn(views[market], "limit_pct") {
 			cols = append(cols, "limit_pct")
 		}
+		if follow && viewHasColumn(views[market], "amount") {
+			cols = append(cols, "amount")
+		}
+		if follow && viewHasColumn(views[market], "quote_volume") {
+			cols = append(cols, "quote_volume")
+		}
 		if fundingColumn != "" && market == dsl.MarketSwap {
 			cols = append(cols, fundingColumn)
 		}
@@ -397,15 +403,16 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 	if err != nil {
 		return Metrics{}, err
 	}
-	acc := r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars)
+	markets := resolved.Markets()
+	hasAdjFactor := viewsHaveColumn(views, markets, "adj_factor")
+	hasLimitPct := viewsHaveColumn(views, markets, "limit_pct")
+	hasAmount := viewsHaveColumn(views, markets, "amount") || viewsHaveColumn(views, markets, "quote_volume")
+	acc := r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars, hasAdjFactor)
 	acc.metrics.Factors = resolved.Factors
 	tags := false
 	for _, program := range pooled.Programs {
 		tags = tags || usesTags(program.Strategy)
 	}
-	markets := resolved.Markets()
-	hasAdjFactor := viewsHaveColumn(views, markets, "adj_factor")
-	hasLimitPct := viewsHaveColumn(views, markets, "limit_pct")
 	poolNote := "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级账本按回放任务的费率承接"
 	if job.SlippageBps > 0 {
 		poolNote = "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees，不计滑点），只用来分配资金；池目标由池级账本按回放任务的费率与滑点承接"
@@ -468,7 +475,7 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 				return exitWith(err)
 			}
 			key := bar.StorageStart.Unix()
-			var openPrices, adjFactors, limitPcts map[string]float64
+			var openPrices, adjFactors, limitPcts, amounts map[string]float64
 			if job.FillMode == store.ReplayFillNextOpen {
 				openPrices = barColumn(pass.prices, pass.segments, key, "open")
 			}
@@ -478,6 +485,9 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 			if hasLimitPct {
 				limitPcts = barColumn(pass.prices, pass.segments, key, "limit_pct")
 			}
+			if hasAmount {
+				amounts = barAmounts(pass.prices, pass.segments, key)
+			}
 			if err := book.settle(settleInput{
 				bar:         bar,
 				decision:    decision,
@@ -485,6 +495,7 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 				openPrices:  openPrices,
 				adjFactors:  adjFactors,
 				limitPcts:   limitPcts,
+				amounts:     amounts,
 				funding:     funding,
 				isLastBar:   start+idx == len(bars)-1,
 			}); err != nil {

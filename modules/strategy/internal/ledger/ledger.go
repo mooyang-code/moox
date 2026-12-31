@@ -116,6 +116,18 @@ type Outcome struct {
 	SpotValue      float64 `json:"spot_value"`
 	SwapValue      float64 `json:"swap_value"`
 	SwapGrossValue float64 `json:"swap_gross_value"`
+	// 以下分腿归因与单标的成交额字段仅在回放内存中汇总进 Metrics，不写入逐期 summary_json。
+	LongPricePnL    float64            `json:"-"`
+	ShortPricePnL   float64            `json:"-"`
+	LongFee         float64            `json:"-"`
+	ShortFee        float64            `json:"-"`
+	LongSlippage    float64            `json:"-"`
+	ShortSlippage   float64            `json:"-"`
+	LongFunding     float64            `json:"-"`
+	ShortFunding    float64            `json:"-"`
+	LongGrossValue  float64            `json:"-"`
+	ShortGrossValue float64            `json:"-"`
+	TradedByKey     map[string]float64 `json:"-"`
 }
 
 func isSwapKey(key string) bool {
@@ -146,18 +158,82 @@ func (l *Ledger) Holdings() int {
 	return len(l.Positions)
 }
 
-// values 返回期末现货类持仓的市值之和、永续持仓的净名义价值与总名义价值（按绝对值相加）。
-func (l *Ledger) values() (spot, swapNet, swapGross float64) {
+// values 返回期末现货类持仓市值、永续净名义价值、永续总名义价值，以及多头/空头总敞口绝对值之和。
+func (l *Ledger) values() (spot, swapNet, swapGross, longGross, shortGross float64) {
 	for _, key := range l.sortedIDs() {
 		value := l.Positions[key].Value
 		if isSwapKey(key) {
 			swapNet += value
-			swapGross += math.Abs(value)
+			absVal := math.Abs(value)
+			swapGross += absVal
+			if value > 0 {
+				longGross += value
+			} else if value < 0 {
+				shortGross += absVal
+			}
 		} else {
 			spot += value
+			if value > 0 {
+				longGross += value
+			}
 		}
 	}
-	return spot, swapNet, swapGross
+	return spot, swapNet, swapGross, longGross, shortGross
+}
+
+// recordMarkPricePnL 将单标的估值价差盈亏按持仓方向累入多头腿或空头腿。
+func recordMarkPricePnL(outcome *Outcome, id string, quantity, oldPrice, newPrice float64) {
+	pnl := quantity * (newPrice - oldPrice)
+	if !isSwapKey(id) {
+		outcome.LongPricePnL += pnl
+		return
+	}
+	if quantity > 0 {
+		outcome.LongPricePnL += pnl
+	} else if quantity < 0 {
+		outcome.ShortPricePnL += pnl
+	}
+}
+
+// recordLegTrade 按多空拆分后的成交名义金额累加总成交额、手续费与滑点（trackCapacity 为真时同时记录到 TradedByKey）。
+func recordLegTrade(outcome *Outcome, id string, longNotional, shortNotional, feeRate, slipRate float64, trackCapacity bool) (fee, slip float64) {
+	longFee := longNotional * feeRate
+	shortFee := shortNotional * feeRate
+	longSlip := longNotional * slipRate
+	shortSlip := shortNotional * slipRate
+	notional := longNotional + shortNotional
+	fee = longFee + shortFee
+	slip = longSlip + shortSlip
+	outcome.Traded += notional
+	outcome.Fee += fee
+	outcome.Slippage += slip
+	outcome.LongFee += longFee
+	outcome.ShortFee += shortFee
+	outcome.LongSlippage += longSlip
+	outcome.ShortSlippage += shortSlip
+	if trackCapacity && notional > 0 {
+		if outcome.TradedByKey == nil {
+			outcome.TradedByKey = make(map[string]float64)
+		}
+		outcome.TradedByKey[id] += notional
+	}
+	return fee, slip
+}
+
+// splitSwapTradeNotional 把永续持仓从 oldVal 调仓 delta 到 oldVal+delta 的名义成交额拆分为多头腿与空头腿部分；
+// 跨零反手时平旧仓部分归原方向腿、开新仓部分归新方向腿，保证两者之和恒等于 |delta|。
+func splitSwapTradeNotional(oldVal, delta float64) (longNotional, shortNotional float64) {
+	newVal := oldVal + delta
+	switch {
+	case oldVal >= 0 && newVal >= 0:
+		return math.Abs(delta), 0
+	case oldVal <= 0 && newVal <= 0:
+		return 0, math.Abs(delta)
+	case oldVal > 0 && newVal < 0:
+		return oldVal, -newVal
+	default:
+		return newVal, -oldVal
+	}
 }
 
 // Step 推进一期：ClosePrices 为 nil 时等于依次调用 Mark 与 Rebalance（不能与它们混用）；
@@ -208,10 +284,12 @@ func applyPositionAdjFactor(position *Position, adj float64) {
 }
 
 func (l *Ledger) markWithAdj(prices, funding, adjFactors map[string]float64) Outcome {
+	outcome := Outcome{}
 	for _, id := range l.sortedIDs() {
 		position := l.Positions[id]
 		if price, ok := prices[id]; ok && price > 0 {
 			applyPositionAdjFactor(position, adjFactors[id])
+			recordMarkPricePnL(&outcome, id, position.Quantity, position.LastPrice, price)
 			if isSwapKey(id) {
 				l.Cash += position.Quantity * (price - position.LastPrice)
 			}
@@ -224,9 +302,8 @@ func (l *Ledger) markWithAdj(prices, funding, adjFactors map[string]float64) Out
 		}
 		position.Value = position.Quantity * position.LastPrice
 	}
-	outcome := Outcome{}
 	if funding != nil {
-		outcome.Funding = l.settleFunding(funding)
+		outcome.Funding = l.settleFunding(funding, &outcome)
 	}
 	outcome.EquityBefore = l.Equity()
 	// 有持仓（或现金已为负）时权益不超过 0 即爆仓；空账户的零权益不算。
@@ -241,10 +318,12 @@ func (l *Ledger) markWithAdj(prices, funding, adjFactors map[string]float64) Out
 //  2. 在开盘价上执行上期信号目标（step.Targets / Hold / OK，受 NoBuy / NoSell 涨跌停约束）；
 //  3. 按本期收盘价（step.ClosePrices）将调仓后持仓估值至期末、判定日内爆仓并更新次期资金费快照。
 func (l *Ledger) stepNextOpen(step Step) Outcome {
+	outcome := Outcome{}
 	for _, id := range l.sortedIDs() {
 		position := l.Positions[id]
 		if openPrice, ok := step.Prices[id]; ok && openPrice > 0 {
 			applyPositionAdjFactor(position, step.AdjFactors[id])
+			recordMarkPricePnL(&outcome, id, position.Quantity, position.LastPrice, openPrice)
 			if isSwapKey(id) {
 				l.Cash += position.Quantity * (openPrice - position.LastPrice)
 			}
@@ -260,9 +339,8 @@ func (l *Ledger) stepNextOpen(step Step) Outcome {
 		}
 		position.Value = position.Quantity * position.LastPrice
 	}
-	outcome := Outcome{}
 	if step.Funding != nil {
-		outcome.Funding = l.payFunding(step.Funding)
+		outcome.Funding = l.payFunding(step.Funding, &outcome)
 	}
 	outcome.EquityBefore = l.Equity()
 	if !l.Bankrupt && outcome.EquityBefore <= 0 && (len(l.Positions) > 0 || l.Cash < 0) {
@@ -277,6 +355,7 @@ func (l *Ledger) stepNextOpen(step Step) Outcome {
 		position := l.Positions[id]
 		if closePrice, ok := step.ClosePrices[id]; ok && closePrice > 0 {
 			applyPositionAdjFactor(position, step.AdjFactors[id])
+			recordMarkPricePnL(&outcome, id, position.Quantity, position.LastPrice, closePrice)
 			if isSwapKey(id) {
 				l.Cash += position.Quantity * (closePrice - position.LastPrice)
 			}
@@ -300,7 +379,7 @@ func (l *Ledger) stepNextOpen(step Step) Outcome {
 		l.snapshotFundingBasis()
 	}
 	outcome.EquityAfter = l.Equity()
-	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue = l.values()
+	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = l.values()
 	return outcome
 }
 
@@ -314,16 +393,16 @@ func (l *Ledger) flattenBankrupt(prices map[string]float64, outcome *Outcome) []
 			continue
 		}
 		notional := math.Abs(position.Value)
-		fee := notional * l.feeRate(id)
-		slip := notional * l.SlippageRate
+		longNotional, shortNotional := notional, 0.0
+		if isSwapKey(id) && position.Quantity < 0 {
+			longNotional, shortNotional = 0, notional
+		}
+		fee, slip := recordLegTrade(outcome, id, longNotional, shortNotional, l.feeRate(id), l.SlippageRate, false)
 		if isSwapKey(id) {
 			l.Cash -= fee + slip
 		} else {
 			l.Cash += position.Value - slip - fee
 		}
-		outcome.Traded += notional
-		outcome.Fee += fee
-		outcome.Slippage += slip
 		delete(l.Positions, id)
 		flattened = append(flattened, id)
 	}
@@ -334,14 +413,21 @@ func (l *Ledger) flattenBankrupt(prices map[string]float64, outcome *Outcome) []
 }
 
 // payFunding 只按上一根快照结算本根资金费（不覆写 FundingBasis），返回支出（收入为负）。
-func (l *Ledger) payFunding(funding map[string]float64) float64 {
+func (l *Ledger) payFunding(funding map[string]float64, outcome *Outcome) float64 {
 	paid := 0.0
 	for _, key := range l.FundingKeys() {
 		rate, ok := funding[key]
 		if !ok || math.IsNaN(rate) || math.IsInf(rate, 0) {
 			continue
 		}
-		paid += l.FundingBasis[key] * rate
+		basis := l.FundingBasis[key]
+		item := basis * rate
+		paid += item
+		if basis > 0 {
+			outcome.LongFunding += item
+		} else if basis < 0 {
+			outcome.ShortFunding += item
+		}
 	}
 	l.Cash -= paid
 	l.FundingBasis = nil
@@ -363,8 +449,8 @@ func (l *Ledger) snapshotFundingBasis() {
 
 // settleFunding 按上一根的快照结算本根的资金费，并记下新快照（本根估值后、调仓前的永续名义价值），返回支出（收入为负）。
 // 快照里的仓位在上一根收盘时平掉了也照付；上一根收盘新开的仓位不在快照里，不付。费率缺失或无效时按 0。
-func (l *Ledger) settleFunding(funding map[string]float64) float64 {
-	paid := l.payFunding(funding)
+func (l *Ledger) settleFunding(funding map[string]float64, outcome *Outcome) float64 {
+	paid := l.payFunding(funding, outcome)
 	l.snapshotFundingBasis()
 	return paid
 }
@@ -383,23 +469,24 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	dust := dustRatio * math.Max(outcome.EquityBefore, 1)
 	if !step.OK {
 		outcome.EquityAfter = outcome.EquityBefore
-		outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue = l.values()
+		outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = l.values()
 		return outcome
 	}
 	for _, id := range l.sortedIDs() {
 		position := l.Positions[id]
 		if position.Frozen && l.LiquidateAfter > 0 && position.MissingBars >= l.LiquidateAfter {
 			// 现货按最后价卖出换回现金；永续的盈亏已按最后价结算，清算只扣手续费。
-			fee := math.Abs(position.Value) * l.feeRate(id)
-			slip := math.Abs(position.Value) * l.SlippageRate
+			notional := math.Abs(position.Value)
+			longNotional, shortNotional := notional, 0.0
+			if isSwapKey(id) && position.Quantity < 0 {
+				longNotional, shortNotional = 0, notional
+			}
+			fee, slip := recordLegTrade(&outcome, id, longNotional, shortNotional, l.feeRate(id), l.SlippageRate, false)
 			if isSwapKey(id) {
 				l.Cash -= fee + slip
 			} else {
 				l.Cash += position.Value - slip - fee
 			}
-			outcome.Traded += math.Abs(position.Value)
-			outcome.Fee += fee
-			outcome.Slippage += slip
 			outcome.Liquidated = append(outcome.Liquidated, id)
 			delete(l.Positions, id)
 		}
@@ -547,23 +634,19 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 			continue
 		}
 		sell := current - desired[id]
-		fee := sell * l.SpotFeeRate
-		slip := sell * l.SlippageRate
+		fee, slip := recordLegTrade(&outcome, id, sell, 0, l.SpotFeeRate, l.SlippageRate, !l.Bankrupt)
 		l.Cash += sell - slip - fee
-		outcome.Traded += sell
-		outcome.Fee += fee
-		outcome.Slippage += slip
 		l.adjust(id, -sell, tradable[id], step.AdjFactors[id], dust)
 	}
 	for _, id := range ids {
 		if !isSwapKey(id) {
 			continue
 		}
-		if delta := desired[id] - value(id); math.Abs(delta) > dust {
-			fee, slip := l.tradeSwap(id, delta, tradable[id], step.AdjFactors[id], dust)
-			outcome.Fee += fee
-			outcome.Slippage += slip
-			outcome.Traded += math.Abs(delta)
+		oldVal := value(id)
+		if delta := desired[id] - oldVal; math.Abs(delta) > dust {
+			longNotional, shortNotional := splitSwapTradeNotional(oldVal, delta)
+			fee, slip := recordLegTrade(&outcome, id, longNotional, shortNotional, l.SwapFeeRate, l.SlippageRate, !l.Bankrupt)
+			l.tradeSwap(id, delta, tradable[id], step.AdjFactors[id], dust, fee, slip)
 		}
 	}
 	buys := make(map[string]float64)
@@ -600,12 +683,8 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 			if buy <= dust {
 				continue
 			}
-			fee := buy * l.SpotFeeRate
-			slip := buy * l.SlippageRate
+			fee, slip := recordLegTrade(&outcome, id, buy, 0, l.SpotFeeRate, l.SlippageRate, !l.Bankrupt)
 			l.Cash -= buy + slip + fee
-			outcome.Traded += buy
-			outcome.Fee += fee
-			outcome.Slippage += slip
 			l.adjust(id, buy, tradable[id], step.AdjFactors[id], dust)
 		}
 		if l.Cash < 0 && l.Cash > -1e-9*math.Max(equity, 1) {
@@ -618,7 +697,7 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	sortKeys(outcome.Unfilled)
 	outcome.UnfilledReasons = unfilledReasons
 	outcome.EquityAfter = l.Equity()
-	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue = l.values()
+	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = l.values()
 	if outcome.EquityBefore > 0 {
 		// 单边换手：成交额（买卖之和）/ 2 / 成交前权益，与实时结果的 Σ|w_new − w_old| / 2 口径一致。
 		outcome.Turnover = outcome.Traded / 2 / outcome.EquityBefore
@@ -644,16 +723,13 @@ func (l *Ledger) adjust(id string, amount, price, adjFactor, dust float64) {
 	}
 }
 
-// tradeSwap 按名义金额变化 delta（正为加多或减空，负为加空或减多）调整永续持仓，返回手续费与滑点成本：数量按已结算的当期价算，
-// 只改数量、扣手续费与滑点。
-func (l *Ledger) tradeSwap(id string, delta, price, adjFactor, dust float64) (float64, float64) {
+// tradeSwap 按名义金额变化 delta（正为加多或减空，负为加空或减多）调整永续持仓并扣除已核算的手续费与滑点：数量按已结算的当期价算。
+func (l *Ledger) tradeSwap(id string, delta, price, adjFactor, dust, fee, slip float64) {
 	position, ok := l.Positions[id]
 	if !ok {
 		position = &Position{LastPrice: price}
 		l.Positions[id] = position
 	}
-	fee := math.Abs(delta) * l.SwapFeeRate
-	slip := math.Abs(delta) * l.SlippageRate
 	l.Cash -= fee + slip
 	position.LastPrice = price
 	if adjFactor > 0 && !math.IsNaN(adjFactor) && !math.IsInf(adjFactor, 0) {
@@ -664,7 +740,6 @@ func (l *Ledger) tradeSwap(id string, delta, price, adjFactor, dust float64) (fl
 	if math.Abs(position.Value) <= dust {
 		delete(l.Positions, id)
 	}
-	return fee, slip
 }
 
 func (l *Ledger) sortedIDs() []string {

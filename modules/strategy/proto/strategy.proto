@@ -6,7 +6,7 @@ import "moox_common.proto";
 
 option go_package = "github.com/mooyang-code/moox/modules/strategy/proto/strategygen;strategypb";
 
-// 时刻字段（*_at、bar_end_time、bar_start_time、valid_until、回放的起止与进度、first_bar_end、last_bar_end）都是 int64 Unix 毫秒，0 表示没有。
+// 时刻字段（*_at、bar_end_time、bar_start_time、valid_until、split_time、回放的起止与进度、first_bar_end、last_bar_end）都是 int64 Unix 毫秒，0 表示没有。
 
 // Strategy 是一份策略定义：DSL 文本及其内容哈希。
 message Strategy {
@@ -293,6 +293,36 @@ message CancelReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; }
 message PinReplayReq { string replay_id = 1; bool pinned = 2; }
 message PinReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; }
 
+// ReplaySplitSegment 是 IS/OOS 样本内外切分中单段（样本内或样本外）的绩效摘要。
+message ReplaySplitSegment {
+  int32 bars = 1;
+  int32 ok_bars = 2;
+  int64 first_bar_end = 3;                 // 该段首根 K 线结束时刻（Unix 毫秒）
+  int64 last_bar_end = 4;                  // 该段末根 K 线结束时刻（Unix 毫秒）
+  double total_return = 5;
+  optional double annualized_return = 6;
+  double max_drawdown = 7;
+  optional double sharpe_ratio = 8;
+  optional double daily_sharpe_ratio = 9;
+  double average_turnover = 10;
+}
+
+// EvaluateReplaySplitReq 按指定切分时刻重算已有回放曲线的样本内（IS）与样本外（OOS）绩效对比。
+message EvaluateReplaySplitReq {
+  string replay_id = 1;
+  int64 split_time = 2;                    // 切分时刻（Unix 毫秒）：bar_end_time <= split_time 归 IS，bar_end_time > split_time 归 OOS
+}
+
+message EvaluateReplaySplitRsp {
+  common.RetInfo ret_info = 1;
+  int64 split_time = 2;
+  ReplaySplitSegment in_sample = 3;
+  ReplaySplitSegment out_of_sample = 4;
+  optional double sharpe_consistency = 5;       // oos_sharpe / is_sharpe（is_sharpe > 0 且两者均有值时给出）
+  optional double daily_sharpe_consistency = 6; // oos_daily_sharpe / is_daily_sharpe（is_daily_sharpe > 0 且两者均有值时给出）
+  string note = 7;                              // 口径提示（如任一段样本不足一周、is_sharpe 非正省略一致性比值等）
+}
+
 // DisplayHidden 是实例外显设置里隐藏的内容（默认全部展示）：按因子分类、成员键与列名勾选隐藏。
 // 只影响控制台展示与默认导出，不影响 View 的列和策略能读到的数据。
 message DisplayHidden {
@@ -329,6 +359,7 @@ service StrategyMgr {
   rpc ListReplayInstrumentEvents(ListReplayInstrumentEventsReq) returns (ListReplayInstrumentEventsRsp);
   rpc CancelReplay(CancelReplayReq) returns (CancelReplayRsp);
   rpc PinReplay(PinReplayReq) returns (PinReplayRsp);
+  rpc EvaluateReplaySplit(EvaluateReplaySplitReq) returns (EvaluateReplaySplitRsp);
   rpc GetStrategyDisplaySettings(GetStrategyDisplaySettingsReq) returns (GetStrategyDisplaySettingsRsp);
   rpc SetStrategyDisplaySettings(SetStrategyDisplaySettingsReq) returns (SetStrategyDisplaySettingsRsp);
   // GetLifecycle 读策略模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。

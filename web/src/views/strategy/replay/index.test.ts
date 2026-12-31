@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   startReplay: vi.fn(),
   cancelReplay: vi.fn(),
   pinReplay: vi.fn(),
+  evaluateReplaySplit: vi.fn(),
   getFactorTask: vi.fn(),
   listFactorTasks: vi.fn(),
   queryTimeSeriesRows: vi.fn(),
@@ -35,7 +36,8 @@ vi.mock("@/api/strategy", () => ({
   listReplayInstrumentEvents: api.listReplayInstrumentEvents,
   startReplay: api.startReplay,
   cancelReplay: api.cancelReplay,
-  pinReplay: api.pinReplay
+  pinReplay: api.pinReplay,
+  evaluateReplaySplit: api.evaluateReplaySplit
 }));
 vi.mock("@/api/factor", async () => {
   const { allFactorTasksFrom } = await import("../../../../tests/factor-task-pages");
@@ -185,6 +187,18 @@ const stubs = {
   },
   "a-spin": { props: ["tip"], template: '<div class="spin">{{ tip }}</div>' },
   "a-alert": { template: '<div class="alert"><slot /><slot name="action" /></div>' },
+  "a-switch": {
+    props: ["modelValue"],
+    emits: ["change"],
+    template:
+      '<button type="button" role="switch" :aria-checked="String(Boolean(modelValue))" class="switch-stub" @click="$emit(\'change\', !modelValue)" />'
+  },
+  "a-date-picker": {
+    props: ["modelValue", "allowClear"],
+    emits: ["update:modelValue"],
+    template:
+      '<input class="date-picker-stub" :value="modelValue || \'\'" :data-allow-clear="String(allowClear)" @input="$emit(\'update:modelValue\', ($event.target).value)" />'
+  },
   // 抽屉内容始终渲染（含页脚），便于直接操作表单；是否打开由 visible 属性体现。
   "a-drawer": {
     props: ["visible"],
@@ -2320,6 +2334,220 @@ describe("strategy replay page URL state and create drawer", () => {
     expect(text).not.toContain("成交按收盘价");
     expect(text).toContain("本期信号（次根开盘执行）");
     expect(text).toContain("本期成交、持仓、换手与未达成对应上一期信号");
+
+    wrapper.unmount();
+  });
+
+  it("展示分年/分季稳定性、多空归因与 Beta/容量，并支持空间时区 IS/OOS 切分、全链路 OOS 遮盖与切回放重置", async () => {
+    const richReplay = replay(
+      "r_pr1a",
+      "succeeded",
+      JSON.stringify({
+        bars: 6,
+        ok_bars: 6,
+        skipped_bars: 0,
+        initial_equity: 100,
+        final_equity: 120,
+        total_return: 0.2,
+        max_drawdown: 0.05,
+        daily_sharpe_ratio: 1.8,
+        average_turnover: 0.1,
+        average_holdings: 2,
+        total_traded: 200,
+        total_fee: 0.2,
+        bankrupt_at: String(Date.UTC(2026, 0, 7)), // 位于 OOS 区间，遮盖 OOS 时不得泄漏
+        yearly: [
+          { period: "2024", bars: 3, ok_bars: 3, total_return: -0.05, max_drawdown: 0.05, daily_sharpe_ratio: -0.4 },
+          { period: "2025", bars: 3, ok_bars: 3, total_return: 0.26315789, max_drawdown: 0.02, daily_sharpe_ratio: 2.1 }
+        ],
+        quarterly: [{ period: "2024-Q4", bars: 3, ok_bars: 3, total_return: -0.05, max_drawdown: 0.05 }],
+        worst_year: { period: "2024", bars: 3, ok_bars: 3, total_return: -0.05, max_drawdown: 0.05, daily_sharpe_ratio: -0.4 },
+        recent_two_years: {
+          period: "2024-06-01~2026-06-01",
+          bars: 6,
+          ok_bars: 6,
+          total_return: 0.2,
+          max_drawdown: 0.05,
+          daily_sharpe_ratio: 0.5
+        },
+        leg_attribution: {
+          long: { price_pnl: 15, fee: 0.1, slippage: 0, funding: 0, net_pnl: 14.9, average_exposure: 0.6 },
+          short: { price_pnl: 5.2, fee: 0.1, slippage: 0, funding: 0, net_pnl: 5.1, average_exposure: 0.4 }
+        },
+        ex_post_beta: 0.15,
+        ex_post_beta_benchmark: "BTC-USDT",
+        ex_post_beta_samples: 60,
+        capacity_p10: 500000,
+        capacity_samples: 40,
+        limitations: []
+      }),
+      { tasks: { swap: { factor_task_id: "ftask_swap", dataset_id: "dataset_factor_swap" } } }
+    );
+    const otherReplay = replay("r_other", "succeeded", JSON.stringify({ bars: 2, ok_bars: 2, total_return: 0.01 }));
+    const sampleBars = Array.from({ length: 6 }, (_, idx) => ({
+      bar_end_time: String(Date.UTC(2026, 0, idx + 2)),
+      status: "ok",
+      targets: [],
+      positions_json: "{}",
+      summary_json: "{}",
+      params_json: "{}",
+      bar_return: 0.03,
+      equity: 100 + idx * 4,
+      turnover: 0.1,
+      fee: 0.02,
+      spot_value: 0,
+      swap_value: 20,
+      swap_gross_value: 100,
+      holdings: 2,
+      frozen: 0,
+      skip_reason: "",
+      unfilled: 0,
+      liquidated: 0
+    }));
+    api.listReplays.mockResolvedValue({ items: [richReplay, otherReplay], page: { total: 2 } });
+    api.getReplay.mockImplementation(async (id: string) => (id === "r_other" ? otherReplay : richReplay));
+    api.listReplayBars.mockResolvedValue({ items: sampleBars, page: { total: sampleBars.length } });
+    api.evaluateReplaySplit.mockResolvedValue({
+      split_time: String(Date.UTC(2026, 0, 5)),
+      in_sample: {
+        bars: 4,
+        ok_bars: 4,
+        first_bar_end: String(Date.UTC(2026, 0, 2)),
+        last_bar_end: String(Date.UTC(2026, 0, 5)),
+        total_return: 0.12,
+        annualized_return: 0.6,
+        max_drawdown: 0.02,
+        sharpe_ratio: 2.0,
+        daily_sharpe_ratio: 1.9,
+        average_turnover: 0.1
+      },
+      out_of_sample: {
+        bars: 2,
+        ok_bars: 2,
+        first_bar_end: String(Date.UTC(2026, 0, 6)),
+        last_bar_end: String(Date.UTC(2026, 0, 7)),
+        total_return: 0.0714,
+        annualized_return: null,
+        max_drawdown: 0.01,
+        sharpe_ratio: 1.4,
+        daily_sharpe_ratio: 1.3,
+        average_turnover: 0.1
+      },
+      sharpe_consistency: 0.7,
+      daily_sharpe_consistency: 0.6842,
+      note: "样本内区间不足一周，省略年化与夏普；样本外发生爆仓，省略样本外年化与夏普"
+    });
+
+    // 显式设定空间时区为 America/New_York（与 UTC 和东八区均不同），验证 ZonedDatePicker 按空间时区换算。
+    api.space!.selectedSpace = { timezone: "America/New_York" };
+    const all: Record<string, unknown> = { ...stubs };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    const text = wrapper.text();
+    expect(text).toContain("分年 / 分季稳定性");
+    expect(text).toContain("最差自然年");
+    expect(text).toContain("衰减提醒");
+    expect(text).toContain("多空归因、事后 Beta 与资金容量");
+    expect(text).toContain("0.1500");
+    expect(text).toContain("BTC-USDT（60 日）");
+    expect(text).toContain("50.00 万 USDT");
+    expect(text).toContain("IS / OOS 样本内外切分");
+    expect(text).toContain("模拟爆仓");
+
+    // 点击 70 / 30 预设触发切分接口。
+    const presetBtn = wrapper.findAll("button").find(btn => btn.text().trim() === "70 / 30")!;
+    expect(presetBtn).toBeDefined();
+    await presetBtn.trigger("click");
+    await flushPromises();
+
+    expect(api.evaluateReplaySplit).toHaveBeenCalledWith("r_pr1a", Date.UTC(2026, 0, 5));
+    expect(wrapper.text()).toContain("0.70");
+    expect(wrapper.text()).toContain("样本外发生爆仓");
+
+    // 真实点击“遮盖 OOS”开关：隐藏全样本汇总卡片、稳定性卡片、归因卡片、OOS 爆仓告警与 OOS note，截断图表与周期表。
+    const maskSwitch = wrapper.find("button.switch-stub");
+    expect(maskSwitch.exists()).toBe(true);
+    await maskSwitch.trigger("click");
+    await nextTick();
+
+    const maskedText = wrapper.text();
+    expect(maskedText).toContain("OOS 遮盖中（研究自律模式）");
+    expect(maskedText).not.toContain("分年 / 分季稳定性");
+    expect(maskedText).not.toContain("多空归因、事后 Beta 与资金容量");
+    expect(maskedText).not.toContain("模拟爆仓");
+    expect(maskedText).not.toContain("样本外发生爆仓");
+    expect(maskedText).toContain("样本内区间不足一周");
+    expect(wrapper.find(".metrics").exists()).toBe(false);
+    expect((wrapper.vm as any).chartBars).toHaveLength(4);
+    expect((wrapper.vm as any).visibleTableRows).toHaveLength(4);
+
+    // ZonedDatePicker 禁止清空：发出空字符串不会把 splitTimeMs 清成 null 或解除遮盖。
+    const picker = wrapper.find("input.date-picker-stub");
+    expect(picker.attributes("data-allow-clear")).toBe("false");
+    await picker.setValue("");
+    await nextTick();
+    expect((wrapper.vm as any).splitTimeMs).toBe(Date.UTC(2026, 0, 5));
+    expect(wrapper.text()).toContain("OOS 遮盖中（研究自律模式）");
+
+    // 在 America/New_York 时区输入 2026-01-03 19:00（= 2026-01-04 00:00 UTC）：
+    // 1. 精确换算为 UTC 毫秒（不随浏览器本地时区漂移）；
+    // 2. 立即作废旧的切分结果（不再展示基于旧切分点的过期 IS 列）。
+    await picker.setValue("2026-01-03 19:00");
+    await nextTick();
+    expect((wrapper.vm as any).splitTimeMs).toBe(Date.UTC(2026, 0, 4, 0, 0));
+    expect((wrapper.vm as any).chartBars).toHaveLength(3);
+    expect(wrapper.text()).toContain("点击“重算切分”或上方比例按钮计算样本内外对比");
+    expect(wrapper.text()).not.toContain("样本内区间不足一周");
+
+    // 切换到另一条回放时，自动重置 OOS 遮盖与切分点。
+    await (wrapper.vm as any).pick("r_other");
+    await flushPromises();
+    expect((wrapper.vm as any).oosMasked).toBe(false);
+
+    wrapper.unmount();
+  });
+
+  it("运行中回放曲线随轮询增长时自动刷新默认 70% 切分点并作废过期切分结果", async () => {
+    const runningReplay = replay("r_grow", "running", "{}");
+    const makeBars = (n: number) =>
+      Array.from({ length: n }, (_, idx) => ({
+        bar_end_time: String(Date.UTC(2026, 0, idx + 2)),
+        status: "ok",
+        targets: [],
+        positions_json: "{}",
+        summary_json: "{}",
+        params_json: "{}",
+        bar_return: 0.01,
+        equity: 1 + idx * 0.01,
+        turnover: 0.1,
+        fee: 0,
+        spot_value: 1,
+        swap_value: 0,
+        swap_gross_value: 0,
+        holdings: 1,
+        frozen: 0,
+        skip_reason: "",
+        unfilled: 0,
+        liquidated: 0
+      }));
+    api.listReplays.mockResolvedValue({ items: [runningReplay], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(runningReplay);
+    api.listReplayBars.mockResolvedValue({ items: makeBars(4), page: { total: 4 } });
+
+    const all: Record<string, unknown> = { ...stubs };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    // 初始 4 根时默认 70% 切在 idx = floor(3 * 0.7) = 2（2026-01-04）。
+    expect((wrapper.vm as any).splitTimeMs).toBe(Date.UTC(2026, 0, 4));
+
+    // 模拟轮询追加到 10 根：尚未手动选过时自动前推到 idx = floor(9 * 0.7) = 6（2026-01-08）。
+    (wrapper.vm as any).series = makeBars(10);
+    await nextTick();
+    expect((wrapper.vm as any).splitTimeMs).toBe(Date.UTC(2026, 0, 8));
 
     wrapper.unmount();
   });

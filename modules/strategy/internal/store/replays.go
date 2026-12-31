@@ -237,6 +237,8 @@ const (
 	sqlListReplayBars = `SELECT c_replay_id, c_bar_end_time, c_status, c_targets_json, c_positions_json, c_summary_json, c_params_json, c_return, c_equity, c_turnover, c_fee, c_spot_value, c_swap_value, c_swap_gross_value, c_holdings, c_frozen, c_skip_reason, c_unfilled, c_liquidated FROM t_strategy_replay_bars WHERE c_replay_id = ? ORDER BY c_bar_end_time LIMIT ? OFFSET ?`
 	// sqlListReplayBarsBrief 与 sqlListReplayBars 相同，只是目标、持仓与摘要 JSON 返回空值。
 	sqlListReplayBarsBrief = `SELECT c_replay_id, c_bar_end_time, c_status, '[]' AS c_targets_json, '{}' AS c_positions_json, '{}' AS c_summary_json, '{}' AS c_params_json, c_return, c_equity, c_turnover, c_fee, c_spot_value, c_swap_value, c_swap_gross_value, c_holdings, c_frozen, c_skip_reason, c_unfilled, c_liquidated FROM t_strategy_replay_bars WHERE c_replay_id = ? ORDER BY c_bar_end_time LIMIT ? OFFSET ?`
+	// sqlListReplayBarsForSplit 仅读取 IS/OOS 切分所需的轻量标量列，避免扫描大 JSON 列。
+	sqlListReplayBarsForSplit = `SELECT c_bar_end_time, c_status, c_return, c_equity, c_turnover FROM t_strategy_replay_bars WHERE c_replay_id = ? ORDER BY c_bar_end_time ASC`
 	// sqlListReplayInstrumentEvents 按主键前缀范围查询回放中单个标的在指定市场的仓位状态变化与清算事件。
 	sqlListReplayInstrumentEvents = `SELECT c_replay_id, c_market, c_instrument_id, c_bar_end_time, c_action, c_prev_qty, c_qty, c_price, c_value FROM t_strategy_replay_events WHERE c_replay_id = ? AND c_market = ? AND c_instrument_id = ? ORDER BY c_bar_end_time ASC`
 )
@@ -639,6 +641,33 @@ func (s *Store) ListReplayBars(ctx context.Context, replayID string, offset, lim
 		})
 	}
 	return bars, total, nil
+}
+
+// ListAllReplayBarsForSplit 按时间升序读取回放全量周期的轻量曲线字段（仅 bar_end_time/status/return/equity/turnover），
+// 供 IS/OOS 切分重算使用。
+func (s *Store) ListAllReplayBarsForSplit(ctx context.Context, replayID string) ([]ReplayBar, error) {
+	var rows []struct {
+		BarEndTime int64   `gorm:"column:c_bar_end_time"`
+		Status     string  `gorm:"column:c_status"`
+		Return     float64 `gorm:"column:c_return"`
+		Equity     float64 `gorm:"column:c_equity"`
+		Turnover   float64 `gorm:"column:c_turnover"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlListReplayBarsForSplit, replayID).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	bars := make([]ReplayBar, 0, len(rows))
+	for _, row := range rows {
+		bars = append(bars, ReplayBar{
+			ReplayID:   replayID,
+			BarEndTime: fromMillis(row.BarEndTime),
+			Status:     row.Status,
+			Return:     row.Return,
+			Equity:     row.Equity,
+			Turnover:   row.Turnover,
+		})
+	}
+	return bars, nil
 }
 
 // 单标的回放信号动作类型（只记仓位状态变化与缺价清算，不记持仓期间的加减仓）。

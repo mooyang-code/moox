@@ -96,6 +96,11 @@ func init() {
 			Flags: []rpcFlag{reqFlag("replay-id", "replay_id", "回放 ID")}},
 		rpcSpec{Path: []string{"strategy", "replay", "unpin"}, Short: "取消固定回放基准", Service: strategyMgr, Method: "PinReplay", Fixed: map[string]any{"pinned": false},
 			Flags: []rpcFlag{reqFlag("replay-id", "replay_id", "回放 ID")}},
+		rpcSpec{Path: []string{"strategy", "replay", "split"}, Short: "按切分时刻重算已有回放曲线的样本内（IS）与样本外（OOS）绩效对比", Service: strategyMgr, Method: "EvaluateReplaySplit",
+			Flags: []rpcFlag{
+				reqFlag("replay-id", "replay_id", "回放 ID"),
+				instantFlag("split-time", "split_time", "切分时刻（RFC3339）：bar_end_time <= split_time 归样本内，之后归样本外", true),
+			}},
 
 		rpcSpec{Path: []string{"strategy", "display", "get"}, Short: "查看实例的展示设置", Service: strategyMgr, Method: "GetStrategyDisplaySettings",
 			Flags: []rpcFlag{reqFlag("instance-id", "instance_id", "实例 ID")}},

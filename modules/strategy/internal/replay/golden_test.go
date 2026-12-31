@@ -99,13 +99,16 @@ func goldenNormalize(value any) any {
 				"max_drawdown_peak_at", "max_drawdown_trough_at", "max_drawdown_recovered_at",
 				"max_drawdown_bars", "max_drawdown_recovery_bars",
 				"positive_bars", "negative_bars", "flat_bars", "bar_win_rate", "bar_payoff_ratio",
+				"yearly", "quarterly", "worst_year", "recent_two_years",
+				"leg_attribution", "ex_post_beta", "ex_post_beta_benchmark", "ex_post_beta_samples",
+				"capacity_p10", "capacity_samples",
 				"calendar_version", "program_version":
 				continue
 			case "limitations":
 				if list, ok := item.([]any); ok {
 					filtered := make([]any, 0, len(list))
 					for _, note := range list {
-						if text, ok := note.(string); ok && (text == riskMetricsLimitation || text == qualityMetricsLimitation || text == exactRebalanceLimitation) {
+						if text, ok := note.(string); ok && (text == riskMetricsLimitation || text == qualityMetricsLimitation || strings.HasPrefix(text, attributionLimitationPrefix) || text == exactRebalanceLimitation) {
 							continue
 						}
 						filtered = append(filtered, goldenNormalize(note))

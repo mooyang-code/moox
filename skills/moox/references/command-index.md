@@ -350,6 +350,7 @@
 | `strategy replay list` | 列出策略历史回放 |
 | `strategy replay pin` | 固定回放基准（不受保留期与条数上限清理） |
 | `strategy replay show` | 查看一次回放 |
+| `strategy replay split` | 按切分时刻重算已有回放曲线的样本内（IS）与样本外（OOS）绩效对比 |
 | `strategy replay start` | 开始一次策略历史回放（支持现货、永续与混合市场） |
 | `strategy replay unpin` | 取消固定回放基准 |
 | `strategy result list` | 列出实例每期的结果 |

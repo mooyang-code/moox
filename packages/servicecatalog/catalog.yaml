@@ -710,6 +710,8 @@ components:
             read_only: true
           - name: CancelReplay
           - name: PinReplay
+          - name: EvaluateReplaySplit
+            read_only: true
           - name: GetStrategyDisplaySettings
             read_only: true
           - name: SetStrategyDisplaySettings

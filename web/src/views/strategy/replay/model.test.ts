@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   buildReplaySeriesCsv,
+  capacityUnitLabel,
+  defaultSplitTimeMs,
   drawdownSeries,
   drawdownSubtext,
   drawdownTooltip,
   equityExposureSeries,
   equitySeries,
   equitySummary,
+  formatCapacity,
   replayRangeLabel,
   mergeBars,
   parseBarDetail,
@@ -794,5 +797,92 @@ describe("策略池回放", () => {
     });
     expect(form.fill_mode).toBe("next_open");
     expect(form.compact_bars).toBe(true);
+  });
+
+  it("parses PR 1a stability breakdowns, leg attribution, ex-post beta, capacity and default split", () => {
+    const parsed = parseMetrics(
+      JSON.stringify({
+        bars: 750,
+        ok_bars: 748,
+        initial_equity: 100,
+        final_equity: 135,
+        total_return: 0.35,
+        total_traded: 500,
+        yearly: [
+          {
+            period: "2024",
+            bars: 365,
+            ok_bars: 365,
+            total_return: -0.04,
+            max_drawdown: 0.12,
+            daily_sharpe_ratio: -0.3,
+            average_turnover: 0.1,
+            total_traded: 250,
+            gross_margin_bps: 12.5,
+            net_margin_bps: 5.5
+          },
+          {
+            period: "2025",
+            bars: 385,
+            ok_bars: 383,
+            total_return: 0.40625,
+            max_drawdown: 0.06,
+            daily_sharpe_ratio: 1.9,
+            average_turnover: 0.11,
+            total_traded: 250
+          }
+        ],
+        quarterly: [{ period: "2024-Q1", bars: 90, ok_bars: 90, total_return: 0.02, max_drawdown: 0.03 }],
+        worst_year: { period: "2024", bars: 365, ok_bars: 365, total_return: -0.04, max_drawdown: 0.12 },
+        recent_two_years: { period: "2024-06-30~2026-06-30", bars: 730, ok_bars: 728, total_return: 0.31, max_drawdown: 0.08 },
+        leg_attribution: {
+          long: { price_pnl: 25, fee: 1, slippage: 0.5, funding: -0.5, net_pnl: 23, average_exposure: 0.6 },
+          short: { price_pnl: 12, fee: 0.8, slippage: 0.2, funding: 1, net_pnl: 12, average_exposure: 0.4 }
+        },
+        ex_post_beta: 0.1234,
+        ex_post_beta_benchmark: "BTC-USDT",
+        ex_post_beta_samples: 180,
+        capacity_p10: 250000,
+        capacity_samples: 120
+      })
+    )!;
+    expect(parsed.yearly).toHaveLength(2);
+    expect(parsed.worst_year?.period).toBe("2024");
+    expect(parsed.recent_two_years?.period).toBe("2024-06-30~2026-06-30");
+    expect(parsed.leg_attribution?.long.net_pnl).toBe(23);
+    expect(parsed.leg_attribution?.short.funding).toBe(1);
+    expect(parsed.ex_post_beta).toBe(0.1234);
+    expect(parsed.ex_post_beta_benchmark).toBe("BTC-USDT");
+    expect(parsed.ex_post_beta_samples).toBe(180);
+    expect(parsed.capacity_p10).toBe(250000);
+    expect(parsed.capacity_samples).toBe(120);
+
+    // 旧版无 PR 1a 字段时安全回退为空数组/null。
+    const legacy = parseMetrics(JSON.stringify({ bars: 10, ok_bars: 10 }))!;
+    expect(legacy.yearly).toEqual([]);
+    expect(legacy.quarterly).toEqual([]);
+    expect(legacy.worst_year).toBeNull();
+    expect(legacy.recent_two_years).toBeNull();
+    expect(legacy.leg_attribution).toBeNull();
+    expect(legacy.ex_post_beta).toBeNull();
+    expect(legacy.capacity_p10).toBeNull();
+
+    expect(capacityUnitLabel("cn_stock")).toBe("元");
+    expect(capacityUnitLabel("hk_stock")).toBe("港元");
+    expect(capacityUnitLabel("us_stock")).toBe("美元");
+    expect(capacityUnitLabel("crypto_24x7")).toBe("USDT");
+    expect(formatCapacity(250000, "cn_stock")).toBe("25.00 万元");
+    expect(formatCapacity(150_000_000, "crypto_24x7")).toBe("1.50 亿 USDT");
+    expect(formatCapacity(500, "crypto_24x7")).toBe("500.00 USDT");
+    expect(formatCapacity(0, "crypto_24x7")).toBe("0.00 USDT");
+    expect(formatCapacity(null, "cn_stock")).toBe("-");
+
+    const bars = Array.from({ length: 10 }, (_, idx) => ({
+      bar_end_time: String(Date.UTC(2026, 0, idx + 2)),
+      status: "ok"
+    })) as any[];
+    expect(defaultSplitTimeMs([], 0.7)).toBeNull();
+    expect(defaultSplitTimeMs(bars.slice(0, 1), 0.7)).toBeNull();
+    expect(defaultSplitTimeMs(bars, 0.7)).toBe(Date.UTC(2026, 0, 8));
   });
 });
