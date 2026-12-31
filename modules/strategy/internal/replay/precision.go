@@ -86,6 +86,37 @@ func (m Metrics) rounded() Metrics {
 	m.Fitness = round4Ptr(m.Fitness)
 	m.BarWinRate = round4Ptr(m.BarWinRate)
 	m.BarPayoffRatio = round4Ptr(m.BarPayoffRatio)
+	m.ExPostBeta = round4Ptr(m.ExPostBeta)
+	m.CapacityP10 = round4Ptr(m.CapacityP10)
+	if len(m.Yearly) > 0 {
+		yearly := make([]PeriodBreakdown, len(m.Yearly))
+		for i, item := range m.Yearly {
+			yearly[i] = roundedPeriodBreakdown(item)
+		}
+		m.Yearly = yearly
+	}
+	if len(m.Quarterly) > 0 {
+		quarterly := make([]PeriodBreakdown, len(m.Quarterly))
+		for i, item := range m.Quarterly {
+			quarterly[i] = roundedPeriodBreakdown(item)
+		}
+		m.Quarterly = quarterly
+	}
+	if m.WorstYear != nil {
+		worst := roundedPeriodBreakdown(*m.WorstYear)
+		m.WorstYear = &worst
+	}
+	if m.RecentTwoYears != nil {
+		recent := roundedPeriodBreakdown(*m.RecentTwoYears)
+		m.RecentTwoYears = &recent
+	}
+	if m.LegAttribution != nil {
+		attr := LegAttribution{
+			Long:  roundedLegMetrics(m.LegAttribution.Long),
+			Short: roundedLegMetrics(m.LegAttribution.Short),
+		}
+		m.LegAttribution = &attr
+	}
 	if m.TotalTraded <= 0 {
 		// 微小成交额经 round8 归零时，同步省略毛/净 Margin，避免输出 total_traded=0 却伴随非空 Margin 的矛盾结果。
 		m.TotalTraded = 0
@@ -103,4 +134,34 @@ func (m Metrics) rounded() Metrics {
 		m.MaxDrawdownRecoveryBars = nil
 	}
 	return m
+}
+
+func roundedPeriodBreakdown(item PeriodBreakdown) PeriodBreakdown {
+	item.TotalReturn = round8(item.TotalReturn)
+	item.AnnualizedReturn = round4Ptr(item.AnnualizedReturn)
+	item.MaxDrawdown = round4(item.MaxDrawdown)
+	if item.MaxDrawdown <= 0 {
+		item.MaxDrawdown = 0
+	}
+	item.DailySharpeRatio = round4Ptr(item.DailySharpeRatio)
+	item.AverageTurnover = round8(item.AverageTurnover)
+	item.TotalTraded = round8(item.TotalTraded)
+	item.GrossMarginBps = round4Ptr(item.GrossMarginBps)
+	item.NetMarginBps = round4Ptr(item.NetMarginBps)
+	if item.TotalTraded <= 0 {
+		item.TotalTraded = 0
+		item.GrossMarginBps = nil
+		item.NetMarginBps = nil
+	}
+	return item
+}
+
+func roundedLegMetrics(leg LegMetrics) LegMetrics {
+	leg.PricePnL = round8(leg.PricePnL)
+	leg.Fee = round8(leg.Fee)
+	leg.Slippage = round8(leg.Slippage)
+	leg.Funding = round8(leg.Funding)
+	leg.NetPnL = round8(leg.NetPnL)
+	leg.AverageExposure = round4(leg.AverageExposure)
+	return leg
 }

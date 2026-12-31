@@ -135,7 +135,8 @@
               <div v-if="metrics?.first_bar_end">
                 <dt>实际首根 / 末根</dt>
                 <dd>
-                  {{ formatInstant(metrics.first_bar_end, displayZone) }} / {{ formatInstant(metrics.last_bar_end, displayZone) }}
+                  {{ formatInstant(metrics.first_bar_end, displayZone) }} /
+                  {{ isOosMasked ? "（OOS 已遮盖）" : formatInstant(metrics.last_bar_end, displayZone) }}
                 </dd>
               </div>
             </dl>
@@ -149,7 +150,14 @@
               {{ metrics.bars }} 根）。</a-alert
             >
             <a-alert v-else-if="awaitingShown" type="info" class="top-alert">已取消，正在等待写入截至取消时的部分指标……</a-alert>
-            <div v-if="metrics" class="metrics">
+            <a-alert v-if="isOosMasked" type="info" show-icon class="top-alert oos-mask-banner">
+              OOS 遮盖中（研究自律模式）：已隐藏切分点（{{
+                formatInstant(splitTimeMs!, displayZone)
+              }}）之后的样本外数据及全样本汇总指标（含分年/分季、多空归因、Beta/容量与 OOS
+              列），图表、周期表与导出同步截断至样本内。确认策略定型后再展开核验。
+              <template #action><a-button size="mini" type="primary" @click="oosMasked = false">展开 OOS</a-button></template>
+            </a-alert>
+            <div v-if="metrics && !isOosMasked" class="metrics">
               <div class="metric">
                 <span>累计收益</span>
                 <strong :class="metrics.total_return >= 0 ? 'up' : 'down'">{{ pct(metrics.total_return) }}</strong>
@@ -269,9 +277,9 @@
                 <small class="metric-sub">未达成 {{ metrics.unfilled_bars }} / 清算 {{ metrics.liquidations }}</small>
               </div>
             </div>
-            <a-alert v-if="metrics?.bankrupt_at" type="error" show-icon class="top-alert"
+            <a-alert v-if="visibleBankruptAt" type="error" show-icon class="top-alert"
               >模拟爆仓：K 线结束于
-              {{ formatInstant(metrics.bankrupt_at, displayZone) }}
+              {{ formatInstant(visibleBankruptAt, displayZone) }}
               的这一期权益不为正，持仓已全部平掉，此后各期空仓、权益保持不变；之后的曲线不代表策略还能继续运行。</a-alert
             >
             <a-alert v-if="replayUsesSwap(selected) && replayFunding(selected)" type="warning" class="top-alert"
@@ -288,11 +296,26 @@
             >
             <ReplayCharts
               :replay-id="selected.replay_id"
-              :bars="series"
+              :bars="chartBars"
               :uses-swap="replayUsesSwap(selected)"
               :zone="displayZone"
               :initial-equity="metrics?.initial_equity"
-              :bankrupt-at="metrics?.bankrupt_at"
+              :bankrupt-at="visibleBankruptAt"
+            />
+            <ReplayStabilityCard v-if="metrics && !isOosMasked" :metrics="metrics" />
+            <ReplayAttributionCard
+              v-if="metrics && !isOosMasked"
+              :metrics="metrics"
+              :calendar="selected.calendar"
+              :has-funding="Boolean(replayFunding(selected))"
+              :has-slippage="(selected.slippage_bps ?? 0) > 0"
+            />
+            <ReplaySplitCard
+              v-model:masked="oosMasked"
+              v-model:split-time-ms="splitTimeMs"
+              :replay-id="selected.replay_id"
+              :bars="series"
+              :zone="displayZone"
             />
             <a-collapse
               v-if="metrics || replayVersions.programVersion || replayVersions.calendarVersion"
@@ -321,7 +344,7 @@
                       }}<template v-if="replayFunding(selected)"> · 资金费 {{ replayFunding(selected) }}</template>
                     </dd>
                   </div>
-                  <div v-if="metrics">
+                  <div v-if="metrics && !isOosMasked">
                     <dt>运行覆盖</dt>
                     <dd>
                       共 {{ metrics.bars }} 期（正常 {{ metrics.ok_bars }} / 跳过 {{ metrics.skipped_bars }}，未达成
@@ -356,9 +379,9 @@
             <a-table
               row-key="bar_end_time"
               size="small"
-              :data="tableRows"
+              :data="visibleTableRows"
               :loading="tableLoading"
-              :pagination="tablePagination"
+              :pagination="visibleTablePagination"
               :scroll="{ x: replayUsesSwap(selected) ? 1420 : 1000 }"
               :expandable="{ title: '明细', width: 60 }"
               @page-change="changeTablePage"
@@ -572,6 +595,9 @@ import { sameQuery } from "@/views/strategy/query";
 import InfoTip from "@/components/info-tip/index.vue";
 import { STRATEGY_TASKS_ROUTE, definitionsLink, detailLink, normalizeTaskTab } from "@/views/strategy/links";
 import ReplayCharts from "@/views/strategy/replay/replay-charts.vue";
+import ReplayStabilityCard from "@/views/strategy/replay/replay-stability-card.vue";
+import ReplayAttributionCard from "@/views/strategy/replay/replay-attribution-card.vue";
+import ReplaySplitCard from "@/views/strategy/replay/replay-split-card.vue";
 import ReplayCreateDrawer from "@/views/strategy/replay/replay-create-drawer.vue";
 import { useReplayKline } from "@/views/strategy/replay/replay-kline";
 import KlineModal from "@/views/data/view-browse/kline-modal.vue";
@@ -645,13 +671,55 @@ const tasks = ref<FactorTask[]>([]);
 const series = ref<ReplayBar[]>([]);
 const tableRows = ref<ReplayBar[]>([]);
 // 策略池回放：表格当前页每期的池明细（成员净值、分配系数、约束与转移），不是池回放时为空。
-const poolPeriods = computed(() => replayPoolPeriods(tableRows.value, selected.value?.replay_id ?? ""));
+const poolPeriods = computed(() => replayPoolPeriods(visibleTableRows.value, selected.value?.replay_id ?? ""));
 const tableTotal = ref(0);
 const tablePage = ref(1);
 const tableLoading = ref(false);
 const selectedId = ref("");
 const selected = ref<Replay | null>(null);
 const detailLoading = ref(false);
+const oosMasked = ref(false);
+const splitTimeMs = ref<number | null>(null);
+const isOosMasked = computed(() => oosMasked.value && splitTimeMs.value !== null);
+watch(selectedId, () => {
+  oosMasked.value = false;
+  splitTimeMs.value = null;
+});
+const chartBars = computed(() => {
+  if (!isOosMasked.value) return series.value;
+  const cutoff = splitTimeMs.value!;
+  return series.value.filter(bar => {
+    const ms = toInstantMs(bar.bar_end_time);
+    return ms !== null && ms <= cutoff;
+  });
+});
+const visibleBankruptAt = computed(() => {
+  const bankruptAt = metrics.value?.bankrupt_at ?? "";
+  if (!bankruptAt) return "";
+  if (!isOosMasked.value) return bankruptAt;
+  const ms = toInstantMs(bankruptAt);
+  return ms !== null && ms <= splitTimeMs.value! ? bankruptAt : "";
+});
+const visibleTableRows = computed(() => {
+  if (!isOosMasked.value) return tableRows.value;
+  const cutoff = splitTimeMs.value!;
+  return tableRows.value.filter(bar => {
+    const ms = toInstantMs(bar.bar_end_time);
+    return ms !== null && ms <= cutoff;
+  });
+});
+const visibleTablePagination = computed(() => ({
+  current: tablePage.value,
+  pageSize: tablePageSize,
+  total: isOosMasked.value ? chartBars.value.length : tableTotal.value
+}));
+watch(isOosMasked, masked => {
+  if (!masked) return;
+  const maxPage = Math.max(1, Math.ceil(chartBars.value.length / tablePageSize));
+  if (tablePage.value > maxPage) {
+    changeTablePage(maxPage);
+  }
+});
 const replayKline = useReplayKline({
   spaceId: () => spaceStore.selectedSpaceId,
   selectedReplay: () => selected.value,
@@ -779,7 +847,6 @@ function toggleCompare(replay: Replay) {
 function sourceLabel(replay: Replay): string {
   return replaySourceLabel(replay, strategyStore.strategyCatalog);
 }
-const tablePagination = computed(() => ({ current: tablePage.value, pageSize: tablePageSize, total: tableTotal.value }));
 
 function normalizeZero(value: number, digits: number) {
   return Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value;
@@ -830,8 +897,9 @@ function formatSignedDecimal(value: number, digits: number) {
 
 function exportSeriesCsv() {
   const current = selected.value;
-  if (!current || !series.value.length) return;
-  const csv = buildReplaySeriesCsv(series.value, {
+  const exportBars = chartBars.value;
+  if (!current || !exportBars.length) return;
+  const csv = buildReplaySeriesCsv(exportBars, {
     zone: displayZone.value,
     usesSwap: replayUsesSwap(current),
     initialEquity: metrics.value?.initial_equity

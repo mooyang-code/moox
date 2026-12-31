@@ -398,16 +398,30 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 		acc    *accumulator
 	)
 	chunk := r.chunkBars()
+	hasAdjFactor := !compute && viewsHaveColumn(views, markets, "adj_factor")
+	hasLimitPct := !compute && viewsHaveColumn(views, markets, "limit_pct")
+	hasAmount := false
+	if compute {
+		for _, market := range markets {
+			cols := ComputeColumns(program, job.FundingColumn, job.FillMode, market)
+			if slices.Contains(cols, "amount") || slices.Contains(cols, "quote_volume") {
+				hasAmount = true
+				break
+			}
+		}
+	} else {
+		hasAmount = viewsHaveColumn(views, markets, "amount") || viewsHaveColumn(views, markets, "quote_volume")
+	}
 	if compute {
 		computeInput, err := r.newComputeSource(ctx, job, resolved, program, replayMarkets, bars, abort)
 		if err != nil {
 			return Metrics{}, err
 		}
 		source, bars, chunk = computeInput, computeInput.bars, computeInput.stepPeriods
-		acc = r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars)
+		acc = r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars, hasAdjFactor)
 		acc.setNote(noteCompute, computeInput.note)
 	} else {
-		acc = r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars)
+		acc = r.newAccumulator(resolved, barSpec.Base.NominalDuration(), job, end, bars, hasAdjFactor)
 		viewInput, err := r.newViewSource(ctx, job, resolved, program, views, replayMarkets, end, acc, abort)
 		if err != nil {
 			return Metrics{}, err
@@ -415,8 +429,6 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 		source = viewInput
 	}
 	defer func() { _ = source.Close(ctx) }()
-	hasAdjFactor := !compute && viewsHaveColumn(views, markets, "adj_factor")
-	hasLimitPct := !compute && viewsHaveColumn(views, markets, "limit_pct")
 	acc.metrics.Factors = resolved.Factors
 	acc.metrics.Limitations = limitations(limitationOptions{
 		LiquidateAfter:     r.liquidateAfterFor(program.Strategy),
@@ -431,6 +443,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 		HasAdjFactor:       hasAdjFactor,
 		HasLimitPct:        hasLimitPct,
 		CompactBars:        job.CompactBars,
+		IsCompute:          compute,
 	})
 	members := cachedMembership(r.Client, job.SpaceID)
 	book := r.newBook(job, resolved, barSpec.Base.NominalDuration(), acc, hasAdjFactor, hasLimitPct)
@@ -477,7 +490,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 				decision.Summary.Notes = append(decision.Summary.Notes, rejected...)
 				r.logf(ctx, "回放 %s 周期 %s：%s", job.ReplayID, bar.BarEnd.UTC().Format(time.RFC3339), strings.Join(rejected, "；"))
 			}
-			var openPrices, adjFactors, limitPcts map[string]float64
+			var openPrices, adjFactors, limitPcts, amounts map[string]float64
 			if job.FillMode == store.ReplayFillNextOpen {
 				openPrices = barColumn(replayMarkets, segments, key, "open")
 			}
@@ -487,6 +500,9 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 			if hasLimitPct {
 				limitPcts = barColumn(replayMarkets, segments, key, "limit_pct")
 			}
+			if hasAmount {
+				amounts = barAmounts(replayMarkets, segments, key)
+			}
 			if err := book.settle(settleInput{
 				bar:         bar,
 				decision:    decision,
@@ -494,6 +510,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 				openPrices:  openPrices,
 				adjFactors:  adjFactors,
 				limitPcts:   limitPcts,
+				amounts:     amounts,
 				funding:     barFunding(replayMarkets, segments, key, job.FundingColumn),
 				params:      source.Applied(key),
 				isLastBar:   start+idx == len(bars)-1,
@@ -512,8 +529,8 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 }
 
 // newAccumulator 构造回放的指标累计器；排队期间换代截短了终点时先记下说明。
-func (r *Runner) newAccumulator(resolved input.Resolved, duration time.Duration, job store.Replay, end time.Time, bars []period.PeriodBoundaries) *accumulator {
-	acc := newAccumulatorForBar(r.initialEquity(), resolved.Calendar, resolved.Bar, duration)
+func (r *Runner) newAccumulator(resolved input.Resolved, duration time.Duration, job store.Replay, end time.Time, bars []period.PeriodBoundaries, hasAdjFactor bool) *accumulator {
+	acc := newAccumulatorForBarWithAdj(r.initialEquity(), resolved.Calendar, resolved.Bar, duration, hasAdjFactor)
 	if end.Before(job.EndTime) {
 		acc.setNote(noteTruncated, fmt.Sprintf("排队期间 View 重建了索引，回放区间的终点按新索引截短：区间内最后一根 K 线结束于 %s", period.BarEndLabel(resolved.Calendar, resolved.Bar, bars[len(bars)-1].BarEnd)))
 	}
@@ -535,12 +552,15 @@ type prevPosition struct {
 }
 
 type pendingMetric struct {
-	barEnd     time.Time
-	ok         bool
-	executed   bool
-	skipReason string
-	outcome    ledger.Outcome
-	holdings   int
+	barEnd      time.Time
+	ok          bool
+	executed    bool
+	skipReason  string
+	outcome     ledger.Outcome
+	holdings    int
+	closePrices map[string]float64
+	adjFactors  map[string]float64
+	amounts     map[string]float64
 }
 
 // priceLimitTolerance 是 A 股涨跌停判定容差（0.005 元，与最小价格变动 0.01 元及参考文档口径一致）。
@@ -683,6 +703,7 @@ type settleInput struct {
 	openPrices  map[string]float64
 	adjFactors  map[string]float64
 	limitPcts   map[string]float64
+	amounts     map[string]float64
 	funding     map[string]float64
 	params      engine.ParamSet
 	isLastBar   bool
@@ -861,12 +882,15 @@ func (b *replayBook) settle(in settleInput) error {
 	b.bars = append(b.bars, record)
 	b.events = append(b.events, barEvents...)
 	b.pending = append(b.pending, pendingMetric{
-		barEnd:     in.bar.BarEnd,
-		ok:         ok,
-		executed:   executed,
-		skipReason: in.decision.SkipReason,
-		outcome:    outcome,
-		holdings:   b.ledger.Holdings(),
+		barEnd:      in.bar.BarEnd,
+		ok:          ok,
+		executed:    executed,
+		skipReason:  in.decision.SkipReason,
+		outcome:     outcome,
+		holdings:    b.ledger.Holdings(),
+		closePrices: in.closePrices,
+		adjFactors:  in.adjFactors,
+		amounts:     in.amounts,
 	})
 	return nil
 }
@@ -913,7 +937,11 @@ func (b *replayBook) flush(ctx context.Context) error {
 		return err
 	}
 	for _, item := range pending {
-		b.acc.addWithExec(item.barEnd, item.ok, item.executed, item.skipReason, item.outcome, item.holdings)
+		b.acc.addDetailed(item.barEnd, item.ok, item.executed, item.skipReason, item.outcome, item.holdings, barContext{
+			closePrices: item.closePrices,
+			adjFactors:  item.adjFactors,
+			amounts:     item.amounts,
+		})
 		if item.outcome.Bankrupt {
 			b.acc.setNote(noteBankrupt, fmt.Sprintf("权益在 %s 这一期不为正（模拟爆仓），此后各期空仓：目标不再成交，权益保持不变", period.BarEndLabel(b.resolved.Calendar, b.resolved.Bar, item.barEnd)))
 		}
@@ -1050,6 +1078,36 @@ func barColumn(readers []*replayMarket, segments map[string]marketSegment, key i
 // barPrices 是一根 bar 上各（标的，市场）的收盘价。
 func barPrices(readers []*replayMarket, segments map[string]marketSegment, key int64) map[string]float64 {
 	return barColumn(readers, segments, key, "close")
+}
+
+// barAmounts 是一根 bar 上各（标的，市场）的计价币成交额，用于核算低分位资金容量：
+// 股票优先读 amount（存在且 >= 0 直接采纳，含显式 0 成交额）再回退 quote_volume；现货/永续优先读 quote_volume 再回退 amount。
+// 缺值、歧义或非法负数不写入结果映射，供 barCapacitySample 识别缺成交额并跳过整期（避免高估容量）。
+func barAmounts(readers []*replayMarket, segments map[string]marketSegment, key int64) map[string]float64 {
+	var values map[string]float64
+	for _, market := range readers {
+		primary, fallback := "quote_volume", "amount"
+		if market.market == dsl.MarketEquity {
+			primary, fallback = "amount", "quote_volume"
+		}
+		rows := segments[market.market].rows
+		for subjectID, row := range rows.Bars[key] {
+			if _, ambiguous := rows.Ambiguous[key][subjectID]; ambiguous {
+				continue
+			}
+			amt, ok := row.Values[primary]
+			if !ok || math.IsNaN(amt) || math.IsInf(amt, 0) || amt < 0 {
+				amt, ok = row.Values[fallback]
+			}
+			if ok && !math.IsNaN(amt) && !math.IsInf(amt, 0) && amt >= 0 {
+				if values == nil {
+					values = make(map[string]float64)
+				}
+				values[engine.TargetKey(subjectID, market.market)] = amt
+			}
+		}
+	}
+	return values
 }
 
 // barFunding 是一根 bar 上各永续（标的，市场）本根累计的资金费率：column 为空时返回 nil（不计资金费），否则返回非 nil 的映射，

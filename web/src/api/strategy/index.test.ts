@@ -21,6 +21,7 @@ import { TotalState } from "@/api/page";
 import {
   confirmInstance,
   createInstance,
+  evaluateReplaySplit,
   getReplay,
   getStrategyDisplaySettings,
   getStrategyResult,
@@ -325,6 +326,47 @@ describe("strategy API", () => {
     call.mockResolvedValueOnce({ replay: { replay_id: "p1" } });
     await getReplay("p1");
     expect(call).toHaveBeenLastCalledWith("strategy", "GetReplay", { replay_id: "p1" });
+
+    call.mockResolvedValueOnce({
+      split_time: "1788310800000",
+      in_sample: {
+        bars: 12,
+        ok_bars: 12,
+        first_bar_end: "1788224400000",
+        last_bar_end: "1788310800000",
+        total_return: 0.12,
+        annualized_return: 0.45,
+        max_drawdown: 0.03,
+        sharpe_ratio: 2.1,
+        daily_sharpe_ratio: 1.8,
+        average_turnover: 0.15
+      },
+      out_of_sample: {
+        bars: 8,
+        ok_bars: 8,
+        first_bar_end: "1788397200000",
+        last_bar_end: "1788483600000",
+        total_return: 0.06,
+        max_drawdown: 0.02,
+        sharpe_ratio: 1.4,
+        average_turnover: 0.12
+      },
+      sharpe_consistency: 0.6667,
+      note: "样本外区间不足一周"
+    });
+    const split = await evaluateReplaySplit("p1", 1788310800000);
+    expect(call).toHaveBeenLastCalledWith("strategy", "EvaluateReplaySplit", {
+      replay_id: "p1",
+      split_time: 1788310800000
+    });
+    expect(split.split_time).toBe("1788310800000");
+    expect(split.in_sample.bars).toBe(12);
+    expect(split.in_sample.daily_sharpe_ratio).toBe(1.8);
+    expect(split.out_of_sample.annualized_return).toBeNull();
+    expect(split.out_of_sample.daily_sharpe_ratio).toBeNull();
+    expect(split.sharpe_consistency).toBe(0.6667);
+    expect(split.daily_sharpe_consistency).toBeNull();
+    expect(split.note).toBe("样本外区间不足一周");
   });
 });
 

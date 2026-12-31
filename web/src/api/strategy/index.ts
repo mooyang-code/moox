@@ -8,6 +8,8 @@ import type {
   Replay,
   ReplayBar,
   ReplayInstrumentEvent,
+  ReplaySplitEvaluation,
+  ReplaySplitSegment,
   StartedReplay,
   StartReplayRequest,
   Strategy,
@@ -524,6 +526,66 @@ export async function pinReplay(replay_id: string, pinned: boolean) {
     pinned
   });
   return normalizeReplay(response.replay);
+}
+
+interface RawReplaySplitSegment {
+  bars?: number;
+  ok_bars?: number;
+  first_bar_end?: string;
+  last_bar_end?: string;
+  total_return?: number;
+  annualized_return?: number;
+  max_drawdown?: number;
+  sharpe_ratio?: number;
+  daily_sharpe_ratio?: number;
+  average_turnover?: number;
+}
+
+function optionalNumber(value: unknown): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizeReplaySplitSegment(raw: RawReplaySplitSegment | null | undefined): ReplaySplitSegment {
+  return {
+    bars: Number(raw?.bars ?? 0),
+    ok_bars: Number(raw?.ok_bars ?? 0),
+    first_bar_end: instant(raw?.first_bar_end),
+    last_bar_end: instant(raw?.last_bar_end),
+    total_return: Number(raw?.total_return ?? 0),
+    annualized_return: optionalNumber(raw?.annualized_return),
+    max_drawdown: Number(raw?.max_drawdown ?? 0),
+    sharpe_ratio: optionalNumber(raw?.sharpe_ratio),
+    daily_sharpe_ratio: optionalNumber(raw?.daily_sharpe_ratio),
+    average_turnover: Number(raw?.average_turnover ?? 0)
+  };
+}
+
+/** 按指定切分时刻（Unix 毫秒）即时重算已有回放曲线的样本内（IS）与样本外（OOS）绩效对比。 */
+export async function evaluateReplaySplit(replay_id: string, split_time: number): Promise<ReplaySplitEvaluation> {
+  const response = await callStrategy<
+    { replay_id: string; split_time: number },
+    {
+      split_time?: string;
+      in_sample?: RawReplaySplitSegment;
+      out_of_sample?: RawReplaySplitSegment;
+      sharpe_consistency?: number;
+      daily_sharpe_consistency?: number;
+      note?: string;
+    }
+  >("EvaluateReplaySplit", {
+    replay_id,
+    split_time
+  });
+  return {
+    split_time: instant(response.split_time),
+    in_sample: normalizeReplaySplitSegment(response.in_sample),
+    out_of_sample: normalizeReplaySplitSegment(response.out_of_sample),
+    sharpe_consistency: optionalNumber(response.sharpe_consistency),
+    daily_sharpe_consistency: optionalNumber(response.daily_sharpe_consistency),
+    note: response.note ?? ""
+  };
 }
 
 function normalizeHidden(value: Partial<DisplayHidden> | null | undefined): DisplayHidden {

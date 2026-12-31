@@ -239,6 +239,30 @@ export interface ReplayInstrumentEvent {
   value: number;
 }
 
+/** IS/OOS 样本内外切分中单段（样本内或样本外）的绩效摘要。 */
+export interface ReplaySplitSegment {
+  bars: number;
+  ok_bars: number;
+  first_bar_end: string;
+  last_bar_end: string;
+  total_return: number;
+  annualized_return: number | null;
+  max_drawdown: number;
+  sharpe_ratio: number | null;
+  daily_sharpe_ratio: number | null;
+  average_turnover: number;
+}
+
+/** 按指定切分时刻重算已有回放曲线的样本内（IS）与样本外（OOS）对比结果。 */
+export interface ReplaySplitEvaluation {
+  split_time: string;
+  in_sample: ReplaySplitSegment;
+  out_of_sample: ReplaySplitSegment;
+  sharpe_consistency: number | null;
+  daily_sharpe_consistency: number | null;
+  note: string;
+}
+
 /** strategy_id、dsl_yaml、instance_id 三选一。 */
 export interface StartReplayRequest {
   strategy_id?: string;

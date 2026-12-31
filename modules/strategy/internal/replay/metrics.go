@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"time"
@@ -16,9 +17,44 @@ const (
 	riskMetricsLimitation = "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径"
 	// qualityMetricsLimitation 说明日频夏普、参考 Fitness 与毛/净 Margin 的计算口径。
 	qualityMetricsLimitation = "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）"
+	// attributionLimitationPrefix 是分年/分季、多空分腿、事后 Beta 与低分位容量局限说明的固定前缀。
+	attributionLimitationPrefix = "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；"
 	// exactRebalanceLimitation 是没有设调仓阈值时的说明。
 	exactRebalanceLimitation = "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高"
 )
+
+// PeriodBreakdown 是一段自然年、自然季或近 2 年区间的稳定性绩效摘要，写入 metrics_json。
+type PeriodBreakdown struct {
+	Period           string    `json:"period"`
+	StartBarEnd      time.Time `json:"start_bar_end,omitzero"`
+	EndBarEnd        time.Time `json:"end_bar_end,omitzero"`
+	Bars             int       `json:"bars"`
+	OKBars           int       `json:"ok_bars"`
+	TotalReturn      float64   `json:"total_return"`
+	AnnualizedReturn *float64  `json:"annualized_return,omitempty"`
+	MaxDrawdown      float64   `json:"max_drawdown"`
+	DailySharpeRatio *float64  `json:"daily_sharpe_ratio,omitempty"`
+	AverageTurnover  float64   `json:"average_turnover"`
+	TotalTraded      float64   `json:"total_traded"`
+	GrossMarginBps   *float64  `json:"gross_margin_bps,omitempty"`
+	NetMarginBps     *float64  `json:"net_margin_bps,omitempty"`
+}
+
+// LegMetrics 是单侧（多头腿或空头腿）的累计盈亏拆解与平均敞口。
+type LegMetrics struct {
+	PricePnL        float64 `json:"price_pnl"`
+	Fee             float64 `json:"fee"`
+	Slippage        float64 `json:"slippage,omitempty"`
+	Funding         float64 `json:"funding,omitempty"`
+	NetPnL          float64 `json:"net_pnl"`
+	AverageExposure float64 `json:"average_exposure"`
+}
+
+// LegAttribution 是多空分腿盈亏归因：满足 Long.NetPnL + Short.NetPnL == FinalEquity - InitialEquity。
+type LegAttribution struct {
+	Long  LegMetrics `json:"long"`
+	Short LegMetrics `json:"short"`
+}
 
 // Metrics 是回放的绩效与局限性说明，写入 metrics_json。
 type Metrics struct {
@@ -59,12 +95,27 @@ type Metrics struct {
 	// TotalFunding 是资金费净收入（收入为正、支出为负），与账本 Outcome.Funding 的符号相反；没有计资金费时省略。
 	TotalFunding float64 `json:"total_funding,omitempty"`
 	// GrossMarginBps 与 NetMarginBps 分别是单位总成交额的毛/净盈亏（bps）；零成交时省略。
-	GrossMarginBps *float64  `json:"gross_margin_bps,omitempty"`
-	NetMarginBps   *float64  `json:"net_margin_bps,omitempty"`
-	UnfilledBars   int       `json:"unfilled_bars"`
-	Liquidations   int       `json:"liquidations"`
-	FirstBarEnd    time.Time `json:"first_bar_end,omitzero"`
-	LastBarEnd     time.Time `json:"last_bar_end,omitzero"`
+	GrossMarginBps *float64 `json:"gross_margin_bps,omitempty"`
+	NetMarginBps   *float64 `json:"net_margin_bps,omitempty"`
+	// Yearly 与 Quarterly 分别是按自然年与自然季拆解的稳定性指标表；WorstYear 为累计收益最低的自然年；
+	// RecentTwoYears 仅在回放实际跨度超过 2 年时给出，用于识别近期横盘老化（Alpha Decay）。
+	Yearly         []PeriodBreakdown `json:"yearly,omitempty"`
+	Quarterly      []PeriodBreakdown `json:"quarterly,omitempty"`
+	WorstYear      *PeriodBreakdown  `json:"worst_year,omitempty"`
+	RecentTwoYears *PeriodBreakdown  `json:"recent_two_years,omitempty"`
+	// LegAttribution 是多头腿与空头腿的累计价差盈亏、手续费、滑点、资金费净收入、净盈亏与平均敞口。
+	LegAttribution *LegAttribution `json:"leg_attribution,omitempty"`
+	// ExPostBeta 是策略日收益对基准日收益的事后 OLS 回归 Beta（加密对 BTC-USDT，股票对全池复权等权；不足 30 个有效交易日或爆仓省略）。
+	ExPostBeta          *float64 `json:"ex_post_beta,omitempty"`
+	ExPostBetaBenchmark string   `json:"ex_post_beta_benchmark,omitempty"`
+	ExPostBetaSamples   int      `json:"ex_post_beta_samples,omitempty"`
+	// CapacityP10 是每期参与调仓标的按 1% 成交额限额折算资金容量的 10% 分位数（单位为标的计价币；无成交额列或无调仓时省略）。
+	CapacityP10     *float64  `json:"capacity_p10,omitempty"`
+	CapacitySamples int       `json:"capacity_samples,omitempty"`
+	UnfilledBars    int       `json:"unfilled_bars"`
+	Liquidations    int       `json:"liquidations"`
+	FirstBarEnd     time.Time `json:"first_bar_end,omitzero"`
+	LastBarEnd      time.Time `json:"last_bar_end,omitzero"`
 	// BankruptAt 是权益首次不超过 0（模拟爆仓）的那一期的 bar_end；没有爆仓时省略。此后各期空仓。
 	BankruptAt time.Time `json:"bankrupt_at,omitzero"`
 	// CalendarVersion 是执行该回放时内嵌交易日历清单的 data_version（加密货币 7×24 日历为空）。
@@ -84,8 +135,22 @@ type accumulator struct {
 	daily             perfmetrics.DailySampler
 	dailyEnabled      bool
 	dailyPeriodsYr    float64
+	dayKeyFn          func(time.Time) string
 	grossExposureSum  float64
+	longExposureSum   float64
+	shortExposureSum  float64
 	grossExposureBars int
+	longPricePnL      float64
+	shortPricePnL     float64
+	longFee           float64
+	shortFee          float64
+	longSlippage      float64
+	shortSlippage     float64
+	longFunding       float64 // 资金费净收入（收入为正）
+	shortFunding      float64 // 资金费净收入（收入为正）
+	samples           []perfmetrics.PeriodSample
+	benchmark         *benchmarkTracker
+	capacitySamples   []float64
 	bankruptFrozen    bool
 	turnoverSum       float64
 	turnoverBars      int
@@ -102,20 +167,49 @@ func newAccumulator(initialEquity, periodsPerYear float64, minBars int) *accumul
 		metrics:        Metrics{InitialEquity: initialEquity, FinalEquity: initialEquity, SkipReasons: map[string]int{}},
 		previousEquity: initialEquity,
 		drawdown:       perfmetrics.NewDrawdownTracker(initialEquity),
+		dayKeyFn:       func(t time.Time) string { return t.UTC().Format("2006-01-02") },
 		periodsPerYr:   periodsPerYear,
 		minBars:        minBars,
 	}
 }
 
-// newAccumulatorForBar 按日历与周期构造指标累计器，并启用与该日历一致的日频重采样（周期大于 1 天时省略日频指标）。
+// newAccumulatorForBar 按日历与周期构造指标累计器，并启用与该日历一致的日频重采样与事后 Beta 基准追踪。
 func newAccumulatorForBar(initialEquity float64, calendar, bar string, duration time.Duration) *accumulator {
+	return newAccumulatorForBarWithAdj(initialEquity, calendar, bar, duration, false)
+}
+
+func newAccumulatorForBarWithAdj(initialEquity float64, calendar, bar string, duration time.Duration, hasAdjFactor bool) *accumulator {
 	acc := newAccumulator(initialEquity, periodsPerYear(calendar, bar, duration), minAnnualizedBars(calendar, bar, duration))
+	acc.dayKeyFn = periodDayKey(calendar, bar, duration)
 	if dailyPerYr, dayKey := dailyConfig(calendar, bar, duration); dailyPerYr > 0 && dayKey != nil {
 		acc.daily = perfmetrics.NewDailySampler(dayKey)
 		acc.dailyEnabled = true
 		acc.dailyPeriodsYr = dailyPerYr
+		acc.benchmark = newBenchmarkTracker(calendar, hasAdjFactor)
 	}
 	return acc
+}
+
+// periodDayKey 返回用于分年、分季与近 2 年切分的日期键函数（YYYY-MM-DD）：
+// 优先与 dailyConfig 一致，周期大于 1 天时也仍给出规范的自然日键，避免周线/月线丢失分年分季统计。
+func periodDayKey(calendar, bar string, duration time.Duration) func(time.Time) string {
+	if _, dayKey := dailyConfig(calendar, bar, duration); dayKey != nil {
+		return dayKey
+	}
+	if period.SessionCalendar(calendar) {
+		loc := period.MarketLocation(calendar)
+		return func(barEnd time.Time) string {
+			return barEnd.In(loc).Format("2006-01-02")
+		}
+	}
+	if duration > 0 {
+		return func(barEnd time.Time) string {
+			return barEnd.Add(-duration).UTC().Format("2006-01-02")
+		}
+	}
+	return func(barEnd time.Time) string {
+		return barEnd.UTC().Format("2006-01-02")
+	}
 }
 
 // dailyConfig 返回日频重采样的年化交易/自然日数与 barEnd 到日期键的映射。
@@ -139,6 +233,188 @@ func dailyConfig(calendar, bar string, duration time.Duration) (float64, func(ti
 	}
 }
 
+// barContext 是单期市场行情上下文，用于计算事后 Beta（基准价格/复权因子）与低分位资金容量（成交额）。
+type barContext struct {
+	closePrices map[string]float64
+	adjFactors  map[string]float64
+	amounts     map[string]float64
+}
+
+// benchmarkTracker 追踪事后 Beta 所需的日频基准序列：股票按全池复权等权日收益，加密货币按 BTC-USDT 日收盘价。
+type benchmarkTracker struct {
+	equalWeight bool
+	label       string
+	// 加密：按日采样 BTC-USDT 收盘价，锁定首次观测到的市场键（spot 优先，否则 swap）避免跨市场混价。
+	btcKey   string
+	btcDaily perfmetrics.DailySampler
+	// 股票：按日维护上一交易日与当交易日全池收盘价与复权因子，跨日时计算等权日收益。
+	prevDay   string
+	prevClose map[string]float64
+	prevAdj   map[string]float64
+	currDay   string
+	currClose map[string]float64
+	currAdj   map[string]float64
+	ewReturns map[string]ewDailyReturn
+}
+
+type ewDailyReturn struct {
+	prevDay string
+	ret     float64
+}
+
+func newBenchmarkTracker(calendar string, hasAdjFactor bool) *benchmarkTracker {
+	if period.SessionCalendar(calendar) {
+		label := "数据集全部标的等权（未复权）"
+		if hasAdjFactor {
+			label = "数据集全部标的等权（复权）"
+		}
+		return &benchmarkTracker{
+			equalWeight: true,
+			label:       label,
+			currClose:   map[string]float64{},
+			currAdj:     map[string]float64{},
+			ewReturns:   map[string]ewDailyReturn{},
+		}
+	}
+	return &benchmarkTracker{
+		label: "BTC-USDT",
+	}
+}
+
+func (b *benchmarkTracker) add(dayKey string, barEnd time.Time, closePrices, adjFactors map[string]float64) {
+	if b == nil || dayKey == "" || len(closePrices) == 0 {
+		return
+	}
+	if !b.equalWeight {
+		if b.btcKey == "" {
+			if p := closePrices["BTC-USDT|spot"]; p > 0 {
+				b.btcKey = "BTC-USDT|spot"
+			} else if p := closePrices["BTC-USDT|swap"]; p > 0 {
+				b.btcKey = "BTC-USDT|swap"
+			}
+		}
+		if b.btcKey != "" {
+			if p := closePrices[b.btcKey]; p > 0 {
+				b.btcDaily.AddWithKey(dayKey, barEnd, p)
+			}
+		}
+		return
+	}
+	if b.currDay != "" && dayKey != b.currDay {
+		if ret, ok := computeEqualWeightReturn(b.prevClose, b.prevAdj, b.currClose, b.currAdj); ok && b.prevDay != "" {
+			b.ewReturns[b.currDay] = ewDailyReturn{prevDay: b.prevDay, ret: ret}
+		}
+		b.prevDay, b.prevClose, b.prevAdj = b.currDay, b.currClose, b.currAdj
+		b.currClose, b.currAdj = map[string]float64{}, map[string]float64{}
+	}
+	b.currDay = dayKey
+	for key, p := range closePrices {
+		if p <= 0 || math.IsNaN(p) || math.IsInf(p, 0) {
+			continue
+		}
+		b.currClose[key] = p
+		if adj := adjFactors[key]; adj > 0 && !math.IsNaN(adj) && !math.IsInf(adj, 0) {
+			b.currAdj[key] = adj
+		} else {
+			delete(b.currAdj, key)
+		}
+	}
+}
+
+func computeEqualWeightReturn(prevClose, prevAdj, currClose, currAdj map[string]float64) (float64, bool) {
+	if len(prevClose) == 0 || len(currClose) == 0 {
+		return 0, false
+	}
+	sumRet := 0.0
+	count := 0
+	for key, currP := range currClose {
+		prevP, ok := prevClose[key]
+		if !ok || prevP <= 0 || currP <= 0 {
+			continue
+		}
+		r := currP/prevP - 1
+		if pAdj, cAdj := prevAdj[key], currAdj[key]; pAdj > 0 && cAdj > 0 {
+			r = (currP*cAdj)/(prevP*pAdj) - 1
+		}
+		if math.IsNaN(r) || math.IsInf(r, 0) {
+			continue
+		}
+		sumRet += r
+		count++
+	}
+	if count == 0 {
+		return 0, false
+	}
+	return sumRet / float64(count), true
+}
+
+// alignedReturns 将策略日末权益序列与基准日收益严格按相邻交易日区间 [prevDay, currDay] 内连接对齐（无副作用，可重复调用）。
+func (b *benchmarkTracker) alignedReturns(strategyPoints []perfmetrics.DailyKeyedPoint) (stratRets, benchRets []float64) {
+	if b == nil || len(strategyPoints) < 2 {
+		return nil, nil
+	}
+	if !b.equalWeight {
+		btcPts := b.btcDaily.KeyedPoints()
+		if len(btcPts) < 2 {
+			return nil, nil
+		}
+		btcByDay := make(map[string]float64, len(btcPts))
+		for _, pt := range btcPts {
+			btcByDay[pt.Day] = pt.Value
+		}
+		for i := 1; i < len(strategyPoints); i++ {
+			prev, curr := strategyPoints[i-1], strategyPoints[i]
+			if prev.Value <= 0 || math.IsNaN(curr.Value) || math.IsInf(curr.Value, 0) {
+				continue
+			}
+			prevBtc, ok1 := btcByDay[prev.Day]
+			currBtc, ok2 := btcByDay[curr.Day]
+			if !ok1 || !ok2 || prevBtc <= 0 || currBtc <= 0 {
+				continue
+			}
+			sr := curr.Value/prev.Value - 1
+			br := currBtc/prevBtc - 1
+			if math.IsNaN(sr) || math.IsInf(sr, 0) || math.IsNaN(br) || math.IsInf(br, 0) {
+				continue
+			}
+			stratRets = append(stratRets, sr)
+			benchRets = append(benchRets, br)
+		}
+		return stratRets, benchRets
+	}
+
+	var finalDay string
+	var finalRet ewDailyReturn
+	hasFinal := false
+	if b.currDay != "" && b.prevDay != "" {
+		if ret, ok := computeEqualWeightReturn(b.prevClose, b.prevAdj, b.currClose, b.currAdj); ok {
+			finalDay = b.currDay
+			finalRet = ewDailyReturn{prevDay: b.prevDay, ret: ret}
+			hasFinal = true
+		}
+	}
+	for i := 1; i < len(strategyPoints); i++ {
+		prev, curr := strategyPoints[i-1], strategyPoints[i]
+		if prev.Value <= 0 || math.IsNaN(curr.Value) || math.IsInf(curr.Value, 0) {
+			continue
+		}
+		ew, ok := b.ewReturns[curr.Day]
+		if !ok && hasFinal && curr.Day == finalDay {
+			ew, ok = finalRet, true
+		}
+		if !ok || ew.prevDay != prev.Day {
+			continue
+		}
+		sr := curr.Value/prev.Value - 1
+		if math.IsNaN(sr) || math.IsInf(sr, 0) || math.IsNaN(ew.ret) || math.IsInf(ew.ret, 0) {
+			continue
+		}
+		stratRets = append(stratRets, sr)
+		benchRets = append(benchRets, ew.ret)
+	}
+	return stratRets, benchRets
+}
+
 // minAnnualizedSpan 是给出年化收益所需的最短区间：一周。
 const minAnnualizedSpan = 7 * 24 * time.Hour
 
@@ -155,10 +431,13 @@ func minAnnualizedBars(calendar, bar string, duration time.Duration) int {
 }
 
 func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledger.Outcome, holdings int) {
-	a.addWithExec(barEnd, ok, ok, reason, outcome, holdings)
+	a.addDetailed(barEnd, ok, ok, reason, outcome, holdings, barContext{})
 }
 
-func (a *accumulator) addWithExec(barEnd time.Time, ok, executed bool, reason string, outcome ledger.Outcome, holdings int) {
+// capacityMinDeltaWeight 过滤浮点微调产生的极小权重变动，避免把粉尘调仓折算成虚假的无穷大资金容量。
+const capacityMinDeltaWeight = 1e-6
+
+func (a *accumulator) addDetailed(barEnd time.Time, ok, executed bool, reason string, outcome ledger.Outcome, holdings int, ctx barContext) {
 	m := &a.metrics
 	if m.Bars == 0 {
 		m.FirstBarEnd = barEnd
@@ -186,7 +465,33 @@ func (a *accumulator) addWithExec(barEnd time.Time, ok, executed bool, reason st
 	m.TotalFee += outcome.Fee
 	m.TotalSlippage += outcome.Slippage
 	m.TotalFunding -= outcome.Funding
+	a.longPricePnL += outcome.LongPricePnL
+	a.shortPricePnL += outcome.ShortPricePnL
+	a.longFee += outcome.LongFee
+	a.shortFee += outcome.ShortFee
+	a.longSlippage += outcome.LongSlippage
+	a.shortSlippage += outcome.ShortSlippage
+	a.longFunding -= outcome.LongFunding
+	a.shortFunding -= outcome.ShortFunding
 	a.holdingsSum += float64(holdings)
+
+	dayKey := ""
+	if a.dayKeyFn != nil {
+		dayKey = a.dayKeyFn(barEnd)
+	}
+	a.samples = append(a.samples, perfmetrics.PeriodSample{
+		BarEnd:      barEnd,
+		DayKey:      dayKey,
+		OK:          ok,
+		Executed:    executed,
+		EquityAfter: outcome.EquityAfter,
+		Turnover:    outcome.Turnover,
+		Traded:      outcome.Traded,
+		Fee:         outcome.Fee,
+		Slippage:    outcome.Slippage,
+		Funding:     -outcome.Funding,
+		Bankrupt:    outcome.Bankrupt,
+	})
 
 	prevEquity := a.previousEquity
 	a.previousEquity = outcome.EquityAfter
@@ -196,12 +501,22 @@ func (a *accumulator) addWithExec(barEnd time.Time, ok, executed bool, reason st
 		}
 		if a.dailyEnabled {
 			a.daily.Add(barEnd, outcome.EquityAfter)
+			if a.benchmark != nil {
+				a.benchmark.add(dayKey, barEnd, ctx.closePrices, ctx.adjFactors)
+			}
 		}
 		if outcome.EquityAfter > 0 {
 			gross := (outcome.SpotValue + outcome.SwapGrossValue) / outcome.EquityAfter
 			if !math.IsNaN(gross) && !math.IsInf(gross, 0) && gross >= 0 {
 				a.grossExposureSum += gross
+				a.longExposureSum += outcome.LongGrossValue / outcome.EquityAfter
+				a.shortExposureSum += outcome.ShortGrossValue / outcome.EquityAfter
 				a.grossExposureBars++
+			}
+		}
+		if outcome.EquityBefore > 0 && len(outcome.TradedByKey) > 0 && len(ctx.amounts) > 0 {
+			if capSample, hasCap := barCapacitySample(outcome.EquityBefore, outcome.TradedByKey, ctx.amounts); hasCap {
+				a.capacitySamples = append(a.capacitySamples, capSample)
 			}
 		}
 		if outcome.Bankrupt || outcome.EquityAfter <= 0 {
@@ -212,6 +527,39 @@ func (a *accumulator) addWithExec(barEnd time.Time, ok, executed bool, reason st
 
 	m.FinalEquity = outcome.EquityAfter
 	a.drawdown.Add(barEnd, outcome.EquityAfter)
+}
+
+// barCapacitySample 计算单期资金容量瓶颈：min_i(1% × amount_i / |Δw_i|)。
+// - 任一有效调仓标的（|Δw_i| > 1e-6）显式成交额为 0 时，该标的即为流动性瓶颈，当期容量记为 0（绝不跳过以免高估）；
+// - 任一有效调仓标的缺失成交额数据（amounts 中无该键）时，整期不输出样本（避免只按流动性好的另一条腿高估容量）。
+func barCapacitySample(equityBefore float64, tradedByKey, amounts map[string]float64) (float64, bool) {
+	if equityBefore <= 0 || len(tradedByKey) == 0 || len(amounts) == 0 {
+		return 0, false
+	}
+	minCap := math.Inf(1)
+	found := false
+	for key, traded := range tradedByKey {
+		if traded <= 0 {
+			continue
+		}
+		deltaW := traded / equityBefore
+		if deltaW <= capacityMinDeltaWeight || math.IsNaN(deltaW) || math.IsInf(deltaW, 0) {
+			continue
+		}
+		amt, hasAmt := amounts[key]
+		if !hasAmt || math.IsNaN(amt) || math.IsInf(amt, 0) || amt < 0 {
+			return 0, false
+		}
+		capVal := (0.01 * amt) / deltaW
+		if math.IsNaN(capVal) || math.IsInf(capVal, 0) || capVal < 0 {
+			return 0, false
+		}
+		if !found || capVal < minCap {
+			minCap = capVal
+			found = true
+		}
+	}
+	return minCap, found
 }
 
 // setNote 设置一条按 key 区分的局限说明：同一 key 只保留最新的一条（例如多次截短只留最后一次的终点）。
@@ -251,6 +599,7 @@ func (a *accumulator) finish() Metrics {
 	margin := perfmetrics.ComputeMargin(m.InitialEquity, m.FinalEquity, m.TotalTraded, m.TotalFee, m.TotalSlippage, m.TotalFunding)
 	m.GrossMarginBps = margin.GrossMarginBps
 	m.NetMarginBps = margin.NetMarginBps
+	a.computeBreakdownsAndAttribution(&m)
 	if a.turnoverBars > 0 {
 		m.AverageTurnover = a.turnoverSum / float64(a.turnoverBars)
 	}
@@ -261,6 +610,175 @@ func (a *accumulator) finish() Metrics {
 		m.SkipReasons = nil
 	}
 	return m.rounded()
+}
+
+func (a *accumulator) computeBreakdownsAndAttribution(m *Metrics) {
+	if len(a.samples) == 0 {
+		return
+	}
+	dailyPerYr := 0.0
+	if a.dailyEnabled {
+		dailyPerYr = a.dailyPeriodsYr
+	}
+	m.Yearly = a.buildBreakdown(yearKeyOf, dailyPerYr)
+	m.Quarterly = a.buildBreakdown(quarterKeyOf, dailyPerYr)
+	if len(m.Yearly) > 0 {
+		worst := m.Yearly[0]
+		for _, item := range m.Yearly[1:] {
+			if item.TotalReturn < worst.TotalReturn {
+				worst = item
+			}
+		}
+		m.WorstYear = &worst
+	}
+	m.RecentTwoYears = a.buildRecentTwoYears(dailyPerYr)
+
+	longAvgExp, shortAvgExp := 0.0, 0.0
+	if a.grossExposureBars > 0 {
+		longAvgExp = a.longExposureSum / float64(a.grossExposureBars)
+		shortAvgExp = a.shortExposureSum / float64(a.grossExposureBars)
+	}
+	m.LegAttribution = &LegAttribution{
+		Long: LegMetrics{
+			PricePnL:        a.longPricePnL,
+			Fee:             a.longFee,
+			Slippage:        a.longSlippage,
+			Funding:         a.longFunding,
+			NetPnL:          a.longPricePnL - a.longFee - a.longSlippage + a.longFunding,
+			AverageExposure: longAvgExp,
+		},
+		Short: LegMetrics{
+			PricePnL:        a.shortPricePnL,
+			Fee:             a.shortFee,
+			Slippage:        a.shortSlippage,
+			Funding:         a.shortFunding,
+			NetPnL:          a.shortPricePnL - a.shortFee - a.shortSlippage + a.shortFunding,
+			AverageExposure: shortAvgExp,
+		},
+	}
+
+	if !a.bankruptFrozen && m.FinalEquity > 0 && a.dailyEnabled && a.benchmark != nil {
+		stratRets, benchRets := a.benchmark.alignedReturns(a.daily.KeyedPoints())
+		betaStats := perfmetrics.ComputeExPostBeta(stratRets, benchRets, perfmetrics.MinBetaSamples)
+		if betaStats.Beta != nil {
+			m.ExPostBeta = betaStats.Beta
+			m.ExPostBetaBenchmark = a.benchmark.label
+			m.ExPostBetaSamples = betaStats.Samples
+		}
+	}
+
+	if len(a.capacitySamples) > 0 {
+		if p10 := perfmetrics.Percentile(a.capacitySamples, 0.10); p10 != nil {
+			m.CapacityP10 = p10
+			m.CapacitySamples = len(a.capacitySamples)
+		}
+	}
+}
+
+func yearKeyOf(dayKey string) string {
+	if len(dayKey) < 4 {
+		return ""
+	}
+	return dayKey[:4]
+}
+
+func quarterKeyOf(dayKey string) string {
+	if len(dayKey) < 7 {
+		return ""
+	}
+	month, err := strconv.Atoi(dayKey[5:7])
+	if err != nil || month < 1 || month > 12 {
+		return ""
+	}
+	return fmt.Sprintf("%s-Q%d", dayKey[:4], (month-1)/3+1)
+}
+
+func (a *accumulator) buildBreakdown(bucketFn func(string) string, dailyPerYr float64) []PeriodBreakdown {
+	var out []PeriodBreakdown
+	startEquity := a.metrics.InitialEquity
+	bankruptBefore := false
+	for i := 0; i < len(a.samples); {
+		key := bucketFn(a.samples[i].DayKey)
+		j := i + 1
+		for j < len(a.samples) && bucketFn(a.samples[j].DayKey) == key {
+			j++
+		}
+		if key != "" {
+			st := perfmetrics.ComputePeriodStats(startEquity, a.samples[i:j], a.periodsPerYr, a.minBars, dailyPerYr, bankruptBefore)
+			out = append(out, periodBreakdownFromStats(key, st))
+			startEquity = st.EndEquity
+			bankruptBefore = st.Bankrupt
+		}
+		i = j
+	}
+	return out
+}
+
+func (a *accumulator) buildRecentTwoYears(dailyPerYr float64) *PeriodBreakdown {
+	if len(a.samples) == 0 {
+		return nil
+	}
+	firstDayStr := a.samples[0].DayKey
+	lastDayStr := a.samples[len(a.samples)-1].DayKey
+	if len(firstDayStr) != 10 || len(lastDayStr) != 10 {
+		return nil
+	}
+	lastDay, err := time.Parse("2006-01-02", lastDayStr)
+	if err != nil {
+		return nil
+	}
+	cutoffStr := recentTwoYearsCutoff(lastDay)
+	// 仅当回放实际跨度超过 2 年时给出“近 2 年”子区间，避免与整段指标完全重复。
+	if firstDayStr >= cutoffStr {
+		return nil
+	}
+	startIdx := 0
+	for startIdx < len(a.samples) && a.samples[startIdx].DayKey <= cutoffStr {
+		startIdx++
+	}
+	if startIdx == 0 || startIdx >= len(a.samples) {
+		return nil
+	}
+	startEquity := a.samples[startIdx-1].EquityAfter
+	bankruptBefore := false
+	for k := 0; k < startIdx; k++ {
+		if a.samples[k].Bankrupt || a.samples[k].EquityAfter <= 0 {
+			bankruptBefore = true
+			break
+		}
+	}
+	recent := a.samples[startIdx:]
+	st := perfmetrics.ComputePeriodStats(startEquity, recent, a.periodsPerYr, a.minBars, dailyPerYr, bankruptBefore)
+	label := recent[0].DayKey + "~" + recent[len(recent)-1].DayKey
+	pb := periodBreakdownFromStats(label, st)
+	return &pb
+}
+
+func periodBreakdownFromStats(periodLabel string, st perfmetrics.PeriodStats) PeriodBreakdown {
+	return PeriodBreakdown{
+		Period:           periodLabel,
+		StartBarEnd:      st.FirstBarEnd,
+		EndBarEnd:        st.LastBarEnd,
+		Bars:             st.Bars,
+		OKBars:           st.OKBars,
+		TotalReturn:      st.TotalReturn,
+		AnnualizedReturn: st.AnnualizedReturn,
+		MaxDrawdown:      st.MaxDrawdown,
+		DailySharpeRatio: st.DailySharpeRatio,
+		AverageTurnover:  st.AverageTurnover,
+		TotalTraded:      st.TotalTraded,
+		GrossMarginBps:   st.GrossMarginBps,
+		NetMarginBps:     st.NetMarginBps,
+	}
+}
+
+// recentTwoYearsCutoff 返回“近 2 年”子区间的排他起始日期（YYYY-MM-DD）：
+// 常规日期直接回推 2 年；闰日 02-29 按两年前的 02-28 作为排他界，确保从两年前的 03-01 起算完整两年（含闰日）。
+func recentTwoYearsCutoff(lastDay time.Time) string {
+	if lastDay.Month() == time.February && lastDay.Day() == 29 {
+		return time.Date(lastDay.Year()-2, time.February, 28, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	}
+	return lastDay.AddDate(-2, 0, 0).Format("2006-01-02")
 }
 
 func (a *accumulator) computeRiskMetrics(m *Metrics) {
@@ -347,6 +865,23 @@ type limitationOptions struct {
 	HasAdjFactor       bool
 	HasLimitPct        bool
 	CompactBars        bool
+	IsCompute          bool
+}
+
+func attributionLimitation(opts limitationOptions) string {
+	betaDesc := "加密对 BTC-USDT"
+	if period.SessionCalendar(opts.Calendar) {
+		if opts.HasAdjFactor {
+			betaDesc = "股票对数据集全部标的复权等权"
+		} else {
+			betaDesc = "股票对数据集全部标的未复权等权"
+		}
+	}
+	capDesc := "低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）"
+	if opts.IsCompute {
+		capDesc = "低分位容量仅在策略显式引用成交额列时给出，因子现算来源不自动补读成交额列"
+	}
+	return attributionLimitationPrefix + "事后 Beta 按对齐日收益回归（" + betaDesc + "，不足 30 日或爆仓省略）；" + capDesc
 }
 
 // limitations 是每份回放报告都要标注的局限；用到永续、股票除权/涨跌停、次根开盘成交或紧凑落盘时另作说明。
@@ -405,6 +940,6 @@ func limitations(opts limitationOptions) []string {
 	if opts.CompactBars {
 		notes = append(notes, "紧凑落盘模式：逐期明细不保存目标权重与持仓快照，仅保留曲线、指标、摘要与仓位变动事件")
 	}
-	notes = append(notes, riskMetricsLimitation, qualityMetricsLimitation)
+	notes = append(notes, riskMetricsLimitation, qualityMetricsLimitation, attributionLimitation(opts))
 	return notes
 }

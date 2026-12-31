@@ -2,7 +2,6 @@ package perfmetrics
 
 import (
 	"math"
-	"slices"
 	"sort"
 	"time"
 )
@@ -79,8 +78,12 @@ func (s *DailySampler) Add(t time.Time, value float64) {
 	if keyFn == nil {
 		keyFn = defaultUTCDayKey
 	}
-	key := keyFn(t)
-	if key == "" {
+	s.AddWithKey(keyFn(t), t, value)
+}
+
+// AddWithKey 按调用方已算好的日期键喂入一个时间点的权益/净值；非有限值或空日期键会被忽略。
+func (s *DailySampler) AddWithKey(key string, t time.Time, value float64) {
+	if !isFinite(value) || key == "" {
 		return
 	}
 	if n := len(s.keys); n == 0 {
@@ -124,13 +127,37 @@ func (s DailySampler) Len() int {
 	return len(s.points)
 }
 
+// DailyKeyedPoint 是带日期键（如 YYYY-MM-DD）的每日收盘观测点。
+type DailyKeyedPoint struct {
+	Day   string
+	Time  time.Time
+	Value float64
+}
+
 // Points 返回按日期键升序排列的每日收盘点副本。
 func (s DailySampler) Points() []Point {
+	keyed := s.KeyedPoints()
+	if len(keyed) == 0 {
+		return nil
+	}
+	out := make([]Point, len(keyed))
+	for i, item := range keyed {
+		out[i] = Point{Time: item.Time, Value: item.Value}
+	}
+	return out
+}
+
+// KeyedPoints 返回按日期键升序排列的每日收盘观测点副本（含日期键），供跨序列按日对齐与分期统计复用。
+func (s DailySampler) KeyedPoints() []DailyKeyedPoint {
 	if len(s.points) == 0 {
 		return nil
 	}
 	if !s.needSort {
-		return slices.Clone(s.points)
+		out := make([]DailyKeyedPoint, len(s.points))
+		for i, p := range s.points {
+			out[i] = DailyKeyedPoint{Day: s.keys[i], Time: p.Time, Value: p.Value}
+		}
+		return out
 	}
 	order := make([]int, len(s.keys))
 	for i := range order {
@@ -139,9 +166,9 @@ func (s DailySampler) Points() []Point {
 	sort.Slice(order, func(i, j int) bool {
 		return s.keys[order[i]] < s.keys[order[j]]
 	})
-	out := make([]Point, len(order))
+	out := make([]DailyKeyedPoint, len(order))
 	for i, idx := range order {
-		out[i] = s.points[idx]
+		out[i] = DailyKeyedPoint{Day: s.keys[idx], Time: s.points[idx].Time, Value: s.points[idx].Value}
 	}
 	return out
 }

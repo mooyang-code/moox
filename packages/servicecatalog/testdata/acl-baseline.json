@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 23,
-    "methods": 317,
-    "read_only_methods": 145,
-    "retryable_methods": 150,
+    "methods": 318,
+    "read_only_methods": 146,
+    "retryable_methods": 151,
     "callers": 20,
     "principals": 1
   },
@@ -1516,6 +1516,12 @@
           "timeout_ms": 30000
         },
         {
+          "name": "EvaluateReplaySplit",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 5000
+        },
+        {
           "name": "GetLifecycle",
           "read_only": true,
           "retryable": true,
@@ -2282,6 +2288,7 @@
       "trpc.moox.strategy.StrategyMgr/CreateStrategyInstance",
       "trpc.moox.strategy.StrategyMgr/DeleteStrategy",
       "trpc.moox.strategy.StrategyMgr/DeleteStrategyInstance",
+      "trpc.moox.strategy.StrategyMgr/EvaluateReplaySplit",
       "trpc.moox.strategy.StrategyMgr/GetLifecycle",
       "trpc.moox.strategy.StrategyMgr/GetReplay",
       "trpc.moox.strategy.StrategyMgr/GetStrategy",
@@ -2603,6 +2610,7 @@
       "trpc.moox.strategy.StrategyMgr/CreateStrategyInstance",
       "trpc.moox.strategy.StrategyMgr/DeleteStrategy",
       "trpc.moox.strategy.StrategyMgr/DeleteStrategyInstance",
+      "trpc.moox.strategy.StrategyMgr/EvaluateReplaySplit",
       "trpc.moox.strategy.StrategyMgr/GetLifecycle",
       "trpc.moox.strategy.StrategyMgr/GetReplay",
       "trpc.moox.strategy.StrategyMgr/GetStrategy",
