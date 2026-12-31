@@ -121,7 +121,7 @@
   - 任务与成员：`factor task list|show|create|enable|disable|delete|params`、`factor member add|remove|enable|disable`；批量配置写成因子任务文件后 `./bin/moox-cli factor task apply --file <文件>`；
   - 补算与状态：`factor recalc submit|list|show|cancel`（左闭右开）、`factor status`；
   - 任务能不能计算：`./bin/moox-cli factor task status [--task-id <任务>]`，列出引擎计算前的逐项检查与处理办法；任务不需要生命周期命令，检查通过就自动计算；
-  - 离线本地开发与引擎维护：`factor local functions|check|eval|inspect|report`（无需连接集群即可检查、试算、体检与评估因子表达式）；`factor engine series-bounds|series-fields|check-subject` 经网关核对因子机本地序列，`factor engine tune|reconcile|reset-gap-ledger|reset-local-state|backfill` 封装因子机本地运维命令（详情见 [`factor-dsl.md`](factor-dsl.md) 与 [`infra-ops.md`](infra-ops.md)）；
+  - 离线本地开发与引擎维护：`factor local functions|check|eval|inspect|report|stress`（无需连接集群即可检查、试算、体检、评估与压力测试因子表达式）；`factor engine series-bounds|series-fields|check-subject` 经网关核对因子机本地序列，`factor engine tune|reconcile|reset-gap-ledger|reset-local-state|backfill` 封装因子机本地运维命令（详情见 [`factor-dsl.md`](factor-dsl.md) 与 [`infra-ops.md`](infra-ops.md)）；
   - 模块级生命周期：`./bin/moox-cli lifecycle status|pause|resume|release|catchup`，默认连因子引擎，`--module` 换模块；`resume --manual-release` 追平后停在待放行，等 `release`；
     没有单个模块或整套系统的重置命令，清空数据只用 `setup wipe`（破坏性，必须先得到用户明确同意）；
   - 自定义算子 `./bin/moox-cli udf new|build|publish|preview|activate|list|show`（[`udf.md`](udf.md)；`activate` 默认只看影响清单，`--yes` 才切换）。

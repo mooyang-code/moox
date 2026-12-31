@@ -1,4 +1,4 @@
-// Package tool 提供因子表达式离线工具的核心实现（functions、check、eval、inspect、report），
+// Package tool 提供因子表达式离线工具的核心实现（functions、check、eval、inspect、report、stress），
 // 供独立命令 packages/factorexpr/cmd/factorexpr 与 moox-cli factor local 共用，纯 Go 无 CGO 依赖。
 package tool
 
@@ -24,10 +24,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Run 按命令行参数执行 functions、check、eval、inspect 或 report。
+// Run 按命令行参数执行 functions、check、eval、inspect、report 或 stress。
 func Run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法：factorexpr functions|check|eval|inspect|report [参数]")
+		return errors.New("用法：factorexpr functions|check|eval|inspect|report|stress [参数]")
 	}
 	switch args[0] {
 	case "functions":
@@ -40,8 +40,10 @@ func Run(args []string, out io.Writer) error {
 		return RunInspectArgs(args[1:], out)
 	case "report":
 		return RunReportArgs(args[1:], out)
+	case "stress":
+		return RunStressArgs(args[1:], out)
 	default:
-		return fmt.Errorf("未知子命令 %q（functions、check、eval、inspect、report）", args[0])
+		return fmt.Errorf("未知子命令 %q（functions、check、eval、inspect、report、stress）", args[0])
 	}
 }
 

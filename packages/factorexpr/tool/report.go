@@ -1096,8 +1096,19 @@ func computeQuantilesAndLongShort(
 	numTimes, h, q int,
 	periodsPerYear float64,
 ) ([]QuantileBucketStats, *float64, *LongShortStats) {
+	buckets, mono, ls, _ := computeQuantilesAndLongShortWithReturns(signal, retGrid, primaryBucket, series, numTimes, h, q, periodsPerYear)
+	return buckets, mono, ls
+}
+
+func computeQuantilesAndLongShortWithReturns(
+	signal, retGrid [][]float64,
+	primaryBucket []int,
+	series []exec.SeriesKey,
+	numTimes, h, q int,
+	periodsPerYear float64,
+) ([]QuantileBucketStats, *float64, *LongShortStats, []float64) {
 	if numTimes == 0 || q < 2 || len(primaryBucket) < q {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	type obs struct {
@@ -1202,7 +1213,7 @@ func computeQuantilesAndLongShort(
 		}
 	}
 	if startT < 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	steps := []stepOutcome{firstOutcome}
@@ -1215,7 +1226,7 @@ func computeQuantilesAndLongShort(
 		lastValidIdx--
 	}
 	if lastValidIdx < 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	steps = steps[:lastValidIdx+1]
 
@@ -1315,7 +1326,7 @@ func computeQuantilesAndLongShort(
 	}
 
 	if len(lsActiveRets) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	buckets := make([]QuantileBucketStats, q)
@@ -1389,7 +1400,7 @@ func computeQuantilesAndLongShort(
 		GrossMarginBps:   grossMargin,
 		Bankrupt:         lsBankrupt,
 	}
-	return buckets, monotonicity, ls
+	return buckets, monotonicity, ls, lsTimelineRets
 }
 
 func isFiniteFloat(v float64) bool {

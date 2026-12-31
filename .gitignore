@@ -97,6 +97,7 @@ cover.out.tmp
 *.log
 *.zip
 *.tmp
+.moox-research-trials.jsonl
 
 # trpc-open temporary generation workspaces
 /modules/*/proto/*/tmp-*/

@@ -5,6 +5,7 @@
 #   factor-expr.sh eval --library lib.yaml --factor-id ID --input bars_or_dir --freq 1h [--observed-grid] [--fill-gaps|--no-fill-gaps] --output dsl.csv
 #   factor-expr.sh inspect --input bars_or_dir [--columns col1,col2] [--from T] [--to T] [--format markdown|json|csv]
 #   factor-expr.sh report --library lib.yaml [--factor-id ID] --input bars_or_dir --freq 1d [--observed-grid] [--horizons 1,5,20] [--adj-col adj_factor] [--group-col sw_l1]
+#   factor-expr.sh stress --library lib.yaml [--factor-id ID] --input bars_or_dir --freq 1d [--observed-grid] [--horizon 1] [--idea-id IDEA] [--adj-col adj_factor] [--group-col sw_l1]
 #
 # 优先调用内嵌离线引擎的 moox-cli factor local（零 Go 工具链、零源码依赖，独立 Skill 包与产物包环境开箱即用）：
 #   1. 环境变量 MOOX_CLI 指定的二进制；
@@ -31,8 +32,8 @@ fi
 
 supports_factor_local() {
   local help_out
-  help_out="$("$1" factor local report --help 2>/dev/null || true)"
-  [[ "${help_out}" == *"--horizons"* ]]
+  help_out="$("$1" factor local stress --help 2>/dev/null || true)"
+  [[ "${help_out}" == *"--idea-id"* ]]
 }
 
 if [[ -f "${SCRIPT_DIR}/../find_bin.sh" ]]; then
