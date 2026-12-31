@@ -195,10 +195,11 @@ portfolio: {leverage: 1, max_weight: 0.1}
   filter: "ma__5 > ma__10"                 # 布尔表达式，淘汰的标的记为 filtered
   score: "rank(ma__5 / ma__10 - 1)"        # 数值表达式；rank(x)、zscore(x) 在通过 filter 的样本上计算，可嵌套
   select: {top: 10000, buffer: 2}          # top 与 bottom 二选一；where 二次筛选；buffer 是排名缓冲区
-  weight: {total: 1, method: equal, cap: 0.05}   # method: equal | rank | column（column 须写 column: 列名）；cap 是规则内单标的上限
+  weight: {total: 1, method: equal, cap: 0.05}   # method: equal | rank | column | signal（column 须写 column: 列名）；cap 是规则内单标的上限
 ```
 
 - `weight.method: column` 配 `column: <列名>`（支持主帧列、`来源名.列名` 及配对规则的 `let`/`long.*`/`short.*`/`ratio`）：按正值比例分配规则预算并支持 `cap` 封顶重分配；`<= 0` 记 `weight_non_positive`，4 位精度截断为 0 记 `weight_truncated_zero`；`hold` 补位跳过非正候选，冻结持仓沿用最近一次已知有限值（含 `<= 0`），`hold + calendar` 非建仓根同样检查该列缺失（缺数触发 `exit_missing`）。
+- `weight.method: signal`：按规则 `score` 的方向化有效强度比例配权（`side: long` 取 `score`，`side: short` 取 `-score`，**绝不取绝对值**；空头规则请保留原始有符号分数并用 `select: {bottom: ...}`，勿取反配 `top`）；`<= 0` 前置剔除记 `signal_non_positive`，全部 `<= 0` 预算留现金（绝不退化为等权）；有效强度规范化至 14 位有效数字转精确有理数后仅在正信号集合内做 `cap` 封顶重分配，配权阶段未选中/全非正/`cap` 耗尽留现金时在摘要 `notes` 注明净敞口偏离 0。配合因子层已去均值信号，多空双规则（`select: {top: 10000}` / `{bottom: 10000}`，各 `total: 0.5`）在未触发 `cap` 且 4 位输出截断前等价 BRAIN `scale(demean(x))`（宽截面下 4 位向零截断会留少量现金并记 `weight_truncated_zero`）。保存即拒绝与 `hold`、`select.then`、`type: pair`、`weight.column` 同写；允许与 `holding`、`buffer`、`select.group`、`filter_after`、`scale`、`on_missing`、`stop` 同写；回放页候选超过 50 个标的时默认勾选 `compact_bars`。
 
 - 保存时要求 `cap × 选中数量 ≥ total`（预算分得完；写了 `then` 时选中数量取 `min(一阶段个数, then 个数)`；个数要到运行时才知道的写法跳过这项检查，即 `then` 写比例，或没写 `then` 而 `top`/`bottom` 写比例，分不完的留现金）。`select.top` 写成大于标的数的值就等于全选。
 - `select` 的扩展：`top: 0.1`（(0, 1) 是比例，分母是通过 filter 且分数有效的样本数）配 `count_round: floor | ceil | round`、`count_min`；`range: [10, 13]` 名次闭区间（与 top/bottom、buffer 互斥）；`group: {by: 列, max: 3}` 或 `{by: 列, quotas: [2, 1], rest: 1}` 分组名额（分组值 NaN 的不入选）；`then: {score: "表达式", top: 5}` 在第一段结果上二次排序（与 buffer、hold 互斥；`top`、`bottom` 也可以写 (0, 1) 的比例，分母是第一段选中且分数有效的个数，配 `count_round`、`count_min`）。

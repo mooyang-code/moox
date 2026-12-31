@@ -928,6 +928,7 @@ export function replayFormFromReplay(replay: Replay) {
     funding_column: replay.funding_column ?? "",
     input: replay.input === "compute" ? ("compute" as const) : ("view" as const),
     fill_mode: replay.fill_mode === "next_open" ? ("next_open" as const) : ("close" as const),
-    compact_bars: Boolean(replay.compact_bars)
+    compact_bars: Boolean(replay.compact_bars),
+    preserve_compact_bars: true
   };
 }

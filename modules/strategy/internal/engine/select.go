@@ -90,7 +90,11 @@ func capShortNote(rule *dsl.CompiledRule, count int) string {
 	if weight.Cap.Mul(quant.Must(fmt.Sprint(count))).Cmp(weight.Total) >= 0 {
 		return ""
 	}
-	return fmt.Sprintf("规则 %s 的 select 按比例换算出 %d 个，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金", rule.Rule.ID, count, weight.Cap.String(), count, weight.Total.String())
+	note := fmt.Sprintf("规则 %s 的 select 按比例换算出 %d 个，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金", rule.Rule.ID, count, weight.Cap.String(), count, weight.Total.String())
+	if weight.Method == dsl.WeightMethodSignal {
+		note += "（若与对向规则配对做市场中性，组合净敞口将偏离 0）"
+	}
+	return note
 }
 
 // columnCapShortNote 在 weight.method=column 且配了 cap 时，剔除非正值后有效正值个数 posCount > 0 且 cap × posCount < total 时返回摘要说明。
@@ -103,6 +107,18 @@ func columnCapShortNote(rule *dsl.CompiledRule, posCount int) string {
 		return ""
 	}
 	return fmt.Sprintf("规则 %s 的权重列 %s 仅有 %d 个正值标的，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金", rule.Rule.ID, weight.Column, posCount, weight.Cap.String(), posCount, weight.Total.String())
+}
+
+// signalCapShortNote 在 weight.method=signal 且配了 cap 时，剔除非正信号后有效正信号个数 posCount > 0 且 cap × posCount < total 时返回摘要说明。
+func signalCapShortNote(rule *dsl.CompiledRule, posCount int) string {
+	weight := rule.Rule.Weight
+	if weight.Method != dsl.WeightMethodSignal || !weight.HasCap || posCount <= 0 {
+		return ""
+	}
+	if weight.Cap.Mul(quant.Must(fmt.Sprint(posCount))).Cmp(weight.Total) >= 0 {
+		return ""
+	}
+	return fmt.Sprintf("规则 %s 仅有 %d 个正信号标的，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金（若与对向规则配对做市场中性，组合净敞口将偏离 0）", rule.Rule.ID, posCount, weight.Cap.String(), posCount, weight.Total.String())
 }
 
 // inRange 只保留名次落在 select.range 闭区间里的候选（保持原顺序）；没写 range 时原样返回。

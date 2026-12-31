@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"sort"
+	"strconv"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
@@ -110,6 +111,71 @@ func allocateColumn(ordered []string, weight dsl.Weight, values map[string]float
 	return allocateColumnRat(ordered, weight.Total.Rat(), capRat, values, ratOverrides)
 }
 
+// signalStrengthSigDigits 是 weight.method=signal 将有效信号强度规范化为有理数时保留的有效数字位数：
+// 14 位可吸收绝大多数跨架构（arm64/amd64）浮点尾数舍入差异，同时把单数相对舍入误差压在 5e-14 以内
+// （常规 total ≤ 4 时权重误差低于输出量化容差 1e-13，避免 1/2:1/6 等整格权重少一格，并保证与连续 float64 比例误差严格 < 1e-12）。
+const signalStrengthSigDigits = 14
+
+// signalStrengthRat 把严格大于 0 的有效信号强度规范化至 14 位有效数字再转为精确有理数。
+func signalStrengthRat(u float64) (*big.Rat, bool) {
+	if math.IsNaN(u) || math.IsInf(u, 0) || u <= 0 {
+		return nil, false
+	}
+	norm := strconv.FormatFloat(u, 'g', signalStrengthSigDigits, 64)
+	r, ok := new(big.Rat).SetString(norm)
+	if !ok || r.Sign() <= 0 {
+		return nil, false
+	}
+	return r, true
+}
+
+// allocateSignal 按规则 score 的方向化正信号强度比例分配规则预算：
+//   - side=long 取 u_i = score_i，side=short 取 u_i = -score_i（绝不取绝对值）；
+//   - 仅保留严格 u_i > 0 的标的构成有效集合 C+，u_i <= 0（或无效）的标的在配权前剔除并记入 nonPositive；
+//   - 若 C+ 为空，返回空权重（预算留现金，绝不退化为等权）；
+//   - 有效强度规范化至 14 位有效数字转精确有理数后，仅在 C+ 上执行比例配权与 cap 逐轮封顶重分配（杜绝把超额资金分给非正信号标的）；
+//   - 空头规则的负号由外层 evaluateRank 统一施加。
+func allocateSignal(ordered []string, weight dsl.Weight, scores map[string]float64, side string) (map[string]quant.Decimal, []string, int) {
+	var capRat *big.Rat
+	if weight.HasCap {
+		capRat = weight.Cap.Rat()
+	}
+	return allocateSignalRat(ordered, weight.Total.Rat(), capRat, scores, side)
+}
+
+func allocateSignalRat(ordered []string, totalRat, capRat *big.Rat, scores map[string]float64, side string) (weights map[string]quant.Decimal, nonPositive []string, positiveCount int) {
+	weights = make(map[string]quant.Decimal, len(ordered))
+	if len(ordered) == 0 {
+		return weights, nil, 0
+	}
+	raw := make(map[string]*big.Rat, len(ordered))
+	uncapped := make([]string, 0, len(ordered))
+	short := side == dsl.SideShort
+	for _, id := range ordered {
+		s, ok := scores[id]
+		if !ok || math.IsNaN(s) || math.IsInf(s, 0) {
+			nonPositive = append(nonPositive, id)
+			continue
+		}
+		u := s
+		if short {
+			u = -s
+		}
+		r, ok := signalStrengthRat(u)
+		if !ok {
+			nonPositive = append(nonPositive, id)
+			continue
+		}
+		raw[id] = r
+		uncapped = append(uncapped, id)
+	}
+	positiveCount = len(uncapped)
+	if positiveCount == 0 {
+		return weights, nonPositive, 0
+	}
+	return distributeProportionalRat(ordered, uncapped, totalRat, capRat, raw), nonPositive, positiveCount
+}
+
 // allocateColumnRat 用“剩余预算 × 原始值 ÷ 剩余原始值之和”逐轮封顶：
 // 每轮直接基于原始有理数 raw[id] 判断与重算，分母位数永不随迭代次数膨胀，且与精确迭代重分配数学等价，
 // 严格满足每项 ≤ capRat 且总和 ≤ totalRat（分不完的留现金）。
@@ -143,7 +209,16 @@ func allocateColumnRat(ordered []string, totalRat, capRat *big.Rat, values map[s
 	if positiveCount == 0 {
 		return weights, nonPositive, 0
 	}
-	final := make(map[string]*big.Rat, positiveCount)
+	return distributeProportionalRat(ordered, uncapped, totalRat, capRat, raw), nonPositive, positiveCount
+}
+
+// distributeProportionalRat 仅在已过滤为严格正有理数的 uncapped 集合上执行精确比例分配与逐轮 cap 封顶重分配。
+func distributeProportionalRat(ordered, uncapped []string, totalRat, capRat *big.Rat, raw map[string]*big.Rat) map[string]quant.Decimal {
+	weights := make(map[string]quant.Decimal, len(uncapped))
+	if len(uncapped) == 0 || totalRat.Sign() <= 0 {
+		return weights
+	}
+	final := make(map[string]*big.Rat, len(uncapped))
 	if capRat == nil {
 		sum := new(big.Rat)
 		for _, id := range uncapped {
@@ -156,17 +231,18 @@ func allocateColumnRat(ordered []string, totalRat, capRat *big.Rat, values map[s
 		}
 	} else {
 		remBudget := new(big.Rat).Set(totalRat)
-		for len(uncapped) > 0 && remBudget.Sign() > 0 {
+		active := uncapped
+		for len(active) > 0 && remBudget.Sign() > 0 {
 			remSum := new(big.Rat)
-			for _, id := range uncapped {
+			for _, id := range active {
 				remSum.Add(remSum, raw[id])
 			}
 			if remSum.Sign() <= 0 {
 				break
 			}
-			next := make([]string, 0, len(uncapped))
+			next := make([]string, 0, len(active))
 			capCount := int64(0)
-			for _, id := range uncapped {
+			for _, id := range active {
 				lhs := new(big.Rat).Mul(remBudget, raw[id])
 				rhs := new(big.Rat).Mul(capRat, remSum)
 				if lhs.Cmp(rhs) > 0 {
@@ -177,7 +253,7 @@ func allocateColumnRat(ordered []string, totalRat, capRat *big.Rat, values map[s
 				}
 			}
 			if capCount == 0 {
-				for _, id := range uncapped {
+				for _, id := range active {
 					w := new(big.Rat).Mul(remBudget, raw[id])
 					w.Quo(w, remSum)
 					final[id] = w
@@ -185,7 +261,7 @@ func allocateColumnRat(ordered []string, totalRat, capRat *big.Rat, values map[s
 				break
 			}
 			remBudget.Sub(remBudget, new(big.Rat).Mul(capRat, new(big.Rat).SetInt64(capCount)))
-			uncapped = next
+			active = next
 		}
 	}
 	for _, id := range ordered {
@@ -193,7 +269,7 @@ func allocateColumnRat(ordered []string, totalRat, capRat *big.Rat, values map[s
 			weights[id] = quant.FromRat(w)
 		}
 	}
-	return weights, nonPositive, positiveCount
+	return weights
 }
 
 // orderByRank 把标的按分数排序：top 取降序、bottom 取升序，同分按 instrument_id 升序。

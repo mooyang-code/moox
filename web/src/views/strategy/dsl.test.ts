@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifyWideSignalDSL,
   extractDiagnosticLine,
+  isWideSignalDSL,
   mixedMarketTemplate,
   pairTemplate,
   describeRuleType,
@@ -153,5 +155,210 @@ describe("pair template", () => {
     expect(aged.preview?.market).toContain("配对只能写");
     expect(describeRuleType({ type: "pair" })).toBe("配对");
     expect(describeRuleType({ type: "rank", timing: true })).toBe("固定标的择时");
+  });
+});
+
+describe("isWideSignalDSL", () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `S${i + 1}`);
+
+  it("识别全市场比例 select 或候选超过 50 个标的的 signal 策略", () => {
+    expect(
+      isWideSignalDSL(`name: s
+rules:
+  - id: long_r
+    score: alpha
+    select: { top: 0.5 }
+    weight: { total: 0.5, method: signal }
+  - id: short_r
+    side: short
+    score: alpha
+    select: { bottom: 0.5 }
+    weight: { total: 0.5, method: signal }
+`)
+    ).toBe(true);
+    expect(
+      isWideSignalDSL(`name: s
+rules:
+  - id: long_r
+    score: alpha
+    select: { top: 30 }
+    weight: { total: 0.5, method: signal }
+  - id: short_r
+    side: short
+    score: alpha
+    select: { bottom: 30 }
+    weight: { total: 0.5, method: signal }
+`)
+    ).toBe(true);
+    expect(
+      isWideSignalDSL(`name: s
+rules:
+  - id: r
+    score: alpha
+    select: { range: [1, 51] }
+    weight: { total: 1, method: signal }
+`)
+    ).toBe(true);
+    expect(
+      isWideSignalDSL(`name: s
+universe:
+  include: [${ids(60).join(", ")}]
+rules:
+  - id: long_r
+    score: alpha
+    select: { top: 0.5 }
+    weight: { total: 0.5, method: signal }
+  - id: short_r
+    side: short
+    score: alpha
+    select: { bottom: 0.5 }
+    weight: { total: 0.5, method: signal }
+`)
+    ).toBe(true);
+  });
+
+  it("非 signal、候选不超过 50 个标的或有限小池返回 false", () => {
+    expect(
+      isWideSignalDSL(`name: s
+rules:
+  - id: r
+    score: alpha
+    select: { top: 10000 }
+    weight: { total: 1, method: equal }
+`)
+    ).toBe(false);
+    expect(
+      isWideSignalDSL(`name: s
+rules:
+  - id: long_r
+    score: alpha
+    select: { top: 25 }
+    weight: { total: 0.5, method: signal }
+  - id: short_r
+    side: short
+    score: alpha
+    select: { bottom: 25 }
+    weight: { total: 0.5, method: signal }
+`)
+    ).toBe(false);
+    expect(
+      isWideSignalDSL(`name: s
+universe:
+  include: [${ids(40).join(", ")}]
+rules:
+  - id: long_r
+    score: alpha
+    select: { top: 10000 }
+    weight: { total: 0.5, method: signal }
+  - id: short_r
+    side: short
+    score: alpha
+    select: { bottom: 10000 }
+    weight: { total: 0.5, method: signal }
+`)
+    ).toBe(false);
+    expect(
+      isWideSignalDSL(`name: s
+rules:
+  - id: r
+    pool: [BTC-USDT, ETH-USDT, SOL-USDT]
+    score: alpha
+    select: { top: 0.5 }
+    weight: { total: 1, method: signal }
+`)
+    ).toBe(false);
+    expect(isWideSignalDSL("")).toBe(false);
+    expect(isWideSignalDSL(poolTemplate)).toBe(false);
+  });
+
+  it("规则级 universe 逐字段覆盖语义与后端 Strategy.RuleUniverse 一致", () => {
+    // 1. 策略级 tags + 规则级 include（未覆写 tags）：白名单为 tags 成员 ∪ include，无固定上限 -> wide
+    expect(
+      isWideSignalDSL(`name: s
+universe:
+  tags: [all_swap]
+rules:
+  - id: r
+    universe: { include: [A, B, C] }
+    score: alpha
+    select: { top: 10000 }
+    weight: { total: 1, method: signal }
+`)
+    ).toBe(true);
+    expect(
+      isWideSignalDSL(`name: s
+universe:
+  tags: [all_swap]
+rules:
+  - id: r
+    universe: { include: [A, B, C] }
+    score: alpha
+    select: { top: 0.5 }
+    weight: { total: 1, method: signal }
+`)
+    ).toBe(true);
+
+    // 2. 策略级 include(60) + exclude(20)，规则级 exclude(1) 覆盖而非叠加 -> 59 > 50 -> wide
+    expect(
+      isWideSignalDSL(`name: s
+universe:
+  include: [${ids(60).join(", ")}]
+  exclude: [${ids(20).join(", ")}]
+rules:
+  - id: r
+    universe: { exclude: [S1] }
+    score: alpha
+    select: { top: 10000 }
+    weight: { total: 1, method: signal }
+`)
+    ).toBe(true);
+
+    // 3. 策略级 include(60) + exclude(20)，规则级 exclude: [] 显式清空 -> 60 > 50 -> wide
+    expect(
+      isWideSignalDSL(`name: s
+universe:
+  include: [${ids(60).join(", ")}]
+  exclude: [${ids(20).join(", ")}]
+rules:
+  - id: r
+    universe: { exclude: [] }
+    score: alpha
+    select: { top: 10000 }
+    weight: { total: 1, method: signal }
+`)
+    ).toBe(true);
+
+    // 4. 策略级 tags + include(40)，规则级 tags: [] 显式清空 tags 沿用 include(40) -> 40 <= 50 -> narrow
+    expect(
+      isWideSignalDSL(`name: s
+universe:
+  tags: [layer1]
+  include: [${ids(40).join(", ")}]
+rules:
+  - id: r
+    universe: { tags: [] }
+    score: alpha
+    select: { top: 10000 }
+    weight: { total: 1, method: signal }
+`)
+    ).toBe(false);
+
+    // 5. 策略级 include(40)，规则级 include: [] 清空白名单回到全市场 -> wide
+    expect(
+      isWideSignalDSL(`name: s
+universe:
+  include: [${ids(40).join(", ")}]
+rules:
+  - id: r
+    universe: { include: [] }
+    score: alpha
+    select: { top: 10000 }
+    weight: { total: 1, method: signal }
+`)
+    ).toBe(true);
+
+    // 6. classifyWideSignalDSL 区分非法 YAML 中间态
+    expect(classifyWideSignalDSL("name: s\nportfolio: {")).toBe("invalid");
+    expect(classifyWideSignalDSL("")).toBe("narrow");
   });
 });

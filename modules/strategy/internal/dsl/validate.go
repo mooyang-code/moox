@@ -229,8 +229,8 @@ func validateWeight(prefix string, weight *Weight) error {
 	if weight.Method == "" {
 		weight.Method = WeightMethodEqual
 	}
-	if weight.Method != WeightMethodEqual && weight.Method != WeightMethodRank && weight.Method != WeightMethodColumn {
-		return fmt.Errorf("%s 的 weight.method 必须是 equal、rank 或 column", prefix)
+	if weight.Method != WeightMethodEqual && weight.Method != WeightMethodRank && weight.Method != WeightMethodColumn && weight.Method != WeightMethodSignal {
+		return fmt.Errorf("%s 的 weight.method 必须是 equal、rank、column 或 signal", prefix)
 	}
 	if weight.Method == WeightMethodColumn {
 		if strings.TrimSpace(weight.Column) == "" {
@@ -272,6 +272,9 @@ func validateRankRule(prefix string, rule *Rule, sources map[string]struct{}) er
 		}
 	}
 	sel := rule.Select
+	if rule.Weight.Method == WeightMethodSignal && sel.Then != nil {
+		return fmt.Errorf("%s 的 weight.method: signal 不能与 select.then 同时使用（存在两段分数）", prefix)
+	}
 	if sel.Group != nil {
 		if source, _ := SplitSourceColumn(sel.Group.By); source != "" {
 			if _, declared := sources[source]; !declared {

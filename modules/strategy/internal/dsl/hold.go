@@ -47,7 +47,7 @@ func decodeHold(node *yaml.Node, path string) (*Hold, error) {
 	return hold, nil
 }
 
-// validateHold 校验 hold 的取值与互斥：hold 自己维护持有集合，不能再叠加 buffer、holding 的 bars/offsets、then、range 与 filter_after；
+// validateHold 校验 hold 的取值与互斥：hold 自己维护持有集合，不能再叠加 weight.method: signal、buffer、holding 的 bars/offsets、then、range 与 filter_after；
 // 可以与 holding.calendar 同写（按日历判进出场），这时只能有一个批次。
 func validateHold(prefix string, rule *Rule) error {
 	hold := rule.Hold
@@ -61,6 +61,8 @@ func validateHold(prefix string, rule *Rule) error {
 		return fmt.Errorf("%s 的 hold.allow_reentry 不能与大于 0 的 cooldown_bars 同时使用（允许当根补回就没有冷却）", prefix)
 	}
 	switch {
+	case rule.Weight.Method == WeightMethodSignal:
+		return fmt.Errorf("%s 的 weight.method: signal 不能与 hold 同时使用（冻结持仓没有当期分数）", prefix)
 	case rule.Select.Buffer > 0:
 		return fmt.Errorf("%s 的 hold 不能与 select.buffer 同时使用", prefix)
 	case rule.Select.Then != nil:
