@@ -597,7 +597,14 @@ func holdCalendarWeights(rule *dsl.CompiledRule, held []string, rankOf map[strin
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("hold 状态里 %s 的基准权重无效：%w", id, err)
 		}
-		weights[id] = share.Mul(weight.Total)
+		prod := share.Mul(weight.Total)
+		if !share.IsZero() && prod.IsZero() {
+			if truncatedZero == nil {
+				truncatedZero = make(map[string]bool)
+			}
+			truncatedZero[id] = true
+		}
+		weights[id] = prod
 	}
 	if len(base) == 0 {
 		base = nil

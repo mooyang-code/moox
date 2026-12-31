@@ -635,3 +635,89 @@ rules:
 	require.Equal(t, StageDropped, findItem(t, d1, "h", "B").Stage)
 	require.Equal(t, reasonWeightTruncatedZero, findItem(t, d1, "h", "B").Reason)
 }
+
+// P2-A 回归：holding 规则部分批次止损且剩余批次展示权重先截断为 0、再被 scale 放大时，
+// 明细正确恢复为 StageWeighted 并保留 ;stopped:N 后缀。
+func TestScalePromotionPreservesPartialStopSuffix(t *testing.T) {
+	raw := `
+name: holding_partial_stop_scale
+market: { select: swap }
+rules:
+  - id: r
+    type: rank
+    score: mom
+    select: { top: 1 }
+    holding: { bars: 2, offsets: [0, 1] }
+    weight: { total: 0.0001, method: equal }
+    scale: { expr: "10", max: 10 }
+    stop: { loss: 0.1 }
+`
+	strategy, err := dsl.Parse([]byte(raw))
+	require.NoError(t, err)
+	program, err := dsl.Compile(strategy, []string{"close", "mom"})
+	require.NoError(t, err)
+
+	// Bar 0：建满两个批次（offset 0、1），A 的入场价均为 100。
+	d0, err := evalFrame(program, makeSwapFrame(program, 0, map[string]map[string]float64{
+		"A": {"mom": 2, "close": 100},
+		"B": {"mom": 1, "close": 100},
+	}), State{})
+	require.NoError(t, err)
+	// Bar 1：A 跌到 92（未触 10% 止损），offset=1 重建选 A（入场价 92），offset=0 沿用入场价 100。
+	d1, err := evalFrame(program, makeSwapFrame(program, 1, map[string]map[string]float64{
+		"A": {"mom": 2, "close": 92},
+		"B": {"mom": 1, "close": 100},
+	}), d0.State)
+	require.NoError(t, err)
+	// Bar 2：A 跌到 89，offset=0（入场 100）止损，offset=1（入场 92）继续持有（原始权重 0.00005 截断为 0，经 scale=10 放大到 0.0005）。
+	// 本期 offset=0 重建改选 B（A 在冷却中），所以 A 仅由延续批次 offset=1 持有并带 stopped:1 后缀。
+	d2, err := evalFrame(program, makeSwapFrame(program, 2, map[string]map[string]float64{
+		"A": {"mom": 2, "close": 89},
+		"B": {"mom": 1, "close": 100},
+	}), d1.State)
+	require.NoError(t, err)
+	itemA := findItem(t, d2, "r", "A")
+	require.Equal(t, StageWeighted, itemA.Stage)
+	require.Equal(t, "0.0005", itemA.Weight)
+	require.Equal(t, "10", itemA.Scale)
+	require.Equal(t, "holding;stopped:1", itemA.Reason)
+}
+
+// P2-B 回归：hold + calendar 份额非 0 但乘以 total 后在 18 位精度下截断为 0 时，建仓根与非建仓根均记为 weight_truncated_zero。
+func TestHoldCalendarShareTimesTotalTruncatedZero(t *testing.T) {
+	raw := `
+name: hold_cal_prod_trunc
+market: { select: swap }
+rules:
+  - id: h
+    type: rank
+    score: mom
+    select: { top: 2 }
+    holding: { calendar: week, days: [1] }
+    hold: {}
+    weight: { total: 0.5, method: column, column: inv_vol }
+`
+	strategy, err := dsl.Parse([]byte(raw))
+	require.NoError(t, err)
+	program, err := dsl.Compile(strategy, []string{"close", "mom", "inv_vol"})
+	require.NoError(t, err)
+
+	// B 份额约 1.5e-18 -> 18 位小数截断为 0.000000000000000001（非 0），乘 total=0.5 后截断为 0。
+	rows := map[string]map[string]float64{
+		"A": {"mom": 2, "inv_vol": 1e12},
+		"B": {"mom": 1, "inv_vol": 1.5e-6},
+	}
+	f0 := makeSwapFrame(program, 0, rows)
+	f0.Holdings = map[string]HoldingClock{"h": {Scheduled: map[int]int64{1: 0}}}
+	d0, err := evalFrame(program, f0, State{})
+	require.NoError(t, err)
+	require.Equal(t, StageDropped, findItem(t, d0, "h", "B").Stage)
+	require.Equal(t, reasonWeightTruncatedZero, findItem(t, d0, "h", "B").Reason)
+
+	f1 := makeSwapFrame(program, 1, rows)
+	f1.Holdings = map[string]HoldingClock{"h": {Scheduled: map[int]int64{1: 0}}}
+	d1, err := evalFrame(program, f1, d0.State)
+	require.NoError(t, err)
+	require.Equal(t, StageDropped, findItem(t, d1, "h", "B").Stage)
+	require.Equal(t, reasonWeightTruncatedZero, findItem(t, d1, "h", "B").Reason)
+}

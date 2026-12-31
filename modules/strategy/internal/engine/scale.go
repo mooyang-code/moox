@@ -3,6 +3,7 @@ package engine
 import (
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
@@ -38,7 +39,8 @@ func applyScale(rule *dsl.CompiledRule, frame Frame, result *ruleResult, toleran
 	}
 	at := make(map[string]int, len(result.items))
 	for i, item := range result.items {
-		if item.Stage == StageWeighted || (item.Stage == StageDropped && item.Reason == reasonWeightTruncatedZero) {
+		_, wasTruncated := result.truncatedReasons[item.InstrumentID]
+		if item.Stage == StageWeighted || (item.Stage == StageDropped && wasTruncated) {
 			at[item.InstrumentID] = i
 		}
 	}
@@ -57,8 +59,16 @@ func applyScale(rule *dsl.CompiledRule, frame Frame, result *ruleResult, toleran
 		if i, ok := at[id]; ok {
 			display := truncateWeightWith(weight, tolerance)
 			if result.items[i].Stage == StageDropped && !display.IsZero() {
+				restored := result.truncatedReasons[id]
+				if suffix, ok := strings.CutPrefix(result.items[i].Reason, reasonWeightTruncatedZero+";"); ok && suffix != "" {
+					if restored == "" {
+						restored = suffix
+					} else {
+						restored = restored + ";" + suffix
+					}
+				}
 				result.items[i].Stage = StageWeighted
-				result.items[i].Reason = result.truncatedReasons[id]
+				result.items[i].Reason = restored
 			}
 			if result.items[i].Stage == StageWeighted {
 				result.items[i].Weight = display.String()
