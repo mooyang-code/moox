@@ -46,15 +46,8 @@ func TestSimDenseRunnerBitExactParity(t *testing.T) {
 
 	runBoth := func(t *testing.T, label string, req RunRequest) {
 		t.Helper()
-		forkSource := func(src BarSource) BarSource {
-			if ms, ok := src.(*MemorySource); ok {
-				return ms.Fork()
-			}
-			return src
-		}
 		// 参考路径：RecordBars=true + Explain=true + EvaluateBarFn=EvaluateBar（禁用 simDenseRunner、FastState 与 settleDenseClose）
 		refReq := req
-		refReq.Source = forkSource(req.Source)
 		refReq.Options.RecordBars = true
 		refReq.Options.Explain = true
 		refReq.EvaluateBarFn = EvaluateBar
@@ -63,7 +56,6 @@ func TestSimDenseRunnerBitExactParity(t *testing.T) {
 
 		// 快路径 1：simDenseRunner + FastState + settleDenseClose（RecordBars=false, Explain=false）
 		fastReq := req
-		fastReq.Source = forkSource(req.Source)
 		fastReq.Options.RecordBars = false
 		fastReq.Options.Explain = false
 		fastReq.EvaluateBarFn = nil
@@ -73,7 +65,6 @@ func TestSimDenseRunnerBitExactParity(t *testing.T) {
 
 		// 快路径 2：simDenseRunner + RecordBars=true + Explain=false（保留逐根记录，关闭 FastState）
 		recReq := req
-		recReq.Source = forkSource(req.Source)
 		recReq.Options.RecordBars = true
 		recReq.Options.Explain = false
 		recReq.EvaluateBarFn = nil
@@ -479,6 +470,431 @@ portfolio:
 
 	// 顺带核对空状态直接调用 EvaluateDense + MaterializeState 不崩溃
 	_ = engine.State{}
+
+	t.Run("MultiMarket_MissingSelectLeg_RuleMarketStop", func(t *testing.T) {
+		// P1-1 回归：双市场 select: spot, prefer: swap，规则指定 market: swap 且带止损；
+		// 第 1 根 A 在选币市场 spot 缺行、但 swap 暴跌 50%，不得把 A 装入 swap 视图误触发止损与冷却。
+		const spec = `name: multimkt_missing_select_stop
+bar: 1h
+market: {select: spot, prefer: swap}
+rules:
+  - id: swap_rule
+    type: rank
+    side: long
+    market: swap
+    score: "m"
+    select: {top: 1}
+    weight: {total: 0.5, method: equal}
+    stop: {loss: 0.10, price: close, cooldown_bars: 5}
+portfolio:
+  leverage: 1.0
+  max_missing: 0.5
+`
+		strategy, err := dsl.Parse([]byte(spec))
+		require.NoError(t, err)
+		program, err := dsl.Compile(strategy, []string{"close", "m"})
+		require.NoError(t, err)
+		resolved := frame.NewResolved(strategy, period.DefaultCalendar, "1h", []string{"close", "m"}, nil, nil)
+
+		start := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
+		bars := make([]period.PeriodBoundaries, 4)
+		for i := range bars {
+			b, err := period.FromStorageStart(period.DefaultCalendar, "1h", start.Add(time.Duration(i)*time.Hour))
+			require.NoError(t, err)
+			bars[i] = b
+		}
+		subjects := []frame.Subject{
+			{SubjectID: "A-USDT", Active: true},
+			{SubjectID: "B-USDT", Active: true},
+		}
+		spotBars := make(map[int64]map[string]frame.Row, len(bars))
+		swapBars := make(map[int64]map[string]frame.Row, len(bars))
+		for i, b := range bars {
+			k := b.StorageStart.Unix()
+			sp := map[string]frame.Row{
+				"B-USDT": {DataTime: b.StorageStart, Values: map[string]float64{"close": 100, "m": 1}},
+			}
+			swA := 100.0
+			if i == 1 {
+				// 第 1 根：A 缺 spot 行，同时 swap 价跌至 50（若误装入 swap 视图会立刻触发 10% 止损 + 5 根冷却）
+				swA = 50.0
+			} else {
+				sp["A-USDT"] = frame.Row{DataTime: b.StorageStart, Values: map[string]float64{"close": 100, "m": 10}}
+			}
+			sw := map[string]frame.Row{
+				"A-USDT": {DataTime: b.StorageStart, Values: map[string]float64{"close": swA, "m": 10}},
+				"B-USDT": {DataTime: b.StorageStart, Values: map[string]float64{"close": 100, "m": 1}},
+			}
+			spotBars[k] = sp
+			swapBars[k] = sw
+		}
+		runBoth(t, "MultiMarketMissingSelectStop", RunRequest{
+			Program:  program,
+			Resolved: resolved,
+			Markets: []Market{
+				{Market: dsl.MarketSpot, Subjects: subjects},
+				{Market: dsl.MarketSwap, Subjects: subjects},
+			},
+			Bars: bars,
+			Source: &MemorySource{Segments: map[string]MarketSegment{
+				dsl.MarketSpot: {Rows: frame.RangeRows{Bars: spotBars}},
+				dsl.MarketSwap: {Rows: frame.RangeRows{Bars: swapBars}},
+			}},
+			Options: Options{InitialEquity: 1000, ChunkBars: 4},
+		})
+	})
+
+	t.Run("SwitchView_ClearPassed_ReevaluatesAge", func(t *testing.T) {
+		// P1-2 回归：模拟线上回放 viewSource.switchView 在分片 2 前清空 passed，且新索引无 A 历史，
+		// 验证 simDenseRunner 不沿用旧分片 ageKnownBits，重新剔除 A 并选出 B，与 EvaluateBar 逐位一致。
+		const spec = `name: switch_view_age_reset
+bar: 1h
+market: {select: swap}
+universe:
+  min_age_bars: 10
+rules:
+  - id: top1
+    type: rank
+    side: long
+    score: "m"
+    select: {top: 1}
+    weight: {total: 1.0, method: equal}
+portfolio:
+  leverage: 1.0
+  max_missing: 0.5
+`
+		strategy, err := dsl.Parse([]byte(spec))
+		require.NoError(t, err)
+		program, err := dsl.Compile(strategy, []string{"close", "m"})
+		require.NoError(t, err)
+		resolved := frame.NewResolved(strategy, period.DefaultCalendar, "1h", []string{"close", "m"}, nil, nil)
+
+		start := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)
+		bars := make([]period.PeriodBoundaries, 2)
+		for i := range bars {
+			b, err := period.FromStorageStart(period.DefaultCalendar, "1h", start.Add(time.Duration(i)*time.Hour))
+			require.NoError(t, err)
+			bars[i] = b
+		}
+		subjects := []frame.Subject{
+			{SubjectID: "A-USDT", Active: true},
+			{SubjectID: "B-USDT", Active: true},
+		}
+		rows := map[int64]map[string]frame.Row{
+			bars[0].StorageStart.Unix(): {
+				"A-USDT": {DataTime: bars[0].StorageStart, Values: map[string]float64{"close": 100, "m": 1}},
+				"B-USDT": {DataTime: bars[0].StorageStart, Values: map[string]float64{"close": 100, "m": 2}},
+			},
+			bars[1].StorageStart.Unix(): {
+				"A-USDT": {DataTime: bars[1].StorageStart, Values: map[string]float64{"close": 100, "m": 10}},
+				"B-USDT": {DataTime: bars[1].StorageStart, Values: map[string]float64{"close": 100, "m": 2}},
+			},
+		}
+		makeSwitchSource := func() BarSource {
+			passed := make(map[int]map[string]struct{})
+			calls := 0
+			return &switchViewTestSource{
+				loadFn: func(seg []period.PeriodBoundaries) map[string]MarketSegment {
+					calls++
+					if calls == 2 {
+						// 模拟 switchView 换代清空 passed
+						clear(passed)
+					}
+					p := frame.NewPresence(resolved, passed)
+					for _, b := range seg {
+						target := b.BarIndex - 9
+						p.AddIndex("B-USDT", target)
+						if calls == 1 {
+							// 仅分片 1（旧索引）里 A 满足年龄；分片 2（新索引）里 A 无历史
+							p.AddIndex("A-USDT", target)
+						}
+					}
+					return map[string]MarketSegment{
+						dsl.MarketSwap: {Rows: frame.RangeRows{Bars: rows}, Ages: p},
+					}
+				},
+			}
+		}
+
+		refRes, err := Run(ctx, RunRequest{
+			Program:       program,
+			Resolved:      resolved,
+			Markets:       []Market{{Market: dsl.MarketSwap, Subjects: subjects}},
+			Bars:          bars,
+			Source:        makeSwitchSource(),
+			Options:       Options{InitialEquity: 1000, ChunkBars: 1, RecordBars: true, Explain: true},
+			EvaluateBarFn: EvaluateBar,
+		})
+		require.NoError(t, err)
+		fastRes, err := Run(ctx, RunRequest{
+			Program:  program,
+			Resolved: resolved,
+			Markets:  []Market{{Market: dsl.MarketSwap, Subjects: subjects}},
+			Bars:     bars,
+			Source:   makeSwitchSource(),
+			Options:  Options{InitialEquity: 1000, ChunkBars: 1, RecordBars: false, Explain: false},
+		})
+		require.NoError(t, err)
+		assertSimResultsByteIdentical(t, "SwitchViewClearPassed", refRes, fastRes)
+		// 第 1 根 A 必须被年龄剔除，终态只持有 B-USDT
+		_, hasA := fastRes.FinalState.Targets[engine.TargetKey("A-USDT", dsl.MarketSwap)]
+		_, hasB := fastRes.FinalState.Targets[engine.TargetKey("B-USDT", dsl.MarketSwap)]
+		require.False(t, hasA, "换代清空 passed 后，新索引缺历史的 A-USDT 不得被选入")
+		require.True(t, hasB, "换代后满足年龄的 B-USDT 应被选入")
+	})
+
+	t.Run("StrategyTagsUnusedWhenAllRulesOverride", func(t *testing.T) {
+		// P2-1/P2-3 回归：策略级声明了 tags，但所有规则均覆盖了 universe 成员，此时惰性不查策略级标签（Members=nil 不报错）。
+		const spec = `name: lazy_strategy_tags
+bar: 1h
+market: {select: swap}
+universe:
+  tags: [unused_strategy_tag]
+rules:
+  - id: r1
+    type: rank
+    side: long
+    pool: [A-USDT, B-USDT]
+    score: "m"
+    select: {top: 1}
+    weight: {total: 1.0, method: equal}
+portfolio:
+  leverage: 1.0
+`
+		strategy, err := dsl.Parse([]byte(spec))
+		require.NoError(t, err)
+		program, err := dsl.Compile(strategy, []string{"close", "m"})
+		require.NoError(t, err)
+		resolved := frame.NewResolved(strategy, period.DefaultCalendar, "1h", []string{"close", "m"}, nil, nil)
+		start := time.Date(2025, 8, 1, 0, 0, 0, 0, time.UTC)
+		b0, err := period.FromStorageStart(period.DefaultCalendar, "1h", start)
+		require.NoError(t, err)
+		rows := map[int64]map[string]frame.Row{
+			b0.StorageStart.Unix(): {
+				"A-USDT": {DataTime: b0.StorageStart, Values: map[string]float64{"close": 100, "m": 2}},
+				"B-USDT": {DataTime: b0.StorageStart, Values: map[string]float64{"close": 100, "m": 1}},
+			},
+		}
+		runBoth(t, "LazyStrategyTags", RunRequest{
+			Program:  program,
+			Resolved: resolved,
+			Markets: []Market{{Market: dsl.MarketSwap, Subjects: []frame.Subject{
+				{SubjectID: "A-USDT", Active: true},
+				{SubjectID: "B-USDT", Active: true},
+			}}},
+			Bars:    []period.PeriodBoundaries{b0},
+			Source:  &MemorySource{Segments: map[string]MarketSegment{dsl.MarketSwap: {Rows: frame.RangeRows{Bars: rows}}}},
+			Members: nil,
+			Options: Options{InitialEquity: 1000, ChunkBars: 1},
+		})
+	})
+
+	t.Run("Randomized_MultiMarket_EvaluateBar_Vs_SimDenseRunner", func(t *testing.T) {
+		// 随机对拍（含双市场、规则级 market、止损冷却、多批持有、单边缺行、动态 SubjectsAt、次根开盘）：
+		// 持续防线防止未来修改再次在 simDenseRunner 与 EvaluateBar 之间引入语义分叉。
+		const spec = `name: rand_multimkt_parity
+bar: 1h
+market: {select: spot, prefer: swap}
+rules:
+  - id: r_spot
+    type: rank
+    side: long
+    market: spot
+    filter: "vol > 0"
+    score: "rank(m)"
+    select: {top: 2}
+    holding: {bars: 3, offsets: [0, 1, 2]}
+    weight: {total: 0.4, method: equal}
+    stop: {loss: 0.08, trailing: 0.10, price: extreme, cooldown_bars: 3}
+  - id: r_swap
+    type: rank
+    side: short
+    market: swap
+    score: "-zscore(n)"
+    select: {top: 2}
+    holding: {bars: 2, offsets: [0, 1]}
+    weight: {total: 0.4, method: equal}
+    stop: {loss: 0.08, price: close, cooldown_bars: 2}
+portfolio:
+  leverage: 1.5
+  max_missing: 0.5
+`
+		strategy, err := dsl.Parse([]byte(spec))
+		require.NoError(t, err)
+		program, err := dsl.Compile(strategy, []string{"close", "high", "low", "m", "n", "vol"})
+		require.NoError(t, err)
+		resolved := frame.NewResolved(strategy, period.DefaultCalendar, "1h", []string{"close", "high", "low", "m", "n", "vol"}, nil, nil)
+
+		ids := []string{"S0-USDT", "S1-USDT", "S2-USDT", "S3-USDT", "S4-USDT", "S5-USDT"}
+		start := time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC)
+		const numBars = 24
+		bars := make([]period.PeriodBoundaries, numBars)
+		for i := 0; i < numBars; i++ {
+			b, err := period.FromStorageStart(period.DefaultCalendar, "1h", start.Add(time.Duration(i)*time.Hour))
+			require.NoError(t, err)
+			bars[i] = b
+		}
+
+		for seed := uint64(1); seed <= 30; seed++ {
+			rng := rand.New(rand.NewPCG(20250901, seed))
+			spotBars := make(map[int64]map[string]frame.Row, numBars)
+			swapBars := make(map[int64]map[string]frame.Row, numBars)
+			prices := make([]float64, len(ids))
+			for i := range prices {
+				prices[i] = 50 + rng.Float64()*50
+			}
+			// 动态市场状态表：按 barEnd 制造随机停牌与单边缺行
+			spotSubsAt := make(map[int64][]frame.Subject, numBars)
+			swapSubsAt := make(map[int64][]frame.Subject, numBars)
+			for tIdx, b := range bars {
+				k := b.StorageStart.Unix()
+				sp := make(map[string]frame.Row, len(ids))
+				sw := make(map[string]frame.Row, len(ids))
+				spSubs := make([]frame.Subject, 0, len(ids))
+				swSubs := make([]frame.Subject, 0, len(ids))
+				for i, id := range ids {
+					prices[i] = math.Max(1.0, prices[i]*(1+(rng.Float64()-0.5)*0.24))
+					mVal := rng.NormFloat64()
+					nVal := rng.NormFloat64()
+					spSusp := tIdx > 2 && rng.IntN(16) == 0
+					swSusp := tIdx > 2 && rng.IntN(16) == 0
+					spSubs = append(spSubs, frame.Subject{SubjectID: id, Active: !spSusp, Suspended: spSusp})
+					swSubs = append(swSubs, frame.Subject{SubjectID: id, Active: !swSusp, Suspended: swSusp})
+					// 随机 12% 单边缺行（独立于 spot 与 swap）
+					if rng.IntN(8) != 0 {
+						sp[id] = frame.Row{DataTime: b.StorageStart, Values: map[string]float64{
+							"open": prices[i] * 0.99, "close": prices[i], "high": prices[i] * 1.06, "low": prices[i] * 0.94,
+							"m": mVal, "n": nVal, "vol": 100,
+						}}
+					}
+					if rng.IntN(8) != 0 {
+						swPx := prices[i] * (0.95 + rng.Float64()*0.10)
+						sw[id] = frame.Row{DataTime: b.StorageStart, Values: map[string]float64{
+							"open": swPx * 0.99, "close": swPx, "high": swPx * 1.06, "low": swPx * 0.94,
+							"m": mVal, "n": nVal, "vol": 100,
+						}}
+					}
+				}
+				spotBars[k] = sp
+				swapBars[k] = sw
+				spotSubsAt[b.BarEnd.Unix()] = spSubs
+				swapSubsAt[b.BarEnd.Unix()] = swSubs
+			}
+			fillMode := FillClose
+			if seed%2 == 0 {
+				fillMode = FillNextOpen
+			}
+			runBoth(t, fmt.Sprintf("RandMultiMkt_seed%d", seed), RunRequest{
+				Program:  program,
+				Resolved: resolved,
+				Markets: []Market{
+					{Market: dsl.MarketSpot, SubjectsAt: func(barEnd time.Time) []frame.Subject { return spotSubsAt[barEnd.Unix()] }},
+					{Market: dsl.MarketSwap, SubjectsAt: func(barEnd time.Time) []frame.Subject { return swapSubsAt[barEnd.Unix()] }},
+				},
+				Bars: bars,
+				Source: &MemorySource{Segments: map[string]MarketSegment{
+					dsl.MarketSpot: {Rows: frame.RangeRows{Bars: spotBars}},
+					dsl.MarketSwap: {Rows: frame.RangeRows{Bars: swapBars}},
+				}},
+				Options: Options{
+					InitialEquity: 10000,
+					SpotFeeBps:    5,
+					SwapFeeBps:    4,
+					SlippageBps:   2,
+					FillMode:      fillMode,
+					ChunkBars:     8,
+				},
+			})
+		}
+	})
+}
+
+type switchViewTestSource struct {
+	loadFn func([]period.PeriodBoundaries) map[string]MarketSegment
+}
+
+func (s *switchViewTestSource) Load(_ context.Context, seg []period.PeriodBoundaries, _ engine.ParamSet) (map[string]MarketSegment, error) {
+	return s.loadFn(seg), nil
+}
+func (s *switchViewTestSource) End() time.Time                { return time.Time{} }
+func (s *switchViewTestSource) Applied(int64) engine.ParamSet { return nil }
+func (s *switchViewTestSource) Rejected(int64) []string       { return nil }
+func (s *switchViewTestSource) Close(context.Context) error   { return nil }
+
+// TestPairedStrategyConcurrentSharedMemorySource 验证配对策略（不走 simDenseRunner）多 goroutine 并发共享同一只读
+// MemorySource（含 *frame.Presence）时，sim.Run 自动 Fork 隔离 passed 状态，零数据竞争且结果逐位一致。
+func TestPairedStrategyConcurrentSharedMemorySource(t *testing.T) {
+	const spec = `name: pair_concurrent_presence
+bar: 1h
+market: {select: swap}
+universe:
+  min_age_bars: 5
+rules:
+  - id: p1
+    type: pair
+    pairs:
+      - {id: ab, long: A-USDT, short: B-USDT}
+    score: "1"
+    select: {top: 1}
+    weight: {total: 0.5}
+portfolio:
+  leverage: 1.0
+`
+	strategy, err := dsl.Parse([]byte(spec))
+	require.NoError(t, err)
+	program, err := dsl.Compile(strategy, []string{"close"})
+	require.NoError(t, err)
+	resolved := frame.NewResolved(strategy, period.DefaultCalendar, "1h", []string{"close"}, nil, nil)
+
+	start := time.Date(2025, 10, 1, 0, 0, 0, 0, time.UTC)
+	bars := make([]period.PeriodBoundaries, 12)
+	rows := make(map[int64]map[string]frame.Row, len(bars))
+	presence := frame.NewPresence(resolved, nil)
+	for i := range bars {
+		b, err := period.FromStorageStart(period.DefaultCalendar, "1h", start.Add(time.Duration(i)*time.Hour))
+		require.NoError(t, err)
+		bars[i] = b
+		presence.AddIndex("A-USDT", b.BarIndex-4)
+		presence.AddIndex("B-USDT", b.BarIndex-4)
+		rows[b.StorageStart.Unix()] = map[string]frame.Row{
+			"A-USDT": {DataTime: b.StorageStart, Values: map[string]float64{"close": 100 + float64(i)}},
+			"B-USDT": {DataTime: b.StorageStart, Values: map[string]float64{"close": 100 - float64(i)*0.5}},
+		}
+	}
+	sharedSrc := &MemorySource{Segments: map[string]MarketSegment{
+		dsl.MarketSwap: {Rows: frame.RangeRows{Bars: rows}, Ages: presence},
+	}}
+	subjects := []frame.Subject{
+		{SubjectID: "A-USDT", Active: true},
+		{SubjectID: "B-USDT", Active: true},
+	}
+
+	ctx := context.Background()
+	const workers = 8
+	results := make([]Result, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = Run(ctx, RunRequest{
+				Program:  program,
+				Resolved: resolved,
+				Markets:  []Market{{Market: dsl.MarketSwap, Subjects: subjects}},
+				Bars:     bars,
+				Source:   sharedSrc,
+				Options:  Options{InitialEquity: 10000, SwapFeeBps: 4, ChunkBars: 6},
+			})
+		}(w)
+	}
+	wg.Wait()
+	for w := 0; w < workers; w++ {
+		require.NoError(t, errs[w], "paired worker %d 失败", w)
+	}
+	for w := 1; w < workers; w++ {
+		assertSimResultsByteIdentical(t, fmt.Sprintf("PairedConcurrent/w%d", w), results[0], results[w])
+	}
 }
 
 // TestSimDenseRunnerConcurrentSharedPresence 验证多 goroutine 并发共享同一只读 MemorySource（含 *frame.Presence）时，

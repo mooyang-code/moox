@@ -489,7 +489,7 @@ func inspectColumn(
 			varAcc := 0.0
 			for _, v := range finiteVals {
 				d := v - mean
-				varAcc += d * d
+				varAcc += float64(d * d)
 			}
 			out.Std = perfmetrics.FinitePtr(math.Sqrt(varAcc / float64(len(finiteVals)-1)))
 		}
@@ -639,14 +639,14 @@ func sortedQuantile(sorted []float64, p float64) *float64 {
 	if n == 1 {
 		return perfmetrics.FinitePtr(sorted[0])
 	}
-	pos := p * float64(n-1)
+	pos := float64(p * float64(n-1))
 	lo := int(math.Floor(pos))
 	hi := int(math.Ceil(pos))
 	if lo == hi {
 		return perfmetrics.FinitePtr(sorted[lo])
 	}
 	w := pos - float64(lo)
-	return perfmetrics.FinitePtr(sorted[lo] + w*(sorted[hi]-sorted[lo]))
+	return perfmetrics.FinitePtr(sorted[lo] + float64(w*(sorted[hi]-sorted[lo])))
 }
 
 func safeRatio(num, den int) float64 {

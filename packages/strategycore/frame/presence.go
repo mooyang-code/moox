@@ -40,19 +40,31 @@ func NewPresence(resolved Resolved, passed map[int]map[string]struct{}) *Presenc
 // Passed 返回各年龄档位已通过判定的标的集合。
 func (p *Presence) Passed() map[int]map[string]struct{} { return p.passed }
 
-// Fork 返回共享只读页位图但拥有独立已通过集合（passed）的轻量副本，
-// 供并发或多轮独立仿真安全复用同一份只读历史年龄索引，不拷贝页位图。
+// Fork 返回共享只读页位图但拥有独立已通过集合（passed）与日历序号缓存的轻量副本，
+// 供并发或多轮独立仿真安全复用同一份只读历史年龄索引，不拷贝页位图，且完整保留既有 passed 种子。
 func (p *Presence) Fork() *Presence {
 	if p == nil {
 		return nil
+	}
+	passed := make(map[int]map[string]struct{}, len(p.passed))
+	for n, set := range p.passed {
+		if set == nil {
+			continue
+		}
+		cp := make(map[string]struct{}, len(set))
+		for id := range set {
+			cp[id] = struct{}{}
+		}
+		passed[n] = cp
 	}
 	return &Presence{
 		bySubject: p.bySubject,
 		subjects:  p.subjects,
 		pages:     p.pages,
 		anyPages:  p.anyPages,
+		cache:     make(map[int64]int64),
 		resolved:  p.resolved,
-		passed:    make(map[int]map[string]struct{}, len(p.passed)),
+		passed:    passed,
 	}
 }
 
@@ -166,10 +178,21 @@ func (p *Presence) Probe(n int, bar period.PeriodBoundaries) AgeProbe {
 	}
 }
 
+// SeedKnownPassed 将 p.passed[n] 中已在 syms 登记的标的同步写入调用方独享的 dst 位图（不清空未登记项，调用前由调用方按需清零）。
+func (p *Presence) SeedKnownPassed(n int, syms *engine.SymbolIndex, dst []uint64) {
+	if p == nil || len(p.passed) == 0 {
+		return
+	}
+	for id := range p.passed[n] {
+		if s, ok := syms.Lookup(id); ok {
+			dst[s>>6] |= uint64(1) << (s & 63)
+		}
+	}
+}
+
 // ProbeSyms 是 Probe 的稠密位图版本：直接按 SymbolIndex 下标判定 instruments 在 bar 时刻是否满足 n 根年龄要求，
-// 满足的标的置位进 dstBits，语义与 Probe 逐位等价。
-// 当 knownPassed 非空时，已通过状态完全记录在调用方独享的 knownPassed 位图中（不写 p.passed，支持多 goroutine 并发共享只读 Presence）；
-// 当 knownPassed 为空时，沿用 p.PassedFor(n) 记录已通过标的。
+// 满足的标的置位进 dstBits 并保持 p.passed[n] 同步，语义与 Probe 逐位等价。
+// 当 knownPassed 非空时，先走位图 O(1) 命中跳过字符串 map 查询，新通过的标的同步回写 knownPassed 与 p.passed[n]。
 func (p *Presence) ProbeSyms(n int, bar period.PeriodBoundaries, syms *engine.SymbolIndex, instruments []uint32, knownPassed []uint64, dstBits []uint64) error {
 	target := bar.BarIndex - int64(n-1)
 	anyRows := hasInWindow(p.anyPages, target)
@@ -203,6 +226,10 @@ func (p *Presence) ProbeSyms(n int, bar period.PeriodBoundaries, syms *engine.Sy
 			if psym, ok := p.bySubject[id]; ok && hasInWindow(p.pages[psym], target) {
 				knownPassed[w] |= bit
 				dstBits[w] |= bit
+				if seedPassed == nil {
+					seedPassed = p.PassedFor(n)
+				}
+				seedPassed[id] = struct{}{}
 				satisfied++
 			}
 		}

@@ -36,32 +36,6 @@ func validPrice(value float64, ok bool) bool {
 	return ok && !math.IsNaN(value) && !math.IsInf(value, 0) && value > 0
 }
 
-// readStopPrices 读取标的本期的参考价；任一需要的价格缺失、非有限或不大于 0 时返回 false（本期不判止损、不更新最有利价格）。
-func readStopPrices(row Row, hasRow bool, short bool, mode string) (stopPrices, bool) {
-	if !hasRow {
-		return stopPrices{}, false
-	}
-	closeValue, ok := row.Values["close"]
-	if !validPrice(closeValue, ok) {
-		return stopPrices{}, false
-	}
-	prices := stopPrices{close: closeValue, adverse: closeValue, favorable: closeValue}
-	if mode != dsl.StopPriceExtreme {
-		return prices, true
-	}
-	high, okHigh := row.Values["high"]
-	low, okLow := row.Values["low"]
-	if !validPrice(high, okHigh) || !validPrice(low, okLow) {
-		return stopPrices{}, false
-	}
-	if short {
-		prices.adverse, prices.favorable = high, low
-	} else {
-		prices.adverse, prices.favorable = low, high
-	}
-	return prices, true
-}
-
 // stopEpsilon 是阈值比较的浮点余量：100 × (1 − 0.05) 之类的乘积会差最后一位，边界上的价格应当触发。
 const stopEpsilon = 1e-12
 

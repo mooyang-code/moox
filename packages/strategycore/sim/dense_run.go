@@ -3,6 +3,7 @@ package sim
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/bits"
 	"strings"
@@ -84,22 +85,23 @@ type simDenseRunner struct {
 	sources [][]denseSourceCache
 
 	// 规则 universe 与年龄元数据
-	defaultUniv denseRuleUniverse
-	ruleUnivs   []denseRuleUniverse
-	ageLevels   []int
-	minAgeLvl   int // resolved.MinAgeBars 在 ageLevels 中的下标（-1 表示无）
-	ruleAges    []denseRuleAge
+	defaultUniv     denseRuleUniverse
+	usesDefaultUniv bool
+	ruleUnivs       []denseRuleUniverse
+	ageLevels       []int
+	minAgeLvl       int // resolved.MinAgeBars 在 ageLevels 中的下标（-1 表示无）
+	ruleAges        []denseRuleAge
 
 	// 槽位映射：symToLedgerSlot[reqMktPos][sym] = ledger slot + 1（0 表示未填充）
 	symToLedgerSlot [][]uint32
 
 	// 每根复用的位图与切片缓冲（零每 bar map 分配）
+	barSubjects   [][]frame.Subject
 	activeBits    [][]uint64
 	suspBits      [][]uint64
 	hasSuspMkt    []bool
 	listedBits    [][]uint64
 	tradableBits  [][]uint64
-	setsSubjBits  []uint64
 	univBits      []uint64
 	involvedBits  []uint64
 	defaultExpBit []uint64
@@ -113,10 +115,11 @@ type simDenseRunner struct {
 	inMarketSyms  []uint32
 	prevAllowBits []uint64
 
-	// 年龄判定结果：[levelIdx][reqMktPos] -> bitset / judged；ageKnownBits 跨期累计本轮已通过标的（不写共享 Presence.passed）
-	agePassedBits [][][]uint64
-	ageKnownBits  [][][]uint64
-	ageJudged     [][]bool
+	// 年龄判定结果：[levelIdx][reqMktPos] -> bitset / judged；每段首根按 Presence.passed 重同步 ageKnownBits 以感知换代清空
+	agePassedBits  [][][]uint64
+	ageKnownBits   [][][]uint64
+	ageSyncPending [][]bool
+	ageJudged      [][]bool
 
 	// 单遍结算提取的稠密切片缓冲
 	curRows        [][]denseBarRow
@@ -154,6 +157,7 @@ func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []
 		staticAllActive: make([]bool, numMkts),
 		sources:         make([][]denseSourceCache, numMkts),
 		symToLedgerSlot: make([][]uint32, numMkts),
+		barSubjects:     make([][]frame.Subject, numMkts),
 		activeBits:      make([][]uint64, numMkts),
 		suspBits:        make([][]uint64, numMkts),
 		hasSuspMkt:      make([]bool, numMkts),
@@ -310,6 +314,7 @@ func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []
 			r.ruleUnivs[i] = buildRuleUniv(program.Strategy.RuleUniverse(rule), true)
 		} else {
 			r.ruleUnivs[i] = r.defaultUniv
+			r.usesDefaultUniv = true
 		}
 	}
 
@@ -324,10 +329,12 @@ func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []
 	}
 	r.agePassedBits = make([][][]uint64, len(r.ageLevels))
 	r.ageKnownBits = make([][][]uint64, len(r.ageLevels))
+	r.ageSyncPending = make([][]bool, len(r.ageLevels))
 	r.ageJudged = make([][]bool, len(r.ageLevels))
 	for li := range r.ageLevels {
 		r.agePassedBits[li] = make([][]uint64, numMkts)
 		r.ageKnownBits[li] = make([][]uint64, numMkts)
+		r.ageSyncPending[li] = make([]bool, numMkts)
 		r.ageJudged[li] = make([]bool, numMkts)
 	}
 	mktPosByName := make(map[string]int, numMkts)
@@ -370,6 +377,11 @@ func (r *simDenseRunner) onNewChunk() {
 	for mi := range r.sources {
 		for si := range r.sources[mi] {
 			r.sources[mi][si].cacheValid = false
+		}
+	}
+	for li := range r.ageSyncPending {
+		for mi := range r.ageSyncPending[li] {
+			r.ageSyncPending[li][mi] = true
 		}
 	}
 }
@@ -464,14 +476,18 @@ func (r *simDenseRunner) evaluateAndExtract(
 	numMkts := len(r.markets)
 	numRules := len(r.program.Rules)
 
-	// 1. 登记可能在本期首次出现的标的并单次拍平当期行情行切片（消除后续 2 遍 map 迭代与 Lookup）
+	// 1. 登记可能在本期首次出现的标的并单次拍平当期行情行切片（消除后续 2 遍 map 迭代与 Lookup；动态市场每根仅调用一次 SubjectsAt）
 	for mi, m := range r.markets {
 		if m.SubjectsAt != nil {
-			for _, sub := range m.SubjectsAt(bar.BarEnd) {
+			subs := m.SubjectsAt(bar.BarEnd)
+			r.barSubjects[mi] = subs
+			for _, sub := range subs {
 				if sub.SubjectID != "" {
 					syms.Intern(sub.SubjectID)
 				}
 			}
+		} else {
+			r.barSubjects[mi] = m.Subjects
 		}
 		current := segments[m.Market].Rows.Bars[key]
 		rows := r.curRows[mi][:0]
@@ -508,7 +524,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 		}
 		ids, err := r.members(ctx, bar.BarEnd, tag)
 		if err != nil {
-			return -1, err
+			return -1, fmt.Errorf("读取标签 %s 的成员：%w", tag, err)
 		}
 		for _, id := range ids {
 			if id != "" {
@@ -520,7 +536,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 		tagRawMembers = append(tagRawMembers, ids)
 		return idx, nil
 	}
-	// 先确保标签成员已全部 Intern（仅在策略/规则声明了标签时发生）
+	// 先确保标签成员已全部 Intern（仅在存在使用默认 universe 的规则时才查询策略级标签，与 frame.BuildSets 惰性行为一致）
 	collectUnivTags := func(ru denseRuleUniverse) error {
 		for _, tag := range ru.u.Tags {
 			if _, err := fetchTag(tag); err != nil {
@@ -534,8 +550,10 @@ func (r *simDenseRunner) evaluateAndExtract(
 		}
 		return nil
 	}
-	if err := collectUnivTags(r.defaultUniv); err != nil {
-		return engine.Decision{}, nil, err
+	if r.usesDefaultUniv {
+		if err := collectUnivTags(r.defaultUniv); err != nil {
+			return engine.Decision{}, nil, err
+		}
 	}
 	for i := range r.ruleUnivs {
 		if r.ruleUnivs[i].overrides {
@@ -548,8 +566,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 	numSyms := syms.Len()
 	words := denseBitWords(numSyms)
 
-	// 2. 构建各市场 activeBits / suspBits / listedBits / tradableBits 与 setsSubjBits / univBits
-	r.setsSubjBits = denseEnsureBits(r.setsSubjBits, numSyms)
+	// 2. 构建各市场 activeBits / suspBits / listedBits / tradableBits 与 univBits
 	r.univBits = denseEnsureBits(r.univBits, numSyms)
 
 	r.denseSuspended = r.denseSuspended[:0]
@@ -566,9 +583,6 @@ func (r *simDenseRunner) evaluateAndExtract(
 			copy(r.listedBits[mi], r.staticActive[mi])
 			copy(r.tradableBits[mi], r.staticActive[mi])
 			if isSelectMkt {
-				for w := 0; w < len(r.staticActive[mi]); w++ {
-					r.setsSubjBits[w] |= r.staticActive[mi][w]
-				}
 				for _, cr := range r.curRows[mi] {
 					if denseHasBit(r.activeBits[mi], cr.sym) {
 						denseSetBit(r.univBits, cr.sym)
@@ -578,7 +592,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 			continue
 		}
 
-		rawSubjects := m.SubjectsForBar(bar.BarEnd)
+		rawSubjects := r.barSubjects[mi]
 		for _, sub := range rawSubjects {
 			if sub.SubjectID == "" {
 				continue
@@ -597,7 +611,6 @@ func (r *simDenseRunner) evaluateAndExtract(
 				denseSetBit(r.activeBits[mi], s)
 				denseSetBit(r.suspBits[mi], s)
 				denseSetBit(r.listedBits[mi], s)
-				denseSetBit(r.setsSubjBits, s)
 				denseSetBit(r.univBits, s)
 				r.hasSuspMkt[mi] = true
 				continue
@@ -606,9 +619,6 @@ func (r *simDenseRunner) evaluateAndExtract(
 				denseSetBit(r.activeBits[mi], s)
 				denseSetBit(r.listedBits[mi], s)
 				denseSetBit(r.tradableBits[mi], s)
-				if isSelectMkt {
-					denseSetBit(r.setsSubjBits, s)
-				}
 			}
 		}
 		if isSelectMkt {
@@ -754,7 +764,13 @@ func (r *simDenseRunner) evaluateAndExtract(
 					}
 				}
 				if p, ok := ages.(*frame.Presence); ok {
-					r.ageKnownBits[li][mi] = denseGrowBits(r.ageKnownBits[li][mi], numSyms)
+					if r.ageSyncPending[li][mi] {
+						r.ageKnownBits[li][mi] = denseEnsureBits(r.ageKnownBits[li][mi], numSyms)
+						p.SeedKnownPassed(n, syms, r.ageKnownBits[li][mi])
+						r.ageSyncPending[li][mi] = false
+					} else {
+						r.ageKnownBits[li][mi] = denseGrowBits(r.ageKnownBits[li][mi], numSyms)
+					}
 					if err := p.ProbeSyms(n, bar, syms, r.inMarketSyms, r.ageKnownBits[li][mi], r.agePassedBits[li][mi]); err != nil {
 						var skip *frame.SkipError
 						if errors.As(err, &skip) {
@@ -1003,7 +1019,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 			id := cr.id
 			row := cr.row
 			isTradable := !dynamicMkt || denseHasBit(r.tradableBits[mi], s)
-			if view != nil && isTradable && denseHasBit(r.setsSubjBits, s) {
+			if view != nil && isTradable && denseHasBit(r.univBits, s) {
 				if hasMinAge && denseHasBit(r.listedBits[mi], s) && !denseHasBit(r.agePassedBits[r.minAgeLvl][mi], s) {
 					view.AgedOut[s>>6] |= 1 << (s & 63)
 				}

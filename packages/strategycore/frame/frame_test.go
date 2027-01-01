@@ -103,6 +103,31 @@ func TestPresence3BarToleranceAndGap(t *testing.T) {
 	require.Equal(t, SkipHistoryInsufficient, skip.Reason)
 }
 
+func TestPresenceForkPreservesPassedAndSupportsAdd(t *testing.T) {
+	resolved := Resolved{Calendar: period.DefaultCalendar, Bar: "1h", MinAgeBars: 10}
+	parent := NewPresence(resolved, map[int]map[string]struct{}{10: {"SEED": {}}})
+	parent.AddIndex("A", 89)
+
+	forked := parent.Fork()
+	require.Contains(t, forked.Passed()[10], "SEED", "Fork 必须完整保留既有 passed 种子")
+
+	// 在副本上通过新标的并调用 Add，不 panic 且不污染父对象
+	got, err := forked.Probe(10, period.PeriodBoundaries{BarIndex: 100})(context.Background(), []string{"SEED", "A"})
+	require.NoError(t, err)
+	require.Contains(t, got, "SEED")
+	require.Contains(t, got, "A")
+	require.NotContains(t, parent.Passed()[10], "A", "副本写入 passed 不得影响父对象")
+
+	barStart := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	require.NotPanics(t, func() {
+		forked.Add(resolved, RangeRows{
+			Bars: map[int64]map[string]Row{
+				barStart.Unix(): {"NEW": {DataTime: barStart}},
+			},
+		})
+	})
+}
+
 func TestAssembleFrameAndMergeSourceRowsAndMarkSuspended(t *testing.T) {
 	strategy, err := dsl.Parse([]byte(`name: assemble_test
 bar: 1h

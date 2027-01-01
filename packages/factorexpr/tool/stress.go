@@ -1608,7 +1608,7 @@ func computeSignalWeightedLongShort(
 				w = -0.5 * ((-d) / negSurvSum)
 			}
 			weights[s] = w
-			portRet += w * retGrid[s][t]
+			portRet += float64(w * retGrid[s][t])
 			if aw := math.Abs(w); aw > maxAbsW {
 				maxAbsW = aw
 			}
@@ -2407,7 +2407,7 @@ func averageValidSignalUniverse(sig [][]float64, bucket []int, numTimes int) flo
 // subUniverseSharpeDropThreshold 按广度平方根折算（1 - 0.75·√ratio，对齐 BRAIN sub-universe 口径）：
 // 标的数缩减至 ratio 倍时理论夏普自然按 √ratio 缩放（Top 50% 阈值约 47.0%，Top 30% 阈值约 58.9%），避免健康因子误报红线。
 func subUniverseSharpeDropThreshold(ratio float64) float64 {
-	return 1.0 - 0.75*math.Sqrt(ratio)
+	return 1.0 - float64(0.75*math.Sqrt(ratio))
 }
 
 func evaluateSubUniverseStress(

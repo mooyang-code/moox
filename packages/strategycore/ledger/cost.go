@@ -37,8 +37,8 @@ type CostModel interface {
 	// SpotBuyCashMultiplier 返回现货买入单位名义金额所需现金倍数（默认 1 + spotFeeRate + slippageRate），用于现金不足时按比例缩减买单。
 	SpotBuyCashMultiplier() float64
 	// AdjustSpotOrder 按交易规则修正现货单笔委托金额（deltaValue > 0 为买入，< 0 为卖出）；
-	// 例如 A 股买入向下取整至 100 股整手、卖出允许零股全清；默认模型原样返回 deltaValue。
-	AdjustSpotOrder(currentQty, deltaValue, price, dust float64) float64
+	// key 为持仓键（供二期 A 股逐标的 T+1 可卖数量跟踪使用）；默认模型原样返回 deltaValue。
+	AdjustSpotOrder(key string, currentQty, deltaValue, price, dust float64) float64
 }
 
 // DefaultCostModel 是现货/永续固定比例手续费与固定滑点默认实现（所有乘加显式截断为 float64 阻断 arm64 FMA）。
@@ -76,6 +76,6 @@ func (m DefaultCostModel) SpotBuyCashMultiplier() float64 {
 }
 
 // AdjustSpotOrder 默认模型不做整手或 T+1 限制，原样返回委托金额。
-func (m DefaultCostModel) AdjustSpotOrder(_, deltaValue, _, _ float64) float64 {
+func (m DefaultCostModel) AdjustSpotOrder(_ string, _, deltaValue, _, _ float64) float64 {
 	return deltaValue
 }

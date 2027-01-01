@@ -28,8 +28,9 @@ type EvaluateOptions struct {
 	Explain bool
 	// Session 非空时复用跨 bar 的符号索引、编译列计划、权重缓存与工作区切片。
 	Session *EvalSession
-	// FastState 为 true 时，会话在跨 bar 连续仿真期间就地复用 Decision.Targets 缓冲，并将 State.Targets 与
-	// 批次止损峰值回写延迟至仿真结束时调用 EvalSession.MaterializeState 一次性物化（仅限不保留中间 Decision 的纯回放）。
+	// FastState 为 true 时，会话在跨 bar 连续仿真期间就地复用 Decision.Targets 缓冲，跳过展示用 Decision.Summary
+	//（含 Gross/Net/Cash/Turnover、Rules 统计与 Notes）构造，并将 State.Targets、RuleState.Held 与批次止损峰值回写延迟至
+	// 仿真结束时调用 EvalSession.MaterializeState 一次性物化（仅限不保留中间 Decision 的纯离线回放）。
 	FastState bool
 }
 

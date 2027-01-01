@@ -53,13 +53,55 @@ func TestTrailingStopUsesPreviousPeak(t *testing.T) {
 }
 
 func TestReadStopPricesRejectsInvalid(t *testing.T) {
-	_, ok := readStopPrices(Row{Values: map[string]float64{"close": 0}}, true, false, dsl.StopPriceClose)
+	makeTracker := func(vals map[string]float64, hasRow bool, short bool) denseStopTracker {
+		view := DenseMarketView{
+			RowPresent: make([]uint64, 1),
+			ColValues:  make([][]float64, 3),
+			ColPresent: make([][]uint64, 3),
+		}
+		for c := 0; c < 3; c++ {
+			view.ColValues[c] = make([]float64, 1)
+			view.ColPresent[c] = make([]uint64, 1)
+		}
+		if hasRow {
+			view.SetRowPresent(0)
+			if v, ok := vals["close"]; ok {
+				view.SetColValue(0, 0, v)
+			}
+			if v, ok := vals["high"]; ok {
+				view.SetColValue(1, 0, v)
+			}
+			if v, ok := vals["low"]; ok {
+				view.SetColValue(2, 0, v)
+			}
+		}
+		return denseStopTracker{
+			short:    short,
+			view:     &view,
+			closeCol: 0,
+			highCol:  1,
+			lowCol:   2,
+		}
+	}
+
+	tr := makeTracker(map[string]float64{"close": 0}, true, false)
+	_, ok := tr.readPrices(0, dsl.StopPriceClose)
 	require.False(t, ok)
-	_, ok = readStopPrices(Row{Values: map[string]float64{"close": math.NaN()}}, true, false, dsl.StopPriceClose)
+
+	tr = makeTracker(map[string]float64{"close": math.NaN()}, true, false)
+	_, ok = tr.readPrices(0, dsl.StopPriceClose)
 	require.False(t, ok)
-	_, ok = readStopPrices(Row{Values: map[string]float64{"close": 10}}, true, false, dsl.StopPriceExtreme)
+
+	tr = makeTracker(map[string]float64{"close": 10}, false, false)
+	_, ok = tr.readPrices(0, dsl.StopPriceClose)
+	require.False(t, ok, "无行时必须拒绝")
+
+	tr = makeTracker(map[string]float64{"close": 10}, true, false)
+	_, ok = tr.readPrices(0, dsl.StopPriceExtreme)
 	require.False(t, ok, "extreme 缺 high/low")
-	prices, ok := readStopPrices(Row{Values: map[string]float64{"close": 10, "high": 12, "low": 9}}, true, true, dsl.StopPriceExtreme)
+
+	tr = makeTracker(map[string]float64{"close": 10, "high": 12, "low": 9}, true, true)
+	prices, ok := tr.readPrices(0, dsl.StopPriceExtreme)
 	require.True(t, ok)
 	require.Equal(t, stopPrices{close: 10, adverse: 12, favorable: 9}, prices)
 }

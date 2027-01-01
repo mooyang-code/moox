@@ -358,7 +358,7 @@ func randomParityFrame(r *rand.Rand, program *dsl.Program, barIndex int64, ids [
 }
 
 // TestDenseEngine10000RandomDSLsParity 运行 10,000 份随机编译通过的 DSL（覆盖全部规则/配权/止损/缩放/分组/多市场/规则级市场/参数/来源组合），
-// 逐 bar 断言稠密引擎 + 字节码 VM（复用 EvalSession）与 _legacy 引擎逐位一致，且 Explain=false 与 Explain=true 的非 Items 字段逐位一致。
+// 逐 bar 断言稠密引擎 + 字节码 VM 在复用 EvalSession、FastState 与新鲜求值间逐位一致，且 Explain=false 与 Explain=true 的非 Items 字段逐位一致。
 func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 	targetCompiled := 10000
 	if v := os.Getenv("MOOX_PARITY_COUNT"); v != "" {
@@ -585,7 +585,7 @@ func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 		totalCompiled.Load(), totalBars.Load(), paramsCompiled.Load(), nestedNormCompiled.Load(), calendarCompiled.Load(), colWeightCompiled.Load(), sigWeightCompiled.Load(), largeUniBars.Load())
 }
 
-// TestDenseEnginePairRulesParityAndExplainFalse 验证配对策略（手动与自动、let、ratio、hold、on_missing、单腿停牌、现货缩容）在 Dense 与 Legacy、Explain=false 下逐位一致。
+// TestDenseEnginePairRulesParityAndExplainFalse 验证配对策略（手动与自动、let、ratio、hold、on_missing、单腿停牌、现货缩容）在复用会话与 Explain=false 下逐位一致。
 func TestDenseEnginePairRulesParityAndExplainFalse(t *testing.T) {
 	dslCases := []struct {
 		name string
@@ -778,7 +778,7 @@ portfolio:
 }
 
 // TestDenseEngineHoldColumnCalendarExplainFalseStateParity 专项验证 hold + method=column + holding=calendar + group
-// 在 Explain=false 时依然完整保留 HoldState.TruncatedZero、WeightValues、Groups 与 Weights，非建仓根状态与 Legacy 逐位一致。
+// 在 Explain=false 时依然完整保留 HoldState.TruncatedZero、WeightValues、Groups 与 Weights，非建仓根状态与 Explain=true 逐位一致。
 func TestDenseEngineHoldColumnCalendarExplainFalseStateParity(t *testing.T) {
 	raw := `name: hold_col_cal_parity
 market: {select: spot, prefer: spot}
@@ -1104,7 +1104,7 @@ portfolio:
 }
 
 // TestSymbolIndexCrossBarDynamicAppendRegression 验证先乱序追加小 ID 触发 rebuildAlphaRank 后，
-// 再追加介于末位 ID 与最大 ID 之间的新标的时，alphaRank 与同分选币必须与 Legacy 严格一致。
+// 再追加介于末位 ID 与最大 ID 之间的新标的时，alphaRank 与同分选币必须与新鲜构造会话严格一致。
 func TestSymbolIndexCrossBarDynamicAppendRegression(t *testing.T) {
 	strategy, err := dsl.Parse([]byte(`name: dyn_append
 market: {select: spot, prefer: spot}
@@ -1302,7 +1302,7 @@ portfolio: {leverage: 1, max_missing: 1}
 }
 
 // TestDenseScaleRetiredHoldingBars0AndShortCircuitRegression 验证 holding 延续批次中已超 max_age_bars 且无行的持仓，
-// 在 bars[0].col 与短路三元 ? : 的 scale 表达式上与 Legacy 严格一致。
+// 在 bars[0].col 与短路三元 ? : 的 scale 表达式上与新鲜求值、Explain=false 严格一致。
 func TestDenseScaleRetiredHoldingBars0AndShortCircuitRegression(t *testing.T) {
 	cases := []struct {
 		name      string

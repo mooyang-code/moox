@@ -208,6 +208,7 @@ type DenseStep struct {
 	NoBuySlots    []uint32
 	NoSellSlots   []uint32
 	Targets       []DenseTarget
+	HoldSlots     []uint32
 	Suspended     []uint32
 	Funding       []DenseEntry
 	HasFunding    bool
@@ -239,7 +240,6 @@ type denseLedger struct {
 
 	// 资金费快照（槽位索引 + 按 sortKeys 排列的活跃槽位列表）
 	fundingValues []float64
-	fundingBits   []uint64
 	fundingSlots  []uint32
 
 	// skipMapSync 为 true 时跳过每期 l.Positions / l.FundingBasis map 维护（仅在 SyncPositions / MarshalJSON 时物化）。
@@ -328,7 +328,6 @@ func (d *denseLedger) ensureCap(need int, publicPositions map[string]*Position) 
 	words := (need + 63) >> 6
 	d.activeBits = growSlice(d.activeBits, words)
 	d.fundingValues = growSlice(d.fundingValues, need)
-	d.fundingBits = growSlice(d.fundingBits, words)
 
 	d.priceEpoch = growSlice(d.priceEpoch, need)
 	d.slotPrices = growSlice(d.slotPrices, need)
@@ -524,7 +523,6 @@ func (d *denseLedger) markUnfilled(s uint32) {
 
 func (d *denseLedger) clearFundingSnapshot() {
 	for _, s := range d.fundingSlots {
-		d.fundingBits[s>>6] &^= uint64(1) << (s & 63)
 		d.fundingValues[s] = 0
 	}
 	d.fundingSlots = d.fundingSlots[:0]
@@ -547,6 +545,21 @@ func (l *Ledger) syncFromPublicMapsIfNeeded() {
 		}
 	}
 	if !posMatched {
+		// l.Positions 的指针可能指向 d.slots 自身：必须先按值快照后再清零槽位，避免删键时把剩余持仓一并清空。
+		type savedPos struct {
+			key string
+			pos Position
+		}
+		var saved []savedPos
+		if len(l.Positions) > 0 {
+			saved = make([]savedPos, 0, len(l.Positions))
+			for key, pos := range l.Positions {
+				if pos == nil {
+					continue
+				}
+				saved = append(saved, savedPos{key: key, pos: *pos})
+			}
+		}
 		clear(d.activeBits)
 		for _, s := range d.activeSlots {
 			d.slots[s] = Position{}
@@ -554,14 +567,11 @@ func (l *Ledger) syncFromPublicMapsIfNeeded() {
 		d.activeSlots = d.activeSlots[:0]
 		d.activeCount = 0
 		d.activeDirty = true
-		if len(l.Positions) > 0 {
-			for key, pos := range l.Positions {
-				if pos == nil {
-					continue
-				}
-				s := d.table.Intern(key)
+		if len(saved) > 0 {
+			for _, item := range saved {
+				s := d.table.Intern(item.key)
 				d.ensureCap(d.table.Len(), nil)
-				d.slots[s] = *pos
+				d.slots[s] = item.pos
 				d.setActive(s)
 			}
 			// 全部扩容完成后统一绑定指针，避免中途扩容令先绑定指针失效。
@@ -593,7 +603,6 @@ func (l *Ledger) syncFromPublicMapsIfNeeded() {
 				s := d.table.Intern(key)
 				d.ensureCap(d.table.Len(), l.Positions)
 				d.fundingValues[s] = v
-				d.fundingBits[s>>6] |= uint64(1) << (s & 63)
 				d.fundingSlots = append(d.fundingSlots, s)
 			}
 			d.table.SortSlots(d.fundingSlots)
@@ -614,6 +623,7 @@ func (l *Ledger) ensureDense() *denseLedger {
 // loadMapInputs 将 map 形式的 Step / Mark 输入装载进当期 epoch 缓冲。
 func (l *Ledger) loadMarkMapInputs(prices, funding, adjFactors map[string]float64, suspended map[string]bool) {
 	d := l.dense
+	d.ensureCap(d.table.Len(), l.Positions)
 	d.nextEpoch()
 	for key, p := range prices {
 		if p <= 0 {
@@ -648,6 +658,7 @@ func (l *Ledger) loadMarkMapInputs(prices, funding, adjFactors map[string]float6
 
 func (l *Ledger) loadRebalanceMapInputs(step Step) {
 	d := l.dense
+	d.ensureCap(d.table.Len(), l.Positions)
 	d.nextEpoch()
 	d.targetSlots = d.targetSlots[:0]
 	for key, p := range step.Prices {
@@ -706,6 +717,7 @@ func (l *Ledger) loadRebalanceMapInputs(step Step) {
 
 func (l *Ledger) loadFullMapInputs(step Step) {
 	d := l.dense
+	d.ensureCap(d.table.Len(), l.Positions)
 	d.nextEpoch()
 	d.targetSlots = d.targetSlots[:0]
 	for key, p := range step.Prices {
@@ -817,12 +829,23 @@ func (l *Ledger) loadDenseInputs(step DenseStep, loadTargets bool) {
 				d.setFlag(t.Slot, flagHold)
 			}
 		}
+		for _, s := range step.HoldSlots {
+			d.setFlag(s, flagHold)
+		}
 		for _, s := range step.NoBuySlots {
 			d.setFlag(s, flagNoBuy)
 		}
 		for _, s := range step.NoSellSlots {
 			d.setFlag(s, flagNoSell)
 		}
+	}
+}
+
+func (l *Ledger) defaultCostModel() DefaultCostModel {
+	return DefaultCostModel{
+		SpotFeeRate:  l.SpotFeeRate,
+		SwapFeeRate:  l.SwapFeeRate,
+		SlippageRate: l.SlippageRate,
 	}
 }
 
@@ -833,30 +856,21 @@ func (l *Ledger) tradeCost(req TradeRequest) TradeCost {
 	if l.CostModel != nil {
 		return l.CostModel.TradeCost(req)
 	}
-	rate := l.SpotFeeRate
-	if req.IsSwap {
-		rate = l.SwapFeeRate
-	}
-	return TradeCost{
-		Fee:      float64(req.Notional * rate),
-		Slippage: float64(req.Notional * l.SlippageRate),
-	}
+	return l.defaultCostModel().TradeCost(req)
 }
 
 func (l *Ledger) estimateRebalanceCost(spotTotal, spotBuy, spotSell, swapTotal float64) float64 {
 	if l.CostModel != nil {
 		return l.CostModel.EstimateRebalanceCost(spotTotal, spotBuy, spotSell, swapTotal)
 	}
-	feeCost := float64(l.SpotFeeRate*spotTotal) + float64(l.SwapFeeRate*swapTotal)
-	slipCost := float64(l.SlippageRate * (spotTotal + swapTotal))
-	return feeCost + slipCost
+	return l.defaultCostModel().EstimateRebalanceCost(spotTotal, spotBuy, spotSell, swapTotal)
 }
 
 func (l *Ledger) spotBuyCashMultiplier() float64 {
 	if l.CostModel != nil {
 		return l.CostModel.SpotBuyCashMultiplier()
 	}
-	return 1 + l.SpotFeeRate + l.SlippageRate
+	return l.defaultCostModel().SpotBuyCashMultiplier()
 }
 
 func (l *Ledger) recordMarkPricePnLSlot(outcome *Outcome, s uint32, quantity, oldPrice, newPrice float64) {
@@ -998,7 +1012,6 @@ func (l *Ledger) snapshotFundingBasisDense() {
 	for _, s := range d.activeSlots {
 		if isSwap[s] && slots[s].Value != 0 {
 			d.fundingValues[s] = slots[s].Value
-			d.fundingBits[s>>6] |= uint64(1) << (s & 63)
 			d.fundingSlots = append(d.fundingSlots, s)
 		}
 	}
@@ -1320,7 +1333,7 @@ func (l *Ledger) rebalanceDense(outcome Outcome, okBar, trackCapacity bool) Outc
 		}
 		if !isSwap[s] && hasCustomCost {
 			rawDelta := amount - current
-			adjDelta := l.CostModel.AdjustSpotOrder(d.posQty(s), rawDelta, d.slotPrices[s], dust)
+			adjDelta := l.CostModel.AdjustSpotOrder(d.table.keys[s], d.posQty(s), rawDelta, d.slotPrices[s], dust)
 			if adjDelta != rawDelta {
 				amount = current + adjDelta
 				if amount < 0 {
@@ -1452,7 +1465,7 @@ func (l *Ledger) rebalanceDense(outcome Outcome, okBar, trackCapacity bool) Outc
 		for _, s := range d.buySlots {
 			buy := float64(d.slotBuys[s] * scale)
 			if hasCustomCost && scale < 1 {
-				if adjBuy := l.CostModel.AdjustSpotOrder(d.posQty(s), buy, d.slotPrices[s], dust); adjBuy != buy {
+				if adjBuy := l.CostModel.AdjustSpotOrder(d.table.keys[s], d.posQty(s), buy, d.slotPrices[s], dust); adjBuy != buy {
 					buy = adjBuy
 				}
 			}

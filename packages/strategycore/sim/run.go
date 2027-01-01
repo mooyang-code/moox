@@ -51,6 +51,9 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 	if req.Source == nil {
 		return Result{}, errors.New("仿真缺少 BarSource")
 	}
+	if ms, ok := req.Source.(*MemorySource); ok {
+		req.Source = ms.Fork()
+	}
 	if len(req.Bars) == 0 {
 		return Result{}, errors.New("回放区间内没有完整的 bar")
 	}

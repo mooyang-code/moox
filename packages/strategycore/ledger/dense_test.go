@@ -237,7 +237,7 @@ func (m ashareDemoCostModel) SpotBuyCashMultiplier() float64 {
 	return 1 + m.commissionRate
 }
 
-func (m ashareDemoCostModel) AdjustSpotOrder(currentQty, deltaValue, price, dust float64) float64 {
+func (m ashareDemoCostModel) AdjustSpotOrder(_ string, currentQty, deltaValue, price, dust float64) float64 {
 	if price <= 0 || m.lotSize <= 0 {
 		return deltaValue
 	}
@@ -327,4 +327,173 @@ func TestStepDenseZeroAllocsSteadyState(t *testing.T) {
 	if allocs != 0 {
 		t.Fatalf("稳态 StepDense 期望 0 allocs/op，实测 %.2f", allocs)
 	}
+}
+
+// TestExternalPositionsDeletePreservesRemaining 验证外部直接删除 l.Positions 某个键后，
+// syncFromPublicMapsIfNeeded 完整保留其余持仓与权益，不因原地清零槽位而抹掉剩余持仓。
+func TestExternalPositionsDeletePreservesRemaining(t *testing.T) {
+	book := NewLedger(100, 0, 0, 3)
+	book.Step(Step{
+		OK: true,
+		Prices: map[string]float64{
+			"A|spot": 10,
+			"B|spot": 10,
+			"C|spot": 10,
+		},
+		Targets: map[string]float64{
+			"A|spot": 0.3,
+			"B|spot": 0.3,
+			"C|spot": 0.3,
+		},
+	})
+	// 现金=10，A/B/C 各持仓 3 股 × 10 = 30
+	delete(book.Positions, "C|spot")
+
+	// 跳过一期仅盯市：剩余现金 10 + A(30) + B(30) = 70
+	out := book.Step(Step{
+		OK: false,
+		Prices: map[string]float64{
+			"A|spot": 10,
+			"B|spot": 10,
+			"C|spot": 10,
+		},
+	})
+	near(t, "删掉一个持仓后的权益", out.EquityAfter, 70)
+	if len(book.Positions) != 2 {
+		t.Fatalf("期望保留 2 个持仓，实际 %d: %+v", len(book.Positions), book.Positions)
+	}
+	near(t, "A 持仓数量", book.Positions["A|spot"].Quantity, 3)
+	near(t, "B 持仓数量", book.Positions["B|spot"].Quantity, 3)
+}
+
+// TestExternallyExpandedSlotTableMapStepSuspendedAndHold 验证 SlotTable 在外部扩充后，
+// Step 仅含 Suspended/Hold/NoBuy/NoSell 键时不发生切片越界崩溃。
+func TestExternallyExpandedSlotTableMapStepSuspendedAndHold(t *testing.T) {
+	book := NewLedger(1000, 0, 0, 3)
+	tbl := book.SlotTable()
+	for i := 0; i < 64; i++ {
+		tbl.Intern(fmt.Sprintf("EXT%02d|spot", i))
+	}
+	// 不传任何 Prices / Targets，仅传外部刚扩充的键到 Suspended/Hold/NoBuy/NoSell
+	out := book.Step(Step{
+		OK:        true,
+		Suspended: map[string]bool{"EXT63|spot": true},
+		Hold:      []string{"EXT62|spot"},
+		NoBuy:     map[string]bool{"EXT61|spot": true},
+		NoSell:    map[string]bool{"EXT60|spot": true},
+	})
+	near(t, "空仓权益不变", out.EquityAfter, 1000)
+}
+
+// TestDenseStepHoldSlotsWithoutTargetMatchesStep 验证 DenseStep.HoldSlots 表达“在 Hold 中但不在 Targets 中”的语义与 Step.Hold 逐位一致。
+func TestDenseStepHoldSlotsWithoutTargetMatchesStep(t *testing.T) {
+	ref := NewLedger(1000, 0, 0, 3)
+	ref.Step(Step{
+		OK:      true,
+		Prices:  map[string]float64{"A|spot": 100, "B|spot": 100},
+		Targets: map[string]float64{"A|spot": 0.5, "B|spot": 0.5},
+	})
+	refOut := ref.Step(Step{
+		OK:      true,
+		Prices:  map[string]float64{"B|spot": 100}, // A 缺价且仅在 Hold 中（不在 Targets 中）
+		Targets: map[string]float64{"B|spot": 0.5},
+		Hold:    []string{"A|spot"},
+	})
+
+	tbl := NewSlotTable(4)
+	sA := tbl.Intern("A|spot")
+	sB := tbl.Intern("B|spot")
+	got := NewLedgerWithSlots(1000, 0, 0, 3, tbl)
+	got.StepDense(DenseStep{
+		OK:      true,
+		Prices:  []DenseEntry{{Slot: sA, Value: 100}, {Slot: sB, Value: 100}},
+		Targets: []DenseTarget{{Slot: sA, Weight: 0.5}, {Slot: sB, Weight: 0.5}},
+	})
+	gotOut := got.StepDense(DenseStep{
+		OK:        true,
+		Prices:    []DenseEntry{{Slot: sB, Value: 100}},
+		Targets:   []DenseTarget{{Slot: sB, Weight: 0.5}},
+		HoldSlots: []uint32{sA},
+	})
+
+	if len(refOut.Unfilled) != len(gotOut.Unfilled) || (len(refOut.Unfilled) > 0 && refOut.Unfilled[0] != gotOut.Unfilled[0]) {
+		t.Fatalf("HoldSlots Unfilled 不一致：want=%v got=%v", refOut.Unfilled, gotOut.Unfilled)
+	}
+	near(t, "HoldSlots EquityAfter", gotOut.EquityAfter, refOut.EquityAfter)
+	near(t, "HoldSlots A Qty", got.Positions["A|spot"].Quantity, ref.Positions["A|spot"].Quantity)
+}
+
+// TestDenseLedgerFixedArithmeticGolden 用手算精确期望值固定校验现货/永续、手续费、滑点、复权与资金费核算，防止新旧自比掩盖共同缺陷。
+func TestDenseLedgerFixedArithmeticGolden(t *testing.T) {
+	tbl := NewSlotTable(4)
+	sSpot := tbl.Intern("AAA|spot")
+	sSwap := tbl.Intern("BBB|swap")
+
+	// 初始现金 10000，现货费率 10bps (0.001)，永续费率 5bps (0.0005)，滑点 2bps (0.0002)
+	book := NewLedgerWithSlots(10000, 10, 5, 3, tbl)
+	book.SlippageRate = 0.0002
+
+	// 第 1 期：现货多头 0.5（复权因子基线 1.0），永续空头 -0.4，均在价格 100 成交
+	out1 := book.StepDense(DenseStep{
+		OK: true,
+		Prices: []DenseEntry{
+			{Slot: sSpot, Value: 100},
+			{Slot: sSwap, Value: 100},
+		},
+		AdjFactors: []DenseEntry{
+			{Slot: sSpot, Value: 1.0},
+		},
+		HasFunding: true,
+		Targets: []DenseTarget{
+			{Slot: sSpot, Weight: 0.5},
+			{Slot: sSwap, Weight: -0.4},
+		},
+	})
+	// 扣费后均衡权益 E 满足 E = 10000 - (0.0012*0.5*E + 0.0007*0.4*E) = 10000 / 1.00088
+	wantEq1 := 10000.0 / (1.0 + 0.5*0.0012 + 0.4*0.0007)
+	wantSpotVal1 := 0.5 * wantEq1
+	wantSwapVal1 := -0.4 * wantEq1
+	wantFee1 := wantSpotVal1*0.001 + math.Abs(wantSwapVal1)*0.0005
+	wantSlip1 := (wantSpotVal1 + math.Abs(wantSwapVal1)) * 0.0002
+	near(t, "第 1 期 EquityAfter", out1.EquityAfter, wantEq1)
+	near(t, "第 1 期 Fee", out1.Fee, wantFee1)
+	near(t, "第 1 期 Slippage", out1.Slippage, wantSlip1)
+	near(t, "第 1 期 SpotQty", book.Positions["AAA|spot"].Quantity, wantSpotVal1/100)
+	near(t, "第 1 期 SwapQty", book.Positions["BBB|swap"].Quantity, wantSwapVal1/100)
+
+	// 第 2 期（跳过调仓仅盯市）：现货 1 拆 2（adj=2.0）且除权后价格 55（相当于复权涨 10%）；永续跌至 90（空头盈利 +10%）。
+	// 按账本语义，第 k 期资金费基于第 k-1 期“估值后、调仓前”快照结算：第 1 期估值前空仓故第 2 期 Funding=0，同时快照第 2 期永续名义值供第 3 期结算。
+	out2 := book.StepDense(DenseStep{
+		OK: false,
+		Prices: []DenseEntry{
+			{Slot: sSpot, Value: 55},
+			{Slot: sSwap, Value: 90},
+		},
+		AdjFactors: []DenseEntry{{Slot: sSpot, Value: 2.0}},
+		Funding:    []DenseEntry{{Slot: sSwap, Value: 0.001}},
+		HasFunding: true,
+	})
+	wantSpotPnL2 := (wantSpotVal1 / 100 * 2.0) * (55 - 50)
+	wantSwapPnL2 := (wantSwapVal1 / 100) * (90 - 100)
+	near(t, "第 2 期 LongPricePnL", out2.LongPricePnL, wantSpotPnL2)
+	near(t, "第 2 期 ShortPricePnL", out2.ShortPricePnL, wantSwapPnL2)
+	near(t, "第 2 期 Funding（第 1 期估值前无永续仓）", out2.Funding, 0)
+	wantEq2 := wantEq1 + wantSpotPnL2 + wantSwapPnL2
+	near(t, "第 2 期 EquityAfter", out2.EquityAfter, wantEq2)
+
+	// 第 3 期（价格不变，跳过调仓仅结算资金费）：永续空头按第 2 期快照名义值（wantSwapVal1 * 0.9 < 0）乘正费率 +0.001 收取资金费（paid < 0，Cash 增加）
+	out3 := book.StepDense(DenseStep{
+		OK: false,
+		Prices: []DenseEntry{
+			{Slot: sSpot, Value: 55},
+			{Slot: sSwap, Value: 90},
+		},
+		AdjFactors: []DenseEntry{{Slot: sSpot, Value: 2.0}},
+		Funding:    []DenseEntry{{Slot: sSwap, Value: 0.001}},
+		HasFunding: true,
+	})
+	wantPaid3 := (wantSwapVal1 * 0.9) * 0.001 // 负值代表净收息
+	near(t, "第 3 期 Funding", out3.Funding, wantPaid3)
+	near(t, "第 3 期 ShortFunding", out3.ShortFunding, wantPaid3)
+	near(t, "第 3 期 EquityAfter", out3.EquityAfter, wantEq2-wantPaid3)
 }
