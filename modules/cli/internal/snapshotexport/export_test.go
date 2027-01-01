@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -331,13 +332,15 @@ func TestExportSealFromZeroLeakagePermissionsAndDeterminism(t *testing.T) {
 	require.Equal(t, snapshotDirHashes(t, research1), snapshotDirHashes(t, research2))
 	require.Equal(t, snapshotDirHashes(t, sealed1), snapshotDirHashes(t, sealed2))
 
-	// 检查封存目录与文件权限收紧至 0700 / 0600。
-	sInfo, err := os.Stat(sealed1)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o700), sInfo.Mode().Perm())
-	mInfo, err := os.Stat(filepath.Join(sealed1, snapshot.ManifestFileName))
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), mInfo.Mode().Perm())
+	// 检查封存目录与文件权限收紧至 0700 / 0600（Windows 不支持 POSIX 目录/文件权限位）。
+	if runtime.GOOS != "windows" {
+		sInfo, err := os.Stat(sealed1)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o700), sInfo.Mode().Perm())
+		mInfo, err := os.Stat(filepath.Join(sealed1, snapshot.ManifestFileName))
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), mInfo.Mode().Perm())
+	}
 
 	// 严格防泄漏检查（研究目录不得含任何 >= tSeal 的行情、标的、退市时间、停牌终点或标签事件）。
 	rManifest, err := snapshot.ReadManifest(research1)
