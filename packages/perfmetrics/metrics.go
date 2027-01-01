@@ -206,9 +206,9 @@ func (r *ReturnTracker) Add(periodReturn float64) {
 	delta := periodReturn - r.mean
 	r.mean += delta / float64(r.count)
 	delta2 := periodReturn - r.mean
-	r.m2 += delta * delta2
+	r.m2 += float64(delta * delta2)
 	if periodReturn < 0 {
-		r.downsideSqSum += periodReturn * periodReturn
+		r.downsideSqSum += float64(periodReturn * periodReturn)
 	}
 	switch {
 	case periodReturn > ReturnFlatEps:

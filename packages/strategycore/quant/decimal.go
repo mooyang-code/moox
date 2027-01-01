@@ -10,6 +10,7 @@ import (
 	"math/bits"
 	"strconv"
 	"strings"
+	"unsafe"
 )
 
 const (
@@ -434,6 +435,17 @@ func (d Decimal) appendTo(dst []byte) []byte {
 	}
 	dst = append(dst, '.')
 	return append(dst, fbuf[:end]...)
+}
+
+// Float64 将定点数精确转换为 IEEE-754 最近偶数舍入的 float64（与 strconv.ParseFloat(d.String(), 64) 逐位一致，零堆分配）。
+func (d Decimal) Float64() float64 {
+	if d.IsZero() {
+		return 0
+	}
+	var buf [64]byte
+	out := d.appendTo(buf[:0])
+	v, _ := strconv.ParseFloat(unsafe.String(unsafe.SliceData(out), len(out)), 64)
+	return v
 }
 
 // MarshalJSON 将定点数编码为规范十进制 JSON 字符串（例如 "0.5"），与历史 map[string]string 持久化字节完全一致。
@@ -1083,6 +1095,234 @@ func DistributeFloat64Weights(total Decimal, values []float64, dst []Decimal) ([
 			return nil, false
 		}
 		dst[i] = fromMag(false, q[1], q[0])
+	}
+	return dst, true
+}
+
+// DistributeFloat64WeightsCapped 是带固定单标的上限 capVal 的无 *big.Rat 比例配权快路径：
+// 按 values 正值比例分配预算 total，并将超过 capVal 的标的封顶后按剩余原始值比例重分配；
+// 与 engine.distributeProportionalRat 数学等价。任一值非正/非有限、指数跨度 > 60 或中间值超出 128 位时返回 ok=false 回退 *big.Rat。
+func DistributeFloat64WeightsCapped(total, capVal Decimal, values []float64, dst []Decimal) ([]Decimal, bool) {
+	if total.IsNegative() || capVal.IsNegative() || capVal.IsZero() {
+		return nil, false
+	}
+	return distributeFloat64WeightsCappedCore(total, capVal, Decimal{}, false, values, dst)
+}
+
+// DistributeFloat64WeightsRatioCapped 是批次份额模式（总预算为 1，上限为有理比值 capNum / capDen）的无 *big.Rat 比例配权快路径：
+// 与 distributeProportionalRat(1, capNum/capDen) 数学等价，超宽时返回 ok=false 回退 *big.Rat。
+func DistributeFloat64WeightsRatioCapped(capNum, capDen Decimal, values []float64, dst []Decimal) ([]Decimal, bool) {
+	if capNum.IsNegative() || capNum.IsZero() || capDen.IsNegative() || capDen.IsZero() {
+		return nil, false
+	}
+	return distributeFloat64WeightsCappedCore(One(), capNum, capDen, true, values, dst)
+}
+
+func distributeFloat64WeightsCappedCore(total, capNum, capDen Decimal, isRatio bool, values []float64, dst []Decimal) ([]Decimal, bool) {
+	n := len(values)
+	if n == 0 {
+		return dst[:0], true
+	}
+	minExp := math.MaxInt
+	maxExp := math.MinInt
+	for _, v := range values {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			return nil, false
+		}
+		b := math.Float64bits(v)
+		expBits := int((b >> 52) & 0x7ff)
+		var exp int
+		if expBits == 0 {
+			exp = -1074
+		} else {
+			exp = expBits - 1075
+		}
+		if exp < minExp {
+			minExp = exp
+		}
+		if exp > maxExp {
+			maxExp = exp
+		}
+	}
+	if total.IsZero() {
+		if cap(dst) < n {
+			dst = make([]Decimal, n)
+		} else {
+			dst = dst[:n]
+			clear(dst)
+		}
+		return dst, true
+	}
+	if maxExp-minExp > 60 {
+		return nil, false
+	}
+
+	type u128 struct{ hi, lo uint64 }
+	var stackScaled [64]u128
+	var scaled []u128
+	if n <= len(stackScaled) {
+		scaled = stackScaled[:n]
+	} else {
+		scaled = make([]u128, n)
+	}
+	var sumHi, sumLo uint64
+	for i, v := range values {
+		b := math.Float64bits(v)
+		expBits := int((b >> 52) & 0x7ff)
+		var mant uint64
+		var exp int
+		if expBits == 0 {
+			mant = b & ((1 << 52) - 1)
+			exp = -1074
+		} else {
+			mant = (1 << 52) | (b & ((1 << 52) - 1))
+			exp = expBits - 1075
+		}
+		shift := uint(exp - minExp)
+		var wHi, wLo uint64
+		if shift == 0 {
+			wLo = mant
+		} else if shift < 64 {
+			wLo = mant << shift
+			wHi = mant >> (64 - shift)
+		} else {
+			wHi = mant << (shift - 64)
+		}
+		scaled[i] = u128{hi: wHi, lo: wLo}
+		var c1, c2 uint64
+		sumLo, c1 = bits.Add64(sumLo, wLo, 0)
+		sumHi, c2 = bits.Add64(sumHi, wHi, c1)
+		if c2 != 0 {
+			return nil, false
+		}
+	}
+	if sumHi == 0 && sumLo == 0 {
+		return nil, false
+	}
+
+	cHi, cLo := capNum.mag()
+	var remHi, remLo uint64
+	var dHi, dLo uint64
+	var capShare Decimal
+	if isRatio {
+		remHi, remLo = capDen.mag()
+		dHi, dLo = remHi, remLo
+		capShare = capNum.Div(capDen)
+	} else {
+		remHi, remLo = total.mag()
+		capShare = capNum
+	}
+
+	var stackCapped [64]bool
+	var capped []bool
+	if n <= len(stackCapped) {
+		capped = stackCapped[:n]
+	} else {
+		capped = make([]bool, n)
+	}
+	remSumHi, remSumLo := sumHi, sumLo
+	activeCount := n
+
+	for iter := 0; iter < n+1 && activeCount > 0; iter++ {
+		if remHi == 0 && remLo == 0 {
+			// 预算耗尽且仍有未封顶项：回退 *big.Rat 以精确匹配 distributeProportionalRat 的键省略语义。
+			return nil, false
+		}
+		if remSumHi == 0 && remSumLo == 0 {
+			return nil, false
+		}
+		rhs := mul128(cHi, cLo, remSumHi, remSumLo)
+		newlyCapped := uint64(0)
+		var subSumHi, subSumLo uint64
+		for i, w := range scaled {
+			if capped[i] {
+				continue
+			}
+			lhs := mul128(remHi, remLo, w.hi, w.lo)
+			if cmpU256(lhs, rhs) > 0 {
+				capped[i] = true
+				newlyCapped++
+				var c1 uint64
+				subSumLo, c1 = bits.Add64(subSumLo, w.lo, 0)
+				subSumHi += w.hi + c1
+			}
+		}
+		if newlyCapped == 0 {
+			if isRatio {
+				den := mul128(dHi, dLo, remSumHi, remSumLo)
+				if den[3] != 0 || den[2] != 0 {
+					return nil, false
+				}
+				remScale := mul128By64(remHi, remLo, scaleU64)
+				if remScale[2] != 0 {
+					return nil, false
+				}
+				if cap(dst) < n {
+					dst = make([]Decimal, n)
+				} else {
+					dst = dst[:n]
+				}
+				for i, w := range scaled {
+					if capped[i] {
+						dst[i] = capShare
+						continue
+					}
+					num := mul128(remScale[1], remScale[0], w.hi, w.lo)
+					q, _, _ := div256By128(num, den[1], den[0])
+					if q[3] != 0 || q[2] != 0 || q[1]&signBit != 0 {
+						return nil, false
+					}
+					dst[i] = fromMag(false, q[1], q[0])
+				}
+				return dst, true
+			}
+			if cap(dst) < n {
+				dst = make([]Decimal, n)
+			} else {
+				dst = dst[:n]
+			}
+			for i, w := range scaled {
+				if capped[i] {
+					dst[i] = capShare
+					continue
+				}
+				num := mul128(remHi, remLo, w.hi, w.lo)
+				q, _, _ := div256By128(num, remSumHi, remSumLo)
+				if q[3] != 0 || q[2] != 0 || q[1]&signBit != 0 {
+					return nil, false
+				}
+				dst[i] = fromMag(false, q[1], q[0])
+			}
+			return dst, true
+		}
+
+		activeCount -= int(newlyCapped)
+		var b uint64
+		remSumLo, b = bits.Sub64(remSumLo, subSumLo, 0)
+		remSumHi -= subSumHi + b
+
+		deduct := mul128By64(cHi, cLo, newlyCapped)
+		if deduct[2] != 0 || cmpU128(remHi, remLo, deduct[1], deduct[0]) < 0 {
+			if activeCount == 0 {
+				break
+			}
+			return nil, false
+		}
+		var b2 uint64
+		remLo, b2 = bits.Sub64(remLo, deduct[0], 0)
+		remHi -= deduct[1] + b2
+	}
+
+	if activeCount > 0 {
+		return nil, false
+	}
+	if cap(dst) < n {
+		dst = make([]Decimal, n)
+	} else {
+		dst = dst[:n]
+	}
+	for i := range dst {
+		dst[i] = capShare
 	}
 	return dst, true
 }

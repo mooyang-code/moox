@@ -152,7 +152,7 @@ rules:
 	require.Equal(t, 10.0, f.Markets[dsl.MarketSwap].Rows["A"].Values["close"])
 	require.Equal(t, 2.5, f.Markets[dsl.MarketSwap].Rows["A"].Values["daily.sig"])
 
-	// 校验 AssembleDenseFrame + MergeDenseSource + EvaluateDense 与通用帧 + EvaluateLegacy 逐位一致，且跨 bar 复用 EvalSession 正确。
+	// 校验 AssembleDenseFrame + MergeDenseSource + EvaluateDense 与通用帧 + Evaluate 逐位一致，且跨 bar 复用 EvalSession 正确。
 	session := engine.NewEvalSession(program)
 	assembly := Assembly{
 		Program:  program,
@@ -168,12 +168,12 @@ rules:
 	MergeDenseSource(df, dsl.MarketSwap, "daily", map[string]Row{"A": srcRow})
 	den, err := engine.EvaluateDense(program, df, engine.State{}, engine.EvaluateOptions{Explain: true, Session: session})
 	require.NoError(t, err)
-	leg, err := engine.EvaluateLegacy(program, f, engine.State{})
+	ref, err := engine.Evaluate(program, f, engine.State{})
 	require.NoError(t, err)
-	require.Equal(t, leg.Targets, den.Targets)
-	require.Equal(t, leg.State, den.State)
-	require.Equal(t, leg.Summary, den.Summary)
-	require.Equal(t, leg.Items, den.Items)
+	require.Equal(t, ref.Targets, den.Targets)
+	require.Equal(t, ref.State, den.State)
+	require.Equal(t, ref.Summary, den.Summary)
+	require.Equal(t, ref.Items, den.Items)
 
 	// 第二根 bar 复用同一 EvalSession 并新增标的 C、更新来源列与行情，确认跨 bar 复用无残值泄漏。
 	barStart2 := barStart.Add(time.Hour)
@@ -208,12 +208,12 @@ rules:
 	MergeDenseSource(df2, dsl.MarketSwap, "daily", srcRows2)
 	den2, err := engine.EvaluateDense(program, df2, den.State, engine.EvaluateOptions{Explain: true, Session: session})
 	require.NoError(t, err)
-	leg2, err := engine.EvaluateLegacy(program, f2, leg.State)
+	ref2, err := engine.Evaluate(program, f2, ref.State)
 	require.NoError(t, err)
-	require.Equal(t, leg2.Targets, den2.Targets)
-	require.Equal(t, leg2.State, den2.State)
-	require.Equal(t, leg2.Summary, den2.Summary)
-	require.Equal(t, leg2.Items, den2.Items)
+	require.Equal(t, ref2.Targets, den2.Targets)
+	require.Equal(t, ref2.State, den2.State)
+	require.Equal(t, ref2.Summary, den2.Summary)
+	require.Equal(t, ref2.Items, den2.Items)
 }
 
 func TestSetsInstrumentsSortedWithUnsortedUniverse(t *testing.T) {

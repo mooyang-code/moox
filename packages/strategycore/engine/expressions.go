@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"math"
-	"sort"
 	"strings"
 
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
@@ -46,28 +45,6 @@ func rowEnv(expression *dsl.Expression, id string, row Row, score float64, vars 
 	return env
 }
 
-// rowHas 报告一行里有没有表达式直接引用的全部列（截面函数的参数由 evaluateNumeric 逐层检查）。已持有的标的不按 score、entry 的列
-// 判缺数，但这些列缺值时不能照样求值：来源名.列名 这类写法读不存在的列会得到 0，而不是报错。
-func rowHas(expression *dsl.Expression, row Row) bool {
-	for _, column := range expression.Columns {
-		if _, ok := row.Values[column]; !ok {
-			return false
-		}
-	}
-	for _, column := range expression.PreviousColumns {
-		if _, ok := row.Previous[column]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-// numericResult 是一个样本上数值表达式的结果：每个标的的值，或失败原因。
-type numericResult struct {
-	values map[string]float64
-	failed map[string]string
-}
-
 // errExprRuntime 与 scoreRuntimeReason 是表达式求值出错的中文说明；表达式库的英文原文不进入结果记录。保存与编译时已经
 // 拒绝了会在求值时必然出错的写法（?? 与范围、分支类型不同的三元表达式、写错的正则等），DSL 的限制又让其余运行错误
 // 不会发生，这里只是兜底。
@@ -75,19 +52,6 @@ var errExprRuntime = errors.New("表达式求值出错")
 
 // scoreRuntimeReason 是分数表达式运行出错时的明细原因 score_error:<中文原因>。
 const scoreRuntimeReason = "score_error:求值出错"
-
-func without(ids []string, failed map[string]string) []string {
-	if len(failed) == 0 {
-		return ids
-	}
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if _, ok := failed[id]; !ok {
-			out = append(out, id)
-		}
-	}
-	return out
-}
 
 func toFloat(value any) (float64, bool) {
 	switch typed := value.(type) {
@@ -104,42 +68,6 @@ func toFloat(value any) (float64, bool) {
 	default:
 		return 0, false
 	}
-}
-
-// percentileRank 是截面百分位名次：按值升序、同分取平均名次、单样本记 0.5，结果在 [0, 1]。
-func percentileRank(ids []string, values map[string]float64) map[string]float64 {
-	type pair struct {
-		id    string
-		value float64
-	}
-	pairs := make([]pair, 0, len(ids))
-	for _, id := range ids {
-		pairs = append(pairs, pair{id: id, value: values[id]})
-	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].value != pairs[j].value {
-			return pairs[i].value < pairs[j].value
-		}
-		return pairs[i].id < pairs[j].id
-	})
-	result := make(map[string]float64, len(pairs))
-	if len(pairs) == 1 {
-		result[pairs[0].id] = 0.5
-		return result
-	}
-	for i := 0; i < len(pairs); {
-		j := i + 1
-		for j < len(pairs) && pairs[j].value == pairs[i].value {
-			j++
-		}
-		rank := float64((float64(i+1) + float64(j)) * 0.5)
-		num := rank - 1
-		for k := i; k < j; k++ {
-			result[pairs[k].id] = num / float64(len(pairs)-1)
-		}
-		i = j
-	}
-	return result
 }
 
 // zScore 是截面标准化：样本值全部相同、或标准差相对量级小到只剩浮点误差时，全部记 0。先按样本的最大绝对值缩放到 [-1, 1]

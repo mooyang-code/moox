@@ -71,7 +71,7 @@ func EvaluateParamsDense(program *dsl.Program, df *DenseFrame, decls map[string]
 		schema:  schema,
 		session: session,
 	}
-	ctx.buildSelectPool()
+	ctx.buildSelectPool(State{})
 	view := ctx.poolView
 
 	ids := make([]uint32, 0, len(df.Universe))

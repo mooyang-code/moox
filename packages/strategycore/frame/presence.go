@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
@@ -38,6 +39,22 @@ func NewPresence(resolved Resolved, passed map[int]map[string]struct{}) *Presenc
 
 // Passed 返回各年龄档位已通过判定的标的集合。
 func (p *Presence) Passed() map[int]map[string]struct{} { return p.passed }
+
+// Fork 返回共享只读页位图但拥有独立已通过集合（passed）的轻量副本，
+// 供并发或多轮独立仿真安全复用同一份只读历史年龄索引，不拷贝页位图。
+func (p *Presence) Fork() *Presence {
+	if p == nil {
+		return nil
+	}
+	return &Presence{
+		bySubject: p.bySubject,
+		subjects:  p.subjects,
+		pages:     p.pages,
+		anyPages:  p.anyPages,
+		resolved:  p.resolved,
+		passed:    make(map[int]map[string]struct{}, len(p.passed)),
+	}
+}
 
 // PassedFor 返回已通过 n 根判定的标的集合（没有时建一个）。
 func (p *Presence) PassedFor(n int) map[string]struct{} {
@@ -147,4 +164,72 @@ func (p *Presence) Probe(n int, bar period.PeriodBoundaries) AgeProbe {
 		}
 		return satisfied, nil
 	}
+}
+
+// ProbeSyms 是 Probe 的稠密位图版本：直接按 SymbolIndex 下标判定 instruments 在 bar 时刻是否满足 n 根年龄要求，
+// 满足的标的置位进 dstBits，语义与 Probe 逐位等价。
+// 当 knownPassed 非空时，已通过状态完全记录在调用方独享的 knownPassed 位图中（不写 p.passed，支持多 goroutine 并发共享只读 Presence）；
+// 当 knownPassed 为空时，沿用 p.PassedFor(n) 记录已通过标的。
+func (p *Presence) ProbeSyms(n int, bar period.PeriodBoundaries, syms *engine.SymbolIndex, instruments []uint32, knownPassed []uint64, dstBits []uint64) error {
+	target := bar.BarIndex - int64(n-1)
+	anyRows := hasInWindow(p.anyPages, target)
+
+	satisfied := 0
+	if knownPassed != nil {
+		var seedPassed map[string]struct{}
+		if len(p.passed) > 0 {
+			seedPassed = p.passed[n]
+		}
+		for _, s := range instruments {
+			w := s >> 6
+			bit := uint64(1) << (s & 63)
+			if knownPassed[w]&bit != 0 {
+				dstBits[w] |= bit
+				satisfied++
+				continue
+			}
+			id := syms.ID(s)
+			if len(seedPassed) > 0 {
+				if _, ok := seedPassed[id]; ok {
+					knownPassed[w] |= bit
+					dstBits[w] |= bit
+					satisfied++
+					continue
+				}
+			}
+			if !anyRows {
+				continue
+			}
+			if psym, ok := p.bySubject[id]; ok && hasInWindow(p.pages[psym], target) {
+				knownPassed[w] |= bit
+				dstBits[w] |= bit
+				satisfied++
+			}
+		}
+	} else {
+		passed := p.PassedFor(n)
+		for _, s := range instruments {
+			id := syms.ID(s)
+			if _, ok := passed[id]; ok {
+				dstBits[s>>6] |= 1 << (s & 63)
+				satisfied++
+				continue
+			}
+			if !anyRows {
+				continue
+			}
+			if psym, ok := p.bySubject[id]; ok && hasInWindow(p.pages[psym], target) {
+				dstBits[s>>6] |= 1 << (s & 63)
+				passed[id] = struct{}{}
+				satisfied++
+			}
+		}
+	}
+	if len(instruments) > 0 && satisfied == 0 && !anyRows {
+		return &SkipError{
+			Reason: SkipHistoryInsufficient,
+			Detail: fmt.Sprintf("%s 的探针窗口内整个数据集都没有数据（历史缺口），无法判断上市时间", p.resolved.AgeLabel(n)),
+		}
+	}
+	return nil
 }

@@ -103,7 +103,8 @@ func (c *denseEvalCtx) denseEvaluateRank(ruleIdx int, sets *denseRuleSets, previ
 		if c.df.BarIndex < 0 {
 			return ruleResult{}, fmt.Errorf("holding 需要非负的 bar 序号，当前为 %d", c.df.BarIndex)
 		}
-		rebuild = holdingRebuilds(rule.Rule.Holding, c.df.BarIndex, c.df.Holdings[rule.Rule.ID], previous)
+		rebuild = denseHoldingRebuilds(rule.Rule.Holding, c.df.BarIndex, c.df.Holdings[rule.Rule.ID], previous, c.session.rebuildBuf)
+		c.session.rebuildBuf = rebuild
 		rebuild = denseWithoutFrozenBatches(rebuild, previous, sets.frozenExceptBits(reasonSuspendedHold, numSyms), syms)
 		if sets.waived {
 			rebuild = nil
@@ -115,13 +116,28 @@ func (c *denseEvalCtx) denseEvaluateRank(ruleIdx int, sets *denseRuleSets, previ
 	result.scored = len(live)
 
 	// 3. 排序定名次（passed 来自已按 ID 排序的 expected，故 live 已按 ID 升序；复用 orderedBuf 与 rankBuf）
-	bottom := rule.Rule.Select.Bottom > 0
-	ordered := denseOrderByRank(live, scored.values, bottom, syms, c.session, true, c.session.orderedBuf)
-	c.session.orderedBuf = ordered
+	// 非重建期且无需解释明细与 select.where 时跳过未使用的排序；纯 Top-K 选币且 K << N 时走最大堆部分选择。
+	sel := rule.Rule.Select
+	bottom := sel.Bottom > 0
+	count := sel.Count(len(live))
+	var ordered []uint32
 	rankOf := c.session.rankBuf
-	clear(rankOf)
-	for i, sym := range ordered {
-		rankOf[sym] = int32(i + 1)
+	needOrder := rule.Rule.Holding == nil || len(rebuild) > 0 || c.explain || rp.selectWhere != nil
+	if needOrder {
+		noStopExcl := stops == nil || (rule.Rule.Holding == nil && len(stops.stopped) == 0 && len(stops.cooldown) == 0)
+		if !c.explain && rp.selectWhere == nil && sel.Group == nil && sel.Buffer == 0 &&
+			sel.Then == nil && !sel.HasRange() && noStopExcl &&
+			count > 0 && count*4 < len(live) {
+			ordered = denseSelectTopK(live, scored.values, bottom, count, c.session, c.session.orderedBuf)
+			c.session.orderedBuf = ordered
+		} else {
+			ordered = denseOrderByRank(live, scored.values, bottom, syms, c.session, true, c.session.orderedBuf)
+			c.session.orderedBuf = ordered
+			clear(rankOf)
+			for i, sym := range ordered {
+				rankOf[sym] = int32(i + 1)
+			}
+		}
 	}
 	scorePtr := func(sym uint32) *float64 {
 		if rankOf[sym] > 0 {
@@ -153,8 +169,6 @@ func (c *denseEvalCtx) denseEvaluateRank(ruleIdx int, sets *denseRuleSets, previ
 		c.session.whereBuf = kept
 		ordered = kept
 	}
-
-	count := rule.Rule.Select.Count(len(live))
 	capShortEmitted := false
 	capShortText := ""
 	if !sets.waived && (rule.Rule.Holding == nil || len(rebuild) > 0) {
@@ -190,6 +204,8 @@ func (c *denseEvalCtx) denseEvaluateRank(ruleIdx int, sets *denseRuleSets, previ
 
 	var chosen []uint32
 	var weights map[string]quant.Decimal
+	var holdingDense []denseSymWeight
+	useHoldingDense := false
 	var freshBits []uint64
 	if explain != nil {
 		freshBits = make([]uint64, bitWords(numSyms))
@@ -201,7 +217,13 @@ func (c *denseEvalCtx) denseEvaluateRank(ruleIdx int, sets *denseRuleSets, previ
 		if err != nil {
 			return ruleResult{}, err
 		}
-		chosen, weights, result.state.Batches, freshBits = outcome.chosen, outcome.weights, outcome.batches, outcome.freshBits
+		chosen, result.state.Batches, freshBits = outcome.chosen, outcome.batches, outcome.freshBits
+		if outcome.useDense {
+			holdingDense = outcome.denseWeights
+			useHoldingDense = true
+		} else {
+			weights = outcome.weights
+		}
 		result.notes = append(result.notes, outcome.notes...)
 		if !outcome.rebuilt {
 			notChosenReason = reasonNotRebalanced
@@ -325,76 +347,188 @@ func (c *denseEvalCtx) denseEvaluateRank(ruleIdx int, sets *denseRuleSets, previ
 		}
 	}
 
-	for _, sym := range sets.frozen {
-		delete(weights, syms.ID(sym))
-	}
 	short := rule.Rule.Side == dsl.SideShort
-	held := make([]string, 0, len(weights)+len(sets.frozen))
-	for _, id := range sortedIDs(weights) {
-		weight := weights[id]
-		sym, hasSym := syms.Lookup(id)
-		if weight.IsZero() {
-			delete(weights, id)
+	if useHoldingDense {
+		rw := c.session.ruleWeightsBuf[:0]
+		if cap(rw) < len(holdingDense) {
+			rw = make([]denseSymWeight, 0, len(holdingDense))
+		}
+		if c.fastState && !c.explain && len(sets.frozen) == 0 {
+			p := c.session.fastParity
+			if len(c.session.heldSymsBuf[p]) <= ruleIdx {
+				next := make([][]uint32, len(c.schema.RulePlans))
+				copy(next, c.session.heldSymsBuf[p])
+				c.session.heldSymsBuf[p] = next
+			}
+			hSyms := c.session.heldSymsBuf[p][ruleIdx][:0]
+			if cap(hSyms) < len(holdingDense) {
+				hSyms = make([]uint32, 0, max(len(holdingDense), cap(hSyms)*2))
+			}
+			for _, dw := range holdingDense {
+				weight := dw.weight
+				if weight.IsZero() {
+					continue
+				}
+				if short {
+					weight = weight.Neg()
+				}
+				rw = append(rw, denseSymWeight{sym: dw.sym, weight: weight})
+				hSyms = append(hSyms, dw.sym)
+			}
+			c.session.heldSymsBuf[p][ruleIdx] = hSyms
+			c.session.ruleWeightsBuf = rw
+			result.denseWeights = rw
+			result.useDenseWeights = true
+			result.weights = nil
+			result.state.Held = nil
+			result.state.heldSyms = hSyms
+			result.state.heldSymsIdx = syms
+			result.state.heldDirty = true
+		} else {
+			held := make([]string, 0, len(holdingDense)+len(sets.frozen))
+			for _, dw := range holdingDense {
+				sym := dw.sym
+				if hasBit(sets.frozenBits, sym) {
+					continue
+				}
+				weight := dw.weight
+				id := syms.ID(sym)
+				if weight.IsZero() {
+					if explain != nil {
+						explain.reject(id, StageDropped, reasonWeightTruncatedZero, scorePtr(sym), int(rankOf[sym]))
+					}
+					continue
+				}
+				if short {
+					weight = weight.Neg()
+				}
+				rw = append(rw, denseSymWeight{sym: sym, weight: weight})
+				held = append(held, id)
+				if explain != nil {
+					isFresh := hasBit(freshBits, sym)
+					sp, rk := scorePtr(sym), int(rankOf[sym])
+					if truncateWeightWith(weight, tolerance).IsZero() {
+						origReason := ""
+						if !isFresh {
+							origReason = reasonHolding
+							if prevItem, ok := explain.items[id]; ok && prevItem.Reason != "" && prevItem.Reason != reasonNotRebalanced {
+								origReason = reasonHolding + ":" + prevItem.Reason
+							}
+						}
+						if result.truncatedReasons == nil {
+							result.truncatedReasons = make(map[string]string)
+						}
+						result.truncatedReasons[id] = origReason
+						explain.reject(id, StageDropped, reasonWeightTruncatedZero, sp, rk)
+						continue
+					}
+					explain.weight(id, weight, sp, rk, isFresh)
+				}
+			}
+			c.session.ruleWeightsBuf = rw
+			result.denseWeights = rw
+			result.useDenseWeights = true
+			result.weights = nil
+			addedFrozen := false
+			if previous.heldDirty && previous.heldSymsIdx == syms {
+				for _, sym := range previous.heldSyms {
+					if hasBit(sets.frozenBits, sym) {
+						held = append(held, syms.ID(sym))
+						addedFrozen = true
+					}
+				}
+			} else {
+				for _, id := range previous.Held {
+					if sym, ok := syms.Lookup(id); ok && hasBit(sets.frozenBits, sym) {
+						held = append(held, id)
+						addedFrozen = true
+					}
+				}
+			}
+			if addedFrozen {
+				sort.Strings(held)
+			}
+			result.state.Held = held
+		}
+	} else {
+		for _, sym := range sets.frozen {
+			delete(weights, syms.ID(sym))
+		}
+		held := make([]string, 0, len(weights)+len(sets.frozen))
+		for _, id := range sortedIDs(weights) {
+			weight := weights[id]
+			sym, hasSym := syms.Lookup(id)
+			if weight.IsZero() {
+				delete(weights, id)
+				if explain != nil {
+					var sp *float64
+					rk := 0
+					if hasSym {
+						sp, rk = scorePtr(sym), int(rankOf[sym])
+					}
+					explain.reject(id, StageDropped, reasonWeightTruncatedZero, sp, rk)
+				}
+				continue
+			}
+			if short {
+				weight = weight.Neg()
+				weights[id] = weight
+			}
+			held = append(held, id)
 			if explain != nil {
+				isFresh := hasSym && hasBit(freshBits, sym)
 				var sp *float64
 				rk := 0
 				if hasSym {
 					sp, rk = scorePtr(sym), int(rankOf[sym])
 				}
-				explain.reject(id, StageDropped, reasonWeightTruncatedZero, sp, rk)
-			}
-			continue
-		}
-		if short {
-			weight = weight.Neg()
-			weights[id] = weight
-		}
-		held = append(held, id)
-		if explain != nil {
-			isFresh := hasSym && hasBit(freshBits, sym)
-			var sp *float64
-			rk := 0
-			if hasSym {
-				sp, rk = scorePtr(sym), int(rankOf[sym])
-			}
-			if truncateWeightWith(weight, tolerance).IsZero() {
-				origReason := ""
-				if !isFresh {
-					origReason = reasonHolding
-					if prevItem, ok := explain.items[id]; ok && prevItem.Reason != "" && prevItem.Reason != reasonNotRebalanced {
-						origReason = reasonHolding + ":" + prevItem.Reason
+				if truncateWeightWith(weight, tolerance).IsZero() {
+					origReason := ""
+					if !isFresh {
+						origReason = reasonHolding
+						if prevItem, ok := explain.items[id]; ok && prevItem.Reason != "" && prevItem.Reason != reasonNotRebalanced {
+							origReason = reasonHolding + ":" + prevItem.Reason
+						}
 					}
+					if result.truncatedReasons == nil {
+						result.truncatedReasons = make(map[string]string)
+					}
+					result.truncatedReasons[id] = origReason
+					explain.reject(id, StageDropped, reasonWeightTruncatedZero, sp, rk)
+					continue
 				}
-				if result.truncatedReasons == nil {
-					result.truncatedReasons = make(map[string]string)
-				}
-				result.truncatedReasons[id] = origReason
-				explain.reject(id, StageDropped, reasonWeightTruncatedZero, sp, rk)
-				continue
+				explain.weight(id, weight, sp, rk, isFresh)
 			}
-			explain.weight(id, weight, sp, rk, isFresh)
 		}
-	}
-	for _, id := range previous.Held {
-		if sym, ok := syms.Lookup(id); ok && hasBit(sets.frozenBits, sym) {
-			held = append(held, id)
+		for _, id := range previous.Held {
+			if sym, ok := syms.Lookup(id); ok && hasBit(sets.frozenBits, sym) {
+				held = append(held, id)
+			}
 		}
+		sort.Strings(held)
+		result.state.Held = held
+		result.weights = weights
 	}
-	sort.Strings(held)
-	result.state.Held = held
-	result.weights = weights
 
 	if stops != nil {
 		if explain != nil {
-			weighted := make(map[string]bool, len(weights))
-			for id := range weights {
-				weighted[id] = true
+			var weighted map[string]bool
+			if result.useDenseWeights {
+				weighted = make(map[string]bool, len(result.denseWeights))
+				for _, dw := range result.denseWeights {
+					weighted[syms.ID(dw.sym)] = true
+				}
+			} else {
+				weighted = make(map[string]bool, len(weights))
+				for id := range weights {
+					weighted[id] = true
+				}
 			}
 			applyStopItems(explain, weighted, stops.stopped, stops.units)
 		}
 		if rule.Rule.Holding == nil {
-			state := make(map[string]StopEntry, len(held))
-			for _, id := range held {
+			state := make(map[string]StopEntry, len(result.state.Held))
+			for _, id := range result.state.Held {
 				if entry, ok := entries[id]; ok {
 					state[id] = entry
 				} else if entry, ok := stops.open(id); ok {
@@ -415,12 +549,48 @@ func (c *denseEvalCtx) denseEvaluateRank(ruleIdx int, sets *denseRuleSets, previ
 }
 
 type denseHoldingOutcome struct {
-	rebuilt   bool
-	chosen    []uint32
-	freshBits []uint64
-	weights   map[string]quant.Decimal
-	batches   []HoldingBatch
-	notes     []string
+	rebuilt      bool
+	chosen       []uint32
+	freshBits    []uint64
+	weights      map[string]quant.Decimal
+	denseWeights []denseSymWeight
+	useDense     bool
+	batches      []HoldingBatch
+	notes        []string
+}
+
+func batchHasDense(b *HoldingBatch, syms *SymbolIndex) bool {
+	return b.denseSyms == syms && (b.denseDirty || len(b.dense) == len(b.BaseWeights))
+}
+
+func denseHoldingRebuilds(holding *dsl.Holding, barIndex int64, clock HoldingClock, previous RuleState, dst []int) []int {
+	rebuild := dst[:0]
+	findEst := func(offset int) (int64, bool) {
+		for i := range previous.Batches {
+			if previous.Batches[i].Offset == offset {
+				return previous.Batches[i].EstablishedBar, true
+			}
+		}
+		return 0, false
+	}
+	if holding.IsCalendar() {
+		for _, day := range holding.Days {
+			at, built := findEst(day)
+			last, scheduled := clock.Scheduled[day]
+			if !built || (scheduled && at < last) {
+				rebuild = append(rebuild, day)
+			}
+		}
+		return rebuild
+	}
+	current := int(floorMod(barIndex-clock.Anchor, int64(holding.Bars)))
+	for _, offset := range holding.Offsets {
+		at, built := findEst(offset)
+		if offset == current || !built || barIndex-at >= int64(holding.Bars) {
+			rebuild = append(rebuild, offset)
+		}
+	}
+	return rebuild
 }
 
 func (c *denseEvalCtx) denseEvaluateHolding(
@@ -437,41 +607,12 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 	syms := c.syms
 	numSyms := syms.Len()
 
-	var stoppedIn map[int]map[string]bool
-	var updatedIn map[int]map[string]StopEntry
-	if stops != nil {
-		stoppedIn = make(map[int]map[string]bool, len(previous.Batches))
-		updatedIn = make(map[int]map[string]StopEntry, len(previous.Batches))
-		for _, batch := range previous.Batches {
-			stoppedIn[batch.Offset], updatedIn[batch.Offset] = map[string]bool{}, map[string]StopEntry{}
-			for _, id := range sortedDecimalKeys(batch.BaseWeights) {
-				entry, has := batch.Entries[id]
-				sym, hasSym := syms.Lookup(id)
-				isFrozen := hasSym && hasBit(sets.frozenBits, sym)
-				switch {
-				case !has:
-					if opened, ok := stops.open(id); ok && !isFrozen {
-						updatedIn[batch.Offset][id] = opened
-					}
-				case isFrozen:
-					updatedIn[batch.Offset][id] = entry
-				default:
-					updated, hit := stops.check(id, entry)
-					if hit {
-						stoppedIn[batch.Offset][id] = true
-					} else {
-						updatedIn[batch.Offset][id] = updated
-					}
-				}
-			}
-		}
-	}
-
 	outcome := denseHoldingOutcome{}
 	if explain != nil {
 		outcome.freshBits = make([]uint64, bitWords(numSyms))
 	}
-	availBits := make([]uint64, bitWords(numSyms))
+	availBits := ensureBits(c.session.tmpBits2, numSyms)
+	c.session.tmpBits2 = availBits
 	for _, sym := range sets.available {
 		setBit(availBits, sym)
 	}
@@ -482,28 +623,373 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 		setBit(availBits, sym)
 	}
 
-	previousByOffset := make(map[int]HoldingBatch, len(previous.Batches))
-	for _, batch := range previous.Batches {
-		previousByOffset[batch.Offset] = batch
+	var stoppedIn map[int]map[string]bool
+	var updatedIn map[int]map[string]StopEntry
+	var entriesChanged map[int]bool
+	var denseStoppedIdx map[int][]bool
+	var denseUpdatedItems map[int][]denseBatchItem
+	if stops != nil && len(previous.Batches) > 0 {
+		for bi := range previous.Batches {
+			batch := previous.Batches[bi]
+			if batchHasDense(&batch, syms) {
+				var stoppedFlags []bool
+				var updDense []denseBatchItem
+				anyStopped := false
+				changed := false
+				items := batch.dense
+				for k := range items {
+					item := items[k]
+					isFrozen := hasBit(sets.frozenBits, item.sym)
+					switch {
+					case !item.hasEntry:
+						if !isFrozen {
+							if closePrice, ok := stops.openPriceSym(item.sym); ok {
+								if c.fastState {
+									c.session.peakUndo = append(c.session.peakUndo, densePeakUndo{
+										items: items, idx: k, hasEntry: false,
+										priceVal: item.priceVal, peakVal: item.peakVal, entryBar: item.entryBar,
+									})
+									items[k].hasEntry = true
+									items[k].priceVal = closePrice
+									items[k].peakVal = closePrice
+									items[k].entryBar = stops.barIndex
+									changed = true
+								} else {
+									if updDense == nil {
+										updDense = slices.Clone(items)
+									}
+									updDense[k].hasEntry = true
+									updDense[k].priceVal = closePrice
+									updDense[k].peakVal = closePrice
+									updDense[k].entryBar = stops.barIndex
+									changed = true
+								}
+							}
+						}
+					case isFrozen:
+					default:
+						newPeak, peakChanged, hit := stops.checkNumeric(item.sym, syms.ID(item.sym), item.priceVal, item.peakVal)
+						if hit {
+							if stoppedFlags == nil {
+								stoppedFlags = make([]bool, len(items))
+							}
+							stoppedFlags[k] = true
+							anyStopped = true
+							changed = true
+						} else if peakChanged {
+							if c.fastState {
+								c.session.peakUndo = append(c.session.peakUndo, densePeakUndo{
+									items: items, idx: k, hasEntry: true,
+									priceVal: item.priceVal, peakVal: item.peakVal, entryBar: item.entryBar,
+								})
+								items[k].peakVal = newPeak
+								changed = true
+							} else {
+								if updDense == nil {
+									updDense = slices.Clone(items)
+								}
+								updDense[k].peakVal = newPeak
+								changed = true
+							}
+						}
+					}
+				}
+				if anyStopped {
+					if denseStoppedIdx == nil {
+						denseStoppedIdx = make(map[int][]bool, len(previous.Batches))
+					}
+					denseStoppedIdx[batch.Offset] = stoppedFlags
+				}
+				if updDense != nil {
+					if denseUpdatedItems == nil {
+						denseUpdatedItems = make(map[int][]denseBatchItem, len(previous.Batches))
+					}
+					denseUpdatedItems[batch.Offset] = updDense
+				}
+				if changed {
+					if entriesChanged == nil {
+						entriesChanged = make(map[int]bool, len(previous.Batches))
+					}
+					entriesChanged[batch.Offset] = true
+				}
+				continue
+			}
+
+			var bStopped map[string]bool
+			var bUpdated map[string]StopEntry
+			changed := false
+			keptEntryCount := 0
+			ensureUpdated := func() {
+				if bUpdated != nil {
+					return
+				}
+				bUpdated = make(map[string]StopEntry, len(batch.BaseWeights))
+				for eid, e := range batch.Entries {
+					if _, present := batch.BaseWeights[eid]; present {
+						bUpdated[eid] = e
+					}
+				}
+			}
+			for id := range batch.BaseWeights {
+				entry, has := batch.Entries[id]
+				sym, hasSym := syms.Lookup(id)
+				isFrozen := hasSym && hasBit(sets.frozenBits, sym)
+				switch {
+				case !has:
+					if opened, ok := stops.open(id); ok && !isFrozen {
+						ensureUpdated()
+						bUpdated[id] = opened
+						changed = true
+						keptEntryCount++
+					}
+				case isFrozen:
+					keptEntryCount++
+					if bUpdated != nil {
+						bUpdated[id] = entry
+					}
+				default:
+					updated, hit := stops.check(id, entry)
+					if hit {
+						if bStopped == nil {
+							bStopped = make(map[string]bool, 4)
+						}
+						bStopped[id] = true
+						ensureUpdated()
+						delete(bUpdated, id)
+						changed = true
+					} else {
+						keptEntryCount++
+						if updated != entry {
+							ensureUpdated()
+							bUpdated[id] = updated
+							changed = true
+						} else if bUpdated != nil {
+							bUpdated[id] = updated
+						}
+					}
+				}
+			}
+			if !changed && keptEntryCount != len(batch.Entries) {
+				ensureUpdated()
+				changed = true
+			}
+			if len(bStopped) > 0 {
+				if stoppedIn == nil {
+					stoppedIn = make(map[int]map[string]bool, len(previous.Batches))
+				}
+				stoppedIn[batch.Offset] = bStopped
+			}
+			if len(bUpdated) > 0 {
+				if updatedIn == nil {
+					updatedIn = make(map[int]map[string]StopEntry, len(previous.Batches))
+				}
+				updatedIn[batch.Offset] = bUpdated
+			}
+			if changed {
+				if entriesChanged == nil {
+					entriesChanged = make(map[int]bool, len(previous.Batches))
+				}
+				entriesChanged[batch.Offset] = true
+			}
+		}
 	}
-	batches := make([]HoldingBatch, 0, len(holding.BatchKeys()))
+
+	findPrevBatch := func(offset int) (HoldingBatch, bool) {
+		for _, b := range previous.Batches {
+			if b.Offset == offset {
+				return b, true
+			}
+		}
+		return HoldingBatch{}, false
+	}
+	offsetIdxOf := func(offset int) int {
+		for idx, v := range rp.holdingOffsets {
+			if v == offset {
+				return idx
+			}
+		}
+		return -1
+	}
+
+	var batches []HoldingBatch
+	if c.fastState {
+		p := c.session.fastParity
+		if len(c.session.batchSliceBuf[p]) <= ruleIdx {
+			next := make([][]HoldingBatch, len(c.schema.RulePlans))
+			copy(next, c.session.batchSliceBuf[p])
+			c.session.batchSliceBuf[p] = next
+		}
+		buf := c.session.batchSliceBuf[p][ruleIdx][:0]
+		if cap(buf) < len(rp.holdingOffsets) {
+			buf = make([]HoldingBatch, 0, len(rp.holdingOffsets))
+		}
+		batches = buf
+	} else {
+		batches = make([]HoldingBatch, 0, len(rp.holdingOffsets))
+	}
 	for _, offset := range holding.BatchKeys() {
-		batch, carried := previousByOffset[offset]
+		batch, carried := findPrevBatch(offset)
 		if !carried || containsInt(rebuild, offset) {
 			continue
 		}
+		if batchHasDense(&batch, syms) {
+			stoppedFlags := denseStoppedIdx[batch.Offset]
+			items := batch.dense
+			if upd := denseUpdatedItems[batch.Offset]; upd != nil {
+				items = upd
+			}
+			allKept := stoppedFlags == nil
+			if allKept {
+				for k := range items {
+					if !hasBit(availBits, items[k].sym) {
+						allKept = false
+						break
+					}
+				}
+			}
+			if allKept {
+				if c.fastState {
+					if entriesChanged[batch.Offset] {
+						batch.denseDirty = true
+					}
+					batches = append(batches, batch)
+					continue
+				}
+				if stops == nil || (!entriesChanged[batch.Offset] && !batch.denseDirty) {
+					batches = append(batches, batch)
+					continue
+				}
+				var keptEntries map[string]StopEntry
+				for k := range items {
+					if items[k].hasEntry {
+						if keptEntries == nil {
+							keptEntries = make(map[string]StopEntry, len(items))
+						}
+						keptEntries[syms.ID(items[k].sym)] = StopEntry{
+							Price: formatPrice(items[k].priceVal),
+							Bar:   items[k].entryBar,
+							Peak:  formatPrice(items[k].peakVal),
+						}
+					}
+				}
+				bw := batch.BaseWeights
+				if batch.denseDirty {
+					bw = make(map[string]quant.Decimal, len(items))
+					for k := range items {
+						bw[syms.ID(items[k].sym)] = items[k].weight
+					}
+				}
+				batches = append(batches, HoldingBatch{
+					Offset:         batch.Offset,
+					EstablishedBar: batch.EstablishedBar,
+					BaseWeights:    bw,
+					Entries:        keptEntries,
+					dense:          items,
+					denseSyms:      syms,
+					denseDirty:     false,
+				})
+				continue
+			}
+
+			if c.fastState {
+				offIdx := offsetIdxOf(batch.Offset)
+				nextBank := batch.poolBank ^ 1
+				keptDense := c.session.getBatchItemsBuf(ruleIdx, offIdx, nextBank, len(items))
+				for k := range items {
+					if stoppedFlags != nil && stoppedFlags[k] {
+						continue
+					}
+					if hasBit(availBits, items[k].sym) {
+						keptDense = append(keptDense, items[k])
+					}
+				}
+				c.session.putBatchItemsBuf(ruleIdx, offIdx, nextBank, keptDense)
+				batches = append(batches, HoldingBatch{
+					Offset:         batch.Offset,
+					EstablishedBar: batch.EstablishedBar,
+					dense:          keptDense,
+					denseSyms:      syms,
+					denseDirty:     true,
+					poolBank:       nextBank,
+				})
+				continue
+			}
+			keptDense := make([]denseBatchItem, 0, len(items))
+			kept := make(map[string]quant.Decimal, len(items))
+			var keptEntries map[string]StopEntry
+			for k := range items {
+				if stoppedFlags != nil && stoppedFlags[k] {
+					continue
+				}
+				if hasBit(availBits, items[k].sym) {
+					it := items[k]
+					id := syms.ID(it.sym)
+					keptDense = append(keptDense, it)
+					kept[id] = it.weight
+					if stops != nil && it.hasEntry {
+						if keptEntries == nil {
+							keptEntries = make(map[string]StopEntry, len(items))
+						}
+						keptEntries[id] = StopEntry{
+							Price: formatPrice(it.priceVal),
+							Bar:   it.entryBar,
+							Peak:  formatPrice(it.peakVal),
+						}
+					}
+				}
+			}
+			batches = append(batches, HoldingBatch{
+				Offset:         batch.Offset,
+				EstablishedBar: batch.EstablishedBar,
+				BaseWeights:    kept,
+				Entries:        keptEntries,
+				dense:          keptDense,
+				denseSyms:      syms,
+				denseDirty:     false,
+			})
+			continue
+		}
+
+		bStopped := stoppedIn[batch.Offset]
+		// Copy-On-Write：若本批次内无标的止损且全部仍在 availBits 中，零分配直接复用 batch.BaseWeights。
+		allKept := len(bStopped) == 0
+		if allKept {
+			for id := range batch.BaseWeights {
+				if sym, ok := syms.Lookup(id); !ok || !hasBit(availBits, sym) {
+					allKept = false
+					break
+				}
+			}
+		}
+		if allKept {
+			if stops == nil || !entriesChanged[batch.Offset] {
+				batches = append(batches, batch)
+				continue
+			}
+			var keptEntries map[string]StopEntry
+			if upd := updatedIn[batch.Offset]; len(upd) > 0 {
+				keptEntries = upd
+			}
+			batches = append(batches, HoldingBatch{Offset: batch.Offset, EstablishedBar: batch.EstablishedBar, BaseWeights: batch.BaseWeights, Entries: keptEntries})
+			continue
+		}
+
 		kept := make(map[string]quant.Decimal, len(batch.BaseWeights))
 		var keptEntries map[string]StopEntry
+		upd := updatedIn[batch.Offset]
+		if stops != nil && upd == nil && !entriesChanged[batch.Offset] {
+			upd = batch.Entries
+		}
 		for id, w := range batch.BaseWeights {
-			if stoppedIn != nil && stoppedIn[batch.Offset][id] {
+			if bStopped != nil && bStopped[id] {
 				continue
 			}
 			if sym, ok := syms.Lookup(id); ok && hasBit(availBits, sym) {
 				kept[id] = w
-				if updatedIn != nil {
-					if entry, ok := updatedIn[batch.Offset][id]; ok {
+				if upd != nil {
+					if entry, ok := upd[id]; ok {
 						if keptEntries == nil {
-							keptEntries = make(map[string]StopEntry)
+							keptEntries = make(map[string]StopEntry, len(batch.BaseWeights))
 						}
 						keptEntries[id] = entry
 					}
@@ -523,16 +1009,22 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 		outcome.chosen = chosen
 
 		var base map[string]quant.Decimal
+		var baseShares []quant.Decimal // 与 chosen 一一对应的零 map 份额（default 分支启用）
 		var nonPosBits []uint64
 		switch rule.Rule.Weight.Method {
 		case dsl.WeightMethodColumn:
-			var capRat *big.Rat
-			if rule.Rule.Weight.HasCap {
-				capRat = new(big.Rat).Quo(rule.Rule.Weight.Cap.Rat(), rule.Rule.Weight.Total.Rat())
-			}
 			var nonPos []uint32
 			var posCount int
-			base, nonPos, posCount = c.denseAllocateColumnRat(chosen, big.NewRat(1, 1), capRat, rp.weightCol, view, nil)
+			if rule.Rule.Weight.HasCap {
+				var ok bool
+				base, nonPos, posCount, ok = c.denseAllocateColumnRatioCappedFast(chosen, rule.Rule.Weight.Cap, rule.Rule.Weight.Total, rp.weightCol, view)
+				if !ok {
+					capRat := new(big.Rat).Quo(rule.Rule.Weight.Cap.Rat(), rule.Rule.Weight.Total.Rat())
+					base, nonPos, posCount = c.denseAllocateColumnRat(chosen, big.NewRat(1, 1), capRat, rp.weightCol, view, nil)
+				}
+			} else {
+				base, nonPos, posCount = c.denseAllocateColumnRat(chosen, big.NewRat(1, 1), nil, rp.weightCol, view, nil)
+			}
 			if len(nonPos) > 0 {
 				nonPosBits = make([]uint64, bitWords(numSyms))
 				for _, sym := range nonPos {
@@ -581,12 +1073,8 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 				}
 			}
 		default:
-			base = make(map[string]quant.Decimal, len(chosen))
 			if len(chosen) > 0 {
-				shares := c.session.weights.sharesFor(len(chosen), rule.Rule.Weight, true)
-				for i, sym := range chosen {
-					base[syms.ID(sym)] = shares[i]
-				}
+				baseShares = c.session.weights.sharesFor(len(chosen), rule.Rule.Weight, true)
 			}
 		}
 
@@ -594,8 +1082,20 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 		if rp.filterAfter != nil {
 			bindExprView(view, rp.filterAfter, nil, afterBind)
 		}
-		raw := make(map[string]quant.Decimal, len(base))
-		for _, sym := range chosen {
+		rawCap := len(base)
+		if baseShares != nil {
+			rawCap = len(baseShares)
+		}
+		var rawItems []denseBatchItem
+		if c.fastState {
+			if cap(c.session.rawItemsScratch) < rawCap {
+				c.session.rawItemsScratch = make([]denseBatchItem, 0, max(rawCap, cap(c.session.rawItemsScratch)*2))
+			}
+			rawItems = c.session.rawItemsScratch[:0]
+		} else {
+			rawItems = make([]denseBatchItem, 0, rawCap)
+		}
+		for ci, sym := range chosen {
 			if hasBit(nonPosBits, sym) {
 				continue
 			}
@@ -613,45 +1113,103 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 					continue
 				}
 			}
-			if base[id].IsZero() {
+			var w quant.Decimal
+			if baseShares != nil {
+				w = baseShares[ci]
+			} else {
+				w = base[id]
+			}
+			if w.IsZero() {
 				if explain != nil {
 					explain.reject(id, StageDropped, reasonWeightTruncatedZero, &sc, int(rankOf[sym]))
 				}
 				continue
 			}
-			raw[id] = base[id]
+			item := denseBatchItem{sym: sym, weight: w}
+			if stops != nil {
+				if closePrice, ok := stops.openPriceSym(sym); ok {
+					item.hasEntry = true
+					item.priceVal = closePrice
+					item.peakVal = closePrice
+					item.entryBar = stops.barIndex
+				}
+			}
+			rawItems = append(rawItems, item)
 			if outcome.freshBits != nil {
 				setBit(outcome.freshBits, sym)
 			}
 		}
-		for _, target := range rebuild {
+		if c.fastState {
+			c.session.rawItemsScratch = rawItems
+		}
+		for rIdx, target := range rebuild {
 			established := establishedBar(holding, c.df.BarIndex, c.df.Holdings[rule.Rule.ID], target)
-			bWeights := make(map[string]quant.Decimal, len(raw))
-			var opened map[string]StopEntry
-			for id, value := range raw {
-				bWeights[id] = value
-				if stops == nil {
-					continue
+			if c.fastState {
+				offIdx := offsetIdxOf(target)
+				nextBank := uint8(0)
+				if prevB, found := findPrevBatch(target); found {
+					nextBank = prevB.poolBank ^ 1
 				}
-				if entry, ok := stops.open(id); ok {
+				batchItems := c.session.getBatchItemsBuf(ruleIdx, offIdx, nextBank, len(rawItems))
+				batchItems = append(batchItems, rawItems...)
+				c.session.putBatchItemsBuf(ruleIdx, offIdx, nextBank, batchItems)
+				batches = append(batches, HoldingBatch{
+					Offset:         target,
+					EstablishedBar: established,
+					dense:          batchItems,
+					denseSyms:      syms,
+					denseDirty:     true,
+					poolBank:       nextBank,
+				})
+				continue
+			}
+			batchItems := rawItems
+			if rIdx > 0 {
+				batchItems = slices.Clone(rawItems)
+			}
+			bWeights := make(map[string]quant.Decimal, len(batchItems))
+			var opened map[string]StopEntry
+			for _, it := range batchItems {
+				id := syms.ID(it.sym)
+				bWeights[id] = it.weight
+				if it.hasEntry {
 					if opened == nil {
-						opened = make(map[string]StopEntry)
+						opened = make(map[string]StopEntry, len(batchItems))
 					}
-					opened[id] = entry
+					opened[id] = StopEntry{
+						Price: formatPrice(it.priceVal),
+						Bar:   it.entryBar,
+						Peak:  formatPrice(it.peakVal),
+					}
 				}
 			}
-			batches = append(batches, HoldingBatch{Offset: target, EstablishedBar: established, BaseWeights: bWeights, Entries: opened})
+			batches = append(batches, HoldingBatch{
+				Offset:         target,
+				EstablishedBar: established,
+				BaseWeights:    bWeights,
+				Entries:        opened,
+				dense:          batchItems,
+				denseSyms:      syms,
+				denseDirty:     false,
+			})
 		}
 	}
 
-	sort.Slice(batches, func(i, j int) bool { return batches[i].Offset < batches[j].Offset })
-	batchKeys := holding.BatchKeys()
-	sortedOffsets := make([]int, len(batchKeys))
-	copy(sortedOffsets, batchKeys)
-	sort.Ints(sortedOffsets)
-	perBatchSlice := quant.DivideStableSlice(rule.Rule.Weight.Total, len(sortedOffsets), nil)
+	for i := 1; i < len(batches); i++ {
+		cur := batches[i]
+		j := i - 1
+		for j >= 0 && batches[j].Offset > cur.Offset {
+			batches[j+1] = batches[j]
+			j--
+		}
+		batches[j+1] = cur
+	}
+	if c.fastState {
+		c.session.batchSliceBuf[c.session.fastParity][ruleIdx] = batches
+	}
+	sortedOffsets := rp.holdingOffsets
+	perBatchSlice := rp.holdingBudgets
 	budgetOf := func(offset int) quant.Decimal {
-		// sortedOffsets 已按升序排列，通常 len <= 24，直接线性/二分查。
 		for idx, v := range sortedOffsets {
 			if v == offset {
 				return perBatchSlice[idx]
@@ -660,12 +1218,96 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 		return quant.Zero()
 	}
 
-	weights := make(map[string]quant.Decimal)
-	for _, batch := range batches {
+	// 使用会话稠密缓冲与位图按槽位汇总各批次权重（位图扫描天然按 sym 升序，消除 200+ 标的的 pdqsort）。
+	s := c.session
+	if cap(s.batchWeights) < numSyms {
+		s.batchWeights = make([]quant.Decimal, numSyms)
+		s.batchEpoch = make([]uint32, numSyms)
+	} else {
+		s.batchWeights = s.batchWeights[:numSyms]
+		s.batchEpoch = s.batchEpoch[:numSyms]
+	}
+	s.batchBits = ensureBits(s.batchBits, numSyms)
+	s.batchCurEpoch++
+	if s.batchCurEpoch == 0 {
+		clear(s.batchEpoch)
+		s.batchCurEpoch = 1
+	}
+	bEp := s.batchCurEpoch
+	var extraWeights map[string]quant.Decimal
+	for bi := range batches {
+		batch := &batches[bi]
 		budget := budgetOf(batch.Offset)
-		for id, base := range batch.BaseWeights {
-			weights[id] = weights[id].Add(base.Mul(budget))
+		if batchHasDense(batch, syms) {
+			for k := range batch.dense {
+				it := batch.dense[k]
+				share := it.weight.Mul(budget)
+				sym := it.sym
+				if s.batchEpoch[sym] != bEp {
+					s.batchEpoch[sym] = bEp
+					s.batchWeights[sym] = share
+					setBit(s.batchBits, sym)
+				} else {
+					s.batchWeights[sym] = s.batchWeights[sym].Add(share)
+				}
+			}
+			continue
 		}
+		for id, base := range batch.BaseWeights {
+			share := base.Mul(budget)
+			if sym, ok := syms.Lookup(id); ok {
+				if s.batchEpoch[sym] != bEp {
+					s.batchEpoch[sym] = bEp
+					s.batchWeights[sym] = share
+					setBit(s.batchBits, sym)
+				} else {
+					s.batchWeights[sym] = s.batchWeights[sym].Add(share)
+				}
+			} else {
+				if extraWeights == nil {
+					extraWeights = make(map[string]quant.Decimal)
+				}
+				extraWeights[id] = extraWeights[id].Add(share)
+			}
+		}
+	}
+	s.batchSyms = appendBitsToSlice(s.batchSyms, s.batchBits)
+	if len(extraWeights) == 0 {
+		syms.sortByID(s.batchSyms)
+		hw := s.holdingWeightsBuf[:0]
+		if cap(hw) < len(s.batchSyms) {
+			hw = make([]denseSymWeight, 0, len(s.batchSyms))
+		}
+		if rule.Rule.Weight.HasCap && len(s.batchSyms) > 0 {
+			if cap(s.capSliceBuf) < len(s.batchSyms) {
+				s.capSliceBuf = make([]quant.Decimal, len(s.batchSyms))
+			} else {
+				s.capSliceBuf = s.capSliceBuf[:len(s.batchSyms)]
+			}
+			for i, sym := range s.batchSyms {
+				s.capSliceBuf[i] = s.batchWeights[sym]
+			}
+			s.capSliceBuf = quant.ApplyCap(s.capSliceBuf, rule.Rule.Weight.Cap, s.capSliceBuf)
+			for i, sym := range s.batchSyms {
+				hw = append(hw, denseSymWeight{sym: sym, weight: s.capSliceBuf[i]})
+			}
+		} else {
+			for _, sym := range s.batchSyms {
+				hw = append(hw, denseSymWeight{sym: sym, weight: s.batchWeights[sym]})
+			}
+		}
+		s.holdingWeightsBuf = hw
+		outcome.denseWeights = hw
+		outcome.useDense = true
+		outcome.batches = batches
+		return outcome, nil
+	}
+	weights := make(map[string]quant.Decimal, len(s.batchSyms)+len(extraWeights))
+	for _, sym := range s.batchSyms {
+		weights[syms.ID(sym)] = s.batchWeights[sym]
+	}
+	for id, w := range extraWeights {
+		weights[id] = w
 	}
 	if rule.Rule.Weight.HasCap {
 		weights = applyCap(sortedIDs(weights), weights, rule.Rule.Weight.Cap)
@@ -1397,7 +2039,17 @@ func denseWithoutFrozenBatches(rebuild []int, previous RuleState, frozenBits []u
 		return rebuild
 	}
 	delayed := make(map[int]bool, len(previous.Batches))
-	for _, batch := range previous.Batches {
+	for bi := range previous.Batches {
+		batch := &previous.Batches[bi]
+		if batchHasDense(batch, syms) {
+			for k := range batch.dense {
+				if hasBit(frozenBits, batch.dense[k].sym) {
+					delayed[batch.Offset] = true
+					break
+				}
+			}
+			continue
+		}
 		for id := range batch.BaseWeights {
 			if sym, ok := syms.Lookup(id); ok && hasBit(frozenBits, sym) {
 				delayed[batch.Offset] = true
@@ -1562,8 +2214,12 @@ func (c *denseEvalCtx) denseApplyThen(rp *ruleDensePlan, viewID int, view *Dense
 }
 
 func (c *denseEvalCtx) denseAllocateColumn(chosen []uint32, weight dsl.Weight, weightCol int32, view *DenseMarketView, ratOverrides map[string]*big.Rat) (map[string]quant.Decimal, []uint32, int) {
-	if !weight.HasCap && len(ratOverrides) == 0 {
-		if w, nonPos, posCount, ok := c.denseAllocateColumnFast(chosen, weight.Total, weightCol, view); ok {
+	if len(ratOverrides) == 0 {
+		if !weight.HasCap {
+			if w, nonPos, posCount, ok := c.denseAllocateColumnFast(chosen, weight.Total, weightCol, view); ok {
+				return w, nonPos, posCount
+			}
+		} else if w, nonPos, posCount, ok := c.denseAllocateColumnCappedFast(chosen, weight.Total, weight.Cap, weightCol, view); ok {
 			return w, nonPos, posCount
 		}
 	}
@@ -1574,13 +2230,10 @@ func (c *denseEvalCtx) denseAllocateColumn(chosen []uint32, weight dsl.Weight, w
 	return c.denseAllocateColumnRat(chosen, weight.Total.Rat(), capRat, weightCol, view, ratOverrides)
 }
 
-func (c *denseEvalCtx) denseAllocateColumnFast(chosen []uint32, total quant.Decimal, weightCol int32, view *DenseMarketView) (map[string]quant.Decimal, []uint32, int, bool) {
-	if len(chosen) == 0 {
-		return map[string]quant.Decimal{}, nil, 0, true
-	}
-	posSyms := make([]uint32, 0, len(chosen))
-	posVals := make([]float64, 0, len(chosen))
-	var nonPos []uint32
+func (c *denseEvalCtx) collectPositiveColumnVals(chosen []uint32, weightCol int32, view *DenseMarketView) (posSyms []uint32, posVals []float64, nonPos []uint32) {
+	s := c.session
+	posSyms = s.colPosSyms[:0]
+	posVals = s.colPosVals[:0]
 	for _, sym := range chosen {
 		if weightCol < 0 || !hasBit(view.RowPresent, sym) || !hasBit(view.ColPresent[weightCol], sym) {
 			nonPos = append(nonPos, sym)
@@ -1594,13 +2247,64 @@ func (c *denseEvalCtx) denseAllocateColumnFast(chosen []uint32, total quant.Deci
 		posSyms = append(posSyms, sym)
 		posVals = append(posVals, v)
 	}
+	s.colPosSyms = posSyms
+	s.colPosVals = posVals
+	return posSyms, posVals, nonPos
+}
+
+func (c *denseEvalCtx) denseAllocateColumnFast(chosen []uint32, total quant.Decimal, weightCol int32, view *DenseMarketView) (map[string]quant.Decimal, []uint32, int, bool) {
+	if len(chosen) == 0 {
+		return map[string]quant.Decimal{}, nil, 0, true
+	}
+	posSyms, posVals, nonPos := c.collectPositiveColumnVals(chosen, weightCol, view)
 	if len(posSyms) == 0 {
 		return map[string]quant.Decimal{}, nonPos, 0, true
 	}
-	shares, ok := quant.DistributeFloat64Weights(total, posVals, nil)
+	shares, ok := quant.DistributeFloat64Weights(total, posVals, c.session.colShares)
 	if !ok {
 		return nil, nil, 0, false
 	}
+	c.session.colShares = shares
+	weights := make(map[string]quant.Decimal, len(posSyms))
+	for i, sym := range posSyms {
+		weights[c.syms.ID(sym)] = shares[i]
+	}
+	return weights, nonPos, len(posSyms), true
+}
+
+func (c *denseEvalCtx) denseAllocateColumnCappedFast(chosen []uint32, total, capVal quant.Decimal, weightCol int32, view *DenseMarketView) (map[string]quant.Decimal, []uint32, int, bool) {
+	if len(chosen) == 0 {
+		return map[string]quant.Decimal{}, nil, 0, true
+	}
+	posSyms, posVals, nonPos := c.collectPositiveColumnVals(chosen, weightCol, view)
+	if len(posSyms) == 0 {
+		return map[string]quant.Decimal{}, nonPos, 0, true
+	}
+	shares, ok := quant.DistributeFloat64WeightsCapped(total, capVal, posVals, c.session.colShares)
+	if !ok {
+		return nil, nil, 0, false
+	}
+	c.session.colShares = shares
+	weights := make(map[string]quant.Decimal, len(posSyms))
+	for i, sym := range posSyms {
+		weights[c.syms.ID(sym)] = shares[i]
+	}
+	return weights, nonPos, len(posSyms), true
+}
+
+func (c *denseEvalCtx) denseAllocateColumnRatioCappedFast(chosen []uint32, capNum, capDen quant.Decimal, weightCol int32, view *DenseMarketView) (map[string]quant.Decimal, []uint32, int, bool) {
+	if len(chosen) == 0 {
+		return map[string]quant.Decimal{}, nil, 0, true
+	}
+	posSyms, posVals, nonPos := c.collectPositiveColumnVals(chosen, weightCol, view)
+	if len(posSyms) == 0 {
+		return map[string]quant.Decimal{}, nonPos, 0, true
+	}
+	shares, ok := quant.DistributeFloat64WeightsRatioCapped(capNum, capDen, posVals, c.session.colShares)
+	if !ok {
+		return nil, nil, 0, false
+	}
+	c.session.colShares = shares
 	weights := make(map[string]quant.Decimal, len(posSyms))
 	for i, sym := range posSyms {
 		weights[c.syms.ID(sym)] = shares[i]

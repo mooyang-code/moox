@@ -2,6 +2,7 @@
 package ledger
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"sort"
@@ -45,7 +46,10 @@ type Position struct {
 // 收盘价估值，滑点按成交的名义金额乘比例从现金里扣（与按成交价成交在现金上等价）；手续费按收盘价的名义金额计。
 // 缺价清算与爆仓后的平仓同样计滑点。
 //
-// 每根依次调用 Mark（估值与结算）和 Rebalance（清算与调仓）；Step 是两者的合写。
+// 内部使用槽位定长数组 + 严格对齐 sortKeys 的活跃槽位表执行零分配核算；常规模式下自动与 Positions / FundingBasis 保持指针同步，
+// 启用 SetDenseMode(true) 时可跳过每期 map 同步并在 SyncPositions / MarshalJSON 时按需物化。
+//
+// 每根依次调用 Mark（估值与结算）和 Rebalance（清算与调仓）；Step / StepDense 是两者的合写。
 type Ledger struct {
 	Cash      float64              `json:"cash"`
 	Positions map[string]*Position `json:"positions"`
@@ -63,13 +67,170 @@ type Ledger struct {
 	Bankrupt bool `json:"bankrupt,omitempty"`
 	// FundingBasis 是上一根估值后、调仓前各永续持仓的带符号名义价值（按上一根收盘价），本根据此结算资金费；只在计资金费时记录。
 	FundingBasis map[string]float64 `json:"funding_basis,omitempty"`
+	// CostModel 可选自定义交易成本与下单规则模型；为 nil 时按 SpotFeeRate / SwapFeeRate / SlippageRate 走默认现货/永续模型。
+	CostModel CostModel `json:"-"`
 	// marked 为真表示本根已经估值、还没有调仓：同一根不能重复估值。
 	marked bool
+	dense  *denseLedger
+}
+
+// ledgerJSON 保持与历史序列化结构逐字节一致的字段顺序、名称与 omitempty 标记。
+type ledgerJSON struct {
+	Cash               float64              `json:"cash"`
+	Positions          map[string]*Position `json:"positions"`
+	SpotFeeRate        float64              `json:"spot_fee_rate"`
+	SwapFeeRate        float64              `json:"swap_fee_rate"`
+	LiquidateAfter     int                  `json:"liquidate_after"`
+	SlippageRate       float64              `json:"slippage_rate,omitempty"`
+	RebalanceThreshold float64              `json:"rebalance_threshold,omitempty"`
+	Bankrupt           bool                 `json:"bankrupt,omitempty"`
+	FundingBasis       map[string]float64   `json:"funding_basis,omitempty"`
+}
+
+// MarshalJSON 输出与历史格式逐字节兼容的 JSON；即使处于稠密跳过 map 同步模式，也能无副作用地从槽位数组完整物化全部持仓与资金费快照。
+func (l Ledger) MarshalJSON() ([]byte, error) {
+	positions := l.Positions
+	fundingBasis := l.FundingBasis
+	if d := l.dense; d != nil {
+		if d.positionsStale {
+			d.ensureActiveSorted()
+			positions = make(map[string]*Position, d.activeCount)
+			for _, s := range d.activeSlots {
+				pos := d.slots[s]
+				positions[d.table.keys[s]] = &pos
+			}
+		}
+		if d.fundingStale {
+			if len(d.fundingSlots) == 0 {
+				fundingBasis = nil
+			} else {
+				fundingBasis = make(map[string]float64, len(d.fundingSlots))
+				for _, s := range d.fundingSlots {
+					fundingBasis[d.table.keys[s]] = d.fundingValues[s]
+				}
+			}
+		}
+	}
+	return json.Marshal(ledgerJSON{
+		Cash:               l.Cash,
+		Positions:          positions,
+		SpotFeeRate:        l.SpotFeeRate,
+		SwapFeeRate:        l.SwapFeeRate,
+		LiquidateAfter:     l.LiquidateAfter,
+		SlippageRate:       l.SlippageRate,
+		RebalanceThreshold: l.RebalanceThreshold,
+		Bankrupt:           l.Bankrupt,
+		FundingBasis:       fundingBasis,
+	})
+}
+
+// UnmarshalJSON 反序列化账本并重建内部槽位状态（处理状态里存在、当前帧尚未出现的历史标的）。
+func (l *Ledger) UnmarshalJSON(data []byte) error {
+	var raw ledgerJSON
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	costModel := l.CostModel
+	var table *SlotTable
+	if l.dense != nil {
+		table = l.dense.table
+	}
+	*l = Ledger{
+		Cash:               raw.Cash,
+		Positions:          raw.Positions,
+		SpotFeeRate:        raw.SpotFeeRate,
+		SwapFeeRate:        raw.SwapFeeRate,
+		LiquidateAfter:     raw.LiquidateAfter,
+		SlippageRate:       raw.SlippageRate,
+		RebalanceThreshold: raw.RebalanceThreshold,
+		Bankrupt:           raw.Bankrupt,
+		FundingBasis:       raw.FundingBasis,
+		CostModel:          costModel,
+		dense:              newDenseLedger(table),
+	}
+	l.syncFromPublicMapsIfNeeded()
+	return nil
 }
 
 // NewLedger 用初始现金构造账本；spotFeeBps 与 swapFeeBps 是现货类与永续的单边手续费（基点）。
 func NewLedger(initialCash, spotFeeBps, swapFeeBps float64, liquidateAfter int) *Ledger {
-	return &Ledger{Cash: initialCash, Positions: map[string]*Position{}, SpotFeeRate: spotFeeBps / 10000, SwapFeeRate: swapFeeBps / 10000, LiquidateAfter: liquidateAfter}
+	return NewLedgerWithSlots(initialCash, spotFeeBps, swapFeeBps, liquidateAfter, nil)
+}
+
+// NewLedgerWithSlots 使用指定槽位表构造账本（table 为 nil 时创建独立槽位表）。
+func NewLedgerWithSlots(initialCash, spotFeeBps, swapFeeBps float64, liquidateAfter int, table *SlotTable) *Ledger {
+	return &Ledger{
+		Cash:           initialCash,
+		Positions:      map[string]*Position{},
+		SpotFeeRate:    spotFeeBps / 10000,
+		SwapFeeRate:    swapFeeBps / 10000,
+		LiquidateAfter: liquidateAfter,
+		dense:          newDenseLedger(table),
+	}
+}
+
+// SlotTable 返回账本内部使用的槽位表（供调用方登记/复用槽位下标）。
+func (l *Ledger) SlotTable() *SlotTable {
+	return l.ensureDense().table
+}
+
+// SetDenseMode 开关稠密免 map 同步模式：
+//   - enabled=true 时先将现有 Positions / FundingBasis 同步入槽位，随后热路径跳过 map 维护，实现零 map 分配；
+//   - enabled=false 时立即调用 SyncPositions 物化 Positions / FundingBasis 供外部直接读写。
+func (l *Ledger) SetDenseMode(enabled bool) {
+	d := l.ensureDense()
+	if enabled {
+		if !d.skipMapSync {
+			l.syncFromPublicMapsIfNeeded()
+			d.skipMapSync = true
+		}
+		return
+	}
+	d.skipMapSync = false
+	l.SyncPositions()
+}
+
+// SyncPositions 将稠密槽位中的当前持仓与资金费快照物化回 Positions 与 FundingBasis map。
+func (l *Ledger) SyncPositions() {
+	d := l.ensureDense()
+	if !d.positionsStale && !d.fundingStale {
+		return
+	}
+	d.ensureActiveSorted()
+	if d.positionsStale {
+		pos := make(map[string]*Position, d.activeCount)
+		for _, s := range d.activeSlots {
+			pos[d.table.keys[s]] = &d.slots[s]
+		}
+		l.Positions = pos
+		d.positionsStale = false
+	}
+	if d.fundingStale {
+		if len(d.fundingSlots) == 0 {
+			l.FundingBasis = nil
+		} else {
+			fb := make(map[string]float64, len(d.fundingSlots))
+			for _, s := range d.fundingSlots {
+				fb[d.table.keys[s]] = d.fundingValues[s]
+			}
+			l.FundingBasis = fb
+		}
+		d.fundingStale = false
+	}
+}
+
+// FrozenCount 返回当前处于冻结状态的持仓数量（直接扫描稠密活跃槽位，零分配）。
+func (l *Ledger) FrozenCount() int {
+	l.syncFromPublicMapsIfNeeded()
+	d := l.dense
+	d.ensureActiveSorted()
+	count := 0
+	for _, s := range d.activeSlots {
+		if d.slots[s].Frozen {
+			count++
+		}
+	}
+	return count
 }
 
 // Step 的输入：当期各（标的, 市场）的价格（只含有价的）与目标权重，键是 engine.TargetKey。OK 为 false 表示本期 skipped。
@@ -138,89 +299,16 @@ func isSwapKey(key string) bool {
 	return market == dsl.MarketSwap
 }
 
-func (l *Ledger) feeRate(key string) float64 {
-	if isSwapKey(key) {
-		return l.SwapFeeRate
-	}
-	return l.SpotFeeRate
-}
-
 // Equity 返回当前估值下的总权益（含冻结持仓）：现金加现货市值，永续的盈亏已经结算进现金。
 func (l *Ledger) Equity() float64 {
-	total := l.Cash
-	for _, key := range l.sortedIDs() {
-		if !isSwapKey(key) {
-			total += l.Positions[key].Value
-		}
-	}
-	return total
+	l.syncFromPublicMapsIfNeeded()
+	return l.equityDense()
 }
 
 // Holdings 返回非零持仓的数量。
 func (l *Ledger) Holdings() int {
-	return len(l.Positions)
-}
-
-// values 返回期末现货类持仓市值、永续净名义价值、永续总名义价值，以及多头/空头总敞口绝对值之和。
-func (l *Ledger) values() (spot, swapNet, swapGross, longGross, shortGross float64) {
-	for _, key := range l.sortedIDs() {
-		value := l.Positions[key].Value
-		if isSwapKey(key) {
-			swapNet += value
-			absVal := math.Abs(value)
-			swapGross += absVal
-			if value > 0 {
-				longGross += value
-			} else if value < 0 {
-				shortGross += absVal
-			}
-		} else {
-			spot += value
-			if value > 0 {
-				longGross += value
-			}
-		}
-	}
-	return spot, swapNet, swapGross, longGross, shortGross
-}
-
-// recordMarkPricePnL 将单标的估值价差盈亏按持仓方向累入多头腿或空头腿。
-func recordMarkPricePnL(outcome *Outcome, id string, quantity, oldPrice, newPrice float64) {
-	pnl := float64(quantity * (newPrice - oldPrice))
-	if !isSwapKey(id) {
-		outcome.LongPricePnL += pnl
-		return
-	}
-	if quantity > 0 {
-		outcome.LongPricePnL += pnl
-	} else if quantity < 0 {
-		outcome.ShortPricePnL += pnl
-	}
-}
-
-// recordLegTrade 按多空拆分后的成交名义金额累加总成交额、手续费与滑点（trackCapacity 为真时同时记录到 TradedByKey）。
-func recordLegTrade(outcome *Outcome, id string, longNotional, shortNotional, feeRate, slipRate float64, trackCapacity bool) (fee, slip float64) {
-	longFee := float64(longNotional * feeRate)
-	shortFee := float64(shortNotional * feeRate)
-	longSlip := float64(longNotional * slipRate)
-	shortSlip := float64(shortNotional * slipRate)
-	notional := longNotional + shortNotional
-	fee = longFee + shortFee
-	slip = longSlip + shortSlip
-	outcome.Traded += notional
-	outcome.Fee += fee
-	outcome.Slippage += slip
-	outcome.LongFee += longFee
-	outcome.ShortFee += shortFee
-	outcome.LongSlippage += longSlip
-	outcome.ShortSlippage += shortSlip
-	if trackCapacity && notional > 0 {
-		if outcome.TradedByKey == nil {
-			outcome.TradedByKey = make(map[string]float64)
-		}
-		outcome.TradedByKey[id] += notional
-	}
-	return fee, slip
+	l.syncFromPublicMapsIfNeeded()
+	return l.dense.activeCount
 }
 
 // splitSwapTradeNotional 把永续持仓从 oldVal 调仓 delta 到 oldVal+delta 的名义成交额拆分为多头腿与空头腿部分；
@@ -242,10 +330,24 @@ func splitSwapTradeNotional(oldVal, delta float64) (longNotional, shortNotional 
 // Step 推进一期：ClosePrices 为 nil 时等于依次调用 Mark 与 Rebalance（不能与它们混用）；
 // ClosePrices 非 nil 时按“次根开盘成交（next_open）”两段推进：开盘价估值/除权/资金费 → 开盘价调仓 → 收盘价估值并更新资金费快照。
 func (l *Ledger) Step(step Step) Outcome {
+	l.syncFromPublicMapsIfNeeded()
+	l.loadFullMapInputs(step)
 	if step.ClosePrices != nil {
-		return l.stepNextOpen(step)
+		return l.stepNextOpenDense(step.OK, step.Funding != nil, true)
 	}
-	return l.rebalance(l.markWithAdj(step.Prices, step.Funding, step.AdjFactors, step.Suspended), step)
+	outcome := l.markDense(step.Funding != nil)
+	return l.rebalanceDense(outcome, step.OK, true)
+}
+
+// StepDense 使用预登记的槽位下标直接推进一期（零 map 分配，与 Step 逐位等价）。
+func (l *Ledger) StepDense(step DenseStep) Outcome {
+	l.syncFromPublicMapsIfNeeded()
+	l.loadDenseInputs(step, true)
+	if step.HasClose {
+		return l.stepNextOpenDense(step.OK, step.HasFunding, step.TrackCapacity)
+	}
+	outcome := l.markDense(step.HasFunding)
+	return l.rebalanceDense(outcome, step.OK, step.TrackCapacity)
 }
 
 // Mark 是一期的估值：永续按价差结算进现金，无价持仓冻结并累计缺价期数，按上一根的快照结算资金费，判定爆仓。
@@ -259,7 +361,21 @@ func (l *Ledger) MarkWithSuspended(prices, funding map[string]float64, suspended
 	if l.marked {
 		return Outcome{}, errors.New("账本本根已经估值，同一根不能重复调用 Mark")
 	}
-	outcome := l.markWithAdj(prices, funding, nil, suspended)
+	l.syncFromPublicMapsIfNeeded()
+	l.loadMarkMapInputs(prices, funding, nil, suspended)
+	outcome := l.markDense(funding != nil)
+	l.marked = true
+	return outcome, nil
+}
+
+// MarkDense 是两阶段 Mark 的槽位级版本，与 MarkWithSuspended 逐位等价。
+func (l *Ledger) MarkDense(step DenseStep) (Outcome, error) {
+	if l.marked {
+		return Outcome{}, errors.New("账本本根已经估值，同一根不能重复调用 Mark")
+	}
+	l.syncFromPublicMapsIfNeeded()
+	l.loadDenseInputs(step, false)
+	outcome := l.markDense(step.HasFunding)
 	l.marked = true
 	return outcome, nil
 }
@@ -271,7 +387,20 @@ func (l *Ledger) Rebalance(outcome Outcome, step Step) (Outcome, error) {
 		return Outcome{}, errors.New("账本本根还没有估值，调仓前必须先调用 Mark")
 	}
 	l.marked = false
-	return l.rebalance(outcome, step), nil
+	l.syncFromPublicMapsIfNeeded()
+	l.loadRebalanceMapInputs(step)
+	return l.rebalanceDense(outcome, step.OK, true), nil
+}
+
+// RebalanceDense 是两阶段 Rebalance 的槽位级版本，与 Rebalance 逐位等价。
+func (l *Ledger) RebalanceDense(outcome Outcome, step DenseStep) (Outcome, error) {
+	if !l.marked {
+		return Outcome{}, errors.New("账本本根还没有估值，调仓前必须先调用 Mark")
+	}
+	l.marked = false
+	l.syncFromPublicMapsIfNeeded()
+	l.loadDenseInputs(step, true)
+	return l.rebalanceDense(outcome, step.OK, step.TrackCapacity), nil
 }
 
 // applyPositionAdjFactor 在除权除息日按后复权因子比值 r = adj_t / adj_{t-1} 同步调整持仓数量与参考价（红利再投资口径），
@@ -291,479 +420,21 @@ func applyPositionAdjFactor(position *Position, adj float64) {
 	position.LastAdjFactor = adj
 }
 
-func (l *Ledger) markWithAdj(prices, funding, adjFactors map[string]float64, suspended map[string]bool) Outcome {
-	outcome := Outcome{}
-	for _, id := range l.sortedIDs() {
-		position := l.Positions[id]
-		if price, ok := prices[id]; ok && price > 0 {
-			applyPositionAdjFactor(position, adjFactors[id])
-			recordMarkPricePnL(&outcome, id, position.Quantity, position.LastPrice, price)
-			if isSwapKey(id) {
-				l.Cash += float64(position.Quantity * (price - position.LastPrice))
-			}
-			position.LastPrice = price
-			position.Frozen = false
-			position.MissingBars = 0
-		} else {
-			position.Frozen = true
-			if !suspended[id] {
-				position.MissingBars++
-			}
-		}
-		position.Value = position.Quantity * position.LastPrice
-	}
-	if funding != nil {
-		outcome.Funding = l.settleFunding(funding, &outcome)
-	}
-	outcome.EquityBefore = l.Equity()
-	// 有持仓（或现金已为负）时权益不超过 0 即爆仓；空账户的零权益不算。
-	if !l.Bankrupt && outcome.EquityBefore <= 0 && (len(l.Positions) > 0 || l.Cash < 0) {
-		l.Bankrupt, outcome.Bankrupt = true, true
-	}
-	return outcome
-}
-
-// stepNextOpen 按“次根开盘成交（next_open）”两段推进一期：
-//  1. 开盘前对已有持仓应用本期除权因子、按开盘价（step.Prices）估值并结算本期开盘时刻资金费；
-//  2. 在开盘价上执行上期信号目标（step.Targets / Hold / OK，受 NoBuy / NoSell 涨跌停约束）；
-//  3. 按本期收盘价（step.ClosePrices）将调仓后持仓估值至期末、判定日内爆仓并更新次期资金费快照。
-func (l *Ledger) stepNextOpen(step Step) Outcome {
-	outcome := Outcome{}
-	for _, id := range l.sortedIDs() {
-		position := l.Positions[id]
-		if openPrice, ok := step.Prices[id]; ok && openPrice > 0 {
-			applyPositionAdjFactor(position, step.AdjFactors[id])
-			recordMarkPricePnL(&outcome, id, position.Quantity, position.LastPrice, openPrice)
-			if isSwapKey(id) {
-				l.Cash += float64(position.Quantity * (openPrice - position.LastPrice))
-			}
-			position.LastPrice = openPrice
-			position.Frozen = false
-			position.MissingBars = 0
-		} else {
-			position.Frozen = true
-			// 仅当非停牌且开盘与收盘均缺价（退市/无行情）时才累计一次缺价根数，避免停牌误清算或开收盘重复计数。
-			if !step.Suspended[id] {
-				if closePrice, hasClose := step.ClosePrices[id]; !hasClose || closePrice <= 0 {
-					position.MissingBars++
-				}
-			}
-		}
-		position.Value = position.Quantity * position.LastPrice
-	}
-	if step.Funding != nil {
-		outcome.Funding = l.payFunding(step.Funding, &outcome)
-	}
-	outcome.EquityBefore = l.Equity()
-	if !l.Bankrupt && outcome.EquityBefore <= 0 && (len(l.Positions) > 0 || l.Cash < 0) {
-		l.Bankrupt, outcome.Bankrupt = true, true
-	}
-	if l.Bankrupt && !step.OK && len(l.Positions) > 0 {
-		l.flattenBankrupt(step.Prices, &outcome)
-	}
-	outcome = l.rebalance(outcome, step)
-
-	for _, id := range l.sortedIDs() {
-		position := l.Positions[id]
-		if closePrice, ok := step.ClosePrices[id]; ok && closePrice > 0 {
-			applyPositionAdjFactor(position, step.AdjFactors[id])
-			recordMarkPricePnL(&outcome, id, position.Quantity, position.LastPrice, closePrice)
-			if isSwapKey(id) {
-				l.Cash += float64(position.Quantity * (closePrice - position.LastPrice))
-			}
-			position.LastPrice = closePrice
-			position.Frozen = false
-			position.MissingBars = 0
-		} else {
-			position.Frozen = true
-		}
-		position.Value = position.Quantity * position.LastPrice
-	}
-	// 日内从开盘到收盘期间权益跌穿 0（杠杆永续盘中爆仓），或开盘已爆仓但当时缺价的持仓在收盘恢复有价：
-	// 立即按收盘价平掉可成交持仓，确保此后各期空仓、权益不再反向变动。
-	if !l.Bankrupt && l.Equity() <= 0 && (len(l.Positions) > 0 || l.Cash < 0) {
-		l.Bankrupt, outcome.Bankrupt = true, true
-	}
-	if l.Bankrupt && len(l.Positions) > 0 {
-		outcome.CloseFlattened = l.flattenBankrupt(step.ClosePrices, &outcome)
-	}
-	if step.Funding != nil {
-		l.snapshotFundingBasis()
-	}
-	outcome.EquityAfter = l.Equity()
-	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = l.values()
-	return outcome
-}
-
-// flattenBankrupt 在爆仓后按给定价格平掉全部有价持仓，把成交额、费用、滑点与换手累入 outcome，并返回实际平掉的持仓键。
-func (l *Ledger) flattenBankrupt(prices map[string]float64, outcome *Outcome) []string {
-	var flattened []string
-	for _, id := range l.sortedIDs() {
-		position := l.Positions[id]
-		price, ok := prices[id]
-		if !ok || price <= 0 {
-			continue
-		}
-		notional := math.Abs(position.Value)
-		longNotional, shortNotional := notional, 0.0
-		if isSwapKey(id) && position.Quantity < 0 {
-			longNotional, shortNotional = 0, notional
-		}
-		fee, slip := recordLegTrade(outcome, id, longNotional, shortNotional, l.feeRate(id), l.SlippageRate, false)
-		if isSwapKey(id) {
-			l.Cash -= fee + slip
-		} else {
-			l.Cash += position.Value - slip - fee
-		}
-		delete(l.Positions, id)
-		flattened = append(flattened, id)
-	}
-	if outcome.EquityBefore > 0 {
-		outcome.Turnover = outcome.Traded / 2 / outcome.EquityBefore
-	}
-	return flattened
-}
-
-// payFunding 只按上一根快照结算本根资金费（不覆写 FundingBasis），返回支出（收入为负）。
-func (l *Ledger) payFunding(funding map[string]float64, outcome *Outcome) float64 {
-	paid := 0.0
-	for _, key := range l.FundingKeys() {
-		rate, ok := funding[key]
-		if !ok || math.IsNaN(rate) || math.IsInf(rate, 0) {
-			continue
-		}
-		basis := l.FundingBasis[key]
-		item := float64(basis * rate)
-		paid += item
-		if basis > 0 {
-			outcome.LongFunding += item
-		} else if basis < 0 {
-			outcome.ShortFunding += item
-		}
-	}
-	l.Cash -= paid
-	l.FundingBasis = nil
-	return paid
-}
-
-// snapshotFundingBasis 记录当前永续持仓的带符号名义价值，供下一根结算资金费。
-func (l *Ledger) snapshotFundingBasis() {
-	l.FundingBasis = nil
-	for _, id := range l.sortedIDs() {
-		if position := l.Positions[id]; isSwapKey(id) && position.Value != 0 {
-			if l.FundingBasis == nil {
-				l.FundingBasis = make(map[string]float64)
-			}
-			l.FundingBasis[id] = position.Value
-		}
-	}
-}
-
-// settleFunding 按上一根的快照结算本根的资金费，并记下新快照（本根估值后、调仓前的永续名义价值），返回支出（收入为负）。
-// 快照里的仓位在上一根收盘时平掉了也照付；上一根收盘新开的仓位不在快照里，不付。费率缺失或无效时按 0。
-func (l *Ledger) settleFunding(funding map[string]float64, outcome *Outcome) float64 {
-	paid := l.payFunding(funding, outcome)
-	l.snapshotFundingBasis()
-	return paid
-}
-
 // FundingKeys 返回下一根结算资金费要读费率的永续键（上一根估值后的快照，含之后平掉的仓位）。
 func (l *Ledger) FundingKeys() []string {
-	keys := make([]string, 0, len(l.FundingBasis))
-	for key := range l.FundingBasis {
-		keys = append(keys, key)
+	l.syncFromPublicMapsIfNeeded()
+	d := l.dense
+	if len(d.fundingSlots) == 0 {
+		return []string{}
 	}
-	sortKeys(keys)
+	if d.table.rankDirty && len(d.fundingSlots) > 1 {
+		d.table.SortSlots(d.fundingSlots)
+	}
+	keys := make([]string, len(d.fundingSlots))
+	for i, s := range d.fundingSlots {
+		keys[i] = d.table.keys[s]
+	}
 	return keys
-}
-
-func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
-	dust := float64(dustRatio * math.Max(outcome.EquityBefore, 1))
-	if !step.OK {
-		outcome.EquityAfter = outcome.EquityBefore
-		outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = l.values()
-		return outcome
-	}
-	for _, id := range l.sortedIDs() {
-		position := l.Positions[id]
-		if position.Frozen && !step.Suspended[id] && l.LiquidateAfter > 0 && position.MissingBars >= l.LiquidateAfter {
-			// 现货按最后价卖出换回现金；永续的盈亏已按最后价结算，清算只扣手续费。
-			notional := math.Abs(position.Value)
-			longNotional, shortNotional := notional, 0.0
-			if isSwapKey(id) && position.Quantity < 0 {
-				longNotional, shortNotional = 0, notional
-			}
-			fee, slip := recordLegTrade(&outcome, id, longNotional, shortNotional, l.feeRate(id), l.SlippageRate, false)
-			if isSwapKey(id) {
-				l.Cash -= fee + slip
-			} else {
-				l.Cash += position.Value - slip - fee
-			}
-			outcome.Liquidated = append(outcome.Liquidated, id)
-			delete(l.Positions, id)
-		}
-	}
-	equity := l.Equity()
-	if l.Bankrupt {
-		step.Targets, step.Hold, step.NoBuy, step.NoSell = nil, nil, nil, nil
-	}
-	hold := make(map[string]struct{}, len(step.Hold))
-	for _, id := range step.Hold {
-		hold[id] = struct{}{}
-	}
-	// 可成交集合：当期有价的持仓与目标标的。
-	tradable := make(map[string]float64)
-	for id, price := range step.Prices {
-		if price <= 0 {
-			continue
-		}
-		if _, held := l.Positions[id]; held {
-			tradable[id] = price
-			continue
-		}
-		if weight := step.Targets[id]; weight != 0 {
-			tradable[id] = price
-		}
-	}
-	unfilled := make(map[string]struct{})
-	for id, weight := range step.Targets {
-		if _, ok := tradable[id]; ok {
-			continue
-		}
-		if _, ok := hold[id]; ok {
-			continue
-		}
-		position, held := l.Positions[id]
-		if !held {
-			if weight != 0 {
-				unfilled[id] = struct{}{}
-			}
-			continue
-		}
-		if math.Abs(float64(weight*equity)-position.Value) > float64(convergenceTolerance*math.Max(equity, 1)) {
-			unfilled[id] = struct{}{}
-		}
-	}
-	for id, position := range l.Positions {
-		if !position.Frozen {
-			continue
-		}
-		if _, targeted := step.Targets[id]; !targeted && math.Abs(position.Value) > dust {
-			unfilled[id] = struct{}{}
-		}
-	}
-	value := func(id string) float64 {
-		if position, ok := l.Positions[id]; ok {
-			return position.Value
-		}
-		return 0
-	}
-	ids := make([]string, 0, len(tradable))
-	for id := range tradable {
-		ids = append(ids, id)
-	}
-	sortKeys(ids)
-	// 差额落在调仓阈值内的按保持数量处理。按扣费前的权益判定一次，不放进下面的迭代：权益每次迭代都在变，
-	// 阈值边上的标的会在“调”与“不调”之间来回跳，算不收敛。
-	if l.RebalanceThreshold > 0 && equity > 0 {
-		for _, id := range ids {
-			target, current := float64(step.Targets[id]*equity), value(id)
-			if target*current > 0 && math.Abs(target-current) <= float64(math.Abs(target)*l.RebalanceThreshold) {
-				hold[id] = struct{}{}
-			}
-		}
-	}
-	// 目标金额：保持数量的键就是当前市值；现货数量不为负，负权重按空仓处理；
-	// 触及涨停（NoBuy）禁止加仓/新买，触及跌停（NoSell）禁止减仓/卖出。
-	want := func(id string, adjusted float64) float64 {
-		if _, ok := hold[id]; ok {
-			return value(id)
-		}
-		amount := float64(step.Targets[id] * adjusted)
-		if amount < 0 && !isSwapKey(id) {
-			amount = 0
-		}
-		current := value(id)
-		if step.NoBuy[id] && amount > current+dust {
-			return current
-		}
-		if step.NoSell[id] && amount < current-dust {
-			return current
-		}
-		return amount
-	}
-	adjusted := equity
-	for iteration := 0; iteration < maxIterations; iteration++ {
-		spotCost, swapCost := 0.0, 0.0
-		for _, id := range ids {
-			if isSwapKey(id) {
-				swapCost += math.Abs(want(id, adjusted) - value(id))
-			} else {
-				spotCost += math.Abs(want(id, adjusted) - value(id))
-			}
-		}
-		feeCost := float64(l.SpotFeeRate*spotCost) + float64(l.SwapFeeRate*swapCost)
-		slipCost := float64(l.SlippageRate * (spotCost + swapCost))
-		next := equity - (feeCost + slipCost)
-		converged := math.Abs(next-adjusted) <= float64(convergenceTolerance*math.Max(math.Abs(equity), 1))
-		adjusted = next
-		if converged {
-			break
-		}
-	}
-	// 扣掉费用与滑点后权益可能变负：这时按空仓处理，不能让负的权益乘上目标权重，反向开出一笔小仓
-	// （下一根必然判为爆仓，中间这一期的方向却是错的）。
-	adjusted = math.Max(adjusted, 0)
-	var unfilledReasons map[string]string
-	setUnfilledReason := func(id, reason string) {
-		unfilled[id] = struct{}{}
-		if unfilledReasons == nil {
-			unfilledReasons = make(map[string]string)
-		}
-		unfilledReasons[id] = reason
-	}
-	desired := make(map[string]float64, len(ids))
-	for _, id := range ids {
-		desired[id] = want(id, adjusted)
-		if _, ok := hold[id]; ok {
-			continue
-		}
-		rawTarget := float64(step.Targets[id] * adjusted)
-		if rawTarget < 0 && !isSwapKey(id) {
-			rawTarget = 0
-		}
-		current := value(id)
-		if step.NoBuy[id] && rawTarget > current+dust {
-			setUnfilledReason(id, "limit_up")
-		} else if step.NoSell[id] && rawTarget < current-dust {
-			setUnfilledReason(id, "limit_down")
-		}
-	}
-	for _, id := range ids {
-		if isSwapKey(id) {
-			continue
-		}
-		current := value(id)
-		if desired[id] >= current-dust {
-			continue
-		}
-		sell := current - desired[id]
-		fee, slip := recordLegTrade(&outcome, id, sell, 0, l.SpotFeeRate, l.SlippageRate, !l.Bankrupt)
-		l.Cash += sell - slip - fee
-		l.adjust(id, -sell, tradable[id], step.AdjFactors[id], dust)
-	}
-	for _, id := range ids {
-		if !isSwapKey(id) {
-			continue
-		}
-		oldVal := value(id)
-		if delta := desired[id] - oldVal; math.Abs(delta) > dust {
-			longNotional, shortNotional := splitSwapTradeNotional(oldVal, delta)
-			fee, slip := recordLegTrade(&outcome, id, longNotional, shortNotional, l.SwapFeeRate, l.SlippageRate, !l.Bankrupt)
-			l.tradeSwap(id, delta, tradable[id], step.AdjFactors[id], dust, fee, slip)
-		}
-	}
-	buys := make(map[string]float64)
-	total := 0.0
-	for _, id := range ids {
-		if isSwapKey(id) {
-			continue
-		}
-		if amount := desired[id] - value(id); amount > dust {
-			buys[id] = amount
-			total += amount
-		}
-	}
-	if total > 0 {
-		scale := 1.0
-		need := float64(total * (1 + l.SpotFeeRate + l.SlippageRate))
-		if need > l.Cash {
-			scale = math.Max(l.Cash, 0) / need
-			// 迭代误差造成的粉尘级缺口只做截断，不算目标未达成。
-			if need-l.Cash > dust {
-				reported := scale
-				outcome.BuyScale = &reported
-				for id := range buys {
-					unfilled[id] = struct{}{}
-				}
-			}
-		}
-		for _, id := range ids {
-			amount, ok := buys[id]
-			if !ok {
-				continue
-			}
-			buy := float64(amount * scale)
-			if buy <= dust {
-				continue
-			}
-			fee, slip := recordLegTrade(&outcome, id, buy, 0, l.SpotFeeRate, l.SlippageRate, !l.Bankrupt)
-			l.Cash -= buy + slip + fee
-			l.adjust(id, buy, tradable[id], step.AdjFactors[id], dust)
-		}
-		negCashTol := -float64(1e-9 * math.Max(equity, 1))
-		if l.Cash < 0 && l.Cash > negCashTol {
-			l.Cash = 0
-		}
-	}
-	for id := range unfilled {
-		outcome.Unfilled = append(outcome.Unfilled, id)
-	}
-	sortKeys(outcome.Unfilled)
-	outcome.UnfilledReasons = unfilledReasons
-	outcome.EquityAfter = l.Equity()
-	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = l.values()
-	if outcome.EquityBefore > 0 {
-		// 单边换手：成交额（买卖之和）/ 2 / 成交前权益，与实时结果的 Σ|w_new − w_old| / 2 口径一致。
-		outcome.Turnover = outcome.Traded / 2 / outcome.EquityBefore
-	}
-	return outcome
-}
-
-// adjust 按金额增减现货持仓（price 为成交价）；剩余价值不超过粉尘阈值时删除持仓。
-func (l *Ledger) adjust(id string, amount, price, adjFactor, dust float64) {
-	position, ok := l.Positions[id]
-	if !ok {
-		position = &Position{LastPrice: price}
-		l.Positions[id] = position
-	}
-	position.LastPrice = price
-	if adjFactor > 0 && !math.IsNaN(adjFactor) && !math.IsInf(adjFactor, 0) {
-		position.LastAdjFactor = adjFactor
-	}
-	position.Quantity += amount / price
-	position.Value = position.Quantity * price
-	if position.Value <= dust {
-		delete(l.Positions, id)
-	}
-}
-
-// tradeSwap 按名义金额变化 delta（正为加多或减空，负为加空或减多）调整永续持仓并扣除已核算的手续费与滑点：数量按已结算的当期价算。
-func (l *Ledger) tradeSwap(id string, delta, price, adjFactor, dust, fee, slip float64) {
-	position, ok := l.Positions[id]
-	if !ok {
-		position = &Position{LastPrice: price}
-		l.Positions[id] = position
-	}
-	l.Cash -= fee + slip
-	position.LastPrice = price
-	if adjFactor > 0 && !math.IsNaN(adjFactor) && !math.IsInf(adjFactor, 0) {
-		position.LastAdjFactor = adjFactor
-	}
-	position.Quantity += delta / price
-	position.Value = position.Quantity * price
-	if math.Abs(position.Value) <= dust {
-		delete(l.Positions, id)
-	}
-}
-
-func (l *Ledger) sortedIDs() []string {
-	ids := make([]string, 0, len(l.Positions))
-	for id := range l.Positions {
-		ids = append(ids, id)
-	}
-	sortKeys(ids)
-	return ids
 }
 
 // sortKeys 先按标的、再按市场排序（现货类在前，永续其次）；没有市场后缀的键视为现货类。

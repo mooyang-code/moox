@@ -126,7 +126,7 @@ func leastSquaresResidual(y []float64, columns [][]float64, references []float64
 		reflect := func(target []float64) {
 			scale := 2 * dot(w, target) / vv
 			for i := range target {
-				target[i] -= scale * w[i]
+				target[i] -= float64(scale * w[i])
 			}
 		}
 		for l := j + 1; l < k; l++ {
@@ -140,7 +140,7 @@ func leastSquaresResidual(y []float64, columns [][]float64, references []float64
 	for j := k - 1; j >= 0; j-- {
 		sum := qty[j]
 		for l := j + 1; l < k; l++ {
-			sum -= a[l][j] * beta[l]
+			sum -= float64(a[l][j] * beta[l])
 		}
 		beta[j] = sum / diagonal[j]
 	}
@@ -148,7 +148,7 @@ func leastSquaresResidual(y []float64, columns [][]float64, references []float64
 	for i := range y {
 		fitted := 0.0
 		for j, column := range columns {
-			fitted += column[i] * beta[j]
+			fitted += float64(column[i] * beta[j])
 		}
 		residual[i] = y[i] - fitted
 	}
@@ -158,7 +158,7 @@ func leastSquaresResidual(y []float64, columns [][]float64, references []float64
 func dot(a, b []float64) float64 {
 	sum := 0.0
 	for i := range a {
-		sum += a[i] * b[i]
+		sum += float64(a[i] * b[i])
 	}
 	return sum
 }
@@ -175,7 +175,7 @@ func euclidean(values []float64) float64 {
 	sum := 0.0
 	for _, v := range values {
 		d := v / scale
-		sum += d * d
+		sum += float64(d * d)
 	}
 	return scale * math.Sqrt(sum)
 }

@@ -104,7 +104,7 @@ func rankLast(w []float64) float64 {
 			equal++
 		}
 	}
-	return (float64(less) + float64(equal+1)/2) / float64(len(w))
+	return (float64(less) + float64(float64(equal+1)/2)) / float64(len(w))
 }
 
 // centralMoments 返回二、三、四阶离差和（两遍法）；常数窗口返回 constant=true。
@@ -140,7 +140,7 @@ func kurt(w []float64) float64 {
 	}
 	n := float64(len(w))
 	b, d := m2/n, m4/n
-	return ((n*n-1)*d/(b*b) - 3*(n-1)*(n-1)) / ((n - 2) * (n - 3))
+	return ((float64(n*n)-1)*d/(b*b) - float64(3*(n-1)*(n-1))) / ((n - 2) * (n - 3))
 }
 
 // argExtreme 返回极值距今的根数（0 为最新一根），并列取最早的一根（n − 1 − np.argmax）。
@@ -177,15 +177,15 @@ type fit struct {
 func regression(w []float64) fit {
 	n := len(w)
 	ym, constant := mean(w)
-	xm := float64(n+1) / 2
-	sxx := float64(n) * (float64(n)*float64(n) - 1) / 12
+	xm := float64(float64(n+1) / 2)
+	sxx := float64(n) * (float64(float64(n)*float64(n)) - 1) / 12
 	if constant {
 		return fit{slope: 0, rsquare: nan, resi: 0}
 	}
 	sxy := exactSumOf(n, func(i int) float64 { return (float64(i+1) - xm) * (w[i] - ym) })
 	syy := exactSumOf(n, func(i int) float64 { d := w[i] - ym; return d * d })
 	slope := sxy / sxx
-	result := fit{slope: slope, resi: w[n-1] - (ym + slope*(float64(n)-xm))}
+	result := fit{slope: slope, resi: w[n-1] - (ym + float64(slope*(float64(n)-xm)))}
 	if syy == 0 {
 		result.rsquare = nan
 	} else {
@@ -331,7 +331,7 @@ func rollingOLS(y, x []float64) (beta, resid float64) {
 		}
 		beta = factorexpr.Finite(scaleRatioMul(normBeta, scaleY, scaleX))
 		// 残差对 x 的尺度严格不变：直接用无量纲 normBeta 在 scaleY 尺度下合成，避免 beta 溢出或下溢污染有限残差。
-		normResid := dyAt(n-1)/scaleY - normBeta*(dxAt(n-1)/scaleX)
+		normResid := dyAt(n-1)/scaleY - float64(normBeta*(dxAt(n-1)/scaleX))
 		resid = factorexpr.Finite(scaleY * normResid)
 		return beta, resid
 	}
@@ -349,7 +349,7 @@ func rollingOLS(y, x []float64) (beta, resid float64) {
 	if math.IsNaN(beta) {
 		return nan, nan
 	}
-	resid = factorexpr.Finite(dyAt(n-1) - beta*dxAt(n-1))
+	resid = factorexpr.Finite(dyAt(n-1) - float64(beta*dxAt(n-1)))
 	return beta, resid
 }
 
@@ -365,11 +365,11 @@ func regResid(y, x []float64) float64 {
 
 // quantileLinear 是排好序的窗口的 q 分位数，线性插值（pandas interpolation="linear"）。
 func quantileLinear(sorted []float64, q float64) float64 {
-	position := q * float64(len(sorted)-1)
+	position := float64(q * float64(len(sorted)-1))
 	lo := int(math.Floor(position))
 	hi := int(math.Ceil(position))
 	low, high := sorted[lo], sorted[hi]
-	return low + (high-low)*(position-float64(lo))
+	return low + float64((high-low)*(position-float64(lo)))
 }
 
 // median 是排好序的窗口的中位数；偶数个时取中间两个的平均（pandas rolling median 的写法）。

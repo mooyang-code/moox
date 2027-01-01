@@ -54,8 +54,8 @@ func ComputeExPostBeta(strategyReturns, benchmarkReturns []float64, minSamples i
 	for i := 0; i < valid; i++ {
 		dx := xs[i] - meanX
 		dy := ys[i] - meanY
-		covSum += dx * dy
-		varXSum += dx * dx
+		covSum += float64(dx * dy)
+		varXSum += float64(dx * dx)
 	}
 	varX := varXSum / float64(valid-1)
 	if !isPositiveFinite(varX) || math.Sqrt(varX) <= ZeroStdEps {
@@ -88,14 +88,14 @@ func Percentile(values []float64, p float64) *float64 {
 	if n == 1 {
 		return FinitePtr(sorted[0])
 	}
-	pos := p * float64(n-1)
+	pos := float64(p * float64(n-1))
 	lo := int(math.Floor(pos))
 	hi := int(math.Ceil(pos))
 	if lo == hi {
 		return FinitePtr(sorted[lo])
 	}
 	weight := pos - float64(lo)
-	return FinitePtr(sorted[lo] + weight*(sorted[hi]-sorted[lo]))
+	return FinitePtr(sorted[lo] + float64(weight*(sorted[hi]-sorted[lo])))
 }
 
 // ConsistencyRatio 计算样本外与样本内指标的一致性比值（oos / is）。

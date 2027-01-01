@@ -1,4 +1,4 @@
-.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-calendar-release-list check-gofmt check-error-language check-go-static check-go-race check-web-format check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
+.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-calendar-release-list check-gofmt check-error-language check-go-static check-arm64-no-fma check-go-race check-web-format check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
 
 build:
 	./scripts/build/build.sh
@@ -75,6 +75,10 @@ check-error-language:
 check-go-static:
 	./scripts/check/check-go-static.sh
 
+# 校验纯计算核心包在 linux/arm64 汇编中不含融合乘加（FMA）指令，防止跨架构浮点尾数漂移。
+check-arm64-no-fma:
+	./scripts/check/check-arm64-no-fma.sh
+
 # 竞态检测，慢，不进 verify；由 .github/workflows/race.yml 每天跑一次。
 check-go-race:
 	./scripts/check/check-go-race.sh
@@ -138,7 +142,7 @@ VERIFY_PR_UNITS := check-go-module-graph $(PROTO_CHECK) test-greenfield-contract
 VERIFY_PR_CONTRACTS := test-event-contracts test-build-linux-local-contract test-build-version-contract test-check-build-env test-build-factor test-release-bundle-manifest test-e2e-gates
 VERIFY_CORE_CHECKS := check-gofmt check-error-language check-boundaries check-proto-time-fields test-trpc-plugin-config test-go-workspace-shard-contract test-docs-architecture test-moox-ca test-skill-contracts
 VERIFY_STORAGE_CHECKS := test-storage-boundary
-VERIFY_STATIC_CHECKS := check-go-static
+VERIFY_STATIC_CHECKS := check-go-static check-arm64-no-fma
 
 verify-pr: $(VERIFY_PR_UNITS) $(VERIFY_PR_CONTRACTS) test
 

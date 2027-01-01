@@ -69,7 +69,7 @@ func chipValue(open, high, low, closes, turnover, grid []float64, result chipRes
 		for j := range grid {
 			grid[j] *= 1 - rate
 		}
-		average := (open[i] + high[i] + low[i] + closes[i]) / 4
+		average := float64((open[i] + high[i] + low[i] + closes[i]) / 4)
 		first := max(int(math.Ceil((low[i]-lowest)/width-chipEpsilon)), 0)
 		last := min(int(math.Floor((high[i]-lowest)/width+chipEpsilon)), chipBuckets-1)
 		// 每根加入的总量固定为 换手率/档宽，在覆盖到的档之间按三角形的高度分配。
@@ -77,11 +77,11 @@ func chipValue(open, high, low, closes, turnover, grid []float64, result chipRes
 		amount := rate / width
 		weight := 0.0
 		for j := first; j <= last; j++ {
-			weight += chipTriangle(lowest+float64(j)*width, low[i], high[i], average)
+			weight += chipTriangle(lowest+float64(float64(j)*width), low[i], high[i], average)
 		}
 		if weight > 0 {
 			for j := first; j <= last; j++ {
-				grid[j] += chipTriangle(lowest+float64(j)*width, low[i], high[i], average) / weight * amount
+				grid[j] += float64((chipTriangle(lowest+float64(float64(j)*width), low[i], high[i], average) / weight) * amount)
 			}
 			continue
 		}
@@ -129,9 +129,9 @@ func chipCost(q float64) chipResult {
 		for j, chips := range grid {
 			sum += chips
 			if sum > target {
-				return low + float64(j)*width
+				return low + float64(float64(j)*width)
 			}
 		}
-		return low + float64(chipBuckets-1)*width
+		return low + float64(float64(chipBuckets-1)*width)
 	}
 }

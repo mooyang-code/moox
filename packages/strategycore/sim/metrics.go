@@ -131,19 +131,24 @@ type BarContext struct {
 	ClosePrices map[string]float64
 	AdjFactors  map[string]float64
 	Amounts     map[string]float64
+	// btcSpotPrice / btcSwapPrice 供加密稠密快路径直喂 BTC-USDT 基准价，跳过构造全量 ClosePrices map。
+	btcSpotPrice float64
+	btcSwapPrice float64
 }
 
 // PendingMetric 是单期结算后等待累计进 Accumulator 的指标样本（线上回放按段落盘后再累计）。
 type PendingMetric struct {
-	BarEnd      time.Time
-	OK          bool
-	Executed    bool
-	SkipReason  string
-	Outcome     ledger.Outcome
-	Holdings    int
-	ClosePrices map[string]float64
-	AdjFactors  map[string]float64
-	Amounts     map[string]float64
+	BarEnd       time.Time
+	OK           bool
+	Executed     bool
+	SkipReason   string
+	Outcome      ledger.Outcome
+	Holdings     int
+	ClosePrices  map[string]float64
+	AdjFactors   map[string]float64
+	Amounts      map[string]float64
+	btcSpotPrice float64
+	btcSwapPrice float64
 }
 
 // Accumulator 逐期累计绩效。
@@ -156,6 +161,11 @@ type Accumulator struct {
 	dailyEnabled      bool
 	dailyPeriodsYr    float64
 	dayKeyFn          func(time.Time) string
+	fastUTCDayShift   time.Duration // 7×24 日历下的 UTC 日键快路径（barEnd.Add(-shift) 的自然日）
+	fastUTCDayEnabled bool
+	lastUTCDayNum     int64
+	lastUTCDayKey     string
+	hasLastUTCDay     bool
 	grossExposureSum  float64
 	longExposureSum   float64
 	shortExposureSum  float64
@@ -198,6 +208,12 @@ func NewAccumulator(initialEquity, periodsPerYear float64, minBars int) *Accumul
 func NewAccumulatorForBar(initialEquity float64, calendar, bar string, duration time.Duration, hasAdjFactor bool) *Accumulator {
 	acc := NewAccumulator(initialEquity, PeriodsPerYear(calendar, bar, duration), MinAnnualizedBars(calendar, bar, duration))
 	acc.dayKeyFn = PeriodDayKey(calendar, bar, duration)
+	if !period.SessionCalendar(calendar) {
+		acc.fastUTCDayEnabled = true
+		if duration > 0 {
+			acc.fastUTCDayShift = duration
+		}
+	}
 	if dailyPerYr, dayKey := DailyConfig(calendar, bar, duration); dailyPerYr > 0 && dayKey != nil {
 		acc.daily = perfmetrics.NewDailySampler(dayKey)
 		acc.dailyEnabled = true
@@ -305,6 +321,29 @@ func newBenchmarkTracker(calendar string, hasAdjFactor bool) *benchmarkTracker {
 	}
 	return &benchmarkTracker{
 		label: "BTC-USDT",
+	}
+}
+
+func (b *benchmarkTracker) addBTC(dayKey string, barEnd time.Time, spotPrice, swapPrice float64) {
+	if b == nil || b.equalWeight || dayKey == "" || (spotPrice <= 0 && swapPrice <= 0) {
+		return
+	}
+	if b.btcKey == "" {
+		if spotPrice > 0 {
+			b.btcKey = "BTC-USDT|spot"
+		} else if swapPrice > 0 {
+			b.btcKey = "BTC-USDT|swap"
+		}
+	}
+	switch b.btcKey {
+	case "BTC-USDT|spot":
+		if spotPrice > 0 {
+			b.btcDaily.AddWithKey(dayKey, barEnd, spotPrice)
+		}
+	case "BTC-USDT|swap":
+		if swapPrice > 0 {
+			b.btcDaily.AddWithKey(dayKey, barEnd, swapPrice)
+		}
 	}
 }
 
@@ -465,9 +504,11 @@ func (a *Accumulator) Add(barEnd time.Time, ok bool, reason string, outcome ledg
 // AddPending 累计一条 PendingMetric。
 func (a *Accumulator) AddPending(item PendingMetric) {
 	a.AddDetailed(item.BarEnd, item.OK, item.Executed, item.SkipReason, item.Outcome, item.Holdings, BarContext{
-		ClosePrices: item.ClosePrices,
-		AdjFactors:  item.AdjFactors,
-		Amounts:     item.Amounts,
+		ClosePrices:  item.ClosePrices,
+		AdjFactors:   item.AdjFactors,
+		Amounts:      item.Amounts,
+		btcSpotPrice: item.btcSpotPrice,
+		btcSwapPrice: item.btcSwapPrice,
 	})
 }
 
@@ -514,7 +555,22 @@ func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason st
 	a.holdingsSum += float64(holdings)
 
 	dayKey := ""
-	if a.dayKeyFn != nil {
+	if a.fastUTCDayEnabled {
+		ts := barEnd.Add(-a.fastUTCDayShift)
+		sec := ts.Unix()
+		dayNum := sec / 86400
+		if sec < 0 && sec%86400 != 0 {
+			dayNum--
+		}
+		if a.hasLastUTCDay && dayNum == a.lastUTCDayNum {
+			dayKey = a.lastUTCDayKey
+		} else {
+			dayKey = ts.UTC().Format("2006-01-02")
+			a.lastUTCDayNum = dayNum
+			a.lastUTCDayKey = dayKey
+			a.hasLastUTCDay = true
+		}
+	} else if a.dayKeyFn != nil {
 		dayKey = a.dayKeyFn(barEnd)
 	}
 	a.samples = append(a.samples, perfmetrics.PeriodSample{
@@ -538,9 +594,13 @@ func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason st
 			a.returns.Add(outcome.EquityAfter/prevEquity - 1)
 		}
 		if a.dailyEnabled {
-			a.daily.Add(barEnd, outcome.EquityAfter)
+			a.daily.AddWithKey(dayKey, barEnd, outcome.EquityAfter)
 			if a.benchmark != nil {
-				a.benchmark.add(dayKey, barEnd, ctx.ClosePrices, ctx.AdjFactors)
+				if len(ctx.ClosePrices) > 0 {
+					a.benchmark.add(dayKey, barEnd, ctx.ClosePrices, ctx.AdjFactors)
+				} else if ctx.btcSpotPrice > 0 || ctx.btcSwapPrice > 0 {
+					a.benchmark.addBTC(dayKey, barEnd, ctx.btcSpotPrice, ctx.btcSwapPrice)
+				}
 			}
 		}
 		if outcome.EquityAfter > 0 {

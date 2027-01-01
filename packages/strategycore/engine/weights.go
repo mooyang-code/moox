@@ -3,7 +3,6 @@ package engine
 import (
 	"math"
 	"math/big"
-	"sort"
 	"strconv"
 
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
@@ -80,19 +79,6 @@ func (m *weightMemo) sharesFor(n int, weight dsl.Weight, isRatioCap bool) []quan
 	return res
 }
 
-func baseShares(ordered []string, total quant.Decimal, method string) map[string]quant.Decimal {
-	if method != dsl.WeightMethodRank {
-		return quant.DivideStable(total, ordered)
-	}
-	// 名次线性配权：最优 N 份、最差 1 份。各份之和恰好等于 total（剩下的最小单位补给名次靠前的），不因逐份截断而少掉零头。
-	n := len(ordered)
-	parts := make([]int64, n)
-	for i := range parts {
-		parts[i] = int64(n - i)
-	}
-	return quant.DivideProportional(total, ordered, parts)
-}
-
 // applyCap 把超过 cap 的权重裁到 cap，超出部分按比例分给未达上限的标的（闭式栈上 256 位算术，超宽回退 *big.Rat）。
 func applyCap(ordered []string, weights map[string]quant.Decimal, cap quant.Decimal) map[string]quant.Decimal {
 	if len(ordered) == 0 {
@@ -107,17 +93,6 @@ func applyCap(ordered []string, weights map[string]quant.Decimal, cap quant.Deci
 		weights[id] = slice[i]
 	}
 	return weights
-}
-
-// columnValues 从本根行里读取 ordered 各标的的指定数值列（只收录有限值，含 <= 0，缺值或 NaN/Inf 不入 map）。
-func columnValues(ordered []string, column string, rows map[string]Row) map[string]float64 {
-	values := make(map[string]float64, len(ordered))
-	for _, id := range ordered {
-		if value, ok := rows[id].Values[column]; ok && !math.IsNaN(value) && !math.IsInf(value, 0) {
-			values[id] = value
-		}
-	}
-	return values
 }
 
 // allocateColumn 按指定列的正值比例分配规则预算；支持 cap 封顶重分配与精确有理数覆盖（ratOverrides，用于 hold 冻结标的均值占位）。
@@ -183,20 +158,6 @@ func signalStrengthRat(u float64) (*big.Rat, bool) {
 		return nil, false
 	}
 	return r, true
-}
-
-// allocateSignal 按规则 score 的方向化正信号强度比例分配规则预算：
-//   - side=long 取 u_i = score_i，side=short 取 u_i = -score_i（绝不取绝对值）；
-//   - 仅保留严格 u_i > 0 的标的构成有效集合 C+，u_i <= 0（或无效）的标的在配权前剔除并记入 nonPositive；
-//   - 若 C+ 为空，返回空权重（预算留现金，绝不退化为等权）；
-//   - 有效强度规范化至 14 位有效数字转精确有理数后，仅在 C+ 上执行比例配权与 cap 逐轮封顶重分配（杜绝把超额资金分给非正信号标的）；
-//   - 空头规则的负号由外层 evaluateRank 统一施加。
-func allocateSignal(ordered []string, weight dsl.Weight, scores map[string]float64, side string) (map[string]quant.Decimal, []string, int) {
-	var capRat *big.Rat
-	if weight.HasCap {
-		capRat = weight.Cap.Rat()
-	}
-	return allocateSignalRat(ordered, weight.Total.Rat(), capRat, scores, side)
 }
 
 func allocateSignalRat(ordered []string, totalRat, capRat *big.Rat, scores map[string]float64, side string) (weights map[string]quant.Decimal, nonPositive []string, positiveCount int) {
@@ -331,79 +292,4 @@ func distributeProportionalRat(ordered, uncapped []string, totalRat, capRat *big
 		}
 	}
 	return weights
-}
-
-// orderByRank 把标的按分数排序：top 取降序、bottom 取升序，同分按 instrument_id 升序。
-func orderByRank(ids []string, scores map[string]float64, bottom bool) []string {
-	ordered := append([]string(nil), ids...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		a, b := scores[ordered[i]], scores[ordered[j]]
-		if a != b {
-			if bottom {
-				return a < b
-			}
-			return a > b
-		}
-		return ordered[i] < ordered[j]
-	})
-	return ordered
-}
-
-// selectWithBuffer 实现排名缓冲区：上期持有、仍在候选中且全样本名次（与解释明细一致，select.where 之前）
-// 不超过 count+buffer 的标的保留，空位按 ordered 的顺序补足。quota 是 select.group 的名额（nil 表示不分组）：
-// 保留的持仓按名次先占各组名额，补位时所属组已满的跳过；skipped 记下因分组没能入选的标的与原因。
-func selectWithBuffer(ordered []string, rankOf map[string]int, count, buffer int, previouslyHeld []string, quota *groupQuota) (chosen []string, skipped map[string]string) {
-	if count <= 0 || len(ordered) == 0 {
-		return nil, nil
-	}
-	candidate := make(map[string]struct{}, len(ordered))
-	for _, id := range ordered {
-		candidate[id] = struct{}{}
-	}
-	kept := make([]string, 0, count)
-	for _, id := range previouslyHeld {
-		if _, ok := candidate[id]; !ok {
-			continue
-		}
-		if rank, ok := rankOf[id]; ok && rank <= count+buffer {
-			kept = append(kept, id)
-		}
-	}
-	sort.Slice(kept, func(i, j int) bool { return rankOf[kept[i]] < rankOf[kept[j]] })
-	selected := make(map[string]struct{}, count)
-	accept := func(id string) {
-		if reason := quota.admit(id); reason != "" {
-			if skipped == nil {
-				skipped = make(map[string]string)
-			}
-			skipped[id] = reason
-			return
-		}
-		selected[id] = struct{}{}
-	}
-	for _, id := range kept {
-		if len(selected) >= count {
-			break
-		}
-		accept(id)
-	}
-	for _, id := range ordered {
-		if len(selected) >= count {
-			break
-		}
-		if _, ok := selected[id]; ok {
-			continue
-		}
-		if _, ok := skipped[id]; ok {
-			continue
-		}
-		accept(id)
-	}
-	result := make([]string, 0, len(selected))
-	for _, id := range ordered {
-		if _, ok := selected[id]; ok {
-			result = append(result, id)
-		}
-	}
-	return result, skipped
 }

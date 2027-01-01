@@ -14,7 +14,6 @@ import (
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/conf"
 	"github.com/expr-lang/expr/parser"
-	"github.com/expr-lang/expr/vm"
 
 	"github.com/mooyang-code/moox/packages/factorname"
 )
@@ -83,7 +82,6 @@ type Expression struct {
 	Source          string
 	Stage           Stage
 	Rewritten       string
-	Program         *vm.Program
 	code            *bytecode
 	Normalizers     []*Normalizer
 	ParamRefs       []ParamRef
@@ -163,14 +161,6 @@ func (e *Expression) Run(env map[string]any) (any, error) {
 		return nil, errors.New("表达式尚未编译")
 	}
 	return e.runEnvViaBytecode(env)
-}
-
-// RunLegacy 保留 M3a-1 临时对拍入口，直接调用旧版 expr-lang/expr 运行时解释器（M3a-2 随旧引擎一并删除）。
-func (e *Expression) RunLegacy(env map[string]any) (any, error) {
-	if e == nil || e.Program == nil {
-		return nil, errors.New("表达式尚未编译")
-	}
-	return expr.Run(e.Program, env)
 }
 
 // Analyze 解析并校验一条表达式，不编译。用于保存 DSL 时的语法检查。
@@ -303,7 +293,6 @@ func compileAnalyzed(expression *Expression, columns map[string]struct{}) error 
 	if err != nil {
 		return fmt.Errorf("字节码编译失败：%w", err)
 	}
-	expression.Program = program
 	expression.code = bc
 	return nil
 }

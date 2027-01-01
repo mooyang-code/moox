@@ -66,6 +66,21 @@ func (m *MemorySource) Load(_ context.Context, _ []period.PeriodBoundaries, _ en
 	return m.Segments, nil
 }
 
+// Fork 返回共享只读行情与历史页位图、但为每个市场的 *frame.Presence 分配独立 passed 集合的轻量副本。
+func (m *MemorySource) Fork() *MemorySource {
+	if m == nil {
+		return nil
+	}
+	segs := make(map[string]MarketSegment, len(m.Segments))
+	for k, seg := range m.Segments {
+		if p, ok := seg.Ages.(*frame.Presence); ok {
+			seg.Ages = p.Fork()
+		}
+		segs[k] = seg
+	}
+	return &MemorySource{Segments: segs, EndTime: m.EndTime}
+}
+
 func (m *MemorySource) End() time.Time                { return m.EndTime }
 func (m *MemorySource) Applied(int64) engine.ParamSet { return nil }
 func (m *MemorySource) Rejected(int64) []string       { return nil }

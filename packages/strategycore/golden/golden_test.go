@@ -112,30 +112,6 @@ func TestStrategyCoreGoldenSuite(t *testing.T) {
 	}
 }
 
-// TestStrategyCoreGoldenLegacyOracleParity 验证全部 13 个对照样例下稠密引擎 + 字节码 VM 与 _legacy 引擎逐字节一致。
-func TestStrategyCoreGoldenLegacyOracleParity(t *testing.T) {
-	ctx := context.WithValue(context.Background(), captureModeKey{}, captureMode{useLegacy: true})
-	for _, sc := range AllScenarios() {
-		t.Run(sc.Name, func(t *testing.T) {
-			snap, err := sc.Run(ctx)
-			if err != nil {
-				t.Fatalf("Legacy 参照运行失败：%v", err)
-			}
-			got, err := MarshalCanonical(snap)
-			if err != nil {
-				t.Fatalf("序列化失败：%v", err)
-			}
-			want, err := os.ReadFile(filepath.Join("testdata", sc.Name+".json"))
-			if err != nil {
-				t.Fatalf("读取对照文件失败：%v", err)
-			}
-			if !bytes.Equal(got, want) {
-				t.Fatalf("场景 %s 的稠密引擎与 Legacy 参照引擎输出不一致（legacy=%s, dense=%s）", sc.Name, SHA256Hex(got), SHA256Hex(want))
-			}
-		})
-	}
-}
-
 // TestStrategyCoreGoldenExplainFalseParity 验证全部 13 个对照样例在 Explain=false 下跳过 Items 构造，
 // 同时 FinalStateJSON、Targets、StateSHA256、Summary、Metrics、Outcome 与 Events 均与 Explain=true 逐位一致。
 func TestStrategyCoreGoldenExplainFalseParity(t *testing.T) {
