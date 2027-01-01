@@ -126,14 +126,21 @@ test-web:
 
 proto-check:
 	$(MAKE) proto
-	@test -z "$$(git status --porcelain)"
+	@dirty="$$(git status --porcelain)"; \
+	if [ -n "$$dirty" ]; then \
+		echo "proto-check 失败：重新运行 make proto 后产生未提交差异，请执行 make proto 并提交变更：" >&2; \
+		git status --short >&2; \
+		git diff --stat >&2; \
+		exit 1; \
+	fi
 
 .PHONY: check-go-module-graph
 check-go-module-graph:
 	bash scripts/ci/check-go-module-graph.sh
 
-# proto-check 需要 trpc-open、protoc、protoc-gen-go 等代码生成工具，且要求生成结果与提交逐字节一致。
-# GitHub 托管运行器上没有这些工具：这里用 SKIP_PROTO_CHECK=1 跳过，完整检查由自托管运行器（verify-trusted）执行。
+# proto-check 需要固定版本的 trpc-open、protoc、protoc-gen-go、goimports，且要求生成结果与提交逐字节一致。
+# PR CI 的 verify (core) 与自托管运行器的 verify-trusted 均通过 scripts/ci/install-proto-tools.sh 启用此检查；
+# 本地未安装代码生成工具时可用 SKIP_PROTO_CHECK=1 跳过。
 PROTO_CHECK := $(if $(SKIP_PROTO_CHECK),,proto-check)
 
 # make verify 由下面几组检查组成，PR 上的 CI 按组并行运行（make verify-ci-<组>）；本机和自托管运行器的 make verify 仍然依次全跑。

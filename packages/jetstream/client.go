@@ -158,7 +158,25 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 			return nil, fmt.Errorf("%w: non-loopback NATS URL %q requires TLS CA", ErrConnection, rawURL)
 		}
 	}
-	opts := make([]nats.Option, 0, 12)
+	var (
+		lastErrMu   sync.Mutex
+		observedErr error
+	)
+	recordObservedErr := func(err error) {
+		if err == nil {
+			return
+		}
+		lastErrMu.Lock()
+		observedErr = err
+		lastErrMu.Unlock()
+	}
+	getObservedErr := func() error {
+		lastErrMu.Lock()
+		defer lastErrMu.Unlock()
+		return observedErr
+	}
+
+	opts := make([]nats.Option, 0, 15)
 	if cfg.Name != "" {
 		opts = append(opts, nats.Name(cfg.Name))
 	}
@@ -194,16 +212,28 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 	if tlsHandshakeFirstRequired(cfg.URLs) {
 		opts = append(opts, nats.TLSHandshakeFirst())
 	}
-	if cfg.AsyncErrorHandler != nil {
-		opts = append(opts, nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
-			cfg.AsyncErrorHandler(err)
-		}))
-	}
+	// RetryOnFailedConnect 开启时，首次建连失败（例如 TLS 证书校验失败）不会经由 DisconnectedErrCB，
+	// 而是通过 ReconnectErrCB 异步上报，且重连循环在下一轮尝试开始时可能暂时把 nc.LastError() 清回 nil。
+	// 这里统一捕获最近一次非空连接错误，确保超时退出时不会丢失真实根因。
+	opts = append(opts,
+		nats.ReconnectErrHandler(func(_ *nats.Conn, err error) {
+			recordObservedErr(err)
+		}),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+			recordObservedErr(err)
+			if cfg.AsyncErrorHandler != nil {
+				cfg.AsyncErrorHandler(err)
+			}
+		}),
+		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
+			recordObservedErr(err)
+			if cfg.ConnectionStateHandler != nil {
+				cfg.ConnectionStateHandler(false, err)
+			}
+		}),
+	)
 	if handler := cfg.ConnectionStateHandler; handler != nil {
-		opts = append(opts,
-			nats.DisconnectErrHandler(func(_ *nats.Conn, err error) { handler(false, err) }),
-			nats.ReconnectHandler(func(*nats.Conn) { handler(true, nil) }),
-		)
+		opts = append(opts, nats.ReconnectHandler(func(*nats.Conn) { handler(true, nil) }))
 	}
 	reconnectBuffer := cfg.ReconnectBufferBytes
 	if reconnectBuffer == 0 {
@@ -264,14 +294,22 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 	// on Host Agent: the reconnect loop dialed again after we already rejected
 	// the client. Wait until CONNECTED or the connect deadline.
 	for !res.nc.IsConnected() {
+		recordObservedErr(res.nc.LastError())
 		if res.nc.IsClosed() {
-			return nil, fmt.Errorf("%w: initial NATS connection is not ready (status=%s last=%v)", ErrConnection, res.nc.Status(), res.nc.LastError())
+			lastErr := res.nc.LastError()
+			if lastErr == nil {
+				lastErr = getObservedErr()
+			}
+			return nil, fmt.Errorf("%w: initial NATS connection is not ready (status=%s last=%v)", ErrConnection, res.nc.Status(), lastErr)
 		}
 		select {
 		case <-connectCtx.Done():
 			status := res.nc.Status().String()
 			lastErr := res.nc.LastError()
 			res.nc.Close()
+			if lastErr == nil {
+				lastErr = getObservedErr()
+			}
 			if lastErr != nil {
 				return nil, fmt.Errorf("%w: initial NATS connection is not ready (status=%s last=%v)", ErrConnection, status, lastErr)
 			}

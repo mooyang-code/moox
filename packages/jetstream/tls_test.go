@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,21 +54,27 @@ func TestConnectVerifiesHostCertificateWithMooXCA(t *testing.T) {
 	if err := connect(port, nil); err != nil {
 		t.Fatalf("connect with MooX CA: %v", err)
 	}
-	// 客户端拿的是别的 CA：连不上。
+	// 客户端拿的是别的 CA：连不上且保留证书错误。
 	other := filepath.Join(t.TempDir(), "other-ca.crt")
 	writePrivate(t, other, newMooXTestCA(t).pem)
-	if err := connect(port, func(cfg *Config) { cfg.TLSCAFile = other }); !errors.Is(err, ErrConnection) {
-		t.Fatalf("connect with another CA = %v, want connection error", err)
+	if err := connect(port, func(cfg *Config) { cfg.TLSCAFile = other }); !errors.Is(err, ErrConnection) || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("connect with another CA = %v, want certificate connection error", err)
 	}
-	// 服务端的证书是别的 CA 签的：连不上。
+	// 服务端的证书是别的 CA 签的：连不上且保留证书错误。
 	port = startTLSTestServer(t, newMooXTestCA(t).hostCertificate(t, "storage"))
-	if err := connect(port, nil); !errors.Is(err, ErrConnection) {
-		t.Fatalf("connect to a server signed by another CA = %v, want connection error", err)
+	if err := connect(port, nil); !errors.Is(err, ErrConnection) || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("connect to a server signed by another CA = %v, want certificate connection error", err)
 	}
-	// 服务端的证书没有客户端所连的地址：连不上。
+	// 服务端的证书没有客户端所连的地址：连不上且在高频重连下也始终保留证书错误，不退化为裸 RECONNECTING。
 	port = startTLSTestServer(t, ca.certificate(t, "control", []string{"control"}, []net.IP{net.ParseIP("203.0.113.10")}))
-	if err := connect(port, nil); !errors.Is(err, ErrConnection) {
-		t.Fatalf("connect to a certificate without the dialed address = %v, want connection error", err)
+	for i := 0; i < 3; i++ {
+		err := connect(port, func(cfg *Config) {
+			cfg.ConnectTimeout = 250 * time.Millisecond
+			cfg.ReconnectWait = 5 * time.Millisecond
+		})
+		if !errors.Is(err, ErrConnection) || !strings.Contains(err.Error(), "certificate") {
+			t.Fatalf("round %d connect to mismatched SAN cert = %v, want certificate connection error", i, err)
+		}
 	}
 }
 

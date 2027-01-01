@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/hostgateway/internal/snapshot"
 	"github.com/mooyang-code/moox/modules/hostgateway/internal/testsnapshot"
 	"github.com/stretchr/testify/require"
+	trpc "trpc.group/trpc-go/trpc-go"
 )
 
 type fakeSnapshots struct {
@@ -133,4 +137,43 @@ func TestHealthServerTimeouts(t *testing.T) {
 	require.Positive(t, s.ReadTimeout)
 	require.Positive(t, s.WriteTimeout)
 	require.Positive(t, s.IdleTimeout)
+}
+
+func TestTimerServicesStopCleanlyViaServerClose(t *testing.T) {
+	t.Setenv("MOOX_INSTANCE_ID", "host-gateway@storage")
+	t.Setenv("MOOX_NODE_ID", "storage")
+	t.Setenv("MOOX_BOOT_ID", "test-boot")
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "trpc_go.yaml"))
+	require.NoError(t, err)
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "trpc_go.yaml")
+	patched := strings.ReplaceAll(string(raw), "log_path: ./logs", "log_path: "+filepath.Join(tmpDir, "logs"))
+	require.NoError(t, os.WriteFile(cfgPath, []byte(patched), 0o600))
+
+	prevPath := trpc.ServerConfigPath
+	trpc.ServerConfigPath = cfgPath
+	t.Cleanup(func() { trpc.ServerConfigPath = prevPath })
+
+	timers := trpc.NewServer()
+	r := New(Options{HostID: "storage", Snapshots: &fakeSnapshots{}, Control: &fakeControl{}})
+	routeTimer, err := registerRouteRefreshTimer(timers, r)
+	require.NoError(t, err)
+	metricsTimer, err := registerMetricsReporter(timers, func(context.Context) (bool, string) { return true, "" })
+	require.NoError(t, err)
+
+	results := make(chan serverResult, 2)
+	go func() { results <- serverResult{"route_refresh timer", routeTimer.Serve()} }()
+	go func() { results <- serverResult{"metrics timer", metricsTimer.Serve()} }()
+
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, timers.Close(nil))
+	for i := 0; i < 2; i++ {
+		select {
+		case res := <-results:
+			require.NoError(t, res.err, res.name)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timer service did not stop after timers.Close")
+		}
+	}
 }

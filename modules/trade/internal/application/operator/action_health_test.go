@@ -448,8 +448,15 @@ func TestSubmitWorkerLockTimeoutContinuesNextActionWithHealthyDiagnostics(t *tes
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			// 只看第一轮的结果：Interval 取很大，免得机器忙、第一轮超过默认的 1 秒间隔时，取消后又跑一轮，把结果盖成 context canceled。
-			worker := &traderuntime.OperatorWorker{Actions: f.store, Interval: time.Hour, ActionTimeout: 300 * time.Millisecond, Resumer: submissionResumerFunc(func(ctx context.Context, action store.OperatorActionRecord) error {
-				err := s.ResumeOperatorAction(ctx, action)
+			// ActionTimeout 留足 5 秒供未持锁的第二个动作在繁忙 CI 运行器上稳定完成；被锁住的第一个动作单独收紧到 150ms 触发超时。
+			worker := &traderuntime.OperatorWorker{Actions: f.store, Interval: time.Hour, ActionTimeout: 5 * time.Second, Resumer: submissionResumerFunc(func(ctx context.Context, action store.OperatorActionRecord) error {
+				callCtx := ctx
+				var callCancel context.CancelFunc
+				if action.ActionID == first.Action.ActionID {
+					callCtx, callCancel = context.WithTimeout(ctx, 150*time.Millisecond)
+					defer callCancel()
+				}
+				err := s.ResumeOperatorAction(callCtx, action)
 				if action.ActionID == first.Action.ActionID {
 					unlock()
 					locked = false
