@@ -58,10 +58,10 @@ func ComputeDeflatedSharpe(returns []float64, periodsPerYear float64, trials int
 	m2, m3, m4 := 0.0, 0.0, 0.0
 	for _, r := range valid {
 		d := r - mean
-		d2 := d * d
+		d2 := float64(d * d)
 		m2 += d2
-		m3 += d2 * d
-		m4 += d2 * d2
+		m3 += float64(d2 * d)
+		m4 += float64(d2 * d2)
 	}
 	sampleVar := m2 / float64(n-1)
 	if !isPositiveFinite(sampleVar) {
@@ -117,7 +117,7 @@ func DeflatedSharpeFromMoments(
 	}
 
 	// 单期夏普估计量的非正态渐近方差分子：1 - γ3·SR + ((γ4 - 1)/4)·SR^2。
-	srVarNumerator := 1.0 - skewness*periodSharpe + ((kurtosis-1.0)/4.0)*periodSharpe*periodSharpe
+	srVarNumerator := 1.0 - float64(skewness*periodSharpe) + float64(float64((kurtosis-1.0)/4.0)*float64(periodSharpe*periodSharpe))
 	if !isPositiveFinite(srVarNumerator) || srVarNumerator <= ZeroStdEps {
 		return out
 	}
@@ -141,7 +141,7 @@ func DeflatedSharpeFromMoments(
 	}
 	if trials > 1 {
 		m := float64(trials)
-		zMax := (1.0-eulerMascheroni)*normInvUpperTail(1.0/m) + eulerMascheroni*normInvUpperTail(1.0/(m*math.E))
+		zMax := float64((1.0-eulerMascheroni)*normInvUpperTail(1.0/m)) + float64(eulerMascheroni*normInvUpperTail(1.0/(m*math.E)))
 		if isFinite(zMax) && zMax > 0 {
 			sr0 = math.Sqrt(trialSRVariance) * zMax
 		}
@@ -210,16 +210,36 @@ func normInvUpperTail(q float64) float64 {
 	var x float64
 	if q < qLow {
 		t := math.Sqrt(-2.0 * math.Log(q))
-		x = -(((((c1*t+c2)*t+c3)*t+c4)*t+c5)*t + c6) / ((((d1*t+d2)*t+d3)*t+d4)*t + 1.0)
+		// 每一步乘积用显式 float64(...) 隔离，阻止 arm64 FMADDD
+		num := float64(c1*t) + c2
+		num = float64(num*t) + c3
+		num = float64(num*t) + c4
+		num = float64(num*t) + c5
+		num = float64(num*t) + c6
+		den := float64(d1*t) + d2
+		den = float64(den*t) + d3
+		den = float64(den*t) + d4
+		den = float64(den*t) + 1.0
+		x = -num / den
 	} else {
 		// p = 1 - q ∈ [0.5, 1 - qLow]，p - 0.5 = 0.5 - q
 		u := 0.5 - q
-		r := u * u
-		x = (((((a1*r+a2)*r+a3)*r+a4)*r+a5)*r + a6) * u / (((((b1*r+b2)*r+b3)*r+b4)*r+b5)*r + 1.0)
+		r := float64(u * u)
+		num := float64(a1*r) + a2
+		num = float64(num*r) + a3
+		num = float64(num*r) + a4
+		num = float64(num*r) + a5
+		num = float64(num*r) + a6
+		den := float64(b1*r) + b2
+		den = float64(den*r) + b3
+		den = float64(den*r) + b4
+		den = float64(den*r) + b5
+		den = float64(den*r) + 1.0
+		x = float64(num*u) / den
 	}
 
 	// 上尾函数 f(x) = 0.5*erfc(x/sqrt(2)) - q，f'(x) = -φ(x)，Newton 精炼：x <- x + f(x) / φ(x)
-	tailErr := 0.5*math.Erfc(x/math.Sqrt2) - q
+	tailErr := float64(0.5*math.Erfc(x/math.Sqrt2)) - q
 	pdf := math.Exp(-0.5*x*x) / math.Sqrt(2.0*math.Pi)
 	if pdf > 0 {
 		x += tailErr / pdf

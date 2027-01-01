@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBytecodeVMMatchesExprLegacyAllOperators(t *testing.T) {
+func TestBytecodeVMAllOperatorsAndFastPaths(t *testing.T) {
 	t.Parallel()
 	cols := columnSet("a", "b", "c", "daily.close", "daily.ma")
 	sources := map[string]struct{}{"daily": {}}
@@ -41,6 +41,12 @@ func TestBytecodeVMMatchesExprLegacyAllOperators(t *testing.T) {
 		{"zero_div_zero", `0 / 0`, StageScore},
 		{"neg_zero_cmp", `a == -0.0 && a >= 0 && !(a < 0) && !(a > 0)`, StageFilter},
 		{"int_eq_float", `a == 1 && 1 == a && a != 2`, StageFilter},
+		{"fast_col", `a`, StageScore},
+		{"fast_neg_col", `-daily.close`, StageScore},
+		{"fast_const_int", `0`, StageScore},
+		{"fast_add_2_norms", `rank(a) + zscore(b)`, StageScore},
+		{"fast_col_gt_const", `a > 0`, StageFilter},
+		{"fast_and_2_col_cmp", `daily.close > 95.0 && a > 0.5`, StageFilter},
 	}
 
 	envs := []map[string]any{
@@ -78,26 +84,39 @@ func TestBytecodeVMMatchesExprLegacyAllOperators(t *testing.T) {
 			require.NoError(t, err)
 			for idx, env := range envs {
 				got, gotErr := expr.Run(env)
-				want, wantErr := expr.RunLegacy(env)
-				if wantErr != nil {
-					require.Error(t, gotErr, "env[%d] 应同步报错", idx)
-					continue
-				}
-				require.NoError(t, gotErr, "env[%d]", idx)
-				assertSameEvalResult(t, want, got, "env[%d] %s", idx, tc.source)
-
-				// 同步验证 DenseBindings（symIdx=1）与 EvalFloatAt / EvalBoolAt
 				bindings := buildBindingsFromEnv(expr, env)
 				id := env["instrument_id"].(string)
 				score := env["score"].(float64)
 				if expr.Numeric {
 					gotDense, denseErr := expr.EvalFloatAt(bindings, 1, id, score)
-					require.NoError(t, denseErr)
-					assertSameEvalResult(t, want, gotDense, "dense env[%d] %s", idx, tc.source)
+					if gotErr != nil {
+						require.Error(t, denseErr, "env[%d] 应同步报错", idx)
+						continue
+					}
+					require.NoError(t, denseErr, "env[%d]", idx)
+					assertSameEvalResult(t, got, gotDense, "dense env[%d] %s", idx, tc.source)
+					// 关闭 fast 特化再核对一次通用解释器与特化快路径完全等价
+					if expr.code.fast != fastNone {
+						rawVal, rawErr := expr.code.evalAt(bindings, 1, id, score)
+						require.NoError(t, rawErr)
+						rf, ok := rawVal.asFloat()
+						require.True(t, ok)
+						assertSameEvalResult(t, rf, gotDense, "fast vs evalAt env[%d] %s", idx, tc.source)
+					}
 				} else {
 					gotDense, denseErr := expr.EvalBoolAt(bindings, 1, id, score)
-					require.NoError(t, denseErr)
-					require.Equal(t, want, gotDense, "dense env[%d] %s", idx, tc.source)
+					if gotErr != nil {
+						require.Error(t, denseErr, "env[%d] 应同步报错", idx)
+						continue
+					}
+					require.NoError(t, denseErr, "env[%d]", idx)
+					require.Equal(t, got, gotDense, "dense env[%d] %s", idx, tc.source)
+					if expr.code.fast != fastNone {
+						rawVal, rawErr := expr.code.evalAt(bindings, 1, id, score)
+						require.NoError(t, rawErr)
+						require.Equal(t, valBool, rawVal.kind)
+						require.Equal(t, rawVal.b, gotDense, "fast vs evalAt env[%d] %s", idx, tc.source)
+					}
 				}
 			}
 		})
@@ -183,24 +202,24 @@ func TestBytecodeVM5000RandomExpressionsParity(t *testing.T) {
 				{"m": pm, "n": pn, "close": pcl, "ma": pma},
 			},
 		}
-		want, wantErr := expr.RunLegacy(env)
 		got, gotErr := expr.Run(env)
-		if wantErr != nil {
-			require.Error(t, gotErr, "expr=%s", src)
-			continue
-		}
-		require.NoError(t, gotErr, "expr=%s", src)
-		assertSameEvalResult(t, want, got, "i=%d expr=%s", i, src)
-
 		bindings := buildBindingsFromEnv(expr, env)
 		if expr.Numeric {
 			gotDense, denseErr := expr.EvalFloatAt(bindings, 1, id, 0)
-			require.NoError(t, denseErr)
-			assertSameEvalResult(t, want, gotDense, "dense i=%d expr=%s", i, src)
+			if gotErr != nil {
+				require.Error(t, denseErr, "expr=%s", src)
+				continue
+			}
+			require.NoError(t, denseErr, "expr=%s", src)
+			assertSameEvalResult(t, got, gotDense, "dense i=%d expr=%s", i, src)
 		} else {
 			gotDense, denseErr := expr.EvalBoolAt(bindings, 1, id, 0)
-			require.NoError(t, denseErr)
-			require.Equal(t, want, gotDense, "dense i=%d expr=%s", i, src)
+			if gotErr != nil {
+				require.Error(t, denseErr, "expr=%s", src)
+				continue
+			}
+			require.NoError(t, denseErr, "expr=%s", src)
+			require.Equal(t, got, gotDense, "dense i=%d expr=%s", i, src)
 		}
 	}
 }
@@ -295,36 +314,28 @@ func assertSameEvalResult(t *testing.T, want, got any, msgAndArgs ...any) {
 	require.Equal(t, want, got, msgAndArgs...)
 }
 
-func TestExpressionRunMissingDirectColAndEmptyBarsParity(t *testing.T) {
-	// 1. 直接引用列缺失：Run 与 RunLegacy 均应报错；短路分支未触达缺失列时均应返回正常值。
+func TestExpressionRunMissingDirectColAndEmptyBars(t *testing.T) {
+	// 1. 直接引用列缺失应报错；短路分支未触达缺失列时返回正常值。
 	eDirect, err := compileExpressionIn("a + 1", StageScore, map[string]struct{}{"a": {}}, nil)
 	require.NoError(t, err)
-	_, errLeg := eDirect.RunLegacy(map[string]any{"bars": []map[string]float64{{}, {}}})
 	_, errVM := eDirect.Run(map[string]any{"bars": []map[string]float64{{}, {}}})
-	require.Error(t, errLeg)
 	require.Error(t, errVM)
 
 	eShort, err := compileExpressionIn(`instrument_id == "A" ? 1.5 : a`, StageScore, map[string]struct{}{"a": {}}, nil)
 	require.NoError(t, err)
 	envShort := map[string]any{"instrument_id": "A", "bars": []map[string]float64{{}, {}}}
-	wantShort, errLeg := eShort.RunLegacy(envShort)
-	require.NoError(t, errLeg)
 	gotShort, errVM := eShort.Run(envShort)
 	require.NoError(t, errVM)
-	assertSameEvalResult(t, wantShort, gotShort)
+	assertSameEvalResult(t, 1.5, gotShort)
 
-	// 2. bars[0].a 遇空 bars 切片：Run 与 RunLegacy 均应报错；bars[0] 存在但缺键时均返回 0.0 + 1 = 1.0。
+	// 2. bars[0].a 遇空 bars 切片应报错；bars[0] 存在但缺键时返回 0.0 + 1 = 1.0。
 	eBar0, err := compileExpressionIn("bars[0].a + 1", StageScore, map[string]struct{}{"a": {}}, nil)
 	require.NoError(t, err)
-	_, errLeg = eBar0.RunLegacy(map[string]any{"a": 9.0, "bars": []map[string]float64{}})
 	_, errVM = eBar0.Run(map[string]any{"a": 9.0, "bars": []map[string]float64{}})
-	require.Error(t, errLeg)
 	require.Error(t, errVM)
 
 	envBar0 := map[string]any{"bars": []map[string]float64{{}, {}}}
-	wantBar0, errLeg := eBar0.RunLegacy(envBar0)
-	require.NoError(t, errLeg)
 	gotBar0, errVM := eBar0.Run(envBar0)
 	require.NoError(t, errVM)
-	assertSameEvalResult(t, wantBar0, gotBar0)
+	assertSameEvalResult(t, 1.0, gotBar0)
 }

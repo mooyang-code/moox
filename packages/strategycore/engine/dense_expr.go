@@ -16,6 +16,7 @@ import (
 const (
 	normKindRank        uint8 = 1
 	normKindZScore      uint8 = 2
+	normKindExpr        uint8 = 3
 	normCacheBucketSize       = 64
 	normCacheBucketMask       = normCacheBucketSize - 1
 )
@@ -119,12 +120,12 @@ func (c *normCache) store(h uint64, viewID int, kind uint8, exprKey string, nest
 	c.buckets[b] = idx
 }
 
-// ---------- 基数排序（确保 -0.0 == +0.0）与截面运算 ----------
+// ---------- 基数排序 / 小规模比较排序（确保 -0.0 == +0.0）与截面运算 ----------
 
 type symFloat struct {
-	key uint64
-	val float64
-	sym uint32
+	key   uint64
+	sym   uint32
+	order uint32 // 稳定打破同分序号
 }
 
 // floatToSortableUint64 将有限 float64 映射为保序 uint64，并规范化 -0.0 == +0.0。
@@ -139,23 +140,31 @@ func floatToSortableUint64(v float64) uint64 {
 	return u ^ (1 << 63)
 }
 
-// radixSortSymFloat 对 symFloat 切片按 key 升序做稳定 LSD 8-bit 基数排序（零堆分配，自动跳过全同字节轮次）。
-func radixSortSymFloat(items []symFloat, tmp []symFloat) []symFloat {
+// sortSymFloat 按 key 升序排序（n <= 32 插入排序，其余走稳定 LSD 8-bit 基数排序；零闭包/零间接调用开销）。
+func sortSymFloat(items []symFloat, tmp []symFloat, tieBreakOrder bool) []symFloat {
 	n := len(items)
 	if n <= 1 {
 		return items
 	}
 	if n <= 32 {
-		// 小样本直接插入排序，避免直方图清零开销，且保持稳定。
 		for i := 1; i < n; i++ {
 			cur := items[i]
 			j := i - 1
-			for j >= 0 && items[j].key > cur.key {
+			for j >= 0 && (items[j].key > cur.key || (tieBreakOrder && items[j].key == cur.key && items[j].order > cur.order)) {
 				items[j+1] = items[j]
 				j--
 			}
 			items[j+1] = cur
 		}
+		return items
+	}
+	return radixSortSymFloat(items, tmp)
+}
+
+// radixSortSymFloat 对 symFloat 切片按 key 升序做稳定 LSD 8-bit 基数排序（零堆分配，自动跳过全同字节轮次）。
+func radixSortSymFloat(items []symFloat, tmp []symFloat) []symFloat {
+	n := len(items)
+	if n <= 1 {
 		return items
 	}
 	if cap(tmp) < n {
@@ -217,17 +226,13 @@ func densePercentileRank(sample []uint32, values []float64, out []float64, sessi
 	}
 	pairs := session.sortPairs
 	for i, sym := range sample {
-		v := values[sym]
-		if v == 0 {
-			v = 0
-		}
-		pairs[i] = symFloat{key: floatToSortableUint64(v), val: v, sym: sym}
+		pairs[i] = symFloat{key: floatToSortableUint64(values[sym]), sym: sym}
 	}
-	radixSortSymFloat(pairs, session.sortTmp)
+	sortSymFloat(pairs, session.sortTmp, false)
 	denom := float64(n - 1)
 	for i := 0; i < n; {
 		j := i + 1
-		for j < n && pairs[j].val == pairs[i].val {
+		for j < n && pairs[j].key == pairs[i].key {
 			j++
 		}
 		rank := float64((float64(i+1) + float64(j)) * 0.5)
@@ -307,20 +312,26 @@ func denseOrderByRank(live []uint32, scores []float64, bottom bool, syms *Symbol
 		session.sortTmp = make([]symFloat, n)
 	}
 	pairs := session.sortPairs
-	for i, sym := range live {
-		v := scores[sym]
-		if v == 0 {
-			v = 0
+	if inputAlphaSorted {
+		for i, sym := range live {
+			key := floatToSortableUint64(scores[sym])
+			if !bottom {
+				key = ^key
+			}
+			pairs[i] = symFloat{key: key, sym: sym, order: uint32(i)}
 		}
-		key := floatToSortableUint64(v)
-		if !bottom {
-			key = ^key
+	} else {
+		for i, sym := range live {
+			key := floatToSortableUint64(scores[sym])
+			if !bottom {
+				key = ^key
+			}
+			pairs[i] = symFloat{key: key, sym: sym, order: syms.AlphaRank(sym)}
 		}
-		pairs[i] = symFloat{key: key, val: v, sym: sym}
 	}
-	radixSortSymFloat(pairs, session.sortTmp)
-	if !inputAlphaSorted {
-		// 对同分段按标的 ID（alphaRank）升序打破平分
+	sortSymFloat(pairs, session.sortTmp, true)
+	if n > 32 && !inputAlphaSorted {
+		// 基数排序后对同分段按 order（alphaRank）升序打破平分
 		for i := 0; i < n; {
 			j := i + 1
 			for j < n && pairs[j].key == pairs[i].key {
@@ -329,9 +340,8 @@ func denseOrderByRank(live []uint32, scores []float64, bottom bool, syms *Symbol
 			if j-i > 1 {
 				for a := i + 1; a < j; a++ {
 					cur := pairs[a]
-					curRank := syms.AlphaRank(cur.sym)
 					b := a - 1
-					for b >= i && syms.AlphaRank(pairs[b].sym) > curRank {
+					for b >= i && pairs[b].order > cur.order {
 						pairs[b+1] = pairs[b]
 						b--
 					}
@@ -343,6 +353,84 @@ func denseOrderByRank(live []uint32, scores []float64, bottom bool, syms *Symbol
 	}
 	for i := 0; i < n; i++ {
 		dst[i] = pairs[i].sym
+	}
+	return dst
+}
+
+// denseSelectTopK 在 live（已按标的 ID 升序）上用大小为 k 的最大堆选出前 k 名并按严格排名顺序返回，
+// 与 denseOrderByRank(live, scores, bottom, ...)[:k] 逐位等价，无需对全部 N 个标的排序。
+func denseSelectTopK(live []uint32, scores []float64, bottom bool, k int, session *EvalSession, dst []uint32) []uint32 {
+	if k <= 0 || len(live) == 0 {
+		return dst[:0]
+	}
+	if k > len(live) {
+		k = len(live)
+	}
+	if cap(session.sortPairs) < k {
+		session.sortPairs = make([]symFloat, k)
+	}
+	heap := session.sortPairs[:0]
+	worse := func(a, b symFloat) bool {
+		return a.key > b.key || (a.key == b.key && a.order > b.order)
+	}
+	for i, sym := range live {
+		key := floatToSortableUint64(scores[sym])
+		if !bottom {
+			key = ^key
+		}
+		item := symFloat{key: key, sym: sym, order: uint32(i)}
+		if len(heap) < k {
+			heap = append(heap, item)
+			idx := len(heap) - 1
+			for idx > 0 {
+				parent := (idx - 1) >> 1
+				if !worse(heap[idx], heap[parent]) {
+					break
+				}
+				heap[idx], heap[parent] = heap[parent], heap[idx]
+				idx = parent
+			}
+			continue
+		}
+		// 仅当 item 严格优于堆顶（当前 top-k 里最差的那个）时入堆下沉
+		if !worse(heap[0], item) {
+			continue
+		}
+		heap[0] = item
+		idx := 0
+		for {
+			left := idx*2 + 1
+			if left >= k {
+				break
+			}
+			worst := left
+			if right := left + 1; right < k && worse(heap[right], heap[left]) {
+				worst = right
+			}
+			if !worse(heap[worst], heap[idx]) {
+				break
+			}
+			heap[idx], heap[worst] = heap[worst], heap[idx]
+			idx = worst
+		}
+	}
+	// 对选出的 k 个胜者按 (key, order) 升序排列
+	for i := 1; i < len(heap); i++ {
+		cur := heap[i]
+		j := i - 1
+		for j >= 0 && worse(heap[j], cur) {
+			heap[j+1] = heap[j]
+			j--
+		}
+		heap[j+1] = cur
+	}
+	if cap(dst) < len(heap) {
+		dst = make([]uint32, len(heap))
+	} else {
+		dst = dst[:len(heap)]
+	}
+	for i, it := range heap {
+		dst[i] = it.sym
 	}
 	return dst
 }
@@ -461,11 +549,25 @@ func denseEvaluateNumeric(viewID int, view *DenseMarketView, plan *exprPlan, ids
 		failed = make([]string, numSyms)
 	}
 
+	// 同 bar 跨规则完整数值表达式精确缓存（仅在无失败样本且无需失败明细文本时命中/写入，如多空对称规则共享同一 score）。
+	var exprCacheHash uint64
+	tryExprCache := !needReason && len(plan.normalizers) > 0 && len(ids) > 0
+	if tryExprCache {
+		if cached, h, hit := session.normCache.lookup(viewID, normKindExpr, plan.expr.Source, false, nil, ids); hit {
+			for k, sym := range ids {
+				values[sym] = cached[k]
+			}
+			return denseNumericResult{values: values, failBit: failBit}
+		} else {
+			exprCacheHash = h
+		}
+	}
+
 	numNorms := len(plan.normalizers)
 	var sample []uint32
 	var normCols [][]float64
 	var innersStack [8]denseNumericResult
-	var normColsStack [8][]float64
+	anyFailed := false
 	if numNorms == 0 {
 		sample = ids
 	} else {
@@ -475,7 +577,6 @@ func denseEvaluateNumeric(viewID int, view *DenseMarketView, plan *exprPlan, ids
 		} else {
 			inners = make([]denseNumericResult, numNorms)
 		}
-		anyFailed := false
 		for i, innerPlan := range plan.normalizers {
 			inners[i] = denseEvaluateNumeric(viewID, view, innerPlan, ids, syms, session, needReason)
 			for _, sym := range ids {
@@ -498,11 +599,7 @@ func denseEvaluateNumeric(viewID int, view *DenseMarketView, plan *exprPlan, ids
 				}
 			}
 		}
-		if numNorms <= len(normColsStack) {
-			normCols = normColsStack[:numNorms]
-		} else {
-			normCols = make([][]float64, numNorms)
-		}
+		normCols = session.allocNormCols(numNorms)
 		for i, norm := range plan.expr.Normalizers {
 			col := session.allocNormCol(numSyms)
 			normCols[i] = col
@@ -537,6 +634,7 @@ func denseEvaluateNumeric(viewID int, view *DenseMarketView, plan *exprPlan, ids
 	for _, sym := range sample {
 		if !denseRowHas(view, plan, sym) {
 			setBit(failBit, sym)
+			anyFailed = true
 			if needReason {
 				failed[sym] = scoreRuntimeReason
 			}
@@ -545,6 +643,7 @@ func denseEvaluateNumeric(viewID int, view *DenseMarketView, plan *exprPlan, ids
 		number, err := expr.EvalFloatAt(bind, sym, syms.ID(sym), 0)
 		if err != nil {
 			setBit(failBit, sym)
+			anyFailed = true
 			if needReason {
 				failed[sym] = scoreRuntimeReason
 			}
@@ -552,12 +651,16 @@ func denseEvaluateNumeric(viewID int, view *DenseMarketView, plan *exprPlan, ids
 		}
 		if math.IsNaN(number) || math.IsInf(number, 0) {
 			setBit(failBit, sym)
+			anyFailed = true
 			if needReason {
 				failed[sym] = "score_invalid"
 			}
 			continue
 		}
 		values[sym] = number
+	}
+	if tryExprCache && !anyFailed {
+		session.normCache.store(exprCacheHash, viewID, normKindExpr, plan.expr.Source, false, nil, ids, values)
 	}
 	return denseNumericResult{values: values, failed: failed, failBit: failBit}
 }

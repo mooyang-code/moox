@@ -852,7 +852,7 @@ func summarizeICSeries(ics, rankICs []timedObs, nwLag int) ICStats {
 		for i, obs := range series {
 			d := obs.val - mean
 			diffs[i] = d
-			varSum += d * d
+			varSum += float64(d * d)
 		}
 		g0 := varSum / float64(n-1)
 		std := math.Sqrt(g0)
@@ -1314,11 +1314,12 @@ func computeQuantilesAndLongShortWithReturns(
 		}
 		hasPrev = true
 
-		lsRet := 0.5 * (st.groupMean[q-1] - st.groupMean[0])
+		lsRet := float64(0.5 * (st.groupMean[q-1] - st.groupMean[0]))
 		lsActiveRets = append(lsActiveRets, lsRet)
 		lsTimelineRets = append(lsTimelineRets, lsRet)
 		totalLSRetSum += lsRet
-		lsEquity *= 1 + lsRet
+		lsFactor := 1 + lsRet
+		lsEquity = float64(lsEquity * lsFactor)
 		if !isFiniteFloat(lsEquity) || lsEquity <= 0 {
 			lsEquity = 0
 			lsBankrupt = true

@@ -214,6 +214,22 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, runErr
 	}
 
+	memberSources := req.MemberSources
+	if len(memberSources) > 0 {
+		forked := make(map[string]BarSource, len(memberSources))
+		for id, src := range memberSources {
+			if ms, ok := src.(*MemorySource); ok {
+				forked[id] = ms.Fork()
+			} else {
+				forked[id] = src
+			}
+		}
+		memberSources = forked
+	}
+	poolPricesSource := req.PoolPricesSource
+	if ms, ok := poolPricesSource.(*MemorySource); ok {
+		poolPricesSource = ms.Fork()
+	}
 	for start := 0; start < len(bars); start += chunk {
 		segment := bars[start:min(start+chunk, len(bars))]
 		var (
@@ -230,7 +246,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 			memberSegments = make(map[string]map[string]MarketSegment, len(req.Members))
 			poolSegments = make(map[string]MarketSegment, len(req.PricesMarkets))
 			for _, member := range req.Members {
-				src := req.MemberSources[member.ID]
+				src := memberSources[member.ID]
 				if src == nil {
 					return exitWith(fmt.Errorf("策略池成员 %s 缺少 BarSource", member.ID))
 				}
@@ -242,18 +258,18 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 				if end := src.End(); !end.IsZero() && (sourceEnd.IsZero() || end.Before(sourceEnd)) {
 					sourceEnd = end
 				}
-				if req.PoolPricesSource == nil {
+				if poolPricesSource == nil {
 					for market, loaded := range segs {
 						poolSegments[market] = mergePoolMarketSegment(poolSegments[market], loaded)
 					}
 				}
 			}
-			if req.PoolPricesSource != nil {
-				poolSegments, err = req.PoolPricesSource.Load(ctx, segment, nil)
+			if poolPricesSource != nil {
+				poolSegments, err = poolPricesSource.Load(ctx, segment, nil)
 				if err != nil {
 					return exitWith(err)
 				}
-				if end := req.PoolPricesSource.End(); !end.IsZero() && (sourceEnd.IsZero() || end.Before(sourceEnd)) {
+				if end := poolPricesSource.End(); !end.IsZero() && (sourceEnd.IsZero() || end.Before(sourceEnd)) {
 					sourceEnd = end
 				}
 			}

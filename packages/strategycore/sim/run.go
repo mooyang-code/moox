@@ -51,6 +51,9 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 	if req.Source == nil {
 		return Result{}, errors.New("仿真缺少 BarSource")
 	}
+	if ms, ok := req.Source.(*MemorySource); ok {
+		req.Source = ms.Fork()
+	}
 	if len(req.Bars) == 0 {
 		return Result{}, errors.New("回放区间内没有完整的 bar")
 	}
@@ -91,8 +94,12 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 	}
 	book := NewBook(req.Resolved, duration, opts)
 	var session *engine.EvalSession
+	var denseRunner *simDenseRunner
 	if req.EvaluateBarFn == nil {
 		session = engine.NewEvalSession(req.Program)
+		if !req.Program.Strategy.HasPairs() {
+			denseRunner = newSimDenseRunner(req.Program, req.Resolved, req.Markets, req.Members, opts, session, book)
+		}
 	}
 	evalOpts := engine.EvaluateOptions{Explain: opts.Explain, Session: session}
 	state := req.State
@@ -129,6 +136,9 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 		if flushErr := flushSegment(ctx); flushErr != nil && req.OnFlushError != nil {
 			req.OnFlushError(ctx, flushErr)
 		}
+		if session != nil {
+			session.MaterializeState(&state)
+		}
 		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, runErr
 	}
 
@@ -164,6 +174,9 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 		if start == 0 && len(segment) > 0 {
 			book.SeedPreviousDay(segment[0], req.Markets, segments)
 		}
+		if denseRunner != nil {
+			denseRunner.onNewChunk()
+		}
 		for idx, bar := range segment {
 			var (
 				decision engine.Decision
@@ -171,7 +184,9 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 				f        engine.Frame
 				err      error
 			)
-			if req.EvaluateBarFn != nil {
+			if denseRunner != nil {
+				decision, df, err = denseRunner.evaluateAndExtract(ctx, segments, bar, state)
+			} else if req.EvaluateBarFn != nil {
 				decision, f, err = req.EvaluateBarFn(ctx, req.Program, req.Resolved, req.Markets, req.Members, segments, bar, state)
 			} else {
 				decision, df, f, err = EvaluateBarWithOptions(ctx, req.Program, req.Resolved, req.Markets, req.Members, segments, bar, state, evalOpts)
@@ -198,37 +213,42 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 					req.OnRejected(bar, rejected)
 				}
 			}
-			tradable, suspended := dynamicMarketState(req.Markets, bar.BarEnd)
-			closePrices := filterValuesWithTradable(tradable, BarPrices(req.Markets, segments, key))
-			var openPrices, adjFactors, limitPcts, amounts map[string]float64
-			if opts.fillMode() == FillNextOpen {
-				openPrices = filterValuesWithTradable(tradable, BarColumn(req.Markets, segments, key, "open"))
-			}
-			if opts.HasAdjFactor {
-				adjFactors = filterValuesWithTradable(tradable, BarColumn(req.Markets, segments, key, "adj_factor"))
-			}
-			if opts.HasLimitPct {
-				limitPcts = filterValuesWithTradable(tradable, BarColumn(req.Markets, segments, key, "limit_pct"))
-			}
-			if opts.HasAmount {
-				amounts = filterValuesWithTradable(tradable, BarAmounts(req.Markets, segments, key))
-			}
-			funding := filterValuesWithTradable(tradable, BarFunding(req.Markets, segments, key, opts.FundingColumn))
-			settled, err := book.Settle(SettleInput{
-				Bar:           bar,
-				Decision:      decision,
-				ClosePrices:   closePrices,
-				OpenPrices:    openPrices,
-				AdjFactors:    adjFactors,
-				LimitPcts:     limitPcts,
-				Amounts:       amounts,
-				Funding:       funding,
-				SuspendedKeys: suspended,
-				Params:        req.Source.Applied(key),
-				IsLastBar:     start+idx == len(bars)-1,
-			})
-			if err != nil {
-				return exitWith(err)
+			var settled SettleResult
+			if denseRunner != nil && denseRunner.useDenseSettle && df != nil {
+				settled = denseRunner.settleDirect(bar, decision, req.Source.Applied(key))
+			} else {
+				tradable, suspended := dynamicMarketState(req.Markets, bar.BarEnd)
+				closePrices := filterValuesWithTradable(tradable, BarPrices(req.Markets, segments, key))
+				var openPrices, adjFactors, limitPcts, amounts map[string]float64
+				if opts.fillMode() == FillNextOpen {
+					openPrices = filterValuesWithTradable(tradable, BarColumn(req.Markets, segments, key, "open"))
+				}
+				if opts.HasAdjFactor {
+					adjFactors = filterValuesWithTradable(tradable, BarColumn(req.Markets, segments, key, "adj_factor"))
+				}
+				if opts.HasLimitPct {
+					limitPcts = filterValuesWithTradable(tradable, BarColumn(req.Markets, segments, key, "limit_pct"))
+				}
+				if opts.HasAmount {
+					amounts = filterValuesWithTradable(tradable, BarAmounts(req.Markets, segments, key))
+				}
+				funding := filterValuesWithTradable(tradable, BarFunding(req.Markets, segments, key, opts.FundingColumn))
+				settled, err = book.Settle(SettleInput{
+					Bar:           bar,
+					Decision:      decision,
+					ClosePrices:   closePrices,
+					OpenPrices:    openPrices,
+					AdjFactors:    adjFactors,
+					LimitPcts:     limitPcts,
+					Amounts:       amounts,
+					Funding:       funding,
+					SuspendedKeys: suspended,
+					Params:        req.Source.Applied(key),
+					IsLastBar:     start+idx == len(bars)-1,
+				})
+				if err != nil {
+					return exitWith(err)
+				}
 			}
 			if decision.Status == engine.StatusOK {
 				state = decision.State
@@ -244,6 +264,9 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 				addMetric(settled.Metric)
 				if opts.OnBar != nil {
 					if err := opts.OnBar(settled.Bar, settled.Metric); err != nil {
+						if session != nil {
+							session.MaterializeState(&state)
+						}
 						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, err
 					}
 				}
@@ -261,6 +284,9 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 					Bankrupt:    settled.Metric.Outcome.Bankrupt,
 				}
 				if opts.EarlyStop(info) {
+					if session != nil {
+						session.MaterializeState(&state)
+					}
 					return Result{
 						Metrics:      acc.Finish(),
 						Bars:         recorded,
@@ -272,8 +298,14 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			}
 		}
 		if err := flushSegment(ctx); err != nil {
+			if session != nil {
+				session.MaterializeState(&state)
+			}
 			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, err
 		}
+	}
+	if session != nil {
+		session.MaterializeState(&state)
 	}
 	return Result{
 		Metrics:     acc.Finish(),

@@ -103,6 +103,35 @@ func TestPresence3BarToleranceAndGap(t *testing.T) {
 	require.Equal(t, SkipHistoryInsufficient, skip.Reason)
 }
 
+func TestPresenceForkPreservesPassedAndGuardsReadOnly(t *testing.T) {
+	resolved := Resolved{Calendar: period.DefaultCalendar, Bar: "1h", MinAgeBars: 10}
+	parent := NewPresence(resolved, map[int]map[string]struct{}{10: {"SEED": {}}})
+	parent.AddIndex("A", 89)
+
+	forked := parent.Fork()
+	require.Contains(t, forked.Passed()[10], "SEED", "Fork 必须完整保留既有 passed 种子")
+
+	// 在副本上通过新标的，不得污染父对象的 passed
+	got, err := forked.Probe(10, period.PeriodBoundaries{BarIndex: 100})(context.Background(), []string{"SEED", "A"})
+	require.NoError(t, err)
+	require.Contains(t, got, "SEED")
+	require.Contains(t, got, "A")
+	require.NotContains(t, parent.Passed()[10], "A", "副本写入 passed 不得影响父对象")
+
+	// 只读副本共享页位图，禁止再调用 Add / AddIndex 修改页位图（防止破坏父对象）
+	barStart := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	require.Panics(t, func() {
+		forked.AddIndex("NEW", 100)
+	})
+	require.Panics(t, func() {
+		forked.Add(resolved, RangeRows{
+			Bars: map[int64]map[string]Row{
+				barStart.Unix(): {"NEW": {DataTime: barStart}},
+			},
+		})
+	})
+}
+
 func TestAssembleFrameAndMergeSourceRowsAndMarkSuspended(t *testing.T) {
 	strategy, err := dsl.Parse([]byte(`name: assemble_test
 bar: 1h
@@ -152,7 +181,7 @@ rules:
 	require.Equal(t, 10.0, f.Markets[dsl.MarketSwap].Rows["A"].Values["close"])
 	require.Equal(t, 2.5, f.Markets[dsl.MarketSwap].Rows["A"].Values["daily.sig"])
 
-	// 校验 AssembleDenseFrame + MergeDenseSource + EvaluateDense 与通用帧 + EvaluateLegacy 逐位一致，且跨 bar 复用 EvalSession 正确。
+	// 校验 AssembleDenseFrame + MergeDenseSource + EvaluateDense 与通用帧 + Evaluate 逐位一致，且跨 bar 复用 EvalSession 正确。
 	session := engine.NewEvalSession(program)
 	assembly := Assembly{
 		Program:  program,
@@ -168,12 +197,12 @@ rules:
 	MergeDenseSource(df, dsl.MarketSwap, "daily", map[string]Row{"A": srcRow})
 	den, err := engine.EvaluateDense(program, df, engine.State{}, engine.EvaluateOptions{Explain: true, Session: session})
 	require.NoError(t, err)
-	leg, err := engine.EvaluateLegacy(program, f, engine.State{})
+	ref, err := engine.Evaluate(program, f, engine.State{})
 	require.NoError(t, err)
-	require.Equal(t, leg.Targets, den.Targets)
-	require.Equal(t, leg.State, den.State)
-	require.Equal(t, leg.Summary, den.Summary)
-	require.Equal(t, leg.Items, den.Items)
+	require.Equal(t, ref.Targets, den.Targets)
+	require.Equal(t, ref.State, den.State)
+	require.Equal(t, ref.Summary, den.Summary)
+	require.Equal(t, ref.Items, den.Items)
 
 	// 第二根 bar 复用同一 EvalSession 并新增标的 C、更新来源列与行情，确认跨 bar 复用无残值泄漏。
 	barStart2 := barStart.Add(time.Hour)
@@ -208,12 +237,12 @@ rules:
 	MergeDenseSource(df2, dsl.MarketSwap, "daily", srcRows2)
 	den2, err := engine.EvaluateDense(program, df2, den.State, engine.EvaluateOptions{Explain: true, Session: session})
 	require.NoError(t, err)
-	leg2, err := engine.EvaluateLegacy(program, f2, leg.State)
+	ref2, err := engine.Evaluate(program, f2, ref.State)
 	require.NoError(t, err)
-	require.Equal(t, leg2.Targets, den2.Targets)
-	require.Equal(t, leg2.State, den2.State)
-	require.Equal(t, leg2.Summary, den2.Summary)
-	require.Equal(t, leg2.Items, den2.Items)
+	require.Equal(t, ref2.Targets, den2.Targets)
+	require.Equal(t, ref2.State, den2.State)
+	require.Equal(t, ref2.Summary, den2.Summary)
+	require.Equal(t, ref2.Items, den2.Items)
 }
 
 func TestSetsInstrumentsSortedWithUnsortedUniverse(t *testing.T) {

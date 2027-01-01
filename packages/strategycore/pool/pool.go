@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
@@ -425,8 +424,7 @@ func floatTargets(result MemberResult) map[string]float64 {
 		return targets
 	}
 	for _, target := range result.Decision.Targets {
-		weight, _ := strconv.ParseFloat(target.Weight.String(), 64)
-		targets[engine.TargetKey(target.InstrumentID, target.Market)] = weight
+		targets[engine.TargetKey(target.InstrumentID, target.Market)] = target.Weight.Float64()
 	}
 	return targets
 }

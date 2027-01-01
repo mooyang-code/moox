@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
@@ -20,6 +21,8 @@ type Presence struct {
 	passed map[int]map[string]struct{}
 	// resolved 只用来在报错里说明年龄判定来自哪个字段。
 	resolved Resolved
+	// readOnly 为 true 表示该实例由 Fork 产生并与父实例共享页位图，禁止再调用 Add / AddIndex 修改页位图。
+	readOnly bool
 }
 
 // NewPresence 构造 3-bar 容忍年龄探针。passed 非空时共用调用方持有的跨段已通过集合。
@@ -38,6 +41,35 @@ func NewPresence(resolved Resolved, passed map[int]map[string]struct{}) *Presenc
 
 // Passed 返回各年龄档位已通过判定的标的集合。
 func (p *Presence) Passed() map[int]map[string]struct{} { return p.passed }
+
+// Fork 返回共享只读页位图但拥有独立已通过集合（passed）的轻量副本，
+// 供并发或多轮独立仿真安全复用同一份只读历史年龄索引，不拷贝页位图，且完整保留既有 passed 种子。
+// 副本的页位图为只读视图，禁止对副本调用 Add / AddIndex。
+func (p *Presence) Fork() *Presence {
+	if p == nil {
+		return nil
+	}
+	passed := make(map[int]map[string]struct{}, len(p.passed))
+	for n, set := range p.passed {
+		if set == nil {
+			continue
+		}
+		cp := make(map[string]struct{}, len(set))
+		for id := range set {
+			cp[id] = struct{}{}
+		}
+		passed[n] = cp
+	}
+	return &Presence{
+		bySubject: p.bySubject,
+		subjects:  p.subjects,
+		pages:     p.pages,
+		anyPages:  p.anyPages,
+		resolved:  p.resolved,
+		passed:    passed,
+		readOnly:  true,
+	}
+}
 
 // PassedFor 返回已通过 n 根判定的标的集合（没有时建一个）。
 func (p *Presence) PassedFor(n int) map[string]struct{} {
@@ -77,6 +109,9 @@ func hasInWindow(pages map[int64]uint64, target int64) bool {
 
 // AddIndex 直接登记标的在指定日历序号有行（供离线快照与测试使用）。
 func (p *Presence) AddIndex(subjectID string, barIndex int64) {
+	if p.readOnly {
+		panic("frame.Presence: 只读 Fork 副本禁止调用 AddIndex")
+	}
 	if subjectID == "" {
 		return
 	}
@@ -88,6 +123,9 @@ func (p *Presence) AddIndex(subjectID string, barIndex int64) {
 
 // Add 登记一段读取到的行。不在日历上的行（例如 A 股节假日误写的一行）不能作为年龄依据，跳过而不是让整个回放失败。
 func (p *Presence) Add(resolved Resolved, rows RangeRows) {
+	if p.readOnly {
+		panic("frame.Presence: 只读 Fork 副本禁止调用 Add")
+	}
 	for unix, bySubject := range rows.Bars {
 		index, ok := p.cache[unix]
 		if !ok {
@@ -147,4 +185,67 @@ func (p *Presence) Probe(n int, bar period.PeriodBoundaries) AgeProbe {
 		}
 		return satisfied, nil
 	}
+}
+
+// SeedKnownPassed 将 p.passed[n] 中已在 syms 登记的标的同步写入调用方独享的 dst 位图（不清空未登记项，调用前由调用方按需清零）。
+func (p *Presence) SeedKnownPassed(n int, syms *engine.SymbolIndex, dst []uint64) {
+	if p == nil || len(p.passed) == 0 {
+		return
+	}
+	for id := range p.passed[n] {
+		if s, ok := syms.Lookup(id); ok {
+			dst[s>>6] |= uint64(1) << (s & 63)
+		}
+	}
+}
+
+// ProbeSyms 是 Probe 的稠密位图版本：直接按 SymbolIndex 下标判定 instruments 在 bar 时刻是否满足 n 根年龄要求，
+// 满足的标的置位进 dstBits 并保持 p.passed[n] 同步，语义与 Probe 逐位等价。
+// 调用方传入独享的 knownPassed 位图（长度须覆盖 syms）以走位图 O(1) 命中跳过字符串 map 查询，新通过的标的同步回写 knownPassed 与 p.passed[n]。
+func (p *Presence) ProbeSyms(n int, bar period.PeriodBoundaries, syms *engine.SymbolIndex, instruments []uint32, knownPassed []uint64, dstBits []uint64) error {
+	target := bar.BarIndex - int64(n-1)
+	anyRows := hasInWindow(p.anyPages, target)
+
+	satisfied := 0
+	var seedPassed map[string]struct{}
+	if len(p.passed) > 0 {
+		seedPassed = p.passed[n]
+	}
+	for _, s := range instruments {
+		w := s >> 6
+		bit := uint64(1) << (s & 63)
+		if knownPassed[w]&bit != 0 {
+			dstBits[w] |= bit
+			satisfied++
+			continue
+		}
+		id := syms.ID(s)
+		if len(seedPassed) > 0 {
+			if _, ok := seedPassed[id]; ok {
+				knownPassed[w] |= bit
+				dstBits[w] |= bit
+				satisfied++
+				continue
+			}
+		}
+		if !anyRows {
+			continue
+		}
+		if psym, ok := p.bySubject[id]; ok && hasInWindow(p.pages[psym], target) {
+			knownPassed[w] |= bit
+			dstBits[w] |= bit
+			if seedPassed == nil {
+				seedPassed = p.PassedFor(n)
+			}
+			seedPassed[id] = struct{}{}
+			satisfied++
+		}
+	}
+	if len(instruments) > 0 && satisfied == 0 && !anyRows {
+		return &SkipError{
+			Reason: SkipHistoryInsufficient,
+			Detail: fmt.Sprintf("%s 的探针窗口内整个数据集都没有数据（历史缺口），无法判断上市时间", p.resolved.AgeLabel(n)),
+		}
+	}
+	return nil
 }

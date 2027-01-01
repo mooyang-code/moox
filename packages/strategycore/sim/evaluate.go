@@ -118,7 +118,16 @@ func assembleFrameWithSources(assembly frame.Assembly, resolved frame.Resolved, 
 func prepareBarAssembly(ctx context.Context, program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, segments map[string]MarketSegment, bar period.PeriodBoundaries, state engine.State) (frame.Assembly, *engine.Decision, error) {
 	key := bar.StorageStart.Unix()
 	manyMarkets := len(markets) > 1
-	held := state.HeldMarkets()
+	var held map[string]map[string]struct{}
+	heldLoaded := false
+	isHeldIn := func(market, subjectID string) bool {
+		if !heldLoaded {
+			held = state.HeldMarkets()
+			heldLoaded = true
+		}
+		_, ok := held[market][subjectID]
+		return ok
+	}
 
 	listed := make(frame.AgeListed, len(markets))
 	activeByMarket := make(map[string]map[string]frame.Subject, len(markets))
@@ -137,7 +146,7 @@ func prepareBarAssembly(ctx context.Context, program *dsl.Program, resolved fram
 		hasSuspended := false
 		for _, subject := range rawSubjects {
 			if subject.Suspended {
-				if _, isHeld := held[m.Market][subject.SubjectID]; !isHeld {
+				if !isHeldIn(m.Market, subject.SubjectID) {
 					// 停牌且未持有的一律排除出候选与在架集合，不依赖调用方把 Active 置为 false。
 					continue
 				}

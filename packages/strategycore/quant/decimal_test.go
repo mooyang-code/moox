@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -372,6 +373,7 @@ func TestZeroAllocHotPath(t *testing.T) {
 	require.Zero(t, testing.AllocsPerRun(100, func() { _ = a.Div(b) }), "Div")
 	require.Zero(t, testing.AllocsPerRun(100, func() { _ = a.TruncateTo(4) }), "TruncateTo")
 	require.Zero(t, testing.AllocsPerRun(100, func() { _ = a.RoundTo(4) }), "RoundTo")
+	require.Zero(t, testing.AllocsPerRun(100, func() { _ = a.Float64() }), "Float64")
 	require.Zero(t, testing.AllocsPerRun(100, func() { _, _ = Parse("123.456789012345678901") }), "Parse")
 	require.Zero(t, testing.AllocsPerRun(100, func() { _, _ = ParseLiteral("1.25e-3") }), "ParseLiteral")
 	require.Zero(t, testing.AllocsPerRun(100, func() { _ = DivideStableSlice(total, 5, buf) }), "DivideStableSlice")
@@ -424,4 +426,114 @@ func TestDistributeFloat64WeightsParityWithBigRat(t *testing.T) {
 	maxPos := Decimal{hi: ^signBit, lo: ^uint64(0)}
 	gotMax := DivideStableSlice(maxPos, 1, nil)
 	require.Equal(t, []Decimal{maxPos}, gotMax)
+}
+
+func TestDecimalFloat64BitExactParityWithParseFloat(t *testing.T) {
+	samples := []Decimal{
+		Zero(),
+		One(),
+		One().Neg(),
+		Must("0.05"),
+		Must("0.1429"),
+		Must("-0.0125"),
+		Must("0.333333333333333333"),
+		Must("123456789.987654321012345678"),
+		Must("-0.000000000000000001"),
+	}
+	rng := rand.New(rand.NewSource(991122))
+	for i := 0; i < 5_000; i++ {
+		sign := ""
+		if rng.Intn(2) == 1 {
+			sign = "-"
+		}
+		raw := fmt.Sprintf("%s%d.%018d", sign, rng.Intn(10000), rng.Int63n(1_000_000_000_000_000_000))
+		samples = append(samples, Must(raw))
+	}
+	for _, d := range samples {
+		want, err := strconv.ParseFloat(d.String(), 64)
+		require.NoError(t, err)
+		got := d.Float64()
+		require.Equal(t, math.Float64bits(want), math.Float64bits(got), "decimal=%s", d.String())
+	}
+}
+
+func TestDistributeFloat64WeightsCappedParityWithBigRat(t *testing.T) {
+	refCapped := func(totalRat, capRat *big.Rat, vals []float64) []Decimal {
+		n := len(vals)
+		raw := make([]*big.Rat, n)
+		active := make([]int, n)
+		for i, v := range vals {
+			raw[i] = new(big.Rat).SetFloat64(v)
+			active[i] = i
+		}
+		final := make([]*big.Rat, n)
+		remBudget := new(big.Rat).Set(totalRat)
+		for len(active) > 0 && remBudget.Sign() > 0 {
+			remSum := new(big.Rat)
+			for _, i := range active {
+				remSum.Add(remSum, raw[i])
+			}
+			var next []int
+			capCount := int64(0)
+			for _, i := range active {
+				lhs := new(big.Rat).Mul(remBudget, raw[i])
+				rhs := new(big.Rat).Mul(capRat, remSum)
+				if lhs.Cmp(rhs) > 0 {
+					final[i] = new(big.Rat).Set(capRat)
+					capCount++
+				} else {
+					next = append(next, i)
+				}
+			}
+			if capCount == 0 {
+				for _, i := range active {
+					w := new(big.Rat).Mul(remBudget, raw[i])
+					w.Quo(w, remSum)
+					final[i] = w
+				}
+				break
+			}
+			remBudget.Sub(remBudget, new(big.Rat).Mul(capRat, new(big.Rat).SetInt64(capCount)))
+			active = next
+		}
+		out := make([]Decimal, n)
+		for i, w := range final {
+			if w != nil {
+				out[i] = FromRat(w)
+			}
+		}
+		return out
+	}
+
+	rng := rand.New(rand.NewSource(20260711))
+	buf := make([]Decimal, 64)
+	for iter := 0; iter < 3_000; iter++ {
+		n := 1 + rng.Intn(40)
+		vals := make([]float64, n)
+		for i := range vals {
+			vals[i] = 0.001 + rng.Float64()*20.0
+		}
+		total := Must(fmt.Sprintf("0.%04d", 500+rng.Intn(9500)))
+		capVal := Must(fmt.Sprintf("0.%04d", 50+rng.Intn(3000)))
+
+		got, ok := DistributeFloat64WeightsCapped(total, capVal, vals, buf)
+		if ok {
+			want := refCapped(total.Rat(), capVal.Rat(), vals)
+			require.Equal(t, want, got, "direct iter=%d", iter)
+		}
+
+		gotR, okR := DistributeFloat64WeightsRatioCapped(capVal, total, vals, buf)
+		if okR {
+			wantR := refCapped(big.NewRat(1, 1), new(big.Rat).Quo(capVal.Rat(), total.Rat()), vals)
+			require.Equal(t, wantR, gotR, "ratio iter=%d", iter)
+		}
+	}
+
+	fvals := []float64{1.25, 2.5, 0.75, 4.0, 3.125, 0.5, 1.8}
+	require.Zero(t, testing.AllocsPerRun(100, func() {
+		_, _ = DistributeFloat64WeightsCapped(Must("0.25"), Must("0.05"), fvals, buf)
+	}), "DistributeFloat64WeightsCapped")
+	require.Zero(t, testing.AllocsPerRun(100, func() {
+		_, _ = DistributeFloat64WeightsRatioCapped(Must("0.0107"), Must("0.1429"), fvals, buf)
+	}), "DistributeFloat64WeightsRatioCapped")
 }

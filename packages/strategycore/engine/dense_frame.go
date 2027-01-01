@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
 // 上游失败原因码（DenseMarketView.FailCode）。0 表示无上游失败，1~4 为内置原因码，>= 5 映射至 DenseFrame.customFails。
@@ -27,18 +28,47 @@ type EvaluateOptions struct {
 	Explain bool
 	// Session 非空时复用跨 bar 的符号索引、编译列计划、权重缓存与工作区切片。
 	Session *EvalSession
+	// FastState 为 true 时，会话在跨 bar 连续仿真期间就地复用 Decision.Targets 缓冲，跳过展示用 Decision.Summary
+	//（含 Gross/Net/Cash/Turnover、Rules 统计与 Notes）构造，并将 State.Targets、RuleState.Held 与批次止损峰值回写延迟至
+	// 仿真结束时调用 EvalSession.MaterializeState 一次性物化（仅限不保留中间 Decision 的纯离线回放）。
+	FastState bool
+}
+
+type denseSymWeight struct {
+	sym    uint32
+	weight quant.Decimal
+}
+
+// denseBatchItem 是纯值类型（零指针，Go 分配在 noscan span，不触发 GC 扫描）的稠密批次成员。
+type denseBatchItem struct {
+	weight   quant.Decimal
+	priceVal float64
+	peakVal  float64
+	entryBar int64
+	sym      uint32
+	hasEntry bool
+}
+
+type densePeakUndo struct {
+	items    []denseBatchItem
+	idx      int
+	priceVal float64
+	peakVal  float64
+	entryBar int64
+	hasEntry bool
 }
 
 // SymbolIndex 将标的 ID 映射为连续稠密下标 uint32（支持实盘 T=1 长运行动态追加新标的），
 // 并为每个（标的, 市场）分配确定目标槽位 TargetSlot。
 type SymbolIndex struct {
-	ids       []string
-	byID      map[string]uint32
-	alphaRank []uint32 // alphaRank[symIdx] 为按标的 ID 字典序的排名（0..Len-1），动态追加时惰性重算
-	maxID     string   // 当前已登记标的中的最大字典序 ID，用于 O(1) 判定新追加标的能否直接排末尾
-	alphaOK   bool
-	markets   []string // 按 marketRank 升序排列的市场名
-	mktByID   map[string]uint8
+	ids        []string
+	byID       map[string]uint32
+	alphaRank  []uint32 // alphaRank[symIdx] 为按标的 ID 字典序的排名（0..Len-1），动态追加时惰性重算
+	maxID      string   // 当前已登记标的中的最大字典序 ID，用于 O(1) 判定新追加标的能否直接排末尾
+	alphaOK    bool
+	markets    []string // 按 marketRank 升序排列的市场名
+	mktByID    map[string]uint8
+	targetKeys [][]string // targetKeys[mIdx][symIdx] 缓存 TargetKey(ids[symIdx], markets[mIdx])，消除每期字符串拼接分配
 }
 
 // NewSymbolIndex 构造稠密标的与市场索引。markets 按 marketRank 升序去重固定，initialIDs 可为空。
@@ -66,11 +96,12 @@ func NewSymbolIndex(markets []string, initialIDs []string) *SymbolIndex {
 		mktByID[m] = uint8(i)
 	}
 	s := &SymbolIndex{
-		ids:     make([]string, 0, len(initialIDs)),
-		byID:    make(map[string]uint32, len(initialIDs)),
-		markets: uniqMkts,
-		mktByID: mktByID,
-		alphaOK: true,
+		ids:        make([]string, 0, len(initialIDs)),
+		byID:       make(map[string]uint32, len(initialIDs)),
+		markets:    uniqMkts,
+		mktByID:    mktByID,
+		targetKeys: make([][]string, len(uniqMkts)),
+		alphaOK:    true,
 	}
 	for _, id := range initialIDs {
 		s.Intern(id)
@@ -96,6 +127,36 @@ func (s *SymbolIndex) Intern(id string) uint32 {
 		s.alphaRank = append(s.alphaRank, idx)
 	}
 	return idx
+}
+
+// TargetKey 返回缓存的 TargetKey(ids[symIdx], markets[mIdx])，首次访问时按需填充，热路径零堆分配。
+func (s *SymbolIndex) TargetKey(symIdx uint32, mIdx uint8) string {
+	keys := s.targetKeys[mIdx]
+	if int(symIdx) >= len(keys) {
+		n := len(s.ids)
+		if cap(keys) < n {
+			next := make([]string, n, max(n, cap(keys)*2))
+			copy(next, keys)
+			keys = next
+		} else {
+			keys = keys[:n]
+		}
+		s.targetKeys[mIdx] = keys
+	}
+	if k := keys[symIdx]; k != "" {
+		return k
+	}
+	k := TargetKey(s.ids[symIdx], s.markets[mIdx])
+	keys[symIdx] = k
+	return k
+}
+
+// TargetKeyOf 按市场名返回缓存的 TargetKey；未登记市场名时退回实时拼接。
+func (s *SymbolIndex) TargetKeyOf(symIdx uint32, market string) string {
+	if mIdx, ok := s.mktByID[market]; ok {
+		return s.TargetKey(symIdx, mIdx)
+	}
+	return TargetKey(s.ids[symIdx], market)
 }
 
 // Lookup 查询标的的稠密下标。
@@ -253,6 +314,18 @@ func hasBit(bits []uint64, idx uint32) bool {
 	return w < len(bits) && (bits[w]&(1<<(idx&63))) != 0
 }
 
+func appendBitsToSlice(dst []uint32, bs []uint64) []uint32 {
+	dst = dst[:0]
+	for w, mask := range bs {
+		for mask != 0 {
+			bit := bits.TrailingZeros64(mask)
+			dst = append(dst, uint32((w<<6)+bit))
+			mask &= mask - 1
+		}
+	}
+	return dst
+}
+
 func popCountBits(bs []uint64) int {
 	total := 0
 	for _, w := range bs {
@@ -275,12 +348,15 @@ type ruleDensePlan struct {
 	ruleIdx          int
 	rule             *dsl.CompiledRule
 	ruleMarket       string
-	cols             []int32 // rule.Columns() -> AllCols
-	prevCols         []int32 // rule.PreviousColumns() -> PrevCols
-	prevFailCols     []int32 // rule.PreviousColumns() -> AllCols（用于查 FailCode）
-	heldCols         []int32 // heldColumns(rule) 当期列 -> AllCols
-	heldPrevCols     []int32 // heldColumns(rule) 上一根列 -> PrevCols
-	heldPrevFailCols []int32 // heldColumns(rule) 上一根列 -> AllCols
+	budgetStr        string          // 预格式化的 Weight.Total.String()，避免每期重复格式化
+	holdingOffsets   []int           // 预排序的 holding.BatchKeys()
+	holdingBudgets   []quant.Decimal // 预计算的单批预算分配（与 holdingOffsets 对齐）
+	cols             []int32         // rule.Columns() -> AllCols
+	prevCols         []int32         // rule.PreviousColumns() -> PrevCols
+	prevFailCols     []int32         // rule.PreviousColumns() -> AllCols（用于查 FailCode）
+	heldCols         []int32         // heldColumns(rule) 当期列 -> AllCols
+	heldPrevCols     []int32         // heldColumns(rule) 上一根列 -> PrevCols
+	heldPrevFailCols []int32         // heldColumns(rule) 上一根列 -> AllCols
 	groupCol         int32
 	weightCol        int32
 	stopCloseCol     int32
@@ -375,6 +451,7 @@ func NewDenseSchema(program *dsl.Program) *DenseSchema {
 			ruleIdx:          i,
 			rule:             r,
 			ruleMarket:       dsl.RuleMarket(mode, r.Rule),
+			budgetStr:        r.Rule.Weight.Total.String(),
 			cols:             s.resolveCols(cols),
 			prevCols:         s.resolvePrevCols(pCols),
 			prevFailCols:     s.resolveCols(pCols),
@@ -404,6 +481,14 @@ func NewDenseSchema(program *dsl.Program) *DenseSchema {
 			if idx, ok := colByName[r.Rule.Weight.Column]; ok {
 				rp.weightCol = idx
 			}
+		}
+		if r.Rule.Holding != nil {
+			batchKeys := r.Rule.Holding.BatchKeys()
+			sortedOffsets := make([]int, len(batchKeys))
+			copy(sortedOffsets, batchKeys)
+			sort.Ints(sortedOffsets)
+			rp.holdingOffsets = sortedOffsets
+			rp.holdingBudgets = quant.DivideStableSlice(r.Rule.Weight.Total, len(sortedOffsets), nil)
 		}
 		if r.Rule.Stop != nil {
 			if idx, ok := colByName["close"]; ok {
@@ -719,10 +804,12 @@ type EvalSession struct {
 	holdHeldBits   []uint64
 	holdExitedBits []uint64
 
-	normPool [][]float64
-	normUsed int
-	bitPool  [][]uint64
-	bitUsed  int
+	normPool     [][]float64
+	normUsed     int
+	normColsPool [][][]float64
+	normColsUsed int
+	bitPool      [][]uint64
+	bitUsed      int
 
 	// 复用表达式绑定切片（零每期 DenseBindings 切片分配）
 	evalBind   dsl.DenseBindings
@@ -736,6 +823,50 @@ type EvalSession struct {
 	// 配对策略复用的合成单市场子会话与程序副本（避免每根重建 DenseSchema 与 SymbolIndex）
 	pairProgram *dsl.Program
 	pairSession *EvalSession
+
+	// 零 map 分配的持仓/批次累加/单市场组合合成与列配权工作区
+	heldSyms          []uint32
+	batchWeights      []quant.Decimal
+	batchEpoch        []uint32
+	batchBits         []uint64
+	batchSyms         []uint32
+	batchCurEpoch     uint32
+	holdingWeightsBuf []denseSymWeight
+	ruleWeightsBuf    []denseSymWeight
+	rebuildBuf        []int
+	contribVals       []quant.Decimal
+	contribEpoch      []uint32
+	contribBits       []uint64
+	contribSyms       []uint32
+	contribCurEpoch   uint32
+	colPosSyms        []uint32
+	colPosVals        []float64
+	colShares         []quant.Decimal
+	capSliceBuf       []quant.Decimal
+
+	// FastState 模式跨 bar 复用的目标与双缓冲 prevTargets（退出前由 MaterializeState 一次性物化为 State.Targets）
+	targetsBuf         []Target
+	targetSymsBuf      []uint32
+	prevTargetVals     []quant.Decimal
+	prevTargetEpoch    []uint32
+	prevTargetSyms     []uint32
+	prevTargetCurEpoch uint32
+	nextTargetVals     []quant.Decimal
+	nextTargetEpoch    []uint32
+	nextTargetSyms     []uint32
+	nextTargetCurEpoch uint32
+	prevTargetsMkt     string
+	prevTargetsValid   bool
+	peakUndo           []densePeakUndo
+
+	// FastState 模式双缓冲（消除每根 batches/held/stateRules/summaryRules/batchItems 堆分配）
+	fastParity      int
+	batchSliceBuf   [2][][]HoldingBatch
+	batchItemsPool  [][][2][]denseBatchItem // [ruleIdx][offsetIdx][bank]
+	rawItemsScratch []denseBatchItem
+	heldSymsBuf     [2][][]uint32
+	stateRulesBuf   [2]map[string]RuleState
+	summaryRulesBuf map[string]RuleSummary
 }
 
 // NewEvalSession 为指定已编译策略创建跨 bar 复用的稠密求值会话。
@@ -756,13 +887,221 @@ func NewEvalSession(program *dsl.Program) *EvalSession {
 func (s *EvalSession) resetBarScratch(numSyms int) {
 	s.normCache.reset()
 	s.normUsed = 0
+	s.normColsUsed = 0
 	s.bitUsed = 0
+	s.peakUndo = s.peakUndo[:0]
 	if cap(s.rankBuf) < numSyms {
 		s.rankBuf = make([]int32, numSyms)
 	} else {
 		s.rankBuf = s.rankBuf[:numSyms]
 		clear(s.rankBuf)
 	}
+}
+
+func (s *EvalSession) getBatchItemsBuf(ruleIdx, offsetIdx int, bank uint8, needCap int) []denseBatchItem {
+	numRules := len(s.Schema.RulePlans)
+	if len(s.batchItemsPool) < numRules {
+		next := make([][][2][]denseBatchItem, numRules)
+		copy(next, s.batchItemsPool)
+		s.batchItemsPool = next
+	}
+	numOffsets := len(s.Schema.RulePlans[ruleIdx].holdingOffsets)
+	if offsetIdx < 0 || offsetIdx >= numOffsets {
+		return make([]denseBatchItem, 0, needCap)
+	}
+	if len(s.batchItemsPool[ruleIdx]) < numOffsets {
+		next := make([][2][]denseBatchItem, numOffsets)
+		copy(next, s.batchItemsPool[ruleIdx])
+		s.batchItemsPool[ruleIdx] = next
+	}
+	buf := s.batchItemsPool[ruleIdx][offsetIdx][bank&1]
+	if cap(buf) < needCap {
+		buf = make([]denseBatchItem, 0, max(needCap, cap(buf)*2))
+	} else {
+		buf = buf[:0]
+	}
+	return buf
+}
+
+func (s *EvalSession) putBatchItemsBuf(ruleIdx, offsetIdx int, bank uint8, buf []denseBatchItem) {
+	if ruleIdx >= 0 && ruleIdx < len(s.batchItemsPool) && offsetIdx >= 0 && offsetIdx < len(s.batchItemsPool[ruleIdx]) {
+		s.batchItemsPool[ruleIdx][offsetIdx][bank&1] = buf
+	}
+}
+
+func (s *EvalSession) rollbackPeakUndo() {
+	for i := len(s.peakUndo) - 1; i >= 0; i-- {
+		u := s.peakUndo[i]
+		u.items[u.idx].hasEntry = u.hasEntry
+		u.items[u.idx].priceVal = u.priceVal
+		u.items[u.idx].peakVal = u.peakVal
+		u.items[u.idx].entryBar = u.entryBar
+	}
+	s.peakUndo = s.peakUndo[:0]
+}
+
+func (s *EvalSession) allocNormCols(n int) [][]float64 {
+	if s.normColsUsed >= len(s.normColsPool) {
+		s.normColsPool = append(s.normColsPool, make([][]float64, n))
+	}
+	cols := s.normColsPool[s.normColsUsed]
+	if cap(cols) < n {
+		cols = make([][]float64, n)
+	} else {
+		cols = cols[:n]
+	}
+	s.normColsPool[s.normColsUsed] = cols
+	s.normColsUsed++
+	return cols
+}
+
+func (s *EvalSession) ensureTargetBuffers(numSyms int) {
+	growDec := func(buf []quant.Decimal) []quant.Decimal {
+		if len(buf) >= numSyms {
+			return buf
+		}
+		if cap(buf) >= numSyms {
+			return buf[:numSyms]
+		}
+		next := make([]quant.Decimal, numSyms, max(numSyms, cap(buf)*2))
+		copy(next, buf)
+		return next
+	}
+	growU32 := func(buf []uint32) []uint32 {
+		if len(buf) >= numSyms {
+			return buf
+		}
+		if cap(buf) >= numSyms {
+			return buf[:numSyms]
+		}
+		next := make([]uint32, numSyms, max(numSyms, cap(buf)*2))
+		copy(next, buf)
+		return next
+	}
+	s.prevTargetVals = growDec(s.prevTargetVals)
+	s.prevTargetEpoch = growU32(s.prevTargetEpoch)
+	s.nextTargetVals = growDec(s.nextTargetVals)
+	s.nextTargetEpoch = growU32(s.nextTargetEpoch)
+}
+
+func (s *EvalSession) materializeTargetsMap() map[string]quant.Decimal {
+	if s == nil || !s.prevTargetsValid {
+		return nil
+	}
+	mIdx, hasMktIdx := s.Symbols.MarketIndex(s.prevTargetsMkt)
+	out := make(map[string]quant.Decimal, len(s.prevTargetSyms))
+	ep := s.prevTargetCurEpoch
+	for _, sym := range s.prevTargetSyms {
+		if int(sym) >= len(s.prevTargetEpoch) || s.prevTargetEpoch[sym] != ep {
+			continue
+		}
+		var key string
+		if hasMktIdx {
+			key = s.Symbols.TargetKey(sym, mIdx)
+		} else {
+			key = TargetKey(s.Symbols.ID(sym), s.prevTargetsMkt)
+		}
+		out[key] = s.prevTargetVals[sym]
+	}
+	return out
+}
+
+// IsTargetHeld 报告指定市场与标的下标在上一期（含 FastState 未物化态）是否持有非零目标（零分配、只读无副作用）。
+func (s *EvalSession) IsTargetHeld(state State, market string, sym uint32) bool {
+	if s != nil && s.prevTargetsValid {
+		if s.prevTargetsMkt != market {
+			return false
+		}
+		return int(sym) < len(s.prevTargetEpoch) && s.prevTargetEpoch[sym] == s.prevTargetCurEpoch && !s.prevTargetVals[sym].IsZero()
+	}
+	if len(state.Targets) == 0 {
+		return false
+	}
+	id := s.Symbols.ID(sym)
+	var key string
+	if mIdx, ok := s.Symbols.MarketIndex(market); ok {
+		key = s.Symbols.TargetKey(sym, mIdx)
+	} else {
+		key = TargetKey(id, market)
+	}
+	w, ok := state.Targets[key]
+	return ok && !w.IsZero()
+}
+
+func (s *EvalSession) materializeTargetsInto(state *State) {
+	if s == nil || !s.prevTargetsValid {
+		return
+	}
+	state.Targets = s.materializeTargetsMap()
+	s.prevTargetsValid = false
+}
+
+// MaterializeState 将 FastState 模式延迟物化的 State.Targets、RuleState.Held 与 HoldingBatch 映射一次性回写到 state，
+// 使终态与普通模式逐位一致。未启用 FastState 或已物化时为零开销空操作。
+func (s *EvalSession) MaterializeState(state *State) {
+	if s == nil || state == nil {
+		return
+	}
+	s.materializeTargetsInto(state)
+	if len(state.Rules) == 0 {
+		return
+	}
+	// 脱离 session 复用缓冲，避免后续复用会话时覆盖调用方持有的终态。
+	freshRules := make(map[string]RuleState, len(state.Rules))
+	for ruleID, rs := range state.Rules {
+		if rs.heldDirty {
+			syms := rs.heldSymsIdx
+			if syms == nil {
+				syms = s.Symbols
+			}
+			held := make([]string, len(rs.heldSyms))
+			for i, sym := range rs.heldSyms {
+				held[i] = syms.ID(sym)
+			}
+			sort.Strings(held)
+			rs.Held = held
+			rs.heldSyms = nil
+			rs.heldDirty = false
+		}
+		if len(rs.Batches) > 0 {
+			batches := make([]HoldingBatch, len(rs.Batches))
+			copy(batches, rs.Batches)
+			for i := range batches {
+				b := &batches[i]
+				if !b.denseDirty {
+					continue
+				}
+				syms := b.denseSyms
+				if syms == nil {
+					syms = s.Symbols
+				}
+				bw := make(map[string]quant.Decimal, len(b.dense))
+				var entries map[string]StopEntry
+				for _, item := range b.dense {
+					id := syms.ID(item.sym)
+					bw[id] = item.weight
+					if item.hasEntry {
+						if entries == nil {
+							entries = make(map[string]StopEntry, len(b.dense))
+						}
+						entries[id] = StopEntry{
+							Price: formatPrice(item.priceVal),
+							Bar:   item.entryBar,
+							Peak:  formatPrice(item.peakVal),
+						}
+					}
+				}
+				b.BaseWeights = bw
+				b.Entries = entries
+				b.dense = nil
+				b.denseSyms = nil
+				b.denseDirty = false
+			}
+			rs.Batches = batches
+		}
+		freshRules[ruleID] = rs
+	}
+	state.Rules = freshRules
 }
 
 func (s *EvalSession) allocNormCol(numSyms int) []float64 {

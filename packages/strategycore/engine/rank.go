@@ -9,12 +9,14 @@ import (
 
 // ruleResult 是一条规则的求值结果。
 type ruleResult struct {
-	weights  map[string]quant.Decimal
-	state    RuleState
-	items    []Item
-	filtered int
-	scored   int
-	selected int
+	weights         map[string]quant.Decimal
+	denseWeights    []denseSymWeight
+	useDenseWeights bool
+	state           RuleState
+	items           []Item
+	filtered        int
+	scored          int
+	selected        int
 	// notes 是写进本期摘要的说明。
 	notes []string
 	// stops 是本期止损止盈触发的持仓单位数，按原因计。
@@ -83,58 +85,6 @@ func (e *explanation) list() []Item {
 	return items
 }
 
-// sortedDecimalKeys 返回 map 的键（排序），让止损计数与冷却的处理顺序确定。
-func sortedDecimalKeys(values map[string]quant.Decimal) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-// withoutExcluded 去掉本期止损与冷却中的标的，保持原有顺序。
-func withoutExcluded(ids []string, stops *stopTracker) []string {
-	kept := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if !stops.excluded(id) {
-			kept = append(kept, id)
-		}
-	}
-	return kept
-}
-
-// holdingRebuilds 按配置顺序返回本期要建立或重建的批次：
-//   - bars/offsets 写法：(bar 序号 − 锚点序号) 对 bars 取模落在 offset 上的批次；还没有建立的批次（启用后的第一根 ok bar）；
-//     已满 bars 根却没能按时重建的批次（建仓 bar 没有产生 ok 决策）。锚点只决定相位，没写时为 0，与按 bar 序号取模相同。
-//   - 日历写法：还没有建立的批次；建仓序号早于输入层给出的“最近一个应建仓的序号”的批次（本根就是建仓 bar，或之前的建仓 bar
-//     没有产生 ok 决策，在之后第一根 ok bar 上补建；到下一个建仓 bar 仍没补上，就按下一个建仓 bar 正常重建）。
-func holdingRebuilds(holding *dsl.Holding, barIndex int64, clock HoldingClock, previous RuleState) []int {
-	established := make(map[int]int64, len(previous.Batches))
-	for _, batch := range previous.Batches {
-		established[batch.Offset] = batch.EstablishedBar
-	}
-	rebuild := make([]int, 0, len(holding.BatchKeys()))
-	if holding.IsCalendar() {
-		for _, day := range holding.Days {
-			at, built := established[day]
-			last, scheduled := clock.Scheduled[day]
-			if !built || (scheduled && at < last) {
-				rebuild = append(rebuild, day)
-			}
-		}
-		return rebuild
-	}
-	current := int(floorMod(barIndex-clock.Anchor, int64(holding.Bars)))
-	for _, offset := range holding.Offsets {
-		at, built := established[offset]
-		if offset == current || !built || barIndex-at >= int64(holding.Bars) {
-			rebuild = append(rebuild, offset)
-		}
-	}
-	return rebuild
-}
-
 // establishedBar 返回本期重建的批次记下的建仓序号：最近一个应建仓的 bar，而不是本期，节奏不随补建漂移。
 // 日历写法取输入层给出的序号（还没有过应建仓 bar 时取本期）；bars/offsets 写法按锚点与 offset 对齐。
 func establishedBar(holding *dsl.Holding, barIndex int64, clock HoldingClock, key int) int64 {
@@ -152,16 +102,6 @@ func floorMod(value, m int64) int64 {
 	return (value%m + m) % m
 }
 
-// holdingOutcome 是分批换仓一期的结果。
-type holdingOutcome struct {
-	rebuilt bool
-	chosen  []string
-	fresh   map[string]struct{}
-	weights map[string]quant.Decimal
-	batches []HoldingBatch
-	notes   []string
-}
-
 func containsInt(values []int, target int) bool {
 	for _, value := range values {
 		if value == target {
@@ -169,27 +109,4 @@ func containsInt(values []int, target int) bool {
 		}
 	}
 	return false
-}
-
-// withoutFrozenBatches 从待重建的 offset 里去掉旧批次含冻结成员的批次：它们延后到保持解除后再重建。
-func withoutFrozenBatches(rebuild []int, previous RuleState, frozen map[string]struct{}) []int {
-	if len(frozen) == 0 || len(rebuild) == 0 {
-		return rebuild
-	}
-	delayed := make(map[int]bool, len(previous.Batches))
-	for _, batch := range previous.Batches {
-		for id := range batch.BaseWeights {
-			if _, isFrozen := frozen[id]; isFrozen {
-				delayed[batch.Offset] = true
-				break
-			}
-		}
-	}
-	kept := make([]int, 0, len(rebuild))
-	for _, offset := range rebuild {
-		if !delayed[offset] {
-			kept = append(kept, offset)
-		}
-	}
-	return kept
 }

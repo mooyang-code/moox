@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
@@ -50,11 +49,23 @@ type Book struct {
 	hasAdjFactor    bool
 	recordEvents    bool
 	recordPositions bool
+	trackCapacity   bool
 	limits          *PriceLimitTracker
 	hasPending      bool
 	pendingDec      engine.Decision
+	pendingTargets  []engine.Target
 	pairs           map[string][]string
 	previousEquity  float64
+
+	// 槽位级账本步进复用缓冲（避免每根构造 DecisionTargets / HeldKeys 等中间映射与切片）。
+	densePrices    []ledger.DenseEntry
+	denseClose     []ledger.DenseEntry
+	denseAdj       []ledger.DenseEntry
+	denseFunding   []ledger.DenseEntry
+	denseTargets   []ledger.DenseTarget
+	denseNoBuy     []uint32
+	denseNoSell    []uint32
+	denseSuspended []uint32
 }
 
 // NewBook 构造纯内存仿真账本封装。
@@ -63,6 +74,11 @@ func NewBook(resolved frame.Resolved, duration time.Duration, opts Options) *Boo
 	book := ledger.NewLedger(initialEquity, opts.SpotFeeBps, opts.SwapFeeBps, opts.liquidateAfter())
 	book.SlippageRate = opts.SlippageBps / 10000
 	book.RebalanceThreshold = opts.RebalanceThreshold
+	recordEvents := opts.RecordBars || opts.RecordEvents || opts.OnBar != nil
+	recordPositions := (opts.RecordBars || opts.OnBar != nil) && !opts.CompactBars
+	if !recordEvents && !recordPositions {
+		book.SetDenseMode(true)
+	}
 	var limits *PriceLimitTracker
 	if opts.HasLimitPct {
 		limits = NewPriceLimitTracker(resolved.Calendar, resolved.Bar, duration)
@@ -72,16 +88,20 @@ func NewBook(resolved frame.Resolved, duration time.Duration, opts Options) *Boo
 		ledger:          book,
 		fillMode:        opts.fillMode(),
 		hasAdjFactor:    opts.HasAdjFactor,
-		recordEvents:    opts.RecordBars || opts.RecordEvents || opts.OnBar != nil,
-		recordPositions: (opts.RecordBars || opts.OnBar != nil) && !opts.CompactBars,
+		recordEvents:    recordEvents,
+		recordPositions: recordPositions,
+		trackCapacity:   opts.HasAmount || recordEvents || recordPositions,
 		limits:          limits,
 		pairs:           map[string][]string{},
 		previousEquity:  initialEquity,
 	}
 }
 
-// Ledger 返回底层模拟账本（供只读检查或序列化快照）。
-func (b *Book) Ledger() *ledger.Ledger { return b.ledger }
+// Ledger 返回底层模拟账本（供只读检查或序列化快照；若处于稠密跳过 map 同步模式则先物化 Positions 与 FundingBasis）。
+func (b *Book) Ledger() *ledger.Ledger {
+	b.ledger.SyncPositions()
+	return b.ledger
+}
 
 // SeedPreviousDay 用首根 bar 的前一根预热涨跌停前收与复权因子（动态标的状态模式下过滤非可交易脏行）。
 func (b *Book) SeedPreviousDay(firstBar period.PeriodBoundaries, markets []Market, segments map[string]MarketSegment) {
@@ -105,14 +125,86 @@ func (b *Book) SeedPreviousDay(firstBar period.PeriodBoundaries, markets []Marke
 	b.limits.Seed(prevBar.BarEnd, firstBar.BarEnd, closes, adjs)
 }
 
-// DecisionTargets 将决策目标权重转为账本使用的 float64 映射。
-func DecisionTargets(decision engine.Decision) map[string]float64 {
-	targets := make(map[string]float64, len(decision.Targets))
-	for _, target := range decision.Targets {
-		weight, _ := strconv.ParseFloat(target.Weight.String(), 64)
-		targets[engine.TargetKey(target.InstrumentID, target.Market)] = weight
+// stepLedgerMaps 将当期已过滤的 map 行情与目标装载到 Book 复用的槽位缓冲并执行 Ledger.StepDense。
+func (b *Book) stepLedgerMaps(prices, closePrices, adjFactors, funding map[string]float64, noBuy, noSell, suspended map[string]bool, decision engine.Decision, okBar bool) ledger.Outcome {
+	tbl := b.ledger.SlotTable()
+	b.densePrices = b.densePrices[:0]
+	for k, p := range prices {
+		if p > 0 {
+			b.densePrices = append(b.densePrices, ledger.DenseEntry{Slot: tbl.Intern(k), Value: p})
+		}
 	}
-	return targets
+	hasClose := closePrices != nil
+	b.denseClose = b.denseClose[:0]
+	if hasClose {
+		for k, p := range closePrices {
+			if p > 0 {
+				b.denseClose = append(b.denseClose, ledger.DenseEntry{Slot: tbl.Intern(k), Value: p})
+			}
+		}
+	}
+	b.denseAdj = b.denseAdj[:0]
+	for k, a := range adjFactors {
+		if a > 0 {
+			b.denseAdj = append(b.denseAdj, ledger.DenseEntry{Slot: tbl.Intern(k), Value: a})
+		}
+	}
+	hasFunding := funding != nil
+	b.denseFunding = b.denseFunding[:0]
+	if hasFunding {
+		for k, r := range funding {
+			if s, ok := tbl.Lookup(k); ok {
+				b.denseFunding = append(b.denseFunding, ledger.DenseEntry{Slot: s, Value: r})
+			}
+		}
+	}
+	b.denseNoBuy = b.denseNoBuy[:0]
+	for k, v := range noBuy {
+		if v {
+			if s, ok := tbl.Lookup(k); ok {
+				b.denseNoBuy = append(b.denseNoBuy, s)
+			}
+		}
+	}
+	b.denseNoSell = b.denseNoSell[:0]
+	for k, v := range noSell {
+		if v {
+			if s, ok := tbl.Lookup(k); ok {
+				b.denseNoSell = append(b.denseNoSell, s)
+			}
+		}
+	}
+	b.denseSuspended = b.denseSuspended[:0]
+	for k, v := range suspended {
+		if v {
+			if s, ok := tbl.Lookup(k); ok {
+				b.denseSuspended = append(b.denseSuspended, s)
+			}
+		}
+	}
+	b.denseTargets = b.denseTargets[:0]
+	for _, target := range decision.Targets {
+		s := tbl.Intern(engine.TargetKey(target.InstrumentID, target.Market))
+		b.denseTargets = append(b.denseTargets, ledger.DenseTarget{
+			Slot:   s,
+			Weight: target.Weight.Float64(),
+			Hold:   target.Hold,
+		})
+	}
+	return b.ledger.StepDense(ledger.DenseStep{
+		Prices:        b.densePrices,
+		ClosePrices:   b.denseClose,
+		HasClose:      hasClose,
+		AdjFactors:    b.denseAdj,
+		NoBuySlots:    b.denseNoBuy,
+		NoSellSlots:   b.denseNoSell,
+		Targets:       b.denseTargets,
+		Suspended:     b.denseSuspended,
+		Funding:       b.denseFunding,
+		HasFunding:    hasFunding,
+		OK:            okBar,
+		TrackCapacity: b.trackCapacity,
+	})
 }
 
 // stripSuspended 返回去掉停牌标的键的价格映射；没有需要删除的键时直接原样返回（零分配）。
@@ -173,22 +265,17 @@ func (b *Book) Settle(in SettleInput) (SettleResult, error) {
 		closeForLedger := b.FreezeHalfPricedPairs(execDec, closeNoSusp)
 		stepSuspended := pairSuspendedKeys(b.pairs, closeNoSusp, in.SuspendedKeys)
 		noBuy, noSell := b.limits.LimitsFor(in.Bar.BarEnd, openForLedger, in.AdjFactors, in.LimitPcts)
-		outcome = b.ledger.Step(ledger.Step{
-			Prices:      openForLedger,
-			ClosePrices: closeForLedger,
-			AdjFactors:  in.AdjFactors,
-			NoBuy:       noBuy,
-			NoSell:      noSell,
-			Targets:     DecisionTargets(execDec),
-			Hold:        engine.HeldKeys(execDec.Targets),
-			Suspended:   stepSuspended,
-			OK:          execOK,
-			Funding:     in.Funding,
-		})
+		outcome = b.stepLedgerMaps(openForLedger, closeForLedger, in.AdjFactors, in.Funding, noBuy, noSell, stepSuspended, execDec, execOK)
 		executed = execOK || (outcome.Bankrupt && outcome.Turnover > 0)
 		// RecordClose 使用未受配对冻结删键影响的收盘价，确保配对存活腿的前收仍准确更新。
 		b.limits.RecordClose(rawCloseForLimits, in.AdjFactors)
-		b.pendingDec, b.hasPending = in.Decision, true
+		b.pendingTargets = append(b.pendingTargets[:0], in.Decision.Targets...)
+		b.pendingDec = engine.Decision{
+			Status:     in.Decision.Status,
+			SkipReason: in.Decision.SkipReason,
+			Targets:    b.pendingTargets,
+		}
+		b.hasPending = true
 		if in.IsLastBar && ok {
 			in.Decision.Summary.Notes = append(slices.Clone(in.Decision.Summary.Notes), "次根开盘成交（next_open）：本根为回放区间最后一根，目标权重因无次根开盘价未执行")
 		}
@@ -208,17 +295,7 @@ func (b *Book) Settle(in SettleInput) (SettleResult, error) {
 		closeForLedger := b.FreezeHalfPricedPairs(in.Decision, closeNoSusp)
 		stepSuspended := pairSuspendedKeys(b.pairs, closeNoSusp, in.SuspendedKeys)
 		noBuy, noSell := b.limits.LimitsFor(in.Bar.BarEnd, closeForLedger, in.AdjFactors, in.LimitPcts)
-		outcome = b.ledger.Step(ledger.Step{
-			Prices:     closeForLedger,
-			AdjFactors: in.AdjFactors,
-			NoBuy:      noBuy,
-			NoSell:     noSell,
-			Targets:    DecisionTargets(in.Decision),
-			Hold:       engine.HeldKeys(in.Decision.Targets),
-			Suspended:  stepSuspended,
-			OK:         ok,
-			Funding:    in.Funding,
-		})
+		outcome = b.stepLedgerMaps(closeForLedger, nil, in.AdjFactors, in.Funding, noBuy, noSell, stepSuspended, in.Decision, ok)
 		executed = ok
 		b.limits.RecordClose(rawCloseForLimits, in.AdjFactors)
 		eventFillPrices = closeForLedger
@@ -245,12 +322,7 @@ func (b *Book) Settle(in SettleInput) (SettleResult, error) {
 			positions[key] = *pos
 		}
 	}
-	frozen := 0
-	for _, position := range b.ledger.Positions {
-		if position.Frozen {
-			frozen++
-		}
-	}
+	frozen := b.ledger.FrozenCount()
 	holdings := b.ledger.Holdings()
 	return SettleResult{
 		Bar: BarRecord{
@@ -277,6 +349,62 @@ func (b *Book) Settle(in SettleInput) (SettleResult, error) {
 			Amounts:     in.Amounts,
 		},
 	}, nil
+}
+
+// settleDenseClose 是单段收盘成交且无需事件/快照/涨跌停/成交额/配对时的零 map 分配结算快路径。
+func (b *Book) settleDenseClose(
+	bar period.PeriodBoundaries,
+	decision engine.Decision,
+	prices []ledger.DenseEntry,
+	adjFactors []ledger.DenseEntry,
+	funding []ledger.DenseEntry,
+	hasFunding bool,
+	suspended []uint32,
+	targets []ledger.DenseTarget,
+	btcSpotPrice float64,
+	btcSwapPrice float64,
+	params engine.ParamSet,
+) SettleResult {
+	ok := decision.Status == engine.StatusOK
+	outcome := b.ledger.StepDense(ledger.DenseStep{
+		Prices:        prices,
+		AdjFactors:    adjFactors,
+		Targets:       targets,
+		Suspended:     suspended,
+		Funding:       funding,
+		HasFunding:    hasFunding,
+		OK:            ok,
+		TrackCapacity: b.trackCapacity,
+	})
+	barReturn := 0.0
+	if b.previousEquity > 0 {
+		barReturn = outcome.EquityAfter/b.previousEquity - 1
+	}
+	b.previousEquity = outcome.EquityAfter
+	frozen := b.ledger.FrozenCount()
+	holdings := b.ledger.Holdings()
+	return SettleResult{
+		Bar: BarRecord{
+			Bar:       bar,
+			Decision:  decision,
+			Outcome:   outcome,
+			Cash:      b.ledger.Cash,
+			BarReturn: barReturn,
+			Holdings:  holdings,
+			Frozen:    frozen,
+			Params:    params,
+		},
+		Metric: PendingMetric{
+			BarEnd:       bar.BarEnd,
+			OK:           ok,
+			Executed:     ok,
+			SkipReason:   decision.SkipReason,
+			Outcome:      outcome,
+			Holdings:     holdings,
+			btcSpotPrice: btcSpotPrice,
+			btcSwapPrice: btcSwapPrice,
+		},
+	}
 }
 
 // pairSuspendedKeys 在停牌集合的基础上，把因配对另一条腿停牌而被伴随冻结的有价腿也纳入停牌集合，

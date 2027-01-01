@@ -53,15 +53,11 @@ type Frame struct {
 	// 其余规则不出现，引擎按锚点 0 与 bars/offsets 计算。
 	Holdings map[string]HoldingClock
 
-	// 以下由选币池构造填入。Rows 每个标的一行，RowMarket 是这一行所属的市场；FailedColumns 是合并后的失败证据
+	// 以下供测试或旧式帧输入使用：Rows 每个标的一行，RowMarket 是这一行所属的市场；FailedColumns 是合并后的失败证据
 	// （列名 → 标的 → 原因），引用该列的规则把这些标的视为缺数，明细原因为“<原因>:<列>”。
 	Rows          map[string]Row
 	RowMarket     map[string]string
 	FailedColumns map[string]map[string]string
-	// avail 是标的在各市场本期是否可用：该市场的 View 本期有它的行。
-	avail map[string]map[string]bool
-	// shortNoRow 是空头规则里按无行处理的持仓（规则 → 标的）：永续已经没有它、也没有失败证据的永续空头（见 restrictShortCandidates）。
-	shortNoRow map[string]map[string]struct{}
 }
 
 // 上游失败的原因：因子对该标的计算失败，View 本身（例如 K 线采集）声明该标的本期失败，
@@ -98,6 +94,12 @@ type HoldingBatch struct {
 	// Entries 是批次成员实际进入该批次时的入场价与最有利价格（规则开了 stop 时才记录）；补建批次的 EstablishedBar
 	// 会回填到 offset 对齐的旧序号，不能用它取入场价。
 	Entries map[string]StopEntry `json:"entries,omitempty"`
+
+	// dense 为内存热路径缓存的稠密批次成员（JSON 序列化自动忽略），避免每根重复哈希查 SymbolIndex 与克隆 Entries map。
+	dense      []denseBatchItem
+	denseSyms  *SymbolIndex
+	denseDirty bool
+	poolBank   uint8 // FastState 模式双缓冲池槽位（0 或 1），确保重建/过滤不覆盖 previous
 }
 
 // RuleState 是一条规则下一期需要的理论状态：rank 规则记录本期持有（供 buffer 使用）与批次。
@@ -113,6 +115,11 @@ type RuleState struct {
 	Hold *HoldState `json:"hold,omitempty"`
 	// MissingStreak 是写了 on_missing 的规则里，按缺数冻结保持的持有标的已连续缺数的根数（标的 → 根数）；数据恢复即清零。
 	MissingStreak map[string]int `json:"missing_streak,omitempty"`
+
+	// FastState 模式延迟物化的稠密持仓下标（JSON 序列化自动忽略，MaterializeState 时一次性回写 Held）。
+	heldSyms    []uint32
+	heldSymsIdx *SymbolIndex
+	heldDirty   bool
 }
 
 // State 是一次 ok 决策之后的全部状态：各规则状态与组合目标权重（供换手统计）。

@@ -358,7 +358,7 @@ func randomParityFrame(r *rand.Rand, program *dsl.Program, barIndex int64, ids [
 }
 
 // TestDenseEngine10000RandomDSLsParity 运行 10,000 份随机编译通过的 DSL（覆盖全部规则/配权/止损/缩放/分组/多市场/规则级市场/参数/来源组合），
-// 逐 bar 断言稠密引擎 + 字节码 VM（复用 EvalSession）与 _legacy 引擎逐位一致，且 Explain=false 与 Explain=true 的非 Items 字段逐位一致。
+// 逐 bar 断言稠密引擎 + 字节码 VM 在复用 EvalSession、FastState 与新鲜求值间逐位一致，且 Explain=false 与 Explain=true 的非 Items 字段逐位一致。
 func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 	targetCompiled := 10000
 	if v := os.Getenv("MOOX_PARITY_COUNT"); v != "" {
@@ -465,7 +465,9 @@ func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 				}
 				session := NewEvalSession(program)
 				noExplainSession := NewEvalSession(program)
+				fastSession := NewEvalSession(program)
 				state := State{}
+				fastState := State{}
 				var prevRows map[string]map[string]map[string]float64
 				dynAdditions := []string{"A0", "H0", "D0"}
 				for barIdx := int64(1); barIdx <= 4; barIdx++ {
@@ -481,9 +483,9 @@ func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 						largeUniBars.Add(1)
 					}
 
-					legacyDec, err := EvaluateLegacy(program, f, state)
+					freshDec, err := Evaluate(program, f, state)
 					if err != nil {
-						recordFail(fmt.Sprintf("seed=%d bar=%d EvaluateLegacy 报错：%v\n%s", seedBase+int64(attempt), barIdx, err, text))
+						recordFail(fmt.Sprintf("seed=%d bar=%d Evaluate 报错：%v\n%s", seedBase+int64(attempt), barIdx, err, text))
 						break
 					}
 					denseDec, err := EvaluateWithOptions(program, f, state, EvaluateOptions{Explain: true, Session: session})
@@ -491,10 +493,10 @@ func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 						recordFail(fmt.Sprintf("seed=%d bar=%d EvaluateDense(Explain=true) 报错：%v\n%s", seedBase+int64(attempt), barIdx, err, text))
 						break
 					}
-					wantFull := encodeDecision(legacyDec)
+					wantFull := encodeDecision(freshDec)
 					gotFull := encodeDecision(denseDec)
 					if gotFull != wantFull {
-						recordFail(fmt.Sprintf("seed=%d bar=%d Dense(Explain=true) != Legacy\nWANT: %s\nGOT:  %s\nDSL:\n%s",
+						recordFail(fmt.Sprintf("seed=%d bar=%d Session(Explain=true) != Fresh\nWANT: %s\nGOT:  %s\nDSL:\n%s",
 							seedBase+int64(attempt), barIdx, wantFull, gotFull, text))
 						break
 					}
@@ -508,14 +510,43 @@ func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 						recordFail(fmt.Sprintf("seed=%d bar=%d Explain=false 仍产出 %d 条 Items\n%s", seedBase+int64(attempt), barIdx, len(noExplainDec.Items), text))
 						break
 					}
-					wantCore := encodeDecisionWithoutItems(legacyDec)
+					wantCore := encodeDecisionWithoutItems(freshDec)
 					gotCore := encodeDecisionWithoutItems(noExplainDec)
 					if gotCore != wantCore {
-						recordFail(fmt.Sprintf("seed=%d bar=%d Dense(Explain=false) != Legacy(non-items)\nWANT: %s\nGOT:  %s\nDSL:\n%s",
+						recordFail(fmt.Sprintf("seed=%d bar=%d Dense(Explain=false) != Fresh(non-items)\nWANT: %s\nGOT:  %s\nDSL:\n%s",
 							seedBase+int64(attempt), barIdx, wantCore, gotCore, text))
 						break
 					}
-					state = legacyDec.State
+
+					fastDec, err := EvaluateWithOptions(program, f, fastState, EvaluateOptions{Explain: false, Session: fastSession, FastState: true})
+					if err != nil {
+						recordFail(fmt.Sprintf("seed=%d bar=%d EvaluateDense(FastState=true) 报错：%v\n%s", seedBase+int64(attempt), barIdx, err, text))
+						break
+					}
+					if fastDec.Status != freshDec.Status || fastDec.SkipReason != freshDec.SkipReason || len(fastDec.Targets) != len(freshDec.Targets) {
+						recordFail(fmt.Sprintf("seed=%d bar=%d FastState status/targets 不一致：want=(%s,%s,%d) got=(%s,%s,%d)\n%s",
+							seedBase+int64(attempt), barIdx, freshDec.Status, freshDec.SkipReason, len(freshDec.Targets), fastDec.Status, fastDec.SkipReason, len(fastDec.Targets), text))
+						break
+					}
+					for ti := range freshDec.Targets {
+						if fastDec.Targets[ti] != freshDec.Targets[ti] {
+							recordFail(fmt.Sprintf("seed=%d bar=%d FastState target[%d] 不一致：want=%+v got=%+v\n%s",
+								seedBase+int64(attempt), barIdx, ti, freshDec.Targets[ti], fastDec.Targets[ti], text))
+							break
+						}
+					}
+					if freshDec.Status == StatusOK {
+						state = freshDec.State
+						fastState = fastDec.State
+					}
+				}
+				// 4 根结束后物化 FastState，核对终态与普通模式逐字节一致
+				fastSession.MaterializeState(&fastState)
+				wantStateJSON, _ := json.Marshal(state)
+				gotStateJSON, _ := json.Marshal(fastState)
+				if string(gotStateJSON) != string(wantStateJSON) {
+					recordFail(fmt.Sprintf("seed=%d FastState MaterializeState != Fresh\nWANT: %s\nGOT:  %s\nDSL:\n%s",
+						seedBase+int64(attempt), string(wantStateJSON), string(gotStateJSON), text))
 				}
 				failMu.Lock()
 				tooMany := len(failures) >= 10
@@ -554,7 +585,7 @@ func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 		totalCompiled.Load(), totalBars.Load(), paramsCompiled.Load(), nestedNormCompiled.Load(), calendarCompiled.Load(), colWeightCompiled.Load(), sigWeightCompiled.Load(), largeUniBars.Load())
 }
 
-// TestDenseEnginePairRulesParityAndExplainFalse 验证配对策略（手动与自动、let、ratio、hold、on_missing、单腿停牌、现货缩容）在 Dense 与 Legacy、Explain=false 下逐位一致。
+// TestDenseEnginePairRulesParityAndExplainFalse 验证配对策略（手动与自动、let、ratio、hold、on_missing、单腿停牌、现货缩容）在复用会话与 Explain=false 下逐位一致。
 func TestDenseEnginePairRulesParityAndExplainFalse(t *testing.T) {
 	dslCases := []struct {
 		name string
@@ -719,16 +750,16 @@ portfolio:
 				},
 			}
 			for i, f := range bars {
-				leg, err := EvaluateLegacy(program, f, state)
+				ref, err := Evaluate(program, f, state)
 				if err != nil {
-					t.Fatalf("bar %d Legacy 失败：%v", i, err)
+					t.Fatalf("bar %d Evaluate 失败：%v", i, err)
 				}
 				den, err := EvaluateWithOptions(program, f, state, EvaluateOptions{Explain: true, Session: session})
 				if err != nil {
 					t.Fatalf("bar %d Dense 失败：%v", i, err)
 				}
-				if got, want := encodeDecision(den), encodeDecision(leg); got != want {
-					t.Fatalf("bar %d Dense != Legacy\nWANT: %s\nGOT:  %s", i, want, got)
+				if got, want := encodeDecision(den), encodeDecision(ref); got != want {
+					t.Fatalf("bar %d Session != Fresh\nWANT: %s\nGOT:  %s", i, want, got)
 				}
 				noExp, err := EvaluateWithOptions(program, f, state, EvaluateOptions{Explain: false, Session: noExplainSession})
 				if err != nil {
@@ -737,17 +768,17 @@ portfolio:
 				if len(noExp.Items) != 0 {
 					t.Fatalf("bar %d Explain=false 产出 %d 条 Items", i, len(noExp.Items))
 				}
-				if got, want := encodeDecisionWithoutItems(noExp), encodeDecisionWithoutItems(leg); got != want {
-					t.Fatalf("bar %d Explain=false != Legacy\nWANT: %s\nGOT:  %s", i, want, got)
+				if got, want := encodeDecisionWithoutItems(noExp), encodeDecisionWithoutItems(ref); got != want {
+					t.Fatalf("bar %d Explain=false != Fresh\nWANT: %s\nGOT:  %s", i, want, got)
 				}
-				state = leg.State
+				state = ref.State
 			}
 		})
 	}
 }
 
 // TestDenseEngineHoldColumnCalendarExplainFalseStateParity 专项验证 hold + method=column + holding=calendar + group
-// 在 Explain=false 时依然完整保留 HoldState.TruncatedZero、WeightValues、Groups 与 Weights，非建仓根状态与 Legacy 逐位一致。
+// 在 Explain=false 时依然完整保留 HoldState.TruncatedZero、WeightValues、Groups 与 Weights，非建仓根状态与 Explain=true 逐位一致。
 func TestDenseEngineHoldColumnCalendarExplainFalseStateParity(t *testing.T) {
 	raw := `name: hold_col_cal_parity
 market: {select: spot, prefer: spot}
@@ -812,11 +843,11 @@ portfolio:
 
 	sExp := NewEvalSession(program)
 	sNoExp := NewEvalSession(program)
-	stateLeg, stateExp, stateNoExp := State{}, State{}, State{}
+	stateRef, stateExp, stateNoExp := State{}, State{}, State{}
 	for i, f := range frames {
-		leg, err := EvaluateLegacy(program, f, stateLeg)
+		ref, err := Evaluate(program, f, stateRef)
 		if err != nil {
-			t.Fatalf("bar %d legacy: %v", i, err)
+			t.Fatalf("bar %d evaluate: %v", i, err)
 		}
 		exp, err := EvaluateWithOptions(program, f, stateExp, EvaluateOptions{Explain: true, Session: sExp})
 		if err != nil {
@@ -835,13 +866,13 @@ portfolio:
 		if len(noExp.State.Rules["r1"].Hold.WeightValues) == 0 || len(noExp.State.Rules["r1"].Hold.Groups) == 0 {
 			t.Fatalf("bar %d Explain=false 丢失 HoldState.WeightValues 或 Groups：%#v", i, noExp.State.Rules["r1"].Hold)
 		}
-		if got, want := encodeDecision(exp), encodeDecision(leg); got != want {
-			t.Fatalf("bar %d Explain=true != Legacy\nWANT: %s\nGOT:  %s", i, want, got)
+		if got, want := encodeDecision(exp), encodeDecision(ref); got != want {
+			t.Fatalf("bar %d Session != Fresh\nWANT: %s\nGOT:  %s", i, want, got)
 		}
-		if got, want := encodeDecisionWithoutItems(noExp), encodeDecisionWithoutItems(leg); got != want {
-			t.Fatalf("bar %d Explain=false != Legacy\nWANT: %s\nGOT:  %s", i, want, got)
+		if got, want := encodeDecisionWithoutItems(noExp), encodeDecisionWithoutItems(ref); got != want {
+			t.Fatalf("bar %d Explain=false != Fresh\nWANT: %s\nGOT:  %s", i, want, got)
 		}
-		stateLeg, stateExp, stateNoExp = leg.State, exp.State, noExp.State
+		stateRef, stateExp, stateNoExp = ref.State, exp.State, noExp.State
 	}
 }
 
@@ -962,7 +993,7 @@ portfolio:
 		},
 	}
 	session := NewEvalSession(program)
-	leg, err := EvaluateLegacy(program, f, State{})
+	ref, err := Evaluate(program, f, State{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -970,17 +1001,30 @@ portfolio:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := encodeDecision(den), encodeDecision(leg); got != want {
+	if got, want := encodeDecision(den), encodeDecision(ref); got != want {
 		t.Fatalf("嵌套截面与 -0.0 场景不一致\nWANT: %s\nGOT:  %s", want, got)
 	}
 	// 同 bar 截面缓存应当被填充且在下一根自动清空
 	if session.normCache.used == 0 {
 		t.Fatal("normCache 应当在本 bar 记录缓存项")
 	}
+	// -0.0 与 +0.0 在 r_filtered 中分数应完全相同
+	var scoreA, scoreB string
+	for _, it := range den.Items {
+		if it.RuleID == "r_same_2" && it.InstrumentID == "A" {
+			scoreA = it.Score
+		}
+		if it.RuleID == "r_same_2" && it.InstrumentID == "B" {
+			scoreB = it.Score
+		}
+	}
+	if scoreA == "" || scoreB == "" {
+		t.Fatalf("r_same_2 应同时包含 A/B 分数：A=%q B=%q", scoreA, scoreB)
+	}
 }
 
-// BenchmarkDenseVsLegacy300Symbols 对比 300 标的 × 双规则策略在稠密内核（Explain=false，复用 EvalSession）与 _legacy 引擎下的每 bar 耗时与堆分配。
-func BenchmarkDenseVsLegacy300Symbols(b *testing.B) {
+// BenchmarkDense300Symbols 测量 300 标的 × 双规则策略在稠密内核（Explain=false，复用 EvalSession）下的每 bar 耗时与堆分配。
+func BenchmarkDense300Symbols(b *testing.B) {
 	raw := `name: bench300
 market: {select: swap, prefer: swap}
 rules:
@@ -1029,19 +1073,6 @@ portfolio:
 		Markets:  map[string]MarketInput{dsl.MarketSwap: {Rows: rows}},
 	}
 
-	b.Run("Legacy", func(b *testing.B) {
-		state := State{}
-		b.ReportAllocs()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			dec, err := EvaluateLegacy(program, f, state)
-			if err != nil {
-				b.Fatal(err)
-			}
-			state = dec.State
-		}
-	})
-
 	b.Run("DensePreloaded_ExplainFalse", func(b *testing.B) {
 		session := NewEvalSession(program)
 		df := session.LoadFrame(f, State{})
@@ -1073,7 +1104,7 @@ portfolio:
 }
 
 // TestSymbolIndexCrossBarDynamicAppendRegression 验证先乱序追加小 ID 触发 rebuildAlphaRank 后，
-// 再追加介于末位 ID 与最大 ID 之间的新标的时，alphaRank 与同分选币必须与 Legacy 严格一致。
+// 再追加介于末位 ID 与最大 ID 之间的新标的时，alphaRank 与同分选币必须与新鲜构造会话严格一致。
 func TestSymbolIndexCrossBarDynamicAppendRegression(t *testing.T) {
 	strategy, err := dsl.Parse([]byte(`name: dyn_append
 market: {select: spot, prefer: spot}
@@ -1099,6 +1130,12 @@ portfolio: {leverage: 1, max_missing: 1}
 		{"AAVE", "BTC", "DOGE", "ETH"},
 		{"AAVE", "BTC", "CAT", "DOGE", "ETH", "ZZZ"},
 	}
+	wantTop2 := [][]string{
+		{"BTC", "ETH"},
+		{"AAVE", "BTC"},
+		{"AAVE", "BTC"},
+		{"AAVE", "BTC"},
+	}
 	state := State{}
 	for idx, uni := range barDefs {
 		rows := make(map[string]Row, len(uni))
@@ -1111,18 +1148,21 @@ portfolio: {leverage: 1, max_missing: 1}
 			Expected: map[string][]string{"r1": uni},
 			Markets:  map[string]MarketInput{dsl.MarketSpot: {Rows: rows}},
 		}
-		leg, err := EvaluateLegacy(program, f, state)
-		if err != nil {
-			t.Fatal(err)
-		}
 		den, err := EvaluateWithOptions(program, f, state, EvaluateOptions{Explain: true, Session: session})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := encodeDecision(den), encodeDecision(leg); got != want {
-			t.Fatalf("bar %d 动态追加标的选币不一致\nWANT: %s\nGOT:  %s", idx, want, got)
+		if len(den.Targets) != 2 || den.Targets[0].InstrumentID != wantTop2[idx][0] || den.Targets[1].InstrumentID != wantTop2[idx][1] {
+			t.Fatalf("bar %d 动态追加标的选币应为 %v，实际 %+v", idx, wantTop2[idx], den.Targets)
 		}
-		state = leg.State
+		ref, err := Evaluate(program, f, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := encodeDecision(den), encodeDecision(ref); got != want {
+			t.Fatalf("bar %d 动态追加标的 Session != Fresh\nWANT: %s\nGOT:  %s", idx, want, got)
+		}
+		state = den.State
 	}
 }
 
@@ -1180,16 +1220,21 @@ portfolio: {leverage: 1, max_missing: 1}
 		},
 	}
 	session := NewEvalSession(program)
-	leg, err := EvaluateLegacy(program, f, State{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	den, err := EvaluateWithOptions(program, f, State{}, EvaluateOptions{Explain: true, Session: session})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := encodeDecision(den), encodeDecision(leg); got != want {
-		t.Fatalf("嵌套截面/params() 缓存碰撞不一致\nWANT: %s\nGOT:  %s", want, got)
+	// r1=rank(zscore(a)) 选 C/D；r2=rank(zscore(b)) 选 A/B；r3 中 params("f2__var","k2") 权重 ×3，选 C/D。
+	wantHeld := map[string][]string{
+		"r1": {"C", "D"},
+		"r2": {"A", "B"},
+		"r3": {"C", "D"},
+	}
+	for ruleID, want := range wantHeld {
+		got := den.State.Rules[ruleID].Held
+		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+			t.Fatalf("规则 %s 持仓应为 %v，实际 %v（疑似 normCache 碰撞）", ruleID, want, got)
+		}
 	}
 	// 校验 EvaluateParamsDense 中 default="rank(zscore(a))" 与 per_subject="rank(zscore(b))" 也不碰撞：
 	// b=[40,30,20,10]，故 A 的 rank(zscore(b)) 应为 1.0，而非命中 a 的缓存得到 0.0。
@@ -1243,29 +1288,30 @@ portfolio: {leverage: 1, max_missing: 1}
 			},
 		},
 	}
-	leg, err := EvaluateLegacy(program, f, prev)
-	if err != nil {
-		t.Fatal(err)
-	}
 	den, err := Evaluate(program, f, prev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := encodeDecision(den), encodeDecision(leg); got != want {
-		t.Fatalf("单市场集合外多余行触发误止损\nWANT: %s\nGOT:  %s", want, got)
+	// A 不在基础集合内，不得进入 poolView 触发误止损冷却
+	if _, cooled := den.State.Rules["r1"].Cooldown["A"]; cooled {
+		t.Fatalf("集合外多余行 A 不应触发止损冷却：%#v", den.State.Rules["r1"].Cooldown)
+	}
+	if den.Summary.Rules["r1"].StopLoss != 0 {
+		t.Fatalf("集合外多余行 A 不应计入 StopLoss：%#v", den.Summary.Rules["r1"])
 	}
 }
 
 // TestDenseScaleRetiredHoldingBars0AndShortCircuitRegression 验证 holding 延续批次中已超 max_age_bars 且无行的持仓，
-// 在 bars[0].col 与短路三元 ? : 的 scale 表达式上与 Legacy 严格一致。
+// 在 bars[0].col 与短路三元 ? : 的 scale 表达式上与新鲜求值、Explain=false 严格一致。
 func TestDenseScaleRetiredHoldingBars0AndShortCircuitRegression(t *testing.T) {
 	cases := []struct {
 		name      string
 		scaleExpr string
+		wantA     string // bar1 中延续持仓 A 的最终目标权重（空串表示 scale 报错退化为 0 被清掉）
 	}{
-		{"bars0_zero_default", `1 + bars[0].m`},
-		{"short_circuit_ternary_left", `instrument_id == "A" ? 1.0 : m`},
-		{"short_circuit_ternary_right_missing", `instrument_id == "B" ? 1.0 : m`},
+		{"bars0_zero_default", `1 + bars[0].m`, "0.3333"},
+		{"short_circuit_ternary_left", `instrument_id == "A" ? 1.0 : m`, "0.3333"},
+		{"short_circuit_ternary_right_missing", `instrument_id == "B" ? 1.0 : m`, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1318,18 +1364,7 @@ portfolio: {leverage: 1, max_missing: 1}
 				},
 			}
 			session := NewEvalSession(program)
-			leg0, err := EvaluateLegacy(program, f0, State{})
-			if err != nil {
-				t.Fatal(err)
-			}
 			den0, err := EvaluateWithOptions(program, f0, State{}, EvaluateOptions{Explain: true, Session: session})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, want := encodeDecision(den0), encodeDecision(leg0); got != want {
-				t.Fatalf("bar0 不一致\nWANT: %s\nGOT:  %s", want, got)
-			}
-			leg1, err := EvaluateLegacy(program, f1, leg0.State)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1337,8 +1372,25 @@ portfolio: {leverage: 1, max_missing: 1}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, want := encodeDecision(den1), encodeDecision(leg1); got != want {
-				t.Fatalf("bar1 不一致\nWANT: %s\nGOT:  %s", want, got)
+			gotA := ""
+			for _, tgt := range den1.Targets {
+				if tgt.InstrumentID == "A" {
+					gotA = tgt.Weight.String()
+				}
+			}
+			if gotA != tc.wantA {
+				t.Fatalf("bar1 A 权重应为 %q，实际 %q（targets=%+v）", tc.wantA, gotA, den1.Targets)
+			}
+			noExp0, err := EvaluateWithOptions(program, f0, State{}, EvaluateOptions{Explain: false})
+			if err != nil {
+				t.Fatal(err)
+			}
+			noExp1, err := EvaluateWithOptions(program, f1, noExp0.State, EvaluateOptions{Explain: false})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := encodeDecisionWithoutItems(noExp1), encodeDecisionWithoutItems(den1); got != want {
+				t.Fatalf("bar1 Explain=false 不一致\nWANT: %s\nGOT:  %s", want, got)
 			}
 		})
 	}

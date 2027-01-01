@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
@@ -64,19 +65,30 @@ func EvaluateDense(program *dsl.Program, df *DenseFrame, previous State, opts Ev
 	}
 	session.resetBarScratch(syms.Len())
 
-	held := indexHeld(previous)
-	poolHeld := unmarkedHeld(program, mode, previous, held)
+	if !opts.FastState && session.prevTargetsValid {
+		session.MaterializeState(&previous)
+	}
+	var held, poolHeld heldIndex
+	fastSingleHeld := mode.Single() && !program.Strategy.HasRuleMarket()
+	if !fastSingleHeld {
+		if session.prevTargetsValid {
+			session.MaterializeState(&previous)
+		}
+		held = indexHeld(previous)
+		poolHeld = unmarkedHeld(program, mode, previous, held)
+	}
 	ctx := &session.evalCtx
 	*ctx = denseEvalCtx{
-		program:  program,
-		mode:     mode,
-		df:       df,
-		syms:     syms,
-		schema:   schema,
-		session:  session,
-		explain:  opts.Explain,
-		held:     held,
-		poolHeld: poolHeld,
+		program:   program,
+		mode:      mode,
+		df:        df,
+		syms:      syms,
+		schema:    schema,
+		session:   session,
+		explain:   opts.Explain,
+		fastState: opts.FastState && fastSingleHeld,
+		held:      held,
+		poolHeld:  poolHeld,
 	}
 	ctx.prepareViews(previous)
 	decision := ctx.evaluateFrame(previous)
@@ -88,15 +100,16 @@ func EvaluateDense(program *dsl.Program, df *DenseFrame, previous State, opts Ev
 }
 
 type denseEvalCtx struct {
-	program  *dsl.Program
-	mode     dsl.Market
-	df       *DenseFrame
-	syms     *SymbolIndex
-	schema   *DenseSchema
-	session  *EvalSession
-	explain  bool
-	held     heldIndex
-	poolHeld heldIndex
+	program   *dsl.Program
+	mode      dsl.Market
+	df        *DenseFrame
+	syms      *SymbolIndex
+	schema    *DenseSchema
+	session   *EvalSession
+	explain   bool
+	fastState bool
+	held      heldIndex
+	poolHeld  heldIndex
 
 	poolView   *DenseMarketView
 	rowMarket  []uint8    // 0=无行, mIdx+1=所选市场
@@ -118,7 +131,7 @@ func (c *denseEvalCtx) prepareViews(previous State) {
 	numRules := len(c.schema.RulePlans)
 
 	// 1. 构造选币池视图（单市场且无 AgedOut 时零拷贝直用 df.Markets[0]）
-	c.buildSelectPool()
+	c.buildSelectPool(previous)
 
 	// 2. 准备各规则的视图与预期/年龄剔除集合
 	if cap(c.session.ruleExpBuf) < numRules {
@@ -258,7 +271,7 @@ func (c *denseEvalCtx) prepareViews(previous State) {
 	}
 }
 
-func (c *denseEvalCtx) buildSelectPool() {
+func (c *denseEvalCtx) buildSelectPool(previous State) {
 	numSyms := c.syms.Len()
 	numMkts := c.syms.NumMarkets()
 
@@ -325,6 +338,13 @@ func (c *denseEvalCtx) buildSelectPool() {
 			return
 		}
 		// 单市场但有 AgedOut 或存在集合外多余行：复制到 session.poolView 并仅保留 subjBits 内可用行。
+		if hasAged && c.poolHeld == nil && (len(previous.Targets) > 0 || c.session.prevTargetsValid) {
+			if c.session.prevTargetsValid {
+				previous.Targets = c.session.materializeTargetsMap()
+			}
+			c.held = indexHeld(previous)
+			c.poolHeld = unmarkedHeld(c.program, c.mode, previous, c.held)
+		}
 		pv := &c.session.poolView
 		pv.Reset(numSyms, len(c.schema.AllCols), len(c.schema.PrevCols), len(c.schema.ParamRefs))
 		pv.HasMarketDown = mv.HasMarketDown
@@ -614,7 +634,7 @@ func (c *denseEvalCtx) denseScaleOf(rp *ruleDensePlan, view *DenseMarketView, sy
 	return math.Min(math.Max(val, 0), rp.rule.Rule.Scale.Max), true
 }
 
-func (c *denseEvalCtx) denseFrozenSet(previous State, candidates []string, scope string, view *DenseMarketView, dstBits []uint64) (frozenBits []uint64, holdReasons map[uint32]string, streaks map[string]map[string]int) {
+func (c *denseEvalCtx) denseFrozenSetSyms(previous State, candidates []uint32, scope string, view *DenseMarketView, dstBits []uint64) (frozenBits []uint64, holdReasons map[uint32]string, streaks map[string]map[string]int) {
 	if len(candidates) == 0 {
 		return nil, nil, nil
 	}
@@ -623,7 +643,6 @@ func (c *denseEvalCtx) denseFrozenSet(previous State, candidates []string, scope
 	hasOnMissing := c.program.Strategy.HasOnMissing()
 	numRules := len(c.schema.RulePlans)
 
-	// 预先为 scope 内的规则建立 Expected / AgedOut / Held 位图（复用 session 缓冲，零每 bar 分配）
 	if cap(c.session.frozenExpBits) < numRules {
 		c.session.frozenExpBits = make([][]uint64, numRules)
 		c.session.frozenAgedBits = make([][]uint64, numRules)
@@ -656,9 +675,20 @@ func (c *denseEvalCtx) denseFrozenSet(previous State, candidates []string, scope
 		} else if agedBits[i] != nil {
 			clear(agedBits[i])
 		}
-		if h := previous.Rules[rp.rule.Rule.ID].Held; len(h) > 0 {
+		rs := previous.Rules[rp.rule.Rule.ID]
+		if rs.heldDirty && rs.heldSymsIdx == c.syms {
+			if len(rs.heldSyms) > 0 {
+				hb := ensureBits(heldBits[i], numSyms)
+				for _, sym := range rs.heldSyms {
+					setBit(hb, sym)
+				}
+				heldBits[i] = hb
+			} else if heldBits[i] != nil {
+				clear(heldBits[i])
+			}
+		} else if len(rs.Held) > 0 {
 			hb := ensureBits(heldBits[i], numSyms)
-			for _, id := range h {
+			for _, id := range rs.Held {
 				if sym, ok := c.syms.Lookup(id); ok {
 					setBit(hb, sym)
 				}
@@ -670,11 +700,7 @@ func (c *denseEvalCtx) denseFrozenSet(previous State, candidates []string, scope
 	}
 
 	if !hasOnMissing {
-		for _, id := range candidates {
-			sym, ok := c.syms.Lookup(id)
-			if !ok {
-				continue
-			}
+		for _, sym := range candidates {
 			protectable, blocked, market, suspended := false, false, false, false
 			for i := 0; i < numRules; i++ {
 				if expBits[i] == nil || !hasBit(expBits[i], sym) {
@@ -713,11 +739,8 @@ func (c *denseEvalCtx) denseFrozenSet(previous State, candidates []string, scope
 		return frozenBits, holdReasons, nil
 	}
 
-	for _, id := range candidates {
-		sym, ok := c.syms.Lookup(id)
-		if !ok {
-			continue
-		}
+	for _, sym := range candidates {
+		id := c.syms.ID(sym)
 		protectable, blocked, market, suspended, kept := false, false, false, false, false
 		var next map[string]int
 		for i := 0; i < numRules; i++ {
@@ -779,6 +802,19 @@ func (c *denseEvalCtx) denseFrozenSet(previous State, candidates []string, scope
 	return frozenBits, holdReasons, streaks
 }
 
+func (c *denseEvalCtx) denseFrozenSet(previous State, candidates []string, scope string, view *DenseMarketView, dstBits []uint64) (frozenBits []uint64, holdReasons map[uint32]string, streaks map[string]map[string]int) {
+	if len(candidates) == 0 {
+		return nil, nil, nil
+	}
+	syms := make([]uint32, 0, len(candidates))
+	for _, id := range candidates {
+		if sym, ok := c.syms.Lookup(id); ok {
+			syms = append(syms, sym)
+		}
+	}
+	return c.denseFrozenSetSyms(previous, syms, scope, view, dstBits)
+}
+
 // ---------- 稠密集合划分（denseRuleSets） ----------
 
 type denseRuleSets struct {
@@ -811,7 +847,7 @@ func (s *denseRuleSets) frozenExceptBits(reason string, numSyms int) []uint64 {
 	return out
 }
 
-func (c *denseEvalCtx) densePartitionRule(dst *denseRuleSets, ruleIdx int, previousHeld []string, frozenBits []uint64, holdReasons map[uint32]string) {
+func (c *denseEvalCtx) densePartitionRule(dst *denseRuleSets, ruleIdx int, prevRule RuleState, frozenBits []uint64, holdReasons map[uint32]string) {
 	numSyms := c.syms.Len()
 	rp := &c.schema.RulePlans[ruleIdx]
 	view := c.ruleView[ruleIdx]
@@ -840,10 +876,18 @@ func (c *denseEvalCtx) densePartitionRule(dst *denseRuleSets, ruleIdx int, previ
 	}
 
 	var heldBits []uint64
-	if len(previousHeld) > 0 {
+	if prevRule.heldDirty && prevRule.heldSymsIdx == c.syms {
+		if len(prevRule.heldSyms) > 0 {
+			heldBits = ensureBits(c.session.tmpBits1, numSyms)
+			c.session.tmpBits1 = heldBits
+			for _, sym := range prevRule.heldSyms {
+				setBit(heldBits, sym)
+			}
+		}
+	} else if len(prevRule.Held) > 0 {
 		heldBits = ensureBits(c.session.tmpBits1, numSyms)
 		c.session.tmpBits1 = heldBits
-		for _, id := range previousHeld {
+		for _, id := range prevRule.Held {
 			if sym, ok := c.syms.Lookup(id); ok {
 				setBit(heldBits, sym)
 			}
@@ -1025,13 +1069,65 @@ func denseGuard(portfolio dsl.Portfolio, sets *denseRuleSets, frozen int) string
 func (c *denseEvalCtx) evaluateFrame(previous State) Decision {
 	numRules := len(c.schema.RulePlans)
 	numSyms := c.syms.Len()
+	var stateRules map[string]RuleState
+	var summaryRules map[string]RuleSummary
+	if c.fastState {
+		p := c.session.fastParity
+		if c.session.stateRulesBuf[p] == nil {
+			c.session.stateRulesBuf[p] = make(map[string]RuleState, numRules)
+		} else {
+			clear(c.session.stateRulesBuf[p])
+		}
+		stateRules = c.session.stateRulesBuf[p]
+		if c.session.summaryRulesBuf == nil {
+			c.session.summaryRulesBuf = make(map[string]RuleSummary, numRules)
+		} else {
+			clear(c.session.summaryRulesBuf)
+		}
+		summaryRules = c.session.summaryRulesBuf
+	} else {
+		stateRules = make(map[string]RuleState, numRules)
+		summaryRules = make(map[string]RuleSummary, numRules)
+	}
 	decision := Decision{
 		Status:  StatusOK,
-		State:   State{Rules: make(map[string]RuleState, numRules), Targets: map[string]quant.Decimal{}},
-		Summary: Summary{Universe: len(c.df.Universe), Rules: make(map[string]RuleSummary, numRules)},
+		State:   State{Rules: stateRules},
+		Summary: Summary{Universe: len(c.df.Universe), Rules: summaryRules},
+	}
+	if !c.fastState {
+		decision.State.Targets = map[string]quant.Decimal{}
 	}
 
-	frozenBits, holdReasons, streaks := c.denseFrozenSet(previous, c.poolHeld.subjects(), "", c.poolView, c.session.frozenBits)
+	var (
+		frozenBits  []uint64
+		holdReasons map[uint32]string
+		streaks     map[string]map[string]int
+	)
+	if c.mode.Single() && !c.program.Strategy.HasRuleMarket() {
+		if c.fastState && c.session.prevTargetsValid {
+			if len(c.session.prevTargetSyms) > 0 {
+				frozenBits, holdReasons, streaks = c.denseFrozenSetSyms(previous, c.session.prevTargetSyms, "", c.poolView, c.session.frozenBits)
+			}
+		} else if len(previous.Targets) > 0 {
+			heldSyms := c.session.heldSyms[:0]
+			seenBits := ensureBits(c.session.tmpBits1, numSyms)
+			c.session.tmpBits1 = seenBits
+			for key, w := range previous.Targets {
+				if w.IsZero() {
+					continue
+				}
+				id, _ := SplitTargetKey(key)
+				if sym, ok := c.syms.Lookup(id); ok && !hasBit(seenBits, sym) {
+					setBit(seenBits, sym)
+					heldSyms = append(heldSyms, sym)
+				}
+			}
+			c.session.heldSyms = heldSyms
+			frozenBits, holdReasons, streaks = c.denseFrozenSetSyms(previous, heldSyms, "", c.poolView, c.session.frozenBits)
+		}
+	} else {
+		frozenBits, holdReasons, streaks = c.denseFrozenSet(previous, c.poolHeld.subjects(), "", c.poolView, c.session.frozenBits)
+	}
 	if frozenBits != nil {
 		c.session.frozenBits = frozenBits
 	}
@@ -1101,10 +1197,10 @@ func (c *denseEvalCtx) evaluateFrame(previous State) Decision {
 		sets := &partitions[i]
 		if rp.ruleMarket != "" {
 			mIdx, _ := c.syms.MarketIndex(rp.ruleMarket)
-			c.densePartitionRule(sets, i, previous.Rules[ruleID].Held, marketFrozenBits[mIdx], marketReasons[mIdx])
+			c.densePartitionRule(sets, i, previous.Rules[ruleID], marketFrozenBits[mIdx], marketReasons[mIdx])
 			sets.waived = c.marketUnavailable(rp.ruleMarket)
 		} else {
-			c.densePartitionRule(sets, i, previous.Rules[ruleID].Held, frozenBits, holdReasons)
+			c.densePartitionRule(sets, i, previous.Rules[ruleID], frozenBits, holdReasons)
 			sets.waived = filtersShortCandidates(c.mode, rp.rule.Rule) && c.marketUnavailable(dsl.MarketSwap) && len(sets.available) == 0 && sets.missingCount == 0
 		}
 		decision.Summary.Rules[ruleID] = RuleSummary{
@@ -1113,7 +1209,7 @@ func (c *denseEvalCtx) evaluateFrame(previous State) Decision {
 			Available: len(sets.available),
 			Missing:   sets.missingCount,
 			Held:      len(sets.frozen),
-			Budget:    rp.rule.Rule.Weight.Total.String(),
+			Budget:    rp.budgetStr,
 		}
 		if c.explain {
 			decision.Items = append(decision.Items, sets.items(ruleID, c.syms)...)
@@ -1148,16 +1244,37 @@ func (c *denseEvalCtx) evaluateFrame(previous State) Decision {
 
 	// 第二遍：逐规则求值
 	tolerance := quantizationTolerance(c.program)
-	contributions := make(map[string]quant.Decimal)
+	useDenseSinglePortfolio := c.mode.Single() && c.program.Strategy.Portfolio.Limits == nil && len(frozenSetMap) == 0 && len(frozenKeys) == 0
+	var contributions map[string]quant.Decimal
 	var groups map[string]map[string]quant.Decimal
-	if c.program.Strategy.Portfolio.Limits != nil {
-		groups = make(map[string]map[string]quant.Decimal, numRules)
+	if useDenseSinglePortfolio {
+		s := c.session
+		if cap(s.contribVals) < numSyms {
+			s.contribVals = make([]quant.Decimal, numSyms)
+			s.contribEpoch = make([]uint32, numSyms)
+		} else {
+			s.contribVals = s.contribVals[:numSyms]
+			s.contribEpoch = s.contribEpoch[:numSyms]
+		}
+		s.contribBits = ensureBits(s.contribBits, numSyms)
+		s.contribCurEpoch++
+		if s.contribCurEpoch == 0 {
+			clear(s.contribEpoch)
+			s.contribCurEpoch = 1
+		}
+		s.contribSyms = s.contribSyms[:0]
+	} else {
+		contributions = make(map[string]quant.Decimal)
+		if c.program.Strategy.Portfolio.Limits != nil {
+			groups = make(map[string]map[string]quant.Decimal, numRules)
+		}
 	}
 	for i := 0; i < numRules; i++ {
 		rp := &c.schema.RulePlans[i]
 		ruleID := rp.rule.Rule.ID
 		result, err := c.denseEvaluateRank(i, &partitions[i], previous.Rules[ruleID], tolerance)
 		if err != nil {
+			c.session.rollbackPeakUndo()
 			if c.explain {
 				for j := i; j < numRules; j++ {
 					decision.Items = append(decision.Items, partitions[j].unevaluated(c.schema.RulePlans[j].rule.Rule.ID, c.syms)...)
@@ -1172,42 +1289,286 @@ func (c *denseEvalCtx) evaluateFrame(previous State) Decision {
 		allocated := quant.Zero()
 		var group map[string]quant.Decimal
 		if groups != nil {
-			group = make(map[string]quant.Decimal, len(result.weights))
+			wLen := len(result.weights)
+			if result.useDenseWeights {
+				wLen = len(result.denseWeights)
+			}
+			group = make(map[string]quant.Decimal, wLen)
 			groups[ruleID] = group
 		}
 		weightedCount := 0
-		for id, weight := range result.weights {
-			market := rp.ruleMarket
-			if market == "" {
-				market = c.denseContributionMarket(id, weight.IsNegative())
+		if useDenseSinglePortfolio {
+			s := c.session
+			ep := s.contribCurEpoch
+			if result.useDenseWeights {
+				if c.fastState {
+					for _, dw := range result.denseWeights {
+						sym, weight := dw.sym, dw.weight
+						if s.contribEpoch[sym] != ep {
+							s.contribEpoch[sym] = ep
+							s.contribVals[sym] = weight
+							setBit(s.contribBits, sym)
+						} else {
+							s.contribVals[sym] = s.contribVals[sym].Add(weight)
+						}
+					}
+				} else {
+					for _, dw := range result.denseWeights {
+						sym, weight := dw.sym, dw.weight
+						if s.contribEpoch[sym] != ep {
+							s.contribEpoch[sym] = ep
+							s.contribVals[sym] = weight
+							setBit(s.contribBits, sym)
+						} else {
+							s.contribVals[sym] = s.contribVals[sym].Add(weight)
+						}
+						display := abs(truncateWeightWith(weight, tolerance))
+						if !display.IsZero() {
+							weightedCount++
+						}
+						allocated = allocated.Add(display)
+					}
+				}
+			} else {
+				for id, weight := range result.weights {
+					if sym, ok := c.syms.Lookup(id); ok {
+						if s.contribEpoch[sym] != ep {
+							s.contribEpoch[sym] = ep
+							s.contribVals[sym] = weight
+							setBit(s.contribBits, sym)
+						} else {
+							s.contribVals[sym] = s.contribVals[sym].Add(weight)
+						}
+					}
+					if !c.fastState {
+						display := abs(truncateWeightWith(weight, tolerance))
+						if !display.IsZero() {
+							weightedCount++
+						}
+						allocated = allocated.Add(display)
+					}
+				}
 			}
-			key := TargetKey(id, market)
-			contributions[key] = contributions[key].Add(weight)
-			if group != nil {
-				group[key] = group[key].Add(weight)
+		} else if result.useDenseWeights {
+			for _, dw := range result.denseWeights {
+				id := c.syms.ID(dw.sym)
+				weight := dw.weight
+				market := rp.ruleMarket
+				if market == "" {
+					market = c.denseContributionMarket(id, weight.IsNegative())
+				}
+				key := c.syms.TargetKeyOf(dw.sym, market)
+				contributions[key] = contributions[key].Add(weight)
+				if group != nil {
+					group[key] = group[key].Add(weight)
+				}
+				display := abs(truncateWeightWith(weight, tolerance))
+				if !display.IsZero() {
+					weightedCount++
+				}
+				allocated = allocated.Add(display)
 			}
-			display := abs(truncateWeightWith(weight, tolerance))
-			if !display.IsZero() {
-				weightedCount++
+		} else {
+			for id, weight := range result.weights {
+				market := rp.ruleMarket
+				if market == "" {
+					market = c.denseContributionMarket(id, weight.IsNegative())
+				}
+				var key string
+				if sym, ok := c.syms.Lookup(id); ok {
+					key = c.syms.TargetKeyOf(sym, market)
+				} else {
+					key = TargetKey(id, market)
+				}
+				contributions[key] = contributions[key].Add(weight)
+				if group != nil {
+					group[key] = group[key].Add(weight)
+				}
+				display := abs(truncateWeightWith(weight, tolerance))
+				if !display.IsZero() {
+					weightedCount++
+				}
+				allocated = allocated.Add(display)
 			}
-			allocated = allocated.Add(display)
 		}
-		summary := decision.Summary.Rules[ruleID]
-		summary.Filtered, summary.Scored, summary.Selected, summary.Weighted = result.filtered, result.scored, result.selected, weightedCount
-		summary.Allocated = allocated.String()
-		summary.StopLoss, summary.TrailingStop, summary.TakeProfit = result.stops[reasonStopLoss], result.stops[reasonTrailingStop], result.stops[reasonTakeProfit]
-		decision.Summary.Rules[ruleID] = summary
+		if !c.fastState {
+			summary := decision.Summary.Rules[ruleID]
+			summary.Filtered, summary.Scored, summary.Selected, summary.Weighted = result.filtered, result.scored, result.selected, weightedCount
+			summary.Allocated = allocated.String()
+			summary.StopLoss, summary.TrailingStop, summary.TakeProfit = result.stops[reasonStopLoss], result.stops[reasonTrailingStop], result.stops[reasonTakeProfit]
+			decision.Summary.Rules[ruleID] = summary
+		}
 		decision.State.Rules[ruleID] = result.state
-		decision.Summary.Notes = append(decision.Summary.Notes, result.notes...)
+		if !c.fastState && len(result.notes) > 0 {
+			decision.Summary.Notes = append(decision.Summary.Notes, result.notes...)
+		}
 		if c.explain {
 			decision.Items = append(decision.Items, partitions[i].notExpected(ruleID, previous.Rules[ruleID].Held, c.syms)...)
 			decision.Items = mergeStopItems(decision.Items, result.items)
 		}
 	}
+	if useDenseSinglePortfolio {
+		if err := c.applyPortfolioDenseSingle(&decision, c.program.Strategy.Portfolio, previous, tolerance); err != nil {
+			c.session.rollbackPeakUndo()
+			return skipped(decision, previous, SkipConfigError, err.Error())
+		}
+		if c.fastState {
+			c.session.fastParity ^= 1
+		}
+		return decision
+	}
+	if c.session.prevTargetsValid {
+		previous.Targets = c.session.materializeTargetsMap()
+	}
+	if decision.State.Targets == nil {
+		decision.State.Targets = map[string]quant.Decimal{}
+	}
+	if c.held == nil && len(previous.Targets) > 0 {
+		c.held = indexHeld(previous)
+	}
 	if err := applyPortfolio(&decision, c.program.Strategy.Portfolio, c.mode, contributions, groups, frozenSetMap, frozenKeys, previous, c.held, tolerance); err != nil {
+		c.session.rollbackPeakUndo()
 		return skipped(decision, previous, SkipConfigError, err.Error())
 	}
+	// applyPortfolio 已把新一期目标直接写入 decision.State.Targets，此时安全关闭 prevTargetsValid。
+	c.session.prevTargetsValid = false
+	if c.fastState {
+		c.session.fastParity ^= 1
+	}
 	return decision
+}
+
+// applyPortfolioDenseSingle 是单市场无 limits/frozen 的零 map 组合合成快路径，与 applyPortfolio 逐位等价。
+func (c *denseEvalCtx) applyPortfolioDenseSingle(decision *Decision, portfolio dsl.Portfolio, previous State, tolerance quant.Decimal) error {
+	s := c.session
+	s.contribSyms = appendBitsToSlice(s.contribSyms, s.contribBits)
+	c.syms.sortByID(s.contribSyms)
+	mktName := c.mode.Select
+	mIdx, hasMktIdx := c.syms.MarketIndex(mktName)
+	spotLike := dsl.SpotLike(mktName)
+
+	var targetsSlice []Target
+	if c.fastState {
+		if cap(s.targetsBuf) < len(s.contribSyms) {
+			s.targetsBuf = make([]Target, 0, max(len(s.contribSyms), cap(s.targetsBuf)*2))
+		}
+		targetsSlice = s.targetsBuf[:0]
+	} else {
+		targetsSlice = make([]Target, 0, len(s.contribSyms))
+	}
+	quantized := quantizedTargets{
+		gross:   quant.Zero(),
+		net:     quant.Zero(),
+		targets: targetsSlice,
+	}
+	s.targetSymsBuf = s.targetSymsBuf[:0]
+	for _, sym := range s.contribSyms {
+		weight := s.contribVals[sym]
+		if weight.IsZero() {
+			continue
+		}
+		id := c.syms.ID(sym)
+		if portfolio.HasMaxWeight && abs(weight).Cmp(portfolio.MaxWeight) > 0 {
+			capped := portfolio.MaxWeight
+			if weight.IsNegative() {
+				capped = capped.Neg()
+			}
+			if !c.fastState {
+				quantized.notes = append(quantized.notes, fmt.Sprintf("%s 的合成权重 %s 超过 portfolio.max_weight，裁剪为 %s，超出部分留现金", id, weight.String(), capped.String()))
+			}
+			weight = capped
+		}
+		prevLen := len(quantized.targets)
+		quantized.add(Target{InstrumentID: id, Market: mktName, Weight: truncateWeightWith(weight, tolerance)})
+		if len(quantized.targets) > prevLen {
+			s.targetSymsBuf = append(s.targetSymsBuf, sym)
+		}
+	}
+	if !c.fastState && len(quantized.notes) > 0 {
+		decision.Summary.Notes = append(decision.Summary.Notes, quantized.notes...)
+	}
+	quantized = fitBudget(quantized, nil, portfolio, c.mode, &decision.Summary)
+	if c.fastState && cap(quantized.targets) > cap(s.targetsBuf) {
+		s.targetsBuf = quantized.targets
+	}
+	if spotLike {
+		for _, target := range quantized.targets {
+			if target.Weight.IsNegative() {
+				return fmt.Errorf("现货不允许负权重：%s = %s", target.InstrumentID, target.Weight.String())
+			}
+		}
+	}
+	decision.Targets = quantized.targets
+	if c.fastState {
+		numSyms := c.syms.Len()
+		s.ensureTargetBuffers(numSyms)
+		s.nextTargetCurEpoch++
+		if s.nextTargetCurEpoch == 0 {
+			clear(s.nextTargetEpoch)
+			s.nextTargetCurEpoch = 1
+		}
+		newEp := s.nextTargetCurEpoch
+		nextVals := s.nextTargetVals
+		nextEpoch := s.nextTargetEpoch
+		nextSyms := s.nextTargetSyms[:0]
+
+		aligned := len(s.targetSymsBuf) == len(quantized.targets)
+		for i, target := range quantized.targets {
+			var sym uint32
+			ok := false
+			if aligned {
+				cand := s.targetSymsBuf[i]
+				if c.syms.ID(cand) == target.InstrumentID {
+					sym, ok = cand, true
+				}
+			}
+			if !ok {
+				sym, ok = c.syms.Lookup(target.InstrumentID)
+			}
+			if !ok {
+				continue
+			}
+			nextEpoch[sym] = newEp
+			nextVals[sym] = target.Weight
+			nextSyms = append(nextSyms, sym)
+		}
+		s.prevTargetVals, s.nextTargetVals = nextVals, s.prevTargetVals
+		s.prevTargetEpoch, s.nextTargetEpoch = nextEpoch, s.prevTargetEpoch
+		s.prevTargetCurEpoch, s.nextTargetCurEpoch = newEp, s.prevTargetCurEpoch
+		s.prevTargetSyms, s.nextTargetSyms = nextSyms, s.prevTargetSyms[:0]
+		s.prevTargetsMkt = mktName
+		s.prevTargetsValid = true
+		decision.State.Targets = nil
+		return nil
+	}
+	decision.Summary.Gross = quantized.gross.String()
+	decision.Summary.Net = quantized.net.String()
+	decision.Summary.Cash = quant.One().Sub(quantized.net).String()
+
+	stateTargets := make(map[string]quant.Decimal, len(quantized.targets))
+	turnoverSum := quant.Zero()
+	for _, target := range quantized.targets {
+		var key string
+		if hasMktIdx {
+			if sym, ok := c.syms.Lookup(target.InstrumentID); ok {
+				key = c.syms.TargetKey(sym, mIdx)
+			}
+		}
+		if key == "" {
+			key = TargetKey(target.InstrumentID, target.Market)
+		}
+		stateTargets[key] = target.Weight
+		old := previous.Targets[key]
+		turnoverSum = turnoverSum.Add(abs(target.Weight.Sub(old)))
+	}
+	for key, old := range previous.Targets {
+		if _, exists := stateTargets[key]; !exists {
+			turnoverSum = turnoverSum.Add(abs(old))
+		}
+	}
+	decision.State.Targets = stateTargets
+	decision.Summary.Turnover = turnoverSum.Div(quant.FromInt64(2)).RoundTo(WeightPlaces).String()
+	return nil
 }
 
 func (c *denseEvalCtx) denseContributionMarket(id string, negative bool) string {
@@ -1289,42 +1650,79 @@ func (c *denseEvalCtx) denseApplyScale(rp *ruleDensePlan, view *DenseMarketView,
 			}
 		}
 	}
-	for _, id := range sortedIDs(result.weights) {
+	var scaleBuf [64]byte
+	updateExplain := func(id string, weight quant.Decimal, scale float64) {
+		if !c.explain {
+			return
+		}
+		if i, ok := at[id]; ok {
+			display := truncateWeightWith(weight, tolerance)
+			if result.items[i].Stage == StageDropped && !display.IsZero() {
+				restored := result.truncatedReasons[id]
+				if suffix, ok := strings.CutPrefix(result.items[i].Reason, reasonWeightTruncatedZero+";"); ok && suffix != "" {
+					if restored == "" {
+						restored = suffix
+					} else {
+						restored = restored + ";" + suffix
+					}
+				}
+				result.items[i].Stage = StageWeighted
+				result.items[i].Reason = restored
+			}
+			if result.items[i].Stage == StageWeighted {
+				result.items[i].Weight = display.String()
+				result.items[i].Scale = formatScore(scale)
+			}
+		}
+	}
+	if result.useDenseWeights {
+		out := result.denseWeights[:0]
+		for _, dw := range result.denseWeights {
+			scale, _ := c.denseScaleOf(rp, view, dw.sym)
+			b := strconv.AppendFloat(scaleBuf[:0], scale, 'f', scaleDigits, 64)
+			factor, err := quant.ParseLiteral(unsafe.String(unsafe.SliceData(b), len(b)))
+			if err != nil {
+				factor = quant.Zero()
+			}
+			weight := dw.weight.Mul(factor)
+			if !weight.IsZero() {
+				out = append(out, denseSymWeight{sym: dw.sym, weight: weight})
+			}
+			if c.explain {
+				updateExplain(c.syms.ID(dw.sym), weight, scale)
+			}
+		}
+		result.denseWeights = out
+		return
+	}
+	applyOne := func(id string, weight quant.Decimal) {
 		sym, ok := c.syms.Lookup(id)
 		var scale float64
 		if ok {
 			scale, _ = c.denseScaleOf(rp, view, sym)
 		}
-		factor, err := quant.ParseLiteral(strconv.FormatFloat(scale, 'f', scaleDigits, 64))
+		b := strconv.AppendFloat(scaleBuf[:0], scale, 'f', scaleDigits, 64)
+		factor, err := quant.ParseLiteral(unsafe.String(unsafe.SliceData(b), len(b)))
 		if err != nil {
 			factor = quant.Zero()
 		}
-		weight := result.weights[id].Mul(factor)
+		weight = weight.Mul(factor)
 		if weight.IsZero() {
 			delete(result.weights, id)
 		} else {
 			result.weights[id] = weight
 		}
 		if c.explain {
-			if i, ok := at[id]; ok {
-				display := truncateWeightWith(weight, tolerance)
-				if result.items[i].Stage == StageDropped && !display.IsZero() {
-					restored := result.truncatedReasons[id]
-					if suffix, ok := strings.CutPrefix(result.items[i].Reason, reasonWeightTruncatedZero+";"); ok && suffix != "" {
-						if restored == "" {
-							restored = suffix
-						} else {
-							restored = restored + ";" + suffix
-						}
-					}
-					result.items[i].Stage = StageWeighted
-					result.items[i].Reason = restored
-				}
-				if result.items[i].Stage == StageWeighted {
-					result.items[i].Weight = display.String()
-					result.items[i].Scale = formatScore(scale)
-				}
-			}
+			updateExplain(id, weight, scale)
+		}
+	}
+	if c.explain {
+		for _, id := range sortedIDs(result.weights) {
+			applyOne(id, result.weights[id])
+		}
+	} else {
+		for id, weight := range result.weights {
+			applyOne(id, weight)
 		}
 	}
 }
@@ -1350,10 +1748,15 @@ func newDenseStopTracker(rp *ruleDensePlan, view *DenseMarketView, syms *SymbolI
 	if rp.rule.Rule.Stop == nil {
 		return nil
 	}
-	cooldown := make(map[string]int64, len(previous.Cooldown))
-	for id, until := range previous.Cooldown {
-		if until >= barIndex {
-			cooldown[id] = until
+	var cooldown map[string]int64
+	if len(previous.Cooldown) > 0 {
+		for id, until := range previous.Cooldown {
+			if until >= barIndex {
+				if cooldown == nil {
+					cooldown = make(map[string]int64, len(previous.Cooldown))
+				}
+				cooldown[id] = until
+			}
 		}
 	}
 	return &denseStopTracker{
@@ -1365,9 +1768,6 @@ func newDenseStopTracker(rp *ruleDensePlan, view *DenseMarketView, syms *SymbolI
 		closeCol: rp.stopCloseCol,
 		highCol:  rp.stopHighCol,
 		lowCol:   rp.stopLowCol,
-		stopped:  map[string]string{},
-		units:    map[string]int{},
-		counts:   map[string]int{},
 		cooldown: cooldown,
 	}
 }
@@ -1399,16 +1799,58 @@ func (t *denseStopTracker) readPrices(sym uint32, mode string) (stopPrices, bool
 	return prices, true
 }
 
-func (t *denseStopTracker) check(id string, entry StopEntry) (StopEntry, bool) {
-	sym, ok := t.syms.Lookup(id)
+func (t *denseStopTracker) checkNumeric(sym uint32, id string, price, peak float64) (newPeak float64, peakChanged bool, hit bool) {
+	prices, ok := t.readPrices(sym, t.stop.Price)
 	if !ok {
-		return entry, false
+		return peak, false, false
 	}
+	if reason := evaluateStopValues(t.stop, price, peak, prices, t.short); reason != "" {
+		if t.stopped == nil {
+			t.stopped = make(map[string]string, 4)
+			t.units = make(map[string]int, 4)
+			t.counts = make(map[string]int, 3)
+		}
+		if t.cooldown == nil {
+			t.cooldown = make(map[string]int64, 4)
+		}
+		t.stopped[id] = strongerStopReason(t.stopped[id], reason)
+		t.units[id]++
+		t.counts[reason]++
+		t.cooldown[id] = t.barIndex + int64(t.stop.CooldownBars)
+		return peak, false, true
+	}
+	effPeak := peak
+	if effPeak <= 0 {
+		effPeak = price
+	}
+	if (t.short && prices.favorable < effPeak) || (!t.short && prices.favorable > effPeak) {
+		return prices.favorable, true, false
+	}
+	return peak, false, false
+}
+
+func (t *denseStopTracker) openPriceSym(sym uint32) (float64, bool) {
+	prices, ok := t.readPrices(sym, dsl.StopPriceClose)
+	if !ok {
+		return 0, false
+	}
+	return prices.close, true
+}
+
+func (t *denseStopTracker) checkSym(sym uint32, id string, entry StopEntry) (StopEntry, bool) {
 	prices, ok := t.readPrices(sym, t.stop.Price)
 	if !ok {
 		return entry, false
 	}
 	if reason := evaluateStop(t.stop, entry, prices, t.short); reason != "" {
+		if t.stopped == nil {
+			t.stopped = make(map[string]string, 4)
+			t.units = make(map[string]int, 4)
+			t.counts = make(map[string]int, 3)
+		}
+		if t.cooldown == nil {
+			t.cooldown = make(map[string]int64, 4)
+		}
 		t.stopped[id] = strongerStopReason(t.stopped[id], reason)
 		t.units[id]++
 		t.counts[reason]++
@@ -1416,6 +1858,14 @@ func (t *denseStopTracker) check(id string, entry StopEntry) (StopEntry, bool) {
 		return entry, true
 	}
 	return advancePeak(entry, prices, t.short), false
+}
+
+func (t *denseStopTracker) check(id string, entry StopEntry) (StopEntry, bool) {
+	sym, ok := t.syms.Lookup(id)
+	if !ok {
+		return entry, false
+	}
+	return t.checkSym(sym, id, entry)
 }
 
 func (t *denseStopTracker) justStopped(id string) bool {
@@ -1436,11 +1886,7 @@ func (t *denseStopTracker) excluded(id string) bool {
 	return inCooldown(t.cooldown, id, t.barIndex)
 }
 
-func (t *denseStopTracker) open(id string) (StopEntry, bool) {
-	sym, ok := t.syms.Lookup(id)
-	if !ok {
-		return StopEntry{}, false
-	}
+func (t *denseStopTracker) openSym(sym uint32) (StopEntry, bool) {
 	prices, ok := t.readPrices(sym, dsl.StopPriceClose)
 	if !ok {
 		return StopEntry{}, false
@@ -1448,15 +1894,26 @@ func (t *denseStopTracker) open(id string) (StopEntry, bool) {
 	return newStopEntry(prices.close, t.barIndex), true
 }
 
+func (t *denseStopTracker) open(id string) (StopEntry, bool) {
+	sym, ok := t.syms.Lookup(id)
+	if !ok {
+		return StopEntry{}, false
+	}
+	return t.openSym(sym)
+}
+
 func (t *denseStopTracker) cooldownState() map[string]int64 {
-	out := make(map[string]int64)
+	if len(t.cooldown) == 0 {
+		return nil
+	}
+	var out map[string]int64
 	for id, until := range t.cooldown {
 		if until > t.barIndex {
+			if out == nil {
+				out = make(map[string]int64, len(t.cooldown))
+			}
 			out[id] = until
 		}
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	return out
 }
@@ -1654,6 +2111,7 @@ func buildPairSynthSchema(program *dsl.Program) *DenseSchema {
 		rp := ruleDensePlan{
 			ruleIdx:      i,
 			rule:         r,
+			budgetStr:    r.Rule.Weight.Total.String(),
 			cols:         s.resolveCols(cols),
 			heldCols:     s.resolveCols(hCols),
 			groupCol:     -1,
@@ -1669,6 +2127,14 @@ func buildPairSynthSchema(program *dsl.Program) *DenseSchema {
 			holdEntry:    s.buildExprPlan(r.HoldEntry),
 			holdExit:     s.buildExprPlan(r.HoldExit),
 			scale:        s.buildExprPlan(r.Scale),
+		}
+		if r.Rule.Holding != nil {
+			batchKeys := r.Rule.Holding.BatchKeys()
+			sortedOffsets := make([]int, len(batchKeys))
+			copy(sortedOffsets, batchKeys)
+			sort.Ints(sortedOffsets)
+			rp.holdingOffsets = sortedOffsets
+			rp.holdingBudgets = quant.DivideStableSlice(r.Rule.Weight.Total, len(sortedOffsets), nil)
 		}
 		if r.Rule.Weight.Method == dsl.WeightMethodColumn && r.Rule.Weight.Column != "" {
 			if idx, ok := colByName[r.Rule.Weight.Column]; ok {

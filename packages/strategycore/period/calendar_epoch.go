@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/packages/barclock"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 )
+
+var epochClockCache sync.Map // map[string]epochPeriodClock
 
 // epochPeriodClock 是 crypto 24x7 的定长周期（可选携带整分钟起点偏移，如 1h@15m）：
 // 桶全部由 barclock 的 epoch_utc 时钟（NewEpochOffset）切分，这里不再自己算对齐与推进。
@@ -23,6 +26,9 @@ type epochPeriodClock struct {
 // epochClockFor 返回 crypto 某个周期（可选携带偏移）的时钟：写法无效或 barclock 不支持（如 30s、1w、1mo、
 // 不整除一天、1d 带偏移等）时返回 ErrUnsupportedCalendar。
 func epochClockFor(raw string) (periodClock, error) {
+	if cached, ok := epochClockCache.Load(raw); ok {
+		return cached.(epochPeriodClock), nil
+	}
 	bar, err := frequencypkg.ParseBar(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q：%w", ErrUnsupportedCalendar, DefaultCalendar, strings.TrimSpace(raw), err)
@@ -32,7 +38,9 @@ func epochClockFor(raw string) (periodClock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w：日历 %q 不支持频率 %q：%v", ErrUnsupportedCalendar, DefaultCalendar, bar.String(), err)
 	}
-	return epochPeriodClock{clock: clock, period: duration}, nil
+	res := epochPeriodClock{clock: clock, period: duration}
+	epochClockCache.Store(raw, res)
+	return res, nil
 }
 
 // bucketAt 返回包含 t 的桶：定长周期任何时刻都落在一根之内，t 先规整到桶起点。

@@ -232,9 +232,9 @@ func PearsonCorrelation(x, y []float64) *float64 {
 	for i := 0; i < valid; i++ {
 		dx := xs[i] - meanX
 		dy := ys[i] - meanY
-		covSum += dx * dy
-		varXSum += dx * dx
-		varYSum += dy * dy
+		covSum += float64(dx * dy)
+		varXSum += float64(dx * dx)
+		varYSum += float64(dy * dy)
 	}
 	denomN := float64(valid - 1)
 	stdX := math.Sqrt(varXSum / denomN)
@@ -471,11 +471,11 @@ func ComputeMarginalContribution(baseReturns [][]float64, baseWeights []float64,
 	for t := 0; t < n; t++ {
 		baseR := 0.0
 		for i, s := range baseReturns {
-			baseR += normWeights[i] * s[t]
+			baseR += float64(normWeights[i] * s[t])
 		}
 		candR := candidateReturns[t]
 		beforeRets[t] = baseR
-		afterRets[t] = (1-candidateWeight)*baseR + candidateWeight*candR
+		afterRets[t] = float64((1-candidateWeight)*baseR) + float64(candidateWeight*candR)
 		if isFinite(baseR) && isFinite(candR) && baseR < -ReturnFlatEps {
 			baseDownside = append(baseDownside, baseR)
 			candDownside = append(candDownside, candR)

@@ -11,11 +11,8 @@ import (
 	"math"
 	"sort"
 
-	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
-	"github.com/mooyang-code/moox/packages/strategycore/frame"
 	"github.com/mooyang-code/moox/packages/strategycore/ledger"
-	"github.com/mooyang-code/moox/packages/strategycore/period"
 	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
@@ -106,22 +103,11 @@ type Scenario struct {
 	Verify func(snap ScenarioSnapshot) error
 }
 
-// captureModeKey 供测试切换对照样例执行模式（Explain=false 或 Legacy 参照引擎），不影响外部签名。
+// captureModeKey 供测试切换对照样例执行模式（Explain=false），不影响外部签名。
 type captureModeKey struct{}
 
 type captureMode struct {
 	disableExplain bool
-	useLegacy      bool
-}
-
-func legacyEvaluateBar(ctx context.Context, program *dsl.Program, resolved frame.Resolved, markets []sim.Market, members frame.Membership, segments map[string]sim.MarketSegment, bar period.PeriodBoundaries, state engine.State) (engine.Decision, engine.Frame, error) {
-	// 通过 sim.EvaluateBar 构造出完全一致的 engine.Frame，再交由 engine.EvaluateLegacy 独立求值对照。
-	dec, assembled, err := sim.EvaluateBar(ctx, program, resolved, markets, members, segments, bar, state)
-	if err != nil || dec.Status == engine.StatusSkipped && len(assembled.Markets) == 0 {
-		return dec, assembled, err
-	}
-	leg, err := engine.EvaluateLegacy(program, assembled, state)
-	return leg, assembled, err
 }
 
 // captureRun 执行单策略 sim.Run 并抓取每期精确状态、目标权重、账本逐期权益/现金/费用/滑点/资金费/爆仓标记与最终 Metrics。
@@ -130,9 +116,6 @@ func captureRun(ctx context.Context, name string, req sim.RunRequest) (ScenarioS
 	req.Options.RecordBars = true
 	req.Options.RecordEvents = true
 	req.Options.Explain = !mode.disableExplain
-	if mode.useLegacy {
-		req.EvaluateBarFn = legacyEvaluateBar
-	}
 	res, err := sim.Run(ctx, req)
 	if err != nil {
 		return ScenarioSnapshot{}, fmt.Errorf("场景 %s 执行失败：%w", name, err)
@@ -146,9 +129,6 @@ func capturePoolRun(ctx context.Context, name string, req sim.PoolRunRequest) (S
 	req.Options.RecordBars = true
 	req.Options.RecordEvents = true
 	req.Options.Explain = !mode.disableExplain
-	if mode.useLegacy {
-		req.EvaluateBarFn = legacyEvaluateBar
-	}
 	res, err := sim.RunPool(ctx, req)
 	if err != nil {
 		return ScenarioSnapshot{}, fmt.Errorf("策略池场景 %s 执行失败：%w", name, err)

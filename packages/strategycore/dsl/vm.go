@@ -84,6 +84,18 @@ func (v vmVal) asFloat() (float64, bool) {
 	}
 }
 
+type fastKind uint8
+
+const (
+	fastNone fastKind = iota
+	fastConstFloat
+	fastCol
+	fastNegCol
+	fastAdd2Norms
+	fastColCmpConst
+	fastAnd2ColCmpConst
+)
+
 // bytecode 是单条 DSL 表达式编译后的紧凑字节码与常量池（只读、并发安全）。
 type bytecode struct {
 	code      []instr
@@ -93,6 +105,15 @@ type bytecode struct {
 	regexps   []*regexp.Regexp
 	maxStack  int
 	pureFloat bool // 仅含浮点/变量/四则与幂运算（无跳转、整数、布尔、字符串），走纯 float64 栈快路径
+
+	// 编译期识别的高频极简表达式特化字段（b.CurPresent == nil 时零栈清零直算）
+	fast    fastKind
+	fastA   int32
+	fastB   int32
+	fastOpA opcode
+	fastOpB opcode
+	fastKA  float64
+	fastKB  float64
 }
 
 // DenseBindings 是字节码 VM 在稠密列数组上的零分配输入视图：
@@ -154,7 +175,97 @@ func compileBytecode(root ast.Node, expr *Expression) (*bytecode, error) {
 	if bc.maxStack < 1 {
 		bc.maxStack = 1
 	}
+	bc.classifyFastPath(expr.Numeric)
 	return bc, nil
+}
+
+func isLoadCurColOp(op opcode) bool {
+	return op == opLoadCol || op == opLoadBar0 || op == opLoadSrcCol
+}
+
+func isFloatCmpOp(op opcode) bool {
+	return op == opGt || op == opGte || op == opLt || op == opLte
+}
+
+func (bc *bytecode) constFloatAt(ins instr) (float64, bool) {
+	switch ins.op {
+	case opConstFloat:
+		return bc.floats[ins.arg], true
+	case opConstInt:
+		return float64(bc.ints[ins.arg]), true
+	default:
+		return 0, false
+	}
+}
+
+func (bc *bytecode) classifyFastPath(numeric bool) {
+	code := bc.code
+	n := len(code)
+	if numeric {
+		if n == 1 {
+			if v, ok := bc.constFloatAt(code[0]); ok {
+				bc.fast = fastConstFloat
+				bc.fastKA = v
+				return
+			}
+			if isLoadCurColOp(code[0].op) {
+				bc.fast = fastCol
+				bc.fastA = code[0].arg
+				return
+			}
+		}
+		if n == 2 && isLoadCurColOp(code[0].op) && code[1].op == opNeg {
+			bc.fast = fastNegCol
+			bc.fastA = code[0].arg
+			return
+		}
+		if n == 3 && code[0].op == opLoadNorm && code[1].op == opLoadNorm && code[2].op == opAdd {
+			bc.fast = fastAdd2Norms
+			bc.fastA = code[0].arg
+			bc.fastB = code[1].arg
+			return
+		}
+		return
+	}
+	if n == 3 && isLoadCurColOp(code[0].op) && isFloatCmpOp(code[2].op) {
+		if k, ok := bc.constFloatAt(code[1]); ok {
+			bc.fast = fastColCmpConst
+			bc.fastA = code[0].arg
+			bc.fastKA = k
+			bc.fastOpA = code[2].op
+			return
+		}
+	}
+	if n == 7 &&
+		isLoadCurColOp(code[0].op) && isFloatCmpOp(code[2].op) &&
+		code[3].op == opJumpIfFalsePeek && code[3].arg == 7 &&
+		isLoadCurColOp(code[4].op) && isFloatCmpOp(code[6].op) {
+		k0, ok0 := bc.constFloatAt(code[1])
+		k1, ok1 := bc.constFloatAt(code[5])
+		if ok0 && ok1 {
+			bc.fast = fastAnd2ColCmpConst
+			bc.fastA = code[0].arg
+			bc.fastKA = k0
+			bc.fastOpA = code[2].op
+			bc.fastB = code[4].arg
+			bc.fastKB = k1
+			bc.fastOpB = code[6].op
+			return
+		}
+	}
+}
+
+func evalFastCmp(v, k float64, op opcode) bool {
+	switch op {
+	case opGt:
+		return v > k
+	case opGte:
+		return v >= k
+	case opLt:
+		return v < k
+	default:
+		return v <= k
+	}
 }
 
 type bcCompiler struct {
@@ -538,8 +649,20 @@ func (e *Expression) EvalFloatAt(b *DenseBindings, symIdx uint32, id string, sco
 		return 0, errExprNotCompiled
 	}
 	bc := e.code
-	if bc.pureFloat && b.CurPresent == nil {
-		return bc.evalPureFloatAt(b, symIdx, score), nil
+	if b.CurPresent == nil {
+		switch bc.fast {
+		case fastCol:
+			return b.CurCols[bc.fastA][symIdx], nil
+		case fastNegCol:
+			return -b.CurCols[bc.fastA][symIdx], nil
+		case fastConstFloat:
+			return bc.fastKA, nil
+		case fastAdd2Norms:
+			return b.NormCols[bc.fastA][symIdx] + b.NormCols[bc.fastB][symIdx], nil
+		}
+		if bc.pureFloat {
+			return bc.evalPureFloatAt(b, symIdx, score), nil
+		}
 	}
 	val, err := bc.evalAt(b, symIdx, id, score)
 	if err != nil {
@@ -557,7 +680,17 @@ func (e *Expression) EvalBoolAt(b *DenseBindings, symIdx uint32, id string, scor
 	if e == nil || e.code == nil {
 		return false, errExprNotCompiled
 	}
-	val, err := e.code.evalAt(b, symIdx, id, score)
+	bc := e.code
+	if b.CurPresent == nil {
+		switch bc.fast {
+		case fastColCmpConst:
+			return evalFastCmp(b.CurCols[bc.fastA][symIdx], bc.fastKA, bc.fastOpA), nil
+		case fastAnd2ColCmpConst:
+			return evalFastCmp(b.CurCols[bc.fastA][symIdx], bc.fastKA, bc.fastOpA) &&
+				evalFastCmp(b.CurCols[bc.fastB][symIdx], bc.fastKB, bc.fastOpB), nil
+		}
+	}
+	val, err := bc.evalAt(b, symIdx, id, score)
 	if err != nil {
 		return false, err
 	}
@@ -588,7 +721,7 @@ func (e *Expression) EvalFloatRow(curVals, prevVals, norms, params []float64, id
 }
 
 func (bc *bytecode) evalPureFloatAt(b *DenseBindings, symIdx uint32, score float64) float64 {
-	var fixed [32]float64
+	var fixed [8]float64
 	stack := fixed[:]
 	if bc.maxStack > len(fixed) {
 		stack = make([]float64, bc.maxStack)
@@ -645,7 +778,7 @@ func (bc *bytecode) evalPureFloatAt(b *DenseBindings, symIdx uint32, score float
 }
 
 func (bc *bytecode) evalPureFloatRow(curVals, prevVals, norms, params []float64, score float64) float64 {
-	var fixed [32]float64
+	var fixed [8]float64
 	stack := fixed[:]
 	if bc.maxStack > len(fixed) {
 		stack = make([]float64, bc.maxStack)
@@ -701,7 +834,7 @@ func (bc *bytecode) evalPureFloatRow(curVals, prevVals, norms, params []float64,
 }
 
 func (bc *bytecode) evalAt(b *DenseBindings, symIdx uint32, id string, score float64) (vmVal, error) {
-	var fixed [32]vmVal
+	var fixed [8]vmVal
 	stack := fixed[:]
 	if bc.maxStack > len(fixed) {
 		stack = make([]vmVal, bc.maxStack)
@@ -771,7 +904,7 @@ func (bc *bytecode) evalAt(b *DenseBindings, symIdx uint32, id string, score flo
 }
 
 func (bc *bytecode) evalRow(curVals, prevVals, norms, params []float64, id string, score float64) (vmVal, error) {
-	var fixed [32]vmVal
+	var fixed [8]vmVal
 	stack := fixed[:]
 	if bc.maxStack > len(fixed) {
 		stack = make([]vmVal, bc.maxStack)
