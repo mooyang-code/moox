@@ -803,7 +803,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		End:         pad + numTimes - 1,
 		Workers:     opts.Workers,
 		Params:      execParams,
-		PresentOnly: observedPresentOnly(inputs),
+		PresentOnly: presentOnlyUniverses(inputs),
 	})
 	if err != nil {
 		return StressResult{}, err
@@ -2147,7 +2147,7 @@ func runFactorParamScan(in paramScanInput) (map[string]ParamStress, error) {
 				End:         in.pad + in.numTimes - 1,
 				Workers:     in.workers,
 				Params:      buildExecParamMap(map[string]map[string]float64{in.factorID: candMap}, in.numSeries),
-				PresentOnly: observedPresentOnly(subInputs),
+				PresentOnly: presentOnlyUniverses(subInputs),
 			})
 			if err != nil {
 				return nil, err

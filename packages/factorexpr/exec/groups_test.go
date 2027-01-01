@@ -263,3 +263,243 @@ func TestCrossPresentOnlyDoesNotMergeWithCurrent(t *testing.T) {
 		expectCells(t, panel, res2, obsCol, "venue:a", map[string]float64{"A": 3, "D": 3, "E": math.NaN()})
 	}
 }
+
+// M2b：内部缺期填充行（MarkFilled）在 observed 与 current 两种口径下均绝不进入截面样本：
+//   - 逐行变换类（cs_rank/cs_zscore/cs_demean/cs_scale/cs_winsorize/cs_resid/gs_rank/gs_resid）在填充行输出 NaN；
+//   - 聚合广播类（cs_ref/cs_mean/cs_median/cs_count/cs_sum/cs_corr 与 gs_mean/gs_count/gx_rank 等）仅用真实行计算统计量，
+//     并将标量或同组统计量广播给填充行（若参考标的自身为填充行，cs_ref 返回 NaN 保持 Fail-Closed）。
+func TestCrossFilledRowSplitBroadcastSemantics(t *testing.T) {
+	keys := []SeriesKey{
+		{"BTC", "t"}, {"ETH", "t"}, {"SOL", "t"}, {"GAP", "t"}, {"GAP_ORPHAN", "t"}, {"GAP_NANG", "t"},
+	}
+	panel, err := NewPanel(1, []string{"x", "y", "g"}, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRow := func(subj string, x, y, g float64, filled bool) {
+		s, _ := panel.SeriesIndex(SeriesKey{Subject: subj, Tag: "t"})
+		panel.Set(0, s, 0, x)
+		panel.Set(1, s, 0, y)
+		panel.Set(2, s, 0, g)
+		if filled {
+			panel.MarkFilled(s, 0)
+		} else {
+			panel.MarkPresent(s, 0)
+		}
+	}
+	// 真实行：BTC(10, 2, g=1), ETH(20, 4, g=1), SOL(30, 6, g=2)
+	setRow("BTC", 10, 2, 1, false)
+	setRow("ETH", 20, 4, 1, false)
+	setRow("SOL", 30, 6, 2, false)
+	// 内部填充行：故意放极大极值 9999，若被误计入截面会显著污染均值/排名/计数/回归。
+	setRow("GAP", 9999, 9999, 1, true)
+	setRow("GAP_ORPHAN", 8888, 8888, 99, true)       // 组 99 在真实行中不存在
+	setRow("GAP_NANG", 7777, 7777, math.NaN(), true) // 分组键为 NaN
+
+	exprs := map[string]string{
+		"rank":     "cs_rank(x)",
+		"zscore":   "cs_zscore(x)",
+		"scale":    "cs_scale(x)",
+		"winsor":   "cs_winsorize(x, 2)",
+		"resid":    "cs_resid(y, x)",
+		"grank":    "gs_rank(x, g)",
+		"cmean":    "cs_mean(x)",
+		"ccount":   "cs_count(x > 0)",
+		"csum":     "cs_sum(x)",
+		"cref_btc": `cs_ref(x, "BTC")`,
+		"cref_gap": `cs_ref(x, "GAP")`,
+		"gmean":    "gs_mean(x, g)",
+		"gcount":   "gs_count(x > 0, g)",
+		"gxrank":   "gx_rank(x, g)",
+	}
+	nan := math.NaN()
+	for _, tc := range []struct {
+		name        string
+		universe    string
+		presentOnly map[string]bool
+	}{
+		{name: "observed", universe: "observed", presentOnly: map[string]bool{"observed": true}},
+		{name: "current", universe: "current", presentOnly: map[string]bool{"current": true}},
+		{name: "raw_current_no_present_only", universe: "", presentOnly: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inputs := make([]factorexpr.ProgramInput, 0, len(exprs))
+			for id, expr := range exprs {
+				f, err := factorexpr.Compile("output: " + expr + "\n")
+				if err != nil {
+					t.Fatalf("compile %s: %v", id, err)
+				}
+				inputs = append(inputs, factorexpr.ProgramInput{Key: id, FactorID: id, Factor: f, Universe: tc.universe})
+			}
+			prog, err := factorexpr.NewProgram(inputs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := Run(context.Background(), prog, panel, Options{Start: 0, End: 0, Workers: 2, PresentOnly: tc.presentOnly})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 逐行变换类：仅 BTC/ETH/SOL 三条真实行参与，所有填充行输出 NaN。
+			expectCells(t, panel, res, columnByName(res, "rank"), "t", map[string]float64{
+				"BTC": 1.0 / 3, "ETH": 2.0 / 3, "SOL": 1.0, "GAP": nan, "GAP_ORPHAN": nan, "GAP_NANG": nan,
+			})
+			expectCells(t, panel, res, columnByName(res, "zscore"), "t", map[string]float64{
+				"BTC": -1.0, "ETH": 0.0, "SOL": 1.0, "GAP": nan, "GAP_ORPHAN": nan, "GAP_NANG": nan,
+			})
+			expectCells(t, panel, res, columnByName(res, "scale"), "t", map[string]float64{
+				"BTC": 10.0 / 60, "ETH": 20.0 / 60, "SOL": 30.0 / 60, "GAP": nan,
+			})
+			expectCells(t, panel, res, columnByName(res, "winsor"), "t", map[string]float64{
+				"BTC": 10, "ETH": 20, "SOL": 30, "GAP": nan,
+			})
+			expectCells(t, panel, res, columnByName(res, "resid"), "t", map[string]float64{
+				"BTC": 0, "ETH": 0, "SOL": 0, "GAP": nan,
+			})
+			expectCells(t, panel, res, columnByName(res, "grank"), "t", map[string]float64{
+				"BTC": 0.5, "ETH": 1.0, "SOL": 1.0, "GAP": nan, "GAP_ORPHAN": nan, "GAP_NANG": nan,
+			})
+			// 全截面聚合广播类：仅由 BTC/ETH/SOL 算出（mean=20, count=3, sum=60），但仍广播写给填充行。
+			expectCells(t, panel, res, columnByName(res, "cmean"), "t", map[string]float64{
+				"BTC": 20, "ETH": 20, "SOL": 20, "GAP": 20, "GAP_ORPHAN": 20, "GAP_NANG": 20,
+			})
+			expectCells(t, panel, res, columnByName(res, "ccount"), "t", map[string]float64{
+				"BTC": 3, "ETH": 3, "SOL": 3, "GAP": 3, "GAP_ORPHAN": 3, "GAP_NANG": 3,
+			})
+			expectCells(t, panel, res, columnByName(res, "csum"), "t", map[string]float64{
+				"BTC": 60, "ETH": 60, "SOL": 60, "GAP": 60,
+			})
+			expectCells(t, panel, res, columnByName(res, "cref_btc"), "t", map[string]float64{
+				"BTC": 10, "ETH": 10, "SOL": 10, "GAP": 10, "GAP_ORPHAN": 10, "GAP_NANG": 10,
+			})
+			// 参考标的自身为填充行：全截面 Fail-Closed 返回 NaN。
+			expectCells(t, panel, res, columnByName(res, "cref_gap"), "t", map[string]float64{
+				"BTC": nan, "ETH": nan, "SOL": nan, "GAP": nan, "GAP_ORPHAN": nan, "GAP_NANG": nan,
+			})
+			// 分组聚合广播类：仅真实行参与各组统计（g=1 均值 15/计数 2，g=2 均值 30/计数 1）；
+			// GAP(g=1) 接收组 1 广播值，GAP_ORPHAN(g=99 无真实组) 与 GAP_NANG(g=NaN) 输出 NaN。
+			expectCells(t, panel, res, columnByName(res, "gmean"), "t", map[string]float64{
+				"BTC": 15, "ETH": 15, "SOL": 30, "GAP": 15, "GAP_ORPHAN": nan, "GAP_NANG": nan,
+			})
+			expectCells(t, panel, res, columnByName(res, "gcount"), "t", map[string]float64{
+				"BTC": 2, "ETH": 2, "SOL": 1, "GAP": 2, "GAP_ORPHAN": nan, "GAP_NANG": nan,
+			})
+			expectCells(t, panel, res, columnByName(res, "gxrank"), "t", map[string]float64{
+				"BTC": 0.5, "ETH": 0.5, "SOL": 1.0, "GAP": 0.5, "GAP_ORPHAN": nan, "GAP_NANG": nan,
+			})
+		})
+	}
+}
+
+func TestFilledBarCrossSectionEdgeCases(t *testing.T) {
+	nan := math.NaN()
+
+	// 1. 全截面都是填充行（0 条真实行）：逐行与聚合广播全部输出 NaN。
+	t.Run("all_filled_empty_samples", func(t *testing.T) {
+		p, err := NewPanel(1, []string{"x", "g"}, []SeriesKey{{"A", "t"}, {"B", "t"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, v := range []float64{10, 20} {
+			p.Set(0, i, 0, v)
+			p.Set(1, i, 0, 1)
+			p.MarkPresent(i, 0)
+			p.MarkFilled(i, 0)
+		}
+		fMean, err := factorexpr.Compile("output: cs_mean(x)\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fGMean, err := factorexpr.Compile("output: gs_mean(x, g)\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		prog, err := factorexpr.NewProgram([]factorexpr.ProgramInput{
+			{Key: "m", FactorID: "m", Factor: fMean, Universe: "observed"},
+			{Key: "gm", FactorID: "gm", Factor: fGMean, Universe: "observed"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := Run(context.Background(), prog, p, Options{Start: 0, End: 0, PresentOnly: map[string]bool{"observed": true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectCells(t, p, res, columnByName(res, "m"), "t", map[string]float64{"A": nan, "B": nan})
+		expectCells(t, p, res, columnByName(res, "gm"), "t", map[string]float64{"A": nan, "B": nan})
+	})
+
+	// 2. 全部真实行值为 NaN，仅填充行有有限值 -> 广播算子仍应输出 NaN（填充行绝不充当样本）。
+	t.Run("real_all_nan_filled_finite", func(t *testing.T) {
+		p, err := NewPanel(1, []string{"x"}, []SeriesKey{{"REAL", "t"}, {"FILL", "t"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Set(0, 0, 0, nan)
+		p.MarkPresent(0, 0)
+		p.Set(0, 1, 0, 999)
+		p.MarkPresent(1, 0)
+		p.MarkFilled(1, 0)
+		fMean, err := factorexpr.Compile("output: cs_mean(x)\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		prog, err := factorexpr.NewProgram([]factorexpr.ProgramInput{
+			{Key: "m", FactorID: "m", Factor: fMean, Universe: "observed"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := Run(context.Background(), prog, p, Options{Start: 0, End: 0, PresentOnly: map[string]bool{"observed": true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectCells(t, p, res, columnByName(res, "m"), "t", map[string]float64{"REAL": nan, "FILL": nan})
+	})
+
+	// 3. 恰好 1000 个真实分组 + 1 条填充行带第 1001 个分组键：
+	//    填充行不计入有效分组数，不得误触发 gs_too_many_groups；填充行因无对应真实组输出 NaN。
+	t.Run("filled_1001st_group_does_not_trigger_limit", func(t *testing.T) {
+		keys := make([]SeriesKey, 0, 1001)
+		for i := 0; i < 1000; i++ {
+			keys = append(keys, SeriesKey{Subject: fmt.Sprintf("S%04d", i), Tag: "t"})
+		}
+		keys = append(keys, SeriesKey{Subject: "FILL_EXTRA", Tag: "t"})
+		p, err := NewPanel(1, []string{"x", "g"}, keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 1000; i++ {
+			s, _ := p.SeriesIndex(SeriesKey{Subject: fmt.Sprintf("S%04d", i), Tag: "t"})
+			p.Set(0, s, 0, float64(i+1))
+			p.Set(1, s, 0, float64(i+1))
+			p.MarkPresent(s, 0)
+		}
+		sFill, _ := p.SeriesIndex(SeriesKey{Subject: "FILL_EXTRA", Tag: "t"})
+		p.Set(0, sFill, 0, 9999)
+		p.Set(1, sFill, 0, 1001)
+		p.MarkPresent(sFill, 0)
+		p.MarkFilled(sFill, 0)
+		fGMean, err := factorexpr.Compile("output: gs_mean(x, g)\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		prog, err := factorexpr.NewProgram([]factorexpr.ProgramInput{
+			{Key: "gm", FactorID: "gm", Factor: fGMean, Universe: "observed"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := Run(context.Background(), prog, p, Options{Start: 0, End: 0, Workers: 4, PresentOnly: map[string]bool{"observed": true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Warnings["gm"]) != 0 {
+			t.Fatalf("填充行孤立分组不应触发 gs_too_many_groups，实际告警：%v", res.Warnings["gm"])
+		}
+		expectCells(t, p, res, columnByName(res, "gm"), "t", map[string]float64{
+			"S0000":      1,
+			"S0999":      1000,
+			"FILL_EXTRA": nan,
+		})
+	})
+}

@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,8 +18,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	archivepb "github.com/mooyang-code/moox/modules/archive/proto/archivegen"
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
@@ -36,8 +39,9 @@ var snapshotCmd = &cobra.Command{
 	Aliases: []string{"快照"},
 	Short:   "研究快照：不可变多频率 Parquet 快照导出与完整性校验",
 	Long: "离线研究快照工具（纯 Go Parquet，无 DuckDB/CGO 依赖）：\n" +
-		"  - snapshot export：从本地归档目录或远端归档分区流式转写为不可变多频率 Parquet 快照，支持 --seal-from 物理切分研究段与封存段；\n" +
-		"  - snapshot verify：逐文件校验 manifest.json、SHA-256 与 Parquet 行数。",
+		"  - snapshot export：从本地归档目录或远端归档分区流式转写为不可变多频率 Parquet 快照，支持 --seal-from 物理切分与 --seal-encrypt 加密封存；\n" +
+		"  - snapshot verify：逐文件校验 manifest.json、SHA-256 与 Parquet 行数（支持加密封存目录免口令或 --decrypt-verify 核验）；\n" +
+		"  - snapshot unseal：在交互式终端输入口令，流式解密加密封存目录并完成明文快照自检。",
 	Run: func(cmd *cobra.Command, _ []string) {
 		_ = cmd.Help()
 	},
@@ -48,6 +52,7 @@ func init() {
 	snapshotCmd.AddCommand(
 		newSnapshotExportCommand(),
 		newSnapshotVerifyCommand(),
+		newSnapshotUnsealCommand(),
 	)
 }
 
@@ -64,6 +69,7 @@ func newSnapshotExportCommand() *cobra.Command {
 		fromRaw, toRaw                      string
 		outputDir                           string
 		sealFromRaw, researchDir, sealedDir string
+		sealEncrypt                         bool
 		mooxTag, mooxCommit                 string
 	)
 	cmd := &cobra.Command{
@@ -142,30 +148,59 @@ func newSnapshotExportCommand() *cobra.Command {
 				SealFrom:       sealFromTime,
 				ResearchDir:    strings.TrimSpace(researchDir),
 				SealedDir:      strings.TrimSpace(sealedDir),
+				SealEncrypt:    sealEncrypt,
 				Warn:           warnFn,
 			}
 
-			// 在发起任何远端查询或分区下载前先校验导出选项与目标目录。
+			// 先做无需口令的基础参数预检（含 --seal-encrypt 与 --seal-from 组合检查以及远端模式 --dataset 必填检查）。
+			if sealEncrypt {
+				opts.SealPassphrase = []byte("placeholder-for-precheck")
+			}
 			if err := snapshotexport.ValidateOptions(opts); err != nil {
+				opts.SealPassphrase = nil
 				return err
+			}
+			remoteMode := opts.ArchiveDir == "" && len(opts.DatasetDirs) == 0
+			if remoteMode && len(dsList) == 0 {
+				opts.SealPassphrase = nil
+				return errors.New("远端归档模式必须通过 --dataset 指定至少一个数据集 ID（或通过 --archive-dir / --dataset-dir 指定本地归档目录）")
+			}
+			if sealEncrypt {
+				pass, err := readInteractiveSealPassphrase(cmd.ErrOrStderr(), true)
+				if err != nil {
+					opts.SealPassphrase = nil
+					return err
+				}
+				defer snapshot.ZeroBytes(pass)
+				opts.SealPassphrase = pass
 			}
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
 			// 未传本地归档目录时走远端 ArchiveMgr + archive-worker 批量拉取模式。
-			if opts.ArchiveDir == "" && len(opts.DatasetDirs) == 0 {
-				if len(dsList) == 0 {
-					return errors.New("远端归档模式必须通过 --dataset 指定至少一个数据集 ID（或通过 --archive-dir / --dataset-dir 指定本地归档目录）")
-				}
+			if remoteMode {
 				tmpDir, err := os.MkdirTemp("", "moox-snapshot-remote-*")
 				if err != nil {
 					return fmt.Errorf("创建远端分区下载临时目录失败：%w", err)
 				}
 				defer os.RemoveAll(tmpDir)
+				if err := os.Chmod(tmpDir, 0o700); err != nil {
+					return fmt.Errorf("设置远端临时目录权限失败：%w", err)
+				}
+
+				var remoteEncKey []byte
+				if sealEncrypt {
+					// 远端 --seal-encrypt 模式下，下载分区使用随机会话密钥流式加密落盘，避免任何封存段明文进入 /tmp。
+					remoteEncKey, err = snapshot.NewRandomKey()
+					if err != nil {
+						return err
+					}
+					defer snapshot.ZeroBytes(remoteEncKey)
+				}
 
 				sources, remoteMeta, unrec, err := fetchRemoteArchiveSources(
-					ctx, file, hostFlag, spaceID, dsList, fromTime, toTime, tmpDir, opts.MetadataDB, warnFn,
+					ctx, file, hostFlag, spaceID, dsList, fromTime, toTime, tmpDir, opts.MetadataDB, remoteEncKey, warnFn,
 				)
 				if err != nil {
 					return err
@@ -198,6 +233,7 @@ func newSnapshotExportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&sealFromRaw, "seal-from", "", "物理封存切分时刻（RFC3339 或 UTC YYYY-MM-DD，需同时指定 --research-dir 与 --sealed-dir）")
 	cmd.Flags().StringVar(&researchDir, "research-dir", "", "研究段输出目录（严格 < seal-from）")
 	cmd.Flags().StringVar(&sealedDir, "sealed-dir", "", "封存段输出目录（[seal-from, to)，自动收紧至 0700 权限）")
+	cmd.Flags().BoolVar(&sealEncrypt, "seal-encrypt", false, "对封存目录启用纯 Go scrypt + AES-256-GCM 流式加密（口令仅通过终端交互输入；封存输出、外排及远端下载均零明文落盘，本地源归档不受影响）")
 	cmd.Flags().StringVar(&mooxTag, "moox-tag", "", "写入 manifest.json 的 moox_tag（默认取二进制构建版本）")
 	cmd.Flags().StringVar(&mooxCommit, "moox-commit", "", "写入 manifest.json 的 moox_commit_sha（默认取构建提交号）")
 	_ = cmd.MarkFlagRequired("space-id")
@@ -205,17 +241,36 @@ func newSnapshotExportCommand() *cobra.Command {
 }
 
 func newSnapshotVerifyCommand() *cobra.Command {
-	var dir string
+	var (
+		dir           string
+		decryptVerify bool
+	)
 	cmd := &cobra.Command{
 		Use:          "verify",
-		Short:        "校验快照目录的 manifest.json、逐文件 SHA-256 与 Parquet 行数（纯本地只读）",
+		Short:        "校验快照目录的 manifest.json、逐文件 SHA-256 与 Parquet 行数（纯本地只读，支持加密封存目录）",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if strings.TrimSpace(dir) == "" {
+			dir = strings.TrimSpace(dir)
+			if dir == "" {
 				return errors.New("--dir 必填")
 			}
-			res, err := snapshot.VerifyDir(strings.TrimSpace(dir))
+			if decryptVerify {
+				if !snapshot.IsEncryptedSealedDir(dir) {
+					return errors.New("--decrypt-verify 仅适用于加密封存快照目录（未找到 seal_envelope.json）")
+				}
+				pass, err := readInteractiveSealPassphrase(cmd.ErrOrStderr(), false)
+				if err != nil {
+					return err
+				}
+				defer snapshot.ZeroBytes(pass)
+				res, err := snapshot.VerifyEncryptedSealedDir(dir, pass)
+				if err != nil {
+					return err
+				}
+				return printJSON(cmd.OutOrStdout(), res)
+			}
+			res, err := snapshot.VerifyDir(dir)
 			if err != nil {
 				return err
 			}
@@ -223,8 +278,94 @@ func newSnapshotVerifyCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&dir, "dir", "", "快照目录路径（必填）")
+	cmd.Flags().BoolVar(&decryptVerify, "decrypt-verify", false, "对加密封存目录交互输入口令并在内存中解密核验内层明文摘要（不落盘明文）")
 	_ = cmd.MarkFlagRequired("dir")
 	return cmd
+}
+
+func newSnapshotUnsealCommand() *cobra.Command {
+	var (
+		dir       string
+		outputDir string
+	)
+	cmd := &cobra.Command{
+		Use:          "unseal",
+		Short:        "在交互式终端输入口令，流式解密加密封存快照目录至指定空目录并完成完整性自检",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			dir = strings.TrimSpace(dir)
+			outputDir = strings.TrimSpace(outputDir)
+			if dir == "" {
+				return errors.New("--dir 必填")
+			}
+			if outputDir == "" {
+				return errors.New("--output 必填")
+			}
+			if !snapshot.IsEncryptedSealedDir(dir) {
+				return errors.New("--dir 不是加密封存快照目录（未找到 seal_envelope.json）")
+			}
+			pass, err := readInteractiveSealPassphrase(cmd.ErrOrStderr(), false)
+			if err != nil {
+				return err
+			}
+			defer snapshot.ZeroBytes(pass)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			res, err := snapshot.DecryptSealedDirContext(ctx, dir, pass, outputDir)
+			if err != nil {
+				return err
+			}
+			return printJSON(cmd.OutOrStdout(), res)
+		},
+	}
+	cmd.Flags().StringVar(&dir, "dir", "", "加密封存快照目录路径（必填）")
+	cmd.Flags().StringVar(&outputDir, "output", "", "解密后的明文快照输出目录（须不存在或为空目录，0700 权限，必填）")
+	_ = cmd.MarkFlagRequired("dir")
+	_ = cmd.MarkFlagRequired("output")
+	return cmd
+}
+
+const minSealPassphraseLen = 8
+
+// readInteractiveSealPassphrase 仅允许从交互式终端读取封存口令，拒绝命令行参数、环境变量或管道重定向。
+func readInteractiveSealPassphrase(promptOut io.Writer, confirm bool) ([]byte, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return nil, errors.New("封存口令仅支持在交互式终端输入，不接受非交互输入、命令行参数或环境变量")
+	}
+	fmt.Fprint(promptOut, "请输入封存口令：")
+	pass, err := term.ReadPassword(fd)
+	fmt.Fprintln(promptOut)
+	if err != nil {
+		snapshot.ZeroBytes(pass)
+		return nil, fmt.Errorf("读取封存口令失败：%w", err)
+	}
+	if len(pass) == 0 {
+		snapshot.ZeroBytes(pass)
+		return nil, errors.New("封存口令不能为空")
+	}
+	if confirm && utf8.RuneCount(pass) < minSealPassphraseLen {
+		snapshot.ZeroBytes(pass)
+		return nil, fmt.Errorf("封存口令长度不能少于 %d 个字符", minSealPassphraseLen)
+	}
+	if confirm {
+		fmt.Fprint(promptOut, "请再次确认封存口令：")
+		again, err := term.ReadPassword(fd)
+		fmt.Fprintln(promptOut)
+		if err != nil {
+			snapshot.ZeroBytes(pass)
+			snapshot.ZeroBytes(again)
+			return nil, fmt.Errorf("读取确认口令失败：%w", err)
+		}
+		same := subtle.ConstantTimeCompare(pass, again) == 1
+		snapshot.ZeroBytes(again)
+		if !same {
+			snapshot.ZeroBytes(pass)
+			return nil, errors.New("两次输入的封存口令不一致")
+		}
+	}
+	return pass, nil
 }
 
 func dedupeDatasetIDs(raw []string) ([]string, error) {
@@ -295,8 +436,11 @@ func loadTaskBindingsJSON(path string) ([]snapshot.TaskBinding, error) {
 	return bindings, nil
 }
 
+const remoteDownloadDecryptScope = "remote-archive-download"
+
 // fetchRemoteArchiveSources 经操作员网关向 ArchiveMgr 查询归档任务与分区清单、向 archive-worker 11428 端口流式下载
 // 并校验 SHA-256，同时补齐元数据（优先 --metadata-db，否则通过 Storage Metadata 接口拉取）。
+// 当 remoteEncryptKey 非空时，下载的临时分区文件全部经随机会话密钥流式 AES-256-GCM 加密落盘，绝不写明文。
 func fetchRemoteArchiveSources(
 	ctx context.Context,
 	file, hostFlag, spaceID string,
@@ -304,6 +448,7 @@ func fetchRemoteArchiveSources(
 	from, to *time.Time,
 	downloadRoot string,
 	metadataDB string,
+	remoteEncryptKey []byte,
 	warn func(string),
 ) ([]snapshotexport.DatasetSource, *snapshotexport.MetadataBundle, []snapshot.UnrecoverableGap, error) {
 	hostID, err := resolveArchiveWorkerHost(file, hostFlag)
@@ -428,8 +573,11 @@ func fetchRemoteArchiveSources(
 			if strings.HasSuffix(strings.ToLower(p.GetFilePath()), ".csv") {
 				ext = ".csv"
 			}
+			if len(remoteEncryptKey) > 0 {
+				ext += ".enc"
+			}
 			localPath := filepath.Join(dsDir, p.GetPartitionKey()+ext)
-			if err := downloadVerifiedPartitionWithRetry(ctx, httpClient, spaceID, dsID, p.GetPartitionKey(), p.GetFileSha256(), localPath); err != nil {
+			if err := downloadVerifiedPartitionWithRetry(ctx, httpClient, spaceID, dsID, p.GetPartitionKey(), p.GetFileSha256(), localPath, remoteEncryptKey); err != nil {
 				return nil, nil, nil, err
 			}
 			files = append(files, localPath)
@@ -448,7 +596,7 @@ func fetchRemoteArchiveSources(
 		if alignment == "" {
 			alignment = snapshotexport.InferAlignment(spaceID, marketType, meta.SpaceMarket, metaDS.Calendar)
 		}
-		sources = append(sources, snapshotexport.DatasetSource{
+		src := snapshotexport.DatasetSource{
 			DatasetID:       dsID,
 			Bar:             bar,
 			MarketType:      marketType,
@@ -457,7 +605,12 @@ func fetchRemoteArchiveSources(
 			Columns:         metaDS.Columns,
 			DisabledColumns: metaDS.DisabledColumns,
 			Files:           files,
-		})
+		}
+		if len(remoteEncryptKey) > 0 {
+			src.SourceDecryptKey = remoteEncryptKey
+			src.SourceDecryptScope = remoteDownloadDecryptScope
+		}
+		sources = append(sources, src)
 	}
 	return sources, meta, unrecoverable, nil
 }
@@ -469,14 +622,14 @@ func isSafePartitionKey(key string) bool {
 	return !strings.ContainsAny(key, `/\:*?"<>| `)
 }
 
-func downloadVerifiedPartitionWithRetry(ctx context.Context, client *http.Client, spaceID, datasetID, partitionKey, expectedMetaSHA, dstPath string) error {
+func downloadVerifiedPartitionWithRetry(ctx context.Context, client *http.Client, spaceID, datasetID, partitionKey, expectedMetaSHA, dstPath string, encryptKey []byte) error {
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		retryable, err := downloadVerifiedPartition(ctx, client, spaceID, datasetID, partitionKey, expectedMetaSHA, dstPath)
+		retryable, err := downloadVerifiedPartition(ctx, client, spaceID, datasetID, partitionKey, expectedMetaSHA, dstPath, encryptKey)
 		if err == nil {
 			return nil
 		}
@@ -514,7 +667,7 @@ func remotePartitionOverlaps(p *archivepb.ArchivePartition, from, to *time.Time)
 	return true
 }
 
-func downloadVerifiedPartition(ctx context.Context, client *http.Client, spaceID, datasetID, partitionKey, expectedMetaSHA, dstPath string) (retryable bool, err error) {
+func downloadVerifiedPartition(ctx context.Context, client *http.Client, spaceID, datasetID, partitionKey, expectedMetaSHA, dstPath string, encryptKey []byte) (retryable bool, err error) {
 	query := url.Values{}
 	query.Set("space", spaceID)
 	query.Set("dataset", datasetID)
@@ -532,20 +685,38 @@ func downloadVerifiedPartition(ctx context.Context, client *http.Client, spaceID
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests, parseArchiveDataError(resp.StatusCode, raw)
 	}
-	f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return false, err
-	}
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(f, hasher), resp.Body)
-	closeErr := f.Close()
-	if copyErr != nil {
-		_ = os.Remove(dstPath)
-		return true, fmt.Errorf("写入分区 %s/%s/%s 失败：%w", spaceID, datasetID, partitionKey, copyErr)
-	}
-	if closeErr != nil {
-		_ = os.Remove(dstPath)
-		return false, closeErr
+	var written int64
+	if len(encryptKey) > 0 {
+		encW, err := snapshot.CreateEncryptedBlobFile(dstPath, encryptKey, remoteDownloadDecryptScope, filepath.Base(dstPath), snapshot.DefaultSealChunkBytes, 0o600)
+		if err != nil {
+			return false, err
+		}
+		n, copyErr := io.Copy(io.MultiWriter(encW, hasher), resp.Body)
+		if copyErr != nil {
+			encW.Abort()
+			return true, fmt.Errorf("流式加密写入分区 %s/%s/%s 失败：%w", spaceID, datasetID, partitionKey, copyErr)
+		}
+		if _, closeErr := encW.Close(); closeErr != nil {
+			return false, closeErr
+		}
+		written = n
+	} else {
+		f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		if err != nil {
+			return false, err
+		}
+		n, copyErr := io.Copy(io.MultiWriter(f, hasher), resp.Body)
+		closeErr := f.Close()
+		if copyErr != nil {
+			_ = os.Remove(dstPath)
+			return true, fmt.Errorf("写入分区 %s/%s/%s 失败：%w", spaceID, datasetID, partitionKey, copyErr)
+		}
+		if closeErr != nil {
+			_ = os.Remove(dstPath)
+			return false, closeErr
+		}
+		written = n
 	}
 	if resp.ContentLength >= 0 && written != resp.ContentLength {
 		_ = os.Remove(dstPath)

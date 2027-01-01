@@ -22,6 +22,7 @@ import (
 
 	"github.com/mooyang-code/moox/packages/factorexpr"
 	"github.com/mooyang-code/moox/packages/factorexpr/exec"
+	"github.com/mooyang-code/moox/packages/factorexpr/panel"
 	"github.com/mooyang-code/moox/packages/frequency"
 )
 
@@ -550,23 +551,25 @@ func RunEvalArgs(args []string, out io.Writer) error {
 	}, out)
 }
 
-const toolUniverseObserved = "observed"
-
 func programInputForFactor(factorID string, factor *factorexpr.Factor) factorexpr.ProgramInput {
-	in := factorexpr.ProgramInput{FactorID: factorID, Factor: factor}
+	in := factorexpr.ProgramInput{FactorID: factorID, Factor: factor, Universe: panel.UniverseCurrent}
 	if factor != nil && factor.ObservedHistory() {
-		in.Universe = toolUniverseObserved
+		in.Universe = panel.UniverseObserved
 	}
 	return in
 }
 
-func observedPresentOnly(inputs []factorexpr.ProgramInput) map[string]bool {
+func presentOnlyUniverses(inputs []factorexpr.ProgramInput) map[string]bool {
+	out := map[string]bool{}
 	for _, in := range inputs {
-		if in.Universe == toolUniverseObserved {
-			return map[string]bool{toolUniverseObserved: true}
+		if in.Universe != "" {
+			out[in.Universe] = true
 		}
 	}
-	return nil
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
@@ -665,7 +668,7 @@ func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
 		}
 	}
 	result, err := exec.Run(context.Background(), program, panel, exec.Options{Start: pad, End: pad + len(times) - 1,
-		Workers: opts.Workers, Params: params, PresentOnly: observedPresentOnly(inputs)})
+		Workers: opts.Workers, Params: params, PresentOnly: presentOnlyUniverses(inputs)})
 	if err != nil {
 		return err
 	}

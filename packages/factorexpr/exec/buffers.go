@@ -48,8 +48,8 @@ func EstimateMemory(program *factorexpr.Program, params map[string][]float64, se
 		return Estimate{}, err
 	}
 	estimate := Estimate{
-		Panel:  int64(len(program.Columns))*int64(series)*int64(length)*8 + int64(series)*int64(length),
-		Result: int64(len(program.Outputs))*int64(series)*int64(end-start+1)*8 + int64(series)*int64(end-start+1),
+		Panel:  int64(len(program.Columns))*int64(series)*int64(length)*8 + 2*int64(series)*int64(length),
+		Result: int64(len(program.Outputs))*int64(series)*int64(end-start+1)*8 + 2*int64(series)*int64(end-start+1),
 	}
 	live := int64(0)
 	sizes := make([]int64, len(program.Nodes))

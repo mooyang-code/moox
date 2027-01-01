@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -282,17 +283,47 @@ func (m *Manifest) Normalize() {
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Path < m.Files[j].Path })
 }
 
-// WriteManifest 以确定性缩进 JSON 写出 manifest.json。
-func WriteManifest(path string, m Manifest, perm os.FileMode) error {
+// MarshalManifest 将 Manifest 规范排序后编码为确定性缩进 JSON 字节。
+func MarshalManifest(m Manifest) ([]byte, error) {
 	m.Normalize()
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(m); err != nil {
-		return fmt.Errorf("编码 manifest.json 失败：%w", err)
+		return nil, fmt.Errorf("编码 manifest.json 失败：%w", err)
 	}
-	if err := os.WriteFile(path, buf.Bytes(), perm); err != nil {
+	return buf.Bytes(), nil
+}
+
+// ParseManifest 严格解析 manifest.json 字节并校验版本号与必填字段。
+func ParseManifest(raw []byte) (Manifest, error) {
+	var m Manifest
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return Manifest{}, fmt.Errorf("解析 manifest.json 失败：%w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return Manifest{}, errors.New("manifest.json 末尾存在多余内容")
+	}
+	if m.SchemaVersion != SchemaVersion {
+		return Manifest{}, fmt.Errorf("不支持的快照 schema_version=%d（期望 %d）", m.SchemaVersion, SchemaVersion)
+	}
+	if strings.TrimSpace(m.SpaceID) == "" {
+		return Manifest{}, errors.New("manifest.json 缺少 space_id")
+	}
+	return m, nil
+}
+
+// WriteManifest 以确定性缩进 JSON 写出 manifest.json。
+func WriteManifest(path string, m Manifest, perm os.FileMode) error {
+	raw, err := MarshalManifest(m)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, raw, perm); err != nil {
 		return fmt.Errorf("写入 %s 失败：%w", path, err)
 	}
 	if err := os.Chmod(path, perm); err != nil {
@@ -308,17 +339,9 @@ func ReadManifest(dir string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, fmt.Errorf("读取 %s 失败：%w", path, err)
 	}
-	var m Manifest
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
+	m, err := ParseManifest(raw)
+	if err != nil {
 		return Manifest{}, fmt.Errorf("解析 %s 失败：%w", path, err)
-	}
-	if m.SchemaVersion != SchemaVersion {
-		return Manifest{}, fmt.Errorf("不支持的快照 schema_version=%d（期望 %d）", m.SchemaVersion, SchemaVersion)
-	}
-	if strings.TrimSpace(m.SpaceID) == "" {
-		return Manifest{}, errors.New("manifest.json 缺少 space_id")
 	}
 	return m, nil
 }

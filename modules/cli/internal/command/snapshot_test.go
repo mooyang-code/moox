@@ -12,13 +12,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
 	archivepb "github.com/mooyang-code/moox/modules/archive/proto/archivegen"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
+	"github.com/mooyang-code/moox/modules/cli/internal/snapshotexport"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/snapshot"
@@ -320,4 +323,196 @@ func TestSnapshotCommandRemoteValidationStockNormalizationAndRetry(t *testing.T)
 	cmd4 := newSnapshotExportCommand()
 	cmd4.SetArgs([]string{"--space-id", "stockcn", "--dataset", "kline_cn_1d", "--output", filepath.Join(t.TempDir(), "bad")})
 	require.ErrorContains(t, cmd4.Execute(), "远端分区键非法")
+}
+
+func TestSnapshotEncryptCLIGuardsAndVerifyEncryptedDir(t *testing.T) {
+	// 1. --seal-encrypt 单独使用（无 --seal-from）必须在预检阶段被拒绝。
+	cmd1 := newSnapshotExportCommand()
+	cmd1.SetArgs([]string{
+		"--space-id", "crypto",
+		"--archive-dir", t.TempDir(),
+		"--output", filepath.Join(t.TempDir(), "out"),
+		"--seal-encrypt",
+	})
+	require.ErrorContains(t, cmd1.Execute(), "--seal-encrypt 仅支持配合")
+
+	// 2. --seal-encrypt 在非交互终端（单元测试标准输入非 TTY）下必须拒绝执行，不接受命令行参数或环境变量口令。
+	cmd2 := newSnapshotExportCommand()
+	cmd2.SetArgs([]string{
+		"--space-id", "crypto",
+		"--archive-dir", t.TempDir(),
+		"--seal-from", "2025-01-02T00:00:00Z",
+		"--research-dir", filepath.Join(t.TempDir(), "res"),
+		"--sealed-dir", filepath.Join(t.TempDir(), "seal"),
+		"--seal-encrypt",
+	})
+	require.ErrorContains(t, cmd2.Execute(), "仅支持在交互式终端输入")
+	// 确认不提供任何 --passphrase / --seal-passphrase 命令行参数。
+	require.Nil(t, cmd2.Flags().Lookup("passphrase"))
+	require.Nil(t, cmd2.Flags().Lookup("seal-passphrase"))
+
+	// 3. snapshot verify 命令可直接免口令校验加密封存目录，返回 encrypted=true 与 seal_id。
+	archRoot := t.TempDir()
+	dsDir := filepath.Join(archRoot, "crypto", "bars", "swap_1h")
+	require.NoError(t, os.MkdirAll(filepath.Join(dsDir, "2025"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dsDir, "dataset.json"), []byte(`{
+		"space_id": "crypto",
+		"dataset_id": "swap_1h",
+		"frequency": "1h",
+		"columns": [{"name": "close", "type": "double"}]
+	}`), 0o644))
+	csvText := "data_time,subject_id,series_tag,close\n" +
+		"2025-01-01T23:00:00Z,BTC-USDT,swap,50000\n" +
+		"2025-01-02T00:00:00Z,BTC-USDT,swap,50100\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dsDir, "2025", "202501.csv"), []byte(csvText), 0o644))
+
+	sealFrom := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	resDir := filepath.Join(t.TempDir(), "res")
+	sealDir := filepath.Join(t.TempDir(), "seal")
+	_, err := snapshotexport.Export(context.Background(), snapshotexport.Options{
+		SpaceID:        "crypto",
+		ArchiveDir:     archRoot,
+		SealFrom:       &sealFrom,
+		ResearchDir:    resDir,
+		SealedDir:      sealDir,
+		SealEncrypt:    true,
+		SealPassphrase: []byte("cli-verify-pass"),
+	})
+	require.NoError(t, err)
+
+	vCmd := newSnapshotVerifyCommand()
+	var stdout bytes.Buffer
+	vCmd.SetOut(&stdout)
+	vCmd.SetArgs([]string{"--dir", sealDir})
+	require.NoError(t, vCmd.Execute())
+	var vRes snapshot.VerifyResult
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &vRes))
+	require.True(t, vRes.Sealed)
+	require.True(t, vRes.Encrypted)
+	require.NotEmpty(t, vRes.EnvelopeID)
+	require.Empty(t, vRes.SealID, "免口令外层校验不得泄露确定性 seal_id")
+
+	// 4. 远端模式缺少 --dataset 必须在提示输入口令前就失败。
+	cmdNoDS := newSnapshotExportCommand()
+	cmdNoDS.SetArgs([]string{
+		"--space-id", "crypto",
+		"--seal-from", "2025-01-02T00:00:00Z",
+		"--research-dir", filepath.Join(t.TempDir(), "res_nods"),
+		"--sealed-dir", filepath.Join(t.TempDir(), "seal_nods"),
+		"--seal-encrypt",
+	})
+	require.ErrorContains(t, cmdNoDS.Execute(), "远端归档模式必须通过 --dataset")
+
+	// 5. snapshot unseal 命令拒绝非加密目录与非交互终端，且不提供口令命令行参数。
+	uCmd1 := newSnapshotUnsealCommand()
+	require.Nil(t, uCmd1.Flags().Lookup("passphrase"))
+	require.Nil(t, uCmd1.Flags().Lookup("seal-passphrase"))
+	uCmd1.SetArgs([]string{"--dir", resDir, "--output", filepath.Join(t.TempDir(), "unseal_bad")})
+	require.ErrorContains(t, uCmd1.Execute(), "不是加密封存快照目录")
+
+	uCmd2 := newSnapshotUnsealCommand()
+	uCmd2.SetArgs([]string{"--dir", sealDir, "--output", filepath.Join(t.TempDir(), "unseal_tty")})
+	require.ErrorContains(t, uCmd2.Execute(), "仅支持在交互式终端输入")
+}
+
+// TestRemoteArchiveDownloadEncryptedZeroPlaintext 回归 B1：远端 --seal-encrypt 下载分区时，
+// 临时下载目录仅落盘 AES-256-GCM 密文（.enc）且仍能流式解密完整导出加密封存快照。
+func TestRemoteArchiveDownloadEncryptedZeroPlaintext(t *testing.T) {
+	origOpen := openCommandGateway
+	origHost := archiveImportWorkerHost
+	origDial := dialArchiveDataPort
+	t.Cleanup(func() {
+		openCommandGateway = origOpen
+		archiveImportWorkerHost = origHost
+		dialArchiveDataPort = origDial
+	})
+
+	csvPlain := "data_time,subject_id,series_tag,close\n" +
+		"2025-01-01T23:00:00Z,BTC-USDT,swap,50000\n" +
+		"2025-01-02T00:00:00Z,SECRET-REMOTE-SEALED,swap,99999\n"
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	_, err := gzw.Write([]byte(csvPlain))
+	require.NoError(t, err)
+	require.NoError(t, gzw.Close())
+	gzBytes := gzBuf.Bytes()
+	partSum := sha256.Sum256(gzBytes)
+	partSHA := hex.EncodeToString(partSum[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(archiveSHA256Header, partSHA)
+		_, _ = w.Write(gzBytes)
+	}))
+	t.Cleanup(srv.Close)
+
+	gw := &fakeSnapshotGateway{
+		space: &storagepb.Space{SpaceId: "crypto", Market: "crypto"},
+		tasks: []*archivepb.ArchiveTask{{SpaceId: "crypto", DatasetId: "swap_1h", Frequency: "1h"}},
+		partitions: []*archivepb.ArchivePartition{{
+			SpaceId: "crypto", DatasetId: "swap_1h", PartitionKey: "2025-01",
+			RangeStart: "2025-01-01T00:00:00Z", RangeEnd: "2025-02-01T00:00:00Z",
+			FilePath: "crypto/bars/swap_1h/2025/202501.csv.gz", FileSha256: partSHA,
+		}},
+		tags:    []*storagepb.Tag{{SpaceId: "crypto", TagId: "binance_swap", Mode: "auto"}},
+		dataset: &storagepb.Dataset{SpaceId: "crypto", DatasetId: "swap_1h", Frequency: "1h", SubjectTags: []string{"binance_swap"}},
+		columns: []*storagepb.DatasetColumn{{ColumnName: "close", ValueType: storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Status: "active"}},
+	}
+	openCommandGateway = func(context.Context, string, *topology.Config) (commandGateway, error) { return gw, nil }
+	archiveImportWorkerHost = func(string) (string, error) { return "archive-1", nil }
+	dialArchiveDataPort = func(ctx context.Context, _ commandGateway, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+	}
+
+	remoteKey, err := snapshot.NewRandomKey()
+	require.NoError(t, err)
+	defer snapshot.ZeroBytes(remoteKey)
+
+	tmpDir := t.TempDir()
+	sources, remoteMeta, unrec, err := fetchRemoteArchiveSources(
+		context.Background(), "", "", "crypto", []string{"swap_1h"}, nil, nil, tmpDir, "", remoteKey, nil,
+	)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	require.Len(t, sources[0].Files, 1)
+	require.True(t, strings.HasSuffix(sources[0].Files[0], ".csv.gz.enc"))
+
+	// 核实磁盘上的下载文件为密文，既不是 gzip 魔数也不含任何明文标的。
+	onDisk, err := os.ReadFile(sources[0].Files[0])
+	require.NoError(t, err)
+	require.True(t, bytes.HasPrefix(onDisk, []byte("MOOXENC1")), "远端临时下载分区必须加密落盘")
+	require.NotContains(t, string(onDisk), "SECRET-REMOTE-SEALED")
+
+	// 将加密临时源直接送入 snapshotexport.Export，验证端到端加密封存与还原一致。
+	sealFrom := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	pass := []byte("remote-seal-pass-1234")
+	resDir := filepath.Join(t.TempDir(), "res")
+	sealDir := filepath.Join(t.TempDir(), "seal")
+	res, err := snapshotexport.Export(context.Background(), snapshotexport.Options{
+		SpaceID:         "crypto",
+		ExplicitSources: sources,
+		Metadata:        remoteMeta,
+		Unrecoverable:   unrec,
+		SealFrom:        &sealFrom,
+		ResearchDir:     resDir,
+		SealedDir:       sealDir,
+		SealEncrypt:     true,
+		SealPassphrase:  pass,
+	})
+	require.NoError(t, err)
+	require.True(t, res.Sealed.Encrypted)
+	mRes, err := snapshot.ReadManifest(resDir)
+	require.NoError(t, err)
+	require.Len(t, mRes.Datasets, 1)
+	require.Equal(t, int64(1), mRes.Datasets[0].Rows)
+
+	unsealedDir := filepath.Join(t.TempDir(), "unsealed")
+	vDec, err := snapshot.DecryptSealedDir(sealDir, pass, unsealedDir)
+	require.NoError(t, err)
+	require.Equal(t, res.Sealed.SealID, vDec.SealID)
+	require.Equal(t, res.Sealed.TotalRows, vDec.TotalRows)
+	mUnsealed, err := snapshot.ReadManifest(unsealedDir)
+	require.NoError(t, err)
+	require.Len(t, mUnsealed.Datasets, 1)
+	require.Equal(t, int64(1), mUnsealed.Datasets[0].Rows)
 }

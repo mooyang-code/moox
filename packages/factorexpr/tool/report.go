@@ -490,7 +490,7 @@ func ComputeReport(opts ReportOptions) (ReportResult, error) {
 		End:         pad + numTimes - 1,
 		Workers:     opts.Workers,
 		Params:      params,
-		PresentOnly: observedPresentOnly(inputs),
+		PresentOnly: presentOnlyUniverses(inputs),
 	})
 	if err != nil {
 		return ReportResult{}, err

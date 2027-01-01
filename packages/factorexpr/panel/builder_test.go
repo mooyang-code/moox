@@ -270,10 +270,148 @@ output: cs_rank(ts_mean(close, 3)) + 0.1 * is_filled
 			}
 		}
 	}
-	// B 在 t=2 是内部填充行：Panel.Present=true 参与截面排名，但 IsReal=false 不应作为独立结果行输出。
+	// B 在 t=2 是内部填充行：Panel.Present=true、Panel.Filled=true、Panel.RealPresent=false；
+	// 不参与截面排名（cs_rank 输出 NaN，A/C 的排名不受 B 影响），且 IsReal=false 不作为独立结果行输出。
 	require.True(t, builtSparse.Panel.Present(1, 2))
+	require.True(t, builtSparse.Panel.Filled(1, 2))
+	require.False(t, builtSparse.Panel.RealPresent(1, 2))
 	require.False(t, builtSparse.IsReal(1, 2))
+	require.True(t, math.IsNaN(resSparse.Value(0, 1, 2)), "填充行上的 cs_rank 应输出 NaN")
+	// t=2 仅有 A(101) 与 C(305) 两条真实行，A 的 cs_rank 应为 0.5（不受填充行 B 污染）。
+	require.InDelta(t, 0.5, resSparse.Value(0, 0, 2), 1e-12)
 	// Out-of-bounds IsReal returns false cleanly.
 	require.False(t, builtSparse.IsReal(-1, 0))
 	require.False(t, builtSparse.IsReal(0, 99))
+}
+
+// TestBuilderTruncationInvarianceAndPostRecoveryCoverage 验证 M2b 两条核心不变量：
+//  1. 删除任何 > tCut 的未来行后，<= tCut 全部真实行的 observed 与 current 截面因子（含 delay、fill_nan、cs_ref）逐位不变；
+//  2. 标的缺行 1 期后恢复，下游依赖 cs_ref 广播的严格 27 期滚动窗口（引擎 B res_mom 结构）在恢复后 30 期保持 100% 有效覆盖率；
+//     同时参考标的 BTC-USDT 自身缺行时 cs_ref 严格返回 NaN（Fail-Closed）。
+func TestBuilderTruncationInvarianceAndPostRecoveryCoverage(t *testing.T) {
+	const totalBars = 140
+	const gapBar = 80    // SOL 在 t=80 缺行，t=81 恢复
+	const btcGapBar = 95 // BTC 在 t=95 缺行，t=96 恢复
+
+	obsDelaySpec := "cross_section_history: observed\noutput: cs_rank(delay(close, 1)) + cs_count(fill_nan(funding_rate, 0) == 0)\n"
+	curDelaySpec := "output: cs_rank(delay(close, 1)) + cs_count(fill_nan(funding_rate, 0) == 0)\n"
+	resMomSpec := `
+cross_section_history: observed
+let:
+  r1: pct_change(close, 1)
+  btc_c: cs_ref(close, "BTC-USDT")
+  btc_r: cs_ref(r1, "BTC-USDT")
+  res_r: r1 - 1.1 * btc_r
+  res_mom: ts_sum(delay(res_r, 3), 27)
+outputs:
+  btc_ok: where(not is_nan(btc_c), 1, 0)
+  res_mom: where(not is_nan(btc_c), res_mom, nan)
+`
+	fObs, err := factorexpr.Compile(obsDelaySpec)
+	require.NoError(t, err)
+	fCur, err := factorexpr.Compile(curDelaySpec)
+	require.NoError(t, err)
+	fMom, err := factorexpr.Compile(resMomSpec)
+	require.NoError(t, err)
+
+	inputs := []factorexpr.ProgramInput{
+		{Key: "obs_delay", FactorID: "obs_delay", Factor: fObs, Universe: "observed"},
+		{Key: "cur_delay", FactorID: "cur_delay", Factor: fCur, Universe: "current"},
+		{Key: "mom", FactorID: "mom", Factor: fMom, Universe: "observed"},
+	}
+	prog, err := factorexpr.NewProgram(inputs)
+	require.NoError(t, err)
+
+	keys := []exec.SeriesKey{{Subject: "BTC-USDT"}, {Subject: "ETH-USDT"}, {Subject: "SOL-USDT"}}
+	pad := prog.Lookback - 1
+	runOnHorizon := func(horizon int, includeBTCGap bool) (*Built, *exec.Result) {
+		b, err := NewBuilder(Options{
+			Times:          horizon,
+			Pad:            pad,
+			Columns:        prog.Columns,
+			Series:         keys,
+			FillGaps:       true,
+			HasCloseColumn: true,
+		})
+		require.NoError(t, err)
+		makeVals := func(closePx, fr float64) []float64 {
+			vals := make([]float64, len(prog.Columns))
+			for i, col := range prog.Columns {
+				switch col {
+				case "close":
+					vals[i] = closePx
+				case "funding_rate":
+					vals[i] = fr
+				}
+			}
+			return vals
+		}
+		for ti := 0; ti < horizon; ti++ {
+			btcClose := 50000.0 + float64(ti)*120.0 + float64((ti*7)%19)*15.0
+			ethClose := 3000.0 + float64(ti)*11.0 + float64((ti*5)%13)*3.0
+			solClose := 120.0 + float64(ti)*0.9 + float64((ti*3)%11)*0.4
+			if !includeBTCGap || ti != btcGapBar {
+				require.NoError(t, b.AddRow(0, ti, makeVals(btcClose, 0.0), btcClose))
+			}
+			require.NoError(t, b.AddRow(1, ti, makeVals(ethClose, 0.0001), ethClose))
+			if ti != gapBar {
+				require.NoError(t, b.AddRow(2, ti, makeVals(solClose, 0.0), solClose))
+			}
+		}
+		built := b.Build()
+		res, err := exec.Run(context.Background(), prog, built.Panel, exec.Options{
+			Start:       pad,
+			End:         pad + horizon - 1,
+			Workers:     2,
+			PresentOnly: map[string]bool{"observed": true, "current": true},
+		})
+		require.NoError(t, err)
+		return built, res
+	}
+
+	// 1. 截断不变性：全量 [0..139] vs 截断到 gapBar [0..80]（删掉 SOL 恢复行 t=81..139）。
+	builtFull, resFull := runOnHorizon(totalBars, false)
+	builtCut, resCut := runOnHorizon(gapBar+1, false)
+	for s := range keys {
+		for ti := 0; ti <= gapBar; ti++ {
+			require.Equal(t, builtFull.IsReal(s, ti), builtCut.IsReal(s, ti), "RealPresent mismatch s=%d t=%d", s, ti)
+			if !builtCut.IsReal(s, ti) {
+				continue
+			}
+			for c, col := range resCut.Columns {
+				vFull := resFull.Value(c, s, pad+ti)
+				vCut := resCut.Value(c, s, pad+ti)
+				if math.IsNaN(vFull) {
+					require.True(t, math.IsNaN(vCut), "col=%s s=%d t=%d full=NaN cut=%v", col.Name, s, ti, vCut)
+				} else {
+					require.Equal(t, math.Float64bits(vFull), math.Float64bits(vCut), "截断未来行改变了历史结果 col=%s s=%d t=%d", col.Name, s, ti)
+				}
+			}
+		}
+	}
+
+	// 2. 恢复后 30 期有效覆盖率（t=81..110）：SOL 的 res_mom 必须 30/30 全部有效（不因 t=80 缺行塌陷 27 期）。
+	resMomCol := -1
+	btcOKCol := -1
+	for i, col := range resFull.Columns {
+		if col.Name == "res_mom" {
+			resMomCol = i
+		}
+		if col.Name == "btc_ok" {
+			btcOKCol = i
+		}
+	}
+	require.GreaterOrEqual(t, resMomCol, 0)
+	validAfterRecovery := 0
+	for ti := gapBar + 1; ti <= gapBar+30; ti++ {
+		if !math.IsNaN(resFull.Value(resMomCol, 2, pad+ti)) {
+			validAfterRecovery++
+		}
+	}
+	require.Equal(t, 30, validAfterRecovery, "SOL 恢复后 30 期 res_mom 有效覆盖率必须为 30/30")
+
+	// 3. BTC-USDT 自身在 t=95 缺行（内部填充）：当日 btc_ok=0 且 res_mom=NaN（Fail-Closed）。
+	_, resBTCGap := runOnHorizon(totalBars, true)
+	require.Equal(t, 0.0, resBTCGap.Value(btcOKCol, 1, pad+btcGapBar), "BTC 缺行当日 ETH 看到的 btc_ok 必须为 0")
+	require.True(t, math.IsNaN(resBTCGap.Value(resMomCol, 1, pad+btcGapBar)), "BTC 缺行当日 res_mom 必须 Fail-Closed 输出 NaN")
 }

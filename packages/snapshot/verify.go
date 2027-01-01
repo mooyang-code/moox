@@ -16,101 +16,127 @@ import (
 
 // VerifyResult 汇总快照目录校验结果。
 type VerifyResult struct {
-	Dir           string `json:"dir"`
-	SchemaVersion int    `json:"schema_version"`
-	SpaceID       string `json:"space_id"`
-	Sealed        bool   `json:"sealed"`
-	SealID        string `json:"seal_id,omitempty"`
-	From          string `json:"from"`
-	To            string `json:"to"`
-	FilesVerified int    `json:"files_verified"`
-	TotalRows     int64  `json:"total_rows"`
-	TotalBytes    int64  `json:"total_bytes"`
+	Dir              string `json:"dir"`
+	SchemaVersion    int    `json:"schema_version"`
+	SpaceID          string `json:"space_id,omitempty"`
+	Sealed           bool   `json:"sealed"`
+	Encrypted        bool   `json:"encrypted,omitempty"`
+	EnvelopeID       string `json:"envelope_id,omitempty"`
+	SealID           string `json:"seal_id,omitempty"`
+	CiphertextSHA256 string `json:"ciphertext_sha256,omitempty"`
+	From             string `json:"from,omitempty"`
+	To               string `json:"to,omitempty"`
+	FilesVerified    int    `json:"files_verified"`
+	TotalRows        int64  `json:"total_rows"`
+	TotalBytes       int64  `json:"total_bytes"`
 }
 
-// VerifyDir 校验快照目录的 manifest.json、核心文件集合、逐文件 SHA-256、字节数与 Parquet 行数。
-func VerifyDir(dir string) (VerifyResult, error) {
-	manifest, err := ReadManifest(dir)
-	if err != nil {
-		return VerifyResult{}, err
+func isSafeFlatFileName(name string) bool {
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+		return false
 	}
+	return filepath.Base(name) == name && !strings.ContainsAny(name, `/\`)
+}
+
+// validateManifestSemantics 校验 manifest.json 的时间区间、封存身份、摘要、文件列表与数据集行数一致性，
+// 供明文快照 VerifyDir 与加密封存内层自检 VerifyEncryptedSealedDir 共同调用。
+func validateManifestSemantics(manifest Manifest) (map[string]FileDigest, error) {
 	fromT, err := time.Parse(time.RFC3339, manifest.From)
 	if err != nil {
-		return VerifyResult{}, fmt.Errorf("manifest.json 的 from %q 无效：%w", manifest.From, err)
+		return nil, fmt.Errorf("manifest.json 的 from %q 无效：%w", manifest.From, err)
 	}
 	toT, err := time.Parse(time.RFC3339, manifest.To)
 	if err != nil {
-		return VerifyResult{}, fmt.Errorf("manifest.json 的 to %q 无效：%w", manifest.To, err)
+		return nil, fmt.Errorf("manifest.json 的 to %q 无效：%w", manifest.To, err)
 	}
 	if !toT.After(fromT) {
-		return VerifyResult{}, fmt.Errorf("manifest.json 的 to(%s) 必须晚于 from(%s)", manifest.To, manifest.From)
+		return nil, fmt.Errorf("manifest.json 的 to(%s) 必须晚于 from(%s)", manifest.To, manifest.From)
 	}
 	if manifest.Sealed {
 		if strings.TrimSpace(manifest.SealFrom) == "" {
-			return VerifyResult{}, errors.New("封存快照 manifest.json 缺少 seal_from")
+			return nil, errors.New("封存快照 manifest.json 缺少 seal_from")
 		}
 		sealT, err := time.Parse(time.RFC3339, manifest.SealFrom)
 		if err != nil {
-			return VerifyResult{}, fmt.Errorf("封存快照 manifest.json 的 seal_from %q 无效：%w", manifest.SealFrom, err)
+			return nil, fmt.Errorf("封存快照 manifest.json 的 seal_from %q 无效：%w", manifest.SealFrom, err)
 		}
 		if sealT.UTC().Format(time.RFC3339) != manifest.SealFrom {
-			return VerifyResult{}, fmt.Errorf("封存快照 manifest.json 的 seal_from %q 须为规范 UTC RFC3339 格式", manifest.SealFrom)
+			return nil, fmt.Errorf("封存快照 manifest.json 的 seal_from %q 须为规范 UTC RFC3339 格式", manifest.SealFrom)
 		}
 		if manifest.SealFrom != manifest.From {
-			return VerifyResult{}, fmt.Errorf("封存快照 manifest.json 的 seal_from(%s) 须与 from(%s) 一致", manifest.SealFrom, manifest.From)
+			return nil, fmt.Errorf("封存快照 manifest.json 的 seal_from(%s) 须与 from(%s) 一致", manifest.SealFrom, manifest.From)
 		}
 		if strings.TrimSpace(manifest.SealID) == "" {
-			return VerifyResult{}, errors.New("封存快照 manifest.json 缺少 seal_id")
+			return nil, errors.New("封存快照 manifest.json 缺少 seal_id")
 		}
 		wantSealID := ComputeSealID(manifest.SpaceID, manifest.SealFrom)
 		if manifest.SealID != wantSealID {
-			return VerifyResult{}, fmt.Errorf("封存快照 seal_id 不匹配：期望 %s，实际 %s", wantSealID, manifest.SealID)
+			return nil, fmt.Errorf("封存快照 seal_id 不匹配：期望 %s，实际 %s", wantSealID, manifest.SealID)
 		}
 	} else {
 		if strings.TrimSpace(manifest.SealID) != "" {
-			return VerifyResult{}, fmt.Errorf("非封存快照 manifest.json 不得携带 seal_id（实际 %q）", manifest.SealID)
+			return nil, fmt.Errorf("非封存快照 manifest.json 不得携带 seal_id（实际 %q）", manifest.SealID)
 		}
 		if strings.TrimSpace(manifest.SealFrom) != "" {
 			sealT, err := time.Parse(time.RFC3339, manifest.SealFrom)
 			if err != nil || sealT.UTC().Format(time.RFC3339) != manifest.SealFrom {
-				return VerifyResult{}, fmt.Errorf("manifest.json 的 seal_from %q 须为规范 UTC RFC3339 格式", manifest.SealFrom)
+				return nil, fmt.Errorf("manifest.json 的 seal_from %q 须为规范 UTC RFC3339 格式", manifest.SealFrom)
 			}
 			if manifest.SealFrom != manifest.To {
-				return VerifyResult{}, fmt.Errorf("研究快照 manifest.json 的 seal_from(%s) 须与 to(%s) 一致", manifest.SealFrom, manifest.To)
+				return nil, fmt.Errorf("研究快照 manifest.json 的 seal_from(%s) 须与 to(%s) 一致", manifest.SealFrom, manifest.To)
 			}
 		}
 	}
 	if strings.TrimSpace(manifest.ContentSHA256) == "" {
-		return VerifyResult{}, errors.New("manifest.json 缺少 content_sha256")
+		return nil, errors.New("manifest.json 缺少 content_sha256")
 	}
 	wantContent := ComputeContentSHA256(manifest.Files)
 	if !strings.EqualFold(manifest.ContentSHA256, wantContent) {
-		return VerifyResult{}, fmt.Errorf("manifest.json 的 content_sha256 不匹配：期望 %s，实际 %s", wantContent, manifest.ContentSHA256)
+		return nil, fmt.Errorf("manifest.json 的 content_sha256 不匹配：期望 %s，实际 %s", wantContent, manifest.ContentSHA256)
 	}
 
 	listed := make(map[string]FileDigest, len(manifest.Files))
 	for _, f := range manifest.Files {
-		if f.Path == "" || filepath.Base(f.Path) != f.Path || strings.ContainsAny(f.Path, `/\`) {
-			return VerifyResult{}, fmt.Errorf("manifest.json 包含非法文件路径 %q", f.Path)
+		if !isSafeFlatFileName(f.Path) || f.Path == ManifestFileName || f.Path == SealEnvelopeFileName {
+			return nil, fmt.Errorf("manifest.json 包含非法文件路径 %q", f.Path)
 		}
 		if _, dup := listed[f.Path]; dup {
-			return VerifyResult{}, fmt.Errorf("manifest.json 重复列出文件 %q", f.Path)
+			return nil, fmt.Errorf("manifest.json 重复列出文件 %q", f.Path)
 		}
 		listed[f.Path] = f
 	}
 	for _, reqFile := range []string{UniverseFileName, TradableFileName, TagsPITFileName} {
 		if _, ok := listed[reqFile]; !ok {
-			return VerifyResult{}, fmt.Errorf("manifest.json 缺少核心文件 %s", reqFile)
+			return nil, fmt.Errorf("manifest.json 缺少核心文件 %s", reqFile)
 		}
 	}
 	for _, ds := range manifest.Datasets {
 		f, ok := listed[ds.File]
 		if !ok {
-			return VerifyResult{}, fmt.Errorf("manifest.json 的数据集 (%s, %s) 引用文件 %s 未列入 files", ds.DatasetID, ds.Bar, ds.File)
+			return nil, fmt.Errorf("manifest.json 的数据集 (%s, %s) 引用文件 %s 未列入 files", ds.DatasetID, ds.Bar, ds.File)
 		}
 		if f.Rows != ds.Rows {
-			return VerifyResult{}, fmt.Errorf("文件 %s 在 datasets 中行数=%d 与 files 中行数=%d 不一致", ds.File, ds.Rows, f.Rows)
+			return nil, fmt.Errorf("文件 %s 在 datasets 中行数=%d 与 files 中行数=%d 不一致", ds.File, ds.Rows, f.Rows)
 		}
+	}
+	return listed, nil
+}
+
+// VerifyDir 校验快照目录的完整性：
+//   - 明文快照：校验 manifest.json、核心文件集合、逐文件 SHA-256、字节数与 Parquet 行数；
+//   - 加密封存快照（存在 seal_envelope.json）：免口令校验外层信封、全部密文块 SHA-256 与字节数，并拒绝任何明文或未登记文件混入。
+func VerifyDir(dir string) (VerifyResult, error) {
+	if IsEncryptedSealedDir(dir) {
+		_, res, err := verifyEncryptedEnvelope(dir)
+		return res, err
+	}
+	manifest, err := ReadManifest(dir)
+	if err != nil {
+		return VerifyResult{}, err
+	}
+	listed, err := validateManifestSemantics(manifest)
+	if err != nil {
+		return VerifyResult{}, err
 	}
 
 	entries, err := os.ReadDir(dir)

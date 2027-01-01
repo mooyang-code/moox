@@ -2,8 +2,8 @@
 //
 // 生产因子引擎（modules/factor）、离线因子工具（packages/factorexpr/tool）与外部离线研究平台
 // 共用本包的填充规则与两层存在掩码语义：
-//  1. 内部填充行在 exec.Panel 中置 Present=true（且虚拟列 is_filled=1），保证时序窗口与
-//     cross_section_history: observed 历史截面与线上逐位一致；
+//  1. 内部填充行在 exec.Panel 中标记为 Present=true、Filled=true、RealPresent=false（且虚拟列 is_filled=1）：
+//     时序滚动窗口可连续使用填充值；截面算子绝不将填充行计入样本（逐行变换类输出 NaN，聚合广播类仅基于真实行计算并广播给填充行）；
 //  2. 独立维护 RealPresent 掩码，仅真实源行为 true，用于因子结果行输出与策略帧装配。
 package panel
 
@@ -14,6 +14,9 @@ const (
 	FilledColumn = "is_filled"
 	// CloseField 是 FillPrevClose 填充规则引用的收盘价列名。
 	CloseField = "close"
+	// UniverseObserved 与 UniverseCurrent 是线上引擎、离线因子工具与快照研究共用的截面标的范围标识。
+	UniverseObserved = "observed"
+	UniverseCurrent  = "current"
 )
 
 // FillRule 描述单条序列在 [firstReal, lastReal] 之间缺失网格周期的填充规则。

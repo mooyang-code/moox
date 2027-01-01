@@ -75,6 +75,23 @@ type TagPITRow struct {
 
 // WriteUniverse 确定性写出 universe.parquet（按 (market, subject_id) 排序）。
 func WriteUniverse(path string, rows []UniverseRow, perm os.FileMode) (FileDigest, error) {
+	sorted, err := sortUniverseRows(rows)
+	if err != nil {
+		return FileDigest{}, err
+	}
+	return writeGenericParquet(path, sorted, perm)
+}
+
+// WriteUniverseTo 将确定性排序后的 universe.parquet 流式写入任意 io.Writer（供加密封存零明文落盘路径使用）。
+func WriteUniverseTo(w io.Writer, rows []UniverseRow) (FileDigest, error) {
+	sorted, err := sortUniverseRows(rows)
+	if err != nil {
+		return FileDigest{}, err
+	}
+	return writeGenericParquetTo(w, UniverseFileName, sorted)
+}
+
+func sortUniverseRows(rows []UniverseRow) ([]UniverseRow, error) {
 	sorted := append([]UniverseRow(nil), rows...)
 	sort.Slice(sorted, func(i, j int) bool {
 		if sorted[i].Market != sorted[j].Market {
@@ -84,10 +101,10 @@ func WriteUniverse(path string, rows []UniverseRow, perm os.FileMode) (FileDiges
 	})
 	for i := 1; i < len(sorted); i++ {
 		if sorted[i].Market == sorted[i-1].Market && sorted[i].SubjectID == sorted[i-1].SubjectID {
-			return FileDigest{}, fmt.Errorf("universe 存在重复标的 (%s, %s)", sorted[i].Market, sorted[i].SubjectID)
+			return nil, fmt.Errorf("universe 存在重复标的 (%s, %s)", sorted[i].Market, sorted[i].SubjectID)
 		}
 	}
-	return writeGenericParquet(path, sorted, perm)
+	return sorted, nil
 }
 
 // ReadUniverse 读取 universe.parquet 全部记录。
@@ -97,6 +114,15 @@ func ReadUniverse(path string) ([]UniverseRow, error) {
 
 // WriteTradable 确定性写出 tradable.parquet（按完整决胜键全序排序）。
 func WriteTradable(path string, rows []TradableRow, perm os.FileMode) (FileDigest, error) {
+	return writeGenericParquet(path, orderTradableRows(rows), perm)
+}
+
+// WriteTradableTo 将确定性排序后的 tradable.parquet 流式写入任意 io.Writer。
+func WriteTradableTo(w io.Writer, rows []TradableRow) (FileDigest, error) {
+	return writeGenericParquetTo(w, TradableFileName, orderTradableRows(rows))
+}
+
+func orderTradableRows(rows []TradableRow) []TradableRow {
 	sorted := append([]TradableRow(nil), rows...)
 	sort.Slice(sorted, func(i, j int) bool {
 		a, b := sorted[i], sorted[j]
@@ -117,7 +143,7 @@ func WriteTradable(path string, rows []TradableRow, perm os.FileMode) (FileDiges
 		}
 		return a.Source < b.Source
 	})
-	return writeGenericParquet(path, sorted, perm)
+	return sorted
 }
 
 func compareOptInt64(a, b *int64) int {
@@ -144,11 +170,20 @@ func ReadTradable(path string) ([]TradableRow, error) {
 
 // WriteTagsPIT 确定性写出 tags_pit.parquet（按 (effective_at, c_id, tag_id, event_type_order, subject_id) 排序）。
 func WriteTagsPIT(path string, rows []TagPITRow, perm os.FileMode) (FileDigest, error) {
+	return writeGenericParquet(path, sortTagsPITRows(rows), perm)
+}
+
+// WriteTagsPITTo 将确定性排序后的 tags_pit.parquet 流式写入任意 io.Writer。
+func WriteTagsPITTo(w io.Writer, rows []TagPITRow) (FileDigest, error) {
+	return writeGenericParquetTo(w, TagsPITFileName, sortTagsPITRows(rows))
+}
+
+func sortTagsPITRows(rows []TagPITRow) []TagPITRow {
 	sorted := append([]TagPITRow(nil), rows...)
 	sort.Slice(sorted, func(i, j int) bool {
 		return CompareTagPITRow(sorted[i], sorted[j]) < 0
 	})
-	return writeGenericParquet(path, sorted, perm)
+	return sorted
 }
 
 // ReadTagsPIT 读取 tags_pit.parquet 全部记录。
@@ -246,42 +281,49 @@ func (c *countingHashWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func writeGenericParquetTo[T any](dst io.Writer, logicalName string, rows []T) (FileDigest, error) {
+	hasher := sha256.New()
+	cw := &countingHashWriter{w: dst, hasher: hasher}
+	writer := parquet.NewGenericWriter[T](cw, deterministicWriterOptions()...)
+	const chunk = 4096
+	for lo := 0; lo < len(rows); lo += chunk {
+		hi := min(lo+chunk, len(rows))
+		if _, err := writer.Write(rows[lo:hi]); err != nil {
+			return FileDigest{}, fmt.Errorf("写入 Parquet %s 失败：%w", logicalName, err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return FileDigest{}, fmt.Errorf("关闭 Parquet %s 写入器失败：%w", logicalName, err)
+	}
+	return FileDigest{
+		Path:   logicalName,
+		SHA256: hex.EncodeToString(hasher.Sum(nil)),
+		Rows:   int64(len(rows)),
+		Bytes:  cw.bytes,
+	}, nil
+}
+
 func writeGenericParquet[T any](path string, rows []T, perm os.FileMode) (FileDigest, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
 	if err != nil {
 		return FileDigest{}, fmt.Errorf("创建 Parquet 文件 %s 失败：%w", path, err)
 	}
-	hasher := sha256.New()
-	cw := &countingHashWriter{w: file, hasher: hasher}
-	writer := parquet.NewGenericWriter[T](cw, deterministicWriterOptions()...)
-
-	writeErr := func() error {
-		const chunk = 4096
-		for lo := 0; lo < len(rows); lo += chunk {
-			hi := min(lo+chunk, len(rows))
-			if _, err := writer.Write(rows[lo:hi]); err != nil {
-				return err
-			}
-		}
-		if err := writer.Close(); err != nil {
-			return err
-		}
-		if err := file.Chmod(perm); err != nil {
-			return err
-		}
-		return file.Close()
-	}()
+	digest, writeErr := writeGenericParquetTo(file, filepath.Base(path), rows)
 	if writeErr != nil {
 		_ = file.Close()
 		_ = os.Remove(path)
-		return FileDigest{}, fmt.Errorf("写入 Parquet 文件 %s 失败：%w", path, writeErr)
+		return FileDigest{}, writeErr
 	}
-	return FileDigest{
-		Path:   filepath.Base(path),
-		SHA256: hex.EncodeToString(hasher.Sum(nil)),
-		Rows:   int64(len(rows)),
-		Bytes:  cw.bytes,
-	}, nil
+	if err := file.Chmod(perm); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return FileDigest{}, fmt.Errorf("设置 Parquet 文件 %s 权限失败：%w", path, err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return FileDigest{}, fmt.Errorf("关闭 Parquet 文件 %s 失败：%w", path, err)
+	}
+	return digest, nil
 }
 
 func readGenericParquet[T any](path string) ([]T, error) {
@@ -441,8 +483,30 @@ type BarsWriter struct {
 	closed      bool
 }
 
-// NewBarsWriter 创建确定性行情 Parquet 流式写入器。
+// NewBarsWriter 创建确定性行情 Parquet 流式写入器（落盘到本地文件）。
 func NewBarsWriter(path string, columns []ColumnSchema, perm os.FileMode) (*BarsWriter, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
+	if err != nil {
+		return nil, fmt.Errorf("创建行情 Parquet 文件 %s 失败：%w", path, err)
+	}
+	bw, err := newBarsWriter(file, path, filepath.Base(path), perm, columns)
+	if err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return nil, err
+	}
+	return bw, nil
+}
+
+// NewBarsWriterTo 创建确定性行情 Parquet 流式写入器，直接写入任意 io.Writer（不创建本地明文文件）。
+func NewBarsWriterTo(dst io.Writer, logicalName string, columns []ColumnSchema) (*BarsWriter, error) {
+	if dst == nil {
+		return nil, errors.New("目标写入流不能为空")
+	}
+	return newBarsWriter(dst, "", logicalName, 0, columns)
+}
+
+func newBarsWriter(dst io.Writer, path, logicalName string, perm os.FileMode, columns []ColumnSchema) (*BarsWriter, error) {
 	schema, ordered, err := BuildBarsSchema(columns)
 	if err != nil {
 		return nil, err
@@ -472,25 +536,23 @@ func NewBarsWriter(path string, columns []ColumnSchema, perm os.FileMode) (*Bars
 		valCols[i] = leaf.ColumnIndex
 	}
 
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
-	if err != nil {
-		return nil, fmt.Errorf("创建行情 Parquet 文件 %s 失败：%w", path, err)
-	}
 	hasher := sha256.New()
-	cw := &countingHashWriter{w: file, hasher: hasher}
+	cw := &countingHashWriter{w: dst, hasher: hasher}
 	cfg, err := parquet.NewWriterConfig(deterministicWriterOptions(
 		schema,
 		parquet.KeyValueMetadata(barsColumnsMetaKey, string(metaRaw)),
 	)...)
 	if err != nil {
-		_ = file.Close()
-		_ = os.Remove(path)
 		return nil, fmt.Errorf("初始化 Parquet 写入配置失败：%w", err)
 	}
 	writer := parquet.NewWriter(cw, cfg)
 
+	var file *os.File
+	if f, ok := dst.(*os.File); ok && path != "" {
+		file = f
+	}
 	return &BarsWriter{
-		path:        path,
+		path:        logicalName,
 		perm:        perm,
 		file:        file,
 		cw:          cw,
@@ -583,27 +645,34 @@ func (w *BarsWriter) Close() (FileDigest, error) {
 		return FileDigest{}, errors.New("BarsWriter 已关闭")
 	}
 	w.closed = true
+	cleanupFile := func() {
+		if w.file != nil {
+			name := w.file.Name()
+			_ = w.file.Close()
+			_ = os.Remove(name)
+		}
+	}
 	if err := w.flushBatch(); err != nil {
-		_ = w.file.Close()
-		_ = os.Remove(w.path)
+		cleanupFile()
 		return FileDigest{}, err
 	}
 	if err := w.writer.Close(); err != nil {
-		_ = w.file.Close()
-		_ = os.Remove(w.path)
+		cleanupFile()
 		return FileDigest{}, fmt.Errorf("关闭行情 Parquet 写入器失败：%w", err)
 	}
-	if err := w.file.Chmod(w.perm); err != nil {
-		_ = w.file.Close()
-		_ = os.Remove(w.path)
-		return FileDigest{}, fmt.Errorf("设置行情 Parquet 权限失败：%w", err)
-	}
-	if err := w.file.Close(); err != nil {
-		_ = os.Remove(w.path)
-		return FileDigest{}, fmt.Errorf("关闭行情 Parquet 文件失败：%w", err)
+	if w.file != nil {
+		name := w.file.Name()
+		if err := w.file.Chmod(w.perm); err != nil {
+			cleanupFile()
+			return FileDigest{}, fmt.Errorf("设置行情 Parquet 权限失败：%w", err)
+		}
+		if err := w.file.Close(); err != nil {
+			_ = os.Remove(name)
+			return FileDigest{}, fmt.Errorf("关闭行情 Parquet 文件失败：%w", err)
+		}
 	}
 	return FileDigest{
-		Path:   filepath.Base(w.path),
+		Path:   w.path,
 		SHA256: hex.EncodeToString(w.hasher.Sum(nil)),
 		Rows:   w.rows,
 		Bytes:  w.cw.bytes,
@@ -616,8 +685,11 @@ func (w *BarsWriter) Abort() {
 		return
 	}
 	w.closed = true
-	_ = w.file.Close()
-	_ = os.Remove(w.path)
+	if w.file != nil {
+		name := w.file.Name()
+		_ = w.file.Close()
+		_ = os.Remove(name)
+	}
 }
 
 // BarsReader 流式读取行情 Parquet（支持单行迭代，便于多路归并和只读装载）。

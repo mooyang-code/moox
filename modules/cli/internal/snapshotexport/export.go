@@ -46,6 +46,11 @@ type Options struct {
 	SealFrom    *time.Time
 	ResearchDir string
 	SealedDir   string
+	// SealEncrypt 为真时对封存目录启用纯 Go scrypt + AES-256-GCM 流式加密
+	// （导出阶段的外排临时分片、远端临时下载分区与封存输出均零明文落盘；本地 --archive-dir/--dataset-dir 源归档保持原有磁盘形态）。
+	// CLI 仅允许通过交互式终端输入口令；严禁经命令行参数或环境变量传入。
+	SealEncrypt    bool
+	SealPassphrase []byte
 
 	// MaxChunkRows 控制流式外排的内存分片行数上限（0 取默认值 200,000）。
 	MaxChunkRows int
@@ -57,20 +62,23 @@ type Options struct {
 
 // SnapshotSummary 是单个导出快照目录的结果摘要。
 type SnapshotSummary struct {
-	Dir           string                           `json:"dir"`
-	ManifestPath  string                           `json:"manifest_path"`
-	SpaceID       string                           `json:"space_id"`
-	From          string                           `json:"from"`
-	To            string                           `json:"to"`
-	Sealed        bool                             `json:"sealed"`
-	SealID        string                           `json:"seal_id,omitempty"`
-	SealFrom      string                           `json:"seal_from,omitempty"`
-	ContentSHA256 string                           `json:"content_sha256,omitempty"`
-	Datasets      int                              `json:"datasets"`
-	FilesVerified int                              `json:"files_verified"`
-	TotalRows     int64                            `json:"total_rows"`
-	TotalBytes    int64                            `json:"total_bytes"`
-	TagPITStatus  map[string]snapshot.TagPITStatus `json:"tag_pit_status"`
+	Dir              string                           `json:"dir"`
+	ManifestPath     string                           `json:"manifest_path"`
+	SpaceID          string                           `json:"space_id"`
+	From             string                           `json:"from"`
+	To               string                           `json:"to"`
+	Sealed           bool                             `json:"sealed"`
+	Encrypted        bool                             `json:"encrypted,omitempty"`
+	EnvelopeID       string                           `json:"envelope_id,omitempty"`
+	SealID           string                           `json:"seal_id,omitempty"`
+	SealFrom         string                           `json:"seal_from,omitempty"`
+	ContentSHA256    string                           `json:"content_sha256,omitempty"`
+	CiphertextSHA256 string                           `json:"ciphertext_sha256,omitempty"`
+	Datasets         int                              `json:"datasets"`
+	FilesVerified    int                              `json:"files_verified"`
+	TotalRows        int64                            `json:"total_rows"`
+	TotalBytes       int64                            `json:"total_bytes"`
+	TagPITStatus     map[string]snapshot.TagPITStatus `json:"tag_pit_status"`
 }
 
 // Result 是 Export 的顶层输出结构。
@@ -121,7 +129,13 @@ func ValidateOptions(opts Options) error {
 		if err := ensureTargetDirReady(opts.SealedDir); err != nil {
 			return err
 		}
+		if opts.SealEncrypt && len(opts.SealPassphrase) == 0 {
+			return errors.New("启用 --seal-encrypt 时封存口令不能为空")
+		}
 	} else {
+		if opts.SealEncrypt {
+			return errors.New("--seal-encrypt 仅支持配合 --seal-from/--research-dir/--sealed-dir 封存切分模式使用")
+		}
 		if strings.TrimSpace(opts.OutputDir) == "" {
 			return errors.New("必须指定 --output（或同时指定 --seal-from、--research-dir 与 --sealed-dir）")
 		}
@@ -237,6 +251,7 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 	}()
 
 	var sealedStage string
+	var sealEnc *sealedEncryptSink
 	sealedCommitted := false
 	if sealedSplit {
 		sealedStage, err = createStageDir(opts.SealedDir, 0o700)
@@ -248,6 +263,15 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 				_ = os.RemoveAll(sealedStage)
 			}
 		}()
+		if opts.SealEncrypt {
+			sealRFC := opts.SealFrom.UTC().Format(time.RFC3339)
+			sealID := snapshot.ComputeSealID(spaceID, sealRFC)
+			sealEnc, err = newSealedEncryptSink(sealedStage, sealID, opts.SealPassphrase)
+			if err != nil {
+				return Result{}, err
+			}
+			defer sealEnc.close()
+		}
 	}
 
 	primaryDatasets := make([]snapshot.DatasetManifest, 0, len(sources))
@@ -313,6 +337,7 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 			src,
 			primaryPath, 0o644,
 			sealFromMSPtr, sealedPath, 0o600,
+			sealEnc, fileName,
 			fromMSPtr, toMSPtr,
 			opts.MaxChunkRows,
 			opts.MaxMergeFanIn,
@@ -477,26 +502,28 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	sealedSummary, err := finalizeSnapshotStage(finalizeInput{
-		stageDir:      sealedStage,
-		finalDir:      opts.SealedDir,
-		dirPerm:       0o700,
-		filePerm:      0o600,
-		spaceID:       spaceID,
-		mooxTag:       mooxTag,
-		mooxCommit:    mooxCommit,
-		fromMS:        sealMS,
-		toMS:          effectiveToMS,
-		sealed:        true,
-		sealFrom:      sealRFC3339,
-		datasets:      sealedDatasets,
-		barFiles:      sealedFiles,
-		gaps:          sealedGaps,
-		unrecoverable: sealedUnrec,
-		taskBindings:  opts.TaskBindings,
-		tagStatus:     sealedTagStatus,
-		universe:      sealedUni,
-		tradable:      sealedTrad,
-		tagsPIT:       fullTagsPIT,
+		stageDir:       sealedStage,
+		finalDir:       opts.SealedDir,
+		dirPerm:        0o700,
+		filePerm:       0o600,
+		spaceID:        spaceID,
+		mooxTag:        mooxTag,
+		mooxCommit:     mooxCommit,
+		fromMS:         sealMS,
+		toMS:           effectiveToMS,
+		sealed:         true,
+		sealFrom:       sealRFC3339,
+		sealEnc:        sealEnc,
+		sealPassphrase: opts.SealPassphrase,
+		datasets:       sealedDatasets,
+		barFiles:       sealedFiles,
+		gaps:           sealedGaps,
+		unrecoverable:  sealedUnrec,
+		taskBindings:   opts.TaskBindings,
+		tagStatus:      sealedTagStatus,
+		universe:       sealedUni,
+		tradable:       sealedTrad,
+		tagsPIT:        fullTagsPIT,
 	})
 	if err != nil {
 		return Result{}, err
@@ -528,26 +555,28 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 }
 
 type finalizeInput struct {
-	stageDir      string
-	finalDir      string
-	dirPerm       os.FileMode
-	filePerm      os.FileMode
-	spaceID       string
-	mooxTag       string
-	mooxCommit    string
-	fromMS        int64
-	toMS          int64
-	sealed        bool
-	sealFrom      string
-	datasets      []snapshot.DatasetManifest
-	barFiles      []snapshot.FileDigest
-	gaps          []snapshot.DatasetGapSummary
-	unrecoverable []snapshot.UnrecoverableGap
-	taskBindings  []snapshot.TaskBinding
-	tagStatus     map[string]snapshot.TagPITStatus
-	universe      []snapshot.UniverseRow
-	tradable      []snapshot.TradableRow
-	tagsPIT       []snapshot.TagPITRow
+	stageDir       string
+	finalDir       string
+	dirPerm        os.FileMode
+	filePerm       os.FileMode
+	spaceID        string
+	mooxTag        string
+	mooxCommit     string
+	fromMS         int64
+	toMS           int64
+	sealed         bool
+	sealFrom       string
+	sealEnc        *sealedEncryptSink
+	sealPassphrase []byte
+	datasets       []snapshot.DatasetManifest
+	barFiles       []snapshot.FileDigest
+	gaps           []snapshot.DatasetGapSummary
+	unrecoverable  []snapshot.UnrecoverableGap
+	taskBindings   []snapshot.TaskBinding
+	tagStatus      map[string]snapshot.TagPITStatus
+	universe       []snapshot.UniverseRow
+	tradable       []snapshot.TradableRow
+	tagsPIT        []snapshot.TagPITRow
 }
 
 func finalizeSnapshotDir(in finalizeInput) (SnapshotSummary, error) {
@@ -562,6 +591,9 @@ func finalizeSnapshotDir(in finalizeInput) (SnapshotSummary, error) {
 }
 
 func finalizeSnapshotStage(in finalizeInput) (SnapshotSummary, error) {
+	if in.sealEnc != nil {
+		return finalizeEncryptedSealedStage(in)
+	}
 	uniDigest, err := snapshot.WriteUniverse(filepath.Join(in.stageDir, snapshot.UniverseFileName), in.universe, in.filePerm)
 	if err != nil {
 		return SnapshotSummary{}, err
@@ -630,6 +662,111 @@ func finalizeSnapshotStage(in finalizeInput) (SnapshotSummary, error) {
 		TotalRows:     verified.TotalRows,
 		TotalBytes:    verified.TotalBytes,
 		TagPITStatus:  m.TagPITStatus,
+	}, nil
+}
+
+func finalizeEncryptedSealedStage(in finalizeInput) (SnapshotSummary, error) {
+	writeEncryptedParquet := func(logicalName string, fn func(w *snapshot.EncryptedBlobWriter) (snapshot.FileDigest, error)) (snapshot.FileDigest, error) {
+		_, bw, err := in.sealEnc.openBlob(logicalName)
+		if err != nil {
+			return snapshot.FileDigest{}, err
+		}
+		digest, err := fn(bw)
+		if err != nil {
+			bw.Abort()
+			return snapshot.FileDigest{}, err
+		}
+		sum, err := bw.Close()
+		if err != nil {
+			return snapshot.FileDigest{}, err
+		}
+		in.sealEnc.recordBlob(logicalName, sum)
+		return digest, nil
+	}
+
+	uniDigest, err := writeEncryptedParquet(snapshot.UniverseFileName, func(w *snapshot.EncryptedBlobWriter) (snapshot.FileDigest, error) {
+		return snapshot.WriteUniverseTo(w, in.universe)
+	})
+	if err != nil {
+		return SnapshotSummary{}, err
+	}
+	tradDigest, err := writeEncryptedParquet(snapshot.TradableFileName, func(w *snapshot.EncryptedBlobWriter) (snapshot.FileDigest, error) {
+		return snapshot.WriteTradableTo(w, in.tradable)
+	})
+	if err != nil {
+		return SnapshotSummary{}, err
+	}
+	pitDigest, err := writeEncryptedParquet(snapshot.TagsPITFileName, func(w *snapshot.EncryptedBlobWriter) (snapshot.FileDigest, error) {
+		return snapshot.WriteTagsPITTo(w, in.tagsPIT)
+	})
+	if err != nil {
+		return SnapshotSummary{}, err
+	}
+
+	files := make([]snapshot.FileDigest, 0, len(in.barFiles)+3)
+	files = append(files, in.barFiles...)
+	files = append(files, uniDigest, tradDigest, pitDigest)
+
+	sealID := snapshot.ComputeSealID(in.spaceID, in.sealFrom)
+	contentSHA := snapshot.ComputeContentSHA256(files)
+	m := snapshot.Manifest{
+		SchemaVersion: snapshot.SchemaVersion,
+		MooXTag:       in.mooxTag,
+		MooXCommitSHA: in.mooxCommit,
+		SpaceID:       in.spaceID,
+		Sealed:        true,
+		SealID:        sealID,
+		SealFrom:      in.sealFrom,
+		ContentSHA256: contentSHA,
+		From:          time.UnixMilli(in.fromMS).UTC().Format(time.RFC3339),
+		To:            time.UnixMilli(in.toMS).UTC().Format(time.RFC3339),
+		Datasets:      in.datasets,
+		TaskBindings:  in.taskBindings,
+		TagPITStatus:  in.tagStatus,
+		GapsSummary: snapshot.GapsSummary{
+			Datasets:      in.gaps,
+			Unrecoverable: in.unrecoverable,
+		},
+		Files: files,
+	}
+	mRaw, err := snapshot.MarshalManifest(m)
+	if err != nil {
+		return SnapshotSummary{}, err
+	}
+	defer snapshot.ZeroBytes(mRaw)
+	if err := in.sealEnc.writeBytes(snapshot.ManifestFileName, mRaw); err != nil {
+		return SnapshotSummary{}, err
+	}
+	env, err := in.sealEnc.finalizeEnvelope()
+	if err != nil {
+		return SnapshotSummary{}, err
+	}
+	if err := os.Chmod(in.stageDir, in.dirPerm); err != nil {
+		return SnapshotSummary{}, fmt.Errorf("设置加密封存目录权限失败：%w", err)
+	}
+	// 纯内存验证密文完整性与全部文件明文 SHA-256，绝不在磁盘留下任何明文临时文件。
+	verified, err := snapshot.VerifyEncryptedSealedDir(in.stageDir, in.sealPassphrase)
+	if err != nil {
+		return SnapshotSummary{}, fmt.Errorf("加密封存落盘前自检失败：%w", err)
+	}
+	return SnapshotSummary{
+		Dir:              in.finalDir,
+		ManifestPath:     filepath.Join(in.finalDir, snapshot.SealEnvelopeFileName),
+		SpaceID:          in.spaceID,
+		From:             m.From,
+		To:               m.To,
+		Sealed:           true,
+		Encrypted:        true,
+		EnvelopeID:       env.EnvelopeID,
+		SealID:           m.SealID,
+		SealFrom:         m.SealFrom,
+		ContentSHA256:    m.ContentSHA256,
+		CiphertextSHA256: env.CiphertextSHA256,
+		Datasets:         len(m.Datasets),
+		FilesVerified:    verified.FilesVerified,
+		TotalRows:        verified.TotalRows,
+		TotalBytes:       verified.TotalBytes,
+		TagPITStatus:     m.TagPITStatus,
 	}, nil
 }
 

@@ -5,7 +5,7 @@ base,1,2026-10-01T00:05:00Z,factor,A,venue:binance,bias,bias,104.5
 base,1,2026-10-01T00:05:00Z,factor,B,venue:binance,bias,bias,104.5
 base,1,2026-10-01T00:05:00Z,factor_prev,A,venue:binance,bias,bias,103.5
 base,1,2026-10-01T00:05:00Z,factor_prev,B,venue:binance,bias,bias,103.5
-base,1,2026-10-01T00:05:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+base,1,2026-10-01T00:05:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 base,1,2026-10-01T00:05:00Z,state.factor_id,,,bias,,bias
 base,1,2026-10-01T00:05:00Z,state.failed_subjects,,,bias,,
 base,1,2026-10-01T00:05:00Z,state.kind,,,bias,,fixed
@@ -16,7 +16,7 @@ base,2,2026-10-01T00:06:00Z,factor,A,venue:binance,bias,bias,105.5
 base,2,2026-10-01T00:06:00Z,factor,B,venue:binance,bias,bias,105.5
 base,2,2026-10-01T00:06:00Z,factor_prev,A,venue:binance,bias,bias,104.5
 base,2,2026-10-01T00:06:00Z,factor_prev,B,venue:binance,bias,bias,104.5
-base,2,2026-10-01T00:06:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+base,2,2026-10-01T00:06:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 base,2,2026-10-01T00:06:00Z,state.factor_id,,,bias,,bias
 base,2,2026-10-01T00:06:00Z,state.failed_subjects,,,bias,,
 base,2,2026-10-01T00:06:00Z,state.kind,,,bias,,fixed
@@ -27,7 +27,7 @@ base,3,2026-10-01T00:07:00Z,factor,A,venue:binance,bias,bias,106.5
 base,3,2026-10-01T00:07:00Z,factor,B,venue:binance,bias,bias,106.5
 base,3,2026-10-01T00:07:00Z,factor_prev,A,venue:binance,bias,bias,105.5
 base,3,2026-10-01T00:07:00Z,factor_prev,B,venue:binance,bias,bias,105.5
-base,3,2026-10-01T00:07:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+base,3,2026-10-01T00:07:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 base,3,2026-10-01T00:07:00Z,state.factor_id,,,bias,,bias
 base,3,2026-10-01T00:07:00Z,state.failed_subjects,,,bias,,
 base,3,2026-10-01T00:07:00Z,state.kind,,,bias,,fixed
@@ -38,7 +38,7 @@ base,4,2026-10-01T00:08:00Z,factor,A,venue:binance,bias,bias,107.5
 base,4,2026-10-01T00:08:00Z,factor,B,venue:binance,bias,bias,107.5
 base,4,2026-10-01T00:08:00Z,factor_prev,A,venue:binance,bias,bias,106.5
 base,4,2026-10-01T00:08:00Z,factor_prev,B,venue:binance,bias,bias,106.5
-base,4,2026-10-01T00:08:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+base,4,2026-10-01T00:08:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 base,4,2026-10-01T00:08:00Z,state.factor_id,,,bias,,bias
 base,4,2026-10-01T00:08:00Z,state.failed_subjects,,,bias,,
 base,4,2026-10-01T00:08:00Z,state.kind,,,bias,,fixed
@@ -49,7 +49,7 @@ base,5,2026-10-01T00:09:00Z,factor,A,venue:binance,bias,bias,108.5
 base,5,2026-10-01T00:09:00Z,factor,B,venue:binance,bias,bias,108.5
 base,5,2026-10-01T00:09:00Z,factor_prev,A,venue:binance,bias,bias,107.5
 base,5,2026-10-01T00:09:00Z,factor_prev,B,venue:binance,bias,bias,107.5
-base,5,2026-10-01T00:09:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+base,5,2026-10-01T00:09:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 base,5,2026-10-01T00:09:00Z,state.factor_id,,,bias,,bias
 base,5,2026-10-01T00:09:00Z,state.failed_subjects,,,bias,,
 base,5,2026-10-01T00:09:00Z,state.kind,,,bias,,fixed
@@ -60,7 +60,7 @@ fixed,1,2026-10-01T00:14:00Z,factor,A,venue:binance,pmean__4,pmean__4,112.5
 fixed,1,2026-10-01T00:14:00Z,factor,B,venue:binance,pmean__4,pmean__4,112.5
 fixed,1,2026-10-01T00:14:00Z,param,A,venue:binance,pmean__4,window,4
 fixed,1,2026-10-01T00:14:00Z,param,B,venue:binance,pmean__4,window,4
-fixed,1,2026-10-01T00:14:00Z,state.definition_hash,,,pmean__4,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+fixed,1,2026-10-01T00:14:00Z,state.definition_hash,,,pmean__4,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 fixed,1,2026-10-01T00:14:00Z,state.factor_id,,,pmean__4,,pmean
 fixed,1,2026-10-01T00:14:00Z,state.failed_subjects,,,pmean__4,,
 fixed,1,2026-10-01T00:14:00Z,state.kind,,,pmean__4,,fixed
@@ -73,7 +73,7 @@ fixed,2,2026-10-01T00:15:00Z,factor_prev,A,venue:binance,pmean__4,pmean__4,112.5
 fixed,2,2026-10-01T00:15:00Z,factor_prev,B,venue:binance,pmean__4,pmean__4,112.5
 fixed,2,2026-10-01T00:15:00Z,param,A,venue:binance,pmean__4,window,4
 fixed,2,2026-10-01T00:15:00Z,param,B,venue:binance,pmean__4,window,4
-fixed,2,2026-10-01T00:15:00Z,state.definition_hash,,,pmean__4,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+fixed,2,2026-10-01T00:15:00Z,state.definition_hash,,,pmean__4,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 fixed,2,2026-10-01T00:15:00Z,state.factor_id,,,pmean__4,,pmean
 fixed,2,2026-10-01T00:15:00Z,state.failed_subjects,,,pmean__4,,
 fixed,2,2026-10-01T00:15:00Z,state.kind,,,pmean__4,,fixed
@@ -87,7 +87,7 @@ fixed,3,2026-10-01T00:15:00Z,factor_prev,B,venue:binance,pmean__4,pmean__4,112.5
 fixed,3,2026-10-01T00:15:00Z,param,A,venue:binance,pmean__4,window,4
 fixed,3,2026-10-01T00:15:00Z,param,B,venue:binance,pmean__4,window,4
 fixed,3,2026-10-01T00:15:00Z,rejected,,,pmean__4,,1
-fixed,3,2026-10-01T00:15:00Z,state.definition_hash,,,pmean__4,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+fixed,3,2026-10-01T00:15:00Z,state.definition_hash,,,pmean__4,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 fixed,3,2026-10-01T00:15:00Z,state.factor_id,,,pmean__4,,pmean
 fixed,3,2026-10-01T00:15:00Z,state.failed_subjects,,,pmean__4,,
 fixed,3,2026-10-01T00:15:00Z,state.kind,,,pmean__4,,fixed
@@ -100,7 +100,7 @@ fixed,4,2026-10-01T00:16:00Z,factor_prev,A,venue:binance,pmean__4,pmean__4,113.5
 fixed,4,2026-10-01T00:16:00Z,factor_prev,B,venue:binance,pmean__4,pmean__4,113.5
 fixed,4,2026-10-01T00:16:00Z,param,A,venue:binance,pmean__4,window,4
 fixed,4,2026-10-01T00:16:00Z,param,B,venue:binance,pmean__4,window,4
-fixed,4,2026-10-01T00:16:00Z,state.definition_hash,,,pmean__4,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+fixed,4,2026-10-01T00:16:00Z,state.definition_hash,,,pmean__4,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 fixed,4,2026-10-01T00:16:00Z,state.factor_id,,,pmean__4,,pmean
 fixed,4,2026-10-01T00:16:00Z,state.failed_subjects,,,pmean__4,,
 fixed,4,2026-10-01T00:16:00Z,state.kind,,,pmean__4,,fixed
@@ -111,7 +111,7 @@ late_listing,1,2026-10-01T00:05:00Z,factor,A,venue:binance,bias,bias,104.5
 late_listing,1,2026-10-01T00:05:00Z,factor,B,venue:binance,bias,bias,104.5
 late_listing,1,2026-10-01T00:05:00Z,factor_prev,A,venue:binance,bias,bias,103.5
 late_listing,1,2026-10-01T00:05:00Z,factor_prev,B,venue:binance,bias,bias,103.5
-late_listing,1,2026-10-01T00:05:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+late_listing,1,2026-10-01T00:05:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 late_listing,1,2026-10-01T00:05:00Z,state.factor_id,,,bias,,bias
 late_listing,1,2026-10-01T00:05:00Z,state.failed_subjects,,,bias,,
 late_listing,1,2026-10-01T00:05:00Z,state.kind,,,bias,,fixed
@@ -122,7 +122,7 @@ late_listing,2,2026-10-01T00:06:00Z,factor,A,venue:binance,bias,bias,105.5
 late_listing,2,2026-10-01T00:06:00Z,factor,B,venue:binance,bias,bias,105.5
 late_listing,2,2026-10-01T00:06:00Z,factor_prev,A,venue:binance,bias,bias,104.5
 late_listing,2,2026-10-01T00:06:00Z,factor_prev,B,venue:binance,bias,bias,104.5
-late_listing,2,2026-10-01T00:06:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+late_listing,2,2026-10-01T00:06:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 late_listing,2,2026-10-01T00:06:00Z,state.factor_id,,,bias,,bias
 late_listing,2,2026-10-01T00:06:00Z,state.failed_subjects,,,bias,,
 late_listing,2,2026-10-01T00:06:00Z,state.kind,,,bias,,fixed
@@ -133,7 +133,7 @@ late_listing,3,2026-10-01T00:07:00Z,factor,A,venue:binance,bias,bias,106.5
 late_listing,3,2026-10-01T00:07:00Z,factor,B,venue:binance,bias,bias,106.5
 late_listing,3,2026-10-01T00:07:00Z,factor_prev,A,venue:binance,bias,bias,105.5
 late_listing,3,2026-10-01T00:07:00Z,factor_prev,B,venue:binance,bias,bias,105.5
-late_listing,3,2026-10-01T00:07:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+late_listing,3,2026-10-01T00:07:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 late_listing,3,2026-10-01T00:07:00Z,state.factor_id,,,bias,,bias
 late_listing,3,2026-10-01T00:07:00Z,state.failed_subjects,,,bias,,
 late_listing,3,2026-10-01T00:07:00Z,state.kind,,,bias,,fixed
@@ -145,7 +145,7 @@ late_listing,4,2026-10-01T00:08:00Z,factor,A,venue:binance,bias,bias,107.5
 late_listing,4,2026-10-01T00:08:00Z,factor,B,venue:binance,bias,bias,107.5
 late_listing,4,2026-10-01T00:08:00Z,factor_prev,A,venue:binance,bias,bias,106.5
 late_listing,4,2026-10-01T00:08:00Z,factor_prev,B,venue:binance,bias,bias,106.5
-late_listing,4,2026-10-01T00:08:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+late_listing,4,2026-10-01T00:08:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 late_listing,4,2026-10-01T00:08:00Z,state.factor_id,,,bias,,bias
 late_listing,4,2026-10-01T00:08:00Z,state.failed_subjects,,,bias,,
 late_listing,4,2026-10-01T00:08:00Z,state.kind,,,bias,,fixed
@@ -158,7 +158,7 @@ late_listing,5,2026-10-01T00:09:00Z,factor,B,venue:binance,bias,bias,108.5
 late_listing,5,2026-10-01T00:09:00Z,factor,LATE,venue:binance,bias,bias,50
 late_listing,5,2026-10-01T00:09:00Z,factor_prev,A,venue:binance,bias,bias,107.5
 late_listing,5,2026-10-01T00:09:00Z,factor_prev,B,venue:binance,bias,bias,107.5
-late_listing,5,2026-10-01T00:09:00Z,state.definition_hash,,,bias,,sha256:744bdca7ddfc0dfaaad2e02bb1db9b72a3961d4c3d58869631b26d5496c19fc8
+late_listing,5,2026-10-01T00:09:00Z,state.definition_hash,,,bias,,sha256:d46604eb2d6c8e9d1f6fcf31850531a6fa0c27c5fc749b6c009fe183e3a57e0d
 late_listing,5,2026-10-01T00:09:00Z,state.factor_id,,,bias,,bias
 late_listing,5,2026-10-01T00:09:00Z,state.failed_subjects,,,bias,,
 late_listing,5,2026-10-01T00:09:00Z,state.kind,,,bias,,fixed
@@ -167,7 +167,7 @@ observed,1,2026-10-01T00:05:00Z,age_bars,A,venue:binance,,,6
 observed,1,2026-10-01T00:05:00Z,age_bars,B,venue:binance,,,6
 observed,1,2026-10-01T00:05:00Z,factor,A,venue:binance,obs,obs,0.3333333333333333
 observed,1,2026-10-01T00:05:00Z,factor,B,venue:binance,obs,obs,1
-observed,1,2026-10-01T00:05:00Z,state.definition_hash,,,obs,,sha256:069145a0b8ffe27001620a825646cfe7a7a70464a6b758b750630a435371d224
+observed,1,2026-10-01T00:05:00Z,state.definition_hash,,,obs,,sha256:05843f752ca06dc8d35b6a9868aeb939fb309d0e3e7ad962867a577a7e6ea0cc
 observed,1,2026-10-01T00:05:00Z,state.factor_id,,,obs,,obs
 observed,1,2026-10-01T00:05:00Z,state.failed_subjects,,,obs,,
 observed,1,2026-10-01T00:05:00Z,state.kind,,,obs,,fixed
@@ -178,7 +178,7 @@ observed,2,2026-10-01T00:06:00Z,factor,A,venue:binance,obs,obs,0.333333333333333
 observed,2,2026-10-01T00:06:00Z,factor,B,venue:binance,obs,obs,1
 observed,2,2026-10-01T00:06:00Z,factor_prev,A,venue:binance,obs,obs,0.3333333333333333
 observed,2,2026-10-01T00:06:00Z,factor_prev,B,venue:binance,obs,obs,1
-observed,2,2026-10-01T00:06:00Z,state.definition_hash,,,obs,,sha256:069145a0b8ffe27001620a825646cfe7a7a70464a6b758b750630a435371d224
+observed,2,2026-10-01T00:06:00Z,state.definition_hash,,,obs,,sha256:05843f752ca06dc8d35b6a9868aeb939fb309d0e3e7ad962867a577a7e6ea0cc
 observed,2,2026-10-01T00:06:00Z,state.factor_id,,,obs,,obs
 observed,2,2026-10-01T00:06:00Z,state.failed_subjects,,,obs,,
 observed,2,2026-10-01T00:06:00Z,state.kind,,,obs,,fixed
@@ -189,7 +189,7 @@ observed,3,2026-10-01T00:07:00Z,factor,A,venue:binance,obs,obs,0.333333333333333
 observed,3,2026-10-01T00:07:00Z,factor,B,venue:binance,obs,obs,1
 observed,3,2026-10-01T00:07:00Z,factor_prev,A,venue:binance,obs,obs,0.3333333333333333
 observed,3,2026-10-01T00:07:00Z,factor_prev,B,venue:binance,obs,obs,1
-observed,3,2026-10-01T00:07:00Z,state.definition_hash,,,obs,,sha256:069145a0b8ffe27001620a825646cfe7a7a70464a6b758b750630a435371d224
+observed,3,2026-10-01T00:07:00Z,state.definition_hash,,,obs,,sha256:05843f752ca06dc8d35b6a9868aeb939fb309d0e3e7ad962867a577a7e6ea0cc
 observed,3,2026-10-01T00:07:00Z,state.factor_id,,,obs,,obs
 observed,3,2026-10-01T00:07:00Z,state.failed_subjects,,,obs,,
 observed,3,2026-10-01T00:07:00Z,state.kind,,,obs,,fixed
@@ -200,7 +200,7 @@ observed,4,2026-10-01T00:08:00Z,factor,A,venue:binance,obs,obs,0.388888888888888
 observed,4,2026-10-01T00:08:00Z,factor,B,venue:binance,obs,obs,1
 observed,4,2026-10-01T00:08:00Z,factor_prev,A,venue:binance,obs,obs,0.3333333333333333
 observed,4,2026-10-01T00:08:00Z,factor_prev,B,venue:binance,obs,obs,1
-observed,4,2026-10-01T00:08:00Z,state.definition_hash,,,obs,,sha256:069145a0b8ffe27001620a825646cfe7a7a70464a6b758b750630a435371d224
+observed,4,2026-10-01T00:08:00Z,state.definition_hash,,,obs,,sha256:05843f752ca06dc8d35b6a9868aeb939fb309d0e3e7ad962867a577a7e6ea0cc
 observed,4,2026-10-01T00:08:00Z,state.factor_id,,,obs,,obs
 observed,4,2026-10-01T00:08:00Z,state.failed_subjects,,,obs,,
 observed,4,2026-10-01T00:08:00Z,state.kind,,,obs,,fixed
@@ -211,7 +211,7 @@ observed,5,2026-10-01T00:09:00Z,factor,A,venue:binance,obs,obs,0.444444444444444
 observed,5,2026-10-01T00:09:00Z,factor,B,venue:binance,obs,obs,1
 observed,5,2026-10-01T00:09:00Z,factor_prev,A,venue:binance,obs,obs,0.38888888888888884
 observed,5,2026-10-01T00:09:00Z,factor_prev,B,venue:binance,obs,obs,1
-observed,5,2026-10-01T00:09:00Z,state.definition_hash,,,obs,,sha256:069145a0b8ffe27001620a825646cfe7a7a70464a6b758b750630a435371d224
+observed,5,2026-10-01T00:09:00Z,state.definition_hash,,,obs,,sha256:05843f752ca06dc8d35b6a9868aeb939fb309d0e3e7ad962867a577a7e6ea0cc
 observed,5,2026-10-01T00:09:00Z,state.factor_id,,,obs,,obs
 observed,5,2026-10-01T00:09:00Z,state.failed_subjects,,,obs,,
 observed,5,2026-10-01T00:09:00Z,state.kind,,,obs,,fixed
@@ -224,7 +224,7 @@ tuned,1,2026-10-01T00:14:00Z,factor_prev,A,venue:binance,pmean__var,pmean__var,1
 tuned,1,2026-10-01T00:14:00Z,factor_prev,B,venue:binance,pmean__var,pmean__var,112.5
 tuned,1,2026-10-01T00:14:00Z,param,A,venue:binance,pmean__var,window,2
 tuned,1,2026-10-01T00:14:00Z,param,B,venue:binance,pmean__var,window,2
-tuned,1,2026-10-01T00:14:00Z,state.definition_hash,,,pmean__var,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+tuned,1,2026-10-01T00:14:00Z,state.definition_hash,,,pmean__var,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 tuned,1,2026-10-01T00:14:00Z,state.factor_id,,,pmean__var,,pmean
 tuned,1,2026-10-01T00:14:00Z,state.failed_subjects,,,pmean__var,,
 tuned,1,2026-10-01T00:14:00Z,state.kind,,,pmean__var,,var
@@ -237,7 +237,7 @@ tuned,2,2026-10-01T00:15:00Z,factor_prev,A,venue:binance,pmean__var,pmean__var,1
 tuned,2,2026-10-01T00:15:00Z,factor_prev,B,venue:binance,pmean__var,pmean__var,113.5
 tuned,2,2026-10-01T00:15:00Z,param,A,venue:binance,pmean__var,window,2
 tuned,2,2026-10-01T00:15:00Z,param,B,venue:binance,pmean__var,window,2
-tuned,2,2026-10-01T00:15:00Z,state.definition_hash,,,pmean__var,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+tuned,2,2026-10-01T00:15:00Z,state.definition_hash,,,pmean__var,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 tuned,2,2026-10-01T00:15:00Z,state.factor_id,,,pmean__var,,pmean
 tuned,2,2026-10-01T00:15:00Z,state.failed_subjects,,,pmean__var,,
 tuned,2,2026-10-01T00:15:00Z,state.kind,,,pmean__var,,var
@@ -252,7 +252,7 @@ tuned,3,2026-10-01T00:15:00Z,factor_prev,A,venue:binance,pmean__var,pmean__var,1
 tuned,3,2026-10-01T00:15:00Z,factor_prev,B,venue:binance,pmean__var,pmean__var,113.5
 tuned,3,2026-10-01T00:15:00Z,param,A,venue:binance,pmean__var,window,4
 tuned,3,2026-10-01T00:15:00Z,param,B,venue:binance,pmean__var,window,2
-tuned,3,2026-10-01T00:15:00Z,state.definition_hash,,,pmean__var,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+tuned,3,2026-10-01T00:15:00Z,state.definition_hash,,,pmean__var,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 tuned,3,2026-10-01T00:15:00Z,state.factor_id,,,pmean__var,,pmean
 tuned,3,2026-10-01T00:15:00Z,state.failed_subjects,,,pmean__var,,
 tuned,3,2026-10-01T00:15:00Z,state.kind,,,pmean__var,,var
@@ -268,7 +268,7 @@ tuned,4,2026-10-01T00:16:00Z,factor_prev,B,venue:binance,pmean__var,pmean__var,1
 tuned,4,2026-10-01T00:16:00Z,param,A,venue:binance,pmean__var,window,4
 tuned,4,2026-10-01T00:16:00Z,param,B,venue:binance,pmean__var,window,2
 tuned,4,2026-10-01T00:16:00Z,rejected,,,pmean__var,,1
-tuned,4,2026-10-01T00:16:00Z,state.definition_hash,,,pmean__var,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+tuned,4,2026-10-01T00:16:00Z,state.definition_hash,,,pmean__var,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 tuned,4,2026-10-01T00:16:00Z,state.factor_id,,,pmean__var,,pmean
 tuned,4,2026-10-01T00:16:00Z,state.failed_subjects,,,pmean__var,,
 tuned,4,2026-10-01T00:16:00Z,state.kind,,,pmean__var,,var
@@ -282,7 +282,7 @@ tuned,5,2026-10-01T00:16:00Z,factor_prev,A,venue:binance,pmean__var,pmean__var,1
 tuned,5,2026-10-01T00:16:00Z,factor_prev,B,venue:binance,pmean__var,pmean__var,114.5
 tuned,5,2026-10-01T00:16:00Z,param,A,venue:binance,pmean__var,window,3
 tuned,5,2026-10-01T00:16:00Z,param,B,venue:binance,pmean__var,window,3
-tuned,5,2026-10-01T00:16:00Z,state.definition_hash,,,pmean__var,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b
+tuned,5,2026-10-01T00:16:00Z,state.definition_hash,,,pmean__var,,sha256:709ab06b885b24ab6883aecb3d3682f9d8139c15c6dd35946e9ab45f73a6dab4
 tuned,5,2026-10-01T00:16:00Z,state.factor_id,,,pmean__var,,pmean
 tuned,5,2026-10-01T00:16:00Z,state.failed_subjects,,,pmean__var,,
 tuned,5,2026-10-01T00:16:00Z,state.kind,,,pmean__var,,var

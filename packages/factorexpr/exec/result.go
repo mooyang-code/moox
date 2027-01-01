@@ -15,6 +15,7 @@ type Result struct {
 	Series     []SeriesKey
 	Columns    []Column
 	present    []bool
+	filled     []bool
 	// PeakBufferBytes 是执行中同时存活的节点缓冲区峰值，不超过 EstimateMemory 的 PeakBuffers。
 	PeakBufferBytes int64
 	// DedupedNodes 是因参数取值相同（运行时去重）而没有单独计算的节点数，用于观察去重效果。
@@ -27,8 +28,17 @@ type Result struct {
 // Len 返回目标区间的长度。
 func (r *Result) Len() int { return r.End - r.Start + 1 }
 
-// Present 报告序列 series 在网格下标 t 上是否有源行。
+// Present 报告序列 series 在网格下标 t 上是否有行（真实源行或内部填充行）。
 func (r *Result) Present(series, t int) bool { return r.present[series*r.Len()+t-r.Start] }
+
+// Filled 报告序列 series 在网格下标 t 上是否为内部缺期填充行。
+func (r *Result) Filled(series, t int) bool { return r.filled[series*r.Len()+t-r.Start] }
+
+// RealPresent 报告序列 series 在网格下标 t 上是否有真实源行（排除内部填充行）。
+func (r *Result) RealPresent(series, t int) bool {
+	idx := series*r.Len() + t - r.Start
+	return r.present[idx] && !r.filled[idx]
+}
 
 // Value 返回输出列 column 在序列 series、网格下标 t 上的值。
 func (r *Result) Value(column, series, t int) float64 {
@@ -39,7 +49,7 @@ func (r *runner) result(start, end int) *Result {
 	length := end - start + 1
 	seriesCount := len(r.panel.series)
 	result := &Result{Start: start, End: end, Series: r.panel.series, PeakBufferBytes: r.pool.peak,
-		present: make([]bool, seriesCount*length)}
+		present: make([]bool, seriesCount*length), filled: make([]bool, seriesCount*length)}
 	for index, canonical := range r.alias {
 		if canonical != index {
 			result.DedupedNodes++
@@ -47,6 +57,7 @@ func (r *runner) result(start, end int) *Result {
 	}
 	for s := 0; s < seriesCount; s++ {
 		copy(result.present[s*length:(s+1)*length], r.panel.present[s*r.panel.length+start:s*r.panel.length+end+1])
+		copy(result.filled[s*length:(s+1)*length], r.panel.filled[s*r.panel.length+start:s*r.panel.length+end+1])
 	}
 	for _, output := range r.program.Outputs {
 		node := r.nodes[r.alias[output.Node]]

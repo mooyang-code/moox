@@ -764,7 +764,8 @@ func (f *Factor) CanonicalText() string {
 }
 
 // ExprVersion 是算子语义版本（设计 9.3）：任何算子的语义变化（包括数值行为的修正）都要递增，只做性能优化时不变。
-const ExprVersion = "expr/2"
+// expr/3：缺行截面口径收口（observed 与 current 均仅将真实行计入截面样本，逐行类输出 NaN，聚合广播类广播给填充行）。
+const ExprVersion = "expr/3"
 
 func (f *Factor) String() string {
 	return fmt.Sprintf("factor(type=%s, lookback=%d, inputs=%s, outputs=%s)", f.Type, f.Lookback,

@@ -25,6 +25,7 @@ type Panel struct {
 	colIndex map[string]int
 	data     [][]float64
 	present  []bool
+	filled   []bool // 内部缺期填充行掩码（与 present 配合区分真实源行 RealPresent 与内部填充行 Filled）
 }
 
 // NewPanel 创建面板。序列按 (标的, series_tag) 排序，结果与传入顺序无关；全部值初始化为 NaN。
@@ -72,6 +73,7 @@ func NewPanel(length int, columns []string, series []SeriesKey) (*Panel, error) 
 		panel.data = append(panel.data, values)
 	}
 	panel.present = make([]bool, length*len(panel.series))
+	panel.filled = make([]bool, length*len(panel.series))
 	return panel, nil
 }
 
@@ -100,17 +102,42 @@ func (p *Panel) SetRun(column, series, t0 int, values []float64) {
 	copy(p.data[column][series*p.length+t0:], values)
 }
 
-// MarkPresentRun 标记一条序列在连续网格下标 [t0, t0+n) 上都有源行。
+// MarkPresentRun 标记一条序列在连续网格下标 [t0, t0+n) 上都有真实源行。
 func (p *Panel) MarkPresentRun(series, t0, n int) {
-	run := p.present[series*p.length+t0 : series*p.length+t0+n]
+	base := series*p.length + t0
+	run := p.present[base : base+n]
+	fill := p.filled[base : base+n]
 	for i := range run {
 		run[i] = true
+		fill[i] = false
 	}
 }
 
-// MarkPresent 标记网格下标 t 上该序列有源行；结果只在有源行的目标时刻输出。
+// MarkRun 批量标记一条序列在连续网格下标 [t0, t0+len(filled)) 上都有行，
+// 并按 filled 标记区分真实源行（false）与内部缺期填充行（true）。
+func (p *Panel) MarkRun(series, t0 int, filled []bool) {
+	base := series*p.length + t0
+	run := p.present[base : base+len(filled)]
+	fill := p.filled[base : base+len(filled)]
+	for i, isFilled := range filled {
+		run[i] = true
+		fill[i] = isFilled
+	}
+}
+
+// MarkPresent 标记网格下标 t 上该序列有真实源行。
 func (p *Panel) MarkPresent(series, t int) {
-	p.present[series*p.length+t] = true
+	idx := series*p.length + t
+	p.present[idx] = true
+	p.filled[idx] = false
+}
+
+// MarkFilled 标记网格下标 t 上该序列为内部缺期填充行（Present=true、Filled=true、RealPresent=false）。
+// 填充行仅用于时序滚动窗口，绝不进入截面样本计算。
+func (p *Panel) MarkFilled(series, t int) {
+	idx := series*p.length + t
+	p.present[idx] = true
+	p.filled[idx] = true
 }
 
 // Value 返回一个输入值（没有源行或源数据为 null 时是 NaN）。
@@ -118,7 +145,18 @@ func (p *Panel) Value(column, series, t int) float64 {
 	return p.data[column][series*p.length+t]
 }
 
-// Present 报告网格下标 t 上该序列是否有源行。
+// Present 报告网格下标 t 上该序列是否有行（真实源行或内部缺期填充行）。
 func (p *Panel) Present(series, t int) bool {
 	return p.present[series*p.length+t]
+}
+
+// Filled 报告网格下标 t 上该序列是否为内部缺期填充行。
+func (p *Panel) Filled(series, t int) bool {
+	return p.filled[series*p.length+t]
+}
+
+// RealPresent 报告网格下标 t 上该序列是否有真实源行（排除内部缺期填充行）。
+func (p *Panel) RealPresent(series, t int) bool {
+	idx := series*p.length + t
+	return p.present[idx] && !p.filled[idx]
 }

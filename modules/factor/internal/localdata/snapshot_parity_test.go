@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -385,7 +386,7 @@ func TestThreeWayFactorParityWithGapsSuspensionsAndSeriesTags(t *testing.T) {
 		for tIdx := resParquet.Start; tIdx <= resParquet.End; tIdx++ {
 			ti := tIdx - pad
 			if !loadedPanel.Built.IsReal(s, ti) {
-				// 确认内部填充行在 exec.Panel 中确实 Present=true（参与窗口与 observed 截面），但 RealPresent=false。
+				// 确认内部填充行在 exec.Panel 中 Present=true（参与时序窗口），且 RealPresent=false（不参与截面样本）。
 				continue
 			}
 			atTime := loadedPanel.Times[ti]
@@ -765,4 +766,255 @@ func TestThreeWayFactorParityEdgeCases(t *testing.T) {
 		assertBitEqual(t, 22.0, evalA)
 		assertBitEqual(t, 22.0, pqA)
 	})
+}
+
+// TestM2bThreeWayParityObservedCurrentBroadcastAndTruncation 验证 M2b 验收核心：
+// 同一缺口后恢复数据集上，线上补算（modules/factor）、离线 tool.RunEval、以及 Parquet 快照装载（snapshot.LoadDatasetPanel）
+// 在 observed、current、逐行截面（cs_rank(delay(close, 1))）与聚合广播截面（cs_ref + 严格滚动窗口）上全部逐位一致，
+// 且在线实时单期计算（缺行标的本期不在 Available）与离线截断（删除 > t 未来行）均逐位一致。
+func TestM2bThreeWayParityObservedCurrentBroadcastAndTruncation(t *testing.T) {
+	t0 := time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)
+	const numBars = 12
+	const gapBar = 6 // SOL 在 bar 6 缺行，bar 7 恢复
+
+	obsSpec := `cross_section_history: observed
+let:
+  r1: pct_change(close, 1)
+  btc_r: cs_ref(r1, "BTC-USDT")
+  res_sum: ts_sum(r1 - btc_r, 3)
+output: cs_rank(delay(close, 1)) + res_sum`
+	curSpec := `output: cs_rank(delay(close, 1)) + cs_mean(close)`
+
+	type rec struct {
+		idx   int
+		subj  string
+		close float64
+	}
+	var allBars []rec
+	for i := 0; i < numBars; i++ {
+		allBars = append(allBars,
+			rec{idx: i, subj: "BTC-USDT", close: 50000 + float64(i)*100 + float64((i%3)*10)},
+			rec{idx: i, subj: "ETH-USDT", close: 3000 + float64(i)*15 + float64((i%4)*5)},
+		)
+		if i != gapBar {
+			allBars = append(allBars, rec{idx: i, subj: "SOL-USDT", close: 100 + float64(i)*2 + float64(i%5)*0.5})
+		}
+	}
+
+	colInfos := []storageio.ColumnInfo{
+		{ColumnName: "close", ValueType: storageio.ColumnTypeDouble, Status: storageio.ColumnStatusActive},
+	}
+	fields := seriessync.FieldsFromColumns(colInfos)
+	src := seriesstore.Source{SpaceID: "crypto", DatasetID: "kline_1h", Freq: "1h"}
+	st, err := seriesstore.Open(seriesstore.Options{Dir: filepath.Join(t.TempDir(), "series.db")})
+	require.NoError(t, err)
+	defer st.Close()
+
+	bySubj := map[string]*seriesstore.Columns{}
+	realKeys := map[string]bool{}
+	for _, r := range allBars {
+		atTime := t0.Add(time.Duration(r.idx) * time.Hour)
+		realKeys[fmt.Sprintf("%s|%s", atTime.Format(time.RFC3339), r.subj)] = true
+		c := bySubj[r.subj]
+		if c == nil {
+			c = seriesstore.NewColumns(fields, 0)
+			bySubj[r.subj] = c
+		}
+		c.AppendRow(atTime, "swap", false, seriesstore.Float(r.close))
+	}
+	subjects := []string{"BTC-USDT", "ETH-USDT", "SOL-USDT"}
+	for _, subj := range subjects {
+		_, err := st.WriteRange(context.Background(), src, seriesstore.SubjectWrite{
+			Subject: subj, From: t0, To: t0.Add(numBars * time.Hour), Rows: bySubj[subj].SortedByKey(),
+		}, seriesstore.WriteOptions{FillGaps: true})
+		require.NoError(t, err)
+	}
+	gotCols, err := st.ReadRange(context.Background(), src, subjects, t0, t0.Add(numBars*time.Hour))
+	require.NoError(t, err)
+	view, err := serieswindow.FromColumns(src, 3600, serieswindow.NumericFields(fields), gotCols)
+	require.NoError(t, err)
+
+	obsDef, err := domain.CompileDefinition(domain.FactorDef{FactorID: "f_obs", Name: "f_obs", Spec: obsSpec, AllowPartialUniverse: true})
+	require.NoError(t, err)
+	curDef, err := domain.CompileDefinition(domain.FactorDef{FactorID: "f_cur", Name: "f_cur", Spec: curSpec, AllowPartialUniverse: true})
+	require.NoError(t, err)
+	runner := pipeline.NewRunner(nil, nil, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1})
+
+	// 1. 线上全区间补算。
+	recalcPlan := pipeline.Plan{
+		Mode:        pipeline.ModeRecalc,
+		Set:         domain.FactorTask{TaskID: "ft_m2b", SpaceID: "crypto", SourceDatasetID: "kline_1h", Freq: "1h"},
+		Members:     domain.AsMembers(obsDef, curDef),
+		TargetStart: t0.Add(4 * time.Hour),
+		TargetEnd:   t0.Add(numBars * time.Hour),
+		Expected:    subjects,
+		Available:   subjects,
+	}
+	compRecalc, err := runner.Compute(context.Background(), recalcPlan, pipeline.LoadResult{Available: subjects, View: view})
+	require.NoError(t, err)
+	extractOnline := func(comp pipeline.Computation, fid string) map[string]float64 {
+		out := map[string]float64{}
+		item := comp.Results[fid][""]
+		require.NoError(t, item.Err)
+		for _, row := range item.Rows {
+			atTime := row[0].(time.Time).UTC()
+			subj := row[2].(string)
+			k := fmt.Sprintf("%s|%s", atTime.Format(time.RFC3339), subj)
+			if !realKeys[k] {
+				continue
+			}
+			v := math.NaN()
+			if row[3] != nil {
+				v = row[3].(float64)
+			}
+			out[k] = v
+		}
+		return out
+	}
+	recalcObs := extractOnline(compRecalc, "f_obs")
+	recalcCur := extractOnline(compRecalc, "f_cur")
+
+	// 2. 线上实时单期（在 gapBar=6 时 SOL 缺失，仅 BTC/ETH 在 Available 中）：必须与补算在 bar 6 逐位一致。
+	liveCols, err := st.ReadRange(context.Background(), src, []string{"BTC-USDT", "ETH-USDT"}, t0, t0.Add((gapBar+1)*time.Hour))
+	require.NoError(t, err)
+	liveView, err := serieswindow.FromColumns(src, 3600, serieswindow.NumericFields(fields), liveCols)
+	require.NoError(t, err)
+	livePlan := pipeline.Plan{
+		Mode:        pipeline.ModeLive,
+		Set:         recalcPlan.Set,
+		Members:     recalcPlan.Members,
+		TargetStart: t0,
+		TargetEnd:   t0.Add((gapBar + 1) * time.Hour),
+		Expected:    subjects,
+		Available:   []string{"BTC-USDT", "ETH-USDT"},
+	}
+	compLive, err := runner.Compute(context.Background(), livePlan, pipeline.LoadResult{Available: []string{"BTC-USDT", "ETH-USDT"}, View: liveView})
+	require.NoError(t, err)
+	liveObs := extractOnline(compLive, "f_obs")
+	liveCur := extractOnline(compLive, "f_cur")
+	for _, subj := range []string{"BTC-USDT", "ETH-USDT"} {
+		k := fmt.Sprintf("%s|%s", t0.Add(gapBar*time.Hour).Format(time.RFC3339), subj)
+		assertBitEqual(t, liveObs[k], recalcObs[k])
+		assertBitEqual(t, liveCur[k], recalcCur[k])
+	}
+
+	// 3. 离线 tool.RunEval 与 snapshot.LoadDatasetPanel（含全量与截断到 gapBar）。
+	tmp := t.TempDir()
+	libPath := filepath.Join(tmp, "lib.yaml")
+	libYAML := fmt.Sprintf("- factor_id: f_obs\n  name: f_obs\n  spec: |\n    %s\n- factor_id: f_cur\n  name: f_cur\n  spec: |\n    %s\n",
+		strings.ReplaceAll(obsSpec, "\n", "\n    "),
+		strings.ReplaceAll(curSpec, "\n", "\n    "))
+	require.NoError(t, os.WriteFile(libPath, []byte(libYAML), 0o644))
+
+	writeSnapAndCSV := func(name string, maxIdx int) (string, string) {
+		csvPath := filepath.Join(tmp, name+".csv")
+		var csvBuf bytes.Buffer
+		csvBuf.WriteString("data_time,subject_id,series_tag,close\n")
+		snapDir := filepath.Join(tmp, "snap_"+name)
+		require.NoError(t, os.MkdirAll(snapDir, 0o755))
+		cols := []snapshot.ColumnSchema{{Name: "close", Type: snapshot.ColumnTypeDouble, Fill: panel.FillPrevClose}}
+		bw, err := snapshot.NewBarsWriter(filepath.Join(snapDir, "bars_kline_1h_1h.parquet"), cols, 0o644)
+		require.NoError(t, err)
+		for _, r := range allBars {
+			if r.idx > maxIdx {
+				continue
+			}
+			atTime := t0.Add(time.Duration(r.idx) * time.Hour)
+			fmt.Fprintf(&csvBuf, "%s,%s,swap,%s\n", atTime.Format(time.RFC3339), r.subj, strconv.FormatFloat(r.close, 'g', -1, 64))
+			require.NoError(t, bw.WriteRow(snapshot.BarRow{
+				BarStart: atTime.UnixMilli(), SubjectID: r.subj, SeriesTag: "swap", Values: []snapshot.BarValue{{Float: r.close}},
+			}))
+		}
+		require.NoError(t, os.WriteFile(csvPath, csvBuf.Bytes(), 0o644))
+		bd, err := bw.Close()
+		require.NoError(t, err)
+		ud, _ := snapshot.WriteUniverse(filepath.Join(snapDir, snapshot.UniverseFileName), nil, 0o644)
+		td, _ := snapshot.WriteTradable(filepath.Join(snapDir, snapshot.TradableFileName), nil, 0o644)
+		pd, _ := snapshot.WriteTagsPIT(filepath.Join(snapDir, snapshot.TagsPITFileName), nil, 0o644)
+		require.NoError(t, snapshot.WriteManifest(filepath.Join(snapDir, snapshot.ManifestFileName), snapshot.Manifest{
+			SchemaVersion: snapshot.SchemaVersion, MooXTag: "dev", MooXCommitSHA: "dev", SpaceID: "crypto",
+			From: t0.Format(time.RFC3339), To: t0.Add(time.Duration(maxIdx+1) * time.Hour).Format(time.RFC3339),
+			Datasets: []snapshot.DatasetManifest{{DatasetID: "kline_1h", Bar: "1h", File: bd.Path, HasCloseColumn: true, Columns: cols, Rows: bd.Rows}},
+			Files:    []snapshot.FileDigest{bd, ud, td, pd},
+		}, 0o644))
+		return csvPath, snapDir
+	}
+
+	csvFull, snapFull := writeSnapAndCSV("full", numBars-1)
+	_, snapCut := writeSnapAndCSV("cut", gapBar)
+
+	var evalBuf bytes.Buffer
+	require.NoError(t, tool.RunEval(tool.EvalOptions{
+		Library: libPath, Input: csvFull, Freq: "1h", Workers: 1, FactorIDs: []string{"f_obs", "f_cur"},
+	}, &evalBuf))
+	evalRecs, err := csv.NewReader(&evalBuf).ReadAll()
+	require.NoError(t, err)
+	evalObs, evalCur := map[string]float64{}, map[string]float64{}
+	for _, row := range evalRecs[1:] {
+		k := row[0] + "|" + row[1]
+		parseCell := func(s string) float64 {
+			if s == "" {
+				return math.NaN()
+			}
+			v, err := strconv.ParseFloat(s, 64)
+			require.NoError(t, err)
+			return v
+		}
+		evalObs[k] = parseCell(row[3])
+		evalCur[k] = parseCell(row[4])
+	}
+
+	runSnapshot := func(snapDir string) (map[string]float64, map[string]float64) {
+		fObs, err := factorexpr.Compile(obsSpec)
+		require.NoError(t, err)
+		fCur, err := factorexpr.Compile(curSpec)
+		require.NoError(t, err)
+		inputs := []factorexpr.ProgramInput{
+			snapshot.ProgramInput("f_obs", "f_obs", fObs),
+			snapshot.ProgramInput("f_cur", "f_cur", fCur),
+		}
+		prog, err := factorexpr.NewProgram(inputs)
+		require.NoError(t, err)
+		pad := prog.Lookback - 1
+		loaded, err := snapshot.LoadDatasetPanel(snapDir, "kline_1h", "1h", snapshot.PanelLoadOptions{
+			Columns: prog.Columns, Pad: pad, FillGaps: true,
+		})
+		require.NoError(t, err)
+		res, err := exec.Run(context.Background(), prog, loaded.Built.Panel, exec.Options{
+			Start: pad, End: pad + len(loaded.Times) - 1, Workers: 2,
+			PresentOnly: snapshot.PresentOnlyForInputs(inputs),
+		})
+		require.NoError(t, err)
+		outObs, outCur := map[string]float64{}, map[string]float64{}
+		for s, key := range res.Series {
+			for ti, atTime := range loaded.Times {
+				if !loaded.Built.IsReal(s, ti) {
+					continue
+				}
+				k := fmt.Sprintf("%s|%s", atTime.Format(time.RFC3339), key.Subject)
+				outObs[k] = res.Value(0, s, pad+ti)
+				outCur[k] = res.Value(1, s, pad+ti)
+			}
+		}
+		return outObs, outCur
+	}
+	pqFullObs, pqFullCur := runSnapshot(snapFull)
+	pqCutObs, pqCutCur := runSnapshot(snapCut)
+
+	// 三端对拍（bar 4..11 全部真实行）：线上补算 == tool.RunEval == Parquet 快照，且 SOL 恢复后 bar 7..11 全部非 NaN。
+	for k := range recalcObs {
+		assertBitEqual(t, recalcObs[k], evalObs[k])
+		assertBitEqual(t, recalcObs[k], pqFullObs[k])
+		assertBitEqual(t, recalcCur[k], evalCur[k])
+		assertBitEqual(t, recalcCur[k], pqFullCur[k])
+	}
+	for i := gapBar + 1; i < numBars; i++ {
+		k := fmt.Sprintf("%s|SOL-USDT", t0.Add(time.Duration(i)*time.Hour).Format(time.RFC3339))
+		require.False(t, math.IsNaN(pqFullObs[k]), "SOL 恢复后 bar %d 不得因 cs_ref 广播断裂而输出 NaN", i)
+	}
+	// 截断不变性（删除 > gapBar 未来行）：<= gapBar 的 observed 与 current 全部逐位不变。
+	for k, vCut := range pqCutObs {
+		assertBitEqual(t, pqFullObs[k], vCut)
+		assertBitEqual(t, pqFullCur[k], pqCutCur[k])
+	}
 }
