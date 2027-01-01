@@ -550,7 +550,6 @@ type TypedValue struct {
 	unknownFields protoimpl.UnknownFields
 
 	// Types that are assignable to Value:
-	//
 	//	*TypedValue_StringValue
 	//	*TypedValue_IntValue
 	//	*TypedValue_DoubleValue

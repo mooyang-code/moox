@@ -160,7 +160,6 @@ type RowKey struct {
 	SpaceId   string `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
 	DatasetId string `protobuf:"bytes,2,opt,name=dataset_id,json=datasetId,proto3" json:"dataset_id,omitempty"`
 	// Types that are assignable to Kind:
-	//
 	//	*RowKey_TimeSeries
 	//	*RowKey_Record
 	Kind isRowKey_Kind `protobuf_oneof:"kind"`

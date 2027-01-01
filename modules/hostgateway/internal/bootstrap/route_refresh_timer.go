@@ -20,18 +20,18 @@ func newRouteRefreshJobWithTimeout(timeout time.Duration, refresh func(context.C
 	return timerjob.New("host_gateway_route_refresh", timeout, refresh)
 }
 
-func registerRouteRefreshTimer(s *server.Server, runtime *Runtime) error {
+func registerRouteRefreshTimer(s *server.Server, runtime *Runtime) (server.Service, error) {
 	if s == nil {
-		return fmt.Errorf("gateway route refresh timer requires a tRPC server")
+		return nil, fmt.Errorf("gateway route refresh timer requires a tRPC server")
 	}
 	service := s.Service(routeRefreshTimerService)
 	if service == nil {
-		return fmt.Errorf("gateway route refresh timer service %q is not configured", routeRefreshTimerService)
+		return nil, fmt.Errorf("gateway route refresh timer service %q is not configured", routeRefreshTimerService)
 	}
 	job, err := newRouteRefreshJob(runtime.Refresh)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	timer.RegisterHandlerService(service, job.Handle)
-	return nil
+	return service, nil
 }

@@ -827,7 +827,6 @@ type TradingAccount struct {
 	LastReadyAt      int64             `protobuf:"varint,14,opt,name=last_ready_at,json=lastReadyAt,proto3" json:"last_ready_at,omitempty"`
 	LastError        string            `protobuf:"bytes,15,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
 	// Types that are assignable to ExecutionConfig:
-	//
 	//	*TradingAccount_Live
 	//	*TradingAccount_Paper
 	ExecutionConfig isTradingAccount_ExecutionConfig `protobuf_oneof:"execution_config"`

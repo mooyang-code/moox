@@ -213,10 +213,12 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		return err
 	}
 	defer proxy.Close()
-	if err := registerRouteRefreshTimer(timers, runtime); err != nil {
+	routeRefreshTimer, err := registerRouteRefreshTimer(timers, runtime)
+	if err != nil {
 		return err
 	}
-	if err := registerMetricsReporter(timers, health.Readiness); err != nil {
+	metricsTimer, err := registerMetricsReporter(timers, health.Readiness)
+	if err != nil {
 		return err
 	}
 	// 签名时间只精确到秒：等过了启动时刻所在的这一秒再开始监听（最多 1 秒）。这样监听之后才签的请求一定不早于启动时间，
@@ -261,8 +263,8 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 	}
 	entries := []interface{ Close(chan struct{}) error }{remote, local}
 	healthServer := newHealthHTTPServer(health.Handler())
-	results := make(chan serverResult, 5)
-	servers := 4
+	results := make(chan serverResult, 6)
+	servers := 5
 	if opened.External != nil {
 		external := listener.TRPC(opened.External, "trpc.moox.hostgateway.External", drain)
 		if err := proxy.RegisterExternal(external); err != nil {
@@ -281,7 +283,11 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		}
 		results <- serverResult{"health", err}
 	}()
-	go func() { results <- serverResult{"timers", timers.Serve()} }()
+	// 直接启动各个定时器 Service，而不调用 timers.Serve()：
+	// trpc.Server.Serve 内部会再注册 SIGINT/SIGTERM 信号处理，与 main.go 的 signal.NotifyContext 竞态，
+	// 收到 SIGTERM 时可能抢在 ctx.Done() 之前返回并被误判为“timers stopped unexpectedly”。
+	go func() { results <- serverResult{"route_refresh timer", routeRefreshTimer.Serve()} }()
+	go func() { results <- serverResult{"metrics timer", metricsTimer.Serve()} }()
 	var firstErr error
 	completed := 0
 	select {

@@ -102,9 +102,28 @@ jobs:
           sudo apt-get update && sudo apt-get install --yes ripgrep
       - name: Check pinned Go toolchain
         run: bash scripts/ci/check-go-version.sh
-      # 托管运行器没有 proto 代码生成工具，跳过 proto-check；自托管运行器的 verify-trusted 仍执行完整检查。
+      # core 组负责执行 proto-check：缓存并安装与 verify-trusted 相同固定版本的 proto/tRPC 代码生成工具，
+      # 防止生成文件漂移（如误对 *.pb.go/*.trpc.go 跑 goimports）逃过 PR 检查后击穿 main。
+      - name: Cache pinned proto tools
+        if: matrix.group == 'core'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/moox-proto-tools
+            ~/.trpc-cmdline-assets
+          key: proto-tools-${{ runner.os }}-${{ hashFiles('scripts/ci/install-proto-tools.sh', '.go-version') }}
+      - name: Install pinned proto tools
+        if: matrix.group == 'core'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci/install-proto-tools.sh
+          go_bin="$(go env GOPATH)/bin"
+          mkdir -p "${go_bin}"
+          echo "${HOME}/.local/moox-proto-tools/bin" >> "${GITHUB_PATH}"
+          echo "${go_bin}" >> "${GITHUB_PATH}"
       - name: Run make verify-ci-${{ matrix.group }}
-        run: make verify-ci-${{ matrix.group }} SKIP_PROTO_CHECK=1
+        run: make verify-ci-${{ matrix.group }}
 
   verify-go:
     name: verify-go (${{ matrix.shard }}/3)
@@ -374,6 +393,15 @@ jobs:
               break
             fi
           done
+      - name: Ensure pinned proto tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci/install-proto-tools.sh
+          go_bin="$(go env GOPATH)/bin"
+          mkdir -p "${go_bin}"
+          echo "${HOME}/.local/moox-proto-tools/bin" >> "${GITHUB_PATH}"
+          echo "${go_bin}" >> "${GITHUB_PATH}"
       - name: Check self-hosted runner
         run: bash scripts/ci/check-runner.sh
       - run: make verify
