@@ -286,6 +286,17 @@ output: round(cs_rank(x) * cs_count(ok) - (gs_count(ok, x) - 1) / 2)   # 平均�
 - 涉及两个市场的策略，现货、永续各绑一个因子任务，**`filter`、`score`、`hold`、`scale` 等引用的每一列，两个任务里都要有同名成员**；任一市场的结果 View 缺这一列，这一期按 `config_error` 跳过。所以只有合约才有的列不能放进双市场策略，按上表最后一行拆开。
 - 原框架在合约行上用现货的列（例如拿现货 BTC 的收盘价算相关性）做不到：`cs_ref` 只取同一个因子任务（同一市场）里的标的，改用同市场的 BTC。11 月比对时，这样算出的 BTC 相关系数平均只差 0.0007、最大 0.004，选出的币几乎不变，按已知差别处理即可。
 
+**多因子排名打分、选币取整与多 Offset 分批的口径差异**
+
+| 项目 | 外部 Pandas 选币框架常见写法 | MooX 策略 DSL 口径 | 迁移与对拍注意项 |
+| --- | --- | --- | --- |
+| 策略 `score` 里的 `rank` / `zscore` | `rank(pct=True)` 为 `rank_avg / N`（单样本 `1.0`）；`zscore` 常见 pandas `ddof=1` | `rank(x)` 为 `(rank_avg − 1) / (N − 1)` ∈ `[0, 1]`（单样本 `0.5`）；`zscore(x)` 为总体标准差 **`ddof=0`**（零方差 `0`） | 与因子 DSL 的 `cs_rank`（`rank_avg/N`）和 `cs_zscore`（`ddof=1`）口径不同；需要 `ddof=1` 标准化时放在因子层算 `cs_zscore` 再在策略里直接引用 |
+| 多因子离散排名相加的同分并列 | 常见 `w1 * rank(a, method="min") + w2 * rank(b, ascending=False, method="min")`，再按 `rank(method="min") <= K` 截断；第 `K`、`K+1` 名同分时**超选并稀释权重** | `select: {top: K}` / `{bottom: K}` 始终**严格选满 K 只**，同分按标的字典序确定性破平，不超选 | 两个离散整数排名相加在几十到数百标的池里天然频繁同分；做对拍时要把“并列超选”记作已知口径差异，不要误判为因子算错 |
+| 百分比选标取整 | `rank <= N * pct`（无并列时等价向下取整 `floor`） | `select.top: pct` 默认 `count_round: floor`（可显式改 `ceil` / `round`），并受 `count_min` 兜底 | 若外部框架用 `int(round(N * pct))` 或 `math.ceil(N * pct)`，须显式写 `count_round: round` / `ceil` |
+| 多 Offset 分批冷启动 | `offset_list = 0..H-1` 首根只开 `1/H`，前 `H` 根逐步爬坡到满仓 | `holding: {bars: H, offsets: all}` 在首个有效 `ok` 根即补建满全部 `H` 批 | 新旧对比时跳过前 `H` 根冷启动期（或从第 `H` 根起对齐），稳态下两套分批持仓一致 |
+| 单标的权重精度 | 常见 `float64` 不截断（`1 / H / K` 保留全精度） | 输出权重按十进制 `1e-4` 向零截断，余量留现金 | 宽分散（如 24 批 × 20 只）会有万分之几的尾差，核对目标权重时按 `--trunc 1e-4` 统一精度 |
+| 后置过滤方向 | 常见 `filter_list_post` 为“条件成立即剔除” | `filter_after` 为“条件为真才保留”，不补位 | 转写时条件必须取反（例如剔除 `x <= 0.1` 写成 `filter_after: "x > 0.1"`） |
+
 ### 固定标的择时
 
 不选股、只对固定的几个标的判断进出，写显式 `pool` 加 `hold`：

@@ -332,6 +332,15 @@ let:
 | `df.groupby(["data_time", "series_tag"])[x].transform("mean")` / `"sum"` / `"median"` / `"std"` / `"min"` / `"max"` | `cs_mean(x)` / `cs_sum(x)` / `cs_median(x)` / `cs_std(x)` / `cs_min(x)` / `cs_max(x)`（整组 NaN 时为 NaN；pandas 的 `sum` 给 0，要用 `min_count=1` 才一致） |
 | 同上，布尔列 c 的 `transform("sum", min_count=1)`（数条件为真的行；pandas 的 `count` 数的是非空行，False 也算进去，不等价） / `transform(lambda s: s.quantile(q))` | `cs_count(c)`（c 为布尔，整组 NaN 时为 NaN） / `cs_quantile(x, q)`（q 只收字面量） |
 | 截面里取指定标的的值，例如按 `data_time` 合并 `df[df.subject_id == "BTC-USDT"][x]` | `cs_ref(x, "BTC-USDT")` |
+| 截面去极值 `clip(mean - k*std, mean + k*std)`（ddof=1） | `cs_winsorize(x, k)`（`k` 为 `(0, 100]` 字面量；有效样本 `< 2` 或 `σ = 0` 原样返回 `x`） |
+| 截面皮尔逊相关 / 秩相关 `groupby(time).apply(lambda g: g[x].corr(g[y]))` | `cs_corr(x, y)` / `cs_corr(cs_rank(x), cs_rank(y))`（有效对数 `< 3` 或方差为 0 得 NaN） |
+| 截面 OLS 回归残差（市值/多因子中性化，`np.linalg.lstsq` / `statsmodels.OLS`） | `cs_resid(y, x1[, x2 … x8])`（自带截距，最多 8 个自变量；奇异或样本不足得 NaN） |
+| 分组截面（行业内）`groupby(["data_time", "industry"])[x]` 排名 / 标准化 / 去均值 / 去极值 | `gs_rank(x, g)` / `gs_zscore(x, g)` / `gs_demean(x, g)` / `gs_winsorize(x, k, g)`（`g` 须为依赖输入列的数值序列，如 `sw_l1` 或动态分桶；`g` 为 NaN 时输出 NaN） |
+| 分组截面聚合 `groupby(["data_time", "industry"])[x].transform("mean"\|"sum"\|"median"\|"count")` | `gs_mean(x, g)` / `gs_sum(x, g)` / `gs_median(x, g)` / `gs_count(c, g)`（`c` 为布尔）；组内加权均值用 `gs_wmean(x, w, g)`，组内降序累计占比用 `gs_cumshare(x, g)` |
+| 组间比较（先按组求均值，再在各组之间排名/标准化并广播回组内） | `gx_rank(gs_mean(x, g), g)` / `gx_zscore(gs_mean(x, g), g)` |
+| 行业哑变量 + 连续因子联合 OLS 中性化 | `gs_resid(y, g[, x1 … x8])`（不写 `x` 时等价 `gs_demean(y, g)`，每组仅 1 个有效样本且全截面有效行数 ≤ 组数时 `gs_resid` 为 NaN） |
+| 双序列滚动 OLS 回归斜率 Beta / 当期残差 | `ts_reg_beta(y, x, n)` / `ts_reg_resid(y, x, n)`（带截距，`Var(x) == 0` 或窗口含 NaN 得 NaN；基准序列可配 `cs_ref`） |
+| 有界前向填充 `s.ffill(limit=n-1)` / 距上次事件根数 / 上次事件发生时的取值 | `ts_last_valid(s, n)` / `ts_bars_since(c, n)` / `ts_value_when(c, x, n)`（`n` 为含当根的有限窗口，最大 100000） |
 | `params["window"]`、`params["windows"]` + `output_names` | `params: {window: {type: int, min: 2, max: 120, default: 20}}`，每个旧窗口值对应一个成员（固定参数不同的成员，或可变成员 `ma_fast`、`ma_slow`）或一个共用参数的输出，输出名固定 |
 
 ### `rolling(n).apply(内置函数)`
@@ -371,8 +380,16 @@ let:
 n 按最长的缺值间隔取，验收时统计窗口内没有有效值的点数，告诉用户差别。
 
 **不支持、不能硬转的写法**：不定长窗口（`expanding()`、`cumsum()`、`cummax()`）、未来数据（`shift(-k)`）、
-`ewm(adjust=True)`、`rank` 的非 average 并列方式、上面列出的那几类 `rolling().apply`、跨标的的时序运算、读取外部文件或网络。
+`ewm(adjust=True)`、`rank` 的非 average 并列方式（除非用上表 `gs_count` 显式推导最小名次）、上面列出的那几类 `rolling().apply`、跨标的的时序运算、读取外部文件或网络。
 遇到这些先告诉用户，给出等价或近似的候选写法（例如用足够长的固定窗口代替 `expanding`），由用户决定；绝不悄悄换成近似公式。
+
+### 翻译决策路径（Agent 收到 Python 因子时按顺序判断）
+
+1. **优先拆成内置算子 + `let:` 组合**：先跑 `moox-cli factor local functions` 查内置函数表，用 `let:` 把多步 Pandas 链式调用拆开（如先算 `vwap`、`up/dn` 成交量或 `cs_ref` 基准收益，再套 `ts_*` / `cs_*` / `gs_*`）。绝大多数时序与截面因子都能在这一步 100% 等价转写。
+2. **逐项核对语义边界**：按第 6 节逐条排查 `min_periods`（严格 vs `*_relaxed`）、`ddof`（`1` vs `0`）、`NaN` 比较、`round` 舍入、退市宽表 `rolling` 污染以及因子与策略同名截面函数差异，再用 `factor_py_check.py compare` 在真实数据与合成数据上逐值验收。
+3. **内置算子确实表达不了时的两条扩展路径**：
+   - 含复杂状态机、窗口内二次遍历、特殊迭代算法的私有/特定时序因子：按 [`udf.md`](udf.md) 编译为 **Wasm 自定义算子（`udf.<名称>(...)`）**，带 SHA-256 版本哈希，线上 MooX 与离线研究共用同一份字节码；
+   - 高频通用的基础数学/统计操作（如筹码分布、截面回归残差）：在 `packages/factorexpr` 补成 Go 原生内置算子并同步发版。
 
 ## 5. 验收规则（`compare` 的判定）
 
@@ -417,6 +434,17 @@ n 按最长的缺值间隔取，验收时统计窗口内没有有效值的点数
 10. **`context`**：旧 worker 传入 `period_time`（目标周期的 Unix 秒）、`frequency`、`period_times`（本次输入覆盖的周期），时序因子另有 `subject_id`，
    截面因子另有 `expected_subjects`、`available_subjects`。`run-python` 按同样的键构造（`period_time` 取最后一根，`period_times` 取输入的全部时刻，两个全集都取输入里的全部标的）。
    表达式里没有这些量：读取 `context` 改变计算方式的因子（例如按 `frequency` 换算窗口、按全集补零）要先和用户确认等价写法，不能直接转。
+11. **退市/缺期后宽表 `rolling(n, min_periods=m)` 继续吐旧值污染截面**：在 Python 宽表（`pivot` 成 `T × S`）上调用 `rolling(n, min_periods=m).corr()` / `.mean()` 时，某个标的退市或停止更新后（当期价格为 `NaN`），pandas 仍会在后续 `n − m` 期内继续输出过期的滚动结果；如果直接把该宽表送进 `rank(axis=1, pct=True)`，会把已下架标的混入截面分母、污染全市场排名。写 Python 对照脚本时，宽表滚动结果进入截面算子前必须按真实观测行掩码 `.where(real_mask)` 截断；MooX 引擎通过 `RealPresent` / `PresentOnly` 原生避免此类污染。
+12. **因子 DSL 与策略 DSL 同名截面函数的口径区别（务必分清）**：
+
+   | 维度 | 因子 DSL（`packages/factorexpr`） | 策略 DSL `score`（`packages/strategycore`） |
+   | --- | --- | --- |
+   | 截面排名 | `cs_rank(x)` = `rank_avg / N` ∈ `(0, 1]`（等价 pandas `rank(method="average", pct=True)`，单样本 = `1.0`） | `rank(x)` = `(rank_avg − 1) / (N − 1)` ∈ `[0, 1]`（单样本 = `0.5`） |
+   | 截面标准化 | `cs_zscore(x)` 用样本标准差 **`ddof=1`**（样本 `< 2` 或零方差得 `NaN`） | `zscore(x)` 用总体标准差 **`ddof=0`**（等价 numpy 默认，零方差得 `0`） |
+   | 样本范围 | 因子任务内本期有效标的（或 `where(条件, x, nan)` 缩窄后的子集） | 通过策略 `universe` 与规则 `filter` 之后的候选标的 |
+
+   在同层样本数相同且无并列时，两者的排名只差正线性缩放、排序顺序等价；但把 `cs_zscore` 挪到策略 `zscore`（或反过来）在小样本下会因 `ddof=1` 与 `ddof=0` 差 `sqrt(N / (N − 1))`，写对拍脚本时需按所在层级匹配对应 `ddof`。
+13. **外部框架 `float32` 紧凑缓存漂移**：部分 Python 优化框架默认把因子转成 `float32` 落盘以省内存，在大标的池上会把原本不等的浮点因子截成相等或反转微差，造成边界名次跳变。MooX 因子与策略全程使用 `float64`（且 arm64 关键乘加阻断 FMA 融合），与外部 Python 对拍时请确认外部侧关闭 `float32` 压缩缓存。
 
 ## 7. 转换流程（Agent 按顺序执行）
 
