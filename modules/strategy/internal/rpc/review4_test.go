@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // 改绑等锁期间实例被改绑到第三个定义、且第三个定义正在启用（持有它的锁）：拿锁后重读发现定义变了，

@@ -13,6 +13,7 @@ import (
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/factorname"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // RPCClient 经主机网关调用 Storage 的 Metadata / DataView 与 Factor 的 FactorMgr。
@@ -32,7 +33,7 @@ func (c *RPCClient) pageSize() uint32 {
 
 // viewNotFound 是 View 已被删除的跳过：实时求值记 config_error（实例需要重新绑定），回放与启用直接报错。
 func viewNotFound(datasetID string) error {
-	return &SkipError{Reason: SkipConfigError, Detail: fmt.Sprintf("数据集 %s 已不存在", datasetID), Cause: ErrViewNotFound}
+	return &frame.SkipError{Reason: frame.SkipConfigError, Detail: fmt.Sprintf("数据集 %s 已不存在", datasetID), Cause: ErrViewNotFound}
 }
 
 // viewState 向 DataView 读取 View 已建好的活动索引，返回索引 ID 与代次。代次由索引 ID、变更日志的 store_id 与建成那一刻的
@@ -210,7 +211,7 @@ func (c *RPCClient) GetTag(ctx context.Context, spaceID, tagID string) (TagInfo,
 }
 
 // ListDatasetSubjects 读取数据集的全部标的绑定（含停用的）及标的详情。
-func (c *RPCClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]Subject, error) {
+func (c *RPCClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]frame.Subject, error) {
 	if c == nil || c.Metadata == nil {
 		return nil, errors.New("Storage Metadata 客户端未配置")
 	}
@@ -266,9 +267,9 @@ func (c *RPCClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID 
 			}
 		}
 	}
-	subjects := make([]Subject, 0, len(order))
+	subjects := make([]frame.Subject, 0, len(order))
 	for _, id := range order {
-		subject := Subject{SubjectID: id, Active: bindings[id].active, Suspended: bindings[id].suspended}
+		subject := frame.Subject{SubjectID: id, Active: bindings[id].active, Suspended: bindings[id].suspended}
 		if detail, ok := details[id]; ok {
 			subject.SeriesTag = seriesTag(detail.GetAttributes())
 			if detail.GetStatus() != "active" {
@@ -321,7 +322,7 @@ func (c *RPCClient) ListTagMembers(ctx context.Context, spaceID, tagID string) (
 }
 
 // QueryRows 读取 [Start, End) 内的全部页面，固定活动索引与修订号，变化即返回 ErrStale。
-func (c *RPCClient) QueryRows(ctx context.Context, spaceID string, query Query) ([]Row, uint64, error) {
+func (c *RPCClient) QueryRows(ctx context.Context, spaceID string, query Query) ([]frame.Row, uint64, error) {
 	if c == nil || c.DataView == nil {
 		return nil, 0, errors.New("Storage DataView 客户端未配置")
 	}
@@ -329,7 +330,7 @@ func (c *RPCClient) QueryRows(ctx context.Context, spaceID string, query Query) 
 		return nil, 0, fmt.Errorf("View %s 没有活动索引", query.DatasetID)
 	}
 	if len(query.Subjects) == 0 {
-		return []Row{}, query.ExpectedRevision, nil
+		return []frame.Row{}, query.ExpectedRevision, nil
 	}
 	selectors := make([]*storagepb.TimeSeriesSelector, 0, len(query.Subjects))
 	for _, subject := range query.Subjects {
@@ -340,7 +341,7 @@ func (c *RPCClient) QueryRows(ctx context.Context, spaceID string, query Query) 
 		}
 		selectors = append(selectors, selector)
 	}
-	rows := make([]Row, 0, len(selectors))
+	rows := make([]frame.Row, 0, len(selectors))
 	revision := query.ExpectedRevision
 	size := c.pageSize()
 	if query.Limit > 0 {
@@ -382,14 +383,14 @@ func (c *RPCClient) QueryRows(ctx context.Context, spaceID string, query Query) 
 	return rows, revision, nil
 }
 
-func convertRow(row *storagepb.Row) (Row, error) {
+func convertRow(row *storagepb.Row) (frame.Row, error) {
 	ts := row.GetKey().GetTimeSeries()
 	if row == nil || ts == nil {
-		return Row{}, errors.New("Storage 返回了无效的时序行")
+		return frame.Row{}, errors.New("Storage 返回了无效的时序行")
 	}
 	at, err := time.Parse(time.RFC3339Nano, ts.GetDataTime())
 	if err != nil {
-		return Row{}, fmt.Errorf("Storage 返回的 data_time %q 不是 RFC3339 时间", ts.GetDataTime())
+		return frame.Row{}, fmt.Errorf("Storage 返回的 data_time %q 不是 RFC3339 时间", ts.GetDataTime())
 	}
 	values := make(map[string]float64, len(row.GetFields()))
 	var params map[string]map[string]float64
@@ -410,7 +411,7 @@ func convertRow(row *storagepb.Row) (Row, error) {
 			values[field.GetFieldId()] = number
 		}
 	}
-	return Row{SubjectID: ts.GetSubjectId(), SeriesTag: ts.GetSeriesTag(), DataTime: at.UTC(), Values: values, Params: params}, nil
+	return frame.Row{SubjectID: ts.GetSubjectId(), SeriesTag: ts.GetSeriesTag(), DataTime: at.UTC(), Values: values, Params: params}, nil
 }
 
 // numericValue 把 Storage 的类型值转为 float64；非数值或非有限值视为缺失。
@@ -452,7 +453,7 @@ func (c *RPCClient) GetFactor(ctx context.Context, factorID string) (FactorInfo,
 	}
 	info := FactorInfo{FactorID: factor.GetFactorId(), DefinitionHash: strings.TrimSpace(factor.GetDefinitionHash())}
 	for _, param := range factor.GetParams() {
-		info.Params = append(info.Params, ParamDecl{Name: param.GetName(), Type: param.GetType(), Min: param.GetMin(), Max: param.GetMax(), Default: param.GetDefaultValue()})
+		info.Params = append(info.Params, frame.ParamDecl{Name: param.GetName(), Type: param.GetType(), Min: param.GetMin(), Max: param.GetMax(), Default: param.GetDefaultValue()})
 	}
 	return info, nil
 }
@@ -567,7 +568,7 @@ func viewRetError(operation, datasetID string, columns []string, info *commonpb.
 		if len(missing) == 0 {
 			detail = fmt.Sprintf("View %s 缺少请求的列（请求的列：%s）", datasetID, strings.Join(columns, "、"))
 		}
-		return &SkipError{Reason: SkipConfigError, Detail: detail, Cause: raw}
+		return &frame.SkipError{Reason: frame.SkipConfigError, Detail: detail, Cause: raw}
 	}
 	return &ServiceError{Operation: operation, Code: info.GetCode(), Raw: raw}
 }

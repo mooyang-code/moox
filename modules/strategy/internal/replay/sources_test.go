@@ -6,15 +6,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
+	"github.com/stretchr/testify/require"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
-	"github.com/stretchr/testify/require"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 const slowView = "dataset_factor_s"
@@ -57,13 +60,13 @@ func (c *sourceClient) GetDataset(ctx context.Context, spaceID, datasetID string
 	return upstream.DatasetInfo{DatasetID: "ds_s", Status: "active", Frequency: "4h", Retention: "forever", Attributes: map[string]string{"market_type": "spot"}}, nil
 }
 
-func (c *sourceClient) QueryRows(ctx context.Context, spaceID string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (c *sourceClient) QueryRows(ctx context.Context, spaceID string, query upstream.Query) ([]frame.Row, uint64, error) {
 	if query.DatasetID != slowView {
 		return c.fakeClient.QueryRows(ctx, spaceID, query)
 	}
 	c.sourceQueries = append(c.sourceQueries, query)
 	const step = 4 * time.Hour
-	var rows []upstream.Row
+	var rows []frame.Row
 	for at := query.Start.Truncate(step); at.Before(query.End); at = at.Add(step) {
 		if at.Before(query.Start) {
 			continue
@@ -77,7 +80,7 @@ func (c *sourceClient) QueryRows(ctx context.Context, spaceID string, query upst
 			if subject.SubjectID != "C" && slices.Contains(query.Columns, "sector") {
 				values["sector"] = 1
 			}
-			rows = append(rows, upstream.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: values})
+			rows = append(rows, frame.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: values})
 		}
 	}
 	return rows, 5, nil

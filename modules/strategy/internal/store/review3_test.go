@@ -10,9 +10,10 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
 	"github.com/mooyang-code/moox/modules/strategy/schema"
 	"github.com/mooyang-code/moox/packages/sqlitedb"
-	"gorm.io/gorm"
 )
 
 // 启动校验比较规范化后的建表语句：列名相同但约束不同（例如旧版的 c_health CHECK 还含 session_unverified）的库

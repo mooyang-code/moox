@@ -7,12 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
+	"trpc.group/trpc-go/trpc-go/client"
+
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"trpc.group/trpc-go/trpc-go/client"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -44,15 +47,15 @@ type suspendedBar struct {
 // loadAndEvaluate 装配一根并求值，previous 是上一根的状态。
 func loadAndEvaluate(t *testing.T, client *fakeClient, resolved Resolved, program *dsl.Program, bar suspendedBar, previous engine.State) (Loaded, engine.Decision) {
 	t.Helper()
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
-		var rows []upstream.Row
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
+		var rows []frame.Row
 		for market, values := range bar.values {
 			// 每个市场一个 View：永续的行只在永续 View 里。
 			if (market == dsl.MarketSwap) != (query.DatasetID == "dataset_factor_swap1h") {
 				continue
 			}
 			for id, value := range values {
-				rows = append(rows, upstream.Row{SubjectID: id, SeriesTag: "venue:binance", DataTime: bar.at, Values: map[string]float64{"ma_20": value, "close": 1}})
+				rows = append(rows, frame.Row{SubjectID: id, SeriesTag: "venue:binance", DataTime: bar.at, Values: map[string]float64{"ma_20": value, "close": 1}})
 			}
 		}
 		return rows, 1, nil
@@ -114,7 +117,7 @@ func suspendedEquityClient(t *testing.T) (*fakeClient, Resolved, *dsl.Program) {
 	client.tags["binance_equity"] = []string{"A", "B", "C", "D", "E"}
 	client.trading = map[string]map[string]string{"binance_equity": {"E": upstream.TradingStatusSuspended}}
 	// E 一直停牌、没持有过：不进全集。
-	client.subjects["dataset_factor_1h"] = []upstream.Subject{subject("A", true), subject("B", true), subject("C", true), subject("D", true), {SubjectID: "E", SeriesTag: "venue:binance", Suspended: true}}
+	client.subjects["dataset_factor_1h"] = []frame.Subject{subject("A", true), subject("B", true), subject("C", true), subject("D", true), {SubjectID: "E", SeriesTag: "venue:binance", Suspended: true}}
 	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h"}, parseStrategy(t, suspendedEquityDSL))
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +184,8 @@ func TestSuspendedHoldingFrozenOnEquity(t *testing.T) {
 	down.unavailable = map[string]string{"equity": "因子被跳过"}
 	_, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program,
 		Bar{BarStart: down.at, EventUniverse: down.events, Readiness: down.ready, Unavailable: down.unavailable, Held: state.HeldMarkets()})
-	var skip *upstream.SkipError
-	if !errors.As(err, &skip) || skip.Reason != upstream.SkipMarketFailed || !strings.Contains(skip.Detail, "equity市场：因子被跳过") {
+	var skip *frame.SkipError
+	if !errors.As(err, &skip) || skip.Reason != frame.SkipMarketFailed || !strings.Contains(skip.Detail, "equity市场：因子被跳过") {
 		t.Fatalf("唯一的市场不可用应整期 market_failed：%v", err)
 	}
 
@@ -248,7 +251,7 @@ portfolio: {max_missing: 1}
 func dualSuspendedClient(t *testing.T, raw string) (*fakeClient, Resolved, *dsl.Program) {
 	t.Helper()
 	client := newDualClient()
-	client.subjects["dataset_factor_1h"] = []upstream.Subject{subject("BTC-USDT", true), subject("ETH-USDT", true), subject("SOL-USDT", true)}
+	client.subjects["dataset_factor_1h"] = []frame.Subject{subject("BTC-USDT", true), subject("ETH-USDT", true), subject("SOL-USDT", true)}
 	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h", "ftask_swap1h"}, parseStrategy(t, raw))
 	if err != nil {
 		t.Fatal(err)

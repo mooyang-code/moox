@@ -4,9 +4,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 )
 
 // 本文件补齐现货、永续各一个任务的组合矩阵（第二轮总审查）：选币市场不可用、新上永续与永续下架在其他模式下、持有的永续空头或多头遇到
@@ -22,13 +22,13 @@ func ucLongShortDSL(mode string) string {
 func TestDualMatrixSelectionMarketUnavailable(t *testing.T) {
 	skipped := ucBase("{select: spot, prefer: swap}")
 	skipped.skipped["spot"] = true
-	if decision, _ := evaluateDual(t, skipped); decision.Status != engine.StatusSkipped || decision.SkipReason != upstream.SkipMarketFailed {
+	if decision, _ := evaluateDual(t, skipped); decision.Status != engine.StatusSkipped || decision.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("现货因子被跳过应整期 market_failed：%s(%s)", decision.Status, decision.SkipReason)
 	}
 	failed := ucBase("{select: spot, prefer: swap}")
 	failed.failed["spot"] = []string{"A", "B", "C", "X"}
 	failed.rows["spot"] = map[string]float64{}
-	if decision, _ := evaluateDual(t, failed); decision.Status != engine.StatusSkipped || decision.SkipReason != upstream.SkipMarketFailed {
+	if decision, _ := evaluateDual(t, failed); decision.Status != engine.StatusSkipped || decision.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("现货整体失败应整期 market_failed：%s(%s)", decision.Status, decision.SkipReason)
 	}
 }

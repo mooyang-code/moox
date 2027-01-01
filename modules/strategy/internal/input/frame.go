@@ -7,14 +7,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
-	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
-	"github.com/mooyang-code/moox/packages/factorname"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/factorname"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
 // Loader 为一个启用实例装配一期输入。
@@ -46,7 +46,7 @@ type Bar struct {
 // Loaded 是装配完成的一期输入。
 type Loaded struct {
 	Frame    engine.Frame
-	Sets     Sets
+	Sets     frame.Sets
 	Boundary period.PeriodBoundaries
 	// Steps 是读取各步骤的耗时（按发生顺序），用来定位一期读取时间花在哪。
 	Steps []Step
@@ -75,19 +75,19 @@ type marketLoad struct {
 	market string
 	view   upstream.ViewInfo
 	// active 是该市场的活跃标的（含停牌持仓）；universe 是本期该市场的基础集合（事件名单 ∩ 活跃标的，再加上停牌持仓）。
-	active   map[string]upstream.Subject
-	universe map[string]upstream.Subject
+	active   map[string]frame.Subject
+	universe map[string]frame.Subject
 	// unavailable 非空表示该市场本期整体不可用（不读行）。
 	unavailable string
 	revision    uint64
-	current     map[string]upstream.Row
-	previous    map[string]upstream.Row
+	current     map[string]frame.Row
+	previous    map[string]frame.Row
 }
 
 // LoadBar 读取绑定 View 的一期数据并装配引擎帧：读取（readBar：集合划分 → 当期行与可选的上一根 → 市场可用性 → 年龄判定）
-// → 失败证据 → 装配（AssembleFrame，与回放共用）→ 附加来源。绑定了多个 View 时每个市场读一份，引擎帧按市场分别带行，
+// → 失败证据 → 装配（frame.AssembleFrame，与回放共用）→ 附加来源。绑定了多个 View 时每个市场读一份，引擎帧按市场分别带行，
 // 选币池构造与定市场在引擎里完成（见 engine.Evaluate）。
-// 索引或修订号变化返回 ErrStale；配置性问题返回 *SkipError；其余错误视为基础设施错误。
+// 索引或修订号变化返回 ErrStale；配置性问题返回 *frame.SkipError；其余错误视为基础设施错误。
 func (l Loader) LoadBar(ctx context.Context, spaceID string, resolved Resolved, program *dsl.Program, bar Bar) (Loaded, error) {
 	read, err := l.readBar(ctx, spaceID, resolved, program, bar)
 	if err != nil {
@@ -95,9 +95,9 @@ func (l Loader) LoadBar(ctx context.Context, spaceID string, resolved Resolved, 
 	}
 	holdings, err := period.HoldingClocks(resolved.Calendar, resolved.Bar, program.Strategy, read.boundary)
 	if err != nil {
-		return Loaded{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: err.Error()}
+		return Loaded{}, &frame.SkipError{Reason: frame.SkipConfigError, Detail: err.Error()}
 	}
-	markets := make([]MarketRows, 0, len(read.loads))
+	markets := make([]frame.MarketRows, 0, len(read.loads))
 	unavailable := make(map[string]string, len(read.loads))
 	for _, load := range read.loads {
 		var failed map[string]map[string]string
@@ -106,29 +106,29 @@ func (l Loader) LoadBar(ctx context.Context, spaceID string, resolved Resolved, 
 		} else {
 			failed = failedColumns(resolved, program, bar.Readiness[load.market])
 		}
-		markSuspended(failed, program, load.universe)
-		markets = append(markets, MarketRows{Market: load.market, Current: load.current, Previous: load.previous, Failed: failed})
+		failed = frame.MarkSuspended(failed, program, load.universe)
+		markets = append(markets, frame.MarketRows{Market: load.market, Current: load.current, Previous: load.previous, Failed: failed})
 		unavailable[load.market] = load.unavailable
 	}
-	frame := AssembleFrame(Assembly{Program: program, Boundary: read.boundary, Sets: read.sets, Holdings: holdings, Listed: read.listed, MarketPassed: read.marketPassed, Markets: markets})
+	assembled := frame.AssembleFrame(frame.Assembly{Program: program, Boundary: read.boundary, Sets: read.sets, Holdings: holdings, Listed: read.listed, MarketPassed: read.marketPassed, Markets: markets})
 	steps := read.steps
 	began := time.Now()
-	revisions, err := l.mergeSources(ctx, spaceID, resolved, program, read.boundary.BarEnd, bar.SourceDown, &frame, unavailable)
+	revisions, err := l.mergeSources(ctx, spaceID, resolved, program, read.boundary.BarEnd, bar.SourceDown, &assembled, unavailable)
 	if err != nil {
 		return Loaded{}, err
 	}
 	if resolved.HasSources() {
 		steps = append(steps, Step{Name: "附加来源", Took: time.Since(began)})
 	}
-	return Loaded{Frame: frame, Sets: read.sets, Boundary: read.boundary, Steps: steps, SourceRevisions: revisions}, nil
+	return Loaded{Frame: assembled, Sets: read.sets, Boundary: read.boundary, Steps: steps, SourceRevisions: revisions}, nil
 }
 
 // barRead 是 readBar 读出的一期：各市场的行与可用性、集合划分、年龄判定结果。
 type barRead struct {
 	boundary     period.PeriodBoundaries
 	loads        []*marketLoad
-	sets         Sets
-	listed       AgeListed
+	sets         frame.Sets
+	listed       frame.AgeListed
 	marketPassed map[string]map[string]struct{}
 	steps        []Step
 }
@@ -141,7 +141,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 	}
 	boundary, err := period.FromStorageStart(resolved.Calendar, resolved.Bar, bar.BarStart)
 	if err != nil {
-		return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: err.Error()}
+		return barRead{}, &frame.SkipError{Reason: frame.SkipConfigError, Detail: err.Error()}
 	}
 	// 汇合给出的不可用市场（因子被整体跳过）先判一次：选币市场或全部市场不可用时本期没有候选池，整期跳过。
 	// 放在发出任何下游请求之前：这一期什么都不用读，Storage 抖动也不该把它变成重试失败。
@@ -183,16 +183,16 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 			return barRead{}, err
 		}
 		if view.Status != "" && view.Status != "active" {
-			return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("View %s 的状态是 %s，不再提供数据，请重新绑定实例", task.DatasetID, view.Status)}
+			return barRead{}, &frame.SkipError{Reason: frame.SkipConfigError, Detail: fmt.Sprintf("View %s 的状态是 %s，不再提供数据，请重新绑定实例", task.DatasetID, view.Status)}
 		}
 		if view.ActiveIndexID == "" {
 			return barRead{}, fmt.Errorf("View %s 没有活动索引", task.DatasetID)
 		}
 		if !sameBar(view.Frequency, resolved.Bar) {
-			return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("View %s 的周期已变化（%s → %s），请重新启用实例", task.DatasetID, resolved.Bar, view.Frequency)}
+			return barRead{}, &frame.SkipError{Reason: frame.SkipConfigError, Detail: fmt.Sprintf("View %s 的周期已变化（%s → %s），请重新启用实例", task.DatasetID, resolved.Bar, view.Frequency)}
 		}
 		if missing := MissingColumns(view, program, key, resolved.LongestAge()); len(missing) > 0 {
-			return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("列 %s 已不存在于 View %s，请重新启用实例", strings.Join(missing, "、"), task.DatasetID)}
+			return barRead{}, &frame.SkipError{Reason: frame.SkipConfigError, Detail: fmt.Sprintf("列 %s 已不存在于 View %s，请重新启用实例", strings.Join(missing, "、"), task.DatasetID)}
 		}
 		views[key] = view
 	}
@@ -216,7 +216,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 	for _, tag := range referencedTags(program.Strategy) {
 		if _, err := l.Client.GetTag(ctx, spaceID, tag); err != nil {
 			if errors.Is(err, upstream.ErrTagNotFound) {
-				return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("DSL 引用的标签 %s 已不存在，请修改策略后重新启用实例", tag)}
+				return barRead{}, &frame.SkipError{Reason: frame.SkipConfigError, Detail: fmt.Sprintf("DSL 引用的标签 %s 已不存在，请修改策略后重新启用实例", tag)}
 			}
 			return barRead{}, err
 		}
@@ -248,7 +248,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		}
 	}
 	began = time.Now()
-	var mergedActive []upstream.Subject
+	var mergedActive []frame.Subject
 	var mergedUniverse []string
 	hasEventUniverse := false
 	for _, load := range loads {
@@ -258,8 +258,8 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		}
 		// 停牌持仓：上期在这个市场持有、这个市场只是停牌的标的当作活跃标的（Active 置为 true，否则集合划分会滤掉它），
 		// 下面再绕过事件名单放进基础集合，由引擎按 suspended_hold 保持持仓。没持有的照旧不进。
-		listed := make([]upstream.Subject, 0, len(subjects))
-		load.active = make(map[string]upstream.Subject, len(subjects))
+		listed := make([]frame.Subject, 0, len(subjects))
+		load.active = make(map[string]frame.Subject, len(subjects))
 		for _, subject := range subjects {
 			if _, held := bar.Held[load.market][subject.SubjectID]; subject.Suspended && held {
 				subject.Active = true
@@ -270,7 +270,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 			listed = append(listed, subject)
 		}
 		// 配对策略不按事件名单收窄：判断的是“在不在架”，标的偶尔缺一根时不能当成下架而平仓。
-		load.universe = make(map[string]upstream.Subject, len(load.active))
+		load.universe = make(map[string]frame.Subject, len(load.active))
 		if names, ok := bar.EventUniverse[load.market]; ok && names != nil && !program.Strategy.HasPairs() {
 			hasEventUniverse = hasEventUniverse || resolved.Market.Select == dsl.MarketBoth || resolved.Market.Select == load.market
 			for _, id := range names {
@@ -305,12 +305,12 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 			eventUniverse = []string{}
 		}
 	}
-	members := func(ctx context.Context, tagID string) ([]string, error) {
+	members := func(ctx context.Context, _ time.Time, tagID string) ([]string, error) {
 		tagMembers, err := l.Client.ListTagMembers(ctx, spaceID, tagID)
 		return upstream.MemberIDs(tagMembers), err
 	}
 	began = time.Now()
-	sets, err := BuildSets(ctx, members, program.Strategy, mergedActive, eventUniverse)
+	sets, err := frame.BuildSets(ctx, members, program.Strategy, boundary.BarEnd, mergedActive, eventUniverse)
 	mark("集合", began)
 	if err != nil {
 		return barRead{}, err
@@ -335,7 +335,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		if load.unavailable != "" {
 			continue
 		}
-		selected := make([]upstream.Subject, 0, len(instruments))
+		selected := make([]frame.Subject, 0, len(instruments))
 		for _, id := range instruments {
 			if subject, ok := load.universe[id]; ok {
 				selected = append(selected, subject)
@@ -348,7 +348,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		if err != nil {
 			return barRead{}, err
 		}
-		var currentRows, previousRows []upstream.Row
+		var currentRows, previousRows []frame.Row
 		for _, row := range rangeRows {
 			switch {
 			case row.DataTime.Equal(boundary.StorageStart):
@@ -357,12 +357,12 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 				previousRows = append(previousRows, row)
 			}
 		}
-		if load.current, err = groupRows(currentRows); err != nil {
+		if load.current, err = frame.GroupBarRows(currentRows); err != nil {
 			return barRead{}, err
 		}
 		load.revision = revision
 		if len(previousRows) > 0 {
-			if load.previous, err = groupRows(previousRows); err != nil {
+			if load.previous, err = frame.GroupBarRows(previousRows); err != nil {
 				return barRead{}, err
 			}
 		}
@@ -400,9 +400,9 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		}
 	}
 	began = time.Now()
-	// 每个需要的 N 在各市场各判定一次；规则按自己的上下限与 age_markets 取剔除集合（见 age.go）。
+	// 每个需要的 N 在各市场各判定一次；规则按自己的上下限与 age_markets 取剔除集合（见 strategycore/frame）。
 	// 每个绑定市场本期列出的标的（含本期不可用的市场）：age_markets: all 与 max_age_bars 的保守口径要用。
-	listed := make(AgeListed, len(loads))
+	listed := make(frame.AgeListed, len(loads))
 	for _, load := range loads {
 		ids := make(map[string]struct{}, len(load.universe))
 		for id := range load.universe {
@@ -410,7 +410,8 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		}
 		listed[load.market] = ids
 	}
-	agePassed, err := sets.ApplyAge(ctx, resolved, listed, func(ctx context.Context, n int, ids []string) (map[string]map[string]struct{}, error) {
+	frameResolved := resolved.Frame()
+	agePassed, err := sets.ApplyAge(ctx, frameResolved, listed, func(ctx context.Context, n int, ids []string) (map[string]map[string]struct{}, error) {
 		passed := make(map[string]map[string]struct{}, len(loads))
 		for _, load := range loads {
 			if load.unavailable != "" {
@@ -470,7 +471,7 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		}
 		if cleared {
 			// 不可用市场的探针结果不再作数：只在它那里通过年龄的标的，规则级也按年龄剔除记（与因子被跳过、全部失败而没做探针的市场口径一致）。
-			sets.ApplyAgePassed(resolved, listed, agePassed)
+			sets.ApplyAgePassed(frameResolved, listed, agePassed)
 		}
 		if err := skipWhenSelectionUnavailable(resolved, loads); err != nil {
 			return barRead{}, err
@@ -548,7 +549,7 @@ func NoUsableMarket(resolved Resolved, unavailable map[string]string) error {
 		}
 	}
 	if selectDown || (len(details) > 0 && len(details) == len(markets)) {
-		return &upstream.SkipError{Reason: upstream.SkipMarketFailed, Detail: strings.Join(details, "；")}
+		return &frame.SkipError{Reason: frame.SkipMarketFailed, Detail: strings.Join(details, "；")}
 	}
 	return nil
 }
@@ -568,7 +569,7 @@ func skipWhenSelectionUnavailable(resolved Resolved, loads []*marketLoad) error 
 // marketUnavailable 构造整个市场本期不可用的失败证据：该市场基础集合里每个标的、以及上期在这个市场持仓的标的（held），在每个引用列上都记
 // market_unavailable。持仓要单独补上：它可能已不在这个市场本期的基础集合里（例如永续标签刚移除了它），没有证据时引擎会借用另一个市场的行
 // 重新排名（永续空头用现货的因子值），而不是冻结。
-func marketUnavailable(program *dsl.Program, universe map[string]upstream.Subject, held map[string]struct{}) map[string]map[string]string {
+func marketUnavailable(program *dsl.Program, universe map[string]frame.Subject, held map[string]struct{}) map[string]map[string]string {
 	failed := make(map[string]map[string]string)
 	for _, column := range uniqueSorted(append(append([]string(nil), program.Columns...), program.PreviousColumns...)) {
 		failed[column] = make(map[string]string, len(universe)+len(held))
@@ -582,23 +583,6 @@ func marketUnavailable(program *dsl.Program, universe map[string]upstream.Subjec
 	return failed
 }
 
-// markSuspended 给基础集合里的停牌持仓（Subject.Suspended，只有已持有的才会进基础集合）在每个引用列上记 FailedSuspended，引擎据此冻结。
-// 必须覆盖写：停牌当天它可能已在因子或 K 线的失败名单里（留着 factor_failed 会按缺数清掉），市场不可用时也已记成 FailedMarket
-// （留着会按 market_hold 延后批次重建、计入守门缺数）。
-func markSuspended(failed map[string]map[string]string, program *dsl.Program, universe map[string]upstream.Subject) {
-	for id, subject := range universe {
-		if !subject.Suspended {
-			continue
-		}
-		for _, column := range uniqueSorted(append(append([]string(nil), program.Columns...), program.PreviousColumns...)) {
-			if failed[column] == nil {
-				failed[column] = make(map[string]string)
-			}
-			failed[column][id] = engine.FailedSuspended
-		}
-	}
-}
-
 // MissingColumns 返回策略在这个市场需要、但 View 已不提供的列：当期列、bars[-1] 列，以及 min_age_bars 探针读取的 close。
 func MissingColumns(view upstream.ViewInfo, program *dsl.Program, market string, minAgeBars int) []string {
 	available := make(map[string]struct{}, len(view.Columns))
@@ -607,7 +591,7 @@ func MissingColumns(view upstream.ViewInfo, program *dsl.Program, market string,
 	}
 	required := append(append([]string(nil), program.ColumnsFor(market)...), program.PreviousColumns...)
 	if minAgeBars > 0 {
-		required = append(required, ageProbeColumn)
+		required = append(required, frame.AgeProbeColumn)
 	}
 	if len(program.ParamRefs) > 0 {
 		required = append(required, factorname.ParamsColumn)
@@ -619,23 +603,6 @@ func MissingColumns(view upstream.ViewInfo, program *dsl.Program, market string,
 		}
 	}
 	return missing
-}
-
-// groupRows 按标的归并行；同一标的出现多个序列标签视为配置错误。
-func groupRows(rows []upstream.Row) (map[string]upstream.Row, error) {
-	grouped := make(map[string]upstream.Row, len(rows))
-	tags := make(map[string]string, len(rows))
-	for _, row := range rows {
-		if row.SubjectID == "" {
-			continue
-		}
-		if tag, seen := tags[row.SubjectID]; seen && tag != row.SeriesTag {
-			return nil, &upstream.SkipError{Reason: upstream.SkipAmbiguousSeries, Detail: fmt.Sprintf("标的 %s 在同一周期有多个序列（%s、%s）", row.SubjectID, tag, row.SeriesTag)}
-		}
-		tags[row.SubjectID] = row.SeriesTag
-		grouped[row.SubjectID] = row
-	}
-	return grouped, nil
 }
 
 // failedColumns 把就绪判定的失败标的映射到列：因子失败 → 该因子产出的被引用列（factor_failed）；

@@ -1,0 +1,154 @@
+package frame
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+)
+
+func TestBuildSetsPointInTimeMembership(t *testing.T) {
+	strategy, err := dsl.Parse([]byte(`name: pit_sets
+universe:
+  tags: [binance_swap]
+  exclude: [BTC-USDT]
+rules:
+  - id: r
+    type: rank
+    score: "m"
+    select: {top: 2}
+    weight: {total: 1}
+`))
+	require.NoError(t, err)
+
+	t1 := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 1, 2, 1, 0, 0, 0, time.UTC)
+	pitMembers := func(_ context.Context, barEnd time.Time, tagID string) ([]string, error) {
+		require.Equal(t, "binance_swap", tagID)
+		if barEnd.Before(t2) {
+			return []string{"BTC-USDT", "ETH-USDT", "OLD-USDT"}, nil
+		}
+		return []string{"BTC-USDT", "ETH-USDT", "NEW-USDT"}, nil
+	}
+	subjects := []Subject{
+		{SubjectID: "BTC-USDT", Active: true},
+		{SubjectID: "ETH-USDT", Active: true},
+		{SubjectID: "OLD-USDT", Active: true},
+		{SubjectID: "NEW-USDT", Active: true},
+	}
+
+	s1, err := BuildSets(context.Background(), pitMembers, strategy, t1, subjects, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"ETH-USDT", "OLD-USDT"}, s1.Expected["r"])
+
+	s2, err := BuildSets(context.Background(), pitMembers, strategy, t2, subjects, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"ETH-USDT", "NEW-USDT"}, s2.Expected["r"])
+}
+
+func TestResolvedExpectedSourcesAndTargetBarEndOffset(t *testing.T) {
+	resolved := Resolved{
+		Market:   dsl.SingleMarket(dsl.MarketSwap),
+		Bar:      "1h@15m",
+		Calendar: period.DefaultCalendar,
+		Sources: map[string]SourceBinding{
+			"daily": {Bar: "1d", Calendar: period.DefaultCalendar, ViewColumns: []string{"sig"}},
+		},
+	}
+	require.Equal(t, []string{dsl.MarketSwap}, resolved.Markets())
+	// 1h@15m 主帧：23:15~00:15 这根的 barEnd 为次日 00:15，包含次日 00:00 收盘的 1d 来源。
+	barEnd := time.Date(2026, 6, 2, 0, 15, 0, 0, time.UTC)
+	expected, err := resolved.ExpectedSources(barEnd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"daily"}, expected)
+
+	// 下一根 00:15~01:15 不应再等 daily。
+	nextEnd := time.Date(2026, 6, 2, 1, 15, 0, 0, time.UTC)
+	expected, err = resolved.ExpectedSources(nextEnd)
+	require.NoError(t, err)
+	require.Empty(t, expected)
+
+	// 互逆映射：00:00 收盘的日线映射到 00:15 收盘的主帧。
+	sourceEnd := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	target, err := resolved.SourceTargetBarEnd(sourceEnd)
+	require.NoError(t, err)
+	require.Equal(t, barEnd, target)
+}
+
+func TestPresence3BarToleranceAndGap(t *testing.T) {
+	resolved := Resolved{Calendar: period.DefaultCalendar, Bar: "1h", MinAgeBars: 10}
+	p := NewPresence(resolved, nil)
+	// bar 100, N=10 => target=91, tolerance window [89, 91].
+	p.AddIndex("A", 89) // 容忍窗口左边界
+	p.AddIndex("B", 88) // 落在容忍窗口外
+
+	got, err := p.Probe(10, period.PeriodBoundaries{BarIndex: 100})(context.Background(), []string{"A", "B"})
+	require.NoError(t, err)
+	require.Contains(t, got, "A")
+	require.NotContains(t, got, "B")
+
+	// 之后整窗为空：已通过的 A 仍放行，未通过的 B 遇到整窗为空报 history_insufficient。
+	got, err = p.Probe(10, period.PeriodBoundaries{BarIndex: 200})(context.Background(), []string{"A"})
+	require.NoError(t, err)
+	require.Contains(t, got, "A")
+
+	_, err = p.Probe(10, period.PeriodBoundaries{BarIndex: 200})(context.Background(), []string{"B"})
+	var skip *SkipError
+	require.ErrorAs(t, err, &skip)
+	require.Equal(t, SkipHistoryInsufficient, skip.Reason)
+}
+
+func TestAssembleFrameAndMergeSourceRowsAndMarkSuspended(t *testing.T) {
+	strategy, err := dsl.Parse([]byte(`name: assemble_test
+bar: 1h
+market: {select: swap}
+sources:
+  daily: {bar: 1d}
+rules:
+  - id: r
+    type: rank
+    score: "daily.sig + close"
+    select: {top: 1}
+    weight: {total: 1}
+`))
+	require.NoError(t, err)
+	resolved := NewResolved(strategy, period.DefaultCalendar, "1h", []string{"close"}, nil, map[string]SourceBinding{
+		"daily": {Bar: "1d", Calendar: period.DefaultCalendar, ViewColumns: []string{"sig"}},
+	})
+	program, err := dsl.Compile(strategy, resolved.CompileColumns())
+	require.NoError(t, err)
+
+	barStart := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	boundary, err := period.FromStorageStart(period.DefaultCalendar, "1h", barStart)
+	require.NoError(t, err)
+
+	subjects := []Subject{
+		{SubjectID: "A", Active: true},
+		{SubjectID: "B", Active: true, Suspended: true},
+	}
+	sets, err := BuildSets(context.Background(), nil, strategy, boundary.BarEnd, subjects, []string{"A", "B"})
+	require.NoError(t, err)
+
+	failed := MarkSuspended(nil, program, sets.Subjects)
+	require.Equal(t, engine.FailedSuspended, failed["close"]["B"])
+
+	f := AssembleFrame(Assembly{
+		Program:  program,
+		Boundary: boundary,
+		Sets:     sets,
+		Markets: []MarketRows{{
+			Market:  dsl.MarketSwap,
+			Current: map[string]Row{"A": {SubjectID: "A", DataTime: barStart, Values: map[string]float64{"close": 10}}},
+			Failed:  failed,
+		}},
+	})
+	srcRow := Row{SubjectID: "A", Values: map[string]float64{"sig": 2.5}}
+	MergeSourceRows(f.Markets[dsl.MarketSwap].Rows, "daily", map[string]Row{"A": srcRow})
+	require.Equal(t, 10.0, f.Markets[dsl.MarketSwap].Rows["A"].Values["close"])
+	require.Equal(t, 2.5, f.Markets[dsl.MarketSwap].Rows["A"].Values["daily.sig"])
+}

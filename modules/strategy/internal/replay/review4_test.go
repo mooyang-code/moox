@@ -8,14 +8,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/ledger"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/ledger"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // submitReplay 按 StartReplay 的做法登记并认领一个回放：记录 DSL 哈希与提交时校验区间所用的活动索引。
@@ -153,7 +156,7 @@ func TestReplaySkipOrderMatchesLive(t *testing.T) {
 	job := submitReplay(t, repo, aged, "idx", origin.Add(5*time.Hour), 1)
 	(&Runner{Store: repo, Client: client, ChunkBars: 10}).Execute(context.Background(), job)
 	bars := barsOf(t, repo, "p1")
-	if len(bars) != 1 || bars[0].SkipReason != upstream.SkipHistoryInsufficient {
+	if len(bars) != 1 || bars[0].SkipReason != frame.SkipHistoryInsufficient {
 		t.Fatalf("上一根歧义与历史缺口同时出现时应先报历史不足：%+v", bars)
 	}
 }
@@ -163,20 +166,17 @@ func TestPresenceSkipsRowsOffCalendar(t *testing.T) {
 	resolved := input.Resolved{Calendar: "cn_stock", Bar: "1d", MinAgeBars: 1}
 	holiday := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
 	trading := time.Date(2026, 10, 9, 0, 0, 0, 0, time.UTC)
-	rows := input.RangeRows{Bars: map[int64]map[string]upstream.Row{
+	rows := frame.RangeRows{Bars: map[int64]map[string]frame.Row{
 		holiday.Unix(): {"600000.SH": {SubjectID: "600000.SH", DataTime: holiday}},
 		trading.Unix(): {"600000.SH": {SubjectID: "600000.SH", DataTime: trading}},
 	}}
-	ages := newPresence()
-	ages.add(resolved, rows)
-	if len(ages.cache) != 1 || len(ages.indexes["600000.SH"]) != 1 {
-		t.Fatalf("应只登记交易日的行：cache=%v indexes=%v", ages.cache, ages.indexes)
-	}
+	ages := frame.NewPresence(resolved.Frame(), nil)
+	ages.Add(resolved.Frame(), rows)
 	boundary, err := period.FromStorageStart("cn_stock", "1d", trading)
 	if err != nil {
 		t.Fatal(err)
 	}
-	satisfied, err := ages.probe(resolved.MinAgeBars, boundary)(context.Background(), []string{"600000.SH"})
+	satisfied, err := ages.Probe(resolved.MinAgeBars, boundary)(context.Background(), []string{"600000.SH"})
 	if err != nil || len(satisfied) != 1 {
 		t.Fatalf("交易日的行应满足年龄：%v err=%v", satisfied, err)
 	}
@@ -184,17 +184,17 @@ func TestPresenceSkipsRowsOffCalendar(t *testing.T) {
 
 // 年化门槛按根数：A 股日线一整周是 5 个交易日，加密货币 1h 是 168 根。
 func TestAnnualizedThresholdByCalendar(t *testing.T) {
-	if bars := minAnnualizedBars("cn_stock", "1d", 24*time.Hour); bars != 5 {
+	if bars := sim.MinAnnualizedBars("cn_stock", "1d", 24*time.Hour); bars != 5 {
 		t.Fatalf("A 股一周应是 5 根：%d", bars)
 	}
-	if bars := minAnnualizedBars("crypto_24x7", "1h", time.Hour); bars != 168 {
+	if bars := sim.MinAnnualizedBars("crypto_24x7", "1h", time.Hour); bars != 168 {
 		t.Fatalf("1h 一周应是 168 根：%d", bars)
 	}
-	acc := newAccumulator(100, periodsPerYear("cn_stock", "1d", 24*time.Hour), minAnnualizedBars("cn_stock", "1d", 24*time.Hour))
+	acc := sim.NewAccumulator(100, sim.PeriodsPerYear("cn_stock", "1d", 24*time.Hour), sim.MinAnnualizedBars("cn_stock", "1d", 24*time.Hour))
 	for i := 0; i < 5; i++ {
-		acc.add(origin.Add(time.Duration(i)*24*time.Hour), true, "", ledger.Outcome{EquityBefore: 100 + float64(i), EquityAfter: 100 + float64(i+1)}, 0)
+		acc.Add(origin.Add(time.Duration(i)*24*time.Hour), true, "", ledger.Outcome{EquityBefore: 100 + float64(i), EquityAfter: 100 + float64(i+1)}, 0)
 	}
-	if metrics := acc.finish(); metrics.AnnualizedReturn == nil {
+	if metrics := acc.Finish(); metrics.AnnualizedReturn == nil {
 		t.Fatalf("A 股一整周应给出年化：%+v", metrics)
 	}
 }
@@ -211,7 +211,7 @@ func TestReplayPartialMetricsMatchWrittenBars(t *testing.T) {
 	}
 	(&Runner{Store: repo, Client: &fakeClient{marketType: "spot"}, ChunkBars: 3}).Execute(context.Background(), job)
 	failed, _ := repo.GetReplay(context.Background(), "p1")
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(failed.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 )
 
@@ -33,7 +35,7 @@ rules:
 	if err != nil || done.Status != store.ReplaySucceeded {
 		t.Fatalf("回放失败：%+v err=%v", done, err)
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +50,7 @@ rules:
 }
 
 // runPairGap 跑一对“现货多、永续空”的回放，missing 是现货腿没有行的小时；返回指标与逐期明细。
-func runPairGap(t *testing.T, onMissing string, bars int, threshold float64, missing func(hour int) bool) (Metrics, []store.ReplayBar) {
+func runPairGap(t *testing.T, onMissing string, bars int, threshold float64, missing func(hour int) bool) (sim.Metrics, []store.ReplayBar) {
 	t.Helper()
 	client := newDualClient()
 	client.swap.priceFn = price
@@ -74,7 +76,7 @@ rules:
 	if err != nil || done.Status != store.ReplaySucceeded {
 		t.Fatalf("回放失败：%+v err=%v", done, err)
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}

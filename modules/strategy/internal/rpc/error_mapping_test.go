@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	trpc "trpc.group/trpc-go/trpc-go"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/tradeowner"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	trpc "trpc.group/trpc-go/trpc-go"
 )
 
 // 1E-1：统一 lookupError / writeError 映射：区分记录不存在（NOT_FOUND）、冲突（CONFLICT）、

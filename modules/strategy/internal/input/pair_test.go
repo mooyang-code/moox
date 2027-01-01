@@ -6,10 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
+	"github.com/stretchr/testify/require"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
-	"github.com/stretchr/testify/require"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 )
 
 const spotSwapDSL = `name: carry
@@ -33,7 +36,7 @@ func newPairClient() *fakeClient {
 	swap.Columns = append(append([]upstream.ViewColumn(nil), swap.Columns...), memberColumn("funding_avg", "funding_avg", "funding_avg", "fixed"))
 	client.views["dataset_factor_swap1h"] = swap
 	client.factors["funding_avg"] = upstream.FactorInfo{FactorID: "funding_avg", DefinitionHash: "sha256:funding"}
-	client.subjects["dataset_factor_1h"] = []upstream.Subject{subject("BTC-USDT", true), subject("ETH-USDT", true)}
+	client.subjects["dataset_factor_1h"] = []frame.Subject{subject("BTC-USDT", true), subject("ETH-USDT", true)}
 	return client
 }
 
@@ -67,7 +70,7 @@ func TestLoadBarPairKeepsHeldPairs(t *testing.T) {
 	resolved, program, err := Resolve(context.Background(), client, "space", tasks, parseStrategy(t, spotSwapDSL))
 	require.NoError(t, err)
 	missing := ""
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		values := map[string]map[string]float64{"BTC-USDT": {"close": 1, "ma_20": 1}, "ETH-USDT": {"close": 1, "ma_20": 1}}
 		if query.DatasetID == "dataset_factor_swap1h" {
 			values = map[string]map[string]float64{"BTC-USDT": {"close": 1, "funding_avg": 0.001}, "ETH-USDT": {"close": 1, "funding_avg": 0.002}, "DOGE-USDT": {"close": 1, "funding_avg": 0.1}}
@@ -118,7 +121,7 @@ func TestLoadBarPairOneFailureDoesNotFreezeOthers(t *testing.T) {
 	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h", "ftask_swap1h"}, parseStrategy(t, spotSwapDSL))
 	require.NoError(t, err)
 	eth := 0.001
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		values := map[string]map[string]float64{}
 		for id, funding := range map[string]float64{"BTC-USDT": 0.001, "ETH-USDT": eth, "DOGE-USDT": 0.001} {
 			values[id] = map[string]float64{"close": 1, "ma_20": 1, "funding_avg": funding}

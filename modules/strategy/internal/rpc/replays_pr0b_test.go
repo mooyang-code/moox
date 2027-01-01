@@ -4,8 +4,9 @@ import (
 	"testing"
 	"time"
 
-	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	trpc "trpc.group/trpc-go/trpc-go"
+
+	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 )
 
 func TestStartReplayFillModeCompactBarsAndPinReplayRPC(t *testing.T) {

@@ -5,10 +5,11 @@ import (
 	"errors"
 	"time"
 
+	"trpc.group/trpc-go/trpc-go/client"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"trpc.group/trpc-go/trpc-go/client"
 )
 
 // MetadataClient 是策略读取 Storage Metadata 用到的最小方法集合，便于测试替换。

@@ -8,8 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"gorm.io/gorm"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // Definition 是一份策略定义：DSL 文本及其内容哈希。

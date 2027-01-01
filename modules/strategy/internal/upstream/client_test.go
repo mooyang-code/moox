@@ -7,9 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"trpc.group/trpc-go/trpc-go/client"
+
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"trpc.group/trpc-go/trpc-go/client"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // dataViewStub 按页返回预设响应。
@@ -41,7 +43,7 @@ func double(value float64) *storagepb.TypedValue {
 }
 
 func baseQuery() Query {
-	return Query{DatasetID: "ds", Frequency: "1h", Subjects: []Subject{subject("BTC-USDT", true), subject("ETH-USDT", true)}, Start: barStart, End: barStart.Add(time.Nanosecond), Columns: []string{"close"}, ExpectedIndexID: "idx_a"}
+	return Query{DatasetID: "ds", Frequency: "1h", Subjects: []frame.Subject{subject("BTC-USDT", true), subject("ETH-USDT", true)}, Start: barStart, End: barStart.Add(time.Nanosecond), Columns: []string{"close"}, ExpectedIndexID: "idx_a"}
 }
 
 // S11：分页读取中 revision 或 index 变化返回 ErrStale，调用方丢弃已读页面整体重读。
@@ -107,8 +109,8 @@ func TestQueryRowsMapsMissingColumnToConfigError(t *testing.T) {
 	// m 与 close 是原文的子串（column、close_adj），只按带引号的列名识别。
 	query.Columns = []string{"close", "m", "ma_20"}
 	_, _, err := client.QueryRows(context.Background(), "space", query)
-	var skip *SkipError
-	if !errors.As(err, &skip) || skip.Reason != SkipConfigError || skip.Detail != "View ds 缺少列 ma_20" {
+	var skip *frame.SkipError
+	if !errors.As(err, &skip) || skip.Reason != frame.SkipConfigError || skip.Detail != "View ds 缺少列 ma_20" {
 		t.Fatalf("列不存在应记为 config_error，说明里只有中文与列名：%v", err)
 	}
 	if raw := RawCause(err); raw == nil || raw.Error() != `View column "ma_20" is not projected` {
@@ -145,8 +147,8 @@ func (f *failingDataView) QueryTimeSeriesRows(context.Context, *storagepb.QueryT
 
 var barStart = time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
 
-func subject(id string, active bool) Subject {
-	return Subject{SubjectID: id, SeriesTag: "venue:binance", Active: active}
+func subject(id string, active bool) frame.Subject {
+	return frame.Subject{SubjectID: id, SeriesTag: "venue:binance", Active: active}
 }
 
 func leaksRaw(err error) bool {

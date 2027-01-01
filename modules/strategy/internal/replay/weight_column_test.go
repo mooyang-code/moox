@@ -4,9 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
-	"github.com/stretchr/testify/require"
 )
 
 // 端到端回放验证 weight.method: column：按列比例配权在回放链路里正确解析必需列并产出精确比例权重。

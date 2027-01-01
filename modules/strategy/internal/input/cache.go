@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // MetaCache 是进程级的标的元数据缓存：按空间分别记录 Storage 的标的修订号
@@ -24,7 +25,7 @@ type MetaCache struct {
 type spaceMeta struct {
 	revision uint64
 	known    bool
-	subjects map[string][]upstream.Subject
+	subjects map[string][]frame.Subject
 	members  map[string][]upstream.TagMember
 	tags     map[string]upstream.TagInfo
 }
@@ -33,7 +34,7 @@ func newSpaceMeta(revision uint64, known bool) *spaceMeta {
 	return &spaceMeta{
 		revision: revision,
 		known:    known,
-		subjects: map[string][]upstream.Subject{},
+		subjects: map[string][]frame.Subject{},
 		members:  map[string][]upstream.TagMember{},
 		tags:     map[string]upstream.TagInfo{},
 	}
@@ -198,7 +199,7 @@ func (c *eventClient) GetView(ctx context.Context, spaceID, datasetID string) (u
 	return view, nil
 }
 
-func (c *eventClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]upstream.Subject, error) {
+func (c *eventClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]frame.Subject, error) {
 	c.meta.mu.Lock()
 	sm := c.meta.spaceLocked(spaceID)
 	subjects, ok := sm.subjects[datasetID]
@@ -214,7 +215,7 @@ func (c *eventClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetI
 		}
 		c.meta.mu.Unlock()
 	}
-	return append([]upstream.Subject(nil), subjects...), nil
+	return append([]frame.Subject(nil), subjects...), nil
 }
 
 func (c *eventClient) ListTagMembers(ctx context.Context, spaceID, tagID string) ([]upstream.TagMember, error) {

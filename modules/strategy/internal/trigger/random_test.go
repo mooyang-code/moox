@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // 事件处理的随机对照：同一串行情，一遍顺利按序处理，一遍随机夹杂读取失败、重投乱序、重复投递和重启，结果应当逐期相同。

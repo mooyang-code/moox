@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
 	"gopkg.in/yaml.v3"
+
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 )
 
 // 重启（或重新启用）后观察器的内存基准是空的：刷新时从库里取最近处理的一根与最近一个 ok 的一根，期望间隔与重启前

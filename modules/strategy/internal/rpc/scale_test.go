@@ -3,8 +3,8 @@ package rpc
 import (
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 )
 
 // 引擎明细的仓位系数经存储行转到 proto 的 scale 字段；没写系数时为空。

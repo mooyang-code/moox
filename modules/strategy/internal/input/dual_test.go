@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
-	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 const dualDSL = `name: dual
@@ -34,7 +36,7 @@ func newDualClient() *fakeClient {
 	client.views["dataset_factor_swap1h"] = swap
 	client.datasets["dataset_factor_swap1h"] = upstream.DatasetInfo{DatasetID: "dataset_factor_swap1h", Status: "active", Frequency: "1h", Retention: "720h", Attributes: map[string]string{"source_dataset_id": "ds_kline_swap"}}
 	client.datasets["ds_kline_swap"] = upstream.DatasetInfo{DatasetID: "ds_kline_swap", Status: "active", Frequency: "1h", Retention: "720h", Attributes: map[string]string{}, SubjectTags: []string{"binance_swap"}}
-	client.subjects["dataset_factor_swap1h"] = []upstream.Subject{subject("BTC-USDT", true), subject("ETH-USDT", true), subject("DOGE-USDT", true)}
+	client.subjects["dataset_factor_swap1h"] = []frame.Subject{subject("BTC-USDT", true), subject("ETH-USDT", true), subject("DOGE-USDT", true)}
 	return client
 }
 
@@ -115,7 +117,7 @@ func TestLoadBarReadsEveryMarketAndMarksUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		if query.DatasetID == "dataset_factor_1h" {
 			return rowsAt(barStart, map[string]map[string]float64{"BTC-USDT": {"ma_20": 1}, "ETH-USDT": {"ma_20": 2}}), 1, nil
 		}
@@ -163,7 +165,7 @@ func TestLoadBarSelectSpotKeepsSwapOnlyForAvailability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		return rowsAt(barStart, map[string]map[string]float64{"ETH-USDT": {"ma_20": 2}, "DOGE-USDT": {"ma_20": 9}}), 1, nil
 	}
 	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: barStart})

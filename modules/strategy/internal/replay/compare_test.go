@@ -7,11 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
+	"github.com/stretchr/testify/require"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/perfmetrics"
-	"github.com/stretchr/testify/require"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 func makeCompareDailyBars(start time.Time, dailyRets []float64) []store.ReplayBar {
@@ -306,7 +309,7 @@ rules:
 	alphaReplay, alphaBars := run("alpha_strat", alphaDSL, map[string]string{"mom": "sha256:mom|fixed"})
 
 	// 验证全池等权每根都持有全部 2 个标的。
-	var ewMetrics Metrics
+	var ewMetrics sim.Metrics
 	require.NoError(t, json.Unmarshal(ewReplay.MetricsJSON, &ewMetrics))
 	require.InDelta(t, 2.0, ewMetrics.AverageHoldings, 1e-6)
 
@@ -430,7 +433,7 @@ func TestCompareReplaysIncompleteFinalDayBankruptcyCalmarZeroAndAshare(t *testin
 	require.Contains(t, resMissedBk.Note, "bk_missed")
 	require.Contains(t, resMissedBk.Note, "发生爆仓")
 
-	// 4. 极小回撤（0.00001）经 round4 修约归零时，必须同步清空 CalmarRatio（避免 max_drawdown=0 伴随巨额卡玛）。
+	// 4. 极小回撤（0.00001）经 sim.Round4 修约归零时，必须同步清空 CalmarRatio（避免 max_drawdown=0 伴随巨额卡玛）。
 	tinyDD := []float64{0.01, 0.01, -0.00001, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01}
 	resTiny, err := CompareReplays(CompareInput{
 		Entries: []CompareEntry{

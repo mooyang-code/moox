@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
+	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/factorname"
 	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // datasetRoleFactorResult 是 Factor 写入的结果数据集角色。
@@ -87,7 +87,7 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 	if len(bound.sources) != len(strategy.Sources) {
 		return Resolved{}, nil, errors.New("DSL 写了附加来源，需要按任务键登记它们的因子任务")
 	}
-	resolved := Resolved{Tasks: map[string]TaskBinding{}, Columns: map[string]ColumnBinding{}, Factors: map[string]string{}, MinAgeBars: strategy.Universe.MinAgeBars, RuleAges: ruleAges(strategy)}
+	resolved := Resolved{Tasks: map[string]TaskBinding{}, Columns: map[string]ColumnBinding{}, Factors: map[string]string{}, MinAgeBars: strategy.Universe.MinAgeBars, RuleAges: frame.RuleAges(strategy)}
 	for _, item := range views {
 		resolved.Tasks[item.market] = TaskBinding{FactorTaskID: item.taskID, DatasetID: item.view.DatasetID, SourceDatasetID: sourceDatasetID(item)}
 	}
@@ -138,8 +138,8 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 			return Resolved{}, nil, fmt.Errorf("年龄判定需要 %d 根（min_age_bars、max_age_bars 的最大值），超过 View 的保留根数 %d", longest, bars)
 		}
 		if longest > 0 {
-			if _, ok := item.columns[ageProbeColumn]; !ok {
-				return Resolved{}, nil, fmt.Errorf("min_age_bars、max_age_bars 通过 %s 列判断上市时间，但 View %s 没有该列", ageProbeColumn, item.view.DatasetID)
+			if _, ok := item.columns[frame.AgeProbeColumn]; !ok {
+				return Resolved{}, nil, fmt.Errorf("min_age_bars、max_age_bars 通过 %s 列判断上市时间，但 View %s 没有该列", frame.AgeProbeColumn, item.view.DatasetID)
 			}
 		}
 	}
@@ -235,7 +235,7 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 		}
 	}
 	if len(strategy.FactorParams) > 0 {
-		resolved.FactorParams = make(map[string][]upstream.ParamDecl, len(members))
+		resolved.FactorParams = make(map[string][]frame.ParamDecl, len(members))
 		for key, member := range members {
 			resolved.FactorParams[key] = member.Params
 		}

@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
-	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // sourceDSL 是 1h 主帧加 1d 来源 daily 的策略：filter 读来源的两列，score 读主帧的列。
@@ -170,7 +172,7 @@ func TestLoadBarReadsSourceAsOf(t *testing.T) {
 	}
 	day := time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC) // 2026-10-01 00:00 收盘的日线
 	var sourceStarts []time.Time
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		if query.DatasetID == "dataset_factor_d1d" {
 			sourceStarts = append(sourceStarts, query.Start)
 			if !query.End.Equal(query.Start.Add(time.Nanosecond)) {
@@ -243,7 +245,7 @@ func TestLoadBarSourceDownPerMarket(t *testing.T) {
 	}
 	day := time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC) // 2026-10-01 00:00 收盘的日线
 	var sourceReads []string
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		if strings.HasSuffix(query.DatasetID, "d1d") {
 			sourceReads = append(sourceReads, query.DatasetID)
 			return rowsAt(day, map[string]map[string]float64{"BTC-USDT": {"close": 10, "ma__20": 9}, "ETH-USDT": {"close": 10, "ma__20": 9}}), 7, nil
@@ -285,7 +287,7 @@ func TestLoadBarStockSourceAsOf(t *testing.T) {
 		t.Fatalf("日历：%s / %+v", resolved.Calendar, resolved.Sources["daily"])
 	}
 	var sourceStart time.Time
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		if query.DatasetID == "dataset_factor_d1d" {
 			sourceStart = query.Start
 			return rowsAt(query.Start, map[string]map[string]float64{"BTC-USDT": {"close": 2, "ma__20": 1}}), 3, nil
@@ -385,10 +387,10 @@ func TestDualMarketRuleMarketAgeMarketsAll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
 	}
-	if len(resolved.Tasks) != 2 || resolved.RuleAges["r"] != (AgeRule{MinBars: 3, AllMarkets: true, Market: "swap"}) {
+	if len(resolved.Tasks) != 2 || resolved.RuleAges["r"] != (frame.AgeRule{MinBars: 3, AllMarkets: true, Market: "swap"}) {
 		t.Fatalf("两个市场加规则级市场：%+v", resolved)
 	}
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		if len(query.Columns) == 1 && query.Columns[0] == "close" && query.End.Before(barStart) {
 			// 年龄探针：永续上 BTC、ETH 都满 3 根；现货上只有 BTC。
 			if query.DatasetID == "dataset_factor_swap1h" {
@@ -464,7 +466,7 @@ func TestLoadBarGroupBySourceColumn(t *testing.T) {
 	day := time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC)
 	evaluate := func(daily map[string]map[string]float64) engine.Decision {
 		t.Helper()
-		client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+		client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 			if query.DatasetID == "dataset_factor_d1d" {
 				if len(query.Columns) != 1 || query.Columns[0] != "industry" {
 					t.Fatalf("来源应只读 industry：%v", query.Columns)
@@ -517,8 +519,8 @@ func TestLoadBarGroupBySourceColumn(t *testing.T) {
 func tunedSourceClient() *fakeClient {
 	client := newFakeClient("spot")
 	withDailySource(client, "spot", "")
-	client.factors["bias"] = upstream.FactorInfo{FactorID: "bias", DefinitionHash: "sha256:bias", Params: []upstream.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}}
-	client.factors["w"] = upstream.FactorInfo{FactorID: "w", DefinitionHash: "sha256:w", Params: []upstream.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}}
+	client.factors["bias"] = upstream.FactorInfo{FactorID: "bias", DefinitionHash: "sha256:bias", Params: []frame.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}}
+	client.factors["w"] = upstream.FactorInfo{FactorID: "w", DefinitionHash: "sha256:w", Params: []frame.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}}
 	for datasetID, column := range map[string]upstream.ViewColumn{"dataset_factor_1h": memberColumn("bias__var", "bias__var", "bias", "var"), "dataset_factor_d1d": memberColumn("w__var", "w__var", "w", "var")} {
 		view := client.views[datasetID]
 		view.Columns = append(append([]upstream.ViewColumn(nil), view.Columns...), column, paramsColumn())

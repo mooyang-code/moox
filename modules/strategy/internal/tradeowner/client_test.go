@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"trpc.group/trpc-go/trpc-go/client"
+
+	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 )
 
 type proxyStub struct {

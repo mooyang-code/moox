@@ -3,14 +3,16 @@ package input
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 func shanghai(t *testing.T) *time.Location {
@@ -27,8 +29,8 @@ func shAt(t *testing.T, month time.Month, day, hour, minute int) time.Time {
 	return time.Date(2026, month, day, hour, minute, 0, 0, shanghai(t)).UTC()
 }
 
-func membershipOf(client *fakeClient) Membership {
-	return func(ctx context.Context, tagID string) ([]string, error) {
+func membershipOf(client *fakeClient) frame.Membership {
+	return func(ctx context.Context, _ time.Time, tagID string) ([]string, error) {
 		members, err := client.ListTagMembers(ctx, "space", tagID)
 		return upstream.MemberIDs(members), err
 	}
@@ -39,7 +41,7 @@ func membershipOf(client *fakeClient) Membership {
 func TestBuildSetsAppliesUniverseAndExplicitPools(t *testing.T) {
 	client := newFakeClient("spot")
 	strategy := parseStrategy(t, exampleDSL)
-	sets, err := BuildSets(context.Background(), membershipOf(client), strategy, client.subjects["dataset_factor_1h"], []string{"BTC-USDT", "ETH-USDT", "SOL-USDT", "USDC-USDT", "OLD-USDT", "GHOST-USDT"})
+	sets, err := frame.BuildSets(context.Background(), membershipOf(client), strategy, time.Time{}, client.subjects["dataset_factor_1h"], []string{"BTC-USDT", "ETH-USDT", "SOL-USDT", "USDC-USDT", "OLD-USDT", "GHOST-USDT"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,7 @@ rules:
     select: {top: 1}
     weight: {total: 0.5}
 `)
-	sets, err := BuildSets(context.Background(), membershipOf(client), strategy, client.subjects["dataset_factor_1h"], nil)
+	sets, err := frame.BuildSets(context.Background(), membershipOf(client), strategy, time.Time{}, client.subjects["dataset_factor_1h"], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +96,7 @@ rules:
 		t.Fatalf("按标签的 pool 不符：%v", sets.Expected["p"])
 	}
 	client.errors["tags"] = errors.New("storage down")
-	if _, err := BuildSets(context.Background(), membershipOf(client), strategy, client.subjects["dataset_factor_1h"], nil); err == nil || !strings.Contains(err.Error(), "storage down") {
+	if _, err := frame.BuildSets(context.Background(), membershipOf(client), strategy, time.Time{}, client.subjects["dataset_factor_1h"], nil); err == nil || !strings.Contains(err.Error(), "storage down") {
 		t.Fatalf("标签查询失败应返回错误：%v", err)
 	}
 }
@@ -113,7 +115,7 @@ rules:
     select: {top: 1}
     weight: {total: 0.5}
 `)
-	sets, err := BuildSets(context.Background(), membershipOf(client), strategy, client.subjects["dataset_factor_1h"], nil)
+	sets, err := frame.BuildSets(context.Background(), membershipOf(client), strategy, time.Time{}, client.subjects["dataset_factor_1h"], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,11 +372,11 @@ rules:
 			poolStrategy := parseStrategy(t, tc.poolDSL)
 			universeStrategy := parseStrategy(t, tc.universeDSL)
 
-			poolSets, err := BuildSets(context.Background(), membershipOf(client), poolStrategy, client.subjects["dataset_factor_1h"], eventUniverse)
+			poolSets, err := frame.BuildSets(context.Background(), membershipOf(client), poolStrategy, time.Time{}, client.subjects["dataset_factor_1h"], eventUniverse)
 			if err != nil {
 				t.Fatalf("pool 写法 BuildSets 失败：%v", err)
 			}
-			universeSets, err := BuildSets(context.Background(), membershipOf(client), universeStrategy, client.subjects["dataset_factor_1h"], eventUniverse)
+			universeSets, err := frame.BuildSets(context.Background(), membershipOf(client), universeStrategy, time.Time{}, client.subjects["dataset_factor_1h"], eventUniverse)
 			if err != nil {
 				t.Fatalf("universe 写法 BuildSets 失败：%v", err)
 			}
@@ -418,9 +420,9 @@ rules:
 func TestBuildSetsAgeProbe(t *testing.T) {
 	client := newFakeClient("spot")
 	strategy := parseStrategy(t, strings.Replace(exampleDSL, "universe:\n", "universe:\n  min_age_bars: 24\n", 1))
-	build := func() Sets {
+	build := func() frame.Sets {
 		t.Helper()
-		sets, err := BuildSets(context.Background(), membershipOf(client), strategy, client.subjects["dataset_factor_1h"], nil)
+		sets, err := frame.BuildSets(context.Background(), membershipOf(client), strategy, time.Time{}, client.subjects["dataset_factor_1h"], nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -457,11 +459,11 @@ func TestBuildSetsAgeProbe(t *testing.T) {
 
 func TestNewAgeProbeQueriesToleranceWindow(t *testing.T) {
 	client := newFakeClient("spot")
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
-		return []upstream.Row{{SubjectID: "BTC-USDT", DataTime: query.Start, Values: map[string]float64{"close": 1}}}, 7, nil
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
+		return []frame.Row{{SubjectID: "BTC-USDT", DataTime: query.Start, Values: map[string]float64{"close": 1}}}, 7, nil
 	}
 	resolved := Resolved{Market: dsl.SingleMarket("spot"), Tasks: map[string]TaskBinding{"spot": {DatasetID: "dataset_factor_1h"}}, Bar: "1h", Calendar: period.DefaultCalendar, MinAgeBars: 24}
-	subjects := map[string]upstream.Subject{"BTC-USDT": subject("BTC-USDT", true), "ETH-USDT": subject("ETH-USDT", true)}
+	subjects := map[string]frame.Subject{"BTC-USDT": subject("BTC-USDT", true), "ETH-USDT": subject("ETH-USDT", true)}
 	probe := NewAgeProbe(client, "space", resolved, resolved.MinAgeBars, client.views["dataset_factor_1h"], "spot", subjects, barStart, 0, nil)
 	satisfied, err := probe(context.Background(), []string{"BTC-USDT", "ETH-USDT"})
 	if err != nil {
@@ -477,7 +479,7 @@ func TestNewAgeProbeQueriesToleranceWindow(t *testing.T) {
 	}
 	// A 股日历按交易日回退：2026-10-12 往前三根依次是 10-09、10-08 和国庆节前的 09-30。
 	stockStart := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
-	from, to, err := AgeWindow("cn_stock", "1d", stockStart, 2)
+	from, to, err := frame.AgeWindow("cn_stock", "1d", stockStart, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,12 +492,12 @@ func TestNewAgeProbeQueriesToleranceWindow(t *testing.T) {
 // 一行都没有说明是历史缺口，整期 history_insufficient，不能把全部标的当作新上市。
 func TestAgeProbeDistinguishesNewListingsFromHistoryGaps(t *testing.T) {
 	resolved := Resolved{Market: dsl.SingleMarket("spot"), Tasks: map[string]TaskBinding{"spot": {DatasetID: "dataset_factor_1h"}}, Bar: "1h", Calendar: period.DefaultCalendar, MinAgeBars: 24}
-	subjects := map[string]upstream.Subject{"BTC-USDT": subject("BTC-USDT", true), "NEW-USDT": subject("NEW-USDT", true)}
+	subjects := map[string]frame.Subject{"BTC-USDT": subject("BTC-USDT", true), "NEW-USDT": subject("NEW-USDT", true)}
 	client := newFakeClient("spot")
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		for _, selected := range query.Subjects {
 			if selected.SubjectID == "BTC-USDT" {
-				return []upstream.Row{{SubjectID: "BTC-USDT", DataTime: query.Start, Values: map[string]float64{"close": 1}}}, 7, nil
+				return []frame.Row{{SubjectID: "BTC-USDT", DataTime: query.Start, Values: map[string]float64{"close": 1}}}, 7, nil
 			}
 		}
 		return nil, 7, nil
@@ -510,11 +512,11 @@ func TestAgeProbeDistinguishesNewListingsFromHistoryGaps(t *testing.T) {
 	}
 
 	gap := newFakeClient("spot")
-	gap.rows = func(upstream.Query) ([]upstream.Row, uint64, error) { return nil, 7, nil }
+	gap.rows = func(upstream.Query) ([]frame.Row, uint64, error) { return nil, 7, nil }
 	probe = NewAgeProbe(gap, "space", resolved, resolved.MinAgeBars, gap.views["dataset_factor_1h"], "spot", subjects, barStart, 7, nil)
 	_, err = probe(context.Background(), []string{"BTC-USDT", "NEW-USDT"})
-	var skip *upstream.SkipError
-	if !errors.As(err, &skip) || skip.Reason != upstream.SkipHistoryInsufficient || !strings.Contains(skip.Detail, "历史缺口") {
+	var skip *frame.SkipError
+	if !errors.As(err, &skip) || skip.Reason != frame.SkipHistoryInsufficient || !strings.Contains(skip.Detail, "历史缺口") {
 		t.Fatalf("窗口内整个数据集都没有数据应记 history_insufficient：%v", err)
 	}
 }

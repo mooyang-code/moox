@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/packages/factorname"
 	"gorm.io/gorm"
+
+	"github.com/mooyang-code/moox/packages/factorname"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // 实例健康状态：degraded 是求值类问题，下一个 ok 周期自动恢复。

@@ -5,9 +5,10 @@ import (
 	"errors"
 	"strings"
 
+	"trpc.group/trpc-go/trpc-go/client"
+
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"trpc.group/trpc-go/trpc-go/client"
 )
 
 // tradeService 是 Trade 组合账户方法所在的 tRPC 服务。

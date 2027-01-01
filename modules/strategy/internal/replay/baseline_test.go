@@ -9,10 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/stretchr/testify/require"
 
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // 基线金样（第 0 期）：在现货金样（spot_golden.json）之外补永续与双市场（两个任务）的研究回放，
@@ -84,10 +85,10 @@ func newBaselineClient(inner upstream.Client) *baselineClient {
 	return &baselineClient{Client: inner, tags: map[string][]string{"majors": {"A", "B", "C"}, "meme": {"C", "E"}}}
 }
 
-func (c *baselineClient) ListDatasetSubjects(context.Context, string, string) ([]upstream.Subject, error) {
-	subjects := make([]upstream.Subject, 0, len(baselineSubjects))
+func (c *baselineClient) ListDatasetSubjects(context.Context, string, string) ([]frame.Subject, error) {
+	subjects := make([]frame.Subject, 0, len(baselineSubjects))
 	for _, id := range baselineSubjects {
-		subjects = append(subjects, upstream.Subject{SubjectID: id, Active: true})
+		subjects = append(subjects, frame.Subject{SubjectID: id, Active: true})
 	}
 	return subjects, nil
 }

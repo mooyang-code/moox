@@ -3,15 +3,15 @@ package trigger
 import (
 	"context"
 	"encoding/json"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"testing"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
 
 // A 股会话按快照重新编译 DSL 失败时，跳过记录仍按快照的日历与周期换算：bar_end 是交易日 15:00（上海），
@@ -38,7 +38,7 @@ rules:
 	if err := json.Unmarshal(result.InputJSON, &recorded); err != nil {
 		t.Fatal(err)
 	}
-	if result.Status != store.StatusSkipped || result.SkipReason != upstream.SkipConfigError || recorded.Calendar != "cn_stock" || recorded.Bar != "1d" {
+	if result.Status != store.StatusSkipped || result.SkipReason != frame.SkipConfigError || recorded.Calendar != "cn_stock" || recorded.Bar != "1d" {
 		t.Fatalf("跳过记录应保留快照的日历与周期：%+v input=%+v", result, recorded)
 	}
 }

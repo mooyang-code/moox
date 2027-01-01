@@ -10,13 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
-	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/modules/strategy/internal/input"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 const memberRank = `rules:
@@ -262,17 +264,17 @@ type bigClient struct {
 	reads   int
 }
 
-func (c *bigClient) ListDatasetSubjects(context.Context, string, string) ([]upstream.Subject, error) {
-	subjects := make([]upstream.Subject, 0, len(c.symbols))
+func (c *bigClient) ListDatasetSubjects(context.Context, string, string) ([]frame.Subject, error) {
+	subjects := make([]frame.Subject, 0, len(c.symbols))
 	for _, id := range c.symbols {
-		subjects = append(subjects, upstream.Subject{SubjectID: id, Active: true})
+		subjects = append(subjects, frame.Subject{SubjectID: id, Active: true})
 	}
 	return subjects, nil
 }
 
-func (c *bigClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (c *bigClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]frame.Row, uint64, error) {
 	c.reads++
-	var rows []upstream.Row
+	var rows []frame.Row
 	for at := query.Start.Truncate(time.Hour); at.Before(query.End); at = at.Add(time.Hour) {
 		if at.Before(query.Start) {
 			continue
@@ -280,7 +282,7 @@ func (c *bigClient) QueryRows(_ context.Context, _ string, query upstream.Query)
 		hour := int(at.Sub(origin) / time.Hour)
 		for _, subject := range query.Subjects {
 			value := bigPrice(subject.SubjectID, hour)
-			rows = append(rows, upstream.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: map[string]float64{"close": value, "mom": value/bigPrice(subject.SubjectID, hour-1) - 1}})
+			rows = append(rows, frame.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: map[string]float64{"close": value, "mom": value/bigPrice(subject.SubjectID, hour-1) - 1}})
 		}
 	}
 	return rows, 1, nil

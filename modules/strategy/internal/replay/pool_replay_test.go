@@ -10,15 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // 策略池研究回放的用例：回放逐期复用预热的推进逻辑，所以拿同一区间、同一起点的预热（RunPool）逐期比对目标与 summary_json 的池明细。
@@ -196,13 +198,13 @@ func poolBaselineCompare(t *testing.T, repo *store.Store, id, name, raw string, 
 	baselineCompare(t, filepath.Join("testdata", "baseline", "pool_"+name+".json"), baselineJSON(t, dump))
 }
 
-func replayMetrics(t *testing.T, repo *store.Store, id string) (store.Replay, Metrics) {
+func replayMetrics(t *testing.T, repo *store.Store, id string) (store.Replay, sim.Metrics) {
 	t.Helper()
 	done, err := repo.GetReplay(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +390,7 @@ func TestPoolReplayFollowsIndexSwitchOnce(t *testing.T) {
 	members := poolMembers(t)
 	list := []input.PoolMemberDef{members["a"], members["c"]}
 	raw := poolYaml("  allocation: {method: fixed, ratios: {a: 0.5, c: 0.5}}\n", "", list...)
-	execute := func(id string, client *fakeClient) ([]store.ReplayBar, Metrics) {
+	execute := func(id string, client *fakeClient) ([]store.ReplayBar, sim.Metrics) {
 		repo := openStore(t)
 		job := startPoolReplay(t, repo, client, id, raw, list, 12)
 		(&Runner{Store: repo, Client: client, ChunkBars: 4, InitialEquity: 1}).Execute(context.Background(), job)
@@ -422,7 +424,7 @@ func TestPoolReplayFollowsIndexSwitchOnce(t *testing.T) {
 func TestPoolReplaySettlesFundingFromPoolFees(t *testing.T) {
 	members := poolMembers(t)
 	list := []input.PoolMemberDef{members["s"]}
-	execute := func(id, fees string) ([]store.ReplayBar, Metrics) {
+	execute := func(id, fees string) ([]store.ReplayBar, sim.Metrics) {
 		client := newDualClient()
 		client.swap.fundingRate = 0.01
 		raw := poolYaml("  allocation: {method: fixed, ratios: {s: 1}}\n"+fees, "", list...)

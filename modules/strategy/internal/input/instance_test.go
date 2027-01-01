@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
@@ -84,7 +86,7 @@ func (c *lateColumns) GetView(ctx context.Context, space, datasetID string) (ups
 // tunedClient 是任务 ftask_i1 的结果 View：一个固定成员 ma、一个可变成员 bias__var（bias 的 window 参数可调）。
 func tunedClient() *fakeClient {
 	client := newFakeClient("spot")
-	client.factors["bias"] = upstream.FactorInfo{FactorID: "bias", DefinitionHash: "sha256:bias", Params: []upstream.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}}
+	client.factors["bias"] = upstream.FactorInfo{FactorID: "bias", DefinitionHash: "sha256:bias", Params: []frame.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}}
 	dataset := client.datasets["dataset_factor_1h"]
 	dataset.DatasetID = "dataset_factor_i1"
 	client.datasets["dataset_factor_i1"] = dataset
@@ -140,7 +142,7 @@ func TestResolveRejectsMismatchedFactorParams(t *testing.T) {
 	}
 	// 声明了 factor_params 的策略要驱动任务的全部可变成员：任务另有一个可变成员 ema__var 没有输出时拒绝。
 	twoVars := tunedClient()
-	twoVars.factors["ema"] = upstream.FactorInfo{FactorID: "ema", DefinitionHash: "sha256:ema", Params: []upstream.ParamDecl{{Name: "span", Type: "int", Min: 2, Max: 60, Default: 9}}}
+	twoVars.factors["ema"] = upstream.FactorInfo{FactorID: "ema", DefinitionHash: "sha256:ema", Params: []frame.ParamDecl{{Name: "span", Type: "int", Min: 2, Max: 60, Default: 9}}}
 	view := twoVars.views["dataset_factor_i1"]
 	view.Columns = append(view.Columns, memberColumn("ema__var", "ema__var", "ema", "var"))
 	twoVars.views["dataset_factor_i1"] = view

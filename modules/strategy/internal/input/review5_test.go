@@ -3,15 +3,17 @@ package input
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // stockDay 返回 A 股日线某个交易日期的行键：该日期的 UTC 零点（日期键）。
@@ -114,10 +116,10 @@ rules:
 func TestAgeProbeCalendarErrorIsConfigError(t *testing.T) {
 	client := newFakeClient("spot")
 	resolved := Resolved{Market: dsl.SingleMarket("spot"), Tasks: map[string]TaskBinding{"spot": {DatasetID: "view_stock"}}, Bar: "1d", Calendar: "cn_stock", MinAgeBars: 9500}
-	probe := NewAgeProbe(client, "space", resolved, resolved.MinAgeBars, upstream.ViewInfo{DatasetID: "view_stock"}, "spot", map[string]upstream.Subject{"600000.SH": subject("600000.SH", true)}, stockDay(t, 2026, 10, 9), 0, nil)
+	probe := NewAgeProbe(client, "space", resolved, resolved.MinAgeBars, upstream.ViewInfo{DatasetID: "view_stock"}, "spot", map[string]frame.Subject{"600000.SH": subject("600000.SH", true)}, stockDay(t, 2026, 10, 9), 0, nil)
 	_, err := probe(context.Background(), []string{"600000.SH"})
-	var skip *upstream.SkipError
-	if !errors.As(err, &skip) || skip.Reason != upstream.SkipConfigError || !strings.Contains(skip.Detail, "之前没有交易日") {
+	var skip *frame.SkipError
+	if !errors.As(err, &skip) || skip.Reason != frame.SkipConfigError || !strings.Contains(skip.Detail, "之前没有交易日") {
 		t.Fatalf("日历换算失败应记 config_error 并给出中文说明：%v", err)
 	}
 }
@@ -143,7 +145,7 @@ type staleClient struct {
 	reads      int
 }
 
-func (c *staleClient) QueryRows(context.Context, string, upstream.Query) ([]upstream.Row, uint64, error) {
+func (c *staleClient) QueryRows(context.Context, string, upstream.Query) ([]frame.Row, uint64, error) {
 	c.reads++
 	return nil, 0, upstream.ErrStale
 }

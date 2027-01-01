@@ -1,0 +1,5167 @@
+{
+  "name": "non_terminating_batch_cap",
+  "final_state_json": {
+    "rules": {
+      "r_third": {
+        "held": [
+          "S01",
+          "S02",
+          "S03",
+          "S04"
+        ],
+        "batches": [
+          {
+            "offset": 0,
+            "established_bar": 493170,
+            "base_weights": {
+              "S01": "0.214221422142214221",
+              "S02": "0.214221422142214221",
+              "S03": "0.214221422142214221",
+              "S04": "0.214221422142214221"
+            }
+          },
+          {
+            "offset": 2,
+            "established_bar": 493166,
+            "base_weights": {
+              "S01": "0.214221422142214221",
+              "S02": "0.214221422142214221",
+              "S03": "0.214221422142214221",
+              "S04": "0.214221422142214221"
+            }
+          },
+          {
+            "offset": 4,
+            "established_bar": 493168,
+            "base_weights": {
+              "S01": "0.214221422142214221",
+              "S02": "0.214221422142214221",
+              "S03": "0.214221422142214221",
+              "S04": "0.214221422142214221"
+            }
+          }
+        ]
+      },
+      "r_xs3f": {
+        "held": [
+          "S01",
+          "S02",
+          "S03",
+          "S04",
+          "S05",
+          "S06",
+          "S07",
+          "S08",
+          "S09",
+          "S10",
+          "S11",
+          "S12",
+          "S13",
+          "S14",
+          "S15"
+        ],
+        "batches": [
+          {
+            "offset": 0,
+            "established_bar": 493164,
+            "base_weights": {
+              "S01": "0.074877536738978306",
+              "S02": "0.074877536738978306",
+              "S03": "0.074877536738978306",
+              "S04": "0.074877536738978306",
+              "S05": "0.074877536738978306",
+              "S06": "0.074877536738978306",
+              "S07": "0.036233574372132804",
+              "S08": "0.043480289246559361",
+              "S09": "0.050727004120985928",
+              "S10": "0.057973718995412485",
+              "S11": "0.065220433869839052",
+              "S12": "0.072467148744265609",
+              "S13": "0.074877536738978306",
+              "S14": "0.074877536738978306",
+              "S15": "0.074877536738978306"
+            }
+          },
+          {
+            "offset": 2,
+            "established_bar": 493166,
+            "base_weights": {
+              "S01": "0.074877536738978306",
+              "S02": "0.074877536738978306",
+              "S03": "0.074877536738978306",
+              "S04": "0.074877536738978306",
+              "S05": "0.036233574372132804",
+              "S06": "0.043480289246559361",
+              "S07": "0.050727004120985928",
+              "S08": "0.057973718995412485",
+              "S09": "0.065220433869839052",
+              "S10": "0.072467148744265609",
+              "S11": "0.074877536738978306",
+              "S12": "0.074877536738978306",
+              "S13": "0.074877536738978306",
+              "S14": "0.074877536738978306",
+              "S15": "0.074877536738978306"
+            }
+          },
+          {
+            "offset": 4,
+            "established_bar": 493168,
+            "base_weights": {
+              "S01": "0.074877536738978306",
+              "S02": "0.074877536738978306",
+              "S03": "0.036233574372132804",
+              "S04": "0.043480289246559361",
+              "S05": "0.050727004120985928",
+              "S06": "0.057973718995412485",
+              "S07": "0.065220433869839052",
+              "S08": "0.072467148744265609",
+              "S09": "0.074877536738978306",
+              "S10": "0.074877536738978306",
+              "S11": "0.074877536738978306",
+              "S12": "0.074877536738978306",
+              "S13": "0.074877536738978306",
+              "S14": "0.074877536738978306",
+              "S15": "0.074877536738978306"
+            }
+          },
+          {
+            "offset": 6,
+            "established_bar": 493170,
+            "base_weights": {
+              "S01": "0.036233574372132804",
+              "S02": "0.043480289246559361",
+              "S03": "0.050727004120985928",
+              "S04": "0.057973718995412485",
+              "S05": "0.065220433869839052",
+              "S06": "0.072467148744265609",
+              "S07": "0.074877536738978306",
+              "S08": "0.074877536738978306",
+              "S09": "0.074877536738978306",
+              "S10": "0.074877536738978306",
+              "S11": "0.074877536738978306",
+              "S12": "0.074877536738978306",
+              "S13": "0.074877536738978306",
+              "S14": "0.074877536738978306",
+              "S15": "0.074877536738978306"
+            }
+          },
+          {
+            "offset": 8,
+            "established_bar": 493158,
+            "base_weights": {
+              "S01": "0.057973718995412485",
+              "S02": "0.065220433869839052",
+              "S03": "0.072467148744265609",
+              "S04": "0.074877536738978306",
+              "S05": "0.074877536738978306",
+              "S06": "0.074877536738978306",
+              "S07": "0.074877536738978306",
+              "S08": "0.074877536738978306",
+              "S09": "0.074877536738978306",
+              "S10": "0.074877536738978306",
+              "S11": "0.074877536738978306",
+              "S12": "0.074877536738978306",
+              "S13": "0.036233574372132804",
+              "S14": "0.043480289246559361",
+              "S15": "0.050727004120985928"
+            }
+          },
+          {
+            "offset": 10,
+            "established_bar": 493160,
+            "base_weights": {
+              "S01": "0.072467148744265609",
+              "S02": "0.074877536738978306",
+              "S03": "0.074877536738978306",
+              "S04": "0.074877536738978306",
+              "S05": "0.074877536738978306",
+              "S06": "0.074877536738978306",
+              "S07": "0.074877536738978306",
+              "S08": "0.074877536738978306",
+              "S09": "0.074877536738978306",
+              "S10": "0.074877536738978306",
+              "S11": "0.036233574372132804",
+              "S12": "0.043480289246559361",
+              "S13": "0.050727004120985928",
+              "S14": "0.057973718995412485",
+              "S15": "0.065220433869839052"
+            }
+          },
+          {
+            "offset": 12,
+            "established_bar": 493162,
+            "base_weights": {
+              "S01": "0.074877536738978306",
+              "S02": "0.074877536738978306",
+              "S03": "0.074877536738978306",
+              "S04": "0.074877536738978306",
+              "S05": "0.074877536738978306",
+              "S06": "0.074877536738978306",
+              "S07": "0.074877536738978306",
+              "S08": "0.074877536738978306",
+              "S09": "0.036233574372132804",
+              "S10": "0.043480289246559361",
+              "S11": "0.050727004120985928",
+              "S12": "0.057973718995412485",
+              "S13": "0.065220433869839052",
+              "S14": "0.072467148744265609",
+              "S15": "0.074877536738978306"
+            }
+          }
+        ]
+      }
+    },
+    "targets": {
+      "S01|swap": "-0.0618",
+      "S02|swap": "-0.0615",
+      "S03|swap": "-0.062",
+      "S04|swap": "-0.0616",
+      "S05|swap": "0.0092",
+      "S06|swap": "0.0096",
+      "S07|swap": "0.0092",
+      "S08|swap": "0.0096",
+      "S09|swap": "0.0092",
+      "S10|swap": "0.0096",
+      "S11|swap": "0.0092",
+      "S12|swap": "0.0096",
+      "S13|swap": "0.0092",
+      "S14|swap": "0.0096",
+      "S15|swap": "0.01"
+    }
+  },
+  "final_cash": 98.1041439304587,
+  "final_positions": [
+    {
+      "key": "S01|swap",
+      "quantity": -0.5181911192224347,
+      "last_price": 11.7,
+      "value": -6.062836094902485
+    },
+    {
+      "key": "S02|swap",
+      "quantity": -0.4750712481671927,
+      "last_price": 12.7,
+      "value": -6.033404851723347
+    },
+    {
+      "key": "S03|swap",
+      "quantity": -0.44397495793347275,
+      "last_price": 13.7,
+      "value": -6.082456923688576
+    },
+    {
+      "key": "S04|swap",
+      "quantity": -0.4111030793276458,
+      "last_price": 14.7,
+      "value": -6.043215266116393
+    },
+    {
+      "key": "S05|swap",
+      "quantity": 0.05748777860893252,
+      "last_price": 15.7,
+      "value": 0.9025581241602405
+    },
+    {
+      "key": "S06|swap",
+      "quantity": 0.05639519651092364,
+      "last_price": 16.7,
+      "value": 0.9417997817324247
+    },
+    {
+      "key": "S07|swap",
+      "quantity": 0.0509919844158328,
+      "last_price": 17.7,
+      "value": 0.9025581241602406
+    },
+    {
+      "key": "S08|swap",
+      "quantity": 0.050363624691573516,
+      "last_price": 18.7,
+      "value": 0.9417997817324247
+    },
+    {
+      "key": "S09|swap",
+      "quantity": 0.04581513320610358,
+      "last_price": 19.7,
+      "value": 0.9025581241602405
+    },
+    {
+      "key": "S10|swap",
+      "quantity": 0.04549757399673549,
+      "last_price": 20.7,
+      "value": 0.9417997817324246
+    },
+    {
+      "key": "S11|swap",
+      "quantity": 0.04159254028388205,
+      "last_price": 21.7,
+      "value": 0.9025581241602404
+    },
+    {
+      "key": "S12|swap",
+      "quantity": 0.04148897716882929,
+      "last_price": 22.7,
+      "value": 0.9417997817324247
+    },
+    {
+      "key": "S13|swap",
+      "quantity": 0.03808262127258399,
+      "last_price": 23.7,
+      "value": 0.9025581241602405
+    },
+    {
+      "key": "S14|swap",
+      "quantity": 0.03812954581912651,
+      "last_price": 24.7,
+      "value": 0.9417997817324247
+    },
+    {
+      "key": "S15|swap",
+      "quantity": 0.03817281864998479,
+      "last_price": 25.7,
+      "value": 0.9810414393046092
+    }
+  ],
+  "metrics": {
+    "bars": 18,
+    "ok_bars": 18,
+    "skipped_bars": 0,
+    "initial_equity": 100,
+    "final_equity": 98.10414393,
+    "total_return": -0.01895856,
+    "max_drawdown": 0.019,
+    "max_drawdown_trough_at": "2026-04-05T18:00:00Z",
+    "max_drawdown_bars": 18,
+    "positive_bars": 0,
+    "negative_bars": 18,
+    "flat_bars": 0,
+    "bar_win_rate": 0,
+    "bar_payoff_ratio": 0,
+    "average_turnover": 0.03943145,
+    "average_holdings": 15,
+    "total_traded": 141.31425881,
+    "total_fee": 0.0565257,
+    "gross_margin_bps": -130.1589,
+    "net_margin_bps": -134.1589,
+    "yearly": [
+      {
+        "period": "2026",
+        "start_bar_end": "2026-04-05T01:00:00Z",
+        "end_bar_end": "2026-04-05T18:00:00Z",
+        "bars": 18,
+        "ok_bars": 18,
+        "total_return": -0.01895856,
+        "max_drawdown": 0.019,
+        "average_turnover": 0.03943145,
+        "total_traded": 141.31425881,
+        "gross_margin_bps": -130.1589,
+        "net_margin_bps": -134.1589
+      }
+    ],
+    "quarterly": [
+      {
+        "period": "2026-Q2",
+        "start_bar_end": "2026-04-05T01:00:00Z",
+        "end_bar_end": "2026-04-05T18:00:00Z",
+        "bars": 18,
+        "ok_bars": 18,
+        "total_return": -0.01895856,
+        "max_drawdown": 0.019,
+        "average_turnover": 0.03943145,
+        "total_traded": 141.31425881,
+        "gross_margin_bps": -130.1589,
+        "net_margin_bps": -134.1589
+      }
+    ],
+    "worst_year": {
+      "period": "2026",
+      "start_bar_end": "2026-04-05T01:00:00Z",
+      "end_bar_end": "2026-04-05T18:00:00Z",
+      "bars": 18,
+      "ok_bars": 18,
+      "total_return": -0.01895856,
+      "max_drawdown": 0.019,
+      "average_turnover": 0.03943145,
+      "total_traded": 141.31425881,
+      "gross_margin_bps": -130.1589,
+      "net_margin_bps": -134.1589
+    },
+    "leg_attribution": {
+      "long": {
+        "price_pnl": 0.74088666,
+        "fee": 0.01145421,
+        "net_pnl": 0.72943244,
+        "average_exposure": 0.0766
+      },
+      "short": {
+        "price_pnl": -2.58021702,
+        "fee": 0.04507149,
+        "net_pnl": -2.62528851,
+        "average_exposure": 0.2432
+      }
+    },
+    "unfilled_bars": 0,
+    "liquidations": 0,
+    "first_bar_end": "2026-04-05T01:00:00Z",
+    "last_bar_end": "2026-04-05T18:00:00Z",
+    "limitations": [
+      "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同",
+      "区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
+      "基础集合取每期有行的标的，与实时事件名单可能不同；数据集的全部标的绑定（含已停用）都参与读取",
+      "手续费只按实际成交额计；不含滑点与盘口冲击",
+      "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高",
+      "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
+      "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率",
+      "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
+      "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
+      "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（加密对 BTC-USDT，不足 30 日或爆仓省略）；低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）",
+      "区间不足一周，不给出年化收益"
+    ]
+  },
+  "bars": [
+    {
+      "bar_end": "2026-04-05T01:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "0.0107"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "0.0107"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "0.0051"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "0.0062"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0072"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0082"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0093"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.0103"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0107"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "0.0107"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "-0.0559"
+        }
+      ],
+      "state_sha256": "bc0d1cda98fc1b9e81a8a972e652eddf4cb067b193d5f32e7e86d4ad5c00dd51",
+      "items_sha256": "a1c6f5ffa33f1fb1a1e1683c7ded53bdc63b965b5a8ec8e3b61d1d4538087d6e",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 5,
+            "weighted": 5,
+            "budget": "0.3333",
+            "allocated": "0.333"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1426"
+          }
+        },
+        "gross": "0.3686",
+        "net": "-0.1904",
+        "cash": "1.1904",
+        "turnover": "0.1843"
+      },
+      "bar_return": -0.00014741826465081154,
+      "cash": 99.98525817353492,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": 0.10698422624568227,
+          "last_price": 10,
+          "value": 1.0698422624568227
+        },
+        {
+          "key": "S02|swap",
+          "quantity": 0.0972583874960748,
+          "last_price": 11,
+          "value": 1.0698422624568227
+        },
+        {
+          "key": "S03|swap",
+          "quantity": 0.04249373472375231,
+          "last_price": 12,
+          "value": 0.5099248166850278
+        },
+        {
+          "key": "S04|swap",
+          "quantity": 0.04768527697507046,
+          "last_price": 13,
+          "value": 0.619908600675916
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05142098991781792,
+          "last_price": 14,
+          "value": 0.7198938588494509
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.05465860780153239,
+          "last_price": 15,
+          "value": 0.8198791170229858
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.05811643131336713,
+          "last_price": 16,
+          "value": 0.929862901013874
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.060579303481612286,
+          "last_price": 17,
+          "value": 1.029848159187409
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.05943568124760126,
+          "last_price": 18,
+          "value": 1.0698422624568227
+        },
+        {
+          "key": "S10|swap",
+          "quantity": 0.05630748749772751,
+          "last_price": 19,
+          "value": 1.0698422624568227
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.27945879659502987,
+          "last_price": 20,
+          "value": -5.589175931900598
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.26615123485240944,
+          "last_price": 21,
+          "value": -5.5891759319005985
+        },
+        {
+          "key": "S13|swap",
+          "quantity": -0.25405345145002717,
+          "last_price": 22,
+          "value": -5.589175931900598
+        },
+        {
+          "key": "S14|swap",
+          "quantity": -0.24300764921306947,
+          "last_price": 23,
+          "value": -5.589175931900598
+        },
+        {
+          "key": "S15|swap",
+          "quantity": -0.23288233049585824,
+          "last_price": 24,
+          "value": -5.589175931900598
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 99.98525817353492,
+        "traded": 36.85456616276495,
+        "fee": 0.01474182646510598,
+        "turnover": 0.18427283081382473,
+        "spot_value": 0,
+        "swap_value": -19.037193156241035,
+        "swap_gross_value": 36.85456616276495,
+        "long_gross_value": 8.908686503261954,
+        "short_gross_value": 27.945879659502992,
+        "long_fee": 0.0035634746013047816,
+        "short_fee": 0.011178351863801197,
+        "traded_by_key": {
+          "S01|swap": 1.0698422624568227,
+          "S02|swap": 1.0698422624568227,
+          "S03|swap": 0.5099248166850278,
+          "S04|swap": 0.619908600675916,
+          "S05|swap": 0.7198938588494509,
+          "S06|swap": 0.8198791170229858,
+          "S07|swap": 0.929862901013874,
+          "S08|swap": 1.029848159187409,
+          "S09|swap": 1.0698422624568227,
+          "S10|swap": 1.0698422624568227,
+          "S11|swap": 5.589175931900598,
+          "S12|swap": 5.589175931900598,
+          "S13|swap": 5.589175931900598,
+          "S14|swap": 5.589175931900598,
+          "S15|swap": 5.589175931900598
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "S01",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.10698423,
+          "price": 10,
+          "value": 1.06984226
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S02",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.09725839,
+          "price": 11,
+          "value": 1.06984226
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S03",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.04249373,
+          "price": 12,
+          "value": 0.50992482
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S04",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.04768528,
+          "price": 13,
+          "value": 0.6199086
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S05",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.05142099,
+          "price": 14,
+          "value": 0.71989386
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S06",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.05465861,
+          "price": 15,
+          "value": 0.81987912
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S07",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.05811643,
+          "price": 16,
+          "value": 0.9298629
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S08",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.0605793,
+          "price": 17,
+          "value": 1.02984816
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S09",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.05943568,
+          "price": 18,
+          "value": 1.06984226
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S10",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.05630749,
+          "price": 19,
+          "value": 1.06984226
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S11",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.2794588,
+          "price": 20,
+          "value": -5.58917593
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S12",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.26615123,
+          "price": 21,
+          "value": -5.58917593
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S13",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.25405345,
+          "price": 22,
+          "value": -5.58917593
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S14",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.24300765,
+          "price": 23,
+          "value": -5.58917593
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S15",
+          "bar_end_time": "2026-04-05T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.23288233,
+          "price": 24,
+          "value": -5.58917593
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-05T02:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "0.0107"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "0.0099"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "0.0053"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "0.0063"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0073"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0084"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.0104"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0107"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0115"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "-0.0337"
+        }
+      ],
+      "state_sha256": "3c249a88da4df2ec4f285e914a09c4ce528b7941273a90ec8c71379075105a96",
+      "items_sha256": "93dc40d1caa085c0037988271fc8233adc6ff77ffd302bb733ec0e7fa2eb84b5",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 5,
+            "weighted": 6,
+            "budget": "0.3333",
+            "allocated": "0.333"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1426"
+          }
+        },
+        "gross": "0.3472",
+        "net": "-0.1904",
+        "cash": "1.1904",
+        "turnover": "0.023"
+      },
+      "bar_return": -0.0006596807880531186,
+      "cash": 99.9192998196293,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": 0.10585509980891424,
+          "last_price": 10.1,
+          "value": 1.0691365080700337
+        },
+        {
+          "key": "S02|swap",
+          "quantity": 0.08911721335264237,
+          "last_price": 11.1,
+          "value": 0.9892010682143303
+        },
+        {
+          "key": "S03|swap",
+          "quantity": 0.043766304879672355,
+          "last_price": 12.1,
+          "value": 0.5295722890440355
+        },
+        {
+          "key": "S04|swap",
+          "quantity": 0.04805279304302784,
+          "last_price": 13.1,
+          "value": 0.6294915888636647
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05173126870094284,
+          "last_price": 14.1,
+          "value": 0.7294108886832941
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.05558424625727724,
+          "last_price": 15.1,
+          "value": 0.8393221184848862
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.05833797629220593,
+          "last_price": 16.1,
+          "value": 0.9392414183045156
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.06076963263883888,
+          "last_price": 17.1,
+          "value": 1.039160718124145
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.05906831536298529,
+          "last_price": 18.1,
+          "value": 1.069136508070034
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.06016083496993387,
+          "last_price": 19.1,
+          "value": -1.149071947925737
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.27788501790633224,
+          "last_price": 20.1,
+          "value": -5.5854888599172785
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.26471511184442076,
+          "last_price": 21.1,
+          "value": -5.5854888599172785
+        },
+        {
+          "key": "S13|swap",
+          "quantity": -0.2527370524849447,
+          "last_price": 22.1,
+          "value": -5.5854888599172785
+        },
+        {
+          "key": "S14|swap",
+          "quantity": -0.2417960545418735,
+          "last_price": 23.1,
+          "value": -5.5854888599172785
+        },
+        {
+          "key": "S15|swap",
+          "quantity": -0.13972117858595468,
+          "last_price": 24.1,
+          "value": -3.367280403921508
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.9211968399443,
+        "equity_after": 99.9192998196293,
+        "traded": 4.742550787468911,
+        "fee": 0.0018970203149875644,
+        "turnover": 0.023731455073869964,
+        "spot_value": 0,
+        "swap_value": -19.02463468565742,
+        "swap_gross_value": 34.691980897375295,
+        "long_gross_value": 7.833673105858939,
+        "short_gross_value": 26.858307791516356,
+        "long_price_pnl": 0.06349401267002402,
+        "short_price_pnl": -0.12755534626064122,
+        "long_fee": 0.0004917118709480657,
+        "short_fee": 0.0014053084440394986,
+        "traded_by_key": {
+          "S01|swap": 0.011404177011357097,
+          "S02|swap": 0.09036703299209992,
+          "S03|swap": 0.01539809888663246,
+          "S04|swap": 0.004814460490241701,
+          "S05|swap": 0.00437493084206142,
+          "S06|swap": 0.013977140681747269,
+          "S07|swap": 0.0035668741593047892,
+          "S08|swap": 0.003254628588574837,
+          "S09|swap": 0.0066493225115491494,
+          "S10|swap": 2.2245449591323325,
+          "S11|swap": 0.03163295164282243,
+          "S12|swap": 0.030302195468561166,
+          "S13|swap": 0.029092417128322445,
+          "S14|swap": 0.027987836904626917,
+          "S15|swap": 2.2451837610286765
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "S10",
+          "bar_end_time": "2026-04-05T02:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.05630749,
+          "quantity": -0.06016083,
+          "price": 19.1,
+          "value": -1.14907195
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-05T03:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "0.0107"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "0.0099"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "0.0053"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "0.0063"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0073"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0084"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.0104"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0107"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0115"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "-0.0337"
+        }
+      ],
+      "state_sha256": "3c249a88da4df2ec4f285e914a09c4ce528b7941273a90ec8c71379075105a96",
+      "items_sha256": "85d50dd62143f3964b0fe3818634bac1f6ff44e645057a23ac8a2f72cf5de99a",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 6,
+            "budget": "0.3333",
+            "allocated": "0.333"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1426"
+          }
+        },
+        "gross": "0.3472",
+        "net": "-0.1904",
+        "cash": "1.1904",
+        "turnover": "0"
+      },
+      "bar_return": -0.0006660860832907733,
+      "cash": 99.8527449645673,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": 0.10474748736479285,
+          "last_price": 10.2,
+          "value": 1.068424371120887
+        },
+        {
+          "key": "S02|swap",
+          "quantity": 0.08826269420975286,
+          "last_price": 11.2,
+          "value": 0.9885421751492319
+        },
+        {
+          "key": "S03|swap",
+          "quantity": 0.04337865150100123,
+          "last_price": 12.2,
+          "value": 0.529219548312215
+        },
+        {
+          "key": "S04|swap",
+          "quantity": 0.047656991914907874,
+          "last_price": 13.2,
+          "value": 0.6290722932767839
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.051332749171926255,
+          "last_price": 14.2,
+          "value": 0.7289250382413528
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.055181780111998584,
+          "last_price": 15.2,
+          "value": 0.8387630577023785
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.057939247078206635,
+          "last_price": 16.2,
+          "value": 0.9386158026669474
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.06037607835066956,
+          "last_price": 17.2,
+          "value": 1.0384685476315165
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.058704635775872906,
+          "last_price": 18.2,
+          "value": 1.068424371120887
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.05980763370273657,
+          "last_price": 19.2,
+          "value": -1.148306567092542
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.27632517047125743,
+          "last_price": 20.2,
+          "value": -5.5817684435194
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.2632909643169528,
+          "last_price": 21.2,
+          "value": -5.581768443519399
+        },
+        {
+          "key": "S13|swap",
+          "quantity": -0.25143101096934234,
+          "last_price": 22.2,
+          "value": -5.5817684435194
+        },
+        {
+          "key": "S14|swap",
+          "quantity": -0.24059346739307758,
+          "last_price": 23.2,
+          "value": -5.581768443519399
+        },
+        {
+          "key": "S15|swap",
+          "quantity": -0.13905113658289137,
+          "last_price": 24.2,
+          "value": -3.365037505305971
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.85282657962959,
+        "equity_after": 99.8527449645673,
+        "traded": 0.20403765574398058,
+        "fee": 0.00008161506229759224,
+        "turnover": 0.0010216919376902505,
+        "spot_value": 0,
+        "swap_value": -19.011962641253913,
+        "swap_gross_value": 34.66887305169831,
+        "long_gross_value": 7.8284552052222,
+        "short_gross_value": 26.840417846476115,
+        "long_price_pnl": 0.057228285033650184,
+        "short_price_pnl": -0.12370152503334335,
+        "long_fee": 0.000024978474268155764,
+        "short_fee": 0.00005663658802943648,
+        "traded_by_key": {
+          "S01|swap": 0.011297646930038097,
+          "S02|swap": 0.009570614400362554,
+          "S03|swap": 0.00472937121978767,
+          "S04|swap": 0.005224574891183553,
+          "S05|swap": 0.0056589773120355735,
+          "S06|swap": 0.0061174854082355345,
+          "S07|swap": 0.006459413266788672,
+          "S08|swap": 0.0067691337565123355,
+          "S09|swap": 0.006618968485445409,
+          "S10|swap": 0.006781464330188225,
+          "S11|swap": 0.03150891818851154,
+          "S12|swap": 0.030191927582320588,
+          "S13|swap": 0.02899412164637294,
+          "S14|swap": 0.02790002185206575,
+          "S15|swap": 0.01621501647413215
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T04:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "0.01"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "0.0057"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "0.0068"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0078"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0087"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "-0.0117"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "-0.0115"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "-0.0123"
+        }
+      ],
+      "state_sha256": "77dbcee8852279abe3d8e0fa5de0ebc7ebe48bb6a6d6d926ba0045e94c339fb5",
+      "items_sha256": "4d4d23befca3158b56d2c75fd0a244732cc29f8ac6d4e716d5e0f0c6d3be47cc",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 5,
+            "weighted": 8,
+            "budget": "0.3333",
+            "allocated": "0.333"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1425"
+          }
+        },
+        "gross": "0.3064",
+        "net": "-0.1904",
+        "cash": "1.1904",
+        "turnover": "0.0677"
+      },
+      "bar_return": -0.0007185575408016343,
+      "cash": 99.78099502170326,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": 0.09687475244825561,
+          "last_price": 10.3,
+          "value": 0.9978099502170328
+        },
+        {
+          "key": "S02|swap",
+          "quantity": 0.08300365957557619,
+          "last_price": 11.3,
+          "value": 0.9379413532040111
+        },
+        {
+          "key": "S03|swap",
+          "quantity": 0.046239973302740545,
+          "last_price": 12.3,
+          "value": 0.5687516716237088
+        },
+        {
+          "key": "S04|swap",
+          "quantity": 0.05101584707876559,
+          "last_price": 13.3,
+          "value": 0.6785107661475823
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.054425997284565424,
+          "last_price": 14.3,
+          "value": 0.7782917611692856
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.05673821285547834,
+          "last_price": 15.3,
+          "value": 0.8680946566888186
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.058766720994377394,
+          "last_price": 16.3,
+          "value": 0.9578975522083516
+        },
+        {
+          "key": "S08|swap",
+          "quantity": -0.06748194461005368,
+          "last_price": 17.3,
+          "value": -1.1674376417539287
+        },
+        {
+          "key": "S09|swap",
+          "quantity": -0.0627039039753873,
+          "last_price": 18.3,
+          "value": -1.1474814427495876
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.17422899130732647,
+          "last_price": 19.3,
+          "value": -3.362619532231401
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.2747663853060696,
+          "last_price": 20.3,
+          "value": -5.577757621713213
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.26186655501001,
+          "last_price": 21.3,
+          "value": -5.577757621713213
+        },
+        {
+          "key": "S13|swap",
+          "quantity": -0.1507901135529776,
+          "last_price": 22.3,
+          "value": -3.3626195322314008
+        },
+        {
+          "key": "S14|swap",
+          "quantity": -0.14431843485971674,
+          "last_price": 23.3,
+          "value": -3.3626195322314003
+        },
+        {
+          "key": "S15|swap",
+          "quantity": -0.05050642957888685,
+          "last_price": 24.3,
+          "value": -1.2273062387669504
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.78645305777161,
+        "equity_after": 99.78099502170326,
+        "traded": 13.645090170804698,
+        "fee": 0.00545803606832188,
+        "turnover": 0.06837145600768493,
+        "spot_value": 0,
+        "swap_value": -18.998301452132303,
+        "swap_gross_value": 30.572896874649885,
+        "long_gross_value": 5.787297711258791,
+        "short_gross_value": 24.785599163391097,
+        "long_price_pnl": 0.05675803154791368,
+        "short_price_pnl": -0.12304993834362755,
+        "long_fee": 0.0009682875907327411,
+        "short_fee": 0.004489748477589138,
+        "traded_by_key": {
+          "S01|swap": 0.08108916964033364,
+          "S02|swap": 0.059427091366196394,
+          "S03|swap": 0.03519425816139354,
+          "S04|swap": 0.044672773679307554,
+          "S05|swap": 0.04423344801074014,
+          "S06|swap": 0.023813420975240196,
+          "S07|swap": 0.01348782483358335,
+          "S08|swap": 2.211943797220512,
+          "S09|swap": 2.221776277448062,
+          "S10|swap": 2.208332201768585,
+          "S11|swap": 0.031643338853312386,
+          "S12|swap": 0.030339918237881847,
+          "S13|swap": 2.2442920123849337,
+          "S14|swap": 2.243208258027307,
+          "S15|swap": 2.15163638019731
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "S08",
+          "bar_end_time": "2026-04-05T04:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.06037608,
+          "quantity": -0.06748194,
+          "price": 17.3,
+          "value": -1.16743764
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S09",
+          "bar_end_time": "2026-04-05T04:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.05870464,
+          "quantity": -0.0627039,
+          "price": 18.3,
+          "value": -1.14748144
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-05T05:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "0.01"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "0.0057"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "0.0068"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0078"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0087"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "-0.0117"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "-0.0115"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "-0.0123"
+        }
+      ],
+      "state_sha256": "77dbcee8852279abe3d8e0fa5de0ebc7ebe48bb6a6d6d926ba0045e94c339fb5",
+      "items_sha256": "f0d9c931b543560d2571fbe81eed7eaa673af02c4dc9dab3ddaed0151d91f037",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 8,
+            "budget": "0.3333",
+            "allocated": "0.333"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1425"
+          }
+        },
+        "gross": "0.3064",
+        "net": "-0.1904",
+        "cash": "1.1904",
+        "turnover": "0"
+      },
+      "bar_return": -0.000741966766278801,
+      "cash": 99.70696083949093,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": 0.09587207773028082,
+          "last_price": 10.4,
+          "value": 0.9970696083949205
+        },
+        {
+          "key": "S02|swap",
+          "quantity": 0.08221451156940572,
+          "last_price": 11.4,
+          "value": 0.9372454318912252
+        },
+        {
+          "key": "S03|swap",
+          "quantity": 0.04583303845041167,
+          "last_price": 12.4,
+          "value": 0.5683296767851047
+        },
+        {
+          "key": "S04|swap",
+          "quantity": 0.050597562217055664,
+          "last_price": 13.4,
+          "value": 0.6780073337085459
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05400793712139153,
+          "last_price": 14.4,
+          "value": 0.777714294548038
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.05632795839633642,
+          "last_price": 15.4,
+          "value": 0.8674505593035808
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.05836505024750755,
+          "last_price": 16.4,
+          "value": 0.9571868240591237
+        },
+        {
+          "key": "S08|swap",
+          "quantity": -0.06704433573689984,
+          "last_price": 17.4,
+          "value": -1.1665714418220572
+        },
+        {
+          "key": "S09|swap",
+          "quantity": -0.062316850524682534,
+          "last_price": 18.4,
+          "value": -1.1466300496541586
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.1732022979531383,
+          "last_price": 19.4,
+          "value": -3.360124580290883
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.2732166230846866,
+          "last_price": 20.4,
+          "value": -5.573619110927606
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.2604494911648414,
+          "last_price": 21.4,
+          "value": -5.573619110927606
+        },
+        {
+          "key": "S13|swap",
+          "quantity": -0.15000556162012868,
+          "last_price": 22.4,
+          "value": -3.3601245802908823
+        },
+        {
+          "key": "S14|swap",
+          "quantity": -0.14359506753379842,
+          "last_price": 23.4,
+          "value": -3.360124580290883
+        },
+        {
+          "key": "S15|swap",
+          "quantity": -0.05026211550515379,
+          "last_price": 24.4,
+          "value": -1.2263956183257525
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.70703526223718,
+        "equity_after": 99.70696083949093,
+        "traded": 0.18605686560353585,
+        "fee": 0.00007442274624141435,
+        "turnover": 0.0009330177409958684,
+        "spot_value": 0,
+        "swap_value": -18.98420534383929,
+        "swap_gross_value": 30.55021280122037,
+        "long_gross_value": 5.78300372869054,
+        "short_gross_value": 24.76720907252983,
+        "long_price_pnl": 0.04470651635397564,
+        "short_price_pnl": -0.1186662758200403,
+        "long_fee": 0.00001960019956889085,
+        "short_fee": 0.00005482254667252348,
+        "traded_by_key": {
+          "S01|swap": 0.010427817066937739,
+          "S02|swap": 0.008996287270343295,
+          "S03|swap": 0.005045992168878022,
+          "S04|swap": 0.005605017146912972,
+          "S05|swap": 0.00602006634970409,
+          "S06|swap": 0.006317918670785572,
+          "S07|swap": 0.006587400248665443,
+          "S08|swap": 0.007614394392876589,
+          "S09|swap": 0.00712178349296777,
+          "S10|swap": 0.01991785107125077,
+          "S11|swap": 0.03161514931621401,
+          "S12|swap": 0.030325166286607974,
+          "S13|swap": 0.017573963295816064,
+          "S14|swap": 0.016926795426488894,
+          "S15|swap": 0.005961263399086647
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T06:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "0.0065"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "0.0074"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0083"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "-0.013"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "-0.0123"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "-0.0339"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "-0.0123"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "-0.0121"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0094"
+        }
+      ],
+      "state_sha256": "64ba419f220eab264fc0129de592036293ad58b26b932ba92ced151e8b66bbc6",
+      "items_sha256": "3adcdbe5e3b62ab186138b8f75c75705696c3d7f3563d0e757dc904447656ce3",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 5,
+            "weighted": 9,
+            "budget": "0.3333",
+            "allocated": "0.333"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1426"
+          }
+        },
+        "gross": "0.2911",
+        "net": "-0.1901",
+        "cash": "1.1901",
+        "turnover": "0.1109"
+      },
+      "bar_return": -0.0008279845652930939,
+      "cash": 99.62440501486356,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": 0.09203397415658827,
+          "last_price": 10.5,
+          "value": 0.9663567286441769
+        },
+        {
+          "key": "S02|swap",
+          "quantity": 0.07969952401189087,
+          "last_price": 11.5,
+          "value": 0.916544526136745
+        },
+        {
+          "key": "S03|swap",
+          "quantity": 0.05180469060772907,
+          "last_price": 12.5,
+          "value": 0.6475586325966134
+        },
+        {
+          "key": "S04|swap",
+          "quantity": 0.05460893311925857,
+          "last_price": 13.5,
+          "value": 0.7372205971099907
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05702638356023226,
+          "last_price": 14.5,
+          "value": 0.8268825616233678
+        },
+        {
+          "key": "S06|swap",
+          "quantity": -0.08355595259311141,
+          "last_price": 15.5,
+          "value": -1.2951172651932268
+        },
+        {
+          "key": "S07|swap",
+          "quantity": -0.07426546555653468,
+          "last_price": 16.5,
+          "value": -1.2253801816828223
+        },
+        {
+          "key": "S08|swap",
+          "quantity": -0.19298670457165007,
+          "last_price": 17.5,
+          "value": -3.377267330003876
+        },
+        {
+          "key": "S09|swap",
+          "quantity": -0.18147797021626505,
+          "last_price": 18.5,
+          "value": -3.3573424490009036
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.285589961042609,
+          "last_price": 19.5,
+          "value": -5.569004240330875
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.16377280239028796,
+          "last_price": 20.5,
+          "value": -3.357342449000903
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.15615546274422804,
+          "last_price": 21.5,
+          "value": -3.3573424490009027
+        },
+        {
+          "key": "S13|swap",
+          "quantity": -0.05446134140812545,
+          "last_price": 22.5,
+          "value": -1.2253801816828225
+        },
+        {
+          "key": "S14|swap",
+          "quantity": -0.051295970241695715,
+          "last_price": 23.5,
+          "value": -1.2054553006798494
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03822324110774358,
+          "last_price": 24.5,
+          "value": 0.9364694071397178
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.63327341875184,
+        "equity_after": 99.62440501486356,
+        "traded": 22.171009720623644,
+        "fee": 0.008868403888249457,
+        "turnover": 0.11126307989219829,
+        "spot_value": 0,
+        "swap_value": -18.938599393325568,
+        "swap_gross_value": 29.00066429982679,
+        "long_gross_value": 5.031032453250612,
+        "short_gross_value": 23.96963184657618,
+        "long_price_pnl": 0.04432181357323889,
+        "short_price_pnl": -0.11800923431233463,
+        "long_fee": 0.0012057460673245584,
+        "short_fee": 0.007662657820924897,
+        "traded_by_key": {
+          "S01|swap": 0.04030008752377168,
+          "S02|swap": 0.028922356911420755,
+          "S03|swap": 0.07464565196646744,
+          "S04|swap": 0.05415350717973921,
+          "S05|swap": 0.043767473363190645,
+          "S06|swap": 2.1682006203364415,
+          "S07|swap": 2.1884035107666966,
+          "S08|swap": 2.2039914546081287,
+          "S09|swap": 2.2044807142942764,
+          "S10|swap": 2.191559430244678,
+          "S11|swap": 2.2435983242351716,
+          "S12|swap": 2.242321611043187,
+          "S13|swap": 2.149744954770073,
+          "S14|swap": 2.1690287863644135,
+          "S15|swap": 2.1678912370159855
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "S06",
+          "bar_end_time": "2026-04-05T06:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.05632796,
+          "quantity": -0.08355595,
+          "price": 15.5,
+          "value": -1.29511727
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S07",
+          "bar_end_time": "2026-04-05T06:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.05836505,
+          "quantity": -0.07426547,
+          "price": 16.5,
+          "value": -1.22538018
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S15",
+          "bar_end_time": "2026-04-05T06:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.05026212,
+          "quantity": 0.03822324,
+          "price": 24.5,
+          "value": 0.93646941
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-05T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "0.0065"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "0.0074"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0083"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "-0.013"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "-0.0123"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "-0.0339"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0559"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "-0.0123"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "-0.0121"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0094"
+        }
+      ],
+      "state_sha256": "64ba419f220eab264fc0129de592036293ad58b26b932ba92ced151e8b66bbc6",
+      "items_sha256": "cd57f49bcd6d84dc734660049c1765c8c591ff242b49fe126046f576766630fe",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 0,
+            "weighted": 9,
+            "budget": "0.3333",
+            "allocated": "0.333"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1426"
+          }
+        },
+        "gross": "0.2911",
+        "net": "-0.1901",
+        "cash": "1.1901",
+        "turnover": "0"
+      },
+      "bar_return": -0.000874196514940917,
+      "cash": 99.5373137071965,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": 0.09108603235469961,
+          "last_price": 10.6,
+          "value": 0.9655119429598159
+        },
+        {
+          "key": "S02|swap",
+          "quantity": 0.07894338673329458,
+          "last_price": 11.6,
+          "value": 0.9157432861062171
+        },
+        {
+          "key": "S03|swap",
+          "quantity": 0.05134861421403046,
+          "last_price": 12.6,
+          "value": 0.6469925390967838
+        },
+        {
+          "key": "S04|swap",
+          "quantity": 0.05416000892891631,
+          "last_price": 13.6,
+          "value": 0.7365761214332618
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05658628108011913,
+          "last_price": 14.6,
+          "value": 0.8261597037697392
+        },
+        {
+          "key": "S06|swap",
+          "quantity": -0.08294776142266458,
+          "last_price": 15.6,
+          "value": -1.2939850781935673
+        },
+        {
+          "key": "S07|swap",
+          "quantity": -0.07375355172280297,
+          "last_price": 16.6,
+          "value": -1.2243089585985294
+        },
+        {
+          "key": "S08|swap",
+          "quantity": -0.1917224394701134,
+          "last_price": 17.6,
+          "value": -3.374314934673996
+        },
+        {
+          "key": "S09|swap",
+          "quantity": -0.18034448773830947,
+          "last_price": 18.6,
+          "value": -3.3544074719325563
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.2838844814404255,
+          "last_price": 19.6,
+          "value": -5.5641358362323405
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.1628353141714833,
+          "last_price": 20.6,
+          "value": -3.3544074719325563
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.15529664221909983,
+          "last_price": 21.6,
+          "value": -3.3544074719325567
+        },
+        {
+          "key": "S13|swap",
+          "quantity": -0.05417296276984643,
+          "last_price": 22.6,
+          "value": -1.2243089585985294
+        },
+        {
+          "key": "S14|swap",
+          "quantity": -0.051033961688859736,
+          "last_price": 23.6,
+          "value": -1.2044014958570899
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.038034583286490106,
+          "last_price": 24.6,
+          "value": 0.9356507488476566
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.53738852644345,
+        "equity_after": 99.5373137071965,
+        "traded": 0.18704811739439398,
+        "fee": 0.00007481924695775759,
+        "turnover": 0.0009395872252801876,
+        "spot_value": 0,
+        "swap_value": -18.922043335738252,
+        "swap_gross_value": 28.9753120201652,
+        "long_gross_value": 5.026634342213474,
+        "short_gross_value": 23.948677677951725,
+        "long_price_pnl": 0.03733967465634419,
+        "short_price_pnl": -0.12435616307645234,
+        "long_fee": 0.000016695114277392476,
+        "short_fee": 0.000058124132680365116,
+        "traded_by_key": {
+          "S01|swap": 0.010048183100019759,
+          "S02|swap": 0.008771192431716979,
+          "S03|swap": 0.005746562560602464,
+          "S04|swap": 0.006105368988654769,
+          "S05|swap": 0.006425496209651715,
+          "S06|swap": 0.009487782258970512,
+          "S07|swap": 0.008497769639946418,
+          "S08|swap": 0.02225106578704583,
+          "S09|swap": 0.02108277408997372,
+          "S10|swap": 0.03342740020279589,
+          "S11|swap": 0.01931225730737607,
+          "S12|swap": 0.01855052334276941,
+          "S13|swap": 0.006517357225105824,
+          "S14|swap": 0.006183401846929115,
+          "S15|swap": 0.004640982402835503
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T08:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0141"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0145"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0165"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0157"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0088"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "-0.0127"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "-0.0121"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "-0.0338"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0123"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0121"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "ebb4d98aba7e917552cc2f22959fc199af4dcb98275bb850d89212046ef30299",
+      "items_sha256": "a3115852fdd9cc096728e97eeb12ba51bf675ddbd8d73aadaa06f29e71658e10",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 4,
+            "weighted": 11,
+            "budget": "0.3333",
+            "allocated": "0.3172"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.2483",
+        "net": "-0.1741",
+        "cash": "1.1741",
+        "turnover": "0.1018"
+      },
+      "bar_return": -0.0009519243707554192,
+      "cash": 99.44256171247909,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.1310411327239211,
+          "last_price": 10.7,
+          "value": -1.4021401201459556
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.1232407816094827,
+          "last_price": 11.7,
+          "value": -1.4419171448309474
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.12919702899652796,
+          "last_price": 12.7,
+          "value": -1.6408022682559051
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.11395972400627166,
+          "last_price": 13.7,
+          "value": -1.5612482188859216
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05953024102515757,
+          "last_price": 14.7,
+          "value": 0.8750945430698162
+        },
+        {
+          "key": "S06|swap",
+          "quantity": -0.08044079832792896,
+          "last_price": 15.7,
+          "value": -1.2629205337484846
+        },
+        {
+          "key": "S07|swap",
+          "quantity": -0.07205119740844294,
+          "last_price": 16.7,
+          "value": -1.2032549967209971
+        },
+        {
+          "key": "S08|swap",
+          "quantity": -0.18989596530405614,
+          "last_price": 17.7,
+          "value": -3.3611585858817934
+        },
+        {
+          "key": "S09|swap",
+          "quantity": -0.17920932244441423,
+          "last_price": 18.7,
+          "value": -3.351214329710546
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.17011240252337798,
+          "last_price": 19.7,
+          "value": -3.351214329710546
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.0590890584088644,
+          "last_price": 20.7,
+          "value": -1.223143509063493
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.05544953901940079,
+          "last_price": 21.7,
+          "value": -1.2032549967209971
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.041178858154066245,
+          "last_price": 22.7,
+          "value": 0.9347600800973037
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.04070012019455896,
+          "last_price": 23.7,
+          "value": 0.9645928486110473
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03703933472691529,
+          "last_price": 24.7,
+          "value": 0.9148715677548077
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.45073043759187,
+        "equity_after": 99.44256171247909,
+        "traded": 20.42181278191904,
+        "fee": 0.008168725112767615,
+        "turnover": 0.10267301553272302,
+        "spot_value": 0,
+        "swap_value": -17.312949994142613,
+        "swap_gross_value": 24.691588073208564,
+        "long_gross_value": 3.689319039532975,
+        "short_gross_value": 21.00226903367559,
+        "long_price_pnl": 0.03701589065975482,
+        "short_price_pnl": -0.12359916026435802,
+        "long_fee": 0.002103835789256435,
+        "short_fee": 0.006064889323511181,
+        "traded_by_key": {
+          "S01|swap": 2.3767606663412413,
+          "S02|swap": 2.365554769610494,
+          "S03|swap": 2.292929668774092,
+          "S04|swap": 2.303240341212075,
+          "S05|swap": 0.04327621119206504,
+          "S06|swap": 0.039359320587349256,
+          "S07|swap": 0.02842931704981244,
+          "S08|swap": 0.0323285927392134,
+          "S09|swap": 0.021227590995840817,
+          "S10|swap": 2.241309954665836,
+          "S11|swap": 2.1475474942862114,
+          "S12|swap": 2.166682139433469,
+          "S13|swap": 2.1644863349728176,
+          "S14|swap": 2.174097740637023,
+          "S15|swap": 0.024582639421497854
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "S01",
+          "bar_end_time": "2026-04-05T08:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.09108603,
+          "quantity": -0.13104113,
+          "price": 10.7,
+          "value": -1.40214012
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S02",
+          "bar_end_time": "2026-04-05T08:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.07894339,
+          "quantity": -0.12324078,
+          "price": 11.7,
+          "value": -1.44191714
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S03",
+          "bar_end_time": "2026-04-05T08:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.05134861,
+          "quantity": -0.12919703,
+          "price": 12.7,
+          "value": -1.64080227
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S04",
+          "bar_end_time": "2026-04-05T08:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 0.05416001,
+          "quantity": -0.11395972,
+          "price": 13.7,
+          "value": -1.56124822
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S13",
+          "bar_end_time": "2026-04-05T08:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.05417296,
+          "quantity": 0.04117886,
+          "price": 22.7,
+          "value": 0.93476008
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S14",
+          "bar_end_time": "2026-04-05T08:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.05103396,
+          "quantity": 0.04070012,
+          "price": 23.7,
+          "value": 0.96459285
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-05T09:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0141"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0145"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0165"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0157"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0088"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "-0.0127"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "-0.0121"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "-0.0338"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0337"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "-0.0123"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "-0.0121"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "ebb4d98aba7e917552cc2f22959fc199af4dcb98275bb850d89212046ef30299",
+      "items_sha256": "c737505082af4c321f9e396c8654241bb1742aafe4dac3e271bbbbc825ab203c",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 0,
+            "weighted": 11,
+            "budget": "0.3333",
+            "allocated": "0.3172"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.2483",
+        "net": "-0.1741",
+        "cash": "1.1741",
+        "turnover": "0"
+      },
+      "bar_return": -0.0011322547007552863,
+      "cash": 99.329967404525,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.1296807907781308,
+          "last_price": 10.8,
+          "value": -1.4005525404038128
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.12205801079369685,
+          "last_price": 11.8,
+          "value": -1.4402845273656228
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.12804253610739644,
+          "last_price": 12.8,
+          "value": -1.6389444621746745
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.1130058324819604,
+          "last_price": 13.8,
+          "value": -1.5594804882510536
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05906106169998827,
+          "last_price": 14.8,
+          "value": 0.8741037131598264
+        },
+        {
+          "key": "S06|swap",
+          "quantity": -0.07984117633148585,
+          "last_price": 15.8,
+          "value": -1.2614905860374765
+        },
+        {
+          "key": "S07|swap",
+          "quantity": -0.07154122652349768,
+          "last_price": 16.8,
+          "value": -1.201892605594761
+        },
+        {
+          "key": "S08|swap",
+          "quantity": -0.18861533136364994,
+          "last_price": 17.8,
+          "value": -3.357352898272969
+        },
+        {
+          "key": "S09|swap",
+          "quantity": -0.17805425008151685,
+          "last_price": 18.8,
+          "value": -3.347419901532517
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.16906161118851093,
+          "last_price": 19.8,
+          "value": -3.3474199015325166
+        },
+        {
+          "key": "S11|swap",
+          "quantity": -0.05873839418633011,
+          "last_price": 20.8,
+          "value": -1.2217585990756663
+        },
+        {
+          "key": "S12|swap",
+          "quantity": -0.05513268833003492,
+          "last_price": 21.8,
+          "value": -1.2018926055947614
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.04095182866677814,
+          "last_price": 22.8,
+          "value": 0.9337016936025416
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.04048322200940754,
+          "last_price": 23.8,
+          "value": 0.9635006838238995
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03684821371458212,
+          "last_price": 24.8,
+          "value": 0.9138357001216366
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.33003787281189,
+        "equity_after": 99.329967404525,
+        "traded": 0.17617071715216737,
+        "fee": 0.00007046828686086693,
+        "turnover": 0.0008867947748985402,
+        "spot_value": 0,
+        "swap_value": -17.29334732512793,
+        "swap_gross_value": 24.663630906543737,
+        "long_gross_value": 3.6851417907079043,
+        "short_gross_value": 20.978489115835835,
+        "long_price_pnl": 0.01784485541007006,
+        "short_price_pnl": -0.13036869507727072,
+        "long_fee": 0.000008808841694056291,
+        "short_fee": 0.00006165944516681065,
+        "traded_by_key": {
+          "S01|swap": 0.014691693014535323,
+          "S02|swap": 0.013956695626272886,
+          "S03|swap": 0.01477750898088348,
+          "S04|swap": 0.013163703035495411,
+          "S05|swap": 0.006943854012505635,
+          "S06|swap": 0.009474027543801,
+          "S07|swap": 0.008567510867080408,
+          "S08|swap": 0.022795284139230265,
+          "S09|swap": 0.02171536042247091,
+          "S10|swap": 0.020805668430367685,
+          "S11|swap": 0.007293815828713246,
+          "S12|swap": 0.006907345028176026,
+          "S13|swap": 0.005176272310168706,
+          "S14|swap": 0.005162176806603691,
+          "S15|swap": 0.004739801105862695
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T10:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0379"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0383"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0395"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0388"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0093"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "-0.0124"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "-0.0119"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "-0.0116"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "-0.0123"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0121"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "7cf6a494ae2d19133e1c22e3f0f5215c9e94d5bffb1a5c112bedb6477f9ba300",
+      "items_sha256": "b2822c9a8061de537581bbe08c29ad6c5420c6fe44e912f211d0481135b01be7",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 4,
+            "weighted": 9,
+            "budget": "0.3333",
+            "allocated": "0.3014"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1424"
+          }
+        },
+        "gross": "0.2712",
+        "net": "-0.1584",
+        "cash": "1.1584",
+        "turnover": "0.1019"
+      },
+      "bar_return": -0.0012055407513776872,
+      "cash": 99.21022108098582,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.34496030999718924,
+          "last_price": 10.9,
+          "value": -3.760067378969363
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.31930684600014764,
+          "last_price": 11.9,
+          "value": -3.799751467401757
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.30378323509294103,
+          "last_price": 12.9,
+          "value": -3.9188037326989393
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.2769321279095144,
+          "last_price": 13.9,
+          "value": -3.84935657794225
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.061923158124373684,
+          "last_price": 14.9,
+          "value": 0.9226550560531679
+        },
+        {
+          "key": "S06|swap",
+          "quantity": -0.077371493170077,
+          "last_price": 15.9,
+          "value": -1.2302067414042241
+        },
+        {
+          "key": "S07|swap",
+          "quantity": -0.06985808466649297,
+          "last_price": 16.9,
+          "value": -1.180601630863731
+        },
+        {
+          "key": "S08|swap",
+          "quantity": -0.06429265723683998,
+          "last_price": 17.9,
+          "value": -1.1508385645394357
+        },
+        {
+          "key": "S09|swap",
+          "quantity": -0.06456538197333998,
+          "last_price": 18.9,
+          "value": -1.2202857192961256
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.060323802767835596,
+          "last_price": 19.9,
+          "value": -1.2004436750799283
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.04462086498379266,
+          "last_price": 20.9,
+          "value": 0.9325760781612665
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.04394242668883847,
+          "last_price": 21.9,
+          "value": 0.9623391444855625
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.039857381394981205,
+          "last_price": 22.9,
+          "value": 0.9127340339450696
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.039850130643408525,
+          "last_price": 23.9,
+          "value": 0.9524181223774637
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03665598529899878,
+          "last_price": 24.9,
+          "value": 0.9127340339450696
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.21832465231748,
+        "equity_after": 99.21022108098582,
+        "traded": 20.25892832914848,
+        "fee": 0.008103571331659388,
+        "turnover": 0.10209267491736106,
+        "spot_value": 0,
+        "swap_value": -15.714899019228154,
+        "swap_gross_value": 26.905811957163348,
+        "long_gross_value": 5.595456468967599,
+        "short_gross_value": 21.31035548819575,
+        "long_price_pnl": 0.017734432609075333,
+        "short_price_pnl": -0.12937718481661933,
+        "long_fee": 0.0007930162692358896,
+        "short_fee": 0.007310555062423501,
+        "traded_by_key": {
+          "S01|swap": 2.346546759487737,
+          "S02|swap": 2.3472611389567644,
+          "S03|swap": 2.2670550169135257,
+          "S04|swap": 2.2785755064430004,
+          "S05|swap": 0.04264523672334275,
+          "S06|swap": 0.039267962266400946,
+          "S07|swap": 0.028445097383379414,
+          "S08|swap": 2.225375866869898,
+          "S09|swap": 2.1449396072445426,
+          "S10|swap": 2.163882387571439,
+          "S11|swap": 2.160208516655566,
+          "S12|swap": 2.169745018913327,
+          "S13|swap": 0.02506284252414992,
+          "S14|swap": 0.01513088364737647,
+          "S15|swap": 0.004786487548025242
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "S11",
+          "bar_end_time": "2026-04-05T10:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.05873839,
+          "quantity": 0.04462086,
+          "price": 20.9,
+          "value": 0.93257608
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S12",
+          "bar_end_time": "2026-04-05T10:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.05513269,
+          "quantity": 0.04394243,
+          "price": 21.9,
+          "value": 0.96233914
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-05T11:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0379"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0383"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0395"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0388"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0093"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "-0.0124"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "-0.0119"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "-0.0116"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "-0.0123"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "-0.0121"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "7cf6a494ae2d19133e1c22e3f0f5215c9e94d5bffb1a5c112bedb6477f9ba300",
+      "items_sha256": "18fed177d75f2d100e3513b0265f55381192248b85bbce2a802aff5f7c3ba1c5",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 0,
+            "weighted": 9,
+            "budget": "0.3333",
+            "allocated": "0.3014"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1424"
+          }
+        },
+        "gross": "0.2712",
+        "net": "-0.1584",
+        "cash": "1.1584",
+        "turnover": "0"
+      },
+      "bar_return": -0.001325897646746954,
+      "cash": 99.0786784823213,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.34137108313454695,
+          "last_price": 11,
+          "value": -3.7550819144800163
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.31622611548941204,
+          "last_price": 12,
+          "value": -3.7947133858729445
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.3010467538501332,
+          "last_price": 13,
+          "value": -3.9136078000517314
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.2745894803652933,
+          "last_price": 14,
+          "value": -3.844252725114106
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.06142878065903983,
+          "last_price": 15,
+          "value": 0.9214317098855975
+        },
+        {
+          "key": "S06|swap",
+          "quantity": -0.0767859758237998,
+          "last_price": 16,
+          "value": -1.2285756131807968
+        },
+        {
+          "key": "S07|swap",
+          "quantity": -0.06935507493762563,
+          "last_price": 17,
+          "value": -1.1790362739396358
+        },
+        {
+          "key": "S08|swap",
+          "quantity": -0.06385070391082993,
+          "last_price": 18,
+          "value": -1.1493126703949388
+        },
+        {
+          "key": "S09|swap",
+          "quantity": -0.06414040764908234,
+          "last_price": 19,
+          "value": -1.2186677453325645
+        },
+        {
+          "key": "S10|swap",
+          "quantity": -0.059942600481805,
+          "last_price": 20,
+          "value": -1.1988520096361
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.04434950370161095,
+          "last_price": 21,
+          "value": 0.9313395777338299
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.043684690058114845,
+          "last_price": 22,
+          "value": 0.9610631812785266
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.03963147139292893,
+          "last_price": 23,
+          "value": 0.9115238420373654
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.03963147139292893,
+          "last_price": 24,
+          "value": 0.9511553134302942
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03646095368149461,
+          "last_price": 25,
+          "value": 0.9115238420373653
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.07876668181783,
+        "equity_after": 99.0786784823213,
+        "traded": 0.22049874135241765,
+        "fee": 0.00008819949654096708,
+        "turnover": 0.0011127446815145,
+        "spot_value": 0,
+        "swap_value": -15.694062671599852,
+        "swap_gross_value": 26.870137604405812,
+        "long_gross_value": 5.588037466402979,
+        "short_gross_value": 21.282100138002832,
+        "long_price_pnl": 0.0266849947134396,
+        "short_price_pnl": -0.1581393938814377,
+        "long_fee": 0.000013641598911224275,
+        "short_fee": 0.0000745578976297428,
+        "traded_by_key": {
+          "S01|swap": 0.03948149548906521,
+          "S02|swap": 0.036968766128826935,
+          "S03|swap": 0.03557425615650178,
+          "S04|swap": 0.03279706561909501,
+          "S05|swap": 0.0074156619800077594,
+          "S06|swap": 0.009368277540435122,
+          "S07|swap": 0.008551165390744853,
+          "S08|swap": 0.00795515986818085,
+          "S09|swap": 0.008074512160895164,
+          "S10|swap": 0.007624045720612038,
+          "S11|swap": 0.00569858692581604,
+          "S12|swap": 0.00567020587591982,
+          "S13|swap": 0.005195930047202424,
+          "S14|swap": 0.005247822011510417,
+          "S15|swap": 0.004875790437604222
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T12:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0617"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0621"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0625"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.062"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0098"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0101"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.01"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "ef6a9329934c85a998566087d413dcce4776aa87e1baf5d93cb635bbdb734de3",
+      "items_sha256": "aad71e7412a7960d1b27c4e975b067b0c6e23bb88158f7a9d21c5fd6bffaa39a",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 4,
+            "weighted": 4,
+            "budget": "0.3333",
+            "allocated": "0.2856"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.3537",
+        "net": "-0.1429",
+        "cash": "1.1429",
+        "turnover": "0.1019"
+      },
+      "bar_return": -0.0013952588953501932,
+      "cash": 98.94043807482929,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.5499662188483755,
+          "last_price": 11.1,
+          "value": -6.104625029216968
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.5077852235080083,
+          "last_price": 12.1,
+          "value": -6.1442012044469
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.47204407478449095,
+          "last_price": 13.1,
+          "value": -6.183777379676831
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.4350572454354197,
+          "last_price": 14.1,
+          "value": -6.134307160639417
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.06421299954525345,
+          "last_price": 15.1,
+          "value": 0.969616293133327
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.062068225127687934,
+          "last_price": 16.1,
+          "value": 0.9992984245557758
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.055545509094640996,
+          "last_price": 17.1,
+          "value": 0.9498282055183611
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.054663225455706774,
+          "last_price": 18.1,
+          "value": 0.9894043807482927
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.04869319989023012,
+          "last_price": 19.1,
+          "value": 0.9300401179033954
+        },
+        {
+          "key": "S10|swap",
+          "quantity": 0.047747375588350446,
+          "last_price": 20.1,
+          "value": 0.959722249325844
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.04313990664874073,
+          "last_price": 21.1,
+          "value": 0.9102520302884295
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.04297865183341001,
+          "last_price": 22.1,
+          "value": 0.9498282055183612
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.03940484979603591,
+          "last_price": 23.1,
+          "value": 0.9102520302884296
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.03941195873520171,
+          "last_price": 24.1,
+          "value": 0.9498282055183612
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03626502112702907,
+          "last_price": 25.1,
+          "value": 0.9102520302884297
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.94846634984563,
+        "equity_after": 98.94043807482929,
+        "traded": 20.0706875408133,
+        "fee": 0.008028275016325321,
+        "turnover": 0.10141990210262926,
+        "spot_value": 0,
+        "swap_value": -14.138588600893108,
+        "swap_gross_value": 34.99523294706712,
+        "long_gross_value": 10.428322173087007,
+        "short_gross_value": 24.566910773980116,
+        "long_price_pnl": 0.026518687088612075,
+        "short_price_pnl": -0.1567308195642528,
+        "long_fee": 0.0019707616587486296,
+        "short_fee": 0.006057513357576693,
+        "traded_by_key": {
+          "S01|swap": 2.3154060064234967,
+          "S02|swap": 2.3178652070250143,
+          "S03|swap": 2.2400649042400866,
+          "S04|swap": 2.262595487488782,
+          "S05|swap": 0.042041705181825595,
+          "S06|swap": 2.2355526353189528,
+          "S07|swap": 2.1357999869517594,
+          "S08|swap": 2.1451021215343147,
+          "S09|swap": 2.1551219040008682,
+          "S10|swap": 2.1645685190101247,
+          "S11|swap": 0.025522497815561485,
+          "S12|swap": 0.01560344476597686,
+          "S13|swap": 0.005234958888228669,
+          "S14|swap": 0.005290255051225934,
+          "S15|swap": 0.004917907117085063
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "S06",
+          "bar_end_time": "2026-04-05T12:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.07678598,
+          "quantity": 0.06206823,
+          "price": 16.1,
+          "value": 0.99929842
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S07",
+          "bar_end_time": "2026-04-05T12:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.06935507,
+          "quantity": 0.05554551,
+          "price": 17.1,
+          "value": 0.94982821
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S08",
+          "bar_end_time": "2026-04-05T12:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.0638507,
+          "quantity": 0.05466323,
+          "price": 18.1,
+          "value": 0.98940438
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S09",
+          "bar_end_time": "2026-04-05T12:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.06414041,
+          "quantity": 0.0486932,
+          "price": 19.1,
+          "value": 0.93004012
+        },
+        {
+          "market": "swap",
+          "instrument_id": "S10",
+          "bar_end_time": "2026-04-05T12:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -0.0599426,
+          "quantity": 0.04774738,
+          "price": 20.1,
+          "value": 0.95972225
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-05T13:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0617"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0621"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0625"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.062"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0098"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0101"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.01"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0094"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "ef6a9329934c85a998566087d413dcce4776aa87e1baf5d93cb635bbdb734de3",
+      "items_sha256": "de8e0b232923f26eba58c0d5adef1ac5c03965b2896a8b94bdfe3c9f62239a2f",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 0,
+            "weighted": 4,
+            "budget": "0.3333",
+            "allocated": "0.2856"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.3537",
+        "net": "-0.1429",
+        "cash": "1.1429",
+        "turnover": "0"
+      },
+      "bar_return": -0.0014472586231479845,
+      "cash": 98.79724567264745,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.5442669694645085,
+          "last_price": 11.2,
+          "value": -6.095790058002494
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.5028941767435702,
+          "last_price": 12.2,
+          "value": -6.1353089562715555
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.4677899889803496,
+          "last_price": 13.2,
+          "value": -6.174827854540615
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.43136825575382326,
+          "last_price": 14.2,
+          "value": -6.12542923170429
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.06369822418368214,
+          "last_price": 15.2,
+          "value": 0.9682130075919684
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.061595813660108856,
+          "last_price": 16.2,
+          "value": 0.9978521812937634
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.05514264874752549,
+          "last_price": 17.2,
+          "value": 0.9484535584574384
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.05428420091903837,
+          "last_price": 18.2,
+          "value": 0.9879724567264984
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.048369484860568156,
+          "last_price": 19.2,
+          "value": 0.9286941093229085
+        },
+        {
+          "key": "S10|swap",
+          "quantity": 0.04744224173389621,
+          "last_price": 20.2,
+          "value": 0.9583332830247034
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.04287427642398012,
+          "last_price": 21.2,
+          "value": 0.9089346601883784
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.04272313326384858,
+          "last_price": 22.2,
+          "value": 0.9484535584574384
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.03917821811156804,
+          "last_price": 23.2,
+          "value": 0.9089346601883785
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.03919229580402638,
+          "last_price": 24.2,
+          "value": 0.9484535584574384
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.036068835721761054,
+          "last_price": 25.2,
+          "value": 0.9089346601883785
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.79736589085591,
+        "equity_after": 98.79724567264745,
+        "traded": 0.3005455211927325,
+        "fee": 0.00012021820847709302,
+        "turnover": 0.0015210199102107295,
+        "spot_value": 0,
+        "swap_value": -14.118126406621661,
+        "swap_gross_value": 34.94458579441625,
+        "long_gross_value": 10.413229693897295,
+        "short_gross_value": 24.531356100518956,
+        "long_price_pnl": 0.053413092284227685,
+        "short_price_pnl": -0.19648527625762874,
+        "long_fee": 0.000027402228589576924,
+        "short_fee": 0.00009281597988751608,
+        "traded_by_key": {
+          "S01|swap": 0.06383159309931052,
+          "S02|swap": 0.05967077052614478,
+          "S03|swap": 0.056153932614665614,
+          "S04|swap": 0.052383653478669245,
+          "S05|swap": 0.00782458549588394,
+          "S06|swap": 0.007653065774781087,
+          "S07|swap": 0.0069291979703867135,
+          "S08|swap": 0.00689824656736493,
+          "S09|swap": 0.006215328569509682,
+          "S10|swap": 0.006163703859975556,
+          "S11|swap": 0.005631360764925097,
+          "S12|swap": 0.005672512244263683,
+          "S13|swap": 0.005257855079654594,
+          "S14|swap": 0.0053158429344429825,
+          "S15|swap": 0.004943872212754052
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T14:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0617"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0621"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0617"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0613"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0095"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0098"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0093"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "56e2c8755b91b6ae097ea036f1cde1f05ae60fe1e9bc2ce0e8b509d8c4a0b56f",
+      "items_sha256": "3b89bf6f35d14a05c19af0b4db9bf067a5caa51c1eae45b8f888566c47412c59",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 4,
+            "weighted": 4,
+            "budget": "0.3333",
+            "allocated": "0.2856"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.3507",
+        "net": "-0.1429",
+        "cash": "1.1429",
+        "turnover": "0.0015"
+      },
+      "bar_return": -0.0014353894837092485,
+      "cash": 98.65543314518949,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.5386761261113697,
+          "last_price": 11.3,
+          "value": -6.0870402250584785
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.49808962587939476,
+          "last_price": 12.3,
+          "value": -6.126502398316556
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.45767219737281795,
+          "last_price": 13.3,
+          "value": -6.087040225058479
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.4229075560699581,
+          "last_price": 14.3,
+          "value": -6.047578051800401
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.06125664149538198,
+          "last_price": 15.3,
+          "value": 0.9372266148793443
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.05931430949833757,
+          "last_price": 16.3,
+          "value": 0.9668232448229024
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.05303442359828355,
+          "last_price": 17.3,
+          "value": 0.9174955282503054
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.052292770574228584,
+          "last_price": 18.3,
+          "value": 0.9569577015083831
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.047027460359367154,
+          "last_price": 19.3,
+          "value": 0.9076299849357861
+        },
+        {
+          "key": "S10|swap",
+          "quantity": 0.04665478611792431,
+          "last_price": 20.3,
+          "value": 0.9470921581938636
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.042611736381961786,
+          "last_price": 21.3,
+          "value": 0.9076299849357861
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.04247050036743783,
+          "last_price": 22.3,
+          "value": 0.9470921581938637
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.038954076606686094,
+          "last_price": 23.3,
+          "value": 0.9076299849357861
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.038974985933903854,
+          "last_price": 24.3,
+          "value": 0.9470921581938637
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03587470296188877,
+          "last_price": 25.3,
+          "value": 0.907629984935786
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.6556706708962,
+        "equity_after": 98.65543314518949,
+        "traded": 0.5938142668338924,
+        "fee": 0.00023752570673355697,
+        "turnover": 0.0030095293194791987,
+        "spot_value": 0,
+        "swap_value": -14.097861396448247,
+        "swap_gross_value": 34.59846040401958,
+        "long_gross_value": 10.250299503785671,
+        "short_gross_value": 24.348160900233914,
+        "long_price_pnl": 0.053056937343001105,
+        "short_price_pnl": -0.19463193909422793,
+        "long_fee": 0.0000863948509818494,
+        "short_fee": 0.00015113085575170759,
+        "traded_by_key": {
+          "S01|swap": 0.06317652989046785,
+          "S02|swap": 0.059095975629357866,
+          "S03|swap": 0.13456662838017142,
+          "S04|swap": 0.1209880054792718,
+          "S05|swap": 0.03735621513099241,
+          "S06|swap": 0.03718851783687194,
+          "S07|swap": 0.03647229508188554,
+          "S08|swap": 0.03644317531001906,
+          "S09|swap": 0.02590107287317933,
+          "S10|swap": 0.015985349004229543,
+          "S11|swap": 0.005592102894990458,
+          "S12|swap": 0.005633713589959677,
+          "S13|swap": 0.005222497063749332,
+          "S14|swap": 0.00528062984397748,
+          "S15|swap": 0.00491155882476868
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T15:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0617"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0621"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0617"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0613"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0095"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0098"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0093"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "56e2c8755b91b6ae097ea036f1cde1f05ae60fe1e9bc2ce0e8b509d8c4a0b56f",
+      "items_sha256": "6dfe77333b96de4233570afbb16432b623e32d61c5227295b3e75f56a39e4d38",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 0,
+            "weighted": 4,
+            "budget": "0.3333",
+            "allocated": "0.2856"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.3507",
+        "net": "-0.1429",
+        "cash": "1.1429",
+        "turnover": "0"
+      },
+      "bar_return": -0.0014191310003462965,
+      "cash": 98.51542816166057,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.5331931506644386,
+          "last_price": 11.4,
+          "value": -6.078401917574601
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.49337162006768265,
+          "last_price": 12.4,
+          "value": -6.117808088839265
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.4536120834010895,
+          "last_price": 13.4,
+          "value": -6.0784019175746
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.41937470460485654,
+          "last_price": 14.4,
+          "value": -6.038995746309935
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.06077250438544138,
+          "last_price": 15.4,
+          "value": 0.9358965675357972
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.05886897536489612,
+          "last_price": 16.4,
+          "value": 0.9654511959842962
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.052654797810543955,
+          "last_price": 17.4,
+          "value": 0.9161934819034647
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.051934763759137505,
+          "last_price": 18.4,
+          "value": 0.95559965316813
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.04671865665398446,
+          "last_price": 19.4,
+          "value": 0.9063419390872984
+        },
+        {
+          "key": "S10|swap",
+          "quantity": 0.046360201487841354,
+          "last_price": 20.4,
+          "value": 0.9457481103519636
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.04235242706015414,
+          "last_price": 21.4,
+          "value": 0.9063419390872984
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.04222089778356981,
+          "last_price": 22.4,
+          "value": 0.9457481103519636
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.0387325614994572,
+          "last_price": 23.4,
+          "value": 0.9063419390872985
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.03876016845704769,
+          "last_price": 24.4,
+          "value": 0.9457481103519636
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03568275350737396,
+          "last_price": 25.4,
+          "value": 0.9063419390872985
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.51554523403564,
+        "equity_after": 98.51542816166057,
+        "traded": 0.29268093765730474,
+        "fee": 0.0001170723750629219,
+        "turnover": 0.0014854556048083864,
+        "spot_value": 0,
+        "swap_value": -14.07785468430163,
+        "swap_gross_value": 34.54936065629518,
+        "long_gross_value": 10.235752985996772,
+        "short_gross_value": 24.313607670298403,
+        "long_price_pnl": 0.051846639389539144,
+        "short_price_pnl": -0.19173455054335337,
+        "long_fee": 0.000026557262871374567,
+        "short_fee": 0.00009051511219154734,
+        "traded_by_key": {
+          "S01|swap": 0.0625059200950151,
+          "S02|swap": 0.05850327206522987,
+          "S03|swap": 0.05440552722116099,
+          "S04|swap": 0.05087306109746237,
+          "S05|swap": 0.007455711493085215,
+          "S06|swap": 0.007303479788439815,
+          "S07|swap": 0.006605488706668994,
+          "S08|swap": 0.006587325397675814,
+          "S09|swap": 0.005990791884424196,
+          "S10|swap": 0.006009526453692349,
+          "S11|swap": 0.005549219486683632,
+          "S12|swap": 0.005591097878643758,
+          "S13|swap": 0.005183453509156055,
+          "S14|swap": 0.005241546435290401,
+          "S15|swap": 0.004875516144676184
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T16:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0617"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0613"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0618"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0615"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0093"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "84b22c7fc825e560f4277785507fa8629995709a2a72bae56bf8931efdbfaa4d",
+      "items_sha256": "3ec3929910e9ee108a4467fc086d4e62425335b4bd9646f3b66b71314ff75444",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 4,
+            "weighted": 4,
+            "budget": "0.3333",
+            "allocated": "0.2856"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.3497",
+        "net": "-0.1429",
+        "cash": "1.1429",
+        "turnover": "0.0008"
+      },
+      "bar_return": -0.0014069335766544455,
+      "cash": 98.37682349796144,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.5278130443325572,
+          "last_price": 11.5,
+          "value": -6.069850009824408
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.4824399424340177,
+          "last_price": 12.5,
+          "value": -6.0304992804252215
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.4503472364573484,
+          "last_price": 13.5,
+          "value": -6.079687692174204
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.4172534238017113,
+          "last_price": 14.5,
+          "value": -6.050174645124814
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05902609409877868,
+          "last_price": 15.5,
+          "value": 0.9149044585310695
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.05783364775334881,
+          "last_price": 16.5,
+          "value": 0.9542551879302553
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.05171810149607275,
+          "last_price": 17.5,
+          "value": 0.9050667761812731
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.051049594896241016,
+          "last_price": 18.5,
+          "value": 0.9444175055804588
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.04641368082980887,
+          "last_price": 19.5,
+          "value": 0.9050667761812731
+        },
+        {
+          "key": "S10|swap",
+          "quantity": 0.04606914661368092,
+          "last_price": 20.5,
+          "value": 0.9444175055804588
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.04209612912471038,
+          "last_price": 21.5,
+          "value": 0.9050667761812731
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.041974111359131504,
+          "last_price": 22.5,
+          "value": 0.9444175055804588
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.03851347983750098,
+          "last_price": 23.5,
+          "value": 0.9050667761812731
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.03854765328899831,
+          "last_price": 24.5,
+          "value": 0.9444175055804587
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03549281475220679,
+          "last_price": 25.5,
+          "value": 0.9050667761812731
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.37697887656371,
+        "equity_after": 98.37682349796144,
+        "traded": 0.3884465057077514,
+        "fee": 0.0001553786022831006,
+        "turnover": 0.0019742754358981988,
+        "spot_value": 0,
+        "swap_value": -14.058048077859132,
+        "swap_gross_value": 34.40237517723816,
+        "long_gross_value": 10.172163549689525,
+        "short_gross_value": 24.23021162754865,
+        "long_price_pnl": 0.051505870776945385,
+        "short_price_pnl": -0.18995515587380607,
+        "long_fee": 0.00004603812283367721,
+        "short_fee": 0.00010934047944942337,
+        "traded_by_key": {
+          "S01|swap": 0.06187122281663626,
+          "S02|swap": 0.13664597042081184,
+          "S03|swap": 0.044075433740504266,
+          "S04|swap": 0.030758571645606025,
+          "S05|swap": 0.027069359443271823,
+          "S06|swap": 0.017082905590530606,
+          "S07|swap": 0.01639218550324617,
+          "S08|swap": 0.01637562396358505,
+          "S09|swap": 0.005947028571423929,
+          "S10|swap": 0.005966624920288988,
+          "S11|swap": 0.0055104056120408584,
+          "S12|swap": 0.005552694549861847,
+          "S13|swap": 0.005148419055971187,
+          "S14|swap": 0.005206621617209639,
+          "S15|swap": 0.004843438256762922
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T17:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0617"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0613"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.0618"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0615"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0093"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0097"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.0092"
+        }
+      ],
+      "state_sha256": "84b22c7fc825e560f4277785507fa8629995709a2a72bae56bf8931efdbfaa4d",
+      "items_sha256": "0178058deb8fa4b88c817b32a05493680565c3d91d88c09815128aef7f2a377b",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 0,
+            "weighted": 4,
+            "budget": "0.3333",
+            "allocated": "0.2856"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 0,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.3497",
+        "net": "-0.1429",
+        "cash": "1.1429",
+        "turnover": "0"
+      },
+      "bar_return": -0.001392874309447456,
+      "cash": 98.23979694786608,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.5225340923865065,
+          "last_price": 11.6,
+          "value": -6.0613954716834755
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.4779444089606609,
+          "last_price": 12.6,
+          "value": -6.0220995529043275
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.44641319495428394,
+          "last_price": 13.6,
+          "value": -6.071219451378261
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.4138183227598563,
+          "last_price": 14.6,
+          "value": -6.0417475122939015
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.058566032795844575,
+          "last_price": 15.6,
+          "value": 0.9136301116151754
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.057405182553874855,
+          "last_price": 16.6,
+          "value": 0.9529260303943227
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.051352621131840255,
+          "last_price": 17.6,
+          "value": 0.9038061319203886
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.05070441132793202,
+          "last_price": 18.6,
+          "value": 0.9431020506995357
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.04611255775104023,
+          "last_price": 19.6,
+          "value": 0.9038061319203885
+        },
+        {
+          "key": "S10|swap",
+          "quantity": 0.0457816529465794,
+          "last_price": 20.6,
+          "value": 0.9431020506995357
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.04184287647779576,
+          "last_price": 21.6,
+          "value": 0.9038061319203885
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.04173017923449273,
+          "last_price": 22.6,
+          "value": 0.9431020506995358
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.038296869996626626,
+          "last_price": 23.6,
+          "value": 0.9038061319203884
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.038337481735753486,
+          "last_price": 24.6,
+          "value": 0.9431020506995358
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03530492702814018,
+          "last_price": 25.6,
+          "value": 0.9038061319203886
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.23991157866394,
+        "equity_after": 98.23979694786608,
+        "traded": 0.28657699467623465,
+        "fee": 0.00011463079787049387,
+        "turnover": 0.0014585568638605859,
+        "spot_value": 0,
+        "swap_value": -14.038466983850382,
+        "swap_gross_value": 34.354456992669554,
+        "long_gross_value": 10.157995004409583,
+        "short_gross_value": 24.196461988259966,
+        "long_price_pnl": 0.05087344540504853,
+        "short_price_pnl": -0.1877853647025628,
+        "long_fee": 0.00002601679627399625,
+        "short_fee": 0.00008861400159649762,
+        "traded_by_key": {
+          "S01|swap": 0.061235842574188126,
+          "S02|swap": 0.05664372176429566,
+          "S03|swap": 0.05350296444167668,
+          "S04|swap": 0.05015247521108357,
+          "S05|swap": 0.007176956325772088,
+          "S06|swap": 0.007112522311267688,
+          "S07|swap": 0.006432454410491895,
+          "S08|swap": 0.0064204143705473005,
+          "S09|swap": 0.005902012343865448,
+          "S10|swap": 0.005922369542291306,
+          "S11|swap": 0.005470257173355697,
+          "S12|swap": 0.005512866016836315,
+          "S13|swap": 0.0051119922446347665,
+          "S14|swap": 0.005170220209822829,
+          "S15|swap": 0.0048099257361052805
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-05T18:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "S01",
+          "market": "swap",
+          "weight": "-0.0618"
+        },
+        {
+          "instrument_id": "S02",
+          "market": "swap",
+          "weight": "-0.0615"
+        },
+        {
+          "instrument_id": "S03",
+          "market": "swap",
+          "weight": "-0.062"
+        },
+        {
+          "instrument_id": "S04",
+          "market": "swap",
+          "weight": "-0.0616"
+        },
+        {
+          "instrument_id": "S05",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S06",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S07",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S08",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S09",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S10",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S11",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S12",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S13",
+          "market": "swap",
+          "weight": "0.0092"
+        },
+        {
+          "instrument_id": "S14",
+          "market": "swap",
+          "weight": "0.0096"
+        },
+        {
+          "instrument_id": "S15",
+          "market": "swap",
+          "weight": "0.01"
+        }
+      ],
+      "state_sha256": "5ccc70ae4004916c6c7eaa6111c8a0f09cccdaf443b074dc3712169f03f5e224",
+      "items_sha256": "b07ae17691d7450a873c1b9659726bfed076bfe2ae8cf464322a98a970b2a9c8",
+      "summary": {
+        "universe": 15,
+        "rules": {
+          "r_third": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 11,
+            "scored": 4,
+            "selected": 4,
+            "weighted": 4,
+            "budget": "0.3333",
+            "allocated": "0.2856"
+          },
+          "r_xs3f": {
+            "expected": 15,
+            "aged_out": 0,
+            "available": 15,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 15,
+            "selected": 15,
+            "weighted": 15,
+            "budget": "0.1429",
+            "allocated": "0.1423"
+          }
+        },
+        "gross": "0.3509",
+        "net": "-0.1429",
+        "cash": "1.1429",
+        "turnover": "0.0008"
+      },
+      "bar_return": -0.0013808356859630333,
+      "cash": 98.1041439304587,
+      "holdings": 15,
+      "positions": [
+        {
+          "key": "S01|swap",
+          "quantity": -0.5181911192224347,
+          "last_price": 11.7,
+          "value": -6.062836094902485
+        },
+        {
+          "key": "S02|swap",
+          "quantity": -0.4750712481671927,
+          "last_price": 12.7,
+          "value": -6.033404851723347
+        },
+        {
+          "key": "S03|swap",
+          "quantity": -0.44397495793347275,
+          "last_price": 13.7,
+          "value": -6.082456923688576
+        },
+        {
+          "key": "S04|swap",
+          "quantity": -0.4111030793276458,
+          "last_price": 14.7,
+          "value": -6.043215266116393
+        },
+        {
+          "key": "S05|swap",
+          "quantity": 0.05748777860893252,
+          "last_price": 15.7,
+          "value": 0.9025581241602405
+        },
+        {
+          "key": "S06|swap",
+          "quantity": 0.05639519651092364,
+          "last_price": 16.7,
+          "value": 0.9417997817324247
+        },
+        {
+          "key": "S07|swap",
+          "quantity": 0.0509919844158328,
+          "last_price": 17.7,
+          "value": 0.9025581241602406
+        },
+        {
+          "key": "S08|swap",
+          "quantity": 0.050363624691573516,
+          "last_price": 18.7,
+          "value": 0.9417997817324247
+        },
+        {
+          "key": "S09|swap",
+          "quantity": 0.04581513320610358,
+          "last_price": 19.7,
+          "value": 0.9025581241602405
+        },
+        {
+          "key": "S10|swap",
+          "quantity": 0.04549757399673549,
+          "last_price": 20.7,
+          "value": 0.9417997817324246
+        },
+        {
+          "key": "S11|swap",
+          "quantity": 0.04159254028388205,
+          "last_price": 21.7,
+          "value": 0.9025581241602404
+        },
+        {
+          "key": "S12|swap",
+          "quantity": 0.04148897716882929,
+          "last_price": 22.7,
+          "value": 0.9417997817324247
+        },
+        {
+          "key": "S13|swap",
+          "quantity": 0.03808262127258399,
+          "last_price": 23.7,
+          "value": 0.9025581241602405
+        },
+        {
+          "key": "S14|swap",
+          "quantity": 0.03812954581912651,
+          "last_price": 24.7,
+          "value": 0.9417997817324247
+        },
+        {
+          "key": "S15|swap",
+          "quantity": 0.03817281864998479,
+          "last_price": 25.7,
+          "value": 0.9810414393046092
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.10426942525794,
+        "equity_after": 98.1041439304587,
+        "traded": 0.3137369980377479,
+        "fee": 0.00012549479921509916,
+        "turnover": 0.0015989976780611606,
+        "spot_value": 0,
+        "swap_value": -14.019082167662868,
+        "swap_gross_value": 34.42474410519874,
+        "long_gross_value": 10.202830968767936,
+        "short_gross_value": 24.2219131364308,
+        "long_price_pnl": 0.05054347929799104,
+        "short_price_pnl": -0.1860710019061301,
+        "long_fee": 0.000061246857720981,
+        "short_fee": 0.00006424794149411816,
+        "traded_by_key": {
+          "S01|swap": 0.05081278601964101,
+          "S02|swap": 0.036489142077046566,
+          "S03|swap": 0.03340384718511302,
+          "S04|swap": 0.03991407845349482,
+          "S05|swap": 0.016928590734519244,
+          "S06|swap": 0.01686676691728528,
+          "S07|swap": 0.0063832698733319315,
+          "S08|swap": 0.006372710099904033,
+          "S09|swap": 0.005859263535252013,
+          "S10|swap": 0.005880434261768763,
+          "S11|swap": 0.0054322954079275565,
+          "S12|swap": 0.005475286890560205,
+          "S13|swap": 0.005077694759810458,
+          "S14|swap": 0.005136017140686344,
+          "S15|swap": 0.07370481468140666
+        }
+      }
+    }
+  ]
+}

@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 )
 
 // skipDetail 取一条 skipped 记录里的说明（写在输入记录的 detail 里）。
@@ -47,7 +48,7 @@ func TestSkippedPeriodKeepsStateRowAtLastEvaluatedBar(t *testing.T) {
 	h.now = barStart(4).Add(time.Hour)
 	message, payload := h.event(4, map[string]string{"f": "h1"}, "skipped")
 	expectAck(t, h.handler.Handle(context.Background(), message, payload))
-	if got := h.resultAt(4); got.Status != store.StatusSkipped || got.SkipReason != upstream.SkipMarketFailed {
+	if got := h.resultAt(4); got.Status != store.StatusSkipped || got.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("第 4 期应为 skipped(market_failed)：%+v", got)
 	}
 	if got := h.stateAt(2); got != evaluated {
@@ -75,7 +76,7 @@ func TestCatchupPeriodWithoutUsableMarketRecordsCatchup(t *testing.T) {
 	if got.Status != store.StatusSkipped || got.SkipReason != store.SkipCatchup {
 		t.Fatalf("追赶期应记 skipped(catchup)：%+v", got)
 	}
-	if detail := skipDetail(t, got); !strings.Contains(detail, upstream.SkipMarketFailed) {
+	if detail := skipDetail(t, got); !strings.Contains(detail, frame.SkipMarketFailed) {
 		t.Fatalf("说明里要带输入层给出的原因：%q", detail)
 	}
 }
@@ -101,10 +102,10 @@ func TestCatchupPeriodGateSkipDetailCarriesDecisionReason(t *testing.T) {
 // 要人工处理的原因不被 catchup 吞掉：配置错误、历史不足这类记成 catchup 就看不到实例 degraded 与模块失败了，
 // 所以它们在追赶期仍按自己的原因码落库。
 func TestCatchupPeriodKeepsReasonsThatNeedAttention(t *testing.T) {
-	for _, reason := range []string{upstream.SkipConfigError, upstream.SkipHistoryInsufficient} {
+	for _, reason := range []string{frame.SkipConfigError, frame.SkipHistoryInsufficient} {
 		h := newHarness(t, rankDSL, nil)
 		h.handler.Gate = func(string) Mode { return ModeCatchup }
-		h.loader.errs = []error{&upstream.SkipError{Reason: reason, Detail: "测试"}}
+		h.loader.errs = []error{&frame.SkipError{Reason: reason, Detail: "测试"}}
 		h.now = barStart(2).Add(time.Hour)
 		expectAck(t, h.deliver(2))
 		if got := h.resultAt(2); got.Status != store.StatusSkipped || got.SkipReason != reason {
@@ -126,7 +127,7 @@ func TestExpiredPeriodWithoutUsableMarketRecordsExpired(t *testing.T) {
 	if got.Status != store.StatusSkipped || got.SkipReason != store.SkipExpired {
 		t.Fatalf("迟到周期应记 skipped(expired)：%+v", got)
 	}
-	if detail := skipDetail(t, got); !strings.Contains(detail, upstream.SkipMarketFailed) {
+	if detail := skipDetail(t, got); !strings.Contains(detail, frame.SkipMarketFailed) {
 		t.Fatalf("说明里要带输入层给出的原因：%q", detail)
 	}
 }

@@ -4,9 +4,10 @@ import (
 	"testing"
 	"time"
 
+	trpc "trpc.group/trpc-go/trpc-go"
+
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	trpc "trpc.group/trpc-go/trpc-go"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )

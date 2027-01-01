@@ -3,18 +3,21 @@ package input
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"math"
 	"strings"
 	"testing"
 	"time"
 
-	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"trpc.group/trpc-go/trpc-go/client"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/commonpb"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // metadataStub 返回预设的数据集、一页列（含一列停用的）、标的绑定与标签。
@@ -296,7 +299,7 @@ func (c *countingClient) GetView(ctx context.Context, spaceID, datasetID string)
 	return c.fakeClient.GetView(ctx, spaceID, datasetID)
 }
 
-func (c *countingClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]upstream.Subject, error) {
+func (c *countingClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]frame.Subject, error) {
 	c.subjects++
 	return c.fakeClient.ListDatasetSubjects(ctx, spaceID, datasetID)
 }
@@ -313,14 +316,14 @@ func TestRangeLoaderRetriesTransportErrors(t *testing.T) {
 	defer func() { rangeRetryBackoff = previous }()
 	client := newFakeClient("spot")
 	failures := 2
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		if failures > 0 {
 			failures--
 			return nil, 0, &upstream.TransportError{Operation: "读取 View dataset_factor_1h 的行", Err: errors.New("connection reset")}
 		}
 		return rowsAt(query.Start, map[string]map[string]float64{"ETH-USDT": {"close": 10}}), 3, nil
 	}
-	loader := &RangeLoader{Client: client, SpaceID: "space", View: client.views["dataset_factor_1h"], Subjects: []upstream.Subject{subject("ETH-USDT", true)}, Columns: []string{"close"}}
+	loader := &RangeLoader{Client: client, SpaceID: "space", View: client.views["dataset_factor_1h"], Subjects: []frame.Subject{subject("ETH-USDT", true)}, Columns: []string{"close"}}
 	rows, err := loader.Load(context.Background(), barStart, barStart.Add(time.Hour))
 	if err != nil || len(rows.Bars) != 1 || len(client.queries) != 3 {
 		t.Fatalf("两次传输失败后应重读成功：bars=%d queries=%d err=%v", len(rows.Bars), len(client.queries), err)

@@ -1,0 +1,173 @@
+// Package sim 提供策略与策略池的纯内存仿真循环、模拟账本结算、涨跌停追踪、绩效累计与样本切分。
+// 本包不依赖 Storage/Factor/tRPC/SQLite 或任何业务模块，由 MooX 线上回放编排层与 MooLab 离线研究平台共用。
+package sim
+
+import (
+	"time"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/ledger"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+)
+
+// 成交价模式。
+const (
+	FillClose    = "close"
+	FillNextOpen = "next_open"
+)
+
+// 单标的仓位状态变化事件动作。
+const (
+	EventOpenLong           = "open_long"
+	EventOpenShort          = "open_short"
+	EventCloseLong          = "close_long"
+	EventCloseShort         = "close_short"
+	EventReverseLongToShort = "reverse_long_to_short"
+	EventReverseShortToLong = "reverse_short_to_long"
+	EventLiquidated         = "liquidated"
+)
+
+// 默认仿真参数。
+const (
+	DefaultChunkBars     = 50
+	DefaultLiquidateBars = 3
+)
+
+// 按 key 替换的局限说明键：同一件事只保留最新的一条。
+const (
+	NoteBankrupt    = "bankrupt"
+	NoteTruncated   = "truncated"
+	NoteIndexSwitch = "index_switch"
+)
+
+// InstrumentEvent 记录单标的在单根 bar 上的仓位状态变化（开仓、平仓、反手、缺价清算）。
+type InstrumentEvent struct {
+	Market       string    `json:"market"`
+	InstrumentID string    `json:"instrument_id"`
+	BarEndTime   time.Time `json:"bar_end_time"`
+	Action       string    `json:"action"`
+	PrevQuantity float64   `json:"prev_quantity"`
+	Quantity     float64   `json:"quantity"`
+	Price        float64   `json:"price"`
+	Value        float64   `json:"value"`
+}
+
+// BarRecord 是仿真结算完一根 bar 后的纯内存记录（当 Options.RecordBars 或 Options.OnBar 启用时构造）。
+type BarRecord struct {
+	Bar       period.PeriodBoundaries
+	Decision  engine.Decision
+	Outcome   ledger.Outcome
+	Cash      float64
+	BarReturn float64
+	Holdings  int
+	Frozen    int
+	Params    engine.ParamSet
+	Positions map[string]ledger.Position
+	Events    []InstrumentEvent
+}
+
+// EarlyStopInfo 是传给 EarlyStop 回调的当期状态摘要（仅用于参数搜索阶段的早停，不得在最终验收或封存验证中启用）。
+type EarlyStopInfo struct {
+	BarIndex    int
+	TotalBars   int
+	BarEnd      time.Time
+	Equity      float64
+	MaxDrawdown float64
+	Bankrupt    bool
+}
+
+// EarlyStopFunc 在每根 bar 结算后调用，返回 true 表示提前终止本次仿真。
+type EarlyStopFunc func(EarlyStopInfo) bool
+
+// Options 控制一次仿真的账本参数、成交模式与观测开关。
+type Options struct {
+	InitialEquity      float64
+	SpotFeeBps         float64
+	SwapFeeBps         float64
+	SlippageBps        float64
+	RebalanceThreshold float64
+	FillMode           string
+	FundingColumn      string
+	// MissingPriceLiquidateBars 缺失价格连续达到该根数后在 ok 期按最后价清算；
+	// 负值或未显式设置（且 LiquidateSet=false）取 DefaultLiquidateBars；
+	// 0 且 LiquidateSet=true 表示永不清算（如股票策略池成员账本）。
+	MissingPriceLiquidateBars int
+	LiquidateSet              bool
+	HasAdjFactor              bool
+	HasLimitPct               bool
+	HasAmount                 bool
+	CompactBars               bool
+	IsCompute                 bool
+	ChunkBars                 int
+	// RecordBars 为 true 时在 Result.Bars 中保留逐期 BarRecord、持仓快照与仓位变化事件；
+	// 为 false 时跳过结果切片分配，降低批量参数优化开销。
+	RecordBars bool
+	// RecordEvents 为 true 时即使 RecordBars 为 false 也提取仓位变动事件（供流式 OnBar 消费）。
+	RecordEvents bool
+	// Explain 预留给 M3a 引擎层的逐标的解释明细开关（M1 当前引擎尚未读取此字段，始终产出完整明细）。
+	Explain bool
+	// EarlyStop 非空时在每期结算后判断是否提前终止仿真（不得与 RunRequest.OnSegmentFlush 同时启用）。
+	EarlyStop EarlyStopFunc
+	// OnBar 非空时每期结算后回调一次（返回非空错误时立即终止仿真）；
+	// 未设置 OnSegmentFlush 时，绩效累计器总是在 OnBar 之前完成本根累计，保证 Result.Metrics 与 EarlyStop 回撤准确。
+	OnBar func(BarRecord, PendingMetric) error
+}
+
+func (o Options) initialEquity() float64 {
+	if o.InitialEquity > 0 {
+		return o.InitialEquity
+	}
+	return 1
+}
+
+func (o Options) fillMode() string {
+	if o.FillMode == "" {
+		return FillClose
+	}
+	return o.FillMode
+}
+
+func (o Options) chunkBars() int {
+	if o.ChunkBars > 0 {
+		return o.ChunkBars
+	}
+	return DefaultChunkBars
+}
+
+func (o Options) liquidateAfter() int {
+	if o.LiquidateSet {
+		if o.MissingPriceLiquidateBars < 0 {
+			return 0
+		}
+		return o.MissingPriceLiquidateBars
+	}
+	if o.MissingPriceLiquidateBars > 0 {
+		return o.MissingPriceLiquidateBars
+	}
+	return DefaultLiquidateBars
+}
+
+// LiquidateAfterFor 返回单策略仿真的清算根数：base <= 0 表示永不清算，直接返回 0；
+// 否则配对规则缺数时两条腿一起保持，账本不能更早把缺价的那条腿清掉，否则恢复后按新价重开，中间的对冲盈亏会丢失。
+func LiquidateAfterFor(base int, strategy dsl.Strategy) int {
+	if base <= 0 {
+		return 0
+	}
+	bars := base
+	if strategy.HasPairs() {
+		for _, rule := range strategy.Rules {
+			bars = max(bars, rule.OnMissing.KeepBars+1)
+		}
+	}
+	return bars
+}
+
+// Result 是一次纯内存仿真的输出。
+type Result struct {
+	Metrics      Metrics
+	Bars         []BarRecord
+	FinalState   engine.State
+	FinalLedger  *ledger.Ledger
+	StoppedEarly bool
+}

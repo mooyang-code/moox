@@ -3,14 +3,17 @@ package input
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
+	"trpc.group/trpc-go/trpc-go/client"
+
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"trpc.group/trpc-go/trpc-go/client"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -43,8 +46,8 @@ type generationProbeClient struct {
 	views    int
 }
 
-func (c *generationProbeClient) QueryRows(context.Context, string, upstream.Query) ([]upstream.Row, uint64, error) {
-	return []upstream.Row{{SubjectID: "BTC-USDT", DataTime: barStart, Values: map[string]float64{"close": 1}}}, 1, nil
+func (c *generationProbeClient) QueryRows(context.Context, string, upstream.Query) ([]frame.Row, uint64, error) {
+	return []frame.Row{{SubjectID: "BTC-USDT", DataTime: barStart, Values: map[string]float64{"close": 1}}}, 1, nil
 }
 
 func (c *generationProbeClient) ViewGeneration(context.Context, string, string) (string, error) {
@@ -66,7 +69,7 @@ func TestGenerationChangeReadRetriesAndConfirms(t *testing.T) {
 	rangeRetryBackoff = time.Millisecond
 	t.Cleanup(func() { rangeRetryBackoff = backoff })
 	client := &generationProbeClient{fakeClient: newFakeClient("spot"), viewErrs: 2}
-	loader := &RangeLoader{Client: client, SpaceID: "space", View: upstream.ViewInfo{DatasetID: "dataset_factor_1h", ActiveIndexID: "idx_a", Generation: "idx_a@b1"}, Subjects: []upstream.Subject{subject("BTC-USDT", true)}}
+	loader := &RangeLoader{Client: client, SpaceID: "space", View: upstream.ViewInfo{DatasetID: "dataset_factor_1h", ActiveIndexID: "idx_a", Generation: "idx_a@b1"}, Subjects: []frame.Subject{subject("BTC-USDT", true)}}
 	rows, err := loader.Load(context.Background(), barStart, barStart.Add(time.Hour))
 	if err != nil || len(rows.Bars[barStart.Unix()]) != 1 || client.views != 3 {
 		t.Fatalf("应重试读取 View 并确认没有换代：rows=%v views=%d err=%v", rows.Bars, client.views, err)

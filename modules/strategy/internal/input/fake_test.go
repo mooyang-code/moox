@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -18,13 +20,13 @@ type fakeClient struct {
 	mu       sync.Mutex
 	views    map[string]upstream.ViewInfo
 	datasets map[string]upstream.DatasetInfo
-	subjects map[string][]upstream.Subject
+	subjects map[string][]frame.Subject
 	tags     map[string][]string
 	// trading 是成员的交易状态（标签 → 标的 → 状态），没有的按 trading 处理。
 	trading    map[string]map[string]string
 	tagMarkets map[string]string
 	factors    map[string]upstream.FactorInfo
-	rows       func(query upstream.Query) ([]upstream.Row, uint64, error)
+	rows       func(query upstream.Query) ([]frame.Row, uint64, error)
 	queries    []upstream.Query
 	errors     map[string]error
 	// coverageReads 依次记录每次读取覆盖统计时是否要求精确统计。
@@ -68,11 +70,11 @@ func (f *fakeClient) GetDataset(_ context.Context, _, datasetID string) (upstrea
 	return dataset, nil
 }
 
-func (f *fakeClient) ListDatasetSubjects(_ context.Context, _, datasetID string) ([]upstream.Subject, error) {
+func (f *fakeClient) ListDatasetSubjects(_ context.Context, _, datasetID string) ([]frame.Subject, error) {
 	if err := f.errors["subjects"]; err != nil {
 		return nil, err
 	}
-	return append([]upstream.Subject(nil), f.subjects[datasetID]...), nil
+	return append([]frame.Subject(nil), f.subjects[datasetID]...), nil
 }
 
 func (f *fakeClient) ListTagMembers(_ context.Context, _, tagID string) ([]upstream.TagMember, error) {
@@ -103,7 +105,7 @@ func (f *fakeClient) GetTag(_ context.Context, _, tagID string) (upstream.TagInf
 	return upstream.TagInfo{}, fmt.Errorf("%w：%s", upstream.ErrTagNotFound, tagID)
 }
 
-func (f *fakeClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (f *fakeClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]frame.Row, uint64, error) {
 	f.queries = append(f.queries, query)
 	if f.rows == nil {
 		return nil, 0, errors.New("没有行数据")
@@ -139,8 +141,8 @@ func plainColumn(name string) upstream.ViewColumn {
 	return upstream.ViewColumn{Name: name, Attributes: map[string]string{}}
 }
 
-func subject(id string, active bool) upstream.Subject {
-	return upstream.Subject{SubjectID: id, SeriesTag: "venue:binance", Active: active}
+func subject(id string, active bool) frame.Subject {
+	return frame.Subject{SubjectID: id, SeriesTag: "venue:binance", Active: active}
 }
 
 // newFakeClient 构造一个现货因子 View：K 线列 + ma_20、bias_q_20、quote_volume_mean_20、quote_volume_mean_q_20 因子列。
@@ -156,7 +158,7 @@ func newFakeClient(marketType string) *fakeClient {
 			"dataset_factor_1h": {DatasetID: "dataset_factor_1h", Status: "active", Frequency: "1h", Retention: "720h", Attributes: map[string]string{"source_dataset_id": "ds_kline"}},
 			"ds_kline":          {DatasetID: "ds_kline", Status: "active", Frequency: "1h", Retention: "720h", Attributes: map[string]string{}, SubjectTags: []string{"binance_" + marketType}},
 		},
-		subjects:   map[string][]upstream.Subject{"dataset_factor_1h": {subject("BTC-USDT", true), subject("ETH-USDT", true), subject("SOL-USDT", true), subject("USDC-USDT", true), subject("OLD-USDT", false)}},
+		subjects:   map[string][]frame.Subject{"dataset_factor_1h": {subject("BTC-USDT", true), subject("ETH-USDT", true), subject("SOL-USDT", true), subject("USDC-USDT", true), subject("OLD-USDT", false)}},
 		tags:       map[string][]string{"stablecoins": {"USDC-USDT"}, "majors": {"BTC-USDT", "ETH-USDT"}},
 		tagMarkets: map[string]string{"binance_spot": "spot", "binance_swap": "swap", "mixed_bad": "option"},
 		errors:     map[string]error{},

@@ -3,9 +3,10 @@ package upstream
 import (
 	"context"
 
+	"trpc.group/trpc-go/trpc-go/client"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"trpc.group/trpc-go/trpc-go/client"
 )
 
 // EngineClient 是回放“因子现算”来源调用因子引擎入站服务 EngineControl 的最小方法集合，便于测试替换。

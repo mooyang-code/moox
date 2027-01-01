@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
@@ -48,7 +50,7 @@ func TestReplayTruncatesAfterIndexSwitch(t *testing.T) {
 	if len(bars) != 6 || !bars[len(bars)-1].BarEndTime.Equal(origin.Add(8*time.Hour)) {
 		t.Fatalf("终点应截到新一代最新一根之前（02:00 至 07:00 共 6 根）：%d", len(bars))
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}

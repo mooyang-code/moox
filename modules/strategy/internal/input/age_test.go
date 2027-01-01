@@ -4,15 +4,18 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/stretchr/testify/require"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // applySingleAge 按单市场、只有策略级 min_age_bars 的口径执行年龄判定（现有用例的写法）。
-func applySingleAge(sets *Sets, minAgeBars int, probe AgeProbe) error {
-	var marketProbe MarketAgeProbe
+func applySingleAge(sets *frame.Sets, minAgeBars int, probe frame.AgeProbe) error {
+	var marketProbe frame.MarketAgeProbe
 	if probe != nil {
 		marketProbe = func(ctx context.Context, _ int, ids []string) (map[string]map[string]struct{}, error) {
 			got, err := probe(ctx, ids)
@@ -22,7 +25,7 @@ func applySingleAge(sets *Sets, minAgeBars int, probe AgeProbe) error {
 			return map[string]map[string]struct{}{"spot": got}, nil
 		}
 	}
-	_, err := sets.ApplyAge(context.Background(), Resolved{MinAgeBars: minAgeBars}, AgeListed{"spot": nil}, marketProbe)
+	_, err := sets.ApplyAge(context.Background(), frame.Resolved{MinAgeBars: minAgeBars}, frame.AgeListed{"spot": nil}, marketProbe)
 	return err
 }
 
@@ -70,14 +73,14 @@ rules:
 func TestApplyAgeRuleLevels(t *testing.T) {
 	strategy, err := dsl.Parse([]byte(ruleAgesDSL))
 	require.NoError(t, err)
-	resolved := Resolved{MinAgeBars: strategy.Universe.MinAgeBars, RuleAges: ruleAges(strategy)}
+	resolved := frame.Resolved{MinAgeBars: strategy.Universe.MinAgeBars, RuleAges: frame.RuleAges(strategy)}
 	require.Equal(t, []int{1, 5, 20}, resolved.AgeLevels())
 	require.Equal(t, 20, resolved.LongestAge())
 	ids := []string{"OLD", "MID", "NEW", "SPOT"}
 	expected := map[string][]string{"base": ids, "fresh": ids, "listed": ids, "fresh_all": ids}
-	sets := Sets{Expected: expected, AgedOut: map[string][]string{}}
+	sets := frame.Sets{Expected: expected, AgedOut: map[string][]string{}}
 	// OLD 两个市场都有 20 根以上；MID 只有现货满 20 根、永续满 5 根；NEW 两个市场都只有 1 根；SPOT 是只上了现货的老币。
-	listed := AgeListed{"spot": idSet("OLD", "MID", "NEW", "SPOT"), "swap": idSet("OLD", "MID", "NEW")}
+	listed := frame.AgeListed{"spot": idSet("OLD", "MID", "NEW", "SPOT"), "swap": idSet("OLD", "MID", "NEW")}
 	passed := map[int]map[string]map[string]struct{}{
 		1:  {"spot": idSet("OLD", "MID", "NEW", "SPOT"), "swap": idSet("OLD", "MID", "NEW")},
 		5:  {"spot": idSet("OLD", "MID", "SPOT"), "swap": idSet("OLD", "MID")},
@@ -88,7 +91,7 @@ func TestApplyAgeRuleLevels(t *testing.T) {
 		return passed[n], nil
 	})
 	require.NoError(t, err)
-	require.Equal(t, AgePassed(passed), got)
+	require.Equal(t, frame.AgePassed(passed), got)
 	require.Equal(t, []string{"NEW"}, sets.AgedOut["base"])
 	require.Equal(t, []string{"OLD", "MID", "SPOT"}, sets.AgedOut["fresh"])
 	require.Equal(t, map[string]string{"OLD": engine.ReasonAgedOutMax, "MID": engine.ReasonAgedOutMax, "SPOT": engine.ReasonAgedOutMax}, sets.AgedOutReasons["fresh"])
@@ -104,7 +107,7 @@ func TestApplyAgeRuleLevels(t *testing.T) {
 	for n, byMarket := range passed {
 		down[n] = map[string]map[string]struct{}{"spot": byMarket["spot"]}
 	}
-	unavailable := Sets{Expected: expected, AgedOut: map[string][]string{}}
+	unavailable := frame.Sets{Expected: expected, AgedOut: map[string][]string{}}
 	unavailable.ApplyAgePassed(resolved, listed, down)
 	require.Equal(t, []string{"NEW"}, unavailable.AgedOut["base"])
 	require.Equal(t, ids, unavailable.AgedOut["fresh"])
@@ -114,9 +117,9 @@ func TestApplyAgeRuleLevels(t *testing.T) {
 	// 没有规则级年龄字段时与现状一致：RuleAges 为空，各规则按策略级 min_age_bars、任一市场通过。
 	plain, err := dsl.Parse([]byte("name: p\nuniverse: {min_age_bars: 5}\nrules:\n  - {id: base, type: rank, score: m, select: {top: 1}, weight: 1}\n"))
 	require.NoError(t, err)
-	require.Nil(t, ruleAges(plain))
-	plainSets := Sets{Expected: map[string][]string{"base": ids}, AgedOut: map[string][]string{}}
-	plainSets.ApplyAgePassed(Resolved{MinAgeBars: 5}, listed, passed)
+	require.Nil(t, frame.RuleAges(plain))
+	plainSets := frame.Sets{Expected: map[string][]string{"base": ids}, AgedOut: map[string][]string{}}
+	plainSets.ApplyAgePassed(frame.Resolved{MinAgeBars: 5}, listed, passed)
 	if !reflect.DeepEqual(plainSets.AgedOut["base"], []string{"NEW"}) {
 		t.Fatalf("只有策略级 min_age_bars 时结果应与现状一致：%v", plainSets.AgedOut)
 	}
@@ -149,24 +152,24 @@ rules:
     weight: 0.4
     universe: {min_age_bars: 3}
 `)
-	sets, err := BuildSets(context.Background(), membershipOf(client), strategy, client.subjects["dataset_factor_1h"], nil)
+	sets, err := frame.BuildSets(context.Background(), membershipOf(client), strategy, time.Time{}, client.subjects["dataset_factor_1h"], nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"BTC-USDT", "SOL-USDT"}, sets.Expected["base"])
 	require.Equal(t, []string{"BTC-USDT"}, sets.Expected["narrow"], "include 覆盖、exclude 沿用策略级")
 	require.Equal(t, []string{"BTC-USDT", "SOL-USDT"}, sets.Expected["aged"])
-	resolved := Resolved{RuleAges: ruleAges(strategy)}
-	require.Equal(t, AgeRule{MinBars: 3}, resolved.AgeRuleOf("aged"))
-	require.Equal(t, AgeRule{}, resolved.AgeRuleOf("base"))
+	resolved := Resolved{RuleAges: frame.RuleAges(strategy)}
+	require.Equal(t, frame.AgeRule{MinBars: 3}, resolved.AgeRuleOf("aged"))
+	require.Equal(t, frame.AgeRule{}, resolved.AgeRuleOf("base"))
 }
 
 // 只绑定一个市场时写 age_markets: all 在启用时拒绝（与 each 没有区别），绑定两个市场时允许。
 func TestCheckAgeMarketsRejectsSingleMarket(t *testing.T) {
-	ages := map[string]AgeRule{"r": {MinBars: 1, AllMarkets: true}}
+	ages := map[string]frame.AgeRule{"r": {MinBars: 1, AllMarkets: true}}
 	err := Resolved{Market: dsl.SingleMarket("spot"), RuleAges: ages}.CheckAgeMarkets()
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "只绑定了 spot 一个市场")
 	require.NoError(t, Resolved{Market: dsl.Market{Select: "both", Prefer: "swap"}, RuleAges: ages}.CheckAgeMarkets())
-	require.NoError(t, Resolved{Market: dsl.SingleMarket("spot"), RuleAges: map[string]AgeRule{"r": {MaxBars: 3}}}.CheckAgeMarkets())
+	require.NoError(t, Resolved{Market: dsl.SingleMarket("spot"), RuleAges: map[string]frame.AgeRule{"r": {MaxBars: 3}}}.CheckAgeMarkets())
 }
 
 // 规则级市场：年龄只按规则所用市场的判定。现货老、永续新的 MID 在永续规则里按 min_age_bars 剔除、在 max_age_bars 的永续规则里仍是新标的；
@@ -182,19 +185,19 @@ rules:
   - {id: perp_new, type: rank, market: swap, allow_empty: true, universe: {min_age_bars: 0, max_age_bars: 20}, score: m, select: {top: 1}, weight: 0.25}
 `))
 	require.NoError(t, err)
-	ages := ruleAges(strategy)
-	require.Equal(t, AgeRule{MinBars: 5, Market: dsl.MarketSwap}, ages["perp"])
-	require.Equal(t, AgeRule{MinBars: 5}, ages["base"])
-	resolved := Resolved{MinAgeBars: 5, RuleAges: ages}
+	ages := frame.RuleAges(strategy)
+	require.Equal(t, frame.AgeRule{MinBars: 5, Market: dsl.MarketSwap}, ages["perp"])
+	require.Equal(t, frame.AgeRule{MinBars: 5}, ages["base"])
+	resolved := frame.Resolved{MinAgeBars: 5, RuleAges: ages}
 	ids := []string{"OLD", "MID"}
 	expected := map[string][]string{"base": ids, "perp": ids, "cash": ids, "perp_new": ids}
-	listed := AgeListed{"spot": idSet("OLD", "MID"), "swap": idSet("OLD", "MID")}
+	listed := frame.AgeListed{"spot": idSet("OLD", "MID"), "swap": idSet("OLD", "MID")}
 	// OLD 两个市场都满 20 根；MID 现货满 20 根、永续不满 5 根。
-	passed := AgePassed{
+	passed := frame.AgePassed{
 		5:  {"spot": idSet("OLD", "MID"), "swap": idSet("OLD")},
 		20: {"spot": idSet("OLD", "MID"), "swap": idSet("OLD")},
 	}
-	sets := Sets{Expected: expected, AgedOut: map[string][]string{}}
+	sets := frame.Sets{Expected: expected, AgedOut: map[string][]string{}}
 	sets.ApplyAgePassed(resolved, listed, passed)
 	require.Empty(t, sets.AgedOut["base"])
 	require.Empty(t, sets.AgedOut["cash"])
@@ -202,8 +205,8 @@ rules:
 	require.Equal(t, []string{"OLD"}, sets.AgedOut["perp_new"])
 	require.Equal(t, map[string]string{"OLD": engine.ReasonAgedOutMax}, sets.AgedOutReasons["perp_new"])
 
-	down := AgePassed{5: {"spot": passed[5]["spot"]}, 20: {"spot": passed[20]["spot"]}}
-	unavailable := Sets{Expected: expected, AgedOut: map[string][]string{}}
+	down := frame.AgePassed{5: {"spot": passed[5]["spot"]}, 20: {"spot": passed[20]["spot"]}}
+	unavailable := frame.Sets{Expected: expected, AgedOut: map[string][]string{}}
 	unavailable.ApplyAgePassed(resolved, listed, down)
 	require.Empty(t, unavailable.AgedOut["cash"])
 	require.Equal(t, ids, unavailable.AgedOut["perp"])

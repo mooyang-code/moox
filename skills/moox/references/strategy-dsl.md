@@ -4,7 +4,7 @@
 策略只在截面上过滤、打分、配权。Go 代码只提供两种通用规则类型（`rank` 选标的、`pair` 选配对），新策略写配置即可，不改代码。
 
 按功能讲写法、带例子与逐步推演的完整手册见 `docs/策略DSL手册.md`（含单标的上限、进出场持有、策略池漂移与组合约束的推演）。
-本文是 Agent 写策略时的语法速查；字段的完整语义、状态与明细以 `docs/模块/策略.md` 的第 3 节为准，解析与校验的源码在 `modules/strategy/internal/dsl/`。
+本文是 Agent 写策略时的语法速查；字段的完整语义、状态与明细以 `docs/模块/策略.md` 的第 3 节为准，解析与校验的源码在 `packages/strategycore/dsl/`。
 整套 Python 策略迁移成 DSL 的流程见 [strategy-migration.md](strategy-migration.md)。
 
 ## 1. 顶层结构
@@ -353,7 +353,7 @@ stop:
 2. **创建定义**：`moox-cli strategy create --dsl-file s.yaml`；已有定义用 `strategy update --strategy-id <ID> --dsl-file s.yaml` 修改；删除用 `strategy delete`（默认只预览）。创建后用 `strategy show --strategy-id <ID>` 读回 DSL 核对。
 3. **创建实例**：`strategy instance create --space-id <空间> --strategy-id <ID> --factor-task <市场>=<因子任务>`（可重复：市场模式含现货和永续时 `spot=…` 与 `swap=…` 两个都要给；股票策略 `equity=…`；默认停用；加 `--enable` 创建即启用）。市场必须是任务源数据集真实的市场。因子任务要是本空间里运行中的任务（启用时核对），**创建后不能改**；一个任务可以被多个实例引用，只有 DSL 写了 `factor_params` 的实例启用时独占关联主帧任务：创建时不检查，主帧任务已关联到别的实例时启用被拒（“关联的是实例 X，不是本实例”）。已停用的实例可以用 `strategy instance delete --space-id <空间> --instance-id <实例>` 删除，关联到它的因子任务和结果数据集一起删除、不可恢复（还被别的实例引用时拒绝，先删引用方）；没关联到它的任务保留，只有固定成员的任务不随任何实例删除，不用了要手动停用；停用期间可以用 `strategy instance update` 改绑策略定义与账户。
    不挂账户的是观察实例：只计算目标权重、不投递，适合先验证。
-   需要先看历史表现时走完整回放流程（回放仅用理论账本模拟，绝不发单给 Trade；含 IS/OOS 切分、双相关矩阵与上线前硬逻辑评审的完整研发 SOP 见 [`quant-research.md`](quant-research.md)）：
+   需要先看历史表现时走完整回放流程（回放仅用理论账本模拟，绝不发单给 Trade；含 IS/OOS 切分、双相关矩阵与上线前评审的完整研发 SOP 见 [`quant-research.md`](quant-research.md)）：
    ```bash
    # 发起回放（--input view 读结果 View，支持现货/永续/混合/股票/策略池；--input compute 因子现算，声明了 factor_params 必用，不支持策略池与股票）
    # 建议显式指定 --fill-mode next_open（Delay 1 次根开盘价）、真实费率/滑点/资金费率与 --rebalance-threshold 0.05（填组合下单设置里的调仓阈值；不写每根精确调仓会高估手续费）；宽截面长历史回放加 --compact-bars 降低落盘体积

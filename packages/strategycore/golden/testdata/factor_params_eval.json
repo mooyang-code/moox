@@ -1,0 +1,770 @@
+{
+  "name": "factor_params_eval",
+  "final_state_json": {
+    "rules": {
+      "r": {
+        "held": [
+          "B",
+          "C"
+        ]
+      }
+    },
+    "targets": {
+      "B|spot": "0.5",
+      "C|spot": "0.5"
+    }
+  },
+  "final_cash": 0,
+  "final_positions": [
+    {
+      "key": "B|spot",
+      "quantity": 4.48762910371636,
+      "last_price": 13.5,
+      "value": 60.58299290017086
+    },
+    {
+      "key": "C|spot",
+      "quantity": 4.178137441391094,
+      "last_price": 14.5,
+      "value": 60.582992900170865
+    }
+  ],
+  "metrics": {
+    "bars": 6,
+    "ok_bars": 6,
+    "skipped_bars": 0,
+    "initial_equity": 100,
+    "final_equity": 121.1659858,
+    "total_return": 0.21165986,
+    "max_drawdown": 0.0005,
+    "max_drawdown_trough_at": "2026-04-12T01:00:00Z",
+    "max_drawdown_recovered_at": "2026-04-12T02:00:00Z",
+    "max_drawdown_bars": 1,
+    "max_drawdown_recovery_bars": 1,
+    "positive_bars": 5,
+    "negative_bars": 1,
+    "flat_bars": 0,
+    "bar_win_rate": 0.8333,
+    "bar_payoff_ratio": 78.5459,
+    "average_turnover": 0.50027728,
+    "average_holdings": 2,
+    "total_traded": 663.95664996,
+    "total_fee": 0.33197832,
+    "gross_margin_bps": 323.7857,
+    "net_margin_bps": 318.7857,
+    "yearly": [
+      {
+        "period": "2026",
+        "start_bar_end": "2026-04-12T01:00:00Z",
+        "end_bar_end": "2026-04-12T06:00:00Z",
+        "bars": 6,
+        "ok_bars": 6,
+        "total_return": 0.21165986,
+        "max_drawdown": 0.0005,
+        "average_turnover": 0.50027728,
+        "total_traded": 663.95664996,
+        "gross_margin_bps": 323.7857,
+        "net_margin_bps": 318.7857
+      }
+    ],
+    "quarterly": [
+      {
+        "period": "2026-Q2",
+        "start_bar_end": "2026-04-12T01:00:00Z",
+        "end_bar_end": "2026-04-12T06:00:00Z",
+        "bars": 6,
+        "ok_bars": 6,
+        "total_return": 0.21165986,
+        "max_drawdown": 0.0005,
+        "average_turnover": 0.50027728,
+        "total_traded": 663.95664996,
+        "gross_margin_bps": 323.7857,
+        "net_margin_bps": 318.7857
+      }
+    ],
+    "worst_year": {
+      "period": "2026",
+      "start_bar_end": "2026-04-12T01:00:00Z",
+      "end_bar_end": "2026-04-12T06:00:00Z",
+      "bars": 6,
+      "ok_bars": 6,
+      "total_return": 0.21165986,
+      "max_drawdown": 0.0005,
+      "average_turnover": 0.50027728,
+      "total_traded": 663.95664996,
+      "gross_margin_bps": 323.7857,
+      "net_margin_bps": 318.7857
+    },
+    "leg_attribution": {
+      "long": {
+        "price_pnl": 21.49796413,
+        "fee": 0.33197832,
+        "net_pnl": 21.1659858,
+        "average_exposure": 1
+      },
+      "short": {
+        "price_pnl": 0,
+        "fee": 0,
+        "net_pnl": 0,
+        "average_exposure": 0
+      }
+    },
+    "unfilled_bars": 0,
+    "liquidations": 0,
+    "first_bar_end": "2026-04-12T01:00:00Z",
+    "last_bar_end": "2026-04-12T06:00:00Z",
+    "limitations": [
+      "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同",
+      "区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
+      "基础集合取每期有行的标的，与实时事件名单可能不同；数据集的全部标的绑定（含已停用）都参与读取",
+      "手续费只按实际成交额计；不含滑点与盘口冲击",
+      "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高",
+      "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
+      "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
+      "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
+      "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（加密对 BTC-USDT，不足 30 日或爆仓省略）；低分位容量仅在策略显式引用成交额列时给出，因子现算来源不自动补读成交额列",
+      "区间不足一周，不给出年化收益"
+    ]
+  },
+  "bars": [
+    {
+      "bar_end": "2026-04-12T01:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "C",
+          "market": "spot",
+          "weight": "0.5"
+        },
+        {
+          "instrument_id": "D",
+          "market": "spot",
+          "weight": "0.5"
+        }
+      ],
+      "state_sha256": "40591d3097665a280016fa43ea4eb49a80b7ce42e88f0835ce79d48edfc31738",
+      "items_sha256": "45b090cd4304542637544438857ce2556355537637744ae8aee4a17a0c5ae5b7",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "r": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0.5"
+      },
+      "bar_return": -0.0004997501249374148,
+      "cash": 6.252776074688882e-12,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "C|spot",
+          "quantity": 4.164584374479166,
+          "last_price": 12,
+          "value": 49.97501249375
+        },
+        {
+          "key": "D|spot",
+          "quantity": 3.8442317302884614,
+          "last_price": 13,
+          "value": 49.97501249375
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 99.95002498750625,
+        "traded": 99.9500249875,
+        "fee": 0.04997501249375,
+        "turnover": 0.4997501249375,
+        "spot_value": 99.9500249875,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 99.9500249875,
+        "long_fee": 0.04997501249375,
+        "traded_by_key": {
+          "C|spot": 49.97501249375,
+          "D|spot": 49.97501249375
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "C",
+          "bar_end_time": "2026-04-12T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 4.16458437,
+          "price": 12,
+          "value": 49.97501249
+        },
+        {
+          "market": "spot",
+          "instrument_id": "D",
+          "bar_end_time": "2026-04-12T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 3.84423173,
+          "price": 13,
+          "value": 49.97501249
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-12T02:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "B",
+          "market": "spot",
+          "weight": "0.5"
+        },
+        {
+          "instrument_id": "C",
+          "market": "spot",
+          "weight": "0.5"
+        }
+      ],
+      "state_sha256": "9bc0646c468bfcc583ef7f77e776dd89a3d687528c7fd178f1456412cc311ce0",
+      "items_sha256": "10ec5802a78c405a3990c0bf844d56ba3ba41fbf00eaf7ebc01356a4c89f334f",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "r": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0.5"
+      },
+      "params": {
+        "bias__var": {
+          "window": {
+            "Default": 20,
+            "Overrides": {
+              "A": 10,
+              "B": 17,
+              "C": 23,
+              "D": 30
+            }
+          }
+        }
+      },
+      "bar_return": 0.03954407051281805,
+      "cash": 7.105427357601002e-15,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "B|spot",
+          "quantity": 4.517498079276962,
+          "last_price": 11.5,
+          "value": 51.95122791168506
+        },
+        {
+          "key": "C|spot",
+          "quantity": 4.156098232934805,
+          "last_price": 12.5,
+          "value": 51.95122791168506
+        }
+      ],
+      "outcome": {
+        "equity_before": 103.95443303989006,
+        "equity_after": 103.90245582337013,
+        "traded": 103.95443303988381,
+        "fee": 0.0519772165199419,
+        "turnover": 0.4999999999999699,
+        "spot_value": 103.90245582337012,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 103.90245582337012,
+        "long_price_pnl": 4.004408052383814,
+        "long_fee": 0.0519772165199419,
+        "traded_by_key": {
+          "B|spot": 51.95122791168506,
+          "C|spot": 0.10607676930452214,
+          "D|spot": 51.89712835889423
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "B",
+          "bar_end_time": "2026-04-12T02:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 4.51749808,
+          "price": 11.5,
+          "value": 51.95122791
+        },
+        {
+          "market": "spot",
+          "instrument_id": "D",
+          "bar_end_time": "2026-04-12T02:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 3.84423173,
+          "quantity": 0,
+          "price": 13.5,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-12T03:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "spot",
+          "weight": "0.5"
+        },
+        {
+          "instrument_id": "B",
+          "market": "spot",
+          "weight": "0.5"
+        }
+      ],
+      "state_sha256": "bde3957ee2432f014511e7785a28227036991171ccb3c6f703addf6bf3624b24",
+      "items_sha256": "17f3ca846f38a056ac853ef161871054ddc1545f6a4e6369c115619c9797652c",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "r": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0.5"
+      },
+      "params": {
+        "bias__var": {
+          "window": {
+            "Default": 20,
+            "Overrides": {
+              "A": 10,
+              "B": 17,
+              "C": 23,
+              "D": 30
+            }
+          }
+        }
+      },
+      "bar_return": 0.04121826086956504,
+      "cash": 0,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "A|spot",
+          "quantity": 4.917506106931193,
+          "last_price": 11,
+          "value": 54.09256717624312
+        },
+        {
+          "key": "B|spot",
+          "quantity": 4.507713931353595,
+          "last_price": 12,
+          "value": 54.092567176243136
+        }
+      ],
+      "outcome": {
+        "equity_before": 108.23925397947602,
+        "equity_after": 108.18513435248626,
+        "traded": 108.23925397947599,
+        "fee": 0.054119626989738,
+        "turnover": 0.4999999999999999,
+        "spot_value": 108.18513435248626,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 108.18513435248626,
+        "long_price_pnl": 4.336798156105884,
+        "long_fee": 0.054119626989738,
+        "traded_by_key": {
+          "A|spot": 54.09256717624313,
+          "B|spot": 0.11740977508039663,
+          "C|spot": 54.029277028152464
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "A",
+          "bar_end_time": "2026-04-12T03:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 4.91750611,
+          "price": 11,
+          "value": 54.09256718
+        },
+        {
+          "market": "spot",
+          "instrument_id": "C",
+          "bar_end_time": "2026-04-12T03:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 4.15609823,
+          "quantity": 0,
+          "price": 13,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-12T04:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "spot",
+          "weight": "0.5"
+        },
+        {
+          "instrument_id": "D",
+          "market": "spot",
+          "weight": "0.5"
+        }
+      ],
+      "state_sha256": "099186c50f16986ef274d7032859d895ed0d1b846ee1b36780ca41ee99e1368d",
+      "items_sha256": "c81fa6002d1108afc1e402460afb8231b86c6fa48a2bc9113a49c226752a6fcc",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "r": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0.5"
+      },
+      "params": {
+        "bias__var": {
+          "window": {
+            "Default": 20,
+            "Overrides": {
+              "A": 10,
+              "B": 17,
+              "C": 23,
+              "D": 30
+            }
+          }
+        }
+      },
+      "bar_return": 0.04303882575757578,
+      "cash": 0,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "A|spot",
+          "quantity": 4.9061432825844715,
+          "last_price": 11.5,
+          "value": 56.420647749721425
+        },
+        {
+          "key": "D|spot",
+          "quantity": 3.891079155153202,
+          "last_price": 14.5,
+          "value": 56.420647749721425
+        }
+      ],
+      "outcome": {
+        "equity_before": 112.89774437162866,
+        "equity_after": 112.84129549944285,
+        "traded": 112.89774437162866,
+        "fee": 0.05644887218581433,
+        "turnover": 0.5,
+        "spot_value": 112.84129549944285,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 112.84129549944285,
+        "long_price_pnl": 4.712610019142394,
+        "long_fee": 0.05644887218581433,
+        "traded_by_key": {
+          "A|spot": 0.1306724799872967,
+          "B|spot": 56.34642414191994,
+          "D|spot": 56.420647749721425
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "B",
+          "bar_end_time": "2026-04-12T04:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 4.50771393,
+          "quantity": 0,
+          "price": 12.5,
+          "value": 0
+        },
+        {
+          "market": "spot",
+          "instrument_id": "D",
+          "bar_end_time": "2026-04-12T04:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 3.89107916,
+          "price": 14.5,
+          "value": 56.42064775
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-12T05:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "C",
+          "market": "spot",
+          "weight": "0.5"
+        },
+        {
+          "instrument_id": "D",
+          "market": "spot",
+          "weight": "0.5"
+        }
+      ],
+      "state_sha256": "40591d3097665a280016fa43ea4eb49a80b7ce42e88f0835ce79d48edfc31738",
+      "items_sha256": "8344b268aa46c081bcd0e3a433faa4ec5d220dc55f89b47fd6ed1fe0a4170bcc",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "r": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0.5"
+      },
+      "params": {
+        "bias__var": {
+          "window": {
+            "Default": 20,
+            "Overrides": {
+              "A": 10,
+              "B": 17,
+              "C": 23,
+              "D": 30
+            }
+          }
+        }
+      },
+      "bar_return": 0.03845903135388817,
+      "cash": 7.360917431142866e-12,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "C|spot",
+          "quantity": 4.1850379436093545,
+          "last_price": 14,
+          "value": 58.59053121053096
+        },
+        {
+          "key": "D|spot",
+          "quantity": 3.9060354140353977,
+          "last_price": 15,
+          "value": 58.59053121053096
+        }
+      ],
+      "outcome": {
+        "equity_before": 117.23990671831169,
+        "equity_after": 117.18106242106929,
+        "traded": 117.68859448477755,
+        "fee": 0.058844297242388786,
+        "turnover": 0.5019135453917748,
+        "spot_value": 117.18106242106192,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 117.18106242106192,
+        "long_price_pnl": 4.398611218868837,
+        "long_fee": 0.058844297242388786,
+        "traded_by_key": {
+          "A|spot": 58.87371939101366,
+          "C|spot": 58.59053121053097,
+          "D|spot": 0.2243438832329403
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "A",
+          "bar_end_time": "2026-04-12T05:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 4.90614328,
+          "quantity": 0,
+          "price": 12,
+          "value": 0
+        },
+        {
+          "market": "spot",
+          "instrument_id": "C",
+          "bar_end_time": "2026-04-12T05:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 4.18503794,
+          "price": 14,
+          "value": 58.59053121
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-12T06:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "B",
+          "market": "spot",
+          "weight": "0.5"
+        },
+        {
+          "instrument_id": "C",
+          "market": "spot",
+          "weight": "0.5"
+        }
+      ],
+      "state_sha256": "9bc0646c468bfcc583ef7f77e776dd89a3d687528c7fd178f1456412cc311ce0",
+      "items_sha256": "10ec5802a78c405a3990c0bf844d56ba3ba41fbf00eaf7ebc01356a4c89f334f",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "r": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0.5"
+      },
+      "params": {
+        "bias__var": {
+          "window": {
+            "Default": 20,
+            "Overrides": {
+              "A": 10,
+              "B": 17,
+              "C": 23,
+              "D": 30
+            }
+          }
+        }
+      },
+      "bar_return": 0.034006547619045646,
+      "cash": 0,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "B|spot",
+          "quantity": 4.48762910371636,
+          "last_price": 13.5,
+          "value": 60.58299290017086
+        },
+        {
+          "key": "C|spot",
+          "quantity": 4.178137441391094,
+          "last_price": 14.5,
+          "value": 60.582992900170865
+        }
+      ],
+      "outcome": {
+        "equity_before": 121.22659909989167,
+        "equity_after": 121.16598580034173,
+        "traded": 121.2265990998843,
+        "fee": 0.06061329954994215,
+        "turnover": 0.4999999999999696,
+        "spot_value": 121.16598580034173,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 121.16598580034173,
+        "long_price_pnl": 4.045536678822376,
+        "long_fee": 0.06061329954994215,
+        "traded_by_key": {
+          "B|spot": 60.58299290017086,
+          "C|spot": 0.1000572821647765,
+          "D|spot": 60.54354891754866
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "B",
+          "bar_end_time": "2026-04-12T06:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 4.4876291,
+          "price": 13.5,
+          "value": 60.5829929
+        },
+        {
+          "market": "spot",
+          "instrument_id": "D",
+          "bar_end_time": "2026-04-12T06:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 3.90603541,
+          "quantity": 0,
+          "price": 15.5,
+          "value": 0
+        }
+      ]
+    }
+  ]
+}

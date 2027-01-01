@@ -11,10 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/gatewayauth"
-	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/stretchr/testify/require"
 	"trpc.group/trpc-go/trpc-go/codec"
+
+	"github.com/mooyang-code/moox/packages/gatewayauth"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 )
 
 // 由 scripts/test/e2e/test-strategy-trade-gateway-e2e.sh 驱动：真实的共享网关客户端 → 目录 → 私有 CA 的 TLS 原生主机网关 → Trade。

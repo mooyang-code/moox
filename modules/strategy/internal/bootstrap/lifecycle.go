@@ -8,13 +8,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"trpc.group/trpc-go/trpc-go/log"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
 	"github.com/mooyang-code/moox/modules/strategy/internal/warmup"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report/logsink"
 	"github.com/mooyang-code/moox/packages/tracecontext"
-	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // 策略模块的生命周期（设计 3.8）：模块级只有运行、暂停、恢复追赶三种状态，启用的实例都求值。

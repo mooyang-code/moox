@@ -5,8 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 )
 
 // 周五 ok、周一跳过：运行口径只剩 24 小时（周一到周三的一半），但上次成功在周五，按 3 个间隔算的 success stale 会在

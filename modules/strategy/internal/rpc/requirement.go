@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // taskRequirement 由 DSL 推出建实例要绑定的因子任务（管理台据此列出要选的任务）：

@@ -10,7 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	"trpc.group/trpc-go/trpc-go/log"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/tradeowner"
@@ -20,7 +21,7 @@ import (
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/spacecontext"
-	"trpc.group/trpc-go/trpc-go/log"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // Resolver 解析绑定、装配最新周期（试算）并校验回放区间。

@@ -3,15 +3,16 @@ package replay
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"testing"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // recheckFixture 返回一个 1h 的 crypto 复查场景：区间在覆盖之内，复查本身应当通过。

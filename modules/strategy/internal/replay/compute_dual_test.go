@@ -6,10 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/stretchr/testify/require"
 	"trpc.group/trpc-go/trpc-go/client"
+
+	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )

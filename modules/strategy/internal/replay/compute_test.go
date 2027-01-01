@@ -11,13 +11,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
+	"github.com/stretchr/testify/require"
+	"trpc.group/trpc-go/trpc-go/client"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"github.com/stretchr/testify/require"
-	"trpc.group/trpc-go/trpc-go/client"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -241,7 +245,7 @@ func TestComputeSourceMatchesViewSource(t *testing.T) {
 					require.Equal(t, want[i].Equity, got[i].Equity, "第 %d 期权益", i)
 					require.Equal(t, "{}", string(got[i].ParamsJSON), "不调参时没有逐期提交的参数")
 				}
-				var metrics Metrics
+				var metrics sim.Metrics
 				require.NoError(t, json.Unmarshal(done.MetricsJSON, &metrics))
 				require.Contains(t, strings.Join(metrics.Limitations, "\n"), "因子现算")
 				require.Contains(t, strings.Join(metrics.Limitations, "\n"), "数据集登记 3 个标的，参与 3 个", "局限说明写明登记数与参与数")
@@ -306,7 +310,7 @@ func (c tunedComputeClient) GetView(ctx context.Context, spaceID, datasetID stri
 func (tunedComputeClient) GetFactor(_ context.Context, factorID string) (upstream.FactorInfo, error) {
 	info := upstream.FactorInfo{FactorID: factorID, DefinitionHash: "h-" + factorID}
 	if factorID == "f" {
-		info.Params = []upstream.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}
+		info.Params = []frame.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}
 	}
 	return info, nil
 }
@@ -555,7 +559,7 @@ type viewSession struct {
 	first     map[string]int64
 }
 
-func (e *viewEngine) query(datasetID string, at time.Time, columns []string) []upstream.Row {
+func (e *viewEngine) query(datasetID string, at time.Time, columns []string) []frame.Row {
 	view, _ := e.client.GetView(context.Background(), "crypto", datasetID)
 	subjects, _ := e.client.ListDatasetSubjects(context.Background(), "crypto", view.DatasetID)
 	rows, _, _ := e.client.QueryRows(context.Background(), "crypto", upstream.Query{DatasetID: datasetID, Frequency: "1h", Subjects: subjects, Start: at, End: at.Add(time.Nanosecond), Columns: columns})

@@ -5,13 +5,15 @@ package readiness
 
 import (
 	"fmt"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"sort"
 	"strings"
 
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+
+	"google.golang.org/protobuf/proto"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 	"github.com/mooyang-code/moox/packages/factorname"
-	"google.golang.org/protobuf/proto"
 )
 
 // PeriodDetailType 是因子周期明细在 ViewDataReady.detail_type 里的取值，与因子模块写入时一致。

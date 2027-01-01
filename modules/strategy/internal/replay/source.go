@@ -4,64 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/packages/factorname"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
-// barSource 是回放主帧的输入来源：给出一段连续 bar 的行与年龄判定所需的历史，返回值按市场分。主循环、evaluateBar 与账本
-// 不关心来源。View 来源（viewSource）一次返回一整段，每个市场一个 View；
-// nextParams 是上一根策略求出的参数，留给按参数现算的来源，View 来源不用它。
-type barSource interface {
-	Load(ctx context.Context, bars []period.PeriodBoundaries, nextParams engine.ParamSet) (map[string]marketSegment, error)
-	// End 是当前有效的终点（不含）：来源在读取过程中可能截短它（例如 View 重建了索引，按新索引复查剩余区间）。
-	End() time.Time
-	// Applied 是这一根（bar_start 的 Unix 秒）因子实际生效的、由回放逐期提交的可变成员参数，写进每期记录；
-	// View 来源没有逐期提交的参数，返回 nil。
-	Applied(key int64) engine.ParamSet
-	// Rejected 是这一根被因子引擎拒绝的逐期提交参数的说明（成员与原因），并进这一期摘要的 notes；View 来源返回 nil。
-	Rejected(key int64) []string
-	Close(ctx context.Context) error
-}
-
-// marketSegment 是一个市场一段读取的结果：行与年龄判定的依据，以及各附加来源这一段的行（来源名 → 行）。
-type marketSegment struct {
-	rows    input.RangeRows
-	ages    ageProber
-	sources map[string]input.RangeRows
-}
-
-// ageProber 给出一根 bar 判定 n 根年龄的探针：View 来源按读到的历史行（presence），“因子现算”来源按引擎给的根数（engineAges）。
-type ageProber interface {
-	probe(n int, bar period.PeriodBoundaries) input.AgeProbe
-}
-
-// replayMarket 是回放的一个市场：市场名、数据集的全部标的绑定（含已停用，回放中都视为活跃）与列出的标的（年龄判定用，
-// 构造时算一次）。与输入来源无关，求值与估值只用它。
-type replayMarket struct {
-	market   string
-	subjects []upstream.Subject
-	listed   map[string]struct{}
-}
-
-func newReplayMarket(market string, subjects []upstream.Subject) *replayMarket {
-	listed := make(map[string]struct{}, len(subjects))
-	for _, subject := range subjects {
-		listed[subject.SubjectID] = struct{}{}
-	}
-	return &replayMarket{market: market, subjects: subjects, listed: listed}
-}
-
-// viewMarket 是 View 来源里的一个市场：这个市场结果 View 的行读取器、年龄判定用的历史读取器与各附加来源的行读取器。
+// viewMarket 是 View 来源里的一个市场：内嵌纯内存市场信息，配这个市场结果 View 的行读取器、年龄判定用的历史读取器与各附加来源的行读取器。
 type viewMarket struct {
-	*replayMarket
+	sim.Market
 	task    store.ReplayTask
 	rows    *input.RangeLoader
 	history *input.RangeLoader
@@ -73,46 +32,30 @@ type viewMarket struct {
 	seedPrev bool
 }
 
-func newViewMarket(market *replayMarket, task store.ReplayTask, rows, history *input.RangeLoader) *viewMarket {
-	return &viewMarket{replayMarket: market, task: task, rows: rows, history: history, passed: make(map[int]map[string]struct{})}
+func newViewMarket(market sim.Market, task store.ReplayTask, rows, history *input.RangeLoader) *viewMarket {
+	return &viewMarket{Market: market, task: task, rows: rows, history: history, passed: make(map[int]map[string]struct{})}
 }
 
-// viewSource 是读 View 的输入来源：按段读取各市场回放的行与年龄判定所需的历史，跟随活动索引换代。某个市场读取期间活动索引换了
-// 一代时，按新索引复查从本段起的剩余区间，通过才让这个市场的两个读取器一起切换过去、整段重读，并按新索引截短终点；否则失败，
-// 不静默改读一代可能已经丢掉较早 bar 的新索引。一次回放内最多跟随 maxIndexSwitches 次（各市场合计）。
+// viewSource 是读 View 的输入来源（实现 sim.BarSource）：按段读取各市场回放的行与年龄判定所需的历史，跟随活动索引换代。
 type viewSource struct {
 	runner   *Runner
 	job      store.Replay
 	resolved input.Resolved
 	program  *dsl.Program
 	markets  []*viewMarket
-	// acc 记录换代的局限说明：每次换代成功后立即写入，回放失败或取消时保存的部分指标也带着它；abort 在退避前后确认
-	// 回放没有被取消。
-	acc      *accumulator
+	acc      *sim.Accumulator
 	abort    func(context.Context) error
 	switches int
-	// end 是当前有效的终点（不含）：换代后可能被新索引截短。
-	end time.Time
-	// group 非空时换代由它统一跟随（策略池回放的全部成员共用一个计数，一起切换），switches 不用。
-	group *readerGroup
-}
-
-// mainColumns 返回读某个市场的主帧 View 的行要取的列：close（估值用）、当期列、bars[-1] 列；规则或参数表达式用了 params() 时
-// 另取 __params 列（实时也读它），没用时不取，查询与改造前相同。
-func mainColumns(program *dsl.Program, market string) []string {
-	columns := append(append([]string{"close"}, program.ColumnsFor(market)...), program.PreviousColumns...)
-	if len(program.ParamRefs) > 0 {
-		columns = append(columns, factorname.ParamsColumn)
-	}
-	return uniqueStrings(columns)
+	end      time.Time
+	group    *readerGroup
 }
 
 // newViewSource 构造单策略回放的 View 来源：每个市场一个行读取器与一个年龄判定的历史读取器，加上附加来源的读取器。
 // 按回放模式与 View 实际列自动补读 open（next_open 模式）、adj_factor（除权除息）、limit_pct（涨跌停）、amount/quote_volume（资金容量）及永续资金费列。
 func (r *Runner) newViewSource(ctx context.Context, job store.Replay, resolved input.Resolved, program *dsl.Program, views map[string]upstream.ViewInfo,
-	markets []*replayMarket, end time.Time, acc *accumulator, abort func(context.Context) error) (*viewSource, error) {
+	markets []sim.Market, end time.Time, acc *sim.Accumulator, abort func(context.Context) error) (*viewSource, error) {
 	columnsOf := func(market string) []string {
-		columns := mainColumns(program, market)
+		columns := sim.MainColumns(program, market)
 		if job.FillMode == store.ReplayFillNextOpen {
 			columns = append(columns, "open")
 		}
@@ -131,14 +74,14 @@ func (r *Runner) newViewSource(ctx context.Context, job store.Replay, resolved i
 		if job.FundingColumn != "" && market == dsl.MarketSwap {
 			columns = append(columns, job.FundingColumn)
 		}
-		return uniqueStrings(columns)
+		return sim.UniqueStrings(columns)
 	}
 	source := &viewSource{runner: r, job: job, resolved: resolved, program: program, end: end, acc: acc, abort: abort}
 	for _, market := range markets {
-		view := views[market.market]
-		vm := newViewMarket(market, job.Tasks[market.market],
-			&input.RangeLoader{Client: r.Client, SpaceID: job.SpaceID, View: view, Subjects: market.subjects, Columns: columnsOf(market.market), Abort: abort},
-			&input.RangeLoader{Client: r.Client, SpaceID: job.SpaceID, View: view, Subjects: market.subjects, Columns: []string{"close"}, Abort: abort})
+		view := views[market.Market]
+		vm := newViewMarket(market, job.Tasks[market.Market],
+			&input.RangeLoader{Client: r.Client, SpaceID: job.SpaceID, View: view, Subjects: market.Subjects, Columns: columnsOf(market.Market), Abort: abort},
+			&input.RangeLoader{Client: r.Client, SpaceID: job.SpaceID, View: view, Subjects: market.Subjects, Columns: []string{"close"}, Abort: abort})
 		vm.seedPrev = viewHasColumn(view, "limit_pct")
 		source.markets = append(source.markets, vm)
 	}
@@ -162,7 +105,7 @@ func (s *viewSource) Close(context.Context) error { return nil }
 // usesTask 报告这个来源有没有读任务键（市场）taskKey 上的 View。
 func (s *viewSource) usesTask(taskKey string) bool {
 	for _, market := range s.markets {
-		if market.market == taskKey {
+		if market.Market.Market == taskKey {
 			return true
 		}
 	}
@@ -173,7 +116,7 @@ func (s *viewSource) usesTask(taskKey string) bool {
 // 缓存一致，换代后重新判定。
 func (s *viewSource) switchView(taskKey string, view upstream.ViewInfo) {
 	for _, market := range s.markets {
-		if market.market == taskKey {
+		if market.Market.Market == taskKey {
 			market.rows.View, market.history.View = view, view
 			clear(market.passed)
 		}
@@ -181,11 +124,11 @@ func (s *viewSource) switchView(taskKey string, view upstream.ViewInfo) {
 }
 
 // Load 读一段 bar（View 来源不用 nextParams）。
-func (s *viewSource) Load(ctx context.Context, segment []period.PeriodBoundaries, _ engine.ParamSet) (map[string]marketSegment, error) {
+func (s *viewSource) Load(ctx context.Context, segment []period.PeriodBoundaries, _ engine.ParamSet) (map[string]sim.MarketSegment, error) {
 	revisionRereads := 0
 reload:
 	for {
-		loaded := make(map[string]marketSegment, len(s.markets))
+		loaded := make(map[string]sim.MarketSegment, len(s.markets))
 		for _, market := range s.markets {
 			readFrom := segment[0].StorageStart
 			if (s.program.UsesPreviousBar || market.seedPrev) && !segment[0].PreviousStart.IsZero() {
@@ -193,7 +136,7 @@ reload:
 			}
 			market.history.ExpectedRevision = 0
 			rows, err := market.rows.Load(ctx, readFrom, segment[len(segment)-1].StorageStart.Add(time.Nanosecond))
-			var ages *presence
+			var ages *frame.Presence
 			if err == nil {
 				// 年龄探针固定到主数据读到的修订号：两次读取之间同一代索引发生原地补算时，丢弃整段重读，不混用两个修订号。
 				market.history.ExpectedRevision = rows.Revision
@@ -207,7 +150,7 @@ reload:
 					continue reload
 				}
 			}
-			var sources map[string]input.RangeRows
+			var sources map[string]frame.RangeRows
 			if err == nil {
 				sources, err = loadSourceSegment(ctx, s.resolved, market, segment)
 			}
@@ -216,11 +159,11 @@ reload:
 				if err != nil {
 					return nil, err
 				}
-				loaded[market.market] = marketSegment{rows: rows, ages: ages, sources: sources}
+				loaded[market.Market.Market] = sim.MarketSegment{Rows: rows, Ages: ages, Sources: sources}
 				continue
 			}
 			if s.group != nil {
-				if err := s.group.follow(ctx, market.market, changed.View, segment[0].StorageStart); err != nil {
+				if err := s.group.follow(ctx, market.Market.Market, changed.View, segment[0].StorageStart); err != nil {
 					return nil, err
 				}
 				continue reload
@@ -229,14 +172,14 @@ reload:
 				return nil, fmt.Errorf("View %s 的活动索引在回放过程中持续变化，请稍后重新发起回放", market.task.DatasetID)
 			}
 			s.switches++
-			taskKey := market.market
+			taskKey := market.Market.Market
 			view, end, err := s.runner.recheckView(ctx, s.job, taskKey, s.resolved, s.program, changed.View, segment[0].StorageStart, s.end, true, s.abort)
 			if err != nil {
 				return nil, err
 			}
 			s.end = end
 			s.switchView(taskKey, view)
-			s.acc.setNote(noteIndexSwitch, fmt.Sprintf("回放过程中 View 重建了 %d 次索引，每次都按新索引复查了剩余区间后继续", s.switches))
+			s.acc.SetNote(sim.NoteIndexSwitch, fmt.Sprintf("回放过程中 View 重建了 %d 次索引，每次都按新索引复查了剩余区间后继续", s.switches))
 			continue reload
 		}
 		for _, market := range s.markets {
@@ -260,7 +203,7 @@ func attachSources(ctx context.Context, client upstream.Client, spaceID string, 
 			if len(columns) == 0 {
 				continue
 			}
-			task := resolved.Sources[name].Tasks[reader.market]
+			task := resolved.Sources[name].Tasks[reader.Market.Market]
 			view, ok := views[task.DatasetID]
 			if !ok {
 				var err error
@@ -269,8 +212,8 @@ func attachSources(ctx context.Context, client upstream.Client, spaceID string, 
 				}
 				views[task.DatasetID] = view
 			}
-			subjects := make([]upstream.Subject, 0, len(reader.subjects))
-			for _, subject := range reader.subjects {
+			subjects := make([]frame.Subject, 0, len(reader.Subjects))
+			for _, subject := range reader.Subjects {
 				subject.SeriesTag = ""
 				subjects = append(subjects, subject)
 			}
@@ -282,12 +225,12 @@ func attachSources(ctx context.Context, client upstream.Client, spaceID string, 
 
 // loadSourceSegment 读一段 bar 要用到的来源行：从第一根主帧应读的来源 bar 的前一根（多取一根）到最后一根主帧应读的那一根。
 // 来源 View 在回放过程中换了索引时直接失败（不跟随换代），请重新发起回放。
-func loadSourceSegment(ctx context.Context, resolved input.Resolved, reader *viewMarket, segment []period.PeriodBoundaries) (map[string]input.RangeRows, error) {
+func loadSourceSegment(ctx context.Context, resolved input.Resolved, reader *viewMarket, segment []period.PeriodBoundaries) (map[string]frame.RangeRows, error) {
 	if len(reader.sources) == 0 {
 		return nil, nil
 	}
-	out := make(map[string]input.RangeRows, len(reader.sources))
-	for _, name := range sortedNames(reader.sources) {
+	out := make(map[string]frame.RangeRows, len(reader.sources))
+	for _, name := range slices.Sorted(maps.Keys(reader.sources)) {
 		source := resolved.Sources[name]
 		first, err := source.Period(segment[0].BarEnd)
 		if err != nil {

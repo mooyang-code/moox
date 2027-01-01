@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
+	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/factorname"
 	"github.com/mooyang-code/moox/packages/frequency"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // 本文件是附加列来源（S7）的绑定：实例为每个来源另外绑定一组因子任务，任务键与主帧相同（市场），登记为 来源名:市场。
@@ -44,9 +44,9 @@ func (s SourceBinding) ReadinessBinding() readiness.Binding {
 	return readiness.Binding{Factors: factors}
 }
 
-// Period 返回主帧收盘于 barEnd 的这一根应读的来源 bar（收盘时刻不晚于 barEnd 的最新一根）。
+// Period 返回主帧收盘于 barEnd 的这一根应读的来源 bar（收盘时刻不晚于 barEnd 的最新一根，委托 strategycore/frame）。
 func (s SourceBinding) Period(barEnd time.Time) (period.PeriodBoundaries, error) {
-	return period.ClosedPeriod(s.Calendar, s.Bar, barEnd)
+	return frame.SourceBinding{Bar: s.Bar, Calendar: s.Calendar}.Period(barEnd)
 }
 
 // HasSources 报告实例绑定了附加来源。
@@ -71,69 +71,14 @@ func (r Resolved) RoleOfDataset(datasetID string) (key, source string, ok bool) 
 	return "", "", false
 }
 
-// ExpectedSources 返回主帧收盘于 barEnd 的这一根要等的附加来源名（排序）：
-// 当来源的最新一根已收盘 bar（ClosedPeriod(来源日历, 来源周期, barEnd)）的收盘时刻落在
-// (上一根主帧收盘, 本根主帧收盘] 内时，本根主帧要等它。
-// 相位不同时（如 1h@15m 主帧 + 1d 来源），收盘在次日 00:15 的 23:15 主帧会等次日 00:00 收盘的 D 日日线。
+// ExpectedSources 返回主帧收盘于 barEnd 的这一根要等的附加来源名（排序，委托 strategycore/frame）。
 func (r Resolved) ExpectedSources(barEnd time.Time) ([]string, error) {
-	if len(r.Sources) == 0 {
-		return nil, nil
-	}
-	mainBoundary, err := period.FromBarEnd(r.Calendar, r.Bar, barEnd)
-	if err != nil {
-		return nil, err
-	}
-	if !mainBoundary.BarEnd.Equal(barEnd) {
-		return nil, fmt.Errorf("bar_end %s 不是主帧 %s 周期的收盘时刻", barEnd.UTC().Format(time.RFC3339), r.Bar)
-	}
-	var prevEnd time.Time
-	if !mainBoundary.PreviousStart.IsZero() {
-		prev, err := period.FromStorageStart(r.Calendar, r.Bar, mainBoundary.PreviousStart)
-		if err != nil {
-			return nil, err
-		}
-		prevEnd = prev.BarEnd
-	}
-	var expected []string
-	for _, name := range r.SourceNames() {
-		source := r.Sources[name]
-		boundary, err := source.Period(mainBoundary.BarEnd)
-		if err != nil {
-			return nil, err
-		}
-		if sourceClosesInWindow(boundary.BarEnd, prevEnd, mainBoundary.BarEnd) {
-			expected = append(expected, name)
-		}
-	}
-	return expected, nil
+	return r.Frame().ExpectedSources(barEnd)
 }
 
-// sourceClosesInWindow 报告来源收盘时刻 sourceEnd 是否落在 (prevMainEnd, mainEnd] 内。
-// 当主帧没有上一根（交易日历首日第一根，prevMainEnd 为零值）时退回精确相等。
-func sourceClosesInWindow(sourceEnd, prevMainEnd, mainEnd time.Time) bool {
-	if sourceEnd.After(mainEnd) {
-		return false
-	}
-	if prevMainEnd.IsZero() {
-		return sourceEnd.Equal(mainEnd)
-	}
-	return sourceEnd.After(prevMainEnd)
-}
-
-// SourceTargetBarEnd 把来源收盘时刻 sourceEnd 映射到收盘时刻不早于 sourceEnd 的第一根主帧（bar_end）：
-// 与 ExpectedSources 严格互逆，即 sourceEnd 恰好落在 (上一根主帧收盘, 返回的主帧收盘] 内。
+// SourceTargetBarEnd 把来源收盘时刻 sourceEnd 映射到收盘时刻不早于 sourceEnd 的第一根主帧（委托 strategycore/frame）。
 func (r Resolved) SourceTargetBarEnd(sourceEnd time.Time) (time.Time, error) {
-	latest, err := period.ClosedPeriod(r.Calendar, r.Bar, sourceEnd)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if latest.BarEnd.Equal(sourceEnd) {
-		return latest.BarEnd, nil
-	}
-	if latest.NextEnd.IsZero() {
-		return time.Time{}, fmt.Errorf("来源收盘时刻 %s 之后没有可用的主帧周期", sourceEnd.UTC().Format(time.RFC3339))
-	}
-	return latest.NextEnd, nil
+	return r.Frame().SourceTargetBarEnd(sourceEnd)
 }
 
 // ExpectedViews 返回主帧收盘于 barEnd 的这一根要等到齐的 View：主帧的全部 View，加上收盘落在
@@ -188,29 +133,8 @@ func (r Resolved) AllTasks() map[string]string {
 	return tasks
 }
 
-// CompileColumns 返回编译 DSL 用的全部列：主帧各 View 共有的列，加上写作 来源名.列名 的来源列。
-// 配对策略是两条腿所在市场各自的列，写作 long.列名、short.列名。
-func (r Resolved) CompileColumns() []string {
-	if r.PairColumns != nil {
-		var columns []string
-		for _, leg := range []string{dsl.LegLong, dsl.LegShort} {
-			for _, column := range r.PairColumns[r.Market.LegMarket(leg)] {
-				columns = append(columns, dsl.SourceColumn(leg, column))
-			}
-		}
-		return columns
-	}
-	if !r.HasSources() {
-		return r.ViewColumns
-	}
-	columns := append([]string(nil), r.ViewColumns...)
-	for _, name := range r.SourceNames() {
-		for _, column := range r.Sources[name].ViewColumns {
-			columns = append(columns, dsl.SourceColumn(name, column))
-		}
-	}
-	return columns
-}
+// CompileColumns 返回编译 DSL 用的全部列（委托 strategycore/frame）。
+func (r Resolved) CompileColumns() []string { return r.Frame().CompileColumns() }
 
 // boundTasks 是按任务键拆开的实例登记：主帧（市场 → 任务）与附加来源（来源名 → 市场 → 任务）。
 type boundTasks struct {
