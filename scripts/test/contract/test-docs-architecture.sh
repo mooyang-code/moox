@@ -23,6 +23,7 @@ module_dirs=(
   modules/trade
   packages
   tools/errorlang
+  tools/targetdiff
   tools/zstddict
 )
 for dir in modules/*; do

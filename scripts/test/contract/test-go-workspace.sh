@@ -27,6 +27,7 @@ MODULES=(
   modules/trade
   packages
   tools/errorlang
+  tools/targetdiff
   tools/zstddict
 )
 
