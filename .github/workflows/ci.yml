@@ -118,10 +118,9 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/ci/install-proto-tools.sh
-          go_bin="$(go env GOPATH)/bin"
-          mkdir -p "${go_bin}"
+          # 只前置固定工具目录（install-proto-tools.sh 已确保配套工具自包含在该目录内），
+          # 避免把 GOPATH/bin 写进 GITHUB_PATH 盖过固定 Go 版本编译的 protoc-gen-go / goimports。
           echo "${HOME}/.local/moox-proto-tools/bin" >> "${GITHUB_PATH}"
-          echo "${go_bin}" >> "${GITHUB_PATH}"
       - name: Run make verify-ci-${{ matrix.group }}
         run: make verify-ci-${{ matrix.group }}
 
@@ -398,10 +397,9 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/ci/install-proto-tools.sh
-          go_bin="$(go env GOPATH)/bin"
-          mkdir -p "${go_bin}"
+          # 只前置固定工具目录（install-proto-tools.sh 已确保配套工具自包含在该目录内），
+          # 避免 GitHub Actions 逐行前置 GITHUB_PATH 时把宿主机 GOPATH/bin 里的旧版 protoc-gen-go 排到前面。
           echo "${HOME}/.local/moox-proto-tools/bin" >> "${GITHUB_PATH}"
-          echo "${go_bin}" >> "${GITHUB_PATH}"
       - name: Check self-hosted runner
         run: bash scripts/ci/check-runner.sh
       - run: make verify
