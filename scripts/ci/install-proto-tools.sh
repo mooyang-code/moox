@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # 安装并校验固定版本的 proto/tRPC 代码生成工具（protoc、protoc-gen-go、goimports、trpc-open 及 trpc-open 配套工具），
-# 供 PR CI 与自托管运行器共享，确保两处 make proto-check 产物逐字节一致。
+# 且所有 Go 工具必须由仓库固定的 Go 版本（.go-version）编译，确保 PR CI（Linux）与自托管运行器（macOS）的
+# make proto-check 产物逐字节一致（避免不同 Go 版本的 go/format 在 oneof 注释等处产生差异）。
 set -euo pipefail
 
 PROTOC_VERSION="36.2"
 PROTOC_GEN_GO_VERSION="v1.33.0"
 GOIMPORTS_VERSION="v0.24.0"
 TRPC_CMDLINE_VERSION="v1.0.9"
+GO_VERSION="$(go env GOVERSION)"
 
 TOOLS_DIR="${MOOX_PROTO_TOOLS_DIR:-${HOME}/.local/moox-proto-tools}"
 TOOLS_BIN="${TOOLS_DIR}/bin"
 STAMP_FILE="${TOOLS_DIR}/.versions"
 ASSETS_DIR="${HOME}/.trpc-cmdline-assets"
-EXPECTED_STAMP="protoc=${PROTOC_VERSION} protoc-gen-go=${PROTOC_GEN_GO_VERSION} goimports=${GOIMPORTS_VERSION} trpc-cmdline=${TRPC_CMDLINE_VERSION}"
+EXPECTED_STAMP="go=${GO_VERSION} protoc=${PROTOC_VERSION} protoc-gen-go=${PROTOC_GEN_GO_VERSION} goimports=${GOIMPORTS_VERSION} trpc-cmdline=${TRPC_CMDLINE_VERSION}"
 
 go_bin_dir="$(go env GOPATH)/bin"
 go_mod_cache="$(go env GOMODCACHE)"
@@ -21,14 +23,17 @@ mkdir -p "${TOOLS_BIN}" "${go_bin_dir}"
 tools_ready_in_dir() {
   [[ -f "${STAMP_FILE}" ]] || return 1
   [[ "$(cat "${STAMP_FILE}")" == "${EXPECTED_STAMP}" ]] || return 1
-  for bin in protoc protoc-gen-go goimports trpc-open protoc-gen-validate protoc-gen-validate-go mockgen flatc; do
+  for bin in protoc protoc-gen-go goimports trpc-open; do
     [[ -x "${TOOLS_BIN}/${bin}" ]] || return 1
+  done
+  for bin in protoc-gen-validate protoc-gen-validate-go mockgen flatc; do
+    [[ -x "${TOOLS_BIN}/${bin}" ]] || command -v "${bin}" >/dev/null 2>&1 || return 1
   done
   [[ -f "${ASSETS_DIR}/VERSION" && "$(tr -d '[:space:]' < "${ASSETS_DIR}/VERSION")" == "${TRPC_CMDLINE_VERSION}" ]] || return 1
   return 0
 }
 
-# 自托管运行器若已在 PATH 预装完全一致的版本（含配套工具与 assets），直接复用，不走外网下载。
+# 自托管运行器若已在 PATH 预装完全一致的版本（含 Go 编译版本与 assets），直接复用，不走外网下载。
 system_tools_match() {
   for bin in protoc protoc-gen-go goimports trpc-open protoc-gen-validate protoc-gen-validate-go mockgen flatc; do
     command -v "${bin}" >/dev/null 2>&1 || return 1
@@ -36,6 +41,8 @@ system_tools_match() {
   [[ "$(protoc --version 2>/dev/null || true)" == "libprotoc ${PROTOC_VERSION}" ]] || return 1
   [[ "$(protoc-gen-go --version 2>/dev/null || true)" == "protoc-gen-go ${PROTOC_GEN_GO_VERSION}" ]] || return 1
   [[ "$(trpc-open version 2>/dev/null || true)" == *"${TRPC_CMDLINE_VERSION}"* ]] || return 1
+  [[ "$(go version -m "$(command -v protoc-gen-go)" 2>/dev/null | head -n 1 || true)" == *": ${GO_VERSION}" ]] || return 1
+  [[ "$(go version -m "$(command -v goimports)" 2>/dev/null | head -n 1 || true)" == *": ${GO_VERSION}" ]] || return 1
   [[ -f "${ASSETS_DIR}/VERSION" && "$(tr -d '[:space:]' < "${ASSETS_DIR}/VERSION")" == "${TRPC_CMDLINE_VERSION}" ]] || return 1
   return 0
 }
@@ -51,6 +58,14 @@ if [[ "${MOOX_PROTO_TOOLS_FORCE_INSTALL:-0}" != "1" ]] && system_tools_match; th
 fi
 
 install_protoc() {
+  # 若本机 PATH 已有完全同版本的 protoc，直接软链复用，避免自托管运行器重复下载 GitHub Release。
+  local existing_protoc
+  existing_protoc="$(command -v protoc 2>/dev/null || true)"
+  if [[ -n "${existing_protoc}" && "${existing_protoc}" != "${TOOLS_BIN}/protoc" && "$("${existing_protoc}" --version 2>/dev/null || true)" == "libprotoc ${PROTOC_VERSION}" ]]; then
+    ln -sf "${existing_protoc}" "${TOOLS_BIN}/protoc"
+    return 0
+  fi
+
   local os arch zip_name base_url tmp_dir
   case "$(uname -s)" in
     Linux) os="linux" ;;

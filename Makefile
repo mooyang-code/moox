@@ -131,6 +131,7 @@ proto-check:
 		echo "proto-check 失败：重新运行 make proto 后产生未提交差异，请执行 make proto 并提交变更：" >&2; \
 		git status --short >&2; \
 		git diff --stat >&2; \
+		git diff | head -n 60 >&2; \
 		exit 1; \
 	fi
 

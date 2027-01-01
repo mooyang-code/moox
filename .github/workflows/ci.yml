@@ -111,7 +111,7 @@ jobs:
           path: |
             ~/.local/moox-proto-tools
             ~/.trpc-cmdline-assets
-          key: proto-tools-${{ runner.os }}-${{ hashFiles('scripts/ci/install-proto-tools.sh') }}
+          key: proto-tools-${{ runner.os }}-${{ hashFiles('scripts/ci/install-proto-tools.sh', '.go-version') }}
       - name: Install pinned proto tools
         if: matrix.group == 'core'
         shell: bash
