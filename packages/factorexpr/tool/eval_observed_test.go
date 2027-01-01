@@ -29,10 +29,9 @@ func TestRunEvalMixedCurrentAndObservedSameExpression(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// bar 0..2 三只标的都在；bar 3 时 DELIST 退市（无真实行），但 delay(close,1) 在 bar 3 仍有 bar 2 的值 300。
-	// 因此在 bar 3：
-	//   - current 截面有 3 个有效值：BTC=102 (rank 1/3), ETH=202 (rank 2/3), DELIST=302 (rank 1)
-	//   - observed 截面排除无源行的 DELIST，只有 2 个有效值：BTC=102 (rank 0.5), ETH=202 (rank 1.0)
+	// bar 0..2 三只标的都在；bar 3 时 DELIST 退市（无真实行），但 delay(close,1) 在 bar 3 仍有 bar 2 的值 302。
+	// M2b 截面口径收口后，observed 与 current 在截面计算时均仅认该时刻真实源行（RealPresent），
+	// 因此 bar 3 两者均排除 DELIST，只有 BTC=102 (rank 0.5) 与 ETH=202 (rank 1.0)。
 	csvPath := filepath.Join(dir, "bars.csv")
 	csvText := "data_time,subject_id,series_tag,close\n" +
 		"2025-01-01T00:00:00Z,BTC,spot,100\n" +
@@ -87,13 +86,12 @@ func TestRunEvalMixedCurrentAndObservedSameExpression(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantCur := 1.0 / 3.0
-			wantObs := 0.5
-			if gotCur < wantCur-1e-12 || gotCur > wantCur+1e-12 {
-				t.Fatalf("order %v BTC@03:00 f_cur = %v, want %v", order, gotCur, wantCur)
+			want := 0.5
+			if gotCur < want-1e-12 || gotCur > want+1e-12 {
+				t.Fatalf("order %v BTC@03:00 f_cur = %v, want %v", order, gotCur, want)
 			}
-			if gotObs < wantObs-1e-12 || gotObs > wantObs+1e-12 {
-				t.Fatalf("order %v BTC@03:00 f_obs = %v, want %v", order, gotObs, wantObs)
+			if gotObs < want-1e-12 || gotObs > want+1e-12 {
+				t.Fatalf("order %v BTC@03:00 f_obs = %v, want %v", order, gotObs, want)
 			}
 		}
 		if !foundBTC {

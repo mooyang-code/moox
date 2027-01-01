@@ -40,7 +40,7 @@ func TestCanonicalTextReflectsComputation(t *testing.T) {
 			t.Errorf("canonical should change for:\n%s", text)
 		}
 	}
-	if ExprVersion != "expr/2" {
+	if ExprVersion != "expr/3" {
 		t.Fatalf("ExprVersion = %s", ExprVersion)
 	}
 }

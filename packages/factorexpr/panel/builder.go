@@ -19,7 +19,7 @@ type Options struct {
 	// Series 是面板包含的序列键；内部由 exec.NewPanel 按 (Subject, Tag) 确定性排序。
 	Series []exec.SeriesKey
 	// FillGaps 为真时，对通过 AddRow 写入的稀疏源行按 FillRule 填充单条序列在 [firstReal, lastReal]
-	// 之间的内部缺失周期（exec.Panel 中 Present=true、is_filled=1，RealPresent 仍为 false）。
+	// 之间的内部缺失周期（exec.Panel 中 Present=true、Filled=true、RealPresent=false、is_filled=1）。
 	// 为假时不做内部填充（供 --no-fill-gaps 使用）。
 	FillGaps bool
 	// FillRules 是列级填充规则覆盖（通常来自 dataset.json 的 attributes.fill）；未指定的列按 DefaultFillRule 推导。
@@ -246,7 +246,7 @@ func (b *Builder) AddRun(seriesIdx, gridStart int, colValues [][]float64, filled
 		}
 		b.panel.SetRun(c, seriesIdx, gridStart, colValues[c])
 	}
-	b.panel.MarkPresentRun(seriesIdx, gridStart, count)
+	b.panel.MarkRun(seriesIdx, gridStart, filled)
 	for j := 0; j < count; j++ {
 		if filled[j] {
 			continue
@@ -350,7 +350,7 @@ func (b *Builder) fillInternalGaps() {
 				}
 			}
 			prevClose = nextClose
-			b.panel.MarkPresent(s, t)
+			b.panel.MarkFilled(s, t)
 		}
 	}
 }

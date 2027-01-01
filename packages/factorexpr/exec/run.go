@@ -440,9 +440,14 @@ func (r *runner) compute(index int, node *factorexpr.ProgramNode) error {
 }
 
 // computeCross 计算截面节点：每个时刻、每个 series_tag 组在成员标的范围之内取出全部参数（分组键单独放进 Section.Group），
-// 交给内核算出逐行结果。逐行变换类的 NaN 行为 NaN；聚合广播类的统计量写给组内范围之内的每一行（包括输入为 NaN 的行，以及
-// 这一刻没有源行的序列；范围列在 Options.PresentOnly 里时例外，这些序列这一刻为 NaN）。范围之外的行为 NaN。内核报告的告警（例如回归奇异）只统计目标区间 [Start, End] 内的截面，
-// 历史截面在它自己作为目标的那一期统计，不重复计数。
+// 交给内核算出逐行结果。
+//   - 内部缺期填充行（Panel.Filled）绝不进入截面样本计算（无论 observed 还是 current 口径）：
+//     逐行变换类算子（cs_rank/cs_zscore/cs_scale/cs_resid/gs_rank 等）在填充行输出 NaN；
+//     聚合广播类算子（cs_ref/cs_mean/cs_median/cs_count/cs_sum/gs_mean/gx_rank 等）仅基于真实样本行算出统计量，
+//     并将标量或对应分组统计量继续广播写给填充行（不引入前视且不打断下游严格滚动窗口；若参考标的自身为填充行则 cs_ref 返回 NaN）。
+//   - 范围列在 Options.PresentOnly 里时，无源行（!Present）的序列既不参与截面样本，也输出 NaN。
+//   - 范围之外的行为 NaN。内核报告的告警（例如回归奇异）只统计目标区间 [Start, End] 内的截面，
+//     历史截面在它自己作为目标的那一期统计，不重复计数。
 func (r *runner) computeCross(index int, node *factorexpr.ProgramNode, args []values, out values, interval factorexpr.Interval) error {
 	kernel := ops.CrossKernel(node.Op, node.Floats, node.Subject)
 	if kernel == nil {
@@ -450,6 +455,7 @@ func (r *runner) computeCross(index int, node *factorexpr.ProgramNode, args []va
 	}
 	length := interval.Len()
 	group := node.Function.GroupArg()
+	broadcast := node.Function.Broadcast
 	mask := r.universes[node.Universe]
 	presentOnly := node.Universe != "" && r.presentOnly[node.Universe]
 	// 每组范围之内的序列与标的只取决于掩码，与时刻无关，先算好。
@@ -474,29 +480,39 @@ func (r *runner) computeCross(index int, node *factorexpr.ProgramNode, args []va
 		buffers := make([][]float64, len(args))
 		var output []float64
 		local := map[string]int{}
-		var present []int
-		var presentSubjects []string
+		var sampleRows []int
+		var sampleNames []string
+		var filledRows []int
+		var groupBroadcast map[uint64]float64
 		for i := lo; i < hi; i++ {
 			t := interval.Start + i
 			for g, rows := range members {
 				names := subjects[g]
-				if presentOnly {
-					// 这一刻没有源行的序列不参与截面，结果为 NaN。
-					present, presentSubjects = present[:0], presentSubjects[:0]
-					for k, s := range rows {
-						if r.panel.Present(s, t) {
-							present = append(present, s)
-							presentSubjects = append(presentSubjects, names[k])
-						} else {
-							out.data[s*length+i] = math.NaN()
-						}
+				sampleRows, sampleNames, filledRows = sampleRows[:0], sampleNames[:0], filledRows[:0]
+				for k, s := range rows {
+					if r.panel.Filled(s, t) {
+						// 内部缺期填充行绝不进入截面样本；逐行类输出 NaN，广播类随后接收真实样本算出的统计量。
+						filledRows = append(filledRows, s)
+						continue
 					}
-					rows, names = present, presentSubjects
+					if presentOnly && !r.panel.Present(s, t) {
+						// PresentOnly 口径下，无源行（未上市/已退市/未填充缺口）既不参与截面，也输出 NaN。
+						out.data[s*length+i] = math.NaN()
+						continue
+					}
+					sampleRows = append(sampleRows, s)
+					sampleNames = append(sampleNames, names[k])
 				}
-				section.Args, section.Group, section.Subjects = section.Args[:0], nil, names
+				if len(sampleRows) == 0 {
+					for _, s := range filledRows {
+						out.data[s*length+i] = math.NaN()
+					}
+					continue
+				}
+				section.Args, section.Group, section.Subjects = section.Args[:0], nil, sampleNames
 				for k, arg := range args {
 					buffers[k] = buffers[k][:0]
-					for _, s := range rows {
+					for _, s := range sampleRows {
 						buffers[k] = append(buffers[k], arg.at(s, t))
 					}
 					if k == group {
@@ -505,15 +521,62 @@ func (r *runner) computeCross(index int, node *factorexpr.ProgramNode, args []va
 						section.Args = append(section.Args, buffers[k])
 					}
 				}
-				if cap(output) < len(rows) {
-					output = make([]float64, len(rows))
+				if cap(output) < len(sampleRows) {
+					output = make([]float64, len(sampleRows))
 				}
-				output = output[:len(rows)]
-				if reason := kernel(section, output); reason != "" && t >= r.start && t <= r.end {
+				output = output[:len(sampleRows)]
+				reason := kernel(section, output)
+				if reason != "" && t >= r.start && t <= r.end {
 					local[reason]++
 				}
-				for k, s := range rows {
+				for k, s := range sampleRows {
 					out.data[s*length+i] = output[k]
+				}
+				if len(filledRows) == 0 {
+					continue
+				}
+				if !broadcast || reason != "" {
+					for _, s := range filledRows {
+						out.data[s*length+i] = math.NaN()
+					}
+					continue
+				}
+				if group < 0 {
+					// 全截面聚合广播类：所有 sampleRows 输出相同标量（len(sampleRows) >= 1），直接广播给填充行。
+					val := output[0]
+					for _, s := range filledRows {
+						out.data[s*length+i] = val
+					}
+					continue
+				}
+				// 分组聚合广播类（gs_mean/gs_sum/gs_count/gs_median/gs_wmean/gx_rank/gx_zscore）：
+				// 仅按真实样本行产出的分组统计量映射广播给同组填充行，填充行既不污染组内统计也不凭空创建新组。
+				if groupBroadcast == nil {
+					groupBroadcast = make(map[uint64]float64, len(sampleRows))
+				} else {
+					clear(groupBroadcast)
+				}
+				for k, gv := range section.Group {
+					if math.IsNaN(gv) {
+						continue
+					}
+					bits := math.Float64bits(gv + 0)
+					if _, exists := groupBroadcast[bits]; !exists {
+						groupBroadcast[bits] = output[k]
+					}
+				}
+				groupArg := args[group]
+				for _, s := range filledRows {
+					gv := groupArg.at(s, t)
+					if math.IsNaN(gv) {
+						out.data[s*length+i] = math.NaN()
+						continue
+					}
+					if val, ok := groupBroadcast[math.Float64bits(gv+0)]; ok {
+						out.data[s*length+i] = val
+					} else {
+						out.data[s*length+i] = math.NaN()
+					}
 				}
 			}
 		}

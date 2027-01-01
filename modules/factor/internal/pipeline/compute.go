@@ -255,22 +255,20 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 	grid.first, grid.last = grid.index(first), grid.index(last)
 	// 上游判为失败的标的（事件的 failed_subjects）不进面板：本地即使已有这一期的数据也不可信，不能算出值，
 	// 也不能参与截面排名，否则会影响别的标的的结果。它们的结果行由 Assemble 写成 NULL。
-	panel, err := buildPanel(grid, program.Columns, panelSubjects, view, subjectSet(plan.UpstreamFailed))
+	builtPanel, err := buildPanel(grid, program.Columns, panelSubjects, view, subjectSet(plan.UpstreamFailed))
 	if err != nil {
 		return nil, computeGrid{}, err
 	}
 	var universes map[string][]bool
-	var presentOnly map[string]bool
+	// observed 与 current 两种口径在截面计算中均只让该时刻有真实源行（RealPresent）的序列进入截面样本，
+	// 避免内部缺期填充行或未上市/退市空行借 delay/fill_nan 混入截面（同时确保删除未来行后历史截面逐位不变）。
+	presentOnly := map[string]bool{panel.UniverseObserved: true, panel.UniverseCurrent: true}
 	if observed {
-		// observed 成员的截面在每个时刻只用这一刻在网格上有源行的序列（含目标时刻：本期同步失败、迟到的标的也不参与），
-		// 否则 cs_rank(delay(close, 1)) 这类表达式会让已下架的标的带着上一根的值进入目标期截面。
-		presentOnly = map[string]bool{universeObserved: true}
-		// current 成员的截面限制在原来会放进面板的序列（本期可用的标的）之内，结果与只有 current 成员时逐位相同；
-		// observed 成员用整个面板。
-		universes = map[string][]bool{universeCurrent: availableMask(panel, subjects)}
+		// current 成员的截面限制在本期可用的标的之内；observed 成员用整个面板（含已离开全集但本地有历史的标的）。
+		universes = map[string][]bool{panel.UniverseCurrent: availableMask(builtPanel, subjects)}
 	}
 	params := make(map[string][]float64, len(program.Params))
-	keys := panel.Series()
+	keys := builtPanel.Series()
 	for _, member := range members {
 		snapshot := snapshotOf(plan.Params, member)
 		for _, name := range member.ParamNames() {
@@ -281,7 +279,7 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 			params[factorexpr.ParamSlot(member.ProgramKey(plan.Set.TaskID), name)] = vector
 		}
 	}
-	result, err := exec.Run(ctx, program, panel, exec.Options{Start: grid.first, End: grid.last, Workers: r.cfg.ComputeWorkers,
+	result, err := exec.Run(ctx, program, builtPanel, exec.Options{Start: grid.first, End: grid.last, Workers: r.cfg.ComputeWorkers,
 		Params: params, Universes: universes, PresentOnly: presentOnly, UDF: r.cfg.UDF})
 	if err != nil {
 		return nil, computeGrid{}, err
@@ -289,24 +287,20 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 	return result, grid, nil
 }
 
-// 有 observed 成员时两种口径的标的范围名（exec.Options.Universes 的键）。
-const (
-	universeCurrent  = "current"
-	universeObserved = "observed"
-)
-
-// newProgram 把成员编成一个程序，成员在程序里的身份是 ProgramKey(taskID)（参数槽与告警按它区分）。有 observed 成员时
-// 两种口径的截面节点按不同的标的范围区分，不会被去重成同一个节点。执行与内存估算共用，节点结构相同。
+// newProgram 把成员编成一个程序，成员在程序里的身份是 ProgramKey(taskID)（参数槽与告警按它区分）。
+// 始终为每个成员显式绑定标的范围（panel.UniverseObserved 或 panel.UniverseCurrent），使两类口径的截面节点均启用
+// RealPresent-only 截面样本语义，且混合任务中两种口径不会被去重成同一个节点。执行与内存估算共用，节点结构相同。
 func newProgram(members []domain.MemberDef, taskID string) (*factorexpr.Program, error) {
-	observed := observedMembers(members)
 	inputs := make([]factorexpr.ProgramInput, 0, len(members))
 	for _, member := range members {
-		input := factorexpr.ProgramInput{Key: member.ProgramKey(taskID), FactorID: member.Factor.FactorID, Factor: member.Factor.Compiled()}
-		if observed {
-			input.Universe = universeCurrent
-			if member.Factor.ObservedHistory() {
-				input.Universe = universeObserved
-			}
+		input := factorexpr.ProgramInput{
+			Key:      member.ProgramKey(taskID),
+			FactorID: member.Factor.FactorID,
+			Factor:   member.Factor.Compiled(),
+			Universe: panel.UniverseCurrent,
+		}
+		if member.Factor.ObservedHistory() {
+			input.Universe = panel.UniverseObserved
 		}
 		inputs = append(inputs, input)
 	}

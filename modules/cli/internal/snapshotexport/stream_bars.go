@@ -31,14 +31,16 @@ const (
 
 // DatasetSource 描述导出快照时单个数据集的本地输入源。
 type DatasetSource struct {
-	DatasetID       string
-	Bar             string
-	MarketType      string
-	Alignment       string
-	SubjectTags     []string
-	Columns         []snapshot.ColumnSchema
-	DisabledColumns map[string]bool
-	Files           []string
+	DatasetID          string
+	Bar                string
+	MarketType         string
+	Alignment          string
+	SubjectTags        []string
+	Columns            []snapshot.ColumnSchema
+	DisabledColumns    map[string]bool
+	Files              []string
+	SourceDecryptKey   []byte // 非空时按分块 AES-256-GCM 流式解密输入分区文件（供远端 --seal-encrypt 零明文下载使用）
+	SourceDecryptScope string
 }
 
 type archiveDatasetJSON struct {
@@ -413,13 +415,24 @@ type archiveCSVReader struct {
 	line int
 }
 
-func openArchiveCSV(path string) (*archiveCSVReader, func() error, error) {
+func openArchiveCSV(path string, decryptKey []byte, decryptScope string) (*archiveCSVReader, func() error, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	if strings.HasSuffix(strings.ToLower(path), ".gz") {
-		gz, err := gzip.NewReader(f)
+	var src io.Reader = f
+	lower := strings.ToLower(path)
+	if len(decryptKey) > 0 {
+		decRd, err := snapshot.NewEncryptedBlobReader(f, decryptKey, decryptScope, filepath.Base(path))
+		if err != nil {
+			_ = f.Close()
+			return nil, nil, fmt.Errorf("打开加密临时分区 %s 失败：%w", path, err)
+		}
+		src = decRd
+		lower = strings.TrimSuffix(lower, ".enc")
+	}
+	if strings.HasSuffix(lower, ".gz") {
+		gz, err := gzip.NewReader(src)
 		if err != nil {
 			_ = f.Close()
 			return nil, nil, fmt.Errorf("解压归档文件 %s 失败：%w", path, err)
@@ -434,7 +447,7 @@ func openArchiveCSV(path string) (*archiveCSVReader, func() error, error) {
 		}
 		return &archiveCSVReader{r: bufio.NewReaderSize(gz, 64*1024)}, closeFn, nil
 	}
-	return &archiveCSVReader{r: bufio.NewReaderSize(f, 64*1024)}, f.Close, nil
+	return &archiveCSVReader{r: bufio.NewReaderSize(src, 64*1024)}, f.Close, nil
 }
 
 func (c *archiveCSVReader) read() ([]csvField, error) {
@@ -560,6 +573,9 @@ func parseCSVCell(colType snapshot.ColumnType, f csvField) (snapshot.BarValue, e
 
 type streamTarget struct {
 	writer          *snapshot.BarsWriter
+	encBlob         *snapshot.EncryptedBlobWriter
+	encSink         *sealedEncryptSink
+	logicalName     string
 	gapTracker      *gapTracker
 	firstBySubject  map[string]int64
 	firstBarStartMS int64
@@ -574,6 +590,26 @@ func newStreamTarget(path string, cols []snapshot.ColumnSchema, perm os.FileMode
 	}
 	return &streamTarget{
 		writer:         w,
+		gapTracker:     newGapTracker(datasetID, bar, alignment, stepMS),
+		firstBySubject: make(map[string]int64),
+	}, nil
+}
+
+func newEncryptedStreamTarget(sink *sealedEncryptSink, logicalName string, cols []snapshot.ColumnSchema, datasetID, bar, alignment string, stepMS int64) (*streamTarget, error) {
+	_, encBlob, err := sink.openBlob(logicalName)
+	if err != nil {
+		return nil, err
+	}
+	w, err := snapshot.NewBarsWriterTo(encBlob, logicalName, cols)
+	if err != nil {
+		encBlob.Abort()
+		return nil, err
+	}
+	return &streamTarget{
+		writer:         w,
+		encBlob:        encBlob,
+		encSink:        sink,
+		logicalName:    logicalName,
 		gapTracker:     newGapTracker(datasetID, bar, alignment, stepMS),
 		firstBySubject: make(map[string]int64),
 	}, nil
@@ -603,8 +639,14 @@ func (st *streamTarget) writeRow(row snapshot.BarRow) error {
 }
 
 func (st *streamTarget) abort() {
-	if st != nil && st.writer != nil {
+	if st == nil {
+		return
+	}
+	if st.writer != nil {
 		st.writer.Abort()
+	}
+	if st.encBlob != nil {
+		st.encBlob.Abort()
 	}
 }
 
@@ -618,7 +660,17 @@ type streamTargetSummary struct {
 func (st *streamTarget) finish(src DatasetSource, orderedCols []snapshot.ColumnSchema) (streamTargetSummary, error) {
 	digest, err := st.writer.Close()
 	if err != nil {
+		if st.encBlob != nil {
+			st.encBlob.Abort()
+		}
 		return streamTargetSummary{}, err
+	}
+	if st.encBlob != nil {
+		blobSum, err := st.encBlob.Close()
+		if err != nil {
+			return streamTargetSummary{}, err
+		}
+		st.encSink.recordBlob(st.logicalName, blobSum)
 	}
 	hasClose := false
 	for _, c := range orderedCols {
@@ -764,7 +816,7 @@ func resolveSourceColumns(src DatasetSource) ([]snapshot.ColumnSchema, error) {
 		byName[c.Name] = c
 	}
 	for _, path := range src.Files {
-		reader, closeFn, err := openArchiveCSV(path)
+		reader, closeFn, err := openArchiveCSV(path, src.SourceDecryptKey, src.SourceDecryptScope)
 		if err != nil {
 			return nil, err
 		}
@@ -858,6 +910,8 @@ func streamDatasetToParquet(
 	sealFromMS *int64,
 	sealedPath string,
 	sealedPerm os.FileMode,
+	sealEnc *sealedEncryptSink,
+	sealedLogicalName string,
 	fromMS, toMS *int64,
 	maxChunkRows int,
 	maxMergeFanIn int,
@@ -879,6 +933,15 @@ func streamDatasetToParquet(
 		return streamExportOutcome{}, err
 	}
 
+	var spillKey []byte
+	if sealEnc != nil {
+		spillKey, err = snapshot.NewRandomKey()
+		if err != nil {
+			return streamExportOutcome{}, err
+		}
+		defer snapshot.ZeroBytes(spillKey)
+	}
+
 	spillDir, err := os.MkdirTemp("", "moox-snap-sort-*")
 	if err != nil {
 		return streamExportOutcome{}, fmt.Errorf("创建排序临时目录失败：%w", err)
@@ -894,6 +957,27 @@ func streamDatasetToParquet(
 			return nil
 		}
 		sort.Slice(buf, func(i, j int) bool { return snapshot.CompareBarKey(buf[i], buf[j]) < 0 })
+		if spillKey != nil {
+			name := fmt.Sprintf("run_%06d.enc", spillSeq)
+			spillPath := filepath.Join(spillDir, name)
+			spillSeq++
+			ew, err := createEncryptedSpillWriter(spillPath, spillKey, name, orderedCols)
+			if err != nil {
+				return err
+			}
+			for _, r := range buf {
+				if err := ew.WriteRow(r); err != nil {
+					ew.Abort()
+					return fmt.Errorf("数据集 %s 加密排序分片写入失败：%w", src.DatasetID, err)
+				}
+			}
+			if err := ew.Close(); err != nil {
+				return err
+			}
+			spillFiles = append(spillFiles, spillPath)
+			buf = buf[:0]
+			return nil
+		}
 		spillPath := filepath.Join(spillDir, fmt.Sprintf("run_%06d.parquet", spillSeq))
 		spillSeq++
 		bw, err := snapshot.NewBarsWriter(spillPath, orderedCols, 0o600)
@@ -935,7 +1019,7 @@ func streamDatasetToParquet(
 		if err := ctx.Err(); err != nil {
 			return streamExportOutcome{}, err
 		}
-		reader, closeFn, err := openArchiveCSV(filePath)
+		reader, closeFn, err := openArchiveCSV(filePath, src.SourceDecryptKey, src.SourceDecryptScope)
 		if err != nil {
 			return streamExportOutcome{}, err
 		}
@@ -1078,7 +1162,11 @@ func streamDatasetToParquet(
 	}
 	var sealedTarget *streamTarget
 	if sealFromMS != nil {
-		sealedTarget, err = newStreamTarget(sealedPath, orderedCols, sealedPerm, src.DatasetID, src.Bar, src.Alignment, stepMS)
+		if sealEnc != nil {
+			sealedTarget, err = newEncryptedStreamTarget(sealEnc, sealedLogicalName, orderedCols, src.DatasetID, src.Bar, src.Alignment, stepMS)
+		} else {
+			sealedTarget, err = newStreamTarget(sealedPath, orderedCols, sealedPerm, src.DatasetID, src.Bar, src.Alignment, stepMS)
+		}
 		if err != nil {
 			primaryTarget.abort()
 			return streamExportOutcome{}, err
@@ -1166,6 +1254,30 @@ func streamDatasetToParquet(
 					nextPass = append(nextPass, batch[0])
 					continue
 				}
+				if spillKey != nil {
+					name := fmt.Sprintf("merge_%06d.enc", spillSeq)
+					mergedPath := filepath.Join(spillDir, name)
+					spillSeq++
+					ew, err := createEncryptedSpillWriter(mergedPath, spillKey, name, orderedCols)
+					if err != nil {
+						abortTargets()
+						return streamExportOutcome{}, err
+					}
+					if err := mergeEncryptedRuns(ctx, batch, spillKey, orderedCols, ew.WriteRow); err != nil {
+						ew.Abort()
+						abortTargets()
+						return streamExportOutcome{}, err
+					}
+					if err := ew.Close(); err != nil {
+						abortTargets()
+						return streamExportOutcome{}, err
+					}
+					for _, old := range batch {
+						_ = os.Remove(old)
+					}
+					nextPass = append(nextPass, mergedPath)
+					continue
+				}
 				mergedPath := filepath.Join(spillDir, fmt.Sprintf("merge_%06d.parquet", spillSeq))
 				spillSeq++
 				bw, err := snapshot.NewBarsWriter(mergedPath, orderedCols, 0o600)
@@ -1189,7 +1301,12 @@ func streamDatasetToParquet(
 			}
 			spillFiles = nextPass
 		}
-		if err := mergeParquetRuns(ctx, spillFiles, emitRow); err != nil {
+		if spillKey != nil {
+			if err := mergeEncryptedRuns(ctx, spillFiles, spillKey, orderedCols, emitRow); err != nil {
+				abortTargets()
+				return streamExportOutcome{}, err
+			}
+		} else if err := mergeParquetRuns(ctx, spillFiles, emitRow); err != nil {
 			abortTargets()
 			return streamExportOutcome{}, err
 		}
@@ -1227,6 +1344,55 @@ func mergeParquetRuns(ctx context.Context, files []string, emit func(snapshot.Ba
 	heap.Init(h)
 	for idx, sp := range files {
 		rd, err := snapshot.OpenBarsReader(sp, nil)
+		if err != nil {
+			return err
+		}
+		readers = append(readers, rd)
+		row, err := rd.Next()
+		if errors.Is(err, io.EOF) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		heap.Push(h, spillHeapItem{runIdx: idx, row: row})
+	}
+	emitted := 0
+	for h.Len() > 0 {
+		emitted++
+		if emitted&1023 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		item := heap.Pop(h).(spillHeapItem)
+		if err := emit(item.row); err != nil {
+			return err
+		}
+		nextRow, err := readers[item.runIdx].Next()
+		if errors.Is(err, io.EOF) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		heap.Push(h, spillHeapItem{runIdx: item.runIdx, row: nextRow})
+	}
+	return nil
+}
+
+func mergeEncryptedRuns(ctx context.Context, files []string, key []byte, cols []snapshot.ColumnSchema, emit func(snapshot.BarRow) error) error {
+	readers := make([]*encryptedSpillReader, 0, len(files))
+	defer func() {
+		for _, rd := range readers {
+			_ = rd.Close()
+		}
+	}()
+
+	h := &spillMinHeap{}
+	heap.Init(h)
+	for idx, sp := range files {
+		rd, err := openEncryptedSpillReader(sp, key, filepath.Base(sp), cols)
 		if err != nil {
 			return err
 		}

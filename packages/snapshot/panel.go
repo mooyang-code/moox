@@ -9,10 +9,34 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/factorexpr"
 	"github.com/mooyang-code/moox/packages/factorexpr/exec"
 	"github.com/mooyang-code/moox/packages/factorexpr/panel"
 	"github.com/mooyang-code/moox/packages/frequency"
 )
+
+// ProgramInput 为快照离线因子计算构造统一口径的 ProgramInput（同时收口 observed 与 current 的 RealPresent 截面样本语义）。
+func ProgramInput(key, factorID string, factor *factorexpr.Factor) factorexpr.ProgramInput {
+	in := factorexpr.ProgramInput{Key: key, FactorID: factorID, Factor: factor, Universe: panel.UniverseCurrent}
+	if factor != nil && factor.ObservedHistory() {
+		in.Universe = panel.UniverseObserved
+	}
+	return in
+}
+
+// PresentOnlyForInputs 返回与 ProgramInput 列表对应的 exec.Options.PresentOnly 映射。
+func PresentOnlyForInputs(inputs []factorexpr.ProgramInput) map[string]bool {
+	out := make(map[string]bool, 2)
+	for _, in := range inputs {
+		if in.Universe != "" {
+			out[in.Universe] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 // PanelLoadOptions 控制从快照 Parquet 装载因子计算面板的行为。
 type PanelLoadOptions struct {
