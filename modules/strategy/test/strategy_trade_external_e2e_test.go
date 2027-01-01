@@ -32,7 +32,7 @@ import (
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
-
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
@@ -182,10 +182,10 @@ func (externalInput) LoadBar(_ context.Context, _ string, resolved input.Resolve
 		return input.Loaded{}, err
 	}
 	ids := []string{"BTC-USDT", "ETH-USDT"}
-	frame := engine.Frame{BarEnd: boundary.BarEnd, BarIndex: boundary.BarIndex, Universe: ids, Expected: map[string][]string{"r": ids}, AgedOut: map[string][]string{}, Markets: map[string]engine.MarketInput{"spot": {Rows: map[string]engine.Row{
+	f := engine.Frame{BarEnd: boundary.BarEnd, BarIndex: boundary.BarIndex, Universe: ids, Expected: map[string][]string{"r": ids}, AgedOut: map[string][]string{}, Markets: map[string]engine.MarketInput{"spot": {Rows: map[string]engine.Row{
 		"BTC-USDT": {Values: map[string]float64{"bias": 2, "close": 100}},
 		"ETH-USDT": {Values: map[string]float64{"bias": 1, "close": 10}},
 	}}}}
 	subjects := map[string]frame.Subject{"BTC-USDT": {SubjectID: "BTC-USDT", Active: true}, "ETH-USDT": {SubjectID: "ETH-USDT", Active: true}}
-	return input.Loaded{Frame: frame, Sets: frame.Sets{Universe: ids, Expected: frame.Expected, AgedOut: frame.AgedOut, Subjects: subjects}, Boundary: boundary}, nil
+	return input.Loaded{Frame: f, Sets: frame.Sets{Universe: ids, Expected: f.Expected, AgedOut: f.AgedOut, Subjects: subjects}, Boundary: boundary}, nil
 }
