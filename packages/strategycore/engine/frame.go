@@ -92,9 +92,9 @@ type PoolClock struct {
 // HoldingBatch 是 holding 规则在某个偏移建立的一个批次；BaseWeights 之和不超过 1，
 // filter_after 剔除与缺数移除的份额留作现金。
 type HoldingBatch struct {
-	Offset         int               `json:"offset"`
-	EstablishedBar int64             `json:"established_bar"`
-	BaseWeights    map[string]string `json:"base_weights"`
+	Offset         int                      `json:"offset"`
+	EstablishedBar int64                    `json:"established_bar"`
+	BaseWeights    map[string]quant.Decimal `json:"base_weights"`
 	// Entries 是批次成员实际进入该批次时的入场价与最有利价格（规则开了 stop 时才记录）；补建批次的 EstablishedBar
 	// 会回填到 offset 对齐的旧序号，不能用它取入场价。
 	Entries map[string]StopEntry `json:"entries,omitempty"`
@@ -119,7 +119,8 @@ type RuleState struct {
 type State struct {
 	Rules map[string]RuleState `json:"rules,omitempty"`
 	// Targets 是组合目标权重，键是标的与市场（见 TargetKey）：同一个币的现货与永续各自独立、不互相抵消。
-	Targets map[string]string `json:"targets,omitempty"`
+	// 内存热路径直接存 quant.Decimal 值类型，仅在 JSON 持久化边界通过 Decimal.MarshalJSON/UnmarshalJSON 编解码为字符串。
+	Targets map[string]quant.Decimal `json:"targets,omitempty"`
 	// Members 与 Pool 只有策略池用：Members 是成员 id → 成员自己的引擎状态（规则状态与成员目标），按成员隔开，规则 id 不会撞名；
 	// Pool 是池的跨期状态（上期比例、成员净值序列与模拟账本），由 pool 包编解码。
 	Members map[string]State `json:"members,omitempty"`

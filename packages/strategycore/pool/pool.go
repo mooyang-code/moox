@@ -410,11 +410,7 @@ func memberWeights(result MemberResult, previous engine.State) (map[string]quant
 		}
 		return weights, nil
 	}
-	for key, text := range previous.Targets {
-		weight, err := quant.Parse(text)
-		if err != nil {
-			return nil, fmt.Errorf("上期目标 %s=%q 无法解析：%w", key, text, err)
-		}
+	for key, weight := range previous.Targets {
 		if !weight.IsZero() {
 			weights[key] = weight
 		}

@@ -297,7 +297,7 @@ portfolio:
 	assertWeights(t, first, map[string]string{"X": "0.8"})
 	batches := first.State.Rules["h"].Batches
 	// 启用后的第一根 ok bar 上建立全部批次，建仓序号按各自的 offset 对齐到最近一个应建仓的 bar。
-	if len(batches) != 2 || batches[0].Offset != 0 || batches[0].EstablishedBar != 0 || batches[1].Offset != 1 || batches[1].EstablishedBar != -1 || batches[0].BaseWeights["X"] != "1" || batches[1].BaseWeights["X"] != "1" {
+	if len(batches) != 2 || batches[0].Offset != 0 || batches[0].EstablishedBar != 0 || batches[1].Offset != 1 || batches[1].EstablishedBar != -1 || batches[0].BaseWeights["X"].String() != "1" || batches[1].BaseWeights["X"].String() != "1" {
 		t.Fatalf("批次不符：%+v", batches)
 	}
 
@@ -312,7 +312,7 @@ portfolio:
 		t.Fatalf("X 应记为缺数：%+v", item)
 	}
 	batches = second.State.Rules["h"].Batches
-	if len(batches) != 2 || len(batches[0].BaseWeights) != 0 || batches[1].Offset != 1 || batches[1].BaseWeights["Y"] != "1" {
+	if len(batches) != 2 || len(batches[0].BaseWeights) != 0 || batches[1].Offset != 1 || batches[1].BaseWeights["Y"].String() != "1" {
 		t.Fatalf("批次不符：%+v", batches)
 	}
 
@@ -322,7 +322,7 @@ portfolio:
 	assertOK(t, third)
 	assertWeights(t, third, map[string]string{"X": "0.4", "Y": "0.4"})
 	batches = third.State.Rules["h"].Batches
-	if len(batches) != 2 || batches[0].EstablishedBar != 2 || batches[0].BaseWeights["X"] != "1" || batches[1].EstablishedBar != 1 {
+	if len(batches) != 2 || batches[0].EstablishedBar != 2 || batches[0].BaseWeights["X"].String() != "1" || batches[1].EstablishedBar != 1 {
 		t.Fatalf("到期批次应重建：%+v", batches)
 	}
 	if item := findItem(t, third, "h", "Y"); item.Stage != StageWeighted {
@@ -345,10 +345,10 @@ rules:
 portfolio:
   min_universe: 3
 `, "m")
-	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "1"}}
+	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: decMap("A|swap", "1")}
 	decision := evaluate(t, program, frameOf(program, map[string]Row{"A": values("m", 1), "B": values("m", 2)}), previous)
 	assertSkipped(t, decision, SkipUniverseTooSmall)
-	if decision.State.Rules["r"].Held[0] != "A" || decision.State.Targets["A|swap"] != "1" {
+	if decision.State.Rules["r"].Held[0] != "A" || decision.State.Targets["A|swap"].String() != "1" {
 		t.Fatalf("跳过时状态应沿用前序：%+v", decision.State)
 	}
 	if decision.Summary.Rules["r"].Available != 2 {
@@ -460,7 +460,7 @@ portfolio:
 	if item := findItem(t, first, "h", "C"); item.Stage != StageScored || item.Reason != "not_selected" {
 		t.Fatalf("C 应为未入选：%+v", item)
 	}
-	if batches := first.State.Rules["h"].Batches; len(batches) != 1 || len(batches[0].BaseWeights) != 1 || batches[0].BaseWeights["B"] != "0.5" {
+	if batches := first.State.Rules["h"].Batches; len(batches) != 1 || len(batches[0].BaseWeights) != 1 || batches[0].BaseWeights["B"].String() != "0.5" {
 		t.Fatalf("批次应只含 B 且基准份额为 0.5：%+v", batches)
 	}
 
@@ -516,10 +516,10 @@ rules:
     select: {top: 1}
     weight: {total: 1}
 `, "x", "y")
-	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "1"}}
+	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: decMap("A|swap", "1")}
 	decision := evaluate(t, program, frameOf(program, map[string]Row{"A": values("x", 1, "y", 0), "B": values("x", 2, "y", 0)}), previous)
 	assertSkipped(t, decision, SkipConfigError)
-	if decision.State.Targets["A|swap"] != "1" {
+	if decision.State.Targets["A|swap"].String() != "1" {
 		t.Fatalf("跳过时应沿用前序：%+v", decision.State)
 	}
 	// 求值出错导致跳过时，解释明细仍覆盖全部 E(r)，每个标的恰好一条。
@@ -640,12 +640,12 @@ portfolio:
 	assertOK(t, decision)
 	// rank 份额 A:B:C = 3:2:1，总 0.9 → 0.45/0.3/0.15；A 超 cap 0.4，余量 0.05 按 B:C = 2:1 分给 B、C → B 0.3333、C 0.1667；
 	// 再剔除 B：A 0.4、C 0.1667，其余留现金。
-	c := quant.Must(decision.State.Targets["C|swap"])
+	c := decision.State.Targets["C|swap"]
 	if c.Cmp(quant.Must("0.16")) < 0 || c.Cmp(quant.Must("0.17")) > 0 {
 		t.Fatalf("C 应约为 0.1667（先 cap 再 filter_after），实际 %s", decision.State.Targets["C|swap"])
 	}
 	// cap 份额 = cap / total 有定点除法的舍入误差，A 允许相差 1e-12。
-	a := quant.Must(decision.State.Targets["A|swap"])
+	a := decision.State.Targets["A|swap"]
 	if a.Cmp(quant.Must("0.399999999999")) < 0 || a.Cmp(quant.Must("0.4")) > 0 {
 		t.Fatalf("A 应为 cap 0.4：%s", decision.State.Targets["A|swap"])
 	}

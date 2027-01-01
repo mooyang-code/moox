@@ -140,79 +140,191 @@ func (s *Sets) ApplyAgePassed(resolved Resolved, listed AgeListed, passed AgePas
 	if s.AgedOutReasons == nil {
 		s.AgedOutReasons = map[string]map[string]string{}
 	}
-	judged := func(n int, market string) bool {
-		_, ok := passed[n][market]
-		return ok
+	// 为所有涉及标的建立稠密下标，并预构建各市场与各 (N, market) 的位图，避免内层多重 map 查找。
+	idToIdx := make(map[string]int, len(s.Universe))
+	for _, ids := range s.Expected {
+		for _, id := range ids {
+			if _, ok := idToIdx[id]; !ok {
+				idToIdx[id] = len(idToIdx)
+			}
+		}
 	}
+	numIDs := len(idToIdx)
+	words := (numIDs + 63) >> 6
+
+	markets := sortedKeys(listed)
+	// 同时收录 passed 中可能出现而 listed 未出现的市场（测试手工构造时兜底）
+	mktIndex := make(map[string]int, len(markets))
+	for i, m := range markets {
+		mktIndex[m] = i
+	}
+	for _, byMkt := range passed {
+		for m := range byMkt {
+			if _, ok := mktIndex[m]; !ok {
+				mktIndex[m] = len(markets)
+				markets = append(markets, m)
+			}
+		}
+	}
+	numListed := len(listed)
+	listedBits := make([][]uint64, len(markets))
+	for m, ids := range listed {
+		mi := mktIndex[m]
+		bs := make([]uint64, words)
+		for id := range ids {
+			if idx, ok := idToIdx[id]; ok {
+				bs[idx>>6] |= 1 << (uint(idx) & 63)
+			}
+		}
+		listedBits[mi] = bs
+	}
+
+	type levelDense struct {
+		judged []bool
+		bits   [][]uint64 // [mktIdx] -> bitset
+	}
+	densePassed := make(map[int]levelDense, len(passed))
+	for n, byMkt := range passed {
+		ld := levelDense{
+			judged: make([]bool, len(markets)),
+			bits:   make([][]uint64, len(markets)),
+		}
+		for m, ids := range byMkt {
+			mi := mktIndex[m]
+			ld.judged[mi] = true
+			bs := make([]uint64, words)
+			for id := range ids {
+				if idx, ok := idToIdx[id]; ok {
+					bs[idx>>6] |= 1 << (uint(idx) & 63)
+				}
+			}
+			ld.bits[mi] = bs
+		}
+		densePassed[n] = ld
+	}
+
+	hasBitAt := func(bs []uint64, idx int) bool {
+		return bs != nil && bs[idx>>6]&(1<<(uint(idx)&63)) != 0
+	}
+
 	for ruleID, expected := range s.Expected {
 		rule := resolved.AgeRuleOf(ruleID)
 		if rule.MinBars <= 0 && rule.MaxBars <= 0 {
 			continue
 		}
-		// inScope 报告 each 口径要看的市场：写了规则级市场时只看它，否则看模式涉及的全部市场。
-		inScope := func(market string) bool {
-			return rule.Market == "" || market == rule.Market
+		minLD := densePassed[rule.MinBars]
+		maxLD := densePassed[rule.MaxBars]
+
+		// 规则级市场范围下标（-1 表示全部市场）
+		scopeIdx := -1
+		if rule.Market != "" {
+			if mi, ok := mktIndex[rule.Market]; ok {
+				scopeIdx = mi
+			} else {
+				scopeIdx = -2 // 指定市场不在任何集合中
+			}
 		}
-		passAny := func(n int, id string) bool {
-			for market, ids := range passed[n] {
-				if _, ok := ids[id]; ok && inScope(market) {
+
+		// 对于 all_markets：先检查全部 listed 市场在需要的每个 N 上是否都已判定过。
+		allListedJudged := numListed > 0
+		if rule.AllMarkets && allListedJudged {
+			for mi := 0; mi < numListed; mi++ {
+				if rule.MinBars > 0 && (len(minLD.judged) == 0 || !minLD.judged[mi]) {
+					allListedJudged = false
+					break
+				}
+				if rule.MaxBars > 0 && (len(maxLD.judged) == 0 || !maxLD.judged[mi]) {
+					allListedJudged = false
+					break
+				}
+			}
+		}
+
+		passAny := func(ld levelDense, idx int) bool {
+			if len(ld.bits) == 0 {
+				return false
+			}
+			if scopeIdx == -2 {
+				return false
+			}
+			if scopeIdx >= 0 {
+				return hasBitAt(ld.bits[scopeIdx], idx)
+			}
+			for _, bs := range ld.bits {
+				if hasBitAt(bs, idx) {
 					return true
 				}
 			}
 			return false
 		}
-		passAll := func(n int, id string) bool {
-			for market := range listed {
-				if _, ok := passed[n][market][id]; !ok {
+		passAll := func(ld levelDense, idx int) bool {
+			if numListed == 0 || len(ld.bits) == 0 {
+				return false
+			}
+			for mi := 0; mi < numListed; mi++ {
+				if !hasBitAt(ld.bits[mi], idx) {
 					return false
 				}
 			}
-			return len(listed) > 0
+			return true
 		}
-		// everywhere：标的在每个绑定市场都列出，且这些市场在需要的每个 N 上都判定过。
-		everywhere := func(id string) bool {
-			for market, ids := range listed {
-				if _, ok := ids[id]; !ok {
+		listedEverywhere := func(idx int) bool {
+			if !allListedJudged {
+				return false
+			}
+			for mi := 0; mi < numListed; mi++ {
+				if !hasBitAt(listedBits[mi], idx) {
 					return false
 				}
-				for _, n := range []int{rule.MinBars, rule.MaxBars} {
-					if n > 0 && !judged(n, market) {
-						return false
-					}
-				}
 			}
-			return len(listed) > 0
+			return true
 		}
-		// unknown：标的列在某个没有判定 n 的市场里（本期不可用），不知道它在那里的年龄。
-		unknown := func(n int, id string) bool {
-			for market, ids := range listed {
-				if _, ok := ids[id]; ok && inScope(market) && !judged(n, market) {
+		unknownMax := func(idx int) bool {
+			if scopeIdx == -2 {
+				return false
+			}
+			if scopeIdx >= 0 {
+				return scopeIdx < numListed && hasBitAt(listedBits[scopeIdx], idx) && (len(maxLD.judged) == 0 || !maxLD.judged[scopeIdx])
+			}
+			for mi := 0; mi < numListed; mi++ {
+				if hasBitAt(listedBits[mi], idx) && (len(maxLD.judged) == 0 || !maxLD.judged[mi]) {
 					return true
 				}
 			}
 			return false
 		}
+
 		var out []string
-		reasons := map[string]string{}
+		var reasons map[string]string
 		for _, id := range expected {
+			idx := idToIdx[id]
 			if rule.AllMarkets {
 				switch {
-				case !everywhere(id):
+				case !listedEverywhere(idx):
 					out = append(out, id)
+					if reasons == nil {
+						reasons = map[string]string{}
+					}
 					reasons[id] = engine.ReasonAgeMarkets
-				case rule.MaxBars > 0 && passAll(rule.MaxBars, id):
+				case rule.MaxBars > 0 && passAll(maxLD, idx):
 					out = append(out, id)
+					if reasons == nil {
+						reasons = map[string]string{}
+					}
 					reasons[id] = engine.ReasonAgedOutMax
-				case rule.MinBars > 0 && !passAll(rule.MinBars, id):
+				case rule.MinBars > 0 && !passAll(minLD, idx):
 					out = append(out, id)
 				}
 				continue
 			}
 			switch {
-			case rule.MaxBars > 0 && (passAny(rule.MaxBars, id) || unknown(rule.MaxBars, id)):
+			case rule.MaxBars > 0 && (passAny(maxLD, idx) || unknownMax(idx)):
 				out = append(out, id)
+				if reasons == nil {
+					reasons = map[string]string{}
+				}
 				reasons[id] = engine.ReasonAgedOutMax
-			case rule.MinBars > 0 && !passAny(rule.MinBars, id):
+			case rule.MinBars > 0 && !passAny(minLD, idx):
 				out = append(out, id)
 			}
 		}

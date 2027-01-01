@@ -1,11 +1,5 @@
 package engine
 
-import (
-	"sort"
-
-	"github.com/mooyang-code/moox/packages/strategycore/dsl"
-)
-
 // ruleSets 是一条规则的集合划分：预期 E(r)、年龄剔除 G(r)、可用 A(r)、缺数 M(r)，以及保持持仓的冻结集合 F(r)。
 // 冻结的标的（因市场不可用、停牌或只缺上一根而缺数的已持仓标的，见 freeze.go）既不算可用也不算缺数：规则对它们不求值，持仓保持不动；
 // 但守门仍把它们计入缺数比例（停牌保持的除外，见 guardedFrozen），保护中的标的不能伪装成可用。
@@ -35,62 +29,6 @@ func (s ruleSets) frozenExcept(reason string) map[string]struct{} {
 		}
 	}
 	return out
-}
-
-// partitionRule 按规则引用的列划分可用与缺数：行不存在、所需列为空、或该列上游对该标的失败，都算缺数。
-// min_age_bars 与 age_markets 的年龄剔除只拦住新进入的标的：规则上期已持有的标的在建仓时已经满足 min_age_bars，不会因为探针窗口内
-// 恰好缺数（历史数据缺口）被当作新上市剔除。max_age_bars 不同：持有的标的变老之后同样剔除，记入 retired（只做新标的的规则才不会
-// 把老标的一直续下去）。持有的标的只检查 heldColumns 给出的列（见 freeze.go）。
-func partitionRule(rule *dsl.CompiledRule, frame Frame, held []string, frozen map[string]struct{}, holdReasons map[string]string) ruleSets {
-	sets := ruleSets{agedOut: make(map[string]struct{}), retired: make(map[string]struct{}), missing: make(map[string]string), frozen: make(map[string]struct{}), holdReason: holdReasons}
-	heldSet := make(map[string]struct{}, len(held))
-	for _, id := range held {
-		heldSet[id] = struct{}{}
-	}
-	sets.agedOutReason = frame.AgedOutReasons[rule.Rule.ID]
-	for _, id := range frame.AgedOut[rule.Rule.ID] {
-		if _, isHeld := heldSet[id]; isHeld {
-			if sets.agedOutReason[id] != ReasonAgedOutMax {
-				continue
-			}
-			sets.retired[id] = struct{}{}
-		}
-		sets.agedOut[id] = struct{}{}
-	}
-	expected := append([]string(nil), frame.Expected[rule.Rule.ID]...)
-	sort.Strings(expected)
-	sets.expected = expected
-	columns := rule.Columns()
-	previousColumns := rule.PreviousColumns()
-	heldCurrent, heldPrevious := heldColumns(rule)
-	for _, id := range expected {
-		if _, aged := sets.agedOut[id]; aged {
-			continue
-		}
-		if _, isFrozen := frozen[id]; isFrozen {
-			sets.frozen[id] = struct{}{}
-			continue
-		}
-		row, ok := frame.Rows[id]
-		if _, noRow := frame.shortNoRow[rule.Rule.ID][id]; !ok || noRow {
-			sets.missing[id] = "no_row"
-			continue
-		}
-		current, previous := columns, previousColumns
-		if _, isHeld := heldSet[id]; isHeld {
-			current, previous = heldCurrent, heldPrevious
-		}
-		if reason := missingReason(id, row, current, previous, frame.FailedColumns); reason != "" {
-			sets.missing[id] = reason
-			continue
-		}
-		if _, valid := scaleOf(rule, id, row); !valid {
-			sets.missing[id] = reasonScaleInvalid
-			continue
-		}
-		sets.available = append(sets.available, id)
-	}
-	return sets
 }
 
 // missingReason 返回标的在检查列上的第一个缺失原因（空串表示不缺）；明细只记这一个。

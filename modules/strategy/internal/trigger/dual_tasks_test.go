@@ -21,6 +21,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/quant"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -445,7 +446,7 @@ func TestDualTasksWhenSwapSkipped(t *testing.T) {
 func TestDualTasksFreezesHeldSwapWhenSwapUnavailable(t *testing.T) {
 	world := ucBase("{select: both, prefer: swap}")
 	world.skipped["swap"] = true
-	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D"}}}, Targets: map[string]string{"D|swap": "0.5", "X|swap": "0.5"}}
+	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D"}}}, Targets: map[string]quant.Decimal{"D|swap": quant.Must("0.5"), "X|swap": quant.Must("0.5")}}
 	_, targets := evaluateDual(t, world)
 	for _, key := range []string{"D|swap", "X|swap"} {
 		if !strings.HasSuffix(targets[key], "(hold)") {
@@ -473,7 +474,7 @@ func TestDualTasksWhenSwapHistoryHasGap(t *testing.T) {
 	world := ucBase("{select: both, prefer: swap}")
 	world.dsl = ucDSL("{select: both, prefer: swap}", true)
 	world.history = map[string][]string{"spot": {"A", "B", "C", "X"}}
-	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D", "X"}}}, Targets: map[string]string{"D|swap": "0.5", "X|swap": "0.5"}}
+	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D", "X"}}}, Targets: map[string]quant.Decimal{"D|swap": quant.Must("0.5"), "X|swap": quant.Must("0.5")}}
 	decision, _ := evaluateDual(t, world)
 	if decision.Status != engine.StatusSkipped || decision.SkipReason != frame.SkipHistoryInsufficient {
 		t.Fatalf("永续整段历史缺口应整期 history_insufficient：%+v", decision)
@@ -486,7 +487,7 @@ func TestDualTasksKeepsHeldSwapWhenAgeProbeFails(t *testing.T) {
 	world.dsl = ucDSL("{select: both, prefer: swap}", true)
 	// 探针窗口里永续只有 D 有行：持有的 X 的永续没通过年龄；现货的历史都有。
 	world.history = map[string][]string{"spot": {"A", "B", "C", "X"}, "swap": {"D"}}
-	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D", "X"}}}, Targets: map[string]string{"D|swap": "0.5", "X|swap": "0.5"}}
+	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D", "X"}}}, Targets: map[string]quant.Decimal{"D|swap": quant.Must("0.5"), "X|swap": quant.Must("0.5")}}
 	_, targets := evaluateDual(t, world)
 	if !reflect.DeepEqual(targets, map[string]string{"D|swap": "0.5", "X|swap": "0.5"}) {
 		t.Fatalf("持有的 X 的永续应豁免年龄剔除、继续持有：%v", targets)
@@ -506,9 +507,9 @@ func TestDualTasksFreezesHeldSwapWhenSwapWhollyFailed(t *testing.T) {
 			if mode == "{select: spot, prefer: swap}" {
 				held, keys = []string{"X"}, []string{"X|swap"}
 			}
-			world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: held}}, Targets: map[string]string{}}
+			world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: held}}, Targets: map[string]quant.Decimal{}}
 			for _, key := range keys {
-				world.state.Targets[key] = "0.5"
+				world.state.Targets[key] = quant.Must("0.5")
 			}
 			_, targets := evaluateDual(t, world)
 			for _, key := range keys {
@@ -540,7 +541,7 @@ func TestDualTasksWhenMostSwapSeriesFailed(t *testing.T) {
 			world.dsl = strings.Replace(world.dsl, "max_missing: 1", "max_missing: 0.2", 1)
 			world.failed["swap"] = []string{"B", "C", "D"}
 			world.rows["swap"] = map[string]float64{"X": 8}
-			world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D", "X"}}}, Targets: map[string]string{"D|swap": "0.5", "X|swap": "0.5"}}
+			world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D", "X"}}}, Targets: map[string]quant.Decimal{"D|swap": quant.Must("0.5"), "X|swap": quant.Must("0.5")}}
 			// 永续不可用后冻结的持仓仍计入缺数，比例超过 max_missing：整期 too_many_missing，持仓不动，不会卖出。
 			decision, _ := evaluateDual(t, world)
 			if decision.Status != engine.StatusSkipped || decision.SkipReason != engine.SkipTooManyMissing {
@@ -569,9 +570,9 @@ func ucHeld(world *ucWorld, mode string) []string {
 	if mode == "{select: spot, prefer: swap}" {
 		held, keys = []string{"X"}, []string{"X|swap"}
 	}
-	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: held}}, Targets: map[string]string{}}
+	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: held}}, Targets: map[string]quant.Decimal{}}
 	for _, key := range keys {
-		world.state.Targets[key] = "0.5"
+		world.state.Targets[key] = quant.Must("0.5")
 	}
 	return keys
 }
@@ -846,7 +847,7 @@ func TestDualTasksFreezesHeldSwapShorts(t *testing.T) {
 				world := ucBase(mode)
 				world.dsl = ucShortDSL(mode, path.maxMissing)
 				path.apply(&world)
-				world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"C", "X"}}}, Targets: map[string]string{"C|swap": "-0.25", "X|swap": "-0.25"}}
+				world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"C", "X"}}}, Targets: map[string]quant.Decimal{"C|swap": quant.Must("-0.25"), "X|swap": quant.Must("-0.25")}}
 				decision, targets := evaluateDual(t, world)
 				if decision.Status != engine.StatusOK {
 					t.Fatalf("永续不可用时空头规则不守门，应正常求值：%s %v", decision.SkipReason, decision.Summary.Notes)
@@ -870,7 +871,7 @@ func TestDualTasksLongShortKeepsLongLegWhenSwapUnavailable(t *testing.T) {
 		want  map[string]string
 	}{
 		{"没有空头持仓", engine.State{}, map[string]string{"X|spot": "0.5"}},
-		{"持有永续空头", engine.State{Rules: map[string]engine.RuleState{"s": {Held: []string{"X"}}}, Targets: map[string]string{"X|swap": "-0.5"}},
+		{"持有永续空头", engine.State{Rules: map[string]engine.RuleState{"s": {Held: []string{"X"}}}, Targets: map[string]quant.Decimal{"X|swap": quant.Must("-0.5")}},
 			map[string]string{"C|spot": "0.5", "X|swap": "-0.5(hold)"}},
 	}
 	for _, tc := range cases {

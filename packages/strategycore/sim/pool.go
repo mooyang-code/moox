@@ -38,6 +38,10 @@ type PoolStepInput struct {
 	PoolSegments map[string]MarketSegment
 	Bar          period.PeriodBoundaries
 	State        engine.State
+	// Explain 控制各成员是否产出逐标的展示明细（仅在 EvaluateBarFn 为空时生效）。
+	Explain bool
+	// Sessions 可选按 member.ID 复用的稠密求值会话（仅在 EvaluateBarFn 为空时生效）。
+	Sessions map[string]*engine.EvalSession
 	// EvaluateBarFn 非空时替换默认 EvaluateBar（测试注入故障用）。
 	EvaluateBarFn EvaluateBarFunc
 }
@@ -45,13 +49,24 @@ type PoolStepInput struct {
 // StepPool 执行策略池单期纯内存推进：逐个求值所有成员、按池收盘价与资金费率调用 pool.Step，
 // 返回合成后的池决策、当期可交易收盘价与资金费率（线上预热、策略池回放与离线仿真共用）。
 func StepPool(ctx context.Context, in PoolStepInput) (engine.Decision, map[string]float64, map[string]float64, error) {
-	evalFn := in.EvaluateBarFn
-	if evalFn == nil {
-		evalFn = EvaluateBar
-	}
 	results := make([]pool.MemberResult, 0, len(in.Members))
 	for _, member := range in.Members {
-		decision, _, err := evalFn(ctx, member.Program, member.Resolved, member.Markets, in.Membership, in.MemberSegments[member.ID], in.Bar, in.State.Members[member.ID])
+		var (
+			decision engine.Decision
+			err      error
+		)
+		if in.EvaluateBarFn != nil {
+			decision, _, err = in.EvaluateBarFn(ctx, member.Program, member.Resolved, member.Markets, in.Membership, in.MemberSegments[member.ID], in.Bar, in.State.Members[member.ID])
+		} else {
+			var session *engine.EvalSession
+			if in.Sessions != nil {
+				session = in.Sessions[member.ID]
+			}
+			decision, _, _, err = EvaluateBarWithOptions(ctx, member.Program, member.Resolved, member.Markets, in.Membership, in.MemberSegments[member.ID], in.Bar, in.State.Members[member.ID], engine.EvaluateOptions{
+				Explain: in.Explain,
+				Session: session,
+			})
+		}
 		if err != nil {
 			return engine.Decision{}, nil, nil, fmt.Errorf("成员 %s：%w", member.ID, err)
 		}
@@ -154,6 +169,15 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 	}
 
 	book := NewBook(req.Resolved, duration, opts)
+	var memberSessions map[string]*engine.EvalSession
+	if req.EvaluateBarFn == nil {
+		memberSessions = make(map[string]*engine.EvalSession, len(req.Members))
+		for _, member := range req.Members {
+			if member.Program != nil {
+				memberSessions[member.ID] = engine.NewEvalSession(member.Program)
+			}
+		}
+	}
 	state := req.State
 	bars := req.Bars
 	chunk := opts.chunkBars()
@@ -270,6 +294,8 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 				PoolSegments:   poolSegments,
 				Bar:            bar,
 				State:          state,
+				Explain:        opts.Explain,
+				Sessions:       memberSessions,
 				EvaluateBarFn:  req.EvaluateBarFn,
 			})
 			if err != nil {

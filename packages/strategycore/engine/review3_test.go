@@ -62,7 +62,7 @@ portfolio:
 	rows := map[string]Row{"A": values("close", 10, "open", 10), "B": values("close", 5, "open", 5)}
 	frame := frameOf(program, rows)
 	frame.BarIndex = 1
-	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Batches: []HoldingBatch{{Offset: 0, EstablishedBar: 0, BaseWeights: map[string]string{"A": "1"}}}}}}
+	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Batches: []HoldingBatch{{Offset: 0, EstablishedBar: 0, BaseWeights: decMap("A", "1")}}}}}
 	decision := evaluate(t, program, frame, previous)
 	assertOK(t, decision)
 	assertWeights(t, decision, map[string]string{"A": "1"})

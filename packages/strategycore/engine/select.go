@@ -87,7 +87,7 @@ func capShortNote(rule *dsl.CompiledRule, count int) string {
 	if !sel.IsRatio() || !weight.HasCap || count <= 0 {
 		return ""
 	}
-	if weight.Cap.Mul(quant.Must(fmt.Sprint(count))).Cmp(weight.Total) >= 0 {
+	if weight.Cap.Mul(quant.FromInt64(int64(count))).Cmp(weight.Total) >= 0 {
 		return ""
 	}
 	note := fmt.Sprintf("规则 %s 的 select 按比例换算出 %d 个，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金", rule.Rule.ID, count, weight.Cap.String(), count, weight.Total.String())
@@ -103,7 +103,7 @@ func columnCapShortNote(rule *dsl.CompiledRule, posCount int) string {
 	if weight.Method != dsl.WeightMethodColumn || !weight.HasCap || posCount <= 0 {
 		return ""
 	}
-	if weight.Cap.Mul(quant.Must(fmt.Sprint(posCount))).Cmp(weight.Total) >= 0 {
+	if weight.Cap.Mul(quant.FromInt64(int64(posCount))).Cmp(weight.Total) >= 0 {
 		return ""
 	}
 	return fmt.Sprintf("规则 %s 的权重列 %s 仅有 %d 个正值标的，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金", rule.Rule.ID, weight.Column, posCount, weight.Cap.String(), posCount, weight.Total.String())
@@ -115,7 +115,7 @@ func signalCapShortNote(rule *dsl.CompiledRule, posCount int) string {
 	if weight.Method != dsl.WeightMethodSignal || !weight.HasCap || posCount <= 0 {
 		return ""
 	}
-	if weight.Cap.Mul(quant.Must(fmt.Sprint(posCount))).Cmp(weight.Total) >= 0 {
+	if weight.Cap.Mul(quant.FromInt64(int64(posCount))).Cmp(weight.Total) >= 0 {
 		return ""
 	}
 	return fmt.Sprintf("规则 %s 仅有 %d 个正信号标的，weight.cap %s × %d 小于 weight.total %s：分不完的预算留作现金（若与对向规则配对做市场中性，组合净敞口将偏离 0）", rule.Rule.ID, posCount, weight.Cap.String(), posCount, weight.Total.String())
@@ -133,27 +133,4 @@ func inRange(sel dsl.Select, ordered []string, rankOf map[string]int) []string {
 		}
 	}
 	return kept
-}
-
-// applyThen 在第一段选中的集合上按 select.then.score 重新排序，取 then.top 或 then.bottom 个；没写 then 时原样返回。
-// 截面函数在选中集合上计算；分数无效的标的淘汰（全部无效时这条规则本期不出目标，不影响整期）。rejected 是第一段选中、最终没取到的标的与原因。
-func applyThen(rule *dsl.CompiledRule, chosen []string, rows map[string]Row) (final []string, rejected map[string]string) {
-	then := rule.Rule.Select.Then
-	if then == nil || len(chosen) == 0 {
-		return chosen, nil
-	}
-	scored := evaluateNumeric(rule.ThenScore, chosen, rows)
-	rejected = make(map[string]string, len(chosen))
-	for id, reason := range scored.failed {
-		rejected[id] = reasonThen + ":" + reason
-	}
-	ordered := orderByRank(without(chosen, scored.failed), scored.values, then.Bottom > 0)
-	count := then.Count(len(ordered))
-	if count < len(ordered) {
-		for _, id := range ordered[count:] {
-			rejected[id] = reasonThen
-		}
-		ordered = ordered[:count]
-	}
-	return ordered, rejected
 }

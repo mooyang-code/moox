@@ -56,7 +56,7 @@ func applyPortfolio(decision *Decision, portfolio dsl.Portfolio, mode dsl.Market
 	}
 	decision.Summary.Turnover = turnover(quantized.targets, previous.Targets).RoundTo(WeightPlaces).String()
 	for _, target := range quantized.targets {
-		decision.State.Targets[TargetKey(target.InstrumentID, target.Market)] = target.Weight.String()
+		decision.State.Targets[TargetKey(target.InstrumentID, target.Market)] = target.Weight
 	}
 	return nil
 }
@@ -84,8 +84,8 @@ func holdTargets(frozen, frozenKeys map[string]struct{}, previous State, held he
 	sortKeys(ordered)
 	var holds []Target
 	for _, key := range ordered {
-		weight, err := quant.Parse(previous.Targets[key])
-		if err != nil || weight.IsZero() {
+		weight := previous.Targets[key]
+		if weight.IsZero() {
 			continue
 		}
 		id, market := SplitTargetKey(key)
@@ -278,7 +278,7 @@ func quantizeTargets(contributions map[string]quant.Decimal, portfolio dsl.Portf
 }
 
 // turnover 是与上期理论目标相比的单边换手：Σ|w_new − w_old| / 2，按（标的, 市场）键比较。
-func turnover(targets []Target, previous map[string]string) quant.Decimal {
+func turnover(targets []Target, previous map[string]quant.Decimal) quant.Decimal {
 	current := make(map[string]quant.Decimal, len(targets))
 	for _, target := range targets {
 		current[TargetKey(target.InstrumentID, target.Market)] = target.Weight
@@ -292,15 +292,10 @@ func turnover(targets []Target, previous map[string]string) quant.Decimal {
 	}
 	total := quant.Zero()
 	for key := range keys {
-		old := quant.Zero()
-		if raw, ok := previous[key]; ok {
-			if parsed, err := quant.Parse(raw); err == nil {
-				old = parsed
-			}
-		}
+		old := previous[key]
 		total = total.Add(abs(current[key].Sub(old)))
 	}
-	return total.Div(quant.Must("2"))
+	return total.Div(quant.FromInt64(2))
 }
 
 func abs(value quant.Decimal) quant.Decimal {

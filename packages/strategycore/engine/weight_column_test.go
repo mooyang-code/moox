@@ -275,7 +275,7 @@ portfolio:
 
 		// Bar 3: B 再次冻结（无行，仅因为 C 仍持有；给 d2.State.Targets 加一点模拟 B 因另一条规则持仓）
 		d2StateWithB := d2.State
-		d2StateWithB.Targets["B|swap"] = "0.2"
+		d2StateWithB.Targets["B|swap"] = quant.Must("0.2")
 		f3 := makeSwapFrame(program, 3, map[string]map[string]float64{
 			"A": {"mom": 10, "inv_vol": 1},
 			"C": {"mom": 8, "inv_vol": 1},
@@ -304,7 +304,7 @@ portfolio:
 		program := compileColumnProgram(t, raw, []string{"mom", "inv_vol"})
 		// 构造前序状态：持有 A、B、C，但 WeightValues 为空（模拟历史状态缺值），且 B、C 的列值为 1e308（float64 直接相加会溢出成 +Inf）。
 		prev := State{
-			Targets: map[string]string{"A|swap": "0.3333", "B|swap": "0.3333", "C|swap": "0.3333"},
+			Targets: decMap("A|swap", "0.3333", "B|swap", "0.3333", "C|swap", "0.3333"),
 			Rules: map[string]RuleState{
 				"h": {Held: []string{"A", "B", "C"}, Hold: &HoldState{Entered: map[string]int64{"A": 0, "B": 0, "C": 0}}},
 			},
@@ -355,7 +355,7 @@ portfolio:
 		d1, err := evalFrame(program, f1, d0.State)
 		require.NoError(t, err)
 		require.Empty(t, d1.Targets)
-		require.Equal(t, map[string]string{"B": "0", "C": "0"}, d1.State.Rules["h"].Hold.Weights, "全非正必须显式写 0，不能置 nil")
+		require.Equal(t, decMap("B", "0", "C", "0"), d1.State.Rules["h"].Hold.Weights, "全非正必须显式写 0，不能置 nil")
 		require.Equal(t, reasonWeightNonPositive, findItem(t, d1, "h", "B").Reason)
 
 		// Bar 2 (非建仓根，scheduled 仍是 1)：即便 inv_vol 恢复为正，也不得重新配权！且非冻结 0 份额标的给出明细原因。
@@ -625,7 +625,7 @@ rules:
 	require.NoError(t, err)
 	require.Equal(t, StageDropped, findItem(t, d0, "h", "B").Stage)
 	require.Equal(t, reasonWeightTruncatedZero, findItem(t, d0, "h", "B").Reason)
-	require.Equal(t, "0", d0.State.Rules["h"].Hold.Weights["B"])
+	require.Equal(t, quant.Zero(), d0.State.Rules["h"].Hold.Weights["B"])
 	require.True(t, d0.State.Rules["h"].Hold.TruncatedZero["B"])
 
 	// Bar 1（非建仓根，scheduled 仍是 0）：B 沿用 "0" 份额，原因仍须是 weight_truncated_zero。

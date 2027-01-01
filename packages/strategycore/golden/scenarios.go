@@ -973,7 +973,7 @@ portfolio:
 			}
 			// 注入前序状态：A、B、C 已持有但 Hold.WeightValues 为空（模拟历史升级态），用于 Bar 0 真实命中 *big.Rat 均值占位（且 B、C 取 0.75e308/1.5e308 测试防溢出）。
 			initState := engine.State{
-				Targets: map[string]string{"A|spot": "0.3", "B|spot": "0.3", "C|spot": "0.3"},
+				Targets: map[string]quant.Decimal{"A|spot": quant.Must("0.3"), "B|spot": quant.Must("0.3"), "C|spot": quant.Must("0.3")},
 				Rules: map[string]engine.RuleState{
 					"trend": {
 						Held: []string{"A", "B", "C"},

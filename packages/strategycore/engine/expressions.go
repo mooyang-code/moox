@@ -2,7 +2,6 @@ package engine
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -63,76 +62,10 @@ func rowHas(expression *dsl.Expression, row Row) bool {
 	return true
 }
 
-// runBool 对一行执行布尔表达式。
-func runBool(expression *dsl.Expression, id string, row Row, score float64) (bool, error) {
-	value, err := expression.Run(rowEnv(expression, id, row, score, nil))
-	if err != nil {
-		return false, errExprRuntime
-	}
-	result, ok := value.(bool)
-	if !ok {
-		return false, fmt.Errorf("表达式返回 %T，需要布尔值", value)
-	}
-	return result, nil
-}
-
 // numericResult 是一个样本上数值表达式的结果：每个标的的值，或失败原因。
 type numericResult struct {
 	values map[string]float64
 	failed map[string]string
-}
-
-// evaluateNumeric 在样本 ids 上执行数值表达式。同一层的截面函数在同一个样本上计算：先在该样本上求出全部参数
-// （参数中嵌套的截面函数按同样的规则在下一层计算），任一参数无效的标的从这一层的名次与标准化中剔除；
-// 外层结果无效（例如除以名次 0）的标的只淘汰自身，不触发重算。每层只计算一次，结果与书写顺序无关。
-func evaluateNumeric(expression *dsl.Expression, ids []string, rows map[string]Row) numericResult {
-	result := numericResult{values: make(map[string]float64, len(ids)), failed: make(map[string]string)}
-	inners := make([]numericResult, len(expression.Normalizers))
-	for i, normalizer := range expression.Normalizers {
-		inners[i] = evaluateNumeric(normalizer.Inner, ids, rows)
-		for _, id := range ids {
-			if reason, failed := inners[i].failed[id]; failed {
-				if _, seen := result.failed[id]; !seen {
-					result.failed[id] = reason
-				}
-			}
-		}
-	}
-	sample := without(ids, result.failed)
-	vars := make(map[string]map[string]float64, len(sample))
-	for _, id := range sample {
-		vars[id] = make(map[string]float64, len(expression.Normalizers))
-	}
-	for i, normalizer := range expression.Normalizers {
-		var normalized map[string]float64
-		switch normalizer.Kind {
-		case "rank":
-			normalized = percentileRank(sample, inners[i].values)
-		default:
-			normalized = zScore(sample, inners[i].values)
-		}
-		for id, value := range normalized {
-			vars[id][normalizer.Variable] = value
-		}
-	}
-	for _, id := range sample {
-		if !rowHas(expression, rows[id]) {
-			result.failed[id] = scoreRuntimeReason
-			continue
-		}
-		value, err := expression.Run(rowEnv(expression, id, rows[id], 0, vars[id]))
-		if err != nil {
-			result.failed[id] = scoreRuntimeReason
-			continue
-		}
-		number, ok := toFloat(value)
-		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
-			result.failed[id] = "score_invalid"
-			continue
-		}
-		result.values[id] = number
-	}
-	return result
 }
 
 // errExprRuntime 与 scoreRuntimeReason 是表达式求值出错的中文说明；表达式库的英文原文不进入结果记录。保存与编译时已经

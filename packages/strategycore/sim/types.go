@@ -105,7 +105,8 @@ type Options struct {
 	RecordBars bool
 	// RecordEvents 为 true 时即使 RecordBars 为 false 也提取仓位变动事件（供流式 OnBar 消费）。
 	RecordEvents bool
-	// Explain 预留给 M3a 引擎层的逐标的解释明细开关（M1 当前引擎尚未读取此字段，始终产出完整明细）。
+	// Explain 为 true 时产出逐标的展示用解释明细（Decision.Items）；为 false 时跳过 Items 构造与排序，
+	// 同时完整保留全部状态字段、Summary、Notes 与 Limits。
 	Explain bool
 	// EarlyStop 非空时在每期结算后判断是否提前终止仿真（不得与 RunRequest.OnSegmentFlush 同时启用）。
 	EarlyStop EarlyStopFunc

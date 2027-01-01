@@ -36,8 +36,8 @@ const (
 
 var errCancelled = errors.New("回放已取消")
 
-// evaluateBarFn 指向逐期求值函数，便于测试在段中途注入求值错误。
-var evaluateBarFn sim.EvaluateBarFunc = sim.EvaluateBar
+// evaluateBarFn 可选单期求值测试钩子；默认为 nil，由 sim.Run / sim.RunPool 走稠密会话复用快路径。
+var evaluateBarFn sim.EvaluateBarFunc
 
 // Runner 是进程内单工作协程的回放执行器：同一时刻只跑一个回放，pending 任务排队。
 type Runner struct {

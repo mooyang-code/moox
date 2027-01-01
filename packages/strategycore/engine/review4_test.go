@@ -21,7 +21,7 @@ portfolio:
 func TestHoldingCatchesUpSkippedRebuild(t *testing.T) {
 	program := compile(t, catchUpDSL, "close")
 	rows := map[string]Row{"A": values("close", 1), "B": values("close", 2)}
-	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Batches: []HoldingBatch{{Offset: 0, EstablishedBar: 3, BaseWeights: map[string]string{"A": "1"}}}}}}
+	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Batches: []HoldingBatch{{Offset: 0, EstablishedBar: 3, BaseWeights: decMap("A", "1")}}}}}
 	// bar 6 是建仓 bar，但没有产生 ok 决策；bar 7 上批次已满 3 根。
 	frame := frameOf(program, rows)
 	frame.BarIndex = 7
@@ -29,7 +29,7 @@ func TestHoldingCatchesUpSkippedRebuild(t *testing.T) {
 	assertOK(t, decision)
 	assertWeights(t, decision, map[string]string{"B": "1"})
 	batches := decision.State.Rules["r"].Batches
-	if len(batches) != 1 || batches[0].Offset != 0 || batches[0].EstablishedBar != 6 || batches[0].BaseWeights["B"] != "1" {
+	if len(batches) != 1 || batches[0].Offset != 0 || batches[0].EstablishedBar != 6 || batches[0].BaseWeights["B"].String() != "1" {
 		t.Fatalf("应在 bar 7 补建 offset 0 的批次，建仓序号对齐到 bar 6：%+v", batches)
 	}
 	if item := findItem(t, decision, "r", "B"); item.Stage != StageWeighted || item.Reason != "" {
@@ -66,7 +66,7 @@ portfolio:
   max_missing: 1
 `, "close", "open")
 	rows := map[string]Row{"A": values("close", 10, "open", 10), "B": values("close", 5, "open", 5)}
-	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Batches: []HoldingBatch{{Offset: 0, EstablishedBar: 3, BaseWeights: map[string]string{"A": "1"}}}}}}
+	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Batches: []HoldingBatch{{Offset: 0, EstablishedBar: 3, BaseWeights: decMap("A", "1")}}}}}
 	frame := frameOf(program, rows)
 	frame.BarIndex = 7
 	assertSkipped(t, evaluate(t, program, frame, previous), SkipConfigError)

@@ -120,6 +120,7 @@ type poolPass struct {
 	funding       string
 	prices        []sim.Market
 	segments      map[string]sim.MarketSegment
+	sessions      map[string]*engine.EvalSession
 	group         *readerGroup
 }
 
@@ -165,6 +166,9 @@ func newPoolPass(shared *sharedReads, spaceID string, resolved input.Resolved, m
 		membership:    cachedMembership(shared, spaceID),
 		funding:       fundingColumn,
 	}
+	if !follow {
+		pass.sessions = make(map[string]*engine.EvalSession, len(members))
+	}
 	if follow {
 		pass.group = &readerGroup{end: end, acc: acc}
 	}
@@ -196,6 +200,9 @@ func newPoolPass(shared *sharedReads, spaceID string, resolved input.Resolved, m
 			Program:  item.program,
 			Markets:  item.markets,
 		})
+		if !follow && item.program != nil {
+			pass.sessions[item.id] = engine.NewEvalSession(item.program)
+		}
 		if pass.group != nil {
 			pass.group.sources = append(pass.group.sources, item.source)
 		}
@@ -246,6 +253,8 @@ func (p *poolPass) step(ctx context.Context, bar period.PeriodBoundaries, state 
 		PoolSegments:   p.segments,
 		Bar:            bar,
 		State:          state,
+		Explain:        true,
+		Sessions:       p.sessions,
 		EvaluateBarFn:  evaluateBarFn,
 	})
 }

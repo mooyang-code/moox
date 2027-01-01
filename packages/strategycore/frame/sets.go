@@ -3,6 +3,7 @@ package frame
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,21 +29,78 @@ type Sets struct {
 
 // Instruments 返回 ∪E(r) 中未被年龄剔除的标的（排序）。
 func (s Sets) Instruments() []string {
-	aged := make(map[string]struct{})
+	if len(s.Expected) == 0 {
+		return nil
+	}
+	if len(s.Universe) == 0 {
+		aged := make(map[string]struct{})
+		for _, ids := range s.AgedOut {
+			for _, id := range ids {
+				aged[id] = struct{}{}
+			}
+		}
+		set := make(map[string]struct{})
+		for _, ids := range s.Expected {
+			for _, id := range ids {
+				if _, out := aged[id]; !out {
+					set[id] = struct{}{}
+				}
+			}
+		}
+		return sortedKeys(set)
+	}
+	idxByID := make(map[string]int, len(s.Universe))
+	for i, id := range s.Universe {
+		idxByID[id] = i
+	}
+	words := (len(s.Universe) + 63) >> 6
+	agedBits := make([]uint64, words)
 	for _, ids := range s.AgedOut {
 		for _, id := range ids {
-			aged[id] = struct{}{}
-		}
-	}
-	set := make(map[string]struct{})
-	for _, ids := range s.Expected {
-		for _, id := range ids {
-			if _, out := aged[id]; !out {
-				set[id] = struct{}{}
+			if idx, ok := idxByID[id]; ok {
+				agedBits[idx>>6] |= 1 << (uint(idx) & 63)
 			}
 		}
 	}
-	return sortedKeys(set)
+	inBits := make([]uint64, words)
+	var extra map[string]struct{}
+	for _, ids := range s.Expected {
+		for _, id := range ids {
+			if idx, ok := idxByID[id]; ok {
+				if agedBits[idx>>6]&(1<<(uint(idx)&63)) == 0 {
+					inBits[idx>>6] |= 1 << (uint(idx) & 63)
+				}
+				continue
+			}
+			// 兜底：若调用方手工构造了不在 Universe 里的 Expected 项
+			if extra == nil {
+				extra = make(map[string]struct{})
+			}
+			extra[id] = struct{}{}
+		}
+	}
+	if len(extra) > 0 {
+		for _, ids := range s.AgedOut {
+			for _, id := range ids {
+				delete(extra, id)
+			}
+		}
+	}
+	out := make([]string, 0, len(s.Universe))
+	for i, id := range s.Universe {
+		if inBits[i>>6]&(1<<(uint(i)&63)) != 0 {
+			out = append(out, id)
+		}
+	}
+	if len(extra) > 0 {
+		for id := range extra {
+			out = append(out, id)
+		}
+		sort.Strings(out)
+	} else if !slices.IsSorted(out) {
+		sort.Strings(out)
+	}
+	return out
 }
 
 // BuildSets 划分一期的标的集合：
@@ -50,8 +108,13 @@ func (s Sets) Instruments() []string {
 // E(r) = 规则级 universe（含解析期改写后的 pool 简写）或策略级 universe 过滤后的 U。
 // 年龄剔除 G(r) 由 ApplyAge 另行计算，以便实时装配先读当期行、再用同一修订号执行年龄探针。
 // barEnd 透传给 members 用于 point-in-time 标签成员查询。
+// 内部基于排序后基础集合 U 的稠密下标与 []uint64 位图完成白名单/黑名单/标签求交，避免逐规则重复构 map 与排序。
 func BuildSets(ctx context.Context, members Membership, strategy dsl.Strategy, barEnd time.Time, subjects []Subject, eventUniverse []string) (Sets, error) {
-	sets := Sets{Expected: map[string][]string{}, AgedOut: map[string][]string{}, Subjects: map[string]Subject{}}
+	sets := Sets{
+		Expected: make(map[string][]string, len(strategy.Rules)),
+		AgedOut:  make(map[string][]string, len(strategy.Rules)),
+		Subjects: make(map[string]Subject, len(subjects)),
+	}
 	active := make(map[string]Subject, len(subjects))
 	for _, subject := range subjects {
 		if !subject.Active || subject.SubjectID == "" {
@@ -59,28 +122,43 @@ func BuildSets(ctx context.Context, members Membership, strategy dsl.Strategy, b
 		}
 		active[subject.SubjectID] = subject
 	}
-	universe := make(map[string]Subject)
 	// nil 表示事件没有携带名单；非 nil 的空名单表示本期没有标的（回放中没有任何行的周期）。
 	if eventUniverse == nil {
 		sets.Notes = append(sets.Notes, "事件未携带标的名单，基础集合取数据集全部活跃标的")
-		universe = active
+		sets.Universe = make([]string, 0, len(active))
+		for id, subject := range active {
+			sets.Universe = append(sets.Universe, id)
+			sets.Subjects[id] = subject
+		}
 	} else {
+		sets.Universe = make([]string, 0, min(len(eventUniverse), len(active)))
 		for _, id := range eventUniverse {
 			if subject, ok := active[id]; ok {
-				universe[id] = subject
+				if _, seen := sets.Subjects[id]; !seen {
+					sets.Subjects[id] = subject
+					sets.Universe = append(sets.Universe, id)
+				}
 			}
 		}
 	}
-	for id, subject := range universe {
-		sets.Universe = append(sets.Universe, id)
-		sets.Subjects[id] = subject
-	}
 	sort.Strings(sets.Universe)
-	tagCache := make(map[string]map[string]struct{})
-	membersOf := func(tags []string) (map[string]struct{}, error) {
-		union := make(map[string]struct{})
+
+	numU := len(sets.Universe)
+	words := (numU + 63) >> 6
+	uIdx := make(map[string]int, numU)
+	for i, id := range sets.Universe {
+		uIdx[id] = i
+	}
+
+	tagCache := make(map[string][]uint64)
+	tagBitsOf := func(tags []string) ([]uint64, error) {
+		if len(tags) == 0 {
+			return nil, nil
+		}
+		union := make([]uint64, words)
 		for _, tag := range tags {
-			if _, ok := tagCache[tag]; !ok {
+			bits, cached := tagCache[tag]
+			if !cached {
 				if members == nil {
 					return nil, fmt.Errorf("策略引用了标签 %s，但没有标签查询能力", tag)
 				}
@@ -88,60 +166,68 @@ func BuildSets(ctx context.Context, members Membership, strategy dsl.Strategy, b
 				if err != nil {
 					return nil, fmt.Errorf("读取标签 %s 的成员：%w", tag, err)
 				}
-				set := make(map[string]struct{}, len(ids))
+				bits = make([]uint64, words)
 				for _, id := range ids {
-					set[id] = struct{}{}
+					if idx, ok := uIdx[id]; ok {
+						bits[idx>>6] |= 1 << (uint(idx) & 63)
+					}
 				}
-				tagCache[tag] = set
+				tagCache[tag] = bits
 			}
-			for id := range tagCache[tag] {
-				union[id] = struct{}{}
+			for w := 0; w < words; w++ {
+				union[w] |= bits[w]
 			}
 		}
 		return union, nil
 	}
-	inSet := func(subject Subject, set map[string]struct{}) bool {
-		_, ok := set[subject.SubjectID]
-		return ok
-	}
-	listed := func(ids []string) map[string]struct{} {
-		set := make(map[string]struct{}, len(ids))
-		for _, id := range ids {
-			set[strings.TrimSpace(id)] = struct{}{}
-		}
-		return set
-	}
-	// filtered 返回 universe 过滤后的集合：白名单 = tags 成员 ∪ include，两者都为空时不设白名单（全部 U）；再去掉 exclude_tags 与 exclude。
+
+	// filtered 返回 universe 过滤后的有序切片（因按 U 稠密下标扫描，天然按字典序排列）。
 	filtered := func(u dsl.Universe) ([]string, error) {
-		var whitelist map[string]struct{}
+		var whiteBits []uint64
 		if len(u.Tags) > 0 || len(u.Include) > 0 {
-			tagged, err := membersOf(u.Tags)
+			tagged, err := tagBitsOf(u.Tags)
 			if err != nil {
 				return nil, err
 			}
-			whitelist = tagged
-			for id := range listed(u.Include) {
-				whitelist[id] = struct{}{}
+			whiteBits = tagged
+			if whiteBits == nil {
+				whiteBits = make([]uint64, words)
+			}
+			for _, raw := range u.Include {
+				if idx, ok := uIdx[strings.TrimSpace(raw)]; ok {
+					whiteBits[idx>>6] |= 1 << (uint(idx) & 63)
+				}
 			}
 		}
-		excludedTags, err := membersOf(u.ExcludeTags)
+		exclBits, err := tagBitsOf(u.ExcludeTags)
 		if err != nil {
 			return nil, err
 		}
-		exclude := listed(u.Exclude)
-		var out []string
-		for _, subject := range universe {
-			if whitelist != nil && !inSet(subject, whitelist) {
-				continue
+		if len(u.Exclude) > 0 {
+			if exclBits == nil {
+				exclBits = make([]uint64, words)
 			}
-			if inSet(subject, excludedTags) || inSet(subject, exclude) {
-				continue
+			for _, raw := range u.Exclude {
+				if idx, ok := uIdx[strings.TrimSpace(raw)]; ok {
+					exclBits[idx>>6] |= 1 << (uint(idx) & 63)
+				}
 			}
-			out = append(out, subject.SubjectID)
 		}
-		sort.Strings(out)
+		var out []string
+		for i, id := range sets.Universe {
+			w := i >> 6
+			mask := uint64(1) << (uint(i) & 63)
+			if whiteBits != nil && whiteBits[w]&mask == 0 {
+				continue
+			}
+			if exclBits != nil && exclBits[w]&mask != 0 {
+				continue
+			}
+			out = append(out, id)
+		}
 		return out, nil
 	}
+
 	// 策略级 universe 的默认集合只算一次，给没有改写标的范围的规则共用；改写了标签或黑白名单的规则按合并后的 universe 各算一份。
 	var defaultExpected []string
 	defaultComputed := false
@@ -165,7 +251,6 @@ func BuildSets(ctx context.Context, members Membership, strategy dsl.Strategy, b
 		if err != nil {
 			return Sets{}, err
 		}
-		sort.Strings(expected)
 		sets.Expected[rule.ID] = append([]string(nil), expected...)
 	}
 	return sets, nil

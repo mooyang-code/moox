@@ -14,13 +14,108 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
-// EvaluateBar 装配一期的帧并求值。
+// EvaluateBar 装配一期的帧并求值（默认 Explain=true 并返回通用 engine.Frame）。
 //   - 基础集合只由选币市场的行构成，另一个市场只提供可用标记；
 //   - 当 Market.SubjectsAt 返回时点标的状态时：未上市/已退市标的（Active=false, Suspended=false）排除在基础集合与
 //     listed 之外；停牌且上期已持有的标的（Suspended=true && held）按活跃放入基础集合并标记 FailedSuspended，由引擎冻结；
 //     停牌且未持有的标的不进入候选；
 //   - 线上回放传入静态 Active=true 标的列表时，逻辑与历史行为完全一致。
 func EvaluateBar(ctx context.Context, program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, segments map[string]MarketSegment, bar period.PeriodBoundaries, state engine.State) (engine.Decision, engine.Frame, error) {
+	assembly, skipped, err := prepareBarAssembly(ctx, program, resolved, markets, members, segments, bar, state)
+	if err != nil {
+		return engine.Decision{}, engine.Frame{}, err
+	}
+	if skipped != nil {
+		return *skipped, engine.Frame{}, nil
+	}
+	assembled, err := assembleFrameWithSources(assembly, resolved, markets, segments, bar)
+	if err != nil {
+		return engine.Decision{}, engine.Frame{}, err
+	}
+	decision, err := engine.Evaluate(program, assembled, state)
+	return decision, assembled, err
+}
+
+// EvaluateBarWithOptions 使用指定求值选项（Explain 开关与可复用 EvalSession）装配一期并求值：
+// 非配对策略直接装配稠密帧（AssembleDenseFrame + MergeDenseSource + EvaluateDense）以跳过中间 map 帧，
+// 配对策略回退通用帧装配并透传 EvaluateOptions。
+func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, segments map[string]MarketSegment, bar period.PeriodBoundaries, state engine.State, opts engine.EvaluateOptions) (engine.Decision, *engine.DenseFrame, engine.Frame, error) {
+	assembly, skipped, err := prepareBarAssembly(ctx, program, resolved, markets, members, segments, bar, state)
+	if err != nil {
+		return engine.Decision{}, nil, engine.Frame{}, err
+	}
+	if skipped != nil {
+		return *skipped, nil, engine.Frame{}, nil
+	}
+	if program.Strategy.HasPairs() {
+		assembled, err := assembleFrameWithSources(assembly, resolved, markets, segments, bar)
+		if err != nil {
+			return engine.Decision{}, nil, engine.Frame{}, err
+		}
+		decision, err := engine.EvaluateWithOptions(program, assembled, state, opts)
+		return decision, nil, assembled, err
+	}
+	session := opts.Session
+	if session == nil || session.Program != program {
+		session = engine.NewEvalSession(program)
+		opts.Session = session
+	}
+	df := frame.AssembleDenseFrame(session, assembly, state)
+	for _, m := range markets {
+		for _, name := range sortedNames(segments[m.Market].Sources) {
+			sourceBoundary, err := resolved.Sources[name].Period(bar.BarEnd)
+			if err != nil {
+				return engine.Decision{}, nil, engine.Frame{}, err
+			}
+			rows := segments[m.Market].Sources[name]
+			at := sourceBoundary.StorageStart.Unix()
+			barRows := rows.Bars[at]
+			if len(barRows) == 0 {
+				continue
+			}
+			amb := rows.Ambiguous[at]
+			if len(amb) == 0 {
+				frame.MergeDenseSource(df, m.Market, name, barRows)
+				continue
+			}
+			usable := make(map[string]frame.Row, len(barRows))
+			for id, row := range barRows {
+				if _, ambiguous := amb[id]; !ambiguous {
+					usable[id] = row
+				}
+			}
+			frame.MergeDenseSource(df, m.Market, name, usable)
+		}
+	}
+	decision, err := engine.EvaluateDense(program, df, state, opts)
+	return decision, df, engine.Frame{}, err
+}
+
+func assembleFrameWithSources(assembly frame.Assembly, resolved frame.Resolved, markets []Market, segments map[string]MarketSegment, bar period.PeriodBoundaries) (engine.Frame, error) {
+	assembled := frame.AssembleFrame(assembly)
+	for _, m := range markets {
+		frameRows := assembled.Markets[m.Market].Rows
+		// 附加来源按 as-of 取这根主帧应读的那一根；同一标的有多个序列的来源行不可信，按缺数处理。
+		for _, name := range sortedNames(segments[m.Market].Sources) {
+			sourceBoundary, err := resolved.Sources[name].Period(bar.BarEnd)
+			if err != nil {
+				return engine.Frame{}, err
+			}
+			rows := segments[m.Market].Sources[name]
+			at := sourceBoundary.StorageStart.Unix()
+			usable := make(map[string]frame.Row, len(rows.Bars[at]))
+			for id, row := range rows.Bars[at] {
+				if _, ambiguous := rows.Ambiguous[at][id]; !ambiguous {
+					usable[id] = row
+				}
+			}
+			frame.MergeSourceRows(frameRows, name, usable)
+		}
+	}
+	return assembled, nil
+}
+
+func prepareBarAssembly(ctx context.Context, program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, segments map[string]MarketSegment, bar period.PeriodBoundaries, state engine.State) (frame.Assembly, *engine.Decision, error) {
 	key := bar.StorageStart.Unix()
 	manyMarkets := len(markets) > 1
 	held := state.HeldMarkets()
@@ -101,13 +196,14 @@ func EvaluateBar(ctx context.Context, program *dsl.Program, resolved frame.Resol
 	}
 	sets, err := frame.BuildSets(ctx, members, program.Strategy, bar.BarEnd, subjects, universe)
 	if err != nil {
-		return engine.Decision{}, engine.Frame{}, err
+		return frame.Assembly{}, nil, err
 	}
 	// 判定顺序与实时一致：当期的歧义 → 年龄探针 → 上一根的歧义。
 	involved := sets.Instruments()
 	for _, m := range markets {
 		if detail := firstAmbiguous(involved, segments[m.Market].Rows.Ambiguous[key]); detail != "" {
-			return SkippedDecision(state, frame.SkipAmbiguousSeries, marketDetail(m.Market, manyMarkets, detail)), engine.Frame{}, nil
+			dec := SkippedDecision(state, frame.SkipAmbiguousSeries, marketDetail(m.Market, manyMarkets, detail))
+			return frame.Assembly{}, &dec, nil
 		}
 	}
 	probe := func(ctx context.Context, n int, ids []string) (map[string]map[string]struct{}, error) {
@@ -135,22 +231,25 @@ func EvaluateBar(ctx context.Context, program *dsl.Program, resolved frame.Resol
 	if err != nil {
 		var skip *frame.SkipError
 		if errors.As(err, &skip) {
-			return SkippedDecision(state, skip.Reason, skip.Detail), engine.Frame{}, nil
+			dec := SkippedDecision(state, skip.Reason, skip.Detail)
+			return frame.Assembly{}, &dec, nil
 		}
-		return engine.Decision{}, engine.Frame{}, err
+		return frame.Assembly{}, nil, err
 	}
 	// 按市场剔除行只按策略级 min_age_bars 判断（与实时一致）。
 	agePassed := allPassed[resolved.MinAgeBars]
 	if program.UsesPreviousBar {
 		for _, m := range markets {
 			if detail := firstAmbiguous(involved, segments[m.Market].Rows.Ambiguous[bar.PreviousStart.Unix()]); detail != "" {
-				return SkippedDecision(state, frame.SkipAmbiguousSeries, "上一根："+marketDetail(m.Market, manyMarkets, detail)), engine.Frame{}, nil
+				dec := SkippedDecision(state, frame.SkipAmbiguousSeries, "上一根："+marketDetail(m.Market, manyMarkets, detail))
+				return frame.Assembly{}, &dec, nil
 			}
 		}
 	}
 	holdings, err := period.HoldingClocks(resolved.Calendar, resolved.Bar, program.Strategy, bar)
 	if err != nil {
-		return SkippedDecision(state, frame.SkipConfigError, err.Error()), engine.Frame{}, nil
+		dec := SkippedDecision(state, frame.SkipConfigError, err.Error())
+		return frame.Assembly{}, &dec, nil
 	}
 	marketRows := make([]frame.MarketRows, 0, len(markets))
 	var prevBar period.PeriodBoundaries
@@ -182,7 +281,7 @@ func EvaluateBar(ctx context.Context, program *dsl.Program, resolved frame.Resol
 			Failed:   failed,
 		})
 	}
-	assembled := frame.AssembleFrame(frame.Assembly{
+	return frame.Assembly{
 		Program:      program,
 		Boundary:     bar,
 		Sets:         sets,
@@ -190,28 +289,7 @@ func EvaluateBar(ctx context.Context, program *dsl.Program, resolved frame.Resol
 		Listed:       listed,
 		MarketPassed: agePassed,
 		Markets:      marketRows,
-	})
-	for _, m := range markets {
-		frameRows := assembled.Markets[m.Market].Rows
-		// 附加来源按 as-of 取这根主帧应读的那一根；同一标的有多个序列的来源行不可信，按缺数处理。
-		for _, name := range sortedNames(segments[m.Market].Sources) {
-			sourceBoundary, err := resolved.Sources[name].Period(bar.BarEnd)
-			if err != nil {
-				return engine.Decision{}, engine.Frame{}, err
-			}
-			rows := segments[m.Market].Sources[name]
-			at := sourceBoundary.StorageStart.Unix()
-			usable := make(map[string]frame.Row, len(rows.Bars[at]))
-			for id, row := range rows.Bars[at] {
-				if _, ambiguous := rows.Ambiguous[at][id]; !ambiguous {
-					usable[id] = row
-				}
-			}
-			frame.MergeSourceRows(frameRows, name, usable)
-		}
-	}
-	decision, err := engine.Evaluate(program, assembled, state)
-	return decision, assembled, err
+	}, nil, nil
 }
 
 // filterTradableRows 只保留在 active 集合中且非停牌的当期行（动态 SubjectsAt 模式防跨市场脏行与停牌前向填充脏行泄漏）。

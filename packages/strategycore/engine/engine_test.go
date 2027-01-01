@@ -68,6 +68,15 @@ func values(pairs ...any) Row {
 	return row
 }
 
+// decMap 构造 map[string]quant.Decimal 测试字面量（偶数参数：key, value, ...）。
+func decMap(pairs ...string) map[string]quant.Decimal {
+	out := make(map[string]quant.Decimal, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		out[pairs[i]] = quant.Must(pairs[i+1])
+	}
+	return out
+}
+
 func toTestFloat(value any) float64 {
 	switch typed := value.(type) {
 	case int:

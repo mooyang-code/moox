@@ -95,7 +95,7 @@ func (m baselinePoolMember) result() MemberResult {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	state := engine.State{Targets: map[string]string{}}
+	state := engine.State{Targets: map[string]quant.Decimal{}}
 	targets := make([]engine.Target, 0, len(keys))
 	for _, key := range keys {
 		instrument, market := engine.SplitTargetKey(key)
@@ -103,8 +103,9 @@ func (m baselinePoolMember) result() MemberResult {
 		for _, held := range m.Hold {
 			hold = hold || held == key
 		}
-		targets = append(targets, engine.Target{InstrumentID: instrument, Market: market, Weight: quant.Must(m.Targets[key]), Hold: hold})
-		state.Targets[key] = m.Targets[key]
+		dec := quant.Must(m.Targets[key])
+		targets = append(targets, engine.Target{InstrumentID: instrument, Market: market, Weight: dec, Hold: hold})
+		state.Targets[key] = dec
 	}
 	return MemberResult{ID: m.ID, Decision: &engine.Decision{Status: engine.StatusOK, Targets: targets, State: state}}
 }
@@ -144,15 +145,15 @@ type baselinePoolTarget struct {
 }
 
 type baselinePoolOutput struct {
-	BarIndex     int64                `json:"bar_index"`
-	Input        baselinePoolBar      `json:"input"`
-	Status       string               `json:"status"`
-	SkipReason   string               `json:"skip_reason,omitempty"`
-	Targets      []baselinePoolTarget `json:"targets"`
-	StateTargets map[string]string    `json:"state_targets,omitempty"`
-	PoolState    json.RawMessage      `json:"pool_state"`
-	State        json.RawMessage      `json:"state"`
-	Summary      engine.Summary       `json:"summary"`
+	BarIndex     int64                    `json:"bar_index"`
+	Input        baselinePoolBar          `json:"input"`
+	Status       string                   `json:"status"`
+	SkipReason   string                   `json:"skip_reason,omitempty"`
+	Targets      []baselinePoolTarget     `json:"targets"`
+	StateTargets map[string]quant.Decimal `json:"state_targets,omitempty"`
+	PoolState    json.RawMessage          `json:"pool_state"`
+	State        json.RawMessage          `json:"state"`
+	Summary      engine.Summary           `json:"summary"`
 }
 
 // baselinePoolRun 逐期推进一个场景，返回每期的决策与金样内容。

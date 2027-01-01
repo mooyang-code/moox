@@ -416,8 +416,8 @@ func TestEngineRandomStrategies(t *testing.T) {
 					if target.Hold {
 						holdGross = holdGross.Add(abs(target.Weight))
 						anyHold[target.InstrumentID] = true
-						if state.Targets[key] != target.Weight.String() {
-							report("保持目标与上期不同", seed, i, text, key+" 上期 "+state.Targets[key]+" 本期 "+target.Weight.String())
+						if state.Targets[key] != target.Weight {
+							report("保持目标与上期不同", seed, i, text, key+" 上期 "+state.Targets[key].String()+" 本期 "+target.Weight.String())
 						}
 					}
 				}

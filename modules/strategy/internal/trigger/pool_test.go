@@ -17,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
 	"github.com/mooyang-code/moox/packages/strategycore/pool"
+	"github.com/mooyang-code/moox/packages/strategycore/quant"
 
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
@@ -293,7 +294,7 @@ func TestPoolMemberNeedingManualFixMarksInstanceDegraded(t *testing.T) {
 func TestPoolSkippedRecordKeepsState(t *testing.T) {
 	h := newPoolHarness(t, poolDSL("{a: 0.5, b: 0.5}"), standardMembers(), nil)
 	// 预热状态：成员 a 持有 {A: 1}，池目标 {A: 0.5}。
-	warmState := engine.State{Targets: map[string]string{"A|spot": "0.5"}, Members: map[string]engine.State{"a": {Targets: map[string]string{"A|spot": "1"}}}}
+	warmState := engine.State{Targets: map[string]quant.Decimal{"A|spot": quant.Must("0.5")}, Members: map[string]engine.State{"a": {Targets: map[string]quant.Decimal{"A|spot": quant.Must("1")}}}}
 	raw, _ := json.Marshal(warmState)
 	h.warm(barStart(1), string(raw))
 	h.frame(2, abcFrame(3, 2, 1))
@@ -302,7 +303,7 @@ func TestPoolSkippedRecordKeepsState(t *testing.T) {
 	if skipped.Status != store.StatusSkipped || skipped.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("所有成员都没通过：%+v", skipped)
 	}
-	if got := h.state(); got.Targets["A|spot"] != "0.5" || got.Members["a"].Targets["A|spot"] != "1" {
+	if got := h.state(); got.Targets["A|spot"] != quant.Must("0.5") || got.Members["a"].Targets["A|spot"] != quant.Must("1") {
 		t.Fatalf("跳过的期不应动预热出的状态：%+v", got)
 	}
 	if row, _, _ := h.repo.GetState(context.Background(), "i1"); !row.BarEndTime.Equal(barStart(1)) {
@@ -317,7 +318,7 @@ func TestPoolSkippedRecordKeepsState(t *testing.T) {
 	h.frame(3, abcFrame(3, 2, 1))
 	expectAck(t, h.deliverWith(3, bothFactors))
 	third := h.resultAt(3)
-	if third.Status != store.StatusOK || h.state().Members["a"].Targets["A|spot"] == "" {
+	if third.Status != store.StatusOK || h.state().Members["a"].Targets["A|spot"].IsZero() {
 		t.Fatalf("恢复后的第一期：%+v", third)
 	}
 	if h.health() != store.HealthOK {
@@ -336,7 +337,7 @@ func TestPoolWaitsForWarmUpAndDedupesUpToWarmedThrough(t *testing.T) {
 		t.Fatalf("预热没完成时不读取输入：%d", h.loader.calls)
 	}
 	// 预热推进到第 2 期（bar_end = barStart(2)+1h）：第 2 期的事件去重，不记录；第 3 期照常求值。
-	warmState := engine.State{Targets: map[string]string{"B|spot": "0.25"}, Members: map[string]engine.State{"a": {}, "b": {}}}
+	warmState := engine.State{Targets: map[string]quant.Decimal{"B|spot": quant.Must("0.25")}, Members: map[string]engine.State{"a": {}, "b": {}}}
 	raw, _ := json.Marshal(warmState)
 	h.warm(barStart(2).Add(time.Hour), string(raw))
 	expectAck(t, h.deliverWith(2, bothFactors))

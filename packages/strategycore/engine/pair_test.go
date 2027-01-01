@@ -92,7 +92,7 @@ func TestPairEntersSplitsAndExits(t *testing.T) {
 	first := evaluatePair(t, program, anuuFrame(-0.0016, -0.0002), State{})
 	legs := map[string]string{"ANUU|swap": "0.5", "ANT|swap": "-1"}
 	require.Equal(t, legs, pairWeights(first))
-	require.Equal(t, legs, first.State.Targets)
+	require.Equal(t, decMap("ANUU|swap", "0.5", "ANT|swap", "-1"), first.State.Targets)
 	for _, target := range first.Targets {
 		require.Equal(t, "anuu", target.PairID)
 	}
@@ -224,7 +224,7 @@ portfolio: {leverage: 3}
 	frame := Frame{Universe: []string{"A", "B"}, Expected: map[string][]string{"x": {"A", "B"}},
 		Markets: map[string]MarketInput{"spot": {Rows: spot, Listed: listedOf(spot)}, "swap": {Rows: swap, Listed: listedOf(swap),
 			Failed: map[string]map[string]string{"close": {"A": FailedSuspended}}}}}
-	previous := State{Rules: map[string]RuleState{"x": {Held: []string{"a"}}}, Targets: map[string]string{"A|spot": "0.8", "A|swap": "-0.8"}}
+	previous := State{Rules: map[string]RuleState{"x": {Held: []string{"a"}}}, Targets: decMap("A|spot", "0.8", "A|swap", "-0.8")}
 	decision := evaluatePair(t, program, frame, previous)
 	require.Equal(t, map[string]string{"A|spot": "0.8", "A|swap": "-0.8", "B|spot": "0.2", "B|swap": "-0.2"}, pairWeights(decision))
 }

@@ -65,7 +65,7 @@ func TestRuleMarketNarrowsExpected(t *testing.T) {
 	}
 
 	loose := compileIn(t, dsl.Market{}, ruleMarketDSL(dsl.MarketSpot, "  - {id: w, type: rank, market: swap, score: m, select: {top: 1}, weight: 0.4}\n"), "m")
-	previous := State{Rules: map[string]RuleState{"w": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "0.4"}}
+	previous := State{Rules: map[string]RuleState{"w": {Held: []string{"A"}}}, Targets: decMap("A|swap", "0.4")}
 	decision, err = Evaluate(loose, marketFrame(loose, map[string]map[string]float64{dsl.MarketSpot: {"A": 1, "B": 2, "C": 3}, dsl.MarketSwap: {"B": 20, "C": 30}}, nil), previous)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestRuleMarketFreezesOnlyItsKey(t *testing.T) {
 	program := compileIn(t, dsl.Market{}, ruleMarketDSL(dsl.MarketSpot, rules), "m")
 	previous := State{
 		Rules:   map[string]RuleState{"s": {Held: []string{"A"}}, "w": {Held: []string{"A"}}},
-		Targets: map[string]string{"A|spot": "0.4", "A|swap": "0.4"},
+		Targets: decMap("A|spot", "0.4", "A|swap", "0.4"),
 	}
 	decision, err := Evaluate(program, swapDown(program), previous)
 	if err != nil {
@@ -111,7 +111,7 @@ func TestRuleMarketFreezesOnlyItsKey(t *testing.T) {
 `), "m")
 	plainPrevious := State{
 		Rules:   map[string]RuleState{"s": {Held: []string{"A"}}, "w": {Held: []string{"A"}}},
-		Targets: map[string]string{"A|spot": "0.4", "A|swap": "-0.4"},
+		Targets: decMap("A|spot", "0.4", "A|swap", "-0.4"),
 	}
 	decision, err = Evaluate(plain, swapDown(plain), plainPrevious)
 	if err != nil {
@@ -129,7 +129,7 @@ func TestRuleMarketIgnoresStickyMarket(t *testing.T) {
 	program := compileIn(t, dsl.Market{}, ruleMarketDSL(dsl.MarketSpot, `  - {id: u, type: rank, score: m, select: {top: 1}, weight: 0.4}
   - {id: s, type: rank, market: spot, score: m, select: {top: 1}, weight: 0.4}
 `), "m")
-	previous := State{Rules: map[string]RuleState{"u": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "0.4"}}
+	previous := State{Rules: map[string]RuleState{"u": {Held: []string{"A"}}}, Targets: decMap("A|swap", "0.4")}
 	decision, err := Evaluate(program, marketFrame(program, rows, nil), previous)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestRuleMarketIgnoresStickyMarket(t *testing.T) {
 	program = compileIn(t, dsl.Market{}, ruleMarketDSL(dsl.MarketSpot, `  - {id: u, type: rank, score: m, select: {top: 1}, weight: 0.4}
   - {id: w, type: rank, market: swap, score: m, select: {top: 1}, weight: 0.4}
 `), "m")
-	previous = State{Rules: map[string]RuleState{"w": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "0.4"}}
+	previous = State{Rules: map[string]RuleState{"w": {Held: []string{"A"}}}, Targets: decMap("A|swap", "0.4")}
 	decision, err = Evaluate(program, marketFrame(program, rows, nil), previous)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestRuleMarketOnMissing(t *testing.T) {
 	}
 	previous := State{
 		Rules:   map[string]RuleState{"s": {Held: []string{"A"}}, "w": {Held: []string{"A"}}},
-		Targets: map[string]string{"A|spot": "0.4", "A|swap": "0.4"},
+		Targets: decMap("A|spot", "0.4", "A|swap", "0.4"),
 	}
 	decision, err := Evaluate(program, frame(), previous)
 	if err != nil {
@@ -204,7 +204,7 @@ func TestRuleMarketKeyHoldCountsTowardMaxWeight(t *testing.T) {
 	frame := marketFrame(program, map[string]map[string]float64{dsl.MarketSpot: {"A": 3, "B": 1}}, map[string]map[string]map[string]string{dsl.MarketSwap: {"m": {"A": FailedMarket, "B": FailedMarket}}})
 	previous := State{
 		Rules:   map[string]RuleState{"s": {Held: []string{"A"}}, "w": {Held: []string{"A"}}},
-		Targets: map[string]string{"A|spot": "0.05", "A|swap": "0.05"},
+		Targets: decMap("A|spot", "0.05", "A|swap", "0.05"),
 	}
 	decision, err := Evaluate(program, frame, previous)
 	if err != nil {
@@ -215,7 +215,7 @@ func TestRuleMarketKeyHoldCountsTowardMaxWeight(t *testing.T) {
 		t.Fatalf("应注明扣掉保持目标后的上限：%v", decision.Summary.Notes)
 	}
 
-	previous.Targets = map[string]string{"A|swap": "0.1"}
+	previous.Targets = decMap("A|swap", "0.1")
 	decision, err = Evaluate(program, frame, previous)
 	if err != nil {
 		t.Fatal(err)

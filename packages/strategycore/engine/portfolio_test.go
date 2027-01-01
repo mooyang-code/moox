@@ -33,7 +33,7 @@ portfolio:
 	if len(decision.Summary.Notes) != 1 || !strings.Contains(decision.Summary.Notes[0], "max_weight") {
 		t.Fatalf("应记录裁剪说明：%v", decision.Summary.Notes)
 	}
-	if decision.State.Targets["X|swap"] != "0.6" {
+	if decision.State.Targets["X|swap"].String() != "0.6" {
 		t.Fatalf("状态中的目标应为裁剪后的值：%v", decision.State.Targets)
 	}
 }
@@ -109,7 +109,7 @@ rules:
     select: {top: 2}
     weight: {total: 0.5}
 `, "m")
-	previous := State{Targets: map[string]string{"X|swap": "0.5"}}
+	previous := State{Targets: decMap("X|swap", "0.5")}
 	decision := evaluate(t, program, frameOf(program, map[string]Row{"X": values("m", 1), "Y": values("m", 2)}), previous)
 	assertOK(t, decision)
 	assertWeights(t, decision, map[string]string{"X": "0.25", "Y": "0.25"})

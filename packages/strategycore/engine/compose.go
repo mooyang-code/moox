@@ -13,7 +13,7 @@ import (
 func ComposeTargets(portfolio dsl.Portfolio, mode dsl.Market, contributions map[string]quant.Decimal, groups map[string]map[string]quant.Decimal, frozenKeys map[string]struct{}, previous State) (Decision, error) {
 	decision := Decision{
 		Status:  StatusOK,
-		State:   State{Targets: map[string]string{}},
+		State:   State{Targets: map[string]quant.Decimal{}},
 		Summary: Summary{Rules: map[string]RuleSummary{}},
 	}
 	merged := make(map[string]quant.Decimal, len(contributions))

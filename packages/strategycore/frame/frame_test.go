@@ -151,4 +151,76 @@ rules:
 	MergeSourceRows(f.Markets[dsl.MarketSwap].Rows, "daily", map[string]Row{"A": srcRow})
 	require.Equal(t, 10.0, f.Markets[dsl.MarketSwap].Rows["A"].Values["close"])
 	require.Equal(t, 2.5, f.Markets[dsl.MarketSwap].Rows["A"].Values["daily.sig"])
+
+	// 校验 AssembleDenseFrame + MergeDenseSource + EvaluateDense 与通用帧 + EvaluateLegacy 逐位一致，且跨 bar 复用 EvalSession 正确。
+	session := engine.NewEvalSession(program)
+	assembly := Assembly{
+		Program:  program,
+		Boundary: boundary,
+		Sets:     sets,
+		Markets: []MarketRows{{
+			Market:  dsl.MarketSwap,
+			Current: map[string]Row{"A": {SubjectID: "A", DataTime: barStart, Values: map[string]float64{"close": 10}}},
+			Failed:  failed,
+		}},
+	}
+	df := AssembleDenseFrame(session, assembly, engine.State{})
+	MergeDenseSource(df, dsl.MarketSwap, "daily", map[string]Row{"A": srcRow})
+	den, err := engine.EvaluateDense(program, df, engine.State{}, engine.EvaluateOptions{Explain: true, Session: session})
+	require.NoError(t, err)
+	leg, err := engine.EvaluateLegacy(program, f, engine.State{})
+	require.NoError(t, err)
+	require.Equal(t, leg.Targets, den.Targets)
+	require.Equal(t, leg.State, den.State)
+	require.Equal(t, leg.Summary, den.Summary)
+	require.Equal(t, leg.Items, den.Items)
+
+	// 第二根 bar 复用同一 EvalSession 并新增标的 C、更新来源列与行情，确认跨 bar 复用无残值泄漏。
+	barStart2 := barStart.Add(time.Hour)
+	boundary2, err := period.FromStorageStart(period.DefaultCalendar, "1h", barStart2)
+	require.NoError(t, err)
+	subjects2 := []Subject{
+		{SubjectID: "A", Active: true},
+		{SubjectID: "B", Active: true},
+		{SubjectID: "C", Active: true},
+	}
+	sets2, err := BuildSets(context.Background(), nil, strategy, boundary2.BarEnd, subjects2, []string{"A", "B", "C"})
+	require.NoError(t, err)
+	assembly2 := Assembly{
+		Program:  program,
+		Boundary: boundary2,
+		Sets:     sets2,
+		Markets: []MarketRows{{
+			Market: dsl.MarketSwap,
+			Current: map[string]Row{
+				"A": {SubjectID: "A", DataTime: barStart2, Values: map[string]float64{"close": 8}},
+				"C": {SubjectID: "C", DataTime: barStart2, Values: map[string]float64{"close": 12}},
+			},
+		}},
+	}
+	srcRows2 := map[string]Row{
+		"A": {SubjectID: "A", Values: map[string]float64{"sig": 1.0}},
+		"C": {SubjectID: "C", Values: map[string]float64{"sig": 3.5}},
+	}
+	f2 := AssembleFrame(assembly2)
+	MergeSourceRows(f2.Markets[dsl.MarketSwap].Rows, "daily", srcRows2)
+	df2 := AssembleDenseFrame(session, assembly2, den.State)
+	MergeDenseSource(df2, dsl.MarketSwap, "daily", srcRows2)
+	den2, err := engine.EvaluateDense(program, df2, den.State, engine.EvaluateOptions{Explain: true, Session: session})
+	require.NoError(t, err)
+	leg2, err := engine.EvaluateLegacy(program, f2, leg.State)
+	require.NoError(t, err)
+	require.Equal(t, leg2.Targets, den2.Targets)
+	require.Equal(t, leg2.State, den2.State)
+	require.Equal(t, leg2.Summary, den2.Summary)
+	require.Equal(t, leg2.Items, den2.Items)
+}
+
+func TestSetsInstrumentsSortedWithUnsortedUniverse(t *testing.T) {
+	s := Sets{
+		Universe: []string{"Z", "A", "M"},
+		Expected: map[string][]string{"r": {"Z", "A", "M"}},
+		AgedOut:  map[string][]string{"r": {"M"}},
+	}
+	require.Equal(t, []string{"A", "Z"}, s.Instruments())
 }
