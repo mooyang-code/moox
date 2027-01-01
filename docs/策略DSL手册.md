@@ -916,6 +916,19 @@ score: "rank(roc__20) - rank(return_std__24)"               # 综合名次
 scale: {expr: "close > ma__120 ? 1 : 0.5"}                  # 长均线上方满仓，下方半仓
 ```
 
+### 与 Pandas / 外部选币框架的口径对照
+
+把 Python/Pandas 选币或打分策略迁移到 MooX 策略 DSL 时，重点核对以下 6 条口径规则（完整转换写法与校验流程见 [`strategy-dsl.md`](../skills/moox/references/strategy-dsl.md) 与 [`strategy-migration.md`](../skills/moox/references/strategy-migration.md)，已知限制见[策略模块](模块/策略.md)）：
+
+| 维度 | Pandas / 外部选币框架常见口径 | MooX 策略 DSL 口径 | 注意项 |
+| --- | --- | --- | --- |
+| `rank(x)` 数值范围 | `rank(pct=True)` = `rank_avg / N` ∈ `(0, 1]`（单样本 `1.0`） | `score` 中 `rank(x)` = `(rank_avg − 1) / (N − 1)` ∈ `[0, 1]`（单样本 `0.5`） | 因子 DSL 的 `cs_rank` 采用 `rank_avg / N`；同层无并列时两者仅差线性缩放，排序结果一致 |
+| `zscore(x)` 标准差 | pandas 默认样本标准差 **`ddof=1`**（零方差为 `NaN`） | `score` 中 `zscore(x)` 用总体标准差 **`ddof=0`**（零方差记 `0`） | 因子 DSL 的 `cs_zscore` 用 `ddof=1`；需要 `ddof=1` 标准化时放在因子里算好再由策略引用 |
+| 多因子离散秩和并列 | `w1 * rank(a, method="min") + w2 * rank(b, ...)` 再取 `rank(method="min") <= K`，边界同分时**超选并稀释单币权重** | `select: {top: K}` / `{bottom: K}` 始终**严格选满 K 只**，同分按标的字典序确定性破平 | 多个整数排名相加在截面里频繁出现边界并列，迁移对拍时须区分该规则差异 |
+| 过滤里的名次 / 分位 | 直接在 `filter_list` 写 `pct:<0.1`、`rank:<=10` | 策略 `filter` 禁用截面函数，须先在因子里算 `fill_nan(cs_rank(x), 1)` 等列再在 `filter` 比较 | 缺失值须补成“不满足条件”的值，阈值留 `1e-9` 余量防边界浮点抖动 |
+| 比例选标取整与后置过滤 | 常见 `rank <= N * pct`（无并列等价 `floor`）；后置过滤常为“命中即剔除” | `select.count_round` 默认 `floor`（可改 `ceil`/`round`）；`filter_after` 为“为真才保留”且不补位 | 转写“命中即剔除”的后置过滤时，表达式条件必须取反 |
+| 多 Offset 分批与权重精度 | 常见首根开 `1/H` 逐根爬坡满仓，权重 `float64` 不截断 | `holding: {bars: H, offsets: all}` 首根即补建满 `H` 批；最终权重按十进制 `1e-4` 向零截断留现金 | 对拍时剔除前 `H` 根冷启动期（或对齐补建），并按 `1e-4` 精度核对目标权重 |
+
 ## 11. 校验、回放与上线
 
 写入生产的策略定义和实例属于外部写操作，每一步先和用户确认。
