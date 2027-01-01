@@ -14,9 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/mooyang-code/moox/packages/factorexpr/exec"
 	"github.com/mooyang-code/moox/packages/perfmetrics"
-	"github.com/stretchr/testify/require"
 )
 
 func writeGzipFile(t *testing.T, path, content string) {

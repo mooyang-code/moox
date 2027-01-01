@@ -12,9 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/mooyang-code/moox/packages/factorexpr"
 	"github.com/mooyang-code/moox/packages/factorexpr/exec"
-	"github.com/stretchr/testify/require"
 )
 
 func TestStressDelayPlusOneAndNextOpenCatchLookaheadAndBidAskBounce(t *testing.T) {

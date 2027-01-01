@@ -502,7 +502,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		if err != nil {
 			return StressResult{}, fmt.Errorf("编译 %s：%w", entry.FactorID, err)
 		}
-		inputs = append(inputs, factorexpr.ProgramInput{FactorID: entry.FactorID, Factor: factor})
+		inputs = append(inputs, programInputForFactor(entry.FactorID, factor))
 		lookbacks[entry.FactorID] = factor.Lookback
 		factors[entry.FactorID] = factor
 	}
@@ -799,10 +799,11 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 	// 运行基线程序求值。
 	execParams := buildExecParamMap(paramValues, numSeries)
 	execRes, err := exec.Run(context.Background(), program, panel, exec.Options{
-		Start:   pad,
-		End:     pad + numTimes - 1,
-		Workers: opts.Workers,
-		Params:  execParams,
+		Start:       pad,
+		End:         pad + numTimes - 1,
+		Workers:     opts.Workers,
+		Params:      execParams,
+		PresentOnly: observedPresentOnly(inputs),
 	})
 	if err != nil {
 		return StressResult{}, err
@@ -2081,7 +2082,8 @@ func runFactorParamScan(in paramScanInput) (map[string]ParamStress, error) {
 	}
 
 	// 为该因子单独构建单因子 Program，直接复用只读 in.panel（exec.Run 按列名索引），消除多因子库 O(F^2) 重算。
-	subProgram, err := factorexpr.NewProgram([]factorexpr.ProgramInput{{FactorID: in.factorID, Factor: in.factor}})
+	subInputs := []factorexpr.ProgramInput{programInputForFactor(in.factorID, in.factor)}
+	subProgram, err := factorexpr.NewProgram(subInputs)
 	if err != nil {
 		return nil, err
 	}
@@ -2141,10 +2143,11 @@ func runFactorParamScan(in paramScanInput) (map[string]ParamStress, error) {
 			}
 
 			subRes, err := exec.Run(context.Background(), subProgram, in.panel, exec.Options{
-				Start:   in.pad,
-				End:     in.pad + in.numTimes - 1,
-				Workers: in.workers,
-				Params:  buildExecParamMap(map[string]map[string]float64{in.factorID: candMap}, in.numSeries),
+				Start:       in.pad,
+				End:         in.pad + in.numTimes - 1,
+				Workers:     in.workers,
+				Params:      buildExecParamMap(map[string]map[string]float64{in.factorID: candMap}, in.numSeries),
+				PresentOnly: observedPresentOnly(subInputs),
 			})
 			if err != nil {
 				return nil, err

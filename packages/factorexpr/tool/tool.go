@@ -18,10 +18,11 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/mooyang-code/moox/packages/factorexpr"
 	"github.com/mooyang-code/moox/packages/factorexpr/exec"
 	"github.com/mooyang-code/moox/packages/frequency"
-	"gopkg.in/yaml.v3"
 )
 
 // Run 按命令行参数执行 functions、check、eval、inspect、report 或 stress。
@@ -549,6 +550,25 @@ func RunEvalArgs(args []string, out io.Writer) error {
 	}, out)
 }
 
+const toolUniverseObserved = "observed"
+
+func programInputForFactor(factorID string, factor *factorexpr.Factor) factorexpr.ProgramInput {
+	in := factorexpr.ProgramInput{FactorID: factorID, Factor: factor}
+	if factor != nil && factor.ObservedHistory() {
+		in.Universe = toolUniverseObserved
+	}
+	return in
+}
+
+func observedPresentOnly(inputs []factorexpr.ProgramInput) map[string]bool {
+	for _, in := range inputs {
+		if in.Universe == toolUniverseObserved {
+			return map[string]bool{toolUniverseObserved: true}
+		}
+	}
+	return nil
+}
+
 func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
 	if strings.TrimSpace(opts.Library) == "" || strings.TrimSpace(opts.Input) == "" || len(opts.FactorIDs) == 0 || strings.TrimSpace(opts.Freq) == "" {
 		return errors.New("--library、--input、--factor-id、--freq 必填")
@@ -579,7 +599,7 @@ func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
 		if err != nil {
 			return fmt.Errorf("编译 %s：%w", entry.FactorID, err)
 		}
-		inputs = append(inputs, factorexpr.ProgramInput{FactorID: entry.FactorID, Factor: factor})
+		inputs = append(inputs, programInputForFactor(entry.FactorID, factor))
 		lookbacks[entry.FactorID] = factor.Lookback
 		factors[entry.FactorID] = factor
 	}
@@ -645,7 +665,7 @@ func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
 		}
 	}
 	result, err := exec.Run(context.Background(), program, panel, exec.Options{Start: pad, End: pad + len(times) - 1,
-		Workers: opts.Workers, Params: params})
+		Workers: opts.Workers, Params: params, PresentOnly: observedPresentOnly(inputs)})
 	if err != nil {
 		return err
 	}

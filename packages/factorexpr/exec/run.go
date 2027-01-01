@@ -30,8 +30,7 @@ type Options struct {
 	Universes map[string][]bool
 	// PresentOnly 列出“只用有源行的序列”的标的范围：这些范围里的截面算子在每个时刻只让这一刻在网格上有源行的序列参与，
 	// 其余序列这一刻的结果为 NaN（observed 的历史截面口径）。没有列出的范围不看源行。
-	// 前提：列在这里的范围不传掩码，所以 runtimeKey 为 "all"，不会与带掩码的范围（current）去重成同一个节点；
-	// 以后若给这些范围也传掩码，要把 PresentOnly 编进 runtimeKey。
+	// runtimeKey 会显式编码 PresentOnly 标志，确保同表达式的 current 与 observed 节点不会错误合并。
 	PresentOnly map[string]bool
 	// UDF 是自定义算子的执行宿主；程序里没有自定义算子时不需要。
 	UDF UDFHost
@@ -98,7 +97,7 @@ func Run(ctx context.Context, program *factorexpr.Program, panel *Panel, opts Op
 	if err != nil {
 		return nil, err
 	}
-	alias, lastUse, need := dedup(program, params, universes, need)
+	alias, lastUse, need := dedup(program, params, universes, opts.PresentOnly, need)
 	run := &runner{ctx: ctx, udf: opts.UDF, program: program, panel: panel, need: need, workers: opts.Workers, pool: newPool(), params: params,
 		universes: universes, presentOnly: opts.PresentOnly, alias: alias, nodes: make([]values, len(program.Nodes)), owned: make([]bool, len(program.Nodes)),
 		start: opts.Start, end: opts.End, warnings: map[int]map[string]int{}}
@@ -205,7 +204,7 @@ func bindUniverses(program *factorexpr.Program, panel *Panel, given map[string][
 // dedup 按本次的取值给节点去重，返回每个节点对应的计算节点（alias[i] == i 表示自己计算）、计算节点的最后使用者，
 // 以及合并后的需求区间（计算节点取它与全部同值节点需求的并集）。
 func dedup(program *factorexpr.Program, params map[string][]float64, universes map[string][]bool,
-	need []factorexpr.Interval) ([]int, []int, []factorexpr.Interval) {
+	presentOnly map[string]bool, need []factorexpr.Interval) ([]int, []int, []factorexpr.Interval) {
 	digests := make(map[string]string, len(params))
 	for slot, vector := range params {
 		digests[slot] = digestFloats(vector)
@@ -219,7 +218,7 @@ func dedup(program *factorexpr.Program, params map[string][]float64, universes m
 	merged := append([]factorexpr.Interval(nil), need...)
 	seen := make(map[string]int, len(program.Nodes))
 	for index, node := range program.Nodes {
-		key := runtimeKey(node, alias, digests, universeDigests)
+		key := runtimeKey(node, alias, digests, universeDigests, presentOnly)
 		canonical, ok := seen[key]
 		if !ok {
 			canonical = index
@@ -244,8 +243,8 @@ func union(a, b factorexpr.Interval) factorexpr.Interval {
 	return factorexpr.Interval{Start: min(a.Start, b.Start), End: max(a.End, b.End)}
 }
 
-// runtimeKey 与 programKey 相同，只是参数槽换成本次取值的摘要、子节点换成去重后的计算节点、标的范围换成掩码的摘要。
-func runtimeKey(node *factorexpr.ProgramNode, alias []int, digests, universes map[string]string) string {
+// runtimeKey 与 programKey 相同，只是参数槽换成本次取值的摘要、子节点换成去重后的计算节点、标的范围换成掩码的摘要并包含 PresentOnly 标志。
+func runtimeKey(node *factorexpr.ProgramNode, alias []int, digests, universes map[string]string, presentOnly map[string]bool) string {
 	var b strings.Builder
 	b.WriteString(node.Op)
 	switch node.Op {
@@ -285,6 +284,9 @@ func runtimeKey(node *factorexpr.ProgramNode, alias []int, digests, universes ma
 			universe = "all"
 		}
 		b.WriteString(";u=" + universe)
+		if node.Universe != "" && presentOnly[node.Universe] {
+			b.WriteString(";p=1")
+		}
 	}
 	b.WriteByte(')')
 	return b.String()

@@ -314,6 +314,13 @@
 | `setup verify` | 验收一个空间：K 线入库、因子前进、策略在运行才算通过，只读 |
 | `setup wipe` | 卸载：自动备份密钥与告警渠道后，彻底清空 moox.toml 所列主机上的 MooX 部署（默认只预览，不可恢复） |
 
+## snapshot：研究快照：不可变多频率 Parquet 快照导出与完整性校验
+
+| 命令 | 说明 |
+| --- | --- |
+| `snapshot export` | 将本地归档或远端归档分区流式导出为不可变多频率 Parquet 研究快照（支持 --seal-from 物理封存切分） |
+| `snapshot verify` | 校验快照目录的 manifest.json、逐文件 SHA-256 与 Parquet 行数（纯本地只读） |
+
 ## space：空间：一组相互隔离的业务数据（只登记在 Storage）
 
 | 命令 | 说明 |

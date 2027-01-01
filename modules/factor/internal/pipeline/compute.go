@@ -10,6 +10,7 @@ import (
 
 	"github.com/mooyang-code/moox/packages/factorexpr"
 	"github.com/mooyang-code/moox/packages/factorexpr/exec"
+	"github.com/mooyang-code/moox/packages/factorexpr/panel"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
@@ -395,7 +396,7 @@ func (r *Runner) failAll(plan Plan, err error) Computation {
 	return computation
 }
 
-// buildPanel 把各标的的窗口放到网格上：每个 (标的, series_tag) 一条序列，按 (标的, 标签) 排序，结果与工作线程数无关。
+// buildPanel 把各标的的窗口通过统一的 panel.Builder 放到网格上：每个 (标的, series_tag) 一条序列，按 (标的, 标签) 排序，结果与工作线程数无关。
 // 视图里的序列按列连续存放（本地数据没有缺行），直接按段复制到面板；null 在窗口里已经是 NaN。
 // 虚拟列 is_filled 由填充标记生成；输入列不在视图里（非数值字段）时报错。skip 里的标的不放进面板。
 func buildPanel(grid computeGrid, columns []string, subjects []string, view *serieswindow.View, skip map[string]struct{}) (*exec.Panel, error) {
@@ -414,7 +415,7 @@ func buildPanel(grid computeGrid, columns []string, subjects []string, view *ser
 	positions := make([]int, len(columns))
 	for i, column := range columns {
 		positions[i] = -2
-		if column == serieswindow.FilledColumn {
+		if column == panel.FilledColumn {
 			continue
 		}
 		index, ok := view.FieldIndex(column)
@@ -423,15 +424,20 @@ func buildPanel(grid computeGrid, columns []string, subjects []string, view *ser
 		}
 		positions[i] = index
 	}
-	panel, err := exec.NewPanel(length, columns, keys)
+	builder, err := panel.NewBuilder(panel.Options{
+		Times:   length,
+		Columns: columns,
+		Series:  keys,
+	})
 	if err != nil {
 		return nil, err
 	}
 	step := int64(grid.duration / time.Second)
 	gridStart := grid.start.Unix()
+	runCols := make([][]float64, len(columns))
 	for _, subject := range ordered {
 		for _, sv := range view.Series(subject) {
-			s, ok := panel.SeriesIndex(exec.SeriesKey{Subject: subject, Tag: sv.Tag})
+			s, ok := builder.SeriesIndex(exec.SeriesKey{Subject: subject, Tag: sv.Tag})
 			if !ok {
 				continue // 不放进面板的序列
 			}
@@ -448,21 +454,17 @@ func buildPanel(grid computeGrid, columns []string, subjects []string, view *ser
 			}
 			for i, position := range positions {
 				if position == -2 {
-					filled := make([]float64, count)
-					for j := range filled {
-						if sv.Filled[r0+j] {
-							filled[j] = 1
-						}
-					}
-					panel.SetRun(i, s, t0, filled)
+					runCols[i] = nil
 					continue
 				}
-				panel.SetRun(i, s, t0, sv.Cols[position][r0:r0+count])
+				runCols[i] = sv.Cols[position][r0 : r0+count]
 			}
-			panel.MarkPresentRun(s, t0, count)
+			if err := builder.AddRun(s, t0, runCols, sv.Filled[r0:r0+count]); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return panel, nil
+	return builder.Build().Panel, nil
 }
 
 // outputColumns 返回成员各输出在结果里的位置（按定义的输出顺序）。
