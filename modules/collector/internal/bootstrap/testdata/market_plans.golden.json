@@ -387,7 +387,7 @@
     "functions": {
      "stream-crypto-binance-spot": {
       "executor": "stream",
-      "plan": "KLUv/WMBAFhNYgEdBQDSRhYYkKcCemrZsoRj8p+bxFhqmr3Je+xfDjPMMcUUU7TARL9GDVP4pCZCxdxYI8Bmqlrr10V7nOoowoimd7EkNkbsxYUkbIV3vLvGrgdsBA/UHXxEgHANGtYPDxf8u8aqj2vtc4KLTRBi+/R2C4vT9nx2BBvg7UMxj6PvkmClgJctwKBplAA5PgcOwBMZXD6gBZQER8RItgdoRSOBe+LgLe3c"
+      "plan": "KLUv/WMBAFhNYgEdBQDTRhZNcjTJ0SRHE4wCV9IsNZk1xVskRc6vNnOJuS1FkRy9N02y5OXG4rjHelZSxKU/xYo15qd58a2ikSBCiuwoYhIJcprkDiNBgOAfo0nESJEMcRmIBDFyxJt8Zhf8u8aqj2vtc4KLTRBi+/R2C4vT9nx2BBvg7UMxj6PvkmClgJctwKBplAA5PgcOwBMZXD6gBZQER8RItgdoRSOBe+LgLe3c"
      },
      "stream-crypto-binance-swap": {
       "executor": "stream",
@@ -428,7 +428,7 @@
       "region": "ap-hongkong",
       "executor": "scf",
       "cron": "0 * * * * * *",
-      "plan": "KLUv/WMBAFhNYAENBQCSxhUZkKcNm2V7G+pJkrI3/lBAFLJNfg0qZKY5Ae2000774KfNRYsCuEHFTFK64GeAERXtdisnmyMy6NIpnjfhvTxTk5NjqrCM1YdKrQZThKddhIA4FDNsHzoX/LtGqo9b7XMCi00QXvv0VguLs/Z8ZgQb0O1DMY6j75BgZYCXLcCgqSRAD8mBg5pEBmoPqGtEgjWyk+cBQlFH4GbigALtgA=="
+      "plan": "KLUv/WMBAFhNYAH9BACTRhVNcjTJ0SRHE4wCV9IsNZk1xVskRc6vNnOJuS1FkRy9N02y5OXG4rjHelZSxKU/xYo15qd58a1GgggpsqOISSTIaZI7jAQBgk9fJENcBiJBjBzxJp8ZF/y7RqqPW+1zAotNEF779FYLi7P2fGYEG9DtQzGOo++QYGWAly3AoKkkQA/JgYOaRAZqD6hrRII1spPnAUJRR+Bm4oAC7YA="
      },
      "moox-crypto-binance-swap-hongkong-000": {
       "region": "ap-hongkong",
@@ -469,7 +469,7 @@
     "functions": {
      "local-crypto-binance-spot": {
       "executor": "local",
-      "plan": "KLUv/WMBAFhNYgEdBQCyRhYZgLcN3BjLKqIEm5Ko31SsgELb5DdsJSSmKg011FD74KfNRgsD+EHFzGK64GeAETXtdisnn2M66dQpnlfh3TxVl5djq5AYSSNLtRpsEX6kXQchIJDFDNuHDhf8u8aqj2vtc4KLTRBi+/R2C4vT9nx2BBvg7UMxj6PvkmClgJctwKApJUAPzYGD2kQGig+oa0iCNbKT6wFCEUjgJnFAgXZu"
+      "plan": "KLUv/WMBAFhNYgENBQCzxhVNcjTJ0SRHE4wCV9IsNZk1xVskRc6vNnOJuS1FkRy9N02y5OXG4rjHelZSxKU/xYo15qd58a1GgggpsqOISSTIaZI7jAQBgn2MPoiPDHEZiAQxcsSbfGYX/LvGqo9r7XOCi00QYvv0dguL0/Z8dgQb4O1DMY+j75JgpYCXLcCgKSVAD82Bg9pEBooPqGtIgjWyk+sBQhFI4CZxQIF2bg=="
      },
      "local-crypto-binance-swap": {
       "executor": "local",
