@@ -20,14 +20,26 @@ go_bin_dir="$(go env GOPATH)/bin"
 go_mod_cache="$(go env GOMODCACHE)"
 mkdir -p "${TOOLS_BIN}" "${go_bin_dir}"
 
+# 若配套工具已预装在 GOPATH/bin 或系统 PATH，软链进 TOOLS_BIN，确保只把 TOOLS_BIN 放到 PATH 最前即可自包含运行
+# （避免 CI 把 GOPATH/bin 写进 GITHUB_PATH 时把旧 Go 版本编译的 protoc-gen-go 排到 TOOLS_BIN 前面）。
+link_companion_tools() {
+  local bin existing
+  for bin in protoc-gen-validate protoc-gen-validate-go mockgen flatc; do
+    if [[ -x "${TOOLS_BIN}/${bin}" ]]; then
+      continue
+    fi
+    existing="$(PATH="${go_bin_dir}:${PATH}" command -v "${bin}" 2>/dev/null || true)"
+    if [[ -n "${existing}" && "${existing}" != "${TOOLS_BIN}/${bin}" ]]; then
+      ln -sf "${existing}" "${TOOLS_BIN}/${bin}"
+    fi
+  done
+}
+
 tools_ready_in_dir() {
   [[ -f "${STAMP_FILE}" ]] || return 1
   [[ "$(cat "${STAMP_FILE}")" == "${EXPECTED_STAMP}" ]] || return 1
-  for bin in protoc protoc-gen-go goimports trpc-open; do
+  for bin in protoc protoc-gen-go goimports trpc-open protoc-gen-validate protoc-gen-validate-go mockgen flatc; do
     [[ -x "${TOOLS_BIN}/${bin}" ]] || return 1
-  done
-  for bin in protoc-gen-validate protoc-gen-validate-go mockgen flatc; do
-    [[ -x "${TOOLS_BIN}/${bin}" ]] || command -v "${bin}" >/dev/null 2>&1 || return 1
   done
   [[ -f "${ASSETS_DIR}/VERSION" && "$(tr -d '[:space:]' < "${ASSETS_DIR}/VERSION")" == "${TRPC_CMDLINE_VERSION}" ]] || return 1
   return 0
@@ -46,6 +58,8 @@ system_tools_match() {
   [[ -f "${ASSETS_DIR}/VERSION" && "$(tr -d '[:space:]' < "${ASSETS_DIR}/VERSION")" == "${TRPC_CMDLINE_VERSION}" ]] || return 1
   return 0
 }
+
+link_companion_tools
 
 if tools_ready_in_dir; then
   echo "proto tools ready (cached): ${EXPECTED_STAMP}"
@@ -138,6 +152,7 @@ chmod 0755 "${TOOLS_BIN}/trpc-open"
 # TOOLS_BIN 排在 PATH 最前，保证 protoc / protoc-gen-go / goimports 始终保持上面的固定版本。
 echo "==> Running trpc-open setup --force"
 GOPATH="${TOOLS_DIR}" GOMODCACHE="${go_mod_cache}" PATH="${TOOLS_BIN}:${go_bin_dir}:${PATH}" trpc-open setup --force
+link_companion_tools
 
 printf '%s\n' "${EXPECTED_STAMP}" > "${STAMP_FILE}"
 echo "proto tools installed: ${EXPECTED_STAMP}"
