@@ -3,13 +3,15 @@ package input
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // A 股日线 View（数据集声明 calendar: cn_stock）能解析：日历自检不依赖某个具体日期恰好是交易日。
@@ -18,7 +20,7 @@ func TestResolveCNStockDailyView(t *testing.T) {
 	client := newFakeClient("spot")
 	client.views["dataset_factor_stock_1d"] = upstream.ViewInfo{DatasetID: "dataset_factor_stock_1d", Frequency: "1d", Status: "active", ActiveIndexID: "idx_s", Columns: []upstream.ViewColumn{plainColumn("close")}}
 	client.datasets["dataset_factor_stock_1d"] = upstream.DatasetInfo{DatasetID: "dataset_factor_stock_1d", Status: "active", Frequency: "1d", Retention: "forever", Attributes: map[string]string{"calendar": "cn_stock", "market_type": "spot"}}
-	client.subjects["dataset_factor_stock_1d"] = []upstream.Subject{subject("600000.SH", true), subject("600519.SH", true)}
+	client.subjects["dataset_factor_stock_1d"] = []frame.Subject{subject("600000.SH", true), subject("600519.SH", true)}
 	strategy := parseStrategy(t, `name: stock_daily
 rules:
   - id: r
@@ -76,10 +78,10 @@ func TestCoverageStartAnchorsAtProcessedBar(t *testing.T) {
 	}
 
 	client := newFakeClient("spot")
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
-		return []upstream.Row{{SubjectID: "BTC-USDT", DataTime: query.Start, Values: map[string]float64{"close": 1}}}, 7, nil
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
+		return []frame.Row{{SubjectID: "BTC-USDT", DataTime: query.Start, Values: map[string]float64{"close": 1}}}, 7, nil
 	}
-	subjects := map[string]upstream.Subject{"BTC-USDT": subject("BTC-USDT", true)}
+	subjects := map[string]frame.Subject{"BTC-USDT": subject("BTC-USDT", true)}
 	satisfied, err := NewAgeProbe(client, "space", resolved, resolved.MinAgeBars, view, "spot", subjects, barStart, 0, nil)(context.Background(), []string{"BTC-USDT"})
 	if err != nil {
 		t.Fatalf("N 等于保留根数、索引已前进时不应误判历史不足：%v", err)
@@ -92,7 +94,7 @@ func TestCoverageStartAnchorsAtProcessedBar(t *testing.T) {
 // 覆盖统计只在需要时读取：没有 min_age_bars 的实例每期不读；有 min_age_bars 的只读缓存的统计（非精确）。
 func TestLoadBarReadsCoverageOnlyForAgeProbe(t *testing.T) {
 	client := newFakeClient("spot")
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		return rowsAt(query.Start, map[string]map[string]float64{"ETH-USDT": {"close": 10, "ma_20": 9, "bias_q_20": 0.5, "quote_volume_mean_20": 3e6, "quote_volume_mean_q_20": 0.4}}), 11, nil
 	}
 	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h"}, parseStrategy(t, exampleDSL))
@@ -130,7 +132,7 @@ func TestLoadBarReadsCoverageOnlyForAgeProbe(t *testing.T) {
 // 读取标签的传输失败按基础设施错误重试，不当作标签不存在。
 func TestLoadBarSkipsWhenReferencedTagDeleted(t *testing.T) {
 	client := newFakeClient("spot")
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		return rowsAt(query.Start, map[string]map[string]float64{"ETH-USDT": {"close": 10, "ma_20": 9, "bias_q_20": 0.5, "quote_volume_mean_20": 3e6, "quote_volume_mean_q_20": 0.4}}), 11, nil
 	}
 	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h"}, parseStrategy(t, exampleDSL))
@@ -139,8 +141,8 @@ func TestLoadBarSkipsWhenReferencedTagDeleted(t *testing.T) {
 	}
 	delete(client.tags, "stablecoins")
 	_, err = Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: barStart})
-	var skip *upstream.SkipError
-	if !errors.As(err, &skip) || skip.Reason != upstream.SkipConfigError || !strings.Contains(skip.Detail, "标签 stablecoins 已不存在") {
+	var skip *frame.SkipError
+	if !errors.As(err, &skip) || skip.Reason != frame.SkipConfigError || !strings.Contains(skip.Detail, "标签 stablecoins 已不存在") {
 		t.Fatalf("引用的标签被删除应记 config_error：%v", err)
 	}
 	client.tags["stablecoins"] = []string{"USDC-USDT"}

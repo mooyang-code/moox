@@ -12,15 +12,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
 	"github.com/mooyang-code/moox/modules/strategy/internal/replay"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
 )
 
 // Status 是一个池实例的预热状态。
@@ -276,7 +276,7 @@ func (m *Manager) recordFailure(ctx context.Context, instanceID, sessionID strin
 // permanent 报告错误是永久性的：重试不会成功，要人工修复。
 func permanent(err error) bool {
 	var early *input.EarlyStartError
-	var skip *upstream.SkipError
+	var skip *frame.SkipError
 	return errors.As(err, &early) || errors.As(err, &skip) || errors.Is(err, upstream.ErrViewNotFound) || errors.Is(err, errPermanent)
 }
 

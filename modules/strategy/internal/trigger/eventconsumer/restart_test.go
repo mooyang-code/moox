@@ -3,14 +3,18 @@ package eventconsumer
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"net"
 	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+
+	natsserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
@@ -18,9 +22,7 @@ import (
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/jetstream/testkit"
-	natsserver "github.com/nats-io/nats-server/v2/server"
-	"github.com/nats-io/nats.go"
-	"google.golang.org/protobuf/proto"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // unusedLoader 在没有启用实例的测试里不会被调用。

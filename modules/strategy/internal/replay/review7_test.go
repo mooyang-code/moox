@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
@@ -15,16 +17,16 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
 
-func metricsOf(t *testing.T, replay store.Replay) Metrics {
+func metricsOf(t *testing.T, replay store.Replay) sim.Metrics {
 	t.Helper()
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(replay.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
 	return metrics
 }
 
-func hasNote(metrics Metrics, text string) bool {
+func hasNote(metrics sim.Metrics, text string) bool {
 	for _, note := range metrics.Limitations {
 		if strings.Contains(note, text) {
 			return true

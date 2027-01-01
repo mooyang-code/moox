@@ -10,17 +10,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
+	"trpc.group/trpc-go/trpc-go/client"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
-	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
-	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"trpc.group/trpc-go/trpc-go/client"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
+	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
 // ashareBarRow 描述 A 股日线单标的的一行数据。
@@ -102,10 +106,10 @@ func (c *ashareClient) GetTag(context.Context, string, string) (upstream.TagInfo
 	return upstream.TagInfo{MarketType: "equity"}, nil
 }
 
-func (c *ashareClient) ListDatasetSubjects(context.Context, string, string) ([]upstream.Subject, error) {
-	out := make([]upstream.Subject, 0, len(c.subjects))
+func (c *ashareClient) ListDatasetSubjects(context.Context, string, string) ([]frame.Subject, error) {
+	out := make([]frame.Subject, 0, len(c.subjects))
 	for _, id := range c.subjects {
-		out = append(out, upstream.Subject{SubjectID: id, Active: true})
+		out = append(out, frame.Subject{SubjectID: id, Active: true})
 	}
 	return out, nil
 }
@@ -118,7 +122,7 @@ func (c *ashareClient) GetFactor(context.Context, string) (upstream.FactorInfo, 
 	return upstream.FactorInfo{FactorID: "m", DefinitionHash: "sha256:m"}, nil
 }
 
-func (c *ashareClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (c *ashareClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]frame.Row, uint64, error) {
 	c.queryCount++
 	if c.switchOnFirstQ && c.queryCount == 1 {
 		c.activeIndex = "idx_cn_v2"
@@ -131,7 +135,7 @@ func (c *ashareClient) QueryRows(_ context.Context, _ string, query upstream.Que
 	for _, col := range query.Columns {
 		want[col] = true
 	}
-	var out []upstream.Row
+	var out []frame.Row
 	for _, day := range c.days {
 		if day.Before(query.Start) || !day.Before(query.End) {
 			continue
@@ -158,7 +162,7 @@ func (c *ashareClient) QueryRows(_ context.Context, _ string, query upstream.Que
 			if want["m"] {
 				vals["m"] = r.score
 			}
-			out = append(out, upstream.Row{SubjectID: sub.SubjectID, DataTime: day, Values: vals})
+			out = append(out, frame.Row{SubjectID: sub.SubjectID, DataTime: day, Values: vals})
 		}
 	}
 	return out, 1, nil
@@ -272,7 +276,7 @@ rules:
 	if err != nil || got.Status != store.ReplaySucceeded {
 		t.Fatalf("回放失败：status=%s err=%q getErr=%v", got.Status, got.Error, err)
 	}
-	var m Metrics
+	var m sim.Metrics
 	if err := json.Unmarshal(got.MetricsJSON, &m); err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +362,7 @@ func TestReplayStockWithoutAdjFactorOrLimitPctWritesLimitations(t *testing.T) {
 	if err != nil || got.Status != store.ReplaySucceeded {
 		t.Fatalf("无 adj_factor 的股票数据集不应失败：status=%s err=%q", got.Status, got.Error)
 	}
-	var m Metrics
+	var m sim.Metrics
 	if err := json.Unmarshal(got.MetricsJSON, &m); err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +433,7 @@ func TestReplayNextOpenDelay1EndToEnd(t *testing.T) {
 	if err != nil || got.Status != store.ReplaySucceeded {
 		t.Fatalf("next_open 回放失败：status=%s err=%q", got.Status, got.Error)
 	}
-	var m Metrics
+	var m sim.Metrics
 	if err := json.Unmarshal(got.MetricsJSON, &m); err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +541,7 @@ func TestReplayNextOpenSkippedBarTurnoverAndExRightsLimitUp(t *testing.T) {
 	if err != nil || got.Status != store.ReplaySucceeded {
 		t.Fatalf("回放失败：status=%s err=%q", got.Status, got.Error)
 	}
-	var m Metrics
+	var m sim.Metrics
 	if err := json.Unmarshal(got.MetricsJSON, &m); err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +592,7 @@ func TestReplayCompactBarsShrinksStorageAndPreservesMetrics(t *testing.T) {
 	now := time.Date(2026, 3, 12, 0, 0, 0, 0, time.UTC)
 	ctx := context.Background()
 
-	runOne := func(id string, compact bool) (Metrics, int, []store.ReplayBar) {
+	runOne := func(id string, compact bool) (sim.Metrics, int, []store.ReplayBar) {
 		job := store.Replay{
 			ReplayID:    id,
 			DSLYaml:     dslYAML,
@@ -613,7 +617,7 @@ func TestReplayCompactBarsShrinksStorageAndPreservesMetrics(t *testing.T) {
 		if err != nil || got.Status != store.ReplaySucceeded {
 			t.Fatalf("%s 失败：status=%s err=%q", id, got.Status, got.Error)
 		}
-		var m Metrics
+		var m sim.Metrics
 		if err := json.Unmarshal(got.MetricsJSON, &m); err != nil {
 			t.Fatal(err)
 		}
@@ -697,9 +701,9 @@ func TestPriceLimitTrackerTable(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				tr := newPriceLimitTracker("cn_stock", "1d", 24*time.Hour)
-				tr.seed(day1Close, day2Afternoon, map[string]float64{"A|equity": tc.prevClose}, nil)
-				noBuy, noSell := tr.limitsFor(day2Afternoon, map[string]float64{"A|equity": tc.execPrice}, nil, map[string]float64{"A|equity": tc.limitPct})
+				tr := sim.NewPriceLimitTracker("cn_stock", "1d", 24*time.Hour)
+				tr.Seed(day1Close, day2Afternoon, map[string]float64{"A|equity": tc.prevClose}, nil)
+				noBuy, noSell := tr.LimitsFor(day2Afternoon, map[string]float64{"A|equity": tc.execPrice}, nil, map[string]float64{"A|equity": tc.limitPct})
 				if noBuy["A|equity"] != tc.wantBuy || noSell["A|equity"] != tc.wantSell {
 					t.Fatalf("got noBuy=%v noSell=%v want noBuy=%v noSell=%v", noBuy["A|equity"], noSell["A|equity"], tc.wantBuy, tc.wantSell)
 				}
@@ -708,22 +712,22 @@ func TestPriceLimitTrackerTable(t *testing.T) {
 	})
 
 	t.Run("intraday_same_day_keeps_prev_day_close_and_rolls_across_day", func(t *testing.T) {
-		tr := newPriceLimitTracker("cn_stock", "5m", 5*time.Minute)
-		tr.seed(day1Close, day2Morning, map[string]float64{"A|equity": 10.0, "B|equity": 10.0}, nil)
+		tr := sim.NewPriceLimitTracker("cn_stock", "5m", 5*time.Minute)
+		tr.Seed(day1Close, day2Morning, map[string]float64{"A|equity": 10.0, "B|equity": 10.0}, nil)
 		// 同日早盘 A 收 10.8（不触发涨停）
-		noBuy, _ := tr.limitsFor(day2Morning, map[string]float64{"A|equity": 10.8}, nil, map[string]float64{"A|equity": 0.10})
+		noBuy, _ := tr.LimitsFor(day2Morning, map[string]float64{"A|equity": 10.8}, nil, map[string]float64{"A|equity": 0.10})
 		if noBuy["A|equity"] {
 			t.Fatal("10.8 不应触发涨停")
 		}
-		tr.recordClose(map[string]float64{"A|equity": 10.8}, nil) // B 当日停牌无行
+		tr.RecordClose(map[string]float64{"A|equity": 10.8}, nil) // B 当日停牌无行
 		// 同日下午 A 触及 11.00：仍须对比前日收盘 10.00（不是同日早盘 10.8！），触发涨停！
-		noBuy, _ = tr.limitsFor(day2Afternoon, map[string]float64{"A|equity": 11.0}, nil, map[string]float64{"A|equity": 0.10})
+		noBuy, _ = tr.LimitsFor(day2Afternoon, map[string]float64{"A|equity": 11.0}, nil, map[string]float64{"A|equity": 0.10})
 		if !noBuy["A|equity"] {
 			t.Fatal("同日下午 11.00 应相对前交易日 10.00 判定涨停")
 		}
-		tr.recordClose(map[string]float64{"A|equity": 11.0}, nil)
+		tr.RecordClose(map[string]float64{"A|equity": 11.0}, nil)
 		// 跨到第 3 日早盘：A 前收滚为 11.0（11.5 不涨停）；B 停牌 1 日后复牌 11.0 仍对比停牌前 10.0 触发涨停！
-		noBuy, _ = tr.limitsFor(day3Morning, map[string]float64{"A|equity": 11.5, "B|equity": 11.0}, nil, map[string]float64{"A|equity": 0.10, "B|equity": 0.10})
+		noBuy, _ = tr.LimitsFor(day3Morning, map[string]float64{"A|equity": 11.5, "B|equity": 11.0}, nil, map[string]float64{"A|equity": 0.10, "B|equity": 0.10})
 		if noBuy["A|equity"] {
 			t.Fatal("跨日后 A 前收应滚为 11.0，11.5 不应涨停")
 		}
@@ -733,19 +737,24 @@ func TestPriceLimitTrackerTable(t *testing.T) {
 	})
 
 	t.Run("seed_ignores_nan_and_inf", func(t *testing.T) {
-		tr := newPriceLimitTracker("cn_stock", "1d", 24*time.Hour)
-		tr.seed(day1Close, day2Afternoon,
+		tr := sim.NewPriceLimitTracker("cn_stock", "1d", 24*time.Hour)
+		tr.Seed(day1Close, day2Afternoon,
 			map[string]float64{"A|equity": math.Inf(1), "B|equity": math.NaN(), "C|equity": 10},
 			map[string]float64{"C|equity": math.Inf(1)},
 		)
-		if _, ok := tr.prevDayClose["A|equity"]; ok {
-			t.Fatal("seed 不应接受 +Inf close")
+		noBuy, noSell := tr.LimitsFor(day2Afternoon,
+			map[string]float64{"A|equity": 1e9, "B|equity": 1e9, "C|equity": 11.0},
+			map[string]float64{"C|equity": 1.0},
+			map[string]float64{"A|equity": 0.10, "B|equity": 0.10, "C|equity": 0.10},
+		)
+		if noBuy["A|equity"] || noSell["A|equity"] {
+			t.Fatal("Seed 不应接受 +Inf close")
 		}
-		if _, ok := tr.prevDayClose["B|equity"]; ok {
-			t.Fatal("seed 不应接受 NaN close")
+		if noBuy["B|equity"] || noSell["B|equity"] {
+			t.Fatal("Seed 不应接受 NaN close")
 		}
-		if _, ok := tr.prevDayAdj["C|equity"]; ok {
-			t.Fatal("seed 不应接受 +Inf adj")
+		if !noBuy["C|equity"] {
+			t.Fatal("Seed 忽略 +Inf adj 后 C 仍应按前收 10 判定 11.0 涨停")
 		}
 	})
 }
@@ -761,7 +770,7 @@ func mustDec(t *testing.T, text string) quant.Decimal {
 
 // TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents 验证：
 // 1) next_open 开盘跌停（NoSell）拦截卖出并记 limit_down；
-// 2) next_open 配对单腿缺开盘价与单腿缺收盘价均冻结双腿，且不污染 priceLimitTracker 的存活腿前收；
+// 2) next_open 配对单腿缺开盘价与单腿缺收盘价均冻结双腿，且不污染 sim.PriceLimitTracker 的存活腿前收；
 // 3) next_open 同根开盘正常平仓 A + 日内收盘爆仓 B 时，A 平仓事件记开盘价、B 记收盘价，且开盘/前期爆仓收盘恢复平仓也记收盘价。
 func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 	t.Run("next_open_limit_down_blocks_sell", func(t *testing.T) {
@@ -825,13 +834,12 @@ func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 	})
 
 	t.Run("next_open_pair_freezing_open_and_close_and_raw_close_preserved", func(t *testing.T) {
-		repo := openStore(t)
-		now := origin.Add(10 * time.Hour)
-		job := store.Replay{ReplayID: "pair_no", SpaceID: "space", Calendar: "crypto_24x7", Bar: "1h", FillMode: store.ReplayFillNextOpen, CreatedAt: now}
-		resolved := input.Resolved{Calendar: "crypto_24x7", Bar: "1h"}
-		acc := newAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
-		runner := &Runner{Store: repo, Now: func() time.Time { return now }}
-		book := runner.newBook(job, resolved, time.Hour, acc, false, true)
+		book := sim.NewBook(frame.Resolved{Calendar: "crypto_24x7", Bar: "1h"}, time.Hour, sim.Options{
+			InitialEquity: 1.0,
+			FillMode:      sim.FillNextOpen,
+			HasLimitPct:   true,
+			RecordEvents:  true,
+		})
 
 		pairTargets := []engine.Target{
 			{InstrumentID: "A", Market: dsl.MarketSpot, Weight: mustDec(t, "0.5"), PairID: "p1"},
@@ -844,44 +852,38 @@ func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 		bar3, _ := period.FromStorageStart("crypto_24x7", "1h", origin.Add(3*time.Hour))
 
 		// Bar 0: 产出配对信号（首根不成交）
-		if err := book.settle(settleInput{bar: bar0, decision: decPair, openPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, closePrices: map[string]float64{"A|spot": 100, "A|swap": 100}}); err != nil {
+		if _, err := book.Settle(sim.SettleInput{Bar: bar0, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 100, "A|swap": 100}}); err != nil {
 			t.Fatal(err)
 		}
 		// Bar 1: 单腿缺开盘价（A|swap 缺 open）→ 两条腿都不能在开盘建仓！
-		if err := book.settle(settleInput{bar: bar1, decision: decPair, openPrices: map[string]float64{"A|spot": 100}, closePrices: map[string]float64{"A|spot": 105, "A|swap": 105}}); err != nil {
+		if _, err := book.Settle(sim.SettleInput{Bar: bar1, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100}, ClosePrices: map[string]float64{"A|spot": 105, "A|swap": 105}}); err != nil {
 			t.Fatal(err)
 		}
-		if book.ledger.Holdings() != 0 {
-			t.Fatalf("单腿缺开盘价时两条腿都不应建仓：pos=%+v", book.ledger.Positions)
+		if book.Ledger().Holdings() != 0 {
+			t.Fatalf("单腿缺开盘价时两条腿都不应建仓：pos=%+v", book.Ledger().Positions)
 		}
-		// Bar 2: 两条腿开盘均有价（100）建仓；收盘时单腿缺收盘价（A|swap 缺 close），A|spot 收盘 150 → 两条腿在收盘同时冻结在 100（权益保持 1.0），且 raw closePrices 仍记入 priceLimitTracker！
-		if err := book.settle(settleInput{bar: bar2, decision: decPair, openPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, closePrices: map[string]float64{"A|spot": 150}}); err != nil {
+		// Bar 2: 两条腿开盘均有价（100）建仓；收盘时单腿缺收盘价（A|swap 缺 close），A|spot 收盘 150 → 两条腿在收盘同时冻结在 100（权益保持 1.0），且 raw closePrices 仍记入 sim.PriceLimitTracker！
+		if _, err := book.Settle(sim.SettleInput{Bar: bar2, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 150}}); err != nil {
 			t.Fatal(err)
 		}
-		if book.ledger.Holdings() != 2 || math.Abs(book.ledger.Equity()-1.0) > 1e-12 {
-			t.Fatalf("单腿缺收盘价时两条腿应同时冻结在开盘价（权益保持 1.0）：holdings=%d eq=%v", book.ledger.Holdings(), book.ledger.Equity())
-		}
-		// 存活腿 A|spot 的原始收盘价 150 未被 freezeHalfPricedPairs 抹掉，仍记入 tracker.currClose
-		if book.limits.currClose["A|spot"] != 150 {
-			t.Fatalf("freezeHalfPricedPairs 不应污染 priceLimitTracker 的存活腿收盘价：got=%v want=150", book.limits.currClose["A|spot"])
+		if book.Ledger().Holdings() != 2 || math.Abs(book.Ledger().Equity()-1.0) > 1e-12 {
+			t.Fatalf("单腿缺收盘价时两条腿应同时冻结在开盘价（权益保持 1.0）：holdings=%d eq=%v", book.Ledger().Holdings(), book.Ledger().Equity())
 		}
 		// Bar 3: 两条腿恢复有价（110），同步结算对冲净盈亏为 0
-		if err := book.settle(settleInput{bar: bar3, decision: decPair, openPrices: map[string]float64{"A|spot": 110, "A|swap": 110}, closePrices: map[string]float64{"A|spot": 110, "A|swap": 110}}); err != nil {
+		if _, err := book.Settle(sim.SettleInput{Bar: bar3, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 110, "A|swap": 110}, ClosePrices: map[string]float64{"A|spot": 110, "A|swap": 110}}); err != nil {
 			t.Fatal(err)
 		}
-		if math.Abs(book.ledger.Equity()-1.0) > 1e-12 {
-			t.Fatalf("恢复后对冲净权益应仍为 1.0：got=%v", book.ledger.Equity())
+		if math.Abs(book.Ledger().Equity()-1.0) > 1e-12 {
+			t.Fatalf("恢复后对冲净权益应仍为 1.0：got=%v", book.Ledger().Equity())
 		}
 	})
 
 	t.Run("next_open_bankrupt_close_event_prices_exact_per_key", func(t *testing.T) {
-		repo := openStore(t)
-		now := origin.Add(10 * time.Hour)
-		job := store.Replay{ReplayID: "bk_ev", SpaceID: "space", Calendar: "crypto_24x7", Bar: "1h", FillMode: store.ReplayFillNextOpen, CreatedAt: now}
-		resolved := input.Resolved{Calendar: "crypto_24x7", Bar: "1h"}
-		acc := newAccumulatorForBar(100, "crypto_24x7", "1h", time.Hour, false)
-		runner := &Runner{Store: repo, InitialEquity: 100, Now: func() time.Time { return now }}
-		book := runner.newBook(job, resolved, time.Hour, acc, false, false)
+		book := sim.NewBook(frame.Resolved{Calendar: "crypto_24x7", Bar: "1h"}, time.Hour, sim.Options{
+			InitialEquity: 100,
+			FillMode:      sim.FillNextOpen,
+			RecordEvents:  true,
+		})
 
 		bar0, _ := period.FromStorageStart("crypto_24x7", "1h", origin)
 		bar1, _ := period.FromStorageStart("crypto_24x7", "1h", origin.Add(time.Hour))
@@ -895,14 +897,14 @@ func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 			{InstrumentID: "BTC", Market: dsl.MarketSwap, Weight: mustDec(t, "5")},
 		}}
 		// Bar 0 产出建仓信号；Bar 1 开盘建仓 A(10) 与 BTC(100)，并产出平仓 A 信号；Bar 2 开盘平仓 A(open=10, close=3)，日内 BTC 跌到 60 盘中爆仓
-		_ = book.settle(settleInput{bar: bar0, decision: decOpen, openPrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}, closePrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}})
-		_ = book.settle(settleInput{bar: bar1, decision: decCloseA, openPrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}, closePrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}})
-		book.events = nil
-		if err := book.settle(settleInput{bar: bar2, decision: decCloseA, openPrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}, closePrices: map[string]float64{"A|spot": 3, "BTC|swap": 60}}); err != nil {
+		_, _ = book.Settle(sim.SettleInput{Bar: bar0, Decision: decOpen, OpenPrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}, ClosePrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}})
+		_, _ = book.Settle(sim.SettleInput{Bar: bar1, Decision: decCloseA, OpenPrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}, ClosePrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}})
+		res, err := book.Settle(sim.SettleInput{Bar: bar2, Decision: decCloseA, OpenPrices: map[string]float64{"A|spot": 10, "BTC|swap": 100}, ClosePrices: map[string]float64{"A|spot": 3, "BTC|swap": 60}})
+		if err != nil {
 			t.Fatal(err)
 		}
 		pricesByKey := map[string]float64{}
-		for _, ev := range book.events {
+		for _, ev := range res.Bar.Events {
 			pricesByKey[ev.InstrumentID+"|"+ev.Market] = ev.Price
 		}
 		if pricesByKey["A|spot"] != 10 {
@@ -1007,7 +1009,7 @@ func TestReplayPoolNextOpenAdjLimitAndSharedReads(t *testing.T) {
 		if err != nil || got.Status != store.ReplaySucceeded {
 			t.Fatalf("策略池回放失败：status=%s err=%q", got.Status, got.Error)
 		}
-		var m Metrics
+		var m sim.Metrics
 		if err := json.Unmarshal(got.MetricsJSON, &m); err != nil {
 			t.Fatal(err)
 		}
@@ -1042,7 +1044,7 @@ func TestReplayPoolNextOpenAdjLimitAndSharedReads(t *testing.T) {
 		spotView := upstream.ViewInfo{DatasetID: "ds_spot", ActiveIndexID: "idx", Generation: "idx", Columns: []upstream.ViewColumn{{Name: "close"}, {Name: "open"}, {Name: "mom"}}}
 		swapView := upstream.ViewInfo{DatasetID: "ds_swap", ActiveIndexID: "idx", Generation: "idx", Columns: []upstream.ViewColumn{{Name: "close"}, {Name: "open"}, {Name: "mom"}, {Name: "limit_pct"}}}
 		views := map[string]upstream.ViewInfo{"spot": spotView, "swap": swapView}
-		subjects := map[string][]upstream.Subject{"spot": {{SubjectID: "A", Active: true}}, "swap": {{SubjectID: "A", Active: true}}}
+		subjects := map[string][]frame.Subject{"spot": {{SubjectID: "A", Active: true}}, "swap": {{SubjectID: "A", Active: true}}}
 
 		m0 := poolMember(t, "m0", "spot", "    select: {top: 1}\n")
 		m1 := poolMember(t, "m1", "swap", "    select: {top: 1}\n")
@@ -1068,7 +1070,7 @@ func TestReplayPoolNextOpenAdjLimitAndSharedReads(t *testing.T) {
 		shared := &sharedReads{Client: &fakeClient{marketType: "spot"}}
 		pass := newPoolPass(shared, "crypto", resolved, memberList, []*dsl.Program{p0, p1, p2}, pool.Config{}, views, subjects,
 			store.Replay{FillMode: store.ReplayFillNextOpen, Tasks: map[string]store.ReplayTask{"spot": {DatasetID: "ds_spot"}, "swap": {DatasetID: "ds_swap"}}},
-			&Runner{}, origin.Add(10*time.Hour), newAccumulator(1, 1, 1), nil, true)
+			&Runner{}, origin.Add(10*time.Hour), sim.NewAccumulator(1, 1, 1), nil, true)
 
 		// m0 与 m2 只读无 limit_pct 的 spot，绝不能被 m1（swap 含 limit_pct）串扰！
 		if pass.members[0].source.markets[0].seedPrev {
@@ -1183,7 +1185,7 @@ func TestReplayComputeNextOpenAndMissingOpenRejection(t *testing.T) {
 	if got.Status != store.ReplaySucceeded {
 		t.Fatalf("compute + next_open 应成功：status=%s err=%q", got.Status, got.Error)
 	}
-	var m Metrics
+	var m sim.Metrics
 	_ = json.Unmarshal(got.MetricsJSON, &m)
 	// Bar 0 空仓 1.0 → Bar 1 开盘 110 买 A 收 121 (+10%) → Bar 2 开盘 121 卖 A 买 B(50) 收 55 (+10%) → 期末 1.21
 	if math.Abs(m.FinalEquity-1.21) > 1e-8 {

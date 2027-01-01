@@ -5,10 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mooyang-code/moox/packages/tracecontext"
-	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 	"go.uber.org/zap/zaptest/observer"
 	"trpc.group/trpc-go/trpc-go/log"
+
+	"github.com/mooyang-code/moox/packages/tracecontext"
+	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 )
 
 // 求值日志带这条消息的链路号与 event_id；结果落库之后的日志（ok 的耗时、skipped 的跳过）另带 result_id。

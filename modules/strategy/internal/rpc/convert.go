@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
 var (
@@ -188,7 +189,7 @@ func replayInstrumentEventProto(ev store.ReplayInstrumentEvent, barStart time.Ti
 }
 
 // replaySplitSegmentProto 把样本内/样本外单段绩效摘要转为 RPC 消息。
-func replaySplitSegmentProto(seg replay.SplitSegment) *strategypb.ReplaySplitSegment {
+func replaySplitSegmentProto(seg sim.SplitSegment) *strategypb.ReplaySplitSegment {
 	return &strategypb.ReplaySplitSegment{
 		Bars:             int32(seg.Bars),
 		OkBars:           int32(seg.OKBars),

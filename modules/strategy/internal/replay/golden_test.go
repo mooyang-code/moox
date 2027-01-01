@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
 // 纯现货策略的回放结果在引入市场维度前后必须逐位一致。testdata/spot_golden.json 是在账本加市场维度之前（提交 96df353c）
@@ -108,7 +110,7 @@ func goldenNormalize(value any) any {
 				if list, ok := item.([]any); ok {
 					filtered := make([]any, 0, len(list))
 					for _, note := range list {
-						if text, ok := note.(string); ok && (text == riskMetricsLimitation || text == qualityMetricsLimitation || strings.HasPrefix(text, attributionLimitationPrefix) || text == exactRebalanceLimitation) {
+						if text, ok := note.(string); ok && (text == sim.RiskMetricsLimitation || text == sim.QualityMetricsLimitation || strings.HasPrefix(text, sim.AttributionLimitationPrefix) || text == sim.ExactRebalanceLimitation) {
 							continue
 						}
 						filtered = append(filtered, goldenNormalize(note))
@@ -121,7 +123,7 @@ func goldenNormalize(value any) any {
 				"equity_before", "equity_after", "traded", "slippage", "buy_scale",
 				"initial_equity", "final_equity", "total_return", "average_turnover", "total_fee", "total_funding":
 				if num, ok := item.(float64); ok {
-					out[strings.TrimSuffix(key, "|spot")] = round4(num)
+					out[strings.TrimSuffix(key, "|spot")] = sim.Round4(num)
 					continue
 				}
 			}

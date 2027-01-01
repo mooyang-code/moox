@@ -7,16 +7,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
+	"github.com/stretchr/testify/require"
+	"trpc.group/trpc-go/trpc-go/client"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/frequency"
-	"github.com/stretchr/testify/require"
-	"trpc.group/trpc-go/trpc-go/client"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // offsetFakeClient 生成 1h@15m（或任意带偏移频率）的 View：行键落在 xx:15:00Z。
@@ -60,9 +64,9 @@ func (f *offsetFakeClient) GetDataset(ctx context.Context, spaceID, datasetID st
 	return ds, nil
 }
 
-func (f *offsetFakeClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (f *offsetFakeClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]frame.Row, uint64, error) {
 	step := f.bar.Base.Duration()
-	rows := make([]upstream.Row, 0)
+	rows := make([]frame.Row, 0)
 	for at := f.bar.Floor(query.Start); at.Before(query.End); at = at.Add(step) {
 		if at.Before(query.Start) {
 			continue
@@ -74,7 +78,7 @@ func (f *offsetFakeClient) QueryRows(_ context.Context, _ string, query upstream
 		for _, subject := range query.Subjects {
 			value := f.priceAt(subject.SubjectID, idx)
 			values := map[string]float64{"close": value, "mom": value - f.priceAt(subject.SubjectID, idx-1)}
-			rows = append(rows, upstream.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: values})
+			rows = append(rows, frame.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: values})
 		}
 	}
 	return rows, 1, nil
@@ -204,7 +208,7 @@ func TestOffsetViewAndComputeReplayBarEndAtXX15(t *testing.T) {
 	finished, err := viewRepo.GetReplay(ctx, viewJob.ReplayID)
 	require.NoError(t, err)
 	require.Equal(t, store.ReplaySucceeded, finished.Status, "err=%s", finished.Error)
-	var viewMetrics Metrics
+	var viewMetrics sim.Metrics
 	require.NoError(t, json.Unmarshal(finished.MetricsJSON, &viewMetrics))
 	require.Equal(t, 4, viewMetrics.OKBars)
 	require.Equal(t, wantEnds[0], viewMetrics.FirstBarEnd)

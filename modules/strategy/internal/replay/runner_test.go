@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -12,18 +13,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
 	"github.com/mooyang-code/moox/modules/strategy/schema"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
 var origin = time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+
+func near(t *testing.T, label string, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 1e-6 {
+		t.Fatalf("%s = %.9f，期望 %.9f", label, got, want)
+	}
+}
 
 // fakeClient 生成 1h 现货 View：A、B、C 三个标的，close 按标的与小时确定。
 type fakeClient struct {
@@ -130,7 +140,7 @@ func (f *fakeClient) GetView(context.Context, string, string) (upstream.ViewInfo
 		return upstream.ViewInfo{}, &upstream.TransportError{Operation: "读取 View", Err: errors.New("connection refused")}
 	}
 	if f.viewDeleted {
-		return upstream.ViewInfo{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: "View " + f.dataset() + " 已不存在", Cause: upstream.ErrViewNotFound}
+		return upstream.ViewInfo{}, &frame.SkipError{Reason: frame.SkipConfigError, Detail: "View " + f.dataset() + " 已不存在", Cause: upstream.ErrViewNotFound}
 	}
 	index := f.currentIndex()
 	generation := index
@@ -157,15 +167,15 @@ func (f *fakeClient) GetTag(_ context.Context, _, tagID string) (upstream.TagInf
 	return upstream.TagInfo{MarketType: strings.TrimPrefix(tagID, "binance_")}, nil
 }
 
-func (f *fakeClient) ListDatasetSubjects(context.Context, string, string) ([]upstream.Subject, error) {
-	return []upstream.Subject{{SubjectID: "A", Active: true}, {SubjectID: "B", Active: true}, {SubjectID: "C", Active: false}}, nil
+func (f *fakeClient) ListDatasetSubjects(context.Context, string, string) ([]frame.Subject, error) {
+	return []frame.Subject{{SubjectID: "A", Active: true}, {SubjectID: "B", Active: true}, {SubjectID: "C", Active: false}}, nil
 }
 
 func (f *fakeClient) ListTagMembers(context.Context, string, string) ([]upstream.TagMember, error) {
 	return nil, nil
 }
 
-func (f *fakeClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (f *fakeClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]frame.Row, uint64, error) {
 	f.queries++
 	if f.panicOnRows {
 		panic("测试：读取行时崩溃")
@@ -197,7 +207,7 @@ func (f *fakeClient) QueryRows(_ context.Context, _ string, query upstream.Query
 			return nil, 0, err
 		}
 	}
-	rows := make([]upstream.Row, 0)
+	rows := make([]frame.Row, 0)
 	for at := query.Start.Truncate(time.Hour); at.Before(query.End); at = at.Add(time.Hour) {
 		if at.Before(query.Start) {
 			continue
@@ -215,9 +225,9 @@ func (f *fakeClient) QueryRows(_ context.Context, _ string, query upstream.Query
 			if f.fundingRate != 0 && slices.Contains(query.Columns, "funding_rate") {
 				values["funding_rate"] = f.fundingRate
 			}
-			rows = append(rows, upstream.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: values})
+			rows = append(rows, frame.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: values})
 			if subject.SubjectID == "A" && f.ambiguous[hour] {
-				rows = append(rows, upstream.Row{SubjectID: "A", DataTime: at, SeriesTag: "venue:other", Values: map[string]float64{"close": value * 2, "mom": 0}})
+				rows = append(rows, frame.Row{SubjectID: "A", DataTime: at, SeriesTag: "venue:other", Values: map[string]float64{"close": value * 2, "mom": 0}})
 			}
 		}
 	}
@@ -309,7 +319,7 @@ func TestReplayRunsEndToEnd(t *testing.T) {
 	if err != nil || done.Status != store.ReplaySucceeded || done.ProgressTime == nil {
 		t.Fatalf("回放应完成：%+v err=%v", done, err)
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +407,7 @@ func TestReplayCancellationKeepsWrittenBars(t *testing.T) {
 	if written := len(barsOf(t, repo, "p1")); written != 3 {
 		t.Fatalf("已写入的 bars 应保留：%d", written)
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(cancelled.MetricsJSON, &metrics); err != nil || metrics.Bars != 3 {
 		t.Fatalf("取消后应保留截至取消时的指标：%s err=%v", cancelled.MetricsJSON, err)
 	}
@@ -497,7 +507,7 @@ func TestReplayEmptyBarsAreSkippedWithoutLiquidation(t *testing.T) {
 	job := startReplay(t, repo, "p1", replayDSL, 10)
 	runner.Execute(context.Background(), job)
 	done, _ := repo.GetReplay(context.Background(), "p1")
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +612,7 @@ func TestReplayAgeGapSkipsInsteadOfAgingOut(t *testing.T) {
 	job := startReplay(t, repo, "p1", aged, 6)
 	(&Runner{Store: repo, Client: client, ChunkBars: 10}).Execute(context.Background(), job)
 	done, _ := repo.GetReplay(context.Background(), "p1")
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
@@ -660,7 +670,7 @@ func TestReplayKeepsPartialMetricsWhenReadFailsAfterCancel(t *testing.T) {
 	if cancelled.Status != store.ReplayCancelled {
 		t.Fatalf("取消后状态应为 cancelled：%+v", cancelled)
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	written := len(barsOf(t, repo, "p1"))
 	if err := json.Unmarshal(cancelled.MetricsJSON, &metrics); err != nil || written == 0 || metrics.Bars != written {
 		t.Fatalf("应保留取消前的部分指标：bars=%d written=%d err=%v", metrics.Bars, written, err)
@@ -861,7 +871,7 @@ func TestReplayOutputsFollowPrecisionRules(t *testing.T) {
 			t.Errorf("%s 的小数位超过 %d 位：%s", label, max, text)
 		}
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
@@ -934,7 +944,7 @@ portfolio:
 	if firstSummary.Ledger.Fee <= 0 || firstSummary.Ledger.Slippage <= 0 {
 		t.Fatalf("首根 summary_json 的微额费用与滑点（2%% × 2bps = 0.000004）落库后不得归零：%+v", firstSummary.Ledger)
 	}
-	var smallMetrics Metrics
+	var smallMetrics sim.Metrics
 	if err := json.Unmarshal(smallDone.MetricsJSON, &smallMetrics); err != nil {
 		t.Fatal(err)
 	}

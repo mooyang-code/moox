@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // 本文件验证规则状态跨会话沿用：停用再启用产生新会话，DSL 与绑定解析都没变时状态原样沿用，变了才清空。
@@ -262,7 +263,7 @@ func TestUnparsableRuleStateIsClearedAndRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.run(2, 2)
-	if got := h.resultAt(2); got.Status != store.StatusSkipped || got.SkipReason != upstream.SkipConfigError {
+	if got := h.resultAt(2); got.Status != store.StatusSkipped || got.SkipReason != frame.SkipConfigError {
 		t.Fatalf("状态无法解析的那一期应记 config_error：%+v", got)
 	}
 	if _, found, _ := h.repo.GetState(context.Background(), "i1"); found {
@@ -284,7 +285,7 @@ func TestPoolWithoutRuleStateIsNotEvaluatedFromScratch(t *testing.T) {
 	h.frame(2, abcFrame(3, 2, 1))
 	h.loader.prices[barStart(2).Unix()] = map[string]float64{"A|spot": 10, "B|spot": 10}
 	expectAck(t, h.deliverWith(2, bothFactors))
-	if got := h.resultAt(2); got.Status != store.StatusSkipped || got.SkipReason != upstream.SkipConfigError {
+	if got := h.resultAt(2); got.Status != store.StatusSkipped || got.SkipReason != frame.SkipConfigError {
 		t.Fatalf("池没有状态时应记 config_error：%+v", got)
 	}
 	if _, found, _ := h.repo.GetState(context.Background(), "i1"); found {

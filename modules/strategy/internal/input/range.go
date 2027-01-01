@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/packages/marketcalendar"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/marketcalendar"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // DefaultReplayMaxBars 是一次回放允许的最多 bar 数。
@@ -161,22 +161,13 @@ type RangeLoader struct {
 	Client   upstream.Client
 	SpaceID  string
 	View     upstream.ViewInfo
-	Subjects []upstream.Subject
+	Subjects []frame.Subject
 	Columns  []string
 	// ExpectedRevision 非零时固定读取的索引修订号（取自同一段主数据读取返回的修订号）：修订号变化时不退避重读，
 	// 直接返回 *RevisionChangedError，由调用方连同主数据一起重读，保证同一段的两次读取来自同一修订号。
 	ExpectedRevision uint64
 	// Abort 在每次退避重读之前调用，返回非空错误时放弃读取并原样返回它（例如回放已被取消）；可以为空。
 	Abort func(context.Context) error
-}
-
-// RangeRows 是一段读取的结果：bar_start（Unix 秒）→ subject_id → 行；Ambiguous 记录同一标的同一周期出现多个序列的
-// bar 与标的（bar_start → subject_id → 说明），这些标的在该 bar 上的行不能用于估值。
-type RangeRows struct {
-	Bars      map[int64]map[string]upstream.Row
-	Ambiguous map[int64]map[string]string
-	// Revision 是这段读取时服务端返回的索引修订号，供同一段的其他读取固定到同一修订号。
-	Revision uint64
 }
 
 // RevisionChangedError 表示固定了修订号的读取遇到修订号变化：这段读取与它所依赖的主数据已不是同一修订号。
@@ -189,7 +180,7 @@ func (e *RevisionChangedError) Unwrap() error { return e.raw }
 
 // Load 读取 [start, end) 内全部标的的行。读取期间只是有新的写入（修订号变化、代次不变）时退避后重读，直到
 // rangeStaleBudget 用完；活动索引换了一代返回 *IndexChangedError；ctx 结束返回 ctx 的错误。
-func (l *RangeLoader) Load(ctx context.Context, start, end time.Time) (RangeRows, error) {
+func (l *RangeLoader) Load(ctx context.Context, start, end time.Time) (frame.RangeRows, error) {
 	transportRetries, staleRetries := 0, 0
 	deadline := time.Now().Add(rangeStaleBudget)
 	for {
@@ -198,9 +189,9 @@ func (l *RangeLoader) Load(ctx context.Context, start, end time.Time) (RangeRows
 			// A/B 槽位名在重建时复用，按槽位名固定的读取在两段之间重建两次（A→B→A）后会直接成功：读完还要确认代次没变。
 			// 代次不会重复，读完仍是同一代，说明这段读取期间一直是它。
 			if err := l.checkGeneration(ctx); err != nil {
-				return RangeRows{}, err
+				return frame.RangeRows{}, err
 			}
-			grouped := groupRange(rows)
+			grouped := frame.GroupRows(rows)
 			grouped.Revision = revision
 			return grouped, nil
 		}
@@ -209,33 +200,33 @@ func (l *RangeLoader) Load(ctx context.Context, start, end time.Time) (RangeRows
 		if errors.As(err, &transportErr) && transportRetries < maxRangeTransportRetries {
 			transportRetries++
 			if err := l.wait(ctx, time.Duration(transportRetries)*rangeRetryBackoff); err != nil {
-				return RangeRows{}, err
+				return frame.RangeRows{}, err
 			}
 			continue
 		}
 		if !errors.Is(err, upstream.ErrStale) {
-			return RangeRows{}, err
+			return frame.RangeRows{}, err
 		}
 		if err := l.checkGeneration(ctx); err != nil {
-			return RangeRows{}, err
+			return frame.RangeRows{}, err
 		}
 		if l.ExpectedRevision != 0 {
-			return RangeRows{}, &RevisionChangedError{raw: err}
+			return frame.RangeRows{}, &RevisionChangedError{raw: err}
 		}
 		// 同一代索引，只是读取期间有新的写入：写入集中在 bar 边界，立即重读多半还会撞上同一批写入，退避（带抖动）后重读。
 		wait := staleBackoff(staleRetries)
 		staleRetries++
 		if time.Now().Add(wait).After(deadline) {
-			return RangeRows{}, upstream.NewStaleError(fmt.Sprintf("View %s 在读取期间持续有新的写入，%s内没有读到一致的数据，请稍后重试", l.View.DatasetID, durationText(rangeStaleBudget)), err)
+			return frame.RangeRows{}, upstream.NewStaleError(fmt.Sprintf("View %s 在读取期间持续有新的写入，%s内没有读到一致的数据，请稍后重试", l.View.DatasetID, durationText(rangeStaleBudget)), err)
 		}
 		if err := l.wait(ctx, wait); err != nil {
-			return RangeRows{}, err
+			return frame.RangeRows{}, err
 		}
 	}
 }
 
 // queryRows 读一段原始行。
-func (l *RangeLoader) queryRows(ctx context.Context, start, end time.Time) ([]upstream.Row, uint64, error) {
+func (l *RangeLoader) queryRows(ctx context.Context, start, end time.Time) ([]frame.Row, uint64, error) {
 	return l.Client.QueryRows(ctx, l.SpaceID, upstream.Query{DatasetID: l.View.DatasetID, Frequency: l.View.Frequency, Subjects: l.Subjects, Start: start, End: end, Columns: l.Columns, ExpectedIndexID: l.View.ActiveIndexID, ExpectedRevision: l.ExpectedRevision})
 }
 
@@ -339,36 +330,4 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
-}
-
-// GroupRows 按 bar_start 与标的整理一批行，规则与 RangeLoader 读回的行相同：同一标的同一周期有多个序列时记入 Ambiguous。
-// “因子现算”来源用它整理引擎返回的行，歧义判断与 View 来源一致。
-func GroupRows(rows []upstream.Row) RangeRows { return groupRange(rows) }
-
-func groupRange(rows []upstream.Row) RangeRows {
-	result := RangeRows{Bars: make(map[int64]map[string]upstream.Row), Ambiguous: make(map[int64]map[string]string)}
-	tags := make(map[int64]map[string]string)
-	markAmbiguous := func(key int64, subjectID, detail string) {
-		if result.Ambiguous[key] == nil {
-			result.Ambiguous[key] = make(map[string]string)
-		}
-		result.Ambiguous[key][subjectID] = detail
-	}
-	for _, row := range rows {
-		if row.SubjectID == "" {
-			continue
-		}
-		key := row.DataTime.Unix()
-		if result.Bars[key] == nil {
-			result.Bars[key] = make(map[string]upstream.Row)
-			tags[key] = make(map[string]string)
-		}
-		if tag, seen := tags[key][row.SubjectID]; seen && tag != row.SeriesTag {
-			markAmbiguous(key, row.SubjectID, fmt.Sprintf("标的 %s 在同一周期有多个序列（%s、%s）", row.SubjectID, tag, row.SeriesTag))
-			continue
-		}
-		tags[key][row.SubjectID] = row.SeriesTag
-		result.Bars[key][row.SubjectID] = row
-	}
-	return result
 }

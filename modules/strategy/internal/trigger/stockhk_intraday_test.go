@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // 港股 5m 的实例能求值：11:55 那根（bar_end 12:00，午休前最后一根）在 12:00 过后求值成功，目标按股票市场（STOCK）

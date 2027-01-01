@@ -1,0 +1,1049 @@
+{
+  "name": "pool_drift_and_bankrupt",
+  "final_state_json": {
+    "targets": {
+      "Y|swap": "-1.388"
+    },
+    "members": {
+      "m_long": {
+        "rules": {
+          "r": {
+            "held": [
+              "X"
+            ]
+          }
+        },
+        "targets": {
+          "X|swap": "4"
+        }
+      },
+      "m_short": {
+        "rules": {
+          "r": {
+            "held": [
+              "Y"
+            ]
+          }
+        },
+        "targets": {
+          "Y|swap": "-1"
+        }
+      }
+    },
+    "pool": {
+      "started": true,
+      "last_bar_index": 493304,
+      "drift": {
+        "g": {
+          "m_long": 0,
+          "m_short": 1.388059701491757
+        },
+        "start": 493297
+      },
+      "series": {
+        "m_long": [
+          -1.2469918463855356
+        ],
+        "m_short": [
+          1.0740998020027577
+        ]
+      },
+      "ledgers": {
+        "m_long": {
+          "cash": -1.2469918463855356,
+          "positions": {},
+          "spot_fee_rate": 0.001,
+          "swap_fee_rate": 0.0003,
+          "liquidate_after": 3,
+          "bankrupt": true
+        },
+        "m_short": {
+          "cash": 1.0740998020027577,
+          "positions": {
+            "Y|swap": {
+              "quantity": -0.011549460236588791,
+              "last_price": 93,
+              "value": -1.0740998020027577
+            }
+          },
+          "spot_fee_rate": 0.001,
+          "swap_fee_rate": 0.0003,
+          "liquidate_after": 3
+        }
+      }
+    }
+  },
+  "final_cash": 35.23240010447914,
+  "final_positions": [
+    {
+      "key": "Y|swap",
+      "quantity": -0.5258341004840548,
+      "last_price": 93,
+      "value": -48.902571345017094
+    }
+  ],
+  "metrics": {
+    "bars": 8,
+    "ok_bars": 8,
+    "skipped_bars": 0,
+    "initial_equity": 100,
+    "final_equity": 35.2324001,
+    "total_return": -0.647676,
+    "max_drawdown": 0.7567,
+    "max_drawdown_peak_at": "2026-04-11T04:00:00Z",
+    "max_drawdown_trough_at": "2026-04-11T05:00:00Z",
+    "max_drawdown_bars": 1,
+    "positive_bars": 6,
+    "negative_bars": 2,
+    "flat_bars": 0,
+    "bar_win_rate": 0.75,
+    "bar_payoff_ratio": 0.17,
+    "average_turnover": 0.4211858,
+    "average_holdings": 1.625,
+    "total_traded": 393.68483474,
+    "total_fee": 0.11810545,
+    "gross_margin_bps": -1642.1637,
+    "net_margin_bps": -1645.1637,
+    "yearly": [
+      {
+        "period": "2026",
+        "start_bar_end": "2026-04-11T01:00:00Z",
+        "end_bar_end": "2026-04-11T08:00:00Z",
+        "bars": 8,
+        "ok_bars": 8,
+        "total_return": -0.647676,
+        "max_drawdown": 0.7567,
+        "average_turnover": 0.4211858,
+        "total_traded": 393.68483474,
+        "gross_margin_bps": -1642.1637,
+        "net_margin_bps": -1645.1637
+      }
+    ],
+    "quarterly": [
+      {
+        "period": "2026-Q2",
+        "start_bar_end": "2026-04-11T01:00:00Z",
+        "end_bar_end": "2026-04-11T08:00:00Z",
+        "bars": 8,
+        "ok_bars": 8,
+        "total_return": -0.647676,
+        "max_drawdown": 0.7567,
+        "average_turnover": 0.4211858,
+        "total_traded": 393.68483474,
+        "gross_margin_bps": -1642.1637,
+        "net_margin_bps": -1645.1637
+      }
+    ],
+    "worst_year": {
+      "period": "2026",
+      "start_bar_end": "2026-04-11T01:00:00Z",
+      "end_bar_end": "2026-04-11T08:00:00Z",
+      "bars": 8,
+      "ok_bars": 8,
+      "total_return": -0.647676,
+      "max_drawdown": 0.7567,
+      "average_turnover": 0.4211858,
+      "total_traded": 393.68483474,
+      "gross_margin_bps": -1642.1637,
+      "net_margin_bps": -1645.1637
+    },
+    "leg_attribution": {
+      "long": {
+        "price_pnl": -68.1485264,
+        "fee": 0.09946727,
+        "net_pnl": -68.24799367,
+        "average_exposure": 1.3899
+      },
+      "short": {
+        "price_pnl": 3.49903195,
+        "fee": 0.01863818,
+        "net_pnl": 3.48039377,
+        "average_exposure": 0.9179
+      }
+    },
+    "unfilled_bars": 0,
+    "liquidations": 0,
+    "first_bar_end": "2026-04-11T01:00:00Z",
+    "last_bar_end": "2026-04-11T08:00:00Z",
+    "limitations": [
+      "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同",
+      "区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
+      "基础集合取每期有行的标的，与实时事件名单可能不同；数据集的全部标的绑定（含已停用）都参与读取",
+      "手续费只按实际成交额计；不含滑点与盘口冲击",
+      "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高",
+      "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
+      "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率",
+      "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
+      "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
+      "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（加密对 BTC-USDT，不足 30 日或爆仓省略）；低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）",
+      "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级账本按回放任务的费率承接",
+      "区间不足一周，不给出年化收益"
+    ]
+  },
+  "bars": [
+    {
+      "bar_end": "2026-04-11T01:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "X",
+          "market": "swap",
+          "weight": "2"
+        },
+        {
+          "instrument_id": "Y",
+          "market": "swap",
+          "weight": "-0.5"
+        }
+      ],
+      "state_sha256": "7045f39d5bbe9953682e5add250d3b69311e1b1628c40d20e4568c306fca44eb",
+      "items_sha256": "7a7586a89692e977f96404cd1e6f4ccbd4463d0e1f21c736f9d560e80e13b6a4",
+      "summary": {
+        "universe": 0,
+        "rules": {},
+        "gross": "2.5",
+        "net": "1.5",
+        "cash": "-0.5",
+        "turnover": "1.25",
+        "pool": {
+          "method": "drift",
+          "members": [
+            {
+              "id": "m_long",
+              "status": "ok",
+              "equity": 0.9988014382740711,
+              "base": "0.5",
+              "ratio_before": "0.5",
+              "drifted": "0.5",
+              "ratio": "0.5",
+              "gross": "2",
+              "net": "2",
+              "targets": {
+                "X|swap": "2"
+              }
+            },
+            {
+              "id": "m_short",
+              "status": "ok",
+              "equity": 0.9997000899730081,
+              "base": "0.5",
+              "ratio_before": "0.5",
+              "drifted": "0.5",
+              "ratio": "0.5",
+              "gross": "0.5",
+              "net": "-0.5",
+              "targets": {
+                "Y|swap": "-0.5"
+              }
+            }
+          ],
+          "drift": {
+            "phase": "start",
+            "sides": [
+              {
+                "side": "long",
+                "rebalance": "periodic"
+              },
+              {
+                "side": "short",
+                "rebalance": "none"
+              }
+            ]
+          }
+        }
+      },
+      "bar_return": -0.0007494379215586822,
+      "cash": 99.92505620784414,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "X|swap",
+          "quantity": 1.99850112415625,
+          "last_price": 100,
+          "value": 199.850112415625
+        },
+        {
+          "key": "Y|swap",
+          "quantity": -0.4996252810390625,
+          "last_price": 100,
+          "value": -49.96252810390625
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 99.92505620784414,
+        "traded": 249.81264051953127,
+        "fee": 0.07494379215585936,
+        "turnover": 1.2490632025976565,
+        "spot_value": 0,
+        "swap_value": 149.88758431171874,
+        "swap_gross_value": 249.81264051953127,
+        "long_gross_value": 199.850112415625,
+        "short_gross_value": 49.96252810390625,
+        "long_fee": 0.059955033724687495,
+        "short_fee": 0.014988758431171874,
+        "traded_by_key": {
+          "X|swap": 199.850112415625,
+          "Y|swap": 49.96252810390625
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "X",
+          "bar_end_time": "2026-04-11T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 1.99850112,
+          "price": 100,
+          "value": 199.85011242
+        },
+        {
+          "market": "swap",
+          "instrument_id": "Y",
+          "bar_end_time": "2026-04-11T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.49962528,
+          "price": 100,
+          "value": -49.9625281
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-11T02:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "X",
+          "market": "swap",
+          "weight": "1.9004"
+        },
+        {
+          "instrument_id": "Y",
+          "market": "swap",
+          "weight": "-0.4479"
+        }
+      ],
+      "state_sha256": "d713fdf1eba34f30207030945d0eafbd487518ec1bddfd00813fbd16829a5d4b",
+      "items_sha256": "7a7586a89692e977f96404cd1e6f4ccbd4463d0e1f21c736f9d560e80e13b6a4",
+      "summary": {
+        "universe": 0,
+        "rules": {},
+        "gross": "2.3483",
+        "net": "1.4525",
+        "cash": "-0.4525",
+        "turnover": "0.0759",
+        "pool": {
+          "method": "drift",
+          "members": [
+            {
+              "id": "m_long",
+              "status": "ok",
+              "equity": 1.1983821571525286,
+              "base": "0.5",
+              "ratio_before": "0.5",
+              "drifted": "0.475113122172",
+              "ratio": "0.475113122172",
+              "gross": "1.900452488688",
+              "net": "1.900452488688",
+              "targets": {
+                "X|swap": "1.900452488688"
+              }
+            },
+            {
+              "id": "m_short",
+              "status": "ok",
+              "equity": 1.0096910944711188,
+              "base": "0.5",
+              "ratio_before": "0.5",
+              "drifted": "0.447963800905",
+              "ratio": "0.447963800905",
+              "gross": "0.447963800905",
+              "net": "-0.447963800905",
+              "targets": {
+                "Y|swap": "-0.447963800905"
+              }
+            }
+          ],
+          "drift": {
+            "phase": "drift",
+            "sides": [
+              {
+                "side": "long",
+                "rebalance": "periodic"
+              },
+              {
+                "side": "short",
+                "rebalance": "none"
+              }
+            ]
+          }
+        }
+      },
+      "bar_return": 0.10499996142278967,
+      "cash": 110.41718325483787,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "X|swap",
+          "quantity": 1.9984458576904525,
+          "last_price": 105,
+          "value": 209.83681505749752
+        },
+        {
+          "key": "Y|swap",
+          "quantity": -0.49955410484689633,
+          "last_price": 99,
+          "value": -49.455856379842736
+        }
+      ],
+      "outcome": {
+        "equity_before": 110.41718710966444,
+        "equity_after": 110.41718325483787,
+        "traded": 0.012849421933196936,
+        "fee": 0.00000385482657995908,
+        "turnover": 0.00005818578732872045,
+        "spot_value": 0,
+        "swap_value": 160.38095867765477,
+        "swap_gross_value": 259.29267143734023,
+        "long_gross_value": 209.83681505749752,
+        "short_gross_value": 49.455856379842736,
+        "long_price_pnl": 9.99250562078125,
+        "short_price_pnl": 0.4996252810390625,
+        "long_fee": 0.0000017408936726241107,
+        "short_fee": 0.0000021139329073349696,
+        "traded_by_key": {
+          "X|swap": 0.005802978908747036,
+          "Y|swap": 0.0070464430244499
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-11T03:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "X",
+          "market": "swap",
+          "weight": "1.8181"
+        },
+        {
+          "instrument_id": "Y",
+          "market": "swap",
+          "weight": "-0.4049"
+        }
+      ],
+      "state_sha256": "fcfe887f01e983870e7ef03b5f5677a703e980bad62688e20ee32361a6894f46",
+      "items_sha256": "7a7586a89692e977f96404cd1e6f4ccbd4463d0e1f21c736f9d560e80e13b6a4",
+      "summary": {
+        "universe": 0,
+        "rules": {},
+        "gross": "2.223",
+        "net": "1.4132",
+        "cash": "-0.4132",
+        "turnover": "0.0627",
+        "pool": {
+          "method": "drift",
+          "members": [
+            {
+              "id": "m_long",
+              "status": "ok",
+              "equity": 1.4264402344691514,
+              "base": "0.5",
+              "ratio_before": "0.475113122172",
+              "drifted": "0.454545454545",
+              "ratio": "0.454545454545",
+              "gross": "1.81818181818",
+              "net": "1.81818181818",
+              "targets": {
+                "X|swap": "1.81818181818"
+              }
+            },
+            {
+              "id": "m_short",
+              "status": "ok",
+              "equity": 1.0198838769105565,
+              "base": "0.5",
+              "ratio_before": "0.447963800905",
+              "drifted": "0.404958677686",
+              "ratio": "0.404958677686",
+              "gross": "0.404958677686",
+              "net": "-0.404958677686",
+              "targets": {
+                "Y|swap": "-0.404958677686"
+              }
+            }
+          ],
+          "drift": {
+            "phase": "drift",
+            "sides": [
+              {
+                "side": "long",
+                "rebalance": "periodic"
+              },
+              {
+                "side": "short",
+                "rebalance": "none"
+              }
+            ]
+          }
+        }
+      },
+      "bar_return": 0.09501946770379255,
+      "cash": 120.90896523306468,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "X|swap",
+          "quantity": 1.9984053608203276,
+          "last_price": 110,
+          "value": 219.82458969023602
+        },
+        {
+          "key": "Y|swap",
+          "quantity": -0.4995514288047769,
+          "last_price": 98,
+          "value": -48.95604002286814
+        }
+      ],
+      "outcome": {
+        "equity_before": 120.90896664813702,
+        "equity_after": 120.90896523306468,
+        "traded": 0.004716907841448403,
+        "fee": 0.0000014150723524345208,
+        "turnover": 0.000019506029917430786,
+        "spot_value": 0,
+        "swap_value": 170.8685496673679,
+        "swap_gross_value": 268.7806297131042,
+        "long_gross_value": 219.82458969023602,
+        "short_gross_value": 48.95604002286814,
+        "long_price_pnl": 9.992229288452263,
+        "short_price_pnl": 0.49955410484689633,
+        "long_fee": 0.0000013363967141231113,
+        "short_fee": 7.867563831140955e-8,
+        "traded_by_key": {
+          "X|swap": 0.004454655713743705,
+          "Y|swap": 0.0002622521277046985
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-11T04:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "X",
+          "market": "swap",
+          "weight": "1.749"
+        },
+        {
+          "instrument_id": "Y",
+          "market": "swap",
+          "weight": "-0.3688"
+        }
+      ],
+      "state_sha256": "896993102a67585f0e8a4c736238e075131771a04a48faa47ffd7c14462988c9",
+      "items_sha256": "7a7586a89692e977f96404cd1e6f4ccbd4463d0e1f21c736f9d560e80e13b6a4",
+      "summary": {
+        "universe": 0,
+        "rules": {},
+        "gross": "2.1178",
+        "net": "1.3802",
+        "cash": "-0.3802",
+        "turnover": "0.0526",
+        "pool": {
+          "method": "drift",
+          "members": [
+            {
+              "id": "m_long",
+              "status": "ok",
+              "equity": 1.685559866644929,
+              "base": "0.5",
+              "ratio_before": "0.454545454545",
+              "drifted": "0.437262357414",
+              "ratio": "0.437262357414",
+              "gross": "1.749049429656",
+              "net": "1.749049429656",
+              "targets": {
+                "X|swap": "1.749049429656"
+              }
+            },
+            {
+              "id": "m_short",
+              "status": "ok",
+              "equity": 1.0302846129320713,
+              "base": "0.5",
+              "ratio_before": "0.404958677686",
+              "drifted": "0.368821292776",
+              "ratio": "0.368821292776",
+              "gross": "0.368821292776",
+              "net": "-0.368821292776",
+              "targets": {
+                "Y|swap": "-0.368821292776"
+              }
+            }
+          ],
+          "drift": {
+            "phase": "drift",
+            "sides": [
+              {
+                "side": "long",
+                "rebalance": "periodic",
+                "trigger": "periodic",
+                "moved": true,
+                "reason": "periodic"
+              },
+              {
+                "side": "short",
+                "rebalance": "none"
+              }
+            ]
+          }
+        }
+      },
+      "bar_return": 0.08677252447120432,
+      "cash": 131.4005413775388,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "X|swap",
+          "quantity": 1.9984308423418857,
+          "last_price": 115,
+          "value": 229.81954686931687
+        },
+        {
+          "key": "Y|swap",
+          "quantity": -0.49959298618594455,
+          "last_price": 97,
+          "value": -48.460519660036624
+        }
+      ],
+      "outcome": {
+        "equity_before": 131.40054346597108,
+        "equity_after": 131.4005413775388,
+        "traded": 0.00696144095243767,
+        "fee": 0.0000020884322857313006,
+        "turnover": 0.000026489391781855456,
+        "spot_value": 0,
+        "swap_value": 181.35902720928024,
+        "swap_gross_value": 278.28006652935346,
+        "long_gross_value": 229.81954686931687,
+        "short_gross_value": 48.460519660036624,
+        "long_price_pnl": 9.992026804101638,
+        "short_price_pnl": 0.4995514288047769,
+        "long_fee": 8.791124937516769e-7,
+        "short_fee": 0.0000012093197919796238,
+        "traded_by_key": {
+          "X|swap": 0.0029303749791722566,
+          "Y|swap": 0.004031065973265413
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-11T05:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "X",
+          "market": "swap",
+          "weight": "3.6517"
+        },
+        {
+          "instrument_id": "Y",
+          "market": "swap",
+          "weight": "-1.3482"
+        }
+      ],
+      "state_sha256": "65e8ffc35d04f3de8cb0c81c2442a1d4ce8591ac772039c8b59ac5d99f73d72f",
+      "items_sha256": "7a7586a89692e977f96404cd1e6f4ccbd4463d0e1f21c736f9d560e80e13b6a4",
+      "summary": {
+        "universe": 0,
+        "rules": {},
+        "gross": "4.9999",
+        "net": "2.3035",
+        "cash": "-1.3035",
+        "turnover": "1.4411",
+        "notes": [
+          "总敞口 5.5623 超过 portfolio.leverage 5，按比例缩小为 4.9999"
+        ],
+        "pool": {
+          "method": "drift",
+          "members": [
+            {
+              "id": "m_long",
+              "status": "ok",
+              "equity": -1.2469918463855356,
+              "bankrupt": true,
+              "base": "0.5",
+              "ratio_before": "0.437262357414",
+              "drifted": "1.015624999999",
+              "ratio": "1.015624999999",
+              "gross": "4.062499999996",
+              "net": "4.062499999996",
+              "targets": {
+                "X|swap": "4.062499999996"
+              }
+            },
+            {
+              "id": "m_short",
+              "status": "ok",
+              "equity": 1.040899732803823,
+              "base": "0.5",
+              "ratio_before": "0.368821292776",
+              "drifted": "1.499999999999",
+              "ratio": "1.499999999999",
+              "gross": "1.499999999999",
+              "net": "-1.499999999999",
+              "targets": {
+                "Y|swap": "-1.499999999999"
+              }
+            }
+          ],
+          "drift": {
+            "phase": "drift",
+            "sides": [
+              {
+                "side": "long",
+                "rebalance": "periodic"
+              },
+              {
+                "side": "short",
+                "rebalance": "none"
+              }
+            ]
+          }
+        }
+      },
+      "bar_return": -0.7566738077110434,
+      "cash": 31.973193398104,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "X|swap",
+          "quantity": 1.796254005106505,
+          "last_price": 65,
+          "value": 116.75651033192283
+        },
+        {
+          "key": "Y|swap",
+          "quantity": -0.4490235347848786,
+          "last_price": 96,
+          "value": -43.10625933934835
+        }
+      ],
+      "outcome": {
+        "equity_before": 31.97859224663044,
+        "equity_after": 31.973193398104,
+        "traded": 17.99616175480208,
+        "fee": 0.005398848526440623,
+        "turnover": 0.2813782673109746,
+        "spot_value": 0,
+        "swap_value": 73.65025099257448,
+        "swap_gross_value": 159.86276967127117,
+        "long_gross_value": 116.75651033192283,
+        "short_gross_value": 43.10625933934835,
+        "long_price_pnl": -99.92154211709429,
+        "short_price_pnl": 0.49959298618594455,
+        "long_fee": 0.0039424483260899245,
+        "short_fee": 0.0014564002003506992,
+        "traded_by_key": {
+          "X|swap": 13.14149442029975,
+          "Y|swap": 4.854667334502331
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-11T06:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "Y",
+          "market": "swap",
+          "weight": "-1.4615"
+        }
+      ],
+      "state_sha256": "6f02997ad5a1f87c59a1681fa34d7c30369de67edf8503148ea9d1dee3473532",
+      "items_sha256": "7a7586a89692e977f96404cd1e6f4ccbd4463d0e1f21c736f9d560e80e13b6a4",
+      "summary": {
+        "universe": 0,
+        "rules": {},
+        "gross": "1.4615",
+        "net": "-1.4615",
+        "cash": "2.4615",
+        "turnover": "1.8825",
+        "pool": {
+          "method": "drift",
+          "members": [
+            {
+              "id": "m_long",
+              "status": "ok",
+              "equity": -1.2469918463855356,
+              "bankrupt": true,
+              "base": "0.5",
+              "ratio_before": "1.015624999999",
+              "drifted": "0",
+              "ratio": "0",
+              "gross": "0",
+              "net": "0"
+            },
+            {
+              "id": "m_short",
+              "status": "ok",
+              "equity": 1.0517359346816344,
+              "base": "0.5",
+              "ratio_before": "1.499999999999",
+              "drifted": "1.461538461538",
+              "ratio": "1.461538461538",
+              "gross": "1.461538461538",
+              "net": "-1.461538461538",
+              "targets": {
+                "Y|swap": "-1.461538461538"
+              }
+            }
+          ],
+          "drift": {
+            "phase": "drift",
+            "sides": [
+              {
+                "side": "long",
+                "rebalance": "periodic"
+              },
+              {
+                "side": "short",
+                "rebalance": "none"
+              }
+            ]
+          }
+        }
+      },
+      "bar_return": 0.06904291101070714,
+      "cash": 34.18071574461742,
+      "holdings": 1,
+      "positions": [
+        {
+          "key": "Y|swap",
+          "quantity": -0.5258433269553021,
+          "last_price": 95,
+          "value": -49.9551160607537
+        }
+      ],
+      "outcome": {
+        "equity_before": 34.218470937995384,
+        "equity_after": 34.18071574461742,
+        "traded": 125.85064459321956,
+        "fee": 0.037755193377965866,
+        "turnover": 1.8389285252000838,
+        "spot_value": 0,
+        "swap_value": -49.9551160607537,
+        "swap_gross_value": 49.9551160607537,
+        "short_gross_value": 49.9551160607537,
+        "long_price_pnl": 1.796254005106505,
+        "short_price_pnl": 0.4490235347848786,
+        "long_fee": 0.0355658293011088,
+        "short_fee": 0.00218936407685707,
+        "traded_by_key": {
+          "X|swap": 118.55276433702933,
+          "Y|swap": 7.297880256190233
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "X",
+          "bar_end_time": "2026-04-11T06:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 1.79625401,
+          "quantity": 0,
+          "price": 66,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-11T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "Y",
+          "market": "swap",
+          "weight": "-1.4242"
+        }
+      ],
+      "state_sha256": "0d966d43ee2cdfeeb39cd9ce506806cf409706f61d60f267149fc382bf9f9a3f",
+      "items_sha256": "7a7586a89692e977f96404cd1e6f4ccbd4463d0e1f21c736f9d560e80e13b6a4",
+      "summary": {
+        "universe": 0,
+        "rules": {},
+        "gross": "1.4242",
+        "net": "-1.4242",
+        "cash": "2.4242",
+        "turnover": "0.0187",
+        "pool": {
+          "method": "drift",
+          "members": [
+            {
+              "id": "m_long",
+              "status": "ok",
+              "equity": -1.2469918463855356,
+              "bankrupt": true,
+              "base": "0.5",
+              "ratio_before": "0",
+              "drifted": "0",
+              "ratio": "0",
+              "gross": "0",
+              "net": "0"
+            },
+            {
+              "id": "m_short",
+              "status": "ok",
+              "equity": 1.0628001987066504,
+              "base": "0.5",
+              "ratio_before": "1.461538461538",
+              "drifted": "1.424242424242",
+              "ratio": "1.424242424242",
+              "gross": "1.424242424242",
+              "net": "-1.424242424242",
+              "targets": {
+                "Y|swap": "-1.424242424242"
+              }
+            }
+          ],
+          "drift": {
+            "phase": "drift",
+            "sides": [
+              {
+                "side": "long",
+                "rebalance": "periodic",
+                "trigger": "periodic"
+              },
+              {
+                "side": "short",
+                "rebalance": "none"
+              }
+            ]
+          }
+        }
+      },
+      "bar_return": 0.015384208846544123,
+      "cash": 34.70655901415697,
+      "holdings": 1,
+      "positions": [
+        {
+          "key": "Y|swap",
+          "quantity": -0.52584129093577,
+          "last_price": 94,
+          "value": -49.42908134796238
+        }
+      ],
+      "outcome": {
+        "equity_before": 34.70655907157273,
+        "equity_after": 34.70655901415697,
+        "traded": 0.0001913858360182985,
+        "fee": 5.7415750805489544e-8,
+        "turnover": 0.000002757199808019255,
+        "spot_value": 0,
+        "swap_value": -49.42908134796238,
+        "swap_gross_value": 49.42908134796238,
+        "short_gross_value": 49.42908134796238,
+        "short_price_pnl": 0.5258433269553021,
+        "short_fee": 5.7415750805489544e-8,
+        "traded_by_key": {
+          "Y|swap": 0.0001913858360182985
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-11T08:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "Y",
+          "market": "swap",
+          "weight": "-1.388"
+        }
+      ],
+      "state_sha256": "d61478cfc71e9952aaa1f07fd90574f594843d8f53d5e1229e802515c1f13bbe",
+      "items_sha256": "7a7586a89692e977f96404cd1e6f4ccbd4463d0e1f21c736f9d560e80e13b6a4",
+      "summary": {
+        "universe": 0,
+        "rules": {},
+        "gross": "1.388",
+        "net": "-1.388",
+        "cash": "2.388",
+        "turnover": "0.0181",
+        "pool": {
+          "method": "drift",
+          "members": [
+            {
+              "id": "m_long",
+              "status": "ok",
+              "equity": -1.2469918463855356,
+              "bankrupt": true,
+              "base": "0.5",
+              "ratio_before": "0",
+              "drifted": "0",
+              "ratio": "0",
+              "gross": "0",
+              "net": "0"
+            },
+            {
+              "id": "m_short",
+              "status": "ok",
+              "equity": 1.0740998020027577,
+              "base": "0.5",
+              "ratio_before": "1.424242424242",
+              "drifted": "1.388059701492",
+              "ratio": "1.388059701492",
+              "gross": "1.388059701492",
+              "net": "-1.388059701492",
+              "targets": {
+                "Y|swap": "-1.388059701492"
+              }
+            }
+          ],
+          "drift": {
+            "phase": "drift",
+            "sides": [
+              {
+                "side": "long",
+                "rebalance": "periodic"
+              },
+              {
+                "side": "short",
+                "rebalance": "none"
+              }
+            ]
+          }
+        }
+      },
+      "bar_return": 0.015151058049508004,
+      "cash": 35.23240010447914,
+      "holdings": 1,
+      "positions": [
+        {
+          "key": "Y|swap",
+          "quantity": -0.5258341004840548,
+          "last_price": 93,
+          "value": -48.902571345017094
+        }
+      ],
+      "outcome": {
+        "equity_before": 35.232400305092746,
+        "equity_after": 35.23240010447914,
+        "traded": 0.0006687120095207888,
+        "fee": 2.0061360285623663e-7,
+        "turnover": 0.000009490014925609941,
+        "spot_value": 0,
+        "swap_value": -48.902571345017094,
+        "swap_gross_value": 48.902571345017094,
+        "short_gross_value": 48.902571345017094,
+        "short_price_pnl": 0.52584129093577,
+        "short_fee": 2.0061360285623663e-7,
+        "traded_by_key": {
+          "Y|swap": 0.0006687120095207888
+        }
+      }
+    }
+  ]
+}

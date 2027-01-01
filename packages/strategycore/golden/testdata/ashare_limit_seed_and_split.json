@@ -1,0 +1,474 @@
+{
+  "name": "ashare_limit_seed_and_split",
+  "final_state_json": {
+    "rules": {
+      "r": {
+        "held": [
+          "600002.XSHG"
+        ]
+      }
+    },
+    "targets": {
+      "600002.XSHG|equity": "1"
+    }
+  },
+  "final_cash": 1.1505107977427542e-10,
+  "final_positions": [
+    {
+      "key": "600002.XSHG|equity",
+      "quantity": 42.80733363288045,
+      "last_price": 21.5,
+      "value": 920.3576731069297,
+      "last_adj_factor": 1
+    }
+  ],
+  "metrics": {
+    "bars": 5,
+    "ok_bars": 5,
+    "skipped_bars": 0,
+    "initial_equity": 1000,
+    "final_equity": 920.35767311,
+    "total_return": -0.07964233,
+    "annualized_return": -0.9826,
+    "max_drawdown": 0.0996,
+    "annualized_volatility": 0.7457,
+    "daily_annualized_volatility": 0.7457,
+    "sharpe_ratio": -5.0707,
+    "daily_sharpe_ratio": -5.0707,
+    "sortino_ratio": -5.4604,
+    "calmar_ratio": -9.8672,
+    "fitness": -18.0069,
+    "max_drawdown_peak_at": "2026-03-03T07:00:00Z",
+    "max_drawdown_trough_at": "2026-03-06T07:00:00Z",
+    "max_drawdown_bars": 3,
+    "positive_bars": 1,
+    "negative_bars": 2,
+    "flat_bars": 2,
+    "bar_win_rate": 0.3333,
+    "bar_payoff_ratio": 0.4445,
+    "average_turnover": 0.29985007,
+    "average_holdings": 0.8,
+    "total_traded": 2841.13641417,
+    "total_fee": 1.42056821,
+    "gross_margin_bps": -275.3186,
+    "net_margin_bps": -280.3186,
+    "yearly": [
+      {
+        "period": "2026",
+        "start_bar_end": "2026-03-03T07:00:00Z",
+        "end_bar_end": "2026-03-09T07:00:00Z",
+        "bars": 5,
+        "ok_bars": 5,
+        "total_return": -0.07964233,
+        "annualized_return": -0.9826,
+        "max_drawdown": 0.0996,
+        "daily_sharpe_ratio": -5.0707,
+        "average_turnover": 0.29985007,
+        "total_traded": 2841.13641417,
+        "gross_margin_bps": -275.3186,
+        "net_margin_bps": -280.3186
+      }
+    ],
+    "quarterly": [
+      {
+        "period": "2026-Q1",
+        "start_bar_end": "2026-03-03T07:00:00Z",
+        "end_bar_end": "2026-03-09T07:00:00Z",
+        "bars": 5,
+        "ok_bars": 5,
+        "total_return": -0.07964233,
+        "annualized_return": -0.9826,
+        "max_drawdown": 0.0996,
+        "daily_sharpe_ratio": -5.0707,
+        "average_turnover": 0.29985007,
+        "total_traded": 2841.13641417,
+        "gross_margin_bps": -275.3186,
+        "net_margin_bps": -280.3186
+      }
+    ],
+    "worst_year": {
+      "period": "2026",
+      "start_bar_end": "2026-03-03T07:00:00Z",
+      "end_bar_end": "2026-03-09T07:00:00Z",
+      "bars": 5,
+      "ok_bars": 5,
+      "total_return": -0.07964233,
+      "annualized_return": -0.9826,
+      "max_drawdown": 0.0996,
+      "daily_sharpe_ratio": -5.0707,
+      "average_turnover": 0.29985007,
+      "total_traded": 2841.13641417,
+      "gross_margin_bps": -275.3186,
+      "net_margin_bps": -280.3186
+    },
+    "leg_attribution": {
+      "long": {
+        "price_pnl": -78.22175869,
+        "fee": 1.42056821,
+        "net_pnl": -79.64232689,
+        "average_exposure": 0.8
+      },
+      "short": {
+        "price_pnl": 0,
+        "fee": 0,
+        "net_pnl": 0,
+        "average_exposure": 0
+      }
+    },
+    "capacity_p10": 100005,
+    "capacity_samples": 2,
+    "unfilled_bars": 2,
+    "liquidations": 0,
+    "first_bar_end": "2026-03-03T07:00:00Z",
+    "last_bar_end": "2026-03-09T07:00:00Z",
+    "limitations": [
+      "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同",
+      "区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
+      "基础集合取每期有行的标的，与实时事件名单可能不同；数据集的全部标的绑定（含已停用）都参与读取",
+      "手续费只按实际成交额计；不含滑点与盘口冲击",
+      "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高",
+      "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
+      "股票持仓按后复权因子（adj_factor）在除权除息日等比例调整持仓数量（红利再投资口径），保持权益连续（无复权因子值的个别标的如北交所仍按未复权处理）",
+      "回放按涨跌幅限制列（limit_pct）与前收盘价复权折算校验涨跌停不可成交（涨停不可买、跌停不可卖），未模拟 T+1、整手与印花税；不识别新股上市初期无涨跌幅限制，不还原 2026-07-06 前主板 ST 的 5%，且首根仅向前预读 1 根（首根前一日停牌标的或日内盘中起跑首日不校验）",
+      "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
+      "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
+      "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（股票对数据集全部标的复权等权，不足 30 日或爆仓省略）；低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）"
+    ]
+  },
+  "bars": [
+    {
+      "bar_end": "2026-03-03T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "600001.XSHG",
+          "market": "equity",
+          "weight": "1"
+        }
+      ],
+      "state_sha256": "3728d1d080457f40bbfc68b530c55637c22e6c56f09c7463f9a0e2ce1babdf77",
+      "items_sha256": "b0abe364bd5c0ec7a6cc5db5b997ac5cc97124bdd4dd7a783eec5229a13dc6d6",
+      "summary": {
+        "universe": 2,
+        "rules": {
+          "r": {
+            "expected": 2,
+            "aged_out": 0,
+            "available": 2,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 2,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0.5"
+      },
+      "bar_return": 0,
+      "cash": 1000,
+      "holdings": 0,
+      "outcome": {
+        "equity_before": 1000,
+        "equity_after": 1000,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 0,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "unfilled": [
+          "600001.XSHG|equity"
+        ],
+        "unfilled_reasons": {
+          "600001.XSHG|equity": "limit_up"
+        }
+      }
+    },
+    {
+      "bar_end": "2026-03-04T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "600001.XSHG",
+          "market": "equity",
+          "weight": "1"
+        }
+      ],
+      "state_sha256": "3728d1d080457f40bbfc68b530c55637c22e6c56f09c7463f9a0e2ce1babdf77",
+      "items_sha256": "b0abe364bd5c0ec7a6cc5db5b997ac5cc97124bdd4dd7a783eec5229a13dc6d6",
+      "summary": {
+        "universe": 2,
+        "rules": {
+          "r": {
+            "expected": 2,
+            "aged_out": 0,
+            "available": 2,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 2,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0"
+      },
+      "bar_return": -0.0004997501249374148,
+      "cash": 6.252776074688882e-11,
+      "holdings": 1,
+      "positions": [
+        {
+          "key": "600001.XSHG|equity",
+          "quantity": 86.91306520652174,
+          "last_price": 11.5,
+          "value": 999.500249875,
+          "last_adj_factor": 1
+        }
+      ],
+      "outcome": {
+        "equity_before": 1000,
+        "equity_after": 999.5002498750625,
+        "traded": 999.500249875,
+        "fee": 0.49975012493750004,
+        "turnover": 0.4997501249375,
+        "spot_value": 999.500249875,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 999.500249875,
+        "long_fee": 0.49975012493750004,
+        "traded_by_key": {
+          "600001.XSHG|equity": 999.500249875
+        }
+      },
+      "events": [
+        {
+          "market": "equity",
+          "instrument_id": "600001.XSHG",
+          "bar_end_time": "2026-03-04T07:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 86.91306521,
+          "price": 11.5,
+          "value": 999.50024988
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-03-05T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "600001.XSHG",
+          "market": "equity",
+          "weight": "1"
+        }
+      ],
+      "state_sha256": "3728d1d080457f40bbfc68b530c55637c22e6c56f09c7463f9a0e2ce1babdf77",
+      "items_sha256": "b0abe364bd5c0ec7a6cc5db5b997ac5cc97124bdd4dd7a783eec5229a13dc6d6",
+      "summary": {
+        "universe": 2,
+        "rules": {
+          "r": {
+            "expected": 2,
+            "aged_out": 0,
+            "available": 2,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 2,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0"
+      },
+      "bar_return": 0,
+      "cash": 6.252776074688882e-11,
+      "holdings": 1,
+      "positions": [
+        {
+          "key": "600001.XSHG|equity",
+          "quantity": 173.82613041304347,
+          "last_price": 5.75,
+          "value": 999.500249875,
+          "last_adj_factor": 2
+        }
+      ],
+      "outcome": {
+        "equity_before": 999.5002498750625,
+        "equity_after": 999.5002498750625,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 999.500249875,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 999.500249875
+      }
+    },
+    {
+      "bar_end": "2026-03-06T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "600002.XSHG",
+          "market": "equity",
+          "weight": "1"
+        }
+      ],
+      "state_sha256": "4892b33bbd0f3370dfc64571232e44a25db6054993f0eda3128a134eab771b17",
+      "items_sha256": "3163c1f11f8133cc690907fd5146c46db9b724fd3b30534d09e0d0d747df9a40",
+      "summary": {
+        "universe": 2,
+        "rules": {
+          "r": {
+            "expected": 2,
+            "aged_out": 0,
+            "available": 2,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 2,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "1"
+      },
+      "bar_return": -0.09913043478260264,
+      "cash": 6.252776074688882e-11,
+      "holdings": 1,
+      "positions": [
+        {
+          "key": "600001.XSHG|equity",
+          "quantity": 173.82613041304347,
+          "last_price": 5.18,
+          "value": 900.4193555395651,
+          "last_adj_factor": 2
+        }
+      ],
+      "outcome": {
+        "equity_before": 900.4193555396276,
+        "equity_after": 900.4193555396276,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "buy_scale": 6.944293274262124e-14,
+        "spot_value": 900.4193555395651,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 900.4193555395651,
+        "long_price_pnl": -99.08089433543483,
+        "unfilled": [
+          "600001.XSHG|equity",
+          "600002.XSHG|equity"
+        ],
+        "unfilled_reasons": {
+          "600001.XSHG|equity": "limit_down"
+        }
+      }
+    },
+    {
+      "bar_end": "2026-03-09T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "600002.XSHG",
+          "market": "equity",
+          "weight": "1"
+        }
+      ],
+      "state_sha256": "4892b33bbd0f3370dfc64571232e44a25db6054993f0eda3128a134eab771b17",
+      "items_sha256": "3163c1f11f8133cc690907fd5146c46db9b724fd3b30534d09e0d0d747df9a40",
+      "summary": {
+        "universe": 2,
+        "rules": {
+          "r": {
+            "expected": 2,
+            "aged_out": 0,
+            "available": 2,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 2,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "1",
+        "cash": "0",
+        "turnover": "0"
+      },
+      "bar_return": 0.022143368470203484,
+      "cash": 1.1505107977427542e-10,
+      "holdings": 1,
+      "positions": [
+        {
+          "key": "600002.XSHG|equity",
+          "quantity": 42.80733363288045,
+          "last_price": 21.5,
+          "value": 920.3576731069297,
+          "last_adj_factor": 1
+        }
+      ],
+      "outcome": {
+        "equity_before": 921.2784911891929,
+        "equity_after": 920.3576731070448,
+        "traded": 1841.63616429606,
+        "fee": 0.9208180821480301,
+        "turnover": 0.9995002498749661,
+        "spot_value": 920.3576731069297,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "long_gross_value": 920.3576731069297,
+        "long_price_pnl": 20.859135649565236,
+        "long_fee": 0.9208180821480301,
+        "traded_by_key": {
+          "600001.XSHG|equity": 921.2784911891304,
+          "600002.XSHG|equity": 920.3576731069297
+        }
+      },
+      "events": [
+        {
+          "market": "equity",
+          "instrument_id": "600001.XSHG",
+          "bar_end_time": "2026-03-09T07:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 173.82613041,
+          "quantity": 0,
+          "price": 5.3,
+          "value": 0
+        },
+        {
+          "market": "equity",
+          "instrument_id": "600002.XSHG",
+          "bar_end_time": "2026-03-09T07:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 42.80733363,
+          "price": 21.5,
+          "value": 920.35767311
+        }
+      ]
+    }
+  ]
+}

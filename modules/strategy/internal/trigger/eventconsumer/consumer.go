@@ -8,10 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats.go"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
-	"github.com/nats-io/nats.go"
 )
 
 // 重投退避：第 n 次投递失败后等待 baseRetryDelay × 2^(n−1)，最长 maxRetryDelay。

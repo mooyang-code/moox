@@ -3,13 +3,15 @@ package input
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // A 股日线索引统计的行键不是 UTC 零点（例如按上海零点写行）：提交回放时就报出，而不是规整后通过、执行时每根都缺数据。
@@ -108,11 +110,11 @@ type generationClient struct {
 	views          int
 }
 
-func (c *generationClient) QueryRows(context.Context, string, upstream.Query) ([]upstream.Row, uint64, error) {
+func (c *generationClient) QueryRows(context.Context, string, upstream.Query) ([]frame.Row, uint64, error) {
 	if c.stale {
 		return nil, 0, upstream.NewStaleError("View dataset_factor_1h 在读取期间有新的写入", nil)
 	}
-	return []upstream.Row{{SubjectID: "BTC-USDT", DataTime: barStart, Values: map[string]float64{"close": 1}}}, 1, nil
+	return []frame.Row{{SubjectID: "BTC-USDT", DataTime: barStart, Values: map[string]float64{"close": 1}}}, 1, nil
 }
 
 func (c *generationClient) ViewGeneration(context.Context, string, string) (string, error) {
@@ -133,7 +135,7 @@ func (c *generationClient) GetView(_ context.Context, _, datasetID string) (upst
 func TestRangeLoaderAbortsDuringBackoff(t *testing.T) {
 	aborted := errors.New("回放已取消")
 	client := &generationClient{fakeClient: newFakeClient("spot"), stale: true}
-	loader := &RangeLoader{Client: client, SpaceID: "space", View: upstream.ViewInfo{DatasetID: "dataset_factor_1h", ActiveIndexID: "idx_a", Generation: "idx_a@b1"}, Subjects: []upstream.Subject{subject("BTC-USDT", true)}, Abort: func(context.Context) error { return aborted }}
+	loader := &RangeLoader{Client: client, SpaceID: "space", View: upstream.ViewInfo{DatasetID: "dataset_factor_1h", ActiveIndexID: "idx_a", Generation: "idx_a@b1"}, Subjects: []frame.Subject{subject("BTC-USDT", true)}, Abort: func(context.Context) error { return aborted }}
 	started := time.Now()
 	if _, err := loader.Load(context.Background(), barStart, barStart.Add(time.Hour)); !errors.Is(err, aborted) || time.Since(started) > time.Second {
 		t.Fatalf("取消后应立即放弃：%v（%s）", err, time.Since(started))
@@ -152,7 +154,7 @@ func TestGenerationCheckIsLightAndRetriedSeparately(t *testing.T) {
 	rangeRetryBackoff = time.Millisecond
 	t.Cleanup(func() { rangeRetryBackoff = backoff })
 	client := &generationClient{fakeClient: newFakeClient("spot"), generationErrs: 2}
-	loader := &RangeLoader{Client: client, SpaceID: "space", View: upstream.ViewInfo{DatasetID: "dataset_factor_1h", ActiveIndexID: "idx_a", Generation: "idx_a@b1"}, Subjects: []upstream.Subject{subject("BTC-USDT", true)}}
+	loader := &RangeLoader{Client: client, SpaceID: "space", View: upstream.ViewInfo{DatasetID: "dataset_factor_1h", ActiveIndexID: "idx_a", Generation: "idx_a@b1"}, Subjects: []frame.Subject{subject("BTC-USDT", true)}}
 	rows, err := loader.Load(context.Background(), barStart, barStart.Add(time.Hour))
 	if err != nil || len(rows.Bars[barStart.Unix()]) != 1 || client.generations != 3 || client.views != 0 {
 		t.Fatalf("复核应重试后通过、不读完整 View：rows=%v generations=%d views=%d err=%v", rows.Bars, client.generations, client.views, err)

@@ -5,11 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // 标的离开甲规则的范围、还在乙规则的范围里，同一根又到了止损线：该规则只记一条明细，这一期照常出目标。走真实的输入装配。
@@ -46,7 +48,7 @@ portfolio: {max_missing: 1}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			price := map[string]float64{"X": 100, "Y": 100, "Z": 100}
-			client := &ucStorage{views: map[string]upstream.ViewInfo{}, datasets: map[string]upstream.DatasetInfo{}, subjects: map[string][]upstream.Subject{},
+			client := &ucStorage{views: map[string]upstream.ViewInfo{}, datasets: map[string]upstream.DatasetInfo{}, subjects: map[string][]frame.Subject{},
 				tags: map[string][]string{"all": {"X", "Y", "Z"}, "pool_a": {"X", "Y"}, "pool_b": {"X", "Z"}}, tagMarket: map[string]string{"all": "spot", "pool_a": "spot", "pool_b": "spot"}}
 			view := "dataset_factor_sp"
 			client.views[view] = upstream.ViewInfo{DatasetID: view, Frequency: "1h", Status: "active", ActiveIndexID: "idx", Columns: ucColumns()}
@@ -54,10 +56,10 @@ portfolio: {max_missing: 1}
 			client.datasets["src"] = upstream.DatasetInfo{DatasetID: "src", Status: "active", Frequency: "1h", Retention: "720h", Attributes: map[string]string{}, SubjectTags: []string{"all"}}
 			client.subjects[view] = ucSubjects(ucSpotTag, []string{"X", "Y", "Z"}, nil)
 			score := map[string]float64{"X": 3, "Y": 2, "Z": 1}
-			client.rows = func(query upstream.Query) []upstream.Row {
-				var out []upstream.Row
+			client.rows = func(query upstream.Query) []frame.Row {
+				var out []frame.Row
 				for id := range price {
-					out = append(out, upstream.Row{SubjectID: id, SeriesTag: ucSpotTag, DataTime: query.Start, Values: map[string]float64{"m": score[id], "close": price[id]}})
+					out = append(out, frame.Row{SubjectID: id, SeriesTag: ucSpotTag, DataTime: query.Start, Values: map[string]float64{"m": score[id], "close": price[id]}})
 				}
 				return out
 			}

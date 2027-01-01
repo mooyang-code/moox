@@ -18,7 +18,7 @@ import (
 const (
 	// CryptoPeriodsPerYear 是加密货币按 UTC 自然日年化的天数。
 	CryptoPeriodsPerYear = 365.0
-	// StockPeriodsPerYear 是股票按交易日年化的天数（与 strategy/internal/period/calendar.go 保持一致）。
+	// StockPeriodsPerYear 是股票按交易日年化的天数（与 packages/strategycore/period/calendar.go 保持一致）。
 	StockPeriodsPerYear = 244.0
 	// MinDailyReturnSamples 是给出年化与比率类指标所需的最少日收益样本数（设计文档 2.4 节）。
 	MinDailyReturnSamples = 30

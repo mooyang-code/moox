@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
 	"github.com/mooyang-code/moox/modules/strategy/schema"
 	"github.com/mooyang-code/moox/packages/jetstream"
-	"github.com/nats-io/nats.go"
 )
 
 // 连接被永久关闭（nats.go 在连续鉴权失败等情况下会这样做）而服务端一直在线：消费者丢弃关闭的连接重新拨号，

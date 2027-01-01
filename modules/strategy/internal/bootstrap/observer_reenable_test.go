@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 )
 
 // 停用后在休市时重新启用：Monitor 里的输出水位停在停用前最后处理的那根，停用期间的周期不会补跑。重新登记时把输出水位推到

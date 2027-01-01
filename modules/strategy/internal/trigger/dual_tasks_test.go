@@ -4,20 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
+	"google.golang.org/protobuf/proto"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"google.golang.org/protobuf/proto"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -36,10 +39,10 @@ var ucBar = time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
 type ucStorage struct {
 	views     map[string]upstream.ViewInfo
 	datasets  map[string]upstream.DatasetInfo
-	subjects  map[string][]upstream.Subject
+	subjects  map[string][]frame.Subject
 	tags      map[string][]string
 	tagMarket map[string]string
-	rows      func(query upstream.Query) []upstream.Row
+	rows      func(query upstream.Query) []frame.Row
 	queries   []upstream.Query
 }
 
@@ -68,8 +71,8 @@ func (s *ucStorage) GetDataset(_ context.Context, _, datasetID string) (upstream
 	return dataset, nil
 }
 
-func (s *ucStorage) ListDatasetSubjects(_ context.Context, _, datasetID string) ([]upstream.Subject, error) {
-	return append([]upstream.Subject(nil), s.subjects[datasetID]...), nil
+func (s *ucStorage) ListDatasetSubjects(_ context.Context, _, datasetID string) ([]frame.Subject, error) {
+	return append([]frame.Subject(nil), s.subjects[datasetID]...), nil
 }
 
 func (s *ucStorage) ListTagMembers(_ context.Context, _, tagID string) ([]upstream.TagMember, error) {
@@ -84,13 +87,13 @@ func (s *ucStorage) GetTag(_ context.Context, _, tagID string) (upstream.TagInfo
 	return upstream.TagInfo{MarketType: s.tagMarket[tagID]}, nil
 }
 
-func (s *ucStorage) QueryRows(_ context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (s *ucStorage) QueryRows(_ context.Context, _ string, query upstream.Query) ([]frame.Row, uint64, error) {
 	s.queries = append(s.queries, query)
 	wanted := map[string]string{}
 	for _, subject := range query.Subjects {
 		wanted[subject.SubjectID] = subject.SeriesTag
 	}
-	var out []upstream.Row
+	var out []frame.Row
 	for _, row := range s.rows(query) {
 		tag, ok := wanted[row.SubjectID]
 		if !ok || (tag != "" && tag != row.SeriesTag) {
@@ -127,18 +130,18 @@ func (w ucWorld) tagOf(market string) string {
 	return ucSpotTag
 }
 
-func (w ucWorld) rowsFor(query upstream.Query, markets ...string) []upstream.Row {
-	var out []upstream.Row
+func (w ucWorld) rowsFor(query upstream.Query, markets ...string) []frame.Row {
+	var out []frame.Row
 	probe := len(query.Columns) == 1 && query.Columns[0] == "close"
 	for _, market := range markets {
 		if probe {
 			for _, id := range w.history[market] {
-				out = append(out, upstream.Row{SubjectID: id, SeriesTag: w.tagOf(market), DataTime: query.Start, Values: map[string]float64{"close": 1}})
+				out = append(out, frame.Row{SubjectID: id, SeriesTag: w.tagOf(market), DataTime: query.Start, Values: map[string]float64{"close": 1}})
 			}
 			continue
 		}
 		for id, value := range w.rows[market] {
-			out = append(out, upstream.Row{SubjectID: id, SeriesTag: w.tagOf(market), DataTime: ucBar, Values: map[string]float64{"m": value, "close": 1}})
+			out = append(out, frame.Row{SubjectID: id, SeriesTag: w.tagOf(market), DataTime: ucBar, Values: map[string]float64{"m": value, "close": 1}})
 		}
 	}
 	return out
@@ -150,13 +153,13 @@ func ucColumns() []upstream.ViewColumn {
 }
 
 // ucSubjects 把标的列表变成数据集绑定：inactive 里的标的已停用。
-func ucSubjects(tag string, active, inactive []string) []upstream.Subject {
-	var out []upstream.Subject
+func ucSubjects(tag string, active, inactive []string) []frame.Subject {
+	var out []frame.Subject
 	for _, id := range active {
-		out = append(out, upstream.Subject{SubjectID: id, SeriesTag: tag, Active: true})
+		out = append(out, frame.Subject{SubjectID: id, SeriesTag: tag, Active: true})
 	}
 	for _, id := range inactive {
-		out = append(out, upstream.Subject{SubjectID: id, SeriesTag: tag, Active: false})
+		out = append(out, frame.Subject{SubjectID: id, SeriesTag: tag, Active: false})
 	}
 	return out
 }
@@ -199,7 +202,7 @@ func ucEvent(datasetID string, universe []string, state *factorpb.FactorPeriodSt
 func (w ucWorld) build(t *testing.T) (*ucStorage, []string, map[string]*eventpb.ViewDataReady) {
 	t.Helper()
 	mode := parseMode(t, w.dsl)
-	client := &ucStorage{views: map[string]upstream.ViewInfo{}, datasets: map[string]upstream.DatasetInfo{}, subjects: map[string][]upstream.Subject{}, tags: map[string][]string{},
+	client := &ucStorage{views: map[string]upstream.ViewInfo{}, datasets: map[string]upstream.DatasetInfo{}, subjects: map[string][]frame.Subject{}, tags: map[string][]string{},
 		tagMarket: map[string]string{"binance_spot": "spot", "binance_swap": "swap"}}
 	addView := func(task, dataset, source string, tagIDs []string) {
 		suffix := strings.TrimPrefix(task, "ftask_")
@@ -210,7 +213,7 @@ func (w ucWorld) build(t *testing.T) (*ucStorage, []string, map[string]*eventpb.
 	}
 	events := map[string]*eventpb.ViewDataReady{}
 	var tasks []string
-	client.rows = func(query upstream.Query) []upstream.Row {
+	client.rows = func(query upstream.Query) []frame.Row {
 		var markets []string
 		switch query.DatasetID {
 		case "dataset_factor_sp":
@@ -287,7 +290,7 @@ func (w ucWorld) run(t *testing.T) engine.Decision {
 	}
 	loaded, err := input.Loader{Client: client}.LoadBar(ctx, "space", resolved, program, input.Bar{BarStart: ucBar, EventUniverse: p.eventUniverses(), Readiness: ready.Results, Unavailable: ready.Unavailable, Held: w.state.HeldMarkets()})
 	if err != nil {
-		var skip *upstream.SkipError
+		var skip *frame.SkipError
 		if asSkip(err, &skip) {
 			return engine.Decision{Status: engine.StatusSkipped, SkipReason: skip.Reason, Summary: engine.Summary{Notes: []string{skip.Detail}}}
 		}
@@ -300,8 +303,8 @@ func (w ucWorld) run(t *testing.T) engine.Decision {
 	return decision
 }
 
-func asSkip(err error, target **upstream.SkipError) bool {
-	skip, ok := err.(*upstream.SkipError)
+func asSkip(err error, target **frame.SkipError) bool {
+	skip, ok := err.(*frame.SkipError)
 	if ok {
 		*target = skip
 	}
@@ -456,7 +459,7 @@ func TestDualTasksWhenEveryMarketSkipped(t *testing.T) {
 	world := ucBase("{select: both, prefer: swap}")
 	world.skipped = map[string]bool{"spot": true, "swap": true}
 	decision, _ := evaluateDual(t, world)
-	if decision.Status != engine.StatusSkipped || decision.SkipReason != upstream.SkipMarketFailed {
+	if decision.Status != engine.StatusSkipped || decision.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("全部市场都不可用应整期跳过：%+v", decision)
 	}
 	if note := strings.Join(decision.Summary.Notes, "；"); !strings.Contains(note, "spot市场：") || !strings.Contains(note, "swap市场：") {
@@ -472,7 +475,7 @@ func TestDualTasksWhenSwapHistoryHasGap(t *testing.T) {
 	world.history = map[string][]string{"spot": {"A", "B", "C", "X"}}
 	world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"D", "X"}}}, Targets: map[string]string{"D|swap": "0.5", "X|swap": "0.5"}}
 	decision, _ := evaluateDual(t, world)
-	if decision.Status != engine.StatusSkipped || decision.SkipReason != upstream.SkipHistoryInsufficient {
+	if decision.Status != engine.StatusSkipped || decision.SkipReason != frame.SkipHistoryInsufficient {
 		t.Fatalf("永续整段历史缺口应整期 history_insufficient：%+v", decision)
 	}
 }
@@ -523,7 +526,7 @@ func TestDualTasksWhenSelectionMarketWhollyFailed(t *testing.T) {
 	world.failed["spot"] = world.members["spot"]
 	world.rows["spot"] = map[string]float64{}
 	decision, _ := evaluateDual(t, world)
-	if decision.Status != engine.StatusSkipped || decision.SkipReason != upstream.SkipMarketFailed {
+	if decision.Status != engine.StatusSkipped || decision.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("选币市场整体失败应整期按 market_failed 跳过：%+v", decision)
 	}
 }
@@ -671,7 +674,7 @@ func TestDualTasksSkipDetailListsEveryUnavailableMarket(t *testing.T) {
 	world.failed["swap"] = world.members["swap"]
 	world.rows["swap"] = map[string]float64{}
 	decision := world.run(t)
-	if decision.SkipReason != upstream.SkipMarketFailed {
+	if decision.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("应整期 market_failed：%+v", decision)
 	}
 	detail := strings.Join(decision.Summary.Notes, "")
@@ -699,7 +702,7 @@ func TestDualTasksSkipsProbeForWhollyFailedMarket(t *testing.T) {
 			world.failed["swap"] = []string{"B"}
 			world.rows["swap"] = map[string]float64{"C": 6, "D": 7, "X": 8}
 			decision, _ := evaluateDual(t, world)
-			if decision.SkipReason != upstream.SkipHistoryInsufficient {
+			if decision.SkipReason != frame.SkipHistoryInsufficient {
 				t.Fatalf("永续只是部分失败时仍要探针：%+v", decision)
 			}
 		})

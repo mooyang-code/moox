@@ -2,8 +2,9 @@ package trigger
 
 import (
 	"errors"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"testing"
+
+	"github.com/mooyang-code/moox/packages/events/eventpb"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/events"

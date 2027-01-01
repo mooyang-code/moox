@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/stretchr/testify/require"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
-	"github.com/stretchr/testify/require"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // 双市场、永续某几根缺行（A 的永续第 9、10 小时没有行，B 的永续第 8 小时才上线）：age_markets: all 规则与 each 的 max_age_bars 规则，

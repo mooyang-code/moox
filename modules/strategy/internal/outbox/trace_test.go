@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"trpc.group/trpc-go/trpc-go/log"
+
 	strategystore "github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
-	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // traceSteps 按顺序记下连接、探测、发布各步与当时上下文里的链路号。

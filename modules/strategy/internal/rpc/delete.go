@@ -7,11 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"trpc.group/trpc-go/trpc-go/log"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"trpc.group/trpc-go/trpc-go/log"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )

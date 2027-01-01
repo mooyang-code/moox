@@ -9,10 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/perfmetrics"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
 const (
@@ -158,7 +159,7 @@ func CompareReplays(in CompareInput) (CompareResult, error) {
 			cal = period.DefaultCalendar
 		}
 		duration := barSpec.Base.NominalDuration()
-		annualDays, dayKeyFn := dailyConfig(cal, entry.Replay.Bar, duration)
+		annualDays, dayKeyFn := sim.DailyConfig(cal, entry.Replay.Bar, duration)
 		if annualDays <= 0 || dayKeyFn == nil {
 			return CompareResult{}, fmt.Errorf("回放 %s 的周期 %s 不支持按日频对齐对比（仅支持 ≤ 1 天的有效交易周期）", id, entry.Replay.Bar)
 		}
@@ -270,20 +271,20 @@ func CompareReplays(in CompareInput) (CompareResult, error) {
 		}
 		cumRounded := make([]float64, len(st.CumulativeReturns))
 		for k, v := range st.CumulativeReturns {
-			cumRounded[k] = round8(v)
+			cumRounded[k] = sim.Round8(v)
 		}
-		maxDD := round4(st.MaxDrawdown)
-		calmar := round4Ptr(st.CalmarRatio)
+		maxDD := sim.Round4(st.MaxDrawdown)
+		calmar := sim.Round4Ptr(st.CalmarRatio)
 		if maxDD <= 0 {
 			maxDD = 0
 			calmar = nil
 		}
 		item := CompareSeriesResult{
 			ReplayID:             replayIDs[i],
-			TotalReturn:          round8(st.TotalReturn),
-			AnnualizedReturn:     round4Ptr(st.AnnualizedReturn),
-			AnnualizedVolatility: round4Ptr(st.AnnualizedVolatility),
-			DailySharpeRatio:     round4Ptr(st.DailySharpeRatio),
+			TotalReturn:          sim.Round8(st.TotalReturn),
+			AnnualizedReturn:     sim.Round4Ptr(st.AnnualizedReturn),
+			AnnualizedVolatility: sim.Round4Ptr(st.AnnualizedVolatility),
+			DailySharpeRatio:     sim.Round4Ptr(st.DailySharpeRatio),
 			MaxDrawdown:          maxDD,
 			CalmarRatio:          calmar,
 			CumulativeReturns:    cumRounded,
@@ -291,11 +292,11 @@ func CompareReplays(in CompareInput) (CompareResult, error) {
 		}
 		if benchmarkIdx >= 0 {
 			ex := perfmetrics.ComputeExcessStats(aligned.Returns[i], benchReturns, commonAnnualDays)
-			exTotal := round8(ex.ExcessTotalReturn)
+			exTotal := sim.Round8(ex.ExcessTotalReturn)
 			item.ExcessTotalReturn = &exTotal
-			item.ExcessAnnualizedReturn = round4Ptr(ex.ExcessAnnualizedReturn)
-			item.TrackingError = round4Ptr(ex.TrackingError)
-			item.InformationRatio = round4Ptr(ex.InformationRatio)
+			item.ExcessAnnualizedReturn = sim.Round4Ptr(ex.ExcessAnnualizedReturn)
+			item.TrackingError = sim.Round4Ptr(ex.TrackingError)
+			item.InformationRatio = sim.Round4Ptr(ex.InformationRatio)
 		}
 		items[i] = item
 	}
@@ -315,21 +316,21 @@ func CompareReplays(in CompareInput) (CompareResult, error) {
 		}
 		normMap := make(map[string]float64, len(baseKeys))
 		for i, k := range baseKeys {
-			normMap[k] = round8(mc.NormalizedBaseWeights[i])
+			normMap[k] = sim.Round8(mc.NormalizedBaseWeights[i])
 		}
 		marginal = &CompareMarginalResult{
 			NormalizedBaseWeights:            normMap,
 			CandidateID:                      candidateID,
-			CandidateWeight:                  round8(mc.CandidateWeight),
+			CandidateWeight:                  sim.Round8(mc.CandidateWeight),
 			Before:                           toComparePortfolioStats(mc.Before),
 			After:                            toComparePortfolioStats(mc.After),
-			DeltaTotalReturn:                 round8(mc.DeltaTotalReturn),
-			DeltaAnnualizedReturn:            round4Ptr(mc.DeltaAnnualizedReturn),
-			DeltaAnnualizedVolatility:        round4Ptr(mc.DeltaAnnualizedVolatility),
-			DeltaDailySharpeRatio:            round4Ptr(mc.DeltaDailySharpeRatio),
-			DeltaMaxDrawdown:                 round4(mc.DeltaMaxDrawdown),
-			CandidateBaseCorrelation:         round4Ptr(mc.CandidateBaseCorrelation),
-			CandidateBaseDownsideCorrelation: round4Ptr(mc.CandidateBaseDownsideCorrelation),
+			DeltaTotalReturn:                 sim.Round8(mc.DeltaTotalReturn),
+			DeltaAnnualizedReturn:            sim.Round4Ptr(mc.DeltaAnnualizedReturn),
+			DeltaAnnualizedVolatility:        sim.Round4Ptr(mc.DeltaAnnualizedVolatility),
+			DeltaDailySharpeRatio:            sim.Round4Ptr(mc.DeltaDailySharpeRatio),
+			DeltaMaxDrawdown:                 sim.Round4(mc.DeltaMaxDrawdown),
+			CandidateBaseCorrelation:         sim.Round4Ptr(mc.CandidateBaseCorrelation),
+			CandidateBaseDownsideCorrelation: sim.Round4Ptr(mc.CandidateBaseDownsideCorrelation),
 			BaseDownsideSamples:              mc.BaseDownsideSamples,
 			Note:                             marginalApproxNote,
 		}
@@ -506,7 +507,7 @@ func buildCompareCorrelationMatrix(replayIDs []string, mat perfmetrics.Correlati
 		vals := make([]*float64, len(replayIDs))
 		for j := range replayIDs {
 			if i < len(mat.Values) && j < len(mat.Values[i]) {
-				vals[j] = round4Ptr(mat.Values[i][j])
+				vals[j] = sim.Round4Ptr(mat.Values[i][j])
 			}
 		}
 		rows[i] = CompareCorrelationRow{
@@ -523,15 +524,15 @@ func buildCompareCorrelationMatrix(replayIDs []string, mat perfmetrics.Correlati
 }
 
 func toComparePortfolioStats(st perfmetrics.DailySeriesStats) ComparePortfolioStats {
-	maxDD := round4(st.MaxDrawdown)
+	maxDD := sim.Round4(st.MaxDrawdown)
 	if maxDD <= 0 {
 		maxDD = 0
 	}
 	return ComparePortfolioStats{
-		TotalReturn:          round8(st.TotalReturn),
-		AnnualizedReturn:     round4Ptr(st.AnnualizedReturn),
-		AnnualizedVolatility: round4Ptr(st.AnnualizedVolatility),
-		DailySharpeRatio:     round4Ptr(st.DailySharpeRatio),
+		TotalReturn:          sim.Round8(st.TotalReturn),
+		AnnualizedReturn:     sim.Round4Ptr(st.AnnualizedReturn),
+		AnnualizedVolatility: sim.Round4Ptr(st.AnnualizedVolatility),
+		DailySharpeRatio:     sim.Round4Ptr(st.DailySharpeRatio),
 		MaxDrawdown:          maxDD,
 	}
 }

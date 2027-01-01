@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 )
 
 // 重启后第一批积压事件先于第一次刷新到达：ObservePeriod 先写入的基准不能让观察器认为已从库里恢复，成功口径的基准仍要从库里补，

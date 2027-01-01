@@ -10,19 +10,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/schema"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 const rankDSL = `name: rank_demo
@@ -125,8 +127,8 @@ func (l *fakeLoader) LoadBar(_ context.Context, spaceID string, resolved input.R
 	}
 	rows := l.frames[bar.BarStart.Unix()]
 	frameRows := map[string]engine.Row{}
-	frame := engine.Frame{BarEnd: boundary.BarEnd, BarIndex: boundary.BarIndex, Expected: map[string][]string{}, AgedOut: map[string][]string{}}
-	sets := input.Sets{Expected: map[string][]string{}, AgedOut: map[string][]string{}, Subjects: map[string]upstream.Subject{}}
+	f := engine.Frame{BarEnd: boundary.BarEnd, BarIndex: boundary.BarIndex, Expected: map[string][]string{}, AgedOut: map[string][]string{}}
+	sets := frame.Sets{Expected: map[string][]string{}, AgedOut: map[string][]string{}, Subjects: map[string]frame.Subject{}}
 	ids := make([]string, 0, len(rows))
 	for id, values := range rows {
 		ids = append(ids, id)
@@ -142,18 +144,18 @@ func (l *fakeLoader) LoadBar(_ context.Context, spaceID string, resolved input.R
 			row.Previous = nil
 		}
 		frameRows[id] = row
-		sets.Subjects[id] = upstream.Subject{SubjectID: id, Active: true}
+		sets.Subjects[id] = frame.Subject{SubjectID: id, Active: true}
 	}
-	frame.Markets = map[string]engine.MarketInput{}
+	f.Markets = map[string]engine.MarketInput{}
 	for _, market := range resolved.Markets() {
-		frame.Markets[market] = engine.MarketInput{Rows: frameRows}
+		f.Markets[market] = engine.MarketInput{Rows: frameRows}
 	}
 	l.lastBar = bar
-	frame.Universe = ids
-	frame.Expected["r"] = ids
+	f.Universe = ids
+	f.Expected["r"] = ids
 	sets.Universe = ids
 	sets.Expected["r"] = ids
-	return input.Loaded{Frame: frame, Sets: sets, Boundary: boundary, SourceRevisions: l.sourceRevisions}, nil
+	return input.Loaded{Frame: f, Sets: sets, Boundary: boundary, SourceRevisions: l.sourceRevisions}, nil
 }
 
 type recordingObserver struct {
@@ -334,7 +336,7 @@ func TestHandleRestoresStateFromLatestOkAcrossSkipAndRestart(t *testing.T) {
 	message, payload := h.event(3, map[string]string{"f": "h1"}, "skipped")
 	expectAck(t, h.handler.Handle(context.Background(), message, payload))
 	second := h.resultAt(3)
-	if second.Status != store.StatusSkipped || second.SkipReason != upstream.SkipMarketFailed {
+	if second.Status != store.StatusSkipped || second.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("第二期应为 skipped(market_failed)：%+v", second)
 	}
 	if again, _ := h.repo.GetResult(context.Background(), first.ResultID); again.PublishStatus != store.PublishPending {
@@ -356,7 +358,7 @@ func TestHandleRestoresStateFromLatestOkAcrossSkipAndRestart(t *testing.T) {
 	if cancelled, _ := h.repo.GetResult(context.Background(), first.ResultID); cancelled.PublishStatus != store.PublishCancelled {
 		t.Fatalf("新的 ok 决策应取消旧的待投递结果：%+v", cancelled)
 	}
-	if len(h.observer.results) != 3 || h.observer.results[1] != "04:skipped:"+upstream.SkipMarketFailed {
+	if len(h.observer.results) != 3 || h.observer.results[1] != "04:skipped:"+frame.SkipMarketFailed {
 		t.Fatalf("观察记录不符：%v", h.observer.results)
 	}
 }
@@ -576,9 +578,9 @@ func TestHandleFactorChangedDegradesInstance(t *testing.T) {
 func TestHandleConfigErrorDegradesInstance(t *testing.T) {
 	h := newHarness(t, rankDSL, nil)
 	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
-	h.loader.errs = []error{&upstream.SkipError{Reason: upstream.SkipConfigError, Detail: "列已删除"}}
+	h.loader.errs = []error{&frame.SkipError{Reason: frame.SkipConfigError, Detail: "列已删除"}}
 	expectAck(t, h.deliver(1))
-	if result := h.resultAt(1); result.Status != store.StatusSkipped || result.SkipReason != upstream.SkipConfigError {
+	if result := h.resultAt(1); result.Status != store.StatusSkipped || result.SkipReason != frame.SkipConfigError {
 		t.Fatalf("应记为 config_error：%+v", result)
 	}
 	if instance, _ := h.repo.GetInstance(context.Background(), "i1"); instance.Health != store.HealthDegraded {
@@ -590,11 +592,11 @@ func TestHandleConfigErrorDegradesInstance(t *testing.T) {
 	if instance, _ := h.repo.GetInstance(context.Background(), "i1"); instance.Health != store.HealthOK {
 		t.Fatalf("ok 后应恢复健康：%+v", instance)
 	}
-	h.loader.errs = []error{&upstream.SkipError{Reason: upstream.SkipAmbiguousSeries, Detail: "两个序列"}}
+	h.loader.errs = []error{&frame.SkipError{Reason: frame.SkipAmbiguousSeries, Detail: "两个序列"}}
 	h.frame(3, map[string]map[string]float64{"A": {"m": 1}})
 	h.now = barStart(3).Add(90 * time.Minute)
 	expectAck(t, h.deliver(3))
-	if result := h.resultAt(3); result.SkipReason != upstream.SkipAmbiguousSeries {
+	if result := h.resultAt(3); result.SkipReason != frame.SkipAmbiguousSeries {
 		t.Fatalf("应记为 ambiguous_series：%+v", result)
 	}
 }
@@ -725,7 +727,7 @@ END;`); err != nil {
 	h.frame(1, map[string]map[string]float64{"A": {"m": 1}, "B": {"m": 2}})
 	expectAck(t, h.deliver(1))
 	result := h.resultAt(1)
-	if result.Status != store.StatusSkipped || result.SkipReason != upstream.SkipConfigError {
+	if result.Status != store.StatusSkipped || result.SkipReason != frame.SkipConfigError {
 		t.Fatalf("确定性写入错误应记为 config_error：%+v", result)
 	}
 	if instance, _ := h.repo.GetInstance(context.Background(), "i1"); instance.Health != store.HealthDegraded {
@@ -758,7 +760,7 @@ END;`); err != nil {
 // ambiguous_series 同样需要人工处理，实例标记 degraded；下一个 ok 周期恢复 ok。
 func TestHandleHealthTransitions(t *testing.T) {
 	h := newHarness(t, rankDSL, nil)
-	h.loader.errs = []error{&upstream.SkipError{Reason: upstream.SkipAmbiguousSeries, Detail: "两个序列"}}
+	h.loader.errs = []error{&frame.SkipError{Reason: frame.SkipAmbiguousSeries, Detail: "两个序列"}}
 	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
 	expectAck(t, h.deliver(1))
 	if instance, _ := h.repo.GetInstance(context.Background(), "i1"); instance.Health != store.HealthDegraded {

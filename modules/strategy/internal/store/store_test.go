@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
 	"github.com/mooyang-code/moox/modules/strategy/schema"
 	"github.com/mooyang-code/moox/packages/dataformat"
 	"github.com/mooyang-code/moox/packages/sqlitedb"
-	"gorm.io/gorm"
 )
 
 func openTestStore(t *testing.T) *Store {

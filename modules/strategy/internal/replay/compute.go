@@ -11,15 +11,16 @@ import (
 	"time"
 
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/packages/commonpb"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
 // “因子现算”来源（见 docs/模块/策略.md 第 10 节）：主帧不读 View，经主机网关调因子引擎的 EngineControl，按因子机本地 K 线
@@ -76,14 +77,14 @@ func engineRetError(method string, info *commonpb.RetInfo) error {
 // ComputeColumns 返回“因子现算”请求引擎在某个市场返回的列：与 View 来源读主帧的列相同（close、当期列、bars[-1] 列，用到 params() 时
 // 加 __params），next_open 模式另加 open 列，计资金费时永续再加资金费列。
 func ComputeColumns(program *dsl.Program, fundingColumn, fillMode, market string) []string {
-	columns := mainColumns(program, market)
+	columns := sim.MainColumns(program, market)
 	if fillMode == store.ReplayFillNextOpen {
 		columns = append(columns, "open")
 	}
 	if fundingColumn != "" && market == dsl.MarketSwap {
 		columns = append(columns, fundingColumn)
 	}
-	return uniqueStrings(columns)
+	return sim.UniqueStrings(columns)
 }
 
 // ComputeStepPeriods 返回“因子现算”每步请求的期数：按“序列数 × 列数 × 每个值约 48 字节”估算一期的大小，单步控制在 3 MiB 以内、
@@ -134,7 +135,7 @@ type computeSession struct {
 	periods []int64
 	index   map[int64]int
 	// tail 是上一段最后一期（bar_start 为 tailAt）的行：策略用到 bars[-1] 时，下一段第一期的上一根读它。
-	tail   []upstream.Row
+	tail   []frame.Row
 	tailAt time.Time
 }
 
@@ -192,15 +193,15 @@ func CloseInterruptedSessions(ctx context.Context, repo *store.Store, engine ups
 
 // newComputeSource 建立“因子现算”的会话：主帧每个市场按提交的区间（bars 的首尾）各调一次 OpenReplay，可回放的各期取各会话给出的交集；
 // 任一会话建不起来时已建的都关掉。返回之后由调用方负责 Close。
-func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolved input.Resolved, program *dsl.Program, markets []*replayMarket, bars []period.PeriodBoundaries, abort func(context.Context) error) (*computeSource, error) {
+func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolved input.Resolved, program *dsl.Program, markets []sim.Market, bars []period.PeriodBoundaries, abort func(context.Context) error) (*computeSource, error) {
 	if r.Engine == nil {
 		return nil, errors.New("因子引擎客户端未配置，不能用“因子现算”来源回放")
 	}
 	source := &computeSource{runner: r, job: job, resolved: resolved, program: program, abort: abort}
 	for _, market := range markets {
-		reader := newViewMarket(market, job.Tasks[market.market], nil, nil)
+		reader := newViewMarket(market, job.Tasks[market.Market], nil, nil)
 		source.markets = append(source.markets, reader)
-		source.sessions = append(source.sessions, &computeSession{market: reader, task: job.Tasks[market.market], id: computeSessionID(job.ReplayID, market.market, len(markets))})
+		source.sessions = append(source.sessions, &computeSession{market: reader, task: job.Tasks[market.Market], id: computeSessionID(job.ReplayID, market.Market, len(markets))})
 	}
 	if err := attachSources(ctx, r.Client, job.SpaceID, resolved, program, source.markets, abort); err != nil {
 		return nil, err
@@ -212,7 +213,7 @@ func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolve
 	}
 	notes := make([]string, 0, len(source.sessions))
 	for _, session := range source.sessions {
-		columns := ComputeColumns(program, job.FundingColumn, job.FillMode, session.market.market)
+		columns := ComputeColumns(program, job.FundingColumn, job.FillMode, session.market.Market.Market)
 		widest = max(widest, len(columns))
 		rsp, err := r.Engine.OpenReplay(ctx, &factorpb.OpenReplayReq{
 			ReplayId: session.id, TaskId: session.task.FactorTaskID, From: bars[0].StorageStart.UTC().Format(time.RFC3339),
@@ -243,7 +244,7 @@ func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolve
 	source.note = "因子现算：主帧的因子按因子机本地 K 线与回放中的参数重新计算，不读 View 的历史值；年龄按因子机本地数据的根数判断；附加来源仍读 View；" + strings.Join(notes, "；")
 	series := 0
 	for _, market := range markets {
-		series += len(market.subjects)
+		series += len(market.Subjects)
 	}
 	stepPeriods, err := ComputeStepPeriods(series, widest, len(program.Params) > 0, r.chunkBars())
 	if err != nil {
@@ -285,7 +286,7 @@ func (s *computeSource) adopt(session *computeSession, rsp *factorpb.OpenReplayR
 	// 引擎的候选只取源数据集当前在册（active）的标的，名单里消失的标的（不论何时下架，包括回放区间之后才下架的）不是候选、也不在
 	// excluded 里；候选里本地数据不覆盖回放最后一期的再被排除。所以按数据集登记的个数与实际参与的个数说明差额。
 	coverage := fmt.Sprintf("%s数据集登记 %d 个标的，参与 %d 个：只取源数据集当前在册、且本地数据覆盖到回放最后一期的标的，已下架的（不论何时下架）整段不参与，截面因子按较小的全集算，结果有幸存者偏差",
-		s.marketPrefix(session), len(session.market.subjects), len(rsp.GetSubjects()))
+		s.marketPrefix(session), len(session.market.Subjects), len(rsp.GetSubjects()))
 	if excluded := rsp.GetExcluded(); len(excluded) > 0 {
 		samples := make([]string, 0, 3)
 		for _, item := range excluded[:min(3, len(excluded))] {
@@ -324,7 +325,7 @@ func (s *computeSource) intersect() error {
 		}
 		if !slices.Equal(common, inRange) {
 			return fmt.Errorf("因子引擎给出的%s与%s可回放的周期在 %s 至 %s 之间不一致（本地数据缺的期不同），无法同步回放：先补齐因子机本地的历史再发起",
-				marketLabel(s.sessions[0].market.market), marketLabel(session.market.market), time.Unix(from, 0).UTC().Format(time.RFC3339), time.Unix(to, 0).UTC().Format(time.RFC3339))
+				marketLabel(s.sessions[0].market.Market.Market), marketLabel(session.market.Market.Market), time.Unix(from, 0).UTC().Format(time.RFC3339), time.Unix(to, 0).UTC().Format(time.RFC3339))
 		}
 	}
 	s.periods = common
@@ -344,7 +345,7 @@ func (s *computeSource) marketPrefix(session *computeSession) string {
 	if len(s.sessions) <= 1 {
 		return ""
 	}
-	return marketLabel(session.market.market)
+	return marketLabel(session.market.Market.Market)
 }
 
 // marketLabel 是市场的中文名。
@@ -394,10 +395,10 @@ func (s *computeSource) Close(ctx context.Context) error {
 
 // Load 取一段连续的期：每个会话按每步期数逐步请求，返回不足请求的期数（单步响应放不下）时从下一期接着请求，不请求本段之外的期。
 // nextParams 是上一根策略求出的参数，只交给这一段的第一期（每个会话都给同一份），引擎之后各期沿用。任一会话失效（引擎重启）都整体失败。
-func (s *computeSource) Load(ctx context.Context, segment []period.PeriodBoundaries, nextParams engine.ParamSet) (map[string]marketSegment, error) {
+func (s *computeSource) Load(ctx context.Context, segment []period.PeriodBoundaries, nextParams engine.ParamSet) (map[string]sim.MarketSegment, error) {
 	s.applied = make(map[int64]engine.ParamSet, len(segment))
 	s.rejected = make(map[int64][]string)
-	loaded := make(map[string]marketSegment, len(s.markets))
+	loaded := make(map[string]sim.MarketSegment, len(s.markets))
 	applied := make([]map[int64]engine.ParamSet, 0, len(s.sessions))
 	for _, session := range s.sessions {
 		rows, ages, sessionApplied, err := s.loadSession(ctx, session, segment, nextParams)
@@ -409,26 +410,26 @@ func (s *computeSource) Load(ctx context.Context, segment []period.PeriodBoundar
 		if err != nil {
 			return nil, err
 		}
-		loaded[session.market.market] = marketSegment{rows: input.GroupRows(rows), ages: &engineAges{ages: ages, passed: session.market.passed}, sources: sources}
+		loaded[session.market.Market.Market] = sim.MarketSegment{Rows: frame.GroupRows(rows), Ages: &engineAges{ages: ages, passed: session.market.passed}, Sources: sources}
 	}
 	s.mergeApplied(segment, applied)
 	return loaded, nil
 }
 
 // loadSession 在一个会话上取一段的行、年龄根数（bar_start → 标的 → 根数）与各期生效的参数（bar_start → 参数），被拒的参数并进 rejected。
-func (s *computeSource) loadSession(ctx context.Context, session *computeSession, segment []period.PeriodBoundaries, nextParams engine.ParamSet) ([]upstream.Row, map[int64]map[string]int, map[int64]engine.ParamSet, error) {
+func (s *computeSource) loadSession(ctx context.Context, session *computeSession, segment []period.PeriodBoundaries, nextParams engine.ParamSet) ([]frame.Row, map[int64]map[string]int, map[int64]engine.ParamSet, error) {
 	first, ok := session.index[segment[0].StorageStart.Unix()]
 	if !ok || first+len(segment) > len(session.periods) {
 		return nil, nil, nil, fmt.Errorf("周期 %s 不在因子引擎给出的%s回放区间内", segment[0].StorageStart.UTC().Format(time.RFC3339), s.marketPrefix(session))
 	}
 	want := first + len(segment)
-	var rows []upstream.Row
+	var rows []frame.Row
 	// 上一根不在本段里：用上一段最后一期的行（同一会话里算出的原样的行）；第一段没有上一段，用引擎给的上一期同名列补出。
 	usesTail := s.program.UsesPreviousBar && session.tail != nil && session.tailAt.Equal(segment[0].PreviousStart)
 	if usesTail {
 		rows = append(rows, session.tail...)
 	}
-	var last []upstream.Row
+	var last []frame.Row
 	ages := make(map[int64]map[string]int, len(segment))
 	applied := make(map[int64]engine.ParamSet, len(segment))
 	params := paramsToPB(nextParams)
@@ -455,10 +456,10 @@ func (s *computeSource) loadSession(ctx context.Context, session *computeSession
 			synthesize := cursor+i == first && s.program.UsesPreviousBar && !usesTail && !segment[0].PreviousStart.IsZero()
 			last = last[:0:0]
 			for _, row := range period.GetRows() {
-				current := upstream.Row{SubjectID: row.GetSubjectId(), SeriesTag: row.GetSeriesTag(), DataTime: at, Values: row.GetValues(), Params: rowParams(row.GetParams())}
+				current := frame.Row{SubjectID: row.GetSubjectId(), SeriesTag: row.GetSeriesTag(), DataTime: at, Values: row.GetValues(), Params: rowParams(row.GetParams())}
 				rows, last = append(rows, current), append(last, current)
 				if synthesize && len(row.GetPrevious()) > 0 {
-					rows = append(rows, upstream.Row{SubjectID: row.GetSubjectId(), SeriesTag: row.GetSeriesTag(), DataTime: segment[0].PreviousStart, Values: row.GetPrevious()})
+					rows = append(rows, frame.Row{SubjectID: row.GetSubjectId(), SeriesTag: row.GetSeriesTag(), DataTime: segment[0].PreviousStart, Values: row.GetPrevious()})
 				}
 				recordAge(ages, at.Unix(), row)
 			}
@@ -487,8 +488,8 @@ func (s *computeSource) mergeApplied(segment []period.PeriodBoundaries, applied 
 		}
 		for i := 1; i < len(applied); i++ {
 			if other := applied[i][at]; !reflect.DeepEqual(first, other) {
-				s.rejected[at] = append(s.rejected[at], fmt.Sprintf("%s生效的参数与%s不同（%s：%v），记录里取%s的", marketLabel(s.sessions[i].market.market),
-					marketLabel(s.sessions[0].market.market), marketLabel(s.sessions[i].market.market), other, marketLabel(s.sessions[0].market.market)))
+				s.rejected[at] = append(s.rejected[at], fmt.Sprintf("%s生效的参数与%s不同（%s：%v），记录里取%s的", marketLabel(s.sessions[i].market.Market.Market),
+					marketLabel(s.sessions[0].market.Market.Market), marketLabel(s.sessions[i].market.Market.Market), other, marketLabel(s.sessions[0].market.Market.Market)))
 			}
 		}
 	}
@@ -511,7 +512,7 @@ type engineAges struct {
 	passed map[int]map[string]struct{}
 }
 
-func (a *engineAges) probe(n int, bar period.PeriodBoundaries) input.AgeProbe {
+func (a *engineAges) Probe(n int, bar period.PeriodBoundaries) frame.AgeProbe {
 	return func(_ context.Context, instruments []string) (map[string]struct{}, error) {
 		if a.passed[n] == nil {
 			a.passed[n] = make(map[string]struct{})

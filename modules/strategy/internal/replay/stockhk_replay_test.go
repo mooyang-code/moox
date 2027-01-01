@@ -5,11 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
 // hkClient 生成港股 5m 的 View：行只落在港股交易时段的 bar 上（午休、收市后、休市日没有行，半日市只有上午），
@@ -38,20 +41,20 @@ func (c *hkClient) ViewCoverage(context.Context, string, upstream.ViewInfo, bool
 	return upstream.Coverage{IndexedFrom: c.from, IndexedTo: c.to}, nil
 }
 
-func (c *hkClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (c *hkClient) QueryRows(_ context.Context, _ string, query upstream.Query) ([]frame.Row, uint64, error) {
 	c.queries++
 	bars, err := period.ReplayBars("hk_stock", "5m", query.Start, query.End, 100000)
 	if err != nil {
 		return nil, 0, err
 	}
-	rows := make([]upstream.Row, 0, len(bars)*len(query.Subjects))
+	rows := make([]frame.Row, 0, len(bars)*len(query.Subjects))
 	for _, bar := range bars {
 		if bar.StorageStart.Before(c.from) || bar.StorageStart.After(c.to) {
 			continue
 		}
 		for _, subject := range query.Subjects {
 			value := price(subject.SubjectID, int(bar.BarIndex%1000))
-			rows = append(rows, upstream.Row{SubjectID: subject.SubjectID, DataTime: bar.StorageStart, SeriesTag: "default", Values: map[string]float64{"close": value, "mom": value - price(subject.SubjectID, int(bar.BarIndex%1000)-1)}})
+			rows = append(rows, frame.Row{SubjectID: subject.SubjectID, DataTime: bar.StorageStart, SeriesTag: "default", Values: map[string]float64{"close": value, "mom": value - price(subject.SubjectID, int(bar.BarIndex%1000)-1)}})
 		}
 	}
 	return rows, 1, nil
@@ -92,7 +95,7 @@ func TestReplayRunsOnHKIntradayData(t *testing.T) {
 	if metrics.Bars != 66+30 || metrics.OKBars != 66+30 {
 		t.Fatalf("12-23 与 12-24（半日市）共 96 根、每根都求值成功：%+v", metrics)
 	}
-	if got := periodsPerYear("hk_stock", "5m", 5*time.Minute); got != float64(period.StockTradingDaysPerYear*66) {
+	if got := sim.PeriodsPerYear("hk_stock", "5m", 5*time.Minute); got != float64(period.StockTradingDaysPerYear*66) {
 		t.Fatalf("港股 5m 的年化根数按每日 66 根折算：%v", got)
 	}
 }

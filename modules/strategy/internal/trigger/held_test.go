@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // heldRecorder 记下处理器每次装配输入时传进来的参数。

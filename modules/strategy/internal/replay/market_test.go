@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -53,7 +56,7 @@ func (c *dualClient) GetDataset(ctx context.Context, spaceID, datasetID string) 
 	return c.byDataset(datasetID).GetDataset(ctx, spaceID, datasetID)
 }
 
-func (c *dualClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]upstream.Subject, error) {
+func (c *dualClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]frame.Subject, error) {
 	return c.byDataset(datasetID).ListDatasetSubjects(ctx, spaceID, datasetID)
 }
 
@@ -65,7 +68,7 @@ func (c *dualClient) GetTag(ctx context.Context, spaceID, tagID string) (upstrea
 	return c.spot.GetTag(ctx, spaceID, tagID)
 }
 
-func (c *dualClient) QueryRows(ctx context.Context, spaceID string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (c *dualClient) QueryRows(ctx context.Context, spaceID string, query upstream.Query) ([]frame.Row, uint64, error) {
 	return c.byDataset(query.DatasetID).QueryRows(ctx, spaceID, query)
 }
 
@@ -217,7 +220,7 @@ func TestReplaySwapOnlyUsesSwapPricesAndFeeRate(t *testing.T) {
 		}
 	}
 	requireEquityFollowsTargets(t, bars, 100, prices)
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +241,7 @@ func TestReplaySwapOnlyUsesSwapPricesAndFeeRate(t *testing.T) {
 	if total <= 0 || bars[len(bars)-1].Equity <= charged[len(charged)-1].Equity {
 		t.Fatalf("永续费率应扣手续费：总费用 %v，无费率终值 %v，有费率终值 %v", total, bars[len(bars)-1].Equity, charged[len(charged)-1].Equity)
 	}
-	var chargedMetrics Metrics
+	var chargedMetrics sim.Metrics
 	if err := json.Unmarshal(chargedDone.MetricsJSON, &chargedMetrics); err != nil || math.Abs(chargedMetrics.TotalFee-total) > 1e-3 {
 		t.Fatalf("指标的总费用应等于逐期费用之和：%+v / %v err=%v", chargedMetrics, total, err)
 	}
@@ -371,7 +374,7 @@ func TestReplayFollowsIndexSwitchOfOneMarket(t *testing.T) {
 	if done.Status != store.ReplaySucceeded {
 		t.Fatalf("回放应完成：%+v", done)
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil || !strings.Contains(strings.Join(metrics.Limitations, "；"), "重建了 1 次索引") {
 		t.Fatalf("应记录一次换代：%+v err=%v", metrics, err)
 	}
@@ -579,7 +582,7 @@ func TestReplayLeveragedSwapBlowsUpAndStaysFlat(t *testing.T) {
 		t.Fatalf("回放应完成：%+v", done)
 	}
 	bars := barsOf(t, repo, "p1")
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}

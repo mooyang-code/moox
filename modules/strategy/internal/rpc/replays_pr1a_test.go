@@ -5,12 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/stretchr/testify/require"
+	trpc "trpc.group/trpc-go/trpc-go"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"github.com/stretchr/testify/require"
-	trpc "trpc.group/trpc-go/trpc-go"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 func TestEvaluateReplaySplitRPC(t *testing.T) {

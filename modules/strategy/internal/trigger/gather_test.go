@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 const dualRankDSL = `name: dual_demo
@@ -172,7 +173,7 @@ func TestGatherDataReasonOnlyMakesOneMarketUnavailable(t *testing.T) {
 	expectAck(t, h.deliverStatus(spotView, 2, "skipped", "h1"))
 	expectAck(t, h.deliverStatus(swapView, 2, "skipped", "h1"))
 	both := h.resultAt(2)
-	if both.Status != store.StatusSkipped || both.SkipReason != upstream.SkipMarketFailed {
+	if both.Status != store.StatusSkipped || both.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("两个市场都被跳过应整期 market_failed：%+v", both)
 	}
 }
@@ -271,7 +272,7 @@ func TestGatherSelectMarketUnavailableSkipsWholePeriod(t *testing.T) {
 	expectAck(t, h.deliverStatus(spotView, 1, "skipped", "h1"))
 	expectAck(t, h.deliverView(swapView, 1))
 	first := h.resultAt(1)
-	if first.Status != store.StatusSkipped || first.SkipReason != upstream.SkipMarketFailed {
+	if first.Status != store.StatusSkipped || first.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("选币市场被跳过应整期 market_failed：%+v", first)
 	}
 	expectAck(t, h.deliverView(spotView, 2))

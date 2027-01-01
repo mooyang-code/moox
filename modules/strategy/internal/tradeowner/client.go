@@ -11,10 +11,11 @@ import (
 	"strings"
 	"time"
 
-	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
-	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"trpc.group/trpc-go/trpc-go/client"
 	"trpc.group/trpc-go/trpc-go/log"
+
+	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 )
 
 // DefaultTimeout 是 Trade 调用的默认超时。

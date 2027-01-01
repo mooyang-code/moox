@@ -8,17 +8,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // 策略池的绑定解析（设计 3.5）：池要绑定的因子任务是成员所需市场的并集；每个成员各自解析出自己的绑定（只看它用到的市场与列），
 // 启用时连同成员的 DSL 文本与哈希一起固化进会话的 c_members_json。
 
 // priceColumn 是策略池成员账本估值用的价格列（与年龄探针同一列）。
-const priceColumn = ageProbeColumn
+const priceColumn = frame.AgeProbeColumn
 
 // PoolMemberDef 是启用时取到的一个成员定义。
 type PoolMemberDef struct {

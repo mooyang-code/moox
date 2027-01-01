@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // T7：主帧 bar 与 View 频率按完整规范写法比对；主帧 1h@15m 绑 1h View（及反向、双市场不同偏移）报“周期相同但偏移不同”；
@@ -167,7 +169,7 @@ func TestOffsetSourcesBindingExpectedViewsAndAsOf(t *testing.T) {
 
 	// as-of 读取：22:15 主帧读 D-1 日线，23:15 主帧和 00:15 主帧读 D 日日线。
 	var readStarts []time.Time
-	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+	client.rows = func(query upstream.Query) ([]frame.Row, uint64, error) {
 		if query.DatasetID == "dataset_factor_d1d" {
 			readStarts = append(readStarts, query.Start)
 			return rowsAt(query.Start, map[string]map[string]float64{"BTC-USDT": {"close": 10, "ma__20": 9}}), 7, nil

@@ -2,10 +2,11 @@ package input
 
 import (
 	"context"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )

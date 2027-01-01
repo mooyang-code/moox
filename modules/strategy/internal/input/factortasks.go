@@ -5,15 +5,15 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // VarMember 是关联任务里的一个可变成员：成员键、引用的因子定义和定义声明的可调参数。
 type VarMember struct {
 	Key      string
 	FactorID string
-	Params   []upstream.ParamDecl
+	Params   []frame.ParamDecl
 }
 
 // CheckFactorParams 对照任务的可变成员检查 DSL（设计 8.1、8.2）：factor_params 与 params() 引用的成员必须是任务的可变成员，

@@ -9,20 +9,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
-	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
-	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/packages/events"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
-	"github.com/mooyang-code/moox/packages/frequency"
 	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/log"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/modules/strategy/internal/input"
+	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/frequency"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
 )
 
 // ViewDataReadyConsumerName 是默认的 durable 消费者名。
@@ -268,7 +269,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		h.recordArrival(ctx, instance, rt, message, payload, periodTime)
 		return ErrModuleNotReady
 	}
-	var skip *upstream.SkipError
+	var skip *frame.SkipError
 	if rtErr != nil && !errors.As(rtErr, &skip) {
 		return rtErr
 	}
@@ -280,7 +281,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 			if parsed, err := frequency.ParseBar(freqLabel); err == nil {
 				freqLabel = parsed.String()
 			}
-			h.observe(ctx, instance, freqLabel, time.Time{}, time.Time{}, store.StatusSkipped, upstream.SkipConfigError)
+			h.observe(ctx, instance, freqLabel, time.Time{}, time.Time{}, store.StatusSkipped, frame.SkipConfigError)
 		}
 		return nil
 	}
@@ -306,7 +307,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	if !bound {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
 			h.logf(ctx, "实例 %s 的绑定里没有 View %s，本期丢弃", instance.InstanceID, payload.GetDatasetId())
-			h.observe(ctx, instance, bar, time.Time{}, time.Time{}, store.StatusSkipped, upstream.SkipConfigError)
+			h.observe(ctx, instance, bar, time.Time{}, time.Time{}, store.StatusSkipped, frame.SkipConfigError)
 		}
 		return nil
 	}
@@ -316,7 +317,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	if err != nil {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
 			h.logf(ctx, "实例 %s 无法确定周期边界（%s/%s），本期丢弃：%v", instance.InstanceID, calendar, bar, err)
-			h.observe(ctx, instance, bar, time.Time{}, time.Time{}, store.StatusSkipped, upstream.SkipConfigError)
+			h.observe(ctx, instance, bar, time.Time{}, time.Time{}, store.StatusSkipped, frame.SkipConfigError)
 		}
 		return nil
 	}
@@ -324,7 +325,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	if err != nil {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
 			h.logf(ctx, "实例 %s 周期 %s 无法推算有效期（%s/%s），本期丢弃：%v", instance.InstanceID, period.BarEndLabel(calendar, bar, boundary.BarEnd), calendar, bar, err)
-			h.observe(ctx, instance, bar, boundary.StorageStart, boundary.BarEnd, store.StatusSkipped, upstream.SkipConfigError)
+			h.observe(ctx, instance, bar, boundary.StorageStart, boundary.BarEnd, store.StatusSkipped, frame.SkipConfigError)
 		}
 		return nil
 	}
@@ -387,7 +388,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		if len(rt.resolved.PreviousFactors) > 0 {
 			previousEnd, err := advance(calendar, bar, boundary.BarEnd, -1)
 			if err != nil {
-				return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+				return h.commitSkipped(ctx, p, frame.SkipConfigError, err.Error())
 			}
 			_, record, found, err := h.Store.AdjacentRecord(ctx, instance.InstanceID, rt.resolved.DatasetIDs(), bar, calendar, previousEnd, rt.resolved.PreviousFactors, rt.sessionID)
 			if err != nil {
@@ -442,12 +443,12 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		}
 		result, items, state, err := h.buildResult(ctx, p, *decision, loaded)
 		if err != nil {
-			return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+			return h.commitSkipped(ctx, p, frame.SkipConfigError, err.Error())
 		}
 		commitStart := h.now()
 		next, paramsErr := h.nextParams(ctx, p, *decision, loaded)
 		if paramsErr != nil {
-			return h.commitSkipped(ctx, p, upstream.SkipConfigError, paramsErr.Error())
+			return h.commitSkipped(ctx, p, frame.SkipConfigError, paramsErr.Error())
 		}
 		result.NextParamsJSON = next
 		_, created, err := h.Store.CommitResult(ctx, store.CommitRequest{Result: result, Items: items, State: state, ExpectedLatestResultID: &expected, Now: h.now()})
@@ -493,7 +494,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 				// 结果本身无法写入（校验失败或违反表约束），重投也不会成功：记一条不带明细的 skipped(config_error) 后 ACK，
 				// 不能让这条消息无限重投并压住同一消费者上的其他事件。
 				h.logf(ctx, "实例 %s 周期 %s 的结果无法写入：%v", instance.InstanceID, boundary.BarEnd.Format(time.RFC3339), err)
-				return h.commitSkipped(ctx, p, upstream.SkipConfigError, "结果无法写入存储（确定性错误，详见策略模块日志）")
+				return h.commitSkipped(ctx, p, frame.SkipConfigError, "结果无法写入存储（确定性错误，详见策略模块日志）")
 			}
 			return fmt.Errorf("写入结果：%w", err)
 		}
@@ -502,7 +503,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 
 // evaluate 读取输入并求值。返回非空 skip 表示本期没有可用输入、还没落库，由调用方决定记成哪个原因码
 // （正常周期按输入层给出的原因，迟到/追赶周期统一记 expired/catchup）；decision 与 skip 都为 nil 表示本期已作为 skipped 落库。
-func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedReadiness) (*engine.Decision, input.Loaded, *upstream.SkipError, error) {
+func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedReadiness) (*engine.Decision, input.Loaded, *frame.SkipError, error) {
 	rt := p.runtime
 	key := p.eventID + "\x00" + p.instance.InstanceID
 	if detail, done := h.exhausted[key]; done {
@@ -538,7 +539,7 @@ func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedRe
 	decision, err := engine.Evaluate(rt.program, loaded.Frame, previous)
 	p.timing.evalRun = h.now().Sub(runStart)
 	if err != nil {
-		return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+		return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, frame.SkipConfigError, err.Error())
 	}
 	return &decision, loaded, nil, nil
 }
@@ -559,7 +560,7 @@ func (h *Handler) previousState(ctx context.Context, p *periodContext) (engine.S
 	}
 	if !found || row.SessionID != rt.sessionID {
 		if rt.pool != nil {
-			return previous, false, h.commitSkipped(ctx, p, upstream.SkipConfigError, "策略池没有可用的规则状态，请停用后重新启用实例（会重新预热）")
+			return previous, false, h.commitSkipped(ctx, p, frame.SkipConfigError, "策略池没有可用的规则状态，请停用后重新启用实例（会重新预热）")
 		}
 		return previous, true, nil
 	}
@@ -574,16 +575,16 @@ func (h *Handler) previousState(ctx context.Context, p *periodContext) (engine.S
 	}
 	h.logf(ctx, "实例 %s 的规则状态（推进到 %s）无法解析：%v", p.instance.InstanceID, row.BarEndTime.Format(time.RFC3339), err)
 	if rt.pool != nil {
-		return engine.State{}, false, h.commitSkipped(ctx, p, upstream.SkipConfigError, "策略池的规则状态无法解析（记录已损坏），请停用后重新启用实例（会重新预热）")
+		return engine.State{}, false, h.commitSkipped(ctx, p, frame.SkipConfigError, "策略池的规则状态无法解析（记录已损坏），请停用后重新启用实例（会重新预热）")
 	}
 	// 清状态与这条 config_error 记录在同一个事务里：不会出现状态清了而记录没写。
 	p.clearState = true
-	return engine.State{}, false, h.commitSkipped(ctx, p, upstream.SkipConfigError, "规则状态无法解析（记录已损坏），已清空，下一期从头开始")
+	return engine.State{}, false, h.commitSkipped(ctx, p, frame.SkipConfigError, "规则状态无法解析（记录已损坏），已清空，下一期从头开始")
 }
 
 // withReads 执行一组读取：活动索引换了就丢弃事件内缓存的元数据后整体重读；配置类问题返回 skip；基础设施错误返回错误让事件重投，
 // 该放弃时（见 giveUpReading）把 skipped(infra_retry_exhausted) 落库（terminal 为真，err 是落库结果）。
-func (h *Handler) withReads(ctx context.Context, p *periodContext, key string, read func() error) (skip *upstream.SkipError, terminal bool, err error) {
+func (h *Handler) withReads(ctx context.Context, p *periodContext, key string, read func() error) (skip *frame.SkipError, terminal bool, err error) {
 	for reread := 0; ; reread++ {
 		loadStart := h.now()
 		err := read()
@@ -598,7 +599,7 @@ func (h *Handler) withReads(ctx context.Context, p *periodContext, key string, r
 			}
 			continue
 		}
-		var skipErr *upstream.SkipError
+		var skipErr *frame.SkipError
 		if errors.As(err, &skipErr) {
 			return skipErr, false, nil
 		}
@@ -638,7 +639,7 @@ func (h *Handler) giveUpReading(p *periodContext, tried readAttempts) bool {
 }
 
 // loadInput 装配一个绑定（普通策略的绑定，或策略池一个成员的绑定）的一期输入，读取规则见 withReads。
-func (h *Handler) loadInput(ctx context.Context, p *periodContext, key string, resolved input.Resolved, program *dsl.Program, ready mergedReadiness, previous engine.State) (loaded input.Loaded, skip *upstream.SkipError, terminal bool, err error) {
+func (h *Handler) loadInput(ctx context.Context, p *periodContext, key string, resolved input.Resolved, program *dsl.Program, ready mergedReadiness, previous engine.State) (loaded input.Loaded, skip *frame.SkipError, terminal bool, err error) {
 	skip, terminal, err = h.withReads(ctx, p, key, func() error {
 		var readErr error
 		loaded, readErr = p.loader.LoadBar(ctx, p.instance.SpaceID, resolved, program, input.Bar{BarStart: p.boundary.StorageStart, EventUniverse: p.eventUniverses(), Readiness: ready.Results, Unavailable: ready.Unavailable, Held: previous.HeldMarkets(), SourceDown: ready.SourceDown})
@@ -710,13 +711,13 @@ func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decisio
 	// 这一期确实求值出了新状态，要随记录写进状态行：先序列化，再把决策转成 skipped（buildResult 对 skipped 的决策不写状态行）。
 	state, err := json.Marshal(decision.State)
 	if err != nil {
-		return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+		return h.commitSkipped(ctx, p, frame.SkipConfigError, err.Error())
 	}
 	degraded := degradedMembers(decision)
 	decision.Status, decision.SkipReason, decision.Targets = engine.StatusSkipped, reason, nil
 	result, _, _, err := h.buildResult(ctx, p, decision, loaded)
 	if err != nil {
-		return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+		return h.commitSkipped(ctx, p, frame.SkipConfigError, err.Error())
 	}
 	record := p.input
 	record.Detail = detail
@@ -815,7 +816,7 @@ func (h *Handler) commitSkippedResult(ctx context.Context, p *periodContext, res
 			// 连兜底的 skipped 也写不进去：重投不会成功，记错误日志并把这一期记成实例的失败后确认，不能无限重投。
 			if h.firstDrop(p.eventID, p.instance.InstanceID) {
 				h.logf(ctx, "实例 %s 周期 %s 的 skipped(%s) 记录无法写入，放弃本期：%v", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), reason, err)
-				h.observe(ctx, p.instance, p.input.Bar, p.boundary.StorageStart, p.boundary.BarEnd, store.StatusSkipped, upstream.SkipConfigError)
+				h.observe(ctx, p.instance, p.input.Bar, p.boundary.StorageStart, p.boundary.BarEnd, store.StatusSkipped, frame.SkipConfigError)
 			}
 			return nil
 		}
@@ -832,10 +833,10 @@ func (h *Handler) commitSkippedResult(ctx context.Context, p *periodContext, res
 // degradingReasons 是需要人工处理的跳过原因（重新启用、修复 View 或补数据）：实例标记 degraded，下一个 ok 周期恢复。
 // factor_changed 表示绑定的因子定义已变，只有重新启用才能恢复。
 var degradingReasons = map[string]bool{
-	upstream.SkipConfigError:         true,
-	upstream.SkipHistoryInsufficient: true,
-	upstream.SkipAmbiguousSeries:     true,
-	readiness.ReasonFactorChanged:    true,
+	frame.SkipConfigError:         true,
+	frame.SkipHistoryInsufficient: true,
+	frame.SkipAmbiguousSeries:     true,
+	readiness.ReasonFactorChanged: true,
 }
 
 // updateHealth 按本期结果更新实例健康：ok 恢复 degraded，需要人工处理的跳过原因标记 degraded。
@@ -961,7 +962,7 @@ func (h *Handler) CatchupProgress(ctx context.Context, instanceID string, now ti
 	if warmErr != nil {
 		return CatchupProgress{}, warmErr
 	}
-	var skip *upstream.SkipError
+	var skip *frame.SkipError
 	if rtErr != nil && !errors.As(rtErr, &skip) {
 		return CatchupProgress{}, rtErr
 	}

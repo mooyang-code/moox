@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/factorname"
@@ -32,12 +35,12 @@ func (c *paramsClient) GetView(ctx context.Context, spaceID, datasetID string) (
 
 func (c *paramsClient) GetFactor(ctx context.Context, factorID string) (upstream.FactorInfo, error) {
 	if factorID == "bias" {
-		return upstream.FactorInfo{FactorID: "bias", DefinitionHash: "sha256:bias", Params: []upstream.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}}, nil
+		return upstream.FactorInfo{FactorID: "bias", DefinitionHash: "sha256:bias", Params: []frame.ParamDecl{{Name: "window", Type: "int", Min: 5, Max: 60, Default: 20}}}, nil
 	}
 	return c.fakeClient.GetFactor(ctx, factorID)
 }
 
-func (c *paramsClient) QueryRows(ctx context.Context, spaceID string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (c *paramsClient) QueryRows(ctx context.Context, spaceID string, query upstream.Query) ([]frame.Row, uint64, error) {
 	rows, revision, err := c.fakeClient.QueryRows(ctx, spaceID, query)
 	if err != nil || !slices.Contains(query.Columns, factorname.ParamsColumn) {
 		return rows, revision, err
@@ -106,7 +109,7 @@ func TestReplayParamsReadFromView(t *testing.T) {
 // 回放任务的 slippage_bps 传到账本：同一策略加了滑点后权益更低，逐期摘要带上滑点成本，局限说明写明滑点。
 func TestReplaySlippageReachesLedger(t *testing.T) {
 	repo := openStore(t)
-	run := func(id string, slippage float64) (Metrics, []store.ReplayBar) {
+	run := func(id string, slippage float64) (sim.Metrics, []store.ReplayBar) {
 		client := &fakeClient{marketType: "spot"}
 		job := store.Replay{ReplayID: id, DSLYaml: replayDSL, DSLHash: "h", Calendar: "crypto_24x7", Bar: "1h", SpaceID: "crypto", Tasks: map[string]store.ReplayTask{"spot": spotTask},
 			StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(10 * time.Hour), SpotFeeBps: 10, SlippageBps: slippage, Factors: pinnedFactors(t, replayDSL), CreatedAt: origin}
@@ -122,7 +125,7 @@ func TestReplaySlippageReachesLedger(t *testing.T) {
 		if err != nil || done.Status != store.ReplaySucceeded {
 			t.Fatalf("回放应完成：%+v err=%v", done, err)
 		}
-		var metrics Metrics
+		var metrics sim.Metrics
 		if err := json.Unmarshal(done.MetricsJSON, &metrics); err != nil {
 			t.Fatal(err)
 		}

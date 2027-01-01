@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 )
 
@@ -49,7 +51,7 @@ func TestReplayFundingColumnChargesSwapHoldings(t *testing.T) {
 	if math.Abs(ratioBefore-1) > 1e-12 || math.Abs(ratioAfter-(1-0.001)) > 1e-4 || ratioAfter >= 1 {
 		t.Fatalf("第 3 根应扣 0.1%%：%v %v", ratioBefore, ratioAfter)
 	}
-	var metrics Metrics
+	var metrics sim.Metrics
 	if err := json.Unmarshal(funded.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}

@@ -4,8 +4,8 @@ package input
 import (
 	"sort"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // describedError 是换成中文说明的错误：Error 只给说明，原错误（可能是英文）经 Unwrap 留给日志与 errors.Is 判断。
@@ -52,21 +52,21 @@ type Resolved struct {
 	// Tasks 是绑定的因子任务与结果数据集：键是市场（spot、swap 或 equity），键集合恰好是 Market.Markets()。
 	Tasks map[string]TaskBinding `json:"tasks"`
 	// FactorParams 是任务各可变成员（成员键）的因子定义声明的可调参数：启用时固化，参数输出据此补齐默认值、取整与限幅。
-	FactorParams map[string][]upstream.ParamDecl `json:"factor_params,omitempty"`
-	Bar          string                          `json:"bar"`
-	Calendar     string                          `json:"calendar"`
-	Columns      map[string]ColumnBinding        `json:"columns"`
+	FactorParams map[string][]frame.ParamDecl `json:"factor_params,omitempty"`
+	Bar          string                       `json:"bar"`
+	Calendar     string                       `json:"calendar"`
+	Columns      map[string]ColumnBinding     `json:"columns"`
 	// Factors 是引用的因子成员（成员键）及其固化的成员契约（readiness.Contract：定义哈希加成员类型）；
 	// 绑定了多个任务时，每个任务里同名成员的契约必须一致。
 	Factors map[string]string `json:"factors,omitempty"`
 	// PreviousFactors 是经 bars[-1] 读取的因子列所属的成员（排序）：只有它们需要上一根的版本证据。由编译结果派生
 	// （Resolve 与 Compile 填入），不进快照。
 	PreviousFactors []string `json:"-"`
-	// MinAgeBars 是策略级 universe.min_age_bars：没写规则级年龄字段的规则按它判断，双市场按市场剔除行也只按它（见 age.go）。
+	// MinAgeBars 是策略级 universe.min_age_bars：没写规则级年龄字段的规则按它判断，双市场按市场剔除行也只按它（见 strategycore/frame）。
 	MinAgeBars int `json:"min_age_bars,omitempty"`
 	// RuleAges 是各规则的年龄要求；只在有规则的要求不同于“策略级 min_age_bars、按下单市场判断”时填写（规则级年龄字段、max_age_bars、
 	// age_markets: all、规则级 market），否则为空，各规则按 MinAgeBars。
-	RuleAges map[string]AgeRule `json:"rule_ages,omitempty"`
+	RuleAges map[string]frame.AgeRule `json:"rule_ages,omitempty"`
 	// ViewColumns 是各 View 共有的列（排序）：DSL 引用的列必须在每个绑定的 View 里都存在。
 	ViewColumns []string `json:"view_columns"`
 	// PairColumns 只有配对策略填：各市场要读的列（市场 → 列名）。两条腿引用的列可以只在自己的市场里有，不能用交集。
@@ -139,33 +139,42 @@ func (r Resolved) ColumnsOfFactor(member string) []string {
 	return columns
 }
 
-// Sets 是一期的标的集合划分：基础集合 U、各规则的预期集合与年龄剔除集合。
-type Sets struct {
-	Universe []string
-	Expected map[string][]string
-	AgedOut  map[string][]string
-	// AgedOutReasons 是 AgedOut 里不按 min_age_bars 剔除的标的的明细原因（见 engine.Frame.AgedOutReasons）。
-	AgedOutReasons map[string]map[string]string
-	Subjects       map[string]upstream.Subject
-	// Notes 记录装配过程中的说明（例如事件未携带名单）。
-	Notes []string
+// Frame 返回供 packages/strategycore/frame 与 packages/strategycore/sim 使用的精简纯内存解析结果。
+func (r Resolved) Frame() frame.Resolved {
+	out := frame.Resolved{
+		Pool:         r.Pool,
+		Market:       r.Market,
+		Bar:          r.Bar,
+		Calendar:     r.Calendar,
+		MinAgeBars:   r.MinAgeBars,
+		RuleAges:     r.RuleAges,
+		ViewColumns:  r.ViewColumns,
+		PairColumns:  r.PairColumns,
+		FactorParams: r.FactorParams,
+	}
+	if len(r.Sources) > 0 {
+		out.Sources = make(map[string]frame.SourceBinding, len(r.Sources))
+		for name, src := range r.Sources {
+			out.Sources[name] = frame.SourceBinding{Bar: src.Bar, Calendar: src.Calendar, ViewColumns: src.ViewColumns}
+		}
+	}
+	return out
 }
 
-// Instruments 返回 ∪E(r) 中未被年龄剔除的标的（排序）。
-func (s Sets) Instruments() []string {
-	aged := make(map[string]struct{})
-	for _, ids := range s.AgedOut {
-		for _, id := range ids {
-			aged[id] = struct{}{}
-		}
-	}
-	set := make(map[string]struct{})
-	for _, ids := range s.Expected {
-		for _, id := range ids {
-			if _, out := aged[id]; !out {
-				set[id] = struct{}{}
-			}
-		}
-	}
-	return sortedKeys(set)
-}
+// CheckAgeMarkets 检查 age_markets: all 只用在绑定了现货、永续两个市场的实例上（委托 strategycore/frame）。
+func (r Resolved) CheckAgeMarkets() error { return r.Frame().CheckAgeMarkets() }
+
+// AgeLabel 说明 n 根的年龄判定来自哪些字段（委托 strategycore/frame）。
+func (r Resolved) AgeLabel(n int) string { return r.Frame().AgeLabel(n) }
+
+// LongestAgeLabel 说明最长的年龄判定（委托 strategycore/frame）。
+func (r Resolved) LongestAgeLabel() string { return r.Frame().LongestAgeLabel() }
+
+// AgeRuleOf 返回规则的年龄要求（委托 strategycore/frame）。
+func (r Resolved) AgeRuleOf(ruleID string) frame.AgeRule { return r.Frame().AgeRuleOf(ruleID) }
+
+// AgeLevels 返回需要做年龄判定的根数 N（委托 strategycore/frame）。
+func (r Resolved) AgeLevels() []int { return r.Frame().AgeLevels() }
+
+// LongestAge 返回最长的年龄判定根数（委托 strategycore/frame）。
+func (r Resolved) LongestAge() int { return r.Frame().LongestAge() }

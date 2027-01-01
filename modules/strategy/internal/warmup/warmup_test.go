@@ -10,20 +10,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/replay"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
 	"github.com/mooyang-code/moox/modules/strategy/schema"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 var origin = time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
@@ -82,8 +84,8 @@ func (f *fakeClient) GetTag(context.Context, string, string) (upstream.TagInfo, 
 	return upstream.TagInfo{MarketType: "spot"}, nil
 }
 
-func (f *fakeClient) ListDatasetSubjects(context.Context, string, string) ([]upstream.Subject, error) {
-	return []upstream.Subject{{SubjectID: "A", Active: true}, {SubjectID: "B", Active: true}, {SubjectID: "C", Active: true}}, nil
+func (f *fakeClient) ListDatasetSubjects(context.Context, string, string) ([]frame.Subject, error) {
+	return []frame.Subject{{SubjectID: "A", Active: true}, {SubjectID: "B", Active: true}, {SubjectID: "C", Active: true}}, nil
 }
 
 func (f *fakeClient) ListTagMembers(context.Context, string, string) ([]upstream.TagMember, error) {
@@ -94,7 +96,7 @@ func (f *fakeClient) GetFactor(context.Context, string) (upstream.FactorInfo, er
 	return upstream.FactorInfo{FactorID: "mom", DefinitionHash: "sha256:mom"}, nil
 }
 
-func (f *fakeClient) QueryRows(ctx context.Context, _ string, query upstream.Query) ([]upstream.Row, uint64, error) {
+func (f *fakeClient) QueryRows(ctx context.Context, _ string, query upstream.Query) ([]frame.Row, uint64, error) {
 	f.mu.Lock()
 	f.queries++
 	var failure error
@@ -113,7 +115,7 @@ func (f *fakeClient) QueryRows(ctx context.Context, _ string, query upstream.Que
 	if failure != nil {
 		return nil, 0, failure
 	}
-	var rows []upstream.Row
+	var rows []frame.Row
 	for at := query.Start.Truncate(time.Hour); at.Before(query.End); at = at.Add(time.Hour) {
 		if at.Before(query.Start) {
 			continue
@@ -121,7 +123,7 @@ func (f *fakeClient) QueryRows(ctx context.Context, _ string, query upstream.Que
 		hour := int(at.Sub(origin) / time.Hour)
 		for _, subject := range query.Subjects {
 			value := price(subject.SubjectID, hour)
-			rows = append(rows, upstream.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: map[string]float64{"close": value, "mom": value - price(subject.SubjectID, hour-1)}})
+			rows = append(rows, frame.Row{SubjectID: subject.SubjectID, DataTime: at, SeriesTag: "venue:binance", Values: map[string]float64{"close": value, "mom": value - price(subject.SubjectID, hour-1)}})
 		}
 	}
 	return rows, 1, nil

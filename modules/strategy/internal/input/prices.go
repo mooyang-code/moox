@@ -7,11 +7,11 @@ import (
 	"sort"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // LoadPrices 读取一期里若干（标的|市场）的收盘价（键是 engine.TargetKey），策略池的成员账本据此估值与成交。
@@ -27,7 +27,7 @@ func (l Loader) LoadPrices(ctx context.Context, spaceID string, resolved Resolve
 	}
 	boundary, err := period.FromStorageStart(resolved.Calendar, resolved.Bar, bar.BarStart)
 	if err != nil {
-		return nil, nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: err.Error()}
+		return nil, nil, &frame.SkipError{Reason: frame.SkipConfigError, Detail: err.Error()}
 	}
 	if fundingColumn != "" {
 		funding = map[string]float64{}
@@ -59,7 +59,7 @@ func (l Loader) LoadPrices(ctx context.Context, spaceID string, resolved Resolve
 		for _, id := range ids {
 			wanted[id] = struct{}{}
 		}
-		selected := make([]upstream.Subject, 0, len(ids))
+		selected := make([]frame.Subject, 0, len(ids))
 		for _, subject := range bindings {
 			if _, ok := wanted[subject.SubjectID]; ok {
 				selected = append(selected, subject)

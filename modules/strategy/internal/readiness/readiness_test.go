@@ -1,12 +1,14 @@
 package readiness
 
 import (
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"reflect"
 	"testing"
 
-	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+
 	"google.golang.org/protobuf/proto"
+
+	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 )
 
 func factorEvent(states ...*factorpb.FactorPeriodState) *eventpb.ViewDataReady {

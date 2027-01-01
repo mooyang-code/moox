@@ -6,11 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/sim"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 func TestReplayRecordsProgramAndCalendarEvidenceVersions(t *testing.T) {
@@ -28,7 +30,7 @@ func TestReplayRecordsProgramAndCalendarEvidenceVersions(t *testing.T) {
 		if done.Status != store.ReplaySucceeded {
 			t.Fatalf("回放状态 = %q，期望 succeeded（error=%q）", done.Status, done.Error)
 		}
-		var got Metrics
+		var got sim.Metrics
 		if err := json.Unmarshal(done.MetricsJSON, &got); err != nil {
 			t.Fatalf("解析 metrics_json 失败：%v", err)
 		}
@@ -84,7 +86,7 @@ func TestReplayRecordsProgramAndCalendarEvidenceVersions(t *testing.T) {
 		if done.Status != store.ReplayFailed {
 			t.Fatalf("回放状态 = %q，期望 failed", done.Status)
 		}
-		var got Metrics
+		var got sim.Metrics
 		if err := json.Unmarshal(done.MetricsJSON, &got); err != nil {
 			t.Fatalf("解析 metrics_json 失败：%v", err)
 		}
@@ -133,7 +135,7 @@ func TestReplayRecordsProgramAndCalendarEvidenceVersions(t *testing.T) {
 		if done.Status != store.ReplayFailed {
 			t.Fatalf("回放状态 = %q，期望 failed", done.Status)
 		}
-		var got Metrics
+		var got sim.Metrics
 		if err := json.Unmarshal(done.MetricsJSON, &got); err != nil {
 			t.Fatalf("解析 metrics_json 失败：%v", err)
 		}

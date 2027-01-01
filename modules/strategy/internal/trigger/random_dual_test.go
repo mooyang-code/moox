@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // 现货、永续两个任务的随机对照：永续的事件晚 0～1 根到，夹杂读取失败、重投、重复与重启，结果应与两边同时到齐时逐期相同。

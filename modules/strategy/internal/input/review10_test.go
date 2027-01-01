@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // 本期没有可用的市场时整期跳过，并且一个下游请求也不发（连 View 都不读）：这一期什么都不用读，
@@ -20,8 +20,8 @@ func TestLoadBarWithoutUsableMarketIssuesNoReads(t *testing.T) {
 	client.queries = nil
 	_, err = Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program,
 		Bar{BarStart: barStart, Unavailable: map[string]string{resolved.Market.Select: "因子被跳过"}})
-	var skip *upstream.SkipError
-	if !errors.As(err, &skip) || skip.Reason != upstream.SkipMarketFailed {
+	var skip *frame.SkipError
+	if !errors.As(err, &skip) || skip.Reason != frame.SkipMarketFailed {
 		t.Fatalf("应整期跳过（market_failed）：%v", err)
 	}
 	if client.views != 0 || client.subjects != 0 || client.members != 0 || len(client.queries) != 0 {

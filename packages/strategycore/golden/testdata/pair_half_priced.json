@@ -1,0 +1,790 @@
+{
+  "name": "pair_half_priced",
+  "final_state_json": {
+    "rules": {
+      "carry": {
+        "hold": {}
+      }
+    }
+  },
+  "final_cash": 100,
+  "metrics": {
+    "bars": 10,
+    "ok_bars": 10,
+    "skipped_bars": 0,
+    "initial_equity": 100,
+    "final_equity": 100,
+    "total_return": 0,
+    "max_drawdown": 0,
+    "positive_bars": 0,
+    "negative_bars": 0,
+    "flat_bars": 10,
+    "average_turnover": 0.105,
+    "average_holdings": 1.2,
+    "total_traded": 210,
+    "total_fee": 0,
+    "gross_margin_bps": 0,
+    "net_margin_bps": 0,
+    "yearly": [
+      {
+        "period": "2026",
+        "start_bar_end": "2026-04-09T01:00:00Z",
+        "end_bar_end": "2026-04-09T10:00:00Z",
+        "bars": 10,
+        "ok_bars": 10,
+        "total_return": 0,
+        "max_drawdown": 0,
+        "average_turnover": 0.105,
+        "total_traded": 210,
+        "gross_margin_bps": 0,
+        "net_margin_bps": 0
+      }
+    ],
+    "quarterly": [
+      {
+        "period": "2026-Q2",
+        "start_bar_end": "2026-04-09T01:00:00Z",
+        "end_bar_end": "2026-04-09T10:00:00Z",
+        "bars": 10,
+        "ok_bars": 10,
+        "total_return": 0,
+        "max_drawdown": 0,
+        "average_turnover": 0.105,
+        "total_traded": 210,
+        "gross_margin_bps": 0,
+        "net_margin_bps": 0
+      }
+    ],
+    "worst_year": {
+      "period": "2026",
+      "start_bar_end": "2026-04-09T01:00:00Z",
+      "end_bar_end": "2026-04-09T10:00:00Z",
+      "bars": 10,
+      "ok_bars": 10,
+      "total_return": 0,
+      "max_drawdown": 0,
+      "average_turnover": 0.105,
+      "total_traded": 210,
+      "gross_margin_bps": 0,
+      "net_margin_bps": 0
+    },
+    "leg_attribution": {
+      "long": {
+        "price_pnl": 5,
+        "fee": 0,
+        "net_pnl": 5,
+        "average_exposure": 0.3
+      },
+      "short": {
+        "price_pnl": -5,
+        "fee": 0,
+        "net_pnl": -5,
+        "average_exposure": 0.3
+      }
+    },
+    "unfilled_bars": 0,
+    "liquidations": 2,
+    "first_bar_end": "2026-04-09T01:00:00Z",
+    "last_bar_end": "2026-04-09T10:00:00Z",
+    "limitations": [
+      "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同",
+      "区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
+      "基础集合取每期有行的标的，与实时事件名单可能不同；数据集的全部标的绑定（含已停用）都参与读取",
+      "手续费只按实际成交额计；不含滑点与盘口冲击",
+      "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高",
+      "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
+      "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率",
+      "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
+      "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
+      "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（加密对 BTC-USDT，不足 30 日或爆仓省略）；低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）",
+      "区间不足一周，不给出年化收益"
+    ]
+  },
+  "bars": [
+    {
+      "bar_end": "2026-04-09T01:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "spot",
+          "weight": "0.5",
+          "pair_id": "p_btc"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.5",
+          "pair_id": "p_btc"
+        }
+      ],
+      "state_sha256": "d38f802a45ed0bc36d4928f226056b2c0f3ec89de3a26eea0d3b7dd6943487db",
+      "items_sha256": "cc51d4e827932cee3c2d45a020e886a4f0606d0f68a3166e4e86b4061d4f8207",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 1,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 1,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "0",
+        "spot_net": "0.5",
+        "swap_net": "-0.5",
+        "turnover": "0.5"
+      },
+      "bar_return": 0,
+      "cash": 50,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "BTC-USDT|spot",
+          "quantity": 0.5,
+          "last_price": 100,
+          "value": 50
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -0.5,
+          "last_price": 100,
+          "value": -50
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 100,
+        "fee": 0,
+        "turnover": 0.5,
+        "spot_value": 50,
+        "swap_value": -50,
+        "swap_gross_value": 50,
+        "long_gross_value": 50,
+        "short_gross_value": 50,
+        "traded_by_key": {
+          "BTC-USDT|spot": 50,
+          "BTC-USDT|swap": 50
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-09T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.5,
+          "price": 100,
+          "value": 50
+        },
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-09T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.5,
+          "price": 100,
+          "value": -50
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-09T02:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "spot",
+          "weight": "0.5",
+          "pair_id": "p_btc"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.5",
+          "pair_id": "p_btc"
+        }
+      ],
+      "state_sha256": "d38f802a45ed0bc36d4928f226056b2c0f3ec89de3a26eea0d3b7dd6943487db",
+      "items_sha256": "2de1637dedc02b7b2d8ae167b30af70649cd605fc3b0e891d28b8fa8bb7ae1fd",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 1,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 1,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "0",
+        "spot_net": "0.5",
+        "swap_net": "-0.5",
+        "turnover": "0"
+      },
+      "bar_return": 0,
+      "cash": 50,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "BTC-USDT|spot",
+          "quantity": 0.5,
+          "last_price": 100,
+          "value": 50
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -0.5,
+          "last_price": 100,
+          "value": -50
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 50,
+        "swap_value": -50,
+        "swap_gross_value": 50,
+        "long_gross_value": 50,
+        "short_gross_value": 50
+      }
+    },
+    {
+      "bar_end": "2026-04-09T03:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "spot",
+          "weight": "0.5",
+          "hold": true,
+          "pair_id": "p_btc"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.5",
+          "hold": true,
+          "pair_id": "p_btc"
+        }
+      ],
+      "state_sha256": "11fd55c6fc707671fc3dfb48d7c997817c4b774eaa8e835500b0031f875fc19e",
+      "items_sha256": "faf9051027808b42a638da00c1df3a62a79cf714ec561514b0dfd117f90d7940",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 0,
+            "missing": 0,
+            "held": 1,
+            "filtered": 0,
+            "scored": 0,
+            "selected": 1,
+            "weighted": 0,
+            "budget": "1",
+            "allocated": "0"
+          }
+        },
+        "gross": "1",
+        "net": "0",
+        "spot_net": "0.5",
+        "swap_net": "-0.5",
+        "turnover": "0",
+        "notes": [
+          "1 个配对因市场不可用、停牌或只缺上一根保持持仓：p_btc"
+        ]
+      },
+      "bar_return": 0,
+      "cash": 50,
+      "holdings": 2,
+      "frozen": 2,
+      "positions": [
+        {
+          "key": "BTC-USDT|spot",
+          "quantity": 0.5,
+          "last_price": 100,
+          "value": 50,
+          "frozen": true,
+          "missing_bars": 1
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -0.5,
+          "last_price": 100,
+          "value": -50,
+          "frozen": true,
+          "missing_bars": 1
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 50,
+        "swap_value": -50,
+        "swap_gross_value": 50,
+        "long_gross_value": 50,
+        "short_gross_value": 50
+      }
+    },
+    {
+      "bar_end": "2026-04-09T04:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "spot",
+          "weight": "0.5",
+          "pair_id": "p_btc"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.5",
+          "pair_id": "p_btc"
+        }
+      ],
+      "state_sha256": "d38f802a45ed0bc36d4928f226056b2c0f3ec89de3a26eea0d3b7dd6943487db",
+      "items_sha256": "2de1637dedc02b7b2d8ae167b30af70649cd605fc3b0e891d28b8fa8bb7ae1fd",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 1,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 1,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "1",
+            "allocated": "1"
+          }
+        },
+        "gross": "1",
+        "net": "0",
+        "spot_net": "0.5",
+        "swap_net": "-0.5",
+        "turnover": "0"
+      },
+      "bar_return": 0,
+      "cash": 50,
+      "holdings": 2,
+      "positions": [
+        {
+          "key": "BTC-USDT|spot",
+          "quantity": 0.45454545454545453,
+          "last_price": 110,
+          "value": 50
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -0.45454545454545453,
+          "last_price": 110,
+          "value": -50
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 10,
+        "fee": 0,
+        "turnover": 0.05,
+        "spot_value": 50,
+        "swap_value": -50,
+        "swap_gross_value": 50,
+        "long_gross_value": 50,
+        "short_gross_value": 50,
+        "long_price_pnl": 5,
+        "short_price_pnl": -5,
+        "traded_by_key": {
+          "BTC-USDT|spot": 5,
+          "BTC-USDT|swap": 5
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-09T05:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "spot",
+          "weight": "0.5",
+          "hold": true,
+          "pair_id": "p_btc"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.5",
+          "hold": true,
+          "pair_id": "p_btc"
+        }
+      ],
+      "state_sha256": "11fd55c6fc707671fc3dfb48d7c997817c4b774eaa8e835500b0031f875fc19e",
+      "items_sha256": "faf9051027808b42a638da00c1df3a62a79cf714ec561514b0dfd117f90d7940",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 0,
+            "missing": 0,
+            "held": 1,
+            "filtered": 0,
+            "scored": 0,
+            "selected": 1,
+            "weighted": 0,
+            "budget": "1",
+            "allocated": "0"
+          }
+        },
+        "gross": "1",
+        "net": "0",
+        "spot_net": "0.5",
+        "swap_net": "-0.5",
+        "turnover": "0",
+        "notes": [
+          "1 个配对因市场不可用、停牌或只缺上一根保持持仓：p_btc"
+        ]
+      },
+      "bar_return": 0,
+      "cash": 50,
+      "holdings": 2,
+      "frozen": 2,
+      "positions": [
+        {
+          "key": "BTC-USDT|spot",
+          "quantity": 0.45454545454545453,
+          "last_price": 110,
+          "value": 50,
+          "frozen": true,
+          "missing_bars": 1
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -0.45454545454545453,
+          "last_price": 110,
+          "value": -50,
+          "frozen": true,
+          "missing_bars": 1
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 50,
+        "swap_value": -50,
+        "swap_gross_value": 50,
+        "long_gross_value": 50,
+        "short_gross_value": 50
+      }
+    },
+    {
+      "bar_end": "2026-04-09T06:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "spot",
+          "weight": "0.5",
+          "hold": true,
+          "pair_id": "p_btc"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.5",
+          "hold": true,
+          "pair_id": "p_btc"
+        }
+      ],
+      "state_sha256": "c08f75e11a573a5ff82e6243d3d2f338bb65950e823f44f3b0785f6d7917eb68",
+      "items_sha256": "faf9051027808b42a638da00c1df3a62a79cf714ec561514b0dfd117f90d7940",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 0,
+            "missing": 0,
+            "held": 1,
+            "filtered": 0,
+            "scored": 0,
+            "selected": 1,
+            "weighted": 0,
+            "budget": "1",
+            "allocated": "0"
+          }
+        },
+        "gross": "1",
+        "net": "0",
+        "spot_net": "0.5",
+        "swap_net": "-0.5",
+        "turnover": "0",
+        "notes": [
+          "1 个配对因市场不可用、停牌或只缺上一根保持持仓：p_btc"
+        ]
+      },
+      "bar_return": 0,
+      "cash": 50,
+      "holdings": 2,
+      "frozen": 2,
+      "positions": [
+        {
+          "key": "BTC-USDT|spot",
+          "quantity": 0.45454545454545453,
+          "last_price": 110,
+          "value": 50,
+          "frozen": true,
+          "missing_bars": 2
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -0.45454545454545453,
+          "last_price": 110,
+          "value": -50,
+          "frozen": true,
+          "missing_bars": 2
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 50,
+        "swap_value": -50,
+        "swap_gross_value": 50,
+        "long_gross_value": 50,
+        "short_gross_value": 50
+      }
+    },
+    {
+      "bar_end": "2026-04-09T07:00:00Z",
+      "status": "ok",
+      "targets": [],
+      "state_sha256": "7e42f47446e931edbff5caa46c50e202fba2def46845dda12309cc68cf0df278",
+      "items_sha256": "eff2a9f190d17402cec1b52a2d440957e08e9e8b1d4563c7629845ba19a31194",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 0,
+            "missing": 1,
+            "filtered": 0,
+            "scored": 0,
+            "selected": 0,
+            "weighted": 0,
+            "budget": "1",
+            "allocated": "0"
+          }
+        },
+        "gross": "0",
+        "net": "0",
+        "spot_net": "0",
+        "swap_net": "0",
+        "turnover": "0.5"
+      },
+      "bar_return": 0,
+      "cash": 100,
+      "holdings": 0,
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 100,
+        "fee": 0,
+        "turnover": 0.5,
+        "spot_value": 0,
+        "swap_value": 0,
+        "swap_gross_value": 0,
+        "liquidated": [
+          "BTC-USDT|spot",
+          "BTC-USDT|swap"
+        ]
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-09T07:00:00Z",
+          "action": "liquidated",
+          "prev_quantity": 0.45454545,
+          "quantity": 0,
+          "price": 110,
+          "value": 0
+        },
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-09T07:00:00Z",
+          "action": "liquidated",
+          "prev_quantity": -0.45454545,
+          "quantity": 0,
+          "price": 110,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-09T08:00:00Z",
+      "status": "ok",
+      "targets": [],
+      "state_sha256": "7e42f47446e931edbff5caa46c50e202fba2def46845dda12309cc68cf0df278",
+      "items_sha256": "37b2fa1b8d222c3da47b194d35e3dee54cce11a6b15d5358cbc8574a6ed02bb5",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 0,
+            "missing": 1,
+            "filtered": 0,
+            "scored": 0,
+            "selected": 0,
+            "weighted": 0,
+            "budget": "1",
+            "allocated": "0"
+          }
+        },
+        "gross": "0",
+        "net": "0",
+        "spot_net": "0",
+        "swap_net": "0",
+        "turnover": "0"
+      },
+      "bar_return": 0,
+      "cash": 100,
+      "holdings": 0,
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 0,
+        "swap_value": 0,
+        "swap_gross_value": 0
+      }
+    },
+    {
+      "bar_end": "2026-04-09T09:00:00Z",
+      "status": "ok",
+      "targets": [],
+      "state_sha256": "7e42f47446e931edbff5caa46c50e202fba2def46845dda12309cc68cf0df278",
+      "items_sha256": "37b2fa1b8d222c3da47b194d35e3dee54cce11a6b15d5358cbc8574a6ed02bb5",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 0,
+            "missing": 1,
+            "filtered": 0,
+            "scored": 0,
+            "selected": 0,
+            "weighted": 0,
+            "budget": "1",
+            "allocated": "0"
+          }
+        },
+        "gross": "0",
+        "net": "0",
+        "spot_net": "0",
+        "swap_net": "0",
+        "turnover": "0"
+      },
+      "bar_return": 0,
+      "cash": 100,
+      "holdings": 0,
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 0,
+        "swap_value": 0,
+        "swap_gross_value": 0
+      }
+    },
+    {
+      "bar_end": "2026-04-09T10:00:00Z",
+      "status": "ok",
+      "targets": [],
+      "state_sha256": "7e42f47446e931edbff5caa46c50e202fba2def46845dda12309cc68cf0df278",
+      "items_sha256": "37b2fa1b8d222c3da47b194d35e3dee54cce11a6b15d5358cbc8574a6ed02bb5",
+      "summary": {
+        "universe": 1,
+        "rules": {
+          "carry": {
+            "expected": 1,
+            "aged_out": 0,
+            "available": 0,
+            "missing": 1,
+            "filtered": 0,
+            "scored": 0,
+            "selected": 0,
+            "weighted": 0,
+            "budget": "1",
+            "allocated": "0"
+          }
+        },
+        "gross": "0",
+        "net": "0",
+        "spot_net": "0",
+        "swap_net": "0",
+        "turnover": "0"
+      },
+      "bar_return": 0,
+      "cash": 100,
+      "holdings": 0,
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 100,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 0,
+        "swap_value": 0,
+        "swap_gross_value": 0
+      }
+    }
+  ]
+}

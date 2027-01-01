@@ -7,14 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/modules/strategy/schema"
-	_ "github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	_ "trpc.group/trpc-go/trpc-filter/recovery"
 	_ "trpc.group/trpc-go/trpc-filter/validation"
 	trpc "trpc.group/trpc-go/trpc-go"
 	_ "trpc.group/trpc-go/trpc-metrics-prometheus"
+
+	"github.com/mooyang-code/moox/modules/strategy/internal/store"
+	"github.com/mooyang-code/moox/modules/strategy/schema"
+	_ "github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 // 没有接线 Factor 与 Storage 的进程也能启动（只管理定义），并把遗留的 running 回放标记为 failed(interrupted)。

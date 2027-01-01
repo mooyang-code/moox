@@ -4,9 +4,10 @@ package upstream
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
 )
 
 // ErrStale 表示读取过程中 View 的活动索引或修订号发生变化，已读页面作废，需要整体重读。
@@ -30,44 +31,6 @@ func (e *staleError) Unwrap() error        { return e.raw }
 func NewStaleError(message string, raw error) error {
 	return &staleError{message: message, raw: raw}
 }
-
-// SkipError 表示本期不能求值但不是基础设施问题：记录为 skipped 并 ACK。Cause 是服务端的原文（可能是英文），
-// 只经 Unwrap 留给日志，不进入说明。
-type SkipError struct {
-	Reason string
-	Detail string
-	Cause  error
-}
-
-func (e *SkipError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.Cause
-}
-
-// Error 只返回说明：同一个错误也会出现在启用与回放的报错里，那里没有“本期”的语境。
-func (e *SkipError) Error() string {
-	if e == nil {
-		return "本期跳过"
-	}
-	if e.Detail == "" {
-		return fmt.Sprintf("本期跳过（%s）", e.Reason)
-	}
-	return e.Detail
-}
-
-// 跳过原因。
-const (
-	SkipConfigError     = "config_error"
-	SkipAmbiguousSeries = "ambiguous_series"
-	// SkipMarketFailed 表示本期没有可用的市场：选币市场、或全部市场本期整体不可用（因子被整体跳过，或某个因子在这个市场里失败的
-	// 标的占比超过 max_missing）。单市场策略的因子被整体跳过也记这个原因。属于数据类原因，不计实例故障；在积累期上限之内
-	// 记为积累中（数据重置、新建因子任务后必然有一段），超过上限回到失败处理、走数据集新鲜度告警。
-	SkipMarketFailed = "market_failed"
-	// SkipHistoryInsufficient 表示 View 当前覆盖的历史不足以判断 min_age_bars，不能把标的当作新上市剔除。
-	SkipHistoryInsufficient = "history_insufficient"
-)
 
 // ViewInfo 是一个数据集的查询索引（View）的状态：数据集的频率与状态、活动索引与列。每个数据集恰好有一个 View。
 type ViewInfo struct {
@@ -112,16 +75,6 @@ type TagInfo struct {
 	MarketType string
 }
 
-// Subject 是数据集绑定的一个标的；策略的标的 ID 就是 subject_id。
-type Subject struct {
-	SubjectID string
-	SeriesTag string
-	Active    bool
-	// Suspended 表示标的不活跃只是因为停牌（成员仍在标签里、交易状态是 suspended）：已持有的保持持仓（见 frame.go），
-	// 没持有的不进全集。delisted 或被移出标签的不算。
-	Suspended bool
-}
-
 // TagMember 是标签的一个活跃成员；TradingStatus 是成员在这个标签（市场）上的交易状态，空值按 trading 处理。
 type TagMember struct {
 	SubjectID     string
@@ -148,24 +101,14 @@ type FactorInfo struct {
 	FactorID       string
 	DefinitionHash string
 	// Params 是定义声明的可调参数。
-	Params []ParamDecl
-}
-
-// Row 是 View 的一行：数值列已转为 float64，无法解析的列不出现。Params 是 __params 列解析出的
-// 各成员这一行实际用的参数（成员键 → 参数名 → 值），查询没有读 __params 或这一行没有值时为空。
-type Row struct {
-	SubjectID string
-	SeriesTag string
-	DataTime  time.Time
-	Values    map[string]float64
-	Params    map[string]map[string]float64
+	Params []frame.ParamDecl
 }
 
 // Query 是一次固定索引的分页读取。
 type Query struct {
 	DatasetID        string
 	Frequency        string
-	Subjects         []Subject
+	Subjects         []frame.Subject
 	Start            time.Time
 	End              time.Time
 	Columns          []string
@@ -191,12 +134,12 @@ type Client interface {
 	// ViewCoverage 读取 View 活动索引的覆盖统计；exact 为 true 时统计未缓存也要求现算（代价是一次全量统计）。
 	ViewCoverage(ctx context.Context, spaceID string, view ViewInfo, exact bool) (Coverage, error)
 	GetDataset(ctx context.Context, spaceID, datasetID string) (DatasetInfo, error)
-	ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]Subject, error)
+	ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]frame.Subject, error)
 	// ListTagMembers 返回标签的活跃成员（按标的 ID 排序），带出成员的交易状态，不按交易状态过滤。
 	ListTagMembers(ctx context.Context, spaceID, tagID string) ([]TagMember, error)
 	GetTag(ctx context.Context, spaceID, tagID string) (TagInfo, error)
 	// QueryRows 读取全部页面并返回服务端修订号；索引或修订号变化返回 ErrStale。
-	QueryRows(ctx context.Context, spaceID string, query Query) ([]Row, uint64, error)
+	QueryRows(ctx context.Context, spaceID string, query Query) ([]frame.Row, uint64, error)
 	GetFactor(ctx context.Context, factorID string) (FactorInfo, error)
 }
 

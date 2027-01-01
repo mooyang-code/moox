@@ -1,0 +1,2132 @@
+{
+  "name": "core_rank_buffer_funding_next_open",
+  "final_state_json": {
+    "rules": {
+      "mom_long": {
+        "held": [
+          "ADA-USDT",
+          "ETH-USDT"
+        ]
+      },
+      "mom_short": {
+        "held": [
+          "BTC-USDT"
+        ]
+      }
+    },
+    "targets": {
+      "ADA-USDT|spot": "0.3",
+      "BTC-USDT|swap": "-0.3",
+      "ETH-USDT|swap": "0.3"
+    }
+  },
+  "final_cash": 466.7070191428294,
+  "final_positions": [
+    {
+      "key": "ADA-USDT|spot",
+      "quantity": 1.1835671632233968,
+      "last_price": 169.375,
+      "value": 200.46668827096283
+    },
+    {
+      "key": "BTC-USDT|swap",
+      "quantity": -2.10070433665954,
+      "last_price": 95.5,
+      "value": -200.61726415098607
+    },
+    {
+      "key": "SOL-USDT|swap",
+      "quantity": 1.3228140734956573,
+      "last_price": 150,
+      "value": 198.4221110243486
+    }
+  ],
+  "metrics": {
+    "bars": 16,
+    "ok_bars": 16,
+    "skipped_bars": 0,
+    "initial_equity": 1000,
+    "final_equity": 667.17370741,
+    "total_return": -0.33282629,
+    "max_drawdown": 0.3328,
+    "max_drawdown_peak_at": "2026-04-01T01:00:00Z",
+    "max_drawdown_trough_at": "2026-04-01T16:00:00Z",
+    "max_drawdown_bars": 15,
+    "positive_bars": 0,
+    "negative_bars": 15,
+    "flat_bars": 1,
+    "bar_win_rate": 0,
+    "bar_payoff_ratio": 0,
+    "average_turnover": 0.36166456,
+    "average_holdings": 2.8125,
+    "total_traded": 8848.87021968,
+    "total_fee": 4.85562294,
+    "total_slippage": 2.65466107,
+    "total_funding": 0.0150441,
+    "gross_margin_bps": -367.6526,
+    "net_margin_bps": -376.1229,
+    "yearly": [
+      {
+        "period": "2026",
+        "start_bar_end": "2026-04-01T01:00:00Z",
+        "end_bar_end": "2026-04-01T16:00:00Z",
+        "bars": 16,
+        "ok_bars": 16,
+        "total_return": -0.33282629,
+        "max_drawdown": 0.3328,
+        "average_turnover": 0.36166456,
+        "total_traded": 8848.87021968,
+        "gross_margin_bps": -367.6526,
+        "net_margin_bps": -376.1229
+      }
+    ],
+    "quarterly": [
+      {
+        "period": "2026-Q2",
+        "start_bar_end": "2026-04-01T01:00:00Z",
+        "end_bar_end": "2026-04-01T16:00:00Z",
+        "bars": 16,
+        "ok_bars": 16,
+        "total_return": -0.33282629,
+        "max_drawdown": 0.3328,
+        "average_turnover": 0.36166456,
+        "total_traded": 8848.87021968,
+        "gross_margin_bps": -367.6526,
+        "net_margin_bps": -376.1229
+      }
+    ],
+    "worst_year": {
+      "period": "2026",
+      "start_bar_end": "2026-04-01T01:00:00Z",
+      "end_bar_end": "2026-04-01T16:00:00Z",
+      "bars": 16,
+      "ok_bars": 16,
+      "total_return": -0.33282629,
+      "max_drawdown": 0.3328,
+      "average_turnover": 0.36166456,
+      "total_traded": 8848.87021968,
+      "gross_margin_bps": -367.6526,
+      "net_margin_bps": -376.1229
+    },
+    "leg_attribution": {
+      "long": {
+        "price_pnl": -168.33668374,
+        "fee": 2.66175302,
+        "slippage": 1.33833911,
+        "funding": 0.03823143,
+        "net_pnl": -172.29854445,
+        "average_exposure": 0.5639
+      },
+      "short": {
+        "price_pnl": -156.99436894,
+        "fee": 2.19386992,
+        "slippage": 1.31632195,
+        "funding": -0.02318733,
+        "net_pnl": -160.52774813,
+        "average_exposure": 0.282
+      }
+    },
+    "capacity_p10": 9043.8357,
+    "capacity_samples": 15,
+    "unfilled_bars": 0,
+    "liquidations": 0,
+    "first_bar_end": "2026-04-01T01:00:00Z",
+    "last_bar_end": "2026-04-01T16:00:00Z",
+    "limitations": [
+      "研究回放（Delay 1）：按次根开盘价（next_open）加减滑点成交；首根开盘不调仓，最后一根的目标因区间内无次根开盘价而未执行；每期记录的目标列为当期新产出信号，当期换手、持仓与未达成对应上一期信号的执行结果",
+      "区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
+      "基础集合取每期有行的标的，与实时事件名单可能不同；数据集的全部标的绑定（含已停用）都参与读取",
+      "成交价按次根 open 加减 3 bps 滑点（买入上浮、卖出下浮），手续费按开盘价的成交额计；手续费不含滑点成本，滑点从权益扣除并单列 total_slippage；不含盘口冲击",
+      "差额不超过目标金额的 5% 时不调仓（开仓、清仓与反向照常成交）",
+      "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
+      "永续按收盘价逐期结算盈亏、不占用现金：资金费按 funding_rate 列结算（上一根期末、本根开盘调仓前的持仓乘本根费率），不模拟强平与保证金率",
+      "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
+      "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
+      "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（加密对 BTC-USDT，不足 30 日或爆仓省略）；低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）",
+      "区间不足一周，不给出年化收益"
+    ]
+  },
+  "bars": [
+    {
+      "bar_end": "2026-04-01T01:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        }
+      ],
+      "state_sha256": "521b444a4db7f88fdfa171f87d2a040e5ba23133cd1cf1764c0b857c695fc714",
+      "items_sha256": "17d5c70ff8f1914f1d6ef412e81abe8d0771873a4bd55b6e6d09c8050e986f93",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.45"
+      },
+      "bar_return": 0,
+      "cash": 1000,
+      "holdings": 0,
+      "outcome": {
+        "equity_before": 1000,
+        "equity_after": 1000,
+        "traded": 0,
+        "fee": 0,
+        "turnover": 0,
+        "spot_value": 0,
+        "swap_value": 0,
+        "swap_gross_value": 0
+      }
+    },
+    {
+      "bar_end": "2026-04-01T02:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        }
+      ],
+      "state_sha256": "521b444a4db7f88fdfa171f87d2a040e5ba23133cd1cf1764c0b857c695fc714",
+      "items_sha256": "a4fb2e82a0eefb034a8f3518c9b72a412f5be113bffc39ef94fb1a6efc3fb409",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0"
+      },
+      "bar_return": -0.0010945548746219558,
+      "cash": 698.941245102912,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.660701453411576,
+          "last_price": 180.625,
+          "value": 299.96420002246595
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": 2.827728555400463,
+          "last_price": 106,
+          "value": 299.7392268724491
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": -2.06315815215916,
+          "last_price": 145.5,
+          "value": -300.1895111391578
+        }
+      ],
+      "outcome": {
+        "equity_before": 1000,
+        "equity_after": 998.905445125378,
+        "traded": 899.2176806173472,
+        "fee": 0.5994784537448982,
+        "slippage": 0.26976530418520417,
+        "turnover": 0.4496088403086736,
+        "spot_value": 299.96420002246595,
+        "swap_value": -0.4502842667087066,
+        "swap_gross_value": 599.9287380116068,
+        "long_gross_value": 599.7034268949151,
+        "short_gross_value": 300.1895111391578,
+        "long_price_pnl": 0.22497315001685134,
+        "short_price_pnl": -0.4502842667087024,
+        "long_fee": 0.44960884030867365,
+        "short_fee": 0.14986961343622454,
+        "long_slippage": 0.17984353612346943,
+        "short_slippage": 0.08992176806173471,
+        "traded_by_key": {
+          "ADA-USDT|spot": 299.7392268724491,
+          "BTC-USDT|swap": 299.7392268724491,
+          "SOL-USDT|swap": 299.7392268724491
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "ADA-USDT",
+          "bar_end_time": "2026-04-01T02:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 1.66070145,
+          "price": 180.48953125,
+          "value": 299.73922687
+        },
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T02:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 2.82772856,
+          "price": 106,
+          "value": 299.73922687
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T02:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -2.06315815,
+          "price": 145.28175000000002,
+          "value": -299.73922687
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T03:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        }
+      ],
+      "state_sha256": "739073080ef2917f23fd40963536ed20afa7ca7e21bf8d3e8162704249f174ce",
+      "items_sha256": "435673cd9d7b5a5ab1b9170785dcf8d34affe979f10b3d3b239cc3a260547fd9",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.3"
+      },
+      "bar_return": -0.026404468207929077,
+      "cash": 674.4339671694598,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.660701453411576,
+          "last_price": 179.5,
+          "value": 298.0959108873779
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": 2.827728555400463,
+          "last_price": 102.25,
+          "value": 289.13524478969737
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": -1.9229515303298583,
+          "last_price": 152.25,
+          "value": -292.76937049272095
+        }
+      ],
+      "outcome": {
+        "equity_before": 974.0851382236749,
+        "equity_after": 972.5298780568378,
+        "traded": 21.30643356443585,
+        "fee": 0.010653216782217924,
+        "slippage": 0.006391930069330754,
+        "funding": -0.00004221415000393858,
+        "turnover": 0.01093663825078468,
+        "spot_value": 298.0959108873779,
+        "swap_value": -3.634125703023585,
+        "swap_gross_value": 581.9046152824183,
+        "long_gross_value": 587.2311556770753,
+        "short_gross_value": 292.76937049272095,
+        "long_price_pnl": -12.47227121783976,
+        "short_price_pnl": -13.886292917998997,
+        "short_fee": 0.010653216782217924,
+        "short_slippage": 0.006391930069330754,
+        "long_funding": 0.028100552519292103,
+        "short_funding": -0.028142766669296042,
+        "traded_by_key": {
+          "SOL-USDT|swap": 21.30643356443585
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-01T04:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        }
+      ],
+      "state_sha256": "118b98c0e35ff2d64284d8b5eb32640b9c92a5ccb6613d11d8ff3419e54ab281",
+      "items_sha256": "48e4d3508eb4a34827c4bce796d6f9bff36021800d0e8becae1531a109058454",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.6"
+      },
+      "bar_return": -0.03959429301440098,
+      "cash": 647.1370690229459,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.660701453411576,
+          "last_price": 172.75,
+          "value": 286.8861760768498
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": 2.827728555400463,
+          "last_price": 95.5,
+          "value": 270.0480770407442
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": -2.2906332649266257,
+          "last_price": 122.75,
+          "value": -281.1752332697433
+        }
+      ],
+      "outcome": {
+        "equity_before": 935.9579351326327,
+        "equity_after": 934.0232450997956,
+        "traded": 580.6284684388204,
+        "fee": 0.2903142342194102,
+        "slippage": 0.17418854053164612,
+        "funding": 0.0069558216920156644,
+        "turnover": 0.3101787199210725,
+        "spot_value": 286.8861760768498,
+        "swap_value": -11.12715622899907,
+        "swap_gross_value": 551.2233103104875,
+        "long_gross_value": 556.9342531175939,
+        "short_gross_value": 281.1752332697433,
+        "long_price_pnl": -30.296902559481268,
+        "short_price_pnl": -7.738271801117722,
+        "short_fee": 0.2903142342194102,
+        "short_slippage": 0.17418854053164612,
+        "long_funding": 0.02891352447896974,
+        "short_funding": -0.021957702786954074,
+        "traded_by_key": {
+          "ETH-USDT|swap": 280.6480297073625,
+          "SOL-USDT|swap": 299.9804387314579
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "ETH-USDT",
+          "bar_end_time": "2026-04-01T04:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -2.29063326,
+          "price": 122.51984375,
+          "value": -280.64802971
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T04:00:00Z",
+          "action": "close_short",
+          "prev_quantity": -1.92295153,
+          "quantity": 0,
+          "price": 156,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T05:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        }
+      ],
+      "state_sha256": "eee3dbc2f2aa2207a352da19d07b97b0d821818d72d13b2fa6abed1a2294d0b5",
+      "items_sha256": "7f913d6829ea38acc81accb3183dcb6607db86c6243bceebab0a209763f39a2c",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0",
+        "swap_net": "0.3",
+        "turnover": "0.3"
+      },
+      "bar_return": -0.028083925915074026,
+      "cash": 627.1336598548996,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.660701453411576,
+          "last_price": 169,
+          "value": 280.65854562655636
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -2.890136402264809,
+          "last_price": 94.375,
+          "value": -272.75662296374134
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": 1.7868110133992594,
+          "last_price": 152.25,
+          "value": 272.04197679003727
+        }
+      ],
+      "outcome": {
+        "equity_before": 909.3932219715947,
+        "equity_after": 907.792205481456,
+        "traded": 1107.96289554343,
+        "fee": 0.553981447771715,
+        "slippage": 0.33238886866302897,
+        "funding": 0.004228864727339025,
+        "turnover": 0.6091770142850469,
+        "spot_value": 280.65854562655636,
+        "swap_value": -0.7146461737040681,
+        "swap_gross_value": 544.7985997537786,
+        "long_gross_value": 552.7005224165937,
+        "short_gross_value": 272.75662296374134,
+        "long_price_pnl": -10.11905394341219,
+        "short_price_pnl": -15.22138649376556,
+        "long_fee": 0.2696093938753127,
+        "short_fee": 0.2843720538964023,
+        "long_slippage": 0.1617656363251876,
+        "short_slippage": 0.17062323233784138,
+        "long_funding": 0.02531700722256977,
+        "short_funding": -0.021088142495230746,
+        "traded_by_key": {
+          "BTC-USDT|swap": 539.2187877506253,
+          "ETH-USDT|swap": 296.1920522962861,
+          "SOL-USDT|swap": 272.55205549651856
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T05:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 2.82772856,
+          "quantity": -2.8901364,
+          "price": 94.30421875,
+          "value": -272.5520555
+        },
+        {
+          "market": "swap",
+          "instrument_id": "ETH-USDT",
+          "bar_end_time": "2026-04-01T05:00:00Z",
+          "action": "close_short",
+          "prev_quantity": -2.29063326,
+          "quantity": 0,
+          "price": 129.30575000000002,
+          "value": 0
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T05:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 1.78681101,
+          "price": 152.53546875,
+          "value": 272.5520555
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T06:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        }
+      ],
+      "state_sha256": "3924d2dad337a2a54b545adf0b76ec70aebb512c8606d78e2c0b5cd6e1f68625",
+      "items_sha256": "1a88a3f7691cbae76bb153761ce40166867a2131163ab17dca20684849551732",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0",
+        "swap_net": "0.3",
+        "turnover": "0.6"
+      },
+      "bar_return": -0.025737479907485872,
+      "cash": 884.4279218327048,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -2.6619721053458947,
+          "last_price": 100,
+          "value": -266.1972105345895
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": 2.032273430246131,
+          "last_price": 130.625,
+          "value": 265.46571682590087
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": 1.7868110133992594,
+          "last_price": 145.5,
+          "value": 259.98100244959227
+        }
+      ],
+      "outcome": {
+        "equity_before": 886.1523882792703,
+        "equity_after": 884.4279218327048,
+        "traded": 574.7838774427337,
+        "fee": 0.43056607096971966,
+        "slippage": 0.17243516323282004,
+        "funding": -0.0204567467222806,
+        "turnover": 0.32431435329021024,
+        "spot_value": 0,
+        "swap_value": 259.24950874090365,
+        "swap_gross_value": 791.6439298100827,
+        "long_gross_value": 525.4467192754931,
+        "short_gross_value": 266.1972105345895,
+        "long_price_pnl": -6.570354757915114,
+        "short_price_pnl": -16.211384403355765,
+        "long_fee": 0.41918067255346586,
+        "short_fee": 0.011385398416253821,
+        "long_slippage": 0.16560392418306777,
+        "short_slippage": 0.006831239049752292,
+        "short_funding": -0.0204567467222806,
+        "traded_by_key": {
+          "ADA-USDT|spot": 286.34826449670567,
+          "BTC-USDT|swap": 22.770796832507642,
+          "ETH-USDT|swap": 265.6648161135203
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "ADA-USDT",
+          "bar_end_time": "2026-04-01T06:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 1.66070145,
+          "quantity": 0,
+          "price": 172.42609375,
+          "value": 0
+        },
+        {
+          "market": "swap",
+          "instrument_id": "ETH-USDT",
+          "bar_end_time": "2026-04-01T06:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 2.03227343,
+          "price": 130.72296875,
+          "value": 265.66481611
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        }
+      ],
+      "state_sha256": "3924d2dad337a2a54b545adf0b76ec70aebb512c8606d78e2c0b5cd6e1f68625",
+      "items_sha256": "685f4865633dc06e21597079b40e5bfee91fc4dabd97fc4624b3c1ce0e000d40",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0",
+        "swap_net": "0.3",
+        "turnover": "0"
+      },
+      "bar_return": -0.03303818740482156,
+      "cash": 855.208026405139,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": 2.4322604408102015,
+          "last_price": 105.625,
+          "value": 256.9075090605775
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": 2.032273430246131,
+          "last_price": 125,
+          "value": 254.03417878076638
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": -1.779445950203135,
+          "last_price": 144.375,
+          "value": -256.90750906057764
+        }
+      ],
+      "outcome": {
+        "equity_before": 856.5578283181497,
+        "equity_after": 855.208026405139,
+        "traded": 1052.1669443114774,
+        "fee": 0.5260834721557387,
+        "slippage": 0.31565008329344324,
+        "funding": -0.019731682986906817,
+        "turnover": 0.6141832515718209,
+        "spot_value": 0,
+        "swap_value": 254.03417878076624,
+        "swap_gross_value": 767.8491969019215,
+        "long_gross_value": 510.9416878413439,
+        "short_gross_value": 256.90750906057764,
+        "long_price_pnl": -13.442497933457846,
+        "short_price_pnl": -14.955395621645703,
+        "long_fee": 0.2572460951791278,
+        "short_fee": 0.2688373769766109,
+        "long_slippage": 0.15434765710747667,
+        "short_slippage": 0.16130242618596655,
+        "long_funding": -0.009749287591859711,
+        "short_funding": -0.009982395395047106,
+        "traded_by_key": {
+          "BTC-USDT|swap": 537.6747539532219,
+          "SOL-USDT|swap": 514.4921903582556
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T07:00:00Z",
+          "action": "reverse_short_to_long",
+          "prev_quantity": -2.66197211,
+          "quantity": 2.43226044,
+          "price": 105.54578124999999,
+          "value": 256.71482843
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T07:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 1.78681101,
+          "quantity": -1.77944595,
+          "price": 144.26671875,
+          "value": -256.71482843
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T08:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        }
+      ],
+      "state_sha256": "739073080ef2917f23fd40963536ed20afa7ca7e21bf8d3e8162704249f174ce",
+      "items_sha256": "2724beb29f03504ba0210a15024f6bd89ff8d5e54e6c9d03c85747ed966c949c",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.6"
+      },
+      "bar_return": -0.028258372736210458,
+      "cash": 831.0412392279836,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": 2.4322604408102015,
+          "last_price": 104.5,
+          "value": 254.17121606466605
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": 2.032273430246131,
+          "last_price": 119.375,
+          "value": 242.6026407356319
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": -1.6675445117959347,
+          "last_price": 150,
+          "value": -250.1316767693902
+        }
+      ],
+      "outcome": {
+        "equity_before": 832.1181127024348,
+        "equity_after": 831.0412392279836,
+        "traded": 16.751645329557903,
+        "fee": 0.008375822664778952,
+        "slippage": 0.00502549359886737,
+        "funding": 0.009741781475264583,
+        "turnover": 0.010065665603140336,
+        "spot_value": 0,
+        "swap_value": 246.64218003090775,
+        "swap_gross_value": 746.9055335696881,
+        "long_gross_value": 496.77385680029795,
+        "short_gross_value": 250.1316767693902,
+        "long_price_pnl": -14.167831041045964,
+        "short_price_pnl": -9.975813038370472,
+        "short_fee": 0.008375822664778952,
+        "short_slippage": 0.00502549359886737,
+        "long_funding": -0.00952628170427874,
+        "short_funding": 0.019268063179543323,
+        "traded_by_key": {
+          "SOL-USDT|swap": 16.751645329557903
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-01T09:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        }
+      ],
+      "state_sha256": "0d90854e71f136a20cf9bc6b654d5571c716cf24575ddba787b8416ff9094bbe",
+      "items_sha256": "5432c271d4ec2fb583577335eb0eff888ca40a99dfc7386b5e3546aea34ede1c",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.3"
+      },
+      "bar_return": -0.03060984814508383,
+      "cash": 564.0176240666326,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.3804889658644581,
+          "last_price": 175,
+          "value": 241.58556902628018
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": 2.4322604408102015,
+          "last_price": 97.75,
+          "value": 237.7534580891972
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": -2.0118870435473353,
+          "last_price": 120.5,
+          "value": -242.4323887474539
+        }
+      ],
+      "outcome": {
+        "equity_before": 807.8072157790365,
+        "equity_after": 805.6031930929128,
+        "traded": 987.9760761880634,
+        "fee": 0.6150224081761981,
+        "slippage": 0.296392822856419,
+        "funding": -0.004276773960467044,
+        "turnover": 0.6115172388224305,
+        "spot_value": 241.58556902628018,
+        "swap_value": -4.678930658256689,
+        "swap_gross_value": 480.1858468366511,
+        "long_gross_value": 479.3390271154774,
+        "short_gross_value": 242.4323887474539,
+        "long_price_pnl": -14.981954927011481,
+        "short_price_pnl": -9.54895275098708,
+        "long_fee": 0.36432954762540365,
+        "short_fee": 0.2506928605507944,
+        "long_slippage": 0.14597710652594237,
+        "short_slippage": 0.15041571633047662,
+        "long_funding": -0.027726618657597374,
+        "short_funding": 0.02344984469713033,
+        "traded_by_key": {
+          "ADA-USDT|spot": 242.06874016433272,
+          "ETH-USDT|swap": 486.5903550864746,
+          "SOL-USDT|swap": 259.3169809372561
+        }
+      },
+      "events": [
+        {
+          "market": "spot",
+          "instrument_id": "ADA-USDT",
+          "bar_end_time": "2026-04-01T09:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 1.38048897,
+          "price": 175.35,
+          "value": 242.06874016
+        },
+        {
+          "market": "swap",
+          "instrument_id": "ETH-USDT",
+          "bar_end_time": "2026-04-01T09:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 2.03227343,
+          "quantity": -2.01188704,
+          "price": 120.31925000000001,
+          "value": -242.06874016
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T09:00:00Z",
+          "action": "close_short",
+          "prev_quantity": -1.66754451,
+          "quantity": 0,
+          "price": 155.50828124999998,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T10:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        }
+      ],
+      "state_sha256": "118b98c0e35ff2d64284d8b5eb32640b9c92a5ccb6613d11d8ff3419e54ab281",
+      "items_sha256": "0dfc709762845fa67cb578ffbfab6ec4d4e47cfa9314845700f15d6b530e4579",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.3"
+      },
+      "bar_return": -0.03868413002135185,
+      "cash": 540.6188158323978,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.3804889658644581,
+          "last_price": 169.375,
+          "value": 233.8203185932926
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": -1.8314887890988594,
+          "last_price": 127.25,
+          "value": -233.05694841282985
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": 1.5033757883211156,
+          "last_price": 154.5,
+          "value": 232.27155929561238
+        }
+      ],
+      "outcome": {
+        "equity_before": 775.7872208490953,
+        "equity_after": 774.4391344256903,
+        "traded": 484.165084053261,
+        "fee": 0.2420825420266305,
+        "slippage": 0.14524952521597828,
+        "funding": 0.004896527088384013,
+        "turnover": 0.3120476021268723,
+        "spot_value": 233.8203185932926,
+        "swap_value": -0.785389117217477,
+        "swap_gross_value": 465.3285077084422,
+        "long_gross_value": 466.09187788890495,
+        "short_gross_value": 233.05694841282985,
+        "long_price_pnl": -17.23463442496926,
+        "short_price_pnl": -13.537195647922198,
+        "long_fee": 0.23062622403535737,
+        "short_fee": 0.011456317991273125,
+        "long_slippage": 0.1383757344212144,
+        "short_slippage": 0.006873790794763874,
+        "long_funding": -0.01783150935668979,
+        "short_funding": 0.022728036445073804,
+        "traded_by_key": {
+          "BTC-USDT|swap": 228.63248143615894,
+          "ETH-USDT|swap": 22.91263598254625,
+          "SOL-USDT|swap": 232.6199666345558
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T10:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 2.43226044,
+          "quantity": 0,
+          "price": 94,
+          "value": 0
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T10:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 1.50337579,
+          "price": 154.73175,
+          "value": 232.61996663
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T11:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        }
+      ],
+      "state_sha256": "d9dafd947a73a58c97a568bb0b0ff2ba0c2f1904f9a1289de77667ae34b6ac41",
+      "items_sha256": "279b1a4185d64d994a6e71d8eb761f06af2d074a52216d7c558362c002b463eb",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.3"
+      },
+      "bar_return": -0.021003483229301123,
+      "cash": 522.7998463737757,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.3804889658644581,
+          "last_price": 170.5,
+          "value": 235.37336867989012
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -2.332755053330983,
+          "last_price": 97.75,
+          "value": -228.02680646310358
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": 1.5033757883211156,
+          "last_price": 147.75,
+          "value": 222.12377272444482
+        }
+      ],
+      "outcome": {
+        "equity_before": 759.038206766681,
+        "equity_after": 758.1732150536659,
+        "traded": 467.5242875729358,
+        "fee": 0.23376214378646792,
+        "slippage": 0.14025728627188072,
+        "funding": 0.001530236157319325,
+        "turnover": 0.3079715114503103,
+        "spot_value": 235.37336867989012,
+        "swap_value": -5.903033738658763,
+        "swap_gross_value": 450.1505791875484,
+        "long_gross_value": 457.4971414043349,
+        "short_gross_value": 228.02680646310358,
+        "long_price_pnl": -8.594736484570015,
+        "short_price_pnl": -7.295633221239026,
+        "short_fee": 0.23376214378646792,
+        "short_slippage": 0.14025728627188072,
+        "long_funding": -0.02177545868396366,
+        "short_funding": 0.023305694841282986,
+        "traded_by_key": {
+          "BTC-USDT|swap": 227.59925620098525,
+          "ETH-USDT|swap": 239.92503137195058
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T11:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -2.33275505,
+          "price": 97.56671875,
+          "value": -227.5992562
+        },
+        {
+          "market": "swap",
+          "instrument_id": "ETH-USDT",
+          "bar_end_time": "2026-04-01T11:00:00Z",
+          "action": "close_short",
+          "prev_quantity": -1.83148879,
+          "quantity": 0,
+          "price": 131,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T12:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        }
+      ],
+      "state_sha256": "93f2e9abc06e5760ee65346e534cde4478db37d4ce138bf3c3ea8a2e122ba511",
+      "items_sha256": "0c613db8e4cd88773651b6adc4e659cf750bc928624d2fbbd63071158cb808f0",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.3"
+      },
+      "bar_return": -0.017006432665980453,
+      "cash": 521.1750424198826,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.2643404846421618,
+          "last_price": 177.25,
+          "value": 224.10435090282317
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -2.1437338327575604,
+          "last_price": 104.5,
+          "value": -224.02018552316505
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": 1.754542494080027,
+          "last_price": 127.25,
+          "value": 223.26553237168343
+        }
+      ],
+      "outcome": {
+        "equity_before": 746.0084788342311,
+        "equity_after": 745.2793933227058,
+        "traded": 480.44207431156457,
+        "fee": 0.2504953956932052,
+        "slippage": 0.14413262229346935,
+        "funding": 0.006143397691976995,
+        "turnover": 0.3220084542888436,
+        "spot_value": 224.10435090282317,
+        "swap_value": -0.7546531514816195,
+        "swap_gross_value": 447.2857178948485,
+        "long_gross_value": 447.3698832745066,
+        "short_gross_value": 224.02018552316505,
+        "long_price_pnl": 3.223417218377767,
+        "short_price_pnl": -15.716467533659253,
+        "long_fee": 0.24063385145640634,
+        "short_fee": 0.009861544236798877,
+        "long_slippage": 0.13821569575139003,
+        "short_slippage": 0.005916926542079326,
+        "long_funding": -0.016659282954333363,
+        "short_funding": 0.022802680646310358,
+        "traded_by_key": {
+          "ADA-USDT|spot": 20.548717074845825,
+          "BTC-USDT|swap": 19.723088473597755,
+          "ETH-USDT|swap": 223.68415524488034,
+          "SOL-USDT|swap": 216.48611351824064
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "ETH-USDT",
+          "bar_end_time": "2026-04-01T12:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 1.75454249,
+          "price": 127.48859375,
+          "value": 223.68415524
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T12:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 1.50337579,
+          "quantity": 0,
+          "price": 144,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T13:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        }
+      ],
+      "state_sha256": "739073080ef2917f23fd40963536ed20afa7ca7e21bf8d3e8162704249f174ce",
+      "items_sha256": "8399451664ffdad6dfe99fb017c86c1fe4e3fe7987020f5486b6ba597dd942a9",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.6"
+      },
+      "bar_return": -0.014035011409256448,
+      "cash": 505.97376081410664,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.2643404846421618,
+          "last_price": 181,
+          "value": 228.84562772023128
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": 1.754542494080027,
+          "last_price": 120.5,
+          "value": 211.42237053664326
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": -1.4963102452382766,
+          "last_price": 147.75,
+          "value": -221.07983873395537
+        }
+      ],
+      "outcome": {
+        "equity_before": 735.9088604069977,
+        "equity_after": 734.8193885343379,
+        "traded": 447.2670240359103,
+        "fee": 0.22363351201795517,
+        "slippage": 0.13418010721077306,
+        "funding": 0.004256977464920465,
+        "turnover": 0.30388751114407514,
+        "spot_value": 228.84562772023128,
+        "swap_value": -9.657468197312113,
+        "swap_gross_value": 432.50220927059866,
+        "long_gross_value": 440.26799825687453,
+        "short_gross_value": 221.07983873395537,
+        "long_price_pnl": -7.101885017632076,
+        "short_price_pnl": -2.996049174042195,
+        "short_fee": 0.22363351201795517,
+        "short_slippage": 0.13418010721077306,
+        "long_funding": -0.016744914927876258,
+        "short_funding": 0.021001892392796723,
+        "traded_by_key": {
+          "BTC-USDT|swap": 226.6017099995811,
+          "SOL-USDT|swap": 220.66531403632922
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T13:00:00Z",
+          "action": "close_short",
+          "prev_quantity": -2.14373383,
+          "quantity": 0,
+          "price": 105.70421875000001,
+          "value": 0
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T13:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -1.49631025,
+          "price": 147.47296875,
+          "value": -220.66531404
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T14:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        }
+      ],
+      "state_sha256": "0d90854e71f136a20cf9bc6b654d5571c716cf24575ddba787b8416ff9094bbe",
+      "items_sha256": "f6b30ed8761f7bdb44574685d6342ea813c407125eb8dfadc8e2e27c12547539",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.3"
+      },
+      "bar_return": -0.024367719860922787,
+      "cash": 492.80916462333545,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.2643404846421618,
+          "last_price": 177.25,
+          "value": 224.10435090282317
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": 2.149476829264715,
+          "last_price": 100,
+          "value": 214.94768292647151
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": -1.8055642531255467,
+          "last_price": 119.375,
+          "value": -215.53923271686213
+        }
+      ],
+      "outcome": {
+        "equity_before": 718.6219647692302,
+        "equity_after": 716.9135155261586,
+        "traded": 870.8797434227588,
+        "fee": 0.43543987171137943,
+        "slippage": 0.2612639230268276,
+        "funding": -0.007928338895124122,
+        "turnover": 0.6059373259641617,
+        "spot_value": 224.10435090282317,
+        "swap_value": -0.5915497903906157,
+        "swap_gross_value": 430.48691564333365,
+        "long_gross_value": 439.0520338292947,
+        "short_gross_value": 215.53923271686213,
+        "long_price_pnl": -7.302118871774201,
+        "short_price_pnl": -9.914978680562049,
+        "long_fee": 0.21233450107022728,
+        "short_fee": 0.2231053706411521,
+        "long_slippage": 0.12740070064213635,
+        "short_slippage": 0.13386322238469126,
+        "long_funding": -0.007928338895124122,
+        "traded_by_key": {
+          "BTC-USDT|swap": 215.37757829232444,
+          "ETH-USDT|swap": 424.66900214045455,
+          "SOL-USDT|swap": 230.83316298997977
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T14:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 2.14947683,
+          "price": 100.2,
+          "value": 215.37757829
+        },
+        {
+          "market": "swap",
+          "instrument_id": "ETH-USDT",
+          "bar_end_time": "2026-04-01T14:00:00Z",
+          "action": "reverse_long_to_short",
+          "prev_quantity": 1.75454249,
+          "quantity": -1.80556425,
+          "price": 119.28546874999999,
+          "value": -215.37757829
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T14:00:00Z",
+          "action": "close_short",
+          "prev_quantity": -1.49631025,
+          "quantity": 0,
+          "price": 154.26825,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T15:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        },
+        {
+          "instrument_id": "SOL-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        }
+      ],
+      "state_sha256": "118b98c0e35ff2d64284d8b5eb32640b9c92a5ccb6613d11d8ff3419e54ab281",
+      "items_sha256": "ed49549f65f72d12913acb7072708dcd918e5f16dd8cd395bfa6e91b638c8a3e",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.3"
+      },
+      "bar_return": -0.043352049523953995,
+      "cash": 470.263792665188,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.2643404846421618,
+          "last_price": 170.5,
+          "value": 215.57005263148858
+        },
+        {
+          "key": "ETH-USDT|swap",
+          "quantity": -1.6514415823078359,
+          "last_price": 125,
+          "value": -206.4301977884795
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": 1.3228140734956573,
+          "last_price": 155.625,
+          "value": 205.86294018776167
+        }
+      ],
+      "outcome": {
+        "equity_before": 687.0670605035385,
+        "equity_after": 685.8338452966766,
+        "traded": 428.2531589960908,
+        "fee": 0.2141265794980454,
+        "slippage": 0.12847594769882723,
+        "funding": -0.008060538109742683,
+        "turnover": 0.31165310026813986,
+        "spot_value": 215.57005263148858,
+        "swap_value": -0.5672576007178236,
+        "swap_gross_value": 412.29313797624116,
+        "long_gross_value": 421.4329928192502,
+        "short_gross_value": 206.4301977884795,
+        "long_price_pnl": -20.627359984268075,
+        "short_price_pnl": -10.117768256126773,
+        "long_fee": 0.20451317790579068,
+        "short_fee": 0.009613401592254718,
+        "long_slippage": 0.1227079067434744,
+        "short_slippage": 0.00576804095535283,
+        "long_funding": -0.008060538109742683,
+        "traded_by_key": {
+          "BTC-USDT|swap": 203.00901841867886,
+          "ETH-USDT|swap": 19.226803184509436,
+          "SOL-USDT|swap": 206.0173373929025
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T15:00:00Z",
+          "action": "close_long",
+          "prev_quantity": 2.14947683,
+          "quantity": 0,
+          "price": 94.44578125,
+          "value": 0
+        },
+        {
+          "market": "swap",
+          "instrument_id": "SOL-USDT",
+          "bar_end_time": "2026-04-01T15:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 1.32281407,
+          "price": 155.74171875000002,
+          "value": 206.01733739
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-01T16:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "ADA-USDT",
+          "market": "spot",
+          "weight": "0.3"
+        },
+        {
+          "instrument_id": "BTC-USDT",
+          "market": "swap",
+          "weight": "-0.3"
+        },
+        {
+          "instrument_id": "ETH-USDT",
+          "market": "swap",
+          "weight": "0.3"
+        }
+      ],
+      "state_sha256": "d9dafd947a73a58c97a568bb0b0ff2ba0c2f1904f9a1289de77667ae34b6ac41",
+      "items_sha256": "9d2f4f3fa3cc1d84cbe0923381b123c3f67700219a6946c9391c1ad31b92f588",
+      "summary": {
+        "universe": 4,
+        "rules": {
+          "mom_long": {
+            "expected": 4,
+            "aged_out": 0,
+            "available": 4,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 4,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.6",
+            "allocated": "0.6"
+          },
+          "mom_short": {
+            "expected": 3,
+            "aged_out": 0,
+            "available": 3,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 3,
+            "selected": 1,
+            "weighted": 1,
+            "budget": "0.3",
+            "allocated": "0.3"
+          }
+        },
+        "gross": "0.9",
+        "net": "0.3",
+        "spot_net": "0.3",
+        "swap_net": "0",
+        "turnover": "0.3",
+        "notes": [
+          "次根开盘成交（next_open）：本根为回放区间最后一根，目标权重因无次根开盘价未执行"
+        ]
+      },
+      "bar_return": -0.027207957161712204,
+      "cash": 466.7070191428294,
+      "holdings": 3,
+      "positions": [
+        {
+          "key": "ADA-USDT|spot",
+          "quantity": 1.1835671632233968,
+          "last_price": 169.375,
+          "value": 200.46668827096283
+        },
+        {
+          "key": "BTC-USDT|swap",
+          "quantity": -2.10070433665954,
+          "last_price": 95.5,
+          "value": -200.61726415098607
+        },
+        {
+          "key": "SOL-USDT|swap",
+          "quantity": 1.3228140734956573,
+          "last_price": 150,
+          "value": 198.4221110243486
+        }
+      ],
+      "outcome": {
+        "equity_before": 668.0715987368383,
+        "equity_after": 667.1737074137923,
+        "traded": 429.5448258555208,
+        "fee": 0.2216077732174188,
+        "slippage": 0.1288634477566562,
+        "funding": 0.007698588097014145,
+        "turnover": 0.32148113066599904,
+        "spot_value": 200.46668827096283,
+        "swap_value": -2.1951531266374786,
+        "swap_gross_value": 399.03937517533467,
+        "long_gross_value": 398.8887992953114,
+        "short_gross_value": 200.61726415098607,
+        "long_price_pnl": -8.873472944621982,
+        "short_price_pnl": -9.428495129191313,
+        "long_fee": 0.013670720579316821,
+        "short_fee": 0.20793705263810197,
+        "long_slippage": 0.0041012161737950465,
+        "short_slippage": 0.12476223158286118,
+        "long_funding": 0.015439720514082126,
+        "short_funding": -0.007741132417067981,
+        "traded_by_key": {
+          "ADA-USDT|spot": 13.670720579316821,
+          "BTC-USDT|swap": 200.31633825475961,
+          "ETH-USDT|swap": 215.55776702144433
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "BTC-USDT",
+          "bar_end_time": "2026-04-01T16:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -2.10070434,
+          "price": 95.35675,
+          "value": -200.31633825
+        },
+        {
+          "market": "swap",
+          "instrument_id": "ETH-USDT",
+          "bar_end_time": "2026-04-01T16:00:00Z",
+          "action": "close_short",
+          "prev_quantity": -1.65144158,
+          "quantity": 0,
+          "price": 130.52703125,
+          "value": 0
+        }
+      ]
+    }
+  ]
+}

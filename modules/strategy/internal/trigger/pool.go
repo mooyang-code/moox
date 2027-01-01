@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
 )
 
 // 本文件是策略池的实时求值（设计 3.5）：每个成员各自做就绪判断、读自己的输入、独立求值，再由 pool.Step 分配资金并合成池目标。
@@ -41,7 +40,7 @@ func (h *Handler) checkPoolReady(ctx context.Context, p *periodContext) (mergedR
 		if len(member.Resolved.PreviousFactors) > 0 {
 			previousEnd, err := advance(calendar, bar, p.boundary.BarEnd, -1)
 			if err != nil {
-				out.Members[member.ID] = mergedReadiness{Reason: upstream.SkipConfigError, Detail: err.Error()}
+				out.Members[member.ID] = mergedReadiness{Reason: frame.SkipConfigError, Detail: err.Error()}
 				continue
 			}
 			_, record, found, err := h.Store.AdjacentRecord(ctx, p.instance.InstanceID, member.Resolved.DatasetIDs(), bar, calendar, previousEnd, member.Resolved.PreviousFactors, rt.sessionID)
@@ -75,7 +74,7 @@ func (h *Handler) checkPoolReady(ctx context.Context, p *periodContext) (mergedR
 // evaluatePool 读取各成员的输入并独立求值，再交给 pool.Step。成员本期没通过（就绪判断没过、输入配置类问题、求值被跳过）时
 // 沿用它上一期的目标权重；基础设施错误按（事件, 实例）计尝试预算，与普通策略一致。
 // 返回值与 evaluate 一致：非空 skip 表示本期没有可用输入、还没落库；decision 与 skip 都为 nil 表示本期已作为 skipped 落库。
-func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string, ready mergedReadiness) (*engine.Decision, input.Loaded, *upstream.SkipError, error) {
+func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string, ready mergedReadiness) (*engine.Decision, input.Loaded, *frame.SkipError, error) {
 	rt := p.runtime
 	evalStart := h.now()
 	defer func() { p.timing.eval = h.now().Sub(evalStart) }()
@@ -103,7 +102,7 @@ func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string
 		steps = append(steps, loaded.Steps...)
 		decision, err := engine.Evaluate(rt.pool.programs[i], loaded.Frame, previous.Members[member.ID])
 		if err != nil {
-			results[i] = pool.MemberResult{ID: member.ID, Reason: upstream.SkipConfigError, Detail: err.Error()}
+			results[i] = pool.MemberResult{ID: member.ID, Reason: frame.SkipConfigError, Detail: err.Error()}
 			continue
 		}
 		results[i] = pool.MemberResult{ID: member.ID, Decision: &decision}
@@ -115,7 +114,7 @@ func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string
 	if pool.AnyPassed(results) {
 		keys, err := pool.PriceKeys(previous, results)
 		if err != nil {
-			return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+			return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, frame.SkipConfigError, err.Error())
 		}
 		skip, terminal, err := h.withReads(ctx, p, key, func() error {
 			var readErr error
@@ -133,7 +132,7 @@ func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string
 	decision, err := pool.Step(rt.pool.config, previous, pool.Input{BarIndex: p.boundary.BarIndex, Prices: prices, Funding: funding, Members: results})
 	p.timing.evalRun += h.now().Sub(stepStart)
 	if err != nil {
-		return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+		return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, frame.SkipConfigError, err.Error())
 	}
 	return &decision, input.Loaded{Boundary: p.boundary, Steps: steps}, nil, nil
 }

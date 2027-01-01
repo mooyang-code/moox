@@ -5,30 +5,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/stretchr/testify/require"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // 年龄通过记录按 N 分开：通过 20 根判定的标的之后永远不再算“年龄小于 20”（max_age_bars 不会因窗口缺口把老标的误判成新标的），
 // 但它在 5 根判定上要单独判定，不能借 20 根的记录。
 func TestPresencePassedIsPerLevel(t *testing.T) {
-	p := newPresence()
-	p.indexes["A"] = map[int64]struct{}{81: {}, 96: {}}
+	p := frame.NewPresence(frame.Resolved{}, nil)
+	p.AddIndex("A", 81)
+	p.AddIndex("A", 96)
 	// bar 100：20 根的目标是 81，A 通过；5 根的目标是 96，A 也通过。
-	got, err := p.probe(20, period.PeriodBoundaries{BarIndex: 100})(context.Background(), []string{"A"})
+	got, err := p.Probe(20, period.PeriodBoundaries{BarIndex: 100})(context.Background(), []string{"A"})
 	require.NoError(t, err)
 	require.Contains(t, got, "A")
-	require.Contains(t, p.passed[20], "A")
-	require.NotContains(t, p.passed[5], "A")
+	require.Contains(t, p.Passed()[20], "A")
+	require.NotContains(t, p.Passed()[5], "A")
 	// bar 130：窗口里都没有行。20 根已通过，仍算通过；5 根没有记录，重新判定，整窗为空是历史缺口。
-	got, err = p.probe(20, period.PeriodBoundaries{BarIndex: 130})(context.Background(), []string{"A"})
+	got, err = p.Probe(20, period.PeriodBoundaries{BarIndex: 130})(context.Background(), []string{"A"})
 	require.NoError(t, err)
 	require.Contains(t, got, "A")
-	_, err = p.probe(5, period.PeriodBoundaries{BarIndex: 130})(context.Background(), []string{"A"})
-	var skip *upstream.SkipError
+	_, err = p.Probe(5, period.PeriodBoundaries{BarIndex: 130})(context.Background(), []string{"A"})
+	var skip *frame.SkipError
 	require.ErrorAs(t, err, &skip)
 }
 
@@ -43,16 +43,16 @@ func TestAgeWindowsPerLevel(t *testing.T) {
 		require.NoError(t, err)
 		segment = append(segment, bar)
 	}
-	resolved := input.Resolved{Calendar: period.DefaultCalendar, Bar: "1h", MinAgeBars: 24, RuleAges: map[string]input.AgeRule{"a": {MinBars: 24}, "b": {MaxBars: 8760}}}
-	windows, err := ageWindows(resolved, segment)
+	resolved := frame.Resolved{Calendar: period.DefaultCalendar, Bar: "1h", MinAgeBars: 24, RuleAges: map[string]frame.AgeRule{"a": {MinBars: 24}, "b": {MaxBars: 8760}}}
+	windows, err := frame.AgeWindows(resolved, segment)
 	require.NoError(t, err)
-	require.Equal(t, []ageWindow{
+	require.Equal(t, []frame.AgeWindowSpan{
 		{From: at(10000 - 8761), To: at(10004 - 8759).Add(time.Nanosecond)},
 		{From: at(10000 - 25), To: at(10004 - 23).Add(time.Nanosecond)},
 	}, windows)
 	// 相邻的 N（24 与 25）窗口相接，合并成一段。
-	resolved.RuleAges = map[string]input.AgeRule{"a": {MinBars: 24}, "b": {MaxBars: 25}}
-	windows, err = ageWindows(resolved, segment)
+	resolved.RuleAges = map[string]frame.AgeRule{"a": {MinBars: 24}, "b": {MaxBars: 25}}
+	windows, err = frame.AgeWindows(resolved, segment)
 	require.NoError(t, err)
-	require.Equal(t, []ageWindow{{From: at(10000 - 26), To: at(10004 - 23).Add(time.Nanosecond)}}, windows)
+	require.Equal(t, []frame.AgeWindowSpan{{From: at(10000 - 26), To: at(10004 - 23).Add(time.Nanosecond)}}, windows)
 }

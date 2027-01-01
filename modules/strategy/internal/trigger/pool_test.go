@@ -8,16 +8,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
-	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/modules/strategy/schema"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 const poolMemberDSL = `name: member
@@ -298,7 +299,7 @@ func TestPoolSkippedRecordKeepsState(t *testing.T) {
 	h.frame(2, abcFrame(3, 2, 1))
 	expectAck(t, h.deliverWith(2, map[string]string{"f": "h1", "g": "hg"}, "skipped"))
 	skipped := h.resultAt(2)
-	if skipped.Status != store.StatusSkipped || skipped.SkipReason != upstream.SkipMarketFailed {
+	if skipped.Status != store.StatusSkipped || skipped.SkipReason != frame.SkipMarketFailed {
 		t.Fatalf("所有成员都没通过：%+v", skipped)
 	}
 	if got := h.state(); got.Targets["A|spot"] != "0.5" || got.Members["a"].Targets["A|spot"] != "1" {
@@ -308,7 +309,7 @@ func TestPoolSkippedRecordKeepsState(t *testing.T) {
 		t.Fatalf("跳过的期不应推进状态所在的期：%s", row.BarEndTime)
 	}
 	// 摘要也写成员状态（池详情里这些期不缺）：每个成员都记没通过的原因。
-	if pooled := h.summary(skipped).Pool; pooled == nil || len(pooled.Members) != 2 || pooled.Members[0].Status != engine.StatusSkipped || pooled.Members[0].Reason != upstream.SkipMarketFailed || pooled.Members[1].ID != "b" {
+	if pooled := h.summary(skipped).Pool; pooled == nil || len(pooled.Members) != 2 || pooled.Members[0].Status != engine.StatusSkipped || pooled.Members[0].Reason != frame.SkipMarketFailed || pooled.Members[1].ID != "b" {
 		t.Fatalf("skipped 记录的摘要要带池的成员状态：%s", skipped.SummaryJSON)
 	}
 	// 下一期恢复：从实例的规则状态接着算（成员 a 的上期持有 A 仍在）。

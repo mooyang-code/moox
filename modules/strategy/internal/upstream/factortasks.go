@@ -8,7 +8,6 @@ import (
 	"time"
 
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/factorname"
 	"github.com/mooyang-code/moox/packages/spacecontext"
@@ -17,9 +16,6 @@ import (
 // 策略实例与因子任务的关联、参数提交（设计 6.2、8.1、8.3）。实例创建时选定因子任务；声明了 factor_params 的实例第一次启用时
 // 调用 BindFactorTask 与主帧任务正式关联（独占、永久，幂等），其余实例不关联、只读任务的列；每期求出的下一期参数经结果表里的
 // 待投递记录异步提交。
-
-// ParamDecl 是因子定义声明的一个可调参数。
-type ParamDecl = dsl.ParamDecl
 
 // DatasetIDOfTask 由因子任务 ID 推导它的结果数据集。
 func DatasetIDOfTask(taskID string) (string, error) {

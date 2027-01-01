@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/stretchr/testify/require"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
+
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // driftPool 返回一个 drift 池的定义，allocation 是 method、ratios 之后追加的写法。

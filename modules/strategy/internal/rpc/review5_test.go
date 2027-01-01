@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
+	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 )
 
 // 定义锁按引用计数回收：用完即删，不随出现过的定义无限增长；有人等待时不提前删除。

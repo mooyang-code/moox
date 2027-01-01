@@ -1,0 +1,1747 @@
+{
+  "name": "core_weight_signal_and_market_hedge",
+  "final_state_json": {
+    "rules": {
+      "sig_long": {
+        "held": [
+          "D",
+          "E",
+          "F"
+        ]
+      },
+      "sig_short": {
+        "held": [
+          "A",
+          "B"
+        ]
+      }
+    },
+    "targets": {
+      "A|swap": "-0.35",
+      "B|swap": "-0.35",
+      "D|swap": "0.0946",
+      "E|swap": "0.3053",
+      "F|swap": "0.35"
+    }
+  },
+  "final_cash": 94.55343256739765,
+  "final_positions": [
+    {
+      "key": "A|swap",
+      "quantity": -0.5735476845509406,
+      "last_price": 57.7,
+      "value": -33.093701398589275
+    },
+    {
+      "key": "B|swap",
+      "quantity": -0.5262365557318908,
+      "last_price": 62.8875,
+      "value": -33.09370139858928
+    },
+    {
+      "key": "D|swap",
+      "quantity": 0.12289916318936331,
+      "last_price": 72.78125,
+      "value": 8.944754720875848
+    },
+    {
+      "key": "E|swap",
+      "quantity": 0.3207462551425178,
+      "last_price": 90,
+      "value": 28.867162962826605
+    },
+    {
+      "key": "F|swap",
+      "quantity": 0.30865591511362783,
+      "last_price": 107.21875,
+      "value": 33.09370139858928
+    }
+  ],
+  "metrics": {
+    "bars": 12,
+    "ok_bars": 12,
+    "skipped_bars": 0,
+    "initial_equity": 100,
+    "final_equity": 94.55343257,
+    "total_return": -0.05446567,
+    "max_drawdown": 0.0545,
+    "max_drawdown_trough_at": "2026-04-02T12:00:00Z",
+    "max_drawdown_bars": 12,
+    "positive_bars": 0,
+    "negative_bars": 12,
+    "flat_bars": 0,
+    "bar_win_rate": 0,
+    "bar_payoff_ratio": 0,
+    "average_turnover": 0.09685369,
+    "average_holdings": 5,
+    "total_traded": 229.8313779,
+    "total_fee": 0.09193255,
+    "gross_margin_bps": -232.981,
+    "net_margin_bps": -236.981,
+    "yearly": [
+      {
+        "period": "2026",
+        "start_bar_end": "2026-04-02T01:00:00Z",
+        "end_bar_end": "2026-04-02T12:00:00Z",
+        "bars": 12,
+        "ok_bars": 12,
+        "total_return": -0.05446567,
+        "max_drawdown": 0.0545,
+        "average_turnover": 0.09685369,
+        "total_traded": 229.8313779,
+        "gross_margin_bps": -232.981,
+        "net_margin_bps": -236.981
+      }
+    ],
+    "quarterly": [
+      {
+        "period": "2026-Q2",
+        "start_bar_end": "2026-04-02T01:00:00Z",
+        "end_bar_end": "2026-04-02T12:00:00Z",
+        "bars": 12,
+        "ok_bars": 12,
+        "total_return": -0.05446567,
+        "max_drawdown": 0.0545,
+        "average_turnover": 0.09685369,
+        "total_traded": 229.8313779,
+        "gross_margin_bps": -232.981,
+        "net_margin_bps": -236.981
+      }
+    ],
+    "worst_year": {
+      "period": "2026",
+      "start_bar_end": "2026-04-02T01:00:00Z",
+      "end_bar_end": "2026-04-02T12:00:00Z",
+      "bars": 12,
+      "ok_bars": 12,
+      "total_return": -0.05446567,
+      "max_drawdown": 0.0545,
+      "average_turnover": 0.09685369,
+      "total_traded": 229.8313779,
+      "gross_margin_bps": -232.981,
+      "net_margin_bps": -236.981
+    },
+    "leg_attribution": {
+      "long": {
+        "price_pnl": 1.17197349,
+        "fee": 0.05982933,
+        "net_pnl": 1.11214417,
+        "average_exposure": 0.7634
+      },
+      "short": {
+        "price_pnl": -6.52660837,
+        "fee": 0.03210322,
+        "net_pnl": -6.5587116,
+        "average_exposure": 0.7
+      }
+    },
+    "capacity_p10": 34797.875,
+    "capacity_samples": 12,
+    "unfilled_bars": 0,
+    "liquidations": 0,
+    "first_bar_end": "2026-04-02T01:00:00Z",
+    "last_bar_end": "2026-04-02T12:00:00Z",
+    "limitations": [
+      "研究回放：按当期 close 成交的理想化假设，与实盘在 bar_end 之后成交不同",
+      "区间内历史行版本未验证：因子结果行不携带版本，只核对了回放开始时的因子定义指纹",
+      "基础集合取每期有行的标的，与实时事件名单可能不同；数据集的全部标的绑定（含已停用）都参与读取",
+      "手续费只按实际成交额计；不含滑点与盘口冲击",
+      "每根都精确调到目标金额；实盘按调仓阈值调，长期持有的策略手续费会偏高",
+      "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
+      "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率",
+      "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
+      "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
+      "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（加密对 BTC-USDT，不足 30 日或爆仓省略）；低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）",
+      "区间不足一周，不给出年化收益"
+    ]
+  },
+  "bars": [
+    {
+      "bar_end": "2026-04-02T01:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.143"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.2569"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "5536e20a6a2a58adf27fbef7d0cd74c08f97bd563292e4f3d6f74c81f7e91248",
+      "items_sha256": "d251e90ab755b6ab96c435c2bbc61561bd818c13bf22f85dc019d972d34d8792",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4499",
+        "net": "0.0499",
+        "cash": "0.9501",
+        "turnover": "0.725",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.4 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.0005796238413570132,
+      "cash": 99.9420376158643,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.699594263310971,
+          "last_price": 50,
+          "value": -34.979713165548546
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5829952194258091,
+          "last_price": 60,
+          "value": -34.979713165548546
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.17864639223833723,
+          "last_price": 80,
+          "value": 14.291711379066978
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.2852789940390293,
+          "last_price": 90,
+          "value": 25.675109463512637
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.3497971316554855,
+          "last_price": 100,
+          "value": 34.979713165548546
+        }
+      ],
+      "outcome": {
+        "equity_before": 100,
+        "equity_after": 99.9420376158643,
+        "traded": 144.90596033922526,
+        "fee": 0.0579623841356901,
+        "turnover": 0.7245298016961264,
+        "spot_value": 0,
+        "swap_value": 4.987107677031073,
+        "swap_gross_value": 144.90596033922526,
+        "long_gross_value": 74.94653400812817,
+        "short_gross_value": 69.95942633109709,
+        "long_fee": 0.029978613603251263,
+        "short_fee": 0.027983770532438838,
+        "traded_by_key": {
+          "A|swap": 34.979713165548546,
+          "B|swap": 34.979713165548546,
+          "D|swap": 14.291711379066978,
+          "E|swap": 25.675109463512637,
+          "F|swap": 34.979713165548546
+        }
+      },
+      "events": [
+        {
+          "market": "swap",
+          "instrument_id": "A",
+          "bar_end_time": "2026-04-02T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.69959426,
+          "price": 50,
+          "value": -34.97971317
+        },
+        {
+          "market": "swap",
+          "instrument_id": "B",
+          "bar_end_time": "2026-04-02T01:00:00Z",
+          "action": "open_short",
+          "prev_quantity": 0,
+          "quantity": -0.58299522,
+          "price": 60,
+          "value": -34.97971317
+        },
+        {
+          "market": "swap",
+          "instrument_id": "D",
+          "bar_end_time": "2026-04-02T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.17864639,
+          "price": 80,
+          "value": 14.29171138
+        },
+        {
+          "market": "swap",
+          "instrument_id": "E",
+          "bar_end_time": "2026-04-02T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.28527899,
+          "price": 90,
+          "value": 25.67510946
+        },
+        {
+          "market": "swap",
+          "instrument_id": "F",
+          "bar_end_time": "2026-04-02T01:00:00Z",
+          "action": "open_long",
+          "prev_quantity": 0,
+          "quantity": 0.34979713,
+          "price": 100,
+          "value": 34.97971317
+        }
+      ]
+    },
+    {
+      "bar_end": "2026-04-02T02:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.0851"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.3148"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "33de3f00e8e0c89f4b5fcf45d8f9b51e662eed3434a5f42cb138d401905ebddf",
+      "items_sha256": "73d3af72a46250e8aa2a75064f134eb8ec349f408f4cc2a1a9ef0a6c646f11c0",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4499",
+        "net": "0.0499",
+        "cash": "0.9501",
+        "turnover": "0.0579",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.4 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.00535852214453536,
+      "cash": 99.4064959941297,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.6862381380265375,
+          "last_price": 50.7,
+          "value": -34.79227359794545
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5773453407665704,
+          "last_price": 60.2625,
+          "value": -34.79227359794545
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.10661826305286114,
+          "last_price": 79.34375,
+          "value": 8.459492809100452
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.34770183265502314,
+          "last_price": 90,
+          "value": 31.29316493895208
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.3456543791165025,
+          "last_price": 100.65625,
+          "value": 34.79227359794545
+        }
+      ],
+      "outcome": {
+        "equity_before": 99.41160305918984,
+        "equity_after": 99.4064959941297,
+        "traded": 12.767662650374724,
+        "fee": 0.0051070650601498895,
+        "turnover": 0.06421615916792346,
+        "spot_value": 0,
+        "swap_value": 4.960384150107082,
+        "swap_gross_value": 144.1294785418889,
+        "long_gross_value": 74.54493134599798,
+        "short_gross_value": 69.5845471958909,
+        "long_price_pnl": 0.11231767274250354,
+        "short_price_pnl": -0.6427522294169582,
+        "long_fee": 0.00470001251430063,
+        "short_fee": 0.0004070525458492597,
+        "traded_by_key": {
+          "A|swap": 0.6771555519207766,
+          "B|swap": 0.3404758127023726,
+          "D|swap": 5.7149818750601185,
+          "E|swap": 5.618055475439448,
+          "F|swap": 0.4169939352520089
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T03:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.0686"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.3313"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "32dd222b0335c80228b378ff20912b1aaa89264cde9e59746e06b830a14de1bb",
+      "items_sha256": "ec439eda3ec7756cf15138a218ba26e817268cc41b11f35af666fc67e98e5713",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4499",
+        "net": "0.0499",
+        "cash": "0.9501",
+        "turnover": "0.0165",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.4 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.004796771445176318,
+      "cash": 98.92966575268002,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.6736455839190276,
+          "last_price": 51.4,
+          "value": -34.62538301343802
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5720839820477162,
+          "last_price": 60.525,
+          "value": -34.62538301343802
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.08624718119947707,
+          "last_price": 78.6875,
+          "value": 6.786575070633852
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.36417109182069896,
+          "last_price": 90,
+          "value": 32.775398263862904
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.3417681235132686,
+          "last_price": 101.3125,
+          "value": 34.625383013438025
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.93144359672667,
+        "equity_after": 98.92966575268002,
+        "traded": 4.444610116636284,
+        "fee": 0.0017778440466545136,
+        "turnover": 0.02246308127653432,
+        "spot_value": 0,
+        "swap_value": 4.936590321058745,
+        "swap_gross_value": 143.4381223748108,
+        "long_gross_value": 74.18735634793478,
+        "short_gross_value": 69.25076602687604,
+        "long_price_pnl": 0.15686745116676465,
+        "short_price_pnl": -0.6319198485697957,
+        "long_fee": 0.001391563639620648,
+        "short_fee": 0.00038628040703386546,
+        "traded_by_key": {
+          "A|swap": 0.6472572811260093,
+          "B|swap": 0.3184437364586543,
+          "D|swap": 1.6029495033381593,
+          "E|swap": 1.4822333249108226,
+          "F|swap": 0.3937262708026381
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T04:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.0946"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.3053"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "002ddfaa215b35c77753e77788519272f918a5abcf2037eca00cdc7058e0f30b",
+      "items_sha256": "5a31beb9dddee3f73276224607212f0bea2367d5e3c5460499663f93cdf18341",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          }
+        },
+        "gross": "1.4499",
+        "net": "0.0499",
+        "cash": "0.9501",
+        "turnover": "0.026",
+        "notes": [
+          "A 的合成权重 -0.442937853107344632 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "B 的合成权重 -0.357062146892655367 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.4 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.004616283812737598,
+      "cash": 98.47297833806638,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.661526725879527,
+          "last_price": 52.1,
+          "value": -34.46554241832336
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5669840414283095,
+          "last_price": 60.7875,
+          "value": -34.465542418323366
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.11938221867240514,
+          "last_price": 78.03125,
+          "value": 9.315543750781114
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.33404222540679757,
+          "last_price": 90,
+          "value": 30.06380028661178
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.33800102892624806,
+          "last_price": 101.96875,
+          "value": 34.46554241832336
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.47562741704259,
+        "equity_after": 98.47297833806638,
+        "traded": 6.6226974404909615,
+        "fee": 0.0026490789761963846,
+        "turnover": 0.033626073852994876,
+        "spot_value": 0,
+        "swap_value": 4.913801619069524,
+        "swap_gross_value": 142.77597129236298,
+        "long_gross_value": 73.84488645571625,
+        "short_gross_value": 68.93108483664673,
+        "long_price_pnl": 0.1676856183934257,
+        "short_price_pnl": -0.6217239540308483,
+        "long_fee": 0.0022725169184923183,
+        "short_fee": 0.00037656205770406645,
+        "traded_by_key": {
+          "A|swap": 0.6313925038579811,
+          "B|swap": 0.310012640402185,
+          "D|swap": 2.585568392809419,
+          "E|swap": 2.7115979772511274,
+          "F|swap": 0.384125926170249
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T05:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.1392"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.296"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "04ba1faa098ece60381268cd7129a39e659e08318d530f38feed78c78d486d03",
+      "items_sha256": "65f52b56c550add92e5bb1d7510d55d236dc11ae865d40c78467cec03fc68fe8",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          }
+        },
+        "gross": "1.4852",
+        "net": "0.0852",
+        "cash": "0.9148",
+        "turnover": "0.027",
+        "notes": [
+          "A 的合成权重 -0.446187363834422657 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "B 的合成权重 -0.353812636165577342 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.364757709251101321 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.004784548684980572,
+      "cash": 98.00182957905287,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.649633340012663,
+          "last_price": 52.8,
+          "value": -34.30064035266861
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5618450508217626,
+          "last_price": 61.05,
+          "value": -34.30064035266861
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.17630829954641936,
+          "last_price": 77.375,
+          "value": 13.641854677404197
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.3223171283933304,
+          "last_price": 90,
+          "value": 29.008541555399734
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.33423279271784273,
+          "last_price": 102.625,
+          "value": 34.30064035266861
+        }
+      ],
+      "outcome": {
+        "equity_before": 98.00454491330487,
+        "equity_after": 98.00182957905287,
+        "traded": 6.788335630026593,
+        "fee": 0.002715334252010637,
+        "turnover": 0.03463275930739526,
+        "spot_value": 0,
+        "swap_value": 8.349755880135323,
+        "swap_gross_value": 145.55231729080975,
+        "long_gross_value": 76.95103658547254,
+        "short_gross_value": 68.60128070533722,
+        "long_price_pnl": 0.14346859422908442,
+        "short_price_pnl": -0.6119020189905949,
+        "long_fee": 0.0023386517918905976,
+        "short_fee": 0.00037668246012003976,
+        "traded_by_key": {
+          "A|swap": 0.6279707737704143,
+          "B|swap": 0.3137353765296851,
+          "D|swap": 4.404655507626851,
+          "E|swap": 1.0552587312120458,
+          "F|swap": 0.3867152408875967
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T06:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.186"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.2895"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.3243"
+        }
+      ],
+      "state_sha256": "0ac87bd52a50800a9eabbb32f4f06f723ecee5c676c85229579d2a085d85d4b9",
+      "items_sha256": "1213bb5b73008883514e659b1de18777727e3c7d6d987a260ef2a9bedb30b824",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7998"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4998",
+        "net": "0.0998",
+        "cash": "0.9002",
+        "turnover": "0.0395",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.00512529281826557,
+      "cash": 97.49954150573446,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.6378474677945264,
+          "last_price": 53.5,
+          "value": -34.12483952700716
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5565723062508814,
+          "last_price": 61.3125,
+          "value": -34.12483952700717
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.23638178046522745,
+          "last_price": 76.71875,
+          "value": 18.134914720066668
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.3136235251767802,
+          "last_price": 90,
+          "value": 28.22611726591022
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.30614561026623693,
+          "last_price": 103.28125,
+          "value": 31.619101310309784
+        }
+      ],
+      "outcome": {
+        "equity_before": 97.50323986384704,
+        "equity_after": 97.49954150573446,
+        "traded": 9.245895281481697,
+        "fee": 0.0036983581125926792,
+        "turnover": 0.04741327208404875,
+        "spot_value": 0,
+        "swap_value": 9.730454242272334,
+        "swap_gross_value": 146.229812350301,
+        "long_gross_value": 77.98013329628667,
+        "short_gross_value": 68.24967905401434,
+        "long_price_pnl": 0.10363794864374659,
+        "short_price_pnl": -0.6022276638495803,
+        "long_fee": 0.003316826386523694,
+        "short_fee": 0.00038153172606898527,
+        "traded_by_key": {
+          "A|swap": 0.630544163670308,
+          "B|swap": 0.3232851515021551,
+          "D|swap": 4.608762364239809,
+          "E|swap": 0.7824242894895157,
+          "F|swap": 2.90087931257991
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T07:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.2114"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.2666"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.3218"
+        }
+      ],
+      "state_sha256": "a559b073d3bff0d5bbdf7625ccd9683f1f296197aa5a9a3625ed10e8d3760360",
+      "items_sha256": "069facc87f003cf47a5431666247b37878ad0991b61ce12a8b93f5e60bf03c04",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7998"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4998",
+        "net": "0.0998",
+        "cash": "0.9002",
+        "turnover": "0.0254",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.005634983125511361,
+      "cash": 96.95013323460455,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.6260617459799198,
+          "last_price": 54.2,
+          "value": -33.93254663211165
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5510766809924751,
+          "last_price": 61.575,
+          "value": -33.93254663211165
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.2694528600268916,
+          "last_price": 76.0625,
+          "value": 20.495258165795445
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.2871878391149514,
+          "last_price": 90,
+          "value": 25.846905520345626
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.30016647384145095,
+          "last_price": 103.9375,
+          "value": 31.198552874895807
+        }
+      ],
+      "outcome": {
+        "equity_before": 96.95273056119434,
+        "equity_after": 96.95013323460455,
+        "traded": 6.493316474512909,
+        "fee": 0.0025973265898051635,
+        "turnover": 0.033487022164963555,
+        "spot_value": 0,
+        "swap_value": 9.675623296813576,
+        "swap_gross_value": 145.40580982526018,
+        "long_gross_value": 77.54071656103687,
+        "short_gross_value": 67.8650932642233,
+        "long_price_pnl": 0.045782513306912465,
+        "short_price_pnl": -0.5925934578470282,
+        "long_fee": 0.002206454890749947,
+        "short_fee": 0.0003908716990552165,
+        "traded_by_key": {
+          "A|swap": 0.6387861223516751,
+          "B|swap": 0.3383931252863661,
+          "D|swap": 2.515468989159082,
+          "E|swap": 2.379211745564593,
+          "F|swap": 0.6214564921511929
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T08:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.1906"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.2365"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "f0d901c263621dd0a4242564015c9525bcfa958533651fa3ff5ca9e965bf20a7",
+      "items_sha256": "92ed27bedd841cf4e3232cbb0fc86ee362c72d6b5b25c02b22f57674eb52b283",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4771",
+        "net": "0.0771",
+        "cash": "0.9229",
+        "turnover": "0.0396",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.372850678733031674 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.0058387968983475425,
+      "cash": 96.38406109737996,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.6144703348649001,
+          "last_price": 54.9,
+          "value": -33.734421384083014
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5455333961444595,
+          "last_price": 61.8375,
+          "value": -33.734421384083014
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.24362439512852896,
+          "last_price": 75.40625,
+          "value": 18.370802045160637
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.2532758938836709,
+          "last_price": 90,
+          "value": 22.79483044953038
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.3225280801585469,
+          "last_price": 104.59375,
+          "value": 33.734421384083014
+        }
+      ],
+      "outcome": {
+        "equity_before": 96.38738819272388,
+        "equity_after": 96.38406109737996,
+        "traded": 8.31773835978991,
+        "fee": 0.0033270953439159642,
+        "turnover": 0.04314744136006064,
+        "spot_value": 0,
+        "swap_value": 7.431211110608004,
+        "swap_gross_value": 142.36889664694004,
+        "long_gross_value": 74.90005387877403,
+        "short_gross_value": 67.46884276816603,
+        "long_price_pnl": 0.02015580906580458,
+        "short_price_pnl": -0.5829008509464635,
+        "long_fee": 0.002935434805114464,
+        "short_fee": 0.0003916605388015,
+        "traded_by_key": {
+          "A|swap": 0.6363684702145846,
+          "B|swap": 0.3427828767891654,
+          "D|swap": 1.9476276812421602,
+          "E|swap": 3.0520750708152455,
+          "F|swap": 2.3388842607287543
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T09:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.143"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.2569"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "5536e20a6a2a58adf27fbef7d0cd74c08f97bd563292e4f3d6f74c81f7e91248",
+      "items_sha256": "d251e90ab755b6ab96c435c2bbc61561bd818c13bf22f85dc019d972d34d8792",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4499",
+        "net": "0.0499",
+        "cash": "0.9501",
+        "turnover": "0.034",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.4 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.005443009263809584,
+      "cash": 95.85944175994332,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.6034317376974859,
+          "last_price": 55.6,
+          "value": -33.55080461598022
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5402706057323706,
+          "last_price": 62.1,
+          "value": -33.55080461598022
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.18338327988858752,
+          "last_price": 74.75,
+          "value": 13.707900171671916
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.2736254509792165,
+          "last_price": 90,
+          "value": 24.626290588129482
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.31877249041311373,
+          "last_price": 105.25,
+          "value": 33.55080461598022
+        }
+      ],
+      "outcome": {
+        "equity_before": 95.86250988978756,
+        "equity_after": 95.85944175994332,
+        "traded": 7.670324610590516,
+        "fee": 0.0030681298442362067,
+        "turnover": 0.04000690478169742,
+        "spot_value": 0,
+        "swap_value": 4.783386143821179,
+        "swap_gross_value": 138.98660460774204,
+        "long_gross_value": 71.88499537578161,
+        "short_gross_value": 67.10160923196044,
+        "long_price_pnl": 0.05178054330094928,
+        "short_price_pnl": -0.573331750893354,
+        "long_fee": 0.002691903729396627,
+        "short_fee": 0.0003762261148395794,
+        "traded_by_key": {
+          "A|swap": 0.6137460025082291,
+          "B|swap": 0.3268192845907194,
+          "D|swap": 4.503023364185623,
+          "E|swap": 1.8314601385991018,
+          "F|swap": 0.39527582070684275
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T10:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.0851"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.3148"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "33de3f00e8e0c89f4b5fcf45d8f9b51e662eed3434a5f42cb138d401905ebddf",
+      "items_sha256": "73d3af72a46250e8aa2a75064f134eb8ec349f408f4cc2a1a9ef0a6c646f11c0",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4499",
+        "net": "0.0499",
+        "cash": "0.9501",
+        "turnover": "0.0579",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.4 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.005009763092317265,
+      "cash": 95.37920866656422,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.5929435707512883,
+          "last_price": 56.3,
+          "value": -33.38272303329753
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5353012312414918,
+          "last_price": 62.3625,
+          "value": -33.38272303329753
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.10954730537359261,
+          "last_price": 74.09375,
+          "value": 8.116770657524627
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.3336152765359386,
+          "last_price": 90,
+          "value": 30.025374888234474
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.31521013191664826,
+          "last_price": 105.90625,
+          "value": 33.38272303329753
+        }
+      ],
+      "outcome": {
+        "equity_before": 95.38406767895705,
+        "equity_after": 95.37920866656422,
+        "traded": 12.147530982100042,
+        "fee": 0.004859012392840017,
+        "turnover": 0.06367693933428226,
+        "spot_value": 0,
+        "swap_value": 4.759422512461569,
+        "swap_gross_value": 138.2903146456517,
+        "long_gross_value": 71.52486857905663,
+        "short_gross_value": 66.76544606659506,
+        "long_price_pnl": 0.08884916940672033,
+        "short_price_pnl": -0.5642232503929825,
+        "long_fee": 0.004498857826536675,
+        "short_fee": 0.000360154566303342,
+        "traded_by_key": {
+          "A|swap": 0.590483799070924,
+          "B|swap": 0.309902616687431,
+          "D|swap": 5.470784236720403,
+          "E|swap": 5.399084300104988,
+          "F|swap": 0.37727602951629535
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T11:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.0686"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.3313"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "32dd222b0335c80228b378ff20912b1aaa89264cde9e59746e06b830a14de1bb",
+      "items_sha256": "ec439eda3ec7756cf15138a218ba26e817268cc41b11f35af666fc67e98e5713",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.8"
+          }
+        },
+        "gross": "1.4499",
+        "net": "0.0499",
+        "cash": "0.9501",
+        "turnover": "0.0165",
+        "notes": [
+          "A 的合成权重 -0.45 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.4 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.004427370028598054,
+      "cash": 94.95692961676248,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.58306886606784,
+          "last_price": 57,
+          "value": -33.23492536586688
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5306974110318066,
+          "last_price": 62.625,
+          "value": -33.234925365866886
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.08870189442328386,
+          "last_price": 73.4375,
+          "value": 6.5140453717099085
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.3495470086892603,
+          "last_price": 90,
+          "value": 31.459230782033426
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.31188199756825224,
+          "last_price": 106.5625,
+          "value": 33.23492536586688
+        }
+      ],
+      "outcome": {
+        "equity_before": 94.9585978237563,
+        "equity_after": 94.95692961676248,
+        "traded": 4.170517484551287,
+        "fee": 0.0016682069938205152,
+        "turnover": 0.02195966231668559,
+        "spot_value": 0,
+        "swap_value": 4.7383507878764455,
+        "swap_gross_value": 137.67805225134398,
+        "long_gross_value": 71.20820151961021,
+        "short_gross_value": 66.46985073173377,
+        "long_price_pnl": 0.1349662299188803,
+        "short_price_pnl": -0.5555770727267966,
+        "long_fee": 0.0013277380307852799,
+        "short_fee": 0.00034046896303523513,
+        "traded_by_key": {
+          "A|swap": 0.562858166956552,
+          "B|swap": 0.28831424063153577,
+          "D|swap": 1.530834866663299,
+          "E|swap": 1.4338558937989525,
+          "F|swap": 0.35465431650094814
+        }
+      }
+    },
+    {
+      "bar_end": "2026-04-02T12:00:00Z",
+      "status": "ok",
+      "targets": [
+        {
+          "instrument_id": "A",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "B",
+          "market": "swap",
+          "weight": "-0.35"
+        },
+        {
+          "instrument_id": "D",
+          "market": "swap",
+          "weight": "0.0946"
+        },
+        {
+          "instrument_id": "E",
+          "market": "swap",
+          "weight": "0.3053"
+        },
+        {
+          "instrument_id": "F",
+          "market": "swap",
+          "weight": "0.35"
+        }
+      ],
+      "state_sha256": "002ddfaa215b35c77753e77788519272f918a5abcf2037eca00cdc7058e0f30b",
+      "items_sha256": "5a31beb9dddee3f73276224607212f0bea2367d5e3c5460499663f93cdf18341",
+      "summary": {
+        "universe": 6,
+        "rules": {
+          "sig_long": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 3,
+            "weighted": 3,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          },
+          "sig_short": {
+            "expected": 6,
+            "aged_out": 0,
+            "available": 6,
+            "missing": 0,
+            "filtered": 0,
+            "scored": 6,
+            "selected": 2,
+            "weighted": 2,
+            "budget": "0.8",
+            "allocated": "0.7999"
+          }
+        },
+        "gross": "1.4499",
+        "net": "0.0499",
+        "cash": "0.9501",
+        "turnover": "0.026",
+        "notes": [
+          "A 的合成权重 -0.442937853107344632 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "B 的合成权重 -0.357062146892655367 超过 portfolio.max_weight，裁剪为 -0.35，超出部分留现金",
+          "F 的合成权重 0.4 超过 portfolio.max_weight，裁剪为 0.35，超出部分留现金"
+        ]
+      },
+      "bar_return": -0.004249263860924168,
+      "cash": 94.55343256739765,
+      "holdings": 5,
+      "positions": [
+        {
+          "key": "A|swap",
+          "quantity": -0.5735476845509406,
+          "last_price": 57.7,
+          "value": -33.093701398589275
+        },
+        {
+          "key": "B|swap",
+          "quantity": -0.5262365557318908,
+          "last_price": 62.8875,
+          "value": -33.09370139858928
+        },
+        {
+          "key": "D|swap",
+          "quantity": 0.12289916318936331,
+          "last_price": 72.78125,
+          "value": 8.944754720875848
+        },
+        {
+          "key": "E|swap",
+          "quantity": 0.3207462551425178,
+          "last_price": 90,
+          "value": 28.867162962826605
+        },
+        {
+          "key": "F|swap",
+          "quantity": 0.30865591511362783,
+          "last_price": 107.21875,
+          "value": 33.09370139858928
+        }
+      ],
+      "outcome": {
+        "equity_before": 94.55593528280802,
+        "equity_after": 94.55343256739765,
+        "traded": 6.256788525968352,
+        "fee": 0.002502715410387341,
+        "turnover": 0.03308511785777846,
+        "spot_value": 0,
+        "swap_value": 4.718216285113186,
+        "swap_gross_value": 137.09302187947029,
+        "long_gross_value": 70.90561908229174,
+        "short_gross_value": 66.18740279717855,
+        "long_price_pnl": 0.1464619426888855,
+        "short_price_pnl": -0.5474562766433404,
+        "long_fee": 0.002170753725907923,
+        "short_fee": 0.0003319616844794183,
+        "traded_by_key": {
+          "A|swap": 0.5493721735250929,
+          "B|swap": 0.2805320376734528,
+          "D|swap": 2.4889199673812197,
+          "E|swap": 2.592067819206825,
+          "F|swap": 0.3458965281817612
+        }
+      }
+    }
+  ]
+}

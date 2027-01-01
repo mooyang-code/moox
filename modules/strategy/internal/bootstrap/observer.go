@@ -11,23 +11,23 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/paramsubmit"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/report"
-	"github.com/prometheus/client_golang/prometheus"
-
-	"github.com/mooyang-code/moox/modules/strategy/internal/period"
-	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/frame"
+	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
 // accumulatingReasons 是“数据还没攒够”的跳过原因：View 的历史不足以判断 min_age_bars。数据重置、新建因子任务之后必然出现一段，
 // 数据攒够自动恢复。只要还在积累期上限之内，这类跳过记为 partial（Monitor 显示“积累中”，不告警，也不计模块失败）；
 // 超过上限仍然不足，说明不是在积累（例如 min_age_bars 超过 View 保留根数），回到失败处理。
 var accumulatingReasons = map[string]bool{
-	upstream.SkipHistoryInsufficient: true,
+	frame.SkipHistoryInsufficient: true,
 }
 
 // warmingReasons 是只在本次会话还没产出过 ok 之前才算积累期的跳过原因：实例刚启用、前几根因子还是空的，
@@ -35,7 +35,7 @@ var accumulatingReasons = map[string]bool{
 // 出过 ok 之后再出现就是真的缺数，照常走数据集告警，不再当积累期（见 warmingUp）。
 var warmingReasons = map[string]bool{
 	engine.SkipTooManyMissing: true,
-	upstream.SkipMarketFailed: true,
+	frame.SkipMarketFailed:    true,
 }
 
 // minAccumulationLimit 是积累期上限的下限：上游因子的回看窗口可达两三天（1h 因子任务），min_age_bars 对应的时长更短时也要给足。
