@@ -18,10 +18,11 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
+	"github.com/mooyang-code/moox/packages/factorexpr/panel"
 )
 
 // FilledColumn 是表达式里可以引用的虚拟列：该行是填充行时为 1，否则为 0（设计 3.4）。
-const FilledColumn = "is_filled"
+const FilledColumn = panel.FilledColumn
 
 var (
 	// ErrDiscontinuous 表示追加的行与窗口末尾不连续，调用方应当重新载入该标的。

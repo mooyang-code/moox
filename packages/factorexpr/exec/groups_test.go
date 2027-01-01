@@ -201,3 +201,65 @@ func TestCrossPresentOnlyUniverse(t *testing.T) {
 	expectCells(t, panel, plain, 0, "venue:a", map[string]float64{"A": 4, "E": 4})
 	expectCells(t, panel, present, 0, "venue:a", map[string]float64{"A": 3, "D": 3, "E": math.NaN()})
 }
+
+// 同一程序内混用同一表达式的 current 与 observed（PresentOnly）因子，无论注册顺序如何，runtimeKey 不得错误合并两者的截面节点。
+func TestCrossPresentOnlyDoesNotMergeWithCurrent(t *testing.T) {
+	panel := groupPanel(t)
+	sE, _ := panel.SeriesIndex(SeriesKey{Subject: "E", Tag: "venue:a"})
+	yCol, _ := panel.ColumnIndex("y")
+	// E 没有源行但列 y 有值（模拟 delay 带来的上一期值）。
+	panel.Set(yCol, sE, 0, 9)
+
+	fCur, err := factorexpr.Compile("output: cs_count(y > 0)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fObs, err := factorexpr.Compile("cross_section_history: observed\noutput: cs_count(y > 0)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	orders := [][]factorexpr.ProgramInput{
+		{
+			{Key: "cur", FactorID: "cur", Factor: fCur, Universe: ""},
+			{Key: "obs", FactorID: "obs", Factor: fObs, Universe: "observed"},
+		},
+		{
+			{Key: "obs", FactorID: "obs", Factor: fObs, Universe: "observed"},
+			{Key: "cur", FactorID: "cur", Factor: fCur, Universe: ""},
+		},
+	}
+	for orderIdx, inputs := range orders {
+		prog, err := factorexpr.NewProgram(inputs)
+		if err != nil {
+			t.Fatalf("order %d NewProgram: %v", orderIdx, err)
+		}
+		res, err := Run(context.Background(), prog, panel, Options{
+			Start:       0,
+			End:         0,
+			Workers:     1,
+			PresentOnly: map[string]bool{"observed": true},
+		})
+		if err != nil {
+			t.Fatalf("order %d Run: %v", orderIdx, err)
+		}
+		curCol := columnByName(res, "cur")
+		obsCol := columnByName(res, "obs")
+		// cur 计入全部 4 条有效序列（含无源行的 E），obs 只计入有源行的 3 条（A/C/D），且 E 在 obs 下为 NaN。
+		expectCells(t, panel, res, curCol, "venue:a", map[string]float64{"A": 4, "D": 4, "E": 4})
+		expectCells(t, panel, res, obsCol, "venue:a", map[string]float64{"A": 3, "D": 3, "E": math.NaN()})
+
+		// 即使调用方误把 "" 也塞入 PresentOnly，computeCross 与 runtimeKey 均只对非空 Universe 生效，不得合并。
+		res2, err := Run(context.Background(), prog, panel, Options{
+			Start:       0,
+			End:         0,
+			Workers:     1,
+			PresentOnly: map[string]bool{"": true, "observed": true},
+		})
+		if err != nil {
+			t.Fatalf("order %d Run(empty PresentOnly): %v", orderIdx, err)
+		}
+		expectCells(t, panel, res2, curCol, "venue:a", map[string]float64{"A": 4, "D": 4, "E": 4})
+		expectCells(t, panel, res2, obsCol, "venue:a", map[string]float64{"A": 3, "D": 3, "E": math.NaN()})
+	}
+}

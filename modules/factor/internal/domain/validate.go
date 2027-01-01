@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/mooyang-code/moox/packages/factorexpr/panel"
 	"github.com/mooyang-code/moox/packages/factorname"
 )
 
@@ -140,7 +141,7 @@ type SourceColumn struct {
 // other members' outputs and the result dataset's existing column origins.
 // FilledColumn 是因子表达式里可以引用的虚拟输入列（不属于源数据集的字段）：本地时序存储里该行是填充行时为 1，否则为 0。
 // 默认把填充值当正常值参与计算，需要排除填充值的因子用它判断。与 serieswindow.FilledColumn 一致。
-const FilledColumn = "is_filled"
+const FilledColumn = panel.FilledColumn
 
 // resultColumnOrigins maps a result column to the member key that owns it; a
 // column owned by the same member is reused rather than reported as a conflict.

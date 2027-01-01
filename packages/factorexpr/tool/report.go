@@ -335,7 +335,7 @@ func ComputeReport(opts ReportOptions) (ReportResult, error) {
 		if err != nil {
 			return ReportResult{}, fmt.Errorf("编译 %s：%w", entry.FactorID, err)
 		}
-		inputs = append(inputs, factorexpr.ProgramInput{FactorID: entry.FactorID, Factor: factor})
+		inputs = append(inputs, programInputForFactor(entry.FactorID, factor))
 		lookbacks[entry.FactorID] = factor.Lookback
 		factors[entry.FactorID] = factor
 	}
@@ -486,10 +486,11 @@ func ComputeReport(opts ReportOptions) (ReportResult, error) {
 		}
 	}
 	execRes, err := exec.Run(context.Background(), program, panel, exec.Options{
-		Start:   pad,
-		End:     pad + numTimes - 1,
-		Workers: opts.Workers,
-		Params:  params,
+		Start:       pad,
+		End:         pad + numTimes - 1,
+		Workers:     opts.Workers,
+		Params:      params,
+		PresentOnly: observedPresentOnly(inputs),
 	})
 	if err != nil {
 		return ReportResult{}, err

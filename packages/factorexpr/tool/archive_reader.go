@@ -17,32 +17,20 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/factorexpr/exec"
+	"github.com/mooyang-code/moox/packages/factorexpr/panel"
 )
 
 // FilledColumn 是生产因子引擎提供的虚拟列：填充行为 1、真实行为 0，不要求出现在源 CSV 中。
-const FilledColumn = "is_filled"
+const FilledColumn = panel.FilledColumn
 
-// FillRule 描述网格上缺失周期的填充规则，与 modules/factor/internal/seriesstore 保持一致。
-type FillRule string
+// FillRule 描述网格上缺失周期的填充规则，与 packages/factorexpr/panel 保持单一口径。
+type FillRule = panel.FillRule
 
 const (
-	FillPrev      FillRule = "prev"
-	FillPrevClose FillRule = "prev_close"
-	FillZero      FillRule = "zero"
+	FillPrev      = panel.FillPrev
+	FillPrevClose = panel.FillPrevClose
+	FillZero      = panel.FillZero
 )
-
-// DefaultFillRule 返回字段默认的缺期填充规则，与 modules/factor/internal/seriessync.DefaultFill 完全一致。
-func DefaultFillRule(name string) FillRule {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "open", "high", "low", "close":
-		return FillPrevClose
-	case "volume", "quote_volume", "amount", "turnover", "turnover_rate", "trades", "trade_num", "trade_count", "num_trades", "count",
-		"taker_buy_volume", "taker_buy_quote_volume", "taker_buy_base_volume":
-		return FillZero
-	default:
-		return FillPrev
-	}
-}
 
 type archiveDatasetMeta struct {
 	Frequency string `json:"frequency"`
@@ -91,18 +79,10 @@ func loadArchiveMeta(inputPath string) (archiveDatasetMeta, error) {
 func (m archiveDatasetMeta) fillRuleFor(col string) FillRule {
 	for _, c := range m.Columns {
 		if c.Name == col {
-			switch strings.TrimSpace(c.Attributes["fill"]) {
-			case string(FillPrev):
-				return FillPrev
-			case string(FillPrevClose):
-				return FillPrevClose
-			case string(FillZero):
-				return FillZero
-			}
-			break
+			return panel.ResolveFillRule(col, c.Attributes["fill"])
 		}
 	}
-	return DefaultFillRule(col)
+	return panel.DefaultFillRule(col)
 }
 
 type timeFilter struct {
@@ -549,9 +529,9 @@ type panelBuildResult struct {
 	emptyGridPeriods int
 }
 
-// buildPanelFromBars 按给定时间网格装配 exec.Panel；fillGaps 为真时严格按生产 seriesstore.fillRow 规则
-// （prev_close / zero / prev，按数据集是否含 close 列判定是否回退，并维护虚拟列 is_filled）
-// 填充单条序列在 [firstReal, lastReal] 之间的缺失周期，同时统计全市场无真实行的网格时刻数以检测漏传 --observed-grid。
+// buildPanelFromBars 按给定时间网格通过统一 panel.Builder 装配 exec.Panel；fillGaps 为真时严格按生产
+// seriesstore.fillRow 规则填充单条序列在 [firstReal, lastReal] 之间的缺失周期并维护虚拟列 is_filled，
+// 同时返回独立 realPresent 掩码与全市场无真实行的网格时刻数以检测漏传 --observed-grid。
 func buildPanelFromBars(
 	loaded *loadedBarData,
 	times []time.Time,
@@ -571,42 +551,38 @@ func buildPanelFromBars(
 			keys = append(keys, row.key)
 		}
 	}
-	panel, err := exec.NewPanel(len(times)+pad, panelColumns, keys)
+
+	fillRules := make(map[string]panel.FillRule, len(panelColumns)+1)
+	for _, name := range panelColumns {
+		if name == FilledColumn {
+			continue
+		}
+		fillRules[name] = loaded.meta.fillRuleFor(name)
+	}
+	hasCloseCol := loaded.columns[panel.CloseField]
+	closeRule := loaded.meta.fillRuleFor(panel.CloseField)
+	if hasCloseCol {
+		fillRules[panel.CloseField] = closeRule
+	}
+
+	builder, err := panel.NewBuilder(panel.Options{
+		Times:          len(times),
+		Pad:            pad,
+		Columns:        panelColumns,
+		Series:         keys,
+		FillGaps:       fillGaps,
+		FillRules:      fillRules,
+		HasCloseColumn: hasCloseCol,
+		CloseFillRule:  closeRule,
+	})
 	if err != nil {
 		return panelBuildResult{}, err
 	}
 
-	numSeries := len(panel.Series())
-	numTimes := len(times)
-	realPresent := make([][]bool, numSeries)
-	firstReal := make([]int, numSeries)
-	lastReal := make([]int, numSeries)
-	periodHasReal := make([]bool, numTimes)
-	for s := 0; s < numSeries; s++ {
-		realPresent[s] = make([]bool, numTimes)
-		firstReal[s] = numTimes
-		lastReal[s] = -1
-	}
-
-	hasCloseCol := loaded.columns["close"]
-	closeSlot, closeLoaded := loaded.numColIndex["close"]
-	var closeGrid [][]float64
-	if fillGaps && hasCloseCol && closeLoaded {
-		closeGrid = make([][]float64, numSeries)
-		for s := 0; s < numSeries; s++ {
-			closeGrid[s] = make([]float64, numTimes)
-			for t := 0; t < numTimes; t++ {
-				closeGrid[s][t] = math.NaN()
-			}
-		}
-	}
-
 	panelSlots := make([]int, len(panelColumns))
-	filledColIdx := -1
 	for c, name := range panelColumns {
 		if name == FilledColumn {
 			panelSlots[c] = -2
-			filledColIdx = c
 			continue
 		}
 		if slot, ok := loaded.numColIndex[name]; ok {
@@ -615,9 +591,11 @@ func buildPanelFromBars(
 			panelSlots[c] = -1
 		}
 	}
+	closeSlot, closeLoaded := loaded.numColIndex[panel.CloseField]
+	vals := make([]float64, len(panelColumns))
 
 	for _, row := range loaded.rows {
-		s, ok := panel.SeriesIndex(row.key)
+		s, ok := builder.SeriesIndex(row.key)
 		if !ok {
 			continue
 		}
@@ -625,112 +603,31 @@ func buildPanelFromBars(
 		if !ok {
 			continue
 		}
-		t := ti + pad
 		for c, slot := range panelSlots {
 			switch slot {
 			case -2:
-				panel.Set(c, s, t, 0)
+				vals[c] = 0
 			case -1:
-				panel.Set(c, s, t, math.NaN())
+				vals[c] = math.NaN()
 			default:
-				panel.Set(c, s, t, row.numVals[slot])
+				vals[c] = row.numVals[slot]
 			}
 		}
-		if closeGrid != nil && closeSlot < len(row.numVals) {
-			closeGrid[s][ti] = row.numVals[closeSlot]
+		closeVal := math.NaN()
+		if closeLoaded && closeSlot < len(row.numVals) {
+			closeVal = row.numVals[closeSlot]
 		}
-		panel.MarkPresent(s, t)
-		realPresent[s][ti] = true
-		periodHasReal[ti] = true
-		if ti < firstReal[s] {
-			firstReal[s] = ti
-		}
-		if ti > lastReal[s] {
-			lastReal[s] = ti
+		if err := builder.AddRow(s, ti, vals, closeVal); err != nil {
+			return panelBuildResult{}, err
 		}
 	}
 
-	emptyPeriods := 0
-	for _, has := range periodHasReal {
-		if !has {
-			emptyPeriods++
-		}
-	}
-
-	if !fillGaps {
-		return panelBuildResult{panel: panel, realPresent: realPresent, emptyGridPeriods: emptyPeriods}, nil
-	}
-
-	rules := make([]FillRule, len(panelColumns))
-	for c, name := range panelColumns {
-		if name == FilledColumn {
-			continue
-		}
-		rules[c] = loaded.meta.fillRuleFor(name)
-	}
-	closeRule := loaded.meta.fillRuleFor("close")
-	prevVals := make([]float64, len(panelColumns))
-	for s := 0; s < numSeries; s++ {
-		if firstReal[s] > lastReal[s] {
-			continue
-		}
-		prevClose := math.NaN()
-		for c := range prevVals {
-			prevVals[c] = math.NaN()
-		}
-		for ti := firstReal[s]; ti <= lastReal[s]; ti++ {
-			t := ti + pad
-			if realPresent[s][ti] {
-				for c, name := range panelColumns {
-					if name == FilledColumn {
-						continue
-					}
-					prevVals[c] = panel.Value(c, s, t)
-				}
-				if closeGrid != nil {
-					prevClose = closeGrid[s][ti]
-				}
-				continue
-			}
-			// 内部缺失周期：与生产 seriesstore.fillRow 逐位对齐。
-			// 只要数据集包含 close 列，FillPrevClose 严格取 prevClose（包括 NaN 传播），不退回本列前值；
-			// 且即使 close 未被因子直接引用，也按 closeRule 同步推进 nextClose。
-			nextClose := prevClose
-			if hasCloseCol && closeRule == FillZero {
-				nextClose = 0
-			}
-			for c, name := range panelColumns {
-				if name == FilledColumn {
-					panel.Set(c, s, t, 1)
-					continue
-				}
-				var val float64
-				switch rules[c] {
-				case FillZero:
-					val = 0
-				case FillPrevClose:
-					if hasCloseCol {
-						val = prevClose
-					} else {
-						val = prevVals[c]
-					}
-				default:
-					val = prevVals[c]
-				}
-				panel.Set(c, s, t, val)
-				prevVals[c] = val
-				if name == "close" {
-					nextClose = val
-				}
-			}
-			prevClose = nextClose
-			if filledColIdx >= 0 {
-				panel.Set(filledColIdx, s, t, 1)
-			}
-			panel.MarkPresent(s, t)
-		}
-	}
-	return panelBuildResult{panel: panel, realPresent: realPresent, emptyGridPeriods: emptyPeriods}, nil
+	built := builder.Build()
+	return panelBuildResult{
+		panel:            built.Panel,
+		realPresent:      built.RealPresent,
+		emptyGridPeriods: built.EmptyGridPeriods,
+	}, nil
 }
 
 // checkEvenGridHolidayGuard 防止股票等交易时段数据（无论单标的或多标的）漏传 --observed-grid 时在默认 --fill-gaps 下被静默填充周末/休市并算出错误结果。

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
+	"github.com/mooyang-code/moox/packages/factorexpr/panel"
 )
 
 // Source 标识一个数据源：空间、数据集和频率。
@@ -42,7 +43,7 @@ const (
 )
 
 // CloseField 是 FillPrevClose 取值的字段名。
-const CloseField = "close"
+const CloseField = panel.CloseField
 
 // Field 是数据集的一个字段。
 type Field struct {

@@ -3,11 +3,11 @@ package seriessync
 import (
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/packages/factorexpr/panel"
 )
 
 // FieldsFromColumns 把数据集的字段定义转成本地存储的字段表：只取启用的、不是保留名的列；
@@ -51,28 +51,24 @@ func ValueTypes(columns []storageio.ColumnInfo) map[string]string {
 	return out
 }
 
-// DefaultFill 是没有 fill 属性时按字段名给的填充规则。
+// DefaultFill 是没有 fill 属性时按字段名给的填充规则（与 packages/factorexpr/panel 共用唯一规则）。
 func DefaultFill(name string) seriesstore.FillRule {
-	switch strings.ToLower(name) {
-	case "open", "high", "low", "close":
-		return seriesstore.FillPrevClose
-	case "volume", "quote_volume", "amount", "turnover", "turnover_rate", "trades", "trade_num", "trade_count", "num_trades", "count",
-		"taker_buy_volume", "taker_buy_quote_volume", "taker_buy_base_volume":
-		return seriesstore.FillZero
-	}
-	return seriesstore.FillPrev
+	return toSeriesFillRule(panel.DefaultFillRule(name))
 }
 
 func fillRule(col storageio.ColumnInfo) seriesstore.FillRule {
-	switch strings.TrimSpace(col.Attributes["fill"]) {
-	case "prev":
-		return seriesstore.FillPrev
-	case "prev_close":
+	return toSeriesFillRule(panel.ResolveFillRule(col.ColumnName, col.Attributes["fill"]))
+}
+
+func toSeriesFillRule(rule panel.FillRule) seriesstore.FillRule {
+	switch rule {
+	case panel.FillPrevClose:
 		return seriesstore.FillPrevClose
-	case "zero":
+	case panel.FillZero:
 		return seriesstore.FillZero
+	default:
+		return seriesstore.FillPrev
 	}
-	return DefaultFill(col.ColumnName)
 }
 
 // FrameToColumns 把一个标的的帧（data_time、series_tag、按 fields 顺序的字段值）转成列式行，按（时间、标签）排序。
