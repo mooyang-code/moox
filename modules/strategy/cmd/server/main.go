@@ -2,6 +2,8 @@ package main
 
 import (
 	"flag"
+	"fmt"
+	"os"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/bootstrap"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
@@ -17,6 +19,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "migrate-db" {
+		if err := runMigrateDB(os.Args[2:], os.Stdout); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "策略库迁移失败：%v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	// 业务配置的位置；要在 trpc.NewServer 解析命令行之前定义。
 	configPath := flag.String("config", "config/app.yaml", "strategy 业务配置")
 	ctx := trpc.BackgroundContext()

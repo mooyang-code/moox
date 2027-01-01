@@ -9,9 +9,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/spf13/cobra"
+
 	"github.com/mooyang-code/moox/modules/cli/internal/gatewayio"
 	"github.com/mooyang-code/moox/packages/tracecontext"
-	"github.com/spf13/cobra"
 )
 
 // 版本信息变量的引用
@@ -168,7 +169,12 @@ func mountCommands(root *cobra.Command) {
 		if err != nil || eventbusGroup == root {
 			panic("命令组 eventbus 不存在")
 		}
-		eventbusGroup.AddCommand(newEventBusRotateCommand())
+		eventbusGroup.AddCommand(newEventBusRotateCommand(), newEventBusMigrateFormatCommand())
+		strategyGroup, _, err := root.Find([]string{"strategy"})
+		if err != nil || strategyGroup == root {
+			panic("命令组 strategy 不存在")
+		}
+		strategyGroup.AddCommand(newStrategyMigrateDBCommand())
 		factorEngine, _, err := root.Find([]string{"factor", "engine"})
 		if err != nil || factorEngine == root {
 			panic("命令组 factor engine 不存在")

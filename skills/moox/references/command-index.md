@@ -126,6 +126,7 @@
 | `eventbus consumer` | 查看一个消费者的积压与投递状态 |
 | `eventbus consumers` | 列出消费者 |
 | `eventbus events` | 列出已注册的事件定义与主题拓扑 |
+| `eventbus migrate-format` | 在流拓扑未变且事件协议向后兼容时刷新 EventBus data-format（默认只预览，--yes 才执行） |
 | `eventbus overview` | EventBus 概览：连接数、流、消费者与积压 |
 | `eventbus rotate` | 在控制机轮换指定 NATS 角色的 EventBus 凭据，并给出全集群下发清单（默认只预览，--yes 才执行） |
 | `eventbus streams` | 列出流 |
@@ -359,6 +360,7 @@
 | `strategy instance show` | 查看一个策略实例 |
 | `strategy instance update` | 修改停用中的策略实例绑定的策略定义与账户（保留未给出的绑定，防止误摘实盘账户；因子任务创建时写定，不能改；默认只预览，--yes 才执行） |
 | `strategy list` | 列出策略定义 |
+| `strategy migrate-db` | 对已有策略 SQLite 库执行增量 schema 迁移并刷新 data-format（默认只预览，--yes 才执行） |
 | `strategy replay bars` | 查看回放逐期明细 |
 | `strategy replay cancel` | 取消回放 |
 | `strategy replay compare` | 对多条回放按共同区间日频对齐对比、计算全样本/下跌日相关矩阵与策略池边际贡献 |

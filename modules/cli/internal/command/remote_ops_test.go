@@ -7,11 +7,12 @@ import (
 	"errors"
 	"testing"
 
-	setupssh "github.com/mooyang-code/moox/modules/cli/internal/setup/ssh"
-	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	setupssh "github.com/mooyang-code/moox/modules/cli/internal/setup/ssh"
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 )
 
 func useMultiHostFake(t *testing.T, fake *hostFakeSSH, dialErrByHost map[string]error) *hostRemote {
@@ -88,6 +89,50 @@ func TestEventBusRotatePreviewOrderAndExecute(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &decoded))
 	assert.Equal(t, "rotated", decoded["status"])
 	assert.Len(t, decoded["next_commands"], 4)
+}
+
+func TestStrategyAndEventBusMigratePreviewAndExecute(t *testing.T) {
+	fake := &hostFakeSSH{result: setupssh.Result{Stdout: `{"status":"ok"}` + "\n"}}
+	useMultiHostFake(t, fake, nil)
+
+	// strategy migrate-db：不带 --yes 仅预览，不发 SSH
+	out, _, err := execCobra(newStrategyMigrateDBCommand())
+	require.NoError(t, err)
+	assert.Empty(t, fake.ran)
+	preview := parsePreview(t, out)
+	assert.Equal(t, "strategy_migrate_db", preview["action"])
+	assert.Equal(t, "trading", preview["host"])
+
+	// strategy migrate-db --yes：走 SSH 执行远端 moox-strategy migrate-db --yes
+	out, _, err = execCobra(newStrategyMigrateDBCommand(), "--yes")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"status":"ok"`)
+	require.Len(t, fake.ran, 1)
+	assert.Equal(t, []string{
+		"/data/moox/bin/moox-strategy", "migrate-db",
+		"--config", "/data/moox/config/strategy/app.yaml",
+		"--yes",
+	}, fake.ran[0])
+
+	// eventbus migrate-format：不带 --yes 仅预览
+	fake.ran = nil
+	out, _, err = execCobra(newEventBusMigrateFormatCommand())
+	require.NoError(t, err)
+	assert.Empty(t, fake.ran)
+	preview = parsePreview(t, out)
+	assert.Equal(t, "eventbus_migrate_format", preview["action"])
+	assert.Equal(t, "storage", preview["host"])
+
+	// eventbus migrate-format --yes：走 SSH 执行远端 moox-eventbus migrate-format --yes
+	out, _, err = execCobra(newEventBusMigrateFormatCommand(), "--yes")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"status":"ok"`)
+	require.Len(t, fake.ran, 1)
+	assert.Equal(t, []string{
+		"/data/moox/bin/moox-eventbus", "migrate-format",
+		"--config", "/data/moox/config/eventbus/app.yaml",
+		"--yes",
+	}, fake.ran[0])
 }
 
 func TestHostKeysListAndDeletePreview(t *testing.T) {
