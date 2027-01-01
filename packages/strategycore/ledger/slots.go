@@ -528,7 +528,7 @@ func (d *denseLedger) clearFundingSnapshot() {
 	d.fundingSlots = d.fundingSlots[:0]
 }
 
-// syncPublicPositions 将外部直接改写过的 l.Positions / l.FundingBasis 同步进稠密槽位。
+// syncFromPublicMapsIfNeeded 将外部直接改写过的 l.Positions / l.FundingBasis 同步进稠密槽位。
 func (l *Ledger) syncFromPublicMapsIfNeeded() {
 	d := l.ensureDense()
 	if d.skipMapSync || d.positionsStale {
@@ -620,7 +620,7 @@ func (l *Ledger) ensureDense() *denseLedger {
 	return l.dense
 }
 
-// loadMapInputs 将 map 形式的 Step / Mark 输入装载进当期 epoch 缓冲。
+// loadMarkMapInputs 将 map 形式的 Mark 输入装载进当期 epoch 缓冲。
 func (l *Ledger) loadMarkMapInputs(prices, funding, adjFactors map[string]float64, suspended map[string]bool) {
 	d := l.dense
 	d.ensureCap(d.table.Len(), l.Positions)

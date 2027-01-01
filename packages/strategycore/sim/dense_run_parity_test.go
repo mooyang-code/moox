@@ -16,6 +16,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
 	"github.com/mooyang-code/moox/packages/strategycore/frame"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/pool"
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
@@ -894,6 +895,104 @@ portfolio:
 	}
 	for w := 1; w < workers; w++ {
 		assertSimResultsByteIdentical(t, fmt.Sprintf("PairedConcurrent/w%d", w), results[0], results[w])
+	}
+}
+
+// TestRunPoolConcurrentSharedMemorySource 验证 RunPool 多 goroutine 并发共享同一只读 MemorySource（含 *frame.Presence）时，
+// 入口自动 Fork 隔离各成员的 passed 集合，零数据竞争且各并发副本产出逐位一致。
+func TestRunPoolConcurrentSharedMemorySource(t *testing.T) {
+	const memberDSL = `name: pool_member_age
+bar: 1h
+market: {select: swap}
+universe:
+  min_age_bars: 5
+rules:
+  - id: r1
+    type: rank
+    side: long
+    score: "m"
+    select: {top: 1}
+    weight: {total: 1.0}
+portfolio:
+  leverage: 1.0
+`
+	const poolDSL = `name: pool_concurrent_age
+bar: 1h
+strategy_pool:
+  members:
+    - {id: a, strategy: ma}
+    - {id: b, strategy: mb}
+  allocation: {method: fixed, ratios: {a: 0.5, b: 0.5}}
+  fees: {swap_bps: 4}
+`
+	memberStrat, err := dsl.Parse([]byte(memberDSL))
+	require.NoError(t, err)
+	memberProg, err := dsl.Compile(memberStrat, []string{"close", "m"})
+	require.NoError(t, err)
+	memberRes := frame.NewResolved(memberStrat, period.DefaultCalendar, "1h", []string{"close", "m"}, nil, nil)
+
+	poolStrat, err := dsl.Parse([]byte(poolDSL))
+	require.NoError(t, err)
+	poolStrat.Market = dsl.SingleMarket(dsl.MarketSwap)
+	poolRes := frame.NewResolved(poolStrat, period.DefaultCalendar, "1h", []string{"close", "m"}, nil, nil)
+	cfg, err := pool.NewConfig(poolStrat, poolRes.Market, map[string]dsl.Strategy{"a": memberStrat, "b": memberStrat}, engine.PoolClock{})
+	require.NoError(t, err)
+
+	start := time.Date(2025, 11, 1, 0, 0, 0, 0, time.UTC)
+	bars := make([]period.PeriodBoundaries, 12)
+	rows := make(map[int64]map[string]frame.Row, len(bars))
+	presence := frame.NewPresence(memberRes, nil)
+	for i := range bars {
+		b, err := period.FromStorageStart(period.DefaultCalendar, "1h", start.Add(time.Duration(i)*time.Hour))
+		require.NoError(t, err)
+		bars[i] = b
+		presence.AddIndex("A-USDT", b.BarIndex-4)
+		presence.AddIndex("B-USDT", b.BarIndex-4)
+		rows[b.StorageStart.Unix()] = map[string]frame.Row{
+			"A-USDT": {SubjectID: "A-USDT", DataTime: b.StorageStart, Values: map[string]float64{"close": 100 + float64(i), "m": float64(i%2 + 1)}},
+			"B-USDT": {SubjectID: "B-USDT", DataTime: b.StorageStart, Values: map[string]float64{"close": 80 + float64(i)*0.5, "m": 1.5}},
+		}
+	}
+	sharedSrc := &MemorySource{Segments: map[string]MarketSegment{
+		dsl.MarketSwap: {Rows: frame.RangeRows{Bars: rows}, Ages: presence},
+	}}
+	subjects := []frame.Subject{
+		{SubjectID: "A-USDT", Active: true},
+		{SubjectID: "B-USDT", Active: true},
+	}
+
+	ctx := context.Background()
+	const workers = 8
+	results := make([]Result, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = RunPool(ctx, PoolRunRequest{
+				Config:        cfg,
+				Resolved:      poolRes,
+				PricesMarkets: []Market{{Market: dsl.MarketSwap, Subjects: subjects}},
+				Members: []PoolMember{
+					{ID: "a", Resolved: memberRes, Program: memberProg, Markets: []Market{{Market: dsl.MarketSwap, Subjects: subjects}}},
+					{ID: "b", Resolved: memberRes, Program: memberProg, Markets: []Market{{Market: dsl.MarketSwap, Subjects: subjects}}},
+				},
+				Bars: bars,
+				MemberSources: map[string]BarSource{
+					"a": sharedSrc,
+					"b": sharedSrc,
+				},
+				Options: Options{InitialEquity: 10000, SwapFeeBps: 4, ChunkBars: 6},
+			})
+		}(w)
+	}
+	wg.Wait()
+	for w := 0; w < workers; w++ {
+		require.NoError(t, errs[w], "RunPool worker %d 失败", w)
+	}
+	for w := 1; w < workers; w++ {
+		assertSimResultsByteIdentical(t, fmt.Sprintf("RunPoolConcurrent/w%d", w), results[0], results[w])
 	}
 }
 

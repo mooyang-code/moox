@@ -385,7 +385,8 @@ func TestExternallyExpandedSlotTableMapStepSuspendedAndHold(t *testing.T) {
 	near(t, "空仓权益不变", out.EquityAfter, 1000)
 }
 
-// TestDenseStepHoldSlotsWithoutTargetMatchesStep 验证 DenseStep.HoldSlots 表达“在 Hold 中但不在 Targets 中”的语义与 Step.Hold 逐位一致。
+// TestDenseStepHoldSlotsWithoutTargetMatchesStep 验证有价场景下 DenseStep.HoldSlots 表达“在 Hold 中但不在 Targets 中”
+// 真实触发 flagHold 保护原仓位不被清仓，并与 Step.Hold 逐位一致。
 func TestDenseStepHoldSlotsWithoutTargetMatchesStep(t *testing.T) {
 	ref := NewLedger(1000, 0, 0, 3)
 	ref.Step(Step{
@@ -395,8 +396,8 @@ func TestDenseStepHoldSlotsWithoutTargetMatchesStep(t *testing.T) {
 	})
 	refOut := ref.Step(Step{
 		OK:      true,
-		Prices:  map[string]float64{"B|spot": 100}, // A 缺价且仅在 Hold 中（不在 Targets 中）
-		Targets: map[string]float64{"B|spot": 0.5},
+		Prices:  map[string]float64{"A|spot": 120, "B|spot": 100}, // A 有价且仅在 Hold 中（不在 Targets 中）：必须保持 5 股不卖出
+		Targets: map[string]float64{"B|spot": 0.4},
 		Hold:    []string{"A|spot"},
 	})
 
@@ -411,16 +412,16 @@ func TestDenseStepHoldSlotsWithoutTargetMatchesStep(t *testing.T) {
 	})
 	gotOut := got.StepDense(DenseStep{
 		OK:        true,
-		Prices:    []DenseEntry{{Slot: sB, Value: 100}},
-		Targets:   []DenseTarget{{Slot: sB, Weight: 0.5}},
+		Prices:    []DenseEntry{{Slot: sA, Value: 120}, {Slot: sB, Value: 100}},
+		Targets:   []DenseTarget{{Slot: sB, Weight: 0.4}},
 		HoldSlots: []uint32{sA},
 	})
 
-	if len(refOut.Unfilled) != len(gotOut.Unfilled) || (len(refOut.Unfilled) > 0 && refOut.Unfilled[0] != gotOut.Unfilled[0]) {
-		t.Fatalf("HoldSlots Unfilled 不一致：want=%v got=%v", refOut.Unfilled, gotOut.Unfilled)
-	}
+	near(t, "HoldSlots 保持 A 数量不变", got.Positions["A|spot"].Quantity, 5)
+	near(t, "HoldSlots A Qty 对齐 Step", got.Positions["A|spot"].Quantity, ref.Positions["A|spot"].Quantity)
+	near(t, "HoldSlots B Qty 对齐 Step", got.Positions["B|spot"].Quantity, ref.Positions["B|spot"].Quantity)
 	near(t, "HoldSlots EquityAfter", gotOut.EquityAfter, refOut.EquityAfter)
-	near(t, "HoldSlots A Qty", got.Positions["A|spot"].Quantity, ref.Positions["A|spot"].Quantity)
+	near(t, "HoldSlots Cash", got.Cash, ref.Cash)
 }
 
 // TestDenseLedgerFixedArithmeticGolden 用手算精确期望值固定校验现货/永续、手续费、滑点、复权与资金费核算，防止新旧自比掩盖共同缺陷。

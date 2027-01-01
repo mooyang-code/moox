@@ -71,8 +71,6 @@ type simDenseRunner struct {
 	// 每个 req.Markets[i] 对应的 SymbolIndex 市场下标（-1 表示不在引擎市场中）
 	reqMktIdx       []int
 	staticActive    [][]uint64
-	staticSusp      [][]uint64
-	staticHasSusp   []bool
 	staticAllActive []bool
 
 	// 主帧非来源当期列与上一根列（仅含策略引用列，跳过附加来源列）
@@ -152,8 +150,6 @@ func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []
 			opts.OnBar == nil && !opts.HasAmount && opts.fillMode() == FillClose && !period.SessionCalendar(resolved.Calendar),
 		reqMktIdx:       make([]int, numMkts),
 		staticActive:    make([][]uint64, numMkts),
-		staticSusp:      make([][]uint64, numMkts),
-		staticHasSusp:   make([]bool, numMkts),
 		staticAllActive: make([]bool, numMkts),
 		sources:         make([][]denseSourceCache, numMkts),
 		symToLedgerSlot: make([][]uint32, numMkts),
@@ -214,7 +210,6 @@ func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []
 			continue
 		}
 		act := make([]uint64, denseBitWords(numSyms))
-		susp := make([]uint64, denseBitWords(numSyms))
 		hasSusp := false
 		for _, sub := range m.Subjects {
 			if sub.SubjectID == "" {
@@ -222,15 +217,12 @@ func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []
 			}
 			s, _ := syms.Lookup(sub.SubjectID)
 			if sub.Suspended {
-				denseSetBit(susp, s)
 				hasSusp = true
 			} else if sub.Active {
 				denseSetBit(act, s)
 			}
 		}
 		r.staticActive[mi] = act
-		r.staticSusp[mi] = susp
-		r.staticHasSusp[mi] = hasSusp
 		r.staticAllActive[mi] = !hasSusp
 	}
 

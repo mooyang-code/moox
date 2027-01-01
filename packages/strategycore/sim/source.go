@@ -24,6 +24,7 @@ type MarketSegment struct {
 // SubjectProvider 按 barEnd 返回一个市场在该时刻的标的清单及 Active/Suspended 状态。
 // 离线研究由 universe 与 tradable 驱动：未上市与已退市标的 Active=false, Suspended=false；
 // 停牌标的 Active=false, Suspended=true；正常可交易标的 Active=true, Suspended=false。
+// 返回的切片在当根求值期间不得被调用方改写，也不得跨市场复用同一底层数组。
 type SubjectProvider func(barEnd time.Time) []frame.Subject
 
 // Market 描述仿真中的一个市场及其标的清单来源。
@@ -66,15 +67,22 @@ func (m *MemorySource) Load(_ context.Context, _ []period.PeriodBoundaries, _ en
 	return m.Segments, nil
 }
 
-// Fork 返回共享只读行情与历史页位图、但为每个市场的 *frame.Presence 分配独立 passed 集合的轻量副本。
+// Fork 返回共享只读行情与历史页位图、但为每个不同的 *frame.Presence 分配独立 passed 集合的轻量副本。
+// 若同一次 MemorySource 内多个市场原本共用同一个 *frame.Presence，副本内保持同样共享关系。
 func (m *MemorySource) Fork() *MemorySource {
 	if m == nil {
 		return nil
 	}
 	segs := make(map[string]MarketSegment, len(m.Segments))
+	forkedByPtr := make(map[*frame.Presence]*frame.Presence, len(m.Segments))
 	for k, seg := range m.Segments {
-		if p, ok := seg.Ages.(*frame.Presence); ok {
-			seg.Ages = p.Fork()
+		if p, ok := seg.Ages.(*frame.Presence); ok && p != nil {
+			cp, seen := forkedByPtr[p]
+			if !seen {
+				cp = p.Fork()
+				forkedByPtr[p] = cp
+			}
+			seg.Ages = cp
 		}
 		segs[k] = seg
 	}
