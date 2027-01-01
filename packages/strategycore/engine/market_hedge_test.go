@@ -47,7 +47,7 @@ func rowsFrame(program *dsl.Program, rows map[string]map[string]Row, failed map[
 
 // hedgeState 是对冲币 X 的上期状态：规则 l 在现货持有 X 多头，规则 s 在永续持有 X 空头。
 func hedgeState() State {
-	return State{Rules: map[string]RuleState{"l": {Held: []string{"X"}}, "s": {Held: []string{"X"}}}, Targets: map[string]string{"X|spot": "0.5", "X|swap": "-0.5"}}
+	return State{Rules: map[string]RuleState{"l": {Held: []string{"X"}}, "s": {Held: []string{"X"}}}, Targets: decMap("X|spot", "0.5", "X|swap", "-0.5")}
 }
 
 // 对冲币 X 的永续证据不全是可冻结的市场不可用时，不只取永续的行：
@@ -122,7 +122,7 @@ func TestDelistedSwapShortIsClosed(t *testing.T) {
 			dsl.MarketSwap: {"A": values("m", 1, "v", 1), "B": values("m", 2, "v", 2)},
 		}
 		frame := rowsFrame(program, rows, nil, []string{"A", "B", "Y"})
-		previous := State{Rules: map[string]RuleState{"s": {Held: []string{"Y"}}}, Targets: map[string]string{"Y|swap": "-0.5"}}
+		previous := State{Rules: map[string]RuleState{"s": {Held: []string{"Y"}}}, Targets: decMap("Y|swap", "-0.5")}
 		decision, err := Evaluate(program, frame, previous)
 		if err != nil {
 			t.Fatal(err)
@@ -186,7 +186,7 @@ func swapDownWithHeldY(program *dsl.Program, withY bool) (Frame, State) {
 		down["Y"] = FailedMarket
 	}
 	frame := rowsFrame(program, map[string]map[string]Row{dsl.MarketSpot: spot, dsl.MarketSwap: {}}, map[string]map[string]map[string]string{dsl.MarketSwap: {"m": down}}, universe)
-	previous := State{Rules: map[string]RuleState{"s": {Held: []string{"X1", "X2", "X3", "Y"}}}, Targets: map[string]string{"X1|swap": "-0.125", "X2|swap": "-0.125", "X3|swap": "-0.125", "Y|swap": "-0.125"}}
+	previous := State{Rules: map[string]RuleState{"s": {Held: []string{"X1", "X2", "X3", "Y"}}}, Targets: decMap("X1|swap", "-0.125", "X2|swap", "-0.125", "X3|swap", "-0.125", "Y|swap", "-0.125")}
 	return frame, previous
 }
 
@@ -255,7 +255,7 @@ portfolio: {max_missing: 0.2}
 		}
 		frame := rowsFrame(program, map[string]map[string]Row{dsl.MarketSpot: spot, dsl.MarketSwap: swap}, failed, big)
 		frame.Expected["l1"] = []string{"A", "B", "C", "G1", "G2"}
-		previous := State{Rules: map[string]RuleState{"l2": {Held: []string{"G1", "G2"}}}, Targets: map[string]string{"G1|spot": "0.25", "G2|spot": "0.25"}}
+		previous := State{Rules: map[string]RuleState{"l2": {Held: []string{"G1", "G2"}}}, Targets: decMap("G1|spot", "0.25", "G2|spot", "0.25")}
 		decision, err := Evaluate(program, frame, previous)
 		if err != nil {
 			t.Fatal(err)
@@ -328,7 +328,7 @@ func TestWaivedHoldingShortRuleKeepsBatches(t *testing.T) {
 			t.Fatalf("应有三个批次：%+v", batches)
 		}
 		for _, batch := range batches {
-			if batch.BaseWeights["C"] != "1" {
+			if batch.BaseWeights["C"].String() != "1" {
 				t.Fatalf("每个批次都应持有 C：%+v", batches)
 			}
 		}

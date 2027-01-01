@@ -77,7 +77,7 @@ func swapDown(program *dsl.Program) Frame {
 func TestHeldSwapShortFreezesWhenSwapUnavailable(t *testing.T) {
 	for _, prefer := range []string{dsl.MarketSpot, dsl.MarketSwap} {
 		program := compileIn(t, dsl.Market{Select: dsl.MarketBoth, Prefer: prefer}, shortTopOneRule, "m")
-		previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "-0.5"}}
+		previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: decMap("A|swap", "-0.5")}
 		decision, err := Evaluate(program, swapDown(program), previous)
 		if err != nil {
 			t.Fatal(err)
@@ -95,7 +95,7 @@ func TestHeldSwapShortNotFrozenOnFactorFailure(t *testing.T) {
 	for _, prefer := range []string{dsl.MarketSpot, dsl.MarketSwap} {
 		program := compileIn(t, dsl.Market{Select: dsl.MarketBoth, Prefer: prefer}, shortTopOneRule, "m")
 		frame := singleCoinFailure(program, FailedFactor)
-		previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "-0.5"}}
+		previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: decMap("A|swap", "-0.5")}
 		decision, err := Evaluate(program, frame, previous)
 		if err != nil {
 			t.Fatal(err)
@@ -113,7 +113,7 @@ func TestHeldSwapLongFreezesWhenSwapUnavailable(t *testing.T) {
 	}
 	for _, mode := range modes {
 		program := compileIn(t, mode, longTopOneRule, "m")
-		previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "0.5"}}
+		previous := State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}}, Targets: decMap("A|swap", "0.5")}
 		decision, err := Evaluate(program, swapDown(program), previous)
 		if err != nil {
 			t.Fatal(err)
@@ -154,7 +154,7 @@ portfolio: {leverage: 2}
 	failed := map[string]map[string]map[string]string{dsl.MarketSwap: {"m": {"B": FailedMarket, "C": FailedMarket, "X": FailedMarket}}}
 	frame := marketFrame(program, rows, failed)
 	frame.Expected["s"] = []string{"X"}
-	previous := State{Rules: map[string]RuleState{"s": {Held: []string{"X"}}}, Targets: map[string]string{"X|swap": "-0.5"}}
+	previous := State{Rules: map[string]RuleState{"s": {Held: []string{"X"}}}, Targets: decMap("X|swap", "-0.5")}
 	decision, err := Evaluate(program, frame, previous)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ portfolio: {max_missing: 0.2}
 	rows := map[string]map[string]float64{dsl.MarketSpot: {"A": 1, "B": 2, "C": 3, "X": 4}, dsl.MarketSwap: {}}
 	failed := map[string]map[string]map[string]string{dsl.MarketSwap: {"m": {"B": FailedMarket, "C": FailedMarket, "D": FailedMarket, "X": FailedMarket}}}
 	frame := marketFrame(program, rows, failed)
-	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"D", "X"}}}, Targets: map[string]string{"D|swap": "0.5", "X|swap": "0.5"}}
+	previous := State{Rules: map[string]RuleState{"r": {Held: []string{"D", "X"}}}, Targets: decMap("D|swap", "0.5", "X|swap", "0.5")}
 	decision, err := Evaluate(program, frame, previous)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ rules:
     weight: {total: 0.5}
 portfolio: {max_missing: 1}
 `,
-			previous: State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}, "g": {Held: []string{"A"}}}, Targets: map[string]string{"A|swap": "1"}},
+			previous: State{Rules: map[string]RuleState{"r": {Held: []string{"A"}}, "g": {Held: []string{"A"}}}, Targets: decMap("A|swap", "1")},
 			rules:    []string{"r", "g"},
 		},
 		"hold 不写 filter": {
@@ -235,7 +235,7 @@ rules:
     weight: {total: 0.5}
 portfolio: {max_missing: 1}
 `,
-			previous: State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Hold: &HoldState{Entered: map[string]int64{"A": 0}}}}, Targets: map[string]string{"A|swap": "0.5"}},
+			previous: State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Hold: &HoldState{Entered: map[string]int64{"A": 0}}}}, Targets: decMap("A|swap", "0.5")},
 			rules:    []string{"r"},
 		},
 	}
@@ -248,7 +248,7 @@ portfolio: {max_missing: 1}
 			t.Fatal(err)
 		}
 		assertOK(t, decision)
-		if got := holdsOf(decision)["A|swap"]; got != tc.previous.Targets["A|swap"]+"(hold)" {
+		if got := holdsOf(decision)["A|swap"]; got != tc.previous.Targets["A|swap"].String()+"(hold)" {
 			t.Fatalf("%s：持有的永续 A 应冻结：%v", name, holdsOf(decision))
 		}
 		for _, ruleID := range tc.rules {
@@ -280,7 +280,7 @@ portfolio: {max_missing: 1}
 	frame.Expected["r"] = []string{"A", "B", "C"}
 	previous := State{
 		Rules:   map[string]RuleState{"r": {Held: []string{"A"}, Hold: &HoldState{Entered: map[string]int64{"A": 0}, Groups: map[string]float64{"A": 1}}}},
-		Targets: map[string]string{"A|swap": "0.5"},
+		Targets: decMap("A|swap", "0.5"),
 	}
 	decision, err := Evaluate(program, frame, previous)
 	if err != nil {

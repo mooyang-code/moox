@@ -484,7 +484,7 @@ portfolio:
 
 	prevState := engine.State{
 		Rules:   map[string]engine.RuleState{"r": {Held: []string{"A"}}},
-		Targets: map[string]string{"A|swap": "0.5"},
+		Targets: map[string]quant.Decimal{"A|swap": quant.Must("0.5")},
 	}
 	segsPref := map[string]MarketSegment{
 		dsl.MarketSpot: {Rows: frame.RangeRows{Bars: map[int64]map[string]frame.Row{
@@ -985,7 +985,7 @@ portfolio: {max_missing: 1}
 	progZero, err := dsl.Compile(stratZero, resZero.CompileColumns())
 	require.NoError(t, err)
 	prevState := engine.State{
-		Targets: map[string]string{"A|spot": "0.3", "B|spot": "0.6"},
+		Targets: map[string]quant.Decimal{"A|spot": quant.Must("0.3"), "B|spot": quant.Must("0.6")},
 		Rules: map[string]engine.RuleState{
 			"r": {Held: []string{"A", "B"}, Hold: &engine.HoldState{Entered: map[string]int64{"A": bars[0].BarIndex - 1, "B": bars[0].BarIndex - 1}}},
 		},

@@ -311,7 +311,11 @@ func TestPoolRandomSteps(t *testing.T) {
 
 func previousMember(state engine.State, id string) map[string]string {
 	if member, ok := state.Members[id]; ok {
-		return member.Targets
+		out := make(map[string]string, len(member.Targets))
+		for k, v := range member.Targets {
+			out[k] = v.String()
+		}
+		return out
 	}
 	return nil
 }

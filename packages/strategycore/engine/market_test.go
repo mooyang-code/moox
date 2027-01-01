@@ -118,7 +118,7 @@ func TestStickyMarketFollowsPositiveHolding(t *testing.T) {
 	mode := dsl.Market{Select: dsl.MarketBoth, Prefer: dsl.MarketSwap}
 	program := compileIn(t, mode, topOneRule, "m")
 	rows := map[string]map[string]float64{dsl.MarketSpot: {"A": 10}, dsl.MarketSwap: {"A": 1, "C": 7}}
-	previous := State{Targets: map[string]string{"A|spot": "1"}}
+	previous := State{Targets: decMap("A|spot", "1")}
 	decision, err := Evaluate(program, marketFrame(program, rows, nil), previous)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestShortHoldingDoesNotStickLongs(t *testing.T) {
 	mode := dsl.Market{Select: dsl.MarketBoth, Prefer: dsl.MarketSpot}
 	program := compileIn(t, mode, topOneRule, "m")
 	rows := map[string]map[string]float64{dsl.MarketSpot: {"A": 10}, dsl.MarketSwap: {"A": 10}}
-	previous := State{Targets: map[string]string{"A|swap": "-0.5"}}
+	previous := State{Targets: decMap("A|swap", "-0.5")}
 	decision, err := Evaluate(program, marketFrame(program, rows, nil), previous)
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestUnavailableMarketFreezesHoldings(t *testing.T) {
 	unavailable := map[string]map[string]map[string]string{dsl.MarketSwap: {"m": {"A": FailedMarket, "B": FailedMarket}}}
 	frame := marketFrame(program, rows, unavailable)
 	frame.Markets[dsl.MarketSwap] = MarketInput{Rows: map[string]Row{}, Failed: unavailable[dsl.MarketSwap]}
-	previous := State{Targets: map[string]string{"A|swap": "0.4"}}
+	previous := State{Targets: decMap("A|swap", "0.4")}
 	decision, err := Evaluate(program, frame, previous)
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestFreezeExpandsToAllNonZeroKeys(t *testing.T) {
 		dsl.MarketSwap: {"m": {"A": FailedMarket}},
 	}
 	frame := marketFrame(program, map[string]map[string]float64{}, unavailable)
-	previous := State{Targets: map[string]string{"A|spot": "0.2", "A|swap": "-0.1"}}
+	previous := State{Targets: decMap("A|spot", "0.2", "A|swap", "-0.1")}
 	decision, err := Evaluate(program, frame, previous)
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +308,7 @@ func TestTargetsCarryMarketAndStateKeys(t *testing.T) {
 	program := compile(t, topOneRule, "m")
 	decision := evaluate(t, program, frameOf(program, map[string]Row{"A": values("m", 3), "B": values("m", 1)}), State{})
 	assertOK(t, decision)
-	if len(decision.Targets) != 1 || decision.Targets[0].Market != testMarket || decision.State.Targets["A|swap"] != "1" {
+	if len(decision.Targets) != 1 || decision.Targets[0].Market != testMarket || decision.State.Targets["A|swap"].String() != "1" {
 		t.Fatalf("目标与状态不符：%+v %v", decision.Targets, decision.State.Targets)
 	}
 }
@@ -352,7 +352,7 @@ func TestHoldingMarketRowFirstForSpotSelectSwapPrefer(t *testing.T) {
 	program := compileIn(t, dsl.Market{Select: dsl.MarketSpot, Prefer: dsl.MarketSwap}, topOneRule+"portfolio: {max_missing: 1}\n", "m")
 	rows := map[string]map[string]float64{dsl.MarketSpot: {"A": 1, "B": 9}, dsl.MarketSwap: {}}
 	unavailable := map[string]map[string]map[string]string{dsl.MarketSwap: {"m": {"A": FailedMarket, "B": FailedMarket}}}
-	decision, err := Evaluate(program, marketFrame(program, rows, unavailable), State{Targets: map[string]string{"A|swap": "0.4"}})
+	decision, err := Evaluate(program, marketFrame(program, rows, unavailable), State{Targets: decMap("A|swap", "0.4")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestHoldingMarketRowFirstForSpotSelectSwapPrefer(t *testing.T) {
 
 	// 永续可用时，持仓币取永续的行（A=10 胜过 B=2）；若误取现货的行（A=1），入选的会变成 B。
 	rows = map[string]map[string]float64{dsl.MarketSpot: {"A": 1, "B": 2}, dsl.MarketSwap: {"A": 10, "B": 2}}
-	decision, err = Evaluate(program, marketFrame(program, rows, nil), State{Targets: map[string]string{"A|swap": "0.4"}})
+	decision, err = Evaluate(program, marketFrame(program, rows, nil), State{Targets: decMap("A|swap", "0.4")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestAgedOutRowsAreSkippedExceptForHeldPositions(t *testing.T) {
 	}
 	requireTargets(t, decision, map[string]string{"X|spot": "1"})
 	// 持有 X 的永续：豁免，用永续的行，持仓不被换掉。
-	decision, err = Evaluate(program, frame(), State{Targets: map[string]string{"X|swap": "1"}})
+	decision, err = Evaluate(program, frame(), State{Targets: decMap("X|swap", "1")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestAgedOutRowsAreSkippedExceptForHeldPositions(t *testing.T) {
 
 // HeldMarkets 返回上期各市场持有非零目标的标的：多空都算，零权重不算。
 func TestStateHeldMarkets(t *testing.T) {
-	held := State{Targets: map[string]string{"A|spot": "0.5", "A|swap": "-0.25", "B|swap": "0", "C|swap": "1"}}.HeldMarkets()
+	held := State{Targets: decMap("A|spot", "0.5", "A|swap", "-0.25", "B|swap", "0", "C|swap", "1")}.HeldMarkets()
 	if len(held["spot"]) != 1 || len(held["swap"]) != 2 {
 		t.Fatalf("持仓市场不符：%v", held)
 	}

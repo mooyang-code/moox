@@ -84,6 +84,7 @@ type Expression struct {
 	Stage           Stage
 	Rewritten       string
 	Program         *vm.Program
+	code            *bytecode
 	Normalizers     []*Normalizer
 	ParamRefs       []ParamRef
 	Columns         []string // 直接引用的当期列（不含截面函数参数内部的引用）；来源列写作 来源名.列名
@@ -155,9 +156,17 @@ func (e *Expression) collectColumns(set map[string]struct{}, previous bool) {
 	}
 }
 
-// Run 对一行环境求值。env 由引擎构造：列名 → float64，bars → []map[string]float64{当期, 上一根}，
+// Run 对一行环境求值（经编译后的紧凑字节码 VM 执行）。env 由引擎构造：列名 → float64，bars → []map[string]float64{当期, 上一根}，
 // score、instrument_id 与各 Normalizer.Variable。
 func (e *Expression) Run(env map[string]any) (any, error) {
+	if e == nil || e.code == nil {
+		return nil, errors.New("表达式尚未编译")
+	}
+	return e.runEnvViaBytecode(env)
+}
+
+// RunLegacy 保留 M3a-1 临时对拍入口，直接调用旧版 expr-lang/expr 运行时解释器（M3a-2 随旧引擎一并删除）。
+func (e *Expression) RunLegacy(env map[string]any) (any, error) {
 	if e == nil || e.Program == nil {
 		return nil, errors.New("表达式尚未编译")
 	}
@@ -290,7 +299,12 @@ func compileAnalyzed(expression *Expression, columns map[string]struct{}) error 
 	if err := checkConditionals(program.Node()); err != nil {
 		return err
 	}
+	bc, err := compileBytecode(program.Node(), expression)
+	if err != nil {
+		return fmt.Errorf("字节码编译失败：%w", err)
+	}
 	expression.Program = program
+	expression.code = bc
 	return nil
 }
 

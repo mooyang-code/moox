@@ -36,59 +36,11 @@ func (p pairOf) split(weight, tolerance quant.Decimal) []Target {
 	return []Target{long, short}
 }
 
-// evaluatePairs 对一帧输入求配对策略。
-func evaluatePairs(program *dsl.Program, frame Frame, previous State) Decision {
-	mode := program.Strategy.Market
-	pairs := make(map[string]pairOf)
-	synthetic := Frame{BarEnd: frame.BarEnd, BarIndex: frame.BarIndex, Rows: map[string]Row{}, RowMarket: map[string]string{},
-		Expected: map[string][]string{}, AgedOut: map[string][]string{}, FailedColumns: map[string]map[string]string{}}
-	// 上期每一对的权重是两条腿绝对值之和；已持有的配对按规则状态找，这样整对下架、不再是候选时也认得出来。
-	before := State{Rules: previous.Rules, Targets: map[string]string{}}
-	for i := range program.Rules {
-		rule := &program.Rules[i]
-		for _, pair := range pairCandidates(rule.Rule, mode, frame) {
-			pairs[pair.id] = pair
-			synthetic.Expected[rule.Rule.ID] = append(synthetic.Expected[rule.Rule.ID], pair.id)
-			synthetic.Universe = append(synthetic.Universe, pair.id)
-			addPairRow(rule, frame, pair, &synthetic)
-		}
-		for _, id := range previous.Rules[rule.Rule.ID].Held {
-			pair, ok := pairs[id]
-			if !ok {
-				if pair, ok = findPair(rule.Rule, mode, id); !ok {
-					continue
-				}
-				pairs[id] = pair
-				synthetic.Universe = append(synthetic.Universe, id)
-			}
-			if weight := pair.previousWeight(previous); !weight.IsZero() {
-				before.Targets[TargetKey(id, dsl.MarketSwap)] = weight.String()
-			}
-		}
-	}
-	if len(frame.Universe) == 0 {
-		synthetic.Universe = nil // 整个基础集合没有数据：整期跳过，不能当成全部下架去平仓
-	}
-	sort.Strings(synthetic.Universe)
-	if len(frame.Universe) > 0 && len(synthetic.Universe) == 0 {
-		return skipped(Decision{Summary: Summary{Universe: len(frame.Universe), Rules: map[string]RuleSummary{}}}, previous, SkipNoData, "没有两条腿都在架的配对")
-	}
-	held := indexHeld(before)
-	decision := evaluateFrame(program, dsl.SingleMarket(dsl.MarketSwap), synthetic, nil, before, held, held)
-	sortItems(program, decision.Items)
-	if decision.Status != StatusOK {
-		decision.State = previous
-		return decision
-	}
-	splitPairTargets(&decision, pairs, mode, previous, quantizationTolerance(program))
-	return decision
-}
-
 // previousWeight 返回这一对上期的总权重：两条腿绝对值之和。
 func (p pairOf) previousWeight(previous State) quant.Decimal {
 	sum := quant.Zero()
 	for _, leg := range p.legs() {
-		if weight, err := quant.Parse(previous.Targets[TargetKey(leg.InstrumentID, leg.Market)]); err == nil {
+		if weight := previous.Targets[TargetKey(leg.InstrumentID, leg.Market)]; !weight.IsZero() {
 			sum = sum.Add(abs(weight))
 		}
 	}
@@ -135,68 +87,6 @@ func findPair(rule dsl.Rule, mode dsl.Market, id string) (pairOf, bool) {
 		}
 	}
 	return pairOf{}, false
-}
-
-// addPairRow 把一对拼成一行：ratio、long.*、short.* 与按顺序算出的 let。
-//   - 任一条腿停牌或所在市场本期不可用：整对没有行，并在规则引用的每一列上记这个原因，已持有的据此保持不动；
-//   - 任一条腿没有行：整对没有行，按缺数处理；
-//   - 某一列上游失败：这一列记失败原因，不使用它的值；
-//   - let 依赖的列缺失，或结果不是有限数：不写进行里，按缺数处理。
-func addPairRow(rule *dsl.CompiledRule, frame Frame, pair pairOf, out *Frame) {
-	columns := rule.Columns()
-	fail := func(column, reason string) {
-		if out.FailedColumns[column] == nil {
-			out.FailedColumns[column] = make(map[string]string)
-		}
-		out.FailedColumns[column][pair.id] = reason
-	}
-	if reason := pairDown(frame, pair); reason != "" {
-		for _, column := range columns {
-			fail(column, reason)
-		}
-		return
-	}
-	rows, aged := map[string]Row{}, false
-	complete := true
-	for leg, target := range map[string]Target{dsl.LegLong: pair.long, dsl.LegShort: pair.short} {
-		market := frame.Markets[target.Market]
-		row, ok := market.Rows[target.InstrumentID]
-		complete = complete && ok
-		rows[leg] = row
-		_, young := market.AgedOut[target.InstrumentID]
-		aged = aged || young
-	}
-	if aged {
-		out.AgedOut[rule.Rule.ID] = append(out.AgedOut[rule.Rule.ID], pair.id)
-	}
-	values := map[string]float64{"ratio": decimalFloat(pair.ratio)}
-	for _, name := range columns {
-		leg, column := dsl.SplitSourceColumn(name)
-		if leg == "" {
-			continue
-		}
-		target := pair.long
-		if leg == dsl.LegShort {
-			target = pair.short
-		}
-		if reason, failed := frame.Markets[target.Market].Failed[column][target.InstrumentID]; failed {
-			fail(name, reason)
-			continue
-		}
-		if value, ok := rows[leg].Values[column]; ok {
-			values[name] = value
-		}
-	}
-	if !complete {
-		return
-	}
-	for _, item := range rule.Let {
-		if value, ok := letValue(item, pair.id, values); ok {
-			values[item.Name] = value
-		}
-	}
-	out.Rows[pair.id] = Row{Values: values}
-	out.RowMarket[pair.id] = dsl.MarketSwap
 }
 
 // pairDown 返回让整对保持不动的原因：任一条腿停牌，或所在市场本期不可用；都没有时为空。
@@ -250,8 +140,8 @@ func splitPairTargets(decision *Decision, pairs map[string]pairOf, mode dsl.Mark
 			continue
 		}
 		for _, leg := range pair.legs() {
-			weight, err := quant.Parse(previous.Targets[TargetKey(leg.InstrumentID, leg.Market)])
-			if err != nil || weight.IsZero() {
+			weight := previous.Targets[TargetKey(leg.InstrumentID, leg.Market)]
+			if weight.IsZero() {
 				continue
 			}
 			leg.Weight, leg.Hold = weight, true
@@ -283,7 +173,7 @@ func splitPairTargets(decision *Decision, pairs map[string]pairOf, mode dsl.Mark
 		return lessKey(TargetKey(targets[i].InstrumentID, targets[i].Market), TargetKey(targets[j].InstrumentID, targets[j].Market))
 	})
 	gross, spotNet, swapNet := quant.Zero(), quant.Zero(), quant.Zero()
-	decision.State.Targets = make(map[string]string, len(targets))
+	decision.State.Targets = make(map[string]quant.Decimal, len(targets))
 	for _, target := range targets {
 		gross = gross.Add(abs(target.Weight))
 		if target.Market == dsl.MarketSpot {
@@ -291,7 +181,7 @@ func splitPairTargets(decision *Decision, pairs map[string]pairOf, mode dsl.Mark
 		} else {
 			swapNet = swapNet.Add(target.Weight)
 		}
-		decision.State.Targets[TargetKey(target.InstrumentID, target.Market)] = target.Weight.String()
+		decision.State.Targets[TargetKey(target.InstrumentID, target.Market)] = target.Weight
 	}
 	net := spotNet.Add(swapNet)
 	decision.Targets = targets

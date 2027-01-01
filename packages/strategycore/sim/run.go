@@ -90,10 +90,11 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 		}))
 	}
 	book := NewBook(req.Resolved, duration, opts)
-	evalFn := req.EvaluateBarFn
-	if evalFn == nil {
-		evalFn = EvaluateBar
+	var session *engine.EvalSession
+	if req.EvaluateBarFn == nil {
+		session = engine.NewEvalSession(req.Program)
 	}
+	evalOpts := engine.EvaluateOptions{Explain: opts.Explain, Session: session}
 	state := req.State
 	bars := req.Bars
 	chunk := opts.chunkBars()
@@ -164,12 +165,27 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			book.SeedPreviousDay(segment[0], req.Markets, segments)
 		}
 		for idx, bar := range segment {
-			decision, f, err := evalFn(ctx, req.Program, req.Resolved, req.Markets, req.Members, segments, bar, state)
+			var (
+				decision engine.Decision
+				df       *engine.DenseFrame
+				f        engine.Frame
+				err      error
+			)
+			if req.EvaluateBarFn != nil {
+				decision, f, err = req.EvaluateBarFn(ctx, req.Program, req.Resolved, req.Markets, req.Members, segments, bar, state)
+			} else {
+				decision, df, f, err = EvaluateBarWithOptions(ctx, req.Program, req.Resolved, req.Markets, req.Members, segments, bar, state, evalOpts)
+			}
 			if err != nil {
 				return exitWith(err)
 			}
 			if tuned && decision.Status == engine.StatusOK {
-				outcome := engine.EvaluateParams(req.Program, f, req.Resolved.FactorParams)
+				var outcome engine.ParamOutcome
+				if df != nil {
+					outcome = engine.EvaluateParamsDense(req.Program, df, req.Resolved.FactorParams, session)
+				} else {
+					outcome = engine.EvaluateParams(req.Program, f, req.Resolved.FactorParams)
+				}
 				if len(outcome.Params) > 0 {
 					next = outcome.Params
 				}

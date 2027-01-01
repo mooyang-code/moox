@@ -7,6 +7,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/frame"
 
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
 // 本文件补齐现货、永续各一个任务的组合矩阵（第二轮总审查）：选币市场不可用、新上永续与永续下架在其他模式下、持有的永续空头或多头遇到
@@ -75,7 +76,7 @@ func TestDualMatrixDelistedSwapHeldShortIsClosed(t *testing.T) {
 		world.dsl = ucLongShortDSL(mode)
 		world.members = map[string][]string{"spot": {"A", "B", "C", "X", "Y"}, "swap": {"B", "C", "D", "X"}}
 		world.rows["spot"]["Y"] = 9
-		world.state = engine.State{Rules: map[string]engine.RuleState{"s": {Held: []string{"Y"}}}, Targets: map[string]string{"Y|swap": "-0.5"}}
+		world.state = engine.State{Rules: map[string]engine.RuleState{"s": {Held: []string{"Y"}}}, Targets: map[string]quant.Decimal{"Y|swap": quant.Must("-0.5")}}
 		if _, targets := evaluateDual(t, world); !reflect.DeepEqual(targets, want) {
 			t.Fatalf("%s：got %v want %v", mode, targets, want)
 		}
@@ -93,7 +94,7 @@ func TestDualMatrixDelistedSwapHeldLongIsClosed(t *testing.T) {
 		world := ucBase(mode)
 		world.members = map[string][]string{"spot": {"A", "B", "C", "X", "Y"}, "swap": {"B", "C", "D", "X"}}
 		world.rows["spot"]["Y"] = 9
-		world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"Y"}}}, Targets: map[string]string{"Y|swap": "0.5"}}
+		world.state = engine.State{Rules: map[string]engine.RuleState{"r": {Held: []string{"Y"}}}, Targets: map[string]quant.Decimal{"Y|swap": quant.Must("0.5")}}
 		if _, targets := evaluateDual(t, world); !reflect.DeepEqual(targets, want) {
 			t.Fatalf("%s：got %v want %v", mode, targets, want)
 		}
@@ -116,7 +117,7 @@ func TestDualMatrixSwapDownFreezesHeldShortOutsideSwapUniverse(t *testing.T) {
 				world.failed["swap"] = []string{"B", "C", "D", "X"}
 				world.rows["swap"] = map[string]float64{}
 			}
-			world.state = engine.State{Rules: map[string]engine.RuleState{"s": {Held: []string{"X", "Y"}}}, Targets: map[string]string{"X|swap": "-0.25", "Y|swap": "-0.25"}}
+			world.state = engine.State{Rules: map[string]engine.RuleState{"s": {Held: []string{"X", "Y"}}}, Targets: map[string]quant.Decimal{"X|swap": quant.Must("-0.25"), "Y|swap": quant.Must("-0.25")}}
 			_, targets := evaluateDual(t, world)
 			want := map[string]string{"X|swap": "-0.25(hold)", "Y|swap": "-0.25(hold)", "C|spot": "0.5"}
 			if !reflect.DeepEqual(targets, want) {

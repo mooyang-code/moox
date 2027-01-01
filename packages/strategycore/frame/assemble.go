@@ -83,6 +83,210 @@ func AssembleFrame(in Assembly) engine.Frame {
 	return frame
 }
 
+// AssembleDenseFrame 将一期输入直接装配为复用的 engine.DenseFrame（跳过中间 map[string]engine.Row 构造与来源列 map 克隆），
+// 供回放与离线研究热路径直接喂给 engine.EvaluateDense。配对策略由调用方退回 AssembleFrame。
+func AssembleDenseFrame(session *engine.EvalSession, in Assembly, previous engine.State) *engine.DenseFrame {
+	if session == nil || session.Program != in.Program {
+		session = engine.NewEvalSession(in.Program)
+	}
+	if in.Program.Strategy.HasPairs() {
+		return session.LoadFrame(AssembleFrame(in), previous)
+	}
+	syms := session.Symbols
+	schema := session.Schema
+	sets := in.Sets
+
+	// 1. 登记全部涉及标的
+	for _, id := range sets.Universe {
+		syms.Intern(id)
+	}
+	for _, ids := range sets.Expected {
+		for _, id := range ids {
+			syms.Intern(id)
+		}
+	}
+	for _, ids := range sets.AgedOut {
+		for _, id := range ids {
+			syms.Intern(id)
+		}
+	}
+	for _, m := range in.Markets {
+		for id := range m.Current {
+			if _, ok := sets.Subjects[id]; ok {
+				syms.Intern(id)
+			}
+		}
+		for _, subs := range m.Failed {
+			for id := range subs {
+				syms.Intern(id)
+			}
+		}
+	}
+	for key := range previous.Targets {
+		id, _ := engine.SplitTargetKey(key)
+		syms.Intern(id)
+	}
+	for _, rs := range previous.Rules {
+		for _, id := range rs.Held {
+			syms.Intern(id)
+		}
+	}
+
+	numParams := len(schema.ParamRefs)
+	df := session.PrepareDenseFrame(in.Boundary.BarEnd, in.Boundary.BarIndex, in.Holdings)
+
+	manyMarkets := len(in.Markets) > 1
+	for _, m := range in.Markets {
+		mIdx, ok := syms.MarketIndex(m.Market)
+		if !ok {
+			continue
+		}
+		view := &df.Markets[mIdx]
+		passed, probed := in.MarketPassed[m.Market]
+		listed := in.Listed[m.Market]
+		for subjectID, row := range m.Current {
+			if _, ok := sets.Subjects[subjectID]; !ok {
+				continue
+			}
+			sym, ok := syms.Lookup(subjectID)
+			if !ok {
+				continue
+			}
+			if manyMarkets && probed {
+				if _, isListed := listed[subjectID]; isListed {
+					if _, ok := passed[subjectID]; !ok {
+						view.AgedOut[sym>>6] |= 1 << (sym & 63)
+					}
+				}
+			}
+			view.SetRowPresent(sym)
+			for col, val := range row.Values {
+				if cIdx, ok := schema.ColByName[col]; ok {
+					view.SetColValue(cIdx, sym, val)
+				}
+			}
+			if in.Program.UsesPreviousBar {
+				if prev, ok := m.Previous[subjectID]; ok {
+					for col, val := range prev.Values {
+						if pIdx, ok := schema.PrevByName[col]; ok {
+							view.SetPrevColValue(pIdx, sym, val)
+						}
+					}
+				}
+			}
+			if numParams > 0 && len(row.Params) > 0 {
+				for pIdx, ref := range schema.ParamRefs {
+					if mp := row.Params[ref.Member]; mp != nil {
+						if val, ok := mp[ref.Name]; ok {
+							view.SetParam(int32(pIdx), sym, val)
+						}
+					}
+				}
+			}
+		}
+		for col, subs := range m.Failed {
+			cIdx, ok := schema.ColByName[col]
+			if !ok {
+				cIdx = -1
+			}
+			for id, reason := range subs {
+				if sym, ok := syms.Lookup(id); ok {
+					view.SetFail(cIdx, sym, df.EncodeFail(reason))
+				}
+			}
+		}
+	}
+
+	for _, id := range sets.Universe {
+		if sym, ok := syms.Lookup(id); ok {
+			df.Universe = append(df.Universe, sym)
+		}
+	}
+	syms.SortByID(df.Universe)
+	for i := range schema.RulePlans {
+		ruleID := in.Program.Rules[i].Rule.ID
+		exp := df.Expected[i]
+		for _, id := range sets.Expected[ruleID] {
+			if sym, ok := syms.Lookup(id); ok {
+				exp = append(exp, sym)
+			}
+		}
+		syms.SortByID(exp)
+		df.Expected[i] = exp
+
+		aged := df.AgedOut[i]
+		for _, id := range sets.AgedOut[ruleID] {
+			if sym, ok := syms.Lookup(id); ok {
+				aged = append(aged, sym)
+			}
+		}
+		df.AgedOut[i] = aged
+
+		if rawReasons := sets.AgedOutReasons[ruleID]; len(rawReasons) > 0 {
+			rm := df.AgedOutReasons[i]
+			if rm == nil {
+				rm = make(map[uint32]string, len(rawReasons))
+			}
+			for id, reason := range rawReasons {
+				if sym, ok := syms.Lookup(id); ok {
+					rm[sym] = reason
+				}
+			}
+			df.AgedOutReasons[i] = rm
+		} else {
+			df.AgedOutReasons[i] = nil
+		}
+	}
+	return df
+}
+
+// MergeDenseSource 将附加来源的列直接写入 DenseFrame 指定市场的稠密列数组（零行级 map 克隆，仅写入当期已有行的标的）。
+func MergeDenseSource(df *engine.DenseFrame, market, name string, source map[string]Row) {
+	if df == nil || df.Symbols == nil || df.Schema == nil || len(source) == 0 {
+		return
+	}
+	mIdx, ok := df.Symbols.MarketIndex(market)
+	if !ok || int(mIdx) >= len(df.Markets) {
+		return
+	}
+	view := &df.Markets[mIdx]
+	// 预先过滤出属于该来源且在 Schema 中被引用的列，避免每行拼接字符串
+	type colMap struct {
+		field string
+		cIdx  int32
+	}
+	srcCols := df.Schema.Program.SourceColumns[name]
+	if len(srcCols) == 0 {
+		return
+	}
+	mapped := make([]colMap, 0, len(srcCols))
+	for _, field := range srcCols {
+		if cIdx, ok := df.Schema.ColByName[dsl.SourceColumn(name, field)]; ok {
+			mapped = append(mapped, colMap{field: field, cIdx: cIdx})
+		}
+	}
+	if len(mapped) == 0 {
+		return
+	}
+	for id, got := range source {
+		if len(got.Values) == 0 {
+			continue
+		}
+		sym, ok := df.Symbols.Lookup(id)
+		if !ok {
+			continue
+		}
+		if view.RowPresent[sym>>6]&(1<<(sym&63)) == 0 {
+			continue
+		}
+		for _, cm := range mapped {
+			if val, exists := got.Values[cm.field]; exists {
+				view.SetColValue(cm.cIdx, sym, val)
+			}
+		}
+	}
+}
+
 // MergeSourceRows 把一个来源的行并进帧里一个市场的行：列名加上 来源名. 前缀；行的列映射复制一份再改，不改动读回的原始行。
 func MergeSourceRows(rows map[string]engine.Row, name string, source map[string]Row) {
 	for id, row := range rows {

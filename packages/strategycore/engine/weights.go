@@ -10,18 +10,74 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
-// allocate 把规则预算分配给按名次排列（最优在前）的选中标的。
-// equal 平分；rank 按名次线性配权（最优 N 份、最差 1 份）；cap 是规则内单标的上限，
-// 超出部分在规则内按比例分给未达上限的标的，仍分不出去的留现金。
-func allocate(ordered []string, weight dsl.Weight) map[string]quant.Decimal {
-	if len(ordered) == 0 {
-		return map[string]quant.Decimal{}
+// ---------- equal / rank 权重分配记忆化 ----------
+
+const maxWeightMemoEntries = 4096
+
+type weightMemoKey struct {
+	method     uint8 // 0=equal, 1=rank
+	n          int
+	total      quant.Decimal
+	hasCap     bool
+	cap        quant.Decimal
+	isRatioCap bool // true 表示批次份额模式：total=1，上限为 cap / total
+}
+
+type weightMemo struct {
+	entries map[weightMemoKey][]quant.Decimal
+}
+
+func newWeightMemo() weightMemo {
+	return weightMemo{entries: make(map[weightMemoKey][]quant.Decimal, 32)}
+}
+
+// sharesFor 返回按 (method, n, total, hasCap, cap, isRatioCap) 记忆化的权重切片（只读，调用方不得修改）。
+func (m *weightMemo) sharesFor(n int, weight dsl.Weight, isRatioCap bool) []quant.Decimal {
+	if n <= 0 {
+		return nil
 	}
-	base := baseShares(ordered, weight.Total, weight.Method)
-	if !weight.HasCap {
-		return base
+	method := uint8(0)
+	if weight.Method == dsl.WeightMethodRank {
+		method = 1
 	}
-	return applyCap(ordered, base, weight.Cap)
+	key := weightMemoKey{
+		method:     method,
+		n:          n,
+		total:      weight.Total,
+		hasCap:     weight.HasCap,
+		cap:        weight.Cap,
+		isRatioCap: isRatioCap,
+	}
+	if m != nil && m.entries != nil {
+		if cached, ok := m.entries[key]; ok {
+			return cached
+		}
+	}
+	baseTotal := weight.Total
+	if isRatioCap {
+		baseTotal = quant.One()
+	}
+	var res []quant.Decimal
+	if method == 1 {
+		parts := make([]int64, n)
+		for i := range parts {
+			parts[i] = int64(n - i)
+		}
+		res = quant.DivideProportionalSlice(baseTotal, parts, make([]quant.Decimal, n))
+	} else {
+		res = quant.DivideStableSlice(baseTotal, n, make([]quant.Decimal, n))
+	}
+	if weight.HasCap {
+		if isRatioCap {
+			res = quant.ApplyRatioCap(res, weight.Cap, weight.Total, res)
+		} else {
+			res = quant.ApplyCap(res, weight.Cap, res)
+		}
+	}
+	if m != nil && m.entries != nil && len(m.entries) < maxWeightMemoEntries {
+		m.entries[key] = res
+	}
+	return res
 }
 
 func baseShares(ordered []string, total quant.Decimal, method string) map[string]quant.Decimal {
@@ -37,55 +93,18 @@ func baseShares(ordered []string, total quant.Decimal, method string) map[string
 	return quant.DivideProportional(total, ordered, parts)
 }
 
-// applyCap 把超过 cap 的权重裁到 cap，超出部分按比例分给未达上限的标的（按原权重比例，迭代到没有新的超限），仍分不出去的留现金。
-// 再分配用精确的有理数运算，只在最后向零截断一次：逐步用定点数做乘除会让本该恰好等于 cap 的权重差出 1e-12 量级。
+// applyCap 把超过 cap 的权重裁到 cap，超出部分按比例分给未达上限的标的（闭式栈上 256 位算术，超宽回退 *big.Rat）。
 func applyCap(ordered []string, weights map[string]quant.Decimal, cap quant.Decimal) map[string]quant.Decimal {
-	return applyCapRat(ordered, weights, cap.Rat())
-}
-
-func applyCapRat(ordered []string, weights map[string]quant.Decimal, cap *big.Rat) map[string]quant.Decimal {
-	current := make(map[string]*big.Rat, len(ordered))
-	for _, id := range ordered {
-		current[id] = weights[id].Rat()
+	if len(ordered) == 0 {
+		return weights
 	}
-	capped := make(map[string]struct{}, len(ordered))
-	for iteration := 0; iteration < len(ordered)+1; iteration++ {
-		excess := new(big.Rat)
-		uncapped := make([]string, 0, len(ordered))
-		for _, id := range ordered {
-			if _, done := capped[id]; done {
-				continue
-			}
-			if current[id].Cmp(cap) > 0 {
-				excess.Add(excess, new(big.Rat).Sub(current[id], cap))
-				current[id] = new(big.Rat).Set(cap)
-				capped[id] = struct{}{}
-				continue
-			}
-			uncapped = append(uncapped, id)
-		}
-		if excess.Sign() == 0 || len(uncapped) == 0 {
-			break
-		}
-		sum := new(big.Rat)
-		for _, id := range uncapped {
-			sum.Add(sum, current[id])
-		}
-		if sum.Sign() == 0 {
-			share := new(big.Rat).Quo(excess, new(big.Rat).SetInt64(int64(len(uncapped))))
-			for _, id := range uncapped {
-				current[id] = new(big.Rat).Add(current[id], share)
-			}
-			continue
-		}
-		for _, id := range uncapped {
-			added := new(big.Rat).Mul(excess, current[id])
-			added.Quo(added, sum)
-			current[id] = new(big.Rat).Add(current[id], added)
-		}
+	slice := make([]quant.Decimal, len(ordered))
+	for i, id := range ordered {
+		slice[i] = weights[id]
 	}
-	for _, id := range ordered {
-		weights[id] = quant.FromRat(current[id])
+	slice = quant.ApplyCap(slice, cap, slice)
+	for i, id := range ordered {
+		weights[id] = slice[i]
 	}
 	return weights
 }
@@ -104,11 +123,48 @@ func columnValues(ordered []string, column string, rows map[string]Row) map[stri
 // allocateColumn 按指定列的正值比例分配规则预算；支持 cap 封顶重分配与精确有理数覆盖（ratOverrides，用于 hold 冻结标的均值占位）。
 // 返回权重 map（仅含正值标的）、非正或无效值的标的列表（保持 ordered 顺序）与正值标的数。
 func allocateColumn(ordered []string, weight dsl.Weight, values map[string]float64, ratOverrides map[string]*big.Rat) (map[string]quant.Decimal, []string, int) {
+	if !weight.HasCap && len(ratOverrides) == 0 {
+		if w, nonPos, posCount, ok := allocateColumnFastFloat(ordered, weight.Total, values); ok {
+			return w, nonPos, posCount
+		}
+	}
 	var capRat *big.Rat
 	if weight.HasCap {
 		capRat = weight.Cap.Rat()
 	}
 	return allocateColumnRat(ordered, weight.Total.Rat(), capRat, values, ratOverrides)
+}
+
+// allocateColumnFastFloat 在无 cap、无 ratOverrides 且正值二进制指数跨度 <= 60 时走栈上 256 位定宽整数快路径，
+// 结果与 *big.Rat 数学等价。
+func allocateColumnFastFloat(ordered []string, total quant.Decimal, values map[string]float64) (weights map[string]quant.Decimal, nonPositive []string, positiveCount int, ok bool) {
+	if len(ordered) == 0 {
+		return map[string]quant.Decimal{}, nil, 0, true
+	}
+	posIDs := make([]string, 0, len(ordered))
+	posVals := make([]float64, 0, len(ordered))
+	for _, id := range ordered {
+		v, exists := values[id]
+		if !exists || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			nonPositive = append(nonPositive, id)
+			continue
+		}
+		posIDs = append(posIDs, id)
+		posVals = append(posVals, v)
+	}
+	positiveCount = len(posIDs)
+	if positiveCount == 0 {
+		return map[string]quant.Decimal{}, nonPositive, 0, true
+	}
+	shares, fastOK := quant.DistributeFloat64Weights(total, posVals, nil)
+	if !fastOK {
+		return nil, nil, 0, false
+	}
+	weights = make(map[string]quant.Decimal, positiveCount)
+	for i, id := range posIDs {
+		weights[id] = shares[i]
+	}
+	return weights, nonPositive, positiveCount, true
 }
 
 // signalStrengthSigDigits 是 weight.method=signal 将有效信号强度规范化为有理数时保留的有效数字位数：
@@ -180,6 +236,11 @@ func allocateSignalRat(ordered []string, totalRat, capRat *big.Rat, scores map[s
 // 每轮直接基于原始有理数 raw[id] 判断与重算，分母位数永不随迭代次数膨胀，且与精确迭代重分配数学等价，
 // 严格满足每项 ≤ capRat 且总和 ≤ totalRat（分不完的留现金）。
 func allocateColumnRat(ordered []string, totalRat, capRat *big.Rat, values map[string]float64, ratOverrides map[string]*big.Rat) (weights map[string]quant.Decimal, nonPositive []string, positiveCount int) {
+	if capRat == nil && len(ratOverrides) == 0 && totalRat != nil && totalRat.Sign() > 0 && totalRat.Cmp(big.NewRat(1, 1)) == 0 {
+		if w, nonPos, posCount, ok := allocateColumnFastFloat(ordered, quant.One(), values); ok {
+			return w, nonPos, posCount
+		}
+	}
 	weights = make(map[string]quant.Decimal, len(ordered))
 	if len(ordered) == 0 {
 		return weights, nil, 0

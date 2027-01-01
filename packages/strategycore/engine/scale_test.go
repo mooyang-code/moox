@@ -87,12 +87,12 @@ portfolio: {max_missing: 1, leverage: 2}
 	first := evaluate(t, program, frame, State{})
 	assertOK(t, first)
 	assertWeights(t, first, map[string]string{"A": "0.75", "B": "0.1"})
-	require.Equal(t, map[string]string{"A": "1"}, first.State.Rules["r"].Batches[0].BaseWeights)
+	require.Equal(t, decMap("A", "1"), first.State.Rules["r"].Batches[0].BaseWeights)
 	frame = frameOf(program, map[string]Row{"A": values("m", 3, "c", 0.5), "B": values("m", 1, "c", 2)})
 	frame.BarIndex, frame.Expected["g"] = 11, []string{"B"}
 	second := evaluate(t, program, frame, first.State)
 	assertWeights(t, second, map[string]string{"A": "0.25", "B": "0.8"})
-	require.Equal(t, map[string]string{"A": "1"}, second.State.Rules["r"].Batches[0].BaseWeights)
+	require.Equal(t, decMap("A", "1"), second.State.Rules["r"].Batches[0].BaseWeights)
 }
 
 const onMissingStrategy = `name: o
@@ -218,7 +218,7 @@ portfolio: {max_missing: 1}
 	gap.BarIndex = 10
 	second := evaluate(t, program, gap, first.State)
 	require.True(t, holdsTarget(second, "A"))
-	require.Equal(t, map[string]string{"A": "1"}, second.State.Rules["r"].Batches[0].BaseWeights)
+	require.Equal(t, decMap("A", "1"), second.State.Rules["r"].Batches[0].BaseWeights)
 	back := frameOf(program, map[string]Row{"A": values("m", 2), "B": values("m", 1)})
 	back.BarIndex = 11
 	third := evaluate(t, program, back, second.State)

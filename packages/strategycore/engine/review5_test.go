@@ -28,7 +28,7 @@ portfolio:
 		t.Fatalf("第一根 ok bar 应建立全部 4 个批次：%+v", batches)
 	}
 	for _, batch := range batches {
-		if want[batch.Offset] != batch.EstablishedBar || batch.BaseWeights["B"] != "1" {
+		if want[batch.Offset] != batch.EstablishedBar || batch.BaseWeights["B"].String() != "1" {
 			t.Fatalf("批次 %d 的建仓序号应对齐到 %d：%+v", batch.Offset, want[batch.Offset], batch)
 		}
 	}

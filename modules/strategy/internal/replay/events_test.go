@@ -427,7 +427,10 @@ func TestReplayBarsEventsAndMetricsConsistency(t *testing.T) {
 			if calls == 3 {
 				return engine.Decision{}, engine.Frame{}, errors.New("模拟段中途求值失败")
 			}
-			return prevEval(ctx, program, resolved, markets, members, segments, bar, state)
+			if prevEval != nil {
+				return prevEval(ctx, program, resolved, markets, members, segments, bar, state)
+			}
+			return sim.EvaluateBar(ctx, program, resolved, markets, members, segments, bar, state)
 		}
 		t.Cleanup(func() { evaluateBarFn = prevEval })
 
@@ -489,7 +492,10 @@ func TestReplayBarsEventsAndMetricsConsistency(t *testing.T) {
 			if calls == 3 {
 				return engine.Decision{}, engine.Frame{}, errors.New("模拟策略池段中途求值失败")
 			}
-			return prevEval(ctx, program, resolved, markets, members, segments, bar, state)
+			if prevEval != nil {
+				return prevEval(ctx, program, resolved, markets, members, segments, bar, state)
+			}
+			return sim.EvaluateBar(ctx, program, resolved, markets, members, segments, bar, state)
 		}
 		t.Cleanup(func() { evaluateBarFn = prevEval })
 

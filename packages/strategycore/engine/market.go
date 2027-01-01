@@ -64,9 +64,8 @@ type heldIndex map[string][]heldEntry
 
 func indexHeld(previous State) heldIndex {
 	index := make(heldIndex)
-	for key, raw := range previous.Targets {
-		weight, err := quant.Parse(raw)
-		if err != nil || weight.IsZero() {
+	for key, weight := range previous.Targets {
+		if weight.IsZero() {
 			continue
 		}
 		id, market := SplitTargetKey(key)

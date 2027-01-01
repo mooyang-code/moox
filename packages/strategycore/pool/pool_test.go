@@ -51,11 +51,12 @@ func poolConfig(t *testing.T, allocation, portfolio string, members ...string) C
 // pass 构造一个通过的成员结果：目标是（标的|市场 → 权重）。
 func pass(id string, weights map[string]string) MemberResult {
 	targets := make([]engine.Target, 0, len(weights))
-	state := engine.State{Targets: map[string]string{}}
+	state := engine.State{Targets: map[string]quant.Decimal{}}
 	for key, weight := range weights {
 		instrument, market := engine.SplitTargetKey(key)
-		targets = append(targets, engine.Target{InstrumentID: instrument, Market: market, Weight: quant.Must(weight)})
-		state.Targets[key] = weight
+		dec := quant.Must(weight)
+		targets = append(targets, engine.Target{InstrumentID: instrument, Market: market, Weight: dec})
+		state.Targets[key] = dec
 	}
 	return MemberResult{ID: id, Decision: &engine.Decision{Status: engine.StatusOK, Targets: targets, State: state}}
 }

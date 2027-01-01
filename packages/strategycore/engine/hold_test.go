@@ -482,7 +482,7 @@ rules:
     weight: 1
 portfolio: {max_missing: 1}
 `, "m", "g")
-	run.state = State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Hold: &HoldState{Entered: map[string]int64{"A": 99}, Groups: map[string]float64{"A": 1}}}}, Targets: map[string]string{"A|" + testMarket: "1"}}
+	run.state = State{Rules: map[string]RuleState{"r": {Held: []string{"A"}, Hold: &HoldState{Entered: map[string]int64{"A": 99}, Groups: map[string]float64{"A": 1}}}}, Targets: decMap("A|"+testMarket, "1")}
 	weights, items, decision := run.step(map[string]map[string]float64{"A": {"m": 1, "g": math.NaN()}, "C": {"m": 9, "g": 1}})
 	// A 的分组值是 NaN、不按上期的 1 占名额：同组的 C 可以入场；A 继续持有（hold 只看 filter、exit 等）。
 	require.Equal(t, reasonHoldEntered, items["C"].Reason)

@@ -45,7 +45,7 @@ func TestHoldPoolHoldsFrozenPositionAndReservesBudget(t *testing.T) {
 	if held := second.State.Rules["s"].Held; len(held) != 2 || held[0] != "A" || held[1] != "B" {
 		t.Fatalf("规则状态里的持有应仍包含 A：%v", held)
 	}
-	if second.State.Targets["A|swap"] != "0.5" {
+	if second.State.Targets["A|swap"].String() != "0.5" {
 		t.Fatalf("保持标的的预留权重要写回状态，下一期才能继续保持：%v", second.State.Targets)
 	}
 	if second.Summary.Rules["s"].Held != 1 || second.Summary.Rules["s"].Missing != 0 {
@@ -198,7 +198,7 @@ func TestRankFreezeScalesRemainingTargets(t *testing.T) {
 	}
 
 	// 预留耗尽：把上期目标改成占满预算，其余目标为零。
-	full := State{Rules: first.State.Rules, Targets: map[string]string{"A|swap": "1"}}
+	full := State{Rules: first.State.Rules, Targets: decMap("A|swap", "1")}
 	exhausted := evaluate(t, program, frame, full)
 	assertWeights(t, exhausted, map[string]string{"A": "1"})
 }
@@ -236,14 +236,14 @@ func TestHoldingDelaysRebuildWhileMemberFrozen(t *testing.T) {
 		t.Fatalf("X 应保持：%v", second.Targets)
 	}
 	for i, batch := range second.State.Rules["h"].Batches {
-		if batch.BaseWeights["X"] != "1" || batch.EstablishedBar != first.State.Rules["h"].Batches[i].EstablishedBar {
+		if batch.BaseWeights["X"].String() != "1" || batch.EstablishedBar != first.State.Rules["h"].Batches[i].EstablishedBar {
 			t.Fatalf("延后期间批次不得改变：%+v", second.State.Rules["h"].Batches)
 		}
 	}
 
 	// bar2：两个批次都到期，仍延后。
 	third := evaluate(t, program, bar(2, map[string]Row{"X": {Values: map[string]float64{}}, "Y": values("m", 2), "Z": values("m", 1)}, "X"), second.State)
-	if !holdOf(third)["X"] || third.State.Rules["h"].Batches[0].BaseWeights["X"] != "1" {
+	if !holdOf(third)["X"] || third.State.Rules["h"].Batches[0].BaseWeights["X"].String() != "1" {
 		t.Fatalf("连续延后：%+v %v", third.State.Rules["h"].Batches, third.Targets)
 	}
 
@@ -255,7 +255,7 @@ func TestHoldingDelaysRebuildWhileMemberFrozen(t *testing.T) {
 	}
 	assertWeights(t, fourth, map[string]string{"Y": "0.8"})
 	for _, batch := range fourth.State.Rules["h"].Batches {
-		if batch.BaseWeights["Y"] != "1" {
+		if batch.BaseWeights["Y"].String() != "1" {
 			t.Fatalf("到期批次应已补建为 Y：%+v", fourth.State.Rules["h"].Batches)
 		}
 	}
