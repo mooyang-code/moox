@@ -401,6 +401,7 @@
 | `trade action` | 查看一次操作的执行结果 |
 | `trade actions` | 列出组合的人工操作记录（人工单、撤单、清仓、减仓、下架清仓） |
 | `trade asset-detail` | 查询加密货币单标的近 N 天 1 小时公开 K 线、持仓成本线与成交打点 |
+| `trade bills` | 查询交易账户的账单/资金流水（手续费、资金费、已实现盈亏、划转） |
 | `trade blocked list` | 列出下架名单（全局，名单里的标的只减不增） |
 | `trade blocked unblock` | 解除下架禁止并取消进行中的下架处理（解除后策略会恢复买入，实盘前须用户明确同意；默认只预览，--yes 才执行） |
 | `trade capabilities` | 查看交易账户的执行能力 |
@@ -417,7 +418,6 @@
 | `trade holders` | 列出策略持有某个标的的执行账户（跨空间，全局；零头和模拟盘有标记） |
 | `trade inspect-credential` | 检测一把交易所密钥的账户类型和权限（只读，不落库，不下单） |
 | `trade instruments` | 列出交易账户可下单的标的 |
-| `trade bills` | 查询交易账户的资金流水（手续费、资金费、已实现盈亏、划转） |
 | `trade logical add-member` | 把交易账户加进组合，或修改已有成员：每次整条覆盖，--enabled 与 --priority 都要给（默认只预览，--yes 才执行） |
 | `trade logical create` | 新建逻辑账户（默认只预览，--yes 才执行） |
 | `trade logical flatten` | 清仓整个组合（默认只预览，--yes 才执行） |
