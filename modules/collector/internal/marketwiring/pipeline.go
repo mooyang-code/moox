@@ -15,6 +15,10 @@ import (
 // marketfetch.KlineRoute.For）；否则用 providerID 指定的那一个数据源，不看 backfill。
 // 两条路径的差别（数据源怎么定、限速从哪来、结算延迟、HTTP 客户端）都在各自的函数里，主流程不判断市场。
 func NewKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, frequency, providerID string, limits *marketfetch.FeedLimits, backfill bool) (*marketfetch.KlinePipeline, error) {
+	return newKlinePipeline(storage, marketID, instrumentType, frequency, providerID, limits, backfill, nil)
+}
+
+func newKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, frequency, providerID string, limits *marketfetch.FeedLimits, backfill bool, local *marketdata.LocalState) (*marketfetch.KlinePipeline, error) {
 	if storage == nil {
 		return nil, fmt.Errorf("K 线流水线缺少 Storage")
 	}
@@ -22,9 +26,9 @@ func NewKlinePipeline(storage marketfetch.Storage, marketID string, instrumentTy
 	var pipeline *marketfetch.KlinePipeline
 	var err error
 	if catalog.Default().Routed(marketdata.MarketID(marketID), instrumentType) {
-		pipeline, err = newRoutedKlinePipeline(storage, marketID, instrumentType, frequency, limits, backfill)
+		pipeline, err = newRoutedKlinePipeline(storage, marketID, instrumentType, frequency, limits, backfill, local)
 	} else {
-		pipeline, err = newSingleSourceKlinePipeline(storage, marketID, instrumentType, providerID, limits)
+		pipeline, err = newSingleSourceKlinePipelineWithLocal(storage, marketID, instrumentType, providerID, limits, local)
 	}
 	if err != nil {
 		return nil, err
@@ -43,7 +47,7 @@ func NewKlinePipeline(storage marketfetch.Storage, marketID string, instrumentTy
 // 一家连续失败就尽快换下一家；只有一个主源时（不论有没有备源）没有同级的来源可换，阈值不低于单一来源的口径（每源尝试次数 × 并发，
 // 见 singleSourceBreakerThreshold）：否则开头几次断连就会让整批其余标的不再请求主源，没有备源时直接失败，有备源时全部落到备源
 // （港股的备源是腾讯分时合成的近似值）。
-func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, frequency string, limits *marketfetch.FeedLimits, backfill bool) (*marketfetch.KlinePipeline, error) {
+func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, frequency string, limits *marketfetch.FeedLimits, backfill bool, local *marketdata.LocalState) (*marketfetch.KlinePipeline, error) {
 	route, found, err := marketfetch.RouteFor(marketID, instrumentType)
 	if err != nil {
 		return nil, err
@@ -67,11 +71,19 @@ func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instru
 		if !ok || !runtime.KlineEnabled {
 			return nil, fmt.Errorf("%s K 线来源 %q 在数据源配置里没有启用", marketID, source.Provider)
 		}
+		if local != nil && runtime.LocalRateLimit != nil {
+			runtime.RateLimit.RequestsPerSecond = runtime.LocalRateLimit.RequestsPerSecond
+			runtime.RateLimit.Burst = runtime.LocalRateLimit.Burst
+			runtime.RateLimit.MaxConcurrent = runtime.LocalRateLimit.MaxConcurrent
+			if runtime.LocalRateLimit.RequestTimeout > 0 {
+				runtime.RateLimit.RequestTimeout = runtime.LocalRateLimit.RequestTimeout
+			}
+		}
 		// 限速（RPS、突发、并发）仍来自数据源配置；请求显式带了单次超时（如实时定时计划）时只覆盖 RequestTimeout。
 		if limits != nil && limits.RequestTimeoutMS > 0 {
 			runtime.RateLimit.RequestTimeout = time.Duration(limits.RequestTimeoutMS) * time.Millisecond
 		}
-		provider, providerErr := newRoutedProvider(marketID, instrumentType, source.Provider, source.SourceID, runtime)
+		provider, providerErr := newRoutedProviderWithLocal(marketID, instrumentType, source.Provider, source.SourceID, runtime, local)
 		if providerErr != nil {
 			return nil, providerErr
 		}
@@ -98,11 +110,15 @@ func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instru
 
 // newRoutedProvider 从行情源目录构造按路由分配的数据源；sourceID 为空时取登记的默认值，运行参数来自数据源配置文件。
 func newRoutedProvider(marketID string, instrumentType marketdata.InstrumentType, providerID, sourceID string, runtime marketfetch.SourceRuntime) (marketdata.MarketProvider, error) {
+	return newRoutedProviderWithLocal(marketID, instrumentType, providerID, sourceID, runtime, nil)
+}
+
+func newRoutedProviderWithLocal(marketID string, instrumentType marketdata.InstrumentType, providerID, sourceID string, runtime marketfetch.SourceRuntime, local *marketdata.LocalState) (marketdata.MarketProvider, error) {
 	entry, err := catalog.Default().Lookup(marketdata.MarketID(marketID), instrumentType, providerID, sourceID)
 	if err != nil {
 		return nil, fmt.Errorf("行情源目录里没有 %s 的 %s 数据源 %q", marketID, instrumentType, providerID)
 	}
-	return entry.Build(marketdata.Deps{SourceID: sourceID, Settings: sourceSettings(runtime)})
+	return entry.Build(marketdata.Deps{SourceID: sourceID, Settings: sourceSettings(runtime), Local: local})
 }
 
 // sourceSettings 把数据源配置文件的运行参数交给目录里的工厂。
@@ -110,6 +126,7 @@ func sourceSettings(runtime marketfetch.SourceRuntime) marketdata.SourceSettings
 	return marketdata.SourceSettings{
 		BaseURL: runtime.KlineBaseURL, KlineEndpoint: runtime.KlineEndpoint, Hosts: runtime.Hosts,
 		MaxBarsPerRequest: runtime.KlineSpec.MaxBarsPerRequest, RateLimit: runtime.RateLimit,
+		LocalRateLimit: runtime.LocalRateLimit,
 	}
 }
 
@@ -117,13 +134,17 @@ func sourceSettings(runtime marketfetch.SourceRuntime) marketdata.SourceSettings
 // （市场，品种，数据源）登记的；与频率无关，没有结算延迟，HTTP 客户端用进程共享的。limits 非空时按它设置数据源限流与
 // 熔断阈值（随请求给出）；为空时数据源用自己的保守默认值。
 func newSingleSourceKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, providerID string, limits *marketfetch.FeedLimits) (*marketfetch.KlinePipeline, error) {
+	return newSingleSourceKlinePipelineWithLocal(storage, marketID, instrumentType, providerID, limits, nil)
+}
+
+func newSingleSourceKlinePipelineWithLocal(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, providerID string, limits *marketfetch.FeedLimits, local *marketdata.LocalState) (*marketfetch.KlinePipeline, error) {
 	providerID = strings.ToLower(strings.TrimSpace(providerID))
 	entry, err := catalog.Default().Lookup(marketdata.MarketID(marketID), instrumentType, providerID, "")
 	if err != nil || marketID == "" || providerID == "" {
 		return nil, fmt.Errorf("行情源目录里没有 %s 的 %s 数据源 %q", marketID, instrumentType, providerID)
 	}
 	sourceID := entry.Key.SourceID
-	provider, err := entry.Build(marketdata.Deps{SourceID: sourceID, Settings: marketdata.SourceSettings{RateLimit: feedRateLimit(limits)}})
+	provider, err := entry.Build(marketdata.Deps{SourceID: sourceID, Settings: marketdata.SourceSettings{RateLimit: feedRateLimit(limits)}, Local: local})
 	if err != nil {
 		return nil, err
 	}

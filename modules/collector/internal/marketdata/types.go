@@ -119,6 +119,46 @@ func (p RateLimitPolicy) Validate() error {
 	}
 }
 
+const (
+	MaxLocalRateLimitRPS              = 500
+	MaxLocalRateLimitBurst            = 500
+	MaxLocalRateLimitConcurrent       = 64
+	MaxLocalRateLimitCooldownFailures = 100
+	MaxLocalRateLimitCooldownCeiling  = 24 * time.Hour
+)
+
+// LocalRateLimitPolicy 是单机常驻 local 模式（collector-stream 本地拉取与补采）下数据源独立限流与按主机冷却的参数。
+type LocalRateLimitPolicy struct {
+	RequestsPerSecond float64
+	Burst             int
+	MaxConcurrent     int
+	CooldownFailures  int
+	CooldownInitial   time.Duration
+	CooldownMax       time.Duration
+	RequestTimeout    time.Duration
+}
+
+func (p LocalRateLimitPolicy) Validate() error {
+	switch {
+	case !(p.RequestsPerSecond > 0) || math.IsNaN(p.RequestsPerSecond) || math.IsInf(p.RequestsPerSecond, 0) || p.RequestsPerSecond > MaxLocalRateLimitRPS:
+		return fmt.Errorf("requests_per_second 必须在 (0, %d] 之间", MaxLocalRateLimitRPS)
+	case p.Burst < 1 || p.Burst > MaxLocalRateLimitBurst:
+		return fmt.Errorf("burst 必须在 1～%d 之间", MaxLocalRateLimitBurst)
+	case p.MaxConcurrent < 1 || p.MaxConcurrent > MaxLocalRateLimitConcurrent:
+		return fmt.Errorf("max_concurrent 必须在 1～%d 之间", MaxLocalRateLimitConcurrent)
+	case p.CooldownFailures < 1 || p.CooldownFailures > MaxLocalRateLimitCooldownFailures:
+		return fmt.Errorf("cooldown_failures 必须在 1～%d 之间", MaxLocalRateLimitCooldownFailures)
+	case p.CooldownInitial <= 0 || p.CooldownInitial > MaxLocalRateLimitCooldownCeiling:
+		return fmt.Errorf("cooldown_initial 必须在 (0, %s] 之间", MaxLocalRateLimitCooldownCeiling)
+	case p.CooldownMax < p.CooldownInitial || p.CooldownMax > MaxLocalRateLimitCooldownCeiling:
+		return fmt.Errorf("cooldown_max 必须在 [%s, %s] 之间", p.CooldownInitial, MaxLocalRateLimitCooldownCeiling)
+	case p.RequestTimeout <= 0:
+		return fmt.Errorf("request_timeout 必须大于 0")
+	default:
+		return nil
+	}
+}
+
 type KlineSpec struct {
 	Markets           []string
 	Exchanges         []string
@@ -130,6 +170,9 @@ type KlineSpec struct {
 	SupportsBatch     bool
 	TimestampMode     TimestampMode
 	RateLimit         RateLimitPolicy
+	// SelfManagedCooldown 为真表示数据源自身持有快速失败冷却器（如 local 模式下的东财按主机冷却器），
+	// 外层 FeedGuard 收到 ErrRateLimited 时不再原地睡眠等待，而是立即向上返回错误以便路由快速切换备源。
+	SelfManagedCooldown bool
 	// History 是默认的历史回看能力；HistoryByFrequency 按频率覆盖它（同一数据源不同频率的回看深度不同）。
 	History            KlineHistoryCapability
 	HistoryByFrequency map[string]KlineHistoryCapability

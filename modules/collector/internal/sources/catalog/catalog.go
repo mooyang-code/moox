@@ -98,7 +98,7 @@ func build() *marketdata.Catalog {
 		}),
 		routedEntry(stockcn, marketdata.InstrumentEquity, "eastmoney", "stockcn_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			s := deps.Settings
-			return eastmoney.New(eastmoney.Config{KlineBaseURL: s.BaseURL, KlineEndpoint: s.KlineEndpoint, SourceID: deps.SourceID, InstrumentRequestTimeout: stockCNInstrumentTimeout, RateLimit: s.RateLimit, MaxBarsPerRequest: s.MaxBarsPerRequest}), nil
+			return eastmoney.NewProvider(eastmoney.Config{KlineBaseURL: s.BaseURL, KlineEndpoint: s.KlineEndpoint, SourceID: deps.SourceID, InstrumentRequestTimeout: stockCNInstrumentTimeout, RateLimit: s.RateLimit, LocalRateLimit: s.LocalRateLimit, Local: deps.Local, MaxBarsPerRequest: s.MaxBarsPerRequest})
 		}),
 		routedEntry(stockcn, marketdata.InstrumentEquity, "tdx", "normal_7709", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			s := deps.Settings
@@ -136,7 +136,7 @@ func build() *marketdata.Catalog {
 		// 港股股票：K 线来源按 config/markets/stockhk/route.yaml 分配，实时采集东方财富是主源，只取 K 线；补采的通达信、腾讯备源在下面。
 		routedEntry(stockhk, marketdata.InstrumentEquity, "eastmoney", hkeastmoney.DefaultSourceID, func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			s := deps.Settings
-			return hkeastmoney.New(hkeastmoney.Config{BaseURL: s.BaseURL, KlineEndpoint: s.KlineEndpoint, SourceID: deps.SourceID, RateLimit: s.RateLimit, MaxBarsPerRequest: s.MaxBarsPerRequest}), nil
+			return hkeastmoney.NewProvider(hkeastmoney.Config{BaseURL: s.BaseURL, KlineEndpoint: s.KlineEndpoint, SourceID: deps.SourceID, RateLimit: s.RateLimit, LocalRateLimit: s.LocalRateLimit, Local: deps.Local, MaxBarsPerRequest: s.MaxBarsPerRequest})
 		}),
 		// 港股 5m K 线的补采来源（通达信扩展行情 MAC 协议）：只在补缺口、补历史的候选链里（route.yaml 的 backfill_providers）。
 		routedEntry(stockhk, marketdata.InstrumentEquity, "tdx", hktdx.SourceID, func(deps marketdata.Deps) (marketdata.MarketProvider, error) {

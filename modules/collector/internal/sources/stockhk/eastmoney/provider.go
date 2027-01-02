@@ -5,6 +5,7 @@ package eastmoney
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -48,12 +49,16 @@ func mustLoadLocation(name string) *time.Location {
 // Config 里的地址、source_id、限速、单次根数来自路由文件与数据源配置文件。
 type Config struct {
 	BaseURL           string
+	BaseURLs          []string
 	KlineEndpoint     string
 	SourceID          string
 	HTTPClient        *http.Client
 	Now               func() time.Time
 	RateLimit         marketdata.RateLimitPolicy
+	LocalRateLimit    *marketdata.LocalRateLimitPolicy
+	Local             *marketdata.LocalState
 	MaxBarsPerRequest int
+	KlineLimiter      *eastmoneykline.Limiter
 }
 
 type Provider struct {
@@ -62,22 +67,52 @@ type Provider struct {
 }
 
 func New(cfg Config) *Provider {
+	provider, err := NewProvider(cfg)
+	if err != nil {
+		panic(err)
+	}
+	return provider
+}
+
+func NewProvider(cfg Config) (*Provider, error) {
 	if strings.TrimSpace(cfg.SourceID) == "" {
 		cfg.SourceID = DefaultSourceID
 	}
+	if cfg.KlineLimiter == nil && cfg.Local != nil {
+		limiter, sharedClient, err := eastmoneykline.LocalResources(cfg.Local, cfg.LocalRateLimit, httpTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("初始化港股东方财富 local 限流器失败：%w", err)
+		}
+		cfg.KlineLimiter = limiter
+		if cfg.HTTPClient == nil {
+			cfg.HTTPClient = sharedClient
+		}
+	}
 	if cfg.RateLimit.RequestsPerSecond <= 0 {
 		cfg.RateLimit = eastmoneykline.DefaultRateLimit()
+	}
+	if cfg.KlineLimiter != nil {
+		limCfg := cfg.KlineLimiter.Config()
+		cfg.RateLimit.RequestsPerSecond = limCfg.RequestsPerSecond
+		cfg.RateLimit.Burst = limCfg.Burst
+		cfg.RateLimit.MaxConcurrent = limCfg.MaxConcurrent
+		if cfg.RateLimit.Cooldown <= 0 {
+			cfg.RateLimit.Cooldown = limCfg.CooldownInitial
+		}
+		if cfg.RateLimit.RequestTimeout <= 0 {
+			cfg.RateLimit.RequestTimeout = 5 * time.Second
+		}
 	}
 	if cfg.HTTPClient == nil {
 		// 与 A 股的东方财富相同：自己建一个客户端，用东方财富共用的连接池设置。
 		cfg.HTTPClient = eastmoneykline.NewHTTPClient(httpTimeout)
 	}
 	klines := eastmoneykline.New(eastmoneykline.Config{
-		BaseURL: cfg.BaseURL, Endpoint: cfg.KlineEndpoint, ProviderID: providerID, SourceID: cfg.SourceID,
-		HTTPClient: cfg.HTTPClient, Now: cfg.Now, MaxBarsPerRequest: cfg.MaxBarsPerRequest,
+		BaseURL: cfg.BaseURL, BaseURLs: cfg.BaseURLs, Endpoint: cfg.KlineEndpoint, ProviderID: providerID, SourceID: cfg.SourceID,
+		HTTPClient: cfg.HTTPClient, Now: cfg.Now, MaxBarsPerRequest: cfg.MaxBarsPerRequest, Limiter: cfg.KlineLimiter,
 		Frequencies: klineFrequencies, SecID: secID, VolumeMultiplier: volumeMultiplier, Location: hongKong,
 	})
-	return &Provider{klines: klines, rateLimit: cfg.RateLimit}
+	return &Provider{klines: klines, rateLimit: cfg.RateLimit}, nil
 }
 
 // secID 把标的 ID 换成东方财富的 secid：00700.XHKG → 116.00700。代码与交易所的校验用港股的标的规则。
@@ -95,15 +130,16 @@ func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
 
 func (p *Provider) KlineSpec() marketdata.KlineSpec {
 	return marketdata.KlineSpec{
-		Markets:           []string{stockhk.MarketID},
-		Exchanges:         []string{stockhk.Exchange},
-		Frequencies:       slices.Clone(klineFrequencies),
-		CompleteOHLCV:     true,
-		HasAmount:         true,
-		MaxBarsPerRequest: p.klines.MaxBarsPerRequest(),
-		TimestampMode:     marketdata.TimestampModeClose,
-		History:           marketdata.KlineHistoryCapability{MaxLookback: maxLookback},
-		RateLimit:         p.rateLimit,
+		Markets:             []string{stockhk.MarketID},
+		Exchanges:           []string{stockhk.Exchange},
+		Frequencies:         slices.Clone(klineFrequencies),
+		CompleteOHLCV:       true,
+		HasAmount:           true,
+		MaxBarsPerRequest:   p.klines.MaxBarsPerRequest(),
+		TimestampMode:       marketdata.TimestampModeClose,
+		History:             marketdata.KlineHistoryCapability{MaxLookback: maxLookback},
+		RateLimit:           p.rateLimit,
+		SelfManagedCooldown: p.klines.Limiter() != nil,
 	}
 }
 

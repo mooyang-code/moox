@@ -15,3 +15,13 @@ provider:
     max_concurrent: 16
     cooldown: 1s
     request_timeout: 5s
+  # collector-stream 单机常驻 local 模式（本地定时拉取与补采共用单出口 IP）独立限流与按主机隔离冷却：
+  # 复用 4 条长连接避免东财对新建连接成片断开，与 stockquote 标的同步限流器（2 rps / 1 并发）完全隔离。
+  local_rate_limit:
+    requests_per_second: 12
+    burst: 8
+    max_concurrent: 4
+    cooldown_failures: 6
+    cooldown_initial: 30s
+    cooldown_max: 10m
+    request_timeout: 5s

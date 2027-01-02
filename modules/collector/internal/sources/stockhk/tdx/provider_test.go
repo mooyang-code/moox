@@ -457,3 +457,67 @@ func TestNewFillsDefaults(t *testing.T) {
 	require.Equal(t, 2, spec.RateLimit.MaxConcurrent)
 	require.Equal(t, 10*time.Second, spec.RateLimit.RequestTimeout)
 }
+
+// 回归单测 [P1-1]：港股半日市（2026-12-24 圣诞前夕 12:00 收市，通达信下午补 36 根空根）盘后 17:30 补采 3 月小窗口
+// （baseCount <= 35，如 1 小时 12 根），且标的 4～11 月间存在长停牌导致首轮偏移超出服务端总根数返回空：
+// 回探 offset=0 时必须拉满整页 PageSize，绝不能因只取 min(baseCount, PageSize) 撞上 36 根下午补根全被 Normalize 丢弃
+// 而误报 ErrNoClosedBar（避免补采误写永久 SourceAbsence）。
+func TestFetchKlinesHalfDayAfternoonSmallBackfillDoesNotReturnNoClosedBar(t *testing.T) {
+	now := hkt("2026-12-24", "17:30")
+	// 构造 2026-01-02 ~ 2026-12-24 16:00 的完整港股服务端，但剔除 2026-04-01 ~ 2026-11-20（长停牌），
+	// 使补采 2026-03-10 时首轮 plan.offset 远大于服务端实际总根数且 offset+baseCount > 9 页预算（触发 offset=0 探针）。
+	full := newFakeServer(t, hkt("2026-01-02", "00:00"), hkt("2026-12-24", "16:05"))
+	filtered := make([]tdxwire.Bar, 0, len(full.bars))
+	for _, bar := range full.bars {
+		day := bar.Time.In(hongKong).Format(time.DateOnly)
+		if day >= "2026-04-01" && day <= "2026-11-20" {
+			continue
+		}
+		filtered = append(filtered, bar)
+	}
+	full.bars = filtered
+
+	// 确认服务端末尾 36 根确为 2026-12-24 半日市下午补根（全部会被 normalizeBars 丢弃）。
+	tailNorm, err := normalizeBars(sessionClock(t), hkLocation(t), "00016.XHKG", "00016", full.bars[len(full.bars)-36:], now.UTC(), "check-tail")
+	require.NoError(t, err)
+	require.Empty(t, tailNorm, "末尾 36 根应全为半日市下午补根")
+
+	// 1. 仅请求 1 小时 12 根（<= 35 根）：过去回探 offset=0 只取 13 根会全落进下午补根、误判 ErrNoClosedBar。
+	start, end := hkt("2026-03-10", "09:30"), hkt("2026-03-10", "10:30")
+	rows, err := newTestProvider(full, now, 700).FetchKlines(context.Background(), klineRequest(start, end, 12))
+	require.NoError(t, err, "请求序列：%v", full.requests)
+	got := inRange(rows, start, end)
+	require.Len(t, got, 12)
+	require.Equal(t, start.UTC(), got[0].BarStart)
+	require.Equal(t, hkt("2026-03-10", "10:25").UTC(), got[len(got)-1].BarStart)
+	require.LessOrEqual(t, len(full.requests), 9, "总页请求严格 <= 9：%v", full.requests)
+	require.Len(t, full.hosts, 1)
+
+	// 2. 即使单页大小极小（pageSize=20 < 36 根补根），offset=0 返回非空原始补根但归一化为空时，
+	//    也不得误判 ErrNoClosedBar（只有真无原始根或触底才返回 ErrNoClosedBar）。
+	full.requests, full.hosts, full.closed = nil, nil, 0
+	_, smallErr := newTestProvider(full, now, 20).FetchKlines(context.Background(), klineRequest(start, end, 12))
+	require.NotErrorIs(t, smallErr, marketdata.ErrNoClosedBar, "原始根非空且未触底时绝不能误报 ErrNoClosedBar")
+
+	// 3. 回归 [P2-3]：当请求终点落在半日市下午补根时段（如 2026-02-16 16:00 或 2026-02-17 00:00）且后续存在停牌日（2026-06-01），
+	//    港股 Provider 先把终点收紧至真实半日市 12:00，避免 lastWant 落进丢弃补根导致误报 ErrHistoryCoverage。
+	nowHalf := hkt("2026-12-04", "16:30")
+	srvHalf := newFakeServer(t, hkt("2026-01-02", "00:00"), nowHalf)
+	kept := make([]tdxwire.Bar, 0, len(srvHalf.bars))
+	for _, bar := range srvHalf.bars {
+		if bar.Time.In(hongKong).Format(time.DateOnly) == "2026-06-01" {
+			continue
+		}
+		kept = append(kept, bar)
+	}
+	srvHalf.bars = kept
+	halfStart := hkt("2026-02-11", "09:30")
+	for _, halfEnd := range []time.Time{hkt("2026-02-16", "16:00"), hkt("2026-02-17", "00:00")} {
+		srvHalf.requests, srvHalf.hosts, srvHalf.closed = nil, nil, 0
+		wantBuckets, wErr := sessionClock(t).Between(halfStart.UTC(), halfEnd.UTC(), 1000)
+		require.NoError(t, wErr)
+		gotRows, hErr := newTestProvider(srvHalf, nowHalf, 700).FetchKlines(context.Background(), klineRequest(halfStart, halfEnd, len(wantBuckets)))
+		require.NoError(t, hErr, "半日市终点 %s 不应因停牌回归为 ErrHistoryCoverage：%v", halfEnd, srvHalf.requests)
+		require.Len(t, inRange(gotRows, halfStart, halfEnd), len(wantBuckets))
+	}
+}

@@ -3,9 +3,43 @@ package marketdata
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 )
+
+// LocalState 保存单机常驻 local 模式（collector-stream 本地执行端）跨批次复用的数据源运行态实例
+// （例如东财 K 线的独立限流冷却器与连接池）。SCF 无状态模式不设置它（nil），每次单测可新建独立实例互不污染。
+type LocalState struct {
+	mu     sync.Mutex
+	values map[any]any
+}
+
+// NewLocalState 创建一个空的常驻状态容器。
+func NewLocalState() *LocalState {
+	return &LocalState{values: make(map[any]any)}
+}
+
+// GetOrCreate 按可比较键 key 获取或惰性创建常驻实例。
+func (s *LocalState) GetOrCreate(key any, build func() (any, error)) (any, error) {
+	if s == nil {
+		return build()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.values == nil {
+		s.values = make(map[any]any)
+	}
+	if existing, ok := s.values[key]; ok {
+		return existing, nil
+	}
+	created, err := build()
+	if err != nil {
+		return nil, err
+	}
+	s.values[key] = created
+	return created, nil
+}
 
 // SourceSettings 是数据源自身的运行参数（按路由分配的数据源由路由与数据源配置文件给出），没有配置的数据源取零值用默认。
 type SourceSettings struct {
@@ -14,6 +48,7 @@ type SourceSettings struct {
 	Hosts             []string
 	MaxBarsPerRequest int
 	RateLimit         RateLimitPolicy
+	LocalRateLimit    *LocalRateLimitPolicy
 }
 
 // Deps 是构造数据源时由使用方注入的依赖：Collector（标的同步）、SCF 与本地执行端（取数）、
@@ -23,6 +58,9 @@ type Deps struct {
 	// SourceID 为空时取登记的 source_id；按路由分配的数据源由路由配置给出。
 	SourceID string
 	Settings SourceSettings
+	// Local 非空表示运行于单机常驻 local 模式（collector-stream 本地定时拉取与补采），
+	// 数据源可在其中跨批次复用独立的限流器与连接池实例。
+	Local *LocalState
 }
 
 // Factory 构造一个数据源实例。

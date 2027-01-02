@@ -195,6 +195,16 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 	}()
 	market, sawBars := uint8(hkMarket), false
 	now := p.now().UTC()
+	fetchReq := req
+	// 若调用方传入的终点落在半日市下午的空补根时段（如 16:00 或次日 00:00），先把终点收紧到港股真实交易日历
+	// 在该时刻之前最后一个已收盘交易桶（半日市 12:00），确保算偏移时钟的 lastWant 落在有效根而非会被丢弃的补根上。
+	if !fetchReq.EndTime.IsZero() && !fetchReq.EndTime.After(now) {
+		if lastReal, err := clock.LatestClosed(fetchReq.EndTime); err == nil && lastReal.End.Before(fetchReq.EndTime) {
+			if fetchReq.StartTime.IsZero() || lastReal.End.After(fetchReq.StartTime) {
+				fetchReq.EndTime = lastReal.End
+			}
+		}
+	}
 	source := tdxkline.Source{
 		Symbol: subject.Code, Ordinals: ordinals, PageSize: p.maxBarsPerRequest,
 		FetchPage: func(ctx context.Context, offset, count int) ([]tdxwire.Bar, error) {
@@ -213,10 +223,10 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 			return normalizeBars(clock, location, req.SubjectID, subject.Code, bars, now, req.RequestID)
 		},
 	}
-	rows, err := tdxkline.Fetch(ctx, req, now, source)
+	rows, err := tdxkline.Fetch(ctx, fetchReq, now, source)
 	if errors.Is(err, marketdata.ErrNoClosedBar) && !sawBars {
 		market = hkFundMarket
-		rows, err = tdxkline.Fetch(ctx, req, now, source)
+		rows, err = tdxkline.Fetch(ctx, fetchReq, now, source)
 	}
 	return rows, err
 }
@@ -311,8 +321,7 @@ var (
 
 // fullDayClock 返回算取数偏移用的 5m 时钟：半日市也按整天 66 根算，与通达信的根数一致（通达信在半日市下午补满空根）。
 // 用港股日历的真实时钟算，半日市夹在区间和最新一根之间时窗口会整体偏新，起点一端缺根。
-// 请求终点落在半日市下午时窗口末端落在补根上（2026-12-06 实测）：终点在 13:05～13:45 之前修正 3 次后报覆盖错误，
-// 13:45～16:00 之前多修正 1～3 轮后取齐。补采分块的终点都是交易桶的边界（半日市当天最晚到 12:00），碰不到。
+// FetchKlines 会先把落在半日市下午补根时段的请求终点收紧至真实日历最后一根（12:00），避免目标右端落在会被丢弃的补根上。
 func fullDayClock() (barclock.Clock, error) {
 	fullDayOnce.Do(func() {
 		market, err := barclock.MarketFor(stockhk.MarketID)

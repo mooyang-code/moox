@@ -22,12 +22,13 @@ type SourceFile struct {
 
 // SourceProviderConfig 是数据源的 K 线或附加字段运行参数与限速配置。
 type SourceProviderConfig struct {
-	ID           string              `yaml:"id"`
-	Market       string              `yaml:"market"`
-	EnabledFeeds []string            `yaml:"enabled_feeds"`
-	Hosts        []string            `yaml:"hosts"`
-	Kline        SourceKlineConfig   `yaml:"kline"`
-	RateLimit    SourceRateLimitFile `yaml:"rate_limit"`
+	ID             string                    `yaml:"id"`
+	Market         string                    `yaml:"market"`
+	EnabledFeeds   []string                  `yaml:"enabled_feeds"`
+	Hosts          []string                  `yaml:"hosts"`
+	Kline          SourceKlineConfig         `yaml:"kline"`
+	RateLimit      SourceRateLimitFile       `yaml:"rate_limit"`
+	LocalRateLimit *SourceLocalRateLimitFile `yaml:"local_rate_limit"`
 }
 
 // SourceKlineConfig 是数据源配置文件里的 K 线一段。
@@ -43,6 +44,17 @@ type SourceRateLimitFile struct {
 	Burst             int     `yaml:"burst"`
 	MaxConcurrent     int     `yaml:"max_concurrent"`
 	Cooldown          string  `yaml:"cooldown"`
+	RequestTimeout    string  `yaml:"request_timeout"`
+}
+
+// SourceLocalRateLimitFile 是数据源在单机常驻 local 模式下的独立限流与按主机冷却配置。
+type SourceLocalRateLimitFile struct {
+	RequestsPerSecond float64 `yaml:"requests_per_second"`
+	Burst             int     `yaml:"burst"`
+	MaxConcurrent     int     `yaml:"max_concurrent"`
+	CooldownFailures  int     `yaml:"cooldown_failures"`
+	CooldownInitial   string  `yaml:"cooldown_initial"`
+	CooldownMax       string  `yaml:"cooldown_max"`
 	RequestTimeout    string  `yaml:"request_timeout"`
 }
 

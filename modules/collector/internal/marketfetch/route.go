@@ -292,6 +292,11 @@ func RouteFor(marketID string, instrumentType marketdata.InstrumentType) (route 
 	return route, true, nil
 }
 
+// AssignedSource 返回标的在 primary 来源之间按权重、按（路由 ID，标的）哈希分到的那一个。
+func AssignedSource(sources []RouteSource, routeID, subject string) (RouteSource, bool) {
+	return assignedSource(sources, routeID, subject)
+}
+
 // assignedSource 返回标的在 primary 来源之间按权重、按（路由 ID，标的）哈希分到的那一个。
 func assignedSource(sources []RouteSource, routeID, subject string) (RouteSource, bool) {
 	totalWeight := 0
@@ -330,6 +335,7 @@ type SourceRuntime struct {
 	Hosts             []string
 	KlineSpec         SourceKlineConfig
 	RateLimit         marketdata.RateLimitPolicy
+	LocalRateLimit    *marketdata.LocalRateLimitPolicy
 }
 
 // LoadSourceRuntimes 读路由里出现的全部数据源的运行参数，缺一个就报错。
@@ -371,6 +377,14 @@ func LoadSourceRuntime(marketID, id string) (SourceRuntime, bool, error) {
 	if err != nil {
 		return SourceRuntime{}, false, fmt.Errorf("数据源 %q 的 rate_limit：%w", id, err)
 	}
+	var localRateLimit *marketdata.LocalRateLimitPolicy
+	if provider.LocalRateLimit != nil {
+		parsedLocal, localErr := parseSourceLocalRateLimit(*provider.LocalRateLimit, rateLimit.RequestTimeout)
+		if localErr != nil {
+			return SourceRuntime{}, false, fmt.Errorf("数据源 %q 的 local_rate_limit：%w", id, localErr)
+		}
+		localRateLimit = &parsedLocal
+	}
 	return SourceRuntime{
 		ID:                id,
 		KlineEnabled:      containsStringFold(provider.EnabledFeeds, "kline"),
@@ -380,6 +394,7 @@ func LoadSourceRuntime(marketID, id string) (SourceRuntime, bool, error) {
 		Hosts:             append([]string(nil), provider.Hosts...),
 		KlineSpec:         provider.Kline,
 		RateLimit:         rateLimit,
+		LocalRateLimit:    localRateLimit,
 	}, true, nil
 }
 
@@ -436,6 +451,37 @@ func parseSourceRateLimit(r markets.SourceRateLimitFile) (marketdata.RateLimitPo
 	policy := marketdata.RateLimitPolicy{RequestsPerSecond: r.RequestsPerSecond, Burst: r.Burst, MaxConcurrent: r.MaxConcurrent, Cooldown: cooldown, RequestTimeout: timeout}
 	if err := policy.Validate(); err != nil {
 		return marketdata.RateLimitPolicy{}, err
+	}
+	return policy, nil
+}
+
+func parseSourceLocalRateLimit(r markets.SourceLocalRateLimitFile, fallbackTimeout time.Duration) (marketdata.LocalRateLimitPolicy, error) {
+	initial, err := time.ParseDuration(strings.TrimSpace(r.CooldownInitial))
+	if err != nil {
+		return marketdata.LocalRateLimitPolicy{}, fmt.Errorf("解析 cooldown_initial：%w", err)
+	}
+	maxCooldown, err := time.ParseDuration(strings.TrimSpace(r.CooldownMax))
+	if err != nil {
+		return marketdata.LocalRateLimitPolicy{}, fmt.Errorf("解析 cooldown_max：%w", err)
+	}
+	timeout := fallbackTimeout
+	if strings.TrimSpace(r.RequestTimeout) != "" {
+		timeout, err = time.ParseDuration(strings.TrimSpace(r.RequestTimeout))
+		if err != nil {
+			return marketdata.LocalRateLimitPolicy{}, fmt.Errorf("解析 request_timeout：%w", err)
+		}
+	}
+	policy := marketdata.LocalRateLimitPolicy{
+		RequestsPerSecond: r.RequestsPerSecond,
+		Burst:             r.Burst,
+		MaxConcurrent:     r.MaxConcurrent,
+		CooldownFailures:  r.CooldownFailures,
+		CooldownInitial:   initial,
+		CooldownMax:       maxCooldown,
+		RequestTimeout:    timeout,
+	}
+	if err := policy.Validate(); err != nil {
+		return marketdata.LocalRateLimitPolicy{}, err
 	}
 	return policy, nil
 }
