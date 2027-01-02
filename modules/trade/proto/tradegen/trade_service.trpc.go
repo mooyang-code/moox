@@ -18,8 +18,8 @@ import (
 
 // START ======================================= Server Service Definition ======================================= START
 
-// TradeConsoleServiceService defines service.
-type TradeConsoleServiceService interface {
+// TradeMgrService defines service.
+type TradeMgrService interface {
 	CreateTradingAccount(ctx context.Context, req *CreateTradingAccountReq) (*CreateTradingAccountRsp, error)
 
 	UpdateTradingAccount(ctx context.Context, req *UpdateTradingAccountReq) (*UpdateTradingAccountRsp, error)
@@ -86,7 +86,7 @@ type TradeConsoleServiceService interface {
 
 	GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq) (*GetInstrumentQuoteRsp, error)
 
-	ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq) (*ListAccountLedgerRsp, error)
+	ListAccountBills(ctx context.Context, req *ListAccountBillsReq) (*ListAccountBillsRsp, error)
 
 	FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq) (*FlattenTradingAccountRsp, error)
 
@@ -161,14 +161,14 @@ type TradeConsoleServiceService interface {
 	ControlLifecycle(ctx context.Context, req *commonpb.ControlLifecycleReq) (*commonpb.ControlLifecycleRsp, error)
 }
 
-func TradeConsoleServiceService_CreateTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_CreateTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &CreateTradingAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).CreateTradingAccount(ctx, reqbody.(*CreateTradingAccountReq))
+		return svr.(TradeMgrService).CreateTradingAccount(ctx, reqbody.(*CreateTradingAccountReq))
 	}
 
 	var rsp interface{}
@@ -179,14 +179,14 @@ func TradeConsoleServiceService_CreateTradingAccount_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpdateTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpdateTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpdateTradingAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpdateTradingAccount(ctx, reqbody.(*UpdateTradingAccountReq))
+		return svr.(TradeMgrService).UpdateTradingAccount(ctx, reqbody.(*UpdateTradingAccountReq))
 	}
 
 	var rsp interface{}
@@ -197,14 +197,14 @@ func TradeConsoleServiceService_UpdateTradingAccount_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetTradingAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetTradingAccount(ctx, reqbody.(*GetTradingAccountReq))
+		return svr.(TradeMgrService).GetTradingAccount(ctx, reqbody.(*GetTradingAccountReq))
 	}
 
 	var rsp interface{}
@@ -215,14 +215,14 @@ func TradeConsoleServiceService_GetTradingAccount_Handler(svr interface{}, ctx c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListTradingAccounts_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListTradingAccounts_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListTradingAccountsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListTradingAccounts(ctx, reqbody.(*ListTradingAccountsReq))
+		return svr.(TradeMgrService).ListTradingAccounts(ctx, reqbody.(*ListTradingAccountsReq))
 	}
 
 	var rsp interface{}
@@ -233,14 +233,14 @@ func TradeConsoleServiceService_ListTradingAccounts_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_SetLeverage_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_SetLeverage_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &SetLeverageReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).SetLeverage(ctx, reqbody.(*SetLeverageReq))
+		return svr.(TradeMgrService).SetLeverage(ctx, reqbody.(*SetLeverageReq))
 	}
 
 	var rsp interface{}
@@ -251,14 +251,14 @@ func TradeConsoleServiceService_SetLeverage_Handler(svr interface{}, ctx context
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_SyncTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_SyncTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &SyncTradingAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).SyncTradingAccount(ctx, reqbody.(*SyncTradingAccountReq))
+		return svr.(TradeMgrService).SyncTradingAccount(ctx, reqbody.(*SyncTradingAccountReq))
 	}
 
 	var rsp interface{}
@@ -269,14 +269,14 @@ func TradeConsoleServiceService_SyncTradingAccount_Handler(svr interface{}, ctx 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_InspectExchangeCredential_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_InspectExchangeCredential_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &InspectExchangeCredentialReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).InspectExchangeCredential(ctx, reqbody.(*InspectExchangeCredentialReq))
+		return svr.(TradeMgrService).InspectExchangeCredential(ctx, reqbody.(*InspectExchangeCredentialReq))
 	}
 
 	var rsp interface{}
@@ -287,14 +287,14 @@ func TradeConsoleServiceService_InspectExchangeCredential_Handler(svr interface{
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ReinspectTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ReinspectTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ReinspectTradingAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ReinspectTradingAccount(ctx, reqbody.(*ReinspectTradingAccountReq))
+		return svr.(TradeMgrService).ReinspectTradingAccount(ctx, reqbody.(*ReinspectTradingAccountReq))
 	}
 
 	var rsp interface{}
@@ -305,14 +305,14 @@ func TradeConsoleServiceService_ReinspectTradingAccount_Handler(svr interface{},
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ResolveWalletTransfer_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ResolveWalletTransfer_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ResolveWalletTransferReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ResolveWalletTransfer(ctx, reqbody.(*ResolveWalletTransferReq))
+		return svr.(TradeMgrService).ResolveWalletTransfer(ctx, reqbody.(*ResolveWalletTransferReq))
 	}
 
 	var rsp interface{}
@@ -323,14 +323,14 @@ func TradeConsoleServiceService_ResolveWalletTransfer_Handler(svr interface{}, c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_CreateLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_CreateLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &CreateLogicalAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).CreateLogicalAccount(ctx, reqbody.(*CreateLogicalAccountReq))
+		return svr.(TradeMgrService).CreateLogicalAccount(ctx, reqbody.(*CreateLogicalAccountReq))
 	}
 
 	var rsp interface{}
@@ -341,14 +341,14 @@ func TradeConsoleServiceService_CreateLogicalAccount_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetLogicalAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetLogicalAccount(ctx, reqbody.(*GetLogicalAccountReq))
+		return svr.(TradeMgrService).GetLogicalAccount(ctx, reqbody.(*GetLogicalAccountReq))
 	}
 
 	var rsp interface{}
@@ -359,14 +359,14 @@ func TradeConsoleServiceService_GetLogicalAccount_Handler(svr interface{}, ctx c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListLogicalAccounts_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListLogicalAccounts_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListLogicalAccountsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListLogicalAccounts(ctx, reqbody.(*ListLogicalAccountsReq))
+		return svr.(TradeMgrService).ListLogicalAccounts(ctx, reqbody.(*ListLogicalAccountsReq))
 	}
 
 	var rsp interface{}
@@ -377,14 +377,14 @@ func TradeConsoleServiceService_ListLogicalAccounts_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpdateLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpdateLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpdateLogicalAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpdateLogicalAccount(ctx, reqbody.(*UpdateLogicalAccountReq))
+		return svr.(TradeMgrService).UpdateLogicalAccount(ctx, reqbody.(*UpdateLogicalAccountReq))
 	}
 
 	var rsp interface{}
@@ -395,14 +395,14 @@ func TradeConsoleServiceService_UpdateLogicalAccount_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpdateLogicalAccountOrderSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpdateLogicalAccountOrderSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpdateLogicalAccountOrderSettingsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpdateLogicalAccountOrderSettings(ctx, reqbody.(*UpdateLogicalAccountOrderSettingsReq))
+		return svr.(TradeMgrService).UpdateLogicalAccountOrderSettings(ctx, reqbody.(*UpdateLogicalAccountOrderSettingsReq))
 	}
 
 	var rsp interface{}
@@ -413,14 +413,14 @@ func TradeConsoleServiceService_UpdateLogicalAccountOrderSettings_Handler(svr in
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpdateLogicalAccountFundSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpdateLogicalAccountFundSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpdateLogicalAccountFundSettingsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpdateLogicalAccountFundSettings(ctx, reqbody.(*UpdateLogicalAccountFundSettingsReq))
+		return svr.(TradeMgrService).UpdateLogicalAccountFundSettings(ctx, reqbody.(*UpdateLogicalAccountFundSettingsReq))
 	}
 
 	var rsp interface{}
@@ -431,14 +431,14 @@ func TradeConsoleServiceService_UpdateLogicalAccountFundSettings_Handler(svr int
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_AddLogicalAccountMember_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_AddLogicalAccountMember_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &AddLogicalAccountMemberReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).AddLogicalAccountMember(ctx, reqbody.(*AddLogicalAccountMemberReq))
+		return svr.(TradeMgrService).AddLogicalAccountMember(ctx, reqbody.(*AddLogicalAccountMemberReq))
 	}
 
 	var rsp interface{}
@@ -449,14 +449,14 @@ func TradeConsoleServiceService_AddLogicalAccountMember_Handler(svr interface{},
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_RemoveLogicalAccountMember_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_RemoveLogicalAccountMember_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &RemoveLogicalAccountMemberReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).RemoveLogicalAccountMember(ctx, reqbody.(*RemoveLogicalAccountMemberReq))
+		return svr.(TradeMgrService).RemoveLogicalAccountMember(ctx, reqbody.(*RemoveLogicalAccountMemberReq))
 	}
 
 	var rsp interface{}
@@ -467,14 +467,14 @@ func TradeConsoleServiceService_RemoveLogicalAccountMember_Handler(svr interface
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_CloseTargetSession_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_CloseTargetSession_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &CloseTargetSessionReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).CloseTargetSession(ctx, reqbody.(*CloseTargetSessionReq))
+		return svr.(TradeMgrService).CloseTargetSession(ctx, reqbody.(*CloseTargetSessionReq))
 	}
 
 	var rsp interface{}
@@ -485,14 +485,14 @@ func TradeConsoleServiceService_CloseTargetSession_Handler(svr interface{}, ctx 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_PauseLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_PauseLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &PauseLogicalAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).PauseLogicalAccount(ctx, reqbody.(*PauseLogicalAccountReq))
+		return svr.(TradeMgrService).PauseLogicalAccount(ctx, reqbody.(*PauseLogicalAccountReq))
 	}
 
 	var rsp interface{}
@@ -503,14 +503,14 @@ func TradeConsoleServiceService_PauseLogicalAccount_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ResumeLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ResumeLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ResumeLogicalAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ResumeLogicalAccount(ctx, reqbody.(*ResumeLogicalAccountReq))
+		return svr.(TradeMgrService).ResumeLogicalAccount(ctx, reqbody.(*ResumeLogicalAccountReq))
 	}
 
 	var rsp interface{}
@@ -521,14 +521,14 @@ func TradeConsoleServiceService_ResumeLogicalAccount_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_FlattenLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_FlattenLogicalAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &FlattenLogicalAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).FlattenLogicalAccount(ctx, reqbody.(*FlattenLogicalAccountReq))
+		return svr.(TradeMgrService).FlattenLogicalAccount(ctx, reqbody.(*FlattenLogicalAccountReq))
 	}
 
 	var rsp interface{}
@@ -539,14 +539,14 @@ func TradeConsoleServiceService_FlattenLogicalAccount_Handler(svr interface{}, c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_SubmitOrder_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_SubmitOrder_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &SubmitOrderReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).SubmitOrder(ctx, reqbody.(*SubmitOrderReq))
+		return svr.(TradeMgrService).SubmitOrder(ctx, reqbody.(*SubmitOrderReq))
 	}
 
 	var rsp interface{}
@@ -557,14 +557,14 @@ func TradeConsoleServiceService_SubmitOrder_Handler(svr interface{}, ctx context
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_CancelOrder_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_CancelOrder_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &CancelOrderReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).CancelOrder(ctx, reqbody.(*CancelOrderReq))
+		return svr.(TradeMgrService).CancelOrder(ctx, reqbody.(*CancelOrderReq))
 	}
 
 	var rsp interface{}
@@ -575,14 +575,14 @@ func TradeConsoleServiceService_CancelOrder_Handler(svr interface{}, ctx context
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetOperatorAction_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetOperatorAction_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetOperatorActionReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetOperatorAction(ctx, reqbody.(*GetOperatorActionReq))
+		return svr.(TradeMgrService).GetOperatorAction(ctx, reqbody.(*GetOperatorActionReq))
 	}
 
 	var rsp interface{}
@@ -593,14 +593,14 @@ func TradeConsoleServiceService_GetOperatorAction_Handler(svr interface{}, ctx c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetLogicalAccountTarget_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetLogicalAccountTarget_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetLogicalAccountTargetReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetLogicalAccountTarget(ctx, reqbody.(*GetLogicalAccountTargetReq))
+		return svr.(TradeMgrService).GetLogicalAccountTarget(ctx, reqbody.(*GetLogicalAccountTargetReq))
 	}
 
 	var rsp interface{}
@@ -611,14 +611,14 @@ func TradeConsoleServiceService_GetLogicalAccountTarget_Handler(svr interface{},
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListShadowTargets_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListShadowTargets_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListShadowTargetsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListShadowTargets(ctx, reqbody.(*ListShadowTargetsReq))
+		return svr.(TradeMgrService).ListShadowTargets(ctx, reqbody.(*ListShadowTargetsReq))
 	}
 
 	var rsp interface{}
@@ -629,14 +629,14 @@ func TradeConsoleServiceService_ListShadowTargets_Handler(svr interface{}, ctx c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetOrder_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetOrder_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetOrderReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetOrder(ctx, reqbody.(*GetOrderReq))
+		return svr.(TradeMgrService).GetOrder(ctx, reqbody.(*GetOrderReq))
 	}
 
 	var rsp interface{}
@@ -647,14 +647,14 @@ func TradeConsoleServiceService_GetOrder_Handler(svr interface{}, ctx context.Co
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListOrders_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListOrders_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListOrdersReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListOrders(ctx, reqbody.(*ListOrdersReq))
+		return svr.(TradeMgrService).ListOrders(ctx, reqbody.(*ListOrdersReq))
 	}
 
 	var rsp interface{}
@@ -665,14 +665,14 @@ func TradeConsoleServiceService_ListOrders_Handler(svr interface{}, ctx context.
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListFills_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListFills_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListFillsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListFills(ctx, reqbody.(*ListFillsReq))
+		return svr.(TradeMgrService).ListFills(ctx, reqbody.(*ListFillsReq))
 	}
 
 	var rsp interface{}
@@ -683,14 +683,14 @@ func TradeConsoleServiceService_ListFills_Handler(svr interface{}, ctx context.C
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListPositions_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListPositions_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListPositionsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListPositions(ctx, reqbody.(*ListPositionsReq))
+		return svr.(TradeMgrService).ListPositions(ctx, reqbody.(*ListPositionsReq))
 	}
 
 	var rsp interface{}
@@ -701,14 +701,14 @@ func TradeConsoleServiceService_ListPositions_Handler(svr interface{}, ctx conte
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetExecutionCapabilities_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetExecutionCapabilities_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetExecutionCapabilitiesReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetExecutionCapabilities(ctx, reqbody.(*GetExecutionCapabilitiesReq))
+		return svr.(TradeMgrService).GetExecutionCapabilities(ctx, reqbody.(*GetExecutionCapabilitiesReq))
 	}
 
 	var rsp interface{}
@@ -719,14 +719,14 @@ func TradeConsoleServiceService_GetExecutionCapabilities_Handler(svr interface{}
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListTradableInstruments_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListTradableInstruments_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListTradableInstrumentsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListTradableInstruments(ctx, reqbody.(*ListTradableInstrumentsReq))
+		return svr.(TradeMgrService).ListTradableInstruments(ctx, reqbody.(*ListTradableInstrumentsReq))
 	}
 
 	var rsp interface{}
@@ -737,14 +737,14 @@ func TradeConsoleServiceService_ListTradableInstruments_Handler(svr interface{},
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetInstrumentQuote_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetInstrumentQuote_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetInstrumentQuoteReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetInstrumentQuote(ctx, reqbody.(*GetInstrumentQuoteReq))
+		return svr.(TradeMgrService).GetInstrumentQuote(ctx, reqbody.(*GetInstrumentQuoteReq))
 	}
 
 	var rsp interface{}
@@ -755,14 +755,14 @@ func TradeConsoleServiceService_GetInstrumentQuote_Handler(svr interface{}, ctx 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListAccountLedger_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
-	req := &ListAccountLedgerReq{}
+func TradeMgrService_ListAccountBills_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListAccountBillsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListAccountLedger(ctx, reqbody.(*ListAccountLedgerReq))
+		return svr.(TradeMgrService).ListAccountBills(ctx, reqbody.(*ListAccountBillsReq))
 	}
 
 	var rsp interface{}
@@ -773,14 +773,14 @@ func TradeConsoleServiceService_ListAccountLedger_Handler(svr interface{}, ctx c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_FlattenTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_FlattenTradingAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &FlattenTradingAccountReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).FlattenTradingAccount(ctx, reqbody.(*FlattenTradingAccountReq))
+		return svr.(TradeMgrService).FlattenTradingAccount(ctx, reqbody.(*FlattenTradingAccountReq))
 	}
 
 	var rsp interface{}
@@ -791,14 +791,14 @@ func TradeConsoleServiceService_FlattenTradingAccount_Handler(svr interface{}, c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UnblockInstrument_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UnblockInstrument_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UnblockInstrumentReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UnblockInstrument(ctx, reqbody.(*UnblockInstrumentReq))
+		return svr.(TradeMgrService).UnblockInstrument(ctx, reqbody.(*UnblockInstrumentReq))
 	}
 
 	var rsp interface{}
@@ -809,14 +809,14 @@ func TradeConsoleServiceService_UnblockInstrument_Handler(svr interface{}, ctx c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListBlockedInstruments_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListBlockedInstruments_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListBlockedInstrumentsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListBlockedInstruments(ctx, reqbody.(*ListBlockedInstrumentsReq))
+		return svr.(TradeMgrService).ListBlockedInstruments(ctx, reqbody.(*ListBlockedInstrumentsReq))
 	}
 
 	var rsp interface{}
@@ -827,14 +827,14 @@ func TradeConsoleServiceService_ListBlockedInstruments_Handler(svr interface{}, 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListInstrumentHolders_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListInstrumentHolders_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListInstrumentHoldersReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListInstrumentHolders(ctx, reqbody.(*ListInstrumentHoldersReq))
+		return svr.(TradeMgrService).ListInstrumentHolders(ctx, reqbody.(*ListInstrumentHoldersReq))
 	}
 
 	var rsp interface{}
@@ -845,14 +845,14 @@ func TradeConsoleServiceService_ListInstrumentHolders_Handler(svr interface{}, c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListDelists_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListDelists_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListDelistsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListDelists(ctx, reqbody.(*ListDelistsReq))
+		return svr.(TradeMgrService).ListDelists(ctx, reqbody.(*ListDelistsReq))
 	}
 
 	var rsp interface{}
@@ -863,14 +863,14 @@ func TradeConsoleServiceService_ListDelists_Handler(svr interface{}, ctx context
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_SummarizeAccountPnl_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_SummarizeAccountPnl_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &SummarizeAccountPnlReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).SummarizeAccountPnl(ctx, reqbody.(*SummarizeAccountPnlReq))
+		return svr.(TradeMgrService).SummarizeAccountPnl(ctx, reqbody.(*SummarizeAccountPnlReq))
 	}
 
 	var rsp interface{}
@@ -881,14 +881,14 @@ func TradeConsoleServiceService_SummarizeAccountPnl_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListPairs_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListPairs_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListPairsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListPairs(ctx, reqbody.(*ListPairsReq))
+		return svr.(TradeMgrService).ListPairs(ctx, reqbody.(*ListPairsReq))
 	}
 
 	var rsp interface{}
@@ -899,14 +899,14 @@ func TradeConsoleServiceService_ListPairs_Handler(svr interface{}, ctx context.C
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListOperatorActions_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListOperatorActions_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListOperatorActionsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListOperatorActions(ctx, reqbody.(*ListOperatorActionsReq))
+		return svr.(TradeMgrService).ListOperatorActions(ctx, reqbody.(*ListOperatorActionsReq))
 	}
 
 	var rsp interface{}
@@ -917,14 +917,14 @@ func TradeConsoleServiceService_ListOperatorActions_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetPortfolioPerformance_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetPortfolioPerformance_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetPortfolioPerformanceReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetPortfolioPerformance(ctx, reqbody.(*GetPortfolioPerformanceReq))
+		return svr.(TradeMgrService).GetPortfolioPerformance(ctx, reqbody.(*GetPortfolioPerformanceReq))
 	}
 
 	var rsp interface{}
@@ -935,14 +935,14 @@ func TradeConsoleServiceService_GetPortfolioPerformance_Handler(svr interface{},
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListCashflows_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListCashflows_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListCashflowsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListCashflows(ctx, reqbody.(*ListCashflowsReq))
+		return svr.(TradeMgrService).ListCashflows(ctx, reqbody.(*ListCashflowsReq))
 	}
 
 	var rsp interface{}
@@ -953,14 +953,14 @@ func TradeConsoleServiceService_ListCashflows_Handler(svr interface{}, ctx conte
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_CreateManualCashflow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_CreateManualCashflow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &CreateManualCashflowReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).CreateManualCashflow(ctx, reqbody.(*CreateManualCashflowReq))
+		return svr.(TradeMgrService).CreateManualCashflow(ctx, reqbody.(*CreateManualCashflowReq))
 	}
 
 	var rsp interface{}
@@ -971,14 +971,14 @@ func TradeConsoleServiceService_CreateManualCashflow_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpdateCashflow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpdateCashflow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpdateCashflowReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpdateCashflow(ctx, reqbody.(*UpdateCashflowReq))
+		return svr.(TradeMgrService).UpdateCashflow(ctx, reqbody.(*UpdateCashflowReq))
 	}
 
 	var rsp interface{}
@@ -989,14 +989,14 @@ func TradeConsoleServiceService_UpdateCashflow_Handler(svr interface{}, ctx cont
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListPortfolioTags_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListPortfolioTags_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListPortfolioTagsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListPortfolioTags(ctx, reqbody.(*ListPortfolioTagsReq))
+		return svr.(TradeMgrService).ListPortfolioTags(ctx, reqbody.(*ListPortfolioTagsReq))
 	}
 
 	var rsp interface{}
@@ -1007,14 +1007,14 @@ func TradeConsoleServiceService_ListPortfolioTags_Handler(svr interface{}, ctx c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_CreatePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_CreatePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &CreatePortfolioTagReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).CreatePortfolioTag(ctx, reqbody.(*CreatePortfolioTagReq))
+		return svr.(TradeMgrService).CreatePortfolioTag(ctx, reqbody.(*CreatePortfolioTagReq))
 	}
 
 	var rsp interface{}
@@ -1025,14 +1025,14 @@ func TradeConsoleServiceService_CreatePortfolioTag_Handler(svr interface{}, ctx 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpdatePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpdatePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpdatePortfolioTagReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpdatePortfolioTag(ctx, reqbody.(*UpdatePortfolioTagReq))
+		return svr.(TradeMgrService).UpdatePortfolioTag(ctx, reqbody.(*UpdatePortfolioTagReq))
 	}
 
 	var rsp interface{}
@@ -1043,14 +1043,14 @@ func TradeConsoleServiceService_UpdatePortfolioTag_Handler(svr interface{}, ctx 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_DeletePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_DeletePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &DeletePortfolioTagReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).DeletePortfolioTag(ctx, reqbody.(*DeletePortfolioTagReq))
+		return svr.(TradeMgrService).DeletePortfolioTag(ctx, reqbody.(*DeletePortfolioTagReq))
 	}
 
 	var rsp interface{}
@@ -1061,14 +1061,14 @@ func TradeConsoleServiceService_DeletePortfolioTag_Handler(svr interface{}, ctx 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_SetPortfolioTagMembers_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_SetPortfolioTagMembers_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &SetPortfolioTagMembersReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).SetPortfolioTagMembers(ctx, reqbody.(*SetPortfolioTagMembersReq))
+		return svr.(TradeMgrService).SetPortfolioTagMembers(ctx, reqbody.(*SetPortfolioTagMembersReq))
 	}
 
 	var rsp interface{}
@@ -1079,14 +1079,14 @@ func TradeConsoleServiceService_SetPortfolioTagMembers_Handler(svr interface{}, 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_QueryCrossAccountExposure_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_QueryCrossAccountExposure_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &QueryCrossAccountExposureReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).QueryCrossAccountExposure(ctx, reqbody.(*QueryCrossAccountExposureReq))
+		return svr.(TradeMgrService).QueryCrossAccountExposure(ctx, reqbody.(*QueryCrossAccountExposureReq))
 	}
 
 	var rsp interface{}
@@ -1097,14 +1097,14 @@ func TradeConsoleServiceService_QueryCrossAccountExposure_Handler(svr interface{
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_QueryPositionPnlLeaders_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_QueryPositionPnlLeaders_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &QueryPositionPnlLeadersReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).QueryPositionPnlLeaders(ctx, reqbody.(*QueryPositionPnlLeadersReq))
+		return svr.(TradeMgrService).QueryPositionPnlLeaders(ctx, reqbody.(*QueryPositionPnlLeadersReq))
 	}
 
 	var rsp interface{}
@@ -1115,14 +1115,14 @@ func TradeConsoleServiceService_QueryPositionPnlLeaders_Handler(svr interface{},
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetPositionAssetDetail_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetPositionAssetDetail_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetPositionAssetDetailReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetPositionAssetDetail(ctx, reqbody.(*GetPositionAssetDetailReq))
+		return svr.(TradeMgrService).GetPositionAssetDetail(ctx, reqbody.(*GetPositionAssetDetailReq))
 	}
 
 	var rsp interface{}
@@ -1133,14 +1133,14 @@ func TradeConsoleServiceService_GetPositionAssetDetail_Handler(svr interface{}, 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListDigestSchedules_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListDigestSchedules_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListDigestSchedulesReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListDigestSchedules(ctx, reqbody.(*ListDigestSchedulesReq))
+		return svr.(TradeMgrService).ListDigestSchedules(ctx, reqbody.(*ListDigestSchedulesReq))
 	}
 
 	var rsp interface{}
@@ -1151,14 +1151,14 @@ func TradeConsoleServiceService_ListDigestSchedules_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpsertDigestSchedule_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpsertDigestSchedule_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpsertDigestScheduleReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpsertDigestSchedule(ctx, reqbody.(*UpsertDigestScheduleReq))
+		return svr.(TradeMgrService).UpsertDigestSchedule(ctx, reqbody.(*UpsertDigestScheduleReq))
 	}
 
 	var rsp interface{}
@@ -1169,14 +1169,14 @@ func TradeConsoleServiceService_UpsertDigestSchedule_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_DeleteDigestSchedule_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_DeleteDigestSchedule_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &DeleteDigestScheduleReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).DeleteDigestSchedule(ctx, reqbody.(*DeleteDigestScheduleReq))
+		return svr.(TradeMgrService).DeleteDigestSchedule(ctx, reqbody.(*DeleteDigestScheduleReq))
 	}
 
 	var rsp interface{}
@@ -1187,14 +1187,14 @@ func TradeConsoleServiceService_DeleteDigestSchedule_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_TriggerDigestNow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_TriggerDigestNow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &TriggerDigestNowReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).TriggerDigestNow(ctx, reqbody.(*TriggerDigestNowReq))
+		return svr.(TradeMgrService).TriggerDigestNow(ctx, reqbody.(*TriggerDigestNowReq))
 	}
 
 	var rsp interface{}
@@ -1205,14 +1205,14 @@ func TradeConsoleServiceService_TriggerDigestNow_Handler(svr interface{}, ctx co
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetRiskSettingsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetRiskSettings(ctx, reqbody.(*GetRiskSettingsReq))
+		return svr.(TradeMgrService).GetRiskSettings(ctx, reqbody.(*GetRiskSettingsReq))
 	}
 
 	var rsp interface{}
@@ -1223,14 +1223,14 @@ func TradeConsoleServiceService_GetRiskSettings_Handler(svr interface{}, ctx con
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpdateRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpdateRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpdateRiskSettingsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpdateRiskSettings(ctx, reqbody.(*UpdateRiskSettingsReq))
+		return svr.(TradeMgrService).UpdateRiskSettings(ctx, reqbody.(*UpdateRiskSettingsReq))
 	}
 
 	var rsp interface{}
@@ -1241,14 +1241,14 @@ func TradeConsoleServiceService_UpdateRiskSettings_Handler(svr interface{}, ctx 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListRiskStatus_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListRiskStatus_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListRiskStatusReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListRiskStatus(ctx, reqbody.(*ListRiskStatusReq))
+		return svr.(TradeMgrService).ListRiskStatus(ctx, reqbody.(*ListRiskStatusReq))
 	}
 
 	var rsp interface{}
@@ -1259,14 +1259,14 @@ func TradeConsoleServiceService_ListRiskStatus_Handler(svr interface{}, ctx cont
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListRiskEventsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListRiskEvents(ctx, reqbody.(*ListRiskEventsReq))
+		return svr.(TradeMgrService).ListRiskEvents(ctx, reqbody.(*ListRiskEventsReq))
 	}
 
 	var rsp interface{}
@@ -1277,14 +1277,14 @@ func TradeConsoleServiceService_ListRiskEvents_Handler(svr interface{}, ctx cont
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ReleaseRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ReleaseRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ReleaseRiskEventsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ReleaseRiskEvents(ctx, reqbody.(*ReleaseRiskEventsReq))
+		return svr.(TradeMgrService).ReleaseRiskEvents(ctx, reqbody.(*ReleaseRiskEventsReq))
 	}
 
 	var rsp interface{}
@@ -1295,14 +1295,14 @@ func TradeConsoleServiceService_ReleaseRiskEvents_Handler(svr interface{}, ctx c
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetTotalRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetTotalRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &GetTotalRiskSettingsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetTotalRiskSettings(ctx, reqbody.(*GetTotalRiskSettingsReq))
+		return svr.(TradeMgrService).GetTotalRiskSettings(ctx, reqbody.(*GetTotalRiskSettingsReq))
 	}
 
 	var rsp interface{}
@@ -1313,14 +1313,14 @@ func TradeConsoleServiceService_GetTotalRiskSettings_Handler(svr interface{}, ct
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_UpdateTotalRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_UpdateTotalRiskSettings_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &UpdateTotalRiskSettingsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).UpdateTotalRiskSettings(ctx, reqbody.(*UpdateTotalRiskSettingsReq))
+		return svr.(TradeMgrService).UpdateTotalRiskSettings(ctx, reqbody.(*UpdateTotalRiskSettingsReq))
 	}
 
 	var rsp interface{}
@@ -1331,14 +1331,14 @@ func TradeConsoleServiceService_UpdateTotalRiskSettings_Handler(svr interface{},
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListTotalRiskStatus_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListTotalRiskStatus_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListTotalRiskStatusReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListTotalRiskStatus(ctx, reqbody.(*ListTotalRiskStatusReq))
+		return svr.(TradeMgrService).ListTotalRiskStatus(ctx, reqbody.(*ListTotalRiskStatusReq))
 	}
 
 	var rsp interface{}
@@ -1349,14 +1349,14 @@ func TradeConsoleServiceService_ListTotalRiskStatus_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListTotalRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ListTotalRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListTotalRiskEventsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListTotalRiskEvents(ctx, reqbody.(*ListTotalRiskEventsReq))
+		return svr.(TradeMgrService).ListTotalRiskEvents(ctx, reqbody.(*ListTotalRiskEventsReq))
 	}
 
 	var rsp interface{}
@@ -1367,14 +1367,14 @@ func TradeConsoleServiceService_ListTotalRiskEvents_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ReleaseTotalRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ReleaseTotalRiskEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ReleaseTotalRiskEventsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ReleaseTotalRiskEvents(ctx, reqbody.(*ReleaseTotalRiskEventsReq))
+		return svr.(TradeMgrService).ReleaseTotalRiskEvents(ctx, reqbody.(*ReleaseTotalRiskEventsReq))
 	}
 
 	var rsp interface{}
@@ -1385,14 +1385,14 @@ func TradeConsoleServiceService_ReleaseTotalRiskEvents_Handler(svr interface{}, 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_GetLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_GetLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &commonpb.GetLifecycleReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).GetLifecycle(ctx, reqbody.(*commonpb.GetLifecycleReq))
+		return svr.(TradeMgrService).GetLifecycle(ctx, reqbody.(*commonpb.GetLifecycleReq))
 	}
 
 	var rsp interface{}
@@ -1403,14 +1403,14 @@ func TradeConsoleServiceService_GetLifecycle_Handler(svr interface{}, ctx contex
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ControlLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+func TradeMgrService_ControlLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &commonpb.ControlLifecycleReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ControlLifecycle(ctx, reqbody.(*commonpb.ControlLifecycleReq))
+		return svr.(TradeMgrService).ControlLifecycle(ctx, reqbody.(*commonpb.ControlLifecycleReq))
 	}
 
 	var rsp interface{}
@@ -1421,528 +1421,528 @@ func TradeConsoleServiceService_ControlLifecycle_Handler(svr interface{}, ctx co
 	return rsp, nil
 }
 
-// TradeConsoleServiceServer_ServiceDesc descriptor for server.RegisterService.
-var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
-	ServiceName: "trpc.moox.trade.TradeConsoleService",
-	HandlerType: ((*TradeConsoleServiceService)(nil)),
+// TradeMgrServer_ServiceDesc descriptor for server.RegisterService.
+var TradeMgrServer_ServiceDesc = server.ServiceDesc{
+	ServiceName: "trpc.moox.trade.TradeMgr",
+	HandlerType: ((*TradeMgrService)(nil)),
 	Methods: []server.Method{
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/CreateTradingAccount",
-			Func: TradeConsoleServiceService_CreateTradingAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/CreateTradingAccount",
+			Func: TradeMgrService_CreateTradingAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpdateTradingAccount",
-			Func: TradeConsoleServiceService_UpdateTradingAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpdateTradingAccount",
+			Func: TradeMgrService_UpdateTradingAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetTradingAccount",
-			Func: TradeConsoleServiceService_GetTradingAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetTradingAccount",
+			Func: TradeMgrService_GetTradingAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
-			Func: TradeConsoleServiceService_ListTradingAccounts_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListTradingAccounts",
+			Func: TradeMgrService_ListTradingAccounts_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/SetLeverage",
-			Func: TradeConsoleServiceService_SetLeverage_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/SetLeverage",
+			Func: TradeMgrService_SetLeverage_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/SyncTradingAccount",
-			Func: TradeConsoleServiceService_SyncTradingAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/SyncTradingAccount",
+			Func: TradeMgrService_SyncTradingAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
-			Func: TradeConsoleServiceService_InspectExchangeCredential_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/InspectExchangeCredential",
+			Func: TradeMgrService_InspectExchangeCredential_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
-			Func: TradeConsoleServiceService_ReinspectTradingAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ReinspectTradingAccount",
+			Func: TradeMgrService_ReinspectTradingAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer",
-			Func: TradeConsoleServiceService_ResolveWalletTransfer_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ResolveWalletTransfer",
+			Func: TradeMgrService_ResolveWalletTransfer_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/CreateLogicalAccount",
-			Func: TradeConsoleServiceService_CreateLogicalAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/CreateLogicalAccount",
+			Func: TradeMgrService_CreateLogicalAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetLogicalAccount",
-			Func: TradeConsoleServiceService_GetLogicalAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetLogicalAccount",
+			Func: TradeMgrService_GetLogicalAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListLogicalAccounts",
-			Func: TradeConsoleServiceService_ListLogicalAccounts_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListLogicalAccounts",
+			Func: TradeMgrService_ListLogicalAccounts_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpdateLogicalAccount",
-			Func: TradeConsoleServiceService_UpdateLogicalAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpdateLogicalAccount",
+			Func: TradeMgrService_UpdateLogicalAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountOrderSettings",
-			Func: TradeConsoleServiceService_UpdateLogicalAccountOrderSettings_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpdateLogicalAccountOrderSettings",
+			Func: TradeMgrService_UpdateLogicalAccountOrderSettings_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountFundSettings",
-			Func: TradeConsoleServiceService_UpdateLogicalAccountFundSettings_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpdateLogicalAccountFundSettings",
+			Func: TradeMgrService_UpdateLogicalAccountFundSettings_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/AddLogicalAccountMember",
-			Func: TradeConsoleServiceService_AddLogicalAccountMember_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/AddLogicalAccountMember",
+			Func: TradeMgrService_AddLogicalAccountMember_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
-			Func: TradeConsoleServiceService_RemoveLogicalAccountMember_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/RemoveLogicalAccountMember",
+			Func: TradeMgrService_RemoveLogicalAccountMember_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/CloseTargetSession",
-			Func: TradeConsoleServiceService_CloseTargetSession_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/CloseTargetSession",
+			Func: TradeMgrService_CloseTargetSession_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
-			Func: TradeConsoleServiceService_PauseLogicalAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/PauseLogicalAccount",
+			Func: TradeMgrService_PauseLogicalAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ResumeLogicalAccount",
-			Func: TradeConsoleServiceService_ResumeLogicalAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ResumeLogicalAccount",
+			Func: TradeMgrService_ResumeLogicalAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/FlattenLogicalAccount",
-			Func: TradeConsoleServiceService_FlattenLogicalAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/FlattenLogicalAccount",
+			Func: TradeMgrService_FlattenLogicalAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/SubmitOrder",
-			Func: TradeConsoleServiceService_SubmitOrder_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/SubmitOrder",
+			Func: TradeMgrService_SubmitOrder_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/CancelOrder",
-			Func: TradeConsoleServiceService_CancelOrder_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/CancelOrder",
+			Func: TradeMgrService_CancelOrder_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetOperatorAction",
-			Func: TradeConsoleServiceService_GetOperatorAction_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetOperatorAction",
+			Func: TradeMgrService_GetOperatorAction_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetLogicalAccountTarget",
-			Func: TradeConsoleServiceService_GetLogicalAccountTarget_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetLogicalAccountTarget",
+			Func: TradeMgrService_GetLogicalAccountTarget_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListShadowTargets",
-			Func: TradeConsoleServiceService_ListShadowTargets_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListShadowTargets",
+			Func: TradeMgrService_ListShadowTargets_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetOrder",
-			Func: TradeConsoleServiceService_GetOrder_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetOrder",
+			Func: TradeMgrService_GetOrder_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListOrders",
-			Func: TradeConsoleServiceService_ListOrders_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListOrders",
+			Func: TradeMgrService_ListOrders_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListFills",
-			Func: TradeConsoleServiceService_ListFills_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListFills",
+			Func: TradeMgrService_ListFills_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListPositions",
-			Func: TradeConsoleServiceService_ListPositions_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListPositions",
+			Func: TradeMgrService_ListPositions_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetExecutionCapabilities",
-			Func: TradeConsoleServiceService_GetExecutionCapabilities_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetExecutionCapabilities",
+			Func: TradeMgrService_GetExecutionCapabilities_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListTradableInstruments",
-			Func: TradeConsoleServiceService_ListTradableInstruments_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListTradableInstruments",
+			Func: TradeMgrService_ListTradableInstruments_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetInstrumentQuote",
-			Func: TradeConsoleServiceService_GetInstrumentQuote_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetInstrumentQuote",
+			Func: TradeMgrService_GetInstrumentQuote_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListAccountLedger",
-			Func: TradeConsoleServiceService_ListAccountLedger_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListAccountBills",
+			Func: TradeMgrService_ListAccountBills_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/FlattenTradingAccount",
-			Func: TradeConsoleServiceService_FlattenTradingAccount_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/FlattenTradingAccount",
+			Func: TradeMgrService_FlattenTradingAccount_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UnblockInstrument",
-			Func: TradeConsoleServiceService_UnblockInstrument_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UnblockInstrument",
+			Func: TradeMgrService_UnblockInstrument_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListBlockedInstruments",
-			Func: TradeConsoleServiceService_ListBlockedInstruments_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListBlockedInstruments",
+			Func: TradeMgrService_ListBlockedInstruments_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListInstrumentHolders",
-			Func: TradeConsoleServiceService_ListInstrumentHolders_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListInstrumentHolders",
+			Func: TradeMgrService_ListInstrumentHolders_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListDelists",
-			Func: TradeConsoleServiceService_ListDelists_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListDelists",
+			Func: TradeMgrService_ListDelists_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/SummarizeAccountPnl",
-			Func: TradeConsoleServiceService_SummarizeAccountPnl_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/SummarizeAccountPnl",
+			Func: TradeMgrService_SummarizeAccountPnl_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListPairs",
-			Func: TradeConsoleServiceService_ListPairs_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListPairs",
+			Func: TradeMgrService_ListPairs_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListOperatorActions",
-			Func: TradeConsoleServiceService_ListOperatorActions_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListOperatorActions",
+			Func: TradeMgrService_ListOperatorActions_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
-			Func: TradeConsoleServiceService_GetPortfolioPerformance_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetPortfolioPerformance",
+			Func: TradeMgrService_GetPortfolioPerformance_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListCashflows",
-			Func: TradeConsoleServiceService_ListCashflows_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListCashflows",
+			Func: TradeMgrService_ListCashflows_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/CreateManualCashflow",
-			Func: TradeConsoleServiceService_CreateManualCashflow_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/CreateManualCashflow",
+			Func: TradeMgrService_CreateManualCashflow_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpdateCashflow",
-			Func: TradeConsoleServiceService_UpdateCashflow_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpdateCashflow",
+			Func: TradeMgrService_UpdateCashflow_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListPortfolioTags",
-			Func: TradeConsoleServiceService_ListPortfolioTags_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListPortfolioTags",
+			Func: TradeMgrService_ListPortfolioTags_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/CreatePortfolioTag",
-			Func: TradeConsoleServiceService_CreatePortfolioTag_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/CreatePortfolioTag",
+			Func: TradeMgrService_CreatePortfolioTag_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag",
-			Func: TradeConsoleServiceService_UpdatePortfolioTag_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpdatePortfolioTag",
+			Func: TradeMgrService_UpdatePortfolioTag_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/DeletePortfolioTag",
-			Func: TradeConsoleServiceService_DeletePortfolioTag_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/DeletePortfolioTag",
+			Func: TradeMgrService_DeletePortfolioTag_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/SetPortfolioTagMembers",
-			Func: TradeConsoleServiceService_SetPortfolioTagMembers_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/SetPortfolioTagMembers",
+			Func: TradeMgrService_SetPortfolioTagMembers_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
-			Func: TradeConsoleServiceService_QueryCrossAccountExposure_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/QueryCrossAccountExposure",
+			Func: TradeMgrService_QueryCrossAccountExposure_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
-			Func: TradeConsoleServiceService_QueryPositionPnlLeaders_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/QueryPositionPnlLeaders",
+			Func: TradeMgrService_QueryPositionPnlLeaders_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail",
-			Func: TradeConsoleServiceService_GetPositionAssetDetail_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetPositionAssetDetail",
+			Func: TradeMgrService_GetPositionAssetDetail_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListDigestSchedules",
-			Func: TradeConsoleServiceService_ListDigestSchedules_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListDigestSchedules",
+			Func: TradeMgrService_ListDigestSchedules_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule",
-			Func: TradeConsoleServiceService_UpsertDigestSchedule_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpsertDigestSchedule",
+			Func: TradeMgrService_UpsertDigestSchedule_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/DeleteDigestSchedule",
-			Func: TradeConsoleServiceService_DeleteDigestSchedule_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/DeleteDigestSchedule",
+			Func: TradeMgrService_DeleteDigestSchedule_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/TriggerDigestNow",
-			Func: TradeConsoleServiceService_TriggerDigestNow_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/TriggerDigestNow",
+			Func: TradeMgrService_TriggerDigestNow_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetRiskSettings",
-			Func: TradeConsoleServiceService_GetRiskSettings_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetRiskSettings",
+			Func: TradeMgrService_GetRiskSettings_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpdateRiskSettings",
-			Func: TradeConsoleServiceService_UpdateRiskSettings_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpdateRiskSettings",
+			Func: TradeMgrService_UpdateRiskSettings_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListRiskStatus",
-			Func: TradeConsoleServiceService_ListRiskStatus_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListRiskStatus",
+			Func: TradeMgrService_ListRiskStatus_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListRiskEvents",
-			Func: TradeConsoleServiceService_ListRiskEvents_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListRiskEvents",
+			Func: TradeMgrService_ListRiskEvents_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ReleaseRiskEvents",
-			Func: TradeConsoleServiceService_ReleaseRiskEvents_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ReleaseRiskEvents",
+			Func: TradeMgrService_ReleaseRiskEvents_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetTotalRiskSettings",
-			Func: TradeConsoleServiceService_GetTotalRiskSettings_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetTotalRiskSettings",
+			Func: TradeMgrService_GetTotalRiskSettings_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/UpdateTotalRiskSettings",
-			Func: TradeConsoleServiceService_UpdateTotalRiskSettings_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/UpdateTotalRiskSettings",
+			Func: TradeMgrService_UpdateTotalRiskSettings_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListTotalRiskStatus",
-			Func: TradeConsoleServiceService_ListTotalRiskStatus_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListTotalRiskStatus",
+			Func: TradeMgrService_ListTotalRiskStatus_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListTotalRiskEvents",
-			Func: TradeConsoleServiceService_ListTotalRiskEvents_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ListTotalRiskEvents",
+			Func: TradeMgrService_ListTotalRiskEvents_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ReleaseTotalRiskEvents",
-			Func: TradeConsoleServiceService_ReleaseTotalRiskEvents_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ReleaseTotalRiskEvents",
+			Func: TradeMgrService_ReleaseTotalRiskEvents_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/GetLifecycle",
-			Func: TradeConsoleServiceService_GetLifecycle_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/GetLifecycle",
+			Func: TradeMgrService_GetLifecycle_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ControlLifecycle",
-			Func: TradeConsoleServiceService_ControlLifecycle_Handler,
+			Name: "/trpc.moox.trade.TradeMgr/ControlLifecycle",
+			Func: TradeMgrService_ControlLifecycle_Handler,
 		},
 	},
 }
 
-// RegisterTradeConsoleServiceService registers service.
-func RegisterTradeConsoleServiceService(s server.Service, svr TradeConsoleServiceService) {
-	if err := s.Register(&TradeConsoleServiceServer_ServiceDesc, svr); err != nil {
-		panic(fmt.Sprintf("TradeConsoleService register error:%v", err))
+// RegisterTradeMgrService registers service.
+func RegisterTradeMgrService(s server.Service, svr TradeMgrService) {
+	if err := s.Register(&TradeMgrServer_ServiceDesc, svr); err != nil {
+		panic(fmt.Sprintf("TradeMgr register error:%v", err))
 	}
 }
 
 // START --------------------------------- Default Unimplemented Server Service --------------------------------- START
 
-type UnimplementedTradeConsoleService struct{}
+type UnimplementedTradeMgr struct{}
 
-func (s *UnimplementedTradeConsoleService) CreateTradingAccount(ctx context.Context, req *CreateTradingAccountReq) (*CreateTradingAccountRsp, error) {
-	return nil, errors.New("rpc CreateTradingAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) CreateTradingAccount(ctx context.Context, req *CreateTradingAccountReq) (*CreateTradingAccountRsp, error) {
+	return nil, errors.New("rpc CreateTradingAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpdateTradingAccount(ctx context.Context, req *UpdateTradingAccountReq) (*UpdateTradingAccountRsp, error) {
-	return nil, errors.New("rpc UpdateTradingAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpdateTradingAccount(ctx context.Context, req *UpdateTradingAccountReq) (*UpdateTradingAccountRsp, error) {
+	return nil, errors.New("rpc UpdateTradingAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetTradingAccount(ctx context.Context, req *GetTradingAccountReq) (*GetTradingAccountRsp, error) {
-	return nil, errors.New("rpc GetTradingAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetTradingAccount(ctx context.Context, req *GetTradingAccountReq) (*GetTradingAccountRsp, error) {
+	return nil, errors.New("rpc GetTradingAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListTradingAccounts(ctx context.Context, req *ListTradingAccountsReq) (*ListTradingAccountsRsp, error) {
-	return nil, errors.New("rpc ListTradingAccounts of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListTradingAccounts(ctx context.Context, req *ListTradingAccountsReq) (*ListTradingAccountsRsp, error) {
+	return nil, errors.New("rpc ListTradingAccounts of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) SetLeverage(ctx context.Context, req *SetLeverageReq) (*SetLeverageRsp, error) {
-	return nil, errors.New("rpc SetLeverage of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) SetLeverage(ctx context.Context, req *SetLeverageReq) (*SetLeverageRsp, error) {
+	return nil, errors.New("rpc SetLeverage of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) SyncTradingAccount(ctx context.Context, req *SyncTradingAccountReq) (*SyncTradingAccountRsp, error) {
-	return nil, errors.New("rpc SyncTradingAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) SyncTradingAccount(ctx context.Context, req *SyncTradingAccountReq) (*SyncTradingAccountRsp, error) {
+	return nil, errors.New("rpc SyncTradingAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) InspectExchangeCredential(ctx context.Context, req *InspectExchangeCredentialReq) (*InspectExchangeCredentialRsp, error) {
-	return nil, errors.New("rpc InspectExchangeCredential of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) InspectExchangeCredential(ctx context.Context, req *InspectExchangeCredentialReq) (*InspectExchangeCredentialRsp, error) {
+	return nil, errors.New("rpc InspectExchangeCredential of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ReinspectTradingAccount(ctx context.Context, req *ReinspectTradingAccountReq) (*ReinspectTradingAccountRsp, error) {
-	return nil, errors.New("rpc ReinspectTradingAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ReinspectTradingAccount(ctx context.Context, req *ReinspectTradingAccountReq) (*ReinspectTradingAccountRsp, error) {
+	return nil, errors.New("rpc ReinspectTradingAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ResolveWalletTransfer(ctx context.Context, req *ResolveWalletTransferReq) (*ResolveWalletTransferRsp, error) {
-	return nil, errors.New("rpc ResolveWalletTransfer of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ResolveWalletTransfer(ctx context.Context, req *ResolveWalletTransferReq) (*ResolveWalletTransferRsp, error) {
+	return nil, errors.New("rpc ResolveWalletTransfer of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) CreateLogicalAccount(ctx context.Context, req *CreateLogicalAccountReq) (*CreateLogicalAccountRsp, error) {
-	return nil, errors.New("rpc CreateLogicalAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) CreateLogicalAccount(ctx context.Context, req *CreateLogicalAccountReq) (*CreateLogicalAccountRsp, error) {
+	return nil, errors.New("rpc CreateLogicalAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetLogicalAccount(ctx context.Context, req *GetLogicalAccountReq) (*GetLogicalAccountRsp, error) {
-	return nil, errors.New("rpc GetLogicalAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetLogicalAccount(ctx context.Context, req *GetLogicalAccountReq) (*GetLogicalAccountRsp, error) {
+	return nil, errors.New("rpc GetLogicalAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListLogicalAccounts(ctx context.Context, req *ListLogicalAccountsReq) (*ListLogicalAccountsRsp, error) {
-	return nil, errors.New("rpc ListLogicalAccounts of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListLogicalAccounts(ctx context.Context, req *ListLogicalAccountsReq) (*ListLogicalAccountsRsp, error) {
+	return nil, errors.New("rpc ListLogicalAccounts of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpdateLogicalAccount(ctx context.Context, req *UpdateLogicalAccountReq) (*UpdateLogicalAccountRsp, error) {
-	return nil, errors.New("rpc UpdateLogicalAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpdateLogicalAccount(ctx context.Context, req *UpdateLogicalAccountReq) (*UpdateLogicalAccountRsp, error) {
+	return nil, errors.New("rpc UpdateLogicalAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpdateLogicalAccountOrderSettings(ctx context.Context, req *UpdateLogicalAccountOrderSettingsReq) (*UpdateLogicalAccountOrderSettingsRsp, error) {
-	return nil, errors.New("rpc UpdateLogicalAccountOrderSettings of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpdateLogicalAccountOrderSettings(ctx context.Context, req *UpdateLogicalAccountOrderSettingsReq) (*UpdateLogicalAccountOrderSettingsRsp, error) {
+	return nil, errors.New("rpc UpdateLogicalAccountOrderSettings of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpdateLogicalAccountFundSettings(ctx context.Context, req *UpdateLogicalAccountFundSettingsReq) (*UpdateLogicalAccountFundSettingsRsp, error) {
-	return nil, errors.New("rpc UpdateLogicalAccountFundSettings of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpdateLogicalAccountFundSettings(ctx context.Context, req *UpdateLogicalAccountFundSettingsReq) (*UpdateLogicalAccountFundSettingsRsp, error) {
+	return nil, errors.New("rpc UpdateLogicalAccountFundSettings of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) AddLogicalAccountMember(ctx context.Context, req *AddLogicalAccountMemberReq) (*AddLogicalAccountMemberRsp, error) {
-	return nil, errors.New("rpc AddLogicalAccountMember of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) AddLogicalAccountMember(ctx context.Context, req *AddLogicalAccountMemberReq) (*AddLogicalAccountMemberRsp, error) {
+	return nil, errors.New("rpc AddLogicalAccountMember of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) RemoveLogicalAccountMember(ctx context.Context, req *RemoveLogicalAccountMemberReq) (*RemoveLogicalAccountMemberRsp, error) {
-	return nil, errors.New("rpc RemoveLogicalAccountMember of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) RemoveLogicalAccountMember(ctx context.Context, req *RemoveLogicalAccountMemberReq) (*RemoveLogicalAccountMemberRsp, error) {
+	return nil, errors.New("rpc RemoveLogicalAccountMember of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) CloseTargetSession(ctx context.Context, req *CloseTargetSessionReq) (*CloseTargetSessionRsp, error) {
-	return nil, errors.New("rpc CloseTargetSession of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) CloseTargetSession(ctx context.Context, req *CloseTargetSessionReq) (*CloseTargetSessionRsp, error) {
+	return nil, errors.New("rpc CloseTargetSession of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) PauseLogicalAccount(ctx context.Context, req *PauseLogicalAccountReq) (*PauseLogicalAccountRsp, error) {
-	return nil, errors.New("rpc PauseLogicalAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) PauseLogicalAccount(ctx context.Context, req *PauseLogicalAccountReq) (*PauseLogicalAccountRsp, error) {
+	return nil, errors.New("rpc PauseLogicalAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ResumeLogicalAccount(ctx context.Context, req *ResumeLogicalAccountReq) (*ResumeLogicalAccountRsp, error) {
-	return nil, errors.New("rpc ResumeLogicalAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ResumeLogicalAccount(ctx context.Context, req *ResumeLogicalAccountReq) (*ResumeLogicalAccountRsp, error) {
+	return nil, errors.New("rpc ResumeLogicalAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) FlattenLogicalAccount(ctx context.Context, req *FlattenLogicalAccountReq) (*FlattenLogicalAccountRsp, error) {
-	return nil, errors.New("rpc FlattenLogicalAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) FlattenLogicalAccount(ctx context.Context, req *FlattenLogicalAccountReq) (*FlattenLogicalAccountRsp, error) {
+	return nil, errors.New("rpc FlattenLogicalAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) SubmitOrder(ctx context.Context, req *SubmitOrderReq) (*SubmitOrderRsp, error) {
-	return nil, errors.New("rpc SubmitOrder of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) SubmitOrder(ctx context.Context, req *SubmitOrderReq) (*SubmitOrderRsp, error) {
+	return nil, errors.New("rpc SubmitOrder of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) CancelOrder(ctx context.Context, req *CancelOrderReq) (*CancelOrderRsp, error) {
-	return nil, errors.New("rpc CancelOrder of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) CancelOrder(ctx context.Context, req *CancelOrderReq) (*CancelOrderRsp, error) {
+	return nil, errors.New("rpc CancelOrder of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetOperatorAction(ctx context.Context, req *GetOperatorActionReq) (*GetOperatorActionRsp, error) {
-	return nil, errors.New("rpc GetOperatorAction of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetOperatorAction(ctx context.Context, req *GetOperatorActionReq) (*GetOperatorActionRsp, error) {
+	return nil, errors.New("rpc GetOperatorAction of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetLogicalAccountTarget(ctx context.Context, req *GetLogicalAccountTargetReq) (*GetLogicalAccountTargetRsp, error) {
-	return nil, errors.New("rpc GetLogicalAccountTarget of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetLogicalAccountTarget(ctx context.Context, req *GetLogicalAccountTargetReq) (*GetLogicalAccountTargetRsp, error) {
+	return nil, errors.New("rpc GetLogicalAccountTarget of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListShadowTargets(ctx context.Context, req *ListShadowTargetsReq) (*ListShadowTargetsRsp, error) {
-	return nil, errors.New("rpc ListShadowTargets of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListShadowTargets(ctx context.Context, req *ListShadowTargetsReq) (*ListShadowTargetsRsp, error) {
+	return nil, errors.New("rpc ListShadowTargets of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetOrder(ctx context.Context, req *GetOrderReq) (*GetOrderRsp, error) {
-	return nil, errors.New("rpc GetOrder of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetOrder(ctx context.Context, req *GetOrderReq) (*GetOrderRsp, error) {
+	return nil, errors.New("rpc GetOrder of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListOrders(ctx context.Context, req *ListOrdersReq) (*ListOrdersRsp, error) {
-	return nil, errors.New("rpc ListOrders of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListOrders(ctx context.Context, req *ListOrdersReq) (*ListOrdersRsp, error) {
+	return nil, errors.New("rpc ListOrders of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListFills(ctx context.Context, req *ListFillsReq) (*ListFillsRsp, error) {
-	return nil, errors.New("rpc ListFills of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListFills(ctx context.Context, req *ListFillsReq) (*ListFillsRsp, error) {
+	return nil, errors.New("rpc ListFills of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListPositions(ctx context.Context, req *ListPositionsReq) (*ListPositionsRsp, error) {
-	return nil, errors.New("rpc ListPositions of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListPositions(ctx context.Context, req *ListPositionsReq) (*ListPositionsRsp, error) {
+	return nil, errors.New("rpc ListPositions of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetExecutionCapabilities(ctx context.Context, req *GetExecutionCapabilitiesReq) (*GetExecutionCapabilitiesRsp, error) {
-	return nil, errors.New("rpc GetExecutionCapabilities of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetExecutionCapabilities(ctx context.Context, req *GetExecutionCapabilitiesReq) (*GetExecutionCapabilitiesRsp, error) {
+	return nil, errors.New("rpc GetExecutionCapabilities of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListTradableInstruments(ctx context.Context, req *ListTradableInstrumentsReq) (*ListTradableInstrumentsRsp, error) {
-	return nil, errors.New("rpc ListTradableInstruments of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListTradableInstruments(ctx context.Context, req *ListTradableInstrumentsReq) (*ListTradableInstrumentsRsp, error) {
+	return nil, errors.New("rpc ListTradableInstruments of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq) (*GetInstrumentQuoteRsp, error) {
-	return nil, errors.New("rpc GetInstrumentQuote of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq) (*GetInstrumentQuoteRsp, error) {
+	return nil, errors.New("rpc GetInstrumentQuote of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq) (*ListAccountLedgerRsp, error) {
-	return nil, errors.New("rpc ListAccountLedger of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListAccountBills(ctx context.Context, req *ListAccountBillsReq) (*ListAccountBillsRsp, error) {
+	return nil, errors.New("rpc ListAccountBills of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq) (*FlattenTradingAccountRsp, error) {
-	return nil, errors.New("rpc FlattenTradingAccount of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq) (*FlattenTradingAccountRsp, error) {
+	return nil, errors.New("rpc FlattenTradingAccount of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UnblockInstrument(ctx context.Context, req *UnblockInstrumentReq) (*UnblockInstrumentRsp, error) {
-	return nil, errors.New("rpc UnblockInstrument of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UnblockInstrument(ctx context.Context, req *UnblockInstrumentReq) (*UnblockInstrumentRsp, error) {
+	return nil, errors.New("rpc UnblockInstrument of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListBlockedInstruments(ctx context.Context, req *ListBlockedInstrumentsReq) (*ListBlockedInstrumentsRsp, error) {
-	return nil, errors.New("rpc ListBlockedInstruments of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListBlockedInstruments(ctx context.Context, req *ListBlockedInstrumentsReq) (*ListBlockedInstrumentsRsp, error) {
+	return nil, errors.New("rpc ListBlockedInstruments of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListInstrumentHolders(ctx context.Context, req *ListInstrumentHoldersReq) (*ListInstrumentHoldersRsp, error) {
-	return nil, errors.New("rpc ListInstrumentHolders of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListInstrumentHolders(ctx context.Context, req *ListInstrumentHoldersReq) (*ListInstrumentHoldersRsp, error) {
+	return nil, errors.New("rpc ListInstrumentHolders of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListDelists(ctx context.Context, req *ListDelistsReq) (*ListDelistsRsp, error) {
-	return nil, errors.New("rpc ListDelists of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListDelists(ctx context.Context, req *ListDelistsReq) (*ListDelistsRsp, error) {
+	return nil, errors.New("rpc ListDelists of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq) (*SummarizeAccountPnlRsp, error) {
-	return nil, errors.New("rpc SummarizeAccountPnl of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq) (*SummarizeAccountPnlRsp, error) {
+	return nil, errors.New("rpc SummarizeAccountPnl of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListPairs(ctx context.Context, req *ListPairsReq) (*ListPairsRsp, error) {
-	return nil, errors.New("rpc ListPairs of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListPairs(ctx context.Context, req *ListPairsReq) (*ListPairsRsp, error) {
+	return nil, errors.New("rpc ListPairs of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq) (*ListOperatorActionsRsp, error) {
-	return nil, errors.New("rpc ListOperatorActions of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq) (*ListOperatorActionsRsp, error) {
+	return nil, errors.New("rpc ListOperatorActions of service TradeMgr is not implemented")
 }
 
 // GetPortfolioPerformance 组合绩效与现金流管理。
-func (s *UnimplementedTradeConsoleService) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error) {
-	return nil, errors.New("rpc GetPortfolioPerformance of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error) {
+	return nil, errors.New("rpc GetPortfolioPerformance of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListCashflows(ctx context.Context, req *ListCashflowsReq) (*ListCashflowsRsp, error) {
-	return nil, errors.New("rpc ListCashflows of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListCashflows(ctx context.Context, req *ListCashflowsReq) (*ListCashflowsRsp, error) {
+	return nil, errors.New("rpc ListCashflows of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq) (*CreateManualCashflowRsp, error) {
-	return nil, errors.New("rpc CreateManualCashflow of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq) (*CreateManualCashflowRsp, error) {
+	return nil, errors.New("rpc CreateManualCashflow of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpdateCashflow(ctx context.Context, req *UpdateCashflowReq) (*UpdateCashflowRsp, error) {
-	return nil, errors.New("rpc UpdateCashflow of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpdateCashflow(ctx context.Context, req *UpdateCashflowReq) (*UpdateCashflowRsp, error) {
+	return nil, errors.New("rpc UpdateCashflow of service TradeMgr is not implemented")
 }
 
 // ListPortfolioTags 组合标签与跨账户净敞口。
-func (s *UnimplementedTradeConsoleService) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq) (*ListPortfolioTagsRsp, error) {
-	return nil, errors.New("rpc ListPortfolioTags of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq) (*ListPortfolioTagsRsp, error) {
+	return nil, errors.New("rpc ListPortfolioTags of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq) (*CreatePortfolioTagRsp, error) {
-	return nil, errors.New("rpc CreatePortfolioTag of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq) (*CreatePortfolioTagRsp, error) {
+	return nil, errors.New("rpc CreatePortfolioTag of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq) (*UpdatePortfolioTagRsp, error) {
-	return nil, errors.New("rpc UpdatePortfolioTag of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq) (*UpdatePortfolioTagRsp, error) {
+	return nil, errors.New("rpc UpdatePortfolioTag of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq) (*DeletePortfolioTagRsp, error) {
-	return nil, errors.New("rpc DeletePortfolioTag of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq) (*DeletePortfolioTagRsp, error) {
+	return nil, errors.New("rpc DeletePortfolioTag of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq) (*SetPortfolioTagMembersRsp, error) {
-	return nil, errors.New("rpc SetPortfolioTagMembers of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq) (*SetPortfolioTagMembersRsp, error) {
+	return nil, errors.New("rpc SetPortfolioTagMembers of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq) (*QueryCrossAccountExposureRsp, error) {
-	return nil, errors.New("rpc QueryCrossAccountExposure of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq) (*QueryCrossAccountExposureRsp, error) {
+	return nil, errors.New("rpc QueryCrossAccountExposure of service TradeMgr is not implemented")
 }
 
 // QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（仅加密货币空间）。
-func (s *UnimplementedTradeConsoleService) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error) {
-	return nil, errors.New("rpc QueryPositionPnlLeaders of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error) {
+	return nil, errors.New("rpc QueryPositionPnlLeaders of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq) (*GetPositionAssetDetailRsp, error) {
-	return nil, errors.New("rpc GetPositionAssetDetail of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq) (*GetPositionAssetDetailRsp, error) {
+	return nil, errors.New("rpc GetPositionAssetDetail of service TradeMgr is not implemented")
 }
 
 // ListDigestSchedules 资产日报计划管理与立即试发。
-func (s *UnimplementedTradeConsoleService) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq) (*ListDigestSchedulesRsp, error) {
-	return nil, errors.New("rpc ListDigestSchedules of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq) (*ListDigestSchedulesRsp, error) {
+	return nil, errors.New("rpc ListDigestSchedules of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq) (*UpsertDigestScheduleRsp, error) {
-	return nil, errors.New("rpc UpsertDigestSchedule of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq) (*UpsertDigestScheduleRsp, error) {
+	return nil, errors.New("rpc UpsertDigestSchedule of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq) (*DeleteDigestScheduleRsp, error) {
-	return nil, errors.New("rpc DeleteDigestSchedule of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq) (*DeleteDigestScheduleRsp, error) {
+	return nil, errors.New("rpc DeleteDigestSchedule of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq) (*TriggerDigestNowRsp, error) {
-	return nil, errors.New("rpc TriggerDigestNow of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq) (*TriggerDigestNowRsp, error) {
+	return nil, errors.New("rpc TriggerDigestNow of service TradeMgr is not implemented")
 }
 
 // GetRiskSettings 风控：设置、各组合当前值、触发记录与人工解除（恢复策略组合仍走 ResumeLogicalAccount）。
-func (s *UnimplementedTradeConsoleService) GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq) (*GetRiskSettingsRsp, error) {
-	return nil, errors.New("rpc GetRiskSettings of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq) (*GetRiskSettingsRsp, error) {
+	return nil, errors.New("rpc GetRiskSettings of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq) (*UpdateRiskSettingsRsp, error) {
-	return nil, errors.New("rpc UpdateRiskSettings of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq) (*UpdateRiskSettingsRsp, error) {
+	return nil, errors.New("rpc UpdateRiskSettings of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListRiskStatus(ctx context.Context, req *ListRiskStatusReq) (*ListRiskStatusRsp, error) {
-	return nil, errors.New("rpc ListRiskStatus of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListRiskStatus(ctx context.Context, req *ListRiskStatusReq) (*ListRiskStatusRsp, error) {
+	return nil, errors.New("rpc ListRiskStatus of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListRiskEvents(ctx context.Context, req *ListRiskEventsReq) (*ListRiskEventsRsp, error) {
-	return nil, errors.New("rpc ListRiskEvents of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListRiskEvents(ctx context.Context, req *ListRiskEventsReq) (*ListRiskEventsRsp, error) {
+	return nil, errors.New("rpc ListRiskEvents of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ReleaseRiskEvents(ctx context.Context, req *ReleaseRiskEventsReq) (*ReleaseRiskEventsRsp, error) {
-	return nil, errors.New("rpc ReleaseRiskEvents of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ReleaseRiskEvents(ctx context.Context, req *ReleaseRiskEventsReq) (*ReleaseRiskEventsRsp, error) {
+	return nil, errors.New("rpc ReleaseRiskEvents of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) GetTotalRiskSettings(ctx context.Context, req *GetTotalRiskSettingsReq) (*GetTotalRiskSettingsRsp, error) {
-	return nil, errors.New("rpc GetTotalRiskSettings of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetTotalRiskSettings(ctx context.Context, req *GetTotalRiskSettingsReq) (*GetTotalRiskSettingsRsp, error) {
+	return nil, errors.New("rpc GetTotalRiskSettings of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) UpdateTotalRiskSettings(ctx context.Context, req *UpdateTotalRiskSettingsReq) (*UpdateTotalRiskSettingsRsp, error) {
-	return nil, errors.New("rpc UpdateTotalRiskSettings of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) UpdateTotalRiskSettings(ctx context.Context, req *UpdateTotalRiskSettingsReq) (*UpdateTotalRiskSettingsRsp, error) {
+	return nil, errors.New("rpc UpdateTotalRiskSettings of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListTotalRiskStatus(ctx context.Context, req *ListTotalRiskStatusReq) (*ListTotalRiskStatusRsp, error) {
-	return nil, errors.New("rpc ListTotalRiskStatus of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListTotalRiskStatus(ctx context.Context, req *ListTotalRiskStatusReq) (*ListTotalRiskStatusRsp, error) {
+	return nil, errors.New("rpc ListTotalRiskStatus of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListTotalRiskEvents(ctx context.Context, req *ListTotalRiskEventsReq) (*ListTotalRiskEventsRsp, error) {
-	return nil, errors.New("rpc ListTotalRiskEvents of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ListTotalRiskEvents(ctx context.Context, req *ListTotalRiskEventsReq) (*ListTotalRiskEventsRsp, error) {
+	return nil, errors.New("rpc ListTotalRiskEvents of service TradeMgr is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ReleaseTotalRiskEvents(ctx context.Context, req *ReleaseTotalRiskEventsReq) (*ReleaseTotalRiskEventsRsp, error) {
-	return nil, errors.New("rpc ReleaseTotalRiskEvents of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ReleaseTotalRiskEvents(ctx context.Context, req *ReleaseTotalRiskEventsReq) (*ReleaseTotalRiskEventsRsp, error) {
+	return nil, errors.New("rpc ReleaseTotalRiskEvents of service TradeMgr is not implemented")
 }
 
 // GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
-func (s *UnimplementedTradeConsoleService) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
-	return nil, errors.New("rpc GetLifecycle of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
+	return nil, errors.New("rpc GetLifecycle of service TradeMgr is not implemented")
 }
 
 // ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
-func (s *UnimplementedTradeConsoleService) ControlLifecycle(ctx context.Context, req *commonpb.ControlLifecycleReq) (*commonpb.ControlLifecycleRsp, error) {
-	return nil, errors.New("rpc ControlLifecycle of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeMgr) ControlLifecycle(ctx context.Context, req *commonpb.ControlLifecycleReq) (*commonpb.ControlLifecycleRsp, error) {
+	return nil, errors.New("rpc ControlLifecycle of service TradeMgr is not implemented")
 }
 
 // END --------------------------------- Default Unimplemented Server Service --------------------------------- END
@@ -1951,8 +1951,8 @@ func (s *UnimplementedTradeConsoleService) ControlLifecycle(ctx context.Context,
 
 // START ======================================= Client Service Definition ======================================= START
 
-// TradeConsoleServiceClientProxy defines service client proxy
-type TradeConsoleServiceClientProxy interface {
+// TradeMgrClientProxy defines service client proxy
+type TradeMgrClientProxy interface {
 	CreateTradingAccount(ctx context.Context, req *CreateTradingAccountReq, opts ...client.Option) (rsp *CreateTradingAccountRsp, err error)
 
 	UpdateTradingAccount(ctx context.Context, req *UpdateTradingAccountReq, opts ...client.Option) (rsp *UpdateTradingAccountRsp, err error)
@@ -2019,7 +2019,7 @@ type TradeConsoleServiceClientProxy interface {
 
 	GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq, opts ...client.Option) (rsp *GetInstrumentQuoteRsp, err error)
 
-	ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq, opts ...client.Option) (rsp *ListAccountLedgerRsp, err error)
+	ListAccountBills(ctx context.Context, req *ListAccountBillsReq, opts ...client.Option) (rsp *ListAccountBillsRsp, err error)
 
 	FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq, opts ...client.Option) (rsp *FlattenTradingAccountRsp, err error)
 
@@ -2094,23 +2094,23 @@ type TradeConsoleServiceClientProxy interface {
 	ControlLifecycle(ctx context.Context, req *commonpb.ControlLifecycleReq, opts ...client.Option) (rsp *commonpb.ControlLifecycleRsp, err error)
 }
 
-type TradeConsoleServiceClientProxyImpl struct {
+type TradeMgrClientProxyImpl struct {
 	client client.Client
 	opts   []client.Option
 }
 
-var NewTradeConsoleServiceClientProxy = func(opts ...client.Option) TradeConsoleServiceClientProxy {
-	return &TradeConsoleServiceClientProxyImpl{client: client.DefaultClient, opts: opts}
+var NewTradeMgrClientProxy = func(opts ...client.Option) TradeMgrClientProxy {
+	return &TradeMgrClientProxyImpl{client: client.DefaultClient, opts: opts}
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) CreateTradingAccount(ctx context.Context, req *CreateTradingAccountReq, opts ...client.Option) (*CreateTradingAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) CreateTradingAccount(ctx context.Context, req *CreateTradingAccountReq, opts ...client.Option) (*CreateTradingAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CreateTradingAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/CreateTradingAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("CreateTradingAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2123,14 +2123,14 @@ func (c *TradeConsoleServiceClientProxyImpl) CreateTradingAccount(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpdateTradingAccount(ctx context.Context, req *UpdateTradingAccountReq, opts ...client.Option) (*UpdateTradingAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpdateTradingAccount(ctx context.Context, req *UpdateTradingAccountReq, opts ...client.Option) (*UpdateTradingAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateTradingAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpdateTradingAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpdateTradingAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2143,14 +2143,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdateTradingAccount(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetTradingAccount(ctx context.Context, req *GetTradingAccountReq, opts ...client.Option) (*GetTradingAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetTradingAccount(ctx context.Context, req *GetTradingAccountReq, opts ...client.Option) (*GetTradingAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetTradingAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetTradingAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetTradingAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2163,14 +2163,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetTradingAccount(ctx context.Conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListTradingAccounts(ctx context.Context, req *ListTradingAccountsReq, opts ...client.Option) (*ListTradingAccountsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListTradingAccounts(ctx context.Context, req *ListTradingAccountsReq, opts ...client.Option) (*ListTradingAccountsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListTradingAccounts")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListTradingAccounts")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListTradingAccounts")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2183,14 +2183,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListTradingAccounts(ctx context.Con
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) SetLeverage(ctx context.Context, req *SetLeverageReq, opts ...client.Option) (*SetLeverageRsp, error) {
+func (c *TradeMgrClientProxyImpl) SetLeverage(ctx context.Context, req *SetLeverageReq, opts ...client.Option) (*SetLeverageRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/SetLeverage")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/SetLeverage")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("SetLeverage")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2203,14 +2203,14 @@ func (c *TradeConsoleServiceClientProxyImpl) SetLeverage(ctx context.Context, re
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) SyncTradingAccount(ctx context.Context, req *SyncTradingAccountReq, opts ...client.Option) (*SyncTradingAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) SyncTradingAccount(ctx context.Context, req *SyncTradingAccountReq, opts ...client.Option) (*SyncTradingAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/SyncTradingAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/SyncTradingAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("SyncTradingAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2223,14 +2223,14 @@ func (c *TradeConsoleServiceClientProxyImpl) SyncTradingAccount(ctx context.Cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) InspectExchangeCredential(ctx context.Context, req *InspectExchangeCredentialReq, opts ...client.Option) (*InspectExchangeCredentialRsp, error) {
+func (c *TradeMgrClientProxyImpl) InspectExchangeCredential(ctx context.Context, req *InspectExchangeCredentialReq, opts ...client.Option) (*InspectExchangeCredentialRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/InspectExchangeCredential")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/InspectExchangeCredential")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("InspectExchangeCredential")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2243,14 +2243,14 @@ func (c *TradeConsoleServiceClientProxyImpl) InspectExchangeCredential(ctx conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ReinspectTradingAccount(ctx context.Context, req *ReinspectTradingAccountReq, opts ...client.Option) (*ReinspectTradingAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) ReinspectTradingAccount(ctx context.Context, req *ReinspectTradingAccountReq, opts ...client.Option) (*ReinspectTradingAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ReinspectTradingAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ReinspectTradingAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2263,14 +2263,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ReinspectTradingAccount(ctx context
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ResolveWalletTransfer(ctx context.Context, req *ResolveWalletTransferReq, opts ...client.Option) (*ResolveWalletTransferRsp, error) {
+func (c *TradeMgrClientProxyImpl) ResolveWalletTransfer(ctx context.Context, req *ResolveWalletTransferReq, opts ...client.Option) (*ResolveWalletTransferRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ResolveWalletTransfer")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ResolveWalletTransfer")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2283,14 +2283,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ResolveWalletTransfer(ctx context.C
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) CreateLogicalAccount(ctx context.Context, req *CreateLogicalAccountReq, opts ...client.Option) (*CreateLogicalAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) CreateLogicalAccount(ctx context.Context, req *CreateLogicalAccountReq, opts ...client.Option) (*CreateLogicalAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CreateLogicalAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/CreateLogicalAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("CreateLogicalAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2303,14 +2303,14 @@ func (c *TradeConsoleServiceClientProxyImpl) CreateLogicalAccount(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetLogicalAccount(ctx context.Context, req *GetLogicalAccountReq, opts ...client.Option) (*GetLogicalAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetLogicalAccount(ctx context.Context, req *GetLogicalAccountReq, opts ...client.Option) (*GetLogicalAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetLogicalAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetLogicalAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetLogicalAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2323,14 +2323,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetLogicalAccount(ctx context.Conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListLogicalAccounts(ctx context.Context, req *ListLogicalAccountsReq, opts ...client.Option) (*ListLogicalAccountsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListLogicalAccounts(ctx context.Context, req *ListLogicalAccountsReq, opts ...client.Option) (*ListLogicalAccountsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListLogicalAccounts")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListLogicalAccounts")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListLogicalAccounts")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2343,14 +2343,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListLogicalAccounts(ctx context.Con
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpdateLogicalAccount(ctx context.Context, req *UpdateLogicalAccountReq, opts ...client.Option) (*UpdateLogicalAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpdateLogicalAccount(ctx context.Context, req *UpdateLogicalAccountReq, opts ...client.Option) (*UpdateLogicalAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateLogicalAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpdateLogicalAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpdateLogicalAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2363,14 +2363,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdateLogicalAccount(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpdateLogicalAccountOrderSettings(ctx context.Context, req *UpdateLogicalAccountOrderSettingsReq, opts ...client.Option) (*UpdateLogicalAccountOrderSettingsRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpdateLogicalAccountOrderSettings(ctx context.Context, req *UpdateLogicalAccountOrderSettingsReq, opts ...client.Option) (*UpdateLogicalAccountOrderSettingsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountOrderSettings")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpdateLogicalAccountOrderSettings")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpdateLogicalAccountOrderSettings")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2383,14 +2383,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdateLogicalAccountOrderSettings(c
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpdateLogicalAccountFundSettings(ctx context.Context, req *UpdateLogicalAccountFundSettingsReq, opts ...client.Option) (*UpdateLogicalAccountFundSettingsRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpdateLogicalAccountFundSettings(ctx context.Context, req *UpdateLogicalAccountFundSettingsReq, opts ...client.Option) (*UpdateLogicalAccountFundSettingsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountFundSettings")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpdateLogicalAccountFundSettings")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpdateLogicalAccountFundSettings")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2403,14 +2403,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdateLogicalAccountFundSettings(ct
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) AddLogicalAccountMember(ctx context.Context, req *AddLogicalAccountMemberReq, opts ...client.Option) (*AddLogicalAccountMemberRsp, error) {
+func (c *TradeMgrClientProxyImpl) AddLogicalAccountMember(ctx context.Context, req *AddLogicalAccountMemberReq, opts ...client.Option) (*AddLogicalAccountMemberRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/AddLogicalAccountMember")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/AddLogicalAccountMember")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("AddLogicalAccountMember")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2423,14 +2423,14 @@ func (c *TradeConsoleServiceClientProxyImpl) AddLogicalAccountMember(ctx context
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) RemoveLogicalAccountMember(ctx context.Context, req *RemoveLogicalAccountMemberReq, opts ...client.Option) (*RemoveLogicalAccountMemberRsp, error) {
+func (c *TradeMgrClientProxyImpl) RemoveLogicalAccountMember(ctx context.Context, req *RemoveLogicalAccountMemberReq, opts ...client.Option) (*RemoveLogicalAccountMemberRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/RemoveLogicalAccountMember")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("RemoveLogicalAccountMember")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2443,14 +2443,14 @@ func (c *TradeConsoleServiceClientProxyImpl) RemoveLogicalAccountMember(ctx cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) CloseTargetSession(ctx context.Context, req *CloseTargetSessionReq, opts ...client.Option) (*CloseTargetSessionRsp, error) {
+func (c *TradeMgrClientProxyImpl) CloseTargetSession(ctx context.Context, req *CloseTargetSessionReq, opts ...client.Option) (*CloseTargetSessionRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CloseTargetSession")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/CloseTargetSession")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("CloseTargetSession")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2463,14 +2463,14 @@ func (c *TradeConsoleServiceClientProxyImpl) CloseTargetSession(ctx context.Cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) PauseLogicalAccount(ctx context.Context, req *PauseLogicalAccountReq, opts ...client.Option) (*PauseLogicalAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) PauseLogicalAccount(ctx context.Context, req *PauseLogicalAccountReq, opts ...client.Option) (*PauseLogicalAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/PauseLogicalAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/PauseLogicalAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("PauseLogicalAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2483,14 +2483,14 @@ func (c *TradeConsoleServiceClientProxyImpl) PauseLogicalAccount(ctx context.Con
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ResumeLogicalAccount(ctx context.Context, req *ResumeLogicalAccountReq, opts ...client.Option) (*ResumeLogicalAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) ResumeLogicalAccount(ctx context.Context, req *ResumeLogicalAccountReq, opts ...client.Option) (*ResumeLogicalAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ResumeLogicalAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ResumeLogicalAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ResumeLogicalAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2503,14 +2503,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ResumeLogicalAccount(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) FlattenLogicalAccount(ctx context.Context, req *FlattenLogicalAccountReq, opts ...client.Option) (*FlattenLogicalAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) FlattenLogicalAccount(ctx context.Context, req *FlattenLogicalAccountReq, opts ...client.Option) (*FlattenLogicalAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/FlattenLogicalAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/FlattenLogicalAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("FlattenLogicalAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2523,14 +2523,14 @@ func (c *TradeConsoleServiceClientProxyImpl) FlattenLogicalAccount(ctx context.C
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) SubmitOrder(ctx context.Context, req *SubmitOrderReq, opts ...client.Option) (*SubmitOrderRsp, error) {
+func (c *TradeMgrClientProxyImpl) SubmitOrder(ctx context.Context, req *SubmitOrderReq, opts ...client.Option) (*SubmitOrderRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/SubmitOrder")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/SubmitOrder")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("SubmitOrder")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2543,14 +2543,14 @@ func (c *TradeConsoleServiceClientProxyImpl) SubmitOrder(ctx context.Context, re
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) CancelOrder(ctx context.Context, req *CancelOrderReq, opts ...client.Option) (*CancelOrderRsp, error) {
+func (c *TradeMgrClientProxyImpl) CancelOrder(ctx context.Context, req *CancelOrderReq, opts ...client.Option) (*CancelOrderRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CancelOrder")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/CancelOrder")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("CancelOrder")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2563,14 +2563,14 @@ func (c *TradeConsoleServiceClientProxyImpl) CancelOrder(ctx context.Context, re
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetOperatorAction(ctx context.Context, req *GetOperatorActionReq, opts ...client.Option) (*GetOperatorActionRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetOperatorAction(ctx context.Context, req *GetOperatorActionReq, opts ...client.Option) (*GetOperatorActionRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetOperatorAction")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetOperatorAction")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetOperatorAction")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2583,14 +2583,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetOperatorAction(ctx context.Conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetLogicalAccountTarget(ctx context.Context, req *GetLogicalAccountTargetReq, opts ...client.Option) (*GetLogicalAccountTargetRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetLogicalAccountTarget(ctx context.Context, req *GetLogicalAccountTargetReq, opts ...client.Option) (*GetLogicalAccountTargetRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetLogicalAccountTarget")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetLogicalAccountTarget")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetLogicalAccountTarget")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2603,14 +2603,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetLogicalAccountTarget(ctx context
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListShadowTargets(ctx context.Context, req *ListShadowTargetsReq, opts ...client.Option) (*ListShadowTargetsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListShadowTargets(ctx context.Context, req *ListShadowTargetsReq, opts ...client.Option) (*ListShadowTargetsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListShadowTargets")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListShadowTargets")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListShadowTargets")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2623,14 +2623,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListShadowTargets(ctx context.Conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetOrder(ctx context.Context, req *GetOrderReq, opts ...client.Option) (*GetOrderRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetOrder(ctx context.Context, req *GetOrderReq, opts ...client.Option) (*GetOrderRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetOrder")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetOrder")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetOrder")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2643,14 +2643,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetOrder(ctx context.Context, req *
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListOrders(ctx context.Context, req *ListOrdersReq, opts ...client.Option) (*ListOrdersRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListOrders(ctx context.Context, req *ListOrdersReq, opts ...client.Option) (*ListOrdersRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListOrders")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListOrders")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListOrders")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2663,14 +2663,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListOrders(ctx context.Context, req
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListFills(ctx context.Context, req *ListFillsReq, opts ...client.Option) (*ListFillsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListFills(ctx context.Context, req *ListFillsReq, opts ...client.Option) (*ListFillsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListFills")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListFills")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListFills")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2683,14 +2683,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListFills(ctx context.Context, req 
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListPositions(ctx context.Context, req *ListPositionsReq, opts ...client.Option) (*ListPositionsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListPositions(ctx context.Context, req *ListPositionsReq, opts ...client.Option) (*ListPositionsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListPositions")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListPositions")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListPositions")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2703,14 +2703,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListPositions(ctx context.Context, 
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetExecutionCapabilities(ctx context.Context, req *GetExecutionCapabilitiesReq, opts ...client.Option) (*GetExecutionCapabilitiesRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetExecutionCapabilities(ctx context.Context, req *GetExecutionCapabilitiesReq, opts ...client.Option) (*GetExecutionCapabilitiesRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetExecutionCapabilities")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetExecutionCapabilities")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetExecutionCapabilities")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2723,14 +2723,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetExecutionCapabilities(ctx contex
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListTradableInstruments(ctx context.Context, req *ListTradableInstrumentsReq, opts ...client.Option) (*ListTradableInstrumentsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListTradableInstruments(ctx context.Context, req *ListTradableInstrumentsReq, opts ...client.Option) (*ListTradableInstrumentsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListTradableInstruments")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListTradableInstruments")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListTradableInstruments")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2743,14 +2743,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListTradableInstruments(ctx context
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq, opts ...client.Option) (*GetInstrumentQuoteRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq, opts ...client.Option) (*GetInstrumentQuoteRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetInstrumentQuote")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetInstrumentQuote")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetInstrumentQuote")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2763,34 +2763,34 @@ func (c *TradeConsoleServiceClientProxyImpl) GetInstrumentQuote(ctx context.Cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq, opts ...client.Option) (*ListAccountLedgerRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListAccountBills(ctx context.Context, req *ListAccountBillsReq, opts ...client.Option) (*ListAccountBillsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListAccountLedger")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListAccountBills")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
-	msg.WithCalleeMethod("ListAccountLedger")
+	msg.WithCalleeService("TradeMgr")
+	msg.WithCalleeMethod("ListAccountBills")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
-	rsp := &ListAccountLedgerRsp{}
+	rsp := &ListAccountBillsRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq, opts ...client.Option) (*FlattenTradingAccountRsp, error) {
+func (c *TradeMgrClientProxyImpl) FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq, opts ...client.Option) (*FlattenTradingAccountRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/FlattenTradingAccount")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/FlattenTradingAccount")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("FlattenTradingAccount")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2803,14 +2803,14 @@ func (c *TradeConsoleServiceClientProxyImpl) FlattenTradingAccount(ctx context.C
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UnblockInstrument(ctx context.Context, req *UnblockInstrumentReq, opts ...client.Option) (*UnblockInstrumentRsp, error) {
+func (c *TradeMgrClientProxyImpl) UnblockInstrument(ctx context.Context, req *UnblockInstrumentReq, opts ...client.Option) (*UnblockInstrumentRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UnblockInstrument")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UnblockInstrument")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UnblockInstrument")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2823,14 +2823,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UnblockInstrument(ctx context.Conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListBlockedInstruments(ctx context.Context, req *ListBlockedInstrumentsReq, opts ...client.Option) (*ListBlockedInstrumentsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListBlockedInstruments(ctx context.Context, req *ListBlockedInstrumentsReq, opts ...client.Option) (*ListBlockedInstrumentsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListBlockedInstruments")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListBlockedInstruments")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListBlockedInstruments")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2843,14 +2843,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListBlockedInstruments(ctx context.
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListInstrumentHolders(ctx context.Context, req *ListInstrumentHoldersReq, opts ...client.Option) (*ListInstrumentHoldersRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListInstrumentHolders(ctx context.Context, req *ListInstrumentHoldersReq, opts ...client.Option) (*ListInstrumentHoldersRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListInstrumentHolders")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListInstrumentHolders")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListInstrumentHolders")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2863,14 +2863,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListInstrumentHolders(ctx context.C
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListDelists(ctx context.Context, req *ListDelistsReq, opts ...client.Option) (*ListDelistsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListDelists(ctx context.Context, req *ListDelistsReq, opts ...client.Option) (*ListDelistsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListDelists")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListDelists")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListDelists")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2883,14 +2883,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListDelists(ctx context.Context, re
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq, opts ...client.Option) (*SummarizeAccountPnlRsp, error) {
+func (c *TradeMgrClientProxyImpl) SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq, opts ...client.Option) (*SummarizeAccountPnlRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/SummarizeAccountPnl")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/SummarizeAccountPnl")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("SummarizeAccountPnl")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2903,14 +2903,14 @@ func (c *TradeConsoleServiceClientProxyImpl) SummarizeAccountPnl(ctx context.Con
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListPairs(ctx context.Context, req *ListPairsReq, opts ...client.Option) (*ListPairsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListPairs(ctx context.Context, req *ListPairsReq, opts ...client.Option) (*ListPairsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListPairs")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListPairs")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListPairs")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2923,14 +2923,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListPairs(ctx context.Context, req 
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq, opts ...client.Option) (*ListOperatorActionsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq, opts ...client.Option) (*ListOperatorActionsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListOperatorActions")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListOperatorActions")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListOperatorActions")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2943,14 +2943,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListOperatorActions(ctx context.Con
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq, opts ...client.Option) (*GetPortfolioPerformanceRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq, opts ...client.Option) (*GetPortfolioPerformanceRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetPortfolioPerformance")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetPortfolioPerformance")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2963,14 +2963,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetPortfolioPerformance(ctx context
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListCashflows(ctx context.Context, req *ListCashflowsReq, opts ...client.Option) (*ListCashflowsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListCashflows(ctx context.Context, req *ListCashflowsReq, opts ...client.Option) (*ListCashflowsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListCashflows")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListCashflows")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListCashflows")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -2983,14 +2983,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListCashflows(ctx context.Context, 
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq, opts ...client.Option) (*CreateManualCashflowRsp, error) {
+func (c *TradeMgrClientProxyImpl) CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq, opts ...client.Option) (*CreateManualCashflowRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CreateManualCashflow")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/CreateManualCashflow")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("CreateManualCashflow")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3003,14 +3003,14 @@ func (c *TradeConsoleServiceClientProxyImpl) CreateManualCashflow(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpdateCashflow(ctx context.Context, req *UpdateCashflowReq, opts ...client.Option) (*UpdateCashflowRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpdateCashflow(ctx context.Context, req *UpdateCashflowReq, opts ...client.Option) (*UpdateCashflowRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateCashflow")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpdateCashflow")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpdateCashflow")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3023,14 +3023,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdateCashflow(ctx context.Context,
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq, opts ...client.Option) (*ListPortfolioTagsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq, opts ...client.Option) (*ListPortfolioTagsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListPortfolioTags")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListPortfolioTags")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListPortfolioTags")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3043,14 +3043,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListPortfolioTags(ctx context.Conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq, opts ...client.Option) (*CreatePortfolioTagRsp, error) {
+func (c *TradeMgrClientProxyImpl) CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq, opts ...client.Option) (*CreatePortfolioTagRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CreatePortfolioTag")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/CreatePortfolioTag")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("CreatePortfolioTag")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3063,14 +3063,14 @@ func (c *TradeConsoleServiceClientProxyImpl) CreatePortfolioTag(ctx context.Cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq, opts ...client.Option) (*UpdatePortfolioTagRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq, opts ...client.Option) (*UpdatePortfolioTagRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpdatePortfolioTag")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpdatePortfolioTag")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3083,14 +3083,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdatePortfolioTag(ctx context.Cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq, opts ...client.Option) (*DeletePortfolioTagRsp, error) {
+func (c *TradeMgrClientProxyImpl) DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq, opts ...client.Option) (*DeletePortfolioTagRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/DeletePortfolioTag")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/DeletePortfolioTag")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("DeletePortfolioTag")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3103,14 +3103,14 @@ func (c *TradeConsoleServiceClientProxyImpl) DeletePortfolioTag(ctx context.Cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq, opts ...client.Option) (*SetPortfolioTagMembersRsp, error) {
+func (c *TradeMgrClientProxyImpl) SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq, opts ...client.Option) (*SetPortfolioTagMembersRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/SetPortfolioTagMembers")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/SetPortfolioTagMembers")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("SetPortfolioTagMembers")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3123,14 +3123,14 @@ func (c *TradeConsoleServiceClientProxyImpl) SetPortfolioTagMembers(ctx context.
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq, opts ...client.Option) (*QueryCrossAccountExposureRsp, error) {
+func (c *TradeMgrClientProxyImpl) QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq, opts ...client.Option) (*QueryCrossAccountExposureRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/QueryCrossAccountExposure")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("QueryCrossAccountExposure")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3143,14 +3143,14 @@ func (c *TradeConsoleServiceClientProxyImpl) QueryCrossAccountExposure(ctx conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq, opts ...client.Option) (*QueryPositionPnlLeadersRsp, error) {
+func (c *TradeMgrClientProxyImpl) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq, opts ...client.Option) (*QueryPositionPnlLeadersRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/QueryPositionPnlLeaders")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("QueryPositionPnlLeaders")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3163,14 +3163,14 @@ func (c *TradeConsoleServiceClientProxyImpl) QueryPositionPnlLeaders(ctx context
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq, opts ...client.Option) (*GetPositionAssetDetailRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq, opts ...client.Option) (*GetPositionAssetDetailRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetPositionAssetDetail")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetPositionAssetDetail")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3183,14 +3183,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetPositionAssetDetail(ctx context.
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq, opts ...client.Option) (*ListDigestSchedulesRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq, opts ...client.Option) (*ListDigestSchedulesRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListDigestSchedules")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListDigestSchedules")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListDigestSchedules")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3203,14 +3203,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListDigestSchedules(ctx context.Con
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq, opts ...client.Option) (*UpsertDigestScheduleRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq, opts ...client.Option) (*UpsertDigestScheduleRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpsertDigestSchedule")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpsertDigestSchedule")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3223,14 +3223,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpsertDigestSchedule(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq, opts ...client.Option) (*DeleteDigestScheduleRsp, error) {
+func (c *TradeMgrClientProxyImpl) DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq, opts ...client.Option) (*DeleteDigestScheduleRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/DeleteDigestSchedule")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/DeleteDigestSchedule")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("DeleteDigestSchedule")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3243,14 +3243,14 @@ func (c *TradeConsoleServiceClientProxyImpl) DeleteDigestSchedule(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq, opts ...client.Option) (*TriggerDigestNowRsp, error) {
+func (c *TradeMgrClientProxyImpl) TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq, opts ...client.Option) (*TriggerDigestNowRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/TriggerDigestNow")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/TriggerDigestNow")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("TriggerDigestNow")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3263,14 +3263,14 @@ func (c *TradeConsoleServiceClientProxyImpl) TriggerDigestNow(ctx context.Contex
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq, opts ...client.Option) (*GetRiskSettingsRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetRiskSettings(ctx context.Context, req *GetRiskSettingsReq, opts ...client.Option) (*GetRiskSettingsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetRiskSettings")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetRiskSettings")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetRiskSettings")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3283,14 +3283,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetRiskSettings(ctx context.Context
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq, opts ...client.Option) (*UpdateRiskSettingsRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpdateRiskSettings(ctx context.Context, req *UpdateRiskSettingsReq, opts ...client.Option) (*UpdateRiskSettingsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateRiskSettings")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpdateRiskSettings")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpdateRiskSettings")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3303,14 +3303,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdateRiskSettings(ctx context.Cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListRiskStatus(ctx context.Context, req *ListRiskStatusReq, opts ...client.Option) (*ListRiskStatusRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListRiskStatus(ctx context.Context, req *ListRiskStatusReq, opts ...client.Option) (*ListRiskStatusRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListRiskStatus")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListRiskStatus")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListRiskStatus")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3323,14 +3323,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListRiskStatus(ctx context.Context,
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListRiskEvents(ctx context.Context, req *ListRiskEventsReq, opts ...client.Option) (*ListRiskEventsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListRiskEvents(ctx context.Context, req *ListRiskEventsReq, opts ...client.Option) (*ListRiskEventsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListRiskEvents")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListRiskEvents")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListRiskEvents")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3343,14 +3343,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListRiskEvents(ctx context.Context,
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ReleaseRiskEvents(ctx context.Context, req *ReleaseRiskEventsReq, opts ...client.Option) (*ReleaseRiskEventsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ReleaseRiskEvents(ctx context.Context, req *ReleaseRiskEventsReq, opts ...client.Option) (*ReleaseRiskEventsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ReleaseRiskEvents")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ReleaseRiskEvents")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ReleaseRiskEvents")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3363,14 +3363,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ReleaseRiskEvents(ctx context.Conte
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetTotalRiskSettings(ctx context.Context, req *GetTotalRiskSettingsReq, opts ...client.Option) (*GetTotalRiskSettingsRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetTotalRiskSettings(ctx context.Context, req *GetTotalRiskSettingsReq, opts ...client.Option) (*GetTotalRiskSettingsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetTotalRiskSettings")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetTotalRiskSettings")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetTotalRiskSettings")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3383,14 +3383,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetTotalRiskSettings(ctx context.Co
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) UpdateTotalRiskSettings(ctx context.Context, req *UpdateTotalRiskSettingsReq, opts ...client.Option) (*UpdateTotalRiskSettingsRsp, error) {
+func (c *TradeMgrClientProxyImpl) UpdateTotalRiskSettings(ctx context.Context, req *UpdateTotalRiskSettingsReq, opts ...client.Option) (*UpdateTotalRiskSettingsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateTotalRiskSettings")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/UpdateTotalRiskSettings")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("UpdateTotalRiskSettings")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3403,14 +3403,14 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdateTotalRiskSettings(ctx context
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListTotalRiskStatus(ctx context.Context, req *ListTotalRiskStatusReq, opts ...client.Option) (*ListTotalRiskStatusRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListTotalRiskStatus(ctx context.Context, req *ListTotalRiskStatusReq, opts ...client.Option) (*ListTotalRiskStatusRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListTotalRiskStatus")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListTotalRiskStatus")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListTotalRiskStatus")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3423,14 +3423,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListTotalRiskStatus(ctx context.Con
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListTotalRiskEvents(ctx context.Context, req *ListTotalRiskEventsReq, opts ...client.Option) (*ListTotalRiskEventsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ListTotalRiskEvents(ctx context.Context, req *ListTotalRiskEventsReq, opts ...client.Option) (*ListTotalRiskEventsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListTotalRiskEvents")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ListTotalRiskEvents")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ListTotalRiskEvents")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3443,14 +3443,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ListTotalRiskEvents(ctx context.Con
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ReleaseTotalRiskEvents(ctx context.Context, req *ReleaseTotalRiskEventsReq, opts ...client.Option) (*ReleaseTotalRiskEventsRsp, error) {
+func (c *TradeMgrClientProxyImpl) ReleaseTotalRiskEvents(ctx context.Context, req *ReleaseTotalRiskEventsReq, opts ...client.Option) (*ReleaseTotalRiskEventsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ReleaseTotalRiskEvents")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ReleaseTotalRiskEvents")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ReleaseTotalRiskEvents")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3463,14 +3463,14 @@ func (c *TradeConsoleServiceClientProxyImpl) ReleaseTotalRiskEvents(ctx context.
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq, opts ...client.Option) (*commonpb.GetLifecycleRsp, error) {
+func (c *TradeMgrClientProxyImpl) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq, opts ...client.Option) (*commonpb.GetLifecycleRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetLifecycle")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/GetLifecycle")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("GetLifecycle")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
@@ -3483,14 +3483,14 @@ func (c *TradeConsoleServiceClientProxyImpl) GetLifecycle(ctx context.Context, r
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ControlLifecycle(ctx context.Context, req *commonpb.ControlLifecycleReq, opts ...client.Option) (*commonpb.ControlLifecycleRsp, error) {
+func (c *TradeMgrClientProxyImpl) ControlLifecycle(ctx context.Context, req *commonpb.ControlLifecycleReq, opts ...client.Option) (*commonpb.ControlLifecycleRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ControlLifecycle")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeMgr/ControlLifecycle")
+	msg.WithCalleeServiceName(TradeMgrServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeService("TradeMgr")
 	msg.WithCalleeMethod("ControlLifecycle")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))

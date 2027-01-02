@@ -74,8 +74,8 @@ func TestObservedHistoryKeepsDepartedSubject(t *testing.T) {
 		require.Equal(t, math.Float64bits(alone.value(t, subject, 10, "cur")), math.Float64bits(fx.value(t, subject, 10, "cur")), subject)
 	}
 	// 只有 current 成员时窗口按任务标的保留，OLD 被释放。
-	require.False(t, alone.data.st(sourceOf(alone.set.Set)).window.Has("OLD"))
-	require.True(t, fx.data.st(sourceOf(fx.set.Set)).window.Has("OLD"))
+	require.False(t, alone.data.st(sourceOf(alone.set.Task)).window.Has("OLD"))
+	require.True(t, fx.data.st(sourceOf(fx.set.Task)).window.Has("OLD"))
 }
 
 // 重新载入（模拟重启）：新的数据层只按本地存储的内容组装面板，结果与重启前逐位相同；补算读磁盘的路径也相同。
@@ -110,7 +110,7 @@ func TestObservedHistorySurvivesReload(t *testing.T) {
 	fx.st.results = map[string]storageio.ResultRow{}
 	fx.st.mu.Unlock()
 	subjects := []string{"A", "B", "C"}
-	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: fx.set.Set, Members: fx.set.Members, TargetStart: at(10), TargetEnd: at(11),
+	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: fx.set.Task, Members: fx.set.Members, TargetStart: at(10), TargetEnd: at(11),
 		Expected: subjects, Available: subjects, CarryColumns: []string{"close", "volume"}}
 	_, err := fx.runner.Run(context.Background(), plan)
 	require.NoError(t, err)

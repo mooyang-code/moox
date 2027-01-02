@@ -37,9 +37,9 @@ func EvaluateBar(ctx context.Context, program *dsl.Program, resolved frame.Resol
 }
 
 // EvaluateBarWithOptions 使用指定求值选项（Explain 开关与可复用 EvalSession）装配一期并求值：
-// 非配对策略直接装配稠密帧（AssembleDenseFrame + MergeDenseSource + EvaluateDense）以跳过中间 map 帧，
+// 非配对策略直接装配列式数据帧（AssembleColumnFrame + MergeColumnSource + EvaluateColumns）以跳过中间 map 帧，
 // 配对策略回退通用帧装配并透传 EvaluateOptions。
-func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, segments map[string]MarketSegment, bar period.PeriodBoundaries, state engine.State, opts engine.EvaluateOptions) (engine.Decision, *engine.DenseFrame, engine.Frame, error) {
+func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, segments map[string]MarketSegment, bar period.PeriodBoundaries, state engine.State, opts engine.EvaluateOptions) (engine.Decision, *engine.ColumnFrame, engine.Frame, error) {
 	assembly, skipped, err := prepareBarAssembly(ctx, program, resolved, markets, members, segments, bar, state)
 	if err != nil {
 		return engine.Decision{}, nil, engine.Frame{}, err
@@ -60,7 +60,7 @@ func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved 
 		session = engine.NewEvalSession(program)
 		opts.Session = session
 	}
-	df := frame.AssembleDenseFrame(session, assembly, state)
+	cf := frame.AssembleColumnFrame(session, assembly, state)
 	for _, m := range markets {
 		for _, name := range sortedNames(segments[m.Market].Sources) {
 			sourceBoundary, err := resolved.Sources[name].Period(bar.BarEnd)
@@ -75,7 +75,7 @@ func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved 
 			}
 			amb := rows.Ambiguous[at]
 			if len(amb) == 0 {
-				frame.MergeDenseSource(df, m.Market, name, barRows)
+				frame.MergeColumnSource(cf, m.Market, name, barRows)
 				continue
 			}
 			usable := make(map[string]frame.Row, len(barRows))
@@ -84,11 +84,11 @@ func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved 
 					usable[id] = row
 				}
 			}
-			frame.MergeDenseSource(df, m.Market, name, usable)
+			frame.MergeColumnSource(cf, m.Market, name, usable)
 		}
 	}
-	decision, err := engine.EvaluateDense(program, df, state, opts)
-	return decision, df, engine.Frame{}, err
+	decision, err := engine.EvaluateColumns(program, cf, state, opts)
+	return decision, cf, engine.Frame{}, err
 }
 
 func assembleFrameWithSources(assembly frame.Assembly, resolved frame.Resolved, markets []Market, segments map[string]MarketSegment, bar period.PeriodBoundaries) (engine.Frame, error) {

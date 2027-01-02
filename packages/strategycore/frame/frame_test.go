@@ -181,7 +181,7 @@ rules:
 	require.Equal(t, 10.0, f.Markets[dsl.MarketSwap].Rows["A"].Values["close"])
 	require.Equal(t, 2.5, f.Markets[dsl.MarketSwap].Rows["A"].Values["daily.sig"])
 
-	// 校验 AssembleDenseFrame + MergeDenseSource + EvaluateDense 与通用帧 + Evaluate 逐位一致，且跨 bar 复用 EvalSession 正确。
+	// 校验 AssembleColumnFrame + MergeColumnSource + EvaluateColumns 与通用帧 + Evaluate 逐位一致，且跨 bar 复用 EvalSession 正确。
 	session := engine.NewEvalSession(program)
 	assembly := Assembly{
 		Program:  program,
@@ -193,16 +193,16 @@ rules:
 			Failed:  failed,
 		}},
 	}
-	df := AssembleDenseFrame(session, assembly, engine.State{})
-	MergeDenseSource(df, dsl.MarketSwap, "daily", map[string]Row{"A": srcRow})
-	den, err := engine.EvaluateDense(program, df, engine.State{}, engine.EvaluateOptions{Explain: true, Session: session})
+	cf := AssembleColumnFrame(session, assembly, engine.State{})
+	MergeColumnSource(cf, dsl.MarketSwap, "daily", map[string]Row{"A": srcRow})
+	colDec, err := engine.EvaluateColumns(program, cf, engine.State{}, engine.EvaluateOptions{Explain: true, Session: session})
 	require.NoError(t, err)
 	ref, err := engine.Evaluate(program, f, engine.State{})
 	require.NoError(t, err)
-	require.Equal(t, ref.Targets, den.Targets)
-	require.Equal(t, ref.State, den.State)
-	require.Equal(t, ref.Summary, den.Summary)
-	require.Equal(t, ref.Items, den.Items)
+	require.Equal(t, ref.Targets, colDec.Targets)
+	require.Equal(t, ref.State, colDec.State)
+	require.Equal(t, ref.Summary, colDec.Summary)
+	require.Equal(t, ref.Items, colDec.Items)
 
 	// 第二根 bar 复用同一 EvalSession 并新增标的 C、更新来源列与行情，确认跨 bar 复用无残值泄漏。
 	barStart2 := barStart.Add(time.Hour)
@@ -233,16 +233,16 @@ rules:
 	}
 	f2 := AssembleFrame(assembly2)
 	MergeSourceRows(f2.Markets[dsl.MarketSwap].Rows, "daily", srcRows2)
-	df2 := AssembleDenseFrame(session, assembly2, den.State)
-	MergeDenseSource(df2, dsl.MarketSwap, "daily", srcRows2)
-	den2, err := engine.EvaluateDense(program, df2, den.State, engine.EvaluateOptions{Explain: true, Session: session})
+	cf2 := AssembleColumnFrame(session, assembly2, colDec.State)
+	MergeColumnSource(cf2, dsl.MarketSwap, "daily", srcRows2)
+	colDec2, err := engine.EvaluateColumns(program, cf2, colDec.State, engine.EvaluateOptions{Explain: true, Session: session})
 	require.NoError(t, err)
 	ref2, err := engine.Evaluate(program, f2, ref.State)
 	require.NoError(t, err)
-	require.Equal(t, ref2.Targets, den2.Targets)
-	require.Equal(t, ref2.State, den2.State)
-	require.Equal(t, ref2.Summary, den2.Summary)
-	require.Equal(t, ref2.Items, den2.Items)
+	require.Equal(t, ref2.Targets, colDec2.Targets)
+	require.Equal(t, ref2.State, colDec2.State)
+	require.Equal(t, ref2.Summary, colDec2.Summary)
+	require.Equal(t, ref2.Items, colDec2.Items)
 }
 
 func TestSetsInstrumentsSortedWithUnsortedUniverse(t *testing.T) {

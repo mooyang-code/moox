@@ -28,7 +28,7 @@ func TestPeriodTriggerResamplesBucketOnLastSourcePeriodOnly(t *testing.T) {
 		return &eventpb.DatasetPeriodCompleted{
 			DatasetId: "dataset_src", Frequency: "5m", PeriodTime: period.Unix(), Status: status,
 			UniverseSubjectIds: []string{"BTC", "ETH", "SOL", "XRP"}, FailedSubjects: failed,
-			Source: "ledger", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
+			Source: "tracker", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
 		}
 	}
 	ctx := context.Background()
@@ -74,13 +74,13 @@ func TestPeriodTriggerReportsDegradedMarkerWhenZeroSourceRows(t *testing.T) {
 	require.NoError(t, trigger.OnPeriod(ctx, "crypto", &eventpb.DatasetPeriodCompleted{
 		DatasetId: "dataset_src", Frequency: "5m", PeriodTime: utc("2026-10-21T10:10:00Z").Unix(), Status: "degraded",
 		UniverseSubjectIds: []string{"BTC", "ETH"}, FailedSubjects: []string{"BTC", "ETH"},
-		Source: "ledger", CompletedAt: utc("2026-10-21T10:16:00Z").UnixMilli(),
+		Source: "tracker", CompletedAt: utc("2026-10-21T10:16:00Z").UnixMilli(),
 	}))
 	// 场景 2：源完成事件未标失败，但 Storage 中该桶 0 行源数据（全部因源窗口不完整跳过）。
 	require.NoError(t, trigger.OnPeriod(ctx, "crypto", &eventpb.DatasetPeriodCompleted{
 		DatasetId: "dataset_src", Frequency: "5m", PeriodTime: utc("2026-10-21T10:25:00Z").Unix(), Status: "complete",
 		UniverseSubjectIds: []string{"BTC", "ETH"},
-		Source:             "ledger", CompletedAt: utc("2026-10-21T10:31:00Z").UnixMilli(),
+		Source:             "tracker", CompletedAt: utc("2026-10-21T10:31:00Z").UnixMilli(),
 	}))
 
 	require.Empty(t, storage.upserts, "0 行源数据时不写入目标行")

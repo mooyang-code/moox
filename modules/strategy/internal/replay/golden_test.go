@@ -12,8 +12,8 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
-// 纯现货策略的回放结果在引入市场维度前后必须逐位一致。testdata/spot_golden.json 是在账本加市场维度之前（提交 96df353c）
-// 用同一批场景生成的：每期的权益、收益、换手、手续费、持仓、目标、持仓账本与摘要，以及最终绩效。
+// 纯现货策略的回放结果在引入市场维度前后必须逐位一致。testdata/spot_golden.json 是在持仓簿加市场维度之前（提交 96df353c）
+// 用同一批场景生成的：每期的权益、收益、换手、手续费、持仓、目标、持仓簿与摘要，以及最终绩效。
 // 加市场维度后唯一允许的差别是新增的字段（持仓的 market、instrument_id，每期的 spot_value、swap_value）
 // 与持仓键、未成交、清算清单里多出的 "|spot" 后缀，比较前统一抹平。
 
@@ -143,7 +143,7 @@ func goldenNormalize(value any) any {
 	}
 }
 
-func TestSpotReplayMatchesPreMarketLedgerGolden(t *testing.T) {
+func TestSpotReplayMatchesPreMarketBookGolden(t *testing.T) {
 	path := filepath.Join("testdata", "spot_golden.json")
 	got := map[string]any{}
 	for _, scenario := range goldenScenarios() {

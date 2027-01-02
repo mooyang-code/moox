@@ -154,7 +154,7 @@ func decodePositions(t *testing.T, bar store.ReplayBar) map[string]positionRow {
 // hourOf 返回一根 K 线（bar_end 是结束时刻）收盘价所在的小时序号。
 func hourOf(bar store.ReplayBar) int { return int(bar.BarEndTime.Sub(origin)/time.Hour) - 1 }
 
-// requireEquityFollowsTargets 不借助账本，只按每期的目标权重与各市场自己的价格推算权益（无手续费、每期调到目标）：
+// requireEquityFollowsTargets 不借助持仓簿，只按每期的目标权重与各市场自己的价格推算权益（无手续费、每期调到目标）：
 // 下一期的权益 = 本期权益 × (1 + Σ 权重 × 该（标的，市场）的价格涨跌)。
 func requireEquityFollowsTargets(t *testing.T, bars []store.ReplayBar, initial float64, prices map[string]func(string, int) float64) {
 	t.Helper()
@@ -383,7 +383,7 @@ func TestReplayFollowsIndexSwitchOfOneMarket(t *testing.T) {
 	}
 }
 
-// referenceEquity 是独立于账本的权益推算，只用每期的目标权重、各（标的，市场）的价格、费率与是否有价：
+// referenceEquity 是独立于持仓簿的权益推算，只用每期的目标权重、各（标的，市场）的价格、费率与是否有价：
 //  1. 有价的持仓名义价值随价格涨跌，权益随之变化（永续逐期结算进现金，与现货市值对权益的作用相同）；无价的持仓冻结不动；
 //  2. 持仓期间权益不超过 0 即爆仓：此后目标视为空；
 //  3. 可成交的（有价的持仓与目标）按 A = 权益 − Σ 费率 × |目标权重 × A − 现有名义价值| 迭代求 A，名义价值调到 目标权重 × A；
@@ -525,7 +525,7 @@ func TestReplayEquityMatchesReferenceWithFees(t *testing.T) {
 	}
 }
 
-// 持仓的标的所在 View 缺了几根：账本冻结它（不结算、不成交），价格回来后从冻结前的价格结算；权益与独立推算一致。
+// 持仓的标的所在 View 缺了几根：持仓簿冻结它（不结算、不成交），价格回来后从冻结前的价格结算；权益与独立推算一致。
 func TestReplayEquityMatchesReferenceWithFrozenSwap(t *testing.T) {
 	repo := openStore(t)
 	client := newDualClient()

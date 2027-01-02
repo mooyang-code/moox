@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	paperexec "github.com/mooyang-code/moox/modules/trade/internal/execution/paper"
@@ -41,8 +41,8 @@ func TestPaperAccountIsolationWithProductionDeciderE2E(t *testing.T) {
 				markets[id], accounts[id] = market, account
 				adapters[id] = &paperexec.Adapter{Store: s, Account: account, MarketData: market, Now: func() time.Time { return testNow }}
 			}
-			reducer := &fillreduce.Reducer{Store: s, Now: func() time.Time { return testNow }}
-			matcher := &paperexec.Matcher{Store: s, Reducer: reducer, CandidateTimeout: time.Second}
+			applier := &fillapply.Applier{Store: s, Now: func() time.Time { return testNow }}
+			matcher := &paperexec.Matcher{Store: s, Applier: applier, CandidateTimeout: time.Second}
 			decider := &paperexec.Decider{Store: s, Adapters: adapters, Now: func() time.Time { return testNow }}
 			matcher.DecideContext = decider.Decide
 			refreshFailed := stage == "refresh"
@@ -60,7 +60,7 @@ func TestPaperAccountIsolationWithProductionDeciderE2E(t *testing.T) {
 			}
 			// Exercise real session initialization and readiness, not a fixture
 			// that declares all sessions unconditionally ready.
-			syncer := &accountsync.Service{Store: s, Adapters: adapters, Fills: reducer, SessionState: readySession(true), Now: func() time.Time { return testNow }}
+			syncer := &accountsync.Service{Store: s, Adapters: adapters, Fills: applier, SessionState: readySession(true), Now: func() time.Time { return testNow }}
 			sessions := map[string]*traderuntime.ExchangeSession{}
 			startSession := func(id string) func() {
 				session := &traderuntime.ExchangeSession{Account: accounts[id], Adapter: adapters[id], Sync: syncer, SyncInterval: time.Hour, PaperMatcherReady: func() bool { return true }, PaperAccountState: matcher.AccountState, PaperAccountRecovered: matcher.RecoverAccount}
@@ -169,7 +169,7 @@ func TestPaperSessionInitializationCannotApplySnapshotAcrossConcurrentFillE2E(t 
 	base := f.adapter.(recordingAdapter).ExecutionAdapter.(*paperexec.Adapter)
 	blocked := &blockingPaperSnapshot{Adapter: base, entered: make(chan struct{}), release: make(chan struct{})}
 	f.sync.Adapters = adapterSource{adapter: blocked}
-	matcher := &paperexec.Matcher{Store: f.store, Reducer: f.reducer, Refresh: func(context.Context, string) error { return errors.New("injected post-fill refresh failure") }}
+	matcher := &paperexec.Matcher{Store: f.store, Applier: f.applier, Refresh: func(context.Context, string) error { return errors.New("injected post-fill refresh failure") }}
 	matcher.DecideContext = (&paperexec.Decider{Store: f.store, Adapters: adapterSource{adapter: base}, Now: func() time.Time { return testNow }}).Decide
 	account, err := f.store.GetTradingAccountByID(ctx, testAccount)
 	require.NoError(t, err)

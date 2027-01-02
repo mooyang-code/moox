@@ -11,9 +11,9 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
 	"github.com/mooyang-code/moox/packages/strategycore/frame"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 	"github.com/mooyang-code/moox/packages/strategycore/pool"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
@@ -44,8 +44,8 @@ portfolio:
 	// - Bar 0: A, B 正常上市可交易；C 尚未上市（即使数据里误带一行也不能被选中）
 	// - Bar 1: A 停牌（已持仓，须冻结 hold 且不成交）；B 正常；C 正式上市且得分最高 -> 组合应为 A(0.5 hold) + C(0.5)
 	// - Bar 2: A 复牌恢复交易；B 退市 -> 组合重新按得分选 A, C
-	// - Bar 3: A 退市（不再活跃也不停牌，且停产行情）-> 目标不再含 A，B 也已退市，只选 C；A 在账本中连续缺价
-	// - Bar 4..5: A 缺价满 2 根后被账本按最后价清算，只剩 C
+	// - Bar 3: A 退市（不再活跃也不停牌，且停产行情）-> 目标不再含 A，B 也已退市，只选 C；A 在持仓簿中连续缺价
+	// - Bar 4..5: A 缺价满 2 根后被持仓簿按最后价清算，只剩 C
 	rows := map[int64]map[string]frame.Row{}
 	addRow := func(barIdx int, id string, closePrice, m float64) {
 		at := bars[barIdx].StorageStart
@@ -138,9 +138,9 @@ portfolio:
 	}
 	require.True(t, bar1Targets["A"].Hold, "停牌持仓 A 应输出 hold 冻结")
 	require.Contains(t, bar1Targets, "C", "新上市 C 应进入目标")
-	require.Equal(t, 1, res.Bars[1].Frozen, "停牌期账本应冻结 A")
+	require.Equal(t, 1, res.Bars[1].Frozen, "停牌期持仓簿应冻结 A")
 
-	// Bar 2: A 复牌恢复交易（不再冻结）；B 退市且无行，从目标移除并在账本进入缺价冻结第 1 根
+	// Bar 2: A 复牌恢复交易（不再冻结）；B 退市且无行，从目标移除并在持仓簿进入缺价冻结第 1 根
 	bar2Targets := map[string]engine.Target{}
 	for _, tgt := range res.Bars[2].Decision.Targets {
 		bar2Targets[tgt.InstrumentID] = tgt
@@ -231,7 +231,7 @@ func TestEvaluateSplitPureStruct(t *testing.T) {
 
 func TestBookFreezeHalfPricedPairsKeepsSurvivingCloseForLimits(t *testing.T) {
 	resolved := frame.Resolved{Calendar: period.DefaultCalendar, Bar: "1h"}
-	book := NewBook(resolved, time.Hour, Options{
+	exec := NewExecutor(resolved, time.Hour, Options{
 		InitialEquity: 1,
 		FillMode:      FillNextOpen,
 		HasLimitPct:   true,
@@ -243,14 +243,14 @@ func TestBookFreezeHalfPricedPairsKeepsSurvivingCloseForLimits(t *testing.T) {
 		{InstrumentID: "A", Market: dsl.MarketSpot, Weight: mustDecSim(t, "0.5"), PairID: "p1"},
 		{InstrumentID: "A", Market: dsl.MarketSwap, Weight: mustDecSim(t, "-0.5"), PairID: "p1"},
 	}}
-	_, err := book.Settle(SettleInput{Bar: bar0, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 100, "A|swap": 100}})
+	_, err := exec.Settle(SettleInput{Bar: bar0, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 100, "A|swap": 100}})
 	require.NoError(t, err)
-	_, err = book.Settle(SettleInput{Bar: bar1, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 150}})
+	_, err = exec.Settle(SettleInput{Bar: bar1, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 150}})
 	require.NoError(t, err)
-	require.Equal(t, 150.0, book.limits.currClose["A|spot"], "FreezeHalfPricedPairs 不应污染存活腿的原始收盘价")
-	_, err = book.Settle(SettleInput{Bar: bar2, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 110, "A|swap": 110}, ClosePrices: map[string]float64{"A|spot": 110, "A|swap": 110}})
+	require.Equal(t, 150.0, exec.limits.currClose["A|spot"], "FreezeHalfPricedPairs 不应污染存活腿的原始收盘价")
+	_, err = exec.Settle(SettleInput{Bar: bar2, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 110, "A|swap": 110}, ClosePrices: map[string]float64{"A|spot": 110, "A|swap": 110}})
 	require.NoError(t, err)
-	require.InDelta(t, 1.0, book.Ledger().Equity(), 1e-12)
+	require.InDelta(t, 1.0, exec.Book().Equity(), 1e-12)
 }
 
 func mustDecSim(t *testing.T, s string) quant.Decimal {
@@ -268,7 +268,7 @@ func TestAccumulatorUnroundedQuarterlyProductExact(t *testing.T) {
 		day := start.AddDate(0, 0, i)
 		prevEq := eq
 		eq *= 1 + 0.0003*float64((i%5)-2)
-		acc.AddDetailed(day.Add(24*time.Hour), true, true, "", ledger.Outcome{EquityBefore: prevEq, EquityAfter: eq}, 1, BarContext{})
+		acc.AddDetailed(day.Add(24*time.Hour), true, true, "", position.Outcome{EquityBefore: prevEq, EquityAfter: eq}, 1, BarContext{})
 	}
 	unroundedQ := acc.buildBreakdown(quarterKeyOf, 365)
 	rawQProd := 1.0
@@ -283,7 +283,7 @@ func TestPairSuspendedWithForwardFilledPriceCloseAndNextOpen(t *testing.T) {
 	for _, fillMode := range []string{FillClose, FillNextOpen} {
 		t.Run(fillMode, func(t *testing.T) {
 			resolved := frame.Resolved{Calendar: period.DefaultCalendar, Bar: "1h"}
-			book := NewBook(resolved, time.Hour, Options{
+			exec := NewExecutor(resolved, time.Hour, Options{
 				InitialEquity:             100,
 				FillMode:                  fillMode,
 				MissingPriceLiquidateBars: 2,
@@ -301,7 +301,7 @@ func TestPairSuspendedWithForwardFilledPriceCloseAndNextOpen(t *testing.T) {
 			}
 			// Bar 0 & Bar 1: 两腿均正常 100 建仓（next_open 在 Bar 1 开盘建仓）。
 			for h := 0; h <= 1; h++ {
-				_, err := book.Settle(SettleInput{
+				_, err := exec.Settle(SettleInput{
 					Bar:         barAt(h),
 					Decision:    pairDec,
 					OpenPrices:  map[string]float64{"A|spot": 100, "A|swap": 100},
@@ -309,13 +309,13 @@ func TestPairSuspendedWithForwardFilledPriceCloseAndNextOpen(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			require.Equal(t, 2, book.Ledger().Holdings())
-			require.InDelta(t, 100.0, book.Ledger().Equity(), 1e-12)
+			require.Equal(t, 2, exec.Book().Holdings())
+			require.InDelta(t, 100.0, exec.Book().Equity(), 1e-12)
 
 			// Bar 2..5（连续 4 根 > LiquidateAfter=2）：A|swap 停牌但带前向填充价 100，A|spot 暴涨至 150。
 			// 正确语义：先剥离停牌价再做配对冻结 → 两条腿同步冻结、权益保持 100、且两条腿均不被强平清算。
 			for h := 2; h <= 5; h++ {
-				res, err := book.Settle(SettleInput{
+				res, err := exec.Settle(SettleInput{
 					Bar:           barAt(h),
 					Decision:      pairDec,
 					OpenPrices:    map[string]float64{"A|spot": 150, "A|swap": 100},
@@ -324,12 +324,12 @@ func TestPairSuspendedWithForwardFilledPriceCloseAndNextOpen(t *testing.T) {
 				})
 				require.NoError(t, err)
 				require.Empty(t, res.Bar.Outcome.Liquidated, "停牌配对第 %d 根不应触发清算", h)
-				require.Equal(t, 2, book.Ledger().Holdings(), "停牌配对第 %d 根双腿应保持在账本中", h)
+				require.Equal(t, 2, exec.Book().Holdings(), "停牌配对第 %d 根双腿应保持在持仓簿中", h)
 				require.InDelta(t, 100.0, res.Bar.Outcome.EquityAfter, 1e-12, "停牌腿带填充价时不应产生单边虚假盈亏")
 			}
 
 			// Bar 6: A|swap 复牌，两腿同价 120 同步结算，对冲净权益仍严格为 100。
-			res, err := book.Settle(SettleInput{
+			res, err := exec.Settle(SettleInput{
 				Bar:         barAt(6),
 				Decision:    pairDec,
 				OpenPrices:  map[string]float64{"A|spot": 120, "A|swap": 120},
@@ -596,7 +596,7 @@ rules:
 	})
 	require.Error(t, err)
 
-	// 4) RunPool：两个成员同市场各有独有标的 + OnBar + EarlyStop + 停牌持仓成员账本不强平。
+	// 4) RunPool：两个成员同市场各有独有标的 + OnBar + EarlyStop + 停牌持仓成员持仓簿不强平。
 	poolDSL := `name: pool_merge_es
 bar: 1h
 strategy_pool:

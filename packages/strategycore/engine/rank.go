@@ -9,20 +9,20 @@ import (
 
 // ruleResult 是一条规则的求值结果。
 type ruleResult struct {
-	weights         map[string]quant.Decimal
-	denseWeights    []denseSymWeight
-	useDenseWeights bool
-	state           RuleState
-	items           []Item
-	filtered        int
-	scored          int
-	selected        int
+	weights          map[string]quant.Decimal
+	colWeights       []symWeight
+	useColumnWeights bool
+	state            RuleState
+	items            []Item
+	filtered         int
+	scored           int
+	selected         int
 	// notes 是写进本期摘要的说明。
 	notes []string
 	// stops 是本期止损止盈触发的持仓单位数，按原因计。
 	stops map[string]int
 	// truncatedReasons 记录因 4 位展示精度截断为 0 而记成 StageDropped(weight_truncated_zero) 的标的原本应有的入选原因，
-	// 供 applyScale 放大后恢复为 StageWeighted 时还原准确原因（如 hold_entered / hold_kept / holding[:原因]）。
+	// 供 colApplyScale 放大后恢复为 StageWeighted 时还原准确原因（如 hold_entered / hold_kept / holding[:原因]）。
 	truncatedReasons map[string]string
 }
 

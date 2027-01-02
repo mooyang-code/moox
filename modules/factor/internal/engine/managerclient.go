@@ -68,8 +68,8 @@ func (c *ManagerClient) SyncCatalog(ctx context.Context, knownHash string) (Cata
 			existing[id] = struct{}{}
 		}
 		for _, set := range snapshot.Sets {
-			if _, ok := existing[set.Set.TaskID]; !ok {
-				return CatalogSnapshot{}, fmt.Errorf("目录快照不一致：启用任务 %s 不在 existing_task_ids 中（catalog_hash=%s）", set.Set.TaskID, snapshot.Hash)
+			if _, ok := existing[set.Task.TaskID]; !ok {
+				return CatalogSnapshot{}, fmt.Errorf("目录快照不一致：启用任务 %s 不在 existing_task_ids 中（catalog_hash=%s）", set.Task.TaskID, snapshot.Hash)
 			}
 		}
 	}
@@ -90,7 +90,7 @@ type PulledJob struct {
 	JobID    string
 	Window   recalcexec.Window
 	Subjects []string
-	Set      domain.EngineTask
+	Task     domain.EngineTask
 	// DefaultFilled 是管理端已经记下的、按默认参数新补的期次（成员键 → 闭区间）：作业中途换引擎或重启后接着累计。
 	DefaultFilled map[string][]domain.TimeRange
 	// Avoid 是作业的避让频率（规范写法，none 或空表示不避让），执行时每批写入前避开策略收线时刻。
@@ -110,7 +110,7 @@ func (c *ManagerClient) PullRecalcJob(ctx context.Context) (PulledJob, bool, err
 	if err != nil {
 		return PulledJob{}, false, fmt.Errorf("decode recalc job set: %w", err)
 	}
-	job := PulledJob{JobID: rsp.GetJob().GetJobId(), Subjects: rsp.GetJob().GetSubjects(), Set: set,
+	job := PulledJob{JobID: rsp.GetJob().GetJobId(), Subjects: rsp.GetJob().GetSubjects(), Task: set,
 		DefaultFilled: defaultFilledFromRanges(rsp.GetJob().GetDefaultFilled()), Avoid: rsp.GetJob().GetAvoid()}
 	for _, field := range []struct {
 		name   string

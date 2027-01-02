@@ -862,7 +862,7 @@ message ExecutionCapabilities {
   repeated FillPolicy fill_policies = 4;
   bool can_close_paper_account = 5;
   // 是否能查询资金流水（币安现货没有统一流水接口）。
-  bool ledger = 6;
+  bool bills = 6;
 }
 
 message GetExecutionCapabilitiesRsp {
@@ -1144,7 +1144,7 @@ message ReleaseTotalRiskEventsRsp {
   common.RetInfo ret_info = 1;
 }
 
-service TradeConsoleService {
+service TradeMgr {
   rpc CreateTradingAccount(CreateTradingAccountReq) returns (CreateTradingAccountRsp);
   rpc UpdateTradingAccount(UpdateTradingAccountReq) returns (UpdateTradingAccountRsp);
   rpc GetTradingAccount(GetTradingAccountReq) returns (GetTradingAccountRsp);
@@ -1178,7 +1178,7 @@ service TradeConsoleService {
   rpc GetExecutionCapabilities(GetExecutionCapabilitiesReq) returns (GetExecutionCapabilitiesRsp);
   rpc ListTradableInstruments(ListTradableInstrumentsReq) returns (ListTradableInstrumentsRsp);
   rpc GetInstrumentQuote(GetInstrumentQuoteReq) returns (GetInstrumentQuoteRsp);
-  rpc ListAccountLedger(ListAccountLedgerReq) returns (ListAccountLedgerRsp);
+  rpc ListAccountBills(ListAccountBillsReq) returns (ListAccountBillsRsp);
   rpc FlattenTradingAccount(FlattenTradingAccountReq) returns (FlattenTradingAccountRsp);
   rpc UnblockInstrument(UnblockInstrumentReq) returns (UnblockInstrumentRsp);
   rpc ListBlockedInstruments(ListBlockedInstrumentsReq) returns (ListBlockedInstrumentsRsp);
@@ -1225,7 +1225,7 @@ service TradeConsoleService {
 }
 
 // 资金流水：手续费、资金费、已实现盈亏、划转等，从交易所即查即用（模拟盘由本地成交和资金费记录生成），按时间倒序。
-message ListAccountLedgerReq {
+message ListAccountBillsReq {
   string trading_account_id = 1;
   // 毫秒时间戳；不传时默认近 7 天，最长 90 天。
   int64 start_time = 2;
@@ -1236,7 +1236,7 @@ message ListAccountLedgerReq {
   string market_type = 5;
 }
 
-message LedgerEntry {
+message BillEntry {
   string id = 1;
   int64 time = 2;
   // TRADE、FEE、REALIZED_PNL、FUNDING_FEE、TRANSFER、LIQUIDATION、INTEREST、OTHER
@@ -1251,9 +1251,9 @@ message LedgerEntry {
   string market_type = 10;
 }
 
-message ListAccountLedgerRsp {
+message ListAccountBillsRsp {
   common.RetInfo ret_info = 1;
-  repeated LedgerEntry entries = 2;
+  repeated BillEntry entries = 2;
   // 时间窗内还有更早的记录没取到。
   bool has_more = 3;
 }

@@ -81,7 +81,7 @@ func periodDelivery(t *testing.T, eventID string, period time.Time, universe, fa
 		status = "degraded"
 	}
 	payload := &eventpb.DatasetPeriodCompleted{
-		DatasetId: "bars", Frequency: "1m", PeriodTime: period.Unix(), Status: status, Source: "ledger", SnapshotRef: "scope-1",
+		DatasetId: "bars", Frequency: "1m", PeriodTime: period.Unix(), Status: status, Source: "tracker", SnapshotRef: "scope-1",
 		UniverseSubjectIds: universe, FailedSubjects: failed,
 		CompletedAt: period.Add(time.Minute).UnixMilli(),
 	}
@@ -205,7 +205,7 @@ func TestContinuityBlocksOnAZeroCommitPeriodUntilBackfilled(t *testing.T) {
 	require.True(t, h.state().BlockedSince.IsZero())
 }
 
-// 当期降级、缺失在阈值以内：照常算，缺的标的作为上游失败交给账本，水位前进。
+// 当期降级、缺失在阈值以内：照常算，缺的标的作为上游失败交给缺口日志，水位前进。
 func TestContinuityComputesADegradedPeriodWithinTheThreshold(t *testing.T) {
 	h := newContinuityHarness(t)
 	universe := subjectsN(20)
@@ -317,7 +317,7 @@ func TestContinuityBoundsOneAdvance(t *testing.T) {
 	require.Equal(t, minuteAt(5), h.state().CommittedThrough)
 }
 
-// 确认没有的标的不参与计算（不读窗口、不记账本）；范围内全部确认没有时直接推进，不阻塞。
+// 确认没有的标的不参与计算（不读窗口、不记缺口日志）；范围内全部确认没有时直接推进，不阻塞。
 func TestContinuityExcludesConfirmedAbsencesFromComputation(t *testing.T) {
 	h := newContinuityHarness(t)
 	universe := subjectsN(20)

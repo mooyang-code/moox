@@ -92,13 +92,13 @@ func TestEngineConfigComputeSection(t *testing.T) {
 	require.ErrorContains(t, err, "compute.workers")
 }
 
-// 账本的默认值与目录按配置根目录解析；本地存储、窗口、内存、同步的默认值与校验。
-func TestEngineConfigLedgerAndSeriesStoreDefaults(t *testing.T) {
+// 缺口日志的默认值与目录按配置根目录解析；本地存储、窗口、内存、同步的默认值与校验。
+func TestEngineConfigGapLogAndSeriesStoreDefaults(t *testing.T) {
 	path := writeEngineConfig(t, minimalEngineConfig)
 	root := filepath.Dir(filepath.Dir(path))
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	require.Equal(t, filepath.Join(root, "data/gap"), cfg.Gap.LedgerDir)
+	require.Equal(t, filepath.Join(root, "data/gap"), cfg.Gap.LogDir)
 	require.Equal(t, 5*time.Minute, cfg.Gap.SweepInterval)
 	require.Equal(t, 6*time.Hour, cfg.Gap.GiveUpAfter)
 	require.Equal(t, 20, cfg.Gap.MaxGroupsPerSweep)
@@ -121,7 +121,7 @@ func TestEngineConfigLedgerAndSeriesStoreDefaults(t *testing.T) {
 	require.Equal(t, ByteSize(12<<30), cfg.Memory.TotalBudget)
 	require.Equal(t, 50, cfg.Sync.BatchSubjects)
 
-	// give_up_after 最多 7 天：启动时只回放当月与上月的账本，待办要在文件被删除之前放弃。
+	// give_up_after 最多 7 天：启动时只回放当月与上月的缺口日志，待办要在文件被删除之前放弃。
 	cfg, err = Load(writeEngineConfig(t, minimalEngineConfig+"gap:\n  give_up_after: 168h\n"))
 	require.NoError(t, err)
 	require.Equal(t, MaxGapGiveUpAfter, cfg.Gap.GiveUpAfter)

@@ -150,7 +150,7 @@ func TestMaxWeightCapsPoolTargets(t *testing.T) {
 	}
 }
 
-// 成员 a 满仓 X，价格 100、110、121、100：账本手续费为 0，期末净值 1、1.1、1.21、1.0。
+// 成员 a 满仓 X，价格 100、110、121、100：持仓簿手续费为 0，期末净值 1、1.1、1.21、1.0。
 func risingThenFalling() []bar {
 	prices := []float64{100, 110, 121, 100, 100}
 	bars := make([]bar, 0, len(prices))
@@ -252,7 +252,7 @@ func TestRotationTiesShareTheTopSlots(t *testing.T) {
 	}
 	bars := make([]bar, 4)
 	for i := range bars {
-		// a、b 的账本完全相同；c 的价格每期下跌。
+		// a、b 的持仓簿完全相同；c 的价格每期下跌。
 		bars[i] = bar{prices: map[string]float64{spotX: 10, spotY: 10 - float64(i)}, members: flat()}
 	}
 	decisions, _ := run(t, cfg, bars)
@@ -341,11 +341,11 @@ func TestStepLimitsRatioChange(t *testing.T) {
 	}
 }
 
-func TestFailedMemberKeepsPreviousWeightsAndLedgerIsValued(t *testing.T) {
+func TestFailedMemberKeepsPreviousWeightsAndBookIsValued(t *testing.T) {
 	cfg := poolConfig(t, "  allocation: {method: fixed, ratios: {a: 0.5, b: 0.5}}\n", "")
 	bars := []bar{
 		{prices: map[string]float64{spotX: 100, spotY: 50}, members: []MemberResult{pass("a", map[string]string{spotX: "1"}), pass("b", map[string]string{spotY: "0.8"})}},
-		// 第 2 期 b 没通过：沿用上期 0.8；它的账本照常估值（Y 涨 10%）但不调仓。
+		// 第 2 期 b 没通过：沿用上期 0.8；它的持仓簿照常估值（Y 涨 10%）但不调仓。
 		{prices: map[string]float64{spotX: 100, spotY: 55}, members: []MemberResult{pass("a", map[string]string{spotX: "1"}), fail("b", "market_failed")}},
 	}
 	decisions, _ := run(t, cfg, bars)
@@ -360,7 +360,7 @@ func TestFailedMemberKeepsPreviousWeightsAndLedgerIsValued(t *testing.T) {
 	}
 	// b 在第 1 期按 0.8 买入 Y（价格 50），第 2 期涨到 55：净值 = 0.2 + 0.8 × 1.1 = 1.08。
 	if math.Abs(b.Equity-1.08) > 1e-12 {
-		t.Fatalf("没通过的成员账本按收盘价估值：%v", b.Equity)
+		t.Fatalf("没通过的成员持仓簿按收盘价估值：%v", b.Equity)
 	}
 }
 
@@ -432,7 +432,7 @@ func TestFrozenSubjectKeepsPreviousPoolWeight(t *testing.T) {
 
 func TestBankruptMemberGetsNoAllocation(t *testing.T) {
 	cfg := poolConfig(t, "  allocation:\n    method: rotation\n    rotation: {top: 1, factors: [{name: return, window: 1}]}\n", "portfolio: {leverage: 10}\n", "swapper", "b")
-	// 成员 swapper 5 倍永续多头，第 2 期暴跌 25%：账本权益为负，模拟爆仓。b 只是现货满仓、没有收益。
+	// 成员 swapper 5 倍永续多头，第 2 期暴跌 25%：持仓簿权益为负，模拟爆仓。b 只是现货满仓、没有收益。
 	prices := []map[string]float64{{swapZ: 10, spotY: 5}, {swapZ: 7.5, spotY: 5}, {swapZ: 7.5, spotY: 5}, {swapZ: 7.5, spotY: 5}}
 	bars := make([]bar, len(prices))
 	for i := range prices {
@@ -482,10 +482,14 @@ func TestStateRoundTripKeepsFullPrecision(t *testing.T) {
 	}
 	before, _ := DecodeState(state.Pool)
 	after, _ := DecodeState(back.Pool)
-	for id, book := range before.Ledgers {
-		if !reflect.DeepEqual(book, after.Ledgers[id]) {
-			t.Fatalf("成员 %s 的账本往返后不一致：%+v %+v", id, book, after.Ledgers[id])
+	for id, mb := range before.Books {
+		if !reflect.DeepEqual(mb, after.Books[id]) {
+			t.Fatalf("成员 %s 的持仓簿往返后不一致：%+v %+v", id, mb, after.Books[id])
 		}
+	}
+	// 已启动的池状态若缺少 books（例如旧版 ledgers 字段），必须显式报错拒绝，不能静默按初始净值 1.0 重建成员持仓簿。
+	if _, err := DecodeState(json.RawMessage(`{"started":true,"last_bar_index":5,"series":{"a":[1,1.2]},"ledgers":{"a":{"cash":1.2}}}`)); err == nil {
+		t.Fatal("已启动但缺少 books 的池状态应报错")
 	}
 }
 

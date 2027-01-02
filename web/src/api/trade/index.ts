@@ -36,8 +36,8 @@ import type {
   GetPositionAssetDetailReq,
   GetPositionAssetDetailRsp,
   InspectExchangeCredentialReq,
-  LedgerEntry,
-  ListAccountLedgerReq,
+  BillEntry,
+  ListAccountBillsReq,
   ListCashflowsReq,
   ListOperatorActionsReq,
   ListTradingAccountsReq,
@@ -176,10 +176,10 @@ export function getInstrumentQuote(trading_account_id: string, instrument_id: st
 }
 
 /** 从交易所即查资金流水（手续费、资金费、已实现盈亏、划转等），按时间倒序 */
-export function listAccountLedger(req: ListAccountLedgerReq) {
-  return call<ListAccountLedgerReq, { ret_info: RetInfo; entries: LedgerEntry[]; has_more: boolean }>(
+export function listAccountBills(req: ListAccountBillsReq) {
+  return call<ListAccountBillsReq, { ret_info: RetInfo; entries: BillEntry[]; has_more: boolean }>(
     "trade",
-    "ListAccountLedger",
+    "ListAccountBills",
     req
   );
 }

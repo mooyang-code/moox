@@ -14,13 +14,13 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// 周期完成标记：键为 __marker/{空间}/{数据集}/{频率}/{周期}/{来源}/{触发事件哈希}，前四段与账本相同；
-// 账本判定的标记（source=ledger）触发事件部分为空，每期一条；写入方上报的标记（source=producer）按触发事件区分，
-// 仅实时路径上报（补算与空洞回填不写完成标记）。标记随数据集保留期与账本一起清理。
+// 周期完成标记：键为 __marker/{空间}/{数据集}/{频率}/{周期}/{来源}/{触发事件哈希}，前四段与周期记录相同；
+// 周期记录判定的标记（source=tracker）触发事件部分为空，每期一条；写入方上报的标记（source=producer）按触发事件区分，
+// 仅实时路径上报（补算与空洞回填不写完成标记）。标记随数据集保留期与周期记录一起清理。
 const markerPrefix = "__marker/"
 
 const (
-	markerSourceLedger   = "ledger"
+	markerSourceTracker  = "tracker"
 	markerSourceProducer = "producer"
 )
 
@@ -42,8 +42,8 @@ func markerKey(spaceID, datasetID, frequency string, periodTime int64, source, c
 	return markerKeyIn(markerPrefix+snapshotScope(spaceID, datasetID, frequency), periodTime, source, causeEventID)
 }
 
-func ledgerMarkerKey(spaceID, datasetID, frequency string, periodTime int64) []byte {
-	return markerKey(spaceID, datasetID, frequency, periodTime, markerSourceLedger, "")
+func trackerMarkerKey(spaceID, datasetID, frequency string, periodTime int64) []byte {
+	return markerKey(spaceID, datasetID, frequency, periodTime, markerSourceTracker, "")
 }
 
 // AppendDatasetMarker 追加一条写入方上报的周期完成标记：标记记录与变更日志条目同批提交。
@@ -97,7 +97,7 @@ func (s *Store) AppendDatasetMarker(ctx context.Context, raw []byte) (string, er
 	return message.GetEventId(), nil
 }
 
-// stageDatasetMarkerLocked 是两个标记写入点（写入方上报的 AppendDatasetMarker、账本判定的 finalizePeriodLocked）
+// stageDatasetMarkerLocked 是两个标记写入点（写入方上报的 AppendDatasetMarker、周期记录判定的 finalizePeriodLocked）
 // 共用的写入：把标记记录和一条变更日志的完成标记条目（内嵌整条标记消息）放进调用方的 batch；
 // 事件由转发协程跟随变更日志发布（见 marker_relay.go）。
 // key 上已有内容相同的标记时什么都不写、返回 written=false；内容不同返回 ConflictError。

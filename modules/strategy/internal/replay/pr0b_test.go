@@ -834,7 +834,7 @@ func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 	})
 
 	t.Run("next_open_pair_freezing_open_and_close_and_raw_close_preserved", func(t *testing.T) {
-		book := sim.NewBook(frame.Resolved{Calendar: "crypto_24x7", Bar: "1h"}, time.Hour, sim.Options{
+		exec := sim.NewExecutor(frame.Resolved{Calendar: "crypto_24x7", Bar: "1h"}, time.Hour, sim.Options{
 			InitialEquity: 1.0,
 			FillMode:      sim.FillNextOpen,
 			HasLimitPct:   true,
@@ -852,34 +852,34 @@ func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 		bar3, _ := period.FromStorageStart("crypto_24x7", "1h", origin.Add(3*time.Hour))
 
 		// Bar 0: 产出配对信号（首根不成交）
-		if _, err := book.Settle(sim.SettleInput{Bar: bar0, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 100, "A|swap": 100}}); err != nil {
+		if _, err := exec.Settle(sim.SettleInput{Bar: bar0, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 100, "A|swap": 100}}); err != nil {
 			t.Fatal(err)
 		}
 		// Bar 1: 单腿缺开盘价（A|swap 缺 open）→ 两条腿都不能在开盘建仓！
-		if _, err := book.Settle(sim.SettleInput{Bar: bar1, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100}, ClosePrices: map[string]float64{"A|spot": 105, "A|swap": 105}}); err != nil {
+		if _, err := exec.Settle(sim.SettleInput{Bar: bar1, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100}, ClosePrices: map[string]float64{"A|spot": 105, "A|swap": 105}}); err != nil {
 			t.Fatal(err)
 		}
-		if book.Ledger().Holdings() != 0 {
-			t.Fatalf("单腿缺开盘价时两条腿都不应建仓：pos=%+v", book.Ledger().Positions)
+		if exec.Book().Holdings() != 0 {
+			t.Fatalf("单腿缺开盘价时两条腿都不应建仓：pos=%+v", exec.Book().Positions)
 		}
 		// Bar 2: 两条腿开盘均有价（100）建仓；收盘时单腿缺收盘价（A|swap 缺 close），A|spot 收盘 150 → 两条腿在收盘同时冻结在 100（权益保持 1.0），且 raw closePrices 仍记入 sim.PriceLimitTracker！
-		if _, err := book.Settle(sim.SettleInput{Bar: bar2, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 150}}); err != nil {
+		if _, err := exec.Settle(sim.SettleInput{Bar: bar2, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 150}}); err != nil {
 			t.Fatal(err)
 		}
-		if book.Ledger().Holdings() != 2 || math.Abs(book.Ledger().Equity()-1.0) > 1e-12 {
-			t.Fatalf("单腿缺收盘价时两条腿应同时冻结在开盘价（权益保持 1.0）：holdings=%d eq=%v", book.Ledger().Holdings(), book.Ledger().Equity())
+		if exec.Book().Holdings() != 2 || math.Abs(exec.Book().Equity()-1.0) > 1e-12 {
+			t.Fatalf("单腿缺收盘价时两条腿应同时冻结在开盘价（权益保持 1.0）：holdings=%d eq=%v", exec.Book().Holdings(), exec.Book().Equity())
 		}
 		// Bar 3: 两条腿恢复有价（110），同步结算对冲净盈亏为 0
-		if _, err := book.Settle(sim.SettleInput{Bar: bar3, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 110, "A|swap": 110}, ClosePrices: map[string]float64{"A|spot": 110, "A|swap": 110}}); err != nil {
+		if _, err := exec.Settle(sim.SettleInput{Bar: bar3, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 110, "A|swap": 110}, ClosePrices: map[string]float64{"A|spot": 110, "A|swap": 110}}); err != nil {
 			t.Fatal(err)
 		}
-		if math.Abs(book.Ledger().Equity()-1.0) > 1e-12 {
-			t.Fatalf("恢复后对冲净权益应仍为 1.0：got=%v", book.Ledger().Equity())
+		if math.Abs(exec.Book().Equity()-1.0) > 1e-12 {
+			t.Fatalf("恢复后对冲净权益应仍为 1.0：got=%v", exec.Book().Equity())
 		}
 	})
 
 	t.Run("next_open_bankrupt_close_event_prices_exact_per_key", func(t *testing.T) {
-		book := sim.NewBook(frame.Resolved{Calendar: "crypto_24x7", Bar: "1h"}, time.Hour, sim.Options{
+		book := sim.NewExecutor(frame.Resolved{Calendar: "crypto_24x7", Bar: "1h"}, time.Hour, sim.Options{
 			InitialEquity: 100,
 			FillMode:      sim.FillNextOpen,
 			RecordEvents:  true,

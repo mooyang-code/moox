@@ -18,7 +18,7 @@ import (
 
 // Load 实现 pipeline.Data。
 func (d *Data) Load(ctx context.Context, plan pipeline.Plan) (pipeline.DataResult, error) {
-	src := sourceOf(plan.Set)
+	src := sourceOf(plan.Task)
 	st := d.lookup(src)
 	subjects := append([]string(nil), plan.Available...)
 	sort.Strings(subjects)
@@ -36,7 +36,7 @@ func (d *Data) ExpectedSubjects(ctx context.Context, plan pipeline.Plan) ([]stri
 	if len(plan.Expected) == 0 {
 		return nil, nil
 	}
-	src := sourceOf(plan.Set)
+	src := sourceOf(plan.Task)
 	local, err := d.cfg.Store.Subjects(src)
 	if err != nil {
 		return nil, err
@@ -105,7 +105,7 @@ func (d *Data) loadLiveWindow(ctx context.Context, st *source, plan pipeline.Pla
 	loadStarted := time.Now()
 	defer func() {
 		log.Infof("factor_live_load task=%s source=%s total=%s lock_wait=%s settle=%s pull=%s bounds=%s head=%s fetch=%s batches=%d pulled=%d commit=%s",
-			plan.Set.TaskID, st.spec.Source, time.Since(loadStarted).Round(time.Millisecond), timing.lock.Round(time.Millisecond), timing.settle.Round(time.Millisecond),
+			plan.Task.TaskID, st.spec.Source, time.Since(loadStarted).Round(time.Millisecond), timing.lock.Round(time.Millisecond), timing.settle.Round(time.Millisecond),
 			timing.pull.Round(time.Millisecond), timing.staged.Bounds.Round(time.Millisecond), timing.staged.Head.Round(time.Millisecond),
 			timing.staged.Fetch.Round(time.Millisecond), timing.staged.Batches, timing.staged.Subjects, timing.commit.Round(time.Millisecond))
 	}()
@@ -115,7 +115,7 @@ func (d *Data) loadLiveWindow(ctx context.Context, st *source, plan pipeline.Pla
 	if !st.ready.Load() || st.window == nil {
 		return pipeline.DataResult{Warming: subjects}, false, nil
 	}
-	step, err := seriesstore.Step(plan.Set.Freq)
+	step, err := seriesstore.Step(plan.Task.Freq)
 	if err != nil {
 		return pipeline.DataResult{}, false, err
 	}
@@ -188,7 +188,7 @@ func (d *Data) loadLiveWindow(ctx context.Context, st *source, plan pipeline.Pla
 	// 改读磁盘：Acquire 会静默跳过窗口外的标的，结果会少它。
 	for _, subject := range plan.HistorySubjects {
 		if !st.window.Has(subject) {
-			log.Warnf("factor_history_subject_outside_window task=%s source=%s subject=%s：改读本地磁盘", plan.Set.TaskID, st.spec.Source, subject)
+			log.Warnf("factor_history_subject_outside_window task=%s source=%s subject=%s：改读本地磁盘", plan.Task.TaskID, st.spec.Source, subject)
 			return pipeline.DataResult{Failed: sortedKeys(failed)}, true, nil
 		}
 	}
@@ -273,7 +273,7 @@ func (d *Data) loadRange(ctx context.Context, st *source, plan pipeline.Plan, su
 	if len(spec.Fields) == 0 {
 		return pipeline.DataResult{Failed: subjects}, nil
 	}
-	step, err := seriesstore.Step(plan.Set.Freq)
+	step, err := seriesstore.Step(plan.Task.Freq)
 	if err != nil {
 		return pipeline.DataResult{}, err
 	}

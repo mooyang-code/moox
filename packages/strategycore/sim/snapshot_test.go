@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 )
 
 const (
@@ -13,9 +13,9 @@ const (
 )
 
 func TestSnapshotKeysCarryInstrumentAndMarket(t *testing.T) {
-	book := ledger.NewLedger(100, 0, 0, 3)
-	book.Step(ledger.Step{OK: true, Prices: map[string]float64{spotA: 10, swapA: 10}, Targets: map[string]float64{spotA: 0.5, swapA: -0.5}})
-	raw, err := json.Marshal(SnapshotLedger(book))
+	pb := position.NewBook(100, 0, 0, 3)
+	pb.Step(position.Step{OK: true, Prices: map[string]float64{spotA: 10, swapA: 10}, Targets: map[string]float64{spotA: 0.5, swapA: -0.5}})
+	raw, err := json.Marshal(SnapshotBook(pb))
 	if err != nil {
 		t.Fatal(err)
 	}

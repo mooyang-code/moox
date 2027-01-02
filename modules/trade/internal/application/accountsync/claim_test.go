@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution/adaptertest"
@@ -47,7 +47,7 @@ func claimFill(orderID, tradeID, quantity string, at int64) exchange.Fill {
 func claimService(tradeStore *store.Store, adapter *syncAdapter) *Service {
 	return &Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(3_000) },
 	}
 }
@@ -79,7 +79,7 @@ func TestRESTSnapshotFillClaimsPendingOrder(t *testing.T) {
 	require.Equal(t, uint64(2), record.Version, "一次入账只写一次库")
 }
 
-// 私有流的成交也走同一个 Reducer：认领后整单成交。
+// 私有流的成交也走同一个 Applier：认领后整单成交。
 func TestPrivateStreamFillClaimsPendingOrder(t *testing.T) {
 	tradeStore := openSyncStore(t)
 	seedSyncAccount(t, tradeStore)
@@ -188,7 +188,7 @@ func TestMissingOrderWithFillsInTheSameRoundStaysFilled(t *testing.T) {
 	adapter := &missingAdapter{fills: []exchange.Fill{claimFill("missing-filled", "trade-1", "1", 2_000)}}
 	service := &Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
-		SessionState: readySessionState(true), Fills: &fillreduce.Reducer{Store: tradeStore},
+		SessionState: readySessionState(true), Fills: &fillapply.Applier{Store: tradeStore},
 		Now: func() time.Time { return time.Now().Add(10 * time.Minute) },
 	}
 

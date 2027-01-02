@@ -56,7 +56,7 @@ type Admission interface {
 	Reserve(ctx context.Context, bytes int64) (release func(), err error)
 }
 
-// Warm-up states of a live factor task. 窗口载入完成之前，该任务的标的本期都不算（记入账本，载入后由跳过恢复补算）。
+// Warm-up states of a live factor task. 窗口载入完成之前，该任务的标的本期都不算（记入缺口日志，载入后由跳过恢复补算）。
 const (
 	WarmupWarming = "warming"
 	WarmupReady   = "ready"
@@ -72,14 +72,14 @@ type WarmupStatus struct {
 	ExpectedSubjects int
 }
 
-// SkipReasonWarming 是账本里「窗口还没载入完成」被跳过的原因：本期没有算。
+// SkipReasonWarming 是缺口日志里「窗口还没载入完成」被跳过的原因：本期没有算。
 const SkipReasonWarming = "warming"
 
 // SkipReasonUpstream 是实时周期里标的本期数据取不到（上游截止时还没到、或同步失败）而没有算的标的：
 // 补采补齐后由只填充补算补上。
 const SkipReasonUpstream = "upstream_failed"
 
-// GapEntry 是写入账本的一条跳过记录：一个标的、一个周期、一个成员。
+// GapEntry 是写入缺口日志的一条跳过记录：一个标的、一个周期、一个成员。
 type GapEntry struct {
 	TaskID         string
 	Subject        string
@@ -89,14 +89,14 @@ type GapEntry struct {
 	Reason         string
 }
 
-// GapSink 接收每次跳过的记录（引擎的跳过账本：恢复的待办来源，启动时只回放当月与上月，审计看日志中心）。
+// GapSink 接收每次跳过的记录（引擎的缺口日志：恢复的待办来源，启动时只回放当月与上月，审计看日志中心）。
 // 写入失败不影响周期推进，调用方记日志与指标。
 type GapSink interface {
 	RecordGaps(ctx context.Context, entries []GapEntry) error
 }
 
 // ReportedSink 是 GapSink 的可选扩展：这一期的周期完成标记（marker）写完后被调用。
-// 账本在结果和 marker 之前记账，恢复要读 marker 里冻结的全集，所以记账时唤醒恢复必然抢在 marker 之前，需要在这里再唤醒一次。
+// 缺口日志在结果和 marker 之前记账，恢复要读 marker 里冻结的全集，所以记账时唤醒恢复必然抢在 marker 之前，需要在这里再唤醒一次。
 type ReportedSink interface {
 	PeriodReported()
 }

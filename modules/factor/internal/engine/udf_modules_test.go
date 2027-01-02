@@ -281,7 +281,7 @@ func TestRecalcJobFailsWithoutWritingWhenModulesCannotBePrepared(t *testing.T) {
 
 	job := testJob("BTC")
 	task, _ := udfTask(t, wasm)
-	job.Set = task
+	job.Task = task
 	client := &jobClientFake{job: job, found: true}
 	runner := &planRecorder{out: pipeline.Outcome{Status: "complete"}}
 	loop := &recalcLoop{client: client, executor: recalcexec.NewExecutor(runner), source: &sourceFake{}, poll: time.Millisecond, prepare: r.prepareJobModules}
@@ -308,8 +308,8 @@ func TestCatalogRestoresUdfBindingsAfterRestart(t *testing.T) {
 	loaded, err := reopened.Load()
 	require.NoError(t, err)
 	require.True(t, loaded)
-	set, lookup := reopened.SetByID("ftask_u")
-	require.Equal(t, SetFound, lookup)
+	set, lookup := reopened.TaskByID("ftask_u")
+	require.Equal(t, TaskFound, lookup)
 	def := set.Members[0].Factor
 	require.NotEmpty(t, def.UDFs)
 	require.NotNil(t, def.Compiled(), "重启后定义带着绑定重新编译成功")

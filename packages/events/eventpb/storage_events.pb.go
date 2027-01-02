@@ -21,7 +21,7 @@ const (
 )
 
 // DatasetPeriodCompleted 表示数据集的某一期已经完成。source 只描述“这一期是怎么判定完成的”，不是业务分类：
-//   - ledger：存储主服务按登记的序列快照与截止时间判定（直采走序列账本）；
+//   - tracker：存储主服务按登记的序列快照与截止时间判定（直采走周期跟踪器）；
 //   - producer：写入方自己报告（因子、K 线合成）。
 //
 // complete 表示每个标的都成功；degraded 保留完整标的清单并记录失败。
@@ -34,11 +34,11 @@ type DatasetPeriodCompleted struct {
 	Frequency          string   `protobuf:"bytes,2,opt,name=frequency,proto3" json:"frequency,omitempty"`
 	PeriodTime         int64    `protobuf:"varint,3,opt,name=period_time,json=periodTime,proto3" json:"period_time,omitempty"`
 	Status             string   `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"` // complete | degraded
-	Source             string   `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"` // ledger | producer
+	Source             string   `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"` // tracker | producer
 	UniverseSubjectIds []string `protobuf:"bytes,6,rep,name=universe_subject_ids,json=universeSubjectIds,proto3" json:"universe_subject_ids,omitempty"`
-	// failed_subjects 是本期失败的标的：账本来源是快照里没有成功提交的标的；写入方来源由写入方给出。是 universe_subject_ids 的子集。
+	// failed_subjects 是本期失败的标的：周期跟踪器来源是快照里没有成功提交的标的；写入方来源由写入方给出。是 universe_subject_ids 的子集。
 	FailedSubjects []string `protobuf:"bytes,7,rep,name=failed_subjects,json=failedSubjects,proto3" json:"failed_subjects,omitempty"`
-	// snapshot_ref：ledger 来源时是序列快照引用。
+	// snapshot_ref：tracker 来源时是序列快照引用。
 	SnapshotRef string `protobuf:"bytes,9,opt,name=snapshot_ref,json=snapshotRef,proto3" json:"snapshot_ref,omitempty"`
 	// cause_event_id：producer 来源时是触发本次计算的事件 ID，用于幂等查询。
 	CauseEventId string `protobuf:"bytes,10,opt,name=cause_event_id,json=causeEventId,proto3" json:"cause_event_id,omitempty"`

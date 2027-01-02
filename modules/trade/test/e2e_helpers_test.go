@@ -13,7 +13,7 @@ import (
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -44,7 +44,7 @@ func testInstrumentID(market exchange.MarketType) string {
 var testNow = time.Now().UTC().Add(time.Hour)
 
 // fakeExchange models only Exchange facts. It deliberately does not use the
-// production order reducer, so reducer assertions do not mirror production.
+// production order applier, so applier assertions do not mirror production.
 type fakeExchange struct {
 	adaptertest.Stub
 	mu sync.Mutex
@@ -605,7 +605,7 @@ type fixture struct {
 	adapter execution.ExecutionAdapter
 	orders  *orderapp.Service
 	sync    *accountsync.Service
-	reducer *fillreduce.Reducer
+	applier *fillapply.Applier
 	account *accountapp.Service
 }
 
@@ -666,10 +666,10 @@ func buildFixture(
 	accountService := &accountapp.Service{
 		Store: tradeStore, SessionState: readySession(true),
 	}
-	reducer := &fillreduce.Reducer{Store: tradeStore, Now: func() time.Time { return testNow }}
+	applier := &fillapply.Applier{Store: tradeStore, Now: func() time.Time { return testNow }}
 	syncService := &accountsync.Service{
 		Store: tradeStore, Adapters: source, SessionState: readySession(true),
-		Fills: reducer, Now: func() time.Time { return testNow.Add(time.Minute) },
+		Fills: applier, Now: func() time.Time { return testNow.Add(time.Minute) },
 	}
 	orderService := &orderapp.Service{
 		Store: tradeStore,
@@ -685,7 +685,7 @@ func buildFixture(
 	syncService.Orders = orderService
 	return &fixture{
 		path: path, store: tradeStore, fake: fake, adapter: adapter, orders: orderService,
-		sync: syncService, reducer: reducer, account: accountService,
+		sync: syncService, applier: applier, account: accountService,
 	}
 }
 

@@ -337,12 +337,12 @@ func EngineStatusFromPB(pb *factorpb.EngineRuntimeStatus) domain.EngineStatus {
 	for _, run := range pb.GetRecentRuns() {
 		runs = append(runs, RunSummaryFromPB(run))
 	}
-	watermarks := make([]domain.SetWatermark, 0, len(pb.GetWatermarks()))
+	watermarks := make([]domain.TaskWatermark, 0, len(pb.GetWatermarks()))
 	for _, item := range pb.GetWatermarks() {
 		committed, _ := ParseTime(item.GetCommittedThrough())
 		target, _ := ParseTime(item.GetTarget())
 		blockedPeriod, _ := ParseTime(item.GetBlockedPeriod())
-		watermarks = append(watermarks, domain.SetWatermark{TaskID: item.GetTaskId(), CommittedThrough: committed, Target: target, BlockedSince: FromMillis(item.GetBlockedSince()), BlockedPeriod: blockedPeriod, BlockedReason: item.GetBlockedReason()})
+		watermarks = append(watermarks, domain.TaskWatermark{TaskID: item.GetTaskId(), CommittedThrough: committed, Target: target, BlockedSince: FromMillis(item.GetBlockedSince()), BlockedPeriod: blockedPeriod, BlockedReason: item.GetBlockedReason()})
 	}
 	return domain.EngineStatus{
 		ConsumerRunning: pb.GetConsumerRunning(), ComputeWorkers: pb.GetComputeWorkers(), ExprVersion: pb.GetExprVersion(),
@@ -358,7 +358,7 @@ func EngineTaskToPB(set domain.EngineTask) *factorpb.EngineTask {
 	for _, member := range set.Members {
 		members = append(members, &factorpb.EngineMember{MemberKey: member.Key, Factor: DefToPB(member.Factor), Kind: member.Kind, Params: CloneParams(member.Params)})
 	}
-	return &factorpb.EngineTask{FactorTask: SetToPB(set.Set), Members: members, ResultReady: set.ResultReady, SourceSeeding: set.SourceSeeding}
+	return &factorpb.EngineTask{FactorTask: SetToPB(set.Task), Members: members, ResultReady: set.ResultReady, SourceSeeding: set.SourceSeeding}
 }
 
 func EngineTaskFromPB(pb *factorpb.EngineTask) (domain.EngineTask, error) {
@@ -374,7 +374,7 @@ func EngineTaskFromPB(pb *factorpb.EngineTask) (domain.EngineTask, error) {
 		}
 		members = append(members, domain.MemberDef{Key: raw.GetMemberKey(), Factor: factor, Kind: raw.GetKind(), Params: CloneParams(raw.GetParams())})
 	}
-	return domain.EngineTask{Set: set, Members: members, ResultReady: pb.GetResultReady(), SourceSeeding: pb.GetSourceSeeding()}, nil
+	return domain.EngineTask{Task: set, Members: members, ResultReady: pb.GetResultReady(), SourceSeeding: pb.GetSourceSeeding()}, nil
 }
 
 // SnapshotToPB 把参数快照转换成线上格式。

@@ -17,14 +17,14 @@ func TestBuiltInEvents(t *testing.T) {
 	want := []string{
 		"event.collector.instrument.delist_scheduled@1",
 		"event.collector.kline.backfilled@1",
-		"event.storage.dataset.period.completed@1",
+		"event.storage.dataset.period.completed@2",
 		"event.storage.view.data.ready@2",
 		"event.trade.target.weight_requested@1",
 	}
 	wantOwners := map[string]string{
 		"event.collector.instrument.delist_scheduled@1": "collector",
 		"event.collector.kline.backfilled@1":            "collector",
-		"event.storage.dataset.period.completed@1":      "storage",
+		"event.storage.dataset.period.completed@2":      "storage",
 		"event.storage.view.data.ready@2":               "storage",
 		"event.trade.target.weight_requested@1":         "strategy",
 	}
@@ -72,8 +72,8 @@ func TestStorageCompletionEventsRoundTrip(t *testing.T) {
 		decode    func([]byte, string, string) (proto.Message, error)
 	}{
 		{
-			name: "dataset period completed (ledger)", event: DatasetPeriodCompleted,
-			payload:   validLedgerPeriodCompleted(now),
+			name: "dataset period completed (tracker)", event: DatasetPeriodCompleted,
+			payload:   validTrackerPeriodCompleted(now),
 			subjectID: "dataset",
 			decode: func(raw []byte, subject, id string) (proto.Message, error) {
 				_, payload, err := DecodeDatasetPeriodCompleted(registry, raw, subject, id)
@@ -166,9 +166,9 @@ func TestLogicalAccountTargetWeightRequestedContract(t *testing.T) {
 	}
 }
 
-func validLedgerPeriodCompleted(now int64) *eventpb.DatasetPeriodCompleted {
+func validTrackerPeriodCompleted(now int64) *eventpb.DatasetPeriodCompleted {
 	return &eventpb.DatasetPeriodCompleted{
-		DatasetId: "dataset", Frequency: "1m", PeriodTime: 1786032000, Status: "complete", Source: "ledger",
+		DatasetId: "dataset", Frequency: "1m", PeriodTime: 1786032000, Status: "complete", Source: "tracker",
 		SnapshotRef:        "series-hash-1",
 		UniverseSubjectIds: []string{"BTC-USDT"},
 		CompletedAt:        now,

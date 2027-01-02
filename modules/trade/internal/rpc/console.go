@@ -78,8 +78,8 @@ func (s *ConsoleServer) GetExecutionCapabilities(
 		CanPlaceOrder: value.CanPlaceOrder, UnavailableReason: value.UnavailableReason,
 		CanClosePaperAccount: value.CanClosePaperAccount,
 	}
-	_, ledgerErr := s.ledgerSource(accountRecord.TradingAccountID)
-	capabilities.Ledger = ledgerCapability(ledgerErr)
+	_, billErr := s.billSource(accountRecord.TradingAccountID)
+	capabilities.Bills = billCapability(billErr)
 	for _, item := range value.OrderTypes {
 		capabilities.OrderTypes = append(capabilities.OrderTypes, orderTypeToPB(string(item)))
 	}

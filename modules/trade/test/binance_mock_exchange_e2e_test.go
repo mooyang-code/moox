@@ -38,7 +38,7 @@ func TestBinanceHTTPMockTargetToFilledOrderConvergesEndToEnd(t *testing.T) {
 		APISecret: "mock-api-secret",
 	})
 	// This exercises the live protocol adapter against httptest, not Paper's
-	// local ledger; its persisted account must use the same mode as the adapter.
+	// local book; its persisted account must use the same mode as the adapter.
 	f := newFixtureWithMode(t, exchange.MarketTypeSpot, adapter, exchange.ExecutionModeLive)
 	seedLogicalAccount(t, f.store)
 	f.orders.Now = func() time.Time { return now }

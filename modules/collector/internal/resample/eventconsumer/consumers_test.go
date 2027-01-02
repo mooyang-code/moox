@@ -49,7 +49,7 @@ func (f *fakeTriggers) counts() (int, int) {
 func startBus(t *testing.T) *testkit.Server {
 	t.Helper()
 	server := testkit.Start(t)
-	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v1.>"}, Storage: nats.MemoryStorage})
+	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v2.>"}, Storage: nats.MemoryStorage})
 	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_COLLECTOR", Subjects: []string{"moox.event.collector.kline.backfilled.v1.>"}, Storage: nats.MemoryStorage})
 	return server
 }
@@ -83,14 +83,14 @@ func TestStartDeliversPeriodAndBackfilledEventsToTriggersAndRetriesFailures(t *t
 	_, err = publisher.Publish(context.Background(), events.DatasetPeriodCompleted, &eventpb.DatasetPeriodCompleted{
 		DatasetId: "dataset_src", Frequency: "5m", PeriodTime: period.Unix(), Status: "complete",
 		UniverseSubjectIds: []string{"BTC"},
-		Source:             "ledger", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
+		Source:             "tracker", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
 	}, events.PublishOptions{EventID: "evt-period", OccurredAt: period.Add(5 * time.Minute), SpaceID: "crypto", SubjectID: "dataset_src"})
 	require.NoError(t, err)
 	// 通配消费者同时接收任意自定义空间的事件。
 	_, err = publisher.Publish(context.Background(), events.DatasetPeriodCompleted, &eventpb.DatasetPeriodCompleted{
 		DatasetId: "dataset_ext", Frequency: "5m", PeriodTime: period.Unix(), Status: "complete",
 		UniverseSubjectIds: []string{"SYM"},
-		Source:             "ledger", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
+		Source:             "tracker", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
 	}, events.PublishOptions{EventID: "evt-period-sandbox", OccurredAt: period.Add(5 * time.Minute), SpaceID: "sandbox", SubjectID: "dataset_ext"})
 	require.NoError(t, err)
 	confirmed := period.Add(time.Hour)
@@ -118,7 +118,7 @@ func TestStartFailsAsAWholeWhenAnyConsumerCannotBeCreated(t *testing.T) {
 	triggers := &fakeTriggers{}
 	// 只有 MOOX_STORAGE：源周期完成消费者能建，补采完成消费者建不出来。
 	server := testkit.Start(t)
-	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v1.>"}, Storage: nats.MemoryStorage})
+	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v2.>"}, Storage: nats.MemoryStorage})
 	client, err := jetstream.Connect(context.Background(), jetstream.Config{URLs: []string{server.URL()}, Name: "test-consumers"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })

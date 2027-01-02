@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_t_strategy_sessions_instance ON t_strategy_sessions (c_instance_id, c_started_at);
 
--- 规则状态：每个实例一行，是引擎下一期求值的起点（各规则的状态与组合目标，策略池另有成员状态与池账本），与结果在同一个事务里更新。
+-- 规则状态：每个实例一行，是引擎下一期求值的起点（各规则的状态与组合目标，策略池另有成员状态与池持仓簿），与结果在同一个事务里更新。
 -- c_bar_end_time 是状态推进到的那一期（bar_end，毫秒）；c_session_id 是它当前所属的会话（DSL 版本取会话的）。
 -- 新会话固化的 DSL 版本、绑定解析与成员和它所属会话的完全一致时改挂到新会话继续沿用，否则删除，从头开始
 CREATE TABLE IF NOT EXISTS t_strategy_states (
@@ -226,7 +226,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_replays (
 
 CREATE INDEX IF NOT EXISTS idx_t_strategy_replays_space ON t_strategy_replays (c_space_id, c_ctime);
 
--- 回放每期一行：目标、理论持仓账本、摘要与曲线字段，随所属回放清理；c_spot_value 是期末现货类持仓市值之和，
+-- 回放每期一行：目标、理论持仓簿、摘要与曲线字段，随所属回放清理；c_spot_value 是期末现货类持仓市值之和，
 -- c_swap_value 是永续持仓的净名义价值（多头为正、空头为负），c_swap_gross_value 是永续持仓的总名义价值之和（按绝对值相加）；
 -- c_params_json 是这一期因子实际生效的、由回放逐期提交的可变成员参数（只有“因子现算”来源的调参策略有内容，其余为 {}）
 CREATE TABLE IF NOT EXISTS t_strategy_replay_bars (

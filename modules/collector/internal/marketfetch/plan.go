@@ -127,7 +127,7 @@ type PlanDataset struct {
 	Copies       []PlanCopy `json:"copies"`
 }
 
-// PlanCopy 是一份完整的数据集快照视图。序号是该标的在整个数据集快照中的稠密序号。
+// PlanCopy 是一份完整的数据集快照视图。序号是该标的在整个数据集快照中的连续序号。
 type PlanCopy struct {
 	From     int64         `json:"from"`
 	Hash     string        `json:"hash"`

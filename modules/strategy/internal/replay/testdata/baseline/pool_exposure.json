@@ -31,6 +31,16 @@
       "spot_value": 0.49970018,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.99940036,
+          "equity_before": 1,
+          "fee": 0.00059964,
+          "spot_value": 0.49970018,
+          "swap_gross_value": 0.19988007,
+          "swap_value": -0.19988007,
+          "traded": 0.69958025,
+          "turnover": 0.34979013
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -84,16 +94,6 @@
           "turnover": "0.35",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.99940036,
-          "equity_before": 1,
-          "fee": 0.00059964,
-          "spot_value": 0.49970018,
-          "swap_gross_value": 0.19988007,
-          "swap_value": -0.19988007,
-          "traded": 0.69958025,
-          "turnover": 0.34979013
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19988007,
@@ -144,6 +144,16 @@
       "spot_value": 0.50790467,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 1.01580935,
+          "equity_before": 1.01602211,
+          "fee": 0.00021277,
+          "spot_value": 0.50790467,
+          "swap_gross_value": 0.20316187,
+          "swap_value": -0.20316187,
+          "traded": 0.41523052,
+          "turnover": 0.20434128
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -197,16 +207,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 1.01580935,
-          "equity_before": 1.01602211,
-          "fee": 0.00021277,
-          "spot_value": 0.50790467,
-          "swap_gross_value": 0.20316187,
-          "swap_value": -0.20316187,
-          "traded": 0.41523052,
-          "turnover": 0.20434128
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.20316187,
@@ -257,6 +257,16 @@
       "spot_value": 0.51313331,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 1.02626661,
+          "equity_before": 1.02628231,
+          "fee": 0.0000157,
+          "spot_value": 0.51313331,
+          "swap_gross_value": 0.20525332,
+          "swap_value": -0.20525332,
+          "traded": 0.01848585,
+          "turnover": 0.00900622
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -310,16 +320,6 @@
           "turnover": "0",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 1.02626661,
-          "equity_before": 1.02628231,
-          "fee": 0.0000157,
-          "spot_value": 0.51313331,
-          "swap_gross_value": 0.20525332,
-          "swap_value": -0.20525332,
-          "traded": 0.01848585,
-          "turnover": 0.00900622
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.20525332,
@@ -370,6 +370,16 @@
       "spot_value": 0.47354915,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.9470983,
+          "equity_before": 0.94802585,
+          "fee": 0.00092755,
+          "spot_value": 0.47354915,
+          "swap_gross_value": 0.18941966,
+          "swap_value": -0.18941966,
+          "traded": 0.93920287,
+          "turnover": 0.49534666
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -423,16 +433,6 @@
           "turnover": "0.5",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.9470983,
-          "equity_before": 0.94802585,
-          "fee": 0.00092755,
-          "spot_value": 0.47354915,
-          "swap_gross_value": 0.18941966,
-          "swap_value": -0.18941966,
-          "traded": 0.93920287,
-          "turnover": 0.49534666
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.18941966,
@@ -483,6 +483,16 @@
       "spot_value": 0.47200414,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.94400829,
+          "equity_before": 0.94496198,
+          "fee": 0.0009537,
+          "spot_value": 0.47200414,
+          "swap_gross_value": 0.18880166,
+          "swap_value": -0.18880166,
+          "traded": 0.95732759,
+          "turnover": 0.50654291
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -536,16 +546,6 @@
           "turnover": "0.5",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.94400829,
-          "equity_before": 0.94496198,
-          "fee": 0.0009537,
-          "spot_value": 0.47200414,
-          "swap_gross_value": 0.18880166,
-          "swap_value": -0.18880166,
-          "traded": 0.95732759,
-          "turnover": 0.50654291
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.18880166,
@@ -596,6 +596,16 @@
       "spot_value": 0.49378926,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.98757853,
+          "equity_before": 0.98776252,
+          "fee": 0.00018399,
+          "spot_value": 0.49378926,
+          "swap_gross_value": 0.19751571,
+          "swap_value": -0.19751571,
+          "traded": 0.36434825,
+          "turnover": 0.1844311
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -649,16 +659,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.98757853,
-          "equity_before": 0.98776252,
-          "fee": 0.00018399,
-          "spot_value": 0.49378926,
-          "swap_gross_value": 0.19751571,
-          "swap_value": -0.19751571,
-          "traded": 0.36434825,
-          "turnover": 0.1844311
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19751571,
@@ -709,6 +709,16 @@
       "spot_value": 0.50193871,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 1.00387742,
+          "equity_before": 1.0040876,
+          "fee": 0.00021017,
+          "spot_value": 0.50193871,
+          "swap_gross_value": 0.20077548,
+          "swap_value": -0.20077548,
+          "traded": 0.41020965,
+          "turnover": 0.20426985
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -762,16 +772,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 1.00387742,
-          "equity_before": 1.0040876,
-          "fee": 0.00021017,
-          "spot_value": 0.50193871,
-          "swap_gross_value": 0.20077548,
-          "swap_value": -0.20077548,
-          "traded": 0.41020965,
-          "turnover": 0.20426985
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.20077548,
@@ -822,6 +822,16 @@
       "spot_value": 0.50710593,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 1.01421186,
+          "equity_before": 1.01422737,
+          "fee": 0.00001551,
+          "spot_value": 0.50710593,
+          "swap_gross_value": 0.20284237,
+          "swap_value": -0.20284237,
+          "traded": 0.01826871,
+          "turnover": 0.00900622
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -875,16 +885,6 @@
           "turnover": "0",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 1.01421186,
-          "equity_before": 1.01422737,
-          "fee": 0.00001551,
-          "spot_value": 0.50710593,
-          "swap_gross_value": 0.20284237,
-          "swap_value": -0.20284237,
-          "traded": 0.01826871,
-          "turnover": 0.00900622
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.20284237,
@@ -935,6 +935,16 @@
       "spot_value": 0.46798673,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.93597347,
+          "equity_before": 0.93689013,
+          "fee": 0.00091666,
+          "spot_value": 0.46798673,
+          "swap_gross_value": 0.18719469,
+          "swap_value": -0.18719469,
+          "traded": 0.92817078,
+          "turnover": 0.49534666
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -988,16 +998,6 @@
           "turnover": "0.5",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.93597347,
-          "equity_before": 0.93689013,
-          "fee": 0.00091666,
-          "spot_value": 0.46798673,
-          "swap_gross_value": 0.18719469,
-          "swap_value": -0.18719469,
-          "traded": 0.92817078,
-          "turnover": 0.49534666
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.18719469,
@@ -1048,6 +1048,16 @@
       "spot_value": 0.46635872,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.93271745,
+          "equity_before": 0.93365966,
+          "fee": 0.00094221,
+          "spot_value": 0.46635872,
+          "swap_gross_value": 0.18654349,
+          "swap_value": -0.18654349,
+          "traded": 0.94581932,
+          "turnover": 0.50651183
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -1101,16 +1111,6 @@
           "turnover": "0.5",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.93271745,
-          "equity_before": 0.93365966,
-          "fee": 0.00094221,
-          "spot_value": 0.46635872,
-          "swap_gross_value": 0.18654349,
-          "swap_value": -0.18654349,
-          "traded": 0.94581932,
-          "turnover": 0.50651183
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.18654349,
@@ -1161,6 +1161,16 @@
       "spot_value": 0.48788328,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.97576657,
+          "equity_before": 0.97594836,
+          "fee": 0.00018179,
+          "spot_value": 0.48788328,
+          "swap_gross_value": 0.19515331,
+          "swap_value": -0.19515331,
+          "traded": 0.35999046,
+          "turnover": 0.1844311
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -1214,16 +1224,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.97576657,
-          "equity_before": 0.97594836,
-          "fee": 0.00018179,
-          "spot_value": 0.48788328,
-          "swap_gross_value": 0.19515331,
-          "swap_value": -0.19515331,
-          "traded": 0.35999046,
-          "turnover": 0.1844311
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19515331,
@@ -1274,6 +1274,16 @@
       "spot_value": 0.49597319,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.99194637,
+          "equity_before": 0.99215396,
+          "fee": 0.00020759,
+          "spot_value": 0.49597319,
+          "swap_gross_value": 0.19838927,
+          "swap_value": -0.19838927,
+          "traded": 0.40520479,
+          "turnover": 0.20420459
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -1327,16 +1337,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.99194637,
-          "equity_before": 0.99215396,
-          "fee": 0.00020759,
-          "spot_value": 0.49597319,
-          "swap_gross_value": 0.19838927,
-          "swap_value": -0.19838927,
-          "traded": 0.40520479,
-          "turnover": 0.20420459
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19838927,
@@ -1387,6 +1387,16 @@
       "spot_value": 0.50107899,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 1.00215798,
+          "equity_before": 1.00217331,
+          "fee": 0.00001533,
+          "spot_value": 0.50107899,
+          "swap_gross_value": 0.2004316,
+          "swap_value": -0.2004316,
+          "traded": 0.01805159,
+          "turnover": 0.00900622
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -1440,16 +1450,6 @@
           "turnover": "0",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 1.00215798,
-          "equity_before": 1.00217331,
-          "fee": 0.00001533,
-          "spot_value": 0.50107899,
-          "swap_gross_value": 0.2004316,
-          "swap_value": -0.2004316,
-          "traded": 0.01805159,
-          "turnover": 0.00900622
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.2004316,
@@ -1500,6 +1500,16 @@
       "spot_value": 0.46242473,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.92484945,
+          "equity_before": 0.92575522,
+          "fee": 0.00090576,
+          "spot_value": 0.46242473,
+          "swap_gross_value": 0.18496989,
+          "swap_value": -0.18496989,
+          "traded": 0.9171395,
+          "turnover": 0.49534666
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -1553,16 +1563,6 @@
           "turnover": "0.5",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.92484945,
-          "equity_before": 0.92575522,
-          "fee": 0.00090576,
-          "spot_value": 0.46242473,
-          "swap_gross_value": 0.18496989,
-          "swap_value": -0.18496989,
-          "traded": 0.9171395,
-          "turnover": 0.49534666
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.18496989,
@@ -1613,6 +1613,16 @@
       "spot_value": 0.4607248,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.92144961,
+          "equity_before": 0.92238036,
+          "fee": 0.00093076,
+          "spot_value": 0.4607248,
+          "swap_gross_value": 0.18428992,
+          "swap_value": -0.18428992,
+          "traded": 0.93434075,
+          "turnover": 0.50648344
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -1666,16 +1676,6 @@
           "turnover": "0.5",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.92144961,
-          "equity_before": 0.92238036,
-          "fee": 0.00093076,
-          "spot_value": 0.4607248,
-          "swap_gross_value": 0.18428992,
-          "swap_value": -0.18428992,
-          "traded": 0.93434075,
-          "turnover": 0.50648344
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.18428992,
@@ -1726,6 +1726,16 @@
       "spot_value": 0.48198933,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.96397866,
+          "equity_before": 0.96415826,
+          "fee": 0.00017959,
+          "spot_value": 0.48198933,
+          "swap_gross_value": 0.19279573,
+          "swap_value": -0.19279573,
+          "traded": 0.35564153,
+          "turnover": 0.1844311
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -1779,16 +1789,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.96397866,
-          "equity_before": 0.96415826,
-          "fee": 0.00017959,
-          "spot_value": 0.48198933,
-          "swap_gross_value": 0.19279573,
-          "swap_value": -0.19279573,
-          "traded": 0.35564153,
-          "turnover": 0.1844311
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19279573,
@@ -1839,6 +1839,16 @@
       "spot_value": 0.49001587,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.98003175,
+          "equity_before": 0.98023677,
+          "fee": 0.00020502,
+          "spot_value": 0.49001587,
+          "swap_gross_value": 0.19600635,
+          "swap_value": -0.19600635,
+          "traded": 0.40022035,
+          "turnover": 0.20414474
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -1892,16 +1902,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.98003175,
-          "equity_before": 0.98023677,
-          "fee": 0.00020502,
-          "spot_value": 0.49001587,
-          "swap_gross_value": 0.19600635,
-          "swap_value": -0.19600635,
-          "traded": 0.40022035,
-          "turnover": 0.20414474
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19600635,
@@ -1952,6 +1952,16 @@
       "spot_value": 0.49506035,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.9901207,
+          "equity_before": 0.99013585,
+          "fee": 0.00001515,
+          "spot_value": 0.49506035,
+          "swap_gross_value": 0.19802414,
+          "swap_value": -0.19802414,
+          "traded": 0.01783476,
+          "turnover": 0.00900622
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -2005,16 +2015,6 @@
           "turnover": "0",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.9901207,
-          "equity_before": 0.99013585,
-          "fee": 0.00001515,
-          "spot_value": 0.49506035,
-          "swap_gross_value": 0.19802414,
-          "swap_value": -0.19802414,
-          "traded": 0.01783476,
-          "turnover": 0.00900622
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19802414,
@@ -2065,6 +2065,16 @@
       "spot_value": 0.45687038,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.91374075,
+          "equity_before": 0.91463564,
+          "fee": 0.00089488,
+          "spot_value": 0.45687038,
+          "swap_gross_value": 0.18274815,
+          "swap_value": -0.18274815,
+          "traded": 0.90612341,
+          "turnover": 0.49534666
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -2118,16 +2128,6 @@
           "turnover": "0.5",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.91374075,
-          "equity_before": 0.91463564,
-          "fee": 0.00089488,
-          "spot_value": 0.45687038,
-          "swap_gross_value": 0.18274815,
-          "swap_value": -0.18274815,
-          "traded": 0.90612341,
-          "turnover": 0.49534666
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.18274815,
@@ -2178,6 +2178,16 @@
       "spot_value": 0.45510822,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.91021644,
+          "equity_before": 0.91113579,
+          "fee": 0.00091934,
+          "spot_value": 0.45510822,
+          "swap_gross_value": 0.18204329,
+          "swap_value": -0.18204329,
+          "traded": 0.92290293,
+          "turnover": 0.5064574
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -2231,16 +2241,6 @@
           "turnover": "0.5",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.91021644,
-          "equity_before": 0.91113579,
-          "fee": 0.00091934,
-          "spot_value": 0.45510822,
-          "swap_gross_value": 0.18204329,
-          "swap_value": -0.18204329,
-          "traded": 0.92290293,
-          "turnover": 0.5064574
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.18204329,
@@ -2291,6 +2291,16 @@
       "spot_value": 0.47611352,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.95222704,
+          "equity_before": 0.95240444,
+          "fee": 0.0001774,
+          "spot_value": 0.47611352,
+          "swap_gross_value": 0.19044541,
+          "swap_value": -0.19044541,
+          "traded": 0.351306,
+          "turnover": 0.1844311
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -2344,16 +2354,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.95222704,
-          "equity_before": 0.95240444,
-          "fee": 0.0001774,
-          "spot_value": 0.47611352,
-          "swap_gross_value": 0.19044541,
-          "swap_value": -0.19044541,
-          "traded": 0.351306,
-          "turnover": 0.1844311
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19044541,
@@ -2404,6 +2404,16 @@
       "spot_value": 0.48407347,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.96814693,
+          "equity_before": 0.9683494,
+          "fee": 0.00020247,
+          "spot_value": 0.48407347,
+          "swap_gross_value": 0.19362939,
+          "swap_value": -0.19362939,
+          "traded": 0.39526015,
+          "turnover": 0.20408964
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -2457,16 +2467,6 @@
           "turnover": "0.2",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.96814693,
-          "equity_before": 0.9683494,
-          "fee": 0.00020247,
-          "spot_value": 0.48407347,
-          "swap_gross_value": 0.19362939,
-          "swap_value": -0.19362939,
-          "traded": 0.39526015,
-          "turnover": 0.20408964
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19362939,
@@ -2517,6 +2517,16 @@
       "spot_value": 0.48905677,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.97811354,
+          "equity_before": 0.9781285,
+          "fee": 0.00001496,
+          "spot_value": 0.48905677,
+          "swap_gross_value": 0.19562271,
+          "swap_value": -0.19562271,
+          "traded": 0.01761848,
+          "turnover": 0.00900622
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -2570,16 +2580,6 @@
           "turnover": "0",
           "universe": 0
         },
-        "ledger": {
-          "equity_after": 0.97811354,
-          "equity_before": 0.9781285,
-          "fee": 0.00001496,
-          "spot_value": 0.48905677,
-          "swap_gross_value": 0.19562271,
-          "swap_value": -0.19562271,
-          "traded": 0.01761848,
-          "turnover": 0.00900622
-        },
         "skip_reason": ""
       },
       "swap_gross_value": 0.19562271,
@@ -2630,6 +2630,16 @@
       "spot_value": 0.45132992,
       "status": "ok",
       "summary": {
+        "book": {
+          "equity_after": 0.90265985,
+          "equity_before": 0.90354388,
+          "fee": 0.00088403,
+          "spot_value": 0.45132992,
+          "swap_gross_value": 0.18053197,
+          "swap_value": -0.18053197,
+          "traded": 0.89513488,
+          "turnover": 0.49534666
+        },
         "decision": {
           "gross": "0.7",
           "net": "0.3",
@@ -2682,16 +2692,6 @@
           "swap_net": "-0.2",
           "turnover": "0.5",
           "universe": 0
-        },
-        "ledger": {
-          "equity_after": 0.90265985,
-          "equity_before": 0.90354388,
-          "fee": 0.00088403,
-          "spot_value": 0.45132992,
-          "swap_gross_value": 0.18053197,
-          "swap_value": -0.18053197,
-          "traded": 0.89513488,
-          "turnover": 0.49534666
         },
         "skip_reason": ""
       },
@@ -2758,7 +2758,7 @@
       "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
       "日频夏普与日频波动按每日末权益重采样年化（加密按 UTC 日/365 天，股票按交易日/244 天；加密首尾非整日各计一日）；参考 Fitness 按线性年化日收益与平均总敞口换算为 BRAIN 口径，仅作参考、不作硬准入；毛/净 Margin 为单位总成交额盈亏（bps）",
       "分年/分季按自然年/自然季拆解，各段累计收益连乘等于整段累计收益；多空分腿按持仓方向拆解价差盈亏、手续费、滑点与资金费（永续反手按平旧/开新分摊）；事后 Beta 按对齐日收益回归（加密对 BTC-USDT，不足 30 日或爆仓省略）；低分位容量按每期调仓标的 min(1%×成交额/|Δw|) 取 10% 分位（单位为标的计价币，调仓标的成交额为 0 记 0，缺成交额时当期不计入）",
-      "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级账本按回放任务的费率承接",
+      "策略池：成员按回放发起时固化的成员版本求值，成员持仓簿是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级持仓簿按回放任务的费率承接",
       "区间不足一周，不给出年化收益"
     ],
     "liquidations": 0,

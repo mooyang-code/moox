@@ -23,16 +23,16 @@ func TestRealRowsAtSyncsFirstAndIgnoresFilledRows(t *testing.T) {
 	fx.now = at(12)
 	subjects := []string{"BTC", "ETH", "SOL"}
 
-	got, err := fx.data.RealRowsAt(context.Background(), fx.set.Set, subjects, at(10))
+	got, err := fx.data.RealRowsAt(context.Background(), fx.set.Task, subjects, at(10))
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{"ETH": true, "SOL": true}, got, "BTC 第 10 根还没有")
 
-	got, err = fx.data.RealRowsAt(context.Background(), fx.set.Set, subjects, at(11))
+	got, err = fx.data.RealRowsAt(context.Background(), fx.set.Task, subjects, at(11))
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{"BTC": true, "ETH": true, "SOL": true}, got)
 	require.Equal(t, at(11), fx.latest(t, "SOL"), "新进名单的标的已同步到本地")
 
-	got, err = fx.data.RealRowsAt(context.Background(), fx.set.Set, subjects, at(10))
+	got, err = fx.data.RealRowsAt(context.Background(), fx.set.Task, subjects, at(10))
 	require.NoError(t, err)
 	require.False(t, got["BTC"], "第 10 根已补成填充行，不按本地最新时间算到")
 }
@@ -40,7 +40,7 @@ func TestRealRowsAtSyncsFirstAndIgnoresFilledRows(t *testing.T) {
 // 数据源还没准备好（窗口没载入）时不判断：返回基础设施错误，由连续水位稍后重试。
 func TestRealRowsAtRequiresAPreparedSource(t *testing.T) {
 	fx := newFixture(t, mean3())
-	_, err := fx.data.RealRowsAt(context.Background(), fx.set.Set, []string{"BTC"}, at(10))
+	_, err := fx.data.RealRowsAt(context.Background(), fx.set.Task, []string{"BTC"}, at(10))
 	require.ErrorIs(t, err, storageio.ErrInfra)
 }
 
@@ -49,7 +49,7 @@ func TestLoadSubjectsKeepsSubjectsAvailable(t *testing.T) {
 	fx := newFixture(t, mean3())
 	fx.st.put("BTC", 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"BTC"}))
-	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: fx.set.Set, Members: fx.set.Members, TargetStart: at(7), TargetEnd: at(10),
+	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: fx.set.Task, Members: fx.set.Members, TargetStart: at(7), TargetEnd: at(10),
 		Expected: []string{"BTC"}, Available: []string{"BTC"}}
 	_, loaded, err := fx.runner.LoadSubjects(context.Background(), plan)
 	require.NoError(t, err)

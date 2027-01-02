@@ -5,7 +5,7 @@ import (
 )
 
 func TestServiceNames(t *testing.T) {
-	if TradeConsoleServiceName != "trpc.moox.trade.TradeConsoleService" {
-		t.Fatalf("console service name = %q", TradeConsoleServiceName)
+	if TradeMgrServiceName != "trpc.moox.trade.TradeMgr" {
+		t.Fatalf("console service name = %q", TradeMgrServiceName)
 	}
 }

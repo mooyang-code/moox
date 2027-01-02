@@ -7,12 +7,12 @@ import (
 
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
 // 漂移分配（设计 P3、P6、P8，每根计算顺序的第 3～7 步）。记号：gᵢ 是成员 i 的分配系数（池目标 = Σᵢ gᵢ·wᵢₖ）；
-// vₖ 是成员账本上一次调仓后持仓 k 的带符号价值（现货市值、永续名义价值，Mark 之前账本里的值），rₖ = 本根收盘价 ÷ 上一次估值价 − 1
+// vₖ 是成员持仓簿上一次调仓后持仓 k 的带符号价值（现货市值、永续名义价值，Mark 之前持仓簿里的值），rₖ = 本根收盘价 ÷ 上一次估值价 − 1
 // （缺价的持仓记 0；池跳过几根时就是这几根的累计收益）；ρᵢ = Σ|vₖ|·rₖ ÷ Σ|vₖ|（空仓为 0），πᵢ = Σvₖ·rₖ ÷ 成员权益。
 //   3. 漂移：gᵢ′ = gᵢ·(1 + ρᵢ) / (1 + Σⱼ gⱼ·πⱼ)；写了 drift_by: nav 的一侧，侧的总量照此漂移，侧内构成改按 gᵢ·(1 + πᵢ) 分配；
 //   4. 冻结判断（freeze）：被观察成员按 ratios 加权的净值（本根取 Mark 后的估值）在窗口内涨跌幅超过阈值时冻结，冻结中跳过 5～7 步；
@@ -42,19 +42,19 @@ type Spread struct {
 // memberReturn 是成员本根的 ρ（持仓名义价值收益率）与 π（资金收益）。
 type memberReturn struct{ rho, pi float64 }
 
-// valuationReturn 在 Mark 之前用成员账本的持仓与本根收盘价算 ρ、π（口径见文件开头）；账本为空时都是 0。
-func valuationReturn(book *ledger.Ledger, prices map[string]float64) memberReturn {
-	if book == nil {
+// valuationReturn 在 Mark 之前用成员持仓簿的持仓与本根收盘价算 ρ、π（口径见文件开头）；持仓簿为空时都是 0。
+func valuationReturn(mb *position.Book, prices map[string]float64) memberReturn {
+	if mb == nil {
 		return memberReturn{}
 	}
-	keys := make([]string, 0, len(book.Positions))
-	for key := range book.Positions {
+	keys := make([]string, 0, len(mb.Positions))
+	for key := range mb.Positions {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	gross, weighted, signed := 0.0, 0.0, 0.0
 	for _, key := range keys {
-		position := book.Positions[key]
+		position := mb.Positions[key]
 		r := 0.0
 		if price, ok := prices[key]; ok && price > 0 && position.LastPrice > 0 {
 			r = price/position.LastPrice - 1
@@ -67,7 +67,7 @@ func valuationReturn(book *ledger.Ledger, prices map[string]float64) memberRetur
 	if gross > 0 {
 		out.rho = weighted / gross
 	}
-	if equity := book.Equity(); equity > 0 {
+	if equity := mb.Equity(); equity > 0 {
 		out.pi = signed / equity
 	}
 	return out
@@ -85,7 +85,7 @@ type driftResult struct {
 
 // stepDrift 执行 drift 的第 3～7 步。state 是本根之前的池状态（净值序列已补齐到上一根），marks 是各成员本根的估值，
 // returns 是各成员的 ρ、π，bankrupt 是 Mark 之前的爆仓标记。
-func stepDrift(cfg Config, ids []string, state State, returns map[string]memberReturn, marks map[string]ledger.Outcome, bankrupt map[string]bool, barIndex int64) (driftResult, error) {
+func stepDrift(cfg Config, ids []string, state State, returns map[string]memberReturn, marks map[string]position.Outcome, bankrupt map[string]bool, barIndex int64) (driftResult, error) {
 	allocation := cfg.Spec.Allocation
 	targets := floatRatios(ids, allocation.Ratios, bankrupt)
 	previous := state.Drift
@@ -201,7 +201,7 @@ func driftCoefficients(cfg Config, ids []string, g map[string]float64, returns m
 // checkFreeze 判断波动冻结（P6）：被观察成员的组合净值 = Σ ratiosᵢ × 成员净值，本根取 Mark 后的估值，窗口起点取净值序列里
 // window_bars 根之前的值（序列末尾是上一根）。涨跌幅绝对值超过阈值时从本根起冻结 bars 根（冻结中再次触发会重新计时）。
 // 历史不足 window_bars 根或窗口起点的净值不为正时不触发。next.FreezeUntil 原地更新，过期的清零。
-func checkFreeze(cfg Config, ids []string, series map[string][]float64, marks map[string]ledger.Outcome, barIndex int64, next *DriftState) *engine.PoolFreeze {
+func checkFreeze(cfg Config, ids []string, series map[string][]float64, marks map[string]position.Outcome, barIndex int64, next *DriftState) *engine.PoolFreeze {
 	freeze := cfg.Spec.Freeze
 	watched := make(map[string]bool, len(freeze.WatchMembers))
 	for _, id := range freeze.WatchMembers {

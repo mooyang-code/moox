@@ -23,7 +23,7 @@ describe("metadata catalog pages", () => {
     expect(sourcesTab).toContain("keyword: searchKeyword.value.trim() || undefined");
 
     const subjects = fs.readFileSync(path.resolve(__dirname, "subjects/index.vue"), "utf8");
-    expect(subjects).not.toContain("<h2>数据对象</h2>");
+    expect(subjects).not.toContain("<h2>标的与标签</h2>");
     expect(subjects).toContain("PageTitleTabs");
     expect(subjects).toContain('label: "标签"');
     expect(subjects).toContain('label: "标签成员"');

@@ -168,7 +168,7 @@ func TestThreeWayFactorParityWithGapsSuspensionsAndSeriesTags(t *testing.T) {
 
 	plan := pipeline.Plan{
 		Mode:        pipeline.ModeRecalc,
-		Set:         domain.FactorTask{TaskID: "ftask_parity", SpaceID: "crypto", SourceDatasetID: "kline_1h", Freq: "1h"},
+		Task:        domain.FactorTask{TaskID: "ftask_parity", SpaceID: "crypto", SourceDatasetID: "kline_1h", Freq: "1h"},
 		Members:     domain.AsMembers(tsDef, csDef),
 		TargetStart: t0.Add(2 * time.Hour), // lookback=3，从第 3 根开始有效
 		TargetEnd:   t0.Add(numBars * time.Hour),
@@ -525,7 +525,7 @@ func TestThreeWayFactorParityEdgeCases(t *testing.T) {
 		require.NoError(t, err)
 		runner := pipeline.NewRunner(nil, nil, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1})
 		comp, err := runner.Compute(context.Background(), pipeline.Plan{
-			Mode: pipeline.ModeRecalc, Set: domain.FactorTask{TaskID: "t1", SpaceID: "crypto", SourceDatasetID: "kline_1h15", Freq: "1h@15m"},
+			Mode: pipeline.ModeRecalc, Task: domain.FactorTask{TaskID: "t1", SpaceID: "crypto", SourceDatasetID: "kline_1h15", Freq: "1h@15m"},
 			Members: domain.AsMembers(d1, d2), TargetStart: t0Axis.Add(time.Hour), TargetEnd: t0Axis.Add(numBars * time.Hour),
 			Expected: []string{"A", "B"}, Available: []string{"A", "B"},
 		}, pipeline.LoadResult{Available: []string{"A", "B"}, View: view})
@@ -843,7 +843,7 @@ output: cs_rank(delay(close, 1)) + res_sum`
 	// 1. 线上全区间补算。
 	recalcPlan := pipeline.Plan{
 		Mode:        pipeline.ModeRecalc,
-		Set:         domain.FactorTask{TaskID: "ft_m2b", SpaceID: "crypto", SourceDatasetID: "kline_1h", Freq: "1h"},
+		Task:        domain.FactorTask{TaskID: "ft_m2b", SpaceID: "crypto", SourceDatasetID: "kline_1h", Freq: "1h"},
 		Members:     domain.AsMembers(obsDef, curDef),
 		TargetStart: t0.Add(4 * time.Hour),
 		TargetEnd:   t0.Add(numBars * time.Hour),
@@ -881,7 +881,7 @@ output: cs_rank(delay(close, 1)) + res_sum`
 	require.NoError(t, err)
 	livePlan := pipeline.Plan{
 		Mode:        pipeline.ModeLive,
-		Set:         recalcPlan.Set,
+		Task:        recalcPlan.Task,
 		Members:     recalcPlan.Members,
 		TargetStart: t0,
 		TargetEnd:   t0.Add((gapBar + 1) * time.Hour),

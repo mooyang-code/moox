@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,9 +34,9 @@ func TestTickSkipsJobsInsideAvoidWindow(t *testing.T) {
 
 func TestJobAvoidAutoFollowsRunningStrategies(t *testing.T) {
 	backfiller := &Backfiller{}
-	job := store.BackfillJob{Avoid: avoidwin.Auto}
+	job := store.BackfillJob{Avoid: avoidwindow.Auto}
 	require.True(t, backfiller.jobAvoid(job).Empty(), "还没算出正在运行的策略：不避让")
-	spec, err := avoidwin.Parse("5m")
+	spec, err := avoidwindow.Parse("5m")
 	require.NoError(t, err)
 	backfiller.SetRunningAvoid(spec)
 	require.Equal(t, "5m", backfiller.jobAvoid(job).String())

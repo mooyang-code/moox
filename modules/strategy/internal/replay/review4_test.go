@@ -11,7 +11,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/frame"
 	"github.com/mooyang-code/moox/packages/strategycore/sim"
 
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
@@ -192,7 +192,7 @@ func TestAnnualizedThresholdByCalendar(t *testing.T) {
 	}
 	acc := sim.NewAccumulator(100, sim.PeriodsPerYear("cn_stock", "1d", 24*time.Hour), sim.MinAnnualizedBars("cn_stock", "1d", 24*time.Hour))
 	for i := 0; i < 5; i++ {
-		acc.Add(origin.Add(time.Duration(i)*24*time.Hour), true, "", ledger.Outcome{EquityBefore: 100 + float64(i), EquityAfter: 100 + float64(i+1)}, 0)
+		acc.Add(origin.Add(time.Duration(i)*24*time.Hour), true, "", position.Outcome{EquityBefore: 100 + float64(i), EquityAfter: 100 + float64(i+1)}, 0)
 	}
 	if metrics := acc.Finish(); metrics.AnnualizedReturn == nil {
 		t.Fatalf("A 股一整周应给出年化：%+v", metrics)

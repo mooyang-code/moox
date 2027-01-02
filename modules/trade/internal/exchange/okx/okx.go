@@ -32,7 +32,7 @@ var (
 	_ execution.ExchangeIdentity   = (*Adapter)(nil)
 	_ execution.SymbolConfigurer   = (*Adapter)(nil)
 	_ execution.AccountEventSource = (*Adapter)(nil)
-	_ execution.LedgerSource       = (*Adapter)(nil)
+	_ execution.BillSource         = (*Adapter)(nil)
 	_ exchange.RateStatusSource    = (*Adapter)(nil)
 )
 

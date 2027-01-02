@@ -203,7 +203,7 @@ func TestRenderedFactorEngineConfigSetsEveryPath(t *testing.T) {
 	require.NoError(t, err)
 	data := "/data/moox/data/factor-engine/"
 	for key, prefix := range map[string]string{
-		"catalog_sync.state_file": data, "seriesstore.dir": data, "gap.ledger_dir": data, "watermark.state_file": data,
+		"catalog_sync.state_file": data, "seriesstore.dir": data, "gap.log_dir": data, "watermark.state_file": data,
 		"lifecycle.state_file": data, "params.cache_file": data, "udf.dir": data,
 		"eventbus.credential_file": "/data/moox/secrets/", "gateway_client.key_file": "/data/moox/secrets/",
 	} {

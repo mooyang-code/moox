@@ -59,7 +59,7 @@ func TestRunTrackerKeepsNewestPeriodAndComputesLag(t *testing.T) {
 }
 
 // 预热中跳过的最新一期由缺口补算补齐后改写摘要：去掉补齐的失败标的、不再算预热中，余下没有失败时记为完成，完成时刻是补齐的时刻；
-// 补齐之前（账本里这一期还有待办）摘要不变，更早的期次不改写，补算没覆盖的失败原样保留。
+// 补齐之前（缺口日志里这一期还有待办）摘要不变，更早的期次不改写，补算没覆盖的失败原样保留。
 func TestRunTrackerUpgradesLatestPeriodOnceRepairIsDone(t *testing.T) {
 	period := time.Date(2026, 10, 16, 15, 0, 0, 0, time.UTC)
 	live := period.Add(time.Hour + 9*time.Second)

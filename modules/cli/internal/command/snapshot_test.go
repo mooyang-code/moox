@@ -403,14 +403,14 @@ func TestSnapshotEncryptCLIGuardsAndVerifyEncryptedDir(t *testing.T) {
 	})
 	require.ErrorContains(t, cmdNoDS.Execute(), "远端归档模式必须通过 --dataset")
 
-	// 5. snapshot unseal 命令拒绝非加密目录与非交互终端，且不提供口令命令行参数。
-	uCmd1 := newSnapshotUnsealCommand()
+	// 5. snapshot decrypt 命令拒绝非加密目录与非交互终端，且不提供口令命令行参数。
+	uCmd1 := newSnapshotDecryptCommand()
 	require.Nil(t, uCmd1.Flags().Lookup("passphrase"))
 	require.Nil(t, uCmd1.Flags().Lookup("seal-passphrase"))
 	uCmd1.SetArgs([]string{"--dir", resDir, "--output", filepath.Join(t.TempDir(), "unseal_bad")})
 	require.ErrorContains(t, uCmd1.Execute(), "不是加密封存快照目录")
 
-	uCmd2 := newSnapshotUnsealCommand()
+	uCmd2 := newSnapshotDecryptCommand()
 	uCmd2.SetArgs([]string{"--dir", sealDir, "--output", filepath.Join(t.TempDir(), "unseal_tty")})
 	require.ErrorContains(t, uCmd2.Execute(), "仅支持在交互式终端输入")
 }

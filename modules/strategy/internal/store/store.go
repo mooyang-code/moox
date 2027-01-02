@@ -195,7 +195,7 @@ func (s *Store) ApplySchema(sqlText string) error {
 	if strings.TrimSpace(sqlText) == "" {
 		return errors.New("策略 schema 为空")
 	}
-	return sqlitedb.EnsureSchemaGORM(s.db, s.path, "strategy", sqlText, dataformat.LifecycleParts(), lifecycle.StateFileForDB(s.path))
+	return sqlitedb.EnsureSchemaGORM(s.db, s.path, "strategy", sqlText, dataformat.StrategyParts(), lifecycle.StateFileForDB(s.path))
 }
 
 // ExecForTest 直接执行原始 SQL（仅测试里注入故障触发器或构造异常库状态使用，不走 schema 校验）。

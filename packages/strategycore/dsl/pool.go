@@ -14,7 +14,7 @@ import (
 )
 
 // 策略池（设计 3.5）：一个策略要么写 rules，要么写 strategy_pool，两者互斥。池由若干成员策略组成，
-// 每个成员独立求值并在模拟账本里维护自己的净值，池按固定比例、净值轮动、逆波动率风险平价或漂移分配资金（fixed、rotation、inv_vol 可再叠加择时与步长限制）。
+// 每个成员独立求值并在持仓簿里维护自己的净值，池按固定比例、净值轮动、逆波动率风险平价或漂移分配资金（fixed、rotation、inv_vol 可再叠加择时与步长限制）。
 
 const (
 	// AllocationFixed 按 allocation.ratios 的固定比例分配。
@@ -33,16 +33,16 @@ const (
 	OrderAsc  = "asc"
 	OrderDesc = "desc"
 
-	// MaxPoolMembers 是策略池成员数的上限：每个成员每期各自求值并各自维护账本。
+	// MaxPoolMembers 是策略池成员数的上限：每个成员每期各自求值并各自维护持仓簿。
 	MaxPoolMembers = 20
 	// MinInvVolWindow 是逆波动率滚动波动率窗口的下限（bar 数）。
 	MinInvVolWindow = 10
 	// MaxPoolWindow 是轮动因子、逆波动率与择时窗口的上限（预热要把它们读满）。
 	MaxPoolWindow = 2016
-	// MaxPoolFeeBps 是成员账本手续费的上限（基点）。
+	// MaxPoolFeeBps 是成员持仓簿手续费的上限（基点）。
 	MaxPoolFeeBps = 1000
 
-	// 成员账本手续费的默认值（基点），与研究回放界面的默认值一致。
+	// 成员持仓簿手续费的默认值（基点），与研究回放界面的默认值一致。
 	DefaultPoolSpotFeeBps   = 10
 	DefaultPoolSwapFeeBps   = 5
 	DefaultPoolEquityFeeBps = 3
@@ -64,7 +64,7 @@ type StrategyPool struct {
 	// Step 是每期每个成员的比例变化上限；HasStep 为假表示不限制。
 	Step    quant.Decimal
 	HasStep bool
-	// Fees 是成员模拟账本的手续费。
+	// Fees 是成员持仓簿的手续费。
 	Fees PoolFees
 	// Exposure 与 Gross 是净敞口区间与总杠杆区间（见 pool_constraints.go），没写时为空。
 	Exposure *PoolExposure
@@ -124,7 +124,7 @@ type PoolTiming struct {
 	Window int
 }
 
-// PoolFees 是成员账本的单边手续费（基点）与资金费列。股票成员的账本用 EquityBps；FundingColumn 非空时永续持仓按这一列
+// PoolFees 是成员持仓簿的单边手续费（基点）与资金费列。股票成员的持仓簿用 EquityBps；FundingColumn 非空时永续持仓按这一列
 // （本根累计的资金费率）结算资金费。
 type PoolFees struct {
 	SpotBps       float64

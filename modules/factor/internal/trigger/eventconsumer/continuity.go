@@ -40,7 +40,7 @@ type ContinuityConfig struct {
 }
 
 // Continuity 维护每个任务的连续水位：从水位下一期逐期处理到最新已知周期，前面有还没补到的无效周期就停住，
-// 水位不前进；当期缺失在阈值以内时先算已到的标的，缺的记进空洞账本由补采后的只填充补算补上。
+// 水位不前进；当期缺失在阈值以内时先算已到的标的，缺的记进缺口日志由补采后的只填充补算补上。
 type Continuity struct {
 	cfg ContinuityConfig
 
@@ -205,10 +205,10 @@ func (c *Continuity) advanceTask(ctx context.Context, h *Handler, taskID string)
 		return nil
 	}
 	engineTask, found, err := h.sets.EnabledTask(ctx, taskID)
-	if err != nil || !found || engineTask.Set.Status != domain.TaskStatusEnabled || !engineTask.ResultReady {
+	if err != nil || !found || engineTask.Task.Status != domain.TaskStatusEnabled || !engineTask.ResultReady {
 		return err
 	}
-	set, members := engineTask.Set, engineTask.Members
+	set, members := engineTask.Task, engineTask.Members
 	step, err := periodclock.Continuous{}.Duration(set.Freq)
 	if err != nil {
 		return err
@@ -245,7 +245,7 @@ func (c *Continuity) advance(ctx context.Context, h *Handler, set domain.FactorT
 			}
 			return nil
 		}
-		// 补采确认行情源没有的标的不参与计算：不读窗口、不记空洞账本、不补算。
+		// 补采确认行情源没有的标的不参与计算：不读窗口、不记缺口日志、不补算。
 		// 范围内的标的全部确认没有时这一期没有可算的，直接推进。
 		if expected > 0 {
 			if _, err := h.computePeriod(ctx, set, members, period, scope); err != nil {

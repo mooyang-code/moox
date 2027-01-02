@@ -56,7 +56,7 @@ const modalStub = {
   template: "<div class='modal-stub'><slot /></div>"
 };
 
-describe("数据对象弹窗 @before-ok 异常返回 false，防止按钮永久 loading", () => {
+describe("标的与标签弹窗 @before-ok 异常返回 false，防止按钮永久 loading", () => {
   beforeEach(() => {
     mocks.addTagMembers.mockReset();
     mocks.upsertSubject.mockReset();
@@ -113,7 +113,7 @@ describe("数据对象弹窗 @before-ok 异常返回 false，防止按钮永久 
     expect(mocks.reportError).toHaveBeenLastCalledWith(selectedErr);
     expect(mocks.messageError).not.toHaveBeenCalled();
 
-    // 3. 新建/编辑数据对象
+    // 3. 新建/编辑标的与标签
     const subjectErr = new Error("upsert subject failed");
     mocks.upsertSubject.mockRejectedValueOnce(subjectErr);
     const vm = wrapper.vm as unknown as {

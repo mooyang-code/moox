@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 )
 
 // 有限输入不得产生非有限输出：很大的值放大会溢出，但此时浮点分辨率已经粗于所需精度，原样返回。
@@ -27,7 +27,7 @@ func TestRoundPlacesKeepsFiniteValuesFinite(t *testing.T) {
 	if got := Round8(-1e-10); got != 0 || math.Signbit(got) {
 		t.Errorf("Round8 的 -0 应规范为 0：%v", got)
 	}
-	if got := RoundedOutcome(ledger.Outcome{Funding: 0.123456789}).Funding; got != 0.12345679 {
+	if got := RoundedOutcome(position.Outcome{Funding: 0.123456789}).Funding; got != 0.12345679 {
 		t.Errorf("RoundedOutcome 应对 Funding 保留 8 位小数：%v", got)
 	}
 }

@@ -8,7 +8,7 @@ import (
 )
 
 func TestSubmitOrderPublicContract(t *testing.T) {
-	service := File_trade_service_proto.Services().ByName("TradeConsoleService")
+	service := File_trade_service_proto.Services().ByName("TradeMgr")
 	method := service.Methods().ByName("SubmitOrder")
 	if method == nil {
 		t.Fatal("ordinary SubmitOrder is missing from the console service")

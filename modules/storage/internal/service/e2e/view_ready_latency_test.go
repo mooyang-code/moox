@@ -120,7 +120,7 @@ type readyBenchPrimary interface {
 // 启动应用路径；ViewDataReady 经 EventBus 发布，由 readyWatcher 在订阅端接收计时。
 type readyBenchEnv interface {
 	Primary() readyBenchPrimary
-	// SetPeriodClock 设置周期账本使用的时钟（登记快照、建立周期、判定截止都按它）。
+	// SetPeriodClock 设置周期跟踪器使用的时钟（登记快照、建立周期、判定截止都按它）。
 	SetPeriodClock(time.Time)
 	// Watcher 返回 ViewDataReady 的订阅端。
 	Watcher() *readyWatcher
@@ -129,7 +129,7 @@ type readyBenchEnv interface {
 }
 
 // readyBenchSample 是一轮的计时：total 从第一次写入调用开始到收到 ViewDataReady；write 是写入调用本身的耗时；
-// fromMarker 是从完成标记写入（账本场景即最后一次提交）返回到收到就绪的耗时。
+// fromMarker 是从完成标记写入（周期记录场景即最后一次提交）返回到收到就绪的耗时。
 type readyBenchSample struct {
 	total, write, fromMarker time.Duration
 }
@@ -170,7 +170,7 @@ func TestViewReadyLatencyBench(t *testing.T) {
 		name    string
 		samples []readyBenchSample
 	}{
-		{"K线全市场一期（CommitTimeSeriesBatch，账本判定完成）", runKlinePeriodBench(t, ctx, env, kline, params)},
+		{"K线全市场一期（CommitTimeSeriesBatch，周期记录判定完成）", runKlinePeriodBench(t, ctx, env, kline, params)},
 		{"因子结果宽行（UpsertFields + ReportDatasetPeriodCompleted）", runFactorPeriodBench(t, ctx, env, factor, params)},
 		{fmt.Sprintf("导入单标的 %d 根（UpsertFields 每批 %d 行 + 完成标记）", params.importBars, readyBenchWriteBatchRows), runImportBench(t, ctx, env, kline, params)},
 	}
@@ -179,8 +179,8 @@ func TestViewReadyLatencyBench(t *testing.T) {
 	}
 }
 
-// runKlinePeriodBench：每轮一个新周期，全市场一期的行按 klineBatches 拆分提交；最后一次提交让账本判定完成，
-// Storage 生成 ledger 完成标记，View 应用行与标记后发布 ViewDataReady。
+// runKlinePeriodBench：每轮一个新周期，全市场一期的行按 klineBatches 拆分提交；最后一次提交让周期记录判定完成，
+// Storage 生成 tracker 完成标记，View 应用行与标记后发布 ViewDataReady。
 func runKlinePeriodBench(t *testing.T, ctx context.Context, env readyBenchEnv, dataset readyBenchDataset, params readyBenchParams) []readyBenchSample {
 	t.Helper()
 	env.SetPeriodClock(readyBenchBase.Add(-time.Minute))

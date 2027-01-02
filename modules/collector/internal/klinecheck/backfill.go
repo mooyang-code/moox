@@ -18,7 +18,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/model"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"golang.org/x/time/rate"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -209,28 +209,28 @@ type Backfiller struct {
 	// timelines 按空间增量缓存只读 Timeline，避免每次分块执行都全表反序列化大 JSON。
 	timelines timelineCache
 	// runningAvoid 是按当前正在运行的策略算出的避让（avoid=auto 的作业用），由 SetRunningAvoid 每分钟刷新；初始为不避让。
-	runningAvoid atomic.Pointer[avoidwin.Spec]
+	runningAvoid atomic.Pointer[avoidwindow.Spec]
 	// avoidWakeAt 是各空间已安排的“避让窗口结束后再认领一次”的时刻（tickMu 保护），同一空间只挂一个定时器。
 	avoidWakeAt map[string]time.Time
 }
 
 // SetRunningAvoid 记下按正在运行的策略算出的避让，avoid=auto 的作业（首次接入补历史）从下一次认领起按它避让。
-func (b *Backfiller) SetRunningAvoid(spec avoidwin.Spec) { b.runningAvoid.Store(&spec) }
+func (b *Backfiller) SetRunningAvoid(spec avoidwindow.Spec) { b.runningAvoid.Store(&spec) }
 
 // jobAvoid 返回作业的避让规则：空表示豁免（巡检补缺口、收市后重取、恢复追赶），auto 取正在运行的策略现算的结果。
-func (b *Backfiller) jobAvoid(job store.BackfillJob) avoidwin.Spec {
+func (b *Backfiller) jobAvoid(job store.BackfillJob) avoidwindow.Spec {
 	switch job.Avoid {
 	case "":
-		return avoidwin.Spec{}
-	case avoidwin.Auto:
+		return avoidwindow.Spec{}
+	case avoidwindow.Auto:
 		if spec := b.runningAvoid.Load(); spec != nil {
 			return *spec
 		}
-		return avoidwin.Spec{}
+		return avoidwindow.Spec{}
 	}
-	spec, err := avoidwin.Parse(job.Avoid)
+	spec, err := avoidwindow.Parse(job.Avoid)
 	if err != nil {
-		return avoidwin.Spec{}
+		return avoidwindow.Spec{}
 	}
 	return spec
 }
@@ -601,7 +601,7 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 	}
 	// wake 是本轮因避让跳过的作业里最早能继续的时刻：到点再跑一次 Tick。已在执行的分块不打断。
 	var wake time.Time
-	avoiding := func(spec avoidwin.Spec) bool {
+	avoiding := func(spec avoidwindow.Spec) bool {
 		blocked, until := spec.Blocked(now)
 		if blocked && (wake.IsZero() || until.Before(wake)) {
 			wake = until

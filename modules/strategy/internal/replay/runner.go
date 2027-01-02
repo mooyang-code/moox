@@ -36,7 +36,7 @@ const (
 
 var errCancelled = errors.New("回放已取消")
 
-// evaluateBarFn 可选单期求值测试钩子；默认为 nil，由 sim.Run / sim.RunPool 走稠密会话复用快路径。
+// evaluateBarFn 可选单期求值测试钩子；默认为 nil，由 sim.Run / sim.RunPool 走高速求值会话复用快路径。
 var evaluateBarFn sim.EvaluateBarFunc
 
 // Runner 是进程内单工作协程的回放执行器：同一时刻只跑一个回放，pending 任务排队。
@@ -700,12 +700,12 @@ func buildReplayBar(replayID string, bar sim.BarRecord, compact bool) (store.Rep
 		if err != nil {
 			return store.ReplayBar{}, err
 		}
-		positions, err = json.Marshal(sim.SnapshotLedgerFrom(bar.Cash, bar.Positions))
+		positions, err = json.Marshal(sim.SnapshotBookFrom(bar.Cash, bar.Positions))
 		if err != nil {
 			return store.ReplayBar{}, err
 		}
 	}
-	summary, err := json.Marshal(map[string]any{"skip_reason": bar.Decision.SkipReason, "decision": bar.Decision.Summary, "ledger": sim.RoundedOutcome(bar.Outcome)})
+	summary, err := json.Marshal(map[string]any{"skip_reason": bar.Decision.SkipReason, "decision": bar.Decision.Summary, "book": sim.RoundedOutcome(bar.Outcome)})
 	if err != nil {
 		return store.ReplayBar{}, err
 	}

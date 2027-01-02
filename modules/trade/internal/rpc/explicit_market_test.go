@@ -53,36 +53,36 @@ func TestRequestInstrumentIDUsesExplicitMarket(t *testing.T) {
 	require.Error(t, err)
 }
 
-type marketLedgerAdapter struct {
+type marketBillAdapter struct {
 	execution.ExecutionAdapter
 	seen exchange.MarketType
 }
 
-func (a *marketLedgerAdapter) ListLedger(_ context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
+func (a *marketBillAdapter) ListBills(_ context.Context, query exchange.BillQuery) (exchange.BillPage, error) {
 	a.seen = query.Market
-	return exchange.LedgerPage{Entries: []exchange.LedgerEntry{
-		{ID: "1", Time: time.UnixMilli(1000), Type: exchange.LedgerFundingFee, Asset: "USDT", Amount: shared.MustDecimal("-1"), ExchangeSymbol: "BTCUSDT"},
-		{ID: "2", Time: time.UnixMilli(900), Type: exchange.LedgerTransfer, Asset: "USDT", Amount: shared.MustDecimal("100")},
+	return exchange.BillPage{Entries: []exchange.BillEntry{
+		{ID: "1", Time: time.UnixMilli(1000), Type: exchange.BillFundingFee, Asset: "USDT", Amount: shared.MustDecimal("-1"), ExchangeSymbol: "BTCUSDT"},
+		{ID: "2", Time: time.UnixMilli(900), Type: exchange.BillTransfer, Asset: "USDT", Amount: shared.MustDecimal("100")},
 	}}, nil
 }
 
-type singleLedgerSource struct{ adapter execution.ExecutionAdapter }
+type singleBillSource struct{ adapter execution.ExecutionAdapter }
 
-func (s singleLedgerSource) Adapter(string) (execution.ExecutionAdapter, error) {
+func (s singleBillSource) Adapter(string) (execution.ExecutionAdapter, error) {
 	return s.adapter, nil
 }
 
 // 资金流水按请求的市场查，返回的每条流水带所属市场。
-func TestListAccountLedgerPassesMarketAndStampsEntries(t *testing.T) {
+func TestListAccountBillsPassesMarketAndStampsEntries(t *testing.T) {
 	ctx := spacecontext.WithSpaceID(context.Background(), "space-1")
-	adapter := &marketLedgerAdapter{}
+	adapter := &marketBillAdapter{}
 	multi, err := execution.NewMultiMarket("binance", []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap}, map[exchange.MarketType]execution.ExecutionAdapter{
-		exchange.MarketTypeSpot: &marketLedgerAdapter{}, exchange.MarketTypeSwap: adapter,
+		exchange.MarketTypeSpot: &marketBillAdapter{}, exchange.MarketTypeSwap: adapter,
 	})
 	require.NoError(t, err)
-	handler := &ConsoleServer{Store: openDualMarketAccount(t), Adapters: singleLedgerSource{adapter: multi}}
+	handler := &ConsoleServer{Store: openDualMarketAccount(t), Adapters: singleBillSource{adapter: multi}}
 
-	rsp, err := handler.ListAccountLedger(ctx, &tradepb.ListAccountLedgerReq{
+	rsp, err := handler.ListAccountBills(ctx, &tradepb.ListAccountBillsReq{
 		TradingAccountId: "dual-1", MarketType: "swap",
 	})
 
@@ -94,12 +94,12 @@ func TestListAccountLedgerPassesMarketAndStampsEntries(t *testing.T) {
 	require.Equal(t, "", rsp.GetEntries()[1].GetMarketType(), "划转是账户级流水，不属于某个市场")
 
 	// 账户没开通的市场被拒绝。
-	rejected, err := handler.ListAccountLedger(ctx, &tradepb.ListAccountLedgerReq{
+	rejected, err := handler.ListAccountBills(ctx, &tradepb.ListAccountBillsReq{
 		TradingAccountId: "dual-1", MarketType: "equity",
 	})
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_INVALID_PARAM, rejected.GetRetInfo().GetCode())
 
 	// 市场枚举不合法在校验里就被拒绝。
-	require.Error(t, (&tradepb.ListAccountLedgerReq{TradingAccountId: "dual-1", MarketType: "SWAP"}).Validate())
+	require.Error(t, (&tradepb.ListAccountBillsReq{TradingAccountId: "dual-1", MarketType: "SWAP"}).Validate())
 }

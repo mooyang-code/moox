@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 )
 
@@ -46,7 +46,7 @@ func TestPaperCorporateActionsSurvivesErrorsAndSyncsOnAdjust(t *testing.T) {
 	syncService := &accountsync.Service{
 		Store:        tradeStore,
 		Adapters:     sessionAdapterSource{adapter: adapter},
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		SessionState: readySessionState(true),
 	}
 	session := &ExchangeSession{

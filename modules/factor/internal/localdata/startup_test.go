@@ -160,13 +160,13 @@ func TestLookbackBeyondNDoesNotStallOtherTasksOnTheSource(t *testing.T) {
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"BTC"}))
 	require.Equal(t, "complete", fx.live(t, at(9), []string{"BTC"}).Status)
 
-	bad := domain.EngineTask{Set: fx.set.Set, Members: domain.AsMembers(domain.MustDefinition("long", "long", "output: ts_mean(close, 10)\n"))}
-	bad.Set.TaskID, bad.Set.ResultDatasetID = "set_bad", "factor_bad"
+	bad := domain.EngineTask{Task: fx.set.Task, Members: domain.AsMembers(domain.MustDefinition("long", "long", "output: ts_mean(close, 10)\n"))}
+	bad.Task.TaskID, bad.Task.ResultDatasetID = "set_bad", "factor_bad"
 	var over *LookbackExceededError
 	require.ErrorAs(t, fx.data.Prepare(context.Background(), bad, []string{"BTC"}), &over)
 	require.ErrorAs(t, fx.data.LookbackError(bad), &over)
 	require.NoError(t, fx.data.LookbackError(fx.set))
-	require.NoError(t, fx.data.Blocked(sourceOf(fx.set.Set)), "回看超限不记在数据源上")
+	require.NoError(t, fx.data.Blocked(sourceOf(fx.set.Task)), "回看超限不记在数据源上")
 	for _, m := range []int{10, 11} {
 		fx.now = at(m + 1)
 		o := fx.live(t, at(m), []string{"BTC"})

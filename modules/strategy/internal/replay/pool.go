@@ -21,7 +21,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
-// PoolRun 是策略池的一次历史推进（设计 3.5 预热）：复用研究回放的历史读取，按真实历史依次求值所有成员、推进成员账本，
+// PoolRun 是策略池的一次历史推进（设计 3.5 预热）：复用研究回放的历史读取，按真实历史依次求值所有成员、推进成员持仓簿，
 // 每一期都经 sim.StepPool 调用与实时求值同一个 pool.Step。启用后的预热就是用它从启用时刻往前推进到最新已收盘的一期。
 type PoolRun struct {
 	Client     upstream.Client

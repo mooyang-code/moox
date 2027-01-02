@@ -47,7 +47,7 @@ func TestPullReturnsJobWithEnabledSelection(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, "job-1", job.JobID)
-	require.Equal(t, "task_a", set.Set.TaskID)
+	require.Equal(t, "task_a", set.Task.TaskID)
 	require.True(t, set.ResultReady)
 	require.Len(t, set.Members, 1)
 	require.Equal(t, "cci", set.Members[0].Factor.FactorID)

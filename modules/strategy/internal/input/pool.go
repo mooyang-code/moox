@@ -17,7 +17,7 @@ import (
 // 策略池的绑定解析（设计 3.5）：池要绑定的因子任务是成员所需市场的并集；每个成员各自解析出自己的绑定（只看它用到的市场与列），
 // 启用时连同成员的 DSL 文本与哈希一起固化进会话的 c_members_json。
 
-// priceColumn 是策略池成员账本估值用的价格列（与年龄探针同一列）。
+// priceColumn 是策略池成员持仓簿估值用的价格列（与年龄探针同一列）。
 const priceColumn = frame.AgeProbeColumn
 
 // PoolMemberDef 是启用时取到的一个成员定义。
@@ -123,10 +123,10 @@ func ResolvePool(ctx context.Context, client upstream.Client, spaceID string, ta
 				item.view.DatasetID, bars, need, need-poolLookback(members), poolLookback(members))
 		}
 	}
-	// 估值需要 close：账本按收盘价成交与结算。
+	// 估值需要 close：持仓簿按收盘价成交与结算。
 	for _, item := range views {
 		if _, ok := item.columns[priceColumn]; !ok {
-			return PoolResolved{}, fmt.Errorf("View %s 没有 %s 列，策略池的成员账本无法估值", item.view.DatasetID, priceColumn)
+			return PoolResolved{}, fmt.Errorf("View %s 没有 %s 列，策略池的成员持仓簿无法估值", item.view.DatasetID, priceColumn)
 		}
 	}
 	// 资金费列只在永续的 View 上读：写了 fees.funding_column 就必须绑定永续、且永续的 View 有这一列。
@@ -305,7 +305,7 @@ func poolLookback(members []PoolMemberDef) int {
 const PoolWarmGrace = time.Minute
 
 // PoolWarmWindow 返回策略池预热的区间 [start, end)（bar_start）：以 now 之前（再留 grace 宽限）最新已收盘的一期为最后一期。起点：
-//   - 写了 allocation.start：就是它（成员的规则状态与账本也从这一根起步）；
+//   - 写了 allocation.start：就是它（成员的规则状态与持仓簿也从这一根起步）；
 //   - 写了 allocation.initial：从 initial.at 往前共 bars 期（at 是其中最后一期），成员按所需的预热期数重建状态；
 //   - 都没写：从最后一期往前共 bars 期。
 //

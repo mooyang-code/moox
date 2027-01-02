@@ -45,7 +45,7 @@ func (f *preloadDataFake) Prepare(ctx context.Context, set domain.EngineTask, _ 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.prepared = append(f.prepared, set.Set.TaskID)
+	f.prepared = append(f.prepared, set.Task.TaskID)
 	return nil
 }
 

@@ -211,7 +211,7 @@ test("data collection owns base assets and has no top-level data assets menu", a
   await page.goto("/#/data/sources");
   await expect(page.getByLabel("数据源")).toBeVisible();
   await page.goto("/#/data/subjects");
-  await expect(page.getByLabel("数据对象")).toBeVisible();
+  await expect(page.getByLabel("标的与标签")).toBeVisible();
   await page.goto("/#/collector/tasks");
   await expect(page.getByLabel("采集运行")).toBeVisible();
   await expect(page).toHaveURL(/tab=results/);

@@ -5,7 +5,7 @@
         <span class="result-count">
           共 {{ replayTotal }} 个回放<span v-if="readAt">；状态读取：{{ readAt }}</span>
           <InfoTip
-            text="基于计算任务的研究回放：理论账本支持当期收盘价或次根开盘价（Delay 1）成交，用于比较策略版本，不承诺复现实时结果。"
+            text="基于计算任务的研究回放：持仓簿支持当期收盘价或次根开盘价（Delay 1）成交，用于比较策略版本，不承诺复现实时结果。"
           />
         </span>
         <a-space wrap
@@ -852,7 +852,7 @@ const awaitingShown = computed(() => {
 });
 const detailCache = new WeakMap<ReplayBar, ReturnType<typeof parseBarDetail>>();
 
-/** 一期的持仓账本与摘要（完整记录才有），按记录缓存解析结果。 */
+/** 一期的持仓持仓簿与摘要（完整记录才有），按记录缓存解析结果。 */
 function barDetail(bar: ReplayBar) {
   let detail = detailCache.get(bar);
   if (!detail) {

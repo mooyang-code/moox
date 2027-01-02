@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 超过保留期后，账本与完成标记随行一起按同一截止时间清理；截止时间及之后的周期保留。
-func TestCleanupExpiredBucketsRemovesLedgerAndMarkersBeforeCutoff(t *testing.T) {
+// 超过保留期后，周期记录与完成标记随行一起按同一截止时间清理；截止时间及之后的周期保留。
+func TestCleanupExpiredBucketsRemovesTrackerAndMarkersBeforeCutoff(t *testing.T) {
 	ctx := context.Background()
 	oldPeriod := goldenPeriod
 	keptPeriod := goldenPeriod.Add(24 * time.Hour)
@@ -36,7 +36,7 @@ func TestCleanupExpiredBucketsRemovesLedgerAndMarkersBeforeCutoff(t *testing.T) 
 		_, err = store.AppendDatasetMarker(ctx, raw)
 		require.NoError(t, err)
 	}
-	// 另一个数据集同一周期的账本不受影响。
+	// 另一个数据集同一周期的周期记录不受影响。
 	other := goldenRegister(t, store, clock, goldenSpace, "other", goldenFreq, series, keptPeriod.Add(time.Hour), goldenLateness)
 	clock.set(keptPeriod.Add(time.Hour + 61*time.Second))
 	_, err := store.CommitTimeSeriesBatch(ctx, other, []TimeSeriesBatchItem{{SeriesIndex: 0, Row: goldenRow(goldenSpace, "other", goldenFreq, series[0], keptPeriod.Add(time.Hour), 1)}})
@@ -55,8 +55,8 @@ func TestCleanupExpiredBucketsRemovesLedgerAndMarkersBeforeCutoff(t *testing.T) 
 		_, found, err := store.GetDatasetPeriodCompletedMarker(ctx, goldenSpace, goldenDataset, "source-ready", item.period.Unix())
 		require.NoError(t, err)
 		require.Equal(t, item.want, found, "producer marker at %s", item.period)
-		_, err = store.readPeriodValue(ledgerMarkerKey(goldenSpace, goldenDataset, goldenFreq, item.period.Unix()))
-		require.Equal(t, item.want, err == nil, "ledger marker at %s", item.period)
+		_, err = store.readPeriodValue(trackerMarkerKey(goldenSpace, goldenDataset, goldenFreq, item.period.Unix()))
+		require.Equal(t, item.want, err == nil, "tracker marker at %s", item.period)
 	}
 }
 

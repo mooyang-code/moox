@@ -11,7 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/store"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -69,7 +69,7 @@ func NewService(db *store.Store, options ...Option) *Service {
 	return &Service{db: db, cfg: cfg}
 }
 
-// Submit 建补算作业。avoid 必填：要避让的策略频率（如 1m,5m）或 none，执行时据此避开策略收线时刻（packages/avoidwin）。
+// Submit 建补算作业。avoid 必填：要避让的策略频率（如 1m,5m）或 none，执行时据此避开策略收线时刻（packages/avoidwindow）。
 func (s *Service) Submit(ctx context.Context, taskID string, memberKeys, subjects []string, jobID string, start, end time.Time, avoid string) (store.RecalcJob, error) {
 	if s == nil || s.db == nil {
 		return store.RecalcJob{}, errors.New("factor recalc store is required")
@@ -79,7 +79,7 @@ func (s *Service) Submit(ctx context.Context, taskID string, memberKeys, subject
 	if jobID == "" || taskID == "" {
 		return store.RecalcJob{}, domain.Invalid(errors.New("job_id and task_id are required"))
 	}
-	spec, err := avoidwin.Parse(avoid)
+	spec, err := avoidwindow.Parse(avoid)
 	if err != nil {
 		return store.RecalcJob{}, domain.Invalid(err)
 	}

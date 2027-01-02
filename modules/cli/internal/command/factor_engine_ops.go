@@ -125,13 +125,13 @@ func newFactorEngineReconcileCommand() *cobra.Command {
 	return cmd
 }
 
-func newFactorEngineResetGapLedgerCommand() *cobra.Command {
+func newFactorEngineResetGapLogCommand() *cobra.Command {
 	var file, hostFlag, configPath, healthAddr string
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "reset-gap-ledger",
-		Short: "离线清空因子机空洞账本（仅清待恢复缺口；Storage 全清重来请用 reset-local-state；须先停引擎；默认只预览，--yes 才执行）",
-		Long: "经 SSH 在因子机执行 moox-factor-engine reset-gap-ledger --yes，仅删除待恢复空洞记录与审计历史（保留本地 seriesstore 与水位）。\n" +
+		Use:   "reset-gap-log",
+		Short: "离线清空因子机缺口日志（仅清待恢复缺口；Storage 全清重来请用 reset-local-state；须先停引擎；默认只预览，--yes 才执行）",
+		Long: "经 SSH 在因子机执行 moox-factor-engine reset-gap-log --yes，仅删除待恢复空洞记录与审计历史（保留本地 seriesstore 与水位）。\n" +
 			"若 Storage 行数据被整体清空重建（store_id 变化），请改用 factor engine reset-local-state 一并清空本地时序库与水位。\n" +
 			"执行前必须先停止 factor-engine；若因子机只能出站，本命令需在局域网内执行。",
 		Args:         cobra.NoArgs,
@@ -149,7 +149,7 @@ func newFactorEngineResetGapLedgerCommand() *cobra.Command {
 			cfgPath := defaultFlag(configPath, remoteConfigPath(remote.manifest, factorEngineComponent, "engine.yaml"))
 			argv := []string{
 				remoteBinaryPath(remote.manifest, "moox-factor-engine"),
-				"reset-gap-ledger",
+				"reset-gap-log",
 				"--config", cfgPath,
 				"--yes",
 			}
@@ -157,8 +157,8 @@ func newFactorEngineResetGapLedgerCommand() *cobra.Command {
 				argv = append(argv, "--health-addr", healthAddr)
 			}
 			if !yes {
-				return remoteToolPreview(cmd, "factor_engine_reset_gap_ledger", hostID, argv,
-					fmt.Sprintf("将删除因子机 %s 上的全部空洞账本（含待恢复记录与审计历史）；执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；确认后加 --yes 执行", hostID, hostID))
+				return remoteToolPreview(cmd, "factor_engine_reset_gap_log", hostID, argv,
+					fmt.Sprintf("将删除因子机 %s 上的全部缺口日志（含待恢复记录与审计历史）；执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；确认后加 --yes 执行", hostID, hostID))
 			}
 			return execRemoteTool(cmd.Context(), cmd, remote, hostID, argv, nil, 5*time.Minute)
 		},
@@ -167,7 +167,7 @@ func newFactorEngineResetGapLedgerCommand() *cobra.Command {
 	cmd.Flags().StringVar(&hostFlag, "host", "", "覆盖 factor-engine 所在主机 ID（默认从 moox.toml 解析）")
 	cmd.Flags().StringVar(&configPath, "config", "", "覆盖因子机上的 engine.yaml 路径")
 	cmd.Flags().StringVar(&healthAddr, "health-addr", "", "覆盖引擎健康端口地址（默认 127.0.0.1:11417）")
-	cmd.Flags().BoolVar(&yes, "yes", false, "确认清空全部空洞账本")
+	cmd.Flags().BoolVar(&yes, "yes", false, "确认清空全部缺口日志")
 	return cmd
 }
 
@@ -176,9 +176,9 @@ func newFactorEngineResetLocalStateCommand() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "reset-local-state",
-		Short: "离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与空洞账本（全库清数据重来时用，须先停引擎；默认只预览，--yes 才执行）",
+		Short: "离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与缺口日志（全库清数据重来时用，须先停引擎；默认只预览，--yes 才执行）",
 		Long: "经 SSH 在因子机执行 moox-factor-engine reset-local-state --yes，一次性删除本地 seriesstore（含旧 Storage store_id 变更游标）、\n" +
-			"连续水位 watermarks.json、可变参数缓存 param_cache.json 与全部空洞账本（保留 catalog.json、udf/ 与 lifecycle.json）。\n" +
+			"连续水位 watermarks.json、可变参数缓存 param_cache.json 与全部缺口日志（保留 catalog.json、udf/ 与 lifecycle.json）。\n" +
 			"用于测试环境清空 Storage 行数据重新积累的场景；执行前必须先停止 factor-engine；若因子机只能出站，本命令需在局域网内执行。",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -204,7 +204,7 @@ func newFactorEngineResetLocalStateCommand() *cobra.Command {
 			}
 			if !yes {
 				return remoteToolPreview(cmd, "factor_engine_reset_local_state", hostID, argv,
-					fmt.Sprintf("将删除因子机 %s 上的本地 seriesstore（含变更游标）、watermarks.json、param_cache.json 与空洞账本；执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；完成后再 moox-cli setup start-component --host %s --component factor-engine --yes 恢复；确认后加 --yes 执行", hostID, hostID, hostID))
+					fmt.Sprintf("将删除因子机 %s 上的本地 seriesstore（含变更游标）、watermarks.json、param_cache.json 与缺口日志；执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；完成后再 moox-cli setup start-component --host %s --component factor-engine --yes 恢复；确认后加 --yes 执行", hostID, hostID, hostID))
 			}
 			return execRemoteTool(cmd.Context(), cmd, remote, hostID, argv, nil, 5*time.Minute)
 		},

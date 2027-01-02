@@ -1005,7 +1005,7 @@ type ReplayBar struct {
 	BarEndTime     int64               `protobuf:"varint,1,opt,name=bar_end_time,json=barEndTime,proto3" json:"bar_end_time,omitempty"`
 	Status         string              `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Targets        []*InstrumentWeight `protobuf:"bytes,3,rep,name=targets,proto3" json:"targets,omitempty"`
-	PositionsJson  string              `protobuf:"bytes,4,opt,name=positions_json,json=positionsJson,proto3" json:"positions_json,omitempty"` // 理论持仓账本：数量、估值、现金、估值是否陈旧
+	PositionsJson  string              `protobuf:"bytes,4,opt,name=positions_json,json=positionsJson,proto3" json:"positions_json,omitempty"` // 理论持仓簿：数量、估值、现金、估值是否陈旧
 	SummaryJson    string              `protobuf:"bytes,5,opt,name=summary_json,json=summaryJson,proto3" json:"summary_json,omitempty"`
 	BarReturn      float64             `protobuf:"fixed64,6,opt,name=bar_return,json=barReturn,proto3" json:"bar_return,omitempty"`
 	Equity         float64             `protobuf:"fixed64,7,opt,name=equity,proto3" json:"equity,omitempty"`

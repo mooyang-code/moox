@@ -29,7 +29,7 @@ const (
 
 type preloadCatalog interface {
 	TaskIDs() []string
-	SetByID(taskID string) (domain.EngineTask, SetLookup)
+	TaskByID(taskID string) (domain.EngineTask, TaskLookup)
 }
 
 // preloadData 是预载用到的数据层能力。
@@ -87,7 +87,7 @@ func subjectsSig(subjects []string) string {
 // scopeOf 是任务预载范围的指纹：数据源（空间、源数据集、频率）。私有因子任务改绑 View 后任务 ID 不变、数据源变了，
 // 必须重新预载；标的清单来自数据集，由 subjectsChanged 检测变化。
 func scopeOf(set domain.EngineTask) string {
-	return set.Set.SpaceID + "/" + set.Set.SourceDatasetID + "/" + set.Set.Freq
+	return set.Task.SpaceID + "/" + set.Task.SourceDatasetID + "/" + set.Task.Freq
 }
 
 // Ready 报告任务是否已经预载（窗口就绪）：生命周期检查用。
@@ -102,12 +102,12 @@ func (p *preloader) Ready(taskID string) bool {
 func (p *preloader) upToDate(set domain.EngineTask) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	state, ok := p.prepared[set.Set.TaskID]
+	state, ok := p.prepared[set.Task.TaskID]
 	if ok && set.SourceSeeding && !state.seeding {
 		// 预载时还不知道源数据集在补齐（全新安装时因子任务与采集同时建、补齐状态后到）：只记下现在在补齐，不重新预载，
 		// 这样补齐结束时才判得出“真变假”，放行后重新预载并清掉补历史登记的失效重算待办。
 		state.seeding = true
-		p.prepared[set.Set.TaskID] = state
+		p.prepared[set.Task.TaskID] = state
 	}
 	return ok && state.lookback >= domain.MaxLookback(set.Members) && state.scope == scopeOf(set) && !(state.seeding && !set.SourceSeeding)
 }
@@ -117,10 +117,10 @@ func (p *preloader) upToDate(set domain.EngineTask) bool {
 func (p *preloader) seedReleased(set domain.EngineTask) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if state, ok := p.prepared[set.Set.TaskID]; ok && state.seeding && !set.SourceSeeding {
-		p.releasing[set.Set.TaskID] = true
+	if state, ok := p.prepared[set.Task.TaskID]; ok && state.seeding && !set.SourceSeeding {
+		p.releasing[set.Task.TaskID] = true
 	}
-	return p.releasing[set.Set.TaskID]
+	return p.releasing[set.Task.TaskID]
 }
 
 // releaseGone 取消已经离开目录的任务的登记（删除、停用）：数据源没有别的任务用时，窗口与同步随之释放。
@@ -148,13 +148,13 @@ func (p *preloader) releaseGone() {
 // releaseIfRebound 在任务换了数据源（私有因子任务随实例改绑 View，任务 ID 不变）之后、重新预载之前，取消旧数据源上的登记。
 func (p *preloader) releaseIfRebound(set domain.EngineTask) {
 	p.mu.Lock()
-	state, ok := p.prepared[set.Set.TaskID]
+	state, ok := p.prepared[set.Task.TaskID]
 	p.mu.Unlock()
 	if !ok {
 		return
 	}
 	old := state.set
-	if old.SpaceID == set.Set.SpaceID && old.SourceDatasetID == set.Set.SourceDatasetID && old.Freq == set.Set.Freq {
+	if old.SpaceID == set.Task.SpaceID && old.SourceDatasetID == set.Task.SourceDatasetID && old.Freq == set.Task.Freq {
 		return
 	}
 	p.data.ReleaseTask(old)
@@ -170,7 +170,7 @@ func (p *preloader) unmark(taskID string) {
 
 func (p *preloader) markPrepared(set domain.EngineTask, subjects []string) {
 	p.mu.Lock()
-	p.prepared[set.Set.TaskID] = preparedState{set: set.Set, lookback: domain.MaxLookback(set.Members), scope: scopeOf(set), subjects: subjectsSig(subjects), seeding: set.SourceSeeding}
+	p.prepared[set.Task.TaskID] = preparedState{set: set.Task, lookback: domain.MaxLookback(set.Members), scope: scopeOf(set), subjects: subjectsSig(subjects), seeding: set.SourceSeeding}
 	p.mu.Unlock()
 }
 
@@ -185,18 +185,18 @@ func (p *preloader) subjectsChanged(ctx context.Context, set domain.EngineTask) 
 		return false
 	}
 	if p.onSubjects != nil {
-		p.onSubjects(set.Set, subjects)
+		p.onSubjects(set.Task, subjects)
 	}
 	p.mu.Lock()
-	state, ok := p.prepared[set.Set.TaskID]
+	state, ok := p.prepared[set.Task.TaskID]
 	p.mu.Unlock()
 	return ok && state.subjects != "" && state.subjects != subjectsSig(subjects)
 }
 
 // PrepareSet 立刻为一个任务预载（生命周期的 init 动作）；已经预载且回看够长时直接返回。
 func (p *preloader) PrepareSet(ctx context.Context, taskID string) error {
-	set, lookup := p.sets.SetByID(taskID)
-	if lookup != SetFound {
+	set, lookup := p.sets.TaskByID(taskID)
+	if lookup != TaskFound {
 		return fmt.Errorf("因子任务 %s 不在目录里", taskID)
 	}
 	if p.upToDate(set) && !p.subjectsChanged(ctx, set) {
@@ -222,17 +222,17 @@ func (p *preloader) finishRelease(set domain.EngineTask, released bool) {
 		return
 	}
 	if p.onSeedReleased != nil {
-		p.onSeedReleased(set.Set)
+		p.onSeedReleased(set.Task)
 	}
 	p.mu.Lock()
-	delete(p.releasing, set.Set.TaskID)
+	delete(p.releasing, set.Task.TaskID)
 	p.mu.Unlock()
 }
 
 // Refresh 重新同步一个任务的本地数据并重载窗口，不看「已经预载」的短路：恢复追赶要把暂停期间的缺口补进来。
 func (p *preloader) Refresh(ctx context.Context, taskID string) error {
-	set, lookup := p.sets.SetByID(taskID)
-	if lookup != SetFound {
+	set, lookup := p.sets.TaskByID(taskID)
+	if lookup != TaskFound {
 		return fmt.Errorf("因子任务 %s 不在目录里", taskID)
 	}
 	released := p.seedReleased(set)
@@ -291,8 +291,8 @@ func (p *preloader) once(ctx context.Context) {
 		if ctx.Err() != nil || (p.active != nil && !p.active()) {
 			return
 		}
-		set, lookup := p.sets.SetByID(taskID)
-		if lookup != SetFound {
+		set, lookup := p.sets.TaskByID(taskID)
+		if lookup != TaskFound {
 			continue
 		}
 		if p.upToDate(set) && !p.subjectsChanged(ctx, set) {
@@ -330,11 +330,11 @@ func (p *preloader) prepare(ctx context.Context, set domain.EngineTask) ([]strin
 		return nil, err
 	}
 	if p.onSubjects != nil {
-		p.onSubjects(set.Set, subjects)
+		p.onSubjects(set.Task, subjects)
 	}
 	if err := p.data.Prepare(ctx, set, subjects); err != nil {
-		return nil, fmt.Errorf("预载任务 %s：%w", set.Set.TaskID, err)
+		return nil, fmt.Errorf("预载任务 %s：%w", set.Task.TaskID, err)
 	}
-	log.InfoContextf(ctx, "factor_preload_done task_id=%s subjects=%d lookback=%d duration=%s", set.Set.TaskID, len(subjects), domain.MaxLookback(set.Members), time.Since(started).Round(time.Millisecond))
+	log.InfoContextf(ctx, "factor_preload_done task_id=%s subjects=%d lookback=%d duration=%s", set.Task.TaskID, len(subjects), domain.MaxLookback(set.Members), time.Since(started).Round(time.Millisecond))
 	return subjects, nil
 }

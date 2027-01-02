@@ -11,7 +11,7 @@ import (
 )
 
 type LiveInput struct {
-	Set     domain.FactorTask
+	Task    domain.FactorTask
 	Members []domain.MemberDef
 	// Params 是这一期各成员用的参数（成员键 → 快照）。
 	Params     map[string]domain.ParamSnapshot
@@ -27,17 +27,17 @@ func BuildLivePlan(clock periodclock.Clock, input LiveInput) (Plan, error) {
 	if clock == nil {
 		return Plan{}, fmt.Errorf("period clock is required")
 	}
-	if input.Set.Status != domain.TaskStatusEnabled {
+	if input.Task.Status != domain.TaskStatusEnabled {
 		return Plan{}, fmt.Errorf("factor task must be enabled")
 	}
-	if strings.TrimSpace(input.Set.SpaceID) == "" || strings.TrimSpace(input.Set.SourceDatasetID) == "" || strings.TrimSpace(input.Set.Freq) == "" {
+	if strings.TrimSpace(input.Task.SpaceID) == "" || strings.TrimSpace(input.Task.SourceDatasetID) == "" || strings.TrimSpace(input.Task.Freq) == "" {
 		return Plan{}, fmt.Errorf("factor task identity is incomplete")
 	}
-	target, err := clock.Align(input.PeriodTime, input.Set.Freq)
+	target, err := clock.Align(input.PeriodTime, input.Task.Freq)
 	if err != nil {
 		return Plan{}, fmt.Errorf("align target period: %w", err)
 	}
-	duration, err := clock.Duration(input.Set.Freq)
+	duration, err := clock.Duration(input.Task.Freq)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -48,14 +48,14 @@ func BuildLivePlan(clock periodclock.Clock, input LiveInput) (Plan, error) {
 		members = append(members, member)
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].Key < members[j].Key })
-	window, err := clock.Window(target, input.Set.Freq, planLookback(members, input.Params))
+	window, err := clock.Window(target, input.Task.Freq, planLookback(members, input.Params))
 	if err != nil {
 		return Plan{}, err
 	}
 	expected := uniqueSorted(input.UniverseSubjects)
 	upstreamFailed := intersectLists(expected, uniqueSorted(input.UpstreamFailed))
 	return Plan{
-		Mode: ModeLive, Set: input.Set, Members: members, Params: input.Params, PeriodTime: target,
+		Mode: ModeLive, Task: input.Task, Members: members, Params: input.Params, PeriodTime: target,
 		TargetStart: window[0], TargetEnd: target.Add(duration),
 		Expected: expected, Available: subjectDifference(expected, upstreamFailed), UpstreamFailed: upstreamFailed,
 		CarryColumns: uniqueSorted(input.CarryColumns), WriteCarry: true,

@@ -39,10 +39,10 @@ func TestEquityMemberKeepsSuspendedHolding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	book := decoded.Ledgers["a"]
-	position, held := book.Positions["A|equity"]
-	if !held || position.MissingBars != 5 || book.LiquidateAfter != 0 {
-		t.Fatalf("停牌的股票持仓应保持：%+v", book)
+	mb := decoded.Books["a"]
+	position, held := mb.Positions["A|equity"]
+	if !held || position.MissingBars != 5 || mb.LiquidateAfter != 0 {
+		t.Fatalf("停牌的股票持仓应保持：%+v", mb)
 	}
 	// 买入 1 × (1 − fee) 的市值，手续费 10 bps：权益 = 1 − 买入额 × 0.001，买入额 = 1 / 1.001。
 	if want := 1 - 0.001/1.001; math.Abs(stockEquity-want) > 1e-9 {
@@ -50,7 +50,7 @@ func TestEquityMemberKeepsSuspendedHolding(t *testing.T) {
 	}
 	spotState, _ := run(dsl.SingleMarket(dsl.MarketSpot), "A|spot")
 	decoded, _ = DecodeState(spotState.Pool)
-	if _, held := decoded.Ledgers["a"].Positions["A|spot"]; held {
+	if _, held := decoded.Books["a"].Positions["A|spot"]; held {
 		t.Fatal("现货池缺价 3 期后应清算")
 	}
 }

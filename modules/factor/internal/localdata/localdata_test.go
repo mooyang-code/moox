@@ -218,7 +218,7 @@ func newFixture(t *testing.T, factors ...domain.FactorDef) *fixture {
 	fx.data = New(Config{Store: store, Storage: st, Admit: memadmit.New(0), Workers: 2, BatchSubjects: 2, Now: func() time.Time { return fx.now }})
 	fx.runner = pipeline.NewRunner(st, fx.data, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1})
 	fx.set = domain.EngineTask{
-		Set: domain.FactorTask{TaskID: "set1", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m",
+		Task: domain.FactorTask{TaskID: "set1", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m",
 			ResultDatasetID: "factor_spot", Status: domain.TaskStatusEnabled},
 		Members: domain.AsMembers(factors...),
 	}
@@ -228,7 +228,7 @@ func newFixture(t *testing.T, factors ...domain.FactorDef) *fixture {
 func (fx *fixture) live(t *testing.T, target time.Time, subjects []string) pipeline.Outcome {
 	t.Helper()
 	plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{
-		Set: fx.set.Set, Members: fx.set.Members, PeriodTime: target, UniverseSubjects: subjects, CarryColumns: []string{"close", "volume"},
+		Task: fx.set.Task, Members: fx.set.Members, PeriodTime: target, UniverseSubjects: subjects, CarryColumns: []string{"close", "volume"},
 	})
 	require.NoError(t, err)
 	outcome, err := fx.runner.Run(context.Background(), plan)
@@ -312,11 +312,11 @@ func TestLivePeriodsWarmThenIncrementalSync(t *testing.T) {
 	require.Equal(t, at(10), b.Latest)
 }
 
-// 目标周期的数据还没到：该标的本期按失败处理并记入账本，其他标的照常；数据补上之后下一期自然追平。
-func TestLiveSubjectWithoutTargetBarFailsAndRecordsLedger(t *testing.T) {
+// 目标周期的数据还没到：该标的本期按失败处理并记入缺口日志，其他标的照常；数据补上之后下一期自然追平。
+func TestLiveSubjectWithoutTargetBarFailsAndRecordsGapLog(t *testing.T) {
 	fx := newFixture(t, mean3())
-	ledger := &sink{}
-	fx.runner = pipeline.NewRunner(fx.st, fx.data, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1, GapSink: ledger})
+	gapLog := &sink{}
+	fx.runner = pipeline.NewRunner(fx.st, fx.data, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1, GapSink: gapLog})
 	subjects := []string{"BTC", "ETH"}
 	for _, s := range subjects {
 		fx.st.put(s, 100, 5, 6, 7, 8, 9)
@@ -328,9 +328,9 @@ func TestLiveSubjectWithoutTargetBarFailsAndRecordsLedger(t *testing.T) {
 	require.Equal(t, "degraded", outcome.Status)
 	require.Equal(t, []string{"ETH"}, outcome.FailedSubjects)
 	require.NotZero(t, fx.result("BTC", 10).Fields["mean"])
-	require.Len(t, ledger.entries, 1)
-	require.Equal(t, "ETH", ledger.entries[0].Subject)
-	require.Equal(t, pipeline.SkipReasonUpstream, ledger.entries[0].Reason)
+	require.Len(t, gapLog.entries, 1)
+	require.Equal(t, "ETH", gapLog.entries[0].Subject)
+	require.Equal(t, pipeline.SkipReasonUpstream, gapLog.entries[0].Reason)
 
 	// 第 11 根两个标的都到了：ETH 缺的第 10 根按规则填充，本期正常。
 	for _, s := range subjects {
@@ -354,7 +354,7 @@ func TestFilledRowsAreMarkedAndUsableInFactors(t *testing.T) {
 	require.InDelta(t, (109+109+111)/3.0, fx.result("BTC", 11).Fields["mean"], 1e-9)
 	require.Equal(t, 0.0, fx.result("BTC", 11).Fields["isf"])
 
-	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: fx.set.Set, Members: fx.set.Members, TargetStart: at(10), TargetEnd: at(11),
+	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: fx.set.Task, Members: fx.set.Members, TargetStart: at(10), TargetEnd: at(11),
 		Expected: subjects, Available: subjects, CarryColumns: []string{"close", "volume"}, WriteCarry: true}
 	_, err := fx.runner.Run(context.Background(), plan)
 	require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestRecalcReadsLocalStoreOnly(t *testing.T) {
 	fx.st.mu.Lock()
 	fx.st.rows = map[string][]bar{} // Storage 里的数据没了：补算仍然能算（读本地）
 	fx.st.mu.Unlock()
-	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: fx.set.Set, Members: fx.set.Members, TargetStart: at(9), TargetEnd: at(10),
+	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: fx.set.Task, Members: fx.set.Members, TargetStart: at(9), TargetEnd: at(10),
 		Expected: subjects, Available: subjects, CarryColumns: []string{"close", "volume"}, WriteCarry: true}
 	outcome, err := fx.runner.Run(context.Background(), plan)
 	require.NoError(t, err)
@@ -472,7 +472,7 @@ func TestLongerTaskOverMemoryLimitDoesNotStallOthers(t *testing.T) {
 	// 窗口上限只够 3 根的窗口：回看 8 根的新任务超限。
 	fx.data.cfg.WindowMax = fx.data.windowBytesExcept(seriesstore.Source{}) + 1
 	long := fx.set
-	long.Set.TaskID = "ftask_long"
+	long.Task.TaskID = "ftask_long"
 	long.Members = domain.AsMembers(meanN(8))
 	require.ErrorContains(t, fx.data.Prepare(context.Background(), long, []string{"BTC"}), "window.max_memory")
 
@@ -605,7 +605,7 @@ func TestCatchUpPullsNewerBarsForRecalcAndKeepsWindowInSync(t *testing.T) {
 	fx.st.put("BTC", 100, 10, 11, 12)
 	fx.now = at(13)
 	recalc := func(m int) pipeline.Outcome {
-		plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: fx.set.Set, Members: fx.set.Members, TargetStart: at(m), TargetEnd: at(m + 1),
+		plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: fx.set.Task, Members: fx.set.Members, TargetStart: at(m), TargetEnd: at(m + 1),
 			Expected: subjects, Available: subjects, CarryColumns: []string{"close", "volume"}, WriteCarry: true}
 		outcome, err := fx.runner.Run(context.Background(), plan)
 		require.NoError(t, err)

@@ -18,14 +18,14 @@ func TestSyncedScopeHoldsLatestPreloadList(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 
-	scope.Update(obs.Set, []string{"A", "B"})
+	scope.Update(obs.Task, []string{"A", "B"})
 	got, _ = scope.Subjects(ctx, src)
 	require.Equal(t, []string{"A", "B"}, got)
 	got[0] = "Z"
 	again, _ := scope.Subjects(ctx, src)
 	require.Equal(t, []string{"A", "B"}, again, "返回副本")
 
-	scope.Update(obs.Set, []string{"A"})
+	scope.Update(obs.Task, []string{"A"})
 	got, _ = scope.Subjects(ctx, src)
 	require.Equal(t, []string{"A"}, got, "更新立即生效")
 

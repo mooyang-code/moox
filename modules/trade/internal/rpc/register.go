@@ -13,7 +13,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/server"
 )
 
-const TradeConsoleServiceName = "trpc.moox.trade.TradeConsoleService"
+const TradeMgrServiceName = "trpc.moox.trade.TradeMgr"
 
 func RegisterAll(
 	s *server.Server,
@@ -22,9 +22,9 @@ func RegisterAll(
 	execution *ExecutionServer,
 	options ConsoleOptions,
 ) {
-	consoleService := s.Service(TradeConsoleServiceName)
+	consoleService := s.Service(TradeMgrServiceName)
 	if consoleService == nil {
-		panic("TradeConsoleService is not configured")
+		panic("TradeMgr is not configured")
 	}
 	console := &ConsoleServer{
 		AccountServer: accounts, LogicalAccountServer: logicalAccounts,
@@ -69,7 +69,7 @@ func RegisterAll(
 	if logicalAccounts != nil && logicalAccounts.Equity == nil && console.Portfolio != nil {
 		logicalAccounts.Equity = console.Portfolio.Equity
 	}
-	tradepb.RegisterTradeConsoleServiceService(consoleService, console)
+	tradepb.RegisterTradeMgrService(consoleService, console)
 }
 
 type ConsoleOptions struct {

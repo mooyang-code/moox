@@ -181,7 +181,7 @@ func requireSameAsWarmUp(t *testing.T, bars []store.ReplayBar, decisions []engin
 	}
 }
 
-// poolBaselineCompare 把池回放写出的逐期记录（目标、账本、收益、权益、换手、费用，summary_json 里含 pool 与 limits）与最终绩效
+// poolBaselineCompare 把池回放写出的逐期记录（目标、持仓簿、收益、权益、换手、费用，summary_json 里含 pool 与 limits）与最终绩效
 // 和 testdata/baseline/pool_<name>.json 比较；UPDATE_BASELINE=1 时重新生成。回放对预热的互比两边走同一套读取代码，
 // 读取改动时会一起变，这份金样单独守住回放的结果。时间都由固定的 origin 推出，不含随机 ID，导出的内容是确定的。
 func poolBaselineCompare(t *testing.T, repo *store.Store, id, name, raw string, members []input.PoolMemberDef) {
@@ -212,7 +212,7 @@ func replayMetrics(t *testing.T, repo *store.Store, id string) (store.Replay, si
 }
 
 // 池回放与同一区间、同一起点的预热逐期一致（轮动、择时、步长，现货与永续两个 View）；回放与预热用不同的分段，段边界上的上一根也一致。
-// 回放写进度、累计指标，池目标由池级账本承接。
+// 回放写进度、累计指标，池目标由池级持仓簿承接。
 func TestPoolReplayMatchesWarmUpBarByBar(t *testing.T) {
 	members := poolMembers(t)
 	list := []input.PoolMemberDef{members["a"], members["s"], members["c"]}
@@ -233,13 +233,13 @@ func TestPoolReplayMatchesWarmUpBarByBar(t *testing.T) {
 	if !strings.Contains(strings.Join(metrics.Limitations, "；"), "策略池") {
 		t.Fatalf("局限说明应写明池回放的口径：%v", metrics.Limitations)
 	}
-	// 池级账本承接合成后的池目标：有目标的期权益随价格变化。
+	// 池级持仓簿承接合成后的池目标：有目标的期权益随价格变化。
 	moved := false
 	for _, bar := range bars {
 		moved = moved || bar.Equity != 1
 	}
 	if !moved || metrics.AverageHoldings == 0 {
-		t.Fatalf("池级账本应按池目标持仓：%+v", metrics)
+		t.Fatalf("池级持仓簿应按池目标持仓：%+v", metrics)
 	}
 	poolBaselineCompare(t, repo, "p1", "rotation", raw, list)
 }
@@ -420,7 +420,7 @@ func TestPoolReplayFollowsIndexSwitchOnce(t *testing.T) {
 	}
 }
 
-// 资金费：池级账本与成员账本都按池 DSL 的 fees.funding_column 结算（回放任务上不写资金费列）。
+// 资金费：池级持仓簿与成员持仓簿都按池 DSL 的 fees.funding_column 结算（回放任务上不写资金费列）。
 func TestPoolReplaySettlesFundingFromPoolFees(t *testing.T) {
 	members := poolMembers(t)
 	list := []input.PoolMemberDef{members["s"]}
@@ -443,9 +443,9 @@ func TestPoolReplaySettlesFundingFromPoolFees(t *testing.T) {
 		t.Fatalf("局限说明按池 DSL 的资金费列写：%v / %v", metrics.Limitations, plainMetrics.Limitations)
 	}
 	last := len(funded) - 1
-	// 空头在费率为正时收资金费：池级账本的权益高于不计资金费的。
+	// 空头在费率为正时收资金费：池级持仓簿的权益高于不计资金费的。
 	if funded[last].Equity <= plain[last].Equity {
-		t.Fatalf("池级账本应结算资金费：%v <= %v", funded[last].Equity, plain[last].Equity)
+		t.Fatalf("池级持仓簿应结算资金费：%v <= %v", funded[last].Equity, plain[last].Equity)
 	}
 }
 

@@ -55,7 +55,7 @@ type BackfillJob struct {
 	To        time.Time
 	// AdvanceWatermark 为 true 表示自动补采作业：作业全部成功后才把该数据集的扫描水位推进到 To。
 	AdvanceWatermark bool
-	// Avoid 是避让频率：规范写法（none 不避让）、auto（按正在运行的策略现算）或空（豁免），见 packages/avoidwin。
+	// Avoid 是避让频率：规范写法（none 不避让）、auto（按正在运行的策略现算）或空（豁免），见 packages/avoidwindow。
 	Avoid     string
 	Status    string
 	LastError string

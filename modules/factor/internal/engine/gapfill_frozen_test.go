@@ -65,7 +65,7 @@ func TestGapFillerUsesFrozenUniverse(t *testing.T) {
 	requireFrozen(t, f.chunks.calls[0], "BTC") // ETH 不在这批待办里
 	require.Equal(t, gapT0, f.chunks.calls[0].start)
 	require.Equal(t, gapT0.Add(2*time.Minute), f.chunks.calls[0].end)
-	require.Zero(t, f.ledger.PendingCount())
+	require.Zero(t, f.gapLog.PendingCount())
 }
 
 // marker 不存在、或冻结全集与本批标的没有交集：不冻结，保持原来的一次运行，期望标的由数据层兜底。
@@ -98,7 +98,7 @@ func TestGapFillerKeepsPendingWhenFrozenUniverseReadFails(t *testing.T) {
 	f.now = gapT0.Add(6 * time.Minute)
 	f.filler.tick(context.Background())
 	require.Empty(t, f.chunks.calls)
-	require.Equal(t, 1, f.ledger.PendingCount())
+	require.Equal(t, 1, f.gapLog.PendingCount())
 }
 
 // 失效重算的生产入口（seriesFollower.run）没有单一的触发事件可读 marker：Selection 只给标的、不是冻结全集，
@@ -107,7 +107,7 @@ func TestSeriesFollowerRecomputeSelectionIsNotFrozen(t *testing.T) {
 	factor := gapFactor("ma", domain.FactorTypeTimeSeries, false)
 	f := newGapFixture(t, fakeUniverse{}, factor)
 	follower := &seriesFollower{sets: f.sets, source: fakeColumns{}, exec: f.chunks}
-	set, _ := f.sets.SetByID("fset")
+	set, _ := f.sets.TaskByID("fset")
 	err := follower.run(context.Background(), set, map[string]struct{}{"BTC": {}}, false, gapT0, gapT0.Add(time.Minute))
 	require.NoError(t, err)
 	require.Len(t, f.chunks.calls, 1)
@@ -180,7 +180,7 @@ func TestGapFillerMixesPeriodsWithAndWithoutFrozenUniverse(t *testing.T) {
 	require.Equal(t, minuteAt(3), f.chunks.calls[1].end)
 	requireFrozen(t, f.chunks.calls[2], "BTC")
 	require.Equal(t, minuteAt(3), f.chunks.calls[2].start)
-	require.Zero(t, f.ledger.PendingCount())
+	require.Zero(t, f.gapLog.PendingCount())
 }
 
 // 不相邻的周期即使冻结全集相同也不合并：中间那些没有待办的周期不该被重算。
@@ -211,7 +211,7 @@ func TestGapFillerDailyTaskMergesOnlyAdjacentDays(t *testing.T) {
 	}}
 	f := newGapFixture(t, fakeUniverse{}, factor)
 	set := f.sets.sets["fset"]
-	set.Set.Freq = "1d"
+	set.Task.Freq = "1d"
 	f.filler.cfg.GiveUpAfter = 10 * day // 日线任务的待办要等好几天：不能被 6 小时的放弃时限先记 gave_up
 	f.sets.sets["fset"] = set
 	frozenFiller(f, universe)
@@ -323,7 +323,7 @@ func TestGapFillerMarkerReadFailureOnlyHoldsThatPeriod(t *testing.T) {
 	require.Equal(t, minuteAt(0), f.chunks.calls[0].start)
 	require.Equal(t, minuteAt(1), f.chunks.calls[0].end)
 	require.Equal(t, minuteAt(2), f.chunks.calls[1].start)
-	pending := f.ledger.Pending()
+	pending := f.gapLog.Pending()
 	require.Len(t, pending, 1)
 	require.Equal(t, minuteAt(1), pending[0].Period, "读失败的那一期留待下一轮")
 }
@@ -343,14 +343,14 @@ func TestGapFillerHoldsPendingWhileMarkerMayStillBeWritten(t *testing.T) {
 	f.now = gapT0.Add(time.Minute)
 	f.filler.tick(context.Background())
 	require.Empty(t, f.chunks.calls, "刚记下，marker 可能还没写：保留")
-	require.Equal(t, 1, f.ledger.PendingCount())
+	require.Equal(t, 1, f.gapLog.PendingCount())
 
 	universe.byPeriod[minuteAt(0).Unix()] = frozen("BTC") // marker 写好了
 	f.now = gapT0.Add(2 * time.Minute)
 	f.filler.tick(context.Background())
 	require.Len(t, f.chunks.calls, 1)
 	requireFrozen(t, f.chunks.calls[0], "BTC")
-	require.Zero(t, f.ledger.PendingCount())
+	require.Zero(t, f.gapLog.PendingCount())
 
 	// 超过 Settle 仍读不到 marker：按原逻辑退回兜底，一次运行、不是冻结全集。
 	late := newGapFixture(t, fakeUniverse{}, factor)
@@ -374,12 +374,12 @@ func TestGapFillerCrossSectionHoldsWhileMarkerMayStillBeWritten(t *testing.T) {
 	f.now = gapT0.Add(time.Minute)
 	f.filler.tick(context.Background())
 	require.Empty(t, f.chunks.calls)
-	require.Equal(t, 1, f.ledger.PendingCount(), "marker 可能还没写：保留，不 gave_up")
+	require.Equal(t, 1, f.gapLog.PendingCount(), "marker 可能还没写：保留，不 gave_up")
 
 	f.now = gapT0.Add(6 * time.Minute)
 	f.filler.tick(context.Background())
 	require.Empty(t, f.chunks.calls)
-	require.Zero(t, f.ledger.PendingCount(), "超过 Settle 仍读不到：按原逻辑 gave_up")
+	require.Zero(t, f.gapLog.PendingCount(), "超过 Settle 仍读不到：按原逻辑 gave_up")
 }
 
 // “未找到”也缓存：同一轮里同一（数据集、周期）读不到 marker 只读一次；读失败不缓存，下一次还会再读；新一轮清空缓存。

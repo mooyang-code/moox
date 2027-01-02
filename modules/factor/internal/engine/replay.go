@@ -46,7 +46,7 @@ const (
 // ReplayDeps 是回放会话用到的引擎能力。
 type ReplayDeps struct {
 	Sets interface {
-		SetByID(string) (domain.EngineTask, SetLookup)
+		TaskByID(string) (domain.EngineTask, TaskLookup)
 	}
 	Source SourceDataset
 	Store  *seriesstore.Store
@@ -231,8 +231,8 @@ func (m *replayManager) Open(ctx context.Context, req ReplayOpenRequest) (Replay
 	if err != nil {
 		return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_INVALID_PARAM, "to：%w", err)
 	}
-	set, lookup := m.deps.Sets.SetByID(req.TaskID)
-	if lookup != SetFound {
+	set, lookup := m.deps.Sets.TaskByID(req.TaskID)
+	if lookup != TaskFound {
 		return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_NOT_FOUND, "因子任务 %s 不在引擎目录里（未启用或结果数据集未就绪）", req.TaskID)
 	}
 	set.Members = CompileMembers(set.Members)
@@ -240,16 +240,16 @@ func (m *replayManager) Open(ctx context.Context, req ReplayOpenRequest) (Replay
 		release := m.deps.Pin(set)
 		defer release() // 会话登记之后由会话表保留它引用的版本（udfHashes）
 		// 固定之前目录可能已经切换了版本：以固定之后的目录为准，不一致就让调用方重试。
-		if current, lookup := m.deps.Sets.SetByID(req.TaskID); lookup != SetFound || taskUDFKey(current) != taskUDFKey(set) {
+		if current, lookup := m.deps.Sets.TaskByID(req.TaskID); lookup != TaskFound || taskUDFKey(current) != taskUDFKey(set) {
 			return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_CONFLICT, "目录刚刚发生变化（任务引用的自定义算子版本切换或任务离开目录），请重试")
 		}
 	}
-	step, err := seriesstore.Step(set.Set.Freq)
+	step, err := seriesstore.Step(set.Task.Freq)
 	if err != nil {
 		return ReplayOpenResponse{}, replayWrap(commonpb.ErrorCode_INVALID_PARAM, err)
 	}
 	// 回放接口是换算边界：请求里的区间是真实时间，会话内全部换到轴上。
-	axis, err := periodclock.AxisFor(set.Set.SpaceID, set.Set.Freq)
+	axis, err := periodclock.AxisFor(set.Task.SpaceID, set.Task.Freq)
 	if err != nil {
 		return ReplayOpenResponse{}, replayWrap(commonpb.ErrorCode_INVALID_PARAM, err)
 	}
@@ -257,12 +257,12 @@ func (m *replayManager) Open(ctx context.Context, req ReplayOpenRequest) (Replay
 	from, fromErr := axis.ToAxis(realFrom)
 	to, toErr := axis.EndToAxis(realTo)
 	if fromErr != nil || toErr != nil || !from.Before(to) {
-		return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_INVALID_PARAM, "回放区间 [%s, %s) 必须按 %s 对齐且 from 早于 to", req.From, req.To, set.Set.Freq)
+		return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_INVALID_PARAM, "回放区间 [%s, %s) 必须按 %s 对齐且 from 早于 to", req.From, req.To, set.Task.Freq)
 	}
 	lookback := domain.MaxLookback(set.Members)
 	start := from.Add(-time.Duration(lookback-1+req.ExtraPeriods) * step)
 	last := to.Add(-step)
-	src := seriesstore.Source{SpaceID: set.Set.SpaceID, DatasetID: set.Set.SourceDatasetID, Freq: set.Set.Freq}
+	src := seriesstore.Source{SpaceID: set.Task.SpaceID, DatasetID: set.Task.SourceDatasetID, Freq: set.Task.Freq}
 
 	m.closeSession(req.ReplayID)
 	fields, ok, err := m.deps.Store.Schema(src)
@@ -729,7 +729,7 @@ func (s *replaySession) compute(ctx context.Context, runner *pipeline.Runner, pe
 	}
 	// 回放按标的选范围：本期的全集取这些标的里在快照中本期已经开始、还没结束的（实时取完成事件的全集），已下架的标的不进全集。
 	plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{
-		Set: s.set.Set, Members: s.set.Members, Params: params, PeriodTime: period,
+		Task: s.set.Task, Members: s.set.Members, Params: params, PeriodTime: period,
 		UniverseSubjects: periodSubjects(s.view, universe, period.Unix()),
 	})
 	if err != nil {

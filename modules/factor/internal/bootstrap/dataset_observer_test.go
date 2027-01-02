@@ -33,7 +33,7 @@ func TestFactorDatasetObserverReportsEngineRuns(t *testing.T) {
 	datasets, err := report.NewDatasetMetrics(registry, "factor")
 	require.NoError(t, err)
 	set := func(id, dataset string, ready bool) domain.EngineTask {
-		return domain.EngineTask{Set: domain.FactorTask{TaskID: id, SpaceID: "crypto", ResultDatasetID: dataset, Freq: "1m"}, ResultReady: ready}
+		return domain.EngineTask{Task: domain.FactorTask{TaskID: id, SpaceID: "crypto", ResultDatasetID: dataset, Freq: "1m"}, ResultReady: ready}
 	}
 	period := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
 	engine := &fakeEngineView{
@@ -68,7 +68,7 @@ func TestFactorDatasetObserverAcceptsSamePeriodUpgradedByRepair(t *testing.T) {
 	live := period.Add(time.Hour + 9*time.Second)
 	repaired := period.Add(time.Hour + 4*time.Minute)
 	engine := &fakeEngineView{
-		sets: []domain.EngineTask{{Set: domain.FactorTask{TaskID: "spot_1h", SpaceID: "crypto", ResultDatasetID: "dataset_factor_spot_1h", Freq: "1h"}, ResultReady: true}},
+		sets: []domain.EngineTask{{Task: domain.FactorTask{TaskID: "spot_1h", SpaceID: "crypto", ResultDatasetID: "dataset_factor_spot_1h", Freq: "1h"}, ResultReady: true}},
 		runs: []domain.TaskRunSummary{{TaskID: "spot_1h", LastPeriodTime: period.Unix(), CompletedAt: live, LastStatus: "degraded", WarmingSubjects: 511, FailedSubjects: []string{"A"}}},
 	}
 	observer := newFactorDatasetObserver(engine, datasets)
@@ -107,7 +107,7 @@ func TestFactorDatasetObserverAcceptsSamePeriodUpgradedByRepair(t *testing.T) {
 	require.Equal(t, 2.0, runs())
 }
 
-// 有标的跳过（记入跳过账本）的一期首次观测时已经是正式结果（推进了水位），补齐后升级为成功：水位不再前进，观察器主动补报一次。
+// 有标的跳过（记入缺口日志）的一期首次观测时已经是正式结果（推进了水位），补齐后升级为成功：水位不再前进，观察器主动补报一次。
 func TestFactorDatasetObserverFlushesWhenFormalPeriodTurnsSuccessful(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	datasets, err := report.NewDatasetMetrics(registry, "factor")
@@ -118,7 +118,7 @@ func TestFactorDatasetObserverFlushesWhenFormalPeriodTurnsSuccessful(t *testing.
 		Factors: []domain.FactorPeriodState{{FactorID: "f1", Status: "degraded", FailedSubjects: []string{"A"}}},
 	}
 	engine := &fakeEngineView{
-		sets: []domain.EngineTask{{Set: domain.FactorTask{TaskID: "spot_1h", SpaceID: "crypto", ResultDatasetID: "dataset_factor_spot_1h", Freq: "1h"}, ResultReady: true}},
+		sets: []domain.EngineTask{{Task: domain.FactorTask{TaskID: "spot_1h", SpaceID: "crypto", ResultDatasetID: "dataset_factor_spot_1h", Freq: "1h"}, ResultReady: true}},
 		runs: []domain.TaskRunSummary{partial},
 	}
 	observer := newFactorDatasetObserver(engine, datasets)
@@ -195,7 +195,7 @@ func TestFactorDatasetObserverStopsExpectingPausedTasks(t *testing.T) {
 	require.NoError(t, err)
 	period := time.Date(2026, 10, 27, 6, 0, 0, 0, time.UTC)
 	task := func(id, dataset string) domain.EngineTask {
-		return domain.EngineTask{Set: domain.FactorTask{TaskID: id, SpaceID: "crypto", ResultDatasetID: dataset, Freq: "1m"}, ResultReady: true}
+		return domain.EngineTask{Task: domain.FactorTask{TaskID: id, SpaceID: "crypto", ResultDatasetID: dataset, Freq: "1m"}, ResultReady: true}
 	}
 	engine := &fakeEngineView{
 		sets: []domain.EngineTask{task("spot", "dataset_factor_spot"), task("swap", "dataset_factor_swap")},
@@ -236,7 +236,7 @@ func TestFactorDatasetObserverReportsPausedTasksAfterARestart(t *testing.T) {
 	datasets, err := report.NewDatasetMetrics(registry, "factor")
 	require.NoError(t, err)
 	engine := &fakeEngineView{
-		sets:    []domain.EngineTask{{Set: domain.FactorTask{TaskID: "spot", SpaceID: "crypto", ResultDatasetID: "dataset_factor_spot", Freq: "1m"}, ResultReady: true}},
+		sets:    []domain.EngineTask{{Task: domain.FactorTask{TaskID: "spot", SpaceID: "crypto", ResultDatasetID: "dataset_factor_spot", Freq: "1m"}, ResultReady: true}},
 		runners: []domain.RunnerStatus{{TaskID: "spot", Paused: true}},
 	}
 	observer := newFactorDatasetObserver(engine, datasets)
@@ -251,7 +251,7 @@ func TestFactorDatasetObserverReportsPausedTasksAfterARestart(t *testing.T) {
 func TestFactorDatasetObserverGracesNewTasksBeforeFirstPeriod(t *testing.T) {
 	created := time.Date(2026, 10, 9, 8, 0, 0, 0, time.UTC) // 周五 16:00（北京时间）
 	set := func(id, dataset string) domain.EngineTask {
-		return domain.EngineTask{Set: domain.FactorTask{TaskID: id, SpaceID: "stockcn", ResultDatasetID: dataset, Freq: "5m", CreatedAt: created}, ResultReady: true}
+		return domain.EngineTask{Task: domain.FactorTask{TaskID: id, SpaceID: "stockcn", ResultDatasetID: dataset, Freq: "5m", CreatedAt: created}, ResultReady: true}
 	}
 	newObserver := func(engine *fakeEngineView) (*factorDatasetObserver, *prometheus.Registry) {
 		registry := prometheus.NewRegistry()
@@ -293,7 +293,7 @@ func TestFactorDatasetObserverPausesSeedingTasks(t *testing.T) {
 	datasets, err := report.NewDatasetMetrics(registry, "factor")
 	require.NoError(t, err)
 	task := func(id, dataset string, seeding bool) domain.EngineTask {
-		return domain.EngineTask{Set: domain.FactorTask{TaskID: id, SpaceID: "stockus", ResultDatasetID: dataset, Freq: "5m"}, ResultReady: true, SourceSeeding: seeding}
+		return domain.EngineTask{Task: domain.FactorTask{TaskID: id, SpaceID: "stockus", ResultDatasetID: dataset, Freq: "5m"}, ResultReady: true, SourceSeeding: seeding}
 	}
 	engine := &fakeEngineView{sets: []domain.EngineTask{task("seeding", "dataset_factor_seeding", true), task("normal", "dataset_factor_normal", false)}}
 	observer := newFactorDatasetObserver(engine, datasets)
@@ -316,7 +316,7 @@ func TestFactorDatasetObserverSkipsRunsOfSeedingTasks(t *testing.T) {
 	period := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	now := period.Add(10 * time.Minute)
 	task := func(id, space, dataset string, seeding bool) domain.EngineTask {
-		return domain.EngineTask{Set: domain.FactorTask{TaskID: id, SpaceID: space, ResultDatasetID: dataset, Freq: "5m"}, ResultReady: true, SourceSeeding: seeding}
+		return domain.EngineTask{Task: domain.FactorTask{TaskID: id, SpaceID: space, ResultDatasetID: dataset, Freq: "5m"}, ResultReady: true, SourceSeeding: seeding}
 	}
 	engine := &fakeEngineView{
 		sets: []domain.EngineTask{task("a_seeding", "stockus", "dataset_factor_seeding", true), task("b_normal", "crypto", "dataset_factor_normal", false)},
@@ -374,7 +374,7 @@ func TestFactorDatasetObserverReportsOffsetFrequency(t *testing.T) {
 	completedAt := period.Add(time.Hour + 5*time.Second)
 	engine := &fakeEngineView{
 		sets: []domain.EngineTask{{
-			Set:         domain.FactorTask{TaskID: "ftask_off", SpaceID: "crypto", ResultDatasetID: "dataset_factor_off", Freq: "1h@15m"},
+			Task:        domain.FactorTask{TaskID: "ftask_off", SpaceID: "crypto", ResultDatasetID: "dataset_factor_off", Freq: "1h@15m"},
 			ResultReady: true,
 		}},
 		runs: []domain.TaskRunSummary{{

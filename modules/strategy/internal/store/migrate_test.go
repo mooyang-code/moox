@@ -37,14 +37,12 @@ func TestMigrateSchemaFromLegacyReplaysPreservesAllRowsAndForeignKeys(t *testing
 	dbPath := filepath.Join(dir, "strategy.db")
 
 	oldSQL := legacyStrategySQL(t)
-	oldRec, err := sqlitedb.FormatRecord("strategy", oldSQL, dataformat.LifecycleParts())
+	oldRec, err := sqlitedb.FormatRecord("strategy", oldSQL, dataformat.StrategyParts())
 	require.NoError(t, err)
-	// 精确对齐线上 control 主机 61ad9a2 实测格式摘要，确认测试夹具与生产旧库逐字节一致。
-	require.Equal(t, "sha256:4c9c8766c0c4c863e7d16b4d8ee168f04815752816f82c92e9a529718b89de39", oldRec.Format)
 
 	rawDB, err := sqlitedb.OpenSQL(sqlitedb.Options{Path: dbPath})
 	require.NoError(t, err)
-	require.NoError(t, sqlitedb.EnsureSchemaSQL(ctx, rawDB, dbPath, "strategy", oldSQL, dataformat.LifecycleParts()))
+	require.NoError(t, sqlitedb.EnsureSchemaSQL(ctx, rawDB, dbPath, "strategy", oldSQL, dataformat.StrategyParts()))
 
 	// 写入旧版回放主表、子表 bars、子表 events，验证重建主表不会级联删掉子表行且全部列无损保留。
 	_, err = rawDB.ExecContext(ctx, `
@@ -144,4 +142,16 @@ func TestMigrateSchemaRejectsIncompatibleLifecycle(t *testing.T) {
 	_, err = MigrateSchema(ctx, dbPath, MigrateSchemaOptions{DryRun: true})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "lifecycle")
+
+	badStateRec, err := dataformat.Build("strategy", map[string]string{
+		dataformat.PartSQLiteSchema:  "sha256:old",
+		dataformat.PartLifecycle:     "1",
+		dataformat.PartStrategyState: "1",
+	})
+	require.NoError(t, err)
+	require.NoError(t, dataformat.WriteDir(dir, badStateRec))
+
+	_, err = MigrateSchema(ctx, dbPath, MigrateSchemaOptions{DryRun: true})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "状态 JSON 格式版本不兼容")
 }

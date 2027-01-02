@@ -57,7 +57,7 @@ func TestGeneratedACLLetsTradeConsumeDelistEvents(t *testing.T) {
 	adminJS, err := admin.JetStream()
 	require.NoError(t, err)
 	for _, stream := range []nats.StreamConfig{
-		{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v1.>", "moox.event.storage.view.data.ready.v2.>"}},
+		{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v2.>", "moox.event.storage.view.data.ready.v2.>"}},
 		{Name: "MOOX_COLLECTOR", Subjects: []string{"moox.event.collector.kline.backfilled.v1.>", "moox.event.collector.instrument.delist_scheduled.v1.>"}},
 		{Name: "MOOX_TRADE", Subjects: []string{"moox.event.trade.target.weight_requested.v1.>"}, Retention: nats.WorkQueuePolicy},
 	} {

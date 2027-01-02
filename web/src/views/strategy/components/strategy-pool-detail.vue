@@ -5,7 +5,7 @@
       <span class="muted">{{ headText }}</span>
     </header>
     <p class="pool-note">
-      成员净值是按收盘价成交的模拟账本曲线（含手续费，不计强平；池写了 fees.funding_column
+      成员净值是按收盘价成交的持仓簿曲线（含手续费，不计强平；池写了 fees.funding_column
       才计资金费），只用来分配资金，不代表实盘收益。图表只覆盖当前已加载的{{ source }}（共 {{ periods.length }} 期，{{
         rangeText
       }}）；横轴按期排列，不按时间等距，不同会话之间的曲线不连接。

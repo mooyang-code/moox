@@ -63,7 +63,7 @@ func usTargetDelivery(t *testing.T, now time.Time, logicalID, targetID string, s
 // 美股模拟盘从头到尾：建账户（场所 USSTOCK、按 USD 结算）→ 策略的权重目标 → 换算成整股数量（买不起一股的不买）→ 模拟订单
 // → 按现价成交（腾讯没有盘口）→ 美股费用（佣金最低 1 美元、卖出加 SEC 费）→ 持仓 → 流水；当日买入当日可卖（T+0）；
 // 时段外的目标留到开盘；不在标的表里的标的拒绝并写明原因。
-func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
+func TestUSPaperTargetToOrderFillPositionBills(t *testing.T) {
 	ctx := spacecontext.WithSpaceID(context.Background(), testSpace)
 	now := time.Now().UTC()
 	clock := func() time.Time { return now }
@@ -173,7 +173,7 @@ func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
 	f := buildFixture(db, path, newFakeExchange(exchange.MarketTypeEquity), adapter)
 	f.orders.Now, f.orders.Validator.Now = clock, clock
 	f.orders.Validator.Quotes = adapterSource{adapter: adapter}
-	f.reducer.Now = clock
+	f.applier.Now = clock
 	f.sync.Now = func() time.Time { return now.Add(time.Second) }
 	syncAccount := func() store.TradingAccountRecord {
 		_, err := f.sync.SyncAccount(ctx, accountID)
@@ -202,7 +202,7 @@ func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
 	}
 	match := func() {
 		matcher := &paperexec.Matcher{
-			Store: db, Reducer: f.reducer, Exchanges: registry, Now: clock,
+			Store: db, Applier: f.applier, Exchanges: registry, Now: clock,
 			Refresh: func(ctx context.Context, id string) error {
 				_, err := f.sync.SyncAccount(ctx, id)
 				return err
@@ -302,12 +302,12 @@ func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
 	require.Equal(t, "99997.79", decimal(balance(account, "USD").Total).String())
 
 	// 流水：两笔成交各一条手续费，币种 USD。
-	page, err := adapter.ListLedger(ctx, exchange.LedgerQuery{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Limit: 10})
+	page, err := adapter.ListBills(ctx, exchange.BillQuery{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Entries, 2)
 	fees := map[string]bool{}
 	for _, entry := range page.Entries {
-		require.Equal(t, exchange.LedgerFee, entry.Type)
+		require.Equal(t, exchange.BillFee, entry.Type)
 		require.Equal(t, "USD", entry.Asset)
 		require.Equal(t, exchange.MarketTypeEquity, entry.Market)
 		require.Equal(t, "AAPL.XNAS", entry.ExchangeSymbol)

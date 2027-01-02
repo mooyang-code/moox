@@ -11,7 +11,7 @@ import (
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
@@ -87,7 +87,7 @@ func openLiveHarness(
 	}
 	syncService := &accountsync.Service{
 		Store: database, Adapters: manager, SessionState: manager,
-		Fills: &fillreduce.Reducer{Store: database}, Orders: orders,
+		Fills: &fillapply.Applier{Store: database}, Orders: orders,
 	}
 	probe := newPrivateOrderProbe()
 	syncer := wiring.AccountSyncer{Service: syncService}

@@ -392,7 +392,7 @@ func (r *renderer) configFile(component servicecatalog.Component, name string, r
 			set("engine.id", id+"@"+r.Host.Name)
 			set("catalog_sync.state_file", path.Join(data, "engine/catalog.json"))
 			set("seriesstore.dir", path.Join(data, "seriesstore"))
-			set("gap.ledger_dir", path.Join(data, "gap"))
+			set("gap.log_dir", path.Join(data, "gap"))
 			set("watermark.state_file", path.Join(data, "engine/watermarks.json"))
 			set("params.cache_file", path.Join(data, "engine/param_cache.json"))
 			// 这两项也要放进数据目录：config/<组件> 每次部署整目录替换，留在那里暂停状态和 UDF 缓存会被删掉。

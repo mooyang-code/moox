@@ -107,7 +107,7 @@ func (s *Service) PreviewFactor(ctx context.Context, req *factorpb.PreviewFactor
 		return &factorpb.PreviewFactorRsp{RetInfo: mapErr(err)}, nil
 	}
 	result, err := s.previewer.Preview(ctx, preview.Request{
-		Set: set, Factor: def, Subjects: factorwire.CloneStrings(req.GetSubjects()), Periods: int(req.GetPeriods()),
+		Task: set, Factor: def, Subjects: factorwire.CloneStrings(req.GetSubjects()), Periods: int(req.GetPeriods()),
 		Params: factorwire.SnapshotFromPB(req.GetParams()),
 	})
 	if err != nil {

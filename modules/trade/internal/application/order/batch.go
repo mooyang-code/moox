@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -156,7 +156,7 @@ func (s *Service) closeBatchAccountReadiness(ctx context.Context, spaceID, accou
 	}
 	defer unlock()
 	return s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		return tx.UpdateTradingAccountReadiness(spaceID, accountID, false, s.now().UnixMilli(), fillreduce.AwaitingBalanceReason)
+		return tx.UpdateTradingAccountReadiness(spaceID, accountID, false, s.now().UnixMilli(), fillapply.AwaitingBalanceReason)
 	})
 }
 

@@ -58,7 +58,7 @@ func TestReplayObservedHistoryIncludesDelisted(t *testing.T) {
 	def := domain.MustDefinition("obs", "obs", "cross_section_history: observed\noutput: ts_mean(cs_rank(close), 3)\n")
 	def.AllowPartialUniverse = true
 	set := uncompiled(domain.EngineTask{
-		Set: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
+		Task: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
 			ResultDatasetID: "result_dataset_a", Status: domain.TaskStatusEnabled},
 		Members: domain.AsMembers(def), ResultReady: true,
 	})
@@ -93,7 +93,7 @@ func TestReplayObservedHistoryIncludesDelisted(t *testing.T) {
 		if expected, ok := want[minute]; ok {
 			require.InDelta(t, expected, got, 1e-12, "minute %d", minute)
 		}
-		plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Set: set.Set, Members: set.Members, PeriodTime: period,
+		plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Task: set.Task, Members: set.Members, PeriodTime: period,
 			UniverseSubjects: []string{"A", "B"}})
 		require.NoError(t, err)
 		plan.HistorySubjects, err = live.HistorySubjects(ctx, plan)

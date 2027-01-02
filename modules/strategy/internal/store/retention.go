@@ -132,7 +132,7 @@ func (s *Store) DeleteReplaysBefore(ctx context.Context, cutoff time.Time) (int6
 	}
 }
 
-// DeleteReplaysBeyond 让每个空间只保留最近 keep 个已结束的回放：每期都记录持仓账本，一个长回放可达数十 MB，
+// DeleteReplaysBeyond 让每个空间只保留最近 keep 个已结束的回放：每期都记录持仓簿，一个长回放可达数十 MB，
 // 只按天数清理挡不住频繁回放把数据库撑大。运行中与排队中的回放不删。
 func (s *Store) DeleteReplaysBeyond(ctx context.Context, keep int) (int64, error) {
 	if keep <= 0 {

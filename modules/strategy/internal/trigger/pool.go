@@ -138,7 +138,7 @@ func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string
 }
 
 // carriedSummary 是策略池 skipped 记录里写的摘要与需要人工处理的成员列表：成员的状态与原因（就绪判断或求值阶段各成员的原因；
-// 没有逐成员原因时所有成员都记这条跳过原因），账本与比例取实例当前的规则状态（跳过的期不动它）。普通策略写空对象；池的状态读不到或无法解析时按空状态写摘要。
+// 没有逐成员原因时所有成员都记这条跳过原因），持仓簿与比例取实例当前的规则状态（跳过的期不动它）。普通策略写空对象；池的状态读不到或无法解析时按空状态写摘要。
 func (h *Handler) carriedSummary(ctx context.Context, p *periodContext, reason, detail string) (json.RawMessage, []string, error) {
 	rt := p.runtime
 	if rt.pool == nil {

@@ -68,13 +68,13 @@ func (fx *fixture) latest(t *testing.T, subject string) time.Time {
 // 补算类计划的期望标的：本地没有数据的期望标的（SOL）照常保留，按缺数处理；本地完全没有数据时报 ErrNoLocalData。
 func TestExpectedSubjectsKeepsSubjectsWithoutLocalData(t *testing.T) {
 	fx := newFixture(t, mean3())
-	_, err := fx.data.ExpectedSubjects(context.Background(), pipeline.Plan{Set: fx.set.Set, Expected: []string{"BTC"}, TargetEnd: at(10)})
+	_, err := fx.data.ExpectedSubjects(context.Background(), pipeline.Plan{Task: fx.set.Task, Expected: []string{"BTC"}, TargetEnd: at(10)})
 	require.ErrorIs(t, err, ErrNoLocalData, "本地一个标的都没有：没有可补的数据，补算直接报错")
 
 	fx.st.put("BTC", 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	fx.st.put("ETH", 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"BTC", "ETH"}))
-	subjects, err := fx.data.ExpectedSubjects(context.Background(), pipeline.Plan{Set: fx.set.Set, Expected: []string{"BTC", "ETH", "SOL"}, TargetEnd: at(10)})
+	subjects, err := fx.data.ExpectedSubjects(context.Background(), pipeline.Plan{Task: fx.set.Task, Expected: []string{"BTC", "ETH", "SOL"}, TargetEnd: at(10)})
 	require.NoError(t, err)
 	require.Equal(t, []string{"BTC", "ETH", "SOL"}, subjects)
 }
@@ -90,7 +90,7 @@ func TestRecalcAcrossTagSwitchWritesEveryPeriod(t *testing.T) {
 	// 同步只取最近的回看窗口：更早的几根直接写进本地存储（补算只读本地）。
 	fx.putLocalEarly(t, "BTC", plainTag, minutesBetween(0, 4)...)
 	fx.putLocalEarly(t, "BTC", "venue:b", minutesBetween(5, 9)...)
-	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: fx.set.Set, Members: fx.set.Members, TargetStart: at(3), TargetEnd: at(8),
+	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: fx.set.Task, Members: fx.set.Members, TargetStart: at(3), TargetEnd: at(8),
 		Expected: []string{"BTC"}, Available: []string{"BTC"}, CarryColumns: []string{"close", "volume"}, WriteCarry: true}
 	outcome, err := fx.runner.Run(context.Background(), plan)
 	require.NoError(t, err)
@@ -114,7 +114,7 @@ func minutesBetween(from, to int) []int {
 // fillItems 对 BTC 在 [start, end) 做只填充恢复（没有冻结全集），返回每个周期的逐项结果。
 func fillItems(t *testing.T, fx *fixture, member string, start, end int) map[int]pipeline.ItemStatus {
 	t.Helper()
-	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: fx.set.Set, Members: fx.set.Members, TargetStart: at(start), TargetEnd: at(end),
+	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: fx.set.Task, Members: fx.set.Members, TargetStart: at(start), TargetEnd: at(end),
 		Expected: []string{"BTC"}, Available: []string{"BTC"}, CarryColumns: []string{"close", "volume"}, FillOnly: true}
 	outcome, err := fx.runner.Run(context.Background(), plan)
 	require.NoError(t, err)
@@ -152,13 +152,13 @@ func TestSingleTagRecalcBeforeListingKeepsExistingRanks(t *testing.T) {
 		}
 	}
 	subjects := []string{"BTC", "ETH", "SOL"}
-	expected, err := fx.data.ExpectedSubjects(context.Background(), pipeline.Plan{Set: fx.set.Set, Expected: subjects, TargetStart: at(5), TargetEnd: at(10)})
+	expected, err := fx.data.ExpectedSubjects(context.Background(), pipeline.Plan{Task: fx.set.Task, Expected: subjects, TargetStart: at(5), TargetEnd: at(10)})
 	require.NoError(t, err)
 	require.Equal(t, []string{"BTC", "ETH"}, expected, "区间结束时还没上市的 SOL 不在期望标的里")
 
 	executor := recalcexec.NewExecutor(fx.runner)
 	source := func(context.Context) (recalcexec.Selection, error) {
-		return recalcexec.Selection{Set: fx.set.Set, Members: fx.set.Members, Subjects: subjects, Columns: []string{"close", "volume"}}, nil
+		return recalcexec.Selection{Task: fx.set.Task, Members: fx.set.Members, Subjects: subjects, Columns: []string{"close", "volume"}}, nil
 	}
 	require.NoError(t, executor.Run(context.Background(), recalcexec.Window{Start: at(5), End: at(10)}, source,
 		func(context.Context, time.Time, pipeline.Outcome) (bool, error) { return false, nil }))

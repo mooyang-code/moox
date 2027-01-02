@@ -15,9 +15,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// 账本与完成标记的判定金样：完成、降级、迟到提交、重复提交、截止判定，以及写入方上报的标记。
+// 周期记录与完成标记的判定金样：完成、降级、迟到提交、重复提交、截止判定，以及写入方上报的标记。
 // 金样只经由改键前后都保留的入口（登记快照、周期提交、截止判定、写入方上报、按触发事件查询、
-// 删除数据集）读写，账本怎么存不影响它。
+// 删除数据集）读写，周期记录怎么存不影响它。
 
 const (
 	goldenSpace    = "crypto"
@@ -73,7 +73,7 @@ func goldenErrorIs(t *testing.T, err error, kind string) {
 	}
 }
 
-type ledgerStep struct {
+type trackerStep struct {
 	at           time.Duration // 时钟，相对周期起点
 	commit       []uint32      // 本步提交的序列序号
 	historic     bool          // 行时间取上一周期（历史行）
@@ -84,11 +84,11 @@ type ledgerStep struct {
 	wantErr      string        // 提交的错误类别，见 goldenErrorIs
 }
 
-type ledgerCase struct {
+type trackerCase struct {
 	name             string
 	unified          bool // 用统一数据集的四条序列
-	steps            []ledgerStep
-	wantPeriod       string // 账本里的最终状态，空串表示周期不存在
+	steps            []trackerStep
+	wantPeriod       string // 周期记录里的最终状态，空串表示周期不存在
 	wantMarkers      int
 	wantMarkerStatus string
 	wantUniverse     []string
@@ -96,28 +96,28 @@ type ledgerCase struct {
 	wantStored       map[uint32]float64
 }
 
-func TestGoldenLedgerJudgement(t *testing.T) {
-	commit := func(at time.Duration, indexes []uint32, status string, accepted []uint32) ledgerStep {
-		return ledgerStep{at: at, commit: indexes, wantStatus: status, wantAccepted: accepted}
+func TestGoldenTrackerJudgement(t *testing.T) {
+	commit := func(at time.Duration, indexes []uint32, status string, accepted []uint32) trackerStep {
+		return trackerStep{at: at, commit: indexes, wantStatus: status, wantAccepted: accepted}
 	}
-	finalize := func(at time.Duration) ledgerStep { return ledgerStep{at: at, finalize: true} }
+	finalize := func(at time.Duration) trackerStep { return trackerStep{at: at, finalize: true} }
 	both := []string{"BTC-USDT", "ETH-USDT"}
-	cases := []ledgerCase{
+	cases := []trackerCase{
 		{
 			name:       "逐个提交全部成功后完成",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), commit(62*time.Second, []uint32{1}, "complete", []uint32{1})},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), commit(62*time.Second, []uint32{1}, "complete", []uint32{1})},
 			wantPeriod: "complete", wantMarkers: 1, wantMarkerStatus: "complete", wantUniverse: both, wantFailed: nil,
 			wantStored: map[uint32]float64{0: 1, 1: 1},
 		},
 		{
 			name:       "一次提交全部序列",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{1, 0}, "complete", []uint32{0, 1})},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{1, 0}, "complete", []uint32{0, 1})},
 			wantPeriod: "complete", wantMarkers: 1, wantMarkerStatus: "complete", wantUniverse: both,
 			wantStored: map[uint32]float64{0: 1, 1: 1},
 		},
 		{
 			name: "等待中重复提交同一序列照常写入且只计一次",
-			steps: []ledgerStep{
+			steps: []trackerStep{
 				commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}),
 				{at: 62 * time.Second, commit: []uint32{0}, value: 2, wantStatus: "waiting", wantAccepted: []uint32{0}},
 				commit(63*time.Second, []uint32{1}, "complete", []uint32{1}),
@@ -127,7 +127,7 @@ func TestGoldenLedgerJudgement(t *testing.T) {
 		},
 		{
 			name: "完成后重复提交不再写入也不再发标记",
-			steps: []ledgerStep{
+			steps: []trackerStep{
 				commit(61*time.Second, []uint32{0, 1}, "complete", []uint32{0, 1}),
 				{at: 62 * time.Second, commit: []uint32{1}, value: 2, wantStatus: "complete", wantAccepted: []uint32{1}},
 			},
@@ -136,72 +136,72 @@ func TestGoldenLedgerJudgement(t *testing.T) {
 		},
 		{
 			name:       "截止判定把缺序列的周期降级且只发一次",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), finalize(goldenDeadline), finalize(90 * time.Second)},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), finalize(goldenDeadline), finalize(90 * time.Second)},
 			wantPeriod: "degraded", wantMarkers: 1, wantMarkerStatus: "degraded", wantUniverse: both, wantFailed: []string{"ETH-USDT"},
 			wantStored: map[uint32]float64{0: 1},
 		},
 		{
 			name:       "截止前一纳秒仍在等待",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), finalize(goldenDeadline - time.Nanosecond)},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), finalize(goldenDeadline - time.Nanosecond)},
 			wantPeriod: "waiting", wantMarkers: 0,
 			wantStored: map[uint32]float64{0: 1},
 		},
 		{
 			name:       "截止后一纳秒降级",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), finalize(goldenDeadline + time.Nanosecond)},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), finalize(goldenDeadline + time.Nanosecond)},
 			wantPeriod: "degraded", wantMarkers: 1, wantMarkerStatus: "degraded", wantUniverse: both, wantFailed: []string{"ETH-USDT"},
 			wantStored: map[uint32]float64{0: 1},
 		},
 		{
 			name:       "截止后迟到的提交不写入并降级",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), commit(80*time.Second, []uint32{1}, "degraded", nil)},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), commit(80*time.Second, []uint32{1}, "degraded", nil)},
 			wantPeriod: "degraded", wantMarkers: 1, wantMarkerStatus: "degraded", wantUniverse: both, wantFailed: []string{"ETH-USDT"},
 			wantStored: map[uint32]float64{0: 1},
 		},
 		{
 			name:       "截止时刻的提交算迟到",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), commit(goldenDeadline, []uint32{1}, "degraded", nil)},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), commit(goldenDeadline, []uint32{1}, "degraded", nil)},
 			wantPeriod: "degraded", wantMarkers: 1, wantMarkerStatus: "degraded", wantUniverse: both, wantFailed: []string{"ETH-USDT"},
 			wantStored: map[uint32]float64{0: 1},
 		},
 		{
 			name:       "截止前一纳秒的提交照常完成",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), commit(goldenDeadline-time.Nanosecond, []uint32{1}, "complete", []uint32{1})},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0}, "waiting", []uint32{0}), commit(goldenDeadline-time.Nanosecond, []uint32{1}, "complete", []uint32{1})},
 			wantPeriod: "complete", wantMarkers: 1, wantMarkerStatus: "complete", wantUniverse: both,
 			wantStored: map[uint32]float64{0: 1, 1: 1},
 		},
 		{
 			name:       "完成后迟到的提交仍返回完成",
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0, 1}, "complete", []uint32{0, 1}), {at: 80 * time.Second, commit: []uint32{0}, value: 3, wantStatus: "complete", wantAccepted: []uint32{0}}},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0, 1}, "complete", []uint32{0, 1}), {at: 80 * time.Second, commit: []uint32{0}, value: 3, wantStatus: "complete", wantAccepted: []uint32{0}}},
 			wantPeriod: "complete", wantMarkers: 1, wantMarkerStatus: "complete", wantUniverse: both,
 			wantStored: map[uint32]float64{0: 1, 1: 1},
 		},
 		{
 			name:       "周期未建立且已过截止时拒绝且不建立周期",
-			steps:      []ledgerStep{{at: goldenDeadline, commit: []uint32{0}, wantErr: "deadline_passed"}},
+			steps:      []trackerStep{{at: goldenDeadline, commit: []uint32{0}, wantErr: "deadline_passed"}},
 			wantPeriod: "", wantMarkers: 0,
 		},
 		{
 			name:       "从未提交的周期不产生标记",
-			steps:      []ledgerStep{finalize(90 * time.Second)},
+			steps:      []trackerStep{finalize(90 * time.Second)},
 			wantPeriod: "", wantMarkers: 0,
 		},
 		{
 			name:       "历史行照常写入但不计入目标周期",
-			steps:      []ledgerStep{{at: 61 * time.Second, commit: []uint32{0}, historic: true, wantStatus: "waiting"}, finalize(80 * time.Second)},
+			steps:      []trackerStep{{at: 61 * time.Second, commit: []uint32{0}, historic: true, wantStatus: "waiting"}, finalize(80 * time.Second)},
 			wantPeriod: "degraded", wantMarkers: 1, wantMarkerStatus: "degraded", wantUniverse: both, wantFailed: both,
 		},
 		{
 			name:       "统一数据集只把缺失的序列列为失败",
 			unified:    true,
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{0, 2}, "waiting", []uint32{0, 2}), finalize(goldenDeadline)},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{0, 2}, "waiting", []uint32{0, 2}), finalize(goldenDeadline)},
 			wantPeriod: "degraded", wantMarkers: 1, wantMarkerStatus: "degraded", wantUniverse: both, wantFailed: both,
 			wantStored: map[uint32]float64{0: 1, 2: 1},
 		},
 		{
 			name:       "统一数据集全部成功时没有失败序列",
 			unified:    true,
-			steps:      []ledgerStep{commit(61*time.Second, []uint32{3, 2, 1, 0}, "complete", []uint32{0, 1, 2, 3})},
+			steps:      []trackerStep{commit(61*time.Second, []uint32{3, 2, 1, 0}, "complete", []uint32{0, 1, 2, 3})},
 			wantPeriod: "complete", wantMarkers: 1, wantMarkerStatus: "complete", wantUniverse: both,
 			wantStored: map[uint32]float64{0: 1, 1: 1, 2: 1, 3: 1},
 		},
@@ -254,7 +254,7 @@ func TestGoldenLedgerJudgement(t *testing.T) {
 			if tc.wantMarkers > 0 {
 				marker := markers[0].payload
 				require.Equal(t, tc.wantMarkerStatus, marker.GetStatus())
-				require.Equal(t, "ledger", marker.GetSource())
+				require.Equal(t, "tracker", marker.GetSource())
 				require.Equal(t, goldenDataset, marker.GetDatasetId())
 				require.Equal(t, goldenFreq, marker.GetFrequency())
 				require.Equal(t, goldenPeriod.Unix(), marker.GetPeriodTime())
@@ -283,8 +283,8 @@ func nilIfEmpty(values []string) []string {
 	return values
 }
 
-// 非法提交整体拒绝：同一请求里合法的行也不写入，账本状态与标记都不变。
-func TestGoldenLedgerRejections(t *testing.T) {
+// 非法提交整体拒绝：同一请求里合法的行也不写入，周期记录状态与标记都不变。
+func TestGoldenTrackerRejections(t *testing.T) {
 	type rejectCase struct {
 		name      string
 		noSnap    bool   // 不登记快照
@@ -417,7 +417,7 @@ func TestGoldenLedgerRejections(t *testing.T) {
 }
 
 // 并发提交不丢位：每个序列各提交一次，最后完成且只发一个标记。
-func TestGoldenLedgerConcurrentCommitsCompleteOnce(t *testing.T) {
+func TestGoldenTrackerConcurrentCommitsCompleteOnce(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
 	store := newGoldenStore(t, clock)
@@ -447,8 +447,8 @@ func TestGoldenLedgerConcurrentCommitsCompleteOnce(t *testing.T) {
 	require.Empty(t, markers[0].payload.GetFailedSubjects())
 }
 
-// 账本跨重启保留：重开后截止判定照常把未齐的周期降级。
-func TestGoldenLedgerSurvivesReopen(t *testing.T) {
+// 周期记录跨重启保留：重开后截止判定照常把未齐的周期降级。
+func TestGoldenTrackerSurvivesReopen(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "pebble")
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
@@ -471,7 +471,7 @@ func TestGoldenLedgerSurvivesReopen(t *testing.T) {
 }
 
 // 判定事件超过事件上限：建立周期时就拒绝；建立后才调低上限的周期停在等待、报错，不挡住其他周期。
-func TestGoldenLedgerMarkerSizeLimit(t *testing.T) {
+func TestGoldenTrackerMarkerSizeLimit(t *testing.T) {
 	ctx := context.Background()
 	t.Run("建立周期时预检", func(t *testing.T) {
 		clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
@@ -503,7 +503,7 @@ func TestGoldenLedgerMarkerSizeLimit(t *testing.T) {
 		require.NoError(t, store.Close())
 
 		now := goldenPeriod.Add(goldenDeadline)
-		smallRaw, _, err := BuildLedgerPeriodCompletedMessage(goldenSpace, "", &LedgerPeriodCompleted{
+		smallRaw, _, err := BuildTrackerPeriodCompletedMessage(goldenSpace, "", &TrackerPeriodCompleted{
 			DatasetID: "small", Frequency: goldenFreq, PeriodTime: goldenPeriod.Unix(), Status: "degraded", SnapshotRef: small.SeriesHash,
 			UniverseSubjectIDs: []string{"BTC-USDT"}, FailedSubjects: []string{"BTC-USDT"},
 			CompletedAt: now.UnixMilli(),
@@ -521,7 +521,7 @@ func TestGoldenLedgerMarkerSizeLimit(t *testing.T) {
 }
 
 // 同一时刻的分钟周期与月周期是两期，各自判定。
-func TestGoldenLedgerFrequencyIsPartOfPeriodIdentity(t *testing.T) {
+func TestGoldenTrackerFrequencyIsPartOfPeriodIdentity(t *testing.T) {
 	ctx := context.Background()
 	period := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	clock := newGoldenClock(period.Add(61 * time.Second))
@@ -540,7 +540,7 @@ func TestGoldenLedgerFrequencyIsPartOfPeriodIdentity(t *testing.T) {
 }
 
 // 目标时间的等价写法（带时区）先规范化，再与周期起点精确比较。
-func TestGoldenLedgerEquivalentTimestampNotation(t *testing.T) {
+func TestGoldenTrackerEquivalentTimestampNotation(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
 	store := newGoldenStore(t, clock)
@@ -660,8 +660,8 @@ func TestGoldenProducerMarkers(t *testing.T) {
 	}
 }
 
-// 删除数据集清掉它的账本与完成标记，其他数据集不受影响；重建后从头开始。
-func TestGoldenDeleteDatasetClearsLedgerAndMarkers(t *testing.T) {
+// 删除数据集清掉它的周期记录与完成标记，其他数据集不受影响；重建后从头开始。
+func TestGoldenDeleteDatasetClearsTrackerAndMarkers(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
 	store := newGoldenStore(t, clock)
@@ -721,7 +721,7 @@ func TestGoldenDeleteDatasetClearsLedgerAndMarkers(t *testing.T) {
 }
 
 // 截止判定与迟到提交并发：两边都看到降级，只发一个标记，迟到的行不写入。
-func TestGoldenLedgerDeadlineRacesLateCommit(t *testing.T) {
+func TestGoldenTrackerDeadlineRacesLateCommit(t *testing.T) {
 	for round := 0; round < 20; round++ {
 		ctx := context.Background()
 		clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
@@ -764,7 +764,7 @@ func TestGoldenLedgerDeadlineRacesLateCommit(t *testing.T) {
 
 // 日线的截止时间按 period_time 加一个周期长度再加迟到容忍：Storage 不按数据集的日历推真实收盘时刻
 // （A 股日线在下一交易日早上才采集，套用收盘时刻会让它到达时早已过截止）。
-func TestGoldenLedgerDailyDeadlineUsesPeriodLength(t *testing.T) {
+func TestGoldenTrackerDailyDeadlineUsesPeriodLength(t *testing.T) {
 	ctx := context.Background()
 	day := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
 	clock := newGoldenClock(day.Add(24*time.Hour + time.Minute))

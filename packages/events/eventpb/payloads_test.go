@@ -16,9 +16,9 @@ func TestStorageCompletionEventsRoundTrip(t *testing.T) {
 		new     func() proto.Message
 	}{
 		{
-			name: "dataset period completed (ledger)",
+			name: "dataset period completed (tracker)",
 			payload: &DatasetPeriodCompleted{
-				DatasetId: "spot_kline", Frequency: "1m", PeriodTime: 1786032000, Status: "degraded", Source: "ledger",
+				DatasetId: "spot_kline", Frequency: "1m", PeriodTime: 1786032000, Status: "degraded", Source: "tracker",
 				SnapshotRef: "series-hash-1", UniverseSubjectIds: []string{"BTC-USDT", "ETH-USDT"},
 				FailedSubjects: []string{"ETH-USDT"},
 				CompletedAt:    now,

@@ -260,7 +260,7 @@ func baselineRecalcRun(t *testing.T, scenario baselineRecalcScenario, frozen boo
 	if subjects == nil {
 		subjects = baselineRecalcSubjects
 	}
-	selection := recalcexec.Selection{Set: fx.set.Set, Members: selected, Subjects: subjects,
+	selection := recalcexec.Selection{Task: fx.set.Task, Members: selected, Subjects: subjects,
 		Columns: []string{"close", "volume"}, FillOnly: scenario.fillOnly, FrozenUniverse: frozen}
 	var records [][]string
 	add := func(kind, subject, tag, dataTime, column, value string) {
@@ -553,7 +553,7 @@ func baselineLiveRun(t *testing.T) [][]string {
 	run := func(minute int, universe, upstreamFailed []string) {
 		fx.now = at(minute + 1)
 		plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{
-			Set: fx.set.Set, Members: fx.set.Members, PeriodTime: at(minute),
+			Task: fx.set.Task, Members: fx.set.Members, PeriodTime: at(minute),
 			UniverseSubjects: universe, UpstreamFailed: upstreamFailed,
 			CarryColumns: []string{"close", "volume"},
 		})

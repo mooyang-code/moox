@@ -132,7 +132,7 @@ func TestChangeLogRecordsRecordKeys(t *testing.T) {
 	require.Equal(t, [][2]string{{"a", "1"}, {"a", "2"}, {"b", "1"}}, keys)
 }
 
-// 同一数据集里行、账本标记、记录型行、写入方标记按提交先后排序：标记条目之前的行都已提交。
+// 同一数据集里行、周期记录标记、记录型行、写入方标记按提交先后排序：标记条目之前的行都已提交。
 func TestChangeLogOrdersRowsMarkersAndRecords(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
@@ -140,7 +140,7 @@ func TestChangeLogOrdersRowsMarkersAndRecords(t *testing.T) {
 	series := goldenSeries(t, goldenDefaultSeries())
 	exp := goldenRegister(t, store, clock, goldenSpace, goldenDataset, goldenFreq, series, goldenPeriod, goldenLateness)
 
-	// 先提交一个序列（等待中），再提交另一个序列让账本判定完成：完成标记在第二次行写入之后。
+	// 先提交一个序列（等待中），再提交另一个序列让周期记录判定完成：完成标记在第二次行写入之后。
 	_, err := store.CommitTimeSeriesBatch(ctx, exp, []TimeSeriesBatchItem{{SeriesIndex: 0, Row: goldenRow(goldenSpace, goldenDataset, goldenFreq, series[0], goldenPeriod, 1)}})
 	require.NoError(t, err)
 	_, err = store.CommitTimeSeriesBatch(ctx, exp, []TimeSeriesBatchItem{{SeriesIndex: 1, Row: goldenRow(goldenSpace, goldenDataset, goldenFreq, series[1], goldenPeriod, 1)}})
@@ -172,11 +172,11 @@ func TestChangeLogOrdersRowsMarkersAndRecords(t *testing.T) {
 			require.Greater(t, change.GetSequence(), changes[i-1].GetSequence())
 		}
 	}
-	require.Equal(t, []string{"ranges:" + series[0].SubjectID, "ranges:" + series[1].SubjectID, "marker:ledger", "records", "marker:producer"}, kinds)
+	require.Equal(t, []string{"ranges:" + series[0].SubjectID, "ranges:" + series[1].SubjectID, "marker:tracker", "records", "marker:producer"}, kinds)
 }
 
 // 两个标记写入点都进日志，转发协程读到的就是条目内嵌的那条消息；截止判定的降级也进日志。
-// 内容相同的重报不多记一条，同步点不进日志。账本判定的标记带截止扫描这一轮的链路号，写入方的标记带报告时的号。
+// 内容相同的重报不多记一条，同步点不进日志。周期记录判定的标记带截止扫描这一轮的链路号，写入方的标记带报告时的号。
 func TestChangeLogRecordsBothMarkerWriters(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
@@ -185,7 +185,7 @@ func TestChangeLogRecordsBothMarkerWriters(t *testing.T) {
 	exp := goldenRegister(t, store, clock, goldenSpace, goldenDataset, goldenFreq, series, goldenPeriod, goldenLateness)
 	_, err := store.CommitTimeSeriesBatch(ctx, exp, []TimeSeriesBatchItem{{SeriesIndex: 0, Row: goldenRow(goldenSpace, goldenDataset, goldenFreq, series[0], goldenPeriod, 1)}})
 	require.NoError(t, err)
-	// 截止扫描判定降级（账本写入点）。
+	// 截止扫描判定降级（周期记录写入点）。
 	clock.set(goldenPeriod.Add(goldenDeadline))
 	_, err = store.finalizeDuePeriods(tracecontext.Start(ctx, "finalize-round-1"), clock.now(), false)
 	require.NoError(t, err)
@@ -206,7 +206,7 @@ func TestChangeLogRecordsBothMarkerWriters(t *testing.T) {
 	require.NotEmpty(t, changes[0].GetRanges())
 	relayed := goldenMarkers(t, store, goldenSpace, goldenDataset)
 	require.Len(t, relayed, 2)
-	for i, want := range []struct{ source, trace string }{{"ledger", "finalize-round-1"}, {"producer", "report-1"}} {
+	for i, want := range []struct{ source, trace string }{{"tracker", "finalize-round-1"}, {"producer", "report-1"}} {
 		message, payload := markerPayload(t, changes[i+1])
 		require.Equal(t, want.source, payload.GetSource())
 		require.Equal(t, want.trace, message.GetTraceId())
@@ -481,8 +481,8 @@ func TestReadDatasetChangesConcurrentWithCleanup(t *testing.T) {
 	require.Positive(t, delivered)
 }
 
-// 行写入、能触发账本完成的周期提交、写入方标记三者并发：序号恰好 1..N；
-// 每期账本标记的序号大于该期最后一次行写入的序号。
+// 行写入、能触发周期记录完成的周期提交、写入方标记三者并发：序号恰好 1..N；
+// 每期周期记录标记的序号大于该期最后一次行写入的序号。
 func TestChangeLogConcurrentWritersKeepSequenceAndOrder(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
@@ -544,8 +544,8 @@ func TestChangeLogConcurrentWritersKeepSequenceAndOrder(t *testing.T) {
 			}
 			markers++
 			_, payload := markerPayload(t, change)
-			if payload.GetSource() == markerSourceLedger {
-				require.Greater(t, change.GetSequence(), lastRow, "账本标记排在该期最后一次行写入之后")
+			if payload.GetSource() == markerSourceTracker {
+				require.Greater(t, change.GetSequence(), lastRow, "周期记录标记排在该期最后一次行写入之后")
 			}
 		}
 		if dataset == "plain" {
@@ -554,7 +554,7 @@ func TestChangeLogConcurrentWritersKeepSequenceAndOrder(t *testing.T) {
 			require.Equal(t, 1, markers)
 		}
 	}
-	// 2 次周期提交 × 4 + 4 条账本标记 + 10 次行写入 + 5 条写入方标记。
+	// 2 次周期提交 × 4 + 4 条周期记录标记 + 10 次行写入 + 5 条写入方标记。
 	require.Len(t, all, 2*periods+periods+10+5)
 	sort.Slice(all, func(i, j int) bool { return all[i].GetSequence() < all[j].GetSequence() })
 	for i, change := range all {

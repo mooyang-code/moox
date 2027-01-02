@@ -42,7 +42,7 @@ func TestGetInstrumentQuote(t *testing.T) {
 		})
 	}))
 	adapter := &quoteAdapter{}
-	handler := &ConsoleServer{Store: tradeStore, Adapters: singleLedgerSource{adapter: adapter}}
+	handler := &ConsoleServer{Store: tradeStore, Adapters: singleBillSource{adapter: adapter}}
 	rsp, err := handler.GetInstrumentQuote(ctx, &tradepb.GetInstrumentQuoteReq{TradingAccountId: "paper-1", InstrumentId: "btc-usdt"})
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())

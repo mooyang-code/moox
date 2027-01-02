@@ -116,10 +116,10 @@ type bytecode struct {
 	fastKB  float64
 }
 
-// DenseBindings 是字节码 VM 在稠密列数组上的零分配输入视图：
+// ColumnBindings 是字节码 VM 在连续列数组上的零分配输入视图：
 // 各切片下标与 Expression.Columns / PreviousColumns / Normalizers / ParamRefs 一一对应，
-// 每条内部切片按标的稠密下标 symIdx 寻址。
-type DenseBindings struct {
+// 每条内部切片按标的连续下标 symIdx 寻址。
+type ColumnBindings struct {
 	CurCols   [][]float64
 	PrevCols  [][]float64
 	NormCols  [][]float64
@@ -643,8 +643,8 @@ func extractRegexp(node ast.Node) (*regexp.Regexp, error) {
 	return nil, errors.New("matches 右边只能是静态正则表达式")
 }
 
-// EvalFloatAt 在稠密列视图的 symIdx 位置上执行数值表达式（零堆分配）。
-func (e *Expression) EvalFloatAt(b *DenseBindings, symIdx uint32, id string, score float64) (float64, error) {
+// EvalFloatAt 在连续列视图的 symIdx 位置上执行数值表达式（零堆分配）。
+func (e *Expression) EvalFloatAt(b *ColumnBindings, symIdx uint32, id string, score float64) (float64, error) {
 	if e == nil || e.code == nil {
 		return 0, errExprNotCompiled
 	}
@@ -675,8 +675,8 @@ func (e *Expression) EvalFloatAt(b *DenseBindings, symIdx uint32, id string, sco
 	return f, nil
 }
 
-// EvalBoolAt 在稠密列视图的 symIdx 位置上执行布尔表达式（零堆分配）。
-func (e *Expression) EvalBoolAt(b *DenseBindings, symIdx uint32, id string, score float64) (bool, error) {
+// EvalBoolAt 在连续列视图的 symIdx 位置上执行布尔表达式（零堆分配）。
+func (e *Expression) EvalBoolAt(b *ColumnBindings, symIdx uint32, id string, score float64) (bool, error) {
 	if e == nil || e.code == nil {
 		return false, errExprNotCompiled
 	}
@@ -720,7 +720,7 @@ func (e *Expression) EvalFloatRow(curVals, prevVals, norms, params []float64, id
 	return f, nil
 }
 
-func (bc *bytecode) evalPureFloatAt(b *DenseBindings, symIdx uint32, score float64) float64 {
+func (bc *bytecode) evalPureFloatAt(b *ColumnBindings, symIdx uint32, score float64) float64 {
 	var fixed [8]float64
 	stack := fixed[:]
 	if bc.maxStack > len(fixed) {
@@ -833,7 +833,7 @@ func (bc *bytecode) evalPureFloatRow(curVals, prevVals, norms, params []float64,
 	return stack[0]
 }
 
-func (bc *bytecode) evalAt(b *DenseBindings, symIdx uint32, id string, score float64) (vmVal, error) {
+func (bc *bytecode) evalAt(b *ColumnBindings, symIdx uint32, id string, score float64) (vmVal, error) {
 	var fixed [8]vmVal
 	stack := fixed[:]
 	if bc.maxStack > len(fixed) {

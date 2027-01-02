@@ -53,8 +53,8 @@ func TestTrailingStopUsesPreviousPeak(t *testing.T) {
 }
 
 func TestReadStopPricesRejectsInvalid(t *testing.T) {
-	makeTracker := func(vals map[string]float64, hasRow bool, short bool) denseStopTracker {
-		view := DenseMarketView{
+	makeTracker := func(vals map[string]float64, hasRow bool, short bool) stopTracker {
+		view := MarketColumns{
 			RowPresent: make([]uint64, 1),
 			ColValues:  make([][]float64, 3),
 			ColPresent: make([][]uint64, 3),
@@ -75,7 +75,7 @@ func TestReadStopPricesRejectsInvalid(t *testing.T) {
 				view.SetColValue(2, 0, v)
 			}
 		}
-		return denseStopTracker{
+		return stopTracker{
 			short:    short,
 			view:     &view,
 			closeCol: 0,

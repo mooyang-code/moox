@@ -50,7 +50,7 @@ export interface PoolMemberDetail {
   status: "ok" | "skipped";
   reason: string;
   detail: string;
-  /** 成员模拟账本本期末净值；缺失时为 null。 */
+  /** 成员持仓簿本期末净值；缺失时为 null。 */
   equity: number | null;
   bankrupt: boolean;
   base: number | null;
@@ -393,7 +393,7 @@ export function ratioAxisMax(periods: PoolPeriod[]): number {
   return Math.max(1, ...ratioTotals(periods));
 }
 
-/** 相邻两期会话不同的位置（该索引的期与前一期不属于同一会话）；曲线在这里断开，不把不同会话的账本连成一条线。 */
+/** 相邻两期会话不同的位置（该索引的期与前一期不属于同一会话）；曲线在这里断开，不把不同会话的持仓簿连成一条线。 */
 export function sessionBreaks(periods: PoolPeriod[]): Set<number> {
   const breaks = new Set<number>();
   for (let index = 1; index < periods.length; index += 1) {

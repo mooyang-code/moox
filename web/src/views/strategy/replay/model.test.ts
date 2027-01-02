@@ -42,7 +42,7 @@ describe("replay model helpers", () => {
     expect(parseMetrics("oops")).toBeNull();
   });
 
-  it("builds an equity series and summarizes the ledger", () => {
+  it("builds an equity series and summarizes the position book", () => {
     const series = equitySeries([
       {
         bar_end_time: "1788224400000",
@@ -120,7 +120,7 @@ describe("replay model helpers", () => {
     expect(recentRange(7, now)).toEqual([Date.parse("2026-10-01T15:00:00Z"), Date.parse("2026-10-08T15:00:00Z")]);
   });
 
-  it("parses a bar's ledger and summary for the detail row", () => {
+  it("parses a bar's position book and summary for the detail row", () => {
     const bar = {
       bar_end_time: "1788224400000",
       status: "ok",
@@ -128,7 +128,7 @@ describe("replay model helpers", () => {
       positions_json:
         '{"cash":0.5,"positions":{"B":{"quantity":2,"last_price":0.25,"value":0.5,"frozen":true,"missing_bars":2},"A":{"quantity":1,"last_price":1,"value":1}}}',
       summary_json:
-        '{"decision":{"notes":["说明"]},"ledger":{"traded":0.3,"fee":0.001,"slippage":0.000015,"funding":-0.00002,"unfilled":["C"],"liquidated":["D"]}}',
+        '{"decision":{"notes":["说明"]},"book":{"traded":0.3,"fee":0.001,"slippage":0.000015,"funding":-0.00002,"unfilled":["C"],"liquidated":["D"]}}',
       bar_return: 0,
       equity: 2,
       turnover: 0,
@@ -159,8 +159,8 @@ describe("replay model helpers", () => {
       cash: 0,
       buyScale: null
     });
-    expect(parseBarDetail({ ...bar, summary_json: '{"ledger":{"buy_scale":0}}' }).buyScale).toBe(0);
-    expect(parseBarDetail({ ...bar, summary_json: '{"ledger":{"buy_scale":0.4}}' }).buyScale).toBe(0.4);
+    expect(parseBarDetail({ ...bar, summary_json: '{"book":{"buy_scale":0}}' }).buyScale).toBe(0);
+    expect(parseBarDetail({ ...bar, summary_json: '{"book":{"buy_scale":0.4}}' }).buyScale).toBe(0.4);
   });
 
   it("labels positions by market, orders by absolute value and keeps shorts negative", () => {
@@ -170,7 +170,7 @@ describe("replay model helpers", () => {
       targets: [],
       positions_json:
         '{"cash":10,"positions":{"A|spot":{"quantity":1,"last_price":10,"value":10},"B|swap":{"quantity":-5,"last_price":20,"value":-100}}}',
-      summary_json: '{"ledger":{"unfilled":["C|swap"],"liquidated":["D|spot"]}}',
+      summary_json: '{"book":{"unfilled":["C|swap"],"liquidated":["D|spot"]}}',
       bar_return: 0,
       equity: 20,
       turnover: 0,
@@ -333,7 +333,7 @@ describe("策略池回放", () => {
       pool: { method: "drift", members: [{ id: "a", status: "ok", ratio, drifted: "0.31" }], drift: { phase: "drift" } },
       limits: [{ instrument_id: "BTC", side: "long", excess: "0.1", round: 1 }]
     },
-    ledger: {}
+    book: {}
   });
 
   it("池明细在每期 summary_json 的 decision 下，按时间从旧到新整理", () => {
@@ -354,7 +354,7 @@ describe("策略池回放", () => {
     expect(
       replayPoolPeriods(
         [
-          bar("2026-09-01T01:00:00Z", { decision: { rules: {} }, ledger: {} }),
+          bar("2026-09-01T01:00:00Z", { decision: { rules: {} }, book: {} }),
           bar("2026-09-01T02:00:00Z", "{}"),
           bar("2026-09-01T03:00:00Z", "{坏的"),
           bar("2026-09-01T04:00:00Z", { pool: { members: [{ id: "a" }] } })
@@ -744,7 +744,7 @@ describe("策略池回放", () => {
       targets: [],
       positions_json: "{}",
       summary_json: JSON.stringify({
-        ledger: {
+        book: {
           traded: 0,
           fee: 0,
           unfilled: ["600001.SH|equity", "600002.SH|equity", "600003.SH|equity"],

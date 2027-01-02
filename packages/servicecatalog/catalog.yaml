@@ -937,7 +937,7 @@ components:
     health:
       port: 11210
     services:
-      - path: trpc.moox.trade.TradeConsoleService
+      - path: trpc.moox.trade.TradeMgr
         port: 11200
         console_name: trade
         methods:
@@ -997,7 +997,7 @@ components:
           - name: GetInstrumentQuote
             read_only: true
             timeout_ms: 15000
-          - name: ListAccountLedger
+          - name: ListAccountBills
             read_only: true
             timeout_ms: 15000
           - name: FlattenTradingAccount

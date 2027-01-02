@@ -90,7 +90,7 @@ func requireCoefficients(t *testing.T, label string, decision engine.Decision, w
 	}
 }
 
-// ret 是价格从 from 到 to 的收益（与账本相同的运算顺序）。
+// ret 是价格从 from 到 to 的收益（与持仓簿相同的运算顺序）。
 func ret(from, to float64) float64 { return to/from - 1 }
 
 // 两成员（一多一空）的手算：漂移公式、成员空仓、预算未用满、池跳过与缺期后的累计收益。

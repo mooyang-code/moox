@@ -126,24 +126,24 @@ func (o *factorDatasetObserver) observe(ctx context.Context) error {
 	expected := make([]report.DatasetExpectation, 0, len(sets))
 	seeding := make(map[string]bool)
 	for _, set := range sets {
-		if !set.ResultReady || set.Set.ResultDatasetID == "" {
+		if !set.ResultReady || set.Task.ResultDatasetID == "" {
 			continue
 		}
-		bar, err := frequency.ParseBar(set.Set.Freq)
+		bar, err := frequency.ParseBar(set.Task.Freq)
 		interval := bar.Base.Duration()
 		if err != nil || interval <= 0 {
-			log.Warnf("factor_dataset_observer_skip_invalid_freq task_id=%s freq=%q error=%v", set.Set.TaskID, set.Set.Freq, err)
+			log.Warnf("factor_dataset_observer_skip_invalid_freq task_id=%s freq=%q error=%v", set.Task.TaskID, set.Task.Freq, err)
 			continue
 		}
-		key := report.DatasetKey{SpaceID: set.Set.SpaceID, DatasetID: set.Set.ResultDatasetID, Freq: bar.String()}
-		keys[set.Set.TaskID] = key
+		key := report.DatasetKey{SpaceID: set.Task.SpaceID, DatasetID: set.Task.ResultDatasetID, Freq: bar.String()}
+		keys[set.Task.TaskID] = key
 		// 源数据集在历史补齐中的任务不出结果：当作暂停处理，结果数据集置“暂停”期望并带原因 history_seeding，Monitor 不做新鲜度告警、页面显示“待生效”。
-		item := report.DatasetExpectation{Key: key, Interval: interval, Paused: paused[set.Set.TaskID]}
+		item := report.DatasetExpectation{Key: key, Interval: interval, Paused: paused[set.Task.TaskID]}
 		if set.SourceSeeding {
 			item.Paused, item.PauseReason = true, report.PauseHistorySeeding
 			// 补齐中的任务与引擎暂停的一样不在期望清单里（ObserveRun 会报“不在期望清单”）：下面的运行上报与首期宽限都跳过它。
-			paused[set.Set.TaskID] = true
-			seeding[set.Set.TaskID] = true
+			paused[set.Task.TaskID] = true
+			seeding[set.Task.TaskID] = true
 		}
 		expected = append(expected, item)
 	}

@@ -13,7 +13,7 @@ import (
 
 func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 	want := map[protoreflect.FullName][]protoreflect.Name{
-		"trpc.moox.trade.TradeConsoleService": {
+		"trpc.moox.trade.TradeMgr": {
 			"CreateTradingAccount", "UpdateTradingAccount", "GetTradingAccount", "ListTradingAccounts",
 			"SetLeverage", "SyncTradingAccount", "InspectExchangeCredential", "ReinspectTradingAccount", "ResolveWalletTransfer",
 			"CreateLogicalAccount", "GetLogicalAccount", "ListLogicalAccounts",
@@ -24,7 +24,7 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"GetLogicalAccountTarget", "ListShadowTargets", "GetOrder", "ListOrders", "ListFills",
 			"ListPositions",
 			"GetExecutionCapabilities", "ListTradableInstruments", "GetInstrumentQuote",
-			"ListAccountLedger", "FlattenTradingAccount",
+			"ListAccountBills", "FlattenTradingAccount",
 			"UnblockInstrument", "ListBlockedInstruments", "ListInstrumentHolders",
 			"ListDelists", "SummarizeAccountPnl", "ListPairs", "ListOperatorActions",
 			"GetPortfolioPerformance", "ListCashflows", "CreateManualCashflow", "UpdateCashflow",
@@ -256,7 +256,7 @@ func TestScopedRequestsRejectMissingIdentity(t *testing.T) {
 		&ResumeLogicalAccountReq{},
 		&FlattenLogicalAccountReq{},
 		&FlattenTradingAccountReq{},
-		&ListAccountLedgerReq{},
+		&ListAccountBillsReq{},
 		&SubmitOrderReq{},
 		&CancelOrderReq{},
 		&GetOperatorActionReq{},

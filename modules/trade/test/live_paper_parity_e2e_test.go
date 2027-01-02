@@ -16,7 +16,7 @@ import (
 )
 
 // TestLiveAndPaperProduceEquivalentSpotFacts drives both modes through the
-// same OrderService and reducer boundary. The fake exchange supplies the Live
+// same OrderService and applier boundary. The fake exchange supplies the Live
 // transport; the paper fixture uses the production SQLite-backed adapter.
 func TestLiveAndPaperProduceEquivalentSpotFacts(t *testing.T) {
 	ctx := context.Background()
@@ -123,7 +123,7 @@ func newProductionPaperFixture(t *testing.T, market exchange.MarketType) *fixtur
 }
 
 // productionPaperMatch runs the same persistent PaperAdapter -> Matcher ->
-// Reducer path used by bootstrap. The decision uses the persisted MARKET
+// Applier path used by bootstrap. The decision uses the persisted MARKET
 // execution price, so the test also guards the reservation/price contract.
 // 成交后的快照刷新也和 bootstrap 一样走 accountsync.RefreshPaperSnapshot，权益按统一公式算。
 func productionPaperMatch(t *testing.T, f *fixture) {
@@ -134,7 +134,7 @@ func productionPaperMatch(t *testing.T, f *fixture) {
 		Equity: &equityapp.Service{Store: f.store, Adapters: source, Now: func() time.Time { return testNow }},
 	}
 	matcher := &paperexec.Matcher{
-		Store: f.store, Reducer: f.reducer,
+		Store: f.store, Applier: f.applier,
 		Refresh:       refresher.RefreshPaperSnapshot,
 		DecideContext: (&paperexec.Decider{Store: f.store, Adapters: source, Now: func() time.Time { return testNow }}).Decide,
 	}

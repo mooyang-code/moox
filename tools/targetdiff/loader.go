@@ -146,7 +146,7 @@ func LoadOnlineSQLite(dbPath, instanceID, sessionID string) (RunMeta, []BarRecor
 	return meta, bars, nil
 }
 
-// LoadReplaySQLite 在单个只读事务内从 strategy.db 的 t_strategy_replays 与 t_strategy_replay_bars 加载回放逐期目标与账本记录。
+// LoadReplaySQLite 在单个只读事务内从 strategy.db 的 t_strategy_replays 与 t_strategy_replay_bars 加载回放逐期目标与持仓簿记录。
 func LoadReplaySQLite(dbPath, replayID string) (RunMeta, []BarRecord, error) {
 	replayID = strings.TrimSpace(replayID)
 	if replayID == "" {
@@ -369,7 +369,7 @@ func LoadBarsJSONL(path string) (RunMeta, []BarRecord, error) {
 	return meta, bars, nil
 }
 
-// AttachFillsJSONL 从独立 JSONL/JSON 文件为指定侧补充成交/账本快照（按 bar_end_ms / bar_end_time 对齐，拒绝重复周期与未知字段）。
+// AttachFillsJSONL 从独立 JSONL/JSON 文件为指定侧补充成交/持仓簿快照（按 bar_end_ms / bar_end_time 对齐，拒绝重复周期与未知字段）。
 func AttachFillsJSONL(path string, bars []BarRecord) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -477,7 +477,7 @@ func decodeTargetsJSON(raw []byte) ([]TargetItem, error) {
 	return items, nil
 }
 
-// decodePositionsMap 兼容回放账本快照 {"cash": ..., "positions": {key: ...}} 与扁平 {key: ...} 两种结构，
+// decodePositionsMap 兼容回放持仓簿快照 {"cash": ..., "positions": {key: ...}} 与扁平 {key: ...} 两种结构，
 // 统一解包到按标的键索引的规范字符串映射，避免顶层 cash/positions 键与线上持仓错位产生伪 fill_diff。
 func decodePositionsMap(raw string) map[string]string {
 	trimmed := strings.TrimSpace(raw)

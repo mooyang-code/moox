@@ -21,7 +21,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 周期账本：每期一条记录，键为 __period/{空间}/{数据集}/{频率}/{周期}，各段与快照存储一样按 hex 编码，周期为 20 位十进制。
+// 周期跟踪器：每期一条记录，键为 __period/{空间}/{数据集}/{频率}/{周期}，各段与快照存储一样按 hex 编码，周期为 20 位十进制。
 const (
 	periodPrefix = "__period/"
 
@@ -66,7 +66,7 @@ type DatasetPeriodResult struct {
 	AcceptedSeriesIndexes []uint32
 }
 
-// periodRecord 是账本里一期的记录：状态、快照引用（series_hash）、序列数、截止时间与成功位图。
+// periodRecord 是周期记录里一期的记录：状态、快照引用（series_hash）、序列数、截止时间与成功位图。
 type periodRecord struct {
 	Status        string `json:"status"`
 	SeriesHash    string `json:"series_hash"`
@@ -145,10 +145,10 @@ func (s *Store) readPeriodRecord(key []byte) (periodRecord, bool, error) {
 func decodePeriodRecord(value []byte) (periodRecord, error) {
 	var record periodRecord
 	if err := json.Unmarshal(value, &record); err != nil {
-		return periodRecord{}, fmt.Errorf("周期账本记录已损坏: %w", err)
+		return periodRecord{}, fmt.Errorf("周期记录已损坏: %w", err)
 	}
 	if len(record.Success) != bitmapSize(record.ExpectedCount) {
-		return periodRecord{}, errors.New("周期账本记录的成功位图长度不对")
+		return periodRecord{}, errors.New("周期记录的成功位图长度不对")
 	}
 	return record, nil
 }
@@ -159,13 +159,13 @@ func (s *Store) validatePeriodUniverseSize(exp DatasetPeriodExpectation) error {
 	}
 	// 最坏情况：每个标的都失败，按标的的全集与失败名单各一份；链路号按最长的 256 字节算。
 	universe, _ := periodMarkerSubjects(exp, nil)
-	completed := &LedgerPeriodCompleted{
+	completed := &TrackerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
 		Status: periodDegraded, SnapshotRef: exp.SeriesHash,
 		UniverseSubjectIDs: universe, FailedSubjects: append([]string(nil), universe...),
 		CompletedAt: time.Date(9999, time.December, 31, 23, 59, 59, 999999999, time.UTC).UnixMilli(),
 	}
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, strings.Repeat("f", tracecontext.MaxLength), completed)
+	raw, _, err := BuildTrackerPeriodCompletedMessage(exp.SpaceID, strings.Repeat("f", tracecontext.MaxLength), completed)
 	if err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func (s *Store) validatePeriodMarkerPayloadSize(raw []byte) error {
 	return nil
 }
 
-// CommitTimeSeriesBatch 写入一期的行并更新账本：周期不存在时按生效快照建立；全部序列到齐即判定完成。
+// CommitTimeSeriesBatch 写入一期的行并更新周期记录：周期不存在时按生效快照建立；全部序列到齐即判定完成。
 // 已终态或已过截止的周期不再写行，只返回终态（过截止的等待周期在这里判定为降级）。
 func (s *Store) CommitTimeSeriesBatch(ctx context.Context, exp DatasetPeriodExpectation, items []TimeSeriesBatchItem) (DatasetPeriodResult, error) {
 	exp, err := normalizePeriodExpectation(exp)
@@ -288,7 +288,7 @@ func periodCommitReceipt(record periodRecord, targets []byte) DatasetPeriodResul
 }
 
 // finalizePeriodLocked 判定一期：序列齐了是完成，过了截止是降级，否则仍等待。判定出终态时，
-// 账本状态、完成标记与它的变更日志条目在同一个批次里提交。exp 须带完整快照。
+// 周期记录状态、完成标记与它的变更日志条目在同一个批次里提交。exp 须带完整快照。
 // 调用方持有 datasetWriteMu 读锁与 periodMu，这里只再取 changeMu。
 func (s *Store) finalizePeriodLocked(ctx context.Context, exp DatasetPeriodExpectation, record periodRecord, now time.Time) (periodRecord, error) {
 	if err := ctx.Err(); err != nil {
@@ -307,7 +307,7 @@ func (s *Store) finalizePeriodLocked(ctx context.Context, exp DatasetPeriodExpec
 		return record, nil
 	}
 	universe, failed := periodMarkerSubjects(exp, record.Success)
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, tracecontext.FromContext(ctx), &LedgerPeriodCompleted{
+	raw, _, err := BuildTrackerPeriodCompletedMessage(exp.SpaceID, tracecontext.FromContext(ctx), &TrackerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
 		Status: terminal, SnapshotRef: record.SeriesHash,
 		UniverseSubjectIDs: universe, FailedSubjects: failed, CompletedAt: now.UTC().UnixMilli(),
@@ -335,7 +335,7 @@ func (s *Store) finalizePeriodLocked(ctx context.Context, exp DatasetPeriodExpec
 	if err := batch.Set(periodKey(exp.SpaceID, exp.DatasetID, exp.Frequency, exp.PeriodTime), recordRaw, s.writeOptions); err != nil {
 		return record, err
 	}
-	written, err := s.stageDatasetMarkerLocked(batch, ledgerMarkerKey(exp.SpaceID, exp.DatasetID, exp.Frequency, exp.PeriodTime), message, raw)
+	written, err := s.stageDatasetMarkerLocked(batch, trackerMarkerKey(exp.SpaceID, exp.DatasetID, exp.Frequency, exp.PeriodTime), message, raw)
 	if err != nil {
 		return record, err
 	}
@@ -514,7 +514,7 @@ func periodWindowLower(scope string, now time.Time) []byte {
 }
 
 // stageDeleteBeforePeriod 在 batch 里删掉 datasetPrefix（到数据集一级）下各频率中周期早于 before 的键，返回删除的范围。
-// 账本与完成标记都是“数据集/频率/周期”的布局，频率夹在中间，所以按频率逐段删除。
+// 周期记录与完成标记都是“数据集/频率/周期”的布局，频率夹在中间，所以按频率逐段删除。
 func (s *Store) stageDeleteBeforePeriod(batch *cpebble.Batch, datasetPrefix string, before int64) ([][2][]byte, error) {
 	var ranges [][2][]byte
 	err := s.eachFrequencyPrefix(datasetPrefix, func(frequencyPrefix string) error {

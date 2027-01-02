@@ -25,7 +25,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/modules/collector/internal/strategyrpc"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -501,7 +501,7 @@ func refreshRunningAvoid(ctx context.Context, strategies *strategyrpc.Client, ma
 		spaces, err := managed(roundCtx)
 		if err == nil {
 			callCtx, cancel := context.WithTimeout(roundCtx, 30*time.Second)
-			var spec avoidwin.Spec
+			var spec avoidwindow.Spec
 			spec, err = strategies.RunningAvoid(callCtx, spaces, time.Now())
 			cancel()
 			if err == nil {

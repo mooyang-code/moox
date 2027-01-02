@@ -56,8 +56,8 @@ func (r *Runner) Report(ctx context.Context, plan Plan, outcome Outcome) error {
 		return err
 	}
 	marker := storageio.PeriodMarker{
-		SpaceID: plan.Set.SpaceID, ResultDatasetID: plan.Set.ResultDatasetID,
-		SourceDatasetID: plan.Set.SourceDatasetID, Frequency: plan.Set.Freq,
+		SpaceID: plan.Task.SpaceID, ResultDatasetID: plan.Task.ResultDatasetID,
+		SourceDatasetID: plan.Task.SourceDatasetID, Frequency: plan.Task.Freq,
 		PeriodTime: target.Unix(), Status: outcome.Status,
 		UniverseSubjects: uniqueSorted(plan.Expected), FailedSubjects: uniqueSorted(outcome.FailedSubjects),
 		Factors:    append([]storageio.FactorState(nil), outcome.Factors...),
@@ -125,7 +125,7 @@ func (r *Runner) Run(ctx context.Context, plan Plan) (Outcome, error) {
 			return Outcome{StageDurations: outcome.StageDurations}, budgetErr
 		}
 		if budgetErr != nil {
-			log.ErrorContextf(ctx, "factor_memory_budget_exceeded task_id=%s error=%v", plan.Set.TaskID, budgetErr)
+			log.ErrorContextf(ctx, "factor_memory_budget_exceeded task_id=%s error=%v", plan.Task.TaskID, budgetErr)
 			computation = r.failAll(plan, budgetErr)
 			goto assemble
 		}
@@ -149,11 +149,11 @@ func (r *Runner) Run(ctx context.Context, plan Plan) (Outcome, error) {
 			return Outcome{StageDurations: outcome.StageDurations}, assemblyErr
 		}
 		items = assembled.Items
-		// 先记账本、再写结果与 marker：崩溃后事件重投时，同一条目按唯一键合并，不会丢账。
+		// 先记缺口日志、再写结果与 marker：崩溃后事件重投时，同一条目按唯一键合并，不会丢账。
 		if !plan.FillOnly {
 			r.recordWarming(ctx, plan, loaded.WarmingSubjects)
 			r.recordUnavailable(ctx, plan, loaded)
-			// 上游失败的待办是这一期补齐的唯一依据（水位随后前进，不会再回头），记不进账本就不能继续。
+			// 上游失败的待办是这一期补齐的唯一依据（水位随后前进，不会再回头），记不进缺口日志就不能继续。
 			if err := r.recordUpstream(ctx, plan); err != nil {
 				return Outcome{StageDurations: outcome.StageDurations}, err
 			}
@@ -228,7 +228,7 @@ func mergeOutcomeDurations(outcome, previous Outcome) Outcome {
 	return outcome
 }
 
-// recordWarming 把实时周期里因预热中被跳过的 (因子, 标的, 周期) 记入账本：这些结果本期没有算，marker 照常按失败标的上报，
+// recordWarming 把实时周期里因预热中被跳过的 (因子, 标的, 周期) 记入缺口日志：这些结果本期没有算，marker 照常按失败标的上报，
 // 之后由空洞恢复按「只填充」补算写入。不记账的话，引擎重启后第一期的结果会永久缺失，1h 及更长周期就是整整一根。
 // 截面因子也逐标的记录：恢复按周期分组，用 marker 里冻结的全集重算。写入失败只记日志，不影响周期推进。
 func (r *Runner) recordWarming(ctx context.Context, plan Plan, warming []string) {
@@ -237,7 +237,7 @@ func (r *Runner) recordWarming(ctx context.Context, plan Plan, warming []string)
 	}
 	target, err := planTarget(r.clock, plan)
 	if err != nil {
-		log.ErrorContextf(ctx, "factor_warming_record_failed task_id=%s error=%v", plan.Set.TaskID, err)
+		log.ErrorContextf(ctx, "factor_warming_record_failed task_id=%s error=%v", plan.Task.TaskID, err)
 		return
 	}
 	hashes := make([]string, len(plan.Members))
@@ -248,17 +248,17 @@ func (r *Runner) recordWarming(ctx context.Context, plan Plan, warming []string)
 	for _, subject := range warming {
 		for i, member := range plan.Members {
 			entries = append(entries, GapEntry{
-				TaskID: plan.Set.TaskID, Subject: subject, Period: target.UTC(), Member: member.Key, DefinitionHash: hashes[i],
+				TaskID: plan.Task.TaskID, Subject: subject, Period: target.UTC(), Member: member.Key, DefinitionHash: hashes[i],
 				Reason: SkipReasonWarming,
 			})
 		}
 	}
 	if err := r.cfg.GapSink.RecordGaps(ctx, entries); err != nil {
-		log.ErrorContextf(ctx, "factor_warming_record_failed task_id=%s period=%s subjects=%d error=%v", plan.Set.TaskID, periodclock.FormatPeriod(plan.Set.SpaceID, plan.Set.Freq, target), len(warming), err)
+		log.ErrorContextf(ctx, "factor_warming_record_failed task_id=%s period=%s subjects=%d error=%v", plan.Task.TaskID, periodclock.FormatPeriod(plan.Task.SpaceID, plan.Task.Freq, target), len(warming), err)
 	}
 }
 
-// recordUpstream 把实时周期里上游失败（截止时还没到）的 (因子, 标的, 周期) 记入账本：这一期缺失在阈值以内时水位照常前进，
+// recordUpstream 把实时周期里上游失败（截止时还没到）的 (因子, 标的, 周期) 记入缺口日志：这一期缺失在阈值以内时水位照常前进，
 // 补采补齐之后由空洞恢复按「只填充」补算；不记账的话这些标的的这一期永远不会补算（原事件的失败名单已过时，不能重放）。
 // 记账失败返回基础设施错误：这一期不写结果、水位不前进，由重投或追赶重试。
 func (r *Runner) recordUpstream(ctx context.Context, plan Plan) error {
@@ -273,19 +273,19 @@ func (r *Runner) recordUpstream(ctx context.Context, plan Plan) error {
 	for _, subject := range plan.UpstreamFailed {
 		for _, member := range plan.Members {
 			entries = append(entries, GapEntry{
-				TaskID: plan.Set.TaskID, Subject: subject, Period: target.UTC(), Member: member.Key, DefinitionHash: domain.DefinitionHash(member.Factor),
+				TaskID: plan.Task.TaskID, Subject: subject, Period: target.UTC(), Member: member.Key, DefinitionHash: domain.DefinitionHash(member.Factor),
 				Reason: SkipReasonUpstream,
 			})
 		}
 	}
 	if err := r.cfg.GapSink.RecordGaps(ctx, entries); err != nil {
-		log.ErrorContextf(ctx, "factor_upstream_record_failed task_id=%s period=%s subjects=%d error=%v", plan.Set.TaskID, periodclock.FormatPeriod(plan.Set.SpaceID, plan.Set.Freq, target), len(plan.UpstreamFailed), err)
+		log.ErrorContextf(ctx, "factor_upstream_record_failed task_id=%s period=%s subjects=%d error=%v", plan.Task.TaskID, periodclock.FormatPeriod(plan.Task.SpaceID, plan.Task.Freq, target), len(plan.UpstreamFailed), err)
 		return fmt.Errorf("%w: record upstream failures: %v", storageio.ErrInfra, err)
 	}
 	return nil
 }
 
-// recordUnavailable 把实时周期里同步之后本地仍没有目标周期行（数据还没到、或同步失败）的 (因子, 标的, 周期) 记入账本：
+// recordUnavailable 把实时周期里同步之后本地仍没有目标周期行（数据还没到、或同步失败）的 (因子, 标的, 周期) 记入缺口日志：
 // 补采补齐之后由「只填充」补算补上，与上游失败同一种恢复。记账失败只记日志，不影响周期推进。
 func (r *Runner) recordUnavailable(ctx context.Context, plan Plan, loaded LoadResult) {
 	if r.cfg.GapSink == nil || plan.Mode != ModeLive || len(plan.Members) == 0 {
@@ -300,7 +300,7 @@ func (r *Runner) recordUnavailable(ctx context.Context, plan Plan, loaded LoadRe
 	}
 	target, err := planTarget(r.clock, plan)
 	if err != nil {
-		log.ErrorContextf(ctx, "factor_unavailable_record_failed task_id=%s error=%v", plan.Set.TaskID, err)
+		log.ErrorContextf(ctx, "factor_unavailable_record_failed task_id=%s error=%v", plan.Task.TaskID, err)
 		return
 	}
 	var entries []GapEntry
@@ -310,7 +310,7 @@ func (r *Runner) recordUnavailable(ctx context.Context, plan Plan, loaded LoadRe
 		}
 		for _, member := range plan.Members {
 			entries = append(entries, GapEntry{
-				TaskID: plan.Set.TaskID, Subject: subject, Period: target.UTC(), Member: member.Key, DefinitionHash: domain.DefinitionHash(member.Factor),
+				TaskID: plan.Task.TaskID, Subject: subject, Period: target.UTC(), Member: member.Key, DefinitionHash: domain.DefinitionHash(member.Factor),
 				Reason: SkipReasonUpstream,
 			})
 		}
@@ -319,6 +319,6 @@ func (r *Runner) recordUnavailable(ctx context.Context, plan Plan, loaded LoadRe
 		return
 	}
 	if err := r.cfg.GapSink.RecordGaps(ctx, entries); err != nil {
-		log.ErrorContextf(ctx, "factor_unavailable_record_failed task_id=%s period=%s entries=%d error=%v", plan.Set.TaskID, periodclock.FormatPeriod(plan.Set.SpaceID, plan.Set.Freq, target), len(entries), err)
+		log.ErrorContextf(ctx, "factor_unavailable_record_failed task_id=%s period=%s entries=%d error=%v", plan.Task.TaskID, periodclock.FormatPeriod(plan.Task.SpaceID, plan.Task.Freq, target), len(entries), err)
 	}
 }

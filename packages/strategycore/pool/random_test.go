@@ -16,7 +16,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
-// 随机生成策略池定义（各种分配方式）、成员结果与行情，检查推进的不变量与成员账本。MOOX_RANDOM_SEEDS 调整份数。
+// 随机生成策略池定义（各种分配方式）、成员结果与行情，检查推进的不变量与成员持仓簿。MOOX_RANDOM_SEEDS 调整份数。
 
 func pick(r *rand.Rand, items ...string) string { return items[r.Intn(len(items))] }
 
@@ -269,20 +269,20 @@ func TestPoolRandomSteps(t *testing.T) {
 				if err != nil {
 					report("池状态无法解码", seed, i, text, err.Error())
 				}
-				for id, book := range decoded.Ledgers {
-					if math.IsNaN(book.Cash) || math.IsInf(book.Cash, 0) {
-						report("账本现金不是有限数", seed, i, text, id)
+				for id, mb := range decoded.Books {
+					if math.IsNaN(mb.Cash) || math.IsInf(mb.Cash, 0) {
+						report("持仓簿现金不是有限数", seed, i, text, id)
 					}
-					for key, position := range book.Positions {
+					for key, position := range mb.Positions {
 						if strings.HasSuffix(key, "|spot") && position.Quantity < 0 {
-							report("账本现货数量为负", seed, i, text, id+" "+key)
+							report("持仓簿现货数量为负", seed, i, text, id+" "+key)
 						}
 					}
-					if book.Bankrupt && d.Summary.Pool != nil {
+					if mb.Bankrupt && d.Summary.Pool != nil {
 						for _, member := range d.Summary.Pool.Members {
-							if member.ID == id && i > 0 && member.Equity > 1e-6 && len(book.Positions) > 0 {
+							if member.ID == id && i > 0 && member.Equity > 1e-6 && len(mb.Positions) > 0 {
 								hasPrice := true
-								for key := range book.Positions {
+								for key := range mb.Positions {
 									if _, ok := priceKeys[key]; !ok {
 										hasPrice = false
 									}

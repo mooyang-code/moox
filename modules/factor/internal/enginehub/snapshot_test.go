@@ -21,7 +21,7 @@ func TestSnapshotOnlyEnabledTasksAndMembersWithSource(t *testing.T) {
 	require.False(t, notModified)
 	require.NotEmpty(t, hash)
 	require.Len(t, sets, 1)
-	require.Equal(t, "task_a", sets[0].Set.TaskID)
+	require.Equal(t, "task_a", sets[0].Task.TaskID)
 	require.Len(t, sets[0].Members, 1)
 	require.Equal(t, "bias", sets[0].Members[0].Factor.FactorID)
 	require.NotEmpty(t, sets[0].Members[0].Factor.Spec)
@@ -73,26 +73,26 @@ func TestCatalogHashChanges(t *testing.T) {
 // 成员的固定参数进目录指纹：同一成员键换了参数，引擎必须重新同步。
 func TestCatalogHashCoversMemberParams(t *testing.T) {
 	member := domain.AsMembers(testFactor("bias"))[0]
-	base := []domain.EngineTask{{Set: domain.FactorTask{TaskID: "task_a"}, Members: []domain.MemberDef{member}}}
+	base := []domain.EngineTask{{Task: domain.FactorTask{TaskID: "task_a"}, Members: []domain.MemberDef{member}}}
 	first, err := CatalogHash(base, []string{"task_a"})
 	require.NoError(t, err)
 
 	member.Params = map[string]float64{"window": 20}
-	withParams, err := CatalogHash([]domain.EngineTask{{Set: domain.FactorTask{TaskID: "task_a"}, Members: []domain.MemberDef{member}}}, []string{"task_a"})
+	withParams, err := CatalogHash([]domain.EngineTask{{Task: domain.FactorTask{TaskID: "task_a"}, Members: []domain.MemberDef{member}}}, []string{"task_a"})
 	require.NoError(t, err)
 	require.NotEqual(t, first, withParams)
 
 	member.Params = map[string]float64{"window": 50}
-	other, err := CatalogHash([]domain.EngineTask{{Set: domain.FactorTask{TaskID: "task_a"}, Members: []domain.MemberDef{member}}}, []string{"task_a"})
+	other, err := CatalogHash([]domain.EngineTask{{Task: domain.FactorTask{TaskID: "task_a"}, Members: []domain.MemberDef{member}}}, []string{"task_a"})
 	require.NoError(t, err)
 	require.NotEqual(t, withParams, other)
 }
 
 func TestCatalogHashIgnoresTimestamps(t *testing.T) {
-	sets := []domain.EngineTask{{Set: domain.FactorTask{TaskID: "task_a"}, Members: domain.AsMembers(testFactor("bias"))}}
+	sets := []domain.EngineTask{{Task: domain.FactorTask{TaskID: "task_a"}, Members: domain.AsMembers(testFactor("bias"))}}
 	first, err := CatalogHash(sets, []string{"task_a"})
 	require.NoError(t, err)
-	sets[0].Set.UpdatedAt = sets[0].Set.UpdatedAt.Add(1)
+	sets[0].Task.UpdatedAt = sets[0].Task.UpdatedAt.Add(1)
 	sets[0].Members[0].Factor.UpdatedAt = sets[0].Members[0].Factor.UpdatedAt.Add(1)
 
 	second, err := CatalogHash(sets, []string{"task_a"})
@@ -166,7 +166,7 @@ func TestSnapshotReleasedSourceUsesMaxLookback(t *testing.T) {
 		require.NoError(t, err)
 		out := map[string]bool{}
 		for _, set := range sets {
-			out[set.Set.TaskID] = set.SourceSeeding
+			out[set.Task.TaskID] = set.SourceSeeding
 		}
 		return out
 	}
@@ -191,7 +191,7 @@ func TestSnapshotTracksDisabledAndDeletedTasks(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, notModified)
 	require.Len(t, sets, 1)
-	require.Equal(t, "task_a", sets[0].Set.TaskID)
+	require.Equal(t, "task_a", sets[0].Task.TaskID)
 	require.Equal(t, []string{"task_a", "task_b"}, existing)
 
 	// 删除已停用的 task_b 后：启用任务集合未变，但 existing_task_ids 与 catalog_hash 都必须变化。

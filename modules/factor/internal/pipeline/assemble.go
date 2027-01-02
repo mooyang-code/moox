@@ -553,7 +553,7 @@ func (r *Runner) assembleReport(plan Plan, loaded LoadResult, computation Comput
 // itemTargets 是本次计划要汇报的目标周期。
 func (r *Runner) itemTargets(plan Plan) ([]time.Time, error) {
 	if plan.Mode == ModeRecalc {
-		return periodRange(r.clock, plan.TargetStart, plan.TargetEnd, plan.Set.Freq)
+		return periodRange(r.clock, plan.TargetStart, plan.TargetEnd, plan.Task.Freq)
 	}
 	target, err := planTarget(r.clock, plan)
 	if err != nil {

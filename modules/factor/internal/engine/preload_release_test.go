@@ -20,16 +20,16 @@ func (m *mutableSets) TaskIDs() []string {
 	return ids
 }
 
-func (m *mutableSets) SetByID(id string) (domain.EngineTask, SetLookup) {
+func (m *mutableSets) TaskByID(id string) (domain.EngineTask, TaskLookup) {
 	set, ok := m.sets[id]
 	if !ok {
-		return domain.EngineTask{}, SetGone
+		return domain.EngineTask{}, TaskGone
 	}
-	return set, SetFound
+	return set, TaskFound
 }
 
 func includeSet(id, dataset string) domain.EngineTask {
-	return domain.EngineTask{Set: domain.FactorTask{TaskID: id, SpaceID: "crypto", SourceDatasetID: dataset, Freq: "1m"}}
+	return domain.EngineTask{Task: domain.FactorTask{TaskID: id, SpaceID: "crypto", SourceDatasetID: dataset, Freq: "1m"}}
 }
 
 // 任务离开目录（删除、停用）：预载循环取消它在数据源上的登记，数据源没有别的任务用时窗口与同步随之释放。

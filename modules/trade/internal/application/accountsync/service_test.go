@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -140,7 +140,7 @@ func TestServiceSyncAccountImportsExternalOrderAndAppliesFacts(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(3_000) },
 	}
 
@@ -254,7 +254,7 @@ func TestSyncSkipsExternalOrderOutsideInstrumentTable(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(3_000) },
 	}
 
@@ -284,7 +284,7 @@ func TestExternalOrderPausesOwningLogicalAccount(t *testing.T) {
 	}))
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(3_000) },
 	}
 	current := exchange.Order{Market: exchange.MarketTypeSwap,
@@ -353,7 +353,7 @@ func TestExternalFillImportsExternalOwnerAndPauses(t *testing.T) {
 	}}
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(3_000) },
 	}
 
@@ -387,7 +387,7 @@ func TestKnownExternalFillPausesOnceForNewFact(t *testing.T) {
 	seedSyncAccount(t, tradeStore)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(4_000) },
 	}
 	setLogicalAccountAutomation(t, tradeStore, "ACTIVE")
@@ -431,7 +431,7 @@ func TestKnownExternalOrderUpdatePausesOnceForNewFact(t *testing.T) {
 	seedSyncAccount(t, tradeStore)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(4_000) },
 	}
 	setLogicalAccountAutomation(t, tradeStore, "ACTIVE")
@@ -465,7 +465,7 @@ func TestKnownExternalAggregateFillAheadPausesLogicalAccount(t *testing.T) {
 	seedSyncAccount(t, tradeStore)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(4_000) },
 	}
 	setLogicalAccountAutomation(t, tradeStore, "ACTIVE")
@@ -497,7 +497,7 @@ func TestTerminalExternalFillPausesSynchronouslyWithoutObserver(t *testing.T) {
 	seedSyncAccount(t, tradeStore)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(4_000) },
 	}
 	setLogicalAccountAutomation(t, tradeStore, "ACTIVE")
@@ -548,7 +548,7 @@ func TestAccountFactsWakeTargetWorkerAfterReleasingAccountLock(t *testing.T) {
 	woke := make(chan string, 1)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		WakeTarget: func(spaceID, logicalAccountID string) {
 			unlockExec, err := tradeStore.LockLogicalAccountExecutionContext(context.Background(), spaceID, logicalAccountID)
 			require.NoError(t, err)
@@ -594,7 +594,7 @@ func TestExternalFactsDoNotReenterLogicalAccountLock(t *testing.T) {
 	}))
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(3_000) },
 	}
 	unlock := tradeStore.LockLogicalAccount("space-1", "logical-1")
@@ -628,7 +628,7 @@ func TestOrderReducerIgnoresOlderExchangeUpdateAndAggregateFill(t *testing.T) {
 	seedSyncAccount(t, tradeStore)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(3_000) },
 	}
 	open := exchange.Order{Market: exchange.MarketTypeSwap,
@@ -663,7 +663,7 @@ func TestOrderReducerDoesNotRegressTerminalState(t *testing.T) {
 	seedSyncAccount(t, tradeStore)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(4_000) },
 	}
 	current := exchange.Order{Market: exchange.MarketTypeSwap,
@@ -692,7 +692,7 @@ func TestOrderReducerIgnoresRegressingCumulativeFillSnapshot(t *testing.T) {
 	seedSyncAccount(t, tradeStore)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 		Now:   func() time.Time { return time.UnixMilli(5_000) },
 	}
 	current := exchange.Order{Market: exchange.MarketTypeSwap,
@@ -761,7 +761,7 @@ func TestApplySnapshotResolvesUnknownWithoutReenteringAccountLock(t *testing.T) 
 		Store: tradeStore, Adapters: adapters, Now: func() time.Time { return now },
 	}
 	service := Service{
-		Store: tradeStore, Adapters: adapters, Fills: &fillreduce.Reducer{Store: tradeStore},
+		Store: tradeStore, Adapters: adapters, Fills: &fillapply.Applier{Store: tradeStore},
 		Orders: orders, Now: func() time.Time { return now },
 	}
 	done := make(chan error, 1)
@@ -786,7 +786,7 @@ func TestApplyPositionOnlyClosesReadiness(t *testing.T) {
 	seedSyncAccount(t, tradeStore)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 	}
 	err := service.ApplyPosition(context.Background(), "account-1", exchange.Position{Market: exchange.MarketTypeSwap,
 		TradingAccountID:  "account-1",
@@ -815,7 +815,7 @@ func TestPartialPositionAndAccountPushDoNotWakeTargetBeforeFullSync(t *testing.T
 	wakes := 0
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills:      &fillreduce.Reducer{Store: tradeStore},
+		Fills:      &fillapply.Applier{Store: tradeStore},
 		WakeTarget: func(string, string) { wakes++ },
 	}
 	require.NoError(t, service.ApplyPosition(
@@ -858,7 +858,7 @@ func TestApplyUnknownPartialPositionDefersToFullSync(t *testing.T) {
 	}))
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 	}
 	require.NoError(t, service.ApplyPosition(context.Background(), "account-1", exchange.Position{Market: exchange.MarketTypeSwap,
 		ExchangeSymbol: "ETH-USDT", PositionSide: exchange.PositionSideNet,
@@ -905,7 +905,7 @@ func TestApplyFillImportsEmptyClientIDPerSymbol(t *testing.T) {
 	}}
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 	}
 	for index, symbol := range []string{"BTC-USDT", "ETH-USDT"} {
 		applied, err := service.ApplyFill(context.Background(), "account-1", exchange.Fill{Market: exchange.MarketTypeSwap,
@@ -942,7 +942,7 @@ func TestApplySnapshotAggregatesSyntheticExternalOrderFills(t *testing.T) {
 	}}
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 	}
 	fills := []exchange.Fill{
 		{Market: exchange.MarketTypeSwap,
@@ -1019,7 +1019,7 @@ func TestApplyAccountSnapshotMergesDisjointBalancesAtSameTimestamp(t *testing.T)
 	service := Service{
 		Store:    tradeStore,
 		Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills:    &fillreduce.Reducer{Store: tradeStore},
+		Fills:    &fillapply.Applier{Store: tradeStore},
 	}
 	updatedAt := time.UnixMilli(2_000)
 
@@ -1073,7 +1073,7 @@ func TestPrivateSnapshotDoesNotAdvanceFullSnapshotWatermark(t *testing.T) {
 	}))
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
+		Fills: &fillapply.Applier{Store: tradeStore},
 	}
 	require.NoError(t, service.ApplyAccountSnapshot(
 		context.Background(),
@@ -1119,7 +1119,7 @@ func TestDisconnectReadinessWinsAgainstConcurrentManualSync(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(3_000) },
 	}
 	syncDone := make(chan error, 1)
@@ -1269,7 +1269,7 @@ func TestStaleSnapshotDoesNotAdvanceReservationBoundary(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(clock) },
 	}
 	_, err := service.SyncAccount(context.Background(), "account-1")
@@ -1306,7 +1306,7 @@ func TestPrivateFillClosesAdmissionUntilFullSync(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{order: current, fill: fill}},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(4_000) },
 	}
 	require.NoError(t, tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
@@ -1374,7 +1374,7 @@ func TestAdmissionStaysClosedUntilBalanceSnapshotCoversPrivateFill(t *testing.T)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: base},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(4_000) },
 	}
 	_, err := service.SyncAccount(context.Background(), "account-1") // 余额快照 2_000 已采用
@@ -1447,7 +1447,7 @@ func TestOlderRESTSnapshotDoesNotOverwritePrivateBalanceUpdate(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: base},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(2_000) },
 	}
 	_, err := service.SyncAccount(context.Background(), "account-1") // 完整快照 2_000，可用资金 900
@@ -1494,7 +1494,7 @@ func TestRESTBackfilledFillRaisesBalanceWatermarkAtomically(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: snapshotAtAdapter{base, 2_000}},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(clock) },
 	}
 	result, err := service.SyncAccount(context.Background(), "account-1")
@@ -1545,7 +1545,7 @@ func TestFullSyncKeepsPositionProjectedFromFillBackfilledInTheSameRound(t *testi
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: noPositionsAdapter{base}},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(4_000) },
 	}
 	result, err := service.SyncAccount(context.Background(), "account-1")
@@ -1563,7 +1563,7 @@ func TestFullSyncKeepsPositionProjectedFromFillBackfilledInTheSameRound(t *testi
 func TestAccountLockWaitHonorsCallerDeadline(t *testing.T) {
 	tradeStore := openSyncStore(t)
 	seedSyncAccount(t, tradeStore)
-	service := Service{Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}}, Fills: &fillreduce.Reducer{Store: tradeStore}}
+	service := Service{Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}}, Fills: &fillapply.Applier{Store: tradeStore}}
 	unlock, err := tradeStore.LockTradingAccountContext(context.Background(), "account-1")
 	require.NoError(t, err)
 	defer unlock()
@@ -1607,7 +1607,7 @@ func TestOrderAheadOfFillDetailsClosesAdmissionUntilBalanceCovers(t *testing.T) 
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: base},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(4_000) },
 	}
 	require.NoError(t, service.ApplyOrder(context.Background(), "account-1", open))
@@ -1664,7 +1664,7 @@ func TestFillGapKeepsAdmissionClosedEvenWhenBalanceIsNewer(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: noFillsAdapter{base, 4_000}},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(5_000) },
 	}
 	require.NoError(t, service.ApplyOrder(context.Background(), "account-1", open))
@@ -1734,7 +1734,7 @@ func TestLateFillCoveredByPositionSnapshotDoesNotDoubleCountPosition(t *testing.
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: base}, // 持仓快照：数量 0.5，版本时间 2_000
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(4_000) },
 	}
 	_, err := service.SyncAccount(context.Background(), "account-1")
@@ -1773,7 +1773,7 @@ func TestFirstImportedTerminalOrderWithMissingFillsKeepsAdmissionClosed(t *testi
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: noFillsAdapter{base, 4_000}},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(5_000) },
 	}
 	require.NoError(t, tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
@@ -1808,7 +1808,7 @@ func TestFlatSnapshotThenLateClosingFillDoesNotCreateReversePosition(t *testing.
 }
 
 // 本地没有配置该品种杠杆（REST 持仓自带杠杆）时，已被快照覆盖的迟到成交也必须能入账：覆盖检查要先于杠杆查询。
-func TestCoveredLateFillIsLedgeredEvenWithoutConfiguredLeverage(t *testing.T) {
+func TestCoveredLateFillIsRecordedEvenWithoutConfiguredLeverage(t *testing.T) {
 	tradeStore := openSyncStore(t)
 	seedSyncAccount(t, tradeStore)
 	require.NoError(t, tradeStore.DBForTest().Exec(
@@ -1824,7 +1824,7 @@ func TestCoveredLateFillIsLedgeredEvenWithoutConfiguredLeverage(t *testing.T) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: emptyAdapter{base}},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(4_000) },
 	}
 	_, err := service.SyncAccount(context.Background(), "account-1")
@@ -1860,7 +1860,7 @@ func flatSnapshotThenLateClosingFill(t *testing.T, fillAt int64) {
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: emptyAdapter{base}},
 		SessionState: readySessionState(true),
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		Now:          func() time.Time { return time.UnixMilli(4_000) },
 	}
 	_, err := service.SyncAccount(context.Background(), "account-1") // 交易所已空仓（平仓成交明细延迟）：持仓被删除
@@ -1916,7 +1916,7 @@ func TestSyncCancelsLocalOrderOnlyWhenExchangeConfirmsMissing(t *testing.T) {
 			db := openSyncStore(t)
 			seedSyncAccount(t, db)
 			seedOrder(t, db)
-			svc := &Service{Store: db, Adapters: syncAdapterSource{adapter: &lockDeadlineAdapter{syncAdapter: syncAdapter{lookupErr: tc.err}}}, Fills: &fillreduce.Reducer{Store: db},
+			svc := &Service{Store: db, Adapters: syncAdapterSource{adapter: &lockDeadlineAdapter{syncAdapter: syncAdapter{lookupErr: tc.err}}}, Fills: &fillapply.Applier{Store: db},
 				Now: func() time.Time { return time.Now().Add(tc.after) }}
 			_, err := svc.SyncAccount(context.Background(), "account-1")
 			require.NoError(t, err)
@@ -1942,7 +1942,7 @@ func TestSetReadyKeepsAdmissionClosedWhileFillGapExists(t *testing.T) {
 		}
 		return tx.RaiseObservedFilledQuantity("space-1", "gap-order", shared.MustDecimal("1"))
 	}))
-	service := Service{Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}}, Fills: &fillreduce.Reducer{Store: tradeStore}}
+	service := Service{Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}}, Fills: &fillapply.Applier{Store: tradeStore}}
 	require.NoError(t, service.SetReady(context.Background(), "account-1", true, nil))
 	account, err := tradeStore.GetTradingAccountByID(context.Background(), "account-1")
 	require.NoError(t, err)
@@ -1997,7 +1997,7 @@ func TestSyncWakesOnlyOwningLogicalAccount(t *testing.T) {
 	adapter := newLagAdapter(now)
 	service := &Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
-		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		Fills:        &fillapply.Applier{Store: tradeStore},
 		SessionState: readySessionState(true),
 		WakeTarget: func(spaceID, logicalAccountID string) {
 			woken = append(woken, spaceID+"/"+logicalAccountID)
@@ -2085,7 +2085,7 @@ func TestAccountSyncZeroTimestampsRemainZero(t *testing.T) {
 
 	svc := &Service{
 		Store: tradeStore,
-		Fills: &fillreduce.Reducer{Store: tradeStore, Now: func() time.Time { return now }},
+		Fills: &fillapply.Applier{Store: tradeStore, Now: func() time.Time { return now }},
 		Now:   func() time.Time { return now },
 	}
 	imported, err := svc.importExternalOrder(ctx, account, exchange.Order{

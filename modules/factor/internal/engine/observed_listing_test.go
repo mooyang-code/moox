@@ -73,7 +73,7 @@ func newListingScenario(t *testing.T) *listingScenario {
 
 func (sc *listingScenario) live(minute int, universe ...string) float64 {
 	sc.t.Helper()
-	plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Set: sc.obs.Set, Members: sc.obs.Members,
+	plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Task: sc.obs.Task, Members: sc.obs.Members,
 		PeriodTime: rt0.Add(time.Duration(minute) * time.Minute), UniverseSubjects: universe, CarryColumns: []string{"close"}})
 	require.NoError(sc.t, err)
 	_, err = sc.runner.Run(context.Background(), plan)
@@ -84,7 +84,7 @@ func (sc *listingScenario) live(minute int, universe ...string) float64 {
 
 func (sc *listingScenario) recalc(minute int, universe ...string) float64 {
 	sc.t.Helper()
-	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: sc.obs.Set, Members: sc.obs.Members,
+	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: sc.obs.Task, Members: sc.obs.Members,
 		TargetStart: rt0.Add(time.Duration(minute) * time.Minute), TargetEnd: rt0.Add(time.Duration(minute+1) * time.Minute),
 		Expected: universe, Available: universe, CarryColumns: []string{"close"}}
 	_, err := sc.runner.Run(context.Background(), plan)

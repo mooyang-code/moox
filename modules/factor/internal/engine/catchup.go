@@ -91,7 +91,7 @@ func (r *Runtime) onBackfilled(spaceID string, payload *eventpb.CollectorKlineBa
 	}
 	realFrom, realTo := time.Unix(payload.GetStart(), 0).UTC(), time.Unix(payload.GetEnd(), 0).UTC()
 	for _, engineTask := range sets {
-		set := engineTask.Set
+		set := engineTask.Task
 		// 事件里是真实时间的 [start, end)：换到轴上再记。
 		axis, err := periodclock.AxisFor(set.SpaceID, set.Freq)
 		if err != nil {

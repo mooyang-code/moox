@@ -12,7 +12,7 @@ import (
 )
 
 // tradeService 是 Trade 组合账户方法所在的 tRPC 服务。
-const tradeService = "trpc.moox.trade.TradeConsoleService"
+const tradeService = "trpc.moox.trade.TradeMgr"
 
 // gatewayProxy 经共享的网关客户端调用 Trade（目录发现、签名与重试都在其中），空间取自 ctx 里的调用元数据。
 type gatewayProxy struct{ gateway gatewayclient.Invoker }

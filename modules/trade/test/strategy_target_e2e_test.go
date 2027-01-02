@@ -206,7 +206,7 @@ func seedManagedHoldings(t *testing.T, f *fixture) {
 
 func seedTargetPaperHoldings(t *testing.T, f *fixture) {
 	t.Helper()
-	// The starting BTC must have matching ledger history, not only a snapshot.
+	// The starting BTC must have matching balance history, not only a snapshot.
 	// A historical buy at 5000 leaves 50000 USDT and 10 BTC from initial cash.
 	ctx := context.Background()
 	require.NoError(t, f.store.Transaction(ctx, func(tx *store.Tx) error {

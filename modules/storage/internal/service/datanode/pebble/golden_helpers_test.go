@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// 本文件是账本与完成标记金样（period_golden_test.go）的辅助函数。金样只经由改键前后都保留的入口读写，
+// 本文件是周期记录与完成标记金样（period_golden_test.go）的辅助函数。金样只经由改键前后都保留的入口读写，
 // 改动内部实现时只允许改这里读取内部状态的函数，金样本身不动。
 
 // goldenClock 是可调的 Storage 时钟，后台截止判定也按它判断。
@@ -52,7 +52,7 @@ func goldenFinalize(t *testing.T, store *Store, now time.Time) error {
 	return err
 }
 
-// goldenPeriodStatus 返回账本里一期的状态；周期不存在时返回空串。
+// goldenPeriodStatus 返回周期记录里一期的状态；周期不存在时返回空串。
 func goldenPeriodStatus(t *testing.T, store *Store, spaceID, datasetID, frequency string, periodTime int64) string {
 	t.Helper()
 	record, found, err := store.readPeriodRecord(periodKey(spaceID, datasetID, frequency, periodTime))

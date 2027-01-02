@@ -28,7 +28,7 @@ func AllScenarios() []Scenario {
 		scenarioNonTerminatingBatchCap(),
 		scenarioMissingGE171Subjects(),
 		scenarioHoldFrozenAvgPlaceholder(),
-		scenarioInvVolPoolEmbeddedLedger(),
+		scenarioInvVolPoolEmbeddedBook(),
 		scenarioPairHalfPriced(),
 		scenarioAShareLimitSeedAndSplit(),
 		scenarioSubjectLifecyclePIT(),
@@ -1071,10 +1071,10 @@ portfolio:
 	}
 }
 
-// 8. 边界 #5：inv_vol 策略池（含 pool.State 嵌 Ledger 的 JSON 逐字节比对）。
-func scenarioInvVolPoolEmbeddedLedger() Scenario {
+// 8. 边界 #5：inv_vol 策略池（含 pool.State 嵌 Book 的 JSON 逐字节比对）。
+func scenarioInvVolPoolEmbeddedBook() Scenario {
 	return Scenario{
-		Name: "inv_vol_pool_embedded_ledger",
+		Name: "inv_vol_pool_embedded_book",
 		Run: func(ctx context.Context) (ScenarioSnapshot, error) {
 			memberSpotDSL := `name: m_spot
 bar: 1h
@@ -1169,7 +1169,7 @@ strategy_pool:
 			allMkt := []sim.Market{spotMkt[0], swapMkt[0]}
 			spotSrc := &sim.MemorySource{Segments: map[string]sim.MarketSegment{dsl.MarketSpot: {Rows: frame.RangeRows{Bars: spotRows}}}}
 			swapSrc := &sim.MemorySource{Segments: map[string]sim.MarketSegment{dsl.MarketSwap: {Rows: frame.RangeRows{Bars: swapRows}}}}
-			return capturePoolRun(ctx, "inv_vol_pool_embedded_ledger", sim.PoolRunRequest{
+			return capturePoolRun(ctx, "inv_vol_pool_embedded_book", sim.PoolRunRequest{
 				Config:        cfg,
 				Resolved:      poolResolved,
 				PricesMarkets: allMkt,
@@ -1191,14 +1191,14 @@ strategy_pool:
 			if snap.Metrics.OKBars != 20 {
 				return fmt.Errorf("期望 20 根 OK，实际 %d", snap.Metrics.OKBars)
 			}
-			// 验证 pool.State 嵌 Ledger 的 JSON 结构存在（含 ledger.cash / positions / funding_basis）。
+			// 验证 pool.State 嵌 Book 的 JSON 结构存在（含 book.cash / positions / funding_basis）。
 			var st map[string]any
 			if err := json.Unmarshal(snap.FinalStateJSON, &st); err != nil {
 				return err
 			}
 			raw := string(snap.FinalStateJSON)
-			if !strings.Contains(raw, `"ledgers"`) || !strings.Contains(raw, `"series"`) || !strings.Contains(raw, `"funding_basis"`) {
-				return fmt.Errorf("pool.State JSON 应内嵌成员 ledgers、series 与 funding_basis：%s", raw)
+			if !strings.Contains(raw, `"books"`) || !strings.Contains(raw, `"series"`) || !strings.Contains(raw, `"funding_basis"`) {
+				return fmt.Errorf("pool.State JSON 应内嵌成员 books、series 与 funding_basis：%s", raw)
 			}
 			lastBar := snap.Bars[len(snap.Bars)-1]
 			if lastBar.Summary.Pool == nil || lastBar.Summary.Pool.Method != dsl.AllocationInvVol {
@@ -1567,7 +1567,7 @@ portfolio:
 	}
 }
 
-// 12. 扩展对照样例：drift 策略池漂移与高杠杆成员爆仓（覆盖 stepDrift 与成员账本爆仓比例归零）。
+// 12. 扩展对照样例：drift 策略池漂移与高杠杆成员爆仓（覆盖 stepDrift 与成员持仓簿爆仓比例归零）。
 func scenarioPoolDriftAndBankrupt() Scenario {
 	return Scenario{
 		Name: "pool_drift_and_bankrupt",

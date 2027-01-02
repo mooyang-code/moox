@@ -120,7 +120,7 @@ func decimalText(value shared.Decimal) *string {
 
 // accountFunding 是一个执行账户的资金费流水；早于 from 的没有取全（实盘最长查 90 天，或流水太多没翻完），note 是取不到的原因。
 type accountFunding struct {
-	entries []exchange.LedgerEntry
+	entries []exchange.BillEntry
 	from    time.Time
 	note    string
 }
@@ -144,7 +144,7 @@ func (s *ConsoleServer) pairFunding(ctx context.Context, st *store.Store, spaceI
 			until[member.TradingAccountID] = now
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, ledgerQueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, billQueryTimeout)
 	defer cancel()
 	result := make(map[string]accountFunding, len(until))
 	for accountID, end := range until {
@@ -168,7 +168,7 @@ func (s *ConsoleServer) accountFunding(ctx context.Context, st *store.Store, acc
 	if !from.Before(end) {
 		return accountFunding{from: from}
 	}
-	source, err := s.ledgerSource(account.TradingAccountID)
+	source, err := s.billSource(account.TradingAccountID)
 	if err != nil {
 		return accountFunding{from: from, note: fmt.Sprintf("账户 %s 的资金费没有取到：%v", account.Name, err)}
 	}
@@ -199,7 +199,7 @@ func paperFunding(ctx context.Context, st *store.Store, account store.TradingAcc
 			result.note = "资金费记录无法解析"
 			continue
 		}
-		result.entries = append(result.entries, exchange.LedgerEntry{
+		result.entries = append(result.entries, exchange.BillEntry{
 			ExchangeSymbol: record.ExchangeSymbol, Asset: record.Asset, Amount: amount, Time: time.UnixMilli(record.SettledAt).UTC(),
 		})
 	}

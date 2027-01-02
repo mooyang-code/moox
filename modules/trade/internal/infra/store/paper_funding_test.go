@@ -158,7 +158,7 @@ func TestPaperFundingSkipsMissingMarkPrice(t *testing.T) {
 	require.Equal(t, "100000", paperUSDT(t, s, account))
 }
 
-func TestPaperFundingLedgerQueryIsNewestFirst(t *testing.T) {
+func TestPaperFundingBillQueryIsNewestFirst(t *testing.T) {
 	s := openTestStore(t)
 	account := seedPaperSwapAccount(t, s)
 	setPaperPosition(t, s, account, "BTCUSDT", "1")

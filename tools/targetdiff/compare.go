@@ -90,7 +90,7 @@ type InputSummary struct {
 	Detail      string                `json:"detail,omitempty"`
 }
 
-// FillSnapshot 记录可选的成交/账本快照（仅用于判定 fill_diff，绝不触发 compute_diff）。
+// FillSnapshot 记录可选的成交/持仓簿快照（仅用于判定 fill_diff，绝不触发 compute_diff）。
 type FillSnapshot struct {
 	Equity    *float64          `json:"equity,omitempty"`
 	Return    *float64          `json:"return,omitempty"`
@@ -542,14 +542,14 @@ func Compare(onlineMeta RunMeta, onlineBars []BarRecord, replayMeta RunMeta, rep
 			continue
 		}
 
-		// 5. 目标权重 100% 一致（status=ok）：若双侧均带成交/净值快照，仅在存在成交/账本差时标记为 fill_diff（绝不告警代码缺陷）。
+		// 5. 目标权重 100% 一致（status=ok）：若双侧均带成交/净值快照，仅在存在成交/持仓簿差时标记为 fill_diff（绝不告警代码缺陷）。
 		if fillDetail := detectFillDiff(ob.Fill, rb.Fill, opts.FillTol); fillDetail != "" {
 			d := BarDiff{
 				BarEndMS:          ms,
 				BarEndTime:        tsStr,
 				Category:          CategoryFillDiff,
 				InputVerification: barVerifyLevel,
-				Reason:            "目标权重完全一致，仅成交/账本执行存在差异（滑点、部分成交或费率口径）",
+				Reason:            "目标权重完全一致，仅成交/持仓簿执行存在差异（滑点、部分成交或费率口径）",
 				OnlineStatus:      ob.Status,
 				ReplayStatus:      rb.Status,
 				FillDetail:        fillDetail,

@@ -33,7 +33,7 @@ type FactStore interface {
 var (
 	_ execution.ExecutionAdapter = (*Adapter)(nil)
 	_ execution.SymbolConfigurer = (*Adapter)(nil)
-	_ execution.LedgerSource     = (*Adapter)(nil)
+	_ execution.BillSource       = (*Adapter)(nil)
 	_ execution.QuotePrefetcher  = (*Adapter)(nil)
 	_ execution.ExchangeIdentity = (*Adapter)(nil)
 )
@@ -367,7 +367,7 @@ func (a *Adapter) normalizePaperOrder(row store.OrderRecord) exchange.Order {
 	}
 	// Paper cancellation is local and deterministic. Returning the terminal
 	// exchange view lets the normal account sync path run ConfirmCancel and
-	// release the persisted reservation in the same reducer used by Live.
+	// release the persisted reservation in the same applier used by Live.
 	if row.State == "CANCELING" || row.State == "CANCEL_UNKNOWN" {
 		result.Status = exchange.OrderStatusCanceled
 	}

@@ -22,6 +22,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 99.9001,
+      "equity_before": 100,
+      "fee": 0.0999,
+      "traded": 99.9001,
+      "turnover": 0.4995
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -42,13 +49,6 @@
       },
       "turnover": "0.5",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 99.9001,
-      "equity_before": 100,
-      "fee": 0.0999,
-      "traded": 99.9001,
-      "turnover": 0.4995
      },
      "skip_reason": ""
     },
@@ -81,6 +81,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 100.8795,
+      "equity_before": 100.8795,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -101,13 +108,6 @@
       },
       "turnover": "0",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 100.8795,
-      "equity_before": 100.8795,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -140,6 +140,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 101.8589,
+      "equity_before": 101.8589,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -160,13 +167,6 @@
       },
       "turnover": "0",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 101.8589,
-      "equity_before": 101.8589,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -199,6 +199,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 102.8383,
+      "equity_before": 102.8383,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -219,13 +226,6 @@
       },
       "turnover": "0",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 102.8383,
-      "equity_before": 102.8383,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -258,6 +258,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 103.8178,
+      "equity_before": 103.8178,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -278,13 +285,6 @@
       },
       "turnover": "0",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 103.8178,
-      "equity_before": 103.8178,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -317,6 +317,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 104.7972,
+      "equity_before": 104.7972,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -337,13 +344,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 104.7972,
-      "equity_before": 104.7972,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -376,6 +376,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 105.7766,
+      "equity_before": 105.7766,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -396,13 +403,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 105.7766,
-      "equity_before": 105.7766,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -435,6 +435,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 106.5427,
+      "equity_before": 106.756,
+      "fee": 0.2133,
+      "traded": 213.2987,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -455,13 +462,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 106.5427,
-      "equity_before": 106.756,
-      "fee": 0.2133,
-      "traded": 213.2987,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -494,6 +494,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 91.6636,
+      "equity_before": 91.8471,
+      "fee": 0.1835,
+      "traded": 183.5108,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -514,13 +521,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 91.6636,
-      "equity_before": 91.8471,
-      "fee": 0.1835,
-      "traded": 183.5108,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -553,6 +553,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 92.3121,
+      "equity_before": 92.4969,
+      "fee": 0.1848,
+      "traded": 184.8091,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -573,13 +580,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 92.3121,
-      "equity_before": 92.4969,
-      "fee": 0.1848,
-      "traded": 184.8091,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -612,6 +612,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 95.8626,
+      "equity_before": 95.8626,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -632,13 +639,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 95.8626,
-      "equity_before": 95.8626,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -671,6 +671,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 99.4131,
+      "equity_before": 99.4131,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -691,13 +698,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 99.4131,
-      "equity_before": 99.4131,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -761,6 +761,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 99.9001,
+      "equity_before": 100,
+      "fee": 0.0999,
+      "traded": 99.9001,
+      "turnover": 0.4995
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -781,13 +788,6 @@
       },
       "turnover": "0.5",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 99.9001,
-      "equity_before": 100,
-      "fee": 0.0999,
-      "traded": 99.9001,
-      "turnover": 0.4995
      },
      "skip_reason": ""
     },
@@ -820,6 +820,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 103.6001,
+      "equity_before": 103.6001,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -840,13 +847,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 103.6001,
-      "equity_before": 103.6001,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -879,6 +879,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 107.3001,
+      "equity_before": 107.3001,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -899,13 +906,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 107.3001,
-      "equity_before": 107.3001,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -938,6 +938,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 92.3153,
+      "equity_before": 92.5001,
+      "fee": 0.1848,
+      "traded": 184.8154,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -958,13 +965,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 92.3153,
-      "equity_before": 92.5001,
-      "fee": 0.1848,
-      "traded": 184.8154,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -999,19 +999,19 @@
     "skip_reason": "ambiguous_series",
     "status": "skipped",
     "summary": {
+     "book": {
+      "equity_after": 92.3153,
+      "equity_before": 92.3153,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "notes": [
        "标的 A 在同一周期有多个序列（venue:binance、venue:other）"
       ],
       "rules": null,
       "universe": 0
-     },
-     "ledger": {
-      "equity_after": 92.3153,
-      "equity_before": 92.3153,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": "ambiguous_series"
     },
@@ -1040,19 +1040,19 @@
     "skip_reason": "ambiguous_series",
     "status": "skipped",
     "summary": {
+     "book": {
+      "equity_after": 94.0737,
+      "equity_before": 94.0737,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "notes": [
        "上一根：标的 A 在同一周期有多个序列（venue:binance、venue:other）"
       ],
       "rules": null,
       "universe": 0
-     },
-     "ledger": {
-      "equity_after": 94.0737,
-      "equity_before": 94.0737,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": "ambiguous_series"
     },
@@ -1081,6 +1081,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 94.7631,
+      "equity_before": 94.9529,
+      "fee": 0.1897,
+      "traded": 189.716,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1101,13 +1108,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 94.7631,
-      "equity_before": 94.9529,
-      "fee": 0.1897,
-      "traded": 189.716,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -1142,6 +1142,18 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "buy_scale": 0,
+      "equity_after": 94.7631,
+      "equity_before": 94.7631,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0,
+      "unfilled": [
+       "A",
+       "B"
+      ]
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1162,18 +1174,6 @@
       },
       "turnover": "1",
       "universe": 2
-     },
-     "ledger": {
-      "buy_scale": 0,
-      "equity_after": 94.7631,
-      "equity_before": 94.7631,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0,
-      "unfilled": [
-       "A",
-       "B"
-      ]
      },
      "skip_reason": ""
     },
@@ -1206,6 +1206,16 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 94.5738,
+      "equity_before": 94.7631,
+      "fee": 0.1893,
+      "liquidated": [
+       "B"
+      ],
+      "traded": 189.3369,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1226,16 +1236,6 @@
       },
       "turnover": "0",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 94.5738,
-      "equity_before": 94.7631,
-      "fee": 0.1893,
-      "liquidated": [
-       "B"
-      ],
-      "traded": 189.3369,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -1268,6 +1268,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 95.4336,
+      "equity_before": 95.4336,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1288,13 +1295,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 95.4336,
-      "equity_before": 95.4336,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -1327,6 +1327,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 96.1009,
+      "equity_before": 96.2933,
+      "fee": 0.1924,
+      "traded": 192.3943,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1347,13 +1354,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 96.1009,
-      "equity_before": 96.2933,
-      "fee": 0.1924,
-      "traded": 192.3943,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -1386,6 +1386,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 99.6602,
+      "equity_before": 99.6602,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1406,13 +1413,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 99.6602,
-      "equity_before": 99.6602,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -1476,6 +1476,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 99.9001,
+      "equity_before": 100,
+      "fee": 0.0999,
+      "traded": 99.9001,
+      "turnover": 0.4995
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1496,13 +1503,6 @@
       },
       "turnover": "0.5",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 99.9001,
-      "equity_before": 100,
-      "fee": 0.0999,
-      "traded": 99.9001,
-      "turnover": 0.4995
      },
      "skip_reason": ""
     },
@@ -1535,6 +1535,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 103.6001,
+      "equity_before": 103.6001,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1555,13 +1562,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 103.6001,
-      "equity_before": 103.6001,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -1594,6 +1594,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 107.3001,
+      "equity_before": 107.3001,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1614,13 +1621,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 107.3001,
-      "equity_before": 107.3001,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -1653,6 +1653,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 92.3153,
+      "equity_before": 92.5001,
+      "fee": 0.1848,
+      "traded": 184.8154,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1673,13 +1680,6 @@
       },
       "turnover": "1",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 92.3153,
-      "equity_before": 92.5001,
-      "fee": 0.1848,
-      "traded": 184.8154,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -1712,6 +1712,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 76.7757,
+      "equity_before": 76.9294,
+      "fee": 0.1537,
+      "traded": 153.7051,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1732,13 +1739,6 @@
       },
       "turnover": "1",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 76.7757,
-      "equity_before": 76.9294,
-      "fee": 0.1537,
-      "traded": 153.7051,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -1771,6 +1771,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 79.7286,
+      "equity_before": 79.7286,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1791,13 +1798,6 @@
       },
       "turnover": "0",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 79.7286,
-      "equity_before": 79.7286,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -1830,6 +1830,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 82.6815,
+      "equity_before": 82.6815,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1850,13 +1857,6 @@
       },
       "turnover": "0",
       "universe": 2
-     },
-     "ledger": {
-      "equity_after": 82.6815,
-      "equity_before": 82.6815,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -1889,6 +1889,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 85.6344,
+      "equity_before": 85.6344,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1909,13 +1916,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 85.6344,
-      "equity_before": 85.6344,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -1948,6 +1948,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 73.6753,
+      "equity_before": 73.8228,
+      "fee": 0.1475,
+      "traded": 147.4981,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -1968,13 +1975,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 73.6753,
-      "equity_before": 73.8228,
-      "fee": 0.1475,
-      "traded": 147.4981,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -2007,6 +2007,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 74.1965,
+      "equity_before": 74.3451,
+      "fee": 0.1485,
+      "traded": 148.5416,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -2027,13 +2034,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 74.1965,
-      "equity_before": 74.3451,
-      "fee": 0.1485,
-      "traded": 148.5416,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -2066,6 +2066,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 77.0502,
+      "equity_before": 77.0502,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -2086,13 +2093,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 77.0502,
-      "equity_before": 77.0502,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -2125,6 +2125,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 79.9039,
+      "equity_before": 79.9039,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -2145,13 +2152,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 79.9039,
-      "equity_before": 79.9039,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -2184,6 +2184,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 82.7577,
+      "equity_before": 82.7577,
+      "fee": 0,
+      "traded": 0,
+      "turnover": 0
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -2204,13 +2211,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 82.7577,
-      "equity_before": 82.7577,
-      "fee": 0,
-      "traded": 0,
-      "turnover": 0
      },
      "skip_reason": ""
     },
@@ -2243,6 +2243,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 71.2003,
+      "equity_before": 71.3428,
+      "fee": 0.1425,
+      "traded": 142.5431,
+      "turnover": 0.999
+     },
      "decision": {
       "cash": "0",
       "gross": "1",
@@ -2263,13 +2270,6 @@
       },
       "turnover": "1",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 71.2003,
-      "equity_before": 71.3428,
-      "fee": 0.1425,
-      "traded": 142.5431,
-      "turnover": 0.999
      },
      "skip_reason": ""
     },
@@ -2338,6 +2338,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 99.9201,
+      "equity_before": 100,
+      "fee": 0.0799,
+      "traded": 79.9361,
+      "turnover": 0.3997
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2358,13 +2365,6 @@
       },
       "turnover": "0.4",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 99.9201,
-      "equity_before": 100,
-      "fee": 0.0799,
-      "traded": 79.9361,
-      "turnover": 0.3997
      },
      "skip_reason": ""
     },
@@ -2405,6 +2405,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 101.7911,
+      "equity_before": 101.7922,
+      "fee": 0.0011,
+      "traded": 1.0885,
+      "turnover": 0.0053
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2425,13 +2432,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 101.7911,
-      "equity_before": 101.7922,
-      "fee": 0.0011,
-      "traded": 1.0885,
-      "turnover": 0.0053
      },
      "skip_reason": ""
     },
@@ -2472,6 +2472,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 103.6395,
+      "equity_before": 103.6406,
+      "fee": 0.0011,
+      "traded": 1.0589,
+      "turnover": 0.0051
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2492,13 +2499,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 103.6395,
-      "equity_before": 103.6406,
-      "fee": 0.0011,
-      "traded": 1.0589,
-      "turnover": 0.0051
      },
      "skip_reason": ""
     },
@@ -2539,6 +2539,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 98.2425,
+      "equity_before": 98.3201,
+      "fee": 0.0776,
+      "traded": 77.5922,
+      "turnover": 0.3946
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2559,13 +2566,6 @@
       },
       "turnover": "0.4",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 98.2425,
-      "equity_before": 98.3201,
-      "fee": 0.0776,
-      "traded": 77.5922,
-      "turnover": 0.3946
      },
      "skip_reason": ""
     },
@@ -2606,6 +2606,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 91.9948,
+      "equity_before": 92.0673,
+      "fee": 0.0724,
+      "traded": 72.4188,
+      "turnover": 0.3933
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2626,13 +2633,6 @@
       },
       "turnover": "0.4",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 91.9948,
-      "equity_before": 92.0673,
-      "fee": 0.0724,
-      "traded": 72.4188,
-      "turnover": 0.3933
      },
      "skip_reason": ""
     },
@@ -2673,6 +2673,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 93.7562,
+      "equity_before": 93.7573,
+      "fee": 0.0011,
+      "traded": 1.0682,
+      "turnover": 0.0057
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2693,13 +2700,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 93.7562,
-      "equity_before": 93.7573,
-      "fee": 0.0011,
-      "traded": 1.0682,
-      "turnover": 0.0057
      },
      "skip_reason": ""
     },
@@ -2740,6 +2740,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 95.4947,
+      "equity_before": 95.4957,
+      "fee": 0.001,
+      "traded": 1.0385,
+      "turnover": 0.0054
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2760,13 +2767,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 95.4947,
-      "equity_before": 95.4957,
-      "fee": 0.001,
-      "traded": 1.0385,
-      "turnover": 0.0054
      },
      "skip_reason": ""
     },
@@ -2807,6 +2807,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 97.2115,
+      "equity_before": 97.2126,
+      "fee": 0.001,
+      "traded": 1.0105,
+      "turnover": 0.0052
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2827,13 +2834,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 97.2115,
-      "equity_before": 97.2126,
-      "fee": 0.001,
-      "traded": 1.0105,
-      "turnover": 0.0052
      },
      "skip_reason": ""
     },
@@ -2874,6 +2874,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 92.1321,
+      "equity_before": 92.2049,
+      "fee": 0.0728,
+      "traded": 72.7626,
+      "turnover": 0.3946
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2894,13 +2901,6 @@
       },
       "turnover": "0.4",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 92.1321,
-      "equity_before": 92.2049,
-      "fee": 0.0728,
-      "traded": 72.7626,
-      "turnover": 0.3946
      },
      "skip_reason": ""
     },
@@ -2941,6 +2941,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 95.7378,
+      "equity_before": 95.8174,
+      "fee": 0.0796,
+      "traded": 79.6055,
+      "turnover": 0.4154
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -2961,13 +2968,6 @@
       },
       "turnover": "0.4",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 95.7378,
-      "equity_before": 95.8174,
-      "fee": 0.0796,
-      "traded": 79.6055,
-      "turnover": 0.4154
      },
      "skip_reason": ""
     },
@@ -3008,6 +3008,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 97.5546,
+      "equity_before": 97.5557,
+      "fee": 0.0011,
+      "traded": 1.1279,
+      "turnover": 0.0058
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -3028,13 +3035,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 97.5546,
-      "equity_before": 97.5557,
-      "fee": 0.0011,
-      "traded": 1.1279,
-      "turnover": 0.0058
      },
      "skip_reason": ""
     },
@@ -3075,6 +3075,13 @@
     "skip_reason": "",
     "status": "ok",
     "summary": {
+     "book": {
+      "equity_after": 99.3471,
+      "equity_before": 99.3482,
+      "fee": 0.0011,
+      "traded": 1.0968,
+      "turnover": 0.0055
+     },
      "decision": {
       "cash": "0.2",
       "gross": "0.8",
@@ -3095,13 +3102,6 @@
       },
       "turnover": "0",
       "universe": 3
-     },
-     "ledger": {
-      "equity_after": 99.3471,
-      "equity_before": 99.3482,
-      "fee": 0.0011,
-      "traded": 1.0968,
-      "turnover": 0.0055
      },
      "skip_reason": ""
     },

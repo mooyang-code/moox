@@ -12,8 +12,8 @@ import (
 
 const layoutMarkerName = "storage_layout_version"
 
-// 版本号与 packages/dataformat.StoragePebbleLayoutVersion 保持单一来源：
-// 版本 5 在版本 4（字段、属性、按时间与按标的排序的两种历史行索引）之上，周期账本改为每期一条记录（__period/），
+// 版本 7 将完成标记来源键段由 ledger 改为 tracker。版本号与 packages/dataformat.StoragePebbleLayoutVersion 保持单一来源：
+// 版本 5 在版本 4（字段、属性、按时间与按标的排序的两种历史行索引）之上，周期跟踪器改为每期一条记录（__period/），
 // 完成标记按“数据集/频率/周期/来源/触发事件”存放（__marker/）；版本 6 删掉行属性命名空间（0x02），
 // 旧库里的属性键没有代码再读得到、也不会再被清理，所以要整体重置。其他版本的数据都要显式重置后再用，不做原地升级。
 var layoutVersion = strconv.Itoa(dataformat.StoragePebbleLayoutVersion) + "\n"

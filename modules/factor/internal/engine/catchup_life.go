@@ -111,7 +111,7 @@ func (r *Runtime) catchupHook(ctx context.Context, since time.Time) (lifecycle.C
 	}
 	now := time.Now().UTC()
 	for _, set := range members {
-		taskID := set.Set.TaskID
+		taskID := set.Task.TaskID
 		cu := r.catchupSet(ctx, taskID, since, now)
 		out.Done += cu.Done
 		out.Total += cu.Total
@@ -140,8 +140,8 @@ func catchupTarget(axis periodclock.Axis, now time.Time) (time.Time, error) {
 
 func (r *Runtime) catchupSet(ctx context.Context, taskID string, since, now time.Time) lifecycle.Catchup {
 	out := lifecycle.Catchup{Since: since}
-	set, lookup := r.catalog.SetByID(taskID)
-	if lookup != SetFound {
+	set, lookup := r.catalog.TaskByID(taskID)
+	if lookup != TaskFound {
 		out.Message = "任务已不在目录里"
 		return out
 	}
@@ -169,7 +169,7 @@ func (r *Runtime) catchupSet(ctx context.Context, taskID string, since, now time
 	}
 
 	// ② 显式建立追赶目标。追赶在轴上进行；生命周期给的 since 与上报的目标是真实时间。
-	axis, err := periodclock.AxisFor(set.Set.SpaceID, set.Set.Freq)
+	axis, err := periodclock.AxisFor(set.Task.SpaceID, set.Task.Freq)
 	if err != nil {
 		out.Message = err.Error()
 		return out

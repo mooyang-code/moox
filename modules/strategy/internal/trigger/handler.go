@@ -49,7 +49,7 @@ const (
 // Loader 为实例装配一期输入。
 type Loader interface {
 	LoadBar(ctx context.Context, spaceID string, resolved input.Resolved, program *dsl.Program, bar input.Bar) (input.Loaded, error)
-	// LoadPrices 读取一期里若干（标的|市场）的收盘价，策略池的成员账本估值用；fundingColumn 非空时同时读永续的资金费率。
+	// LoadPrices 读取一期里若干（标的|市场）的收盘价，策略池的成员持仓簿估值用；fundingColumn 非空时同时读永续的资金费率。
 	LoadPrices(ctx context.Context, spaceID string, resolved input.Resolved, bar input.Bar, keys []string, fundingColumn string) (prices, funding map[string]float64, err error)
 }
 
@@ -738,7 +738,7 @@ func (h *Handler) buildResult(ctx context.Context, p *periodContext, decision en
 	if err != nil {
 		return store.Result{}, nil, nil, err
 	}
-	// 跳过的期不写状态行：这类决策的状态是原样沿用的上期状态（规则状态里的入场序号、池的成员账本与 last_bar_index 都还停在更早那一期），
+	// 跳过的期不写状态行：这类决策的状态是原样沿用的上期状态（规则状态里的入场序号、池的成员持仓簿与 last_bar_index 都还停在更早那一期），
 	// 把状态行的期推进到本期会让停用后重开的续预热从这一期之后起算，漏掉中间那些 View 里已经补齐的真实周期。
 	// 只有把原本 ok 的迟到/追赶结果转成 skipped 的 commitStateOnly 才写状态行，它自己序列化推进后的状态。
 	var states json.RawMessage

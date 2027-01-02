@@ -55,7 +55,7 @@ func TestFactorEngineHasDataUsesConfiguredLifecycleStateFile(t *testing.T) {
 		Watermark:   WatermarkConfig{StateFile: filepath.Join(dataDir, "engine", "watermarks.json")},
 		Params:      ParamsConfig{CacheFile: filepath.Join(dataDir, "engine", "param_cache.json")},
 		Lifecycle:   LifecycleConfig{StateFile: filepath.Join(dataDir, "engine", "lifecycle.json")},
-		Gap:         GapConfig{LedgerDir: filepath.Join(dataDir, "gap")},
+		Gap:         GapConfig{LogDir: filepath.Join(dataDir, "gap")},
 	}
 	if factorEngineHasData(cfg) {
 		t.Fatal("空目录不应判定为已有数据")

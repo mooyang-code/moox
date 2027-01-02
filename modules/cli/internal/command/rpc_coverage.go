@@ -29,9 +29,9 @@ var handWrittenCoverage = map[string]string{
 	"trpc.moox.ops.SecretMgr/ImportSecrets": "setup backup",
 
 	// 模块生命周期（设计 3.7）：管理台只读；暂停、恢复、放行只给命令行（见 cliOnlyCoverage）。
-	"trpc.moox.collector.CollectMgr/GetLifecycle":      "lifecycle status",
-	"trpc.moox.strategy.StrategyMgr/GetLifecycle":      "lifecycle status",
-	"trpc.moox.trade.TradeConsoleService/GetLifecycle": "lifecycle status",
+	"trpc.moox.collector.CollectMgr/GetLifecycle": "lifecycle status",
+	"trpc.moox.strategy.StrategyMgr/GetLifecycle": "lifecycle status",
+	"trpc.moox.trade.TradeMgr/GetLifecycle":       "lifecycle status",
 
 	"trpc.moox.logcenter.LogCenter/Query":  "logs query",
 	"trpc.moox.logcenter.LogCenter/Hits":   "logs hits",
@@ -59,14 +59,14 @@ var cliOnlyCoverage = map[string]string{
 	"trpc.moox.archive.ArchiveMgr/StartArchiveImport": "import",
 
 	// 模块生命周期的写方法只给命令行：lifecycle 逐个模块，system 编排采集、因子引擎、策略、Trade。
-	"trpc.moox.collector.CollectMgr/ControlLifecycle":      "lifecycle pause",
-	"trpc.moox.strategy.StrategyMgr/ControlLifecycle":      "lifecycle pause",
-	"trpc.moox.trade.TradeConsoleService/ControlLifecycle": "lifecycle pause",
-	"trpc.moox.factor.EngineControl/GetLifecycle":          "lifecycle status",
-	"trpc.moox.factor.EngineControl/ControlLifecycle":      "lifecycle pause",
-	"trpc.moox.factor.EngineControl/CheckTask":             "factor task status",
-	"trpc.moox.factor.FactorMgr/ImportFactorCatalog":       "factor import",
-	"trpc.moox.factor.EngineControl/WriteSeries":           "import",
+	"trpc.moox.collector.CollectMgr/ControlLifecycle": "lifecycle pause",
+	"trpc.moox.strategy.StrategyMgr/ControlLifecycle": "lifecycle pause",
+	"trpc.moox.trade.TradeMgr/ControlLifecycle":       "lifecycle pause",
+	"trpc.moox.factor.EngineControl/GetLifecycle":     "lifecycle status",
+	"trpc.moox.factor.EngineControl/ControlLifecycle": "lifecycle pause",
+	"trpc.moox.factor.EngineControl/CheckTask":        "factor task status",
+	"trpc.moox.factor.FactorMgr/ImportFactorCatalog":  "factor import",
+	"trpc.moox.factor.EngineControl/WriteSeries":      "import",
 
 	"trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows": "data kline get",
 }

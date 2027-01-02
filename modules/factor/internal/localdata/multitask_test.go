@@ -18,8 +18,8 @@ import (
 // 各自的预热状态按自己的标的统计，各自都能算；释放一个任务后数据源按其余任务收缩。
 func TestTwoTasksShareOneSource(t *testing.T) {
 	fx := newFixture(t, mean3())
-	second := domain.EngineTask{Set: fx.set.Set, Members: domain.AsMembers(mean5())}
-	second.Set.TaskID, second.Set.ResultDatasetID = "set2", "factor_spot_2"
+	second := domain.EngineTask{Task: fx.set.Task, Members: domain.AsMembers(mean5())}
+	second.Task.TaskID, second.Task.ResultDatasetID = "set2", "factor_spot_2"
 	for _, subject := range []string{"BTC", "ETH"} {
 		fx.st.put(subject, 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	}
@@ -39,7 +39,7 @@ func TestTwoTasksShareOneSource(t *testing.T) {
 	require.Equal(t, "complete", fx.live(t, at(9), []string{"BTC"}).Status)
 	require.InDelta(t, (107+108+109)/3.0, fx.result("BTC", 9).Fields["mean"], 1e-9)
 	plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{
-		Set: second.Set, Members: second.Members, PeriodTime: at(9), UniverseSubjects: []string{"ETH"}, CarryColumns: []string{"close", "volume"},
+		Task: second.Task, Members: second.Members, PeriodTime: at(9), UniverseSubjects: []string{"ETH"}, CarryColumns: []string{"close", "volume"},
 	})
 	require.NoError(t, err)
 	outcome, err := fx.runner.Run(context.Background(), plan)
@@ -48,13 +48,13 @@ func TestTwoTasksShareOneSource(t *testing.T) {
 	require.Equal(t, "complete", outcome.Status)
 	require.InDelta(t, (105+106+107+108+109)/5.0, fx.result("ETH", 9).Fields["mean5"], 1e-9)
 
-	fx.data.ReleaseTask(second.Set)
+	fx.data.ReleaseTask(second.Task)
 	statuses := fx.data.WindowStatuses()
 	require.Len(t, statuses, 1)
 	require.Equal(t, "set1", statuses[0].TaskID)
 
 	// 最后一个任务也释放后，数据源的窗口与同步状态被丢弃（不再占内存预算、不再被跟进）。
-	fx.data.ReleaseTask(fx.set.Set)
+	fx.data.ReleaseTask(fx.set.Task)
 	require.Empty(t, fx.data.WindowStatuses())
 	require.Nil(t, fx.data.st(seriesstore.Source{SpaceID: "crypto", DatasetID: "spot", Freq: "1m"}))
 }
@@ -64,11 +64,11 @@ func TestTwoTasksShareOneSource(t *testing.T) {
 // - 源数据集不再被任何活跃任务引用时，释放其窗口、内存预算与拉取状态。
 func TestRetainTasksPreservesSharedSourceAndDropsUnreferenced(t *testing.T) {
 	fx := newFixture(t, mean3())
-	shared := domain.EngineTask{Set: fx.set.Set, Members: domain.AsMembers(mean3())}
-	shared.Set.TaskID, shared.Set.ResultDatasetID = "set_shared", "factor_spot_shared"
+	shared := domain.EngineTask{Task: fx.set.Task, Members: domain.AsMembers(mean3())}
+	shared.Task.TaskID, shared.Task.ResultDatasetID = "set_shared", "factor_spot_shared"
 
 	other := domain.EngineTask{
-		Set: domain.FactorTask{
+		Task: domain.FactorTask{
 			TaskID: "set_other", SpaceID: "crypto", SourceDatasetID: "perp", Freq: "1m", ResultDatasetID: "factor_perp",
 		},
 		Members: domain.AsMembers(mean3()),
@@ -121,11 +121,11 @@ func TestConcurrentPrepareAndRetainReleaseNoOrphanedSource(t *testing.T) {
 	t.Cleanup(data.Drain)
 
 	taskA := domain.EngineTask{
-		Set:     domain.FactorTask{TaskID: "set_a", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m", ResultDatasetID: "factor_a"},
+		Task:    domain.FactorTask{TaskID: "set_a", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m", ResultDatasetID: "factor_a"},
 		Members: domain.AsMembers(mean3()),
 	}
 	taskB := domain.EngineTask{
-		Set:     domain.FactorTask{TaskID: "set_b", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m", ResultDatasetID: "factor_b"},
+		Task:    domain.FactorTask{TaskID: "set_b", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m", ResultDatasetID: "factor_b"},
 		Members: domain.AsMembers(mean3()),
 	}
 	spotSrc := seriesstore.Source{SpaceID: "crypto", DatasetID: "spot", Freq: "1m"}
@@ -147,7 +147,7 @@ func TestConcurrentPrepareAndRetainReleaseNoOrphanedSource(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			data.ReleaseTask(taskA.Set)
+			data.ReleaseTask(taskA.Task)
 		}()
 		go func() {
 			defer wg.Done()

@@ -52,7 +52,7 @@
   },
   "storage-eventbus": {
     "publish": [
-      "moox.event.storage.dataset.period.completed.v1.>",
+      "moox.event.storage.dataset.period.completed.v2.>",
       "moox.event.storage.view.data.ready.v2.>"
     ],
     "subscribe": [

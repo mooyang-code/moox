@@ -106,8 +106,8 @@ func TestReplayParamsReadFromView(t *testing.T) {
 	}
 }
 
-// 回放任务的 slippage_bps 传到账本：同一策略加了滑点后权益更低，逐期摘要带上滑点成本，局限说明写明滑点。
-func TestReplaySlippageReachesLedger(t *testing.T) {
+// 回放任务的 slippage_bps 传到持仓簿：同一策略加了滑点后权益更低，逐期摘要带上滑点成本，局限说明写明滑点。
+func TestReplaySlippageReachesBook(t *testing.T) {
 	repo := openStore(t)
 	run := func(id string, slippage float64) (sim.Metrics, []store.ReplayBar) {
 		client := &fakeClient{marketType: "spot"}

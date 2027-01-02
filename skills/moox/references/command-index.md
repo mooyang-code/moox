@@ -144,8 +144,8 @@
 | `factor engine backfill` | 离线把因子机本地源数据从 Storage 回补到指定根数（须先停引擎；默认只预览，--yes 才执行） |
 | `factor engine check-subject` | 检查标的是否在因子引擎本地数据集的标签范围内 |
 | `factor engine reconcile` | 离线对账因子任务源数据并重建变更日志位点（须先停引擎；默认只预览，--yes 才执行） |
-| `factor engine reset-gap-ledger` | 离线清空因子机空洞账本（仅清待恢复缺口；Storage 全清重来请用 reset-local-state；须先停引擎；默认只预览，--yes 才执行） |
-| `factor engine reset-local-state` | 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与空洞账本（全库清数据重来时用，须先停引擎；默认只预览，--yes 才执行） |
+| `factor engine reset-gap-log` | 离线清空因子机缺口日志（仅清待恢复缺口；Storage 全清重来请用 reset-local-state；须先停引擎；默认只预览，--yes 才执行） |
+| `factor engine reset-local-state` | 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与缺口日志（全库清数据重来时用，须先停引擎；默认只预览，--yes 才执行） |
 | `factor engine series-bounds` | 查看标的在因子引擎本地存储的最早与最新时间边界 |
 | `factor engine series-fields` | 查看因子引擎视角下数据集的字段类型与缺期填充规则 |
 | `factor engine tune` | 在因子机上按本机内存与任务规模估算引擎内存配置与 moox.toml 覆盖建议（只读） |
@@ -319,8 +319,8 @@
 
 | 命令 | 说明 |
 | --- | --- |
+| `snapshot decrypt` | 在交互式终端输入口令，流式解密加密封存快照目录至指定空目录并完成完整性自检 |
 | `snapshot export` | 将本地归档或远端归档分区流式导出为不可变多频率 Parquet 研究快照（支持 --seal-from 物理封存切分） |
-| `snapshot unseal` | 在交互式终端输入口令，流式解密加密封存快照目录至指定空目录并完成完整性自检 |
 | `snapshot verify` | 校验快照目录的 manifest.json、逐文件 SHA-256 与 Parquet 行数（纯本地只读，支持加密封存目录） |
 
 ## space：空间：一组相互隔离的业务数据（只登记在 Storage）
@@ -401,6 +401,7 @@
 | `trade action` | 查看一次操作的执行结果 |
 | `trade actions` | 列出组合的人工操作记录（人工单、撤单、清仓、减仓、下架清仓） |
 | `trade asset-detail` | 查询加密货币单标的近 N 天 1 小时公开 K 线、持仓成本线与成交打点 |
+| `trade bills` | 查询交易账户的资金流水（手续费、资金费、已实现盈亏、划转） |
 | `trade blocked list` | 列出下架名单（全局，名单里的标的只减不增） |
 | `trade blocked unblock` | 解除下架禁止并取消进行中的下架处理（解除后策略会恢复买入，实盘前须用户明确同意；默认只预览，--yes 才执行） |
 | `trade capabilities` | 查看交易账户的执行能力 |
@@ -417,7 +418,6 @@
 | `trade holders` | 列出策略持有某个标的的执行账户（跨空间，全局；零头和模拟盘有标记） |
 | `trade inspect-credential` | 检测一把交易所密钥的账户类型和权限（只读，不落库，不下单） |
 | `trade instruments` | 列出交易账户可下单的标的 |
-| `trade ledger` | 查询交易账户的资金流水（手续费、资金费、已实现盈亏、划转） |
 | `trade logical add-member` | 把交易账户加进组合，或修改已有成员：每次整条覆盖，--enabled 与 --priority 都要给（默认只预览，--yes 才执行） |
 | `trade logical create` | 新建逻辑账户（默认只预览，--yes 才执行） |
 | `trade logical flatten` | 清仓整个组合（默认只预览，--yes 才执行） |

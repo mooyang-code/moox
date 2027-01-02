@@ -178,7 +178,7 @@ describe("标签栏 Tabs", () => {
     const subjectsTab = {
       path: "/data/subjects",
       name: "data-subjects",
-      meta: { title: "数据对象", affix: false, scope: "space" },
+      meta: { title: "标的与标签", affix: false, scope: "space" },
       query: { tag: "binance_spot" },
       params: {}
     };

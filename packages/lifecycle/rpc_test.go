@@ -140,7 +140,7 @@ func TestControlLifecycleReturnCodes(t *testing.T) {
 	require.Equal(t, "paused", rsp.GetLifecycle().GetStage(), "已经切到暂停")
 
 	// Remote.Exec 把 in_flight_pending 还原为 *ErrInFlightPending，且不重复拼接前缀。
-	remote := &Remote{Gateway: &controllerInvoker{c: slow, service: "trpc.moox.trade.TradeConsoleService"}, Service: "trpc.moox.trade.TradeConsoleService"}
+	remote := &Remote{Gateway: &controllerInvoker{c: slow, service: "trpc.moox.trade.TradeMgr"}, Service: "trpc.moox.trade.TradeMgr"}
 	_, execErr := remote.Exec(ctx, Request{Command: CmdPause, PauseKind: PauseSystem})
 	require.Error(t, execErr)
 	require.True(t, IsInFlightPending(execErr))

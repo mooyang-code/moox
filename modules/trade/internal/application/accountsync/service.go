@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -101,7 +101,7 @@ type Service struct {
 	Store          *store.Store
 	Adapters       AdapterSource
 	SessionState   SessionState
-	Fills          *fillreduce.Reducer
+	Fills          *fillapply.Applier
 	Orders         *orderapp.Service
 	Metrics        Metrics
 	Equity         EquityValuer
@@ -110,13 +110,13 @@ type Service struct {
 	LateFillWindow time.Duration
 }
 
-// ConfirmCancel exposes the shared reducer's terminal cancellation transition
+// ConfirmCancel exposes the shared applier's terminal cancellation transition
 // to deterministic local adapters. Paper cancellation is authoritative once
 // the local adapter accepts it; the following sync only refreshes the account
 // snapshot after the reservation has been released.
 func (s *Service) ConfirmCancel(ctx context.Context, spaceID, orderID string) error {
 	if s == nil || s.Fills == nil {
-		return errors.New("trade account sync: fill reducer is not configured")
+		return errors.New("trade account sync: fill applier is not configured")
 	}
 	return s.Fills.ConfirmCancel(ctx, spaceID, orderID)
 }
@@ -733,7 +733,7 @@ func (s *Service) applySnapshot(
 			ctx,
 			account,
 			fill,
-			fillreduce.OriginRESTSnapshot,
+			fillapply.OriginRESTSnapshot,
 			batchQuantities[fillBatchKey(fill)],
 		)
 		if applyErr != nil {
@@ -856,7 +856,7 @@ func (s *Service) applySnapshot(
 		snapshot.Ready = false
 		result.Ready = false
 		result.BalancePending = true
-		readinessCause = fillreduce.AwaitingBalanceReason
+		readinessCause = fillapply.AwaitingBalanceReason
 		result.Warnings = append(result.Warnings, "balance snapshot does not cover the pending fill or private update; admission stays closed")
 	}
 	// LastSyncAt 同时是资金预留的抵扣边界：只有余额快照真正被采用且没有遗留待确认水位时才能推进；
@@ -1005,7 +1005,7 @@ func (s *Service) ApplyFill(
 			ctx,
 			account,
 			fill,
-			fillreduce.OriginPrivateSocket,
+			fillapply.OriginPrivateSocket,
 			shared.Zero(),
 		)
 		scope.unlockAccount()
@@ -1206,7 +1206,7 @@ func (s *Service) setReady(
 	}
 	if ready && account.HasBalancePending() {
 		// 还有未被完整余额快照覆盖的成交或私有更新：不能仅凭会话就绪恢复准入
-		ready, lastError = false, fillreduce.AwaitingBalanceReason
+		ready, lastError = false, fillapply.AwaitingBalanceReason
 	}
 	if ready {
 		// 订单累计成交仍领先已入账成交时也不能恢复：回执没有交易所时间时只记了缺口、没抬水位。
@@ -1215,7 +1215,7 @@ func (s *Service) setReady(
 			return err
 		}
 		if gaps > 0 {
-			ready, lastError = false, fillreduce.AwaitingBalanceReason
+			ready, lastError = false, fillapply.AwaitingBalanceReason
 		}
 	}
 	return s.Store.Transaction(ctx, func(tx *store.Tx) error {
@@ -1233,7 +1233,7 @@ func (s *Service) applyFill(
 	ctx context.Context,
 	account store.TradingAccountRecord,
 	fill exchange.Fill,
-	kind fillreduce.FillOrigin,
+	kind fillapply.FillOrigin,
 	syntheticQuantity shared.Decimal,
 ) (bool, bool, error) {
 	external, err := s.ensureOrderForFill(
@@ -1246,7 +1246,7 @@ func (s *Service) applyFill(
 	if err != nil {
 		return false, false, err
 	}
-	applied, err := s.Fills.ApplyFill(ctx, fill, fillreduce.Source{
+	applied, err := s.Fills.ApplyFill(ctx, fill, fillapply.Source{
 		SpaceID: account.SpaceID, TradingAccountID: account.TradingAccountID,
 		Kind: kind,
 	})
@@ -1459,7 +1459,7 @@ func (s *Service) observeOrderFills(
 			return err
 		}
 		return tx.UpdateTradingAccountReadiness(
-			account.SpaceID, account.TradingAccountID, false, s.now().UnixMilli(), fillreduce.AwaitingBalanceReason,
+			account.SpaceID, account.TradingAccountID, false, s.now().UnixMilli(), fillapply.AwaitingBalanceReason,
 		)
 	})
 }

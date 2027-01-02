@@ -1,4 +1,4 @@
-// Package seriesset 定义时间序列集合的规范键、排序、稠密序号与 hash。
+// Package seriesset 定义时间序列集合的规范键、排序、连续序号与 hash。
 // Collector 与 Storage 共用同一实现，保证两边对同一标的集合得到相同的 hash 与序号。
 package seriesset
 
@@ -48,7 +48,7 @@ type Set struct {
 	Hash   string
 }
 
-// Canonicalize 按规范键排序并去重（相同键保留第一个），生成稠密序号与 hash。
+// Canonicalize 按规范键排序并去重（相同键保留第一个），生成连续序号与 hash。
 func Canonicalize(input []Series) (Set, error) {
 	if len(input) == 0 {
 		return Set{}, errors.New("series set is empty")

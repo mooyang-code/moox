@@ -480,7 +480,7 @@ func TestRealtimePeriodTriggerAndFallbackCloseAtMinute15(t *testing.T) {
 	emit := func(period time.Time) {
 		require.NoError(t, trigger.OnPeriod(ctx, "crypto", &eventpb.DatasetPeriodCompleted{
 			DatasetId: "dataset_src", Frequency: "15m", PeriodTime: period.Unix(), Status: "complete",
-			UniverseSubjectIds: []string{"BTC"}, Source: "ledger", SnapshotRef: "snap",
+			UniverseSubjectIds: []string{"BTC"}, Source: "tracker", SnapshotRef: "snap",
 			CompletedAt: period.Add(15*time.Minute + 2*time.Second).UnixMilli(),
 		}))
 	}

@@ -15,7 +15,7 @@ const (
 	CapabilityDust            = "dust"
 	CapabilityAccountEvents   = "account_events"
 	CapabilityFundingRates    = "funding_rates"
-	CapabilityLedger          = "ledger"
+	CapabilityBills           = "bills"
 	CapabilityCorporateAction = "corporate_action"
 )
 
@@ -47,8 +47,8 @@ func implementsCapability(adapter any, capability string) bool {
 	case CapabilityFundingRates:
 		_, ok := adapter.(FundingRateSource)
 		return ok
-	case CapabilityLedger:
-		_, ok := adapter.(LedgerSource)
+	case CapabilityBills:
+		_, ok := adapter.(BillSource)
 		return ok
 	case CapabilityCorporateAction:
 		_, ok := adapter.(CorporateActionSource)
@@ -69,12 +69,12 @@ func Supports(adapter any, capability string) bool {
 	return true
 }
 
-// LedgerOf 返回适配器真实具备的资金流水来源；不支持时返回 nil。
-func LedgerOf(adapter any) LedgerSource {
-	if !Supports(adapter, CapabilityLedger) {
+// BillsOf 返回适配器真实具备的资金流水来源；不支持时返回 nil。
+func BillsOf(adapter any) BillSource {
+	if !Supports(adapter, CapabilityBills) {
 		return nil
 	}
-	return adapter.(LedgerSource)
+	return adapter.(BillSource)
 }
 
 // TransferStatus 是一次钱包划转在交易所侧的状态。

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
-	"github.com/mooyang-code/moox/modules/factor/internal/gapledger"
+	"github.com/mooyang-code/moox/modules/factor/internal/gaplog"
 	"github.com/mooyang-code/moox/modules/factor/internal/localdata"
 	"github.com/mooyang-code/moox/modules/factor/internal/memadmit"
 	"github.com/mooyang-code/moox/modules/factor/internal/observability"
@@ -24,8 +24,8 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
-	"github.com/mooyang-code/moox/modules/factor/internal/setlock"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/modules/factor/internal/tasklock"
 	"github.com/mooyang-code/moox/modules/factor/internal/trigger/eventconsumer"
 	"github.com/mooyang-code/moox/modules/factor/internal/watermark"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
@@ -58,8 +58,8 @@ type Runtime struct {
 	runs     *runTracker
 	monitor  *Health
 	metrics  *observability.Metrics
-	locks    *setlock.Locks
-	gap      *gapledger.Ledger
+	locks    *tasklock.Locks
+	gap      *gaplog.Log
 	// continuity 维护各任务的连续水位；advanceKick 唤醒追赶循环、kickGap 唤醒跳过恢复（收到 K 线补写事件时）、
 	// lifeKick 请求立刻推进一次生命周期（恢复追赶有进展时，见 refreshLifecycleSoon）。
 	continuity  *eventconsumer.Continuity
@@ -117,7 +117,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 	}
 	r := &Runtime{
 		writes: newInflight(), cfg: cfg, identity: domain.EngineIdentity{EngineID: cfg.Engine.ID, BootID: bootID, Version: version},
-		runs: newRunTracker(), monitor: NewHealth(cfg.Pipeline.PeriodBudgetMax), locks: setlock.New(),
+		runs: newRunTracker(), monitor: NewHealth(cfg.Pipeline.PeriodBudgetMax), locks: tasklock.New(),
 		lease: &leaseState{}, health: healthz.NewState("factor-engine", cfg.Engine.ID, version, ""),
 	}
 	appCtx, cancel := context.WithCancel(ctx)
@@ -179,15 +179,15 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 		OnCompileError:  func(taskID, factorID string) { r.metrics.CompileErrors.WithLabelValues(taskID, factorID).Inc() },
 		MemoryAdmission: r.admit, AdmissionTimeout: cfg.Pipeline.PeriodBudgetMax, UDF: r.udf.Host(),
 	}
-	// 跳过账本与恢复始终开启：预热中、数据取不到而跳过的周期都靠它补算。
-	ledger, expired, err := gapledger.Open(cfg.Gap.LedgerDir, time.Now, cfg.Gap.GiveUpAfter)
+	// 缺口日志与恢复始终开启：预热中、数据取不到而跳过的周期都靠它补算。
+	gapLog, expired, err := gaplog.Open(cfg.Gap.LogDir, time.Now, cfg.Gap.GiveUpAfter)
 	if err != nil {
-		return nil, fmt.Errorf("open factor gap ledger: %w", err)
+		return nil, fmt.Errorf("open factor gap log: %w", err)
 	}
-	r.gap = ledger
+	r.gap = gapLog
 	logExpired(expired, cfg.Gap.GiveUpAfter)
 	r.metrics.GapGaveUp.Add(float64(len(expired)))
-	log.InfoContextf(ctx, "factor_gap_ledger_opened dir=%s pending=%d ignored_lines=%d expired=%d", cfg.Gap.LedgerDir, ledger.PendingCount(), ledger.Ignored(), len(expired))
+	log.InfoContextf(ctx, "factor_gap_log_opened dir=%s pending=%d ignored_lines=%d expired=%d", cfg.Gap.LogDir, gapLog.PendingCount(), gapLog.Ignored(), len(expired))
 	// 记入预热中跳过的项、或者一批预热完成时唤醒跳过恢复：任务预热已就绪时这些项不用再等 Settle。
 	gapKick := make(chan struct{}, 1)
 	kickGap := func() {
@@ -196,7 +196,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 		default:
 		}
 	}
-	pipelineConfig.GapSink = warmingKickSink{GapSink: ledger, kick: kickGap, pending: new(atomic.Bool)}
+	pipelineConfig.GapSink = warmingKickSink{GapSink: gapLog, kick: kickGap, pending: new(atomic.Bool)}
 	watermarks, err := watermark.Open(cfg.Watermark.StateFile)
 	if err != nil {
 		return nil, fmt.Errorf("open factor watermarks: %w", err)
@@ -262,7 +262,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 		},
 		catchUp: r.data.CatchUp}
 	filler := &gapFiller{
-		ledger: r.gap, sets: r.catalog, source: r.storage, exec: executor, universe: r.storage, clock: clock,
+		gapLog: r.gap, sets: r.catalog, source: r.storage, exec: executor, universe: r.storage, clock: clock,
 		active: r.active, cfg: cfg.Gap, now: time.Now, onGaveUp: func(n int) { r.metrics.GapGaveUp.Add(float64(n)) },
 		kick: gapKick, warmup: r.pipeline.WarmupStatuses, filled: r.filled.covers,
 		// 补齐的最新一期记入运行摘要（并立刻补发心跳）：预热中跳过的那一期补算后，因子管理服务马上把它记为完成。
@@ -334,7 +334,7 @@ func factorEngineHasData(cfg *Config) bool {
 			return true
 		}
 	}
-	return dataformat.DirHasEntries(cfg.Gap.LedgerDir)
+	return dataformat.DirHasEntries(cfg.Gap.LogDir)
 }
 
 func recordFactorEngineFormat(seriesStoreDir string, hadData bool) error {
@@ -360,7 +360,7 @@ func (r *Runtime) onCatalogApplied() {
 // reconcileDeletedTasks 按管理端权威的现存任务列表（含停用任务）清理已删除任务的本地落盘与内存状态：
 //   - localdata：释放已离开启用目录的任务登记，不误删仍被其他活跃任务共享的源数据集；
 //   - watermark（watermarks.json）与 continuity 缺席表：删除已删任务的连续水位并落盘；
-//   - gapledger：立即将已删任务的全部待恢复项记为 cancelled（task_deleted）并落盘；
+//   - gaplog：立即将已删任务的全部待恢复项记为 cancelled（task_deleted）并落盘；
 //   - param_cache.json、runTracker、filledPeriods、catchups、checks：清理已删任务的残留状态。
 //
 // 仅停用但未删除的任务仍在 existingTaskIDs 中，因此保留其 watermark 与参数缓存，仅释放 localdata 内存窗口。
@@ -402,8 +402,8 @@ func (r *Runtime) reconcileDeletedTasks() {
 	}
 	if r.gap != nil {
 		for _, entry := range r.gap.Pending() {
-			if _, ok := keep[entry.Set]; !ok {
-				deleted[entry.Set] = struct{}{}
+			if _, ok := keep[entry.TaskID]; !ok {
+				deleted[entry.TaskID] = struct{}{}
 			}
 		}
 	}
@@ -470,7 +470,7 @@ func (r *Runtime) cleanupDeletedTask(taskID string) {
 	if r.gap != nil {
 		var err error
 		if gapCancelled, err = r.gap.CancelTask(taskID, "task_deleted"); err != nil {
-			log.Warnf("factor_deleted_task_gapledger_cleanup_failed task_id=%s error=%v", taskID, err)
+			log.Warnf("factor_deleted_task_gap_log_cleanup_failed task_id=%s error=%v", taskID, err)
 		}
 	}
 	if wmDeleted || gapCancelled > 0 {
@@ -574,7 +574,7 @@ func (r *Runtime) engineStatus() domain.EngineStatus {
 			if err != nil {
 				continue
 			}
-			status.Watermarks = append(status.Watermarks, domain.SetWatermark{TaskID: state.TaskID, CommittedThrough: realPeriod(axis, state.CommittedThrough),
+			status.Watermarks = append(status.Watermarks, domain.TaskWatermark{TaskID: state.TaskID, CommittedThrough: realPeriod(axis, state.CommittedThrough),
 				Target: realPeriod(axis, state.Target), BlockedSince: state.BlockedSince, BlockedPeriod: realPeriod(axis, state.BlockedPeriod), BlockedReason: state.BlockedReason})
 		}
 	}
@@ -610,7 +610,7 @@ func (r *Runtime) reportMetrics(ctx context.Context) {
 	}
 }
 
-// reportGapMetrics 把账本的待恢复数、累计跳过数与写盘状态同步到指标。
+// reportGapMetrics 把缺口日志的待恢复数、累计跳过数与写盘状态同步到指标。
 func (r *Runtime) reportGapMetrics(lastSkipped *int64) {
 	r.metrics.GapPending.Set(float64(r.gap.PendingCount()))
 	if total := r.gap.SkippedTotal(); total > *lastSkipped {
@@ -621,7 +621,7 @@ func (r *Runtime) reportGapMetrics(lastSkipped *int64) {
 	if r.gap.Degraded() {
 		degraded = 1
 	}
-	r.metrics.GapLedgerDegraded.Set(degraded)
+	r.metrics.GapLogDegraded.Set(degraded)
 }
 
 func (r *Runtime) healthSnapshot(context.Context) healthz.Response {
@@ -632,8 +632,8 @@ func (r *Runtime) healthSnapshot(context.Context) healthz.Response {
 	r.monitor.SetDependency("catalog", catalog.Loaded)
 	r.monitor.SetDependency("eventbus", consumerReady)
 	r.monitor.SetDependency("lease", !lease.Conflict)
-	// 账本写盘失败：账本可能不完整，健康检查降级（周期推进不受影响）。
-	r.monitor.SetDependency("gap_ledger", !r.gap.Degraded())
+	// 缺口日志写盘失败：缺口日志可能不完整，健康检查降级（周期推进不受影响）。
+	r.monitor.SetDependency("gap_log", !r.gap.Degraded())
 	check := r.monitor.Check(time.Now())
 	state := "ok"
 	if !check.Healthy {
@@ -645,7 +645,7 @@ func (r *Runtime) healthSnapshot(context.Context) healthz.Response {
 		"lease_conflict": lease.Conflict,
 	}
 	details["gap_pending"] = r.gap.PendingCount()
-	details["gap_ledger_degraded"] = r.gap.Degraded()
+	details["gap_log_degraded"] = r.gap.Degraded()
 	if !catalog.SyncedAt.IsZero() {
 		details["catalog_synced_at"] = catalog.SyncedAt.Format(time.RFC3339)
 	}
@@ -709,8 +709,8 @@ func (r *Runtime) Close() error {
 
 // formatTaskPeriod 把任务的轴上周期格式化成真实时间（日志用）。
 func (r *Runtime) formatTaskPeriod(taskID string, period time.Time) string {
-	set, _ := r.catalog.SetByID(taskID)
-	return periodclock.FormatPeriod(set.Set.SpaceID, set.Set.Freq, period)
+	set, _ := r.catalog.TaskByID(taskID)
+	return periodclock.FormatPeriod(set.Task.SpaceID, set.Task.Freq, period)
 }
 
 // realPeriod 把轴上周期换回真实时间；零值保持零值，换不回时也给零值（只用于对外上报）。

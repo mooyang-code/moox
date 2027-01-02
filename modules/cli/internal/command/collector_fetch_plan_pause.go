@@ -29,7 +29,7 @@ var collectorFetchPlanPauseCmd = &cobra.Command{
 	Short: "暂停空间的采集：停用全部 SCF 定时器，并停止采集计划对账与补采（默认只预览，--yes 才执行）",
 	Long: "保存暂停开关（重启后保持），并等 Collector 在下一轮同步（约 1 分钟内）停用该空间全部函数的定时器，云端读回确认后返回。\n" +
 		"定时器停用只保证不再触发新的采集调用，已经触发、仍在执行的调用不在其内：返回后还要再等过 SCF 函数的执行超时，\n" +
-		"并确认 Storage 不再有该空间的写入，才能认为采集已经静默。暂停期间产生的周期不会进入账本，也没有完成事件，\n" +
+		"并确认 Storage 不再有该空间的写入，才能认为采集已经静默。暂停期间产生的周期不会进入周期记录，也没有完成事件，\n" +
 		"恢复后行由自动补采补齐，因子结果需要用因子管理 CLI 的 recalc 补算。",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {

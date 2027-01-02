@@ -39,7 +39,7 @@ type CatalogCache struct {
 type catalogState struct {
 	Hash            string              `json:"hash"`
 	SyncedAt        time.Time           `json:"synced_at"`
-	Sets            []domain.EngineTask `json:"sets"`
+	Tasks           []domain.EngineTask `json:"tasks"`
 	ExistingTaskIDs []string            `json:"existing_task_ids,omitempty"`
 }
 
@@ -68,7 +68,7 @@ func (c *CatalogCache) Load() (bool, error) {
 	existing := append([]string(nil), state.ExistingTaskIDs...)
 	sort.Strings(existing)
 	c.mu.Lock()
-	c.loaded, c.hash, c.sets, c.syncedAt = true, state.Hash, compileTasks(sortTasks(state.Sets)), state.SyncedAt
+	c.loaded, c.hash, c.sets, c.syncedAt = true, state.Hash, compileTasks(sortTasks(state.Tasks)), state.SyncedAt
 	c.existing = existing
 	c.mu.Unlock()
 	return true, nil
@@ -91,7 +91,7 @@ func (c *CatalogCache) Apply(snapshot CatalogSnapshot) (bool, error) {
 	if err := c.persist(catalogState{
 		Hash:            snapshot.Hash,
 		SyncedAt:        now,
-		Sets:            sets,
+		Tasks:           sets,
 		ExistingTaskIDs: existing,
 	}); err != nil {
 		return false, err
@@ -160,7 +160,7 @@ func (c *CatalogCache) TaskIDs() []string {
 	defer c.mu.RUnlock()
 	ids := make([]string, 0, len(c.sets))
 	for _, set := range c.sets {
-		ids = append(ids, set.Set.TaskID)
+		ids = append(ids, set.Task.TaskID)
 	}
 	return ids
 }
@@ -189,7 +189,7 @@ func (c *CatalogCache) EnabledTasksByDataset(_ context.Context, spaceID, dataset
 	}
 	var out []domain.EngineTask
 	for _, set := range c.sets {
-		if set.Set.SpaceID != spaceID || set.Set.SourceDatasetID != datasetID || set.Set.Freq != freq {
+		if set.Task.SpaceID != spaceID || set.Task.SourceDatasetID != datasetID || set.Task.Freq != freq {
 			continue
 		}
 		copied := set
@@ -201,47 +201,47 @@ func (c *CatalogCache) EnabledTasksByDataset(_ context.Context, spaceID, dataset
 
 // EnabledTask implements trigger.TaskLocator: the enabled set with this id.
 func (c *CatalogCache) EnabledTask(_ context.Context, taskID string) (domain.EngineTask, bool, error) {
-	set, lookup := c.SetByID(taskID)
+	set, lookup := c.TaskByID(taskID)
 	switch lookup {
-	case SetFound:
+	case TaskFound:
 		return set, true, nil
-	case SetNotReady:
+	case TaskNotReady:
 		return domain.EngineTask{}, false, fmt.Errorf("%w: factor task %s is not ready", storageio.ErrInfra, taskID)
 	}
 	return domain.EngineTask{}, false, nil
 }
 
-// SetLookup 是按任务 ID 查目录的结果。
-type SetLookup int
+// TaskLookup 是按任务 ID 查目录的结果。
+type TaskLookup int
 
 const (
-	// SetFound：任务已启用且结果数据集就绪。
-	SetFound SetLookup = iota
-	// SetNotReady：目录尚未加载，或任务的结果数据集还没就绪：本轮等待，不能当作任务已经不存在。
-	SetNotReady
-	// SetGone：目录已加载且里面没有这个启用的任务。
-	SetGone
+	// TaskFound：任务已启用且结果数据集就绪。
+	TaskFound TaskLookup = iota
+	// TaskNotReady：目录尚未加载，或任务的结果数据集还没就绪：本轮等待，不能当作任务已经不存在。
+	TaskNotReady
+	// TaskGone：目录已加载且里面没有这个启用的任务。
+	TaskGone
 )
 
-// SetByID 按任务 ID 取快照里的任务（含因子）。空洞恢复用它在补算执行器的锁内重新取得最新的任务与因子定义。
-func (c *CatalogCache) SetByID(taskID string) (domain.EngineTask, SetLookup) {
+// TaskByID 按任务 ID 取快照里的任务（含因子）。空洞恢复用它在补算执行器的锁内重新取得最新的任务与因子定义。
+func (c *CatalogCache) TaskByID(taskID string) (domain.EngineTask, TaskLookup) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if !c.loaded {
-		return domain.EngineTask{}, SetNotReady
+		return domain.EngineTask{}, TaskNotReady
 	}
 	for _, set := range c.sets {
-		if set.Set.TaskID != taskID {
+		if set.Task.TaskID != taskID {
 			continue
 		}
 		if !set.ResultReady {
-			return domain.EngineTask{}, SetNotReady
+			return domain.EngineTask{}, TaskNotReady
 		}
 		copied := set
 		copied.Members = append([]domain.MemberDef(nil), set.Members...)
-		return copied, SetFound
+		return copied, TaskFound
 	}
-	return domain.EngineTask{}, SetGone
+	return domain.EngineTask{}, TaskGone
 }
 
 // FilterSubjects renders the collector period subjects of the snapshot's sets.
@@ -250,9 +250,9 @@ func (c *CatalogCache) FilterSubjects(context.Context) ([]string, error) {
 	defer c.mu.RUnlock()
 	filters := make([]string, 0, len(c.sets))
 	for _, set := range c.sets {
-		subject, err := c.registry.RenderSubject(events.DatasetPeriodCompleted, set.Set.SpaceID, set.Set.SourceDatasetID)
+		subject, err := c.registry.RenderSubject(events.DatasetPeriodCompleted, set.Task.SpaceID, set.Task.SourceDatasetID)
 		if err != nil {
-			return nil, fmt.Errorf("render collector period subject for set %s: %w", set.Set.TaskID, err)
+			return nil, fmt.Errorf("render collector period subject for set %s: %w", set.Task.TaskID, err)
 		}
 		filters = append(filters, subject)
 	}
@@ -315,7 +315,7 @@ func (c *CatalogCache) persist(state catalogState) error {
 
 func sortTasks(sets []domain.EngineTask) []domain.EngineTask {
 	out := append([]domain.EngineTask(nil), sets...)
-	sort.Slice(out, func(i, j int) bool { return out[i].Set.TaskID < out[j].Set.TaskID })
+	sort.Slice(out, func(i, j int) bool { return out[i].Task.TaskID < out[j].Task.TaskID })
 	return out
 }
 
@@ -324,7 +324,7 @@ func sameTaskIDs(left, right []domain.EngineTask) bool {
 		return false
 	}
 	for i := range left {
-		if left[i].Set.TaskID != right[i].Set.TaskID || left[i].Set.SourceDatasetID != right[i].Set.SourceDatasetID {
+		if left[i].Task.TaskID != right[i].Task.TaskID || left[i].Task.SourceDatasetID != right[i].Task.SourceDatasetID {
 			return false
 		}
 	}
@@ -334,14 +334,14 @@ func sameTaskIDs(left, right []domain.EngineTask) bool {
 var _ trigger.TaskLocator = (*CatalogCache)(nil)
 
 // Set returns one set of the snapshot.
-func (c *CatalogCache) Set(taskID string) (domain.EngineTask, error) {
+func (c *CatalogCache) Task(taskID string) (domain.EngineTask, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if !c.loaded {
 		return domain.EngineTask{}, errors.New("factor catalog is not available: the manager is unreachable and no snapshot was saved")
 	}
 	for _, set := range c.sets {
-		if set.Set.TaskID == taskID {
+		if set.Task.TaskID == taskID {
 			return set, nil
 		}
 	}

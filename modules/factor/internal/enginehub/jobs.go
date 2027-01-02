@@ -111,7 +111,7 @@ func (h *Hub) runnableTask(ctx context.Context, job store.RecalcJob) (domain.Eng
 	if err != nil {
 		return domain.EngineTask{}, err
 	}
-	return domain.EngineTask{Set: set, Members: selected, ResultReady: h.isReady(set.TaskID), SourceSeeding: h.sourceSeeding(set, lookback)}, nil
+	return domain.EngineTask{Task: set, Members: selected, ResultReady: h.isReady(set.TaskID), SourceSeeding: h.sourceSeeding(set, lookback)}, nil
 }
 
 // sourceLookback 返回与 set 同一数据源的全部启用任务的最大回看。

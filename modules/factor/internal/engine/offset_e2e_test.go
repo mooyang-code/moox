@@ -22,8 +22,8 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriessync"
-	"github.com/mooyang-code/moox/modules/factor/internal/setlock"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/modules/factor/internal/tasklock"
 	"github.com/mooyang-code/moox/modules/factor/internal/trigger/eventconsumer"
 	"github.com/mooyang-code/moox/modules/factor/internal/watermark"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
@@ -268,14 +268,14 @@ type offsetTaskLocator struct {
 }
 
 func (l *offsetTaskLocator) EnabledTasksByDataset(_ context.Context, spaceID, datasetID, freq string) ([]domain.EngineTask, error) {
-	if l.task.Set.SpaceID == spaceID && l.task.Set.SourceDatasetID == datasetID && l.task.Set.Freq == freq {
+	if l.task.Task.SpaceID == spaceID && l.task.Task.SourceDatasetID == datasetID && l.task.Task.Freq == freq {
 		return []domain.EngineTask{l.task}, nil
 	}
 	return nil, nil
 }
 
 func (l *offsetTaskLocator) EnabledTask(_ context.Context, taskID string) (domain.EngineTask, bool, error) {
-	if l.task.Set.TaskID == taskID {
+	if l.task.Task.TaskID == taskID {
 		return l.task, true, nil
 	}
 	return domain.EngineTask{}, false, nil
@@ -283,11 +283,11 @@ func (l *offsetTaskLocator) EnabledTask(_ context.Context, taskID string) (domai
 
 func (l *offsetTaskLocator) FilterSubjects(context.Context) ([]string, error) { return nil, nil }
 
-func (l *offsetTaskLocator) SetByID(taskID string) (domain.EngineTask, SetLookup) {
-	if l.task.Set.TaskID == taskID {
-		return l.task, SetFound
+func (l *offsetTaskLocator) TaskByID(taskID string) (domain.EngineTask, TaskLookup) {
+	if l.task.Task.TaskID == taskID {
+		return l.task, TaskFound
 	}
-	return domain.EngineTask{}, SetGone
+	return domain.EngineTask{}, TaskGone
 }
 
 func offsetPeriodDelivery(t *testing.T, eventID, datasetID, freq string, realPeriod time.Time, universe []string) *jetstream.Delivery {
@@ -348,7 +348,7 @@ func TestOffsetEndToEndRealtimeEventAndStorageChangeRecompute(t *testing.T) {
 	ma3 := domain.MustDefinition("ma3", "三期均值", "output: ts_mean(close, 3)\n")
 	rank := domain.MustDefinition("rank", "截面排名", "output: cs_rank(close)\n")
 	task := domain.EngineTask{
-		Set: domain.FactorTask{
+		Task: domain.FactorTask{
 			TaskID: "ftask_off", SpaceID: "crypto", Name: "偏移任务",
 			SourceDatasetID: sourceDataset, Freq: freq, ResultDatasetID: resultDataset,
 			Status: domain.TaskStatusEnabled,
@@ -371,7 +371,7 @@ func TestOffsetEndToEndRealtimeEventAndStorageChangeRecompute(t *testing.T) {
 	require.NoError(t, err)
 
 	locator := &offsetTaskLocator{task: task}
-	locks := setlock.New()
+	locks := tasklock.New()
 	handler, err := eventconsumer.NewHandler(locator, axisStorage, measured, locks, eventconsumer.HandlerConfig{Continuity: cont})
 	require.NoError(t, err)
 	t.Cleanup(handler.Close)
@@ -546,7 +546,7 @@ func TestOffsetOfflineEvalMatchesOnlineEngineValueByValue(t *testing.T) {
 	spec := "output: close / ts_mean(close, 3) - 1\n"
 	def := domain.MustDefinition("bias3", "三期乖离", spec)
 	task := domain.EngineTask{
-		Set: domain.FactorTask{
+		Task: domain.FactorTask{
 			TaskID: "ftask_eval", SpaceID: "crypto", Name: "对齐验证",
 			SourceDatasetID: sourceDataset, Freq: freq, ResultDatasetID: resultDataset,
 			Status: domain.TaskStatusEnabled,
@@ -567,7 +567,7 @@ func TestOffsetOfflineEvalMatchesOnlineEngineValueByValue(t *testing.T) {
 
 	runner := pipeline.NewRunner(axisStorage, data, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 2})
 	_, err = runner.Run(ctx, pipeline.Plan{
-		Mode: pipeline.ModeRecalc, Set: task.Set, Members: task.Members,
+		Mode: pipeline.ModeRecalc, Task: task.Task, Members: task.Members,
 		TargetStart: axisStart, TargetEnd: axisEnd,
 		Expected: subjects, Available: subjects, CarryColumns: []string{"close"},
 	})

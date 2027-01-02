@@ -9,7 +9,7 @@ import (
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -140,7 +140,7 @@ func newTestLiveHarness(t *testing.T, adapter *fakeSmokeAdapter) *liveHarness {
 	}
 	syncSvc := &accountsync.Service{
 		Store: database, Adapters: adapter, SessionState: adapter,
-		Fills: &fillreduce.Reducer{Store: database}, Orders: orders,
+		Fills: &fillapply.Applier{Store: database}, Orders: orders,
 	}
 	syncer := wiring.AccountSyncer{Service: syncSvc}
 	orders.Syncer = syncer

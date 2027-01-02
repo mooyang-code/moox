@@ -43,7 +43,7 @@ type RunRequest struct {
 	EvaluateBarFn EvaluateBarFunc
 }
 
-// Run 执行纯内存单策略仿真循环：按段读取 BarSource → EvaluateBar → Book.Settle → Accumulator → 可选 RecordBars/EarlyStop。
+// Run 执行纯内存单策略仿真循环：按段读取 BarSource → EvaluateBar → Executor.Settle → Accumulator → 可选 RecordBars/EarlyStop。
 func Run(ctx context.Context, req RunRequest) (Result, error) {
 	if req.Program == nil {
 		return Result{}, errors.New("仿真缺少已编译的策略程序")
@@ -92,13 +92,13 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			IsCompute:          opts.IsCompute,
 		}))
 	}
-	book := NewBook(req.Resolved, duration, opts)
+	exec := NewExecutor(req.Resolved, duration, opts)
 	var session *engine.EvalSession
-	var denseRunner *simDenseRunner
+	var fastRunner *simFastRunner
 	if req.EvaluateBarFn == nil {
 		session = engine.NewEvalSession(req.Program)
 		if !req.Program.Strategy.HasPairs() {
-			denseRunner = newSimDenseRunner(req.Program, req.Resolved, req.Markets, req.Members, opts, session, book)
+			fastRunner = newSimFastRunner(req.Program, req.Resolved, req.Markets, req.Members, opts, session, exec)
 		}
 	}
 	evalOpts := engine.EvaluateOptions{Explain: opts.Explain, Session: session}
@@ -139,7 +139,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 		if session != nil {
 			session.MaterializeState(&state)
 		}
-		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, runErr
+		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, runErr
 	}
 
 	var next engine.ParamSet
@@ -172,32 +172,32 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			}
 		}
 		if start == 0 && len(segment) > 0 {
-			book.SeedPreviousDay(segment[0], req.Markets, segments)
+			exec.SeedPreviousDay(segment[0], req.Markets, segments)
 		}
-		if denseRunner != nil {
-			denseRunner.onNewChunk()
+		if fastRunner != nil {
+			fastRunner.onNewChunk()
 		}
 		for idx, bar := range segment {
 			var (
 				decision engine.Decision
-				df       *engine.DenseFrame
+				cf       *engine.ColumnFrame
 				f        engine.Frame
 				err      error
 			)
-			if denseRunner != nil {
-				decision, df, err = denseRunner.evaluateAndExtract(ctx, segments, bar, state)
+			if fastRunner != nil {
+				decision, cf, err = fastRunner.evaluateAndExtract(ctx, segments, bar, state)
 			} else if req.EvaluateBarFn != nil {
 				decision, f, err = req.EvaluateBarFn(ctx, req.Program, req.Resolved, req.Markets, req.Members, segments, bar, state)
 			} else {
-				decision, df, f, err = EvaluateBarWithOptions(ctx, req.Program, req.Resolved, req.Markets, req.Members, segments, bar, state, evalOpts)
+				decision, cf, f, err = EvaluateBarWithOptions(ctx, req.Program, req.Resolved, req.Markets, req.Members, segments, bar, state, evalOpts)
 			}
 			if err != nil {
 				return exitWith(err)
 			}
 			if tuned && decision.Status == engine.StatusOK {
 				var outcome engine.ParamOutcome
-				if df != nil {
-					outcome = engine.EvaluateParamsDense(req.Program, df, req.Resolved.FactorParams, session)
+				if cf != nil {
+					outcome = engine.EvaluateParamsColumns(req.Program, cf, req.Resolved.FactorParams, session)
 				} else {
 					outcome = engine.EvaluateParams(req.Program, f, req.Resolved.FactorParams)
 				}
@@ -214,8 +214,8 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 				}
 			}
 			var settled SettleResult
-			if denseRunner != nil && denseRunner.useDenseSettle && df != nil {
-				settled = denseRunner.settleDirect(bar, decision, req.Source.Applied(key))
+			if fastRunner != nil && fastRunner.useSlotSettle && cf != nil {
+				settled = fastRunner.settleDirect(bar, decision, req.Source.Applied(key))
 			} else {
 				tradable, suspended := dynamicMarketState(req.Markets, bar.BarEnd)
 				closePrices := filterValuesWithTradable(tradable, BarPrices(req.Markets, segments, key))
@@ -233,7 +233,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 					amounts = filterValuesWithTradable(tradable, BarAmounts(req.Markets, segments, key))
 				}
 				funding := filterValuesWithTradable(tradable, BarFunding(req.Markets, segments, key, opts.FundingColumn))
-				settled, err = book.Settle(SettleInput{
+				settled, err = exec.Settle(SettleInput{
 					Bar:           bar,
 					Decision:      decision,
 					ClosePrices:   closePrices,
@@ -267,7 +267,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 						if session != nil {
 							session.MaterializeState(&state)
 						}
-						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, err
+						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, err
 					}
 				}
 			}
@@ -291,7 +291,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 						Metrics:      acc.Finish(),
 						Bars:         recorded,
 						FinalState:   state,
-						FinalLedger:  book.Ledger(),
+						FinalBook:    exec.Book(),
 						StoppedEarly: true,
 					}, nil
 				}
@@ -301,16 +301,16 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			if session != nil {
 				session.MaterializeState(&state)
 			}
-			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, err
+			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, err
 		}
 	}
 	if session != nil {
 		session.MaterializeState(&state)
 	}
 	return Result{
-		Metrics:     acc.Finish(),
-		Bars:        recorded,
-		FinalState:  state,
-		FinalLedger: book.Ledger(),
+		Metrics:    acc.Finish(),
+		Bars:       recorded,
+		FinalState: state,
+		FinalBook:  exec.Book(),
 	}, nil
 }

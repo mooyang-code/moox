@@ -40,7 +40,7 @@ type seriesFollower struct {
 }
 
 type seriesSets interface {
-	SetByID(taskID string) (domain.EngineTask, SetLookup)
+	TaskByID(taskID string) (domain.EngineTask, TaskLookup)
 }
 
 // seriesCommitted 返回任务已经算过的最后一期（水位已提交到的周期之前）；没有记录时 ok 为 false。
@@ -126,11 +126,11 @@ func (f *seriesFollower) recompute(ctx context.Context) {
 
 // recomputeTask 重算一个任务受失效影响的范围。
 func (f *seriesFollower) recomputeTask(ctx context.Context, taskID string, pending []seriesstore.PendingSpan) error {
-	set, lookup := f.sets.SetByID(taskID)
-	if lookup != SetFound {
+	set, lookup := f.sets.TaskByID(taskID)
+	if lookup != TaskFound {
 		return nil // 任务已停用或删除：不影响同源的其他任务
 	}
-	step, err := seriesstore.Step(set.Set.Freq)
+	step, err := seriesstore.Step(set.Task.Freq)
 	if err != nil {
 		return err
 	}
@@ -195,11 +195,11 @@ func (f *seriesFollower) run(ctx context.Context, set domain.EngineTask, changed
 		if f.active != nil && !f.active() {
 			return recalcexec.Selection{}, nil
 		}
-		current, lookup := f.sets.SetByID(set.Set.TaskID)
-		if lookup != SetFound {
+		current, lookup := f.sets.TaskByID(set.Task.TaskID)
+		if lookup != TaskFound {
 			return recalcexec.Selection{}, nil
 		}
-		columns, err := f.source.DatasetColumns(ctx, current.Set.SpaceID, current.Set.SourceDatasetID)
+		columns, err := f.source.DatasetColumns(ctx, current.Task.SpaceID, current.Task.SourceDatasetID)
 		if err != nil {
 			return recalcexec.Selection{}, fmt.Errorf("list source dataset columns: %w", err)
 		}
@@ -216,12 +216,12 @@ func (f *seriesFollower) run(ctx context.Context, set domain.EngineTask, changed
 			}
 		}
 		sort.Strings(subjects)
-		return recalcexec.Selection{Set: current.Set, Members: current.Members, Subjects: subjects, Columns: columns}, nil
+		return recalcexec.Selection{Task: current.Task, Members: current.Members, Subjects: subjects, Columns: columns}, nil
 	}
 	_, err := f.exec.RunChunkWith(ctx, source, start, end, func(_ recalcexec.Selection, outcome pipeline.Outcome, runErr error) {
 		if runErr == nil && outcome.Status == "degraded" {
-			log.WarnContextf(ctx, "factor_series_recompute_degraded task_id=%s from=%s to=%s failed_subjects=%d", set.Set.TaskID,
-				periodclock.FormatPeriod(set.Set.SpaceID, set.Set.Freq, start), periodclock.FormatPeriod(set.Set.SpaceID, set.Set.Freq, end), len(outcome.FailedSubjects))
+			log.WarnContextf(ctx, "factor_series_recompute_degraded task_id=%s from=%s to=%s failed_subjects=%d", set.Task.TaskID,
+				periodclock.FormatPeriod(set.Task.SpaceID, set.Task.Freq, start), periodclock.FormatPeriod(set.Task.SpaceID, set.Task.Freq, end), len(outcome.FailedSubjects))
 		}
 	})
 	return err

@@ -20,7 +20,7 @@ const (
 
 type Plan struct {
 	Mode Mode
-	Set  domain.FactorTask
+	Task domain.FactorTask
 	// Members 是本次计算的成员（成员键加定义）。
 	Members []domain.MemberDef
 	// Params 是本次计算各成员用的参数（成员键 → 快照）：实时是这一期取到的提交值，补算是一个参数段（段内各期快照相同）。
@@ -94,7 +94,7 @@ type Config struct {
 	AdmissionTimeout time.Duration
 	// UDF 是自定义算子的执行宿主；定义里没有 udf. 调用时不需要。
 	UDF exec.UDFHost
-	// GapSink 接收每次本期没有算的记录（账本）：上游失败、窗口还没载入完成、本期数据取不到；nil 不记录。
+	// GapSink 接收每次本期没有算的记录（缺口日志）：上游失败、窗口还没载入完成、本期数据取不到；nil 不记录。
 	GapSink GapSink
 }
 

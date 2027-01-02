@@ -1,15 +1,15 @@
 {
   "alt_rs_xs3f_swap_1h": "cddd8a47e815aa2cf0d199be489f6d1e3d66b4e8bd12eb5bfa60f5d5a8e53d6e",
   "ashare_limit_seed_and_split": "dc536ae56d7253c1c57089fe720ff4b2f8b2dd674ed85cfd02832791659bf40f",
-  "core_pool_fixed_and_rotation": "3b1a7e06faa67edbec262e7c6d5cbee55b0d6cc38fdb4af8e4b47578a5edbea2",
+  "core_pool_fixed_and_rotation": "31b1fff3f56a85df67448128afbfb102c70de6aee7c5ca5270be5dab92f0391b",
   "core_rank_buffer_funding_next_open": "b03bb852ae05b662a3e44d9d808175ac7f403642167b36760b11316bc1049edf",
   "core_weight_signal_and_market_hedge": "cc2d5304aa3fdce16709d29e64c90e75e50ffbf5848305db58472465c14da71c",
   "factor_params_eval": "afcc7ac9574550739d79b06ca5c0edc8945c5d4488714697b7f947209c84368c",
   "hold_frozen_avg_placeholder": "23d0f88d2b33669d25fdc494840298a4b5d81bad989491ad5dcc2c656a0bef3a",
-  "inv_vol_pool_embedded_ledger": "03b57cd716a442dde56047c1c676ba2a1be578aefbd6a10fcf6556ea291691bd",
+  "inv_vol_pool_embedded_book": "337a4c2a0918d69b507aaece33a0095225e748c58946c99f9bd417bcafea01bd",
   "missing_ge_171_subjects": "0e57b99c0650b8f11db1ec65902562c1426890caf40f3fcdd71df85aa9b948e2",
   "non_terminating_batch_cap": "d4d0b353339c03ed69e7a0c799b9218346a6bbff0a6982d3b95987a35f888bd4",
   "pair_half_priced": "425e5c353253eb918597e105958b2627b885160fb0c31694b49e9e43e9fee848",
-  "pool_drift_and_bankrupt": "7c21c00f1e37b5c35d9deb277ea9999acc066172001abb723d492608100c59ca",
+  "pool_drift_and_bankrupt": "43573eb6b0950a75ad04cf21d4b852af15b61348079d5c7a4c375f02bd52b74b",
   "subject_lifecycle_pit": "47f5fbee9017be2d9b0555fb134fe8c799d462964dee3dddb8d61e13bdc1911e"
 }

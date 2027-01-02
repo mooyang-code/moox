@@ -22,9 +22,9 @@ func validateDatasetPeriodCompleted(message *eventpb.EventMessage, value proto.M
 		return err
 	}
 	switch payload.GetSource() {
-	case "ledger":
+	case "tracker":
 		if !validRequiredToken(payload.GetSnapshotRef()) {
-			return fmt.Errorf("%s snapshot_ref is required for source ledger", label)
+			return fmt.Errorf("%s snapshot_ref is required for source tracker", label)
 		}
 	case "producer":
 		if !validRequiredToken(payload.GetCauseEventId()) {

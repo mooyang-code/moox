@@ -67,7 +67,7 @@ sapi 接口在现货域名上，统一账户和普通账户共用，签名与其
 ## 资金费率与资金流水
 
 - **资金费率**（模拟盘用）：币安 U 本位永续公共接口 `GET /fapi/v1/fundingRate`，不带 `symbol` 时返回时间窗内全部合约的结算记录；每次请求覆盖 4 小时，单页上限 1000 条，满页对半拆开重查，不依赖返回顺序，同一毫秒就超过 1000 条时报错、不返回不完整的结果。OKX 适配器没有这个能力。
-- **资金流水**（实盘，`ListAccountLedger` 与 `SummarizeAccountPnl` 用）：
+- **资金流水**（实盘，`ListAccountBills` 与 `SummarizeAccountPnl` 用）：
   - 币安：只有 U 本位永续有，`GET /fapi/v1/income`（统一账户 `/papi/v1/um/income`），单次最多 1000 条（权重 30），从结束时间往前分段，一次查询最多发 8 次请求；现货没有统一的资金流水接口。合约收益流水里 `incomeType=TRANSFER` 的 `tranId` 假定就是万向划转的 `tranId`，用来避免已完成的划转重复出现（未核对）。
   - OKX：`GET /api/v5/account/bills`（最近 7 天），更早的用 `GET /api/v5/account/bills-archive`（近 3 个月）；每页 100 条，用 `after=<上一页最后一条 billId>` 往更早翻页，最多翻 10 页、总时长不超过 10 秒（`bills` 限 5 次/秒、`bills-archive` 限 5 次/2 秒，页间按此留间隔）。请求不带 `instType`（划转、利息等账单没有它），返回后在本地只保留本市场的交易类账单。
   - 两家被限频或到点时，已取到的照样返回并标记还有更早的。

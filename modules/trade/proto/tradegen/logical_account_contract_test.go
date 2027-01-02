@@ -9,7 +9,7 @@ import (
 
 func TestTradeConsoleIsOnlyBusinessHTTPService(t *testing.T) {
 	services := File_trade_service_proto.Services()
-	require.NotNil(t, services.ByName("TradeConsoleService"))
+	require.NotNil(t, services.ByName("TradeMgr"))
 	require.Nil(t, services.ByName("Exchange"+"AccountService"))
 	require.Nil(t, services.ByName("TradingAccountService"))
 	require.Nil(t, services.ByName("TradeExecutionService"))
@@ -29,7 +29,7 @@ func TestTradeConsoleIsOnlyBusinessHTTPService(t *testing.T) {
 
 func TestTradeProtoExposesLogicalAccountMethodsOnConsole(t *testing.T) {
 	services := File_trade_service_proto.Services()
-	logical := services.ByName("TradeConsoleService")
+	logical := services.ByName("TradeMgr")
 	require.NotNil(t, logical)
 	for _, method := range []protoreflect.Name{
 		"CreateLogicalAccount",
@@ -57,14 +57,14 @@ func TestTradeProtoExposesLogicalAccountMethodsOnConsole(t *testing.T) {
 }
 
 func TestPhysicalAccountRPCDoesNotExposePause(t *testing.T) {
-	service := File_trade_service_proto.Services().ByName("TradeConsoleService")
+	service := File_trade_service_proto.Services().ByName("TradeMgr")
 	require.NotNil(t, service)
 	require.NotNil(t, service.Methods().ByName("CreateTradingAccount"))
 	require.Nil(t, service.Methods().ByName("PauseAccount"))
 }
 
 func TestTradeExecutionRPCUsesManualOrderAndLogicalTarget(t *testing.T) {
-	service := File_trade_service_proto.Services().ByName("TradeConsoleService")
+	service := File_trade_service_proto.Services().ByName("TradeMgr")
 	require.NotNil(t, service)
 	require.NotNil(t, service.Methods().ByName("SubmitOrder"))
 	require.Nil(t, service.Methods().ByName("PlaceManualOrder"), "人工下单只留 SubmitOrder 一个入口（动作类型 MANUAL_ORDER）")

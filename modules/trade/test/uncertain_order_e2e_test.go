@@ -5,7 +5,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -70,10 +70,10 @@ func TestCanceledOrderAcceptsLateFillAndDeduplicatesIt(t *testing.T) {
 	require.Equal(t, orderdomain.Canceled, canceled.State)
 
 	fill := fake.emitFill(open.Spec.ClientOrderID, "late-trade", "0.004", "50000", "0")
-	applied, err := f.reducer.ApplyFill(ctx, fill, consumerSource())
+	applied, err := f.applier.ApplyFill(ctx, fill, consumerSource())
 	require.NoError(t, err)
 	require.True(t, applied)
-	applied, err = f.reducer.ApplyFill(ctx, fill, consumerSource())
+	applied, err = f.applier.ApplyFill(ctx, fill, consumerSource())
 	require.NoError(t, err)
 	require.False(t, applied)
 
@@ -99,10 +99,10 @@ func TestCanceledOrderAcceptsLateFillAndDeduplicatesIt(t *testing.T) {
 	require.Equal(t, "0.004", after.FilledQuantity, "snapshot regression must not erase persisted Fill facts")
 }
 
-func consumerSource() fillreduce.Source {
-	return fillreduce.Source{
+func consumerSource() fillapply.Source {
+	return fillapply.Source{
 		SpaceID: testSpace, TradingAccountID: testAccount,
-		Kind: fillreduce.OriginPrivateSocket,
+		Kind: fillapply.OriginPrivateSocket,
 	}
 }
 
