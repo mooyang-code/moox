@@ -95,11 +95,11 @@ type HoldingBatch struct {
 	// 会回填到 offset 对齐的旧序号，不能用它取入场价。
 	Entries map[string]StopEntry `json:"entries,omitempty"`
 
-	// dense 为内存热路径缓存的定长批次成员（JSON 序列化自动忽略），避免每根重复哈希查 SymbolIndex 与克隆 Entries map。
-	dense      []denseBatchItem
-	denseSyms  *SymbolIndex
-	denseDirty bool
-	poolBank   uint8 // FastState 模式双缓冲池槽位（0 或 1），确保重建/过滤不覆盖 previous
+	// colItems 为内存热路径缓存的定长批次成员（JSON 序列化自动忽略），避免每根重复哈希查 SymbolIndex 与克隆 Entries map。
+	colItems []batchItem
+	colSyms  *SymbolIndex
+	dirty    bool
+	poolBank uint8 // FastState 模式双缓冲池槽位（0 或 1），确保重建/过滤不覆盖 previous
 }
 
 // RuleState 是一条规则下一期需要的理论状态：rank 规则记录本期持有（供 buffer 使用）与批次。
@@ -129,7 +129,7 @@ type State struct {
 	// 内存热路径直接存 quant.Decimal 值类型，仅在 JSON 持久化边界通过 Decimal.MarshalJSON/UnmarshalJSON 编解码为字符串。
 	Targets map[string]quant.Decimal `json:"targets,omitempty"`
 	// Members 与 Pool 只有策略池用：Members 是成员 id → 成员自己的引擎状态（规则状态与成员目标），按成员隔开，规则 id 不会撞名；
-	// Pool 是池的跨期状态（上期比例、成员净值序列与模拟账本），由 pool 包编解码。
+	// Pool 是池的跨期状态（上期比例、成员净值序列与持仓簿），由 pool 包编解码。
 	Members map[string]State `json:"members,omitempty"`
 	Pool    json.RawMessage  `json:"pool,omitempty"`
 }
@@ -280,7 +280,7 @@ type PoolMemberSummary struct {
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
 	Detail string `json:"detail,omitempty"`
-	// Equity 是成员模拟账本本期末的净值（初始为 1）；Bankrupt 为真表示成员模拟爆仓，此后不再分配资金。
+	// Equity 是成员持仓簿本期末的净值（初始为 1）；Bankrupt 为真表示成员模拟爆仓，此后不再分配资金。
 	Equity   float64 `json:"equity"`
 	Bankrupt bool    `json:"bankrupt,omitempty"`
 	// Base 是分配方式给出的比例（择时与步长之前）；Timing 是择时系数（1 或 0，没有择时时为空）；RatioBefore 是乘择时之后、

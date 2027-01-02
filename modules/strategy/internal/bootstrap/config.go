@@ -60,7 +60,7 @@ type ParamsConfig struct {
 	StaleAlertPeriods int `yaml:"stale_alert_periods"`
 }
 
-// ReplayConfig 是回放的读取与账本参数。
+// ReplayConfig 是回放的读取与持仓簿参数。
 type ReplayConfig struct {
 	ChunkBars                 int `yaml:"chunk_bars"`
 	PageSize                  int `yaml:"page_size"`

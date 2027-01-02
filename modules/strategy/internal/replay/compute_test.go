@@ -214,7 +214,7 @@ func startComputeReplay(t *testing.T, repo *store.Store, client upstream.Client,
 	return claimed
 }
 
-// 引擎给出与 View 相同的行时，“因子现算”与 View 来源的逐期记录（目标、账本、摘要、收益）完全一致：覆盖缺价清算、现金缓冲、
+// 引擎给出与 View 相同的行时，“因子现算”与 View 来源的逐期记录（目标、持仓簿、摘要、收益）完全一致：覆盖缺价清算、现金缓冲、
 // 年龄判定（引擎的根数与 View 的探针结论相同）、bars[-1] 与歧义；每步只返回 2 期（截断）不影响结果。
 // 这只证明数据通路（行的整理、年龄、上一根、分段与截断）：不覆盖标的全集的差别——引擎只取源数据集当前在册、本地数据覆盖到
 // 最后一期的标的，截面因子的全集可能比 View 当时的小，这里的假引擎直接给出 View 的行，不模拟它。
@@ -240,7 +240,7 @@ func TestComputeSourceMatchesViewSource(t *testing.T) {
 				require.Len(t, got, len(want))
 				for i := range want {
 					require.Equal(t, string(want[i].TargetsJSON), string(got[i].TargetsJSON), "第 %d 期目标", i)
-					require.Equal(t, string(want[i].PositionsJSON), string(got[i].PositionsJSON), "第 %d 期账本", i)
+					require.Equal(t, string(want[i].PositionsJSON), string(got[i].PositionsJSON), "第 %d 期持仓簿", i)
 					require.Equal(t, string(want[i].SummaryJSON), string(got[i].SummaryJSON), "第 %d 期摘要", i)
 					require.Equal(t, want[i].Equity, got[i].Equity, "第 %d 期权益", i)
 					require.Equal(t, "{}", string(got[i].ParamsJSON), "不调参时没有逐期提交的参数")
@@ -692,7 +692,7 @@ func TestComputeSourceMatchesViewSourceOnMarkets(t *testing.T) {
 			require.Len(t, got, len(want))
 			for i := range want {
 				require.Equal(t, string(want[i].TargetsJSON), string(got[i].TargetsJSON), "第 %d 期目标", i)
-				require.Equal(t, string(want[i].PositionsJSON), string(got[i].PositionsJSON), "第 %d 期账本", i)
+				require.Equal(t, string(want[i].PositionsJSON), string(got[i].PositionsJSON), "第 %d 期持仓簿", i)
 				require.Equal(t, string(want[i].SummaryJSON), string(got[i].SummaryJSON), "第 %d 期摘要", i)
 				require.Equal(t, want[i].Equity, got[i].Equity, "第 %d 期权益", i)
 				require.Equal(t, want[i].SwapValue, got[i].SwapValue, "第 %d 期永续净名义价值", i)

@@ -1,5 +1,5 @@
 // Package golden 提供 packages/strategycore 的确定性对照样例与逐字节回归验证，
-// 覆盖核心规则/账本/策略池能力以及全部 7 类边界场景，用于后续引擎与账本重构的等价性核对。
+// 覆盖核心规则/持仓簿/策略池能力以及全部 7 类边界场景，用于后续引擎与持仓簿重构的等价性核对。
 package golden
 
 import (
@@ -11,8 +11,8 @@ import (
 	"math"
 	"sort"
 
-	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
@@ -25,7 +25,7 @@ type TargetSnapshot struct {
 	PairID       string `json:"pair_id,omitempty"`
 }
 
-// PositionSnapshot 是终态模拟账本单标的持仓的精确快照。
+// PositionSnapshot 是终态持仓簿单标的持仓的精确快照。
 type PositionSnapshot struct {
 	Key           string  `json:"key"`
 	Quantity      float64 `json:"quantity"`
@@ -36,7 +36,7 @@ type PositionSnapshot struct {
 	LastAdjFactor float64 `json:"last_adj_factor,omitempty"`
 }
 
-// OutcomeSnapshot 是单期账本结算的精确未取整快照（用于逐位比对）。
+// OutcomeSnapshot 是单期持仓簿结算的精确未取整快照（用于逐位比对）。
 type OutcomeSnapshot struct {
 	EquityBefore    float64            `json:"equity_before"`
 	EquityAfter     float64            `json:"equity_after"`
@@ -110,7 +110,7 @@ type captureMode struct {
 	disableExplain bool
 }
 
-// captureRun 执行单策略 sim.Run 并抓取每期精确状态、目标权重、账本逐期权益/现金/费用/滑点/资金费/爆仓标记与最终 Metrics。
+// captureRun 执行单策略 sim.Run 并抓取每期精确状态、目标权重、持仓簿逐期权益/现金/费用/滑点/资金费/爆仓标记与最终 Metrics。
 func captureRun(ctx context.Context, name string, req sim.RunRequest) (ScenarioSnapshot, error) {
 	mode, _ := ctx.Value(captureModeKey{}).(captureMode)
 	req.Options.RecordBars = true
@@ -203,7 +203,7 @@ func buildBarSnapshots(bars []sim.BarRecord) ([]BarSnapshot, error) {
 	return out, nil
 }
 
-func snapshotOutcome(o book.Outcome) OutcomeSnapshot {
+func snapshotOutcome(o position.Outcome) OutcomeSnapshot {
 	var tradedByKey map[string]float64
 	if len(o.TradedByKey) > 0 {
 		tradedByKey = make(map[string]float64, len(o.TradedByKey))
@@ -242,7 +242,7 @@ func snapshotOutcome(o book.Outcome) OutcomeSnapshot {
 	}
 }
 
-func snapshotPositionMap(positions map[string]book.Position) []PositionSnapshot {
+func snapshotPositionMap(positions map[string]position.Holding) []PositionSnapshot {
 	if len(positions) == 0 {
 		return nil
 	}
@@ -290,7 +290,7 @@ func normalizeEvents(events []sim.InstrumentEvent) []sim.InstrumentEvent {
 	return out
 }
 
-func snapshotPositions(l *book.Book) []PositionSnapshot {
+func snapshotPositions(l *position.Book) []PositionSnapshot {
 	if l == nil || len(l.Positions) == 0 {
 		return nil
 	}

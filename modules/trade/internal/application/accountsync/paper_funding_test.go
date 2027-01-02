@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -55,8 +55,8 @@ func TestPaperSyncWriteBackKeepsFundingPositions(t *testing.T) {
 	}))
 	// 成交都在保护期（10 秒）之前：同步会按快照删除空仓、写墓碑，不会因为太新而跳过。
 	base := time.Now().Add(-3 * time.Hour).Truncate(time.Millisecond)
-	reducer := &fillreduce.Reducer{Store: db}
-	source := fillreduce.Source{SpaceID: "space-1", TradingAccountID: "paper-1", Kind: fillreduce.OriginPaperMatcher}
+	applier := &fillapply.Applier{Store: db}
+	source := fillapply.Source{SpaceID: "space-1", TradingAccountID: "paper-1", Kind: fillapply.OriginPaperMatcher}
 	for index, step := range []struct {
 		symbol, quantity string
 		side             exchange.Side
@@ -77,7 +77,7 @@ func TestPaperSyncWriteBackKeepsFundingPositions(t *testing.T) {
 				State: "OPEN", ReservedAsset: "USDT", ReservedQuantity: "100", RemainingReservedQuantity: "100", Version: 1,
 			})
 		}))
-		applied, err := reducer.ApplyFill(ctx, exchange.Fill{
+		applied, err := applier.ApplyFill(ctx, exchange.Fill{
 			Market: exchange.MarketTypeSwap, ExchangeTradeID: "trade-" + id, ExchangeOrderID: "exchange-" + id, ClientOrderID: "client-" + id,
 			ExchangeSymbol: step.symbol, Side: step.side, PositionSide: exchange.PositionSideNet, Quantity: shared.MustDecimal(step.quantity),
 			Price: shared.MustDecimal("100"), SettlementAsset: "USDT", TradedAt: base.Add(step.at),
@@ -109,7 +109,7 @@ func TestPaperSyncWriteBackKeepsFundingPositions(t *testing.T) {
 	account, err := db.GetTradingAccountByID(ctx, "paper-1")
 	require.NoError(t, err)
 	adapter := &paper.Adapter{Account: account, Store: db, MarketData: paperPublicQuotes{}}
-	service := &Service{Store: db, Fills: reducer, Adapters: syncAdapterSource{adapter: adapter}}
+	service := &Service{Store: db, Fills: applier, Adapters: syncAdapterSource{adapter: adapter}}
 	for range 2 {
 		_, err := service.SyncAccount(ctx, "paper-1")
 		require.NoError(t, err)

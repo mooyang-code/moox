@@ -57,12 +57,12 @@ func TestPrometheusCollectorReportsBrokerStreamsAndConsumers(t *testing.T) {
 	_, err = reg.Reconcile(ctx)
 	require.NoError(t, err)
 
-	_, err = js.Publish("moox.event.storage.dataset.period.completed.v1.crypto.test", []byte("payload"))
+	_, err = js.Publish("moox.event.storage.dataset.period.completed.v2.crypto.test", []byte("payload"))
 	require.NoError(t, err)
 	_, err = js.AddConsumer("MOOX_STORAGE", &nats.ConsumerConfig{
 		Durable:       "health_test_consumer",
 		AckPolicy:     nats.AckExplicitPolicy,
-		FilterSubject: "moox.event.storage.dataset.period.completed.v1.>",
+		FilterSubject: "moox.event.storage.dataset.period.completed.v2.>",
 	})
 	require.NoError(t, err)
 

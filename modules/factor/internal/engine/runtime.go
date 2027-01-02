@@ -24,8 +24,8 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
-	"github.com/mooyang-code/moox/modules/factor/internal/setlock"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/modules/factor/internal/tasklock"
 	"github.com/mooyang-code/moox/modules/factor/internal/trigger/eventconsumer"
 	"github.com/mooyang-code/moox/modules/factor/internal/watermark"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
@@ -58,7 +58,7 @@ type Runtime struct {
 	runs     *runTracker
 	monitor  *Health
 	metrics  *observability.Metrics
-	locks    *setlock.Locks
+	locks    *tasklock.Locks
 	gap      *gaplog.Log
 	// continuity 维护各任务的连续水位；advanceKick 唤醒追赶循环、kickGap 唤醒跳过恢复（收到 K 线补写事件时）、
 	// lifeKick 请求立刻推进一次生命周期（恢复追赶有进展时，见 refreshLifecycleSoon）。
@@ -117,7 +117,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 	}
 	r := &Runtime{
 		writes: newInflight(), cfg: cfg, identity: domain.EngineIdentity{EngineID: cfg.Engine.ID, BootID: bootID, Version: version},
-		runs: newRunTracker(), monitor: NewHealth(cfg.Pipeline.PeriodBudgetMax), locks: setlock.New(),
+		runs: newRunTracker(), monitor: NewHealth(cfg.Pipeline.PeriodBudgetMax), locks: tasklock.New(),
 		lease: &leaseState{}, health: healthz.NewState("factor-engine", cfg.Engine.ID, version, ""),
 	}
 	appCtx, cancel := context.WithCancel(ctx)
@@ -402,8 +402,8 @@ func (r *Runtime) reconcileDeletedTasks() {
 	}
 	if r.gap != nil {
 		for _, entry := range r.gap.Pending() {
-			if _, ok := keep[entry.Set]; !ok {
-				deleted[entry.Set] = struct{}{}
+			if _, ok := keep[entry.TaskID]; !ok {
+				deleted[entry.TaskID] = struct{}{}
 			}
 		}
 	}
@@ -470,7 +470,7 @@ func (r *Runtime) cleanupDeletedTask(taskID string) {
 	if r.gap != nil {
 		var err error
 		if gapCancelled, err = r.gap.CancelTask(taskID, "task_deleted"); err != nil {
-			log.Warnf("factor_deleted_task_gaplog_cleanup_failed task_id=%s error=%v", taskID, err)
+			log.Warnf("factor_deleted_task_gap_log_cleanup_failed task_id=%s error=%v", taskID, err)
 		}
 	}
 	if wmDeleted || gapCancelled > 0 {
@@ -574,7 +574,7 @@ func (r *Runtime) engineStatus() domain.EngineStatus {
 			if err != nil {
 				continue
 			}
-			status.Watermarks = append(status.Watermarks, domain.SetWatermark{TaskID: state.TaskID, CommittedThrough: realPeriod(axis, state.CommittedThrough),
+			status.Watermarks = append(status.Watermarks, domain.TaskWatermark{TaskID: state.TaskID, CommittedThrough: realPeriod(axis, state.CommittedThrough),
 				Target: realPeriod(axis, state.Target), BlockedSince: state.BlockedSince, BlockedPeriod: realPeriod(axis, state.BlockedPeriod), BlockedReason: state.BlockedReason})
 		}
 	}
@@ -610,7 +610,7 @@ func (r *Runtime) reportMetrics(ctx context.Context) {
 	}
 }
 
-// reportGapMetrics 把账本的待恢复数、累计跳过数与写盘状态同步到指标。
+// reportGapMetrics 把缺口日志的待恢复数、累计跳过数与写盘状态同步到指标。
 func (r *Runtime) reportGapMetrics(lastSkipped *int64) {
 	r.metrics.GapPending.Set(float64(r.gap.PendingCount()))
 	if total := r.gap.SkippedTotal(); total > *lastSkipped {
@@ -632,7 +632,7 @@ func (r *Runtime) healthSnapshot(context.Context) healthz.Response {
 	r.monitor.SetDependency("catalog", catalog.Loaded)
 	r.monitor.SetDependency("eventbus", consumerReady)
 	r.monitor.SetDependency("lease", !lease.Conflict)
-	// 账本写盘失败：账本可能不完整，健康检查降级（周期推进不受影响）。
+	// 缺口日志写盘失败：缺口日志可能不完整，健康检查降级（周期推进不受影响）。
 	r.monitor.SetDependency("gap_log", !r.gap.Degraded())
 	check := r.monitor.Check(time.Now())
 	state := "ok"
@@ -709,8 +709,8 @@ func (r *Runtime) Close() error {
 
 // formatTaskPeriod 把任务的轴上周期格式化成真实时间（日志用）。
 func (r *Runtime) formatTaskPeriod(taskID string, period time.Time) string {
-	set, _ := r.catalog.SetByID(taskID)
-	return periodclock.FormatPeriod(set.Set.SpaceID, set.Set.Freq, period)
+	set, _ := r.catalog.TaskByID(taskID)
+	return periodclock.FormatPeriod(set.Task.SpaceID, set.Task.Freq, period)
 }
 
 // realPeriod 把轴上周期换回真实时间；零值保持零值，换不回时也给零值（只用于对外上报）。

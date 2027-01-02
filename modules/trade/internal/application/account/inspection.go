@@ -86,7 +86,7 @@ func (s *Service) InspectCredential(
 	return s.inspect(ctx, name, exchange.InspectRequest{Environment: environment, Credential: credential, Markets: markets})
 }
 
-// inspectTimeout 是一次检测的总时限，要小于 TradeConsoleService 的服务端超时（config/trpc_go.yaml 的 15000ms）；
+// inspectTimeout 是一次检测的总时限，要小于 TradeMgr 的服务端超时（config/trpc_go.yaml 的 15000ms）；
 // 服务目录里两个检测方法上写的 timeout_ms 与服务端超时一致（15000）。正常检测一两秒完成，到点按没有结论处理。
 const inspectTimeout = 12 * time.Second
 

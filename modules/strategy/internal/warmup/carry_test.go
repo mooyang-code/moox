@@ -96,7 +96,7 @@ func (h *harness) freshRun(t *testing.T, session store.Session, startNow, endNow
 }
 
 // 停用期间漏掉了 3 根：重新启用后从沿用的状态接着推进这 3 根，结果与从原来的预热起点一路推进到现在逐字节一致
-// （账本、净值序列都连续），而不是从新的预热起点重新开始。
+// （持仓簿、净值序列都连续），而不是从新的预热起点重新开始。
 func TestReenabledPoolContinuesFromCarriedState(t *testing.T) {
 	h := newHarness(t)
 	h.manager.Start(context.Background(), "i1", "session-1")

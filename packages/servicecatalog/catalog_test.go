@@ -259,19 +259,19 @@ func TestACLSeparatesConsoleMachinesAndExternalPrincipals(t *testing.T) {
 		{"moox-cli", "trpc.moox.factor.EngineControl", "StepReplay", false},
 		{"monitor", "trpc.moox.factor.EngineControl", "CloseReplay", false},
 		{"scf-collector", "trpc.moox.factor.EngineControl", "OpenReplay", false},
-		{"strategy", "trpc.moox.trade.TradeConsoleService", "GetLogicalAccount", true},
-		{"strategy", "trpc.moox.trade.TradeConsoleService", "SubmitOrder", false},
-		{"strategy", "trpc.moox.trade.TradeConsoleService", "PauseLogicalAccount", false},
-		{"strategy", "trpc.moox.trade.TradeConsoleService", "CloseTargetSession", true},
-		{"console", "trpc.moox.trade.TradeConsoleService", "CloseTargetSession", false},
-		{"moox-cli", "trpc.moox.trade.TradeConsoleService", "CloseTargetSession", false},
+		{"strategy", "trpc.moox.trade.TradeMgr", "GetLogicalAccount", true},
+		{"strategy", "trpc.moox.trade.TradeMgr", "SubmitOrder", false},
+		{"strategy", "trpc.moox.trade.TradeMgr", "PauseLogicalAccount", false},
+		{"strategy", "trpc.moox.trade.TradeMgr", "CloseTargetSession", true},
+		{"console", "trpc.moox.trade.TradeMgr", "CloseTargetSession", false},
+		{"moox-cli", "trpc.moox.trade.TradeMgr", "CloseTargetSession", false},
 		// 确认实盘与影子目标（批 4 T4）：人操作的两个身份都能调，机器身份都不能。
 		{"console", "trpc.moox.strategy.StrategyMgr", "ConfirmStrategyInstance", true},
 		{"moox-cli", "trpc.moox.strategy.StrategyMgr", "ConfirmStrategyInstance", true},
 		{"strategy", "trpc.moox.strategy.StrategyMgr", "ConfirmStrategyInstance", false},
-		{"console", "trpc.moox.trade.TradeConsoleService", "ListShadowTargets", true},
-		{"moox-cli", "trpc.moox.trade.TradeConsoleService", "ListShadowTargets", true},
-		{"strategy", "trpc.moox.trade.TradeConsoleService", "ListShadowTargets", false},
+		{"console", "trpc.moox.trade.TradeMgr", "ListShadowTargets", true},
+		{"moox-cli", "trpc.moox.trade.TradeMgr", "ListShadowTargets", true},
+		{"strategy", "trpc.moox.trade.TradeMgr", "ListShadowTargets", false},
 		{"scf-collector", "trpc.moox.storage.PrimaryStore", "CommitTimeSeriesBatch", false},
 		// 已删除的 access 身份什么都调不了。
 		{"access", "trpc.moox.storage.PrimaryStore", "CommitTimeSeriesBatch", false},
@@ -423,7 +423,7 @@ func TestReadOnlyMethodsDoNotIncludeWrites(t *testing.T) {
 		{"trpc.moox.storage.Metadata", "ListDatasetColumns", true},
 		{"trpc.moox.ops.SecretMgr", "GetSecretValue", true},
 		{"trpc.moox.storage.PrimaryStore", "CommitTimeSeriesBatch", false},
-		{"trpc.moox.trade.TradeConsoleService", "ListShadowTargets", true},
+		{"trpc.moox.trade.TradeMgr", "ListShadowTargets", true},
 		{"trpc.moox.strategy.StrategyMgr", "ConfirmStrategyInstance", false},
 		{"trpc.moox.storage.PrimaryStore", "ReportDatasetPeriodCompleted", false},
 		{"trpc.moox.factor.FactorEngine", "PullRecalcJob", false},
@@ -630,7 +630,7 @@ func TestConsoleCannotMutateDeploymentState(t *testing.T) {
 func TestLifecycleMethodsAndTimeoutsCoverQuiesce(t *testing.T) {
 	c := mustCatalog(t)
 	quiesce := map[string]int64{
-		"trpc.moox.collector.CollectMgr": 300000, "trpc.moox.strategy.StrategyMgr": 30000, "trpc.moox.trade.TradeConsoleService": 30000,
+		"trpc.moox.collector.CollectMgr": 300000, "trpc.moox.strategy.StrategyMgr": 30000, "trpc.moox.trade.TradeMgr": 30000,
 		"trpc.moox.factor.EngineControl": 30000,
 	}
 	serverTimeouts := map[string]int64{}

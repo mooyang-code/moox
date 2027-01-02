@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 )
 
 func (r *Runner) Write(ctx context.Context, plan Plan, target time.Time, rows []storageio.ResultRow, batchSize int) error {
@@ -55,11 +55,11 @@ func (r *Runner) writeBatch(ctx context.Context, plan Plan, batch []storageio.Re
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// 补算带着避让规则（avoidwin.WithSpec）时，在策略收线前后的窗口里先等；实时计算的 ctx 里没有，不等。
-		if err := avoidwin.WaitContext(ctx); err != nil {
+		// 补算带着避让规则（avoidwindow.WithSpec）时，在策略收线前后的窗口里先等；实时计算的 ctx 里没有，不等。
+		if err := avoidwindow.WaitContext(ctx); err != nil {
 			return err
 		}
-		lastErr = r.store.WriteRows(ctx, plan.Set.SpaceID, plan.Set.ResultDatasetID, batch)
+		lastErr = r.store.WriteRows(ctx, plan.Task.SpaceID, plan.Task.ResultDatasetID, batch)
 		if lastErr == nil {
 			return nil
 		}

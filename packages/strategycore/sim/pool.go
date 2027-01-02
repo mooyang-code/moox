@@ -168,7 +168,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 		}), PoolLimitationNote(opts.SlippageBps, opts.RebalanceThreshold, opts.fillMode(), opts.HasAdjFactor, opts.HasLimitPct)))
 	}
 
-	simBook := NewBook(req.Resolved, duration, opts)
+	exec := NewExecutor(req.Resolved, duration, opts)
 	var memberSessions map[string]*engine.EvalSession
 	if req.EvaluateBarFn == nil {
 		memberSessions = make(map[string]*engine.EvalSession, len(req.Members))
@@ -211,7 +211,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 		if flushErr := flushSegment(ctx); flushErr != nil && req.OnFlushError != nil {
 			req.OnFlushError(ctx, flushErr)
 		}
-		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, runErr
+		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, runErr
 	}
 
 	memberSources := req.MemberSources
@@ -296,7 +296,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 			}
 		}
 		if start == 0 && len(segment) > 0 {
-			simBook.SeedPreviousDay(segment[0], req.PricesMarkets, poolSegments)
+			exec.SeedPreviousDay(segment[0], req.PricesMarkets, poolSegments)
 		}
 		for idx, bar := range segment {
 			decision, prices, funding, err := StepPool(ctx, PoolStepInput{
@@ -332,7 +332,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 			if opts.HasAmount {
 				amounts = filterValuesWithTradable(tradable, BarAmounts(req.PricesMarkets, poolSegments, key))
 			}
-			settled, err := simBook.Settle(SettleInput{
+			settled, err := exec.Settle(SettleInput{
 				Bar:           bar,
 				Decision:      decision,
 				ClosePrices:   prices,
@@ -359,7 +359,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 				addMetric(settled.Metric)
 				if opts.OnBar != nil {
 					if err := opts.OnBar(settled.Bar, settled.Metric); err != nil {
-						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, err
+						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, err
 					}
 				}
 			}
@@ -380,21 +380,21 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 						Metrics:      acc.Finish(),
 						Bars:         recorded,
 						FinalState:   state,
-						FinalBook:    simBook.PositionBook(),
+						FinalBook:    exec.Book(),
 						StoppedEarly: true,
 					}, nil
 				}
 			}
 		}
 		if err := flushSegment(ctx); err != nil {
-			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, err
+			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, err
 		}
 	}
 	return Result{
 		Metrics:    acc.Finish(),
 		Bars:       recorded,
 		FinalState: state,
-		FinalBook:  simBook.PositionBook(),
+		FinalBook:  exec.Book(),
 	}, nil
 }
 

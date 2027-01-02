@@ -102,7 +102,7 @@ func TestPreviewFactorCompilesAndConvertsNulls(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
-	require.Equal(t, set, previewer.got.Set)
+	require.Equal(t, set, previewer.got.Task)
 	require.Equal(t, []string{"BTC"}, previewer.got.Subjects)
 	require.Equal(t, 2, previewer.got.Periods)
 	require.NotNil(t, previewer.got.Factor.Compiled())

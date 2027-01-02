@@ -14,7 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/recalc"
 	"github.com/mooyang-code/moox/modules/factor/internal/store"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/factorexpr"
 	"github.com/mooyang-code/moox/packages/spacecontext"
@@ -433,7 +433,7 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.RecalcFactorsRsp{RetInfo: mapErr(err)}, nil
 	}
-	if _, err := avoidwin.Parse(req.GetAvoid()); err != nil {
+	if _, err := avoidwindow.Parse(req.GetAvoid()); err != nil {
 		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(err)}, nil
 	}
 	start, err := factorwire.ParseTime(req.GetStartTime())

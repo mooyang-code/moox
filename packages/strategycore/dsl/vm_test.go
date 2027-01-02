@@ -88,34 +88,34 @@ func TestBytecodeVMAllOperatorsAndFastPaths(t *testing.T) {
 				id := env["instrument_id"].(string)
 				score := env["score"].(float64)
 				if expr.Numeric {
-					gotDense, denseErr := expr.EvalFloatAt(bindings, 1, id, score)
+					gotCol, colErr := expr.EvalFloatAt(bindings, 1, id, score)
 					if gotErr != nil {
-						require.Error(t, denseErr, "env[%d] 应同步报错", idx)
+						require.Error(t, colErr, "env[%d] 应同步报错", idx)
 						continue
 					}
-					require.NoError(t, denseErr, "env[%d]", idx)
-					assertSameEvalResult(t, got, gotDense, "dense env[%d] %s", idx, tc.source)
+					require.NoError(t, colErr, "env[%d]", idx)
+					assertSameEvalResult(t, got, gotCol, "column env[%d] %s", idx, tc.source)
 					// 关闭 fast 特化再核对一次通用解释器与特化快路径完全等价
 					if expr.code.fast != fastNone {
 						rawVal, rawErr := expr.code.evalAt(bindings, 1, id, score)
 						require.NoError(t, rawErr)
 						rf, ok := rawVal.asFloat()
 						require.True(t, ok)
-						assertSameEvalResult(t, rf, gotDense, "fast vs evalAt env[%d] %s", idx, tc.source)
+						assertSameEvalResult(t, rf, gotCol, "fast vs evalAt env[%d] %s", idx, tc.source)
 					}
 				} else {
-					gotDense, denseErr := expr.EvalBoolAt(bindings, 1, id, score)
+					gotCol, colErr := expr.EvalBoolAt(bindings, 1, id, score)
 					if gotErr != nil {
-						require.Error(t, denseErr, "env[%d] 应同步报错", idx)
+						require.Error(t, colErr, "env[%d] 应同步报错", idx)
 						continue
 					}
-					require.NoError(t, denseErr, "env[%d]", idx)
-					require.Equal(t, got, gotDense, "dense env[%d] %s", idx, tc.source)
+					require.NoError(t, colErr, "env[%d]", idx)
+					require.Equal(t, got, gotCol, "column env[%d] %s", idx, tc.source)
 					if expr.code.fast != fastNone {
 						rawVal, rawErr := expr.code.evalAt(bindings, 1, id, score)
 						require.NoError(t, rawErr)
 						require.Equal(t, valBool, rawVal.kind)
-						require.Equal(t, rawVal.b, gotDense, "fast vs evalAt env[%d] %s", idx, tc.source)
+						require.Equal(t, rawVal.b, gotCol, "fast vs evalAt env[%d] %s", idx, tc.source)
 					}
 				}
 			}
@@ -205,21 +205,21 @@ func TestBytecodeVM5000RandomExpressionsParity(t *testing.T) {
 		got, gotErr := expr.Run(env)
 		bindings := buildBindingsFromEnv(expr, env)
 		if expr.Numeric {
-			gotDense, denseErr := expr.EvalFloatAt(bindings, 1, id, 0)
+			gotCol, colErr := expr.EvalFloatAt(bindings, 1, id, 0)
 			if gotErr != nil {
-				require.Error(t, denseErr, "expr=%s", src)
+				require.Error(t, colErr, "expr=%s", src)
 				continue
 			}
-			require.NoError(t, denseErr, "expr=%s", src)
-			assertSameEvalResult(t, got, gotDense, "dense i=%d expr=%s", i, src)
+			require.NoError(t, colErr, "expr=%s", src)
+			assertSameEvalResult(t, got, gotCol, "column i=%d expr=%s", i, src)
 		} else {
-			gotDense, denseErr := expr.EvalBoolAt(bindings, 1, id, 0)
+			gotCol, colErr := expr.EvalBoolAt(bindings, 1, id, 0)
 			if gotErr != nil {
-				require.Error(t, denseErr, "expr=%s", src)
+				require.Error(t, colErr, "expr=%s", src)
 				continue
 			}
-			require.NoError(t, denseErr, "expr=%s", src)
-			require.Equal(t, got, gotDense, "dense i=%d expr=%s", i, src)
+			require.NoError(t, colErr, "expr=%s", src)
+			require.Equal(t, got, gotCol, "column i=%d expr=%s", i, src)
 		}
 	}
 }
@@ -233,11 +233,11 @@ func TestBytecodeVMZeroAllocHotPath(t *testing.T) {
 	filterExpr, err := CompileExpression(`a > bars[-1].a && (b > 0 || instrument_id matches "^BTC") && (c > 0 ? a : b) > 1`, StageFilter, cols)
 	require.NoError(t, err)
 
-	scoreBind := &DenseBindings{
+	scoreBind := &ColumnBindings{
 		CurCols:  [][]float64{{10.0, 20.0}},
 		NormCols: [][]float64{{0.5, 0.8}, {0.2, -0.3}},
 	}
-	filterBind := &DenseBindings{
+	filterBind := &ColumnBindings{
 		CurCols:  [][]float64{{5.0, 6.0}, {1.0, 2.0}, {0.5, -1.0}},
 		PrevCols: [][]float64{{4.0, 3.0}},
 	}
@@ -250,7 +250,7 @@ func TestBytecodeVMZeroAllocHotPath(t *testing.T) {
 	}), "general EvalBoolAt")
 }
 
-func buildBindingsFromEnv(expr *Expression, env map[string]any) *DenseBindings {
+func buildBindingsFromEnv(expr *Expression, env map[string]any) *ColumnBindings {
 	bars, _ := env["bars"].([]map[string]float64)
 	curCols := make([][]float64, len(expr.Columns))
 	for i, col := range expr.Columns {
@@ -287,7 +287,7 @@ func buildBindingsFromEnv(expr *Expression, env map[string]any) *DenseBindings {
 		}
 		paramCols[i] = []float64{math.NaN(), v}
 	}
-	return &DenseBindings{
+	return &ColumnBindings{
 		CurCols:   curCols,
 		PrevCols:  prevCols,
 		NormCols:  normCols,

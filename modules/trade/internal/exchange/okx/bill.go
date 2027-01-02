@@ -158,7 +158,7 @@ func billEntries(row billPayload) ([]exchange.BillEntry, error) {
 		return nil, exchange.Rejected("bill lacks billId or ts", nil)
 	}
 	base := exchange.BillEntry{
-		ID: row.BillID, Time: at, Type: billBillType(row.Type), ExchangeType: row.Type + "/" + row.SubType,
+		ID: row.BillID, Time: at, Type: billTypeOf(row.Type), ExchangeType: row.Type + "/" + row.SubType,
 		Asset: row.Ccy, ExchangeSymbol: row.InstID, TradeID: row.TradeID, Info: row.Notes,
 	}
 	if row.Type == "2" && (row.InstType == "SWAP" || row.InstType == "FUTURES") {
@@ -189,8 +189,8 @@ func billEntries(row billPayload) ([]exchange.BillEntry, error) {
 	return []exchange.BillEntry{base}, nil
 }
 
-// billBillType 按 OKX 账单类型映射：1 划转、2 交易、5 强平、7 利息、8 资金费、9 ADL。
-func billBillType(value string) exchange.BillType {
+// billTypeOf 按 OKX 账单类型映射：1 划转、2 交易、5 强平、7 利息、8 资金费、9 ADL。
+func billTypeOf(value string) exchange.BillType {
 	switch value {
 	case "1":
 		return exchange.BillTransfer

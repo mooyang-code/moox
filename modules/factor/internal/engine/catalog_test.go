@@ -21,7 +21,7 @@ func engineTask(taskID, datasetID string, ready bool, factorIDs ...string) domai
 		factors = append(factors, domain.MustDefinition(id, id, "output: ts_mean(close, 2)\n"))
 	}
 	return domain.EngineTask{
-		Set: domain.FactorTask{
+		Task: domain.FactorTask{
 			TaskID: taskID, SpaceID: "crypto", SourceDatasetID: datasetID, Freq: "1m",
 			ResultDatasetID: "result_" + datasetID, Status: domain.TaskStatusEnabled,
 		},
@@ -59,8 +59,8 @@ func TestCatalogApplyCompilesAndPersists(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, changed)
-	got, lookup := cache.SetByID("ftask_a")
-	require.Equal(t, SetFound, lookup)
+	got, lookup := cache.TaskByID("ftask_a")
+	require.Equal(t, TaskFound, lookup)
 	require.NotNil(t, got.Members[0].Factor.Compiled())
 	require.Equal(t, 2, got.Members[0].Factor.LookbackPeriods)
 	info, err := os.Stat(stateFile)
@@ -87,7 +87,7 @@ func TestCatalogLoadFromStateFile(t *testing.T) {
 	sets, err := restarted.EnabledTasksByDataset(context.Background(), "crypto", "dataset_a", "1m")
 	require.NoError(t, err)
 	require.Len(t, sets, 1)
-	require.Equal(t, "ftask_a", sets[0].Set.TaskID)
+	require.Equal(t, "ftask_a", sets[0].Task.TaskID)
 	require.Len(t, sets[0].Members, 1)
 	require.NotNil(t, sets[0].Members[0].Factor.Compiled(), "加载快照时重新编译")
 	require.Equal(t, []string{"bias"}, sets[0].Members[0].Factor.Outputs)
@@ -102,7 +102,7 @@ func TestCatalogRederivesFieldsAndKeepsUncompilableDefinitions(t *testing.T) {
 	set.Members[1].Factor.Spec = "output: future_function(close)\n"
 	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{set}})
 	require.NoError(t, err)
-	got, _ := cache.SetByID("ftask_a")
+	got, _ := cache.TaskByID("ftask_a")
 	require.Equal(t, 2, got.Members[0].Factor.LookbackPeriods)
 	require.Equal(t, []string{"bias"}, got.Members[0].Factor.Outputs)
 	require.Nil(t, got.Members[1].Factor.Compiled())
@@ -193,7 +193,7 @@ func TestCatalogReturnsEverySetOverDataset(t *testing.T) {
 	require.NoError(t, err)
 	var ids []string
 	for _, set := range sets {
-		ids = append(ids, set.Set.TaskID)
+		ids = append(ids, set.Task.TaskID)
 	}
 	require.ElementsMatch(t, []string{"ftask_a", "ftask_i_x"}, ids)
 }

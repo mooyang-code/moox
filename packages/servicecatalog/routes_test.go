@@ -165,7 +165,7 @@ func TestCompileThreeHostRoutesAndCallerScopes(t *testing.T) {
 		if err := compiled.Directory.Validate(); err != nil {
 			t.Fatalf("%s directory: %v", host.ID, err)
 		}
-		if !slices.Equal(compiled.Directory.Services["trpc.moox.storage.PrimaryStore"], []string{"storage"}) || !slices.Equal(compiled.Directory.Services["trpc.moox.trade.TradeConsoleService"], []string{"trading"}) || !slices.Equal(compiled.Directory.Services["trpc.moox.hostagent.HostAgentMgr"], []string{"control", "storage", "trading"}) {
+		if !slices.Equal(compiled.Directory.Services["trpc.moox.storage.PrimaryStore"], []string{"storage"}) || !slices.Equal(compiled.Directory.Services["trpc.moox.trade.TradeMgr"], []string{"trading"}) || !slices.Equal(compiled.Directory.Services["trpc.moox.hostagent.HostAgentMgr"], []string{"control", "storage", "trading"}) {
 			t.Fatal("directory does not represent the topology")
 		}
 		if len(compiled.Directory.Hosts) != 3 {
@@ -215,7 +215,7 @@ func TestCompilePreservesMethodSpecificPermissionBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, route := range compiled.Routes {
-		if route.ServicePath != "trpc.moox.trade.TradeConsoleService" {
+		if route.ServicePath != "trpc.moox.trade.TradeMgr" {
 			continue
 		}
 		if slices.Contains(route.Callers, "strategy") != slices.Contains([]string{"GetLogicalAccount", "CloseTargetSession"}, route.Method) {
@@ -316,7 +316,7 @@ func TestDisabledHostAndDeploymentWithdrawRoutes(t *testing.T) {
 	if _, exists := compiled.Directory.Hosts["trading"]; exists {
 		t.Fatal("disabled host retained in directory")
 	}
-	if len(compiled.Directory.Services["trpc.moox.trade.TradeConsoleService"]) != 0 {
+	if len(compiled.Directory.Services["trpc.moox.trade.TradeMgr"]) != 0 {
 		t.Fatal("disabled host service retained in directory")
 	}
 	control, err := c.Compile(p, "control")

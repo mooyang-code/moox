@@ -18,12 +18,12 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 跳过恢复：引擎每隔一段时间扫描账本里待恢复的 (标的, 周期, 因子)，在进程内用补算执行器做「只填充」重算：
+// 跳过恢复：引擎每隔一段时间扫描缺口日志里待恢复的 (标的, 周期, 因子)，在进程内用补算执行器做「只填充」重算：
 // 窗口检查通过才计算并写入，仍有洞就什么都不写（该键最初跳过时已写成 NULL）。写入确认后追加 repaired。
 // 待办有两种来源：回看窗口有空洞，或者实时周期里标的还在预热（reason=warming，本期没有算）。
 
 type setByID interface {
-	SetByID(taskID string) (domain.EngineTask, SetLookup)
+	TaskByID(taskID string) (domain.EngineTask, TaskLookup)
 }
 
 type chunkWithRunner interface {
@@ -148,8 +148,8 @@ func (s warmingKickSink) PeriodReported() {
 // 那一期的源数据在跳过时就已入库，只是窗口还没载入。否则重启后第一期（1h 任务是整整一根）要在预热完成后再等 5～10 分钟才补齐。
 // 上游失败（截止时还没到）的项在收到覆盖该期的K 线补写事件后也不再等 Settle。
 func settled(entry gaplog.Entry, cutoff time.Time, ready map[string]bool, filled func(string, time.Time) bool) bool {
-	return !entry.FirstSeen.After(cutoff) || (entry.Reason == pipeline.SkipReasonWarming && ready[entry.Set]) ||
-		(entry.Reason == pipeline.SkipReasonUpstream && filled != nil && filled(entry.Set, entry.Period))
+	return !entry.FirstSeen.After(cutoff) || (entry.Reason == pipeline.SkipReasonWarming && ready[entry.TaskID]) ||
+		(entry.Reason == pipeline.SkipReasonUpstream && filled != nil && filled(entry.TaskID, entry.Period))
 }
 
 // readyTasks 返回预热已就绪（全部标的窗口已载入、没有排队或在途的预热）的任务。
@@ -199,26 +199,26 @@ func (g *gapFiller) tick(ctx context.Context) {
 	groups := make(map[groupKey][]gaplog.Entry)
 	var order []groupKey
 	setCache := make(map[string]domain.EngineTask)
-	lookups := make(map[string]SetLookup)
+	lookups := make(map[string]TaskLookup)
 	var gone []gaplog.Entry
 	for _, entry := range g.gapLog.Pending() {
 		if !settled(entry, cutoff, ready, g.filled) {
 			continue // 刚发现，给自动补采一点时间
 		}
-		set, lookup := setCache[entry.Set], lookups[entry.Set]
-		if _, looked := lookups[entry.Set]; !looked {
-			set, lookup = g.sets.SetByID(entry.Set)
-			setCache[entry.Set], lookups[entry.Set] = set, lookup
+		set, lookup := setCache[entry.TaskID], lookups[entry.TaskID]
+		if _, looked := lookups[entry.TaskID]; !looked {
+			set, lookup = g.sets.TaskByID(entry.TaskID)
+			setCache[entry.TaskID], lookups[entry.TaskID] = set, lookup
 		}
 		switch lookup {
-		case SetNotReady:
+		case TaskNotReady:
 			continue // 目录未加载或结果表未就绪：等待，不能当作任务已经不存在
-		case SetGone:
+		case TaskGone:
 			gone = append(gone, entry) // 循环后一次取消，按任务汇总记日志
 			continue
 		}
 		cross := memberIsCross(set, entry.Member)
-		gk := groupKey{set: entry.Set, cross: cross}
+		gk := groupKey{set: entry.TaskID, cross: cross}
 		if cross {
 			gk.period = entry.Period.Unix()
 		} else {
@@ -262,7 +262,7 @@ func (g *gapFiller) tick(ctx context.Context) {
 			batches = append(batches, &fillBatch{set: gk.set, cross: true, entries: groups[gk], names: []string{name(gk)}})
 			continue
 		}
-		start, end, err := g.span(setCache[gk.set].Set, groups[gk])
+		start, end, err := g.span(setCache[gk.set].Task, groups[gk])
 		if err != nil {
 			log.WarnContextf(ctx, "factor_gap_fill_failed task_id=%s subject=%s error=%v", gk.set, gk.subject, err)
 			continue
@@ -329,7 +329,7 @@ func logExpired(expired []gaplog.Entry, giveUp time.Duration) {
 	}
 	bySubject := make(map[string]int)
 	for _, entry := range expired {
-		bySubject[entry.Set+"/"+entry.Subject]++
+		bySubject[entry.TaskID+"/"+entry.Subject]++
 	}
 	for name, count := range bySubject {
 		log.Errorf("factor_gap_gave_up target=%s entries=%d after=%s hint=先用 moox-cli collector kline backfill 补采缺口，再用 moox-cli factor recalc submit 手工重算", name, count, giveUp)
@@ -345,12 +345,12 @@ func memberIsCross(set domain.EngineTask, alias string) bool {
 	return false
 }
 
-// refresh 在补算执行器的锁内按最新的任务与账本重读一组待办：丢掉已终结的，定义哈希与当前不同的记为 cancelled（definition_changed），
+// refresh 在补算执行器的锁内按最新的任务与缺口日志重读一组待办：丢掉已终结的，定义哈希与当前不同的记为 cancelled（definition_changed），
 // 成员已不在任务里的记为 cancelled（factor_removed）。返回仍可恢复的待办与对应的成员。
-func (g *gapFiller) refresh(ctx context.Context, taskID string, entries []gaplog.Entry, cross bool) (domain.EngineTask, SetLookup, []gaplog.Entry, []domain.MemberDef) {
-	set, lookup := g.sets.SetByID(taskID)
-	if lookup != SetFound {
-		if lookup == SetGone {
+func (g *gapFiller) refresh(ctx context.Context, taskID string, entries []gaplog.Entry, cross bool) (domain.EngineTask, TaskLookup, []gaplog.Entry, []domain.MemberDef) {
+	set, lookup := g.sets.TaskByID(taskID)
+	if lookup != TaskFound {
+		if lookup == TaskGone {
 			g.cancel(ctx, entries, "task_gone")
 		}
 		return set, lookup, nil, nil
@@ -383,10 +383,10 @@ func (g *gapFiller) refresh(ctx context.Context, taskID string, entries []gaplog
 		list = append(list, member)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Key < list[j].Key })
-	return set, SetFound, use, list
+	return set, TaskFound, use, list
 }
 
-// cancel 把不再恢复的待办记为 cancelled，成功后按任务各写一行 factor_gap_cancelled：账本文件只留当月与上月，
+// cancel 把不再恢复的待办记为 cancelled，成功后按任务各写一行 factor_gap_cancelled：缺口日志文件只留当月与上月，
 // “为什么没有恢复”要在日志中心查得到。
 func (g *gapFiller) cancel(ctx context.Context, entries []gaplog.Entry, reason string) {
 	if len(entries) == 0 {
@@ -403,10 +403,10 @@ func (g *gapFiller) cancel(ctx context.Context, entries []gaplog.Entry, reason s
 	var order []string
 	byTask := make(map[string]int)
 	for _, entry := range entries {
-		if byTask[entry.Set] == 0 {
-			order = append(order, entry.Set)
+		if byTask[entry.TaskID] == 0 {
+			order = append(order, entry.TaskID)
 		}
-		byTask[entry.Set]++
+		byTask[entry.TaskID]++
 	}
 	for _, taskID := range order {
 		log.InfoContextf(ctx, "factor_gap_cancelled task_id=%s reason=%s entries=%d", taskID, reason, byTask[taskID])
@@ -440,7 +440,7 @@ func (g *gapFiller) span(set domain.FactorTask, entries []gaplog.Entry) (time.Ti
 // 已下架的标的不在之后各期的冻结全集里，不会让待办永远确认不了。
 // 冻结全集相同的相邻周期合并成一次运行；读不到 marker、或冻结全集与本批标的没有交集的周期，期望标的由数据层给出（pipeline.SubjectExpecter）。
 func (g *gapFiller) fillSubjects(ctx context.Context, set domain.EngineTask, subjects []string, start, end time.Time) error {
-	taskID := set.Set.TaskID
+	taskID := set.Task.TaskID
 	pending := func() []gaplog.Entry { return g.gapLog.PendingFor(taskID, subjects) }
 	runs, err := g.frozenRuns(ctx, set, subjects, pending(), start, end)
 	if err != nil {
@@ -468,10 +468,10 @@ func (g *gapFiller) fillRun(ctx context.Context, taskID string, pending func() [
 			return recalcexec.Selection{}, nil // 取得锁后租约已丢失：不运行
 		}
 		current, lookup, use, members := g.refresh(ctx, taskID, pending(), false)
-		if lookup != SetFound || len(use) == 0 {
+		if lookup != TaskFound || len(use) == 0 {
 			return recalcexec.Selection{}, nil
 		}
-		columns, err := g.source.DatasetColumns(ctx, current.Set.SpaceID, current.Set.SourceDatasetID)
+		columns, err := g.source.DatasetColumns(ctx, current.Task.SpaceID, current.Task.SourceDatasetID)
 		if err != nil {
 			return recalcexec.Selection{}, fmt.Errorf("list source dataset columns: %w", err)
 		}
@@ -480,7 +480,7 @@ func (g *gapFiller) fillRun(ctx context.Context, taskID string, pending func() [
 			subjects = intersectSubjects(run.subjects, subjects)
 		}
 		return recalcexec.Selection{
-			Set: current.Set, Members: members, Subjects: subjects, FrozenUniverse: run.frozen, Columns: columns,
+			Task: current.Task, Members: members, Subjects: subjects, FrozenUniverse: run.frozen, Columns: columns,
 			FillOnly: true, FillCarry: anyWarming(use),
 		}, nil
 	}
@@ -503,7 +503,7 @@ func (g *gapFiller) frozenRuns(ctx context.Context, set domain.EngineTask, subje
 	if g.universe == nil {
 		return whole, nil
 	}
-	duration, err := g.clock.Duration(set.Set.Freq)
+	duration, err := g.clock.Duration(set.Task.Freq)
 	if err != nil {
 		return nil, err
 	}
@@ -526,9 +526,9 @@ func (g *gapFiller) frozenRuns(ctx context.Context, set domain.EngineTask, subje
 	var runs []fillRun
 	anyFrozen, anyHeld := false, false
 	for _, at := range periods {
-		universe, found, err := g.computedUniverse(ctx, set.Set, at)
+		universe, found, err := g.computedUniverse(ctx, set.Task, at)
 		if err != nil {
-			log.WarnContextf(ctx, "factor_gap_universe_read_failed task_id=%s period=%d error=%v", set.Set.TaskID, at, err)
+			log.WarnContextf(ctx, "factor_gap_universe_read_failed task_id=%s period=%d error=%v", set.Task.TaskID, at, err)
 			anyHeld = true
 			continue // 只让读失败的这一期留待下一轮
 		}
@@ -627,7 +627,7 @@ func (g *gapFiller) fillCross(ctx context.Context, set domain.EngineTask, entrie
 	if g.universe == nil {
 		return g.gapLog.MarkGaveUp(refs, "universe_unavailable")
 	}
-	universe, found, err := g.computedUniverse(ctx, set.Set, period.Unix())
+	universe, found, err := g.computedUniverse(ctx, set.Task, period.Unix())
 	if err != nil {
 		return fmt.Errorf("read frozen universe: %w", err) // 读取失败：保持待恢复，下轮再试
 	}
@@ -642,12 +642,12 @@ func (g *gapFiller) fillCross(ctx context.Context, set domain.EngineTask, entrie
 	if !found || len(universe.Subjects) == 0 {
 		return g.gapLog.MarkGaveUp(refs, "universe_unavailable")
 	}
-	duration, err := g.clock.Duration(set.Set.Freq)
+	duration, err := g.clock.Duration(set.Task.Freq)
 	if err != nil {
 		return err
 	}
 	end := period.Add(duration)
-	taskID := set.Set.TaskID
+	taskID := set.Task.TaskID
 	periodStart := period
 	source := func(ctx context.Context) (recalcexec.Selection, error) {
 		if g.active != nil && !g.active() {
@@ -655,19 +655,19 @@ func (g *gapFiller) fillCross(ctx context.Context, set domain.EngineTask, entrie
 		}
 		var pending []gaplog.Entry
 		for _, entry := range g.gapLog.Pending() {
-			if entry.Set == taskID && entry.Period.Equal(periodStart) {
+			if entry.TaskID == taskID && entry.Period.Equal(periodStart) {
 				pending = append(pending, entry)
 			}
 		}
 		current, lookup, use, members := g.refresh(ctx, taskID, pending, true)
-		if lookup != SetFound || len(use) == 0 {
+		if lookup != TaskFound || len(use) == 0 {
 			return recalcexec.Selection{}, nil
 		}
-		columns, err := g.source.DatasetColumns(ctx, current.Set.SpaceID, current.Set.SourceDatasetID)
+		columns, err := g.source.DatasetColumns(ctx, current.Task.SpaceID, current.Task.SourceDatasetID)
 		if err != nil {
 			return recalcexec.Selection{}, fmt.Errorf("list source dataset columns: %w", err)
 		}
-		return recalcexec.Selection{Set: current.Set, Members: members, Subjects: universe.Subjects, FrozenUniverse: true, Columns: columns,
+		return recalcexec.Selection{Task: current.Task, Members: members, Subjects: universe.Subjects, FrozenUniverse: true, Columns: columns,
 			FillOnly: true, FillCarry: anyWarming(use)}, nil
 	}
 	after := func(selection recalcexec.Selection, outcome pipeline.Outcome, runErr error) {
@@ -676,7 +676,7 @@ func (g *gapFiller) fillCross(ctx context.Context, set domain.EngineTask, entrie
 		}
 		var pending []gaplog.Entry
 		for _, entry := range g.gapLog.Pending() {
-			if entry.Set == taskID && entry.Period.Equal(periodStart) {
+			if entry.TaskID == taskID && entry.Period.Equal(periodStart) {
 				pending = append(pending, entry)
 			}
 		}
@@ -709,7 +709,7 @@ func (g *gapFiller) confirm(current []gaplog.Entry, selection recalcexec.Selecti
 	if len(repaired) == 0 {
 		return
 	}
-	log.Infof("factor_gap_repaired task_id=%s entries=%d window=%s/%s", selection.Set.TaskID, len(repaired), periodclock.FormatPeriod(selection.Set.SpaceID, selection.Set.Freq, start), periodclock.FormatPeriod(selection.Set.SpaceID, selection.Set.Freq, end))
+	log.Infof("factor_gap_repaired task_id=%s entries=%d window=%s/%s", selection.Task.TaskID, len(repaired), periodclock.FormatPeriod(selection.Task.SpaceID, selection.Task.Freq, start), periodclock.FormatPeriod(selection.Task.SpaceID, selection.Task.Freq, end))
 	if g.onRepaired == nil {
 		return
 	}
@@ -721,8 +721,8 @@ func (g *gapFiller) confirm(current []gaplog.Entry, selection recalcexec.Selecti
 		}
 		byPeriod[at].Repaired = append(byPeriod[at].Repaired, pipeline.ItemKey{Member: ref.Member, Subject: ref.Subject, Period: ref.Period})
 	}
-	// 这次重算没有写成的项也带上：截面恢复重算整个冻结全集，账本里只有当初有洞的标的；别的标的这次没写成，
-	// 而实时路径当时整因子跳过、也没写，这一期的结果仍然缺它们，不能因为账本清空就记为完成。
+	// 这次重算没有写成的项也带上：截面恢复重算整个冻结全集，缺口日志里只有当初有洞的标的；别的标的这次没写成，
+	// 而实时路径当时整因子跳过、也没写，这一期的结果仍然缺它们，不能因为缺口日志清空就记为完成。
 	for key, status := range outcome.Items {
 		if _, ok := selected[key.Member]; !ok || status == pipeline.ItemWritten {
 			continue
@@ -732,13 +732,13 @@ func (g *gapFiller) confirm(current []gaplog.Entry, selection recalcexec.Selecti
 		}
 	}
 	for _, period := range byPeriod {
-		period.Done = !g.gapLog.HasPendingIn(selection.Set.TaskID, period.Period)
-		g.onRepaired(selection.Set.TaskID, *period)
+		period.Done = !g.gapLog.HasPendingIn(selection.Task.TaskID, period.Period)
+		g.onRepaired(selection.Task.TaskID, *period)
 	}
 }
 
 // RepairedPeriod 是一批恢复对一个周期的结果：Repaired 是补齐的待办，Unwritten 是这次重算没有写成的项，
-// Done 表示账本里这一期已经没有待恢复项。
+// Done 表示缺口日志里这一期已经没有待恢复项。
 type RepairedPeriod struct {
 	Period              time.Time
 	Repaired, Unwritten []pipeline.ItemKey

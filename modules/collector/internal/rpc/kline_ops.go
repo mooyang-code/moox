@@ -10,7 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/klinecheck"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -101,7 +101,7 @@ func (s *Service) SubmitKlineBackfill(ctx context.Context, req *pb.SubmitKlineBa
 	if err != nil {
 		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
-	avoid, err := avoidwin.Parse(req.GetAvoid())
+	avoid, err := avoidwindow.Parse(req.GetAvoid())
 	if err != nil {
 		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}

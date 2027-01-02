@@ -167,7 +167,7 @@ func baselineTask() domain.FactorTask {
 
 // baselineRecalcPlan 是补算计划：目标区间 [baselineStart, baselineStart+periods)，期望标的由调用方给出。
 func baselineRecalcPlan(members []domain.MemberDef, periods int, expected []string) Plan {
-	plan := Plan{Mode: ModeRecalc, Set: baselineTask(), Members: members, TargetStart: baselineStart,
+	plan := Plan{Mode: ModeRecalc, Task: baselineTask(), Members: members, TargetStart: baselineStart,
 		TargetEnd: baselineStart.Add(time.Duration(periods) * time.Minute), WriteCarry: true, FrozenUniverse: true}
 	plan.Expected = uniqueSorted(expected)
 	plan.Available = append([]string(nil), plan.Expected...)
@@ -183,7 +183,7 @@ type baselineScenario struct {
 func baselineScenarios(t *testing.T, members []domain.MemberDef) []baselineScenario {
 	t.Helper()
 	// 实时、单序列：事件里 S4 上游失败，数据层又报 S2 本期取不到。
-	live, err := BuildLivePlan(periodclock.Continuous{}, LiveInput{Set: baselineTask(), Members: members, PeriodTime: baselineStart.Add(5 * time.Minute),
+	live, err := BuildLivePlan(periodclock.Continuous{}, LiveInput{Task: baselineTask(), Members: members, PeriodTime: baselineStart.Add(5 * time.Minute),
 		UniverseSubjects: baselineSubjects, UpstreamFailed: []string{"S4"}})
 	require.NoError(t, err)
 	return []baselineScenario{

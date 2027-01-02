@@ -86,7 +86,7 @@ func (s *Service) publishFollowMarker(ctx context.Context, ref datasetRef, chang
 }
 
 // followReadyEvent 由完成标记组装 ViewDataReady 与它的事件 ID（下游按事件 ID 去重）。
-// View 只读一个数据集，账本判定的完成直接就是 View 的就绪；事件的 subject_id 是数据集 ID。
+// View 只读一个数据集，周期记录判定的完成直接就是 View 的就绪；事件的 subject_id 是数据集 ID。
 func followReadyEvent(ref datasetRef, message *eventpb.EventMessage, payload *eventpb.DatasetPeriodCompleted) (*eventpb.ViewDataReady, string, bool) {
 	ready := &eventpb.ViewDataReady{
 		CompletionEventId: message.GetEventId(), DatasetId: ref.datasetID, Status: payload.GetStatus(),

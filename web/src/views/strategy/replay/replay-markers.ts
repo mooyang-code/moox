@@ -82,7 +82,7 @@ export interface AlignReplaySignalsOptions {
  * 将回放单标的事件精确对齐到 K 线记录：
  * - 优先使用服务端按日历换算的 bar_start_time 精确命中；
  * - 缺省 bar_start_time 时按 bar_end_time 匹配紧邻前一根有效 K 线；
- * - 缺价清算（liquidated）因当期停牌/下架通常没有 K 线，未精确命中且处于已加载窗口内时，回退锚定到清算前最后一根有效 K 线（与账本按最后价清算口径一致）；
+ * - 缺价清算（liquidated）因当期停牌/下架通常没有 K 线，未精确命中且处于已加载窗口内时，回退锚定到清算前最后一根有效 K 线（与持仓簿按最后价清算口径一致）；
  * - 同根 K 线上下两侧（above / below）互不覆盖。
  */
 export function alignReplayEventsToKline(

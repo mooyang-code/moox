@@ -43,7 +43,7 @@ func TestChunkCountsObservedHistorySubjects(t *testing.T) {
 	current := domain.MustDefinition("cur", "cur", "output: ts_mean(cs_rank(close), 3)\n")
 	current.AllowPartialUniverse = true
 	selection := func(def domain.FactorDef) Selection {
-		return Selection{Set: domain.FactorTask{TaskID: "ftask", SpaceID: "crypto", SourceDatasetID: "bars", Freq: "1m", Status: domain.TaskStatusEnabled},
+		return Selection{Task: domain.FactorTask{TaskID: "ftask", SpaceID: "crypto", SourceDatasetID: "bars", Freq: "1m", Status: domain.TaskStatusEnabled},
 			Members: domain.AsMembers(def), Subjects: subjects, Columns: []string{"close"}}
 	}
 	budget, err := pipeline.EstimateChunkMemory(selection(observed).Members, nil, len(subjects), 6, 1)

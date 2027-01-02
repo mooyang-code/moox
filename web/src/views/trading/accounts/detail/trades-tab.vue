@@ -12,7 +12,7 @@
     </a-radio-group>
     <OrdersTab v-if="kind === 'orders'" />
     <FillsTab v-else-if="kind === 'fills'" />
-    <BillTab v-else />
+    <BillsTab v-else />
   </div>
 </template>
 
@@ -22,7 +22,7 @@
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import FillsTab from "./fills-tab.vue";
-import BillTab from "./bill-tab.vue";
+import BillsTab from "./bills-tab.vue";
 import OrdersTab from "./orders-tab.vue";
 import { tradeKindFromQuery, tradeKinds } from "./detail-model";
 

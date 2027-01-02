@@ -9,7 +9,7 @@ import (
 	"time"
 
 	gonanoid "github.com/matoous/go-nanoid/v2"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -205,8 +205,8 @@ func (s *Service) Place(
 			}
 		}
 		if !validation.ReservedQuantity.IsZero() {
-			if orderPolicyOf(validation, nil).UsesLocalFundsBook() {
-				if err := checkLocalBookFunds(tx, validation, marginAdjustment, validation.ReservedQuantity, "", "", s.now()); err != nil {
+			if orderPolicyOf(validation, nil).UsesPaperBalance() {
+				if err := checkPaperFunds(tx, validation, marginAdjustment, validation.ReservedQuantity, "", "", s.now()); err != nil {
 					return err
 				}
 				return tx.CreateOrder(record)
@@ -712,7 +712,7 @@ func (s *Service) RecoverCancel(
 		return current, accountExecutionError(record.TradingAccountID, "cancel_lookup", lookupErr)
 	}
 	if found.Status != exchange.OrderStatusOpen && found.Status != exchange.OrderStatusPartiallyFilled {
-		// Only the sync/reducer pipeline can import fills and release resources.
+		// Only the sync/applier pipeline can import fills and release resources.
 		// A terminal lookup suppresses another cancel even while those facts lag.
 		if err := ctx.Err(); err != nil {
 			return current, accountExecutionError(record.TradingAccountID, "cancel_sync", err)
@@ -1252,7 +1252,7 @@ func (s *Service) prepareSubmit(
 	record.ReduceOnly = aggregate.Spec.ReducePositionOnly
 	oldReservedAsset, oldRemaining := record.ReservedAsset, record.RemainingReservedQuantity
 	policy := execution.ResolveOrderPolicy(adapter, validation.Account)
-	if refreshedReference && policy.UsesLocalFundsBook() && aggregate.Spec.Type == exchange.OrderTypeMarket {
+	if refreshedReference && policy.UsesPaperBalance() && aggregate.Spec.Type == exchange.OrderTypeMarket {
 		var previousExec *shared.Decimal
 		if record.PaperExecutionPrice != nil {
 			parsed, parseErr := shared.ParseDecimal(*record.PaperExecutionPrice)
@@ -1294,13 +1294,13 @@ func (s *Service) prepareSubmit(
 	applyAggregate(&record, aggregate)
 	record.SubmittedAt = s.now().UnixMilli()
 	if err = s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		if policy.UsesLocalFundsBook() {
+		if policy.UsesPaperBalance() {
 			required, err := shared.ParseDecimal(record.RemainingReservedQuantity)
 			if err != nil {
 				return err
 			}
 			if !required.IsZero() {
-				if err := checkLocalBookFunds(tx, validation, marginAdjustment, required, oldReservedAsset, oldRemaining, s.now()); err != nil {
+				if err := checkPaperFunds(tx, validation, marginAdjustment, required, oldReservedAsset, oldRemaining, s.now()); err != nil {
 					return err
 				}
 			}
@@ -1462,7 +1462,7 @@ func (s *Service) deliverSubmit(
 					send.closeReadiness = true
 					return nil
 				}
-				return tx.UpdateTradingAccountReadiness(latest.SpaceID, latest.TradingAccountID, false, s.now().UnixMilli(), fillreduce.AwaitingBalanceReason)
+				return tx.UpdateTradingAccountReadiness(latest.SpaceID, latest.TradingAccountID, false, s.now().UnixMilli(), fillapply.AwaitingBalanceReason)
 			}
 		}
 		return nil

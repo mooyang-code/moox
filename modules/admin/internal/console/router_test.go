@@ -49,7 +49,7 @@ func TestConsoleNamesResolveToCatalogAndPreserveExactJSON(t *testing.T) {
 		{"collector", "GetTaskList", "trpc.moox.collector.CollectMgr", "space-1"},
 		{"factor-mgr", "ListFactors", "trpc.moox.factor.FactorMgr", "space-1"},
 		{"monitor", "GetHealthOverview", "trpc.moox.monitor.MonitorMgr", ""},
-		{"trade", "ListOrders", "trpc.moox.trade.TradeConsoleService", "space-1"},
+		{"trade", "ListOrders", "trpc.moox.trade.TradeMgr", "space-1"},
 	} {
 		t.Run(tc.name+"/"+tc.method, func(t *testing.T) {
 			store, current := setupSessionTest(t)

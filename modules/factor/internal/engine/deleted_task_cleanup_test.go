@@ -13,8 +13,8 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
-	"github.com/mooyang-code/moox/modules/factor/internal/setlock"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/modules/factor/internal/tasklock"
 	"github.com/mooyang-code/moox/modules/factor/internal/trigger/eventconsumer"
 	"github.com/mooyang-code/moox/modules/factor/internal/watermark"
 	"github.com/stretchr/testify/require"
@@ -90,7 +90,7 @@ func cleanupTask(taskID, sourceDataset string) domain.EngineTask {
 	def := domain.MustDefinition("bias", "bias", "params:\n  window: {type: int, min: 1, max: 10, default: 2}\noutput: ts_mean(close, window)\n")
 	member := domain.MemberDef{Key: "bias__var", Kind: domain.MemberKindVar, Factor: def, Params: map[string]float64{"window": 2}}
 	return domain.EngineTask{
-		Set: domain.FactorTask{
+		Task: domain.FactorTask{
 			TaskID:          taskID,
 			SpaceID:         "crypto",
 			Name:            taskID,
@@ -157,7 +157,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 	runs := newRunTracker()
 	filled := newFilledPeriods(func() time.Time { return base })
 	for _, task := range allTasks {
-		id := task.Set.TaskID
+		id := task.Task.TaskID
 		require.NoError(t, wmStore.Put(watermark.State{
 			TaskID: id, SpaceID: "crypto", Freq: "1m",
 			CommittedThrough: base.Add(5 * time.Minute), Target: base.Add(5 * time.Minute),
@@ -172,7 +172,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 			LastSubmittedPeriod: base.Add(4 * time.Minute).Unix(),
 			Params:              domain.ParamSnapshot{"window": {Default: 3}},
 		}}
-		_, err := params.Select(ctx, task.Set, task.Members, base.Add(5*time.Minute))
+		_, err := params.Select(ctx, task.Task, task.Members, base.Add(5*time.Minute))
 		require.NoError(t, err)
 		runs.record(id, axis, base.Add(5*time.Minute), "complete", pipeline.Outcome{}, base)
 		filled.add(id, base, base.Add(5*time.Minute))
@@ -180,7 +180,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 
 	r := &Runtime{
 		catalog:    catalogCache,
-		locks:      setlock.New(),
+		locks:      tasklock.New(),
 		watermarks: wmStore,
 		continuity: cont,
 		gap:        gapLog,
@@ -252,7 +252,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 	r.gap = gapLog
 	require.Equal(t, 2, gapLog.PendingCount())
 	for _, entry := range gapLog.Pending() {
-		require.NotEqual(t, "ftask_solo", entry.Set)
+		require.NotEqual(t, "ftask_solo", entry.TaskID)
 	}
 
 	// 验证落盘的 param_cache.json、runTracker、filledPeriods 均已清理 ftask_solo。
@@ -283,7 +283,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 	require.True(t, okSharedA)
 	require.False(t, okSharedB)
 	require.Equal(t, 1, gapLog.PendingCount())
-	require.Equal(t, "ftask_shared_a", gapLog.Pending()[0].Set)
+	require.Equal(t, "ftask_shared_a", gapLog.Pending()[0].TaskID)
 	require.Equal(t, []localdata.SourceInfo{{Source: seriesstore.Source{SpaceID: "crypto", DatasetID: "dataset_shared", Freq: "1m"}, TaskID: "ftask_shared_a"}}, data.Sources(), "共享源数据集仍被活跃任务引用，不能被误删")
 
 	// 步骤 4：删除最后一个任务 ftask_shared_a 后，dataset_shared 也被彻底释放，全部本地状态清空。

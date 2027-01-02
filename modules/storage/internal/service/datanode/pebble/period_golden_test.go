@@ -15,9 +15,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// 账本与完成标记的判定金样：完成、降级、迟到提交、重复提交、截止判定，以及写入方上报的标记。
+// 周期记录与完成标记的判定金样：完成、降级、迟到提交、重复提交、截止判定，以及写入方上报的标记。
 // 金样只经由改键前后都保留的入口（登记快照、周期提交、截止判定、写入方上报、按触发事件查询、
-// 删除数据集）读写，账本怎么存不影响它。
+// 删除数据集）读写，周期记录怎么存不影响它。
 
 const (
 	goldenSpace    = "crypto"
@@ -88,7 +88,7 @@ type trackerCase struct {
 	name             string
 	unified          bool // 用统一数据集的四条序列
 	steps            []trackerStep
-	wantPeriod       string // 账本里的最终状态，空串表示周期不存在
+	wantPeriod       string // 周期记录里的最终状态，空串表示周期不存在
 	wantMarkers      int
 	wantMarkerStatus string
 	wantUniverse     []string
@@ -283,7 +283,7 @@ func nilIfEmpty(values []string) []string {
 	return values
 }
 
-// 非法提交整体拒绝：同一请求里合法的行也不写入，账本状态与标记都不变。
+// 非法提交整体拒绝：同一请求里合法的行也不写入，周期记录状态与标记都不变。
 func TestGoldenTrackerRejections(t *testing.T) {
 	type rejectCase struct {
 		name      string
@@ -447,7 +447,7 @@ func TestGoldenTrackerConcurrentCommitsCompleteOnce(t *testing.T) {
 	require.Empty(t, markers[0].payload.GetFailedSubjects())
 }
 
-// 账本跨重启保留：重开后截止判定照常把未齐的周期降级。
+// 周期记录跨重启保留：重开后截止判定照常把未齐的周期降级。
 func TestGoldenTrackerSurvivesReopen(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "pebble")
@@ -660,7 +660,7 @@ func TestGoldenProducerMarkers(t *testing.T) {
 	}
 }
 
-// 删除数据集清掉它的账本与完成标记，其他数据集不受影响；重建后从头开始。
+// 删除数据集清掉它的周期记录与完成标记，其他数据集不受影响；重建后从头开始。
 func TestGoldenDeleteDatasetClearsTrackerAndMarkers(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))

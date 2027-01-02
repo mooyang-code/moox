@@ -10,7 +10,7 @@ type Metrics struct {
 	RunnerBacklog  *prometheus.GaugeVec
 	CompileErrors  *prometheus.CounterVec
 	LastPeriodTime *prometheus.GaugeVec
-	// K 线缺口日志：待恢复条目数、累计跳过与累计放弃（交给人工）的条目数、账本是否写盘失败。
+	// K 线缺口日志：待恢复条目数、累计跳过与累计放弃（交给人工）的条目数、缺口日志是否写盘失败。
 	GapPending     prometheus.Gauge
 	GapSkipped     prometheus.Counter
 	GapGaveUp      prometheus.Counter

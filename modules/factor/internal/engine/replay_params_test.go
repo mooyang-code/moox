@@ -31,7 +31,7 @@ func newTunedReplay(t *testing.T, kind, key string, params map[string]float64) *
 	t.Helper()
 	def := domain.MustDefinition("pmean", "pmean", "params:\n  window: {type: int, min: 2, max: 6, default: 2}\noutput: ts_mean(close, window)\n")
 	set := uncompiled(domain.EngineTask{
-		Set: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
+		Task: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
 			ResultDatasetID: "result_dataset_a", Status: domain.TaskStatusEnabled, BoundInstanceID: "inst"},
 		Members: []domain.MemberDef{{Key: key, Factor: def, Kind: kind, Params: params}}, ResultReady: true,
 	})

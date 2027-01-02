@@ -103,7 +103,7 @@ func e2eBroken() domain.FactorDef {
 
 func e2eLiveInput(target time.Time, subjects []string, factors []domain.FactorDef) LiveInput {
 	return LiveInput{
-		Set: domain.FactorTask{
+		Task: domain.FactorTask{
 			TaskID: "task_e2e", SpaceID: "crypto", SourceDatasetID: "dataset_bars", Freq: "1m",
 			ResultDatasetID: "dataset_factor_bars_1m", Status: domain.TaskStatusEnabled,
 		},
@@ -255,7 +255,7 @@ func TestSameDefinitionInTwoSetsComputesIntoEachResultDataset(t *testing.T) {
 		{TaskID: "task_other", ResultDatasetID: "dataset_factor_bars_other"},
 	} {
 		input := e2eLiveInput(target, subjects, []domain.FactorDef{mean})
-		input.Set.TaskID, input.Set.ResultDatasetID = set.TaskID, set.ResultDatasetID
+		input.Task.TaskID, input.Task.ResultDatasetID = set.TaskID, set.ResultDatasetID
 		plan, err := BuildLivePlan(clock, input)
 		require.NoError(t, err)
 		outcome, err := runner.Run(context.Background(), plan)

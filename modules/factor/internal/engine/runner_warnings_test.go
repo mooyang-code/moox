@@ -35,7 +35,7 @@ func TestMeasuredRunnerCountsCrossSectionWarnings(t *testing.T) {
 		}},
 		metrics: metrics, health: NewHealth(time.Minute), runs: newRunTracker(),
 	}
-	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: domain.FactorTask{TaskID: "ftask_x", SpaceID: "crypto", Freq: "1m"},
+	plan := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: domain.FactorTask{TaskID: "ftask_x", SpaceID: "crypto", Freq: "1m"},
 		TargetStart: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC), TargetEnd: time.Date(2026, 10, 4, 0, 5, 0, 0, time.UTC)}
 
 	_, err = runner.Run(context.Background(), plan)

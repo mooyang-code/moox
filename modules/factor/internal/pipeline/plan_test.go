@@ -15,7 +15,7 @@ func TestBuildLivePlanUsesEventUniverse(t *testing.T) {
 	}
 	target := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
 	plan, err := BuildLivePlan(periodclock.Continuous{}, LiveInput{
-		Set: set,
+		Task: set,
 		Members: domain.AsMembers(
 			domain.FactorDef{FactorID: "short", LookbackPeriods: 5},
 			domain.FactorDef{FactorID: "long", LookbackPeriods: 20},
@@ -37,7 +37,7 @@ func TestBuildLivePlanUsesEventUniverse(t *testing.T) {
 
 func TestBuildLivePlanRejectsUnalignedPeriod(t *testing.T) {
 	_, err := BuildLivePlan(periodclock.Continuous{}, LiveInput{
-		Set:        domain.FactorTask{SpaceID: "crypto", SourceDatasetID: "dataset_bars", Freq: "1m", Status: domain.TaskStatusEnabled},
+		Task:       domain.FactorTask{SpaceID: "crypto", SourceDatasetID: "dataset_bars", Freq: "1m", Status: domain.TaskStatusEnabled},
 		PeriodTime: time.Date(2026, 10, 4, 0, 10, 30, 0, time.UTC),
 	})
 	require.ErrorContains(t, err, "not aligned")

@@ -33,7 +33,7 @@ func TestAssembleSingleTagRecalcPeakMemory(t *testing.T) {
 		defs[i] = testPipelineFactor(fmt.Sprintf("m%02d", i), domain.FactorTypeTimeSeries, 3, false)
 	}
 	plan := Plan{
-		Mode: ModeRecalc, Set: domain.FactorTask{SpaceID: "crypto", SourceDatasetID: "bars", Freq: "1m"},
+		Mode: ModeRecalc, Task: domain.FactorTask{SpaceID: "crypto", SourceDatasetID: "bars", Freq: "1m"},
 		Members: domain.AsMembers(defs...), TargetStart: start, TargetEnd: start.Add(periods * time.Minute),
 		Expected: ids, Available: ids,
 	}

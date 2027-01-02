@@ -20,11 +20,11 @@ import (
 
 type replayTasks struct{ set domain.EngineTask }
 
-func (r replayTasks) SetByID(id string) (domain.EngineTask, SetLookup) {
-	if id == r.set.Set.TaskID {
-		return r.set, SetFound
+func (r replayTasks) TaskByID(id string) (domain.EngineTask, TaskLookup) {
+	if id == r.set.Task.TaskID {
+		return r.set, TaskFound
 	}
-	return domain.EngineTask{}, SetGone
+	return domain.EngineTask{}, TaskGone
 }
 
 type replaySource struct{}
@@ -298,12 +298,12 @@ type switchingTasks struct {
 	calls       int
 }
 
-func (s *switchingTasks) SetByID(string) (domain.EngineTask, SetLookup) {
+func (s *switchingTasks) TaskByID(string) (domain.EngineTask, TaskLookup) {
 	s.calls++
 	if s.calls == 1 {
-		return s.first, SetFound
+		return s.first, TaskFound
 	}
-	return s.then, SetFound
+	return s.then, TaskFound
 }
 
 // 按请求的列裁剪：只请求源数据列时没有因子列与参数，只请求因子列时没有源数据列；__params 单独请求。

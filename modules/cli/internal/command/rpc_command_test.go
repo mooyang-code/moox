@@ -262,7 +262,7 @@ func TestSpecRequiredFlagMayComeFromData(t *testing.T) {
 func TestSpecWithSpaceRequiresSpaceIDAndHasNoDefault(t *testing.T) {
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
 	useRPCGateway(t, gateway)
-	headerSpec := rpcSpec{Path: []string{"x", "create"}, Short: "t", Service: "trpc.moox.trade.TradeConsoleService", Method: "CreateLogicalAccount"}
+	headerSpec := rpcSpec{Path: []string{"x", "create"}, Short: "t", Service: "trpc.moox.trade.TradeMgr", Method: "CreateLogicalAccount"}
 	_, _, err := runSpecCommand(t, headerSpec, "--data", `{"name":"a"}`)
 	require.ErrorContains(t, err, "缺少 --space-id")
 	_, _, err = runSpecCommand(t, headerSpec, "--space-id", "  ")

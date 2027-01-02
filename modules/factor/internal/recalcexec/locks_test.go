@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
-	"github.com/mooyang-code/moox/modules/factor/internal/setlock"
+	"github.com/mooyang-code/moox/modules/factor/internal/tasklock"
 	"github.com/stretchr/testify/require"
 )
 
-// 这些测试用真的 setlock：补算块在 runner 里停住时，看实时周期（任务锁）与其他后台路径（补算锁）能不能拿到锁。
+// 这些测试用真的 tasklock：补算块在 runner 里停住时，看实时周期（任务锁）与其他后台路径（补算锁）能不能拿到锁。
 
 // blockingRunner 每次 Run 先报告已进入，再等 release 关闭（或 ctx 结束）。
 type blockingRunner struct {
@@ -76,7 +76,7 @@ func noWatermark(string) (time.Time, bool) { return time.Time{}, false }
 
 // 补算块只写水位以内的周期：块在运行时实时周期照样拿得到任务锁，其他后台路径要等补算锁；分块与不加锁时完全相同。
 func TestRecalcChunkWithinWatermarkDoesNotBlockLive(t *testing.T) {
-	locks := setlock.New()
+	locks := tasklock.New()
 	window := testWindow(6)
 	runner := newBlockingRunner()
 	executor := NewExecutor(runner, WithChunkPeriods(2), WithLocks(locks), WithWatermark(watermarkAt(window.End.Add(-time.Minute))))
@@ -120,7 +120,7 @@ func TestRecalcChunkTakesTaskLockOnlyPastWatermark(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			locks := setlock.New()
+			locks := tasklock.New()
 			runner := newBlockingRunner()
 			executor := NewExecutor(runner, WithChunkPeriods(2), WithLocks(locks), WithWatermark(tc.watermark))
 			var records []progressRecord
@@ -143,7 +143,7 @@ func TestRecalcChunkTakesTaskLockOnlyPastWatermark(t *testing.T) {
 
 // 实时周期正持有任务锁：水位以内的补算块不等它；跨过水位的块等它释放后才开始。
 func TestLiveTaskLockOnlyDelaysChunksPastWatermark(t *testing.T) {
-	locks := setlock.New()
+	locks := tasklock.New()
 	window := testWindow(2)
 	liveUnlock, err := locks.LockContext(context.Background(), taskKey)
 	require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestLiveTaskLockOnlyDelaysChunksPastWatermark(t *testing.T) {
 
 // 补算作业与缺口恢复、失效重算（RunChunkWith）共用补算锁：补算块没结束，水位以内的恢复也不会开始。
 func TestRunChunkWithWaitsForRecalcChunk(t *testing.T) {
-	locks := setlock.New()
+	locks := tasklock.New()
 	window := testWindow(2)
 	blocking := newBlockingRunner()
 	recalc := NewExecutor(blocking, WithChunkPeriods(2), WithLocks(locks), WithWatermark(watermarkAt(window.End)))
@@ -209,13 +209,13 @@ func TestCancelWhileWaitingForLocksDoesNotLeak(t *testing.T) {
 	window := testWindow(2)
 	for _, held := range []struct {
 		name string
-		lock func(*setlock.Locks) lockFunc
+		lock func(*tasklock.Locks) lockFunc
 	}{
-		{name: "等补算锁", lock: func(l *setlock.Locks) lockFunc { return l.LockRecalcContext }},
-		{name: "等任务锁", lock: func(l *setlock.Locks) lockFunc { return l.LockContext }},
+		{name: "等补算锁", lock: func(l *tasklock.Locks) lockFunc { return l.LockRecalcContext }},
+		{name: "等任务锁", lock: func(l *tasklock.Locks) lockFunc { return l.LockContext }},
 	} {
 		t.Run(held.name, func(t *testing.T) {
-			locks := setlock.New()
+			locks := tasklock.New()
 			unlock, err := held.lock(locks)(context.Background(), taskKey)
 			require.NoError(t, err)
 			runner := newBlockingRunner()
@@ -256,7 +256,7 @@ func TestCancelWhileWaitingForLocksDoesNotLeak(t *testing.T) {
 
 // 不允许写（暂停、恢复追赶）时返回 ErrGated，补算锁与任务锁都已释放。
 func TestGatedChunkReleasesLocks(t *testing.T) {
-	locks := setlock.New()
+	locks := tasklock.New()
 	window := testWindow(2)
 	runner := &recordingRunner{}
 	executor := NewExecutor(runner, WithChunkPeriods(2), WithLocks(locks), WithWatermark(noWatermark),

@@ -344,7 +344,7 @@ func TestReplayRunsEndToEnd(t *testing.T) {
 		}
 	}
 	if !strings.Contains(string(bars[0].PositionsJSON), "cash") {
-		t.Fatalf("持仓账本应包含现金：%s", bars[0].PositionsJSON)
+		t.Fatalf("持仓簿应包含现金：%s", bars[0].PositionsJSON)
 	}
 	near(t, "最终权益与绩效一致", metrics.FinalEquity, bars[len(bars)-1].Equity)
 }
@@ -855,7 +855,7 @@ func TestReplayTargetsMatchLiveAssembly(t *testing.T) {
 }
 
 // 输出精度规范：回放写入的逐期金额/占比与持仓数量最多 8 位小数（单位初始权益下的小额手续费/滑点不被抹成 0），
-// 汇总比率类指标与 Margin（bps）最多 4 位小数；内部账本仍用全精度（见 TestReplayRunsEndToEnd）。
+// 汇总比率类指标与 Margin（bps）最多 4 位小数；内部持仓簿仍用全精度（见 TestReplayRunsEndToEnd）。
 func TestReplayOutputsFollowPrecisionRules(t *testing.T) {
 	repo := openStore(t)
 	job := startReplay(t, repo, "p1", replayDSL, 10)

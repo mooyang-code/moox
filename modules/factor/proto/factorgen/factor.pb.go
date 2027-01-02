@@ -3252,7 +3252,7 @@ type RecalcFactorsReq struct {
 	EndTime   string   `protobuf:"bytes,5,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
 	JobId     string   `protobuf:"bytes,6,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
 	// avoid 必填：要避让的正在运行的策略频率，逗号分隔（如 1m,5m），没有在运行的策略填 none。
-	// 执行时每批写入前避开这些频率的收线时刻（收线前 5 秒到收线后 20 秒或 60 秒，见 packages/avoidwin）。
+	// 执行时每批写入前避开这些频率的收线时刻（收线前 5 秒到收线后 20 秒或 60 秒，见 packages/avoidwindow）。
 	Avoid string `protobuf:"bytes,7,opt,name=avoid,proto3" json:"avoid,omitempty"`
 }
 
@@ -7223,7 +7223,7 @@ type SyncEngineCatalogRsp struct {
 	NotModified bool              `protobuf:"varint,3,opt,name=not_modified,json=notModified,proto3" json:"not_modified,omitempty"`
 	Tasks       []*EngineTask     `protobuf:"bytes,4,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	// existing_task_ids 是管理端库中当前存在的全部因子任务 ID（含停用与待创建任务），
-	// 引擎据此区分“停用”与“已删除”，并清理已删除任务的本地水位、跳过账本与参数缓存。
+	// 引擎据此区分“停用”与“已删除”，并清理已删除任务的本地水位、跳过缺口日志与参数缓存。
 	ExistingTaskIds []string `protobuf:"bytes,5,rep,name=existing_task_ids,json=existingTaskIds,proto3" json:"existing_task_ids,omitempty"`
 }
 

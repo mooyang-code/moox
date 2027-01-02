@@ -239,7 +239,7 @@ func (v Validator) validateOptions(ctx context.Context, spaceID string, spec ord
 	result.ReservedQuantity = reservation.ReservedQuantity
 	result.ExecutionPrice = reservation.ExecutionPrice
 	result.FirstMatchPending = reservation.FirstMatchPending
-	if !capacity && !(deferPaperFunds && policy.UsesLocalFundsBook()) &&
+	if !capacity && !(deferPaperFunds && policy.UsesPaperBalance()) &&
 		!result.ReservedQuantity.IsZero() &&
 		availableFunds(account, market, result.ReservedAsset).Cmp(result.ReservedQuantity) < 0 {
 		return Validation{}, ErrInsufficientFunds

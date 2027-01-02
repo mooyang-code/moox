@@ -8,7 +8,7 @@ import (
 	"time"
 
 	accountsyncapp "github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -74,7 +74,7 @@ func TestOperatorRealSyncMixedDatabaseFailureNeverBecomesHealthy(t *testing.T) {
 				require.NoError(t, s.ResumeOperatorAction(context.Background(), accepted.Action))
 				orderID = accepted.Order.OrderID
 			}
-			syncer := realOperatorSync{&accountsyncapp.Service{Store: f.store, Adapters: failedSyncAdapter{a}, Fills: &fillreduce.Reducer{Store: f.store}}}
+			syncer := realOperatorSync{&accountsyncapp.Service{Store: f.store, Adapters: failedSyncAdapter{a}, Fills: &fillapply.Applier{Store: f.store}}}
 			s.Syncer = syncer
 			if kind == store.ActionCancelOrder {
 				orders := s.Orders.(*orderapp.Service)
@@ -109,7 +109,7 @@ func TestOperatorWorkerRealServicesTimeoutActionThenAdvancesNext(t *testing.T) {
 	for _, kind := range []string{store.ActionManualOrder, store.ActionFlatten, store.ActionCancelOrder} {
 		t.Run(kind, func(t *testing.T) {
 			f, s, adapter := realSubmissionService(t)
-			s.Syncer = realOperatorSync{&accountsyncapp.Service{Store: f.store, Adapters: deadlineSyncAdapter{}, Fills: &fillreduce.Reducer{Store: f.store}}}
+			s.Syncer = realOperatorSync{&accountsyncapp.Service{Store: f.store, Adapters: deadlineSyncAdapter{}, Fills: &fillapply.Applier{Store: f.store}}}
 			var raw string
 			switch kind {
 			case store.ActionManualOrder:

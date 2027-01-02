@@ -205,10 +205,10 @@ func (c *Continuity) advanceTask(ctx context.Context, h *Handler, taskID string)
 		return nil
 	}
 	engineTask, found, err := h.sets.EnabledTask(ctx, taskID)
-	if err != nil || !found || engineTask.Set.Status != domain.TaskStatusEnabled || !engineTask.ResultReady {
+	if err != nil || !found || engineTask.Task.Status != domain.TaskStatusEnabled || !engineTask.ResultReady {
 		return err
 	}
-	set, members := engineTask.Set, engineTask.Members
+	set, members := engineTask.Task, engineTask.Members
 	step, err := periodclock.Continuous{}.Duration(set.Freq)
 	if err != nil {
 		return err

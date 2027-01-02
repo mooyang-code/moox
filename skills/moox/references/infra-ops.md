@@ -93,7 +93,7 @@
 
 当测试环境整体清库重来（保留元数据、账户、密钥与策略定义）时，严格按顺序执行：
 
-1. **停因子引擎**：`./bin/moox-cli setup stop --file ./moox.toml --host factor --component factor-engine --yes`（引擎持有空洞账本，防止继续写 Storage）。
+1. **停因子引擎**：`./bin/moox-cli setup stop --file ./moox.toml --host factor --component factor-engine --yes`（引擎持有缺口日志，防止继续写 Storage）。
 2. **清空 Storage 行数据与 View 索引**：
    ```bash
    ./bin/moox-cli setup stop --file ./moox.toml --host storage --component storage-view --yes
@@ -110,7 +110,7 @@
    ./bin/moox-cli collector fetch-plan reregister --space-id crypto --yes
    ```
    （同时会清空该空间的补采水位与历史补齐记录，触发自动重补历史。）
-4. **清空因子机全部本地数据状态并拉起引擎**（只出站因子机需在局域网执行；`reset-local-state` 会一次性删除本地 `seriesstore` 时序库及旧 Storage `store_id` 变更游标、`watermarks.json`、`param_cache.json` 与空洞账本，防止重启后因 `store_id` 断档阻塞在 `ErrChangeGap`）：
+4. **清空因子机全部本地数据状态并拉起引擎**（只出站因子机需在局域网执行；`reset-local-state` 会一次性删除本地 `seriesstore` 时序库及旧 Storage `store_id` 变更游标、`watermarks.json`、`param_cache.json` 与缺口日志，防止重启后因 `store_id` 断档阻塞在 `ErrChangeGap`）：
    ```bash
    ./bin/moox-cli factor engine reset-local-state --file ./moox.toml --yes
    ./bin/moox-cli setup start-component --file ./moox.toml --host factor --component factor-engine --yes
@@ -223,10 +223,10 @@ Admin 每 **5 分钟**巡检全部已登记主机的主机证书与 9527 网页�
 # 离线把因子机本地源数据从 Storage 回补到指定根数（默认预览，--yes 执行）
 ./bin/moox-cli factor engine backfill --task <因子任务ID> --bars 50000 --yes
 
-# 离线仅清空因子机空洞账本（保留本地 seriesstore 与水位；默认预览，--yes 执行）
+# 离线仅清空因子机缺口日志（保留本地 seriesstore 与水位；默认预览，--yes 执行）
 ./bin/moox-cli factor engine reset-gap-log --yes
 
-# 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与空洞账本（Storage 全库清零重积第 4 步；默认预览，--yes 执行）
+# 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与缺口日志（Storage 全库清零重积第 4 步；默认预览，--yes 执行）
 ./bin/moox-cli factor engine reset-local-state --yes
 
 # 完成后恢复因子引擎

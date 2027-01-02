@@ -19,7 +19,7 @@ import (
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
@@ -614,9 +614,9 @@ func runLiveChaos(t *testing.T, spot, flatten bool) {
 		}))
 		adapters := randomAdapters{testAccount: &lockedChaos{c: c}}
 		accounts := &accountapp.Service{Store: db, SessionState: readySession(true)}
-		reducer := &fillreduce.Reducer{Store: db, Now: clock}
+		applier := &fillapply.Applier{Store: db, Now: clock}
 		equity := &equityapp.Service{Store: db, Adapters: adapters, Now: clock, SourceMaxAge: time.Minute}
-		syncer := &accountsync.Service{Store: db, Adapters: adapters, SessionState: readySession(true), Fills: reducer, Now: clock, Equity: equity}
+		syncer := &accountsync.Service{Store: db, Adapters: adapters, SessionState: readySession(true), Fills: applier, Now: clock, Equity: equity}
 		orders := &orderapp.Service{Store: db, Validator: orderapp.Validator{Accounts: accounts, Instruments: instrumentSource{store: db}, Positions: positionSource{store: db}, Now: clock, Quotes: adapters,
 			MaxReferenceAge: time.Minute, MaxChildNotional: shared.MustDecimal("1000000"), MaxLeverage: shared.MustDecimal("20"), FeeBufferRate: shared.MustDecimal("0.001")},
 			Adapters: adapters, Syncer: syncBridge{service: syncer}, Now: clock, UnknownLookupWindow: 5 * time.Second}

@@ -34,7 +34,7 @@ type handlerTaskLocator struct {
 func (s *handlerTaskLocator) all() []domain.EngineTask {
 	var out []domain.EngineTask
 	if s.found {
-		out = append(out, domain.EngineTask{Set: s.set, Members: domain.AsMembers(s.factors...), ResultReady: true})
+		out = append(out, domain.EngineTask{Task: s.set, Members: domain.AsMembers(s.factors...), ResultReady: true})
 	}
 	return append(out, s.extra...)
 }
@@ -45,7 +45,7 @@ func (s *handlerTaskLocator) EnabledTasksByDataset(context.Context, string, stri
 
 func (s *handlerTaskLocator) EnabledTask(_ context.Context, taskID string) (domain.EngineTask, bool, error) {
 	for _, set := range s.all() {
-		if set.Set.TaskID == taskID {
+		if set.Task.TaskID == taskID {
 			return set, true, s.err
 		}
 	}
@@ -127,7 +127,7 @@ func (r *handlerRunner) Run(_ context.Context, plan pipeline.Plan) (pipeline.Out
 	if r.hook != nil {
 		r.hook(plan)
 	}
-	if err, ok := r.errFor[plan.Set.TaskID]; ok {
+	if err, ok := r.errFor[plan.Task.TaskID]; ok {
 		return r.out, err
 	}
 	return r.out, r.err
@@ -267,7 +267,7 @@ func TestHandlerFansOutToEveryTaskAndSelectsParams(t *testing.T) {
 	second.TaskID, second.ResultDatasetID = "ftask_second", "dataset_factor_second"
 	factor := domain.FactorDef{FactorID: "f", InputColumns: []string{"close"}}
 	locator := &handlerTaskLocator{set: first, factors: []domain.FactorDef{factor}, found: true,
-		extra: []domain.EngineTask{{Set: second, Members: []domain.MemberDef{{Key: "fast", Factor: factor, Kind: domain.MemberKindVar}}, ResultReady: true}}}
+		extra: []domain.EngineTask{{Task: second, Members: []domain.MemberDef{{Key: "fast", Factor: factor, Kind: domain.MemberKindVar}}, ResultReady: true}}}
 	runner := new(handlerRunner)
 	selector := new(handlerParamSelector)
 	handler := mustNewHandler(t, locator, &handlerPeriodStore{}, runner, HandlerConfig{Params: selector})
@@ -277,7 +277,7 @@ func TestHandlerFansOutToEveryTaskAndSelectsParams(t *testing.T) {
 	require.Len(t, runner.plans, 2)
 	planned := map[string]pipeline.Plan{}
 	for _, plan := range runner.plans {
-		planned[plan.Set.TaskID] = plan
+		planned[plan.Task.TaskID] = plan
 	}
 	require.Contains(t, planned, first.TaskID)
 	require.Contains(t, planned, second.TaskID)
@@ -306,13 +306,13 @@ func TestHandlerRetriesWhenAnyTaskResultIsNotReady(t *testing.T) {
 	pending := enabledTestTask()
 	pending.TaskID = "ftask_pending"
 	runner := new(handlerRunner)
-	handler := mustNewHandler(t, &handlerTaskLocator{set: enabledTestTask(), found: true, extra: []domain.EngineTask{{Set: pending}}},
+	handler := mustNewHandler(t, &handlerTaskLocator{set: enabledTestTask(), found: true, extra: []domain.EngineTask{{Task: pending}}},
 		&handlerPeriodStore{}, runner, HandlerConfig{NakDelay: time.Second})
 
 	result := handler.Handle(context.Background(), collectorDelivery(t, "event-pending"))
 	require.Equal(t, jetstream.RETRY, result.Decision)
 	require.Len(t, runner.plans, 1)
-	require.Equal(t, enabledTestTask().TaskID, runner.plans[0].Set.TaskID)
+	require.Equal(t, enabledTestTask().TaskID, runner.plans[0].Task.TaskID)
 }
 
 func TestHandlerTerminatesMalformedEvent(t *testing.T) {
@@ -361,7 +361,7 @@ func (s *mutableFilterSetSource) EnabledTasksByDataset(_ context.Context, spaceI
 	var out []domain.EngineTask
 	for _, set := range s.sets {
 		if set.SpaceID == spaceID && set.SourceDatasetID == datasetID && set.Freq == freq && set.Status == domain.TaskStatusEnabled {
-			out = append(out, domain.EngineTask{Set: set, ResultReady: true})
+			out = append(out, domain.EngineTask{Task: set, ResultReady: true})
 		}
 	}
 	return out, nil
@@ -370,7 +370,7 @@ func (s *mutableFilterSetSource) EnabledTasksByDataset(_ context.Context, spaceI
 func (s *mutableFilterSetSource) EnabledTask(_ context.Context, taskID string) (domain.EngineTask, bool, error) {
 	for _, set := range s.sets {
 		if set.TaskID == taskID && set.Status == domain.TaskStatusEnabled {
-			return domain.EngineTask{Set: set, ResultReady: true}, true, nil
+			return domain.EngineTask{Task: set, ResultReady: true}, true, nil
 		}
 	}
 	return domain.EngineTask{}, false, nil
@@ -416,7 +416,7 @@ func collectorPeriodSubject(t *testing.T, spaceID, datasetID string) string {
 func secondTask() domain.EngineTask {
 	set := enabledTestTask()
 	set.TaskID, set.ResultDatasetID = "ftask_second", "dataset_factor_second"
-	return domain.EngineTask{Set: set, Members: domain.AsMembers(domain.FactorDef{FactorID: "f", InputColumns: []string{"close"}}), ResultReady: true}
+	return domain.EngineTask{Task: set, Members: domain.AsMembers(domain.FactorDef{FactorID: "f", InputColumns: []string{"close"}}), ResultReady: true}
 }
 
 // 同一事件的各任务并发计算：两个任务的开算时间重叠，每个任务都要等到另一个也开始才能继续，串行分发会超时。
@@ -457,20 +457,20 @@ func TestHandlerOneTaskFailureKeepsTheOtherAndRedeliverySkipsIt(t *testing.T) {
 	require.ErrorIs(t, result.Err, storageio.ErrInfra)
 	planned := map[string]int{}
 	for _, plan := range runner.plans {
-		planned[plan.Set.TaskID]++
+		planned[plan.Task.TaskID]++
 	}
-	require.Equal(t, map[string]int{first.TaskID: 1, second.Set.TaskID: 1}, planned, "失败的任务不拖住另一个任务")
+	require.Equal(t, map[string]int{first.TaskID: 1, second.Task.TaskID: 1}, planned, "失败的任务不拖住另一个任务")
 
 	// 重投：第二个任务的完成标记已经写出且水位已前进，只重算第一个。
-	periodStore.existsFor[second.Set.ResultDatasetID] = true
+	periodStore.existsFor[second.Task.ResultDatasetID] = true
 	delete(runner.errFor, first.TaskID)
 	result = handler.Handle(context.Background(), collectorDelivery(t, "event-partial"))
 	require.Equal(t, jetstream.ACK, result.Decision)
 	planned = map[string]int{}
 	for _, plan := range runner.plans {
-		planned[plan.Set.TaskID]++
+		planned[plan.Task.TaskID]++
 	}
-	require.Equal(t, map[string]int{first.TaskID: 2, second.Set.TaskID: 1}, planned, "已写出的任务在重投时被跳过")
+	require.Equal(t, map[string]int{first.TaskID: 2, second.Task.TaskID: 1}, planned, "已写出的任务在重投时被跳过")
 }
 
 // 同一任务内部仍然串行：同一个任务的多个周期事件并发到达时，各期计算不重叠。

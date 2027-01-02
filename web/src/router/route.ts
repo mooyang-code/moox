@@ -62,7 +62,7 @@ export const layoutRoutes = [
         path: "/data/subjects",
         name: "data-subjects",
         component: () => import("@/views/data/subjects/index.vue"),
-        meta: { title: "数据对象", scope: "space" as RouteScope }
+        meta: { title: "标的与标签", scope: "space" as RouteScope }
       },
       {
         path: "/collector/tasks",

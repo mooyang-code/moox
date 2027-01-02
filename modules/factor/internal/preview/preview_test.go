@@ -67,7 +67,7 @@ var set = domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", SourceDatasetI
 func TestPreviewComputesRecentPeriodsForShownSubjects(t *testing.T) {
 	source := &fakeSource{subjects: []string{"ETH", "BTC", "SOL"}}
 	def := domain.MustDefinition("draft", "draft", "outputs:\n  m: ts_mean(close, 3)\n  r: cs_rank(close)\n")
-	result, err := newService(source).Preview(context.Background(), Request{Set: set, Factor: def, Subjects: []string{"BTC"}, Periods: 4})
+	result, err := newService(source).Preview(context.Background(), Request{Task: set, Factor: def, Subjects: []string{"BTC"}, Periods: 4})
 	// 一个定义混用时序与截面算子：编译为截面因子，计算用全部标的，只展示 BTC。
 	require.NoError(t, err)
 	require.Equal(t, []string{"m", "r"}, result.Columns)
@@ -83,7 +83,7 @@ func TestPreviewComputesRecentPeriodsForShownSubjects(t *testing.T) {
 func TestPreviewRejectsOversizedRequestsBeforeReading(t *testing.T) {
 	source := &fakeSource{subjects: []string{"BTC"}}
 	def := domain.MustDefinition("draft", "draft", "output: ts_mean(close, 3)\n")
-	_, err := newService(source).Preview(context.Background(), Request{Set: set, Factor: def, Periods: MaxPeriods + 1})
+	_, err := newService(source).Preview(context.Background(), Request{Task: set, Factor: def, Periods: MaxPeriods + 1})
 	require.ErrorContains(t, err, "periods")
 
 	many := make([]string, MaxUniverse)
@@ -92,7 +92,7 @@ func TestPreviewRejectsOversizedRequestsBeforeReading(t *testing.T) {
 	}
 	source = &fakeSource{subjects: many}
 	heavy := domain.MustDefinition("draft", "draft", "output: cs_rank(ts_mean(close, 5000))\n")
-	_, err = newService(source).Preview(context.Background(), Request{Set: set, Factor: heavy, Periods: MaxPeriods})
+	_, err = newService(source).Preview(context.Background(), Request{Task: set, Factor: heavy, Periods: MaxPeriods})
 	require.ErrorIs(t, err, pipeline.ErrMemoryBudget)
 	require.Zero(t, source.reads, "超限时不读取")
 }
@@ -101,7 +101,7 @@ func TestPreviewRejectsOversizedRequestsBeforeReading(t *testing.T) {
 func TestPreviewRejectsSubjectsOutsideTheSourceDataset(t *testing.T) {
 	source := &fakeSource{subjects: []string{"BTC", "ETH"}}
 	def := domain.MustDefinition("mean", "mean", "output: ts_mean(close, 2)\n")
-	_, err := newService(source).Preview(context.Background(), Request{Set: set, Factor: def, Subjects: []string{"BTC", "DOGE"}, Periods: 4})
+	_, err := newService(source).Preview(context.Background(), Request{Task: set, Factor: def, Subjects: []string{"BTC", "DOGE"}, Periods: 4})
 	require.ErrorContains(t, err, "DOGE")
 	require.ErrorContains(t, err, "不在源数据集")
 	require.Zero(t, source.reads, "校验在读取源数据之前")
@@ -111,7 +111,7 @@ func TestPreviewRejectsSubjectsOutsideTheSourceDataset(t *testing.T) {
 func TestPreviewSupportsVirtualFilledColumn(t *testing.T) {
 	source := &fakeSource{subjects: []string{"BTC"}}
 	def := domain.MustDefinition("real_close", "real_close", "output: close * (1 - is_filled)\n")
-	res, err := newService(source).Preview(context.Background(), Request{Set: set, Factor: def, Subjects: []string{"BTC"}, Periods: 3})
+	res, err := newService(source).Preview(context.Background(), Request{Task: set, Factor: def, Subjects: []string{"BTC"}, Periods: 3})
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 3)
 	require.NotContains(t, source.lastColumns, domain.FilledColumn)
@@ -123,7 +123,7 @@ func TestPreviewSupportsVirtualFilledColumn(t *testing.T) {
 
 	// 仅引用虚拟列 is_filled 时自动选一个源列用于读取时间轴，不向 Storage 请求 is_filled。
 	onlyFilled := domain.MustDefinition("filled_cnt", "filled_cnt", "output: ts_sum(is_filled + 0, 2)\n")
-	res2, err := newService(source).Preview(context.Background(), Request{Set: set, Factor: onlyFilled, Subjects: []string{"BTC"}, Periods: 3})
+	res2, err := newService(source).Preview(context.Background(), Request{Task: set, Factor: onlyFilled, Subjects: []string{"BTC"}, Periods: 3})
 	require.NoError(t, err)
 	require.Len(t, res2.Rows, 3)
 	require.NotContains(t, source.lastColumns, domain.FilledColumn)
@@ -175,7 +175,7 @@ func TestPreviewUnionsNumericColumnsAcrossSubjectsDeterministically(t *testing.T
 	def := domain.MustDefinition("mix", "mix", "output: close + turnover\n")
 	// 反复运行多次，消除 map 随机遍历顺序的影响。
 	for i := 0; i < 20; i++ {
-		res, err := svc.Preview(context.Background(), Request{Set: set, Factor: def, Subjects: []string{"BTC", "ETH"}, Periods: 2})
+		res, err := svc.Preview(context.Background(), Request{Task: set, Factor: def, Subjects: []string{"BTC", "ETH"}, Periods: 2})
 		require.NoError(t, err)
 		require.Len(t, res.Rows, 4)
 		for _, row := range res.Rows {

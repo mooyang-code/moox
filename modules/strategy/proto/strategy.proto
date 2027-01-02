@@ -140,7 +140,7 @@ message ReplayBar {
   int64 bar_end_time = 1;
   string status = 2;
   repeated InstrumentWeight targets = 3;
-  string positions_json = 4;             // 理论持仓账本：数量、估值、现金、估值是否陈旧
+  string positions_json = 4;             // 理论持仓簿：数量、估值、现金、估值是否陈旧
   string summary_json = 5;
   double bar_return = 6;
   double equity = 7;

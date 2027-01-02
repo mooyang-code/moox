@@ -244,7 +244,7 @@ func testCloseAfterPositionRefreshFailure(t *testing.T, reduce bool) {
 		TradedAt: testNow.Add(time.Second),
 	}}
 	matcher := &paperexec.Matcher{
-		Store: f.store, Reducer: f.reducer,
+		Store: f.store, Applier: f.applier,
 		DecideContext: func(context.Context, store.OrderRecord) (paperexec.Decision, error) { return decision, nil },
 		Refresh: func(ctx context.Context, _ string) error {
 			_, err := f.adapter.GetAccountSnapshot(ctx)

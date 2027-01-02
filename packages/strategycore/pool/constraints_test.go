@@ -255,7 +255,7 @@ func TestNoConstraintFieldsWithoutConfig(t *testing.T) {
 	}
 }
 
-// 资金费：成员账本按上一根调仓前的持仓结算本根费率；没写 funding_column 时不计。停用再启用（从空状态开始）后快照清零，第一根不结算。
+// 资金费：成员持仓簿按上一根调仓前的持仓结算本根费率；没写 funding_column 时不计。停用再启用（从空状态开始）后快照清零，第一根不结算。
 func TestPoolFundingSettlesMemberBook(t *testing.T) {
 	funded := poolConfig(t, "  allocation: {method: fixed, ratios: {a: 1}}\n", "", "a")
 	funded.Spec.Fees.FundingColumn = "funding_rate"

@@ -220,7 +220,7 @@ func TestStressParamScanSubUniverseNeutralizationAndTrialLogOverfit(t *testing.T
 	// 1) 参数 ±20% 邻域扫描（window=20 -> [16,18,20,22,24] 与 --param window=30 -> [24,27,30,33,36]）；
 	// 2) Sub-universe 流动性收缩（仅低成交额微盘股有预测力，高流动性 Top 50%/30% 崩塌触发告警）；
 	// 3) 分组中性化切换（纯行业/市值偏置信号在对应中性化下 RankIC 坍塌触发告警）；
-	// 4) 本地 JSONL 试验次数账本累计超过 50 次时报告头部标红告警，且 DSR 随 M 递增严格下降。
+	// 4) 本地 JSONL 试验日志累计超过 50 次时报告头部标红告警，且 DSR 随 M 递增严格下降。
 	rng := rand.New(rand.NewSource(404))
 	numSubj, numDays := 20, 80
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -344,7 +344,7 @@ func TestStressParamScanSubUniverseNeutralizationAndTrialLogOverfit(t *testing.T
 	require.NotEmpty(t, resMicro.Warnings)
 	require.Contains(t, resMicro.Warnings[0], "已超 50 次调参过拟合警戒线")
 
-	// 验证账本追加落盘正确（原 51 行 + 新增 1 行 = 52 行）。
+	// 验证试验日志追加落盘正确（原 51 行 + 新增 1 行 = 52 行）。
 	rawLog, err := os.ReadFile(logPath)
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
@@ -427,7 +427,7 @@ func TestStressParamScanSubUniverseNeutralizationAndTrialLogOverfit(t *testing.T
 	}
 	require.Equal(t, []float64{24, 27, 30, 33, 36}, gotVals30)
 
-	// D. 验证 Markdown 与 JSON 渲染，以及损坏账本报错拦截。
+	// D. 验证 Markdown 与 JSON 渲染，以及损坏试验日志报错拦截。
 	var mdBuf, jsonBuf bytes.Buffer
 	require.NoError(t, writeStressOutput(resMicro, "markdown", "", &mdBuf))
 	require.Contains(t, mdBuf.String(), "离线因子鲁棒性压力测试报告")
@@ -697,7 +697,7 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 	}
 
 	// 4. 参数扫描联合约束（sma(close, n, m) 的 m < n）、小窗口补 ±1、多因子独立 Program 重算与参数实际生效验证；
-	//    以及账本同批多变体防绕过、同配置去重、无末尾换行不写坏、缺 idea_id 拦截、M=50 vs M=51、--trials 1 不掩盖红线。
+	//    以及试验日志同批多变体防绕过、同配置去重、无末尾换行不写坏、缺 idea_id 拦截、M=50 vs M=51、--trials 1 不掩盖红线。
 	{
 		dir := t.TempDir()
 		rng := rand.New(rand.NewSource(909))
@@ -733,7 +733,7 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 `
 		require.NoError(t, os.WriteFile(libPath, []byte(libYAML), 0o600))
 
-		// 4a) 账本无末尾换行追加 + 同批 2 个因子共享 --idea-id 合并计入 M = 2 + 再次相同运行去重不翻倍。
+		// 4a) 试验日志无末尾换行追加 + 同批 2 个因子共享 --idea-id 合并计入 M = 2 + 再次相同运行去重不翻倍。
 		logPath := filepath.Join(dir, "no_nl.jsonl")
 		// 故意省略末尾 \n，验证追加前自动补换行且第二次读取成功。
 		seedLine := `{"timestamp":"2026-01-01T00:00:00Z","idea_id":"batch_idea","factor_id":"old","output_name":"old","horizon":1,"sample_size":10}`
@@ -780,7 +780,7 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 		require.Equal(t, 4, resChanged.Factors[0].TrialDSR.TotalTrials)
 		require.False(t, resChanged.Factors[0].TrialDSR.DuplicateSkipped)
 
-		// 4d) 红线边界 M=50（不触发）vs M=51（触发）+ --trials 1 不可掩盖账本 >50 红线 + Markdown 无重复【红线告警】前缀。
+		// 4d) 红线边界 M=50（不触发）vs M=51（触发）+ --trials 1 不可掩盖试验日志 >50 红线 + Markdown 无重复【红线告警】前缀。
 		exact50 := filepath.Join(dir, "exact50.jsonl")
 		var b50 strings.Builder
 		for i := 0; i < 49; i++ {
@@ -801,12 +801,12 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 51, r51Override.Factors[0].TrialDSR.LoggedTrials)
 		require.Equal(t, 1, r51Override.Factors[0].TrialDSR.TotalTrials)
-		require.True(t, r51Override.Factors[0].TrialDSR.OverfitTriggered, "--trials 1 不得掩盖账本已超 50 次的过拟合红线")
+		require.True(t, r51Override.Factors[0].TrialDSR.OverfitTriggered, "--trials 1 不得掩盖试验日志已超 50 次的过拟合红线")
 		var md51 bytes.Buffer
 		require.NoError(t, writeStressOutput(r51Override, "markdown", "", &md51))
 		require.NotContains(t, md51.String(), "【红线告警】（`trial_dsr`）【红线告警】", "Markdown 不得重复渲染【红线告警】前缀")
 
-		// 4e) --no-trial-log 绝不创建账本文件，且披露未计入历史提示。
+		// 4e) --no-trial-log 绝不创建试验日志文件，且披露未计入历史提示。
 		noLogPath := filepath.Join(dir, "must_not_exist.jsonl")
 		rNoLog, err := ComputeStress(StressOptions{
 			Library: libPath, FactorIDs: []string{"small_w"}, Input: csvPath, Freq: "1d", Quantiles: 4,
@@ -814,7 +814,7 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 		})
 		require.NoError(t, err)
 		_, statErr := os.Stat(noLogPath)
-		require.True(t, os.IsNotExist(statErr), "--no-trial-log 不得创建账本文件")
+		require.True(t, os.IsNotExist(statErr), "--no-trial-log 不得创建试验日志文件")
 		require.Contains(t, rNoLog.Factors[0].TrialDSR.Message, "未计入本地历史试验次数")
 
 		// 4f) 空对象 {} 与缺 idea_id 必须报错并带行号。
@@ -1206,7 +1206,7 @@ func TestStressRound3MutationKillsAndDeadZoneFixes(t *testing.T) {
 		require.False(t, isSharpeBaselineSignificant(&shWeak, 100, 252))
 	}
 
-	// 5. 账本配置指纹完整覆盖：改 --quantiles、--from、--horizon、--input 或表达式定义均递增 M，完全相同配置重跑去重不变。
+	// 5. 试验日志配置指纹完整覆盖：改 --quantiles、--from、--horizon、--input 或表达式定义均递增 M，完全相同配置重跑去重不变。
 	{
 		dir := t.TempDir()
 		var sb strings.Builder

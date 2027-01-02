@@ -9,7 +9,7 @@ import (
 	"time"
 
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"google.golang.org/protobuf/proto"
@@ -31,16 +31,16 @@ func New(gateway gatewayclient.Invoker) *Client {
 	return &Client{gateway: gateway}
 }
 
-// RunningAvoid 列出各空间启用的策略实例与它们最近一期目标，按正在运行的（avoidwin.RunningSpec）算出避让。
-func (c *Client) RunningAvoid(ctx context.Context, spaces []string, now time.Time) (avoidwin.Spec, error) {
-	var instances []avoidwin.Instance
+// RunningAvoid 列出各空间启用的策略实例与它们最近一期目标，按正在运行的（avoidwindow.RunningSpec）算出避让。
+func (c *Client) RunningAvoid(ctx context.Context, spaces []string, now time.Time) (avoidwindow.Spec, error) {
+	var instances []avoidwindow.Instance
 	for _, spaceID := range spaces {
 		enabled := true
 		var list strategypb.ListStrategyInstancesRsp
 		if err := c.invoke(ctx, spaceID, "ListStrategyInstances", &strategypb.ListStrategyInstancesReq{
 			Page: &commonpb.Page{Page: 1, Size: pageSize}, Enabled: &enabled,
 		}, &list, list.GetRetInfo); err != nil {
-			return avoidwin.Spec{}, fmt.Errorf("列出空间 %s 的策略实例：%w", spaceID, err)
+			return avoidwindow.Spec{}, fmt.Errorf("列出空间 %s 的策略实例：%w", spaceID, err)
 		}
 		for _, instance := range list.GetInstances() {
 			var targets strategypb.ListStrategyTargetsRsp
@@ -50,12 +50,12 @@ func (c *Client) RunningAvoid(ctx context.Context, spaces []string, now time.Tim
 			case err == nil && targets.GetBarEndTime() > 0:
 				lastBarEnd = time.UnixMilli(targets.GetBarEndTime())
 			case err != nil && !errors.Is(err, errNotFound):
-				return avoidwin.Spec{}, fmt.Errorf("读取策略实例 %s 的目标：%w", instance.GetInstanceId(), err)
+				return avoidwindow.Spec{}, fmt.Errorf("读取策略实例 %s 的目标：%w", instance.GetInstanceId(), err)
 			}
-			instances = append(instances, avoidwin.Instance{ID: instance.GetInstanceId(), Bar: strings.TrimSpace(instance.GetBar()), LastBarEnd: lastBarEnd})
+			instances = append(instances, avoidwindow.Instance{ID: instance.GetInstanceId(), Bar: strings.TrimSpace(instance.GetBar()), LastBarEnd: lastBarEnd})
 		}
 	}
-	return avoidwin.RunningSpec(instances, now)
+	return avoidwindow.RunningSpec(instances, now)
 }
 
 // errNotFound 表示实例还没出过目标。

@@ -41,7 +41,7 @@ type FactorRef struct {
 type line struct {
 	Event   string      `json:"event"`
 	At      time.Time   `json:"at"`
-	Set     string      `json:"set"`
+	TaskID  string      `json:"task_id"`
 	Subject string      `json:"subject"`
 	Period  time.Time   `json:"period"`
 	Factors []FactorRef `json:"factors"`
@@ -58,7 +58,7 @@ type key struct {
 
 // Entry 是一条待恢复项：一个标的、一个周期、一个成员（带定义哈希）。
 type Entry struct {
-	Set       string
+	TaskID    string
 	Subject   string
 	Period    time.Time
 	Member    string
@@ -71,7 +71,7 @@ type Entry struct {
 
 // Ref 精确指向一条待恢复项：确认时必须带上读取待办时的 SkipID，期间被再次失效（SkipID 已变）的项不会被移除。
 type Ref struct {
-	Set     string
+	TaskID  string
 	Subject string
 	Period  time.Time
 	Member  string
@@ -80,11 +80,11 @@ type Ref struct {
 }
 
 func (e Entry) Ref() Ref {
-	return Ref{Set: e.Set, Subject: e.Subject, Period: e.Period, Member: e.Member, Hash: e.Hash, SkipID: e.SkipID}
+	return Ref{TaskID: e.TaskID, Subject: e.Subject, Period: e.Period, Member: e.Member, Hash: e.Hash, SkipID: e.SkipID}
 }
 
 func refKey(ref Ref) key {
-	return key{set: ref.Set, subject: ref.Subject, period: ref.Period.UTC().Unix(), member: ref.Member, hash: ref.Hash}
+	return key{set: ref.TaskID, subject: ref.Subject, period: ref.Period.UTC().Unix(), member: ref.Member, hash: ref.Hash}
 }
 
 // Log 是缺口日志。内存里的待恢复任务始终是权威：写盘失败只记错误并标记降级，不影响本进程内的恢复与判断。
@@ -210,7 +210,7 @@ func (l *Log) replay() error {
 // apply 把一行应用到内存里的待恢复任务（回放与实时共用，保证两者一致）。
 func (l *Log) apply(entry line) {
 	for _, factor := range entry.Factors {
-		k := key{set: entry.Set, subject: entry.Subject, period: entry.Period.UTC().Unix(), member: factor.ID, hash: factor.Hash}
+		k := key{set: entry.TaskID, subject: entry.Subject, period: entry.Period.UTC().Unix(), member: factor.ID, hash: factor.Hash}
 		switch entry.Event {
 		case EventSkip:
 			if existing := l.pending[k]; existing != nil {
@@ -220,7 +220,7 @@ func (l *Log) apply(entry line) {
 				continue
 			}
 			l.pending[k] = &Entry{
-				Set: entry.Set, Subject: entry.Subject, Period: entry.Period.UTC(), Member: factor.ID, Hash: factor.Hash,
+				TaskID: entry.TaskID, Subject: entry.Subject, Period: entry.Period.UTC(), Member: factor.ID, Hash: factor.Hash,
 				SkipID: entry.SkipID, FirstSeen: entry.At.UTC(),
 				Reason: entry.Reason,
 			}
@@ -254,7 +254,7 @@ func (l *Log) RecordGaps(ctx context.Context, entries []pipeline.GapEntry) error
 			if err != nil {
 				return err
 			}
-			row = &line{Event: EventSkip, At: now, Set: entry.TaskID, Subject: entry.Subject, Period: entry.Period.UTC(), SkipID: skipID, Reason: entry.Reason}
+			row = &line{Event: EventSkip, At: now, TaskID: entry.TaskID, Subject: entry.Subject, Period: entry.Period.UTC(), SkipID: skipID, Reason: entry.Reason}
 			groups[gk] = row
 			order = append(order, gk)
 		}
@@ -289,7 +289,7 @@ func logRecorded(ctx context.Context, lines []line) {
 	var order []*summary
 	index := make(map[string]*summary)
 	for _, row := range lines {
-		k := row.Set + "\x00" + row.Reason + "\x00" + row.Period.Format(time.RFC3339)
+		k := row.TaskID + "\x00" + row.Reason + "\x00" + row.Period.Format(time.RFC3339)
 		s := index[k]
 		if s == nil {
 			s = &summary{row: row}
@@ -304,7 +304,7 @@ func logRecorded(ctx context.Context, lines []line) {
 	}
 	for _, s := range order {
 		log.InfoContextf(ctx, "factor_gap_recorded task_id=%s period=%s reason=%s subjects=%d entries=%d sample=%s",
-			s.row.Set, s.row.Period.Format(time.RFC3339), s.row.Reason, s.subjects, s.entries, strings.Join(s.sample, ","))
+			s.row.TaskID, s.row.Period.Format(time.RFC3339), s.row.Reason, s.subjects, s.entries, strings.Join(s.sample, ","))
 	}
 }
 
@@ -325,7 +325,7 @@ func (l *Log) PendingFor(set string, subjects []string) []Entry {
 	defer l.mu.Unlock()
 	return l.pendingLocked(func(e Entry) bool {
 		_, ok := wanted[e.Subject]
-		return ok && e.Set == set
+		return ok && e.TaskID == set
 	})
 }
 
@@ -340,8 +340,8 @@ func (l *Log) pendingLocked(match func(Entry) bool) []Entry {
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		switch {
-		case a.Set != b.Set:
-			return a.Set < b.Set
+		case a.TaskID != b.TaskID:
+			return a.TaskID < b.TaskID
 		case a.Subject != b.Subject:
 			return a.Subject < b.Subject
 		case !a.Period.Equal(b.Period):
@@ -407,7 +407,7 @@ func (l *Log) MarkGaveUp(refs []Ref, reason string) error {
 // 返回本次取消的条目数。
 func (l *Log) CancelTask(taskID, reason string) (int, error) {
 	l.mu.Lock()
-	entries := l.pendingLocked(func(e Entry) bool { return e.Set == taskID })
+	entries := l.pendingLocked(func(e Entry) bool { return e.TaskID == taskID })
 	l.mu.Unlock()
 	if len(entries) == 0 {
 		return 0, nil
@@ -440,10 +440,10 @@ func (l *Log) terminate(event, reason string, refs []Ref) error {
 		if existing == nil || existing.SkipID != ref.SkipID {
 			continue // 已被终结，或期间再次失效：不重复写，也不移除新的待办
 		}
-		gk := groupKey{set: ref.Set, subject: ref.Subject, skipID: ref.SkipID, period: ref.Period.UTC().Unix()}
+		gk := groupKey{set: ref.TaskID, subject: ref.Subject, skipID: ref.SkipID, period: ref.Period.UTC().Unix()}
 		row := groups[gk]
 		if row == nil {
-			row = &line{Event: event, At: now, Set: ref.Set, Subject: ref.Subject, Period: ref.Period.UTC(), SkipID: ref.SkipID, Reason: reason}
+			row = &line{Event: event, At: now, TaskID: ref.TaskID, Subject: ref.Subject, Period: ref.Period.UTC(), SkipID: ref.SkipID, Reason: reason}
 			groups[gk] = row
 			order = append(order, gk)
 		}

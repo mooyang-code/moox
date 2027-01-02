@@ -42,7 +42,7 @@ func (f *hubFake) Snapshot(_ context.Context, knownHash string) (string, bool, [
 	existing := f.existingTaskIDs
 	if existing == nil {
 		for _, set := range f.sets {
-			existing = append(existing, set.Set.TaskID)
+			existing = append(existing, set.Task.TaskID)
 		}
 	}
 	return f.hash, f.notModified, f.sets, existing, f.err
@@ -69,7 +69,7 @@ var testEngine = &factorpb.EngineIdentity{EngineId: "factor-engine@mac", BootId:
 
 func engineTaskFixture() domain.EngineTask {
 	return domain.EngineTask{
-		Set:         domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", Name: "行情因子", SourceDatasetID: "dataset_a", Freq: "1m", Status: domain.TaskStatusEnabled},
+		Task:        domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", Name: "行情因子", SourceDatasetID: "dataset_a", Freq: "1m", Status: domain.TaskStatusEnabled},
 		Members:     domain.AsMembers(domain.MustDefinition("bias", "bias", "output: close / ts_mean(close, 5)\n")),
 		ResultReady: true,
 	}

@@ -99,7 +99,7 @@ func TestRepositoryConfigTakesStreamsFromTopology(t *testing.T) {
 		case "MOOX_COLLECTOR":
 			assert.Equal(t, []string{"moox.event.collector.instrument.delist_scheduled.v1.>", "moox.event.collector.kline.backfilled.v1.>"}, stream.Subjects)
 		case "MOOX_STORAGE":
-			assert.Equal(t, []string{"moox.event.storage.dataset.period.completed.v1.>", "moox.event.storage.view.data.ready.v2.>"}, stream.Subjects)
+			assert.Equal(t, []string{"moox.event.storage.dataset.period.completed.v2.>", "moox.event.storage.view.data.ready.v2.>"}, stream.Subjects)
 			assert.Equal(t, int64(2147483648), stream.MaxBytes)
 		}
 	}

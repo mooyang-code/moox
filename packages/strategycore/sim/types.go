@@ -1,14 +1,14 @@
-// Package sim 提供策略与策略池的纯内存仿真循环、模拟账本结算、涨跌停追踪、绩效累计与样本切分。
+// Package sim 提供策略与策略池的纯内存仿真循环、持仓簿结算、涨跌停追踪、绩效累计与样本切分。
 // 本包不依赖 Storage/Factor/tRPC/SQLite 或任何业务模块，由 MooX 线上回放编排层与 MooLab 离线研究平台共用。
 package sim
 
 import (
 	"time"
 
-	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 )
 
 // 成交价模式。
@@ -57,13 +57,13 @@ type InstrumentEvent struct {
 type BarRecord struct {
 	Bar       period.PeriodBoundaries
 	Decision  engine.Decision
-	Outcome   book.Outcome
+	Outcome   position.Outcome
 	Cash      float64
 	BarReturn float64
 	Holdings  int
 	Frozen    int
 	Params    engine.ParamSet
-	Positions map[string]book.Position
+	Positions map[string]position.Holding
 	Events    []InstrumentEvent
 }
 
@@ -80,7 +80,7 @@ type EarlyStopInfo struct {
 // EarlyStopFunc 在每根 bar 结算后调用，返回 true 表示提前终止本次仿真。
 type EarlyStopFunc func(EarlyStopInfo) bool
 
-// Options 控制一次仿真的账本参数、成交模式与观测开关。
+// Options 控制一次仿真的持仓簿参数、成交模式与观测开关。
 type Options struct {
 	InitialEquity      float64
 	SpotFeeBps         float64
@@ -91,7 +91,7 @@ type Options struct {
 	FundingColumn      string
 	// MissingPriceLiquidateBars 缺失价格连续达到该根数后在 ok 期按最后价清算；
 	// 负值或未显式设置（且 LiquidateSet=false）取 DefaultLiquidateBars；
-	// 0 且 LiquidateSet=true 表示永不清算（如股票策略池成员账本）。
+	// 0 且 LiquidateSet=true 表示永不清算（如股票策略池成员持仓簿）。
 	MissingPriceLiquidateBars int
 	LiquidateSet              bool
 	HasAdjFactor              bool
@@ -150,7 +150,7 @@ func (o Options) liquidateAfter() int {
 }
 
 // LiquidateAfterFor 返回单策略仿真的清算根数：base <= 0 表示永不清算，直接返回 0；
-// 否则配对规则缺数时两条腿一起保持，账本不能更早把缺价的那条腿清掉，否则恢复后按新价重开，中间的对冲盈亏会丢失。
+// 否则配对规则缺数时两条腿一起保持，持仓簿不能更早把缺价的那条腿清掉，否则恢复后按新价重开，中间的对冲盈亏会丢失。
 func LiquidateAfterFor(base int, strategy dsl.Strategy) int {
 	if base <= 0 {
 		return 0
@@ -169,6 +169,6 @@ type Result struct {
 	Metrics      Metrics
 	Bars         []BarRecord
 	FinalState   engine.State
-	FinalBook    *book.Book
+	FinalBook    *position.Book
 	StoppedEarly bool
 }

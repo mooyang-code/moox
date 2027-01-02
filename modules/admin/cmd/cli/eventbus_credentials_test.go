@@ -210,7 +210,7 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	assert.Contains(t, tradeACL, "$JS.ACK.MOOX_TRADE.trade_target_weight_v1.>")
 	storageACL := eventBusACLBlock(yaml, "storage-eventbus")
 	// Storage 只发布周期完成（Outbox 转发）与 View 就绪；不消费任何事件，没有 JetStream 消费者接口。
-	assert.Contains(t, aclLine(storageACL, "publish:"), `["moox.event.storage.dataset.period.completed.v1.>", "moox.event.storage.view.data.ready.v2.>"]`)
+	assert.Contains(t, aclLine(storageACL, "publish:"), `["moox.event.storage.dataset.period.completed.v2.>", "moox.event.storage.view.data.ready.v2.>"]`)
 	assert.NotContains(t, storageACL, "moox.dlq.")
 	assert.NotContains(t, storageACL, "moox.event.storage.rows_committed")
 	assert.NotContains(t, storageACL, "$JS.API")
@@ -452,7 +452,7 @@ func TestGeneratedACLAllowsOwnedConsumerCreationAndStrategyPublish(t *testing.T)
 	require.NoError(t, err)
 	_, err = storageJS.Publish("moox.event.storage.view.data.ready.v2.crypto.view", []byte("ready"))
 	require.NoError(t, err)
-	_, err = storageJS.Publish("moox.event.storage.dataset.period.completed.v1.crypto.dataset_binance_kline_1m", []byte("period"))
+	_, err = storageJS.Publish("moox.event.storage.dataset.period.completed.v2.crypto.dataset_binance_kline_1m", []byte("period"))
 	require.NoError(t, err)
 
 	factorCtx, factorCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -465,7 +465,7 @@ func TestGeneratedACLAllowsOwnedConsumerCreationAndStrategyPublish(t *testing.T)
 	defer factorJS.Close()
 	factorConsumer, err := factorJS.NewConsumer(factorCtx, jetstream.ConsumerConfig{
 		Stream: "MOOX_STORAGE", Durable: "factor_collector_period_v1",
-		FilterSubject: "moox.event.storage.dataset.period.completed.v1.>",
+		FilterSubject: "moox.event.storage.dataset.period.completed.v2.>",
 		AckWait:       time.Second, MaxDeliver: 3, MaxAckPending: 8,
 		FetchMaxWait: time.Second, DeliverPolicy: nats.DeliverAllPolicy, DeliverDecodeErrors: true,
 	})

@@ -12,13 +12,13 @@ import (
 // 任务的数据源（源数据集）变了，预载要重新做；标的清单变化由 subjectsChanged 单独检测。
 func TestPreloaderRepreparesWhenSourceChanges(t *testing.T) {
 	p := newPreloader(nil, nil, nil, nil, nil)
-	set := domain.EngineTask{Set: domain.FactorTask{TaskID: "s1", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m"}}
+	set := domain.EngineTask{Task: domain.FactorTask{TaskID: "s1", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m"}}
 	require.False(t, p.upToDate(set))
 	p.markPrepared(set, nil)
 	require.True(t, p.upToDate(set))
 
 	rebound := set
-	rebound.Set.SourceDatasetID = "dataset_b"
+	rebound.Task.SourceDatasetID = "dataset_b"
 	require.False(t, p.upToDate(rebound), "改绑数据源后要重新预载")
 }
 
@@ -26,7 +26,7 @@ func TestPreloaderRepreparesWhenSourceChanges(t *testing.T) {
 func TestPreloaderDetectsSourceSubjectChanges(t *testing.T) {
 	source := &listSubjects{subjects: []string{"A", "B"}}
 	p := newPreloader(nil, source, nil, nil, nil)
-	set := domain.EngineTask{Set: domain.FactorTask{TaskID: "s1", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m"}}
+	set := domain.EngineTask{Task: domain.FactorTask{TaskID: "s1", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m"}}
 	p.markPrepared(set, source.subjects)
 	require.False(t, p.subjectsChanged(context.Background(), set))
 
@@ -59,26 +59,26 @@ func (f *flakyPrepare) ReleaseTask(domain.FactorTask) {}
 
 type oneTask struct{ set domain.EngineTask }
 
-func (o oneTask) TaskIDs() []string { return []string{o.set.Set.TaskID} }
-func (o oneTask) SetByID(string) (domain.EngineTask, SetLookup) {
-	return o.set, SetFound
+func (o oneTask) TaskIDs() []string { return []string{o.set.Task.TaskID} }
+func (o oneTask) TaskByID(string) (domain.EngineTask, TaskLookup) {
+	return o.set, TaskFound
 }
 
 // 重新预载失败后，任务不能还当作已预载：后面改回原来的数据源时才会重新预载（审查意见 4）。
 func TestFailedRepreparationClearsPreparedState(t *testing.T) {
-	set := domain.EngineTask{Set: domain.FactorTask{TaskID: "s1"}}
+	set := domain.EngineTask{Task: domain.FactorTask{TaskID: "s1"}}
 	data := &flakyPrepare{}
 	p := newPreloader(oneTask{set}, includeSubjects{}, data, nil, nil)
 	require.NoError(t, p.PrepareSet(context.Background(), "s1"))
 	require.True(t, p.Ready("s1"))
 
-	set.Set.SourceDatasetID = "dataset_b" // 改绑数据源，需要重新预载
+	set.Task.SourceDatasetID = "dataset_b" // 改绑数据源，需要重新预载
 	p.sets = oneTask{set}
 	data.fail = true
 	require.Error(t, p.PrepareSet(context.Background(), "s1"))
 	require.False(t, p.Ready("s1"), "预载失败，任务不再就绪")
 
-	set.Set.SourceDatasetID = "" // 回到原来的数据源
+	set.Task.SourceDatasetID = "" // 回到原来的数据源
 	p.sets = oneTask{set}
 	data.fail = false
 	require.NoError(t, p.PrepareSet(context.Background(), "s1"))
@@ -114,7 +114,7 @@ func (m *mutableSubjects) ListDatasetSubjects(context.Context, string, string) (
 
 // 「全部标的」的任务：用户在数据集的标签里删除标的后，清单变了，下一轮预载要重新准备，窗口才会释放它（设计 6.2）。
 func TestPreloaderRepreparesWhenDatasetSubjectsChange(t *testing.T) {
-	set := domain.EngineTask{Set: domain.FactorTask{TaskID: "s1"}}
+	set := domain.EngineTask{Task: domain.FactorTask{TaskID: "s1"}}
 	source := &mutableSubjects{list: []string{"A", "B", "C"}}
 	data := &recordingPrepare{}
 	p := newPreloader(oneTask{set}, source, data, nil, nil)

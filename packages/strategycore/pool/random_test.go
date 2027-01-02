@@ -16,7 +16,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
-// 随机生成策略池定义（各种分配方式）、成员结果与行情，检查推进的不变量与成员账本。MOOX_RANDOM_SEEDS 调整份数。
+// 随机生成策略池定义（各种分配方式）、成员结果与行情，检查推进的不变量与成员持仓簿。MOOX_RANDOM_SEEDS 调整份数。
 
 func pick(r *rand.Rand, items ...string) string { return items[r.Intn(len(items))] }
 
@@ -271,11 +271,11 @@ func TestPoolRandomSteps(t *testing.T) {
 				}
 				for id, mb := range decoded.Books {
 					if math.IsNaN(mb.Cash) || math.IsInf(mb.Cash, 0) {
-						report("账本现金不是有限数", seed, i, text, id)
+						report("持仓簿现金不是有限数", seed, i, text, id)
 					}
 					for key, position := range mb.Positions {
 						if strings.HasSuffix(key, "|spot") && position.Quantity < 0 {
-							report("账本现货数量为负", seed, i, text, id+" "+key)
+							report("持仓簿现货数量为负", seed, i, text, id+" "+key)
 						}
 					}
 					if mb.Bankrupt && d.Summary.Pool != nil {

@@ -1567,7 +1567,7 @@ portfolio:
 	}
 }
 
-// 12. 扩展对照样例：drift 策略池漂移与高杠杆成员爆仓（覆盖 stepDrift 与成员账本爆仓比例归零）。
+// 12. 扩展对照样例：drift 策略池漂移与高杠杆成员爆仓（覆盖 stepDrift 与成员持仓簿爆仓比例归零）。
 func scenarioPoolDriftAndBankrupt() Scenario {
 	return Scenario{
 		Name: "pool_drift_and_bankrupt",

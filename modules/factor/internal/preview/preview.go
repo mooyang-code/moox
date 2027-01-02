@@ -42,7 +42,7 @@ type Source interface {
 
 // Request 是一次试算的输入。
 type Request struct {
-	Set      domain.FactorTask
+	Task     domain.FactorTask
 	Factor   domain.FactorDef // 已经 NormalizeFactorDefinition 编译过
 	Subjects []string
 	Periods  int
@@ -139,7 +139,7 @@ func (s *Service) Preview(ctx context.Context, req Request) (Result, error) {
 	if len(req.Subjects) > MaxSubjects {
 		return Result{}, fmt.Errorf("subjects 最多 %d 个", MaxSubjects)
 	}
-	set := req.Set
+	set := req.Task
 	columns, err := s.source.DatasetColumns(ctx, set.SpaceID, set.SourceDatasetID)
 	if err != nil {
 		return Result{}, fmt.Errorf("读取源数据集的列：%w", err)
@@ -207,7 +207,7 @@ func (s *Service) Preview(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	plan := pipeline.Plan{
-		Mode: pipeline.ModeRecalc, Set: set, Members: []domain.MemberDef{member}, Params: params,
+		Mode: pipeline.ModeRecalc, Task: set, Members: []domain.MemberDef{member}, Params: params,
 		TargetStart: end.Add(-time.Duration(periods) * duration), TargetEnd: end,
 		Expected: computed, Available: computed, CarryColumns: readColumns,
 	}

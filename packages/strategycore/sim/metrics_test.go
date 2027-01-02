@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/perfmetrics"
-	"github.com/mooyang-code/moox/packages/strategycore/book"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 )
 
 var origin = time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
@@ -24,7 +24,7 @@ func assertNear(t *testing.T, label string, got, want, tol float64) {
 func TestAnnualizedReturnRequiresAWeekAndFiniteValue(t *testing.T) {
 	short := NewAccumulator(1, PeriodsPerYear("", "1h", time.Hour), MinAnnualizedBars("", "1h", time.Hour))
 	for bar := 0; bar < 10; bar++ {
-		short.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", book.Outcome{EquityAfter: 1.5}, 1)
+		short.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", position.Outcome{EquityAfter: 1.5}, 1)
 	}
 	metrics := short.Finish()
 	if metrics.AnnualizedReturn != nil || !strings.Contains(strings.Join(metrics.Limitations, "；"), "不给出年化") {
@@ -38,14 +38,14 @@ func TestAnnualizedReturnRequiresAWeekAndFiniteValue(t *testing.T) {
 	}
 	overflow := NewAccumulator(1, PeriodsPerYear("", "1h", time.Hour), MinAnnualizedBars("", "1h", time.Hour))
 	for bar := 0; bar < 200; bar++ {
-		overflow.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", book.Outcome{EquityAfter: 1e10}, 1)
+		overflow.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", position.Outcome{EquityAfter: 1e10}, 1)
 	}
 	if metrics := overflow.Finish(); metrics.AnnualizedReturn != nil {
 		t.Fatalf("溢出的年化应省略：%v", *metrics.AnnualizedReturn)
 	}
 	normal := NewAccumulator(1, PeriodsPerYear("", "1h", time.Hour), MinAnnualizedBars("", "1h", time.Hour))
 	for bar := 0; bar < 200; bar++ {
-		normal.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", book.Outcome{EquityAfter: 1.01}, 1)
+		normal.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", position.Outcome{EquityAfter: 1.01}, 1)
 	}
 	if metrics := normal.Finish(); metrics.AnnualizedReturn == nil || *metrics.AnnualizedReturn <= 0 {
 		t.Fatalf("区间足够长时应给出年化：%+v", metrics)
@@ -56,14 +56,14 @@ func TestAnnualizedReturnRequiresAWeekAndFiniteValue(t *testing.T) {
 func TestAnnualizedBoundaryAndReasons(t *testing.T) {
 	week := NewAccumulator(1, PeriodsPerYear("", "1h", time.Hour), MinAnnualizedBars("", "1h", time.Hour))
 	for bar := 0; bar < 168; bar++ {
-		week.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", book.Outcome{EquityAfter: 1.01}, 1)
+		week.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", position.Outcome{EquityAfter: 1.01}, 1)
 	}
 	if metrics := week.Finish(); metrics.AnnualizedReturn == nil {
 		t.Fatalf("恰好一周应给出年化：%+v", metrics)
 	}
 	ruined := NewAccumulator(1, PeriodsPerYear("", "1h", time.Hour), MinAnnualizedBars("", "1h", time.Hour))
 	for bar := 0; bar < 200; bar++ {
-		ruined.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", book.Outcome{EquityAfter: 0}, 0)
+		ruined.Add(origin.Add(time.Duration(bar)*time.Hour), true, "", position.Outcome{EquityAfter: 0}, 0)
 	}
 	if metrics := ruined.Finish(); metrics.AnnualizedReturn != nil || metrics.SharpeRatio != nil || metrics.SortinoRatio != nil || !strings.Contains(strings.Join(metrics.Limitations, "；"), "期末权益不为正") {
 		t.Fatalf("权益归零应说明原因并省略 Sharpe/Sortino：%+v", metrics)
@@ -82,7 +82,7 @@ func TestRiskAdjustedMetricsAndDrawdownRecovery(t *testing.T) {
 	equity := 1.0
 	for i, r := range returns {
 		equity *= 1 + r
-		acc.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: equity}, 1)
+		acc.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: equity}, 1)
 	}
 	m := acc.Finish()
 
@@ -146,7 +146,7 @@ func TestZeroLossAndZeroVolatilityOmitInvalidRatios(t *testing.T) {
 	equity := 1.0
 	for i, r := range []float64{0.01, 0.02, 0.005, 0.03, 0.015, 0.025} {
 		equity *= 1 + r
-		posOnly.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: equity}, 1)
+		posOnly.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: equity}, 1)
 	}
 	m := posOnly.Finish()
 	if m.SharpeRatio == nil || m.AnnualizedVolatility == nil {
@@ -165,7 +165,7 @@ func TestZeroLossAndZeroVolatilityOmitInvalidRatios(t *testing.T) {
 	// 全平盘（s == 0）：Sharpe / Sortino 省略，波动率为 0。
 	flat := NewAccumulator(1, 244, 5)
 	for i := 0; i < 6; i++ {
-		flat.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: 1}, 0)
+		flat.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: 1}, 0)
 	}
 	mf := flat.Finish()
 	if mf.SharpeRatio != nil || mf.SortinoRatio != nil || mf.BarWinRate != nil || mf.BarPayoffRatio != nil {
@@ -183,7 +183,7 @@ func TestZeroLossAndZeroVolatilityOmitInvalidRatios(t *testing.T) {
 	eq := 1.0
 	for i := 0; i < 10; i++ {
 		eq *= 1.01
-		constant.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: eq}, 1)
+		constant.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: eq}, 1)
 	}
 	mc := constant.Finish()
 	if mc.SharpeRatio != nil {
@@ -205,15 +205,15 @@ func TestBankruptFreezesReturnSamplesAndUnrecoveredDrawdown(t *testing.T) {
 		{0.0, true},
 	}
 	for i, step := range seq {
-		short.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: step.equity, Bankrupt: step.bankrupt}, 1)
+		short.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: step.equity, Bankrupt: step.bankrupt}, 1)
 	}
 	// 再追加 50 期爆仓后的空仓（权益停在 0）。
 	long := NewAccumulator(1, 244, 5)
 	for i, step := range seq {
-		long.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: step.equity, Bankrupt: step.bankrupt}, 1)
+		long.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: step.equity, Bankrupt: step.bankrupt}, 1)
 	}
 	for i := len(seq); i < len(seq)+50; i++ {
-		long.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: 0}, 0)
+		long.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: 0}, 0)
 	}
 
 	ms, ml := short.Finish(), long.Finish()
@@ -245,9 +245,9 @@ func TestBankruptFreezesReturnSamplesAndUnrecoveredDrawdown(t *testing.T) {
 func TestMetricsEdgeBoundaries(t *testing.T) {
 	// 1. 首根即跌破初始权益并在第 3 根以 1-ULP 误差内回到峰值：peak_at 省略（初始权益无 bar_end），恢复准确判定。
 	firstDrop := NewAccumulator(1, 244, 5)
-	firstDrop.Add(origin, true, "", book.Outcome{EquityAfter: 0.9}, 1)
-	firstDrop.Add(origin.AddDate(0, 0, 1), true, "", book.Outcome{EquityAfter: 0.95}, 1)
-	firstDrop.Add(origin.AddDate(0, 0, 2), true, "", book.Outcome{EquityAfter: 1 - 5e-13}, 1)
+	firstDrop.Add(origin, true, "", position.Outcome{EquityAfter: 0.9}, 1)
+	firstDrop.Add(origin.AddDate(0, 0, 1), true, "", position.Outcome{EquityAfter: 0.95}, 1)
+	firstDrop.Add(origin.AddDate(0, 0, 2), true, "", position.Outcome{EquityAfter: 1 - 5e-13}, 1)
 	m1 := firstDrop.Finish()
 	if !m1.MaxDrawdownPeakAt.IsZero() || !m1.MaxDrawdownTroughAt.Equal(origin) || m1.MaxDrawdownBars != 1 {
 		t.Fatalf("首根跌破初始权益应省略 peak_at 且 trough=origin, bars=1：%+v", m1)
@@ -261,11 +261,11 @@ func TestMetricsEdgeBoundaries(t *testing.T) {
 	ruinNoFlagLong := NewAccumulator(1, 244, 5)
 	baseEq := []float64{1.05, 0.95, 0.8, 0.5, 0.0}
 	for i, eq := range baseEq {
-		ruinNoFlagShort.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: eq}, 1)
-		ruinNoFlagLong.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: eq}, 1)
+		ruinNoFlagShort.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: eq}, 1)
+		ruinNoFlagLong.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: eq}, 1)
 	}
 	for i := len(baseEq); i < len(baseEq)+20; i++ {
-		ruinNoFlagLong.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: 0}, 0)
+		ruinNoFlagLong.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: 0}, 0)
 	}
 	ms, ml := ruinNoFlagShort.Finish(), ruinNoFlagLong.Finish()
 	if ms.AnnualizedVolatility == nil || ml.AnnualizedVolatility == nil || *ms.AnnualizedVolatility != *ml.AnnualizedVolatility {
@@ -280,7 +280,7 @@ func TestMetricsEdgeBoundaries(t *testing.T) {
 	eq := 1.0
 	for i := 0; i < 6; i++ {
 		eq *= 0.99
-		allNeg.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: eq}, 1)
+		allNeg.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: eq}, 1)
 	}
 	mn := allNeg.Finish()
 	if mn.BarWinRate == nil || *mn.BarWinRate != 0 || mn.BarPayoffRatio == nil || *mn.BarPayoffRatio != 0 {
@@ -290,7 +290,7 @@ func TestMetricsEdgeBoundaries(t *testing.T) {
 	// 4. 微小回撤（0.001%）经 Round4 归零后，不输出巨额 Calmar 或残余回撤区间。
 	tinyDD := NewAccumulator(1, 244, 5)
 	for i, v := range []float64{1.01, 1.02, 1.01999, 1.03, 1.04, 1.05} {
-		tinyDD.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityAfter: v}, 1)
+		tinyDD.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityAfter: v}, 1)
 	}
 	mt := tinyDD.Finish()
 	if mt.MaxDrawdown != 0 || mt.CalmarRatio != nil || !mt.MaxDrawdownTroughAt.IsZero() || mt.MaxDrawdownBars != 0 {
@@ -303,7 +303,7 @@ func TestRefactorParityWithLegacyMetrics(t *testing.T) {
 	type step struct {
 		ok       bool
 		reason   string
-		outcome  book.Outcome
+		outcome  position.Outcome
 		holdings int
 	}
 	// legacyCompute 精确复现重构前 replay/metrics.go 的独立逐期计算逻辑，用来做逐字段等价回归校验。
@@ -572,7 +572,7 @@ func TestRefactorParityWithLegacyMetrics(t *testing.T) {
 				st := step{
 					ok:       i%4 != 3,
 					reason:   "skip_test",
-					outcome:  book.Outcome{EquityAfter: eq, Turnover: 0.15, Fee: 0.5, Bankrupt: i == tc.bankruptAt},
+					outcome:  position.Outcome{EquityAfter: eq, Turnover: 0.15, Fee: 0.5, Bankrupt: i == tc.bankruptAt},
 					holdings: 3,
 				}
 				steps[i] = st
@@ -597,9 +597,9 @@ func TestRefactorParityWithLegacyMetrics(t *testing.T) {
 	}
 }
 
-// 真实账本驱动 accumulator：独立按持仓价差反算毛盈亏并与毛 Margin 对拍（锁住资金费符号与滑点累计），同时验证零成交、极小成交归零与 JSON 编码边界。
+// 真实持仓簿驱动 accumulator：独立按持仓价差反算毛盈亏并与毛 Margin 对拍（锁住资金费符号与滑点累计），同时验证零成交、极小成交归零与 JSON 编码边界。
 func TestMarginIdentityWithBookAndZeroTradedOmission(t *testing.T) {
-	pb := book.NewBook(1.0, 5, 4, 3)
+	pb := position.NewBook(1.0, 5, 4, 3)
 	pb.SlippageRate = 0.0002 // 2 bps
 	acc := NewAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
 
@@ -625,7 +625,7 @@ func TestMarginIdentityWithBookAndZeroTradedOmission(t *testing.T) {
 		{"ETH|swap": 0.0002},
 	}
 
-	// 独立于账本费用/滑点/资金费的纯价差盈亏累计，用来打破恒等式同义反复，锁住资金费符号与滑点累计。
+	// 独立于持仓簿费用/滑点/资金费的纯价差盈亏累计，用来打破恒等式同义反复，锁住资金费符号与滑点累计。
 	rawPricePnL := 0.0
 	expectedFundingPaid := 0.0
 	expectedSlippage := 0.0
@@ -635,7 +635,7 @@ func TestMarginIdentityWithBookAndZeroTradedOmission(t *testing.T) {
 				rawPricePnL += pos.Quantity * (px - pos.LastPrice)
 			}
 		}
-		out := pb.Step(book.Step{Prices: pricesSeq[i], Targets: targetsSeq[i], OK: true, Funding: fundingSeq[i]})
+		out := pb.Step(position.Step{Prices: pricesSeq[i], Targets: targetsSeq[i], OK: true, Funding: fundingSeq[i]})
 		expectedFundingPaid += out.Funding
 		expectedSlippage += out.Traded * pb.SlippageRate
 		acc.Add(origin.Add(time.Duration(i+1)*time.Hour), true, "", out, pb.Holdings())
@@ -683,7 +683,7 @@ func TestMarginIdentityWithBookAndZeroTradedOmission(t *testing.T) {
 	// 零成交回放：省略毛/净 Margin 与 Fitness。
 	idle := NewAccumulatorForBar(1.0, "crypto_24x7", "1d", 24*time.Hour, false)
 	for i := 1; i <= 10; i++ {
-		idle.Add(origin.AddDate(0, 0, i), true, "", book.Outcome{EquityBefore: 1, EquityAfter: 1}, 0)
+		idle.Add(origin.AddDate(0, 0, i), true, "", position.Outcome{EquityBefore: 1, EquityAfter: 1}, 0)
 	}
 	mi := idle.Finish()
 	if mi.TotalTraded != 0 || mi.GrossMarginBps != nil || mi.NetMarginBps != nil || mi.Fitness != nil {
@@ -692,7 +692,7 @@ func TestMarginIdentityWithBookAndZeroTradedOmission(t *testing.T) {
 
 	// 微小成交额（落在 (1e-9, 5e-9) 经 Round8 归零）应同步省略毛/净 Margin，不产生 total_traded=0 却带非空 Margin 的矛盾。
 	tinyTraded := NewAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
-	tinyTraded.Add(origin.Add(time.Hour), true, "", book.Outcome{EquityBefore: 1.0, EquityAfter: 1.0 + 1e-10, Traded: 2e-9}, 1)
+	tinyTraded.Add(origin.Add(time.Hour), true, "", position.Outcome{EquityBefore: 1.0, EquityAfter: 1.0 + 1e-10, Traded: 2e-9}, 1)
 	mt := tinyTraded.Finish()
 	if mt.TotalTraded != 0 || mt.GrossMarginBps != nil || mt.NetMarginBps != nil {
 		t.Fatalf("total_traded 修约归零时应同步省略 Margin：%+v", mt)
@@ -700,7 +700,7 @@ func TestMarginIdentityWithBookAndZeroTradedOmission(t *testing.T) {
 
 	// 零盈亏但有成交：JSON 应显式保留 gross_margin_bps=0 与 net_margin_bps=0，且 total_slippage=0 被省略。
 	zeroPnL := NewAccumulatorForBar(1.0, "crypto_24x7", "1h", time.Hour, false)
-	zeroPnL.Add(origin.Add(time.Hour), true, "", book.Outcome{EquityBefore: 1.0, EquityAfter: 1.0, Traded: 0.5}, 1)
+	zeroPnL.Add(origin.Add(time.Hour), true, "", position.Outcome{EquityBefore: 1.0, EquityAfter: 1.0, Traded: 0.5}, 1)
 	mz := zeroPnL.Finish()
 	rawJSON, err := json.Marshal(mz)
 	if err != nil {
@@ -725,7 +725,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	for i, r := range dailyRets {
 		eq *= 1 + r
 		barEnd := time.Date(2026, 9, 1+i, 15, 0, 0, 0, shanghai).UTC()
-		aDaily.Add(barEnd, true, "", book.Outcome{
+		aDaily.Add(barEnd, true, "", position.Outcome{
 			EquityAfter: eq,
 			SpotValue:   eq,
 			Turnover:    0.10,
@@ -764,7 +764,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 				for h := 0; h < 24; h++ {
 					stepTarget := curEq + (targetEq-curEq)*float64(h+1)/24.0
 					barEnd := start.Add(time.Duration(day*24+h+1) * time.Hour)
-					acc.Add(barEnd, true, "", book.Outcome{
+					acc.Add(barEnd, true, "", position.Outcome{
 						EquityAfter:    stepTarget,
 						SwapGrossValue: 2.0 * stepTarget, // 2x 总敞口
 						Turnover:       0.01,             // 日单边换手 0.24
@@ -797,7 +797,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 			for i, r := range dailyRets {
 				cur *= 1 + r*scale
 				barEnd := time.Date(2026, 9, 1+i, 15, 0, 0, 0, shanghai).UTC()
-				acc.Add(barEnd, true, "", book.Outcome{
+				acc.Add(barEnd, true, "", position.Outcome{
 					EquityAfter:    cur,
 					SwapGrossValue: scale * cur,
 					Turnover:       baseTO * scale,
@@ -826,11 +826,11 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 				stepEq := curEq + (targetEq-curEq)*float64(h+1)/24.0
 				switch {
 				case h < 6:
-					acc.Add(barEnd, false, "no_data", book.Outcome{EquityAfter: stepEq, SwapGrossValue: 2.0 * stepEq}, 2)
+					acc.Add(barEnd, false, "no_data", position.Outcome{EquityAfter: stepEq, SwapGrossValue: 2.0 * stepEq}, 2)
 				case h < 12:
-					acc.Add(barEnd, true, "", book.Outcome{EquityAfter: stepEq}, 0)
+					acc.Add(barEnd, true, "", position.Outcome{EquityAfter: stepEq}, 0)
 				default:
-					acc.Add(barEnd, true, "", book.Outcome{EquityAfter: stepEq, SwapGrossValue: 2.0 * stepEq, Turnover: 0.02, Traded: 0.04 * stepEq}, 2)
+					acc.Add(barEnd, true, "", position.Outcome{EquityAfter: stepEq, SwapGrossValue: 2.0 * stepEq, Turnover: 0.02, Traded: 0.04 * stepEq}, 2)
 				}
 			}
 			curEq = targetEq
@@ -867,7 +867,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 					barEnd = afternoonStart.Add(time.Duration(b-24) * 5 * time.Minute).UTC()
 				}
 				stepEq := cur + (target-cur)*float64(b+1)/48.0
-				acc.Add(barEnd, true, "", book.Outcome{
+				acc.Add(barEnd, true, "", position.Outcome{
 					EquityAfter: stepEq,
 					SpotValue:   stepEq,
 					Turnover:    0.005, // 48 * 0.005 = 0.24 / 交易日
@@ -903,7 +903,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 			usEq *= 1 + dailyRets[i]
 			// 16:00 纽约当地时间（冬令时 21:00Z，夏令时 20:00Z）均按纽约日期归组。
 			barEnd := time.Date(2026, 3, day, 16, 0, 0, 0, ny).UTC()
-			usAcc.Add(barEnd, true, "", book.Outcome{EquityAfter: usEq, SpotValue: usEq, Turnover: 0.1}, 1)
+			usAcc.Add(barEnd, true, "", position.Outcome{EquityAfter: usEq, SpotValue: usEq, Turnover: 0.1}, 1)
 		}
 		if usAcc.daily.Len() != len(usDates) {
 			t.Fatalf("美股跨夏令时应归为 %d 个交易日，实际 %d", len(usDates), usAcc.daily.Len())
@@ -946,7 +946,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 					barEnd = time.Date(year, month, d.day, 13, 5, 0, 0, hk).Add(time.Duration(b-30) * 5 * time.Minute).UTC()
 				}
 				stepEq := hkEq + (d.target-hkEq)*float64(b+1)/float64(barsInDay)
-				hkAcc.Add(barEnd, true, "", book.Outcome{EquityAfter: stepEq, SpotValue: stepEq, Turnover: 0.002}, 1)
+				hkAcc.Add(barEnd, true, "", position.Outcome{EquityAfter: stepEq, SpotValue: stepEq, Turnover: 0.002}, 1)
 			}
 			hkEq = d.target
 		}
@@ -971,7 +971,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 		eqC := 1.0
 		for i := 1; i <= 6; i++ {
 			eqC *= 1 + dailyRets[i-1]
-			accCoarse.Add(origin.Add(time.Duration(i)*tc.dur), true, "", book.Outcome{EquityAfter: eqC, SpotValue: eqC, Turnover: 0.1, Traded: 0.2 * eqC}, 1)
+			accCoarse.Add(origin.Add(time.Duration(i)*tc.dur), true, "", position.Outcome{EquityAfter: eqC, SpotValue: eqC, Turnover: 0.1, Traded: 0.2 * eqC}, 1)
 		}
 		mc := accCoarse.Finish()
 		if mc.SharpeRatio == nil {
@@ -988,7 +988,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	for i, r := range dailyRets {
 		eqL *= 1 + r*0.001
 		barEnd := time.Date(2026, 9, 1+i, 15, 0, 0, 0, shanghai).UTC()
-		lowExp.Add(barEnd, true, "", book.Outcome{EquityAfter: eqL, SpotValue: 0.002 * eqL, Turnover: 0.001, Traded: 0.002 * eqL}, 1)
+		lowExp.Add(barEnd, true, "", position.Outcome{EquityAfter: eqL, SpotValue: 0.002 * eqL, Turnover: 0.001, Traded: 0.002 * eqL}, 1)
 	}
 	ml := lowExp.Finish()
 	if ml.DailySharpeRatio == nil || ml.Fitness != nil {
@@ -1003,7 +1003,7 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 	}{{1.05, false}, {1.08, false}, {0.9, false}, {0.5, false}, {0.0, true}, {0.0, false}, {0.0, false}}
 	for i, s := range seq {
 		barEnd := time.Date(2026, 9, 1+i, 15, 0, 0, 0, shanghai).UTC()
-		bankrupt.Add(barEnd, true, "", book.Outcome{EquityAfter: s.eq, SpotValue: s.eq, Bankrupt: s.bp}, 1)
+		bankrupt.Add(barEnd, true, "", position.Outcome{EquityAfter: s.eq, SpotValue: s.eq, Bankrupt: s.bp}, 1)
 	}
 	mb := bankrupt.Finish()
 	if mb.DailySharpeRatio != nil || mb.Fitness != nil {
@@ -1024,13 +1024,13 @@ func TestDailySharpeAndBrainFitness(t *testing.T) {
 		if isLast {
 			eqVal = 0
 		}
-		out := book.Outcome{EquityAfter: eqVal, SpotValue: eqVal, Bankrupt: isLast}
+		out := position.Outcome{EquityAfter: eqVal, SpotValue: eqVal, Bankrupt: isLast}
 		bpShort.Add(barEnd, true, "", out, 1)
 		bpLong.Add(barEnd, true, "", out, 1)
 	}
 	for h := 7*24 + 12; h < 17*24; h++ {
 		barEnd := bpStart.Add(time.Duration(h+1) * time.Hour)
-		bpLong.Add(barEnd, true, "", book.Outcome{EquityAfter: 0}, 0)
+		bpLong.Add(barEnd, true, "", position.Outcome{EquityAfter: 0}, 0)
 	}
 	ms1h, ml1h := bpShort.Finish(), bpLong.Finish()
 	if ms1h.DailyAnnualizedVolatility == nil || ml1h.DailyAnnualizedVolatility == nil {

@@ -29,6 +29,8 @@ const (
 	StorageViewIndexVersion = 1
 	// FactorEngineStateVersion 是 factor-engine 本地状态（seriesstore、watermark、gaplog、param_cache.json）的格式版本。
 	FactorEngineStateVersion = 3
+	// StrategyStateVersion 是 strategy SQLite 库中序列化 JSON（如 pool.State.books、回放 summary_json.book）的状态格式版本。
+	StrategyStateVersion = 2
 	// LifecycleStateVersion 是 packages/lifecycle 持久化文件 lifecycle.json 的结构版本。
 	LifecycleStateVersion = 1
 	// LogCenterStorageVersion 是 logcenter 日志存储（分区目录与 part 文件）的格式版本，也写在每个 part 的 meta.json 里。
@@ -44,6 +46,7 @@ const (
 	PartStoragePebbleLayout = "storage_pebble_layout"
 	PartStorageViewIndex    = "storage_view_index"
 	PartFactorEngineState   = "factor_engine_state"
+	PartStrategyState       = "strategy_state"
 	PartLifecycle           = "lifecycle"
 	PartLogCenterStorage    = "logcenter_storage"
 )
@@ -62,6 +65,14 @@ type Record struct {
 func LifecycleParts() map[string]string {
 	return map[string]string{
 		PartLifecycle: strconv.Itoa(LifecycleStateVersion),
+	}
+}
+
+// StrategyParts 返回 strategy 组件的附加格式组成部分（生命周期 + 策略状态 JSON 格式版本）。
+func StrategyParts() map[string]string {
+	return map[string]string{
+		PartLifecycle:     strconv.Itoa(LifecycleStateVersion),
+		PartStrategyState: strconv.Itoa(StrategyStateVersion),
 	}
 }
 

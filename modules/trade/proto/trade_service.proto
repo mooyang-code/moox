@@ -861,7 +861,7 @@ message ExecutionCapabilities {
   repeated OrderType order_types = 3;
   repeated FillPolicy fill_policies = 4;
   bool can_close_paper_account = 5;
-  // 是否能查询账单/资金流水（币安现货没有统一流水接口）。
+  // 是否能查询资金流水（币安现货没有统一流水接口）。
   bool bills = 6;
 }
 
@@ -1144,7 +1144,7 @@ message ReleaseTotalRiskEventsRsp {
   common.RetInfo ret_info = 1;
 }
 
-service TradeConsoleService {
+service TradeMgr {
   rpc CreateTradingAccount(CreateTradingAccountReq) returns (CreateTradingAccountRsp);
   rpc UpdateTradingAccount(UpdateTradingAccountReq) returns (UpdateTradingAccountRsp);
   rpc GetTradingAccount(GetTradingAccountReq) returns (GetTradingAccountRsp);
@@ -1224,7 +1224,7 @@ service TradeConsoleService {
   rpc ControlLifecycle(common.ControlLifecycleReq) returns (common.ControlLifecycleRsp);
 }
 
-// 账单/资金流水：手续费、资金费、已实现盈亏、划转等，从交易所即查即用（模拟盘由本地成交和资金费记录生成），按时间倒序。
+// 资金流水：手续费、资金费、已实现盈亏、划转等，从交易所即查即用（模拟盘由本地成交和资金费记录生成），按时间倒序。
 message ListAccountBillsReq {
   string trading_account_id = 1;
   // 毫秒时间戳；不传时默认近 7 天，最长 90 天。

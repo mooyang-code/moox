@@ -33,7 +33,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/transport"
 )
 
-const ownerTradePath = "trpc.moox.trade.TradeConsoleService"
+const ownerTradePath = "trpc.moox.trade.TradeMgr"
 const ownerHostID = "gateway-owner-e2e"
 
 // ownerDirectory 像真实网关的本机目录那样下发快照里的主机与部署，调用方按内嵌的服务目录自己展开。

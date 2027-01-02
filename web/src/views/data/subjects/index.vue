@@ -3,7 +3,7 @@
     <div class="moox-inner">
       <a-alert v-if="!selectedSpaceId" type="warning" show-icon>请先在顶部选择空间</a-alert>
       <template v-else>
-        <PageTitleTabs :model-value="activeTab" :items="tabs" aria-label="数据对象" @change="onTabChange" />
+        <PageTitleTabs :model-value="activeTab" :items="tabs" aria-label="标的与标签" @change="onTabChange" />
         <section class="subjects-content">
           <TagsTab v-if="activeTab === 'tags'" :space-id="selectedSpaceId" @openMembers="openMembers" />
           <MembersTab v-else :space-id="selectedSpaceId" :initial-tag-id="selectedTagId" @tag-change="openMembers" />

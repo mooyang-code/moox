@@ -61,7 +61,7 @@ output: ret
 	same.CreatedAt, same.UpdatedAt = time.Unix(1, 0), time.Unix(2, 0)
 	require.Equal(t, want, DefinitionHash(same))
 	require.NotEqual(t, base.SpecHash, same.SpecHash, "SpecHash 跟随原文")
-	// 编译失败（expr 版本不一致）时按原文派生稳定、非空的指纹：周期标记与账本要求指纹非空。
+	// 编译失败（expr 版本不一致）时按原文派生稳定、非空的指纹：周期标记与缺口日志要求指纹非空。
 	broken := FactorDef{Spec: "output: nope(close)"}
 	require.NotEmpty(t, DefinitionHash(broken))
 	require.Equal(t, DefinitionHash(broken), DefinitionHash(broken))

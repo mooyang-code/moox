@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -47,12 +47,12 @@ type Decision struct {
 	Reason     string
 	Fill       exchange.Fill
 }
-type MatchReducer interface {
-	ApplyFillToOrderTx(context.Context, *store.Tx, store.OrderRecord, exchange.Fill, fillreduce.Source) error
+type MatchApplier interface {
+	ApplyFillToOrderTx(context.Context, *store.Tx, store.OrderRecord, exchange.Fill, fillapply.Source) error
 }
 type Matcher struct {
 	Store         *store.Store
-	Reducer       MatchReducer
+	Applier       MatchApplier
 	DecideContext func(context.Context, store.OrderRecord) (Decision, error)
 	Enqueue       func(string)
 	// WakeTarget 在成交入账后唤醒目标收敛，下一笔子单不必等定时器。
@@ -472,14 +472,14 @@ func (m *Matcher) matchOrder(ctx context.Context, candidate store.OrderRecord, d
 				return tx.CancelPaperOrder(current, candidate.Version, orderdomain.RejectCodeReduceOnly, "paper reduce-only capacity changed")
 			}
 		}
-		if m.Reducer == nil {
-			return tx.CancelPaperOrder(current, candidate.Version, orderdomain.RejectCodeUnknown, "paper matcher reducer is not configured")
+		if m.Applier == nil {
+			return tx.CancelPaperOrder(current, candidate.Version, orderdomain.RejectCodeUnknown, "paper matcher applier is not configured")
 		}
-		err = m.Reducer.ApplyFillToOrderTx(ctx, tx, current, decision.Fill, fillreduce.Source{
+		err = m.Applier.ApplyFillToOrderTx(ctx, tx, current, decision.Fill, fillapply.Source{
 			SpaceID: current.SpaceID, TradingAccountID: current.TradingAccountID,
-			Kind: fillreduce.OriginPaperMatcher,
+			Kind: fillapply.OriginPaperMatcher,
 		})
-		if errors.Is(err, fillreduce.ErrDuplicateFill) {
+		if errors.Is(err, fillapply.ErrDuplicateFill) {
 			return nil
 		}
 		return err

@@ -416,7 +416,7 @@ func buildComplexXS3FFixture(tb testing.TB, numSyms, numBars int) benchFixture {
 	}
 }
 
-func BenchmarkSimple300Dense(b *testing.B) {
+func BenchmarkSimple300Fast(b *testing.B) {
 	fix := buildSimple300Fixture(b, 300, 480)
 	ctx := context.Background()
 	b.ReportAllocs()
@@ -435,7 +435,7 @@ func BenchmarkSimple300Dense(b *testing.B) {
 	}
 }
 
-func BenchmarkComplexXS3FDense(b *testing.B) {
+func BenchmarkComplexXS3FFast(b *testing.B) {
 	fix := buildComplexXS3FFixture(b, 300, 480)
 	ctx := context.Background()
 	b.ReportAllocs()
@@ -455,7 +455,7 @@ func BenchmarkComplexXS3FDense(b *testing.B) {
 	}
 }
 
-func BenchmarkSimple300Dense8760(b *testing.B) {
+func BenchmarkSimple300Fast8760(b *testing.B) {
 	fix := buildSimple300Fixture(b, 300, 8760)
 	ctx := context.Background()
 	b.ReportAllocs()
@@ -474,7 +474,7 @@ func BenchmarkSimple300Dense8760(b *testing.B) {
 	}
 }
 
-func BenchmarkComplexXS3FDense8760(b *testing.B) {
+func BenchmarkComplexXS3FFast8760(b *testing.B) {
 	fix := buildComplexXS3FFixture(b, 300, 8760)
 	ctx := context.Background()
 	b.ReportAllocs()
@@ -518,8 +518,8 @@ func runParallel10(b *testing.B, fn func() error) {
 	}
 }
 
-// BenchmarkSimple300Dense8760Parallel10 按 10 并发同时跑 10 路完整 300×8760 回测（每轮 87600 bar）。
-func BenchmarkSimple300Dense8760Parallel10(b *testing.B) {
+// BenchmarkSimple300Fast8760Parallel10 按 10 并发同时跑 10 路完整 300×8760 回测（每轮 87600 bar）。
+func BenchmarkSimple300Fast8760Parallel10(b *testing.B) {
 	fix := buildSimple300Fixture(b, 300, 8760)
 	ctx := context.Background()
 	runParallel10(b, func() error {
@@ -535,8 +535,8 @@ func BenchmarkSimple300Dense8760Parallel10(b *testing.B) {
 	})
 }
 
-// BenchmarkComplexXS3FDense8760Parallel10 按 10 并发同时跑 10 路完整复杂策略 300×8760 回测（每轮 87600 bar）。
-func BenchmarkComplexXS3FDense8760Parallel10(b *testing.B) {
+// BenchmarkComplexXS3FFast8760Parallel10 按 10 并发同时跑 10 路完整复杂策略 300×8760 回测（每轮 87600 bar）。
+func BenchmarkComplexXS3FFast8760Parallel10(b *testing.B) {
 	fix := buildComplexXS3FFixture(b, 300, 8760)
 	ctx := context.Background()
 	runParallel10(b, func() error {

@@ -143,7 +143,7 @@ func (tx *Tx) closedPaperPositionValuation(account TradingAccountRecord) (shared
 		if err != nil {
 			return margin, unrealized, valuedAt, fmt.Errorf("%w: paper position unrealized PnL", ErrInvalidRecord)
 		}
-		// The fill reducer updates these derived fields atomically with the
+		// The fill applier updates these derived fields atomically with the
 		// position. Account snapshot refresh may have failed after that commit.
 		margin = margin.Add(used)
 		unrealized = unrealized.Add(pnl)

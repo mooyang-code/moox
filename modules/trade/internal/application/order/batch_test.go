@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -299,7 +299,7 @@ func TestSubmitBatchCloseReadinessAcquiresAccountLock(t *testing.T) {
 	after, err := db.GetTradingAccountByID(ctx, account1.TradingAccountID)
 	require.NoError(t, err)
 	require.False(t, after.Ready)
-	require.Equal(t, fillreduce.AwaitingBalanceReason, after.LastError)
+	require.Equal(t, fillapply.AwaitingBalanceReason, after.LastError)
 }
 
 func TestCloseBatchAccountReadinessHonorsLockDeadline(t *testing.T) {

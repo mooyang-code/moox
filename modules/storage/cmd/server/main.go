@@ -168,7 +168,7 @@ type datasetReader interface {
 	ListDatasets(context.Context, metadata.DatasetQuery) ([]*pb.Dataset, *pb.PageResult, error)
 }
 
-// bucketCleaner 是主服务 Pebble 库的保留期清理：按数据集删早于给定日桶的行、账本与完成标记，
+// bucketCleaner 是主服务 Pebble 库的保留期清理：按数据集删早于给定日桶的行、周期记录与完成标记，
 // 另按变更日志的保留期（默认 7 天）删变更日志。
 type bucketCleaner interface {
 	CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID string, beforeBucket time.Time) (uint64, error)

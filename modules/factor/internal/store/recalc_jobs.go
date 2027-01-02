@@ -39,7 +39,7 @@ type RecalcJob struct {
 	// DefaultFilled 是按默认参数新补的期次（成员键 → 闭区间 [起始秒, 结束秒] 列表，相邻期次已合并）：
 	// 原行不存在、或原行的 __params 里没有这个成员，只能用默认参数算出来，与当时的实时结果不保证一致。
 	DefaultFilled map[string][]TimeRange `json:"default_filled,omitempty"`
-	// Avoid 是避让频率的规范写法（packages/avoidwin），none 表示不避让。
+	// Avoid 是避让频率的规范写法（packages/avoidwindow），none 表示不避让。
 	Avoid     string    `json:"avoid"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

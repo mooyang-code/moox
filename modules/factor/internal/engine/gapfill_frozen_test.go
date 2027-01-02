@@ -107,7 +107,7 @@ func TestSeriesFollowerRecomputeSelectionIsNotFrozen(t *testing.T) {
 	factor := gapFactor("ma", domain.FactorTypeTimeSeries, false)
 	f := newGapFixture(t, fakeUniverse{}, factor)
 	follower := &seriesFollower{sets: f.sets, source: fakeColumns{}, exec: f.chunks}
-	set, _ := f.sets.SetByID("fset")
+	set, _ := f.sets.TaskByID("fset")
 	err := follower.run(context.Background(), set, map[string]struct{}{"BTC": {}}, false, gapT0, gapT0.Add(time.Minute))
 	require.NoError(t, err)
 	require.Len(t, f.chunks.calls, 1)
@@ -211,7 +211,7 @@ func TestGapFillerDailyTaskMergesOnlyAdjacentDays(t *testing.T) {
 	}}
 	f := newGapFixture(t, fakeUniverse{}, factor)
 	set := f.sets.sets["fset"]
-	set.Set.Freq = "1d"
+	set.Task.Freq = "1d"
 	f.filler.cfg.GiveUpAfter = 10 * day // 日线任务的待办要等好几天：不能被 6 小时的放弃时限先记 gave_up
 	f.sets.sets["fset"] = set
 	frozenFiller(f, universe)

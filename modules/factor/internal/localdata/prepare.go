@@ -18,11 +18,11 @@ import (
 )
 
 // Prepare 为一个任务准备数据：读数据集字段 → 取同步基线或跟进变更 → 把本地补到最新已收盘的一根 → 载入内存窗口。
-// 可以重复调用（目录变化、任务新启用时）；窗口载入完成之前该任务的实时周期按预热处理（本期不算、记账本）。
+// 可以重复调用（目录变化、任务新启用时）；窗口载入完成之前该任务的实时周期按预热处理（本期不算、记缺口日志）。
 // 窗口内存会超出进程预算时拒绝，并给出原因。
 func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []string) error {
-	src := sourceOf(set.Set)
-	step, err := seriesstore.Step(set.Set.Freq)
+	src := sourceOf(set.Task)
+	step, err := seriesstore.Step(set.Task.Freq)
 	if err != nil {
 		return err
 	}
@@ -37,7 +37,7 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 	setLookback := domain.MaxLookback(set.Members)
 	// 回看超限只拒绝这个任务：在登记之前检查，并撤掉它原有的登记（定义改长的情况），不动数据源共用的就绪状态。
 	if err := d.LookbackError(set); err != nil {
-		d.ReleaseTask(set.Set)
+		d.ReleaseTask(set.Task)
 		return err
 	}
 	numeric := serieswindow.NumericFields(fields)
@@ -63,12 +63,12 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 	d.settleFlush(st)
 	// 登记本任务，再按全部登记任务的标的并集与最大回看准备数据源。
 	st.regsMu.Lock()
-	st.regs[set.Set.TaskID] = setReg{lookback: setLookback, subjects: append([]string(nil), subjects...), observed: observedMembers(set.Members)}
+	st.regs[set.Task.TaskID] = setReg{lookback: setLookback, subjects: append([]string(nil), subjects...), observed: observedMembers(set.Members)}
 	// others 是其余登记任务的最大回看：本任务把窗口拉长后超出内存上限时，只拒绝本任务（见下面的 refuse）。
 	lookback, others, union, observed := 1, 1, map[string]struct{}{}, false
 	for taskID, reg := range st.regs {
 		lookback = max(lookback, reg.lookback)
-		if taskID != set.Set.TaskID {
+		if taskID != set.Task.TaskID {
 			others = max(others, reg.lookback)
 		}
 		observed = observed || reg.observed
@@ -126,7 +126,7 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 	refuse := func(err error) error {
 		if setLookback > others && st.win.Load() != nil {
 			st.regsMu.Lock()
-			delete(st.regs, set.Set.TaskID)
+			delete(st.regs, set.Task.TaskID)
 			st.regsMu.Unlock()
 			st.spec.Lookback = others
 			return err
@@ -320,7 +320,7 @@ func (d *Data) HistorySubjects(ctx context.Context, plan pipeline.Plan) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	src := sourceOf(plan.Set)
+	src := sourceOf(plan.Task)
 	synced, err := d.syncedSubjects(ctx, src)
 	if err != nil {
 		return nil, fmt.Errorf("列出数据源上正在同步的标的：%w", err)
@@ -362,7 +362,7 @@ func factorsOverLookback(members []domain.MemberDef, n int) *LookbackExceededErr
 // LookbackError 报告任务里有没有成员的回看超过数据源的回看上限 N（设计 8.1）。只看这个任务：
 // 同一数据源上的其他任务照常计算，引擎按任务把它排除出追赶并给出“回看数量”检查项。
 func (d *Data) LookbackError(set domain.EngineTask) error {
-	if over := factorsOverLookback(set.Members, d.lookbackLimit(sourceOf(set.Set))); over != nil {
+	if over := factorsOverLookback(set.Members, d.lookbackLimit(sourceOf(set.Task))); over != nil {
 		return over
 	}
 	return nil

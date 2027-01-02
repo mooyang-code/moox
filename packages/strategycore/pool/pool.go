@@ -1,4 +1,4 @@
-// Package pool 是策略池的求值核心（设计 3.5）：每期各成员先独立求出目标，池按成员模拟账本的净值分配资金，再合成池目标。
+// Package pool 是策略池的求值核心（设计 3.5）：每期各成员先独立求出目标，池按成员持仓簿的净值分配资金，再合成池目标。
 // 它是纯函数：实时求值、预热与测试里的历史推进都调用同一个 Step，状态只通过 engine.State 传递。
 package pool
 
@@ -10,16 +10,16 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
 const (
-	// InitialEquity 是成员模拟账本的初始权益：净值序列从 1 起算，只用相对值。
+	// InitialEquity 是成员持仓簿的初始权益：净值序列从 1 起算，只用相对值。
 	InitialEquity = 1
-	// LiquidateBars 是成员账本里缺价的持仓连续缺价这么多期后清算（与研究回放的默认值一致）。
+	// LiquidateBars 是成员持仓簿里缺价的持仓连续缺价这么多期后清算（与研究回放的默认值一致）。
 	LiquidateBars = 3
 )
 
@@ -73,13 +73,13 @@ func NewConfig(strategy dsl.Strategy, mode dsl.Market, members map[string]dsl.St
 	return Config{Spec: *strategy.Pool, Portfolio: strategy.Portfolio, Mode: mode, Sides: sides, Clock: clock}, nil
 }
 
-// newBook 构造一个成员的模拟账本：股票池的费率用 fees.equity_bps，停牌（缺价）时按最后价格保持持仓、不清算；
+// newBook 构造一个成员的持仓簿：股票池的费率用 fees.equity_bps，停牌（缺价）时按最后价格保持持仓、不清算；
 // 加密池缺价 LiquidateBars 期后清算。
-func (c Config) newBook() *book.Book {
+func (c Config) newBook() *position.Book {
 	if c.Mode.Select == dsl.MarketEquity {
-		return book.NewBook(InitialEquity, c.Spec.Fees.EquityBps, c.Spec.Fees.SwapBps, 0)
+		return position.NewBook(InitialEquity, c.Spec.Fees.EquityBps, c.Spec.Fees.SwapBps, 0)
 	}
-	return book.NewBook(InitialEquity, c.Spec.Fees.SpotBps, c.Spec.Fees.SwapBps, LiquidateBars)
+	return position.NewBook(InitialEquity, c.Spec.Fees.SpotBps, c.Spec.Fees.SwapBps, LiquidateBars)
 }
 
 // MemberIDs 返回成员 id（按池里的顺序）。
@@ -95,10 +95,10 @@ type State struct {
 	Ratios map[string]string `json:"ratios,omitempty"`
 	// Drift 是 drift 分配的状态（分配系数、分步再平衡、冻结截止），其他分配方式为空。
 	Drift *DriftState `json:"drift,omitempty"`
-	// Series 是各成员模拟账本的净值序列，最后一个值是最后推进那一期的期末净值，只保留最长窗口所需的长度。
+	// Series 是各成员持仓簿的净值序列，最后一个值是最后推进那一期的期末净值，只保留最长窗口所需的长度。
 	Series map[string][]float64 `json:"series,omitempty"`
-	// Books 是各成员的模拟账本（全精度）。
-	Books map[string]*book.Book `json:"books,omitempty"`
+	// Books 是各成员的持仓簿（全精度）。
+	Books map[string]*position.Book `json:"books,omitempty"`
 }
 
 // DecodeState 解析 engine.State.Pool；空值是尚未开始的池。
@@ -109,6 +109,9 @@ func DecodeState(raw json.RawMessage) (State, error) {
 	}
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return State{}, fmt.Errorf("池状态无法解析：%w", err)
+	}
+	if state.Started && len(state.Books) == 0 {
+		return State{}, errors.New("池状态无效：已启动但缺少成员持仓簿（books）")
 	}
 	return state, nil
 }
@@ -139,28 +142,28 @@ func AnyPassed(members []MemberResult) bool {
 type Input struct {
 	// BarIndex 是这根 bar 在日历中的序号。
 	BarIndex int64
-	// Prices 是本期各（标的|市场）的收盘价（只含有价的），键是 engine.TargetKey；成员账本的估值与成交都用它，
-	// 要覆盖账本里全部持仓的键，而不只是成员本期预期的标的。
+	// Prices 是本期各（标的|市场）的收盘价（只含有价的），键是 engine.TargetKey；成员持仓簿的估值与成交都用它，
+	// 要覆盖持仓簿里全部持仓的键，而不只是成员本期预期的标的。
 	Prices map[string]float64
 	// Funding 是本期各永续键本根累计的资金费率（键是 engine.TargetKey，只含有值的）：池写了 fees.funding_column 时，
 	// 调用方按 FundingKeys 读取这一列放进来；没写时不用。
 	Funding map[string]float64
-	// Suspended 标记本期停牌的（标的|市场）键：成员账本对停牌无价持仓仅冻结不递增 MissingBars、不触发强平。
+	// Suspended 标记本期停牌的（标的|市场）键：成员持仓簿对停牌无价持仓仅冻结不递增 MissingBars、不触发强平。
 	Suspended map[string]bool
 	// Members 是各成员本期的结果，覆盖池的全部成员。
 	Members []MemberResult
 }
 
 // Step 推进池一期。previous 是上一期的完整状态（没有时为零值）；返回的决策里 State 是新的完整状态。
-// 只有所有成员都没通过时才返回 skipped：状态不变，账本不推进（缺的期之后沿用上一个净值补齐）。
+// 只有所有成员都没通过时才返回 skipped：状态不变，持仓簿不推进（缺的期之后沿用上一个净值补齐）。
 // 计算顺序（设计第 6 节末尾的 12 步）：
 //   - 第 1 步：成员目标（没通过的沿用上期权重）；
-//   - 第 2 步：成员账本按本根收盘价估值（Mark，不调仓，结算资金费）；
+//   - 第 2 步：成员持仓簿按本根收盘价估值（Mark，不调仓，结算资金费）；
 //   - 第 3 步：比例。fixed、rotation、inv_vol 用上一期末为止的净值序列（不用本根估值），再乘择时、按步长限制；drift 按本根估值漂移（见 drift.go）；
 //   - 第 4～5 步：drift 的波动冻结与侧内再平衡；
 //   - 第 6～7 步：净敞口与总杠杆区间；
 //   - 第 8～9 步：条件转移，池目标 = Σ 比例 × 成员目标；
-//   - 第 10 步：成员账本按成员目标调仓（Rebalance），追加本期净值；
+//   - 第 10 步：成员持仓簿按成员目标调仓（Rebalance），追加本期净值；
 //   - 第 11～12 步：单标的上限与转移、leverage 与 max_weight（成员冻结的（标的|市场）保持上期池目标）。
 func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) {
 	ids := cfg.MemberIDs()
@@ -200,7 +203,7 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 		}
 	}
 	if state.Books == nil {
-		state.Books = make(map[string]*book.Book, len(ids))
+		state.Books = make(map[string]*position.Book, len(ids))
 	}
 	if state.Series == nil {
 		state.Series = make(map[string][]float64, len(ids))
@@ -212,13 +215,13 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 			funding = map[string]float64{}
 		}
 	}
-	// 第 2 步：成员账本估值。drift 在估值之前按账本里上一次调仓后的持仓与估值价算 ρ、π。
+	// 第 2 步：成员持仓簿估值。drift 在估值之前按持仓簿里上一次调仓后的持仓与估值价算 ρ、π。
 	drift := cfg.Spec.Allocation.Method == dsl.AllocationDrift
 	var returns map[string]memberReturn
 	if drift {
 		returns = make(map[string]memberReturn, len(ids))
 	}
-	marks := make(map[string]book.Outcome, len(ids))
+	marks := make(map[string]position.Outcome, len(ids))
 	for _, id := range ids {
 		mb := state.Books[id]
 		if mb == nil {
@@ -291,9 +294,9 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 			}
 		}
 	}
-	// 第 10 步：成员账本按成员目标调仓（没通过的成员只做收尾），追加本期净值。
+	// 第 10 步：成员持仓簿按成员目标调仓（没通过的成员只做收尾），追加本期净值。
 	for _, id := range ids {
-		outcome, err := state.Books[id].Rebalance(marks[id], book.Step{Prices: in.Prices, Targets: floatTargets(results[id]), Hold: heldKeys(results[id]), Suspended: in.Suspended, OK: results[id].passed(), Funding: funding})
+		outcome, err := state.Books[id].Rebalance(marks[id], position.Step{Prices: in.Prices, Targets: floatTargets(results[id]), Hold: heldKeys(results[id]), Suspended: in.Suspended, OK: results[id].passed(), Funding: funding})
 		if err != nil {
 			return engine.Decision{}, fmt.Errorf("成员 %s：%w", id, err)
 		}
@@ -417,7 +420,7 @@ func memberWeights(result MemberResult, previous engine.State) (map[string]quant
 	return weights, nil
 }
 
-// floatTargets 是成员账本本期的目标权重（浮点，与研究回放一致）；没通过的成员账本只估值、不调仓，目标不用。
+// floatTargets 是成员持仓簿本期的目标权重（浮点，与研究回放一致）；没通过的成员持仓簿只估值、不调仓，目标不用。
 func floatTargets(result MemberResult) map[string]float64 {
 	targets := make(map[string]float64)
 	if !result.passed() {
@@ -429,7 +432,7 @@ func floatTargets(result MemberResult) map[string]float64 {
 	return targets
 }
 
-// heldKeys 是成员账本本期只保持数量的键；没通过的成员账本不调仓，不用。
+// heldKeys 是成员持仓簿本期只保持数量的键；没通过的成员持仓簿不调仓，不用。
 func heldKeys(result MemberResult) []string {
 	if !result.passed() {
 		return nil
@@ -492,7 +495,7 @@ func (r MemberResult) detail() string {
 	return ""
 }
 
-// summary 构造本期的池明细。alloc 与 perMember 为空表示池本期被跳过（账本没有推进，比例沿用上期）。
+// summary 构造本期的池明细。alloc 与 perMember 为空表示池本期被跳过（持仓簿没有推进，比例沿用上期）。
 func summary(cfg Config, ids []string, results map[string]MemberResult, state State, alloc *allocation, perMember map[string]map[string]quant.Decimal) *engine.PoolSummary {
 	out := &engine.PoolSummary{Method: cfg.Spec.Allocation.Method, Timing: cfg.Spec.Timing != nil, Members: make([]engine.PoolMemberSummary, 0, len(ids))}
 	for _, id := range ids {
@@ -562,7 +565,7 @@ func summary(cfg Config, ids []string, results map[string]MemberResult, state St
 	return out
 }
 
-// PriceKeys 返回本期成员账本需要价格的（标的|市场）键：各账本里已有的持仓，加上通过的成员本期的目标。
+// PriceKeys 返回本期成员持仓簿需要价格的（标的|市场）键：各持仓簿里已有的持仓，加上通过的成员本期的目标。
 // 调用方按这些键读取收盘价放进 Input.Prices。
 func PriceKeys(previous engine.State, members []MemberResult) ([]string, error) {
 	state, err := DecodeState(previous.Pool)
@@ -594,8 +597,8 @@ func PriceKeys(previous engine.State, members []MemberResult) ([]string, error) 
 	return keys, nil
 }
 
-// FundingKeys 返回本期结算资金费要读费率的永续键：各成员账本上一根估值后的快照（含之后平掉的仓位），排序。
-// 没写 fees.funding_column 时账本不记快照，返回空。
+// FundingKeys 返回本期结算资金费要读费率的永续键：各成员持仓簿上一根估值后的快照（含之后平掉的仓位），排序。
+// 没写 fees.funding_column 时持仓簿不记快照，返回空。
 func FundingKeys(state State) []string {
 	seen := map[string]struct{}{}
 	for _, mb := range state.Books {
@@ -611,7 +614,7 @@ func FundingKeys(state State) []string {
 	return keys
 }
 
-// SkippedSummary 构造池本期被跳过时的摘要（成员状态与原因、账本与比例沿用上期）：就绪判断阶段所有成员都没通过、不经过 Step 时用它，
+// SkippedSummary 构造池本期被跳过时的摘要（成员状态与原因、持仓簿与比例沿用上期）：就绪判断阶段所有成员都没通过、不经过 Step 时用它，
 // 池的详情里这些期才不是空的。results 覆盖池的全部成员。
 func SkippedSummary(cfg Config, previous engine.State, results []MemberResult) (*engine.PoolSummary, error) {
 	ids := cfg.MemberIDs()

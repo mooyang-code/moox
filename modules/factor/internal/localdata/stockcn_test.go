@@ -98,7 +98,7 @@ func TestStockCN5mAcrossBreaks(t *testing.T) {
 			data := New(Config{Store: store, Storage: storage, Admit: memadmit.New(0), Now: func() time.Time { return now }})
 			runner := pipeline.NewRunner(storage, data, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1})
 			set := domain.EngineTask{
-				Set: domain.FactorTask{TaskID: "stock5m", SpaceID: "stockcn", SourceDatasetID: "stock_bars", Freq: "5m",
+				Task: domain.FactorTask{TaskID: "stock5m", SpaceID: "stockcn", SourceDatasetID: "stock_bars", Freq: "5m",
 					ResultDatasetID: "factor_stock", Status: domain.TaskStatusEnabled},
 				Members: domain.AsMembers(
 					domain.MustDefinition("ma", "ma", "output: ts_mean(close, 10)\n"),
@@ -126,7 +126,7 @@ func TestStockCN5mAcrossBreaks(t *testing.T) {
 			}
 
 			plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{
-				Set: set.Set, Members: set.Members, PeriodTime: period, UniverseSubjects: subjects, CarryColumns: []string{"close", "volume"},
+				Task: set.Task, Members: set.Members, PeriodTime: period, UniverseSubjects: subjects, CarryColumns: []string{"close", "volume"},
 			})
 			require.NoError(t, err)
 			outcome, err := runner.Run(context.Background(), plan)
@@ -164,7 +164,7 @@ func TestStockCNCoverageExemptsNewDatasetWithinRetention(t *testing.T) {
 		now := cstTime(t, "2026-11-05 09:36")
 		data := New(Config{Store: store, Storage: storage, Admit: memadmit.New(0), Now: func() time.Time { return now }})
 		set := domain.EngineTask{
-			Set: domain.FactorTask{TaskID: "cn5m", SpaceID: "stockcn", SourceDatasetID: "stock_bars", Freq: "5m",
+			Task: domain.FactorTask{TaskID: "cn5m", SpaceID: "stockcn", SourceDatasetID: "stock_bars", Freq: "5m",
 				ResultDatasetID: "factor_stock", Status: domain.TaskStatusEnabled},
 			Members: domain.AsMembers(meanN(c.lookback)),
 		}

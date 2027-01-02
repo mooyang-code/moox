@@ -50,7 +50,7 @@ func Reconcile(ctx context.Context, cfg *Config, req ReconcileRequest) (Reconcil
 	if _, err := cache.Load(); err != nil {
 		return ReconcileSummary{}, err
 	}
-	set, err := cache.Set(strings.TrimSpace(req.TaskID))
+	set, err := cache.Task(strings.TrimSpace(req.TaskID))
 	if err != nil {
 		return ReconcileSummary{}, err
 	}
@@ -64,8 +64,8 @@ func Reconcile(ctx context.Context, cfg *Config, req ReconcileRequest) (Reconcil
 	if err != nil {
 		return ReconcileSummary{}, err
 	}
-	src := seriesstore.Source{SpaceID: set.Set.SpaceID, DatasetID: set.Set.SourceDatasetID, Freq: set.Set.Freq}
-	return ReconcileSummary{TaskID: set.Set.TaskID, Source: src.String(), Subjects: res.Subjects, Replaced: len(res.Replaced), Followed: len(res.Followed)}, nil
+	src := seriesstore.Source{SpaceID: set.Task.SpaceID, DatasetID: set.Task.SourceDatasetID, Freq: set.Task.Freq}
+	return ReconcileSummary{TaskID: set.Task.TaskID, Source: src.String(), Subjects: res.Subjects, Replaced: len(res.Replaced), Followed: len(res.Followed)}, nil
 }
 
 // BackfillRequest 是历史回补命令的输入。
@@ -105,7 +105,7 @@ func Backfill(ctx context.Context, cfg *Config, req BackfillRequest) (BackfillSu
 	if _, err := cache.Load(); err != nil {
 		return BackfillSummary{}, err
 	}
-	set, err := cache.Set(strings.TrimSpace(req.TaskID))
+	set, err := cache.Task(strings.TrimSpace(req.TaskID))
 	if err != nil {
 		return BackfillSummary{}, err
 	}
@@ -119,12 +119,12 @@ func Backfill(ctx context.Context, cfg *Config, req BackfillRequest) (BackfillSu
 	if err != nil {
 		return BackfillSummary{}, err
 	}
-	src := seriesstore.Source{SpaceID: set.Set.SpaceID, DatasetID: set.Set.SourceDatasetID, Freq: set.Set.Freq}
+	src := seriesstore.Source{SpaceID: set.Task.SpaceID, DatasetID: set.Task.SourceDatasetID, Freq: set.Task.Freq}
 	subjects := len(req.Subjects)
 	if subjects == 0 {
 		if all, err := store.Subjects(src); err == nil {
 			subjects = len(all)
 		}
 	}
-	return BackfillSummary{TaskID: set.Set.TaskID, Source: src.String(), Subjects: subjects, Extended: extended}, nil
+	return BackfillSummary{TaskID: set.Task.TaskID, Source: src.String(), Subjects: subjects, Extended: extended}, nil
 }

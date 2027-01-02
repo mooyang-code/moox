@@ -225,7 +225,7 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		"modules/strategy/internal/tradeowner/gateway.go": {
 			caller:        "strategy",
 			wrapperFunc:   "invoke",
-			serviceFixed:  "trpc.moox.trade.TradeConsoleService",
+			serviceFixed:  "trpc.moox.trade.TradeMgr",
 			serviceArgIdx: -1,
 			methodArgIdx:  1,
 		},

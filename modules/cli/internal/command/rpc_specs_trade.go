@@ -1,8 +1,8 @@
 package command
 
-// 交易（TradeConsoleService）只读查询。写操作见 rpc_specs_trade_write.go。
+// 交易（TradeMgr）只读查询。写操作见 rpc_specs_trade_write.go。
 
-const tradeConsole = "trpc.moox.trade.TradeConsoleService"
+const tradeConsole = "trpc.moox.trade.TradeMgr"
 
 func init() {
 	rpcGroupShort["trade"] = "交易：账户、组合、订单、成交、持仓、权益、收益拆解、操作记录、下架名单；写操作默认只预览，--yes 才执行"
@@ -48,7 +48,7 @@ func init() {
 				instantFlag("start-time", "start_time", "起点（RFC3339）", false), instantFlag("end-time", "end_time", "终点（RFC3339）", false)}},
 		rpcSpec{Path: []string{"trade", "positions"}, Short: "列出持仓（统一含永续合约与现货/股票余额）", Service: tradeConsole, Method: "ListPositions",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "逻辑账户 ID"), strFlag("account-id", "trading_account_id", "交易账户 ID"), strFlag("instrument-id", "instrument_id", "合约或标的")}},
-		rpcSpec{Path: []string{"trade", "bills"}, Short: "查询交易账户的账单/资金流水（手续费、资金费、已实现盈亏、划转）", Service: tradeConsole, Method: "ListAccountBills",
+		rpcSpec{Path: []string{"trade", "bills"}, Short: "查询交易账户的资金流水（手续费、资金费、已实现盈亏、划转）", Service: tradeConsole, Method: "ListAccountBills",
 			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID"), instantFlag("start-time", "start_time", "起点（RFC3339，默认 7 天前）", false),
 				instantFlag("end-time", "end_time", "终点（RFC3339，默认现在）", false), intFlag("limit", "limit", "最多条数（默认 200，最多 1000）"),
 				strFlag("market-type", "market_type", "要查流水的市场（spot 或 swap）；账户开通多个市场且都支持流水时必填")}},

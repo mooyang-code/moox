@@ -937,7 +937,7 @@ components:
     health:
       port: 11210
     services:
-      - path: trpc.moox.trade.TradeConsoleService
+      - path: trpc.moox.trade.TradeMgr
         port: 11200
         console_name: trade
         methods:

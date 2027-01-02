@@ -729,7 +729,7 @@ export function replayFeeText(
   return replay.slippage_bps ? `${fee}，滑点 ${replay.slippage_bps} bps` : fee;
 }
 
-/** 一期理论账本里的一个持仓：id 是（标的|市场）键，label 是展示文本，市值对永续是带符号的名义价值，weight 是相对总权益权重。 */
+/** 一期持仓簿里的一个持仓：id 是（标的|市场）键，label 是展示文本，市值对永续是带符号的名义价值，weight 是相对总权益权重。 */
 export interface ReplayPosition {
   id: string;
   instrument_id: string;
@@ -743,7 +743,7 @@ export interface ReplayPosition {
   missing_bars: number;
 }
 
-/** 一期的持仓账本与摘要：现金占期末权益的比例、持仓、成交、未达成与清算的标的、求值说明。 */
+/** 一期的持仓持仓簿与摘要：现金占期末权益的比例、持仓、成交、未达成与清算的标的、求值说明。 */
 export interface ReplayBarDetail {
   cash: number;
   positions: ReplayPosition[];

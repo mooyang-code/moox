@@ -29,8 +29,8 @@ func TestViewDataReadyContract(t *testing.T) {
 		for _, name := range []string{
 			"event.storage.dataset.period.completed",
 		} {
-			_, ok := registry.Lookup(name, 1)
-			require.True(t, ok, "required event %s must be registered", name)
+			_, ok := registry.Lookup(name, 2)
+			require.True(t, ok, "required event %s v2 must be registered", name)
 		}
 		_, ok := registry.Lookup("event.storage.view.data.ready", 2)
 		require.True(t, ok, "ViewDataReady v2 must be registered")

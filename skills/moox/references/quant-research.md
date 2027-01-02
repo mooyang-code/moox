@@ -55,7 +55,7 @@
 
 ### 1.4 离线研究目录与数据准备（零锁冲突）
 
-> **先建输出目录**：`factor local inspect/report/stress`、`archive partitions download` 与 `data rows export` 写入 `--output` 时**不会自动创建父目录**；若目录不存在，`factor local stress` 甚至会先写完试验账本再因无法创建输出文件报错退出。开始前先在固定研究根目录一次性建好目录：
+> **先建输出目录**：`factor local inspect/report/stress`、`archive partitions download` 与 `data rows export` 写入 `--output` 时**不会自动创建父目录**；若目录不存在，`factor local stress` 甚至会先写完试验日志再因无法创建输出文件报错退出。开始前先在固定研究根目录一次性建好目录：
 
 ```bash
 mkdir -p ./research ./reports ./research-data/crypto-swap-1h ./research-data/stockcn-1d
@@ -132,7 +132,7 @@ python3 "<SKILL_DIR>/scripts/factor_py_check.py" rows-to-csv ./research-data/btc
 
 #### 2.1 先立假说与固定 `--idea-id`
 
-在写 YAML 前，用不超过 3 句话写明经济学假说（赚谁的钱、为何有效、在何种机制下可能失效），并为其分配一个固定、语义清晰的 `--idea-id`（例如 `crypto_rev_vol_2026q4` 或 `cn_opmargin_drift`）。同一研究思路下的全部变体、窗口调整与表达式改写**必须共用同一个 `--idea-id`**，并在固定研究目录执行（或统一传 `--trial-log <固定路径>`，防止切换目录导致账本从 0 计数）。
+在写 YAML 前，用不超过 3 句话写明经济学假说（赚谁的钱、为何有效、在何种机制下可能失效），并为其分配一个固定、语义清晰的 `--idea-id`（例如 `crypto_rev_vol_2026q4` 或 `cn_opmargin_drift`）。同一研究思路下的全部变体、窗口调整与表达式改写**必须共用同一个 `--idea-id`**，并在固定研究目录执行（或统一传 `--trial-log <固定路径>`，防止切换目录导致试验日志从 0 计数）。
 
 按 [`factor-dsl.md`](factor-dsl.md) 写出候选因子库 YAML（格式为 `[{factor_id, name, spec}]`，单库可放多个假设变体并行评测）：
 
@@ -202,10 +202,10 @@ python3 "<SKILL_DIR>/scripts/factor_py_check.py" rows-to-csv ./research-data/btc
 
 #### 2.4 六维鲁棒性压力测试与 Deflated Sharpe（`factor local stress`）
 
-信号初筛通过后，**必须**运行六维压测并携带固定的 `--idea-id`。为防止只压测筛出来的唯一赢家导致试验账本低估 `M`，推荐**省略 `--factor-id` 对同思路因子库的全部候选变体一起跑 `stress`**，或在终验单个优胜因子时把“账本次数 + 未入账的 `report` 与回放选参次数”用 `--trials <总次数>` 显式传入重算严格 DSR：
+信号初筛通过后，**必须**运行六维压测并携带固定的 `--idea-id`。为防止只压测筛出来的唯一赢家导致试验日志低估 `M`，推荐**省略 `--factor-id` 对同思路因子库的全部候选变体一起跑 `stress`**，或在终验单个优胜因子时把“试验日志次数 + 未入账的 `report` 与回放选参次数”用 `--trials <总次数>` 显式传入重算严格 DSR：
 
 ```bash
-# 加密 1h 六维压测（省略 --factor-id 将库内同思路变体全部纳入账本；自动探测 open 与 quote_volume 列）
+# 加密 1h 六维压测（省略 --factor-id 将库内同思路变体全部纳入试验日志；自动探测 open 与 quote_volume 列）
 "$MOOX_CLI" factor local stress \
   --library ./research/lib.yaml \
   --input ./research-data/crypto-swap-1h \
@@ -241,7 +241,7 @@ python3 "<SKILL_DIR>/scripts/factor_py_check.py" rows-to-csv ./research-data/btc
 | 3. 参数 `±20%` 邻域扫描（`param_scan`） | 对每个声明的 `params` 扫 `0.8x / 0.9x / 1.0x / 1.1x / 1.2x`（小整数补 `±1`） | 邻域任一点爆仓（无条件），或基线显著时出现夏普/RankIC 变号、退化为常值、夏普回落 `> 50%` 触发警告（参数尖峰过拟合） |
 | 4. 流动性收缩（`sub_universe`） | 按 `--liquidity-col` 滚动 `--liquidity-window`（默认 20）期均值缩至高流动性 Top 50% 与 Top 30% | 子池爆仓（无条件），或基线夏普显著时跌幅超广度折算红线 `1 - 0.75·√ratio`（Top 50% 约 `47.0%`、Top 30% 约 `58.9%`；不可分层或基线夏普不显著时回退 RankIC 显著下的跌幅 `> 50%` 或退化为常值）标红 |
 | 5. 分组中性化切换（`neutralization`） | 对比无中性化、行业中性（`--group-col`）与市值/规模 5 分桶中性（`--cap-col`，缺则用流动性代理） | 基线 RankIC 显著时，中性化后信号方差归零（100% 被分组吸收）或 RankIC 衰减 `> 50%` 触发警告（注意：无市值列用 `amount` 代理时实质为流动性中性化） |
-| 6. 试验账本与 DSR（`trial_dsr`） | 按 `--idea-id` 聚合 `./.moox-research-trials.jsonl`（完全相同定义/配置/输入自动去重），按 Bailey & López de Prado (2014) 算 DSR | 累计试验 `> 50` 次触发过拟合红线；工具本身**不按 DSR 数值自动标红**，人工评审建议以 `DSR ≥ 0.95` 为参考门槛（只读临时验算才用 `--no-trial-log`） |
+| 6. 试验日志与 DSR（`trial_dsr`） | 按 `--idea-id` 聚合 `./.moox-research-trials.jsonl`（完全相同定义/配置/输入自动去重），按 Bailey & López de Prado (2014) 算 DSR | 累计试验 `> 50` 次触发过拟合红线；工具本身**不按 DSR 数值自动标红**，人工评审建议以 `DSR ≥ 0.95` 为参考门槛（只读临时验算才用 `--no-trial-log`） |
 
 **重要判定前提与退出门槛（必读）**：
 - **基线统计显著性门槛与静默跳过说明**：维度 1～5 的全部衰减类 `red`/`warn` 判定均以基线统计显著为前提（`IC`/`RankIC` 需 `|均值| ≥ 0.01`，组合夏普需 `|Sharpe| ≥ 0.5`，且样本 `≥ 10` 期时均需 `|t| ≥ 1.5`）。当基线不显著时：
@@ -525,8 +525,8 @@ rules:
 | 把信号评估和压测当成同一条命令，或跳过 `factor local inspect` 直接跑回测 | 忽略字段稀疏/季频更新/除权缺口，写出无意义的短窗差分因子 | 严格按 `factor local inspect`（优先 JSON）→ `factor local check` → `factor local report` → `factor local stress` 顺序执行 |
 | 看到 `factor local stress` 输出 0 条告警就直接放行 | 基线统计显著性不足（`\|IC\| < 0.01`、`\|Sharpe\| < 0.5` 或 `\|t\| < 1.5`）时衰减判定被跳过（且 `param_scan` 不写 `message`、变号计数停在 0）；基线自身爆仓时维度 1/3/4 也不发爆仓红线 | 先核对基线 `bankrupt == false` 与基线 `sharpe` / `rank_ic_mean` / `rank_ic_t_stat` 跨过门槛，再逐维查 `message` 与 `skipped_reason`；除无行业列的行业中性化与无参数因子的 `param_scan` 标不适用外，其余跳过均视为未检验 |
 | A 股离线评估漏传 `--observed-grid` 或 `--adj-col adj_factor`，或在原始采集归档上硬传 `--cap-col total_mv` | 节假日错误填充、除权产生约 −50% 假亏损，或因源归档不含因子列 `total_mv` 直接报错 | A 股离线固定带 `--observed-grid --adj-col adj_factor`；读原始归档省略 `--cap-col`（用 `amount` 代理），仅含市值列的结果归档/CSV 才传 `--cap-col` |
-| 离线 `--from` 未预留 `lookback`，或未先建 `--output` 父目录 | 前 `lookback - 1` 根全为 NaN，或 `stress` 记完账本后因目录不存在写报告失败 | `--from` 提前至少 `lookback` 根；开工先 `mkdir -p` 建好全部数据与报告目录 |
-| 只把 `report` 筛出的 1 个赢家跑 `stress`、切换工作目录、换 `--idea-id` 或滥用 `--no-trial-log` | 账本严重低估真实试验次数 `M`，DSR 虚高掩盖过拟合 | 固定目录与 `--idea-id`，整库跑 `stress` 并在终验把未入账的 `report`/回放试参次数通过 `--trials` 合并折减 |
+| 离线 `--from` 未预留 `lookback`，或未先建 `--output` 父目录 | 前 `lookback - 1` 根全为 NaN，或 `stress` 记完试验日志后因目录不存在写报告失败 | `--from` 提前至少 `lookback` 根；开工先 `mkdir -p` 建好全部数据与报告目录 |
+| 只把 `report` 筛出的 1 个赢家跑 `stress`、切换工作目录、换 `--idea-id` 或滥用 `--no-trial-log` | 试验日志严重低估真实试验次数 `M`，DSR 虚高掩盖过拟合 | 固定目录与 `--idea-id`，整库跑 `stress` 并在终验把未入账的 `report`/回放试参次数通过 `--trials` 合并折减 |
 | 策略回放超 View 10,000 根上限、边看全样本边调参、或把 `liquidations` 当爆仓 / 漏看 `bankrupt_at` | 报起点过早、OOS 污染失真、或把缺价清算误认爆仓 / 漏看真爆仓 | 1h View 回放控制在 417 天内（长历史用 `--input compute` 或离线归档）；调优期只回放到切分点；以 `bankrupt_at` 判爆仓 |
 | 把全池等权基准混进策略池内部 `CompareReplays`、把 `delta_max_drawdown` 符号读反，或拿模拟盘 `live: false` 滑点当实盘滑点 | 扭曲策略池等权下跌日集合、误判回撤增减、低估真实盘口冲击 | 池内相关性与基准超额分两次对比；`delta_max_drawdown < 0` 为回撤缩小；模拟盘只验规则与方向，实盘滑点按 `live: true` 成交校准 |
 | 在策略 DSL 或交易代码里尝试写“回撤自动逆势加仓”的自动化逻辑 | 遇到逻辑永久失效时马丁式放大亏损直至爆仓 | 回撤停机与仓位干预须人工复核后执行，只写进上线前评审表，绝不自动化逆势加仓 |

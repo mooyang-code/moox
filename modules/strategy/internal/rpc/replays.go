@@ -84,7 +84,7 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	}
 	fundingColumn := strings.TrimSpace(req.GetFundingColumn())
 	if fundingColumn != "" && strategy.IsPool() {
-		return &strategypb.StartReplayRsp{RetInfo: invalid(errors.New("策略池的资金费不在回放任务上写：请写在池 DSL 的 strategy_pool.fees.funding_column，成员账本都按它结算"))}, nil
+		return &strategypb.StartReplayRsp{RetInfo: invalid(errors.New("策略池的资金费不在回放任务上写：请写在池 DSL 的 strategy_pool.fees.funding_column，成员持仓簿都按它结算"))}, nil
 	}
 	if fundingColumn != "" && !dsl.ValidColumnName(fundingColumn) {
 		return &strategypb.StartReplayRsp{RetInfo: invalid(fmt.Errorf("funding_column %q 必须是 View 里的列名", fundingColumn))}, nil

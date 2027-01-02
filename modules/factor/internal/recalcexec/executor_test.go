@@ -23,7 +23,7 @@ type progressRecord struct {
 func executorSelection(subjects ...string) Selection {
 	member := testRecalcFactor("close_factor", domain.MemberStatusEnabled, 3)
 	return Selection{
-		Set: domain.FactorTask{
+		Task: domain.FactorTask{
 			TaskID: "ftask_bars_1m", SpaceID: "crypto", SourceDatasetID: "dataset_bars_1m", Freq: "1m",
 			ResultDatasetID: "dataset_factor_bars_1m", Status: domain.TaskStatusEnabled,
 		},
@@ -185,7 +185,7 @@ const (
 	recalcKey = "recalc:ftask_bars_1m"
 )
 
-// countingLocks 按键记录取锁顺序与当前是否持有（补算锁的键带 "recalc:" 前缀，与 setlock 一致）。
+// countingLocks 按键记录取锁顺序与当前是否持有（补算锁的键带 "recalc:" 前缀，与 tasklock 一致）。
 type countingLocks struct {
 	mu   sync.Mutex
 	keys []string
@@ -249,7 +249,7 @@ func pipelineSelection(factors ...recalcMember) Selection {
 		defs = append(defs, factor.def)
 	}
 	return Selection{
-		Set: domain.FactorTask{
+		Task: domain.FactorTask{
 			TaskID: "ftask_bars_1m", SpaceID: "crypto", SourceDatasetID: "dataset_bars_1m", Freq: "1m",
 
 			ResultDatasetID: "dataset_factor_bars_1m", Status: domain.TaskStatusEnabled,

@@ -6,7 +6,7 @@ import "testing"
 // 管理台与 moox-cli 均可解除禁止（CLI 须预览并由用户确认），名单、持有者与下架记录的查询是只读方法。
 func TestTradeDelistMethodsCallerBoundary(t *testing.T) {
 	c := mustCatalog(t)
-	const service = "trpc.moox.trade.TradeConsoleService"
+	const service = "trpc.moox.trade.TradeMgr"
 	allowed := map[string]map[string]bool{
 		"UnblockInstrument":      {"console": true, "moox-cli": true},
 		"ListBlockedInstruments": {"console": true, "moox-cli": true},

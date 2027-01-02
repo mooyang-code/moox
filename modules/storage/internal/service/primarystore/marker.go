@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// ReportDatasetPeriodCompleted 追加写入方自己报告的周期完成（source=producer）；账本判定的完成由存储层在周期封口时生成。
+// ReportDatasetPeriodCompleted 追加写入方自己报告的周期完成（source=producer）；周期记录判定的完成由存储层在周期封口时生成。
 func (s *Service) ReportDatasetPeriodCompleted(ctx context.Context, req *pb.ReportDatasetPeriodCompletedReq) (*pb.ReportDatasetPeriodCompletedRsp, error) {
 	if req == nil || req.GetSpaceId() == "" || req.GetMarker().GetDatasetId() == "" {
 		return &pb.ReportDatasetPeriodCompletedRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("space_id and dataset_id are required"))}, nil

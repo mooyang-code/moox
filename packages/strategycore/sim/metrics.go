@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/perfmetrics"
-	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 )
 
 const (
@@ -92,7 +92,7 @@ type Metrics struct {
 	TotalFee    float64 `json:"total_fee"`
 	// TotalSlippage 是全回放累计滑点成本（未计滑点时省略）。
 	TotalSlippage float64 `json:"total_slippage,omitempty"`
-	// TotalFunding 是资金费净收入（收入为正、支出为负），与账本 Outcome.Funding 的符号相反；没有计资金费时省略。
+	// TotalFunding 是资金费净收入（收入为正、支出为负），与持仓簿 Outcome.Funding 的符号相反；没有计资金费时省略。
 	TotalFunding float64 `json:"total_funding,omitempty"`
 	// GrossMarginBps 与 NetMarginBps 分别是单位总成交额的毛/净盈亏（bps）；零成交时省略。
 	GrossMarginBps *float64 `json:"gross_margin_bps,omitempty"`
@@ -142,7 +142,7 @@ type PendingMetric struct {
 	OK           bool
 	Executed     bool
 	SkipReason   string
-	Outcome      book.Outcome
+	Outcome      position.Outcome
 	Holdings     int
 	ClosePrices  map[string]float64
 	AdjFactors   map[string]float64
@@ -497,7 +497,7 @@ func MinAnnualizedBars(calendar, bar string, duration time.Duration) int {
 }
 
 // Add 累计一期不带行情上下文的绩效。
-func (a *Accumulator) Add(barEnd time.Time, ok bool, reason string, outcome book.Outcome, holdings int) {
+func (a *Accumulator) Add(barEnd time.Time, ok bool, reason string, outcome position.Outcome, holdings int) {
 	a.AddDetailed(barEnd, ok, ok, reason, outcome, holdings, BarContext{})
 }
 
@@ -516,7 +516,7 @@ func (a *Accumulator) AddPending(item PendingMetric) {
 const capacityMinDeltaWeight = 1e-6
 
 // AddDetailed 累计一期带行情上下文的完整绩效。
-func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason string, outcome book.Outcome, holdings int, ctx BarContext) {
+func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason string, outcome position.Outcome, holdings int, ctx BarContext) {
 	m := &a.metrics
 	if m.Bars == 0 {
 		m.FirstBarEnd = barEnd
@@ -1008,7 +1008,7 @@ func Limitations(opts LimitationOptions) []string {
 		cost,
 		rebalance,
 	}
-	// 清算阈值为 0 表示不清算（股票成员的账本：停牌时按最后价格保持持仓）。
+	// 清算阈值为 0 表示不清算（股票成员的持仓簿：停牌时按最后价格保持持仓）。
 	if opts.LiquidateAfter > 0 {
 		notes = append(notes, "持有标的连续缺价 "+strconv.Itoa(opts.LiquidateAfter)+" 期后在 ok 期按最后价清算（研究假设）")
 	} else {
@@ -1046,12 +1046,12 @@ func Limitations(opts LimitationOptions) []string {
 
 // PoolLimitationNote 生成策略池回放特有的局限说明条目。
 func PoolLimitationNote(slippageBps, rebalanceThreshold float64, fillMode string, hasAdjFactor, hasLimitPct bool) string {
-	poolNote := "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级账本按回放任务的费率承接"
+	poolNote := "策略池：成员按回放发起时固化的成员版本求值，成员持仓簿是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级持仓簿按回放任务的费率承接"
 	if slippageBps > 0 {
-		poolNote = "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees，不计滑点），只用来分配资金；池目标由池级账本按回放任务的费率与滑点承接"
+		poolNote = "策略池：成员按回放发起时固化的成员版本求值，成员持仓簿是按收盘价成交的模拟曲线（费率用池 DSL 的 fees，不计滑点），只用来分配资金；池目标由池级持仓簿按回放任务的费率与滑点承接"
 	}
 	if rebalanceThreshold > 0 {
-		poolNote += "；调仓阈值只作用于池级账本"
+		poolNote += "；调仓阈值只作用于池级持仓簿"
 	}
 	var poolOnlyFeatures []string
 	if fillMode == FillNextOpen {
@@ -1064,7 +1064,7 @@ func PoolLimitationNote(slippageBps, rebalanceThreshold float64, fillMode string
 		poolOnlyFeatures = append(poolOnlyFeatures, "涨跌停约束")
 	}
 	if len(poolOnlyFeatures) > 0 {
-		poolNote += "；" + strings.Join(poolOnlyFeatures, "、") + "只作用于池级账本"
+		poolNote += "；" + strings.Join(poolOnlyFeatures, "、") + "只作用于池级持仓簿"
 	}
 	return poolNote
 }

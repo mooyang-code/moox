@@ -69,7 +69,7 @@ func TestBlockedSourceExcludesTaskFromCatchup(t *testing.T) {
 			require.Equal(t, domain.TaskCheckFail, checkStatus(checks, tc.check))
 			members := r.catchupMembers()
 			require.Len(t, members, 1)
-			require.Equal(t, "ftask_a", members[0].Set.TaskID)
+			require.Equal(t, "ftask_a", members[0].Task.TaskID)
 		})
 	}
 }
@@ -92,7 +92,7 @@ func TestLookbackBeyondNExcludesOnlyThatTask(t *testing.T) {
 	require.Equal(t, domain.TaskCheckPass, checkStatus(good, "变更同步"))
 	members := r.catchupMembers()
 	require.Len(t, members, 1)
-	require.Equal(t, "ftask_a", members[0].Set.TaskID)
+	require.Equal(t, "ftask_a", members[0].Task.TaskID)
 }
 
 // taskLookbackGate 是测试里替代本地数据层的判断：只有 bad 这个任务回看超限。
@@ -101,7 +101,7 @@ type taskLookbackGate struct{ bad string }
 func (taskLookbackGate) Blocked(seriesstore.Source) error { return nil }
 
 func (g taskLookbackGate) LookbackError(set domain.EngineTask) error {
-	if set.Set.TaskID == g.bad {
+	if set.Task.TaskID == g.bad {
 		return &localdata.LookbackExceededError{N: 5, Factors: []string{"bias"}, Max: 10}
 	}
 	return nil

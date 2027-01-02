@@ -72,11 +72,11 @@ func (d storageData) HistorySubjectsWithin(ctx context.Context, plan Plan, limit
 	if !ok {
 		return []string{}, nil
 	}
-	all, err := lister.ListAllDatasetSubjects(ctx, plan.Set.SpaceID, plan.Set.SourceDatasetID)
+	all, err := lister.ListAllDatasetSubjects(ctx, plan.Task.SpaceID, plan.Task.SourceDatasetID)
 	if err != nil {
 		return nil, err
 	}
-	active, err := lister.ListDatasetSubjects(ctx, plan.Set.SpaceID, plan.Set.SourceDatasetID)
+	active, err := lister.ListDatasetSubjects(ctx, plan.Task.SpaceID, plan.Task.SourceDatasetID)
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +110,8 @@ func (d storageData) HistorySubjectsWithin(ctx context.Context, plan Plan, limit
 	}
 	for lo := 0; lo < len(candidates); lo += historyProbeBatch {
 		batch := candidates[lo:min(len(candidates), lo+historyProbeBatch)]
-		frames, err := d.store.ReadWindow(ctx, storageio.ReadRequest{SpaceID: plan.Set.SpaceID, DatasetID: plan.Set.SourceDatasetID,
-			Freq: plan.Set.Freq, Subjects: batch, Start: start, End: plan.TargetEnd, Columns: []string{column}})
+		frames, err := d.store.ReadWindow(ctx, storageio.ReadRequest{SpaceID: plan.Task.SpaceID, DatasetID: plan.Task.SourceDatasetID,
+			Freq: plan.Task.Freq, Subjects: batch, Start: start, End: plan.TargetEnd, Columns: []string{column}})
 		if err != nil {
 			return nil, err
 		}
@@ -158,13 +158,13 @@ func (d storageData) Load(ctx context.Context, plan Plan) (DataResult, error) {
 		return DataResult{}, err
 	}
 	frames, err := d.store.ReadWindow(ctx, storageio.ReadRequest{
-		SpaceID: plan.Set.SpaceID, DatasetID: plan.Set.SourceDatasetID, Freq: plan.Set.Freq,
+		SpaceID: plan.Task.SpaceID, DatasetID: plan.Task.SourceDatasetID, Freq: plan.Task.Freq,
 		Subjects: append(append([]string(nil), plan.Available...), plan.HistorySubjects...), Start: start, End: plan.TargetEnd, Columns: plan.CarryColumns,
 	})
 	if err != nil {
 		return DataResult{}, err
 	}
-	step, err := seriesstore.Step(plan.Set.Freq)
+	step, err := seriesstore.Step(plan.Task.Freq)
 	if err != nil {
 		return DataResult{}, err
 	}
@@ -222,7 +222,7 @@ func (d storageData) Load(ctx context.Context, plan Plan) (DataResult, error) {
 			rows[subject] = target
 		}
 	}
-	view, err := serieswindow.FromColumns(seriesstore.Source{SpaceID: plan.Set.SpaceID, DatasetID: plan.Set.SourceDatasetID, Freq: plan.Set.Freq}, int64(step/time.Second), numeric, cols)
+	view, err := serieswindow.FromColumns(seriesstore.Source{SpaceID: plan.Task.SpaceID, DatasetID: plan.Task.SourceDatasetID, Freq: plan.Task.Freq}, int64(step/time.Second), numeric, cols)
 	if err != nil {
 		return DataResult{}, fmt.Errorf("试算读到的数据不连续：%w", err)
 	}

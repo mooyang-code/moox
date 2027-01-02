@@ -167,7 +167,7 @@ func (h *Handler) Handle(ctx context.Context, delivery *jetstream.Delivery) jets
 	taskErrs := make([]error, len(sets))
 	var wg sync.WaitGroup
 	for index, engineTask := range sets {
-		set := engineTask.Set
+		set := engineTask.Task
 		if !engineTask.ResultReady {
 			taskErrs[index] = fmt.Errorf("%w: result dataset of factor task %s is not ready", storageio.ErrInfra, set.TaskID)
 			continue
@@ -201,7 +201,7 @@ func (h *Handler) Handle(ctx context.Context, delivery *jetstream.Delivery) jets
 				if !found {
 					return pipeline.Outcome{}, nil
 				}
-				current, currentMembers := fresh.Set, fresh.Members
+				current, currentMembers := fresh.Task, fresh.Members
 				return pipeline.Outcome{}, h.continuity.onEvent(runnerCtx, h, current, currentMembers, event)
 			})
 			if setErr != nil {
@@ -320,7 +320,7 @@ func (h *Handler) livePlan(ctx context.Context, set domain.FactorTask, members [
 		return pipeline.Plan{}, budgetErr
 	}
 	return pipeline.BuildLivePlan(clock, pipeline.LiveInput{
-		Set: set, Members: members, Params: params, PeriodTime: period,
+		Task: set, Members: members, Params: params, PeriodTime: period,
 		UniverseSubjects: scope.universe, UpstreamFailed: scope.failed,
 		CarryColumns: carryColumns, Budget: budget,
 	})

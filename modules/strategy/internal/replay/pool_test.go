@@ -294,7 +294,7 @@ func bigPrice(id string, hour int) float64 {
 }
 
 // 风险 3：10 个成员 × 预热 168 期（每期 500 个标的）的耗时与读取次数。用假客户端，没有 Storage 的网络与查询开销，
-// 测出的是求值、账本与池合成的耗时；读取次数是向 Storage 发出的查询数（成员之间共享）。
+// 测出的是求值、持仓簿与池合成的耗时；读取次数是向 Storage 发出的查询数（成员之间共享）。
 func TestRunPoolTenMembersOneWeekOfHourlyBars(t *testing.T) {
 	if testing.Short() {
 		t.Skip("耗时测量")

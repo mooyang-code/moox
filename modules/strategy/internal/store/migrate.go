@@ -111,7 +111,7 @@ func MigrateSchema(ctx context.Context, dbPath string, opts MigrateSchemaOptions
 		return MigrateSchemaSummary{}, fmt.Errorf("策略数据库路径 %s 是目录而非文件", dbPath)
 	}
 
-	expectedRec, err := sqlitedb.FormatRecord("strategy", schema.AllSQL(), dataformat.LifecycleParts())
+	expectedRec, err := sqlitedb.FormatRecord("strategy", schema.AllSQL(), dataformat.StrategyParts())
 	if err != nil {
 		return MigrateSchemaSummary{}, fmt.Errorf("计算策略期望格式失败：%w", err)
 	}
@@ -127,6 +127,10 @@ func MigrateSchema(ctx context.Context, dbPath string, opts MigrateSchemaOptions
 	if actualRec.Parts[dataformat.PartLifecycle] != expectedRec.Parts[dataformat.PartLifecycle] {
 		return MigrateSchemaSummary{}, fmt.Errorf("strategy lifecycle 格式版本不兼容（实际 %q，期望 %q），无法增量迁移",
 			actualRec.Parts[dataformat.PartLifecycle], expectedRec.Parts[dataformat.PartLifecycle])
+	}
+	if actualRec.Parts[dataformat.PartStrategyState] != expectedRec.Parts[dataformat.PartStrategyState] {
+		return MigrateSchemaSummary{}, fmt.Errorf("strategy 状态 JSON 格式版本不兼容（实际 %q，期望 %q），无法增量迁移",
+			actualRec.Parts[dataformat.PartStrategyState], expectedRec.Parts[dataformat.PartStrategyState])
 	}
 
 	db, err := sqlitedb.OpenSQL(sqlitedb.Options{

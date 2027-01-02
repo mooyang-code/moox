@@ -17,14 +17,14 @@ func TestBuiltInEvents(t *testing.T) {
 	want := []string{
 		"event.collector.instrument.delist_scheduled@1",
 		"event.collector.kline.backfilled@1",
-		"event.storage.dataset.period.completed@1",
+		"event.storage.dataset.period.completed@2",
 		"event.storage.view.data.ready@2",
 		"event.trade.target.weight_requested@1",
 	}
 	wantOwners := map[string]string{
 		"event.collector.instrument.delist_scheduled@1": "collector",
 		"event.collector.kline.backfilled@1":            "collector",
-		"event.storage.dataset.period.completed@1":      "storage",
+		"event.storage.dataset.period.completed@2":      "storage",
 		"event.storage.view.data.ready@2":               "storage",
 		"event.trade.target.weight_requested@1":         "strategy",
 	}

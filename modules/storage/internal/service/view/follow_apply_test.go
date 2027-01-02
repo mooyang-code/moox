@@ -111,7 +111,7 @@ func (p *readyPublisherFake) Publish(_ context.Context, event events.Event, payl
 	return &jetstream.PublishAck{Stream: event.Stream(), Sequence: uint64(len(p.payloads))}, nil
 }
 
-// 跟随路径由完成标记组装的就绪事件：账本判定与写入方上报两种来源的各字段与事件 ID；subject_id 是数据集 ID。
+// 跟随路径由完成标记组装的就绪事件：周期记录判定与写入方上报两种来源的各字段与事件 ID；subject_id 是数据集 ID。
 func TestFollowReadyEventFromMarker(t *testing.T) {
 	occurredAt := time.Date(2026, 8, 7, 0, 1, 0, 0, time.UTC)
 	cases := []struct {
@@ -122,7 +122,7 @@ func TestFollowReadyEventFromMarker(t *testing.T) {
 		eventID string
 	}{
 		{
-			name: "账本判定",
+			name: "周期记录判定",
 			spec: timeSeriesSpec("quant", "kline", "1m"),
 			payload: &eventpb.DatasetPeriodCompleted{
 				DatasetId: "kline", Frequency: "1m", PeriodTime: 1786032000, Status: "degraded", Source: "tracker", SnapshotRef: "universe:kline:1m",

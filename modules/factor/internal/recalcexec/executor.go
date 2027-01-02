@@ -15,7 +15,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -24,9 +24,9 @@ type Runner interface {
 	Run(context.Context, pipeline.Plan) (pipeline.Outcome, error)
 }
 
-// SetLocker 提供一个任务的两把锁（setlock.Locks）：补算锁让写历史周期的后台路径（补算作业、缺口恢复、失效重算）彼此串行；
+// TaskLocker 提供一个任务的两把锁（tasklock.Locks）：补算锁让写历史周期的后台路径（补算作业、缺口恢复、失效重算）彼此串行；
 // 任务锁与实时周期、连续水位追赶共用，后台路径只在写到水位之后的周期时才取（见 Executor.lock）。
-type SetLocker interface {
+type TaskLocker interface {
 	LockRecalcContext(context.Context, string) (func(), error)
 	LockContext(context.Context, string) (func(), error)
 }
@@ -34,7 +34,7 @@ type SetLocker interface {
 // Selection is the input of one recalc chunk: the set, the members to compute,
 // the resolved subjects and the source columns carried into the result.
 type Selection struct {
-	Set      domain.FactorTask
+	Task     domain.FactorTask
 	Members  []domain.MemberDef
 	Subjects []string
 	// FrozenUniverse 为真表示 Subjects 是从周期 marker 读到的冻结全集（已按本批标的过滤）；为假表示只是调用方选的标的
@@ -86,7 +86,7 @@ type config struct {
 	memoryBudget int64
 	chunkRetries int
 	retryBackoff time.Duration
-	locks        SetLocker
+	locks        TaskLocker
 	committed    func(taskID string) (time.Time, bool)
 }
 
@@ -114,7 +114,7 @@ func WithPauseSignal(signal func() <-chan struct{}) Option {
 	return func(cfg *config) { cfg.pauseSignal = signal }
 }
 
-func WithLocks(locks SetLocker) Option { return func(cfg *config) { cfg.locks = locks } }
+func WithLocks(locks TaskLocker) Option { return func(cfg *config) { cfg.locks = locks } }
 
 // WithWatermark 设置连续水位的来源：committed 返回任务已经连续算完的最后一期（轴上，引擎的 Continuity 给出）。
 // 实时周期与追赶只写水位之后的周期，所以只写水位以内周期的运行不取任务锁、不挡实时；没有设置或任务还没有水位时一律取任务锁。
@@ -136,7 +136,7 @@ type Executor struct {
 	begin        func(ctx context.Context, taskID string) (func(), bool)
 	pauseSignal  func() <-chan struct{}
 	runner       Runner
-	locks        SetLocker
+	locks        TaskLocker
 	committed    func(taskID string) (time.Time, bool)
 	chunkPeriods int
 	memoryBudget int64
@@ -209,7 +209,7 @@ func (e *Executor) Run(ctx context.Context, window Window, source SelectionSourc
 // 估算改按实际回看之后仍要收窄：逐行结果与组装这两项随“期数 × 序列数 × 输出列”增长，与回看无关
 // （例如 68 个成员、约 150 个输出与参数列、500 个标的：500 期估算约 5.4GiB，其中结果 1.4GiB、组装 3.6GiB，超过 4GiB 上限）。
 func (e *Executor) runSegments(ctx context.Context, selection Selection, start, end time.Time) (pipeline.Outcome, error) {
-	duration, err := e.duration(selection.Set)
+	duration, err := e.duration(selection.Task)
 	if err != nil {
 		return pipeline.Outcome{}, err
 	}
@@ -248,7 +248,7 @@ func (e *Executor) readParams(ctx context.Context, selection Selection, start, e
 	if e.params == nil || len(varMembers(selection.Members)) == 0 {
 		return paramRows{}, nil
 	}
-	rows, err := e.params.ReadRowParams(ctx, selection.Set, selection.Subjects, start, end)
+	rows, err := e.params.ReadRowParams(ctx, selection.Task, selection.Subjects, start, end)
 	if err != nil {
 		return paramRows{}, fmt.Errorf("读取已有行的 __params：%w", err)
 	}
@@ -270,7 +270,7 @@ func (e *Executor) RunChunkWith(ctx context.Context, source SelectionSource, sta
 	if err != nil {
 		return pipeline.Outcome{}, err
 	}
-	unlock, _, err := e.lock(ctx, probe.Set, end)
+	unlock, _, err := e.lock(ctx, probe.Task, end)
 	if err != nil {
 		return pipeline.Outcome{}, err
 	}
@@ -280,7 +280,7 @@ func (e *Executor) RunChunkWith(ctx context.Context, source SelectionSource, sta
 	}
 	// 先登记在途并检查是否允许写，再读取任务的定义与标的：读取之后才暂停的，暂停会等这次写入结束；
 	// 读取在这次检查之前发生的话，暂停、切换版本、恢复都可能夹在读取与写入之间，写出用旧定义算的结果。
-	release, ok := e.enter(ctx, probe.Set.TaskID)
+	release, ok := e.enter(ctx, probe.Task.TaskID)
 	if !ok {
 		return pipeline.Outcome{}, ErrGated
 	}
@@ -337,24 +337,24 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 		return windowEnd, pipeline.Outcome{}, true, nil
 	}
 	// 本块最远到 limit（内存预算只会让它更短）：按它决定要不要取任务锁，锁在登记在途、重读选择之前取齐。
-	limit, err := e.chunkLimit(selection.Set, start, windowEnd)
+	limit, err := e.chunkLimit(selection.Task, start, windowEnd)
 	if err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
-	unlock, taskLocked, err := e.lock(ctx, selection.Set, limit)
+	unlock, taskLocked, err := e.lock(ctx, selection.Task, limit)
 	if err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
 	defer unlock()
 	if taskLocked {
 		// 持着任务锁时实时计算在等这把锁：不能再为避让策略收线时刻而等，否则正好拖住同任务的实时结果。
-		ctx = avoidwin.Without(ctx)
+		ctx = avoidwindow.Without(ctx)
 	}
 	if err := ctx.Err(); err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
 	// 先登记在途并检查是否允许写，再读取定义与标的（理由同 Run）。
-	release, ok := e.enter(ctx, selection.Set.TaskID)
+	release, ok := e.enter(ctx, selection.Task.TaskID)
 	if !ok {
 		return time.Time{}, pipeline.Outcome{}, false, ErrGated
 	}
@@ -394,7 +394,7 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 		}
 	}
 	// 一次只算一个参数段：分块在参数变化处截断，进度按段推进，段内各期的快照相同。
-	duration, err := e.duration(selection.Set)
+	duration, err := e.duration(selection.Task)
 	if err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
@@ -465,7 +465,7 @@ func (e *Executor) duration(set domain.FactorTask) (time.Duration, error) {
 
 // historyFor 返回有 observed 成员时 [start, end) 的历史截面标的；没有 observed 成员或没有配置来源时为 nil。
 func (e *Executor) historyFor(ctx context.Context, selection Selection, start, end time.Time) ([]string, error) {
-	probe := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: selection.Set, Members: selection.Members, TargetStart: start, TargetEnd: end,
+	probe := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: selection.Task, Members: selection.Members, TargetStart: start, TargetEnd: end,
 		Available: selection.Subjects}
 	if e.history == nil || !probe.Observed() {
 		return nil, nil
@@ -479,7 +479,7 @@ func (e *Executor) historyFor(ctx context.Context, selection Selection, start, e
 
 // chunkEnd 返回分块的终点；history 是 observed 成员额外放进面板的历史截面标的个数（每个按一条序列估计）。
 func (e *Executor) chunkEnd(selection Selection, start, windowEnd time.Time, history int) (time.Time, error) {
-	set := selection.Set
+	set := selection.Task
 	duration, err := e.duration(set)
 	if err != nil {
 		return time.Time{}, err
@@ -729,7 +729,7 @@ func mergeOutcome(into, next pipeline.Outcome) pipeline.Outcome {
 func plan(selection Selection, seg segment, start time.Time, history []string) pipeline.Plan {
 	return pipeline.Plan{
 		HistorySubjects: history,
-		Mode:            pipeline.ModeRecalc, Set: selection.Set, Members: selection.Members, Params: seg.params, BaseParams: seg.base,
+		Mode:            pipeline.ModeRecalc, Task: selection.Task, Members: selection.Members, Params: seg.params, BaseParams: seg.base,
 		TargetStart: start, TargetEnd: seg.end,
 		Expected:       append([]string(nil), selection.Subjects...),
 		Available:      append([]string(nil), selection.Subjects...),

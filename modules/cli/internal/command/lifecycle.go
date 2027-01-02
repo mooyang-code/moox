@@ -29,7 +29,7 @@ var lifecycleModules = []lifecycleModule{
 	{sysctl.Collector, collectMgr},
 	{sysctl.FactorEngine, engineControl},
 	{sysctl.Strategy, "trpc.moox.strategy.StrategyMgr"},
-	{sysctl.Trade, "trpc.moox.trade.TradeConsoleService"},
+	{sysctl.Trade, "trpc.moox.trade.TradeMgr"},
 }
 
 func lifecycleModuleByName(name string) (lifecycleModule, bool) {

@@ -41,7 +41,7 @@ var snapshotCmd = &cobra.Command{
 	Long: "离线研究快照工具（纯 Go Parquet，无 DuckDB/CGO 依赖）：\n" +
 		"  - snapshot export：从本地归档目录或远端归档分区流式转写为不可变多频率 Parquet 快照，支持 --seal-from 物理切分与 --seal-encrypt 加密封存；\n" +
 		"  - snapshot verify：逐文件校验 manifest.json、SHA-256 与 Parquet 行数（支持加密封存目录免口令或 --decrypt-verify 核验）；\n" +
-		"  - snapshot unseal：在交互式终端输入口令，流式解密加密封存目录并完成明文快照自检。",
+		"  - snapshot decrypt：在交互式终端输入口令，流式解密加密封存目录并完成明文快照自检。",
 	Run: func(cmd *cobra.Command, _ []string) {
 		_ = cmd.Help()
 	},
@@ -52,7 +52,7 @@ func init() {
 	snapshotCmd.AddCommand(
 		newSnapshotExportCommand(),
 		newSnapshotVerifyCommand(),
-		newSnapshotUnsealCommand(),
+		newSnapshotDecryptCommand(),
 	)
 }
 
@@ -283,13 +283,13 @@ func newSnapshotVerifyCommand() *cobra.Command {
 	return cmd
 }
 
-func newSnapshotUnsealCommand() *cobra.Command {
+func newSnapshotDecryptCommand() *cobra.Command {
 	var (
 		dir       string
 		outputDir string
 	)
 	cmd := &cobra.Command{
-		Use:          "unseal",
+		Use:          "decrypt",
 		Short:        "在交互式终端输入口令，流式解密加密封存快照目录至指定空目录并完成完整性自检",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,

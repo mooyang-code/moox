@@ -11,7 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -105,7 +105,7 @@ func (l *recalcLoop) RunOnce(ctx context.Context) (bool, error) {
 	if err != nil || !found {
 		return false, err
 	}
-	log.InfoContextf(ctx, "factor_recalc_start job_id=%s task_id=%s start=%s end=%s progress=%s", job.JobID, job.Set.Set.TaskID,
+	log.InfoContextf(ctx, "factor_recalc_start job_id=%s task_id=%s start=%s end=%s progress=%s", job.JobID, job.Task.Task.TaskID,
 		job.Window.Start.Format(time.RFC3339), job.Window.End.Format(time.RFC3339), job.Window.Progress.Format(time.RFC3339))
 	realProgress := job.Window.Progress
 	axis, err := jobToAxis(&job)
@@ -121,7 +121,7 @@ func (l *recalcLoop) RunOnce(ctx context.Context) (bool, error) {
 	case errors.Is(err, recalcexec.ErrGated):
 		// 任务被暂停（或在恢复追赶）：不报失败，归还作业，放行后重新领取并从已上报的进度续跑；
 		// 按没有任务处理，等一个轮询间隔再领取。
-		log.InfoContextf(ctx, "factor_recalc_gated job_id=%s task_id=%s", job.JobID, job.Set.Set.TaskID)
+		log.InfoContextf(ctx, "factor_recalc_gated job_id=%s task_id=%s", job.JobID, job.Task.Task.TaskID)
 		l.giveBack(ctx, job.JobID, realProgress)
 		return false, nil
 	case err == nil:
@@ -148,7 +148,7 @@ func (l *recalcLoop) RunOnce(ctx context.Context) (bool, error) {
 // jobToAxis 把领取到的作业换到轴上（引擎对外接口的入参）：Start 是真实的桶起点，End、Progress 是真实的排他终点
 // （Progress 为零表示还没开始），DefaultFilled 是真实周期的闭区间。
 func jobToAxis(job *PulledJob) (periodclock.Axis, error) {
-	axis, err := periodclock.AxisFor(job.Set.Set.SpaceID, job.Set.Set.Freq)
+	axis, err := periodclock.AxisFor(job.Task.Task.SpaceID, job.Task.Task.Freq)
 	if err != nil {
 		return periodclock.Axis{}, err
 	}
@@ -224,7 +224,7 @@ func convertRanges(ranges map[string][]domain.TimeRange, convert func(time.Time)
 // runJob advances job.Window.Progress and realProgress as chunks are reported,
 // so a failure or giveBack report always carries the exact real-time progress the manager already holds.
 func (l *recalcLoop) runJob(ctx context.Context, job *PulledJob, axis periodclock.Axis, realProgress *time.Time) error {
-	set := job.Set
+	set := job.Task
 	// 补算作业自带定义，领取时现场编译（设计 8）。
 	set.Members = CompileMembers(set.Members)
 	if l.prepare != nil {
@@ -237,20 +237,20 @@ func (l *recalcLoop) runJob(ctx context.Context, job *PulledJob, axis periodcloc
 	// 先等任务预载就绪，再补本地历史、追最新（各一次）：预载之前本地还没有这个数据源，这两步什么都补不到。
 	// 期限与后面等放行共用一个，合计不超过 gateWait。
 	deadline, retry := l.gateWindow()
-	if err := l.waitPreloaded(ctx, set.Set.TaskID, deadline, retry); err != nil {
+	if err := l.waitPreloaded(ctx, set.Task.TaskID, deadline, retry); err != nil {
 		return err
 	}
 	l.extendHistory(ctx, job, axis)
 	l.catchUpLatest(ctx, job)
 	// 避让正在运行的策略收线时刻：结果分批写入前按它等待（pipeline.Runner.writeBatch）；持任务锁的分块会去掉它（见 recalcexec）。
 	// 读不出来（不该发生：提交时已校验）就不避让，不让作业卡住。
-	if spec, err := avoidwin.Parse(job.Avoid); err == nil {
-		ctx = avoidwin.WithSpec(ctx, spec)
+	if spec, err := avoidwindow.Parse(job.Avoid); err == nil {
+		ctx = avoidwindow.WithSpec(ctx, spec)
 	} else if job.Avoid != "" {
 		log.WarnContextf(ctx, "factor_recalc_avoid_invalid job_id=%s avoid=%q error=%v", job.JobID, job.Avoid, err)
 	}
 	lastNote := ""
-	step, stepErr := seriesstore.Step(set.Set.Freq)
+	step, stepErr := seriesstore.Step(set.Task.Freq)
 	if stepErr != nil {
 		return stepErr
 	}
@@ -297,11 +297,11 @@ func (l *recalcLoop) runJob(ctx context.Context, job *PulledJob, axis periodcloc
 		if err != nil {
 			return recalcexec.Selection{}, err
 		}
-		columns, err := l.source.DatasetColumns(ctx, set.Set.SpaceID, set.Set.SourceDatasetID)
+		columns, err := l.source.DatasetColumns(ctx, set.Task.SpaceID, set.Task.SourceDatasetID)
 		if err != nil {
 			return recalcexec.Selection{}, fmt.Errorf("list source dataset columns: %w", err)
 		}
-		return recalcexec.Selection{Set: set.Set, Members: set.Members, Subjects: subjects, Columns: columns}, nil
+		return recalcexec.Selection{Task: set.Task, Members: set.Members, Subjects: subjects, Columns: columns}, nil
 	}
 	return l.runWhenOpen(ctx, deadline, retry, func() error { return l.executor.Run(ctx, job.Window, source, report) })
 }
@@ -379,13 +379,13 @@ func (l *recalcLoop) extendHistory(ctx context.Context, job *PulledJob, axis per
 	if err != nil {
 		return
 	}
-	bars := int(end.Sub(job.Window.Start)/axis.Step()) + domain.MaxLookback(job.Set.Members) + 1
+	bars := int(end.Sub(job.Window.Start)/axis.Step()) + domain.MaxLookback(job.Task.Members) + 1
 	if bars < 1 {
 		return
 	}
-	log.InfoContextf(ctx, "factor_recalc_extend_history job_id=%s task_id=%s bars=%d", job.JobID, job.Set.Set.TaskID, bars)
-	if err := l.history(ctx, job.Set, job.Subjects, bars); err != nil {
-		log.WarnContextf(ctx, "factor_recalc_extend_history_failed job_id=%s task_id=%s error=%v", job.JobID, job.Set.Set.TaskID, err)
+	log.InfoContextf(ctx, "factor_recalc_extend_history job_id=%s task_id=%s bars=%d", job.JobID, job.Task.Task.TaskID, bars)
+	if err := l.history(ctx, job.Task, job.Subjects, bars); err != nil {
+		log.WarnContextf(ctx, "factor_recalc_extend_history_failed job_id=%s task_id=%s error=%v", job.JobID, job.Task.Task.TaskID, err)
 	}
 }
 
@@ -394,13 +394,13 @@ func (l *recalcLoop) catchUpLatest(ctx context.Context, job *PulledJob) {
 	if l.catchUp == nil {
 		return
 	}
-	pulled, err := l.catchUp(ctx, job.Set, job.Subjects, job.Window.End)
+	pulled, err := l.catchUp(ctx, job.Task, job.Subjects, job.Window.End)
 	if err != nil {
-		log.WarnContextf(ctx, "factor_recalc_catch_up_failed job_id=%s task_id=%s error=%v", job.JobID, job.Set.Set.TaskID, err)
+		log.WarnContextf(ctx, "factor_recalc_catch_up_failed job_id=%s task_id=%s error=%v", job.JobID, job.Task.Task.TaskID, err)
 		return
 	}
 	if pulled > 0 {
-		log.InfoContextf(ctx, "factor_recalc_catch_up job_id=%s task_id=%s subjects=%d", job.JobID, job.Set.Set.TaskID, pulled)
+		log.InfoContextf(ctx, "factor_recalc_catch_up job_id=%s task_id=%s subjects=%d", job.JobID, job.Task.Task.TaskID, pulled)
 	}
 }
 
@@ -410,7 +410,7 @@ func setSubjects(ctx context.Context, source SourceDataset, set domain.EngineTas
 	if len(requested) > 0 {
 		return requested, nil
 	}
-	subjects, err := source.ListDatasetSubjects(ctx, set.Set.SpaceID, set.Set.SourceDatasetID)
+	subjects, err := source.ListDatasetSubjects(ctx, set.Task.SpaceID, set.Task.SourceDatasetID)
 	if err != nil {
 		return nil, fmt.Errorf("list source dataset subjects: %w", err)
 	}

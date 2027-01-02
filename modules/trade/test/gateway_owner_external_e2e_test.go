@@ -39,7 +39,7 @@ func TestExternalGatewayOwnerTrade(t *testing.T) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:11200")
 	require.NoError(t, err)
 	var submits, closes atomic.Int32
-	svc := server.New(server.WithNetwork("tcp"), server.WithProtocol("trpc"), server.WithTransport(transport.NewServerTransport()), server.WithServiceName("trpc.moox.trade.TradeConsoleService"), server.WithListener(listener), server.WithFilter(filter.GetServer(spacecontext.SpaceFilterName)), server.WithFilter(func(ctx context.Context, req interface{}, next filter.ServerHandleFunc) (interface{}, error) {
+	svc := server.New(server.WithNetwork("tcp"), server.WithProtocol("trpc"), server.WithTransport(transport.NewServerTransport()), server.WithServiceName("trpc.moox.trade.TradeMgr"), server.WithListener(listener), server.WithFilter(filter.GetServer(spacecontext.SpaceFilterName)), server.WithFilter(func(ctx context.Context, req interface{}, next filter.ServerHandleFunc) (interface{}, error) {
 		switch req.(type) {
 		case *tradepb.SubmitOrderReq:
 			submits.Add(1)
@@ -48,11 +48,11 @@ func TestExternalGatewayOwnerTrade(t *testing.T) {
 		}
 		return next(ctx, req)
 	}))
-	tradepb.RegisterTradeConsoleServiceService(svc, console)
+	tradepb.RegisterTradeMgrService(svc, console)
 	done := make(chan error, 1)
 	go func() { done <- svc.Serve() }()
 	defer func() { _ = svc.Close(nil); <-done }()
-	proxy := tradepb.NewTradeConsoleServiceClientProxy(client.WithTarget("ip://"+listener.Addr().String()), client.WithNetwork("tcp"), client.WithProtocol("trpc"), client.WithTimeout(3*time.Second))
+	proxy := tradepb.NewTradeMgrClientProxy(client.WithTarget("ip://"+listener.Addr().String()), client.WithNetwork("tcp"), client.WithProtocol("trpc"), client.WithTimeout(3*time.Second))
 	var created *tradepb.CreateTradingAccountRsp
 	require.Eventually(t, func() bool {
 		created, err = proxy.CreateTradingAccount(context.Background(), &tradepb.CreateTradingAccountReq{

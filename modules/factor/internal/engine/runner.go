@@ -48,13 +48,13 @@ func (r *measuredRunner) Run(ctx context.Context, plan pipeline.Plan) (pipeline.
 		periodTime = plan.TargetStart
 	}
 	// periodTime 是轴上的周期：日志、指标与运行摘要按真实时间输出。
-	axis, axisErr := periodclock.AxisFor(plan.Set.SpaceID, plan.Set.Freq)
-	shown := periodclock.FormatPeriod(plan.Set.SpaceID, plan.Set.Freq, periodTime)
-	runHandle := r.health.StartRunner(plan.Set.TaskID, started)
+	axis, axisErr := periodclock.AxisFor(plan.Task.SpaceID, plan.Task.Freq)
+	shown := periodclock.FormatPeriod(plan.Task.SpaceID, plan.Task.Freq, periodTime)
+	runHandle := r.health.StartRunner(plan.Task.TaskID, started)
 	defer r.health.EndRunner(runHandle)
-	log.InfoContextf(ctx, "factor_period_start task_id=%s period_time=%s mode=%d", plan.Set.TaskID, shown, plan.Mode)
+	log.InfoContextf(ctx, "factor_period_start task_id=%s period_time=%s mode=%d", plan.Task.TaskID, shown, plan.Mode)
 	outcome, err := r.inner.Run(ctx, plan)
-	taskID := plan.Set.TaskID
+	taskID := plan.Task.TaskID
 	for stage, duration := range outcome.StageDurations {
 		r.metrics.PeriodDuration.WithLabelValues(taskID, stage).Observe(duration.Seconds())
 	}

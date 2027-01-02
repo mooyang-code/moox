@@ -96,7 +96,7 @@ type EngineStatus struct {
 	CatalogHash     string
 	CatalogSyncedAt time.Time
 	// Watermarks 是各任务的连续水位与阻塞状态。
-	Watermarks []SetWatermark
+	Watermarks []TaskWatermark
 	// Lifecycle 是引擎模块自身的生命周期状态（暂停是否已收敛、追赶前置条件）。
 	Lifecycle EngineLifecycle
 	// UDFModules 是引擎当前目录引用的各自定义算子模块（版本）的状态。
@@ -133,8 +133,8 @@ type EngineLifecycle struct {
 	Catchup     *lifecycle.Catchup
 }
 
-// SetWatermark 是一个任务的连续水位：BlockedSince 非零表示阻塞在 BlockedPeriod（还没补到的周期）上。
-type SetWatermark struct {
+// TaskWatermark 是一个任务的连续水位：BlockedSince 非零表示阻塞在 BlockedPeriod（还没补到的周期）上。
+type TaskWatermark struct {
 	TaskID           string
 	CommittedThrough time.Time
 	Target           time.Time
@@ -158,7 +158,7 @@ type EngineInfo struct {
 // dataset is ready to receive writes. SourceSeeding 为真表示源数据集正在首次接入的历史补齐：
 // 任务照常预载，但不计算、不出结果。
 type EngineTask struct {
-	Set           FactorTask
+	Task          FactorTask
 	Members       []MemberDef
 	ResultReady   bool
 	SourceSeeding bool

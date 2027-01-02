@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// 交易（TradeConsoleService）写操作：账户与组合的创建、修改，杠杆，成员，暂停与恢复，人工下单、撤单、清仓，模拟账户的开关。
+// 交易（TradeMgr）写操作：账户与组合的创建、修改，杠杆，成员，暂停与恢复，人工下单、撤单、清仓，模拟账户的开关。
 // 会改动账户或发出订单的命令都默认只预览，--yes 才执行；对实盘账户执行前要先得到用户的明确同意。
 
 // mergeLogicalSettings 取回组合账户现有的 key（order_settings 或 fund_settings），把用户给的字段合并进 settings：

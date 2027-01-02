@@ -356,7 +356,7 @@ func TestUdfActivateWithoutYesAsksServerForDryRunOnly(t *testing.T) {
 func TestFlagDefaultsDoNotOverrideData(t *testing.T) {
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
 	useRPCGateway(t, gateway)
-	spec := rpcSpec{Path: []string{"x", "submit"}, Short: "t", Service: "trpc.moox.trade.TradeConsoleService", Method: "SubmitOrder",
+	spec := rpcSpec{Path: []string{"x", "submit"}, Short: "t", Service: "trpc.moox.trade.TradeMgr", Method: "SubmitOrder",
 		Flags: []rpcFlag{{Name: "order-type", Field: "order_type", Kind: rpcString, Default: "ORDER_TYPE_MARKET"}, {Name: "reason", Field: "reason", Kind: rpcString, Default: "默认原因"}}}
 	_, _, err := runSpecCommand(t, spec, "--space-id", "crypto", "--data", `{"order_type":"ORDER_TYPE_LIMIT","reason":"原始原因"}`)
 	require.NoError(t, err)

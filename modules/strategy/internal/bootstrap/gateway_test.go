@@ -45,7 +45,7 @@ import (
 type strategyGatewayWire struct {
 	factorpb.UnimplementedFactorMgr
 	factorpb.UnimplementedEngineControl
-	tradepb.UnimplementedTradeConsoleService
+	tradepb.UnimplementedTradeMgr
 	storagepb.UnimplementedMetadata
 	storagepb.UnimplementedDataView
 	directorypb.UnimplementedDirectory
@@ -59,7 +59,7 @@ type strategyGatewayWire struct {
 	deadlines map[string]time.Duration
 }
 
-// 这个替身同时充当 FactorMgr、EngineControl 与 TradeConsoleService，三个服务都有生命周期方法：在这里显式实现一次消除歧义，本测试不调用它们。
+// 这个替身同时充当 FactorMgr、EngineControl 与 TradeMgr，三个服务都有生命周期方法：在这里显式实现一次消除歧义，本测试不调用它们。
 func (w *strategyGatewayWire) GetLifecycle(context.Context, *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
 	return nil, errors.New("not used")
 }
@@ -224,7 +224,7 @@ func (w *strategyGatewayWire) QueryTimeSeriesRows(ctx context.Context, req *stor
 
 // verifyTrade 校验 Trade 调用：不带签名头、在名单里，并带着调用方给出的空间。
 func (w *strategyGatewayWire) verifyTrade(ctx context.Context, method string, req proto.Message) error {
-	if err := w.verify(ctx, "trpc.moox.trade.TradeConsoleService", method, req); err != nil {
+	if err := w.verify(ctx, "trpc.moox.trade.TradeMgr", method, req); err != nil {
 		return err
 	}
 	if space := string(codec.Message(ctx).ServerMetaData()["X-Space-Id"]); space != "crypto" {
@@ -275,7 +275,7 @@ func strategyGatewayFixture(t *testing.T, natsURL string) (Config, *strategyGate
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
 	servicePorts := map[int]bool{}
-	for _, path := range []string{"trpc.moox.trade.TradeConsoleService", "trpc.moox.factor.FactorMgr", "trpc.moox.factor.EngineControl", "trpc.moox.storage.Metadata", "trpc.moox.storage.DataView"} {
+	for _, path := range []string{"trpc.moox.trade.TradeMgr", "trpc.moox.factor.FactorMgr", "trpc.moox.factor.EngineControl", "trpc.moox.storage.Metadata", "trpc.moox.storage.DataView"} {
 		spec, ok := catalog.Service(path)
 		require.True(t, ok, path)
 		servicePorts[spec.Port] = true
@@ -290,7 +290,7 @@ func strategyGatewayFixture(t *testing.T, natsURL string) (Config, *strategyGate
 	svc := server.New(server.WithTransport(transport.NewServerTransport()), server.WithListener(listener), server.WithAddress(listener.Addr().String()), server.WithNetwork("tcp"), server.WithProtocol("trpc"))
 	factorpb.RegisterFactorMgrService(svc, wire)
 	factorpb.RegisterEngineControlService(svc, wire)
-	tradepb.RegisterTradeConsoleServiceService(svc, wire)
+	tradepb.RegisterTradeMgrService(svc, wire)
 	storagepb.RegisterMetadataService(svc, wire)
 	storagepb.RegisterDataViewService(svc, wire)
 	directorypb.RegisterDirectoryService(svc, wire)
@@ -381,7 +381,7 @@ func TestStrategyDependenciesUseSharedDeploymentGateway(t *testing.T) {
 		"trpc.moox.storage.Metadata/GetTag", "trpc.moox.storage.Metadata/ListDatasetSubjects", "trpc.moox.storage.Metadata/ListSubjects",
 		"trpc.moox.storage.Metadata/ListTagMembers", "trpc.moox.storage.DataView/QueryTimeSeriesRows", "trpc.moox.storage.DataView/GetViewState", "trpc.moox.factor.FactorMgr/GetFactor",
 		"trpc.moox.factor.EngineControl/OpenReplay", "trpc.moox.factor.EngineControl/StepReplay", "trpc.moox.factor.EngineControl/CloseReplay",
-		"trpc.moox.trade.TradeConsoleService/GetLogicalAccount", "trpc.moox.trade.TradeConsoleService/CloseTargetSession",
+		"trpc.moox.trade.TradeMgr/GetLogicalAccount", "trpc.moox.trade.TradeMgr/CloseTargetSession",
 	} {
 		require.Positive(t, calls[want], want)
 	}

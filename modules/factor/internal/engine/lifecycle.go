@@ -25,7 +25,7 @@ func (r *Runtime) newLifecycle() (*lifecycle.Controller, error) {
 		Audit:     func(event string) { log.Infof("%s", event) },
 		Module:    "factor-engine",
 		StateFile: r.cfg.Lifecycle.StateFile,
-		// 补算在避让策略收线的窗口里等待时仍算在途写（最长约 85 秒，见 packages/avoidwin），暂停要等它写完这一批。
+		// 补算在避让策略收线的窗口里等待时仍算在途写（最长约 85 秒，见 packages/avoidwindow），暂停要等它写完这一批。
 		QuiesceTimeout: 2 * time.Minute,
 		Hooks: lifecycle.Hooks{
 			Catchup: r.catchupHook,
@@ -121,7 +121,7 @@ func (r *Runtime) resumeStartedAt() time.Time {
 func (r *Runtime) catchupPrecondition(taskID string) string {
 	var tasks []domain.EngineTask
 	if r.catalog != nil {
-		if set, lookup := r.catalog.SetByID(taskID); lookup == SetFound {
+		if set, lookup := r.catalog.TaskByID(taskID); lookup == TaskFound {
 			tasks = []domain.EngineTask{set}
 		}
 	}
@@ -177,7 +177,7 @@ func (r *Runtime) catchupMembers() []domain.EngineTask {
 	}
 	var members []domain.EngineTask
 	for _, set := range r.catalog.Sets() {
-		checks, _ := r.checks.get(set.Set.TaskID)
+		checks, _ := r.checks.get(set.Task.TaskID)
 		if failsBeyondWindow(checks) || r.modulesFailed(set) || r.taskError(set) != nil {
 			continue
 		}
@@ -196,7 +196,7 @@ func (r *Runtime) taskError(set domain.EngineTask) error {
 	if err := r.sources.LookbackError(set); err != nil {
 		return err
 	}
-	return r.sources.Blocked(seriesstore.Source{SpaceID: set.Set.SpaceID, DatasetID: set.Set.SourceDatasetID, Freq: set.Set.Freq})
+	return r.sources.Blocked(seriesstore.Source{SpaceID: set.Task.SpaceID, DatasetID: set.Task.SourceDatasetID, Freq: set.Task.Freq})
 }
 
 // sourceGate 判断任务与数据源当前能不能计算。运行时由本地数据层（*localdata.Data）实现。
@@ -363,8 +363,8 @@ func seedingCheck(set domain.EngineTask) domain.TaskCheck {
 // checkTask 检查一个因子任务能不能计算：有启用的成员、窗口已载入、本地数据覆盖回看、数据源没有变更日志断档、
 // 回看数量够、引用的自定义算子模块就绪、源数据集不在历史补齐中；长缺口只警告。
 func (r *Runtime) checkTask(ctx context.Context, taskID string) []domain.TaskCheck {
-	set, lookup := r.catalog.SetByID(taskID)
-	if lookup != SetFound {
+	set, lookup := r.catalog.TaskByID(taskID)
+	if lookup != TaskFound {
 		return []domain.TaskCheck{{Name: "因子目录", Status: domain.TaskCheckFail, Message: "任务已不在目录里"}}
 	}
 	var checks []domain.TaskCheck
@@ -379,7 +379,7 @@ func (r *Runtime) checkTask(ctx context.Context, taskID string) []domain.TaskChe
 	} else {
 		checks = append(checks, domain.TaskCheck{Name: windowCheckName, Status: domain.TaskCheckFail, Message: "窗口还没有载入完成", Remedy: "引擎会自动载入，载入完成后立即开始计算；长时间不完成时看引擎日志的 factor_preload_failed"})
 	}
-	src := seriesstore.Source{SpaceID: set.Set.SpaceID, DatasetID: set.Set.SourceDatasetID, Freq: set.Set.Freq}
+	src := seriesstore.Source{SpaceID: set.Task.SpaceID, DatasetID: set.Task.SourceDatasetID, Freq: set.Task.Freq}
 	if ready {
 		checks = append(checks, r.coverageCheck(ctx, src))
 		if check, ok := r.noDataCheck(taskID, src); ok {
@@ -428,7 +428,7 @@ func gapMessage(count int, first localdata.LongGap) string {
 
 // blockedCheck 把任务当前不能计算的原因翻成检查项：全部标的都没有数据时要导入或移除，因子回看超过 N 要调 N，变更日志断档要对账。
 func (r *Runtime) blockedCheck(set domain.EngineTask, src seriesstore.Source) domain.TaskCheck {
-	taskID := set.Set.TaskID
+	taskID := set.Task.TaskID
 	err := r.taskError(set)
 	if err == nil {
 		return domain.TaskCheck{Name: "变更同步", Status: domain.TaskCheckPass}

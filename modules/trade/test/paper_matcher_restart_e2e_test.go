@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -40,10 +40,10 @@ func TestPaperMatcherRestingGTCRecoversAfterSQLiteRestart(t *testing.T) {
 	restarted, err := store.Open(f.path)
 	require.NoError(t, err)
 	defer restarted.Close()
-	reducer := &fillreduce.Reducer{Store: restarted}
+	applier := &fillapply.Applier{Store: restarted}
 	secondMatcher := &paperexec.Matcher{
 		Store:   restarted,
-		Reducer: reducer,
+		Applier: applier,
 		DecideContext: func(_ context.Context, candidate store.OrderRecord) (paperexec.Decision, error) {
 			return paperexec.Decision{Fill: exchange.Fill{Market: exchange.MarketTypeSpot,
 				ExchangeTradeID: "restart-trade",

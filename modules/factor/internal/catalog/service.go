@@ -11,9 +11,9 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
-	"github.com/mooyang-code/moox/modules/factor/internal/setlock"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
 	"github.com/mooyang-code/moox/modules/factor/internal/store"
+	"github.com/mooyang-code/moox/modules/factor/internal/tasklock"
 	"github.com/mooyang-code/moox/packages/factorname"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 	"gorm.io/gorm"
@@ -32,7 +32,7 @@ type Service struct {
 	db          *store.Store
 	metadata    storageio.Metadata
 	recordReady func(taskID string, ready bool)
-	locks       *setlock.Locks
+	locks       *tasklock.Locks
 	now         func() time.Time
 	subjects    SubjectSource
 	refSubjects SubjectSource
@@ -40,7 +40,7 @@ type Service struct {
 }
 
 func NewService(db *store.Store, metadata storageio.Metadata, options ...Option) *Service {
-	s := &Service{db: db, metadata: metadata, now: time.Now, locks: setlock.New()}
+	s := &Service{db: db, metadata: metadata, now: time.Now, locks: tasklock.New()}
 	for _, option := range options {
 		if option != nil {
 			option(s)
@@ -50,7 +50,7 @@ func NewService(db *store.Store, metadata storageio.Metadata, options ...Option)
 }
 
 // Locks 返回管理端进程内用于串行化任务、因子定义与 UDF 变更的锁集合（实时流水线与补算在引擎进程内持有独立锁）。
-func (s *Service) Locks() *setlock.Locks { return s.locks }
+func (s *Service) Locks() *tasklock.Locks { return s.locks }
 
 // CreateTask 创建因子任务及其结果数据集。TaskID 为空时生成随机后缀的任务 ID；调用方也可以指定 ftask_<后缀>，
 // 同一个 ID 重复创建且身份一致时按幂等处理（创建中途失败后用同一个 ID 重试）。名称含汉字、不超过 10 个字、空间内唯一，

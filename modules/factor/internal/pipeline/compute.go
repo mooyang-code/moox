@@ -37,7 +37,7 @@ func (r *Runner) Compute(ctx context.Context, plan Plan, loaded LoadResult) (Com
 	}
 	targets := []time.Time{target}
 	if plan.Mode == ModeRecalc {
-		targets, err = periodRange(r.clock, plan.TargetStart, plan.TargetEnd, plan.Set.Freq)
+		targets, err = periodRange(r.clock, plan.TargetStart, plan.TargetEnd, plan.Task.Freq)
 		if err != nil {
 			return Computation{}, err
 		}
@@ -57,7 +57,7 @@ func (r *Runner) Compute(ctx context.Context, plan Plan, loaded LoadResult) (Com
 		if compileErr != nil {
 			compileErrs[member.Key] = fmt.Errorf("成员 %s（因子 %s）在引擎侧编译失败：%w", member.Key, member.Factor.FactorID, compileErr)
 			if r.cfg.OnCompileError != nil {
-				r.cfg.OnCompileError(plan.Set.TaskID, member.Factor.FactorID)
+				r.cfg.OnCompileError(plan.Task.TaskID, member.Factor.FactorID)
 			}
 		}
 		withDef := member
@@ -121,7 +121,7 @@ func (r *Runner) Compute(ctx context.Context, plan Plan, loaded LoadResult) (Com
 		} else {
 			computation.addTimeSeries(plan, member, result, grid, outputs)
 		}
-		if warnings := result.Warnings[member.ProgramKey(plan.Set.TaskID)]; len(warnings) > 0 {
+		if warnings := result.Warnings[member.ProgramKey(plan.Task.TaskID)]; len(warnings) > 0 {
 			if computation.Warnings == nil {
 				computation.Warnings = map[string]map[string]int{}
 			}
@@ -229,11 +229,11 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 		}
 		defer release()
 	}
-	program, err := newProgram(members, plan.Set.TaskID)
+	program, err := newProgram(members, plan.Task.TaskID)
 	if err != nil {
 		return nil, computeGrid{}, err
 	}
-	duration, err := r.clock.Duration(plan.Set.Freq)
+	duration, err := r.clock.Duration(plan.Task.Freq)
 	if err != nil {
 		return nil, computeGrid{}, err
 	}
@@ -247,7 +247,7 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 	}
 	// 网格按参与程序的成员要备的回看建（固定成员按自己的参数），不按程序合并的最坏回看：执行器按实际参数确定每个节点的
 	// 需求区间。内存估算用同一个 planLookback 定网格长度。
-	window, err := r.clock.Window(first, plan.Set.Freq, planLookback(members, plan.Params))
+	window, err := r.clock.Window(first, plan.Task.Freq, planLookback(members, plan.Params))
 	if err != nil {
 		return nil, computeGrid{}, err
 	}
@@ -276,7 +276,7 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 			for i, key := range keys {
 				vector[i] = snapshot.Value(name, key.Subject)
 			}
-			params[factorexpr.ParamSlot(member.ProgramKey(plan.Set.TaskID), name)] = vector
+			params[factorexpr.ParamSlot(member.ProgramKey(plan.Task.TaskID), name)] = vector
 		}
 	}
 	result, err := exec.Run(ctx, program, builtPanel, exec.Options{Start: grid.first, End: grid.last, Workers: r.cfg.ComputeWorkers,
@@ -335,7 +335,7 @@ func planPeriods(clock periodclock.Clock, plan Plan) int {
 	if plan.Mode != ModeRecalc {
 		return 1
 	}
-	duration, err := clock.Duration(plan.Set.Freq)
+	duration, err := clock.Duration(plan.Task.Freq)
 	if err != nil || duration <= 0 {
 		return 1
 	}
@@ -374,7 +374,7 @@ func (r *Runner) failAll(plan Plan, err error) Computation {
 		targets = append(targets, target)
 	}
 	if plan.Mode == ModeRecalc {
-		if periods, rangeErr := periodRange(r.clock, plan.TargetStart, plan.TargetEnd, plan.Set.Freq); rangeErr == nil {
+		if periods, rangeErr := periodRange(r.clock, plan.TargetStart, plan.TargetEnd, plan.Task.Freq); rangeErr == nil {
 			targets = periods
 		}
 	}
@@ -463,7 +463,7 @@ func buildPanel(grid computeGrid, columns []string, subjects []string, view *ser
 
 // outputColumns 返回成员各输出在结果里的位置（按定义的输出顺序）。
 func outputColumns(plan Plan, result *exec.Result, member domain.MemberDef) []int {
-	key := member.ProgramKey(plan.Set.TaskID)
+	key := member.ProgramKey(plan.Task.TaskID)
 	positions := make([]int, 0, len(member.Factor.Outputs))
 	for _, output := range member.Factor.Outputs {
 		for i, column := range result.Columns {
@@ -563,12 +563,12 @@ func (c *Computation) fail(member domain.MemberDef, plan Plan, available []strin
 }
 
 func planTarget(clock periodclock.Clock, plan Plan) (time.Time, error) {
-	duration, err := clock.Duration(plan.Set.Freq)
+	duration, err := clock.Duration(plan.Task.Freq)
 	if err != nil {
 		return time.Time{}, err
 	}
 	target := plan.TargetEnd.Add(-duration)
-	aligned, err := clock.Align(target, plan.Set.Freq)
+	aligned, err := clock.Align(target, plan.Task.Freq)
 	if err != nil {
 		return time.Time{}, err
 	}

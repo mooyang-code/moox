@@ -92,7 +92,7 @@ func readWindowStart(clock periodclock.Clock, plan Plan) (time.Time, error) {
 	if plan.Mode != ModeRecalc || len(plan.Members) == 0 {
 		return plan.TargetStart, nil
 	}
-	window, err := clock.Window(plan.TargetStart, plan.Set.Freq, planLookback(plan.Members, plan.Params))
+	window, err := clock.Window(plan.TargetStart, plan.Task.Freq, planLookback(plan.Members, plan.Params))
 	if err != nil {
 		return time.Time{}, fmt.Errorf("compute recalc read lookback: %w", err)
 	}

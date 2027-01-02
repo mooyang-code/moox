@@ -124,7 +124,7 @@ func replayBaselineScenarios() []replayBaselineScenario {
 			name: "tuned",
 			setup: func(t *testing.T) *replayManager {
 				m, _ := newReplayManagerWithTask(t, uncompiled(domain.EngineTask{
-					Set: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
+					Task: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
 						ResultDatasetID: "result_dataset_a", Status: domain.TaskStatusEnabled, BoundInstanceID: "inst"},
 					Members: []domain.MemberDef{{Key: "pmean__var", Factor: replayBaselinePmean(), Kind: domain.MemberKindVar,
 						Params: map[string]float64{"window": 2}}}, ResultReady: true,
@@ -145,7 +145,7 @@ func replayBaselineScenarios() []replayBaselineScenario {
 			name: "fixed",
 			setup: func(t *testing.T) *replayManager {
 				m, _ := newReplayManagerWithTask(t, uncompiled(domain.EngineTask{
-					Set: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
+					Task: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
 						ResultDatasetID: "result_dataset_a", Status: domain.TaskStatusEnabled},
 					Members: []domain.MemberDef{{Key: "pmean__4", Factor: replayBaselinePmean(), Kind: domain.MemberKindFixed,
 						Params: map[string]float64{"window": 4}}}, ResultReady: true,
@@ -167,7 +167,7 @@ func replayBaselineScenarios() []replayBaselineScenario {
 				def := domain.MustDefinition("obs", "obs", "cross_section_history: observed\noutput: ts_mean(cs_rank(close), 3)\n")
 				def.AllowPartialUniverse = true
 				m, _ := newReplayManagerWithTask(t, uncompiled(domain.EngineTask{
-					Set: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
+					Task: domain.FactorTask{TaskID: "ftask_replay", SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
 						ResultDatasetID: "result_dataset_a", Status: domain.TaskStatusEnabled},
 					Members: domain.AsMembers(def), ResultReady: true,
 				}))

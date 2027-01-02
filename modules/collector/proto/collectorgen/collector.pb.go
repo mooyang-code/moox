@@ -3595,7 +3595,7 @@ type SubmitKlineBackfillReq struct {
 	// force 为 true 时不检查缺口，范围内应有的 K 线全部重拉。
 	Force bool `protobuf:"varint,6,opt,name=force,proto3" json:"force,omitempty"`
 	// avoid 必填：要避让的正在运行的策略频率，逗号分隔（如 1m,5m），没有在运行的策略填 none。
-	// 调度时在这些频率的收线前后（收线前 5 秒到收线后 20 秒或 60 秒，见 packages/avoidwin）不认领新分块。
+	// 调度时在这些频率的收线前后（收线前 5 秒到收线后 20 秒或 60 秒，见 packages/avoidwindow）不认领新分块。
 	Avoid string `protobuf:"bytes,7,opt,name=avoid,proto3" json:"avoid,omitempty"`
 }
 

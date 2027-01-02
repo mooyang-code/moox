@@ -14,7 +14,7 @@ import (
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
 	digestapp "github.com/mooyang-code/moox/modules/trade/internal/application/digest"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fundmaint"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
@@ -167,14 +167,14 @@ func initialize(
 	queryEquity := &equityapp.Service{Store: tradeStore.ReadOnly(), Adapters: manager, Exchanges: registry}
 	equitySampler := traderuntime.NewEquitySampler(equityService)
 	registerEquitySamplerTimer(serverInstance, equitySampler)
-	fillReducer := &fillreduce.Reducer{Store: tradeStore, Enqueue: equitySampler.Enqueue}
+	fillApplier := &fillapply.Applier{Store: tradeStore, Enqueue: equitySampler.Enqueue}
 	syncService := &accountsync.Service{
 		Store: tradeStore, Adapters: manager, SessionState: manager,
-		Fills: fillReducer, Orders: orderService, Metrics: balanceMetrics, Equity: equityService,
+		Fills: fillApplier, Orders: orderService, Metrics: balanceMetrics, Equity: equityService,
 	}
 	paperMatcher := &executionpaper.Matcher{
 		Store:     tradeStore,
-		Reducer:   fillReducer,
+		Applier:   fillApplier,
 		Enqueue:   equitySampler.Enqueue,
 		Exchanges: registry,
 		// 成交后的快照刷新和实盘同步共用一套落库：权益按统一公式算。
@@ -760,7 +760,7 @@ func newReadiness(
 	}
 }
 
-// registerHealth 注册健康检查，把就绪判断与生命周期接到指标上报，并启动生命周期的定时刷新（生命周期的接口在 TradeConsoleService 上）。
+// registerHealth 注册健康检查，把就绪判断与生命周期接到指标上报，并启动生命周期的定时刷新（生命周期的接口在 TradeMgr 上）。
 // 控制器和就绪判定已在第一个工人启动之前建好、绑定到 lifecycleGate。
 func registerHealth(
 	runtimeCtx context.Context,

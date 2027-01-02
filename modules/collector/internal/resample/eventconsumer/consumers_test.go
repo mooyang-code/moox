@@ -49,7 +49,7 @@ func (f *fakeTriggers) counts() (int, int) {
 func startBus(t *testing.T) *testkit.Server {
 	t.Helper()
 	server := testkit.Start(t)
-	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v1.>"}, Storage: nats.MemoryStorage})
+	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v2.>"}, Storage: nats.MemoryStorage})
 	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_COLLECTOR", Subjects: []string{"moox.event.collector.kline.backfilled.v1.>"}, Storage: nats.MemoryStorage})
 	return server
 }
@@ -118,7 +118,7 @@ func TestStartFailsAsAWholeWhenAnyConsumerCannotBeCreated(t *testing.T) {
 	triggers := &fakeTriggers{}
 	// 只有 MOOX_STORAGE：源周期完成消费者能建，补采完成消费者建不出来。
 	server := testkit.Start(t)
-	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v1.>"}, Storage: nats.MemoryStorage})
+	server.AddStream(t, &nats.StreamConfig{Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.dataset.period.completed.v2.>"}, Storage: nats.MemoryStorage})
 	client, err := jetstream.Connect(context.Background(), jetstream.Config{URLs: []string{server.URL()}, Name: "test-consumers"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })

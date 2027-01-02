@@ -35,14 +35,14 @@ func (h *Hub) Snapshot(ctx context.Context, knownHash string) (string, bool, []d
 			defs = append(defs, member.Def())
 		}
 		sort.Slice(defs, func(i, j int) bool { return defs[i].Key < defs[j].Key })
-		sets = append(sets, domain.EngineTask{Set: set, Members: defs, ResultReady: h.isReady(set.TaskID)})
+		sets = append(sets, domain.EngineTask{Task: set, Members: defs, ResultReady: h.isReady(set.TaskID)})
 		lookbacks[sourceKey(set)] = max(lookbacks[sourceKey(set)], domain.MaxLookback(defs))
 	}
 	for i := range sets {
-		sets[i].SourceSeeding = h.sourceSeeding(sets[i].Set, lookbacks[sourceKey(sets[i].Set)])
+		sets[i].SourceSeeding = h.sourceSeeding(sets[i].Task, lookbacks[sourceKey(sets[i].Task)])
 	}
 	sort.Strings(existing)
-	sort.Slice(sets, func(i, j int) bool { return sets[i].Set.TaskID < sets[j].Set.TaskID })
+	sort.Slice(sets, func(i, j int) bool { return sets[i].Task.TaskID < sets[j].Task.TaskID })
 	hash, err := CatalogHash(sets, existing)
 	if err != nil {
 		return "", false, nil, nil, err
@@ -53,7 +53,7 @@ func (h *Hub) Snapshot(ctx context.Context, knownHash string) (string, bool, []d
 	return hash, false, sets, existing, nil
 }
 
-type hashedSet struct {
+type hashedTask struct {
 	TaskID          string         `json:"task_id"`
 	SpaceID         string         `json:"space_id"`
 	SourceDatasetID string         `json:"source_dataset_id"`
@@ -85,7 +85,7 @@ type hashedMember struct {
 // 即使任务先停用再删除（启用任务集合未变），existingTaskIDs 缩短也会改变目录指纹，
 // 使引擎在下一次同步时及时清理已删除任务的本地 watermark 与 gaplog。
 func CatalogHash(sets []domain.EngineTask, existingTaskIDs []string) (string, error) {
-	hashed := make([]hashedSet, 0, len(sets))
+	hashed := make([]hashedTask, 0, len(sets))
 	for _, set := range sets {
 		members := make([]hashedMember, 0, len(set.Members))
 		for _, member := range set.Members {
@@ -96,19 +96,19 @@ func CatalogHash(sets []domain.EngineTask, existingTaskIDs []string) (string, er
 				Params: member.Params, UDFs: udfRefs(factor),
 			})
 		}
-		hashed = append(hashed, hashedSet{
-			TaskID: set.Set.TaskID, SpaceID: set.Set.SpaceID, SourceDatasetID: set.Set.SourceDatasetID,
-			Freq:            set.Set.Freq,
-			ResultDatasetID: set.Set.ResultDatasetID, Status: set.Set.Status,
+		hashed = append(hashed, hashedTask{
+			TaskID: set.Task.TaskID, SpaceID: set.Task.SpaceID, SourceDatasetID: set.Task.SourceDatasetID,
+			Freq:            set.Task.Freq,
+			ResultDatasetID: set.Task.ResultDatasetID, Status: set.Task.Status,
 			ResultReady: set.ResultReady, SourceSeeding: set.SourceSeeding, Members: members,
 		})
 	}
 	existing := append([]string(nil), existingTaskIDs...)
 	sort.Strings(existing)
 	payload := struct {
-		Sets            []hashedSet `json:"sets"`
-		ExistingTaskIDs []string    `json:"existing_task_ids,omitempty"`
-	}{Sets: hashed, ExistingTaskIDs: existing}
+		Tasks           []hashedTask `json:"tasks"`
+		ExistingTaskIDs []string     `json:"existing_task_ids,omitempty"`
+	}{Tasks: hashed, ExistingTaskIDs: existing}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("encode factor catalog: %w", err)

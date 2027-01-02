@@ -34,7 +34,7 @@ import (
 
 const (
 	eventBusE2ETargetSubject = "moox.event.trade.target.weight_requested.v1.crypto.account-1"
-	eventBusE2EPeriodSubject = "moox.event.storage.dataset.period.completed.v1.crypto.dataset-1"
+	eventBusE2EPeriodSubject = "moox.event.storage.dataset.period.completed.v2.crypto.dataset-1"
 )
 
 func TestEventBusHostCertificateRealProcessE2E(t *testing.T) {

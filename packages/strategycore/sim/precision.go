@@ -4,11 +4,11 @@ import (
 	"math"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 )
 
-// 输出精度规范（只作用于写入记录的输出，不改变账本模拟的内部状态）：
+// 输出精度规范（只作用于写入记录的输出，不改变持仓簿模拟的内部状态）：
 // 逐期金额、权益、收益、换手、费用、滑点、资金费、持仓市值、持仓数量，以及汇总中的权益、累计收益、平均单边换手、
 // 累计成交额/费用/滑点/资金费保留 8 位小数（避免初始权益为 1 时把小额费用或滑点抹成 0）；
 // 其余汇总比率类指标（最大回撤、年化收益、波动率、夏普、索提诺、卡玛、参考 Fitness、胜率、盈亏比、平均持仓数）
@@ -72,8 +72,8 @@ func FormatEventQuantity(raw float64) float64 {
 	return raw
 }
 
-// RoundedOutcome 返回按输出精度取整的账本变化副本。
-func RoundedOutcome(o book.Outcome) book.Outcome {
+// RoundedOutcome 返回按输出精度取整的持仓簿变化副本。
+func RoundedOutcome(o position.Outcome) position.Outcome {
 	o.EquityBefore, o.EquityAfter = Round8(o.EquityBefore), Round8(o.EquityAfter)
 	o.Traded, o.Fee, o.Turnover = Round8(o.Traded), Round8(o.Fee), Round8(o.Turnover)
 	o.Slippage = Round8(o.Slippage)
@@ -87,29 +87,29 @@ func RoundedOutcome(o book.Outcome) book.Outcome {
 type SnapshotPosition struct {
 	InstrumentID string `json:"instrument_id"`
 	Market       string `json:"market"`
-	book.Position
+	position.Holding
 }
 
 // SnapshotBook 返回持仓与现金的拷贝（写入 positions_json），按输出精度取整。
-func SnapshotBook(pb *book.Book) map[string]any {
+func SnapshotBook(pb *position.Book) map[string]any {
 	positions := make(map[string]SnapshotPosition, len(pb.Positions))
-	for id, position := range pb.Positions {
-		copied := *position
+	for id, h := range pb.Positions {
+		copied := *h
 		copied.Quantity, copied.Value = RoundPlaces(copied.Quantity, QuantityPlaces), Round8(copied.Value)
 		instrument, market := engine.SplitTargetKey(id)
-		positions[id] = SnapshotPosition{InstrumentID: instrument, Market: market, Position: copied}
+		positions[id] = SnapshotPosition{InstrumentID: instrument, Market: market, Holding: copied}
 	}
 	return map[string]any{"cash": Round8(pb.Cash), "positions": positions}
 }
 
 // SnapshotBookFrom 根据 BarRecord 的只读现金与持仓值副本构造与 SnapshotBook 逐字节等价的快照映射。
-func SnapshotBookFrom(cash float64, raw map[string]book.Position) map[string]any {
+func SnapshotBookFrom(cash float64, raw map[string]position.Holding) map[string]any {
 	positions := make(map[string]SnapshotPosition, len(raw))
-	for id, position := range raw {
-		copied := position
+	for id, h := range raw {
+		copied := h
 		copied.Quantity, copied.Value = RoundPlaces(copied.Quantity, QuantityPlaces), Round8(copied.Value)
 		instrument, market := engine.SplitTargetKey(id)
-		positions[id] = SnapshotPosition{InstrumentID: instrument, Market: market, Position: copied}
+		positions[id] = SnapshotPosition{InstrumentID: instrument, Market: market, Holding: copied}
 	}
 	return map[string]any{"cash": Round8(cash), "positions": positions}
 }

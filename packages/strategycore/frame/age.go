@@ -179,28 +179,28 @@ func (s *Sets) ApplyAgePassed(resolved Resolved, listed AgeListed, passed AgePas
 		listedBits[mi] = bs
 	}
 
-	type levelDense struct {
+	type levelBitsets struct {
 		judged []bool
 		bits   [][]uint64 // [mktIdx] -> bitset
 	}
-	densePassed := make(map[int]levelDense, len(passed))
+	levelPassed := make(map[int]levelBitsets, len(passed))
 	for n, byMkt := range passed {
-		ld := levelDense{
+		lb := levelBitsets{
 			judged: make([]bool, len(markets)),
 			bits:   make([][]uint64, len(markets)),
 		}
 		for m, ids := range byMkt {
 			mi := mktIndex[m]
-			ld.judged[mi] = true
+			lb.judged[mi] = true
 			bs := make([]uint64, words)
 			for id := range ids {
 				if idx, ok := idToIdx[id]; ok {
 					bs[idx>>6] |= 1 << (uint(idx) & 63)
 				}
 			}
-			ld.bits[mi] = bs
+			lb.bits[mi] = bs
 		}
-		densePassed[n] = ld
+		levelPassed[n] = lb
 	}
 
 	hasBitAt := func(bs []uint64, idx int) bool {
@@ -212,8 +212,8 @@ func (s *Sets) ApplyAgePassed(resolved Resolved, listed AgeListed, passed AgePas
 		if rule.MinBars <= 0 && rule.MaxBars <= 0 {
 			continue
 		}
-		minLD := densePassed[rule.MinBars]
-		maxLD := densePassed[rule.MaxBars]
+		minLB := levelPassed[rule.MinBars]
+		maxLB := levelPassed[rule.MaxBars]
 
 		// 规则级市场范围下标（-1 表示全部市场）
 		scopeIdx := -1
@@ -229,40 +229,40 @@ func (s *Sets) ApplyAgePassed(resolved Resolved, listed AgeListed, passed AgePas
 		allListedJudged := numListed > 0
 		if rule.AllMarkets && allListedJudged {
 			for mi := 0; mi < numListed; mi++ {
-				if rule.MinBars > 0 && (len(minLD.judged) == 0 || !minLD.judged[mi]) {
+				if rule.MinBars > 0 && (len(minLB.judged) == 0 || !minLB.judged[mi]) {
 					allListedJudged = false
 					break
 				}
-				if rule.MaxBars > 0 && (len(maxLD.judged) == 0 || !maxLD.judged[mi]) {
+				if rule.MaxBars > 0 && (len(maxLB.judged) == 0 || !maxLB.judged[mi]) {
 					allListedJudged = false
 					break
 				}
 			}
 		}
 
-		passAny := func(ld levelDense, idx int) bool {
-			if len(ld.bits) == 0 {
+		passAny := func(lb levelBitsets, idx int) bool {
+			if len(lb.bits) == 0 {
 				return false
 			}
 			if scopeIdx == -2 {
 				return false
 			}
 			if scopeIdx >= 0 {
-				return hasBitAt(ld.bits[scopeIdx], idx)
+				return hasBitAt(lb.bits[scopeIdx], idx)
 			}
-			for _, bs := range ld.bits {
+			for _, bs := range lb.bits {
 				if hasBitAt(bs, idx) {
 					return true
 				}
 			}
 			return false
 		}
-		passAll := func(ld levelDense, idx int) bool {
-			if numListed == 0 || len(ld.bits) == 0 {
+		passAll := func(lb levelBitsets, idx int) bool {
+			if numListed == 0 || len(lb.bits) == 0 {
 				return false
 			}
 			for mi := 0; mi < numListed; mi++ {
-				if !hasBitAt(ld.bits[mi], idx) {
+				if !hasBitAt(lb.bits[mi], idx) {
 					return false
 				}
 			}
@@ -284,10 +284,10 @@ func (s *Sets) ApplyAgePassed(resolved Resolved, listed AgeListed, passed AgePas
 				return false
 			}
 			if scopeIdx >= 0 {
-				return scopeIdx < numListed && hasBitAt(listedBits[scopeIdx], idx) && (len(maxLD.judged) == 0 || !maxLD.judged[scopeIdx])
+				return scopeIdx < numListed && hasBitAt(listedBits[scopeIdx], idx) && (len(maxLB.judged) == 0 || !maxLB.judged[scopeIdx])
 			}
 			for mi := 0; mi < numListed; mi++ {
-				if hasBitAt(listedBits[mi], idx) && (len(maxLD.judged) == 0 || !maxLD.judged[mi]) {
+				if hasBitAt(listedBits[mi], idx) && (len(maxLB.judged) == 0 || !maxLB.judged[mi]) {
 					return true
 				}
 			}
@@ -306,25 +306,25 @@ func (s *Sets) ApplyAgePassed(resolved Resolved, listed AgeListed, passed AgePas
 						reasons = map[string]string{}
 					}
 					reasons[id] = engine.ReasonAgeMarkets
-				case rule.MaxBars > 0 && passAll(maxLD, idx):
+				case rule.MaxBars > 0 && passAll(maxLB, idx):
 					out = append(out, id)
 					if reasons == nil {
 						reasons = map[string]string{}
 					}
 					reasons[id] = engine.ReasonAgedOutMax
-				case rule.MinBars > 0 && !passAll(minLD, idx):
+				case rule.MinBars > 0 && !passAll(minLB, idx):
 					out = append(out, id)
 				}
 				continue
 			}
 			switch {
-			case rule.MaxBars > 0 && (passAny(maxLD, idx) || unknownMax(idx)):
+			case rule.MaxBars > 0 && (passAny(maxLB, idx) || unknownMax(idx)):
 				out = append(out, id)
 				if reasons == nil {
 					reasons = map[string]string{}
 				}
 				reasons[id] = engine.ReasonAgedOutMax
-			case rule.MinBars > 0 && !passAny(minLD, idx):
+			case rule.MinBars > 0 && !passAny(minLB, idx):
 				out = append(out, id)
 			}
 		}

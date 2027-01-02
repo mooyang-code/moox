@@ -83,9 +83,9 @@ func AssembleFrame(in Assembly) engine.Frame {
 	return frame
 }
 
-// AssembleDenseFrame 将一期输入直接装配为复用的 engine.DenseFrame（跳过中间 map[string]engine.Row 构造与来源列 map 克隆），
-// 供回放与离线研究热路径直接喂给 engine.EvaluateDense。配对策略由调用方退回 AssembleFrame。
-func AssembleDenseFrame(session *engine.EvalSession, in Assembly, previous engine.State) *engine.DenseFrame {
+// AssembleColumnFrame 将一期输入直接装配为复用的列式数据帧 engine.ColumnFrame（跳过中间 map[string]engine.Row 构造与来源列 map 克隆），
+// 供回放与离线研究热路径直接喂给 engine.EvaluateColumns。配对策略由调用方退回 AssembleFrame。
+func AssembleColumnFrame(session *engine.EvalSession, in Assembly, previous engine.State) *engine.ColumnFrame {
 	if session == nil || session.Program != in.Program {
 		session = engine.NewEvalSession(in.Program)
 	}
@@ -133,7 +133,7 @@ func AssembleDenseFrame(session *engine.EvalSession, in Assembly, previous engin
 	}
 
 	numParams := len(schema.ParamRefs)
-	df := session.PrepareDenseFrame(in.Boundary.BarEnd, in.Boundary.BarIndex, in.Holdings)
+	cf := session.PrepareColumnFrame(in.Boundary.BarEnd, in.Boundary.BarIndex, in.Holdings)
 
 	manyMarkets := len(in.Markets) > 1
 	for _, m := range in.Markets {
@@ -141,7 +141,7 @@ func AssembleDenseFrame(session *engine.EvalSession, in Assembly, previous engin
 		if !ok {
 			continue
 		}
-		view := &df.Markets[mIdx]
+		view := &cf.Markets[mIdx]
 		passed, probed := in.MarketPassed[m.Market]
 		listed := in.Listed[m.Market]
 		for subjectID, row := range m.Current {
@@ -191,7 +191,7 @@ func AssembleDenseFrame(session *engine.EvalSession, in Assembly, previous engin
 			}
 			for id, reason := range subs {
 				if sym, ok := syms.Lookup(id); ok {
-					view.SetFail(cIdx, sym, df.EncodeFail(reason))
+					view.SetFail(cIdx, sym, cf.EncodeFail(reason))
 				}
 			}
 		}
@@ -199,31 +199,31 @@ func AssembleDenseFrame(session *engine.EvalSession, in Assembly, previous engin
 
 	for _, id := range sets.Universe {
 		if sym, ok := syms.Lookup(id); ok {
-			df.Universe = append(df.Universe, sym)
+			cf.Universe = append(cf.Universe, sym)
 		}
 	}
-	syms.SortByID(df.Universe)
+	syms.SortByID(cf.Universe)
 	for i := range schema.RulePlans {
 		ruleID := in.Program.Rules[i].Rule.ID
-		exp := df.Expected[i]
+		exp := cf.Expected[i]
 		for _, id := range sets.Expected[ruleID] {
 			if sym, ok := syms.Lookup(id); ok {
 				exp = append(exp, sym)
 			}
 		}
 		syms.SortByID(exp)
-		df.Expected[i] = exp
+		cf.Expected[i] = exp
 
-		aged := df.AgedOut[i]
+		aged := cf.AgedOut[i]
 		for _, id := range sets.AgedOut[ruleID] {
 			if sym, ok := syms.Lookup(id); ok {
 				aged = append(aged, sym)
 			}
 		}
-		df.AgedOut[i] = aged
+		cf.AgedOut[i] = aged
 
 		if rawReasons := sets.AgedOutReasons[ruleID]; len(rawReasons) > 0 {
-			rm := df.AgedOutReasons[i]
+			rm := cf.AgedOutReasons[i]
 			if rm == nil {
 				rm = make(map[uint32]string, len(rawReasons))
 			}
@@ -232,36 +232,36 @@ func AssembleDenseFrame(session *engine.EvalSession, in Assembly, previous engin
 					rm[sym] = reason
 				}
 			}
-			df.AgedOutReasons[i] = rm
+			cf.AgedOutReasons[i] = rm
 		} else {
-			df.AgedOutReasons[i] = nil
+			cf.AgedOutReasons[i] = nil
 		}
 	}
-	return df
+	return cf
 }
 
-// MergeDenseSource 将附加来源的列直接写入 DenseFrame 指定市场的连续列数组（零行级 map 克隆，仅写入当期已有行的标的）。
-func MergeDenseSource(df *engine.DenseFrame, market, name string, source map[string]Row) {
-	if df == nil || df.Symbols == nil || df.Schema == nil || len(source) == 0 {
+// MergeColumnSource 将附加来源的列直接写入列式数据帧（ColumnFrame）指定市场的连续列数组（零行级 map 克隆，仅写入当期已有行的标的）。
+func MergeColumnSource(cf *engine.ColumnFrame, market, name string, source map[string]Row) {
+	if cf == nil || cf.Symbols == nil || cf.Schema == nil || len(source) == 0 {
 		return
 	}
-	mIdx, ok := df.Symbols.MarketIndex(market)
-	if !ok || int(mIdx) >= len(df.Markets) {
+	mIdx, ok := cf.Symbols.MarketIndex(market)
+	if !ok || int(mIdx) >= len(cf.Markets) {
 		return
 	}
-	view := &df.Markets[mIdx]
+	view := &cf.Markets[mIdx]
 	// 预先过滤出属于该来源且在 Schema 中被引用的列，避免每行拼接字符串
 	type colMap struct {
 		field string
 		cIdx  int32
 	}
-	srcCols := df.Schema.Program.SourceColumns[name]
+	srcCols := cf.Schema.Program.SourceColumns[name]
 	if len(srcCols) == 0 {
 		return
 	}
 	mapped := make([]colMap, 0, len(srcCols))
 	for _, field := range srcCols {
-		if cIdx, ok := df.Schema.ColByName[dsl.SourceColumn(name, field)]; ok {
+		if cIdx, ok := cf.Schema.ColByName[dsl.SourceColumn(name, field)]; ok {
 			mapped = append(mapped, colMap{field: field, cIdx: cIdx})
 		}
 	}
@@ -272,7 +272,7 @@ func MergeDenseSource(df *engine.DenseFrame, market, name string, source map[str
 		if len(got.Values) == 0 {
 			continue
 		}
-		sym, ok := df.Symbols.Lookup(id)
+		sym, ok := cf.Symbols.Lookup(id)
 		if !ok {
 			continue
 		}

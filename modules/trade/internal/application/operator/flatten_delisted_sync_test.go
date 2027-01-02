@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
-	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillapply"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -97,7 +97,7 @@ func TestLaterFlattenWithRealSyncClosesDelistedLeftover(t *testing.T) {
 			service, command := startFinishingWithUnknownChild(t, fixture, "delist-gone", "child-gone", gone)
 			clock := func() time.Time { return fixture.now }
 			service.Syncer = realSyncer{service: &accountsync.Service{
-				Store: fixture.store, Fills: &fillreduce.Reducer{Store: fixture.store}, Now: clock,
+				Store: fixture.store, Fills: &fillapply.Applier{Store: fixture.store}, Now: clock,
 				Adapters: fixtureAdapters{
 					"account-a": &delistedSwapAdapter{now: clock, balances: []exchange.AssetBalance{
 						{Wallet: exchange.WalletUnified, Asset: "USDT", Available: shared.MustDecimal("1000"), Total: shared.MustDecimal("1000")},

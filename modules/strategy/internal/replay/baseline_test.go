@@ -18,9 +18,9 @@ import (
 
 // 基线金样（第 0 期）：在现货金样（spot_golden.json）之外补永续与双市场（两个任务）的研究回放，
 // 包含 universe 的标签与黑白名单、规则的显式 pool、min_age_bars（双市场按市场分别判年龄）与永续逐期结算。
-// 每份金样导出每期的目标、账本（持仓快照与本期结算摘要）、权益与各市场市值，以及最终绩效，存为 testdata/baseline/<场景>.json。
+// 每份金样导出每期的目标、持仓簿（持仓快照与本期结算摘要）、权益与各市场市值，以及最终绩效，存为 testdata/baseline/<场景>.json。
 // 策略池回放另有 testdata/baseline/pool_<场景>.json（见 pool_replay_test.go 的 poolBaselineCompare）：导出同样的逐期记录
-// （summary_json 里含池明细 pool 与超限转移 limits）与最终绩效，守住回放读取、池级账本与绩效，不依赖“回放对预热”的互比。
+// （summary_json 里含池明细 pool 与超限转移 limits）与最终绩效，守住回放读取、池级持仓簿与绩效，不依赖“回放对预热”的互比。
 // 金样由当前代码生成，默认只比对；有意改变结果时用 UPDATE_BASELINE=1 重新生成（不会改动 spot_golden.json）。
 
 // baselineUpdate 报告本次是否重新生成基线金样。
@@ -317,7 +317,7 @@ func baselineDecode(t *testing.T, raw []byte) any {
 	return value
 }
 
-// baselineBarRecords 导出回放写出的逐期记录：状态、收益、权益、换手、费用、市值、持仓计数，以及目标、账本与完整的 summary_json。
+// baselineBarRecords 导出回放写出的逐期记录：状态、收益、权益、换手、费用、市值、持仓计数，以及目标、持仓簿与完整的 summary_json。
 func baselineBarRecords(t *testing.T, bars []store.ReplayBar) []any {
 	t.Helper()
 	out := make([]any, 0, len(bars))

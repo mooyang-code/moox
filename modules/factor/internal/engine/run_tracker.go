@@ -86,7 +86,7 @@ func (t *runTracker) record(taskID string, axis periodclock.Axis, periodTime tim
 }
 
 // repair 记下缺口补算对 periodTime 这一期补齐的 (因子, 标的)。只处理最新一期：更早的期次已被更新的结果取代。
-// done 为真表示账本里这一期已经没有待恢复项，这时按补齐的结果改写摘要：去掉已补齐的失败标的，
+// done 为真表示缺口日志里这一期已经没有待恢复项，这时按补齐的结果改写摘要：去掉已补齐的失败标的，
 // 不再算作预热中，余下没有失败时记为完成；completedAt 作为这一期新的完成时刻，并像实时周期一样立刻补发心跳。
 // 已完成、已失败的期次不改写（失败的期次没有写完，补算只补跳过的项）。返回是否改写了摘要。
 func (t *runTracker) repair(taskID string, result RepairedPeriod, completedAt time.Time) bool {

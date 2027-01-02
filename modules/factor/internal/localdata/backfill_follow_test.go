@@ -55,14 +55,14 @@ func TestBackfillTaskSerializesWithFollowAndPreservesHistoryRevision(t *testing.
 		Now:     func() time.Time { return at(10) },
 	})
 	set := domain.EngineTask{
-		Set: domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m"},
+		Task: domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m"},
 		Members: domain.AsMembers(
 			domain.MustDefinition("ma", "ma", "output: ts_mean(close, 5)\n"),
 		),
 	}
 	// Prepare 只拉最近 5 根 [t5, t10)，本地 Earliest=t5, Latest=t9。
 	require.NoError(t, data.Prepare(ctx, set, []string{"BTC"}))
-	src := sourceOf(set.Set)
+	src := sourceOf(set.Task)
 	bounds, ok, err := st.Bounds(src, "BTC")
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -148,7 +148,7 @@ func TestBackfillTaskReloadsLoadedWindow(t *testing.T) {
 		Now:     func() time.Time { return at(10) },
 	})
 	set := domain.EngineTask{
-		Set:     domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m"},
+		Task:    domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m"},
 		Members: domain.AsMembers(domain.MustDefinition("ma", "ma", "output: ts_mean(close, 10)\n")),
 	}
 	require.NoError(t, data.Prepare(ctx, set, []string{"BTC"}))
@@ -159,7 +159,7 @@ func TestBackfillTaskReloadsLoadedWindow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 
-	src := sourceOf(set.Set)
+	src := sourceOf(set.Task)
 	sourceState := data.lookup(src)
 	require.NotNil(t, sourceState)
 	require.NotNil(t, sourceState.window)

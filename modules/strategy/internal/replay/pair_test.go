@@ -12,7 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 )
 
-// 两条腿同价的一对收益应为 0。永续连续缺 10 根再恢复：配对保持不动，账本也不能提前把缺价的腿清掉，否则会算出假收益。
+// 两条腿同价的一对收益应为 0。永续连续缺 10 根再恢复：配对保持不动，持仓簿也不能提前把缺价的腿清掉，否则会算出假收益。
 func TestReplayPairGapDoesNotLiquidateOneLeg(t *testing.T) {
 	client := newDualClient()
 	client.swap.priceFn = price
@@ -115,7 +115,7 @@ func TestReplayPairFreezesBothLegsWhenOneHasNoPrice(t *testing.T) {
 			t.Fatal("最后应空仓")
 		}
 	})
-	// 规则比账本先放弃这一对：目标里没有它了，两条腿仍要一起停到清算。
+	// 规则比持仓簿先放弃这一对：目标里没有它了，两条腿仍要一起停到清算。
 	t.Run("规则先放弃", func(t *testing.T) {
 		metrics, bars := runPairGap(t, "    on_missing: {keep_bars: 1}\n", 20, 0, func(hour int) bool { return hour >= 6 })
 		flat(t, bars)
@@ -125,7 +125,7 @@ func TestReplayPairFreezesBothLegsWhenOneHasNoPrice(t *testing.T) {
 	})
 }
 
-// 调仓阈值从回放任务传到账本，并写进局限说明。
+// 调仓阈值从回放任务传到持仓簿，并写进局限说明。
 func TestReplayRebalanceThreshold(t *testing.T) {
 	never := func(int) bool { return false }
 	exact, _ := runPairGap(t, "", 30, 0, never)

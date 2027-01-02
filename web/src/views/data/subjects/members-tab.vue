@@ -138,7 +138,7 @@
     <a-modal
       v-model:visible="subjectVisible"
       width="640px"
-      :title="subjectEditing ? '编辑数据对象' : '新建数据对象'"
+      :title="subjectEditing ? '编辑标的' : '新建标的'"
       @before-ok="submitSubject"
     >
       <a-form :model="subjectForm" auto-label-width>
@@ -469,7 +469,7 @@ async function submitSubject(): Promise<boolean> {
     if (submission.isCurrent()) reportError(error);
     return false;
   }
-  Message.success("数据对象已保存");
+  Message.success("标的已保存");
   if (!submission.isCurrent()) return false;
   subjectVisible.value = false;
   await reload().catch(reportError);

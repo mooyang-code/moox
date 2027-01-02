@@ -195,7 +195,7 @@ strategy_pool:
   timing: {window: 24}
   # 每期每个成员的比例变化上限
   step: 0.2
-  # 成员模拟账本的单边手续费（基点），可省略
+  # 成员持仓簿的单边手续费（基点），可省略
   # fees: {spot_bps: 10, swap_bps: 5, equity_bps: 3}，永续计资金费再写 funding_column: funding_rate
 
 portfolio:

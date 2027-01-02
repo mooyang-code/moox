@@ -28,7 +28,7 @@ type TrackerPeriodCompleted struct {
 	CompletedAt int64
 }
 
-// BuildTrackerPeriodCompletedMessage 把账本的判定结果构造成 DatasetPeriodCompleted（source=tracker）事件；
+// BuildTrackerPeriodCompletedMessage 把周期记录的判定结果构造成 DatasetPeriodCompleted（source=tracker）事件；
 // traceID 写进信封（封口这次请求、这一轮的链路号，可以为空），不参与事件 ID。
 func BuildTrackerPeriodCompletedMessage(spaceID, traceID string, completed *TrackerPeriodCompleted) ([]byte, string, error) {
 	if completed == nil {

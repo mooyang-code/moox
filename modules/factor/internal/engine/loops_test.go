@@ -128,7 +128,7 @@ func testJob(subjects ...string) PulledJob {
 	return PulledJob{
 		JobID: "job-1", Subjects: subjects,
 		Window: recalcexec.Window{Start: start, End: start.Add(6 * time.Minute), Progress: start},
-		Set:    engineTask("ftask_a", "dataset_a", true, "bias"),
+		Task:   engineTask("ftask_a", "dataset_a", true, "bias"),
 	}
 }
 
@@ -287,8 +287,8 @@ func (f runnerFunc) Run(ctx context.Context, plan pipeline.Plan) (pipeline.Outco
 // 补算作业自带定义（JSON，没有编译结果），领取时现场编译后再交给流水线。
 func TestRecalcLoopCompilesJobDefinitions(t *testing.T) {
 	job := testJob("BTC")
-	job.Set = uncompiled(job.Set)
-	require.Nil(t, job.Set.Members[0].Factor.Compiled())
+	job.Task = uncompiled(job.Task)
+	require.Nil(t, job.Task.Members[0].Factor.Compiled())
 	client := &jobClientFake{job: job, found: true}
 	runner := &planRecorder{out: pipeline.Outcome{Status: "complete"}}
 	loop := newTestLoop(client, runner, &sourceFake{})
@@ -359,7 +359,7 @@ func TestRecalcLoopExtendsLocalHistoryBeforeRunning(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, 100+domain.MaxLookback(client.job.Set.Members)+1, gotBars)
+	require.Equal(t, 100+domain.MaxLookback(client.job.Task.Members)+1, gotBars)
 	require.Equal(t, []string{"BTC"}, gotSubjects)
 	require.Len(t, runner.plans, 3)
 
@@ -546,7 +546,7 @@ func TestRecalcLoopCatchesUpLocalDataBeforeComputing(t *testing.T) {
 	var ends []time.Time
 	var plansAtCatchUp int
 	loop.catchUp = func(_ context.Context, set domain.EngineTask, subjects []string, end time.Time) (int, error) {
-		require.Equal(t, "ftask_a", set.Set.TaskID)
+		require.Equal(t, "ftask_a", set.Task.TaskID)
 		require.Equal(t, []string{"BTC"}, subjects)
 		ends, plansAtCatchUp = append(ends, end), len(runner.plans)
 		return 1, nil
@@ -579,12 +579,12 @@ func TestRecalcLoopKeepsOriginalProgressBeforeFirstChunkOnSessionCalendar(t *tes
 	end := time.Date(2026, 10, 8, 10, 0, 0, 0, cst).UTC()
 	newStockJob := func() PulledJob {
 		set := engineTask("ftask_stock", "dataset_a", true, "bias")
-		set.Set.SpaceID = "stockcn"
-		set.Set.Freq = "5m"
+		set.Task.SpaceID = "stockcn"
+		set.Task.Freq = "5m"
 		return PulledJob{
 			JobID: "job-stock", Subjects: []string{"000001.XSHE"},
 			Window: recalcexec.Window{Start: start, End: end, Progress: start},
-			Set:    set,
+			Task:   set,
 		}
 	}
 

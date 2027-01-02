@@ -17,9 +17,9 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/perfmetrics"
-	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
+	"github.com/mooyang-code/moox/packages/strategycore/position"
 )
 
 func TestPR1aYearlyQuarterlyWorstYearAndRecentTwoYears(t *testing.T) {
@@ -50,9 +50,9 @@ func TestPR1aYearlyQuarterlyWorstYearAndRecentTwoYears(t *testing.T) {
 		traded := prevEq * 0.2
 		fee := traded * 0.0005
 		slip := traded * 0.0002
-		funding := -0.001 // 账本负值 = 资金费净收入 +0.001
+		funding := -0.001 // 持仓簿负值 = 资金费净收入 +0.001
 		pricePnL := (eq - prevEq) + fee + slip + funding
-		out := book.Outcome{
+		out := position.Outcome{
 			EquityBefore:    prevEq,
 			EquityAfter:     eq,
 			Traded:          traded,
@@ -123,7 +123,7 @@ func TestPR1aYearlyQuarterlyWorstYearAndRecentTwoYears(t *testing.T) {
 	shortAcc := sim.NewAccumulatorForBar(100.0, period.DefaultCalendar, "1d", 24*time.Hour, false)
 	for i := 0; i < 60; i++ {
 		barEnd := start.AddDate(0, 0, i+1)
-		shortAcc.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: 100, EquityAfter: 100 + float64(i)*0.1}, 1, sim.BarContext{})
+		shortAcc.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: 100, EquityAfter: 100 + float64(i)*0.1}, 1, sim.BarContext{})
 	}
 	require.Nil(t, shortAcc.Finish().RecentTwoYears)
 }
@@ -173,11 +173,11 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 				eqZero *= 1 + orthRets[i-1]
 			}
 			ctx := sim.BarContext{ClosePrices: map[string]float64{"BTC-USDT|spot": btcPrices[i]}}
-			accOne.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: eqOne, EquityAfter: eqOne}, 1, ctx)
-			accZero.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: eqZero, EquityAfter: eqZero}, 1, ctx)
+			accOne.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: eqOne, EquityAfter: eqOne}, 1, ctx)
+			accZero.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: eqZero, EquityAfter: eqZero}, 1, ctx)
 			if i < 30 {
 				// 30 天只有 29 个相邻日收益对，低于 30 日门槛。
-				accShort.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: eqOne, EquityAfter: eqOne}, 1, ctx)
+				accShort.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: eqOne, EquityAfter: eqOne}, 1, ctx)
 			}
 		}
 
@@ -224,7 +224,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 				ClosePrices: map[string]float64{"000001.XSHE|equity": pA, "600000.XSHG|equity": pB},
 				AdjFactors:  map[string]float64{"000001.XSHE|equity": adjA, "600000.XSHG|equity": adjB},
 			}
-			acc.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: eq, EquityAfter: eq}, 2, ctx)
+			acc.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: eq, EquityAfter: eq}, 2, ctx)
 		}
 		got := acc.Finish()
 		require.NotNil(t, got.ExPostBeta)
@@ -245,7 +245,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 			if i == 15 {
 				// 基准缺日，但策略自身权益发生大波动；下日（i=16）基准跨 2 日、策略仅 1 日，不应匹配。
 				eq *= 1.08
-				acc.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: eq, EquityAfter: eq}, 0, sim.BarContext{})
+				acc.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: eq, EquityAfter: eq}, 0, sim.BarContext{})
 				continue
 			}
 			if i > 0 {
@@ -259,7 +259,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 					eq *= 1 + r
 				}
 			}
-			acc.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: eq, EquityAfter: eq}, 1, sim.BarContext{
+			acc.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: eq, EquityAfter: eq}, 1, sim.BarContext{
 				ClosePrices: map[string]float64{"000001.XSHE|equity": p},
 			})
 		}
@@ -279,7 +279,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 			barEnd := base.AddDate(0, 0, i+1)
 			if i == 15 {
 				eqC *= 1.10
-				cryptoAcc.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: eqC, EquityAfter: eqC}, 0, sim.BarContext{})
+				cryptoAcc.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: eqC, EquityAfter: eqC}, 0, sim.BarContext{})
 				continue
 			}
 			if i > 0 {
@@ -292,7 +292,7 @@ func TestPR1aExPostBetaCryptoAndStockEqualWeight(t *testing.T) {
 					eqC *= 1 + r
 				}
 			}
-			cryptoAcc.AddDetailed(barEnd, true, true, "", book.Outcome{EquityBefore: eqC, EquityAfter: eqC}, 1, sim.BarContext{
+			cryptoAcc.AddDetailed(barEnd, true, true, "", position.Outcome{EquityBefore: eqC, EquityAfter: eqC}, 1, sim.BarContext{
 				ClosePrices: map[string]float64{"BTC-USDT|spot": btc},
 			})
 		}
@@ -685,7 +685,7 @@ func TestPR1aCapacityExactZeroMissingPriorityAndPool(t *testing.T) {
 		for i := 1; i <= 10; i++ {
 			barEnd := base.AddDate(0, 0, i)
 			// |Δw| = 0.5 (traded=50, equityBefore=100)，令 amt = 5000 * i → 0.01 * amt / 0.5 = 100 * i。
-			out := book.Outcome{
+			out := position.Outcome{
 				EquityBefore: 100,
 				EquityAfter:  100,
 				Traded:       50,
@@ -695,7 +695,7 @@ func TestPR1aCapacityExactZeroMissingPriorityAndPool(t *testing.T) {
 			acc.AddDetailed(barEnd, true, true, "", out, 2, ctx)
 		}
 		// 第 11 期：缺价清算（TradedByKey 为 nil），不得改变样本数与 p10。
-		acc.AddDetailed(base.AddDate(0, 0, 11), true, true, "", book.Outcome{
+		acc.AddDetailed(base.AddDate(0, 0, 11), true, true, "", position.Outcome{
 			EquityBefore: 100,
 			EquityAfter:  99.9,
 			Traded:       50,
@@ -800,7 +800,7 @@ func TestPR1aLeapDayRecentTwoYearsAndSplitBankruptcyAndCNStock(t *testing.T) {
 	start := time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC) // 最后一根 barEnd = 2024-03-01 00:00Z → dayKey = 2024-02-29
 	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
-		acc.AddDetailed(day.Add(24*time.Hour), true, true, "", book.Outcome{EquityBefore: 100, EquityAfter: 100}, 0, sim.BarContext{})
+		acc.AddDetailed(day.Add(24*time.Hour), true, true, "", position.Outcome{EquityBefore: 100, EquityAfter: 100}, 0, sim.BarContext{})
 	}
 	got := acc.Finish()
 	require.NotNil(t, got.RecentTwoYears)

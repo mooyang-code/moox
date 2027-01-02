@@ -9,7 +9,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
-	"github.com/mooyang-code/moox/modules/factor/internal/setlock"
+	"github.com/mooyang-code/moox/modules/factor/internal/tasklock"
 	"github.com/mooyang-code/moox/modules/factor/internal/trigger/eventconsumer"
 	"github.com/mooyang-code/moox/modules/factor/internal/watermark"
 	"github.com/mooyang-code/moox/packages/events"
@@ -58,7 +58,7 @@ func newCatalogHandler(t *testing.T, cache *CatalogCache, runner *planRecorder) 
 	require.NoError(t, err)
 	cont, err := eventconsumer.NewContinuity(eventconsumer.ContinuityConfig{Store: wm, Local: localRowsFake{}})
 	require.NoError(t, err)
-	handler, err := eventconsumer.NewHandler(cache, periodStoreFake{}, runner, setlock.New(), eventconsumer.HandlerConfig{Continuity: cont})
+	handler, err := eventconsumer.NewHandler(cache, periodStoreFake{}, runner, tasklock.New(), eventconsumer.HandlerConfig{Continuity: cont})
 	require.NoError(t, err)
 	t.Cleanup(handler.Close)
 	return handler
@@ -86,7 +86,7 @@ func TestHandlerComputesReadyTask(t *testing.T) {
 
 	require.Equal(t, jetstream.ACK, result.Decision)
 	require.Len(t, runner.plans, 1)
-	require.Equal(t, "ftask_a", runner.plans[0].Set.TaskID)
+	require.Equal(t, "ftask_a", runner.plans[0].Task.TaskID)
 }
 
 func TestHandlerAcksWhenTaskRemovedFromSnapshot(t *testing.T) {

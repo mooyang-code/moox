@@ -60,7 +60,7 @@ func TestLogReplayRebuildsPendingTask(t *testing.T) {
 // writeSkip 往某个月份的缺口日志文件追加一行 skip，模拟以前的进程留下的缺口日志。
 func writeSkip(t *testing.T, dir, month, subject string, at time.Time) {
 	t.Helper()
-	raw, err := json.Marshal(line{Event: EventSkip, At: at, Set: "fset", Subject: subject, Period: at,
+	raw, err := json.Marshal(line{Event: EventSkip, At: at, TaskID: "fset", Subject: subject, Period: at,
 		Factors: []FactorRef{{ID: "a", Hash: "h-a"}}, SkipID: subject + "-" + month, Reason: pipeline.SkipReasonUpstream})
 	require.NoError(t, err)
 	file, err := os.OpenFile(filepath.Join(dir, "factor-gap-"+month+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
@@ -284,10 +284,10 @@ func TestLogCancelTaskPersistsAcrossReopen(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, cancelled)
 	require.Equal(t, 1, gl.PendingCount())
-	require.Equal(t, "ftask_keep", gl.Pending()[0].Set)
+	require.Equal(t, "ftask_keep", gl.Pending()[0].TaskID)
 
 	require.NoError(t, gl.Close())
 	reopened, _ := open(t, dir, c, 0)
 	require.Equal(t, 1, reopened.PendingCount())
-	require.Equal(t, "ftask_keep", reopened.Pending()[0].Set)
+	require.Equal(t, "ftask_keep", reopened.Pending()[0].TaskID)
 }

@@ -172,7 +172,7 @@ func TestTargetCapacitySplitUsesActualPaperFundsAndFillsE2E(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "4", current.Targets[0].Quantity)
 	executor := &targetapp.Executor{Store: f.store, Orders: f.orders, Prices: prices, Now: func() time.Time { return testNow }}
-	matcher := &paperexec.Matcher{Store: f.store, Reducer: f.reducer,
+	matcher := &paperexec.Matcher{Store: f.store, Applier: f.applier,
 		DecideContext: (&paperexec.Decider{Store: f.store, Adapters: adapters, Now: func() time.Time { return testNow }}).Decide,
 		Refresh: func(ctx context.Context, id string) error {
 			snapshot, err := adapters[id].GetAccountSnapshot(ctx)

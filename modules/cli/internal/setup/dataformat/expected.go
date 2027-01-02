@@ -41,6 +41,7 @@ type Inputs struct {
 	StoragePebbleLayoutVersion int
 	StorageViewIndexVersion    int
 	FactorEngineStateVersion   int
+	StrategyStateVersion       int
 	LifecycleStateVersion      int
 	LogCenterStorageVersion    int
 }
@@ -71,6 +72,7 @@ func DefaultInputs() (Inputs, error) {
 		StoragePebbleLayoutVersion: pkgdataformat.StoragePebbleLayoutVersion,
 		StorageViewIndexVersion:    pkgdataformat.StorageViewIndexVersion,
 		FactorEngineStateVersion:   pkgdataformat.FactorEngineStateVersion,
+		StrategyStateVersion:       pkgdataformat.StrategyStateVersion,
 		LifecycleStateVersion:      pkgdataformat.LifecycleStateVersion,
 		LogCenterStorageVersion:    pkgdataformat.LogCenterStorageVersion,
 	}, nil
@@ -118,9 +120,14 @@ func ExpectedWith(in Inputs) (map[string]pkgdataformat.Record, error) {
 	if err := addSQLite("archive-mgr", in.ArchiveSQL, false); err != nil {
 		return nil, err
 	}
-	if err := addSQLite("strategy", in.StrategySQL, true); err != nil {
-		return nil, err
+	strategyRec, err := sqlitedb.FormatRecord("strategy", in.StrategySQL, map[string]string{
+		pkgdataformat.PartLifecycle:     lifecycleVersion,
+		pkgdataformat.PartStrategyState: strconv.Itoa(in.StrategyStateVersion),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("计算组件 strategy 期望格式失败：%w", err)
 	}
+	out["strategy"] = strategyRec
 	if err := addSQLite("trade", in.TradeSQL, true); err != nil {
 		return nil, err
 	}

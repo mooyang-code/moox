@@ -54,7 +54,7 @@ func declareEvent(name string, version uint32, stream, owner string, newPayload 
 
 var (
 	// DatasetPeriodCompleted 是数据集一期完成的统一事件：来源（tracker 周期跟踪器判定 / producer 写入方报告）只描述怎么判定的，不是业务分类。
-	DatasetPeriodCompleted = declareEvent("event.storage.dataset.period.completed", 1, StreamStorage, "storage", func() proto.Message {
+	DatasetPeriodCompleted = declareEvent("event.storage.dataset.period.completed", 2, StreamStorage, "storage", func() proto.Message {
 		return &eventpb.DatasetPeriodCompleted{}
 	}, validateDatasetPeriodCompleted)
 	// CollectorKlineBackfilled 在 K 线于周期结束后被补写（补采分块读回确认、合成的补写）时由 Collector 发布，只带元数据，不带行情数据。

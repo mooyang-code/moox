@@ -43,7 +43,7 @@ func (c *engineControl) CheckTask(ctx context.Context, req *factorpb.CheckTaskRe
 	if taskID == "" {
 		return &factorpb.CheckTaskRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INVALID_PARAM, Msg: "task_id 不能为空"}}, nil
 	}
-	if _, lookup := c.r.catalog.SetByID(taskID); lookup != SetFound {
+	if _, lookup := c.r.catalog.TaskByID(taskID); lookup != TaskFound {
 		return &factorpb.CheckTaskRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_NOT_FOUND,
 			Msg: "因子任务 " + taskID + " 不在引擎的目录里：没有启用、结果数据集还没就绪，或目录还没有同步"}}, nil
 	}

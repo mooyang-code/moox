@@ -141,8 +141,8 @@ func health(args []string, out io.Writer) error {
 	return nil
 }
 
-// resetGapLog 删除缺口日志。数据被整体清空之后账本里的待恢复项指向已不存在的数据，必须在引擎停止后执行：
-// 引擎持有打开的账本文件，并在内存里维护待恢复任务。
+// resetGapLog 删除缺口日志。数据被整体清空之后缺口日志里的待恢复项指向已不存在的数据，必须在引擎停止后执行：
+// 引擎持有打开的缺口日志文件，并在内存里维护待恢复任务。
 func resetGapLog(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("reset-gap-log", flag.ContinueOnError)
 	app := fs.String("config", "config/engine.yaml", "factor engine config")
@@ -157,7 +157,7 @@ func resetGapLog(args []string, out io.Writer) error {
 	}
 	if conn, dialErr := net.DialTimeout("tcp", *healthAddr, time.Second); dialErr == nil {
 		_ = conn.Close()
-		return fmt.Errorf("因子引擎仍在运行（%s 可以连上）：先停止引擎再重置账本", *healthAddr)
+		return fmt.Errorf("因子引擎仍在运行（%s 可以连上）：先停止引擎再重置缺口日志", *healthAddr)
 	}
 	if !*yes {
 		return errors.New("该命令会删除全部缺口日志（含待恢复记录与审计历史）；确认后加 --yes 重新执行")
@@ -166,7 +166,7 @@ func resetGapLog(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(map[string]any{"status": "ok", "log_dir": cfg.Gap.LogDir, "files_removed": removed})
+	return json.NewEncoder(out).Encode(map[string]any{"status": "ok", "gap_log_dir": cfg.Gap.LogDir, "files_removed": removed})
 }
 
 // resetLocalState 清空因子机全部本地数据状态（seriesstore 时序库与变更日志游标、连续水位 watermarks.json、参数缓存 param_cache.json 与缺口日志），

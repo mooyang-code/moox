@@ -68,7 +68,7 @@ func TestPreviewObservedUsesDelistedHistory(t *testing.T) {
 	} {
 		def := domain.MustDefinition("draft", "draft", tc.spec)
 		def.AllowPartialUniverse = true
-		result, err := service.Preview(context.Background(), Request{Set: set, Factor: def, Periods: 2})
+		result, err := service.Preview(context.Background(), Request{Task: set, Factor: def, Periods: 2})
 		require.NoError(t, err)
 		require.Len(t, result.Rows, 4, "只展示在册的 BTC、ETH")
 		for _, row := range result.Rows {
@@ -88,7 +88,7 @@ func TestPreviewObservedSkipsSubjectsWithoutRows(t *testing.T) {
 	service.now = func() time.Time { return time.Date(2026, 10, 17, 8, 30, 30, 0, time.UTC) }
 	def := domain.MustDefinition("draft", "draft", "cross_section_history: observed\noutput: ts_mean(cs_rank(close), 3)\n")
 	def.AllowPartialUniverse = true
-	_, err := service.Preview(context.Background(), Request{Set: set, Factor: def, Periods: 2})
+	_, err := service.Preview(context.Background(), Request{Task: set, Factor: def, Periods: 2})
 	require.NoError(t, err)
 	last := source.asked[len(source.asked)-1]
 	require.Equal(t, []string{"BTC", "ETH", "OLD"}, last, "正式读取只带区间内有行的历史标的")
@@ -109,7 +109,7 @@ func TestPreviewObservedRejectsTooManyHistorySubjectsEarly(t *testing.T) {
 		source := &allSource{fakeSource: fakeSource{subjects: []string{"BTC", "ETH"}}, all: candidates(n)}
 		service := New(source, 1)
 		service.now = func() time.Time { return time.Date(2026, 10, 17, 8, 30, 30, 0, time.UTC) }
-		_, err := service.Preview(context.Background(), Request{Set: set, Factor: def, Periods: 2})
+		_, err := service.Preview(context.Background(), Request{Task: set, Factor: def, Periods: 2})
 		return source, err
 	}
 	source, err := run(9000) // 余量 1998：候选超过粗限 max(4×1998, 8000)
@@ -134,7 +134,7 @@ func TestPreviewObservedProbeColumnNullStillCounts(t *testing.T) {
 	service.now = func() time.Time { return time.Date(2026, 10, 17, 8, 30, 30, 0, time.UTC) }
 	def := domain.MustDefinition("draft", "draft", "cross_section_history: observed\noutput: ts_mean(cs_rank(close), 3)\n")
 	def.AllowPartialUniverse = true
-	_, err := service.Preview(context.Background(), Request{Set: set, Factor: def, Periods: 2})
+	_, err := service.Preview(context.Background(), Request{Task: set, Factor: def, Periods: 2})
 	require.NoError(t, err)
 	require.Equal(t, []string{"BTC", "ETH", "OLD"}, source.asked[len(source.asked)-1], "OLD 算有行，正式读取带上它")
 }

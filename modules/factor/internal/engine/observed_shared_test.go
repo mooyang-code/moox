@@ -143,7 +143,7 @@ func sharedTasks() (domain.EngineTask, domain.EngineTask) {
 	observed.AllowPartialUniverse = true
 	plain := domain.MustDefinition("mean", "mean", "output: ts_mean(close, 3)\n")
 	task := func(id string, def domain.FactorDef) domain.EngineTask {
-		return domain.EngineTask{Set: domain.FactorTask{TaskID: id, SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
+		return domain.EngineTask{Task: domain.FactorTask{TaskID: id, SpaceID: "crypto", SourceDatasetID: "dataset_a", Freq: "1m",
 			ResultDatasetID: "result_" + id, Status: domain.TaskStatusEnabled}, Members: domain.AsMembers(def), ResultReady: true}
 	}
 	return task("ftask_obs", observed), task("ftask_wide", plain)
@@ -176,7 +176,7 @@ func TestObservedSharedSourceIndependentOfOrder(t *testing.T) {
 		require.NoError(t, data.Prepare(ctx, wide, []string{"A", "B", "C", "X"}))
 		live := func(set domain.EngineTask, universe []string) {
 			period := now.Add(-time.Minute) // 本期是最新已收盘的一根
-			plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Set: set.Set, Members: set.Members,
+			plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Task: set.Task, Members: set.Members,
 				PeriodTime: period, UniverseSubjects: universe, CarryColumns: []string{"close"}})
 			require.NoError(t, err)
 			outcome, err := runner.Run(ctx, plan)
@@ -199,7 +199,7 @@ func TestObservedSharedSourceIndependentOfOrder(t *testing.T) {
 		live(obs, []string{"A", "B", "C"})
 
 		// 补算同一期。
-		recalc := pipeline.Plan{Mode: pipeline.ModeRecalc, Set: obs.Set, Members: obs.Members, TargetStart: rt0.Add(10 * time.Minute),
+		recalc := pipeline.Plan{Mode: pipeline.ModeRecalc, Task: obs.Task, Members: obs.Members, TargetStart: rt0.Add(10 * time.Minute),
 			TargetEnd: rt0.Add(11 * time.Minute), Expected: []string{"A", "B", "C"}, Available: []string{"A", "B", "C"}, CarryColumns: []string{"close"}}
 		_, err = runner.Run(ctx, recalc)
 		require.NoError(t, err)
@@ -218,7 +218,7 @@ func TestObservedSharedSourceIndependentOfOrder(t *testing.T) {
 	m := newReplayManager(ReplayDeps{Sets: replayTasks{set: obs}, Source: sharedReplaySource{}, Store: replayStore,
 		Synced: sharedSynced().Subjects, Runner: runner})
 	open := replayOpenReq("shared", 10, 11, 0, "obs")
-	open.TaskId = obs.Set.TaskID
+	open.TaskId = obs.Task.TaskID
 	mustOpenReplay(t, m, open)
 	got := replayRowOf(mustStepOne(t, m, "shared", 10), "A", plainTag).GetValues()["obs"]
 	require.Equal(t, math.Float64bits(values["obs-first"]), math.Float64bits(got), "回放")
@@ -239,7 +239,7 @@ func (sharedReplaySource) ListDatasetSubjects(context.Context, string, string) (
 func sharedSynced() *syncedScope {
 	obs, _ := sharedTasks()
 	scope := &syncedScope{}
-	scope.Update(obs.Set, []string{"A", "B", "C", "X"})
+	scope.Update(obs.Task, []string{"A", "B", "C", "X"})
 	return scope
 }
 
@@ -266,7 +266,7 @@ func TestObservedRestartTasksReadyOneByOne(t *testing.T) {
 		return data, pipeline.NewRunner(storage, data, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1})
 	}
 	live := func(runner *pipeline.Runner, data *localdata.Data, set domain.EngineTask, universe []string) {
-		plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Set: set.Set, Members: set.Members,
+		plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Task: set.Task, Members: set.Members,
 			PeriodTime: now.Add(-time.Minute), UniverseSubjects: universe, CarryColumns: []string{"close"}})
 		require.NoError(t, err)
 		_, err = runner.Run(ctx, plan)
@@ -299,7 +299,7 @@ func TestObservedRestartTasksReadyOneByOne(t *testing.T) {
 	// wide 准备时带了一个在本地与 Storage 都没有数据的标的（NOPE）：只有部分标的没有数据，准备照常完成，
 	// 它的范围仍算正在同步，X 不进 obs 的历史截面，GONE 仍在。
 	require.NoError(t, data.Prepare(ctx, wide, []string{"A", "B", "C", "X", "NOPE"}))
-	plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Set: obs.Set, Members: obs.Members,
+	plan, err := pipeline.BuildLivePlan(periodclock.Continuous{}, pipeline.LiveInput{Task: obs.Task, Members: obs.Members,
 		PeriodTime: rt0.Add(9 * time.Minute), UniverseSubjects: []string{"A", "B", "C"}})
 	require.NoError(t, err)
 	history, err := data.HistorySubjects(ctx, plan)
@@ -325,11 +325,11 @@ func TestNoDataCheckWarnsOnSomeAndFailsOnAll(t *testing.T) {
 	r := &Runtime{data: data}
 	src := seriesstore.Source{SpaceID: "crypto", DatasetID: "dataset_a", Freq: "1m"}
 
-	check, ok := r.noDataCheck(obs.Set.TaskID, src)
+	check, ok := r.noDataCheck(obs.Task.TaskID, src)
 	require.True(t, ok)
 	require.Equal(t, domain.TaskCheckWarn, check.Status)
 	require.Contains(t, check.Message, "NOPE")
-	check, ok = r.noDataCheck(wide.Set.TaskID, src)
+	check, ok = r.noDataCheck(wide.Task.TaskID, src)
 	require.True(t, ok)
 	require.Equal(t, domain.TaskCheckFail, check.Status, "任务的标的全部没有数据")
 

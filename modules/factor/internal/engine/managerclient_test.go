@@ -233,7 +233,7 @@ func TestManagerClientPullDecodesWindowAndReportsProgress(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, time.Date(2026, 10, 4, 0, 30, 0, 0, time.UTC), job.Window.Progress)
 	require.Equal(t, []string{"BTC"}, job.Subjects)
-	require.Equal(t, "ftask_a", job.Set.Set.TaskID)
+	require.Equal(t, "ftask_a", job.Task.Task.TaskID)
 	status, err := client.ReportRecalcProgress(t.Context(), job.JobID, job.Window.Progress, "running", "", nil)
 	require.NoError(t, err)
 	require.Equal(t, "running", status)

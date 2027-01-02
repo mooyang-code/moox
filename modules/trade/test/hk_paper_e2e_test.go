@@ -163,7 +163,7 @@ func TestHKPaperTargetToOrderFillPositionBills(t *testing.T) {
 	f := buildFixture(db, path, newFakeExchange(exchange.MarketTypeEquity), adapter)
 	f.orders.Now, f.orders.Validator.Now = clock, clock
 	f.orders.Validator.Quotes = adapterSource{adapter: adapter}
-	f.reducer.Now = clock
+	f.applier.Now = clock
 	f.sync.Now = func() time.Time { return now.Add(time.Second) }
 	syncAccount := func() store.TradingAccountRecord {
 		_, err := f.sync.SyncAccount(ctx, accountID)
@@ -192,7 +192,7 @@ func TestHKPaperTargetToOrderFillPositionBills(t *testing.T) {
 	}
 	match := func() {
 		matcher := &paperexec.Matcher{
-			Store: db, Reducer: f.reducer, Exchanges: registry, Now: clock,
+			Store: db, Applier: f.applier, Exchanges: registry, Now: clock,
 			Refresh: func(ctx context.Context, id string) error {
 				_, err := f.sync.SyncAccount(ctx, id)
 				return err

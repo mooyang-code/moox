@@ -107,7 +107,7 @@ function mountDetail(items = results) {
 describe("策略池详情", () => {
   it("渲染成员图例、净值与比例图、说明和最新一期的明细表", () => {
     const wrapper = mountDetail();
-    expect(wrapper.text()).toContain("成员净值是按收盘价成交的模拟账本曲线");
+    expect(wrapper.text()).toContain("成员净值是按收盘价成交的持仓簿曲线");
     expect(wrapper.text()).toContain("只覆盖当前已加载的结果页");
     const legend = wrapper.findAll(".legend-item");
     expect(legend.map(item => item.find(".mono").text())).toEqual(["trend_a", "trend_b"]);

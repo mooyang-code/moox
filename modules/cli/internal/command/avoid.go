@@ -10,7 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
-	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/avoidwindow"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"google.golang.org/protobuf/proto"
@@ -25,8 +25,8 @@ func avoidFlag() rpcFlag {
 // resolveAvoidRequest 是提交补采、补算前的钩子：--avoid auto 时现查正在运行的策略，换成具体频率写回请求，并把依据打到 stderr。
 func resolveAvoidRequest(ctx context.Context, inv rpcInvocation, request map[string]any) error {
 	value, _ := request["avoid"].(string)
-	if !strings.EqualFold(strings.TrimSpace(value), avoidwin.Auto) {
-		spec, err := avoidwin.Parse(value)
+	if !strings.EqualFold(strings.TrimSpace(value), avoidwindow.Auto) {
+		spec, err := avoidwindow.Parse(value)
 		if err != nil {
 			return err
 		}
@@ -47,16 +47,16 @@ func resolveAvoidRequest(ctx context.Context, inv rpcInvocation, request map[str
 	return nil
 }
 
-// runningAvoid 列出各空间启用的策略实例与它们最近一期目标，按正在运行的（avoidwin.RunningSpec）算出避让；
+// runningAvoid 列出各空间启用的策略实例与它们最近一期目标，按正在运行的（avoidwindow.RunningSpec）算出避让；
 // running 是参与计算的实例（实例 ID@频率），没有时为“无”。
-func runningAvoid(ctx context.Context, gateway gatewayclient.Invoker, now time.Time) (avoidwin.Spec, []string, error) {
+func runningAvoid(ctx context.Context, gateway gatewayclient.Invoker, now time.Time) (avoidwindow.Spec, []string, error) {
 	spaces := &storagepb.ListSpacesRsp{}
 	if err := rpcclient.InvokeChecked(ctx, gateway, metadataSvc, "ListSpaces", &storagepb.ListSpacesReq{
 		Page: &commonpb.Page{Page: 1, Size: 500},
 	}, spaces); err != nil {
-		return avoidwin.Spec{}, nil, err
+		return avoidwindow.Spec{}, nil, err
 	}
-	var instances []avoidwin.Instance
+	var instances []avoidwindow.Instance
 	for _, space := range spaces.GetSpaces() {
 		client := &rpcclient.Client{Gateway: gateway, SpaceID: space.GetSpaceId()}
 		list := &strategypb.ListStrategyInstancesRsp{}
@@ -64,7 +64,7 @@ func runningAvoid(ctx context.Context, gateway gatewayclient.Invoker, now time.T
 			Enabled: proto.Bool(true),
 			Page:    &commonpb.Page{Page: 1, Size: 500},
 		}, list); err != nil {
-			return avoidwin.Spec{}, nil, err
+			return avoidwindow.Spec{}, nil, err
 		}
 		for _, instance := range list.GetInstances() {
 			targets := &strategypb.ListStrategyTargetsRsp{}
@@ -74,22 +74,22 @@ func runningAvoid(ctx context.Context, gateway gatewayclient.Invoker, now time.T
 			found := true
 			if err != nil {
 				if !rpcclient.HasRetCode(err, commonpb.ErrorCode_NOT_FOUND) {
-					return avoidwin.Spec{}, nil, err
+					return avoidwindow.Spec{}, nil, err
 				}
 				found = false
 			}
-			item := avoidwin.Instance{ID: instance.GetInstanceId(), Bar: strings.TrimSpace(instance.GetBar())}
+			item := avoidwindow.Instance{ID: instance.GetInstanceId(), Bar: strings.TrimSpace(instance.GetBar())}
 			if found && targets.GetBarEndTime() > 0 {
 				item.LastBarEnd = time.UnixMilli(targets.GetBarEndTime())
 			}
 			instances = append(instances, item)
 		}
 	}
-	spec, err := avoidwin.RunningSpec(instances, now)
+	spec, err := avoidwindow.RunningSpec(instances, now)
 	if err != nil {
-		return avoidwin.Spec{}, nil, err
+		return avoidwindow.Spec{}, nil, err
 	}
-	since := avoidwin.RunningSince(now)
+	since := avoidwindow.RunningSince(now)
 	var running []string
 	for _, instance := range instances {
 		if instance.Bar != "" && !instance.LastBarEnd.IsZero() && !instance.LastBarEnd.Before(since) {

@@ -94,7 +94,7 @@ func TestStockCN1hFactorReadsAdjFactorAcrossExDividend(t *testing.T) {
 	// 验证除权前最后一根（12-01 06:00Z）与除权日首根（12-02 01:30Z）均可正常计算且结果连续。
 	for _, target := range []time.Time{bars[3].ts, bars[4].ts} {
 		plan, err := BuildLivePlan(clock, LiveInput{
-			Set: task, Members: domain.AsMembers(adjCloseFactor), PeriodTime: target,
+			Task: task, Members: domain.AsMembers(adjCloseFactor), PeriodTime: target,
 			UniverseSubjects: []string{"002653.XSHE"}, CarryColumns: []string{"close", "adj_factor"},
 		})
 		require.NoError(t, err, target.Format(time.RFC3339))

@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	// DefaultTrialLogPath 是本地研究试验次数账本的默认路径（已加入仓库 .gitignore）。
+	// DefaultTrialLogPath 是本地研究试验日志的默认路径（已加入仓库 .gitignore）。
 	DefaultTrialLogPath = ".moox-research-trials.jsonl"
 	// TrialOverfitWarningThreshold 是同一研究思路累计试参的过拟合红线（超过 50 次标红告警）。
 	TrialOverfitWarningThreshold = 50
@@ -61,7 +61,7 @@ type StressOptions struct {
 	IdeaID          string // 研究思路 ID（用于跨改名/改参聚合同一思路的累计试验次数）
 	TrialLogPath    string // JSONL 试验日志路径（默认 ./.moox-research-trials.jsonl）
 	NoTrialLog      bool   // 为真时不读写本地试验日志（适用于 CI、只读复核或临时试跑）
-	Trials          int    // 显式覆盖 DSR 计算用试验次数 M（> 0 时生效；但不会关闭本地账本已超 50 次的过拟合红线）
+	Trials          int    // 显式覆盖 DSR 计算用试验次数 M（> 0 时生效；但不会关闭本地试验日志已超 50 次的过拟合红线）
 	Format          string // markdown | json
 	Output          string
 }
@@ -214,7 +214,7 @@ type NeutralizationStress struct {
 	Message   string                     `json:"message,omitempty"`
 }
 
-// TrialDSRStress 是维度 6：试验次数账本与 Deflated Sharpe Ratio（DSR）。
+// TrialDSRStress 是维度 6：试验日志与 Deflated Sharpe Ratio（DSR）。
 type TrialDSRStress struct {
 	IdeaID           string                          `json:"idea_id"`
 	PriorTrials      int                             `json:"prior_trials"`
@@ -327,9 +327,9 @@ func RunStressArgs(args []string, out io.Writer) error {
 	fillGaps := fs.Bool("fill-gaps", true, "按生产 seriesstore 规则填充单标的内部缺期并支持 is_filled（默认开启）")
 	noFillGaps := fs.Bool("no-fill-gaps", false, "关闭缺期填充，保留旧的回看窗口空洞屏蔽模式")
 	ideaID := fs.String("idea-id", "", "研究思路 ID（用于按思路聚合本地 JSONL 累计试验次数与 DSR 折减）")
-	trialLog := fs.String("trial-log", DefaultTrialLogPath, "本地试验次数账本 JSONL 路径（默认 ./.moox-research-trials.jsonl）")
-	noTrialLog := fs.Bool("no-trial-log", false, "不读写本地试验次数账本（只读临时试跑）")
-	trials := fs.Int("trials", 0, "显式指定 DSR 计算用试验次数 M（> 0 时生效，用于离线验算；不关闭账本超 50 次红线）")
+	trialLog := fs.String("trial-log", DefaultTrialLogPath, "本地试验日志 JSONL 路径（默认 ./.moox-research-trials.jsonl）")
+	noTrialLog := fs.Bool("no-trial-log", false, "不读写本地试验日志（只读临时试跑）")
+	trials := fs.Int("trials", 0, "显式指定 DSR 计算用试验次数 M（> 0 时生效，用于离线验算；不关闭试验日志超 50 次红线）")
 	format := fs.String("format", "markdown", "输出格式：markdown | json")
 	output := fs.String("output", "", "输出文件路径（留空打印到标准输出）")
 	var ids, params listFlag
@@ -429,7 +429,7 @@ func hasPositiveNumericProduct(loaded *loadedBarData, colA, colB string) bool {
 	return false
 }
 
-// ComputeStress 计算完整的离线因子六维鲁棒性压测报告并按配置更新本地试验次数账本。
+// ComputeStress 计算完整的离线因子六维鲁棒性压测报告并按配置更新本地试验日志。
 func ComputeStress(opts StressOptions) (StressResult, error) {
 	if strings.TrimSpace(opts.Library) == "" || strings.TrimSpace(opts.Input) == "" || strings.TrimSpace(opts.Freq) == "" {
 		return StressResult{}, errors.New("--library、--input、--freq 必填")
@@ -510,7 +510,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 	if err != nil {
 		return StressResult{}, err
 	}
-	// 为每个因子补齐完整基线参数值（默认值叠加用户 --param），便于参数邻域扫描与账本记录。
+	// 为每个因子补齐完整基线参数值（默认值叠加用户 --param），便于参数邻域扫描与试验日志记录。
 	baseParams := make(map[string]map[string]float64, len(factors))
 	for factorID, f := range factors {
 		if given, ok := paramValues[factorID]; ok {
@@ -524,7 +524,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		}
 	}
 
-	// 先读取已有试验日志（放在数据加载与计算之前，若账本文件损坏立即报错，不浪费算力）。
+	// 先读取已有试验日志（放在数据加载与计算之前，若试验日志文件损坏立即报错，不浪费算力）。
 	var logState trialLogState
 	if !opts.NoTrialLog && trialLogPath != "" {
 		logState, err = readTrialLogState(trialLogPath)
@@ -954,7 +954,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		// 维度 5：分组中性化切换测试（none / industry / size_bucket）
 		neut := evaluateNeutralizationStress(sig, groupGrid, groupCol, sizeGrid, capMetricLabel, retClose, baseIC, baseLS, tagBuckets, primaryBucket, execRes.Series, numTimes, h, opts.Quantiles, nwLag, horizonAnnual)
 
-		// 维度 6：试验次数账本 & Deflated Sharpe Ratio（DSR）
+		// 维度 6：试验日志 & Deflated Sharpe Ratio（DSR）
 		ideaID := ideaIDForCol[c]
 		prior := logState.counts[ideaID]
 		loggedTotal := prior + batchNewCounts[ideaID]
@@ -988,10 +988,10 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		if opts.NoTrialLog && opts.Trials == 0 {
 			dsrNotes = append(dsrNotes, "--no-trial-log 模式下未计入本地历史试验次数，DSR 仅按本次试验数折减")
 		} else if colIsDup[c] {
-			dsrNotes = append(dsrNotes, "本次与账本已有完全相同定义/参数/输入的试验记录，未重复累加试验次数")
+			dsrNotes = append(dsrNotes, "本次与试验日志已有完全相同定义/参数/输入的试验记录，未重复累加试验次数")
 		}
 
-		// 过拟合红线取 DSR 用 M 与账本累计次数中的较大值，确保 --trials 1 无法掩盖账本超 50 次红线。
+		// 过拟合红线取 DSR 用 M 与试验日志累计次数中的较大值，确保 --trials 1 无法掩盖试验日志超 50 次红线。
 		overfitCount := max(totalTrials, loggedTotal)
 		overfitTriggered := overfitCount > TrialOverfitWarningThreshold
 		if overfitTriggered {
@@ -2914,7 +2914,7 @@ func appendTrialLogRecords(path string, records []TrialRecord) (retErr error) {
 		}
 	}
 
-	// 检查已有非空文件末尾是否缺换行符，避免追加的新 JSONL 记录拼接到上一行尾部导致账本损坏。
+	// 检查已有非空文件末尾是否缺换行符，避免追加的新 JSONL 记录拼接到上一行尾部导致试验日志损坏。
 	needLeadingNewline := false
 	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
 		rf, err := os.Open(path)
@@ -3267,9 +3267,9 @@ func writeStressMarkdown(res StressResult, out io.Writer) error {
 			}
 		}
 
-		// 6. 试验次数账本 & Deflated Sharpe Ratio（DSR）
+		// 6. 试验日志 & Deflated Sharpe Ratio（DSR）
 		dsr := f.TrialDSR
-		if _, err := fmt.Fprint(out, "\n### 6. 试验次数账本与 Deflated Sharpe Ratio（Bailey & López de Prado 2014）\n\n"); err != nil {
+		if _, err := fmt.Fprint(out, "\n### 6. 试验日志与 Deflated Sharpe Ratio（Bailey & López de Prado 2014）\n\n"); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintln(out, "| 研究思路 ID | 累计试验 M | 样本期数 T | 观测年化夏普 | 零假设期望最大年化夏普 SR0 | 偏度 γ3 | 原始峰度 γ4 | PSR (M=1) | DSR (M 次折减) |"); err != nil {

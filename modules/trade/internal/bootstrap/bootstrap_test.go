@@ -46,7 +46,7 @@ func TestTRPCConfigContainsOnlyApprovedServices(t *testing.T) {
 	sort.Strings(names)
 	want := []string{
 		"trpc.moox.trade.Health",
-		"trpc.moox.trade.TradeConsoleService",
+		"trpc.moox.trade.TradeMgr",
 		"trpc.moox.trade.equity.timer",
 		"trpc.moox.trade.metrics.timer",
 	}

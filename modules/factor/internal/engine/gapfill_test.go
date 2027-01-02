@@ -35,17 +35,17 @@ func gapFactor(id, factorType string, partial bool) domain.FactorDef {
 
 type fakeTasks struct {
 	sets    map[string]domain.EngineTask
-	lookups map[string]SetLookup
+	lookups map[string]TaskLookup
 }
 
-func (f *fakeTasks) SetByID(id string) (domain.EngineTask, SetLookup) {
+func (f *fakeTasks) TaskByID(id string) (domain.EngineTask, TaskLookup) {
 	if lookup, ok := f.lookups[id]; ok {
 		return f.sets[id], lookup
 	}
 	if set, ok := f.sets[id]; ok {
-		return set, SetFound
+		return set, TaskFound
 	}
-	return domain.EngineTask{}, SetGone
+	return domain.EngineTask{}, TaskGone
 }
 
 type fakeColumns struct{}
@@ -126,8 +126,8 @@ func newGapFixture(t *testing.T, universe fakeUniverse, factors ...domain.Factor
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = gapLog.Close() })
 	f.gapLog = gapLog
-	set := domain.EngineTask{Set: domain.FactorTask{TaskID: "fset", SpaceID: "crypto", SourceDatasetID: "bars", ResultDatasetID: "result", Freq: "1m"}, Members: domain.AsMembers(factors...), ResultReady: true}
-	f.sets = &fakeTasks{sets: map[string]domain.EngineTask{"fset": set}, lookups: map[string]SetLookup{}}
+	set := domain.EngineTask{Task: domain.FactorTask{TaskID: "fset", SpaceID: "crypto", SourceDatasetID: "bars", ResultDatasetID: "result", Freq: "1m"}, Members: domain.AsMembers(factors...), ResultReady: true}
+	f.sets = &fakeTasks{sets: map[string]domain.EngineTask{"fset": set}, lookups: map[string]TaskLookup{}}
 	f.filler = &gapFiller{
 		gapLog: gapLog, sets: f.sets, source: fakeColumns{}, exec: f.chunks, universe: universe, clock: periodclock.Continuous{},
 		cfg:    GapConfig{SweepInterval: time.Minute, Settle: 5 * time.Minute, GiveUpAfter: 6 * time.Hour, MaxGroupsPerSweep: 20, MaxSpan: 60},
@@ -200,11 +200,11 @@ func TestGapFillerTaskGoneCancelsButNotReadyWaits(t *testing.T) {
 	f.record(t, gapT0, "BTC", 0, "", factor)
 	f.now = gapT0.Add(6 * time.Minute)
 
-	f.sets.lookups["fset"] = SetNotReady
+	f.sets.lookups["fset"] = TaskNotReady
 	f.filler.tick(context.Background())
 	require.Equal(t, 1, f.gapLog.PendingCount(), "目录未就绪：等待")
 
-	f.sets.lookups["fset"] = SetGone
+	f.sets.lookups["fset"] = TaskGone
 	f.filler.tick(context.Background())
 	require.Zero(t, f.gapLog.PendingCount(), "任务已不再启用：取消")
 }
@@ -262,7 +262,7 @@ func captureInfoLogs(t *testing.T) *infoLogs {
 	return sink
 }
 
-// 账本文件只留当月与上月，审计看日志中心：记账的 factor_gap_recorded 带这一期计算的链路号，
+// 缺口日志文件只留当月与上月，审计看日志中心：记账的 factor_gap_recorded 带这一期计算的链路号，
 // 取消的 factor_gap_cancelled 按 (任务, 原因) 汇总成一行、带这一轮恢复的链路号。
 func TestGapAuditLogsCarryTraceAndCancellationsAreSummarized(t *testing.T) {
 	logs := captureInfoLogs(t)
@@ -280,7 +280,7 @@ func TestGapAuditLogsCarryTraceAndCancellationsAreSummarized(t *testing.T) {
 	require.Contains(t, recorded[0].msg, "reason=upstream_failed subjects=3 entries=3")
 	require.Equal(t, "period-1", recorded[0].fields[tracecontext.Field])
 
-	f.sets.lookups["fset"] = SetGone
+	f.sets.lookups["fset"] = TaskGone
 	f.now = gapT0.Add(6 * time.Minute)
 	f.filler.tick(tracecontext.Start(context.Background(), "sweep-1"))
 	require.Zero(t, f.gapLog.PendingCount())
@@ -430,7 +430,7 @@ type repairedCall struct {
 }
 
 // 预热就绪后立刻补算预热期间跳过的那一期：不等 Settle；空洞跳过的项仍等 Settle，任务还在预热时也等。
-// 每批补齐后按周期回调，账本里这一期没有待办了才算补齐。
+// 每批补齐后按周期回调，缺口日志里这一期没有待办了才算补齐。
 func TestGapFillerRepairsWarmingSkipsOnceTaskIsWarm(t *testing.T) {
 	factor := gapFactor("ma", domain.FactorTypeTimeSeries, false)
 	// 这一期的 marker 已经写好（冻结全集是全部标的）：恢复不必等 marker。
@@ -468,7 +468,7 @@ func TestGapFillerRepairsWarmingSkipsOnceTaskIsWarm(t *testing.T) {
 		"第一批补完时这一期还有待办")
 }
 
-// 截面恢复重算整个冻结全集：账本里只有当初有洞的标的，别的标的这次没写成要随回调带回，摘要据此保留失败。
+// 截面恢复重算整个冻结全集：缺口日志里只有当初有洞的标的，别的标的这次没写成要随回调带回，摘要据此保留失败。
 func TestGapFillerReportsUnwrittenCrossSectionItems(t *testing.T) {
 	factor := gapFactor("rank", domain.FactorTypeCrossSection, false)
 	f := newGapFixture(t, fakeUniverse{subjects: []string{"A", "B"}, found: true}, factor)

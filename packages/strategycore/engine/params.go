@@ -40,33 +40,33 @@ func EvaluateParams(program *dsl.Program, frame Frame, decls map[string][]dsl.Pa
 	// 选币池构造不带持仓：单市场时没有取舍；现货加永续时每个标的按 prefer 取行，不像规则求值那样粘住上期持仓的市场，
 	// 持仓在非 prefer 市场的标的，参数表达式读到的可能是另一个市场的行（已知差别，见 docs/模块/策略.md）。
 	session := NewEvalSession(program)
-	df := session.loadFrameDirect(frame, State{})
-	return EvaluateParamsDense(program, df, decls, session)
+	cf := session.loadFrameDirect(frame, State{})
+	return EvaluateParamsColumns(program, cf, decls, session)
 }
 
-// EvaluateParamsDense 直接在高速列帧上求出下一期的参数快照（复用 session 缓冲，避免构造 map 帧）。
-func EvaluateParamsDense(program *dsl.Program, df *DenseFrame, decls map[string][]dsl.ParamDecl, session *EvalSession) ParamOutcome {
+// EvaluateParamsColumns 直接在列式数据帧上求出下一期的参数快照（复用 session 缓冲，避免构造 map 帧）。
+func EvaluateParamsColumns(program *dsl.Program, cf *ColumnFrame, decls map[string][]dsl.ParamDecl, session *EvalSession) ParamOutcome {
 	outcome := ParamOutcome{Params: ParamSet{}}
-	if program == nil || len(program.Params) == 0 || df == nil {
+	if program == nil || len(program.Params) == 0 || cf == nil {
 		return outcome
 	}
 	if session == nil || session.Program != program {
 		session = NewEvalSession(program)
 	}
-	syms := df.Symbols
+	syms := cf.Symbols
 	if syms == nil {
 		syms = session.Symbols
 	}
-	schema := df.Schema
+	schema := cf.Schema
 	if schema == nil {
 		schema = session.Schema
 	}
 	session.resetBarScratch(syms.Len())
 	ctx := &session.evalCtx
-	*ctx = denseEvalCtx{
+	*ctx = colEvalCtx{
 		program: program,
 		mode:    program.Strategy.Market,
-		df:      df,
+		cf:      cf,
 		syms:    syms,
 		schema:  schema,
 		session: session,
@@ -74,8 +74,8 @@ func EvaluateParamsDense(program *dsl.Program, df *DenseFrame, decls map[string]
 	ctx.buildSelectPool(State{})
 	view := ctx.poolView
 
-	ids := make([]uint32, 0, len(df.Universe))
-	for _, sym := range df.Universe {
+	ids := make([]uint32, 0, len(cf.Universe))
+	for _, sym := range cf.Universe {
 		if hasBit(view.RowPresent, sym) {
 			ids = append(ids, sym)
 		}
@@ -94,7 +94,7 @@ func EvaluateParamsDense(program *dsl.Program, df *DenseFrame, decls map[string]
 		}
 		for _, param := range byMember[member] {
 			decl, known := findDecl(decls[member], param.Name)
-			value, note, ok := evaluateParamDense(ctx, view, param, ids)
+			value, note, ok := evaluateParamColumns(ctx, view, param, ids)
 			if !ok {
 				outcome.Notes = append(outcome.Notes, fmt.Sprintf("成员 %s 的参数 %s 求值失败（%s），本期不提交该成员的参数", member, param.Name, note))
 				failed = true
@@ -133,8 +133,8 @@ func findDecl(decls []dsl.ParamDecl, name string) (dsl.ParamDecl, bool) {
 	return dsl.ParamDecl{}, false
 }
 
-// evaluateParamDense 使用字节码 VM 与连续列视图求出一个参数的统一值与覆盖。
-func evaluateParamDense(ctx *denseEvalCtx, view *DenseMarketView, param dsl.CompiledParam, ids []uint32) (ParamValue, string, bool) {
+// evaluateParamColumns 使用字节码 VM 与连续列视图求出一个参数的统一值与覆盖。
+func evaluateParamColumns(ctx *colEvalCtx, view *MarketColumns, param dsl.CompiledParam, ids []uint32) (ParamValue, string, bool) {
 	value := ParamValue{}
 	constant := len(param.Default.AllColumns()) == 0 && len(param.Default.AllPreviousColumns()) == 0 &&
 		len(param.Default.AllParamRefs()) == 0 && len(param.Default.Normalizers) == 0
@@ -146,8 +146,8 @@ func evaluateParamDense(ctx *denseEvalCtx, view *DenseMarketView, param dsl.Comp
 		value.Default = number
 	} else {
 		plan := ctx.schema.buildExprPlan(param.Default)
-		usable := usableSymsDense(ctx, view, param.Default, ids)
-		result := denseEvaluateNumeric(0, view, plan, usable, ctx.syms, ctx.session, false)
+		usable := usableColumnSyms(ctx, view, param.Default, ids)
+		result := evaluateNumeric(0, view, plan, usable, ctx.syms, ctx.session, false)
 		numbers := make([]float64, 0, len(usable))
 		for _, sym := range usable {
 			if !hasBit(result.failBit, sym) {
@@ -161,8 +161,8 @@ func evaluateParamDense(ctx *denseEvalCtx, view *DenseMarketView, param dsl.Comp
 	}
 	if param.PerSubject != nil {
 		plan := ctx.schema.buildExprPlan(param.PerSubject)
-		usable := usableSymsDense(ctx, view, param.PerSubject, ids)
-		result := denseEvaluateNumeric(0, view, plan, usable, ctx.syms, ctx.session, false)
+		usable := usableColumnSyms(ctx, view, param.PerSubject, ids)
+		result := evaluateNumeric(0, view, plan, usable, ctx.syms, ctx.session, false)
 		for _, sym := range usable {
 			if hasBit(result.failBit, sym) {
 				continue
@@ -180,13 +180,13 @@ func evaluateParamDense(ctx *denseEvalCtx, view *DenseMarketView, param dsl.Comp
 	return value, "", true
 }
 
-func usableSymsDense(ctx *denseEvalCtx, view *DenseMarketView, expression *dsl.Expression, ids []uint32) []uint32 {
+func usableColumnSyms(ctx *colEvalCtx, view *MarketColumns, expression *dsl.Expression, ids []uint32) []uint32 {
 	cols := ctx.schema.resolveCols(expression.AllColumns())
 	prevCols := ctx.schema.resolvePrevCols(expression.AllPreviousColumns())
 	prevFailCols := ctx.schema.resolveCols(expression.AllPreviousColumns())
 	out := make([]uint32, 0, len(ids))
 	for _, sym := range ids {
-		if _, missing := ctx.denseMissingReason(view, sym, cols, prevCols, prevFailCols, false); !missing {
+		if _, missing := ctx.colMissingReason(view, sym, cols, prevCols, prevFailCols, false); !missing {
 			out = append(out, sym)
 		}
 	}

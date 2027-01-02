@@ -110,7 +110,7 @@ func (d *Data) Reconcile(ctx context.Context, src seriesstore.Source, subjects [
 
 // ReconcileTask 在不启动窗口的情况下对账一个任务的数据源（引擎停止后由命令行执行，本地存储同一时刻只能由一个进程打开）。
 func (d *Data) ReconcileTask(ctx context.Context, set domain.EngineTask, subjects []string, progress func(done, total int)) (seriessync.ReconcileResult, error) {
-	src := sourceOf(set.Set)
+	src := sourceOf(set.Task)
 	columns, err := d.cfg.Storage.ListColumns(ctx, src.SpaceID, src.DatasetID)
 	if err != nil {
 		return seriessync.ReconcileResult{}, fmt.Errorf("读取源数据集字段：%w", err)
@@ -151,7 +151,7 @@ func (d *Data) WriteLocal(ctx context.Context, src seriesstore.Source, writes []
 // 在线引擎（数据源已登记）持数据源锁与变更跟进、实时读取串行，先等热路径落盘完成并在写入后重载受影响标的的窗口；
 // 离线命令行（数据源未登记）直接写本地存储。subjects 为空表示本地有数据的全部标的。
 func (d *Data) BackfillTask(ctx context.Context, set domain.EngineTask, subjects []string, bars int, progress func(done, total int)) (int, error) {
-	src := sourceOf(set.Set)
+	src := sourceOf(set.Task)
 	columns, err := d.cfg.Storage.ListColumns(ctx, src.SpaceID, src.DatasetID)
 	if err != nil {
 		return 0, fmt.Errorf("读取源数据集字段：%w", err)
@@ -202,7 +202,7 @@ func (d *Data) BackfillTask(ctx context.Context, set domain.EngineTask, subjects
 //     第一次准备在取同步基线之前就失败时本地是空的，靠这一条不会在没有基线的情况下写入（那样会漏掉之后的修正）。
 //   - 有标的读取失败时返回错误（已经拉到的照常写入）。
 func (d *Data) CatchUp(ctx context.Context, set domain.EngineTask, subjects []string, end time.Time) (int, error) {
-	src := sourceOf(set.Set)
+	src := sourceOf(set.Task)
 	limit, err := d.axisNow(src)
 	if err != nil {
 		return 0, err

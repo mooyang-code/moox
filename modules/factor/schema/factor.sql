@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS t_factor_recalc_jobs (
     -- 按默认参数新补的期次：补算时原行不存在、或原行的 __params 里没有这个成员，只能用默认参数算出来，
     -- 与当时的实时结果不保证一致。规范 JSON：成员键 → [[起始秒, 结束秒], ...]（闭区间，相邻期次合并）
     c_default_filled_json TEXT NOT NULL DEFAULT '{}',
-    -- 避让频率（规范写法，如 1m,5m；none 表示不避让）：执行时避开这些频率的策略收线时刻，见 packages/avoidwin
+    -- 避让频率（规范写法，如 1m,5m；none 表示不避让）：执行时避开这些频率的策略收线时刻，见 packages/avoidwindow
     c_avoid TEXT NOT NULL DEFAULT '',
     c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
