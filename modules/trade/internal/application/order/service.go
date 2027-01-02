@@ -205,8 +205,8 @@ func (s *Service) Place(
 			}
 		}
 		if !validation.ReservedQuantity.IsZero() {
-			if orderPolicyOf(validation, nil).UsesLocalFundsLedger() {
-				if err := checkLocalLedgerFunds(tx, validation, marginAdjustment, validation.ReservedQuantity, "", "", s.now()); err != nil {
+			if orderPolicyOf(validation, nil).UsesLocalFundsBook() {
+				if err := checkLocalBookFunds(tx, validation, marginAdjustment, validation.ReservedQuantity, "", "", s.now()); err != nil {
 					return err
 				}
 				return tx.CreateOrder(record)
@@ -1252,7 +1252,7 @@ func (s *Service) prepareSubmit(
 	record.ReduceOnly = aggregate.Spec.ReducePositionOnly
 	oldReservedAsset, oldRemaining := record.ReservedAsset, record.RemainingReservedQuantity
 	policy := execution.ResolveOrderPolicy(adapter, validation.Account)
-	if refreshedReference && policy.UsesLocalFundsLedger() && aggregate.Spec.Type == exchange.OrderTypeMarket {
+	if refreshedReference && policy.UsesLocalFundsBook() && aggregate.Spec.Type == exchange.OrderTypeMarket {
 		var previousExec *shared.Decimal
 		if record.PaperExecutionPrice != nil {
 			parsed, parseErr := shared.ParseDecimal(*record.PaperExecutionPrice)
@@ -1294,13 +1294,13 @@ func (s *Service) prepareSubmit(
 	applyAggregate(&record, aggregate)
 	record.SubmittedAt = s.now().UnixMilli()
 	if err = s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		if policy.UsesLocalFundsLedger() {
+		if policy.UsesLocalFundsBook() {
 			required, err := shared.ParseDecimal(record.RemainingReservedQuantity)
 			if err != nil {
 				return err
 			}
 			if !required.IsZero() {
-				if err := checkLocalLedgerFunds(tx, validation, marginAdjustment, required, oldReservedAsset, oldRemaining, s.now()); err != nil {
+				if err := checkLocalBookFunds(tx, validation, marginAdjustment, required, oldReservedAsset, oldRemaining, s.now()); err != nil {
 					return err
 				}
 			}

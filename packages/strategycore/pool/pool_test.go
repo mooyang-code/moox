@@ -341,7 +341,7 @@ func TestStepLimitsRatioChange(t *testing.T) {
 	}
 }
 
-func TestFailedMemberKeepsPreviousWeightsAndLedgerIsValued(t *testing.T) {
+func TestFailedMemberKeepsPreviousWeightsAndBookIsValued(t *testing.T) {
 	cfg := poolConfig(t, "  allocation: {method: fixed, ratios: {a: 0.5, b: 0.5}}\n", "")
 	bars := []bar{
 		{prices: map[string]float64{spotX: 100, spotY: 50}, members: []MemberResult{pass("a", map[string]string{spotX: "1"}), pass("b", map[string]string{spotY: "0.8"})}},
@@ -482,9 +482,9 @@ func TestStateRoundTripKeepsFullPrecision(t *testing.T) {
 	}
 	before, _ := DecodeState(state.Pool)
 	after, _ := DecodeState(back.Pool)
-	for id, book := range before.Ledgers {
-		if !reflect.DeepEqual(book, after.Ledgers[id]) {
-			t.Fatalf("成员 %s 的账本往返后不一致：%+v %+v", id, book, after.Ledgers[id])
+	for id, mb := range before.Books {
+		if !reflect.DeepEqual(mb, after.Books[id]) {
+			t.Fatalf("成员 %s 的账本往返后不一致：%+v %+v", id, mb, after.Books[id])
 		}
 	}
 }

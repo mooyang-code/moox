@@ -17,13 +17,13 @@
         @update:model-value="load"
       />
       <a-select v-model="typeFilter" placeholder="全部类型" allow-clear style="width: 150px">
-        <a-option v-for="item in ledgerTypeOptions" :key="item.value" :value="item.value">{{ item.label }}</a-option>
+        <a-option v-for="item in billTypeOptions" :key="item.value" :value="item.value">{{ item.label }}</a-option>
       </a-select>
       <a-button :loading="loading" @click="load">查询</a-button>
     </div>
     <!-- 合计只在取全了时间范围内的全部记录时显示；只取到一部分时不算合计 -->
     <dl v-if="!unsupported && !error && !hasMore && entries.length" class="tx-facts tx-num">
-      <div v-for="item in ledgerTotals" :key="item.label">
+      <div v-for="item in billTotals" :key="item.label">
         <dt>{{ item.label }}</dt>
         <dd>
           <template v-if="item.amounts.length">
@@ -63,7 +63,7 @@
           >
         </a-table-column>
         <a-table-column title="类型" :width="110">
-          <template #cell="{ record }">{{ ledgerTypeLabel(record.type) }}</template>
+          <template #cell="{ record }">{{ billTypeLabel(record.type) }}</template>
         </a-table-column>
         <a-table-column title="资产" data-index="asset" :width="80" />
         <a-table-column title="金额" :width="150" align="right">
@@ -86,16 +86,9 @@
 
 <script setup lang="ts">
 import { computed, inject, ref, watch } from "vue";
-import { ExecutionMode, getExecutionCapabilities, listAccountLedger, type LedgerEntry, type MarketType } from "@/api/trade";
+import { ExecutionMode, getExecutionCapabilities, listAccountBills, type BillEntry, type MarketType } from "@/api/trade";
 import { fmtSigned, pnlClass } from "../shared/format";
-import {
-  amountClass,
-  defaultLedgerMarket,
-  defaultLedgerRange,
-  ledgerRangeError,
-  ledgerTypeLabel,
-  ledgerTypeOptions
-} from "../shared/ledger";
+import { amountClass, defaultBillMarket, defaultBillRange, billRangeError, billTypeLabel, billTypeOptions } from "../shared/bill";
 import { marketLabel } from "../shared/markets";
 import SectionBlock from "../shared/section-block.vue";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
@@ -108,13 +101,13 @@ const displayZone = useDisplayZone();
 const { logical, accounts } = inject(detailContextKey)!;
 
 // 一次最多取的条数：多了交易所要连续翻页，容易撞上限频和超时。
-const LEDGER_LIMIT = 500;
+const BILL_LIMIT = 500;
 
 const accountId = ref("");
 const market = ref<MarketType>("spot");
-const range = ref<[number, number] | null>(defaultLedgerRange(displayZone.value));
+const range = ref<[number, number] | null>(defaultBillRange(displayZone.value));
 const typeFilter = ref<string>();
-const entries = ref<LedgerEntry[]>([]);
+const entries = ref<BillEntry[]>([]);
 const hasMore = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -138,14 +131,14 @@ const visibleEntries = computed(() =>
 );
 
 function onAccountChange() {
-  market.value = defaultLedgerMarket(accountMarkets.value);
+  market.value = defaultBillMarket(accountMarkets.value);
   void load();
 }
 
 async function load() {
   const current = ++token;
   if (!accountId.value) return;
-  const rangeError = ledgerRangeError(range.value);
+  const rangeError = billRangeError(range.value);
   if (rangeError) {
     entries.value = [];
     hasMore.value = false;
@@ -159,22 +152,22 @@ async function load() {
       const id = accountId.value;
       const capability = await getExecutionCapabilities(id).catch(() => undefined);
       if (current !== token) return;
-      // ledger 不为 true 就是不支持；读不到标志时照常查询，由后端说明原因
-      if (capability) supportedByAccount.value = { ...supportedByAccount.value, [id]: Boolean(capability.capabilities.ledger) };
+      // bills 不为 true 就是不支持；读不到标志时照常查询，由后端说明原因
+      if (capability) supportedByAccount.value = { ...supportedByAccount.value, [id]: Boolean(capability.capabilities.bills) };
     }
     if (unsupported.value) {
       entries.value = [];
       hasMore.value = false;
       return;
     }
-    const rsp = await listAccountLedger({
+    const rsp = await listAccountBills({
       trading_account_id: accountId.value,
       // 账户只开通一个市场时可以省略，多个市场时必须指明；模拟盘不看市场
       market_type: showMarket.value ? market.value : undefined,
       // 结束是所选最后一天的次日零点，可能晚于现在：截到现在再给交易所
       start_time: String(range.value![0]),
       end_time: String(Math.min(range.value![1], Date.now())),
-      limit: LEDGER_LIMIT
+      limit: BILL_LIMIT
     });
     if (current !== token) return;
     entries.value = rsp.entries || [];
@@ -194,8 +187,8 @@ watch(
   () => logical.value.logical_account_id,
   () => {
     accountId.value = memberOptions.value[0]?.id ?? "";
-    market.value = defaultLedgerMarket(accountMarkets.value);
-    range.value = defaultLedgerRange(displayZone.value);
+    market.value = defaultBillMarket(accountMarkets.value);
+    range.value = defaultBillRange(displayZone.value);
     typeFilter.value = undefined;
     void load();
   },
@@ -203,13 +196,13 @@ watch(
 );
 
 /** 按类型、资产合计金额（资金费、手续费、已实现盈亏），给上方的一行汇总用。 */
-const LEDGER_TOTAL_TYPES = [
+const BILL_TOTAL_TYPES = [
   { type: "FUNDING_FEE", label: "资金费", colored: true },
   { type: "FEE", label: "手续费", colored: false },
   { type: "REALIZED_PNL", label: "已实现盈亏", colored: true }
 ] as const;
-const ledgerTotals = computed(() =>
-  LEDGER_TOTAL_TYPES.map(item => {
+const billTotals = computed(() =>
+  BILL_TOTAL_TYPES.map(item => {
     const byAsset = new Map<string, number>();
     for (const entry of entries.value) {
       if (entry.type !== item.type) continue;

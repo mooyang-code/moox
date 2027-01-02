@@ -21,7 +21,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 周期账本：每期一条记录，键为 __period/{空间}/{数据集}/{频率}/{周期}，各段与快照存储一样按 hex 编码，周期为 20 位十进制。
+// 周期跟踪器：每期一条记录，键为 __period/{空间}/{数据集}/{频率}/{周期}，各段与快照存储一样按 hex 编码，周期为 20 位十进制。
 const (
 	periodPrefix = "__period/"
 
@@ -145,10 +145,10 @@ func (s *Store) readPeriodRecord(key []byte) (periodRecord, bool, error) {
 func decodePeriodRecord(value []byte) (periodRecord, error) {
 	var record periodRecord
 	if err := json.Unmarshal(value, &record); err != nil {
-		return periodRecord{}, fmt.Errorf("周期账本记录已损坏: %w", err)
+		return periodRecord{}, fmt.Errorf("周期跟踪器记录已损坏: %w", err)
 	}
 	if len(record.Success) != bitmapSize(record.ExpectedCount) {
-		return periodRecord{}, errors.New("周期账本记录的成功位图长度不对")
+		return periodRecord{}, errors.New("周期跟踪器记录的成功位图长度不对")
 	}
 	return record, nil
 }
@@ -159,13 +159,13 @@ func (s *Store) validatePeriodUniverseSize(exp DatasetPeriodExpectation) error {
 	}
 	// 最坏情况：每个标的都失败，按标的的全集与失败名单各一份；链路号按最长的 256 字节算。
 	universe, _ := periodMarkerSubjects(exp, nil)
-	completed := &LedgerPeriodCompleted{
+	completed := &TrackerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
 		Status: periodDegraded, SnapshotRef: exp.SeriesHash,
 		UniverseSubjectIDs: universe, FailedSubjects: append([]string(nil), universe...),
 		CompletedAt: time.Date(9999, time.December, 31, 23, 59, 59, 999999999, time.UTC).UnixMilli(),
 	}
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, strings.Repeat("f", tracecontext.MaxLength), completed)
+	raw, _, err := BuildTrackerPeriodCompletedMessage(exp.SpaceID, strings.Repeat("f", tracecontext.MaxLength), completed)
 	if err != nil {
 		return err
 	}
@@ -307,7 +307,7 @@ func (s *Store) finalizePeriodLocked(ctx context.Context, exp DatasetPeriodExpec
 		return record, nil
 	}
 	universe, failed := periodMarkerSubjects(exp, record.Success)
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, tracecontext.FromContext(ctx), &LedgerPeriodCompleted{
+	raw, _, err := BuildTrackerPeriodCompletedMessage(exp.SpaceID, tracecontext.FromContext(ctx), &TrackerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
 		Status: terminal, SnapshotRef: record.SeriesHash,
 		UniverseSubjectIDs: universe, FailedSubjects: failed, CompletedAt: now.UTC().UnixMilli(),
@@ -335,7 +335,7 @@ func (s *Store) finalizePeriodLocked(ctx context.Context, exp DatasetPeriodExpec
 	if err := batch.Set(periodKey(exp.SpaceID, exp.DatasetID, exp.Frequency, exp.PeriodTime), recordRaw, s.writeOptions); err != nil {
 		return record, err
 	}
-	written, err := s.stageDatasetMarkerLocked(batch, ledgerMarkerKey(exp.SpaceID, exp.DatasetID, exp.Frequency, exp.PeriodTime), message, raw)
+	written, err := s.stageDatasetMarkerLocked(batch, trackerMarkerKey(exp.SpaceID, exp.DatasetID, exp.Frequency, exp.PeriodTime), message, raw)
 	if err != nil {
 		return record, err
 	}

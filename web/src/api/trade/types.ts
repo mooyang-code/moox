@@ -546,16 +546,16 @@ export interface ExecutionCapabilities {
   fill_policies: FillPolicy[];
   can_close_paper_account: boolean;
   /** 能否查询资金流水（币安现货没有统一流水接口） */
-  ledger?: boolean;
+  bills?: boolean;
 }
 
 /** 资金流水类型：TRADE、FEE、REALIZED_PNL、FUNDING_FEE、TRANSFER、LIQUIDATION、INTEREST、OTHER */
-export type LedgerType = "TRADE" | "FEE" | "REALIZED_PNL" | "FUNDING_FEE" | "TRANSFER" | "LIQUIDATION" | "INTEREST" | "OTHER";
+export type BillType = "TRADE" | "FEE" | "REALIZED_PNL" | "FUNDING_FEE" | "TRANSFER" | "LIQUIDATION" | "INTEREST" | "OTHER";
 
-export interface LedgerEntry {
+export interface BillEntry {
   id: string;
   time: string;
-  type: LedgerType;
+  type: BillType;
   exchange_type?: string;
   asset: string;
   amount: string;
@@ -565,7 +565,7 @@ export interface LedgerEntry {
   market_type?: MarketType;
 }
 
-export interface ListAccountLedgerReq {
+export interface ListAccountBillsReq {
   trading_account_id: string;
   /** 要查流水的市场；账户只有一个市场支持流水时可省略 */
   market_type?: MarketType;

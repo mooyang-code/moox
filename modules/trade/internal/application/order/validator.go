@@ -99,7 +99,7 @@ func (v Validator) Validate(
 	return v.validate(ctx, spaceID, spec, false)
 }
 
-// OrderService checks Paper funds against the ledger and reservations in its
+// OrderService checks Paper funds against the book and reservations in its
 // write transaction; a display snapshot must not reject or authorize that write.
 func (v Validator) validate(ctx context.Context, spaceID string, spec orderdomain.OrderSpec, deferPaperFunds bool) (Validation, error) {
 	return v.validateOptions(ctx, spaceID, spec, deferPaperFunds, false)
@@ -239,7 +239,7 @@ func (v Validator) validateOptions(ctx context.Context, spaceID string, spec ord
 	result.ReservedQuantity = reservation.ReservedQuantity
 	result.ExecutionPrice = reservation.ExecutionPrice
 	result.FirstMatchPending = reservation.FirstMatchPending
-	if !capacity && !(deferPaperFunds && policy.UsesLocalFundsLedger()) &&
+	if !capacity && !(deferPaperFunds && policy.UsesLocalFundsBook()) &&
 		!result.ReservedQuantity.IsZero() &&
 		availableFunds(account, market, result.ReservedAsset).Cmp(result.ReservedQuantity) < 0 {
 		return Validation{}, ErrInsufficientFunds

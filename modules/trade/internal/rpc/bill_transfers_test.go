@@ -15,9 +15,9 @@ import (
 )
 
 func TestMergeTransferEntriesKeepsOnlyCompletedAndNewestFirst(t *testing.T) {
-	exchangeEntries := []exchange.LedgerEntry{
-		{ID: "1", Time: time.UnixMilli(3000), Type: exchange.LedgerFee, Asset: "USDT", Amount: shared.MustDecimal("-0.1")},
-		{ID: "2", Time: time.UnixMilli(1000), Type: exchange.LedgerFundingFee, Asset: "USDT", Amount: shared.MustDecimal("0.2")},
+	exchangeEntries := []exchange.BillEntry{
+		{ID: "1", Time: time.UnixMilli(3000), Type: exchange.BillFee, Asset: "USDT", Amount: shared.MustDecimal("-0.1")},
+		{ID: "2", Time: time.UnixMilli(1000), Type: exchange.BillFundingFee, Asset: "USDT", Amount: shared.MustDecimal("0.2")},
 	}
 	transfers := []store.WalletTransferRecord{
 		{TransferID: "done", Direction: store.TransferToSpot, Asset: "USDT", Amount: "500", State: store.TransferStateCompleted, RequestedAt: 1500, CompletedAt: 2000},
@@ -29,7 +29,7 @@ func TestMergeTransferEntriesKeepsOnlyCompletedAndNewestFirst(t *testing.T) {
 	require.False(t, hasMore)
 	require.Len(t, merged, 4, "只合并已完成的划转")
 	require.Equal(t, []string{"transfer:back", "1", "transfer:done", "2"}, []string{merged[0].ID, merged[1].ID, merged[2].ID, merged[3].ID})
-	require.Equal(t, exchange.LedgerTransfer, merged[0].Type)
+	require.Equal(t, exchange.BillTransfer, merged[0].Type)
 	require.Equal(t, exchange.MarketTypeUnspecified, merged[0].Market, "划转是账户级流水")
 	require.Contains(t, merged[0].Info, "归集")
 
@@ -38,7 +38,7 @@ func TestMergeTransferEntriesKeepsOnlyCompletedAndNewestFirst(t *testing.T) {
 	require.True(t, hasMore)
 }
 
-func TestListAccountLedgerMergesLocalTransfers(t *testing.T) {
+func TestListAccountBillsMergesLocalTransfers(t *testing.T) {
 	ctx := spacecontext.WithSpaceID(context.Background(), "space-1")
 	tradeStore := openRPCStore(t)
 	require.NoError(t, tradeStore.Transaction(context.Background(), func(tx *store.Tx) error {
@@ -61,13 +61,13 @@ func TestListAccountLedgerMergesLocalTransfers(t *testing.T) {
 			RequestedAt: time.Now().Add(-time.Hour).UnixMilli(), CompletedAt: time.Now().Add(-time.Hour).UnixMilli(),
 		})
 	}))
-	adapter := &marketLedgerAdapter{}
+	adapter := &marketBillAdapter{}
 	multi, err := execution.NewMultiMarket("binance", []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap}, map[exchange.MarketType]execution.ExecutionAdapter{
-		exchange.MarketTypeSpot: &marketLedgerAdapter{}, exchange.MarketTypeSwap: adapter,
+		exchange.MarketTypeSpot: &marketBillAdapter{}, exchange.MarketTypeSwap: adapter,
 	})
 	require.NoError(t, err)
-	handler := &ConsoleServer{Store: tradeStore, Adapters: singleLedgerSource{adapter: multi}}
-	rsp, err := handler.ListAccountLedger(ctx, &tradepb.ListAccountLedgerReq{
+	handler := &ConsoleServer{Store: tradeStore, Adapters: singleBillSource{adapter: multi}}
+	rsp, err := handler.ListAccountBills(ctx, &tradepb.ListAccountBillsReq{
 		TradingAccountId: "dual-1", MarketType: "swap",
 		StartTime: time.Now().Add(-24 * time.Hour).UnixMilli(), EndTime: time.Now().UnixMilli(),
 	})
@@ -82,9 +82,9 @@ func TestListAccountLedgerMergesLocalTransfers(t *testing.T) {
 }
 
 // 合约收益流水里已经有的划转（流水号相同）不再合并本地记录，同一笔划转只出现一次。
-func TestMergeTransferEntriesDoesNotDuplicateTransfersAlreadyInExchangeLedger(t *testing.T) {
-	exchangeEntries := []exchange.LedgerEntry{
-		{ID: "9689322392:TRANSFER", Time: time.UnixMilli(2000), Type: exchange.LedgerTransfer, Asset: "USDT", Amount: shared.MustDecimal("-500")},
+func TestMergeTransferEntriesDoesNotDuplicateTransfersAlreadyInExchangeBills(t *testing.T) {
+	exchangeEntries := []exchange.BillEntry{
+		{ID: "9689322392:TRANSFER", Time: time.UnixMilli(2000), Type: exchange.BillTransfer, Asset: "USDT", Amount: shared.MustDecimal("-500")},
 	}
 	transfers := []store.WalletTransferRecord{
 		{TransferID: "t-1", ExchangeTransferID: "9689322392", Direction: store.TransferToSpot, Asset: "USDT", Amount: "500", State: store.TransferStateCompleted, CompletedAt: 2000},

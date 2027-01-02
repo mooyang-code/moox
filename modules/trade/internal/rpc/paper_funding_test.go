@@ -15,8 +15,8 @@ import (
 )
 
 // 模拟盘的资金费从 t_paper_funding_fees 推出流水，资金流水和收益拆解都能汇总到，合计与表里一致。
-func TestPaperFundingFeesShowInLedgerAndPnl(t *testing.T) {
-	server := ledgerServer(t, nil)
+func TestPaperFundingFeesShowInBillsAndPnl(t *testing.T) {
+	server := billServer(t, nil)
 	ctx := context.Background()
 	account, err := server.Store.GetTradingAccount(ctx, "space-1", "account-1")
 	require.NoError(t, err)
@@ -45,13 +45,13 @@ func TestPaperFundingFeesShowInLedgerAndPnl(t *testing.T) {
 	server.Adapters = adapterMap{"account-1": &executionpaper.Adapter{Account: account, Store: server.Store}}
 	spaceCtx := spacecontext.WithSpaceID(ctx, "space-1")
 
-	ledger, err := server.ListAccountLedger(spaceCtx, &tradepb.ListAccountLedgerReq{TradingAccountId: "account-1"})
+	bills, err := server.ListAccountBills(spaceCtx, &tradepb.ListAccountBillsReq{TradingAccountId: "account-1"})
 	require.NoError(t, err)
-	require.Equal(t, tradepb.ErrorCode_SUCCESS, ledger.GetRetInfo().GetCode(), ledger.GetRetInfo().GetMsg())
-	require.Len(t, ledger.GetEntries(), 3)
-	require.Equal(t, "4", ledger.GetEntries()[0].GetAmount())
-	require.Equal(t, "FUNDING_FEE", ledger.GetEntries()[0].GetType())
-	require.Equal(t, "swap", ledger.GetEntries()[0].GetMarketType())
+	require.Equal(t, tradepb.ErrorCode_SUCCESS, bills.GetRetInfo().GetCode(), bills.GetRetInfo().GetMsg())
+	require.Len(t, bills.GetEntries(), 3)
+	require.Equal(t, "4", bills.GetEntries()[0].GetAmount())
+	require.Equal(t, "FUNDING_FEE", bills.GetEntries()[0].GetType())
+	require.Equal(t, "swap", bills.GetEntries()[0].GetMarketType())
 
 	pnl, err := server.SummarizeAccountPnl(spaceCtx, &tradepb.SummarizeAccountPnlReq{
 		TradingAccountId: "account-1", StartTime: end.Add(-24 * time.Hour).UnixMilli(), EndTime: end.Add(time.Minute).UnixMilli(),
@@ -66,8 +66,8 @@ func TestPaperFundingFeesShowInLedgerAndPnl(t *testing.T) {
 }
 
 // 资金费记录超过流水翻页上限（5 页 × 1000 条）时，收益拆解的合计仍然准确、不标截断：模拟盘直接汇总表，不经过流水翻页。
-func TestPaperFundingPnlIsExactBeyondLedgerPageLimit(t *testing.T) {
-	server := ledgerServer(t, adapterMap{})
+func TestPaperFundingPnlIsExactBeyondBillPageLimit(t *testing.T) {
+	server := billServer(t, adapterMap{})
 	ctx := context.Background()
 	symbols := []string{"BTCUSDT", "ETHUSDT", "SOLUSDT"}
 	require.NoError(t, server.Store.Transaction(ctx, func(tx *store.Tx) error {
@@ -107,7 +107,7 @@ func TestPaperFundingPnlIsExactBeyondLedgerPageLimit(t *testing.T) {
 
 // OKX 模拟永续不结算资金费：合计为空，说明里写明，而不是悄悄显示 0。
 func TestPaperFundingPnlNotesOkxIsNotSettled(t *testing.T) {
-	server := ledgerServer(t, adapterMap{})
+	server := billServer(t, adapterMap{})
 	require.NoError(t, server.Store.Transaction(context.Background(), func(tx *store.Tx) error {
 		return tx.CreateTradingAccount(store.TradingAccountRecord{
 			SpaceID: "space-1", TradingAccountID: "okx-paper", Name: "okx-paper", Exchange: "okx", Markets: []string{"swap"},

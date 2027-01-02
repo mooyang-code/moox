@@ -11,8 +11,8 @@ import (
 	"math"
 	"sort"
 
+	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
 	"github.com/mooyang-code/moox/packages/strategycore/sim"
 )
 
@@ -147,9 +147,9 @@ func buildScenarioSnapshot(name string, res sim.Result) (ScenarioSnapshot, error
 	}
 	var finalCash float64
 	var finalPositions []PositionSnapshot
-	if res.FinalLedger != nil {
-		finalCash = normalizeZero(res.FinalLedger.Cash)
-		finalPositions = snapshotPositions(res.FinalLedger)
+	if res.FinalBook != nil {
+		finalCash = normalizeZero(res.FinalBook.Cash)
+		finalPositions = snapshotPositions(res.FinalBook)
 	}
 	return ScenarioSnapshot{
 		Name:           name,
@@ -203,7 +203,7 @@ func buildBarSnapshots(bars []sim.BarRecord) ([]BarSnapshot, error) {
 	return out, nil
 }
 
-func snapshotOutcome(o ledger.Outcome) OutcomeSnapshot {
+func snapshotOutcome(o book.Outcome) OutcomeSnapshot {
 	var tradedByKey map[string]float64
 	if len(o.TradedByKey) > 0 {
 		tradedByKey = make(map[string]float64, len(o.TradedByKey))
@@ -242,7 +242,7 @@ func snapshotOutcome(o ledger.Outcome) OutcomeSnapshot {
 	}
 }
 
-func snapshotPositionMap(positions map[string]ledger.Position) []PositionSnapshot {
+func snapshotPositionMap(positions map[string]book.Position) []PositionSnapshot {
 	if len(positions) == 0 {
 		return nil
 	}
@@ -290,7 +290,7 @@ func normalizeEvents(events []sim.InstrumentEvent) []sim.InstrumentEvent {
 	return out
 }
 
-func snapshotPositions(l *ledger.Ledger) []PositionSnapshot {
+func snapshotPositions(l *book.Book) []PositionSnapshot {
 	if l == nil || len(l.Positions) == 0 {
 		return nil
 	}

@@ -90,7 +90,7 @@ moox-cli trade pairs --space-id crypto --logical-account-id <组合>
 
 - 净收益 = 资金费 + 价差 − 手续费，从最早一笔还留着的成交算起。价差是两条腿涨跌相抵后的盈亏，**不要用成交记录里的“已实现盈亏”相加**：现货成交那一列恒为 0。
 - `note` 不为空说明有一项算不全（成交已清理、取不到现价、资金费没取全），这时不给净收益。
-- 核对资金费：`trade ledger` 的 `FUNDING_FEE` 逐笔对交易所公布的费率。
+- 核对资金费：`trade bills` 的 `FUNDING_FEE` 逐笔对交易所公布的费率。
 
 ## 6. 出问题怎么处理
 

@@ -1805,7 +1805,7 @@
           "timeout_ms": 15000
         },
         {
-          "name": "ListAccountLedger",
+          "name": "ListAccountBills",
           "read_only": true,
           "retryable": true,
           "timeout_ms": 15000
@@ -2339,7 +2339,7 @@
       "trpc.moox.trade.TradeConsoleService/GetTotalRiskSettings",
       "trpc.moox.trade.TradeConsoleService/GetTradingAccount",
       "trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
-      "trpc.moox.trade.TradeConsoleService/ListAccountLedger",
+      "trpc.moox.trade.TradeConsoleService/ListAccountBills",
       "trpc.moox.trade.TradeConsoleService/ListBlockedInstruments",
       "trpc.moox.trade.TradeConsoleService/ListCashflows",
       "trpc.moox.trade.TradeConsoleService/ListDelists",
@@ -2663,7 +2663,7 @@
       "trpc.moox.trade.TradeConsoleService/GetTotalRiskSettings",
       "trpc.moox.trade.TradeConsoleService/GetTradingAccount",
       "trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
-      "trpc.moox.trade.TradeConsoleService/ListAccountLedger",
+      "trpc.moox.trade.TradeConsoleService/ListAccountBills",
       "trpc.moox.trade.TradeConsoleService/ListBlockedInstruments",
       "trpc.moox.trade.TradeConsoleService/ListCashflows",
       "trpc.moox.trade.TradeConsoleService/ListDelists",

@@ -17,7 +17,7 @@ var (
 	_ ExchangeIdentity          = (*MultiMarket)(nil)
 	_ SymbolConfigurer          = (*MultiMarket)(nil)
 	_ AccountEventSource        = (*MultiMarket)(nil)
-	_ LedgerSource              = (*MultiMarket)(nil)
+	_ BillSource                = (*MultiMarket)(nil)
 	_ CapabilityProbe           = (*MultiMarket)(nil)
 	_ WalletTransferer          = (*MultiMarket)(nil)
 	_ FeeDiscountConfigurer     = (*MultiMarket)(nil)
@@ -253,14 +253,14 @@ func (m *MultiMarket) RateStatus() exchange.RateStatus {
 	return result
 }
 
-// ListLedger 按查询里的市场路由；没写市场时只在一个市场支持流水的情况下取它。
-func (m *MultiMarket) ListLedger(ctx context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
+// ListBills 按查询里的市场路由；没写市场时只在一个市场支持流水的情况下取它。
+func (m *MultiMarket) ListBills(ctx context.Context, query exchange.BillQuery) (exchange.BillPage, error) {
 	market := query.Market
 	if market == exchange.MarketTypeUnspecified {
 		for _, candidate := range m.markets {
-			if Supports(m.adapters[candidate], CapabilityLedger) {
+			if Supports(m.adapters[candidate], CapabilityBills) {
 				if market != exchange.MarketTypeUnspecified {
-					return exchange.LedgerPage{}, &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("多个市场都有资金流水，请指定市场")}
+					return exchange.BillPage{}, &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("多个市场都有资金流水，请指定市场")}
 				}
 				market = candidate
 			}
@@ -268,16 +268,16 @@ func (m *MultiMarket) ListLedger(ctx context.Context, query exchange.LedgerQuery
 	}
 	adapter, err := m.route(market)
 	if err != nil {
-		return exchange.LedgerPage{}, err
+		return exchange.BillPage{}, err
 	}
-	source := LedgerOf(adapter)
+	source := BillsOf(adapter)
 	if source == nil {
-		return exchange.LedgerPage{}, &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("市场 %s 不支持资金流水", market)}
+		return exchange.BillPage{}, &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("市场 %s 不支持资金流水", market)}
 	}
 	query.Market = market
-	page, err := source.ListLedger(ctx, query)
+	page, err := source.ListBills(ctx, query)
 	if err != nil {
-		return exchange.LedgerPage{}, err
+		return exchange.BillPage{}, err
 	}
 	// 按市场区分的流水带上所属市场，同名的现货和合约代码不会混淆；账户级流水（划转等）不标市场。
 	for i := range page.Entries {
@@ -349,7 +349,7 @@ func (m *MultiMarket) Supports(capability string) bool {
 		return true
 	case CapabilityFundingRates:
 		return Supports(m.adapters[exchange.MarketTypeSwap], CapabilityFundingRates)
-	case CapabilityLedger, CapabilityTransfer, CapabilityFeeDiscount, CapabilityDust:
+	case CapabilityBills, CapabilityTransfer, CapabilityFeeDiscount, CapabilityDust:
 		for _, market := range m.markets {
 			if Supports(m.adapters[market], capability) {
 				return true

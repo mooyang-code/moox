@@ -121,13 +121,13 @@ func pnlAmountsToPB(values []store.AssetAmount) []*tradepb.PnlAmount {
 func (s *ConsoleServer) summarizeFunding(ctx context.Context, st *store.Store, accounts []store.TradingAccountRecord, start, end time.Time, rsp *tradepb.SummarizeAccountPnlRsp) {
 	truncated := false
 	// 先把各账户取到的流水都收齐，算出统计起点之后再合计：起点之前只有部分账户取到的流水不能计入，否则合计和起点对不上。
-	var collected []exchange.LedgerEntry
+	var collected []exchange.BillEntry
 	var notes []string
 	queried := 0
 	// reached 是各个没取完的账户已经取到的最老时间里最晚的一个：只有这个时间之后的资金费，所有账户都取全了。
 	var reached time.Time
 	// 所有账户的流水查询共用一个期限：要明显小于网关给这个接口的调用超时，到点后没查的账户记为截断。
-	ctx, cancel := context.WithTimeout(ctx, ledgerQueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, billQueryTimeout)
 	defer cancel()
 	var paperAccounts []store.TradingAccountRecord
 	for _, account := range accounts {
@@ -142,7 +142,7 @@ func (s *ConsoleServer) summarizeFunding(ctx context.Context, st *store.Store, a
 			paperAccounts = append(paperAccounts, account)
 			continue
 		}
-		source, err := s.ledgerSource(account.TradingAccountID)
+		source, err := s.billSource(account.TradingAccountID)
 		if err != nil {
 			notes = append(notes, fmt.Sprintf("账户 %s：%v", account.Name, err))
 			truncated = true
@@ -217,13 +217,13 @@ func (s *ConsoleServer) summarizeFunding(ctx context.Context, st *store.Store, a
 // fundingEntries 翻页取窗口内的资金费流水：每页是窗口内最新的一批，下一页的终点移到上一页最老一条的时间，按流水号去重。
 // complete 为假表示翻页次数用完仍有更早的记录没取到；oldest 是已取到的最老一条的时间。
 func fundingEntries(ctx context.Context, source interface {
-	ListLedger(context.Context, exchange.LedgerQuery) (exchange.LedgerPage, error)
-}, start, end time.Time) (entries []exchange.LedgerEntry, complete bool, oldest time.Time, err error) {
+	ListBills(context.Context, exchange.BillQuery) (exchange.BillPage, error)
+}, start, end time.Time) (entries []exchange.BillEntry, complete bool, oldest time.Time, err error) {
 	seen := map[string]struct{}{}
 	pageEnd := end
 	oldest = end
 	for page := 0; page < fundingMaxPages; page++ {
-		result, err := source.ListLedger(ctx, exchange.LedgerQuery{Market: exchange.MarketTypeSwap, Start: start, End: pageEnd, Limit: fundingPageLimit})
+		result, err := source.ListBills(ctx, exchange.BillQuery{Market: exchange.MarketTypeSwap, Start: start, End: pageEnd, Limit: fundingPageLimit})
 		if err != nil {
 			return nil, false, oldest, err
 		}
@@ -231,7 +231,7 @@ func fundingEntries(ctx context.Context, source interface {
 			if entry.Time.Before(oldest) {
 				oldest = entry.Time
 			}
-			if entry.Type != exchange.LedgerFundingFee {
+			if entry.Type != exchange.BillFundingFee {
 				continue
 			}
 			key := entry.ID

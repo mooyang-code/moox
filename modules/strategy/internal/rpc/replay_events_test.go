@@ -46,7 +46,7 @@ func TestListReplayInstrumentEventsValidationAndBarStartMapping(t *testing.T) {
 				Status:        "ok",
 				TargetsJSON:   json.RawMessage(`[]`),
 				PositionsJSON: json.RawMessage(`{"cash":1,"positions":{}}`),
-				SummaryJSON:   json.RawMessage(`{"ledger":{"liquidated":["BTC-USDT|spot"]}}`),
+				SummaryJSON:   json.RawMessage(`{"book":{"liquidated":["BTC-USDT|spot"]}}`),
 			},
 		},
 		[]store.ReplayInstrumentEvent{

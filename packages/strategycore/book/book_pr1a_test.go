@@ -1,4 +1,4 @@
-package ledger
+package book
 
 import (
 	"encoding/json"
@@ -16,7 +16,7 @@ func TestLegAttributionExactIdentitySpotSwapReversalAndNextOpen(t *testing.T) {
 			name = "next_open"
 		}
 		t.Run(name, func(t *testing.T) {
-			book := NewLedger(100, 10, 5, 2)
+			book := NewBook(100, 10, 5, 2)
 			book.SlippageRate = 0.0004
 
 			steps := []Step{
@@ -138,7 +138,7 @@ func TestLegAttributionRandomizedStressWithSplitsLimitsAndBankruptcy(t *testing.
 	keys := []string{"S1|spot", "S2|equity", "P1|swap", "P2|swap"}
 	for seed := 0; seed < 400; seed++ {
 		nextOpen := seed%2 == 1
-		book := NewLedger(100, 10, 5, 2)
+		book := NewBook(100, 10, 5, 2)
 		book.SlippageRate = 0.0005
 		if seed%3 == 0 {
 			book.RebalanceThreshold = 0.05
@@ -251,7 +251,7 @@ func TestSplitSwapTradeNotionalAllQuadrants(t *testing.T) {
 func TestLegAttributionHandCalculatedReversalSlippageBankruptcyAndBuyScale(t *testing.T) {
 	t.Run("reversal_separate_long_short_fee_and_slippage", func(t *testing.T) {
 		// 费率 100 bps (1%)，滑点 50 bps (0.5%)，无价格变动，手算多空单腿费用与滑点，拦住互换或单边归集变异。
-		book := NewLedger(100, 100, 100, 3)
+		book := NewBook(100, 100, 100, 3)
 		book.SlippageRate = 0.005
 
 		// 第 1 期：开永续多头目标权重 0.6（无空头）。
@@ -287,8 +287,8 @@ func TestLegAttributionHandCalculatedReversalSlippageBankruptcyAndBuyScale(t *te
 
 	t.Run("bankruptcy_flatten_attributes_to_correct_leg", func(t *testing.T) {
 		// 多头永续爆仓：爆仓平仓费用与滑点必须全部归入 LongFee / LongSlippage（Short 为 0）。
-		longBook := NewLedger(100, 0, 100, 3) // 1% swap fee
-		longBook.SlippageRate = 0.005         // 0.5% slippage
+		longBook := NewBook(100, 0, 100, 3) // 1% swap fee
+		longBook.SlippageRate = 0.005       // 0.5% slippage
 		longBook.Step(Step{OK: true, Prices: map[string]float64{"A|swap": 100}, Targets: map[string]float64{"A|swap": 2.0}})
 		qty := longBook.Positions["A|swap"].Quantity
 		// 跌到 40 触发爆仓，爆仓强平名义 = qty * 40。
@@ -302,7 +302,7 @@ func TestLegAttributionHandCalculatedReversalSlippageBankruptcyAndBuyScale(t *te
 		require.Empty(t, outL.TradedByKey, "爆仓强平不应计入正常调仓容量 TradedByKey")
 
 		// 空头永续爆仓：爆仓平仓费用与滑点必须全部归入 ShortFee / ShortSlippage（Long 为 0）。
-		shortBook := NewLedger(100, 0, 100, 3)
+		shortBook := NewBook(100, 0, 100, 3)
 		shortBook.SlippageRate = 0.005
 		shortBook.Step(Step{OK: true, Prices: map[string]float64{"A|swap": 100}, Targets: map[string]float64{"A|swap": -2.0}})
 		shortQty := math.Abs(shortBook.Positions["A|swap"].Quantity)
@@ -319,7 +319,7 @@ func TestLegAttributionHandCalculatedReversalSlippageBankruptcyAndBuyScale(t *te
 
 	t.Run("spot_buy_scale_records_actual_scaled_traded_by_key", func(t *testing.T) {
 		// 现金 100，目标买入 150% 现货（受现金约束缩减）：TradedByKey 必须等于实际买入额而非目标额。
-		book := NewLedger(100, 100, 0, 3) // 1% fee
+		book := NewBook(100, 100, 0, 3) // 1% fee
 		out := book.Step(Step{
 			OK:      true,
 			Prices:  map[string]float64{"A|spot": 10},
@@ -334,7 +334,7 @@ func TestLegAttributionHandCalculatedReversalSlippageBankruptcyAndBuyScale(t *te
 
 	t.Run("next_open_bankruptcy_and_missing_liquidation_and_spot_bankrupt_sell_excluded_from_capacity", func(t *testing.T) {
 		// 1) next_open 日内爆仓（flattenBankrupt）：平仓成交不计入 TradedByKey，但费用与滑点计入对应腿。
-		nextBook := NewLedger(100, 100, 100, 3)
+		nextBook := NewBook(100, 100, 100, 3)
 		nextBook.SlippageRate = 0.005
 		nextBook.Step(Step{
 			OK:          true,
@@ -354,7 +354,7 @@ func TestLegAttributionHandCalculatedReversalSlippageBankruptcyAndBuyScale(t *te
 		require.Empty(t, outNext.TradedByKey, "next_open 日内爆仓 flattenBankrupt 不得计入容量 TradedByKey")
 
 		// 2) 缺价超限强制清算（LiquidateAfter）：清算成交不计入 TradedByKey。
-		liqBook := NewLedger(100, 100, 100, 2)
+		liqBook := NewBook(100, 100, 100, 2)
 		liqBook.SlippageRate = 0.005
 		liqBook.Step(Step{OK: true, Prices: map[string]float64{"A|spot": 100}, Targets: map[string]float64{"A|spot": 0.8}})
 		liqBook.Step(Step{OK: true, Prices: map[string]float64{}, Targets: map[string]float64{"A|spot": 0.8}})
@@ -364,7 +364,7 @@ func TestLegAttributionHandCalculatedReversalSlippageBankruptcyAndBuyScale(t *te
 		require.Empty(t, outLiq.TradedByKey, "缺价强制清算不得计入容量 TradedByKey")
 
 		// 3) close 模式下同时持有现货与高杠杆永续，永续巨亏触发爆仓并顺带卖出全部现货：现货强平卖出也不得计入 TradedByKey。
-		mixBook := NewLedger(100, 100, 100, 3)
+		mixBook := NewBook(100, 100, 100, 3)
 		mixBook.SlippageRate = 0.005
 		mixBook.Step(Step{
 			OK:      true,

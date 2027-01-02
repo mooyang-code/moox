@@ -313,10 +313,10 @@ func TestLivePeriodsWarmThenIncrementalSync(t *testing.T) {
 }
 
 // 目标周期的数据还没到：该标的本期按失败处理并记入账本，其他标的照常；数据补上之后下一期自然追平。
-func TestLiveSubjectWithoutTargetBarFailsAndRecordsLedger(t *testing.T) {
+func TestLiveSubjectWithoutTargetBarFailsAndRecordsGapLog(t *testing.T) {
 	fx := newFixture(t, mean3())
-	ledger := &sink{}
-	fx.runner = pipeline.NewRunner(fx.st, fx.data, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1, GapSink: ledger})
+	gapLog := &sink{}
+	fx.runner = pipeline.NewRunner(fx.st, fx.data, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1, GapSink: gapLog})
 	subjects := []string{"BTC", "ETH"}
 	for _, s := range subjects {
 		fx.st.put(s, 100, 5, 6, 7, 8, 9)
@@ -328,9 +328,9 @@ func TestLiveSubjectWithoutTargetBarFailsAndRecordsLedger(t *testing.T) {
 	require.Equal(t, "degraded", outcome.Status)
 	require.Equal(t, []string{"ETH"}, outcome.FailedSubjects)
 	require.NotZero(t, fx.result("BTC", 10).Fields["mean"])
-	require.Len(t, ledger.entries, 1)
-	require.Equal(t, "ETH", ledger.entries[0].Subject)
-	require.Equal(t, pipeline.SkipReasonUpstream, ledger.entries[0].Reason)
+	require.Len(t, gapLog.entries, 1)
+	require.Equal(t, "ETH", gapLog.entries[0].Subject)
+	require.Equal(t, pipeline.SkipReasonUpstream, gapLog.entries[0].Reason)
 
 	// 第 11 根两个标的都到了：ETH 缺的第 10 根按规则填充，本期正常。
 	for _, s := range subjects {

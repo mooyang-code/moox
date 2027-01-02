@@ -62,7 +62,7 @@ func (a capacityPaperAdapter) GetAccountSnapshot(context.Context) (exchange.Acco
 	return result, nil
 }
 
-func TestCapacityPaperUsesLedgerFeesSlippageAndReservations(t *testing.T) {
+func TestCapacityPaperUsesBillFeesSlippageAndReservations(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		market exchange.MarketType

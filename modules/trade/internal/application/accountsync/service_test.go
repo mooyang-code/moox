@@ -1808,7 +1808,7 @@ func TestFlatSnapshotThenLateClosingFillDoesNotCreateReversePosition(t *testing.
 }
 
 // 本地没有配置该品种杠杆（REST 持仓自带杠杆）时，已被快照覆盖的迟到成交也必须能入账：覆盖检查要先于杠杆查询。
-func TestCoveredLateFillIsLedgeredEvenWithoutConfiguredLeverage(t *testing.T) {
+func TestCoveredLateFillIsRecordedEvenWithoutConfiguredLeverage(t *testing.T) {
 	tradeStore := openSyncStore(t)
 	seedSyncAccount(t, tradeStore)
 	require.NoError(t, tradeStore.DBForTest().Exec(

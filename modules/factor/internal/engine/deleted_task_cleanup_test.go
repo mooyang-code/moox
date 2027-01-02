@@ -8,7 +8,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/factorwire"
-	"github.com/mooyang-code/moox/modules/factor/internal/gapledger"
+	"github.com/mooyang-code/moox/modules/factor/internal/gaplog"
 	"github.com/mooyang-code/moox/modules/factor/internal/localdata"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
@@ -105,9 +105,9 @@ func cleanupTask(taskID, sourceDataset string) domain.EngineTask {
 }
 
 // 停用任务只释放 localdata 窗口而保留水位/参数缓存；删除任务时，引擎在目录同步对账后同步清理本地落盘的
-// watermarks.json、gapledger、param_cache.json、内存跟踪器以及不再被任何活跃任务引用的 localdata 源数据集，
+// watermarks.json、gaplog、param_cache.json、内存跟踪器以及不再被任何活跃任务引用的 localdata 源数据集，
 // 同时不误删仍被其他活跃任务共享的源数据集。
-func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *testing.T) {
+func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	base := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
@@ -118,9 +118,9 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 	wmStore, err := watermark.Open(wmPath)
 	require.NoError(t, err)
 	gapDir := filepath.Join(dir, "gaps")
-	ledger, _, err := gapledger.Open(gapDir, func() time.Time { return base }, 0)
+	gapLog, _, err := gaplog.Open(gapDir, func() time.Time { return base }, 0)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = ledger.Close() })
+	t.Cleanup(func() { _ = gapLog.Close() })
 
 	seriesStore, err := seriesstore.Open(seriesstore.Options{Dir: filepath.Join(dir, "series"), BlockCacheBytes: 4 << 20, DisableSync: true})
 	require.NoError(t, err)
@@ -151,7 +151,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 	sharedB := cleanupTask("ftask_shared_b", "dataset_shared")
 	allTasks := []domain.EngineTask{solo, sharedA, sharedB}
 
-	// 初始化三个任务的水位、缺席记录、空洞账本、参数缓存、运行记录、已补周期及 localdata 窗口。
+	// 初始化三个任务的水位、缺席记录、缺口日志、参数缓存、运行记录、已补周期及 localdata 窗口。
 	axis, err := periodclock.AxisFor("crypto", "1m")
 	require.NoError(t, err)
 	runs := newRunTracker()
@@ -163,7 +163,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 			CommittedThrough: base.Add(5 * time.Minute), Target: base.Add(5 * time.Minute),
 		}))
 		cont.NoteAbsent(id, base, base.Add(2*time.Minute), time.Minute, []string{"BTC"})
-		require.NoError(t, ledger.RecordGaps(ctx, []pipeline.GapEntry{{
+		require.NoError(t, gapLog.RecordGaps(ctx, []pipeline.GapEntry{{
 			TaskID: id, Subject: "BTC", Period: base.Add(5 * time.Minute),
 			Member: "bias__var", DefinitionHash: "h1",
 		}}))
@@ -183,7 +183,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 		locks:      setlock.New(),
 		watermarks: wmStore,
 		continuity: cont,
-		gap:        ledger,
+		gap:        gapLog,
 		params:     params,
 		runs:       runs,
 		filled:     filled,
@@ -209,7 +209,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 	require.True(t, r.preload.Ready("ftask_shared_b"))
 
 	// 步骤 1：仅停用 ftask_solo（仍在 existing_task_ids 中）。
-	// 应释放其独占源数据集 dataset_solo 的窗口，但保留其 watermark、gapledger 与 param_cache。
+	// 应释放其独占源数据集 dataset_solo 的窗口，但保留其 watermark、gaplog 与 param_cache。
 	fakeClient.snapshot = CatalogSnapshot{
 		Hash:            "hash-solo-disabled",
 		Sets:            []domain.EngineTask{sharedA, sharedB},
@@ -224,7 +224,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 	}, data.Sources())
 	_, wmStillExists := wmStore.Get("ftask_solo")
 	require.True(t, wmStillExists, "仅停用未删除的任务应保留 watermark")
-	require.Equal(t, 3, ledger.PendingCount(), "仅停用未删除的任务不清理 gapledger")
+	require.Equal(t, 3, gapLog.PendingCount(), "仅停用未删除的任务不清理 gaplog")
 
 	// 步骤 2：删除已停用的 ftask_solo（从 existing_task_ids 消失）。
 	fakeClient.snapshot = CatalogSnapshot{
@@ -244,14 +244,14 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 	require.True(t, okSharedA)
 	require.True(t, okSharedB)
 
-	// 验证 gapledger 内存与重开回放都已取消 ftask_solo 的待恢复项，保留其余两项。
-	require.Equal(t, 2, ledger.PendingCount())
-	require.NoError(t, ledger.Close())
-	ledger, _, err = gapledger.Open(gapDir, func() time.Time { return base }, 0)
+	// 验证 gaplog 内存与重开回放都已取消 ftask_solo 的待恢复项，保留其余两项。
+	require.Equal(t, 2, gapLog.PendingCount())
+	require.NoError(t, gapLog.Close())
+	gapLog, _, err = gaplog.Open(gapDir, func() time.Time { return base }, 0)
 	require.NoError(t, err)
-	r.gap = ledger
-	require.Equal(t, 2, ledger.PendingCount())
-	for _, entry := range ledger.Pending() {
+	r.gap = gapLog
+	require.Equal(t, 2, gapLog.PendingCount())
+	for _, entry := range gapLog.Pending() {
 		require.NotEqual(t, "ftask_solo", entry.Set)
 	}
 
@@ -282,8 +282,8 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 	_, okSharedB = reopenedWM.Get("ftask_shared_b")
 	require.True(t, okSharedA)
 	require.False(t, okSharedB)
-	require.Equal(t, 1, ledger.PendingCount())
-	require.Equal(t, "ftask_shared_a", ledger.Pending()[0].Set)
+	require.Equal(t, 1, gapLog.PendingCount())
+	require.Equal(t, "ftask_shared_a", gapLog.Pending()[0].Set)
 	require.Equal(t, []localdata.SourceInfo{{Source: seriesstore.Source{SpaceID: "crypto", DatasetID: "dataset_shared", Freq: "1m"}, TaskID: "ftask_shared_a"}}, data.Sources(), "共享源数据集仍被活跃任务引用，不能被误删")
 
 	// 步骤 4：删除最后一个任务 ftask_shared_a 后，dataset_shared 也被彻底释放，全部本地状态清空。
@@ -295,7 +295,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLedgerAndUnreferencedLocalData(t *test
 	require.NoError(t, syncer.SyncOnce(ctx))
 	require.Empty(t, data.Sources())
 	require.Empty(t, wmStore.All())
-	require.Zero(t, ledger.PendingCount())
+	require.Zero(t, gapLog.PendingCount())
 	reopenedWM, err = watermark.Open(wmPath)
 	require.NoError(t, err)
 	require.Empty(t, reopenedWM.All())

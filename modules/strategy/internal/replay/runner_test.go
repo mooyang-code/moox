@@ -933,16 +933,16 @@ portfolio:
 		t.Fatalf("首根 2%% 成交 × 5bps 手续费（约 0.00001）落库后不得归零：%+v", smallBars)
 	}
 	var firstSummary struct {
-		Ledger struct {
+		Book struct {
 			Fee      float64 `json:"fee"`
 			Slippage float64 `json:"slippage"`
-		} `json:"ledger"`
+		} `json:"book"`
 	}
 	if err := json.Unmarshal(smallBars[0].SummaryJSON, &firstSummary); err != nil {
 		t.Fatal(err)
 	}
-	if firstSummary.Ledger.Fee <= 0 || firstSummary.Ledger.Slippage <= 0 {
-		t.Fatalf("首根 summary_json 的微额费用与滑点（2%% × 2bps = 0.000004）落库后不得归零：%+v", firstSummary.Ledger)
+	if firstSummary.Book.Fee <= 0 || firstSummary.Book.Slippage <= 0 {
+		t.Fatalf("首根 summary_json 的微额费用与滑点（2%% × 2bps = 0.000004）落库后不得归零：%+v", firstSummary.Book)
 	}
 	var smallMetrics sim.Metrics
 	if err := json.Unmarshal(smallDone.MetricsJSON, &smallMetrics); err != nil {

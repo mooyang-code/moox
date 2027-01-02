@@ -313,7 +313,7 @@ func TestInvVolCapRedistributionAndBankruptMember(t *testing.T) {
 	}
 }
 
-func TestInvVolBankruptInLedgerStepDropsImmediatelyDespiteStepLimit(t *testing.T) {
+func TestInvVolBankruptInBookStepDropsImmediatelyDespiteStepLimit(t *testing.T) {
 	t.Parallel()
 	// 成员 swapper 做空永续爆仓，成员 a 正常：验证即使配置了 step: 0.1，爆仓成员下一根比例立即归 0（不受 step 限制）。
 	cfg := poolConfig(t, `  allocation:

@@ -40,7 +40,7 @@ func periodDelivery(t *testing.T, datasetID string) *jetstream.Delivery {
 	period := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
 	payload := &eventpb.DatasetPeriodCompleted{
 		DatasetId: datasetID, Frequency: "1m", PeriodTime: period.Unix(), Status: "complete",
-		Source: "ledger", SnapshotRef: "scope-1",
+		Source: "tracker", SnapshotRef: "scope-1",
 		UniverseSubjectIds: []string{"BTC"}, CompletedAt: period.Add(time.Minute).UnixMilli(),
 	}
 	raw, err := registry.MarshalMessage(events.DatasetPeriodCompleted, payload, events.PublishOptions{

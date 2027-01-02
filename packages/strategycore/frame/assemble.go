@@ -240,7 +240,7 @@ func AssembleDenseFrame(session *engine.EvalSession, in Assembly, previous engin
 	return df
 }
 
-// MergeDenseSource 将附加来源的列直接写入 DenseFrame 指定市场的稠密列数组（零行级 map 克隆，仅写入当期已有行的标的）。
+// MergeDenseSource 将附加来源的列直接写入 DenseFrame 指定市场的连续列数组（零行级 map 克隆，仅写入当期已有行的标的）。
 func MergeDenseSource(df *engine.DenseFrame, market, name string, source map[string]Row) {
 	if df == nil || df.Symbols == nil || df.Schema == nil || len(source) == 0 {
 		return

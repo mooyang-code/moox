@@ -5,9 +5,9 @@ package sim
 import (
 	"time"
 
+	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
@@ -57,13 +57,13 @@ type InstrumentEvent struct {
 type BarRecord struct {
 	Bar       period.PeriodBoundaries
 	Decision  engine.Decision
-	Outcome   ledger.Outcome
+	Outcome   book.Outcome
 	Cash      float64
 	BarReturn float64
 	Holdings  int
 	Frozen    int
 	Params    engine.ParamSet
-	Positions map[string]ledger.Position
+	Positions map[string]book.Position
 	Events    []InstrumentEvent
 }
 
@@ -169,6 +169,6 @@ type Result struct {
 	Metrics      Metrics
 	Bars         []BarRecord
 	FinalState   engine.State
-	FinalLedger  *ledger.Ledger
+	FinalBook    *book.Book
 	StoppedEarly bool
 }

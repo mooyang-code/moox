@@ -1,4 +1,4 @@
-package ledger
+package book
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ func TestStepEqualsMarkThenRebalance(t *testing.T) {
 		{OK: true, Prices: map[string]float64{swapA: 7, spotA: 9}, Targets: map[string]float64{spotA: 1}},
 	}
 	for _, funded := range []bool{false, true} {
-		stepped, split := NewLedger(100, 10, 5, 2), NewLedger(100, 10, 5, 2)
+		stepped, split := NewBook(100, 10, 5, 2), NewBook(100, 10, 5, 2)
 		for i, step := range steps {
 			if !funded {
 				step.Funding = nil
@@ -49,23 +49,23 @@ func TestStepEqualsMarkThenRebalance(t *testing.T) {
 }
 
 func TestMarkTwiceInOneBarFails(t *testing.T) {
-	ledger := NewLedger(100, 0, 0, 3)
+	b := NewBook(100, 0, 0, 3)
 	prices := map[string]float64{swapA: 10}
-	outcome, err := ledger.Mark(prices, nil)
+	outcome, err := b.Mark(prices, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ledger.Mark(prices, nil); err == nil || !strings.Contains(err.Error(), "重复") {
+	if _, err := b.Mark(prices, nil); err == nil || !strings.Contains(err.Error(), "重复") {
 		t.Fatalf("同一根重复 Mark 应报错：%v", err)
 	}
-	if _, err := ledger.Rebalance(outcome, Step{OK: true, Prices: prices, Targets: map[string]float64{swapA: 1}}); err != nil {
+	if _, err := b.Rebalance(outcome, Step{OK: true, Prices: prices, Targets: map[string]float64{swapA: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ledger.Rebalance(outcome, Step{OK: false}); err == nil || !strings.Contains(err.Error(), "先调用 Mark") {
+	if _, err := b.Rebalance(outcome, Step{OK: false}); err == nil || !strings.Contains(err.Error(), "先调用 Mark") {
 		t.Fatalf("没有估值就调仓应报错：%v", err)
 	}
 	// 调仓之后进入下一根，可以再次估值。
-	if _, err := ledger.Mark(prices, nil); err != nil {
+	if _, err := b.Mark(prices, nil); err != nil {
 		t.Fatalf("下一根估值：%v", err)
 	}
 }
@@ -81,24 +81,24 @@ func TestFundingSettlesOnPreviousPreRebalanceHoldings(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			ledger := NewLedger(100, 0, 0, 3)
-			first := ledger.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Targets: map[string]float64{swapA: 1}, Funding: map[string]float64{swapA: tc.rate}})
+			b := NewBook(100, 0, 0, 3)
+			first := b.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Targets: map[string]float64{swapA: 1}, Funding: map[string]float64{swapA: tc.rate}})
 			near(t, "第 1 根没有快照，不结算", first.Funding, 0)
-			if len(ledger.FundingBasis) != 0 {
-				t.Fatalf("第 1 根估值时还是空仓，快照为空：%v", ledger.FundingBasis)
+			if len(b.FundingBasis) != 0 {
+				t.Fatalf("第 1 根估值时还是空仓，快照为空：%v", b.FundingBasis)
 			}
 			// 第 2 根：价格 12，多头盈亏 20 进现金，权益 120；快照里没有仓位（第 1 根调仓前空仓），新开的多头不付。
-			second := ledger.Step(Step{OK: true, Prices: map[string]float64{swapA: 12}, Targets: map[string]float64{swapA: -0.5}, Funding: map[string]float64{swapA: tc.rate}})
+			second := b.Step(Step{OK: true, Prices: map[string]float64{swapA: 12}, Targets: map[string]float64{swapA: -0.5}, Funding: map[string]float64{swapA: tc.rate}})
 			near(t, "新开的仓位不付", second.Funding, 0)
 			near(t, "第 2 根成交前权益", second.EquityBefore, 120)
-			near(t, "快照是调仓前的多头名义价值", ledger.FundingBasis[swapA], 120)
+			near(t, "快照是调仓前的多头名义价值", b.FundingBasis[swapA], 120)
 			// 第 3 根：价格不变；按快照 120 × 费率结算，虽然多头已在第 2 根收盘换成空头。
-			third := ledger.Step(Step{OK: true, Prices: map[string]float64{swapA: 12}, Targets: map[string]float64{swapA: -0.5}, Funding: map[string]float64{swapA: tc.rate}})
+			third := b.Step(Step{OK: true, Prices: map[string]float64{swapA: 12}, Targets: map[string]float64{swapA: -0.5}, Funding: map[string]float64{swapA: tc.rate}})
 			near(t, "按上一根调仓前的持仓结算", third.Funding, tc.want)
 			near(t, "资金费计入成交前权益", third.EquityBefore, 120-tc.want)
-			near(t, "新快照是空头", ledger.FundingBasis[swapA], -60)
+			near(t, "新快照是空头", b.FundingBasis[swapA], -60)
 			// 第 4 根：空头按 −60 结算，费率为正时空头收。
-			fourth := ledger.Step(Step{OK: true, Prices: map[string]float64{swapA: 12}, Targets: map[string]float64{swapA: -0.5}, Funding: map[string]float64{swapA: tc.rate}})
+			fourth := b.Step(Step{OK: true, Prices: map[string]float64{swapA: 12}, Targets: map[string]float64{swapA: -0.5}, Funding: map[string]float64{swapA: tc.rate}})
 			near(t, "空头方向相反", fourth.Funding, -60*tc.rate)
 		})
 	}
@@ -106,24 +106,24 @@ func TestFundingSettlesOnPreviousPreRebalanceHoldings(t *testing.T) {
 
 // 费率为空（本根没有值、NaN）时不结算，但快照照常更新；平掉的仓位下一根仍按快照付。
 func TestFundingEmptyRateAndClosedPosition(t *testing.T) {
-	ledger := NewLedger(100, 0, 0, 3)
-	ledger.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Targets: map[string]float64{swapA: 1}, Funding: map[string]float64{}})
-	empty := ledger.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Targets: map[string]float64{}, Funding: map[string]float64{}})
+	b := NewBook(100, 0, 0, 3)
+	b.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Targets: map[string]float64{swapA: 1}, Funding: map[string]float64{}})
+	empty := b.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Targets: map[string]float64{}, Funding: map[string]float64{}})
 	near(t, "本根没有费率不结算", empty.Funding, 0)
-	if _, held := ledger.Positions[swapA]; held {
+	if _, held := b.Positions[swapA]; held {
 		t.Fatal("多头应已平掉")
 	}
-	near(t, "快照仍是调仓前的多头", ledger.FundingBasis[swapA], 100)
-	if keys := ledger.FundingKeys(); !reflect.DeepEqual(keys, []string{swapA}) {
+	near(t, "快照仍是调仓前的多头", b.FundingBasis[swapA], 100)
+	if keys := b.FundingKeys(); !reflect.DeepEqual(keys, []string{swapA}) {
 		t.Fatalf("平掉的仓位仍要读费率：%v", keys)
 	}
-	nan := ledger.Step(Step{OK: true, Prices: map[string]float64{}, Funding: map[string]float64{swapA: nanRate()}})
+	nan := b.Step(Step{OK: true, Prices: map[string]float64{}, Funding: map[string]float64{swapA: nanRate()}})
 	near(t, "费率无效按 0", nan.Funding, 0)
-	if len(ledger.FundingBasis) != 0 {
-		t.Fatalf("空仓后快照清空：%v", ledger.FundingBasis)
+	if len(b.FundingBasis) != 0 {
+		t.Fatalf("空仓后快照清空：%v", b.FundingBasis)
 	}
 	// 平掉后的那一根：快照是上一根（已平仓）的 100，费率有效时照付。
-	again := NewLedger(100, 0, 0, 3)
+	again := NewBook(100, 0, 0, 3)
 	again.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Targets: map[string]float64{swapA: 1}, Funding: map[string]float64{}})
 	again.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Funding: map[string]float64{}})
 	paid := again.Step(Step{OK: true, Prices: map[string]float64{}, Funding: map[string]float64{swapA: 0.01}})

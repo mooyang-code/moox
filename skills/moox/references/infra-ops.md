@@ -224,7 +224,7 @@ Admin 每 **5 分钟**巡检全部已登记主机的主机证书与 9527 网页�
 ./bin/moox-cli factor engine backfill --task <因子任务ID> --bars 50000 --yes
 
 # 离线仅清空因子机空洞账本（保留本地 seriesstore 与水位；默认预览，--yes 执行）
-./bin/moox-cli factor engine reset-gap-ledger --yes
+./bin/moox-cli factor engine reset-gap-log --yes
 
 # 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与空洞账本（Storage 全库清零重积第 4 步；默认预览，--yes 执行）
 ./bin/moox-cli factor engine reset-local-state --yes

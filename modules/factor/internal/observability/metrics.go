@@ -10,11 +10,11 @@ type Metrics struct {
 	RunnerBacklog  *prometheus.GaugeVec
 	CompileErrors  *prometheus.CounterVec
 	LastPeriodTime *prometheus.GaugeVec
-	// K 线空洞账本：待恢复条目数、累计跳过与累计放弃（交给人工）的条目数、账本是否写盘失败。
-	GapPending        prometheus.Gauge
-	GapSkipped        prometheus.Counter
-	GapGaveUp         prometheus.Counter
-	GapLedgerDegraded prometheus.Gauge
+	// K 线缺口日志：待恢复条目数、累计跳过与累计放弃（交给人工）的条目数、账本是否写盘失败。
+	GapPending     prometheus.Gauge
+	GapSkipped     prometheus.Counter
+	GapGaveUp      prometheus.Counter
+	GapLogDegraded prometheus.Gauge
 	// SeriesChangeGaps 是本地时序存储的变更日志同步位点断档的次数（需要对账）。
 	SeriesChangeGaps prometheus.Counter
 	// ParamStale 是开算一期时没能用上最新提交值、改用本地缓存值的次数，按原因（ahead：读到超前的提交；unreachable：管理端不可达）。
@@ -54,7 +54,7 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 			Name: "factor_last_period_time", Help: "Unix timestamp of the most recently computed period.",
 		}, []string{"task"}),
 		GapPending: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "factor_gap_pending", Help: "跳过账本里等待恢复的 (标的, 周期, 因子) 条目数（预热与取不到数都算）。",
+			Name: "factor_gap_pending", Help: "缺口日志里等待恢复的 (标的, 周期, 因子) 条目数（预热与取不到数都算）。",
 		}),
 		GapSkipped: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factor_gap_skipped_total", Help: "实时周期里除预热以外跳过的 (标的, 周期, 因子) 条目数（例如本期数据取不到）；窗口还没载入完成的预热跳过不计入。",
@@ -62,8 +62,8 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 		GapGaveUp: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factor_gap_gave_up_total", Help: "超过 gap.give_up_after 仍补不上、交给人工的跳过条目数。",
 		}),
-		GapLedgerDegraded: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "factor_gap_ledger_degraded", Help: "最近一次写跳过账本失败时为 1。",
+		GapLogDegraded: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "factor_gap_log_degraded", Help: "最近一次写缺口日志失败时为 1。",
 		}),
 		SeriesChangeGaps: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factor_series_change_gaps_total", Help: "Number of times a local series source lost its change-log cursor and needs reconciliation.",
@@ -89,7 +89,7 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 	}
 	collectors := []prometheus.Collector{
 		metrics.PeriodLag, metrics.PeriodTotal, metrics.Failures, metrics.RunnerBacklog, metrics.CompileErrors, metrics.LastPeriodTime,
-		metrics.GapPending, metrics.GapSkipped, metrics.GapGaveUp, metrics.GapLedgerDegraded, metrics.SeriesChangeGaps,
+		metrics.GapPending, metrics.GapSkipped, metrics.GapGaveUp, metrics.GapLogDegraded, metrics.SeriesChangeGaps,
 		metrics.ParamStale, metrics.UDFCallSeconds, metrics.UDFFailures, metrics.UDFCopyBytes, metrics.UDFModuleState,
 	}
 	for _, collector := range collectors {

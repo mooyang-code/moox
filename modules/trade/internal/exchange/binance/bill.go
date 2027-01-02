@@ -30,32 +30,32 @@ type incomePayload struct {
 	TradeID    string      `json:"tradeId"`
 }
 
-// ListLedger 返回 [Start, End] 内最新的至多 Limit 条资金流水，按时间倒序。
+// ListBills 返回 [Start, End] 内最新的至多 Limit 条资金流水，按时间倒序。
 // income 接口一次最多返回 1000 条，从结束时间往前分段查：第一次查整个时间段（稀疏账户一次就够）；
 // 满页说明这段装不下，按这一页覆盖的时间跨度估算密度，缩小窗口重查这段的末尾；不满页就整段收下再往前。
-func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
-	if !a.Supports(execution.CapabilityLedger) {
-		return exchange.LedgerPage{}, exchange.Rejected("该账户不支持资金流水", nil)
+func (a *Adapter) ListBills(ctx context.Context, query exchange.BillQuery) (exchange.BillPage, error) {
+	if !a.Supports(execution.CapabilityBills) {
+		return exchange.BillPage{}, exchange.Rejected("该账户不支持资金流水", nil)
 	}
 	if query.Limit <= 0 || query.End.Before(query.Start) {
-		return exchange.LedgerPage{}, exchange.Rejected("invalid ledger query", nil)
+		return exchange.BillPage{}, exchange.Rejected("invalid bill query", nil)
 	}
-	var entries []exchange.LedgerEntry
+	var entries []exchange.BillEntry
 	end := query.End.UnixMilli()
 	start := query.Start.UnixMilli()
 	window := end - start + 1
 	for requests := 0; end >= start && len(entries) < query.Limit; requests++ {
 		if requests >= incomeMaxRequests {
-			return exchange.LedgerPage{Entries: newestLedger(entries, query.Limit), HasMore: true}, nil
+			return exchange.BillPage{Entries: newestBills(entries, query.Limit), HasMore: true}, nil
 		}
 		from := max(start, end-window+1)
 		rows, err := a.incomePage(ctx, from, end)
 		if err != nil {
 			// 查询到点或翻到一半被限频：已取到的照样返回，标记还有更早的。
 			if requests > 0 && (ctx.Err() != nil || exchange.NotAccepted(err)) {
-				return exchange.LedgerPage{Entries: newestLedger(entries, query.Limit), HasMore: true}, nil
+				return exchange.BillPage{Entries: newestBills(entries, query.Limit), HasMore: true}, nil
 			}
-			return exchange.LedgerPage{}, err
+			return exchange.BillPage{}, err
 		}
 		if len(rows) >= incomePageLimit && window > 1 {
 			// 这一段装不下：满页 1000 条覆盖的跨度大约就是能装下的窗口，取它的八成重查同一段的末尾。
@@ -65,7 +65,7 @@ func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (e
 		for _, row := range rows {
 			entry, err := incomeEntry(row)
 			if err != nil {
-				return exchange.LedgerPage{}, err
+				return exchange.BillPage{}, err
 			}
 			entries = append(entries, entry)
 		}
@@ -74,7 +74,7 @@ func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (e
 			window *= 2
 		}
 	}
-	return exchange.LedgerPage{Entries: newestLedger(entries, query.Limit), HasMore: len(entries) > query.Limit || end >= start}, nil
+	return exchange.BillPage{Entries: newestBills(entries, query.Limit), HasMore: len(entries) > query.Limit || end >= start}, nil
 }
 
 func (a *Adapter) incomePage(ctx context.Context, from, to int64) ([]incomePayload, error) {
@@ -93,41 +93,41 @@ func (a *Adapter) incomePage(ctx context.Context, from, to int64) ([]incomePaylo
 	return rows, nil
 }
 
-func incomeEntry(row incomePayload) (exchange.LedgerEntry, error) {
+func incomeEntry(row incomePayload) (exchange.BillEntry, error) {
 	amount, err := exchange.DecimalOrZero(row.Income)
 	if err != nil {
-		return exchange.LedgerEntry{}, err
+		return exchange.BillEntry{}, err
 	}
 	if row.Time <= 0 || row.TranID.String() == "" {
-		return exchange.LedgerEntry{}, exchange.Rejected("income row lacks time or tranId", errors.New(row.IncomeType))
+		return exchange.BillEntry{}, exchange.Rejected("income row lacks time or tranId", errors.New(row.IncomeType))
 	}
-	return exchange.LedgerEntry{
+	return exchange.BillEntry{
 		// tranId 在同一笔成交的手续费和已实现盈亏之间可能相同，带上类型保证唯一。
 		ID:   row.TranID.String() + ":" + row.IncomeType,
-		Time: millis(row.Time), Type: incomeLedgerType(row.IncomeType), ExchangeType: row.IncomeType,
+		Time: millis(row.Time), Type: incomeBillType(row.IncomeType), ExchangeType: row.IncomeType,
 		Asset: row.Asset, Amount: amount, ExchangeSymbol: row.Symbol, TradeID: row.TradeID, Info: row.Info,
 	}, nil
 }
 
-func incomeLedgerType(value string) exchange.LedgerType {
+func incomeBillType(value string) exchange.BillType {
 	switch value {
 	case "REALIZED_PNL":
-		return exchange.LedgerRealizedPnL
+		return exchange.BillRealizedPnL
 	case "FUNDING_FEE", "SPECIAL_FUNDING_FEE": // 后者是股票类永续除息日的分红调整
-		return exchange.LedgerFundingFee
+		return exchange.BillFundingFee
 	case "COMMISSION":
-		return exchange.LedgerFee
+		return exchange.BillFee
 	case "TRANSFER", "INTERNAL_TRANSFER":
-		return exchange.LedgerTransfer
+		return exchange.BillTransfer
 	case "INSURANCE_CLEAR":
-		return exchange.LedgerLiquidation
+		return exchange.BillLiquidation
 	default:
-		return exchange.LedgerOther
+		return exchange.BillOther
 	}
 }
 
-func newestLedger(entries []exchange.LedgerEntry, limit int) []exchange.LedgerEntry {
-	exchange.SortLedgerNewestFirst(entries)
+func newestBills(entries []exchange.BillEntry, limit int) []exchange.BillEntry {
+	exchange.SortBillsNewestFirst(entries)
 	if len(entries) > limit {
 		entries = entries[:limit]
 	}

@@ -107,7 +107,7 @@ func TestFactorDatasetObserverAcceptsSamePeriodUpgradedByRepair(t *testing.T) {
 	require.Equal(t, 2.0, runs())
 }
 
-// 有标的跳过（记入跳过账本）的一期首次观测时已经是正式结果（推进了水位），补齐后升级为成功：水位不再前进，观察器主动补报一次。
+// 有标的跳过（记入缺口日志）的一期首次观测时已经是正式结果（推进了水位），补齐后升级为成功：水位不再前进，观察器主动补报一次。
 func TestFactorDatasetObserverFlushesWhenFormalPeriodTurnsSuccessful(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	datasets, err := report.NewDatasetMetrics(registry, "factor")

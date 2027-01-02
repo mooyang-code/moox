@@ -34,7 +34,7 @@ func TestPeriodUniverseSizeChecksWorstCase(t *testing.T) {
 	require.Error(t, store.validatePeriodUniverseSize(exp), "全集与失败名单都按全部标的估算，超过上限要拒绝")
 
 	universe, _ := periodMarkerSubjects(exp, nil)
-	untraced, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, "", &LedgerPeriodCompleted{
+	untraced, _, err := BuildTrackerPeriodCompletedMessage(exp.SpaceID, "", &TrackerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime, Status: periodDegraded, SnapshotRef: exp.SeriesHash,
 		UniverseSubjectIDs: universe, FailedSubjects: universe,
 		CompletedAt: time.Date(9999, time.December, 31, 23, 59, 59, 999999999, time.UTC).UnixMilli(),
@@ -55,7 +55,7 @@ func TestPeriodEventSizeAtStockScale(t *testing.T) {
 	exp := seriesExpectationForTest(time.Date(2026, 9, 28, 4, 5, 0, 0, time.UTC), series)
 	universe, _ := periodMarkerSubjects(exp, nil)
 	require.Len(t, universe, 5931)
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, "", &LedgerPeriodCompleted{
+	raw, _, err := BuildTrackerPeriodCompletedMessage(exp.SpaceID, "", &TrackerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime, Status: periodDegraded, SnapshotRef: exp.SeriesHash,
 		UniverseSubjectIDs: universe, FailedSubjects: universe,
 		CompletedAt: time.Unix(exp.PeriodTime, 0).UnixMilli(),

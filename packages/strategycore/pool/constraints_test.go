@@ -256,7 +256,7 @@ func TestNoConstraintFieldsWithoutConfig(t *testing.T) {
 }
 
 // 资金费：成员账本按上一根调仓前的持仓结算本根费率；没写 funding_column 时不计。停用再启用（从空状态开始）后快照清零，第一根不结算。
-func TestPoolFundingSettlesMemberLedger(t *testing.T) {
+func TestPoolFundingSettlesMemberBook(t *testing.T) {
 	funded := poolConfig(t, "  allocation: {method: fixed, ratios: {a: 1}}\n", "", "a")
 	funded.Spec.Fees.FundingColumn = "funding_rate"
 	plain := poolConfig(t, "  allocation: {method: fixed, ratios: {a: 1}}\n", "", "a")
@@ -292,8 +292,8 @@ func TestPoolFundingSettlesMemberLedger(t *testing.T) {
 		t.Fatalf("平掉的仓位仍要读价格与费率：%v %v", keys, err)
 	}
 	decoded, _ := DecodeState(state.Pool)
-	if len(decoded.Ledgers["a"].FundingBasis) != 0 {
-		t.Fatalf("空仓后快照清空：%v", decoded.Ledgers["a"].FundingBasis)
+	if len(decoded.Books["a"].FundingBasis) != 0 {
+		t.Fatalf("空仓后快照清空：%v", decoded.Books["a"].FundingBasis)
 	}
 	// 停用再启用：从空状态开始，第一根没有快照，不结算。
 	restart := []Input{{BarIndex: 10, Prices: map[string]float64{swapZ: 10}, Funding: map[string]float64{swapZ: 0.5}, Members: []MemberResult{pass("a", map[string]string{swapZ: "1"})}}}

@@ -157,7 +157,7 @@ func appendEquityFill(t *testing.T, db *store.Store, account store.TradingAccoun
 }
 
 // 覆盖任务 5.2 & 5.3 核心场景：现金分红、送转、无除权（<= 0.005）、两阶段热缓存读取顺序、市值连续、总成本不变、重启幂等与流水。
-func TestPaperCorporateActionsDividendSplitNoOpIdempotencyAndLedger(t *testing.T) {
+func TestPaperCorporateActionsDividendSplitNoOpIdempotencyAndBills(t *testing.T) {
 	buyAt := beijingTime("2026-12-01 10:00:00")
 	db, account := seedASharePaperAccount(t, map[string]struct {
 		qty   string
@@ -233,7 +233,7 @@ func TestPaperCorporateActionsDividendSplitNoOpIdempotencyAndLedger(t *testing.T
 	require.Equal(t, "1008", balAfterRestart.Totals["002653.XSHE"].String())
 
 	// 资金流水可见：Type=OTHER、ExchangeType=CORPORATE_ACTION；swap 查询不包含；翻页截断正确。
-	page, err := restarted.ListLedger(context.Background(), exchange.LedgerQuery{
+	page, err := restarted.ListBills(context.Background(), exchange.BillQuery{
 		Market: exchange.MarketTypeEquity,
 		Start:  beijingTime("2026-12-01 00:00:00"),
 		End:    beijingTime("2026-12-02 23:59:59"),
@@ -242,9 +242,9 @@ func TestPaperCorporateActionsDividendSplitNoOpIdempotencyAndLedger(t *testing.T
 	require.NoError(t, err)
 	require.False(t, page.HasMore)
 	require.Len(t, page.Entries, 2)
-	byAsset := map[string]exchange.LedgerEntry{}
+	byAsset := map[string]exchange.BillEntry{}
 	for _, entry := range page.Entries {
-		require.Equal(t, exchange.LedgerOther, entry.Type)
+		require.Equal(t, exchange.BillOther, entry.Type)
 		require.Equal(t, "CORPORATE_ACTION", entry.ExchangeType)
 		require.Equal(t, exchange.MarketTypeEquity, entry.Market)
 		require.Contains(t, entry.Info, "除权除息调整")
@@ -253,7 +253,7 @@ func TestPaperCorporateActionsDividendSplitNoOpIdempotencyAndLedger(t *testing.T
 	require.Equal(t, "8", byAsset["002653.XSHE"].Amount.String())
 	require.Equal(t, "500", byAsset["301688.XSHE"].Amount.String())
 
-	truncatedPage, err := restarted.ListLedger(context.Background(), exchange.LedgerQuery{
+	truncatedPage, err := restarted.ListBills(context.Background(), exchange.BillQuery{
 		Market: exchange.MarketTypeUnspecified,
 		Start:  beijingTime("2026-12-01 00:00:00"),
 		End:    beijingTime("2026-12-02 23:59:59"),
@@ -263,7 +263,7 @@ func TestPaperCorporateActionsDividendSplitNoOpIdempotencyAndLedger(t *testing.T
 	require.True(t, truncatedPage.HasMore)
 	require.Len(t, truncatedPage.Entries, 1)
 
-	swapPage, err := restarted.ListLedger(context.Background(), exchange.LedgerQuery{
+	swapPage, err := restarted.ListBills(context.Background(), exchange.BillQuery{
 		Market: exchange.MarketTypeSwap,
 		Start:  beijingTime("2026-12-01 00:00:00"),
 		End:    beijingTime("2026-12-02 23:59:59"),

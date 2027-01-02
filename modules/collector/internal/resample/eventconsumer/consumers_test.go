@@ -83,14 +83,14 @@ func TestStartDeliversPeriodAndBackfilledEventsToTriggersAndRetriesFailures(t *t
 	_, err = publisher.Publish(context.Background(), events.DatasetPeriodCompleted, &eventpb.DatasetPeriodCompleted{
 		DatasetId: "dataset_src", Frequency: "5m", PeriodTime: period.Unix(), Status: "complete",
 		UniverseSubjectIds: []string{"BTC"},
-		Source:             "ledger", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
+		Source:             "tracker", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
 	}, events.PublishOptions{EventID: "evt-period", OccurredAt: period.Add(5 * time.Minute), SpaceID: "crypto", SubjectID: "dataset_src"})
 	require.NoError(t, err)
 	// 通配消费者同时接收任意自定义空间的事件。
 	_, err = publisher.Publish(context.Background(), events.DatasetPeriodCompleted, &eventpb.DatasetPeriodCompleted{
 		DatasetId: "dataset_ext", Frequency: "5m", PeriodTime: period.Unix(), Status: "complete",
 		UniverseSubjectIds: []string{"SYM"},
-		Source:             "ledger", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
+		Source:             "tracker", SnapshotRef: "snapshot", CompletedAt: period.Add(6 * time.Minute).UnixMilli(),
 	}, events.PublishOptions{EventID: "evt-period-sandbox", OccurredAt: period.Add(5 * time.Minute), SpaceID: "sandbox", SubjectID: "dataset_ext"})
 	require.NoError(t, err)
 	confirmed := period.Add(time.Hour)

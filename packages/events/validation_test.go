@@ -23,14 +23,14 @@ func TestStorageCompletionEventValidation(t *testing.T) {
 		mutate    func(proto.Message)
 	}{
 		{
-			name: "ledger route", event: DatasetPeriodCompleted, subjectID: "dataset",
-			payload: validLedgerPeriodCompleted(now),
+			name: "tracker route", event: DatasetPeriodCompleted, subjectID: "dataset",
+			payload: validTrackerPeriodCompleted(now),
 			mutate:  func(value proto.Message) { value.(*eventpb.DatasetPeriodCompleted).DatasetId = "other" },
 		},
 		{
-			name: "ledger failed subject subset", event: DatasetPeriodCompleted, subjectID: "dataset",
+			name: "tracker failed subject subset", event: DatasetPeriodCompleted, subjectID: "dataset",
 			payload: func() proto.Message {
-				payload := validLedgerPeriodCompleted(now)
+				payload := validTrackerPeriodCompleted(now)
 				payload.Status = "degraded"
 				payload.FailedSubjects = []string{"BTC-USDT"}
 				return payload
@@ -41,14 +41,14 @@ func TestStorageCompletionEventValidation(t *testing.T) {
 		},
 		{
 			name: "complete has no failed subjects", event: DatasetPeriodCompleted, subjectID: "dataset",
-			payload: validLedgerPeriodCompleted(now),
+			payload: validTrackerPeriodCompleted(now),
 			mutate: func(value proto.Message) {
 				value.(*eventpb.DatasetPeriodCompleted).FailedSubjects = []string{"BTC-USDT"}
 			},
 		},
 		{
-			name: "ledger needs snapshot_ref", event: DatasetPeriodCompleted, subjectID: "dataset",
-			payload: validLedgerPeriodCompleted(now),
+			name: "tracker needs snapshot_ref", event: DatasetPeriodCompleted, subjectID: "dataset",
+			payload: validTrackerPeriodCompleted(now),
 			mutate:  func(value proto.Message) { value.(*eventpb.DatasetPeriodCompleted).SnapshotRef = "" },
 		},
 		{
@@ -89,7 +89,7 @@ func TestStorageCompletionEventValidation(t *testing.T) {
 func TestDatasetPeriodCompletedAllowsEmptySubjectIDs(t *testing.T) {
 	registry, err := DefaultRegistry()
 	require.NoError(t, err)
-	payload := validLedgerPeriodCompleted(time.Now().UnixMilli())
+	payload := validTrackerPeriodCompleted(time.Now().UnixMilli())
 	payload.UniverseSubjectIds = nil
 	payload.Frequency = "1H"
 	payload.PeriodTime = 1
@@ -134,7 +134,7 @@ func TestDecodeAndPublishMessageRejectSemanticIdentityMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := validLedgerPeriodCompleted(time.Now().UnixMilli())
+	payload := validTrackerPeriodCompleted(time.Now().UnixMilli())
 	encoded, err := registry.Encode(DatasetPeriodCompleted, payload, validationOptions("period-event-1", "space", "dataset"))
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestEventTimesRejectZeroAndNegative(t *testing.T) {
 			subjectID string
 			payload   proto.Message
 		}{
-			"period completed_at": {DatasetPeriodCompleted, "dataset", func() proto.Message { p := validLedgerPeriodCompleted(now); p.CompletedAt = at; return p }()},
+			"period completed_at": {DatasetPeriodCompleted, "dataset", func() proto.Message { p := validTrackerPeriodCompleted(now); p.CompletedAt = at; return p }()},
 			"view ready_at":       {ViewDataReady, "dataset", func() proto.Message { p := validViewDataReady(now); p.ReadyAt = at; return p }()},
 			"backfilled confirmed_at": {CollectorKlineBackfilled, "dataset_src", &eventpb.CollectorKlineBackfilled{
 				DatasetId: "dataset_src", Frequency: "5m", SubjectIds: []string{"BTC"}, Start: 1792576800, End: 1792580400, Origin: "auto", ConfirmedAt: at,
@@ -196,11 +196,11 @@ func TestEventTimesRejectZeroAndNegative(t *testing.T) {
 		}
 
 		// 信封：编码时拒绝纪元及之前的时刻，解码与校验时拒绝 0 与负数。
-		_, err := registry.Encode(DatasetPeriodCompleted, validLedgerPeriodCompleted(now), PublishOptions{
+		_, err := registry.Encode(DatasetPeriodCompleted, validTrackerPeriodCompleted(now), PublishOptions{
 			EventID: "event-1", OccurredAt: time.UnixMilli(at), SpaceID: "space", SubjectID: "dataset",
 		})
 		require.Error(t, err, "encode occurred_at = %d", at)
-		encoded, err := registry.Encode(DatasetPeriodCompleted, validLedgerPeriodCompleted(now), validationOptions("event-1", "space", "dataset"))
+		encoded, err := registry.Encode(DatasetPeriodCompleted, validTrackerPeriodCompleted(now), validationOptions("event-1", "space", "dataset"))
 		require.NoError(t, err)
 		encoded.Message.OccurredAt = at
 		_, err = registry.ValidateMessage(encoded.Message)

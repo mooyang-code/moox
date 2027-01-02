@@ -52,7 +52,7 @@ func hkTargetDelivery(t *testing.T, now time.Time, logicalID, targetID string, s
 
 // 港股模拟盘从头到尾：建账户（场所 HKEX、按 HKD 结算）→ 策略的权重目标 → 换算成整手数量 → 模拟订单（限价对齐到价位表）
 // → 成交（港股费用）→ 持仓 → 流水；当日买入当日可卖（T+0）；时段外的目标留到开盘；取不到每手股数的标的拒绝并写明原因。
-func TestHKPaperTargetToOrderFillPositionLedger(t *testing.T) {
+func TestHKPaperTargetToOrderFillPositionBills(t *testing.T) {
 	ctx := spacecontext.WithSpaceID(context.Background(), testSpace)
 	now := time.Now().UTC()
 	clock := func() time.Time { return now }
@@ -293,12 +293,12 @@ func TestHKPaperTargetToOrderFillPositionLedger(t *testing.T) {
 	require.Equal(t, "999743.79628", decimal(balance(account, "HKD").Total).String())
 
 	// 流水：两笔成交各一条手续费，币种 HKD。
-	page, err := adapter.ListLedger(ctx, exchange.LedgerQuery{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Limit: 10})
+	page, err := adapter.ListBills(ctx, exchange.BillQuery{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Entries, 2)
 	fees := map[string]bool{}
 	for _, entry := range page.Entries {
-		require.Equal(t, exchange.LedgerFee, entry.Type)
+		require.Equal(t, exchange.BillFee, entry.Type)
 		require.Equal(t, "HKD", entry.Asset)
 		require.Equal(t, exchange.MarketTypeEquity, entry.Market)
 		require.Equal(t, "00700.XHKG", entry.ExchangeSymbol)

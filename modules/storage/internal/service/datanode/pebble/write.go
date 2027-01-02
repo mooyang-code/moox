@@ -151,7 +151,7 @@ func (s *Store) prepareRowsWrite(ctx context.Context, spaceID, datasetID string,
 }
 
 // commitRowsWriteLocked 在 changeMu 内完成写入：追加变更日志，由 decorate 补充同一批次里的其他键
-// （周期账本），然后提交。调用方必须持有 changeMu（它同时保护变更日志的序号）。
+// （周期跟踪器），然后提交。调用方必须持有 changeMu（它同时保护变更日志的序号）。
 func (s *Store) commitRowsWriteLocked(ctx context.Context, prepared *preparedRowsWrite, decorate func(*cpebble.Batch) error) error {
 	// 等锁期间请求可能已超时或取消：此时不再提交，客户端重试时不会重复写入。
 	if err := ctx.Err(); err != nil {

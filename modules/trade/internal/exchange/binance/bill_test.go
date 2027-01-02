@@ -38,7 +38,7 @@ func incomeServer(t *testing.T, rows []incomePayload) (*httptest.Server, *int) {
 	return server, &calls
 }
 
-func TestIncomeLedgerMapsTypesNewestFirst(t *testing.T) {
+func TestIncomeBillsMapsTypesNewestFirst(t *testing.T) {
 	base := time.UnixMilli(1_700_000_000_000)
 	rows := []incomePayload{
 		{Symbol: "BTCUSDT", IncomeType: "COMMISSION", Income: "-0.01", Asset: "USDT", Time: base.UnixMilli(), TranID: "1", TradeID: "7"},
@@ -47,7 +47,7 @@ func TestIncomeLedgerMapsTypesNewestFirst(t *testing.T) {
 		{IncomeType: "TRANSFER", Income: "100", Asset: "USDT", Time: base.Add(2 * time.Minute).UnixMilli(), TranID: "3", Info: "TRANSFER"},
 	}
 	server, _ := incomeServer(t, rows)
-	page, err := testAdapter(exchange.MarketTypeSwap, server.URL).ListLedger(context.Background(), exchange.LedgerQuery{
+	page, err := testAdapter(exchange.MarketTypeSwap, server.URL).ListBills(context.Background(), exchange.BillQuery{
 		Start: base.Add(-time.Hour), End: base.Add(time.Hour), Limit: 10,
 	})
 	if err != nil {
@@ -56,7 +56,7 @@ func TestIncomeLedgerMapsTypesNewestFirst(t *testing.T) {
 	if page.HasMore || len(page.Entries) != 4 {
 		t.Fatalf("page = %+v", page)
 	}
-	want := []exchange.LedgerType{exchange.LedgerTransfer, exchange.LedgerFundingFee, exchange.LedgerRealizedPnL, exchange.LedgerFee}
+	want := []exchange.BillType{exchange.BillTransfer, exchange.BillFundingFee, exchange.BillRealizedPnL, exchange.BillFee}
 	for index, entry := range page.Entries {
 		if entry.Type != want[index] {
 			t.Fatalf("entry %d = %+v, want %s", index, entry, want[index])
@@ -67,7 +67,7 @@ func TestIncomeLedgerMapsTypesNewestFirst(t *testing.T) {
 	}
 }
 
-func TestIncomeLedgerWalksBackFromEndWhenDense(t *testing.T) {
+func TestIncomeBillsWalksBackFromEndWhenDense(t *testing.T) {
 	// 3 小时内每秒 1 条，共 10800 条：只要最新的 50 条，且要标记还有更早的。
 	end := time.UnixMilli(1_700_000_000_000)
 	var rows []incomePayload
@@ -76,7 +76,7 @@ func TestIncomeLedgerWalksBackFromEndWhenDense(t *testing.T) {
 		rows = append([]incomePayload{{IncomeType: "COMMISSION", Income: "-0.01", Asset: "USDT", Time: at.UnixMilli(), TranID: json.Number(strconv.Itoa(second))}}, rows...)
 	}
 	server, calls := incomeServer(t, rows)
-	page, err := testAdapter(exchange.MarketTypeSwap, server.URL).ListLedger(context.Background(), exchange.LedgerQuery{
+	page, err := testAdapter(exchange.MarketTypeSwap, server.URL).ListBills(context.Background(), exchange.BillQuery{
 		Start: end.Add(-3 * time.Hour), End: end, Limit: 50,
 	})
 	if err != nil {
@@ -91,17 +91,17 @@ func TestIncomeLedgerWalksBackFromEndWhenDense(t *testing.T) {
 	}
 }
 
-func TestSpotLedgerUnsupported(t *testing.T) {
+func TestSpotBillsUnsupported(t *testing.T) {
 	adapter := testAdapter(exchange.MarketTypeSpot, "http://unused")
-	if adapter.Supports(execution.CapabilityLedger) {
-		t.Fatal("spot must not claim ledger support")
+	if adapter.Supports(execution.CapabilityBills) {
+		t.Fatal("spot must not claim bills support")
 	}
-	if _, err := adapter.ListLedger(context.Background(), exchange.LedgerQuery{Start: time.Now().Add(-time.Hour), End: time.Now(), Limit: 1}); err == nil {
-		t.Fatal("spot ledger must fail")
+	if _, err := adapter.ListBills(context.Background(), exchange.BillQuery{Start: time.Now().Add(-time.Hour), End: time.Now(), Limit: 1}); err == nil {
+		t.Fatal("spot bills must fail")
 	}
 }
 
-func TestIncomeLedgerSparseLongRangeTakesOneRequest(t *testing.T) {
+func TestIncomeBillsSparseLongRangeTakesOneRequest(t *testing.T) {
 	end := time.UnixMilli(1_700_000_000_000)
 	var rows []incomePayload
 	for day := 89; day >= 0; day-- {
@@ -109,7 +109,7 @@ func TestIncomeLedgerSparseLongRangeTakesOneRequest(t *testing.T) {
 		rows = append(rows, incomePayload{IncomeType: "FUNDING_FEE", Income: "-0.1", Asset: "USDT", Time: at.UnixMilli(), TranID: json.Number(strconv.Itoa(day))})
 	}
 	server, calls := incomeServer(t, rows)
-	page, err := testAdapter(exchange.MarketTypeSwap, server.URL).ListLedger(context.Background(), exchange.LedgerQuery{
+	page, err := testAdapter(exchange.MarketTypeSwap, server.URL).ListBills(context.Background(), exchange.BillQuery{
 		Start: end.Add(-90 * 24 * time.Hour), End: end, Limit: 1000,
 	})
 	if err != nil {

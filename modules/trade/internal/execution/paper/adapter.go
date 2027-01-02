@@ -33,7 +33,7 @@ type FactStore interface {
 var (
 	_ execution.ExecutionAdapter = (*Adapter)(nil)
 	_ execution.SymbolConfigurer = (*Adapter)(nil)
-	_ execution.LedgerSource     = (*Adapter)(nil)
+	_ execution.BillSource       = (*Adapter)(nil)
 	_ execution.QuotePrefetcher  = (*Adapter)(nil)
 	_ execution.ExchangeIdentity = (*Adapter)(nil)
 )

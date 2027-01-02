@@ -1,4 +1,4 @@
-package ledger
+package book
 
 import (
 	"encoding/json"
@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// 理论账本的随机守恒检查：调仓不产生盈亏，只扣手续费与滑点；估值的变化等于持仓 × 价差 − 资金费；保持数量的键数量不变。
-func TestLedgerRandomConservation(t *testing.T) {
+// 持仓簿的随机守恒检查：调仓不产生盈亏，只扣手续费与滑点；估值的变化等于持仓 × 价差 − 资金费；保持数量的键数量不变。
+func TestBookRandomConservation(t *testing.T) {
 	problems := map[string]int{}
 	report := func(kind string, seed, bar int, format string, args ...any) {
 		problems[kind]++
@@ -22,7 +22,7 @@ func TestLedgerRandomConservation(t *testing.T) {
 	for seed := 0; seed < 1000; seed++ {
 		r := rand.New(rand.NewSource(int64(seed)))
 		initial := math.Pow(10, float64(r.Intn(7)))
-		book := NewLedger(initial, float64(r.Intn(100)), float64(r.Intn(60)), r.Intn(4))
+		book := NewBook(initial, float64(r.Intn(100)), float64(r.Intn(60)), r.Intn(4))
 		book.SlippageRate = float64(r.Intn(50)) / 10000
 		prices := map[string]float64{}
 		for _, key := range keys {
@@ -83,7 +83,7 @@ func TestLedgerRandomConservation(t *testing.T) {
 			}
 			wasBankrupt := book.Bankrupt
 			raw, _ := json.Marshal(book)
-			var copied Ledger
+			var copied Book
 			if err := json.Unmarshal(raw, &copied); err != nil {
 				report("账本 JSON 往返失败", seed, i, "%v", err)
 			}

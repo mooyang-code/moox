@@ -109,7 +109,7 @@ func minCapacity(a, b shared.Decimal) shared.Decimal {
 }
 
 func availableReservationFunds(tx *store.Tx, validation Validation, adjustment shared.Decimal, now time.Time) (shared.Decimal, error) {
-	if orderPolicyOf(validation, nil).UsesLocalFundsLedger() {
+	if orderPolicyOf(validation, nil).UsesLocalFundsBook() {
 		balances, err := tx.GetPaperBalanceSnapshot(validation.Account.SpaceID, validation.Account.TradingAccountID)
 		if err != nil {
 			return shared.Zero(), err

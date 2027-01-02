@@ -168,7 +168,7 @@ test("详情页五个页签用 ?tab= 直达，切换页签不重建页面", asyn
   await page.locator(".kind-switch").getByText("成交", { exact: true }).click();
   await expect(page).toHaveURL(/kind=fills/);
   await page.locator(".kind-switch").getByText("资金流水", { exact: true }).click();
-  await expect(page).toHaveURL(/kind=ledger/);
+  await expect(page).toHaveURL(/kind=bills/);
   await expect(page.locator(".tx-detail")).toHaveAttribute("data-marker", "kept");
 
   await openDetail(page, "la-paper-1", "positions");
@@ -219,7 +219,7 @@ test("交易记录里的订单、成交、资金流水读数据，订单行点�
   await page.keyboard.press("Escape");
   await openDetail(page, "la-paper-1", "trades&kind=fills");
   await expect(page.getByText("0.016 USDT")).toBeVisible();
-  await openDetail(page, "la-paper-1", "trades&kind=ledger");
+  await openDetail(page, "la-paper-1", "trades&kind=bills");
   await expect(page.getByText("手续费").first()).toBeVisible();
 });
 
@@ -275,11 +275,11 @@ test("390 窄屏下列表、详情和订单抽屉不产生页面横向溢出", a
 });
 
 test("资金流水：模拟盘没有市场下拉；交易所没有流水接口时直接说明", async ({ page }) => {
-  await openDetail(page, "la-paper-1", "trades&kind=ledger");
+  await openDetail(page, "la-paper-1", "trades&kind=bills");
   await expect(page.getByText("手续费").first()).toBeVisible();
   // 账户开通了现货和永续，但模拟盘后端不看市场，不显示下拉
   await expect(page.locator(".tx-detail .arco-select")).toHaveCount(1);
-  await openDetail(page, "la-prod-1", "trades&kind=ledger");
+  await openDetail(page, "la-prod-1", "trades&kind=bills");
   await expect(page.getByText("没有资金流水接口")).toBeVisible();
 });
 
@@ -324,7 +324,7 @@ test("新建模拟账户加入已有组合：先建执行账户，再加入指�
 });
 
 test("资金流水、关闭模拟账户对话框的提示不超出外框，成员的交易所·市场最多两行", async ({ page }) => {
-  await openDetail(page, "la-prod-1", "trades&kind=ledger");
+  await openDetail(page, "la-prod-1", "trades&kind=bills");
   const alertText = "没有资金流水接口";
   const alert = page.locator(".tx-detail .arco-alert").filter({ hasText: alertText });
   await expect(alert).toBeVisible();

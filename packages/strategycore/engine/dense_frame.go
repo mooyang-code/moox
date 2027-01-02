@@ -39,7 +39,7 @@ type denseSymWeight struct {
 	weight quant.Decimal
 }
 
-// denseBatchItem 是纯值类型（零指针，Go 分配在 noscan span，不触发 GC 扫描）的稠密批次成员。
+// denseBatchItem 是纯值类型（零指针，Go 分配在 noscan span，不触发 GC 扫描）的定长批次成员。
 type denseBatchItem struct {
 	weight   quant.Decimal
 	priceVal float64
@@ -58,7 +58,7 @@ type densePeakUndo struct {
 	hasEntry bool
 }
 
-// SymbolIndex 将标的 ID 映射为连续稠密下标 uint32（支持实盘 T=1 长运行动态追加新标的），
+// SymbolIndex 将标的 ID 映射为连续连续下标 uint32（支持实盘 T=1 长运行动态追加新标的），
 // 并为每个（标的, 市场）分配确定目标槽位 TargetSlot。
 type SymbolIndex struct {
 	ids        []string
@@ -71,7 +71,7 @@ type SymbolIndex struct {
 	targetKeys [][]string // targetKeys[mIdx][symIdx] 缓存 TargetKey(ids[symIdx], markets[mIdx])，消除每期字符串拼接分配
 }
 
-// NewSymbolIndex 构造稠密标的与市场索引。markets 按 marketRank 升序去重固定，initialIDs 可为空。
+// NewSymbolIndex 构造连续标的与市场索引。markets 按 marketRank 升序去重固定，initialIDs 可为空。
 func NewSymbolIndex(markets []string, initialIDs []string) *SymbolIndex {
 	uniqMkts := make([]string, 0, len(markets))
 	mktSeen := make(map[string]struct{}, len(markets))
@@ -109,7 +109,7 @@ func NewSymbolIndex(markets []string, initialIDs []string) *SymbolIndex {
 	return s
 }
 
-// Intern 返回标的的稠密下标，若尚未登记则动态追加到末尾。
+// Intern 返回标的的连续下标，若尚未登记则动态追加到末尾。
 func (s *SymbolIndex) Intern(id string) uint32 {
 	if idx, ok := s.byID[id]; ok {
 		return idx
@@ -159,13 +159,13 @@ func (s *SymbolIndex) TargetKeyOf(symIdx uint32, market string) string {
 	return TargetKey(s.ids[symIdx], market)
 }
 
-// Lookup 查询标的的稠密下标。
+// Lookup 查询标的的连续下标。
 func (s *SymbolIndex) Lookup(id string) (uint32, bool) {
 	idx, ok := s.byID[id]
 	return idx, ok
 }
 
-// ID 返回稠密下标对应的标的 ID。
+// ID 返回连续下标对应的标的 ID。
 func (s *SymbolIndex) ID(idx uint32) string { return s.ids[idx] }
 
 // Len 返回当前已登记的标的总数。
@@ -174,7 +174,7 @@ func (s *SymbolIndex) Len() int { return len(s.ids) }
 // NumMarkets 返回已登记的市场数。
 func (s *SymbolIndex) NumMarkets() int { return len(s.markets) }
 
-// MarketIndex 返回市场名对应的稠密下标。
+// MarketIndex 返回市场名对应的连续下标。
 func (s *SymbolIndex) MarketIndex(market string) (uint8, bool) {
 	idx, ok := s.mktByID[market]
 	return idx, ok
@@ -244,7 +244,7 @@ func (s *SymbolIndex) rebuildAlphaRank() {
 	s.alphaOK = true
 }
 
-// SortByID 将稠密标的下标切片按标的 ID 字典序升序排列（已有序时 O(N) 零分配快路径）。
+// SortByID 将连续标的下标切片按标的 ID 字典序升序排列（已有序时 O(N) 零分配快路径）。
 func (s *SymbolIndex) SortByID(syms []uint32) {
 	s.sortByID(syms)
 }
@@ -334,7 +334,7 @@ func popCountBits(bs []uint64) int {
 	return total
 }
 
-// ---------- 预编译稠密列计划（DenseSchema） ----------
+// ---------- 预编译连续列计划（DenseSchema） ----------
 
 type exprPlan struct {
 	expr        *dsl.Expression
@@ -372,7 +372,7 @@ type ruleDensePlan struct {
 	scale            *exprPlan
 }
 
-// DenseSchema 是按 *dsl.Program 一次性预编译的稠密列/参数/规则索引表，热路径零列名哈希查找。
+// DenseSchema 是按 *dsl.Program 一次性预编译的连续列/参数/规则索引表，热路径零列名哈希查找。
 type DenseSchema struct {
 	Program    *dsl.Program
 	AllCols    []string
@@ -386,7 +386,7 @@ type DenseSchema struct {
 	RuleByID   map[string]int
 }
 
-// NewDenseSchema 从已编译的策略程序构建稠密列索引表。
+// NewDenseSchema 从已编译的策略程序构建连续列索引表。
 func NewDenseSchema(program *dsl.Program) *DenseSchema {
 	colSet := make(map[string]struct{}, len(program.Columns)+len(program.PreviousColumns))
 	for _, c := range program.Columns {
@@ -564,9 +564,9 @@ func (s *DenseSchema) buildExprPlan(expr *dsl.Expression) *exprPlan {
 	return p
 }
 
-// ---------- 三态位图稠密市场视图与稠密帧 ----------
+// ---------- 三态位图高速市场视图与高速列帧 ----------
 
-// DenseMarketView 是一个市场（或选币池视图）在本根的稠密列数组与三态位图：
+// DenseMarketView 是一个市场（或选币池视图）在本根的连续列数组与三态位图：
 //   - RowPresent：位 s=1 表示标的 s 本期有行；
 //   - ColPresent[c] / PrevColPresent[pc]：位 s=1 表示标的 s 在该列有值（RowPresent=1 且 ColPresent=0 即“有行缺列”）；
 //   - FailCode[c][s]：0 表示无上游失败，非 0 为上游失败原因码（Factor/Source/Market/Suspended/自定义）。
@@ -686,7 +686,7 @@ func (v *DenseMarketView) SetParam(paramIdx int32, sym uint32, val float64) {
 	v.ParamValues[paramIdx][sym] = val
 }
 
-// DenseFrame 是单根 bar 的稠密输入帧：无 map 热路径，支持 MooLab 直接按列装配或由 Frame 转换构造。
+// DenseFrame 是单根 bar 的高速列输入帧：无 map 热路径，支持 MooLab 直接按列装配或由 Frame 转换构造。
 type DenseFrame struct {
 	BarEnd         time.Time
 	BarIndex       int64
@@ -756,7 +756,7 @@ func (df *DenseFrame) DecodeFail(code uint8) string {
 
 // ---------- 跨 bar 复用会话（EvalSession） ----------
 
-// EvalSession 持有跨 bar 可复用的稠密工作区、符号索引、权重记忆化表与截面缓存。
+// EvalSession 持有跨 bar 可复用的可复用工作区、符号索引、权重记忆化表与截面缓存。
 // 单线程/单 worker 独享，不可并发共享。
 type EvalSession struct {
 	Program *dsl.Program
@@ -869,7 +869,7 @@ type EvalSession struct {
 	summaryRulesBuf map[string]RuleSummary
 }
 
-// NewEvalSession 为指定已编译策略创建跨 bar 复用的稠密求值会话。
+// NewEvalSession 为指定已编译策略创建跨 bar 复用的高速求值会话。
 func NewEvalSession(program *dsl.Program) *EvalSession {
 	schema := NewDenseSchema(program)
 	var mkts []string

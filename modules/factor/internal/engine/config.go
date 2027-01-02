@@ -214,11 +214,11 @@ type RecalcConfig struct {
 	PollInterval time.Duration `yaml:"poll_interval"`
 }
 
-// GapConfig 是跳过账本与恢复：实时周期里标的本期数据取不到（上游失败、同步失败）、或内存窗口还没载入完成而跳过的结果，
+// GapConfig 是缺口日志与恢复：实时周期里标的本期数据取不到（上游失败、同步失败）、或内存窗口还没载入完成而跳过的结果，
 // 记进账本，定时只填充重算；跳过的审计看日志中心。本地数据写入时保证连续，窗口里不会再有空洞。
 type GapConfig struct {
-	// LedgerDir 是账本目录（按 UTC 月份一个 JSONL 文件；启动时只回放当月与上月，更早的文件删除，不纳入备份）。
-	LedgerDir string `yaml:"ledger_dir"`
+	// LogDir 是缺口日志目录（按 UTC 月份一个 JSONL 文件；启动时只回放当月与上月，更早的文件删除，不纳入备份）。
+	LogDir string `yaml:"log_dir"`
 	// SweepInterval 是恢复轮询间隔；Settle 是发现后至少等多久才尝试恢复（给自动补采留时间）。
 	SweepInterval time.Duration `yaml:"sweep_interval"`
 	Settle        time.Duration `yaml:"settle"`
@@ -287,7 +287,7 @@ func Default() *Config {
 		Pipeline:      PipelineConfig{WriteBatchRows: 1000, PeriodBudgetMin: time.Minute, PeriodBudgetMax: 15 * time.Minute},
 		Recalc:        RecalcConfig{ChunkPeriods: 500, PollInterval: 5 * time.Second},
 		Gap: GapConfig{
-			LedgerDir: "./data/gap", SweepInterval: 5 * time.Minute, Settle: 5 * time.Minute, GiveUpAfter: 6 * time.Hour,
+			LogDir: "./data/gap", SweepInterval: 5 * time.Minute, Settle: 5 * time.Minute, GiveUpAfter: 6 * time.Hour,
 			MaxGroupsPerSweep: 20, MaxSpan: 60,
 		},
 		Watermark: WatermarkConfig{StateFile: "./data/engine/watermarks.json", MaxMissingRatio: 0.1, PollInterval: 10 * time.Second, MaxPeriods: 30},
@@ -332,7 +332,7 @@ func (c *Config) applyDefaults() {
 		c.UDF.BatchBytes = d.UDF.BatchBytes
 	}
 	setDuration(&c.UDF.IdleTimeout, d.UDF.IdleTimeout)
-	setString(&c.Gap.LedgerDir, d.Gap.LedgerDir)
+	setString(&c.Gap.LogDir, d.Gap.LogDir)
 	setDuration(&c.Gap.SweepInterval, d.Gap.SweepInterval)
 	setDuration(&c.Gap.Settle, d.Gap.Settle)
 	setDuration(&c.Gap.GiveUpAfter, d.Gap.GiveUpAfter)
@@ -353,7 +353,7 @@ func (c *Config) applyDefaults() {
 func (c *Config) resolvePaths(root string) {
 	for _, path := range []*string{
 		&c.CatalogSync.StateFile, &c.EventBus.CredentialFile,
-		&c.Gap.LedgerDir, &c.Watermark.StateFile, &c.SeriesStore.Dir, &c.Lifecycle.StateFile, &c.Params.CacheFile, &c.UDF.Dir,
+		&c.Gap.LogDir, &c.Watermark.StateFile, &c.SeriesStore.Dir, &c.Lifecycle.StateFile, &c.Params.CacheFile, &c.UDF.Dir,
 	} {
 		value := strings.TrimSpace(*path)
 		if value == "" || filepath.IsAbs(value) || strings.HasPrefix(value, "~") {

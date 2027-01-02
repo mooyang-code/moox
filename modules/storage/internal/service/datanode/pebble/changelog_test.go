@@ -172,7 +172,7 @@ func TestChangeLogOrdersRowsMarkersAndRecords(t *testing.T) {
 			require.Greater(t, change.GetSequence(), changes[i-1].GetSequence())
 		}
 	}
-	require.Equal(t, []string{"ranges:" + series[0].SubjectID, "ranges:" + series[1].SubjectID, "marker:ledger", "records", "marker:producer"}, kinds)
+	require.Equal(t, []string{"ranges:" + series[0].SubjectID, "ranges:" + series[1].SubjectID, "marker:tracker", "records", "marker:producer"}, kinds)
 }
 
 // 两个标记写入点都进日志，转发协程读到的就是条目内嵌的那条消息；截止判定的降级也进日志。
@@ -206,7 +206,7 @@ func TestChangeLogRecordsBothMarkerWriters(t *testing.T) {
 	require.NotEmpty(t, changes[0].GetRanges())
 	relayed := goldenMarkers(t, store, goldenSpace, goldenDataset)
 	require.Len(t, relayed, 2)
-	for i, want := range []struct{ source, trace string }{{"ledger", "finalize-round-1"}, {"producer", "report-1"}} {
+	for i, want := range []struct{ source, trace string }{{"tracker", "finalize-round-1"}, {"producer", "report-1"}} {
 		message, payload := markerPayload(t, changes[i+1])
 		require.Equal(t, want.source, payload.GetSource())
 		require.Equal(t, want.trace, message.GetTraceId())
@@ -544,7 +544,7 @@ func TestChangeLogConcurrentWritersKeepSequenceAndOrder(t *testing.T) {
 			}
 			markers++
 			_, payload := markerPayload(t, change)
-			if payload.GetSource() == markerSourceLedger {
+			if payload.GetSource() == markerSourceTracker {
 				require.Greater(t, change.GetSequence(), lastRow, "账本标记排在该期最后一次行写入之后")
 			}
 		}

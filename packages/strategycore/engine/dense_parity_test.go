@@ -358,7 +358,7 @@ func randomParityFrame(r *rand.Rand, program *dsl.Program, barIndex int64, ids [
 }
 
 // TestDenseEngine10000RandomDSLsParity 运行 10,000 份随机编译通过的 DSL（覆盖全部规则/配权/止损/缩放/分组/多市场/规则级市场/参数/来源组合），
-// 逐 bar 断言稠密引擎 + 字节码 VM 在复用 EvalSession、FastState 与新鲜求值间逐位一致，且 Explain=false 与 Explain=true 的非 Items 字段逐位一致。
+// 逐 bar 断言统一高速引擎 + 字节码 VM 在复用 EvalSession、FastState 与新鲜求值间逐位一致，且 Explain=false 与 Explain=true 的非 Items 字段逐位一致。
 func TestDenseEngine10000RandomDSLsParity(t *testing.T) {
 	targetCompiled := 10000
 	if v := os.Getenv("MOOX_PARITY_COUNT"); v != "" {
@@ -1023,7 +1023,7 @@ portfolio:
 	}
 }
 
-// BenchmarkDense300Symbols 测量 300 标的 × 双规则策略在稠密内核（Explain=false，复用 EvalSession）下的每 bar 耗时与堆分配。
+// BenchmarkDense300Symbols 测量 300 标的 × 双规则策略在统一高速引擎（Explain=false，复用 EvalSession）下的每 bar 耗时与堆分配。
 func BenchmarkDense300Symbols(b *testing.B) {
 	raw := `name: bench300
 market: {select: swap, prefer: swap}

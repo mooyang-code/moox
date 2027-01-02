@@ -5,9 +5,9 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
@@ -43,18 +43,18 @@ type Spread struct {
 type memberReturn struct{ rho, pi float64 }
 
 // valuationReturn 在 Mark 之前用成员账本的持仓与本根收盘价算 ρ、π（口径见文件开头）；账本为空时都是 0。
-func valuationReturn(book *ledger.Ledger, prices map[string]float64) memberReturn {
-	if book == nil {
+func valuationReturn(mb *book.Book, prices map[string]float64) memberReturn {
+	if mb == nil {
 		return memberReturn{}
 	}
-	keys := make([]string, 0, len(book.Positions))
-	for key := range book.Positions {
+	keys := make([]string, 0, len(mb.Positions))
+	for key := range mb.Positions {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	gross, weighted, signed := 0.0, 0.0, 0.0
 	for _, key := range keys {
-		position := book.Positions[key]
+		position := mb.Positions[key]
 		r := 0.0
 		if price, ok := prices[key]; ok && price > 0 && position.LastPrice > 0 {
 			r = price/position.LastPrice - 1
@@ -67,7 +67,7 @@ func valuationReturn(book *ledger.Ledger, prices map[string]float64) memberRetur
 	if gross > 0 {
 		out.rho = weighted / gross
 	}
-	if equity := book.Equity(); equity > 0 {
+	if equity := mb.Equity(); equity > 0 {
 		out.pi = signed / equity
 	}
 	return out
@@ -85,7 +85,7 @@ type driftResult struct {
 
 // stepDrift 执行 drift 的第 3～7 步。state 是本根之前的池状态（净值序列已补齐到上一根），marks 是各成员本根的估值，
 // returns 是各成员的 ρ、π，bankrupt 是 Mark 之前的爆仓标记。
-func stepDrift(cfg Config, ids []string, state State, returns map[string]memberReturn, marks map[string]ledger.Outcome, bankrupt map[string]bool, barIndex int64) (driftResult, error) {
+func stepDrift(cfg Config, ids []string, state State, returns map[string]memberReturn, marks map[string]book.Outcome, bankrupt map[string]bool, barIndex int64) (driftResult, error) {
 	allocation := cfg.Spec.Allocation
 	targets := floatRatios(ids, allocation.Ratios, bankrupt)
 	previous := state.Drift
@@ -201,7 +201,7 @@ func driftCoefficients(cfg Config, ids []string, g map[string]float64, returns m
 // checkFreeze 判断波动冻结（P6）：被观察成员的组合净值 = Σ ratiosᵢ × 成员净值，本根取 Mark 后的估值，窗口起点取净值序列里
 // window_bars 根之前的值（序列末尾是上一根）。涨跌幅绝对值超过阈值时从本根起冻结 bars 根（冻结中再次触发会重新计时）。
 // 历史不足 window_bars 根或窗口起点的净值不为正时不触发。next.FreezeUntil 原地更新，过期的清零。
-func checkFreeze(cfg Config, ids []string, series map[string][]float64, marks map[string]ledger.Outcome, barIndex int64, next *DriftState) *engine.PoolFreeze {
+func checkFreeze(cfg Config, ids []string, series map[string][]float64, marks map[string]book.Outcome, barIndex int64, next *DriftState) *engine.PoolFreeze {
 	freeze := cfg.Spec.Freeze
 	watched := make(map[string]bool, len(freeze.WatchMembers))
 	for _, id := range freeze.WatchMembers {

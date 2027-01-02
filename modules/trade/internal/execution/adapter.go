@@ -34,10 +34,10 @@ type ScopedOpenOrderSource interface {
 	ListOpenOrdersForSymbols(context.Context, []exchange.SymbolKey) ([]exchange.Order, error)
 }
 
-// LedgerSource 是能查询资金流水（手续费、资金费、已实现盈亏、划转等）的场所才实现的能力，只读、即查即用。
-// 同一个适配器服务多个市场但只有部分支持流水时，通过 CapabilityProbe 的 CapabilityLedger 声明。
-type LedgerSource interface {
-	ListLedger(context.Context, exchange.LedgerQuery) (exchange.LedgerPage, error)
+// BillSource 是能查询资金流水（手续费、资金费、已实现盈亏、划转等）的场所才实现的能力，只读、即查即用。
+// 同一个适配器服务多个市场但只有部分支持流水时，通过 CapabilityProbe 的 CapabilityBills 声明。
+type BillSource interface {
+	ListBills(context.Context, exchange.BillQuery) (exchange.BillPage, error)
 }
 
 // SymbolConfigurer 是需要按标的设置杠杆和保证金模式的场所才实现的能力。

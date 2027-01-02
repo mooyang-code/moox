@@ -1,4 +1,4 @@
-package ledger
+package book
 
 import (
 	"encoding/json"
@@ -53,14 +53,14 @@ func TestStepDenseParityWithStepAndJSONRoundTrip(t *testing.T) {
 		slip := float64(rng.IntN(20)) / 10000
 		liqAfter := rng.IntN(4)
 
-		mapBook := NewLedger(100, spotFee, swapFee, liqAfter)
+		mapBook := NewBook(100, spotFee, swapFee, liqAfter)
 		mapBook.SlippageRate = slip
 		if seed%3 == 0 {
 			mapBook.RebalanceThreshold = 0.05
 		}
 
 		tbl := NewSlotTable(len(keys))
-		denseBook := NewLedgerWithSlots(100, spotFee, swapFee, liqAfter, tbl)
+		denseBook := NewBookWithSlots(100, spotFee, swapFee, liqAfter, tbl)
 		denseBook.SlippageRate = slip
 		denseBook.RebalanceThreshold = mapBook.RebalanceThreshold
 		denseBook.SetDenseMode(true)
@@ -198,7 +198,7 @@ func TestStepDenseParityWithStepAndJSONRoundTrip(t *testing.T) {
 			}
 		}
 
-		// 退出稠密模式并验证 SyncPositions 物化后与 mapBook 完全一致。
+		// 退出高速模式并验证 SyncPositions 物化后与 mapBook 完全一致。
 		denseBook.SetDenseMode(false)
 		if !reflect.DeepEqual(mapBook.Positions, denseBook.Positions) {
 			t.Fatalf("seed=%d SyncPositions 持仓不一致", seed)
@@ -254,7 +254,7 @@ func (m ashareDemoCostModel) AdjustSpotOrder(_ string, currentQty, deltaValue, p
 }
 
 func TestCustomCostModelLotSizeAndAsymmetricStampDuty(t *testing.T) {
-	book := NewLedger(10000, 0, 0, 0)
+	book := NewBook(10000, 0, 0, 0)
 	book.CostModel = ashareDemoCostModel{
 		commissionRate: 0.0003,
 		stampDutyRate:  0.001,
@@ -291,7 +291,7 @@ func TestCustomCostModelLotSizeAndAsymmetricStampDuty(t *testing.T) {
 func TestStepDenseZeroAllocsSteadyState(t *testing.T) {
 	const numSyms = 300
 	tbl := NewSlotTable(numSyms)
-	book := NewLedgerWithSlots(100000, 10, 5, 3, tbl)
+	book := NewBookWithSlots(100000, 10, 5, 3, tbl)
 	book.SlippageRate = 0.0002
 	book.SetDenseMode(true)
 
@@ -332,7 +332,7 @@ func TestStepDenseZeroAllocsSteadyState(t *testing.T) {
 // TestExternalPositionsDeletePreservesRemaining 验证外部直接删除 l.Positions 某个键后，
 // syncFromPublicMapsIfNeeded 完整保留其余持仓与权益，不因原地清零槽位而抹掉剩余持仓。
 func TestExternalPositionsDeletePreservesRemaining(t *testing.T) {
-	book := NewLedger(100, 0, 0, 3)
+	book := NewBook(100, 0, 0, 3)
 	book.Step(Step{
 		OK: true,
 		Prices: map[string]float64{
@@ -369,7 +369,7 @@ func TestExternalPositionsDeletePreservesRemaining(t *testing.T) {
 // TestExternallyExpandedSlotTableMapStepSuspendedAndHold 验证 SlotTable 在外部扩充后，
 // Step 仅含 Suspended/Hold/NoBuy/NoSell 键时不发生切片越界崩溃。
 func TestExternallyExpandedSlotTableMapStepSuspendedAndHold(t *testing.T) {
-	book := NewLedger(1000, 0, 0, 3)
+	book := NewBook(1000, 0, 0, 3)
 	tbl := book.SlotTable()
 	for i := 0; i < 64; i++ {
 		tbl.Intern(fmt.Sprintf("EXT%02d|spot", i))
@@ -388,7 +388,7 @@ func TestExternallyExpandedSlotTableMapStepSuspendedAndHold(t *testing.T) {
 // TestDenseStepHoldSlotsWithoutTargetMatchesStep 验证有价场景下 DenseStep.HoldSlots 表达“在 Hold 中但不在 Targets 中”
 // 真实触发 flagHold 保护原仓位不被清仓，并与 Step.Hold 逐位一致。
 func TestDenseStepHoldSlotsWithoutTargetMatchesStep(t *testing.T) {
-	ref := NewLedger(1000, 0, 0, 3)
+	ref := NewBook(1000, 0, 0, 3)
 	ref.Step(Step{
 		OK:      true,
 		Prices:  map[string]float64{"A|spot": 100, "B|spot": 100},
@@ -404,7 +404,7 @@ func TestDenseStepHoldSlotsWithoutTargetMatchesStep(t *testing.T) {
 	tbl := NewSlotTable(4)
 	sA := tbl.Intern("A|spot")
 	sB := tbl.Intern("B|spot")
-	got := NewLedgerWithSlots(1000, 0, 0, 3, tbl)
+	got := NewBookWithSlots(1000, 0, 0, 3, tbl)
 	got.StepDense(DenseStep{
 		OK:      true,
 		Prices:  []DenseEntry{{Slot: sA, Value: 100}, {Slot: sB, Value: 100}},
@@ -424,14 +424,14 @@ func TestDenseStepHoldSlotsWithoutTargetMatchesStep(t *testing.T) {
 	near(t, "HoldSlots Cash", got.Cash, ref.Cash)
 }
 
-// TestDenseLedgerFixedArithmeticGolden 用手算精确期望值固定校验现货/永续、手续费、滑点、复权与资金费核算，防止新旧自比掩盖共同缺陷。
-func TestDenseLedgerFixedArithmeticGolden(t *testing.T) {
+// TestDenseBookFixedArithmeticGolden 用手算精确期望值固定校验现货/永续、手续费、滑点、复权与资金费核算，防止新旧自比掩盖共同缺陷。
+func TestDenseBookFixedArithmeticGolden(t *testing.T) {
 	tbl := NewSlotTable(4)
 	sSpot := tbl.Intern("AAA|spot")
 	sSwap := tbl.Intern("BBB|swap")
 
 	// 初始现金 10000，现货费率 10bps (0.001)，永续费率 5bps (0.0005)，滑点 2bps (0.0002)
-	book := NewLedgerWithSlots(10000, 10, 5, 3, tbl)
+	book := NewBookWithSlots(10000, 10, 5, 3, tbl)
 	book.SlippageRate = 0.0002
 
 	// 第 1 期：现货多头 0.5（复权因子基线 1.0），永续空头 -0.4，均在价格 100 成交

@@ -238,13 +238,13 @@ func (p *PortfolioMargin) RateStatus() exchange.RateStatus {
 	}
 }
 
-func (p *PortfolioMargin) ListLedger(ctx context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
+func (p *PortfolioMargin) ListBills(ctx context.Context, query exchange.BillQuery) (exchange.BillPage, error) {
 	if !p.hasMarket(exchange.MarketTypeSwap) || (query.Market != exchange.MarketTypeUnspecified && query.Market != exchange.MarketTypeSwap) {
-		return exchange.LedgerPage{}, exchange.Rejected("该账户不支持这个市场的资金流水", nil)
+		return exchange.BillPage{}, exchange.Rejected("该账户不支持这个市场的资金流水", nil)
 	}
-	page, err := p.markets[exchange.MarketTypeSwap].ListLedger(ctx, query)
+	page, err := p.markets[exchange.MarketTypeSwap].ListBills(ctx, query)
 	if err != nil {
-		return exchange.LedgerPage{}, err
+		return exchange.BillPage{}, err
 	}
 	for i := range page.Entries {
 		if page.Entries[i].Market == exchange.MarketTypeUnspecified && page.Entries[i].Type.MarketScoped() {
@@ -688,7 +688,7 @@ func (p *PortfolioMargin) Supports(capability string) bool {
 		return true
 	case execution.CapabilityDust:
 		return p.hasMarket(exchange.MarketTypeSpot)
-	case execution.CapabilityLedger:
+	case execution.CapabilityBills:
 		return p.hasMarket(exchange.MarketTypeSwap)
 	}
 	return false

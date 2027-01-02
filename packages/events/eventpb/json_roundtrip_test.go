@@ -20,7 +20,7 @@ func TestEventMessageTRPCJSONRoundTrip(t *testing.T) {
 // 存储与采集事件里的时刻是 Unix 毫秒，补采区间是 Unix 秒；经 JSON 往返不变，JSON 里是数字字符串。
 func TestStorageEventsTRPCJSONRoundTrip(t *testing.T) {
 	const at = int64(1700000000123)
-	assertTRPCJSONRoundTrip(t, &DatasetPeriodCompleted{DatasetId: "d", Frequency: "1m", PeriodTime: 1786032000, Status: "complete", Source: "ledger", CompletedAt: at},
+	assertTRPCJSONRoundTrip(t, &DatasetPeriodCompleted{DatasetId: "d", Frequency: "1m", PeriodTime: 1786032000, Status: "complete", Source: "tracker", CompletedAt: at},
 		new(DatasetPeriodCompleted), map[string]int64{"completed_at": at, "period_time": 1786032000})
 	assertTRPCJSONRoundTrip(t, &ViewDataReady{DatasetId: "d", Frequency: "1m", PeriodTime: 1786032000, Status: "complete", ReadyAt: at},
 		new(ViewDataReady), map[string]int64{"ready_at": at})

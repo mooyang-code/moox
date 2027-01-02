@@ -10,7 +10,7 @@ import (
 
 // Presence 记录每个标的在哪些 bar（按日历序号）有行，用于回放与离线仿真中的年龄判定。
 // 判定与实时探针一致：目标是 T − (N−1) 根，向前容忍两根，三根中任一有行即满足。
-// 内部采用稠密标的下标 + 64-bar 页位图（page = barIndex >> 6），兼顾任意跨度与 O(1) 探针窗口查询。
+// 内部采用连续标的下标 + 64-bar 页位图（page = barIndex >> 6），兼顾任意跨度与 O(1) 探针窗口查询。
 type Presence struct {
 	bySubject map[string]uint32
 	subjects  []string
@@ -199,7 +199,7 @@ func (p *Presence) SeedKnownPassed(n int, syms *engine.SymbolIndex, dst []uint64
 	}
 }
 
-// ProbeSyms 是 Probe 的稠密位图版本：直接按 SymbolIndex 下标判定 instruments 在 bar 时刻是否满足 n 根年龄要求，
+// ProbeSyms 是 Probe 的连续位图版本：直接按 SymbolIndex 下标判定 instruments 在 bar 时刻是否满足 n 根年龄要求，
 // 满足的标的置位进 dstBits 并保持 p.passed[n] 同步，语义与 Probe 逐位等价。
 // 调用方传入独享的 knownPassed 位图（长度须覆盖 syms）以走位图 O(1) 命中跳过字符串 map 查询，新通过的标的同步回写 knownPassed 与 p.passed[n]。
 func (p *Presence) ProbeSyms(n int, bar period.PeriodBoundaries, syms *engine.SymbolIndex, instruments []uint32, knownPassed []uint64, dstBits []uint64) error {

@@ -37,7 +37,7 @@ func EvaluateBar(ctx context.Context, program *dsl.Program, resolved frame.Resol
 }
 
 // EvaluateBarWithOptions 使用指定求值选项（Explain 开关与可复用 EvalSession）装配一期并求值：
-// 非配对策略直接装配稠密帧（AssembleDenseFrame + MergeDenseSource + EvaluateDense）以跳过中间 map 帧，
+// 非配对策略直接装配高速列帧（AssembleDenseFrame + MergeDenseSource + EvaluateDense）以跳过中间 map 帧，
 // 配对策略回退通用帧装配并透传 EvaluateOptions。
 func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, segments map[string]MarketSegment, bar period.PeriodBoundaries, state engine.State, opts engine.EvaluateOptions) (engine.Decision, *engine.DenseFrame, engine.Frame, error) {
 	assembly, skipped, err := prepareBarAssembly(ctx, program, resolved, markets, members, segments, bar, state)

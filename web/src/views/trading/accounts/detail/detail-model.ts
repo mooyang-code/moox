@@ -17,7 +17,7 @@ export type DetailTab = (typeof detailTabs)[number]["key"];
 export const tradeKinds = [
   { key: "orders", label: "订单" },
   { key: "fills", label: "成交" },
-  { key: "ledger", label: "资金流水" }
+  { key: "bills", label: "资金流水" }
 ] as const;
 
 export type TradeKind = (typeof tradeKinds)[number]["key"];

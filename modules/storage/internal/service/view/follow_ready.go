@@ -95,7 +95,7 @@ func followReadyEvent(ref datasetRef, message *eventpb.EventMessage, payload *ev
 		ReadyAt:        message.GetOccurredAt(),
 	}
 	switch payload.GetSource() {
-	case "ledger":
+	case "tracker":
 		ready.UniverseSubjectIds = uniqueSortedStrings(payload.GetUniverseSubjectIds())
 		return ready, stableViewEventID("data-ready", message.GetSpaceId(), ref.datasetID, payload.GetFrequency(), strconv.FormatInt(payload.GetPeriodTime(), 10)), true
 	case "producer":

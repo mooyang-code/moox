@@ -26,7 +26,7 @@ var (
 	_ execution.ExecutionAdapter      = (*PortfolioMargin)(nil)
 	_ execution.AccountEventSource    = (*PortfolioMargin)(nil)
 	_ execution.SymbolConfigurer      = (*PortfolioMargin)(nil)
-	_ execution.LedgerSource          = (*PortfolioMargin)(nil)
+	_ execution.BillSource            = (*PortfolioMargin)(nil)
 	_ execution.FeeDiscountConfigurer = (*PortfolioMargin)(nil)
 	_ execution.DustConverter         = (*PortfolioMargin)(nil)
 	_ execution.WalletTransferer      = (*Adapter)(nil)
@@ -576,18 +576,18 @@ func TestPortfolioMarginSetMarginModeIsNoOpAndLeverageUsesUMEndpoint(t *testing.
 	require.Equal(t, "/papi/v1/um/leverage", state.requests[0].Path)
 }
 
-func TestPortfolioMarginLedgerUsesUMIncome(t *testing.T) {
+func TestPortfolioMarginBillsUsesUMIncome(t *testing.T) {
 	state, server := newPMServer(t, map[string]string{"GET /papi/v1/um/income": samplePath(t, "papi_um_income.json")})
 	pm := testPM(server, exchange.MarketTypeSpot, exchange.MarketTypeSwap)
-	require.True(t, pm.Supports(execution.CapabilityLedger))
-	page, err := pm.ListLedger(context.Background(), exchange.LedgerQuery{
+	require.True(t, pm.Supports(execution.CapabilityBills))
+	page, err := pm.ListBills(context.Background(), exchange.BillQuery{
 		Start: time.UnixMilli(1570000000000), End: time.UnixMilli(1571000000000), Limit: 10,
 	})
 	require.NoError(t, err)
 	require.Len(t, page.Entries, 1)
-	require.Equal(t, exchange.LedgerTransfer, page.Entries[0].Type)
+	require.Equal(t, exchange.BillTransfer, page.Entries[0].Type)
 	require.NotEmpty(t, state.find(http.MethodGet, "/papi/v1/um/income"))
-	_, err = pm.ListLedger(context.Background(), exchange.LedgerQuery{Market: exchange.MarketTypeSpot, Start: time.UnixMilli(1), End: time.UnixMilli(2), Limit: 1})
+	_, err = pm.ListBills(context.Background(), exchange.BillQuery{Market: exchange.MarketTypeSpot, Start: time.UnixMilli(1), End: time.UnixMilli(2), Limit: 1})
 	require.Error(t, err, "现货没有资金流水")
 }
 

@@ -125,11 +125,11 @@ func TestFollowReadyEventFromMarker(t *testing.T) {
 			name: "账本判定",
 			spec: timeSeriesSpec("quant", "kline", "1m"),
 			payload: &eventpb.DatasetPeriodCompleted{
-				DatasetId: "kline", Frequency: "1m", PeriodTime: 1786032000, Status: "degraded", Source: "ledger", SnapshotRef: "universe:kline:1m",
+				DatasetId: "kline", Frequency: "1m", PeriodTime: 1786032000, Status: "degraded", Source: "tracker", SnapshotRef: "universe:kline:1m",
 				UniverseSubjectIds: []string{"ETH-USDT", "BTC-USDT", "BTC-USDT"}, FailedSubjects: []string{"ETH-USDT"}, CompletedAt: occurredAt.UnixMilli(),
 			},
 			want: &eventpb.ViewDataReady{
-				CompletionEventId: "marker-ledger", DatasetId: "kline", Status: "degraded",
+				CompletionEventId: "marker-tracker", DatasetId: "kline", Status: "degraded",
 				Frequency: "1m", PeriodTime: 1786032000, FailedSubjects: []string{"ETH-USDT"}, ReadyAt: occurredAt.UnixMilli(),
 				UniverseSubjectIds: []string{"BTC-USDT", "ETH-USDT"},
 			},

@@ -13,7 +13,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// CleanupExpiredBuckets 删除一个数据集早于 beforeBucket 的时序行、历史行索引、周期账本与完成标记，返回删除的键范围数。
+// CleanupExpiredBuckets 删除一个数据集早于 beforeBucket 的时序行、历史行索引、周期跟踪器与完成标记，返回删除的键范围数。
 // 记录型行的版本不在这里删除。
 func (s *Store) CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID string, beforeBucket time.Time) (uint64, error) {
 	if s == nil || s.db == nil {
@@ -108,7 +108,7 @@ func (s *Store) CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID st
 	if iterErr != nil {
 		return 0, iterErr
 	}
-	// 周期账本与完成标记用同一个截止时间：周期早于截止时间的一并删除。
+	// 周期跟踪器与完成标记用同一个截止时间：周期早于截止时间的一并删除。
 	for _, prefix := range []string{periodDatasetPrefix(spaceID, datasetID), markerDatasetPrefix(spaceID, datasetID)} {
 		periodRanges, err := s.stageDeleteBeforePeriod(batch, prefix, beforeBucket.UTC().Unix())
 		if err != nil {
@@ -234,7 +234,7 @@ func (s *Store) DeleteDatasetRows(ctx context.Context, spaceID, datasetID string
 		}
 		ranges = append(ranges, [2][]byte{prefix, upper})
 	}
-	// 周期账本、完成标记、序列快照与生效表按数据集前缀整段删除，重建同名数据集后从头登记快照。
+	// 周期跟踪器、完成标记、序列快照与生效表按数据集前缀整段删除，重建同名数据集后从头登记快照。
 	// 变更日志里这个数据集还没转发的完成标记条目不用删：转发前会确认标记本体还在，见 MarkerPublishable。
 	for _, prefix := range []string{
 		periodDatasetPrefix(spaceID, datasetID), markerDatasetPrefix(spaceID, datasetID),

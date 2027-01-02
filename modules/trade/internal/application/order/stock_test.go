@@ -212,7 +212,7 @@ func TestPaperFundsSubtractTodayBuysForStockSell(t *testing.T) {
 				ReservedAsset: "600519.XSHG", ReservedQuantity: shared.MustDecimal("100"),
 			}
 			err = db.Transaction(context.Background(), func(tx *store.Tx) error {
-				return checkLocalLedgerFunds(tx, validation, shared.Zero(), validation.ReservedQuantity, "", "", now)
+				return checkLocalBookFunds(tx, validation, shared.Zero(), validation.ReservedQuantity, "", "", now)
 			})
 			if tc.wantErr {
 				require.ErrorIs(t, err, ErrInsufficientFunds)

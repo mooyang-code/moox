@@ -33,8 +33,7 @@
         }
       },
       "pool_state": {
-        "last_bar_index": 1,
-        "ledgers": {
+        "books": {
           "a": {
             "cash": 0,
             "liquidate_after": 3,
@@ -80,6 +79,7 @@
             "swap_fee_rate": 0.0005
           }
         },
+        "last_bar_index": 1,
         "ratios": {
           "a": "0.5",
           "b": "0.3",
@@ -118,8 +118,7 @@
           }
         },
         "pool": {
-          "last_bar_index": 1,
-          "ledgers": {
+          "books": {
             "a": {
               "cash": 0,
               "liquidate_after": 3,
@@ -165,6 +164,7 @@
               "swap_fee_rate": 0.0005
             }
           },
+          "last_bar_index": 1,
           "ratios": {
             "a": "0.5",
             "b": "0.3",
@@ -311,8 +311,7 @@
         }
       },
       "pool_state": {
-        "last_bar_index": 2,
-        "ledgers": {
+        "books": {
           "a": {
             "cash": 0,
             "liquidate_after": 3,
@@ -358,6 +357,7 @@
             "swap_fee_rate": 0.0005
           }
         },
+        "last_bar_index": 2,
         "ratios": {
           "a": "0.5",
           "b": "0.3",
@@ -396,8 +396,7 @@
           }
         },
         "pool": {
-          "last_bar_index": 2,
-          "ledgers": {
+          "books": {
             "a": {
               "cash": 0,
               "liquidate_after": 3,
@@ -443,6 +442,7 @@
               "swap_fee_rate": 0.0005
             }
           },
+          "last_bar_index": 2,
           "ratios": {
             "a": "0.5",
             "b": "0.3",
@@ -589,8 +589,7 @@
         }
       },
       "pool_state": {
-        "last_bar_index": 3,
-        "ledgers": {
+        "books": {
           "a": {
             "cash": 0,
             "liquidate_after": 3,
@@ -636,6 +635,7 @@
             "swap_fee_rate": 0.0005
           }
         },
+        "last_bar_index": 3,
         "ratios": {
           "a": "0.5",
           "b": "0.3",
@@ -674,8 +674,7 @@
           }
         },
         "pool": {
-          "last_bar_index": 3,
-          "ledgers": {
+          "books": {
             "a": {
               "cash": 0,
               "liquidate_after": 3,
@@ -721,6 +720,7 @@
               "swap_fee_rate": 0.0005
             }
           },
+          "last_bar_index": 3,
           "ratios": {
             "a": "0.5",
             "b": "0.3",
@@ -867,8 +867,7 @@
         }
       },
       "pool_state": {
-        "last_bar_index": 4,
-        "ledgers": {
+        "books": {
           "a": {
             "cash": 0,
             "liquidate_after": 3,
@@ -914,6 +913,7 @@
             "swap_fee_rate": 0.0005
           }
         },
+        "last_bar_index": 4,
         "ratios": {
           "a": "0.5",
           "b": "0.3",
@@ -952,8 +952,7 @@
           }
         },
         "pool": {
-          "last_bar_index": 4,
-          "ledgers": {
+          "books": {
             "a": {
               "cash": 0,
               "liquidate_after": 3,
@@ -999,6 +998,7 @@
               "swap_fee_rate": 0.0005
             }
           },
+          "last_bar_index": 4,
           "ratios": {
             "a": "0.5",
             "b": "0.3",
@@ -1145,8 +1145,7 @@
         }
       },
       "pool_state": {
-        "last_bar_index": 5,
-        "ledgers": {
+        "books": {
           "a": {
             "cash": 0,
             "liquidate_after": 3,
@@ -1192,6 +1191,7 @@
             "swap_fee_rate": 0.0005
           }
         },
+        "last_bar_index": 5,
         "ratios": {
           "a": "0.5",
           "b": "0.3",
@@ -1230,8 +1230,7 @@
           }
         },
         "pool": {
-          "last_bar_index": 5,
-          "ledgers": {
+          "books": {
             "a": {
               "cash": 0,
               "liquidate_after": 3,
@@ -1277,6 +1276,7 @@
               "swap_fee_rate": 0.0005
             }
           },
+          "last_bar_index": 5,
           "ratios": {
             "a": "0.5",
             "b": "0.3",
@@ -1423,8 +1423,7 @@
         }
       },
       "pool_state": {
-        "last_bar_index": 6,
-        "ledgers": {
+        "books": {
           "a": {
             "cash": 0,
             "liquidate_after": 3,
@@ -1470,6 +1469,7 @@
             "swap_fee_rate": 0.0005
           }
         },
+        "last_bar_index": 6,
         "ratios": {
           "a": "0.5",
           "b": "0.3",
@@ -1508,8 +1508,7 @@
           }
         },
         "pool": {
-          "last_bar_index": 6,
-          "ledgers": {
+          "books": {
             "a": {
               "cash": 0,
               "liquidate_after": 3,
@@ -1555,6 +1554,7 @@
               "swap_fee_rate": 0.0005
             }
           },
+          "last_bar_index": 6,
           "ratios": {
             "a": "0.5",
             "b": "0.3",

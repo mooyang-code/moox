@@ -1,4 +1,4 @@
-package ledger
+package book
 
 import (
 	"math"
@@ -227,8 +227,8 @@ const (
 	flagBuy
 )
 
-// denseLedger 保存 Ledger 的槽位定长持仓数组、活跃槽位表与可复用每期暂存缓冲。
-type denseLedger struct {
+// denseBook 保存 Book 的槽位定长持仓数组、活跃槽位表与可复用每期暂存缓冲。
+type denseBook struct {
 	table *SlotTable
 
 	// 槽位定长持仓数组与活跃位图/有序活跃列表（activeSlots 严格按 sortKeys 排序）
@@ -274,18 +274,18 @@ type denseLedger struct {
 	flattenedSlots  []uint32
 }
 
-func newDenseLedger(table *SlotTable) *denseLedger {
+func newDenseBook(table *SlotTable) *denseBook {
 	if table == nil {
 		table = NewSlotTable(32)
 	}
-	d := &denseLedger{table: table}
+	d := &denseBook{table: table}
 	if n := table.Len(); n > 0 {
 		d.ensureCap(n, nil)
 	}
 	return d
 }
 
-func (d *denseLedger) nextEpoch() {
+func (d *denseBook) nextEpoch() {
 	d.epoch++
 	if d.epoch == 0 {
 		clear(d.priceEpoch)
@@ -319,7 +319,7 @@ func growSlice[T any](s []T, need int) []T {
 }
 
 // ensureCap 确保全部槽位数组容纳至少 need 个槽位；若 d.slots 发生扩容重分配且外部 Positions 处于同步态，同步重绑指针。
-func (d *denseLedger) ensureCap(need int, publicPositions map[string]*Position) {
+func (d *denseBook) ensureCap(need int, publicPositions map[string]*Position) {
 	if need <= len(d.slots) {
 		return
 	}
@@ -358,11 +358,11 @@ func (d *denseLedger) ensureCap(need int, publicPositions map[string]*Position) 
 	}
 }
 
-func (d *denseLedger) isActive(s uint32) bool {
+func (d *denseBook) isActive(s uint32) bool {
 	return int(s) < len(d.slots) && d.activeBits[s>>6]&(1<<(s&63)) != 0
 }
 
-func (d *denseLedger) setActive(s uint32) {
+func (d *denseBook) setActive(s uint32) {
 	w := s >> 6
 	bit := uint64(1) << (s & 63)
 	if d.activeBits[w]&bit == 0 {
@@ -372,7 +372,7 @@ func (d *denseLedger) setActive(s uint32) {
 	}
 }
 
-func (d *denseLedger) clearActive(s uint32) {
+func (d *denseBook) clearActive(s uint32) {
 	w := s >> 6
 	bit := uint64(1) << (s & 63)
 	if d.activeBits[w]&bit != 0 {
@@ -383,7 +383,7 @@ func (d *denseLedger) clearActive(s uint32) {
 	}
 }
 
-func (d *denseLedger) ensureActiveSorted() {
+func (d *denseBook) ensureActiveSorted() {
 	if !d.activeDirty {
 		if d.table.rankDirty && len(d.activeSlots) > 1 {
 			d.table.SortSlots(d.activeSlots)
@@ -406,26 +406,26 @@ func (d *denseLedger) ensureActiveSorted() {
 	d.activeDirty = false
 }
 
-func (d *denseLedger) posValue(s uint32) float64 {
+func (d *denseBook) posValue(s uint32) float64 {
 	if d.isActive(s) {
 		return d.slots[s].Value
 	}
 	return 0
 }
 
-func (d *denseLedger) posQty(s uint32) float64 {
+func (d *denseBook) posQty(s uint32) float64 {
 	if d.isActive(s) {
 		return d.slots[s].Quantity
 	}
 	return 0
 }
 
-func (d *denseLedger) setPrice(s uint32, p float64) {
+func (d *denseBook) setPrice(s uint32, p float64) {
 	d.priceEpoch[s] = d.epoch
 	d.slotPrices[s] = p
 }
 
-func (d *denseLedger) priceOf(s uint32) (float64, bool) {
+func (d *denseBook) priceOf(s uint32) (float64, bool) {
 	if int(s) < len(d.priceEpoch) && d.priceEpoch[s] == d.epoch {
 		p := d.slotPrices[s]
 		return p, p > 0
@@ -433,12 +433,12 @@ func (d *denseLedger) priceOf(s uint32) (float64, bool) {
 	return 0, false
 }
 
-func (d *denseLedger) setClosePrice(s uint32, p float64) {
+func (d *denseBook) setClosePrice(s uint32, p float64) {
 	d.closeEpoch[s] = d.epoch
 	d.slotClosePrices[s] = p
 }
 
-func (d *denseLedger) closePriceOf(s uint32) (float64, bool) {
+func (d *denseBook) closePriceOf(s uint32) (float64, bool) {
 	if int(s) < len(d.closeEpoch) && d.closeEpoch[s] == d.epoch {
 		p := d.slotClosePrices[s]
 		return p, p > 0
@@ -446,31 +446,31 @@ func (d *denseLedger) closePriceOf(s uint32) (float64, bool) {
 	return 0, false
 }
 
-func (d *denseLedger) setAdj(s uint32, adj float64) {
+func (d *denseBook) setAdj(s uint32, adj float64) {
 	d.adjEpoch[s] = d.epoch
 	d.slotAdj[s] = adj
 }
 
-func (d *denseLedger) adjOf(s uint32) float64 {
+func (d *denseBook) adjOf(s uint32) float64 {
 	if int(s) < len(d.adjEpoch) && d.adjEpoch[s] == d.epoch {
 		return d.slotAdj[s]
 	}
 	return 0
 }
 
-func (d *denseLedger) setBarAmount(s uint32, amt float64) {
+func (d *denseBook) setBarAmount(s uint32, amt float64) {
 	d.barAmountEpoch[s] = d.epoch
 	d.slotBarAmount[s] = amt
 }
 
-func (d *denseLedger) barAmountOf(s uint32) float64 {
+func (d *denseBook) barAmountOf(s uint32) float64 {
 	if int(s) < len(d.barAmountEpoch) && d.barAmountEpoch[s] == d.epoch {
 		return d.slotBarAmount[s]
 	}
 	return 0
 }
 
-func (d *denseLedger) setTarget(s uint32, w float64) {
+func (d *denseBook) setTarget(s uint32, w float64) {
 	if d.targetEpoch[s] != d.epoch {
 		d.targetEpoch[s] = d.epoch
 		d.targetSlots = append(d.targetSlots, s)
@@ -478,18 +478,18 @@ func (d *denseLedger) setTarget(s uint32, w float64) {
 	d.slotTargets[s] = w
 }
 
-func (d *denseLedger) hasTarget(s uint32) bool {
+func (d *denseBook) hasTarget(s uint32) bool {
 	return int(s) < len(d.targetEpoch) && d.targetEpoch[s] == d.epoch
 }
 
-func (d *denseLedger) targetOf(s uint32) float64 {
+func (d *denseBook) targetOf(s uint32) float64 {
 	if int(s) < len(d.targetEpoch) && d.targetEpoch[s] == d.epoch {
 		return d.slotTargets[s]
 	}
 	return 0
 }
 
-func (d *denseLedger) setFlag(s uint32, f uint8) {
+func (d *denseBook) setFlag(s uint32, f uint8) {
 	if d.flagEpoch[s] != d.epoch {
 		d.flagEpoch[s] = d.epoch
 		d.slotFlags[s] = f
@@ -498,38 +498,38 @@ func (d *denseLedger) setFlag(s uint32, f uint8) {
 	d.slotFlags[s] |= f
 }
 
-func (d *denseLedger) hasFlag(s uint32, f uint8) bool {
+func (d *denseBook) hasFlag(s uint32, f uint8) bool {
 	return int(s) < len(d.flagEpoch) && d.flagEpoch[s] == d.epoch && d.slotFlags[s]&f != 0
 }
 
-func (d *denseLedger) setFundingRate(s uint32, rate float64) {
+func (d *denseBook) setFundingRate(s uint32, rate float64) {
 	d.fundingRateEpoch[s] = d.epoch
 	d.slotFundingRate[s] = rate
 }
 
-func (d *denseLedger) fundingRateOf(s uint32) (float64, bool) {
+func (d *denseBook) fundingRateOf(s uint32) (float64, bool) {
 	if int(s) < len(d.fundingRateEpoch) && d.fundingRateEpoch[s] == d.epoch {
 		return d.slotFundingRate[s], true
 	}
 	return 0, false
 }
 
-func (d *denseLedger) markUnfilled(s uint32) {
+func (d *denseBook) markUnfilled(s uint32) {
 	if !d.hasFlag(s, flagUnfilled) {
 		d.setFlag(s, flagUnfilled)
 		d.unfilledSlots = append(d.unfilledSlots, s)
 	}
 }
 
-func (d *denseLedger) clearFundingSnapshot() {
+func (d *denseBook) clearFundingSnapshot() {
 	for _, s := range d.fundingSlots {
 		d.fundingValues[s] = 0
 	}
 	d.fundingSlots = d.fundingSlots[:0]
 }
 
-// syncFromPublicMapsIfNeeded 将外部直接改写过的 l.Positions / l.FundingBasis 同步进稠密槽位。
-func (l *Ledger) syncFromPublicMapsIfNeeded() {
+// syncFromPublicMapsIfNeeded 将外部直接改写过的 l.Positions / l.FundingBasis 同步进连续槽位。
+func (l *Book) syncFromPublicMapsIfNeeded() {
 	d := l.ensureDense()
 	if d.skipMapSync || d.positionsStale {
 		return
@@ -610,9 +610,9 @@ func (l *Ledger) syncFromPublicMapsIfNeeded() {
 	}
 }
 
-func (l *Ledger) ensureDense() *denseLedger {
+func (l *Book) ensureDense() *denseBook {
 	if l.dense == nil {
-		l.dense = newDenseLedger(nil)
+		l.dense = newDenseBook(nil)
 		if len(l.Positions) > 0 || len(l.FundingBasis) > 0 {
 			l.syncFromPublicMapsIfNeeded()
 		}
@@ -621,7 +621,7 @@ func (l *Ledger) ensureDense() *denseLedger {
 }
 
 // loadMarkMapInputs 将 map 形式的 Mark 输入装载进当期 epoch 缓冲。
-func (l *Ledger) loadMarkMapInputs(prices, funding, adjFactors map[string]float64, suspended map[string]bool) {
+func (l *Book) loadMarkMapInputs(prices, funding, adjFactors map[string]float64, suspended map[string]bool) {
 	d := l.dense
 	d.ensureCap(d.table.Len(), l.Positions)
 	d.nextEpoch()
@@ -656,7 +656,7 @@ func (l *Ledger) loadMarkMapInputs(prices, funding, adjFactors map[string]float6
 	}
 }
 
-func (l *Ledger) loadRebalanceMapInputs(step Step) {
+func (l *Book) loadRebalanceMapInputs(step Step) {
 	d := l.dense
 	d.ensureCap(d.table.Len(), l.Positions)
 	d.nextEpoch()
@@ -715,7 +715,7 @@ func (l *Ledger) loadRebalanceMapInputs(step Step) {
 	}
 }
 
-func (l *Ledger) loadFullMapInputs(step Step) {
+func (l *Book) loadFullMapInputs(step Step) {
 	d := l.dense
 	d.ensureCap(d.table.Len(), l.Positions)
 	d.nextEpoch()
@@ -787,7 +787,7 @@ func (l *Ledger) loadFullMapInputs(step Step) {
 	}
 }
 
-func (l *Ledger) loadDenseInputs(step DenseStep, loadTargets bool) {
+func (l *Book) loadDenseInputs(step DenseStep, loadTargets bool) {
 	d := l.dense
 	d.ensureCap(d.table.Len(), l.Positions)
 	d.nextEpoch()
@@ -841,7 +841,7 @@ func (l *Ledger) loadDenseInputs(step DenseStep, loadTargets bool) {
 	}
 }
 
-func (l *Ledger) defaultCostModel() DefaultCostModel {
+func (l *Book) defaultCostModel() DefaultCostModel {
 	return DefaultCostModel{
 		SpotFeeRate:  l.SpotFeeRate,
 		SwapFeeRate:  l.SwapFeeRate,
@@ -849,7 +849,7 @@ func (l *Ledger) defaultCostModel() DefaultCostModel {
 	}
 }
 
-func (l *Ledger) tradeCost(req TradeRequest) TradeCost {
+func (l *Book) tradeCost(req TradeRequest) TradeCost {
 	if req.Notional <= 0 {
 		return TradeCost{}
 	}
@@ -859,21 +859,21 @@ func (l *Ledger) tradeCost(req TradeRequest) TradeCost {
 	return l.defaultCostModel().TradeCost(req)
 }
 
-func (l *Ledger) estimateRebalanceCost(spotTotal, spotBuy, spotSell, swapTotal float64) float64 {
+func (l *Book) estimateRebalanceCost(spotTotal, spotBuy, spotSell, swapTotal float64) float64 {
 	if l.CostModel != nil {
 		return l.CostModel.EstimateRebalanceCost(spotTotal, spotBuy, spotSell, swapTotal)
 	}
 	return l.defaultCostModel().EstimateRebalanceCost(spotTotal, spotBuy, spotSell, swapTotal)
 }
 
-func (l *Ledger) spotBuyCashMultiplier() float64 {
+func (l *Book) spotBuyCashMultiplier() float64 {
 	if l.CostModel != nil {
 		return l.CostModel.SpotBuyCashMultiplier()
 	}
 	return l.defaultCostModel().SpotBuyCashMultiplier()
 }
 
-func (l *Ledger) recordMarkPricePnLSlot(outcome *Outcome, s uint32, quantity, oldPrice, newPrice float64) {
+func (l *Book) recordMarkPricePnLSlot(outcome *Outcome, s uint32, quantity, oldPrice, newPrice float64) {
 	pnl := float64(quantity * (newPrice - oldPrice))
 	if !l.dense.table.isSwap[s] {
 		outcome.LongPricePnL += pnl
@@ -886,7 +886,7 @@ func (l *Ledger) recordMarkPricePnLSlot(outcome *Outcome, s uint32, quantity, ol
 	}
 }
 
-func (l *Ledger) recordLegTradeSlot(outcome *Outcome, s uint32, longNotional, shortNotional float64, longSide, shortSide TradeSide, price float64, trackCapacity bool) (fee, slip float64) {
+func (l *Book) recordLegTradeSlot(outcome *Outcome, s uint32, longNotional, shortNotional float64, longSide, shortSide TradeSide, price float64, trackCapacity bool) (fee, slip float64) {
 	isSwap := l.dense.table.isSwap[s]
 	barAmt := l.dense.barAmountOf(s)
 	var longCost, shortCost TradeCost
@@ -927,7 +927,7 @@ func (l *Ledger) recordLegTradeSlot(outcome *Outcome, s uint32, longNotional, sh
 	return fee, slip
 }
 
-func (l *Ledger) equityDense() float64 {
+func (l *Book) equityDense() float64 {
 	d := l.dense
 	d.ensureActiveSorted()
 	total := l.Cash
@@ -941,7 +941,7 @@ func (l *Ledger) equityDense() float64 {
 	return total
 }
 
-func (l *Ledger) valuesDense() (spot, swapNet, swapGross, longGross, shortGross float64) {
+func (l *Book) valuesDense() (spot, swapNet, swapGross, longGross, shortGross float64) {
 	d := l.dense
 	d.ensureActiveSorted()
 	isSwap := d.table.isSwap
@@ -967,7 +967,7 @@ func (l *Ledger) valuesDense() (spot, swapNet, swapGross, longGross, shortGross 
 	return spot, swapNet, swapGross, longGross, shortGross
 }
 
-func (l *Ledger) payFundingDense(outcome *Outcome) float64 {
+func (l *Book) payFundingDense(outcome *Outcome) float64 {
 	d := l.dense
 	if len(d.fundingSlots) == 0 {
 		l.FundingBasis = nil
@@ -1003,7 +1003,7 @@ func (l *Ledger) payFundingDense(outcome *Outcome) float64 {
 	return paid
 }
 
-func (l *Ledger) snapshotFundingBasisDense() {
+func (l *Book) snapshotFundingBasisDense() {
 	d := l.dense
 	d.clearFundingSnapshot()
 	d.ensureActiveSorted()
@@ -1031,7 +1031,7 @@ func (l *Ledger) snapshotFundingBasisDense() {
 	d.fundingStale = false
 }
 
-func (l *Ledger) markDense(hasFunding bool) Outcome {
+func (l *Book) markDense(hasFunding bool) Outcome {
 	d := l.dense
 	d.ensureActiveSorted()
 	outcome := Outcome{}
@@ -1070,7 +1070,7 @@ func (l *Ledger) markDense(hasFunding bool) Outcome {
 	return outcome
 }
 
-func (l *Ledger) flattenBankruptDense(useClose bool, outcome *Outcome) []string {
+func (l *Book) flattenBankruptDense(useClose bool, outcome *Outcome) []string {
 	d := l.dense
 	d.ensureActiveSorted()
 	d.flattenedSlots = d.flattenedSlots[:0]
@@ -1128,7 +1128,7 @@ func (l *Ledger) flattenBankruptDense(useClose bool, outcome *Outcome) []string 
 	return out
 }
 
-func (l *Ledger) stepNextOpenDense(okBar, hasFunding, trackCapacity bool) Outcome {
+func (l *Book) stepNextOpenDense(okBar, hasFunding, trackCapacity bool) Outcome {
 	d := l.dense
 	d.ensureActiveSorted()
 	outcome := Outcome{}
@@ -1202,7 +1202,7 @@ func (l *Ledger) stepNextOpenDense(okBar, hasFunding, trackCapacity bool) Outcom
 	return outcome
 }
 
-func (l *Ledger) rebalanceDense(outcome Outcome, okBar, trackCapacity bool) Outcome {
+func (l *Book) rebalanceDense(outcome Outcome, okBar, trackCapacity bool) Outcome {
 	d := l.dense
 	dust := float64(dustRatio * math.Max(outcome.EquityBefore, 1))
 	if !okBar {
@@ -1510,7 +1510,7 @@ func swapLegSides(delta float64) (longSide, shortSide TradeSide) {
 	return TradeSell, TradeSell
 }
 
-func (l *Ledger) adjustSlot(s uint32, amount, price, adjFactor, dust float64) {
+func (l *Book) adjustSlot(s uint32, amount, price, adjFactor, dust float64) {
 	d := l.dense
 	wasActive := d.isActive(s)
 	if !wasActive {
@@ -1538,7 +1538,7 @@ func (l *Ledger) adjustSlot(s uint32, amount, price, adjFactor, dust float64) {
 	}
 }
 
-func (l *Ledger) tradeSwapSlot(s uint32, delta, price, adjFactor, dust, fee, slip float64) {
+func (l *Book) tradeSwapSlot(s uint32, delta, price, adjFactor, dust, fee, slip float64) {
 	d := l.dense
 	wasActive := d.isActive(s)
 	if !wasActive {

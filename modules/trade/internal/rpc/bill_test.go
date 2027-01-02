@@ -15,19 +15,19 @@ import (
 	"github.com/mooyang-code/moox/packages/spacecontext"
 )
 
-type ledgerAdapter struct {
+type billAdapter struct {
 	execution.ExecutionAdapter
 	supported bool
-	query     exchange.LedgerQuery
+	query     exchange.BillQuery
 }
 
-func (a *ledgerAdapter) Supports(capability string) bool {
-	return capability == execution.CapabilityLedger && a.supported
+func (a *billAdapter) Supports(capability string) bool {
+	return capability == execution.CapabilityBills && a.supported
 }
-func (a *ledgerAdapter) ListLedger(_ context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
+func (a *billAdapter) ListBills(_ context.Context, query exchange.BillQuery) (exchange.BillPage, error) {
 	a.query = query
-	return exchange.LedgerPage{HasMore: true, Entries: []exchange.LedgerEntry{{
-		ID: "1:FUNDING_FEE", Time: time.UnixMilli(1_000), Type: exchange.LedgerFundingFee, ExchangeType: "FUNDING_FEE",
+	return exchange.BillPage{HasMore: true, Entries: []exchange.BillEntry{{
+		ID: "1:FUNDING_FEE", Time: time.UnixMilli(1_000), Type: exchange.BillFundingFee, ExchangeType: "FUNDING_FEE",
 		Asset: "USDT", Amount: shared.MustDecimal("-0.3"), ExchangeSymbol: "BTCUSDT",
 	}}}, nil
 }
@@ -41,7 +41,7 @@ func (m adapterMap) Adapter(id string) (execution.ExecutionAdapter, error) {
 	return nil, errors.New("no session")
 }
 
-func ledgerServer(t *testing.T, adapters adapterMap) *ConsoleServer {
+func billServer(t *testing.T, adapters adapterMap) *ConsoleServer {
 	t.Helper()
 	tradeStore, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
 	if err != nil {
@@ -59,11 +59,11 @@ func ledgerServer(t *testing.T, adapters adapterMap) *ConsoleServer {
 	return &ConsoleServer{Store: tradeStore, Adapters: adapters}
 }
 
-func TestListAccountLedgerDefaultsAndMapping(t *testing.T) {
-	adapter := &ledgerAdapter{supported: true}
-	server := ledgerServer(t, adapterMap{"account-1": adapter})
-	rsp, err := server.ListAccountLedger(spacecontext.WithSpaceID(context.Background(), "space-1"),
-		&tradepb.ListAccountLedgerReq{TradingAccountId: "account-1"})
+func TestListAccountBillsDefaultsAndMapping(t *testing.T) {
+	adapter := &billAdapter{supported: true}
+	server := billServer(t, adapterMap{"account-1": adapter})
+	rsp, err := server.ListAccountBills(spacecontext.WithSpaceID(context.Background(), "space-1"),
+		&tradepb.ListAccountBillsReq{TradingAccountId: "account-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,51 +74,51 @@ func TestListAccountLedgerDefaultsAndMapping(t *testing.T) {
 	if entry.GetType() != "FUNDING_FEE" || entry.GetAmount() != "-0.3" || entry.GetTime() != 1_000 {
 		t.Fatalf("entry = %+v", entry)
 	}
-	if adapter.query.Limit != defaultLedgerLimit || adapter.query.End.Sub(adapter.query.Start) != defaultLedgerWindow {
+	if adapter.query.Limit != defaultBillLimit || adapter.query.End.Sub(adapter.query.Start) != defaultBillWindow {
 		t.Fatalf("query = %+v", adapter.query)
 	}
 }
 
-func TestListAccountLedgerUnsupportedAndUnavailable(t *testing.T) {
+func TestListAccountBillsUnsupportedAndUnavailable(t *testing.T) {
 	for name, adapters := range map[string]adapterMap{
-		"unsupported": {"account-1": &ledgerAdapter{supported: false}},
+		"unsupported": {"account-1": &billAdapter{supported: false}},
 		"no session":  {},
 	} {
-		server := ledgerServer(t, adapters)
-		rsp, _ := server.ListAccountLedger(spacecontext.WithSpaceID(context.Background(), "space-1"),
-			&tradepb.ListAccountLedgerReq{TradingAccountId: "account-1"})
+		server := billServer(t, adapters)
+		rsp, _ := server.ListAccountBills(spacecontext.WithSpaceID(context.Background(), "space-1"),
+			&tradepb.ListAccountBillsReq{TradingAccountId: "account-1"})
 		if rsp.GetRetInfo().GetCode() != tradepb.ErrorCode_INVALID_PARAM {
 			t.Fatalf("%s: rsp = %+v", name, rsp)
 		}
 	}
 	// 其他空间的账户查不到。
-	server := ledgerServer(t, adapterMap{"account-1": &ledgerAdapter{supported: true}})
-	rsp, _ := server.ListAccountLedger(spacecontext.WithSpaceID(context.Background(), "space-2"),
-		&tradepb.ListAccountLedgerReq{TradingAccountId: "account-1"})
+	server := billServer(t, adapterMap{"account-1": &billAdapter{supported: true}})
+	rsp, _ := server.ListAccountBills(spacecontext.WithSpaceID(context.Background(), "space-2"),
+		&tradepb.ListAccountBillsReq{TradingAccountId: "account-1"})
 	if rsp.GetRetInfo().GetCode() != tradepb.ErrorCode_NOT_FOUND {
 		t.Fatalf("other space rsp = %+v", rsp)
 	}
 }
 
-func TestLedgerCapabilityOnlyFalseWhenExchangeHasNoLedger(t *testing.T) {
-	if ledgerCapability(nil) != true || ledgerCapability(errLedgerUnavailable) != true || ledgerCapability(errServiceUnavailable) != true {
+func TestBillsCapabilityOnlyFalseWhenExchangeHasNoBills(t *testing.T) {
+	if billCapability(nil) != true || billCapability(errBillUnavailable) != true || billCapability(errServiceUnavailable) != true {
 		t.Fatal("没有错误、会话未就绪、服务不可用都不算不支持流水")
 	}
-	if ledgerCapability(errLedgerUnsupported) {
+	if billCapability(errBillUnsupported) {
 		t.Fatal("交易所没有流水接口时应该是不支持")
 	}
 }
 
-func TestGetExecutionCapabilitiesLedgerFlag(t *testing.T) {
+func TestGetExecutionCapabilitiesBillsFlag(t *testing.T) {
 	for name, tc := range map[string]struct {
 		adapters adapterMap
 		want     bool
 	}{
-		"支持":          {adapterMap{"account-1": &ledgerAdapter{supported: true}}, true},
-		"交易所没有流水接口":   {adapterMap{"account-1": &ledgerAdapter{supported: false}}, false},
+		"支持":          {adapterMap{"account-1": &billAdapter{supported: true}}, true},
+		"交易所没有流水接口":   {adapterMap{"account-1": &billAdapter{supported: false}}, false},
 		"会话还没建立不算不支持": {adapterMap{}, true},
 	} {
-		server := ledgerServer(t, tc.adapters)
+		server := billServer(t, tc.adapters)
 		registry := execution.NewRegistry()
 		registry.Register(execution.ExchangeDescriptor{Exchange: exchange.ExchangeBinance, OrderTypes: testDescriptor.OrderTypes}, func(exchange.AccountConfig) (execution.PublicMarketData, error) {
 			return nil, nil
@@ -129,8 +129,8 @@ func TestGetExecutionCapabilitiesLedgerFlag(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := rsp.GetCapabilities().GetLedger(); got != tc.want {
-			t.Fatalf("%s: ledger = %v, want %v", name, got, tc.want)
+		if got := rsp.GetCapabilities().GetBills(); got != tc.want {
+			t.Fatalf("%s: bills = %v, want %v", name, got, tc.want)
 		}
 	}
 }

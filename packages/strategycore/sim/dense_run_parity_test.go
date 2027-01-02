@@ -34,11 +34,11 @@ func assertSimResultsByteIdentical(t *testing.T, label string, want, got Result)
 	require.NoError(t, err)
 	require.JSONEq(t, string(wantState), string(gotState), "%s FinalState 不一致", label)
 
-	wantLedger, err := json.Marshal(want.FinalLedger)
+	wantBook, err := json.Marshal(want.FinalBook)
 	require.NoError(t, err)
-	gotLedger, err := json.Marshal(got.FinalLedger)
+	gotBook, err := json.Marshal(got.FinalBook)
 	require.NoError(t, err)
-	require.JSONEq(t, string(wantLedger), string(gotLedger), "%s FinalLedger 不一致", label)
+	require.JSONEq(t, string(wantBook), string(gotBook), "%s FinalBook 不一致", label)
 	require.Equal(t, want.StoppedEarly, got.StoppedEarly, "%s StoppedEarly 不一致", label)
 }
 
@@ -61,7 +61,7 @@ func TestSimDenseRunnerBitExactParity(t *testing.T) {
 		fastReq.Options.Explain = false
 		fastReq.EvaluateBarFn = nil
 		gotFast, err := Run(ctx, fastReq)
-		require.NoError(t, err, "%s 稠密快路径失败", label)
+		require.NoError(t, err, "%s 统一高速引擎快路径失败", label)
 		assertSimResultsByteIdentical(t, label+"/FastState", want, gotFast)
 
 		// 快路径 2：simDenseRunner + RecordBars=true + Explain=false（保留逐根记录，关闭 FastState）
@@ -70,7 +70,7 @@ func TestSimDenseRunnerBitExactParity(t *testing.T) {
 		recReq.Options.Explain = false
 		recReq.EvaluateBarFn = nil
 		gotRec, err := Run(ctx, recReq)
-		require.NoError(t, err, "%s 稠密记录路径失败", label)
+		require.NoError(t, err, "%s 统一高速引擎记录路径失败", label)
 		assertSimResultsByteIdentical(t, label+"/RecordBars", want, gotRec)
 		require.Len(t, gotRec.Bars, len(want.Bars), "%s Bars 数量不一致", label)
 	}
@@ -430,7 +430,7 @@ portfolio:
 		checkRes, err := Run(ctx, req)
 		require.NoError(t, err)
 		require.Greater(t, checkRes.Metrics.TotalFee, 0.0, "NextOpen 回归测试必须实际发生成交")
-		require.NotEmpty(t, checkRes.FinalLedger.Positions, "NextOpen 回归测试终态应持有真实仓位")
+		require.NotEmpty(t, checkRes.FinalBook.Positions, "NextOpen 回归测试终态应持有真实仓位")
 	})
 
 	t.Run("WarmStart_SkippedFirstBar_PreservesInitialTargets", func(t *testing.T) {

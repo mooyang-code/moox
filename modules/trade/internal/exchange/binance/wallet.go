@@ -44,7 +44,7 @@ func (a *Adapter) Supports(capability string) bool {
 		return true
 	case execution.CapabilityDust:
 		return a.config.Market() == exchange.MarketTypeSpot
-	case execution.CapabilityFundingRates, execution.CapabilityLedger:
+	case execution.CapabilityFundingRates, execution.CapabilityBills:
 		return a.config.Market() == exchange.MarketTypeSwap
 	}
 	return false

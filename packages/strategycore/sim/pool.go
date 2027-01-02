@@ -40,7 +40,7 @@ type PoolStepInput struct {
 	State        engine.State
 	// Explain 控制各成员是否产出逐标的展示明细（仅在 EvaluateBarFn 为空时生效）。
 	Explain bool
-	// Sessions 可选按 member.ID 复用的稠密求值会话（仅在 EvaluateBarFn 为空时生效）。
+	// Sessions 可选按 member.ID 复用的高速求值会话（仅在 EvaluateBarFn 为空时生效）。
 	Sessions map[string]*engine.EvalSession
 	// EvaluateBarFn 非空时替换默认 EvaluateBar（测试注入故障用）。
 	EvaluateBarFn EvaluateBarFunc
@@ -168,7 +168,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 		}), PoolLimitationNote(opts.SlippageBps, opts.RebalanceThreshold, opts.fillMode(), opts.HasAdjFactor, opts.HasLimitPct)))
 	}
 
-	book := NewBook(req.Resolved, duration, opts)
+	simBook := NewBook(req.Resolved, duration, opts)
 	var memberSessions map[string]*engine.EvalSession
 	if req.EvaluateBarFn == nil {
 		memberSessions = make(map[string]*engine.EvalSession, len(req.Members))
@@ -211,7 +211,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 		if flushErr := flushSegment(ctx); flushErr != nil && req.OnFlushError != nil {
 			req.OnFlushError(ctx, flushErr)
 		}
-		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, runErr
+		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, runErr
 	}
 
 	memberSources := req.MemberSources
@@ -296,7 +296,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 			}
 		}
 		if start == 0 && len(segment) > 0 {
-			book.SeedPreviousDay(segment[0], req.PricesMarkets, poolSegments)
+			simBook.SeedPreviousDay(segment[0], req.PricesMarkets, poolSegments)
 		}
 		for idx, bar := range segment {
 			decision, prices, funding, err := StepPool(ctx, PoolStepInput{
@@ -332,7 +332,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 			if opts.HasAmount {
 				amounts = filterValuesWithTradable(tradable, BarAmounts(req.PricesMarkets, poolSegments, key))
 			}
-			settled, err := book.Settle(SettleInput{
+			settled, err := simBook.Settle(SettleInput{
 				Bar:           bar,
 				Decision:      decision,
 				ClosePrices:   prices,
@@ -359,7 +359,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 				addMetric(settled.Metric)
 				if opts.OnBar != nil {
 					if err := opts.OnBar(settled.Bar, settled.Metric); err != nil {
-						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, err
+						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, err
 					}
 				}
 			}
@@ -380,21 +380,21 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 						Metrics:      acc.Finish(),
 						Bars:         recorded,
 						FinalState:   state,
-						FinalLedger:  book.Ledger(),
+						FinalBook:    simBook.PositionBook(),
 						StoppedEarly: true,
 					}, nil
 				}
 			}
 		}
 		if err := flushSegment(ctx); err != nil {
-			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, err
+			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, err
 		}
 	}
 	return Result{
-		Metrics:     acc.Finish(),
-		Bars:        recorded,
-		FinalState:  state,
-		FinalLedger: book.Ledger(),
+		Metrics:    acc.Finish(),
+		Bars:       recorded,
+		FinalState: state,
+		FinalBook:  simBook.PositionBook(),
 	}, nil
 }
 

@@ -144,8 +144,8 @@
 | `factor engine backfill` | 离线把因子机本地源数据从 Storage 回补到指定根数（须先停引擎；默认只预览，--yes 才执行） |
 | `factor engine check-subject` | 检查标的是否在因子引擎本地数据集的标签范围内 |
 | `factor engine reconcile` | 离线对账因子任务源数据并重建变更日志位点（须先停引擎；默认只预览，--yes 才执行） |
-| `factor engine reset-gap-ledger` | 离线清空因子机空洞账本（仅清待恢复缺口；Storage 全清重来请用 reset-local-state；须先停引擎；默认只预览，--yes 才执行） |
-| `factor engine reset-local-state` | 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与空洞账本（全库清数据重来时用，须先停引擎；默认只预览，--yes 才执行） |
+| `factor engine reset-gap-log` | 离线清空因子机缺口日志（仅清待恢复缺口；Storage 全清重来请用 reset-local-state；须先停引擎；默认只预览，--yes 才执行） |
+| `factor engine reset-local-state` | 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与缺口日志（全库清数据重来时用，须先停引擎；默认只预览，--yes 才执行） |
 | `factor engine series-bounds` | 查看标的在因子引擎本地存储的最早与最新时间边界 |
 | `factor engine series-fields` | 查看因子引擎视角下数据集的字段类型与缺期填充规则 |
 | `factor engine tune` | 在因子机上按本机内存与任务规模估算引擎内存配置与 moox.toml 覆盖建议（只读） |
@@ -417,7 +417,7 @@
 | `trade holders` | 列出策略持有某个标的的执行账户（跨空间，全局；零头和模拟盘有标记） |
 | `trade inspect-credential` | 检测一把交易所密钥的账户类型和权限（只读，不落库，不下单） |
 | `trade instruments` | 列出交易账户可下单的标的 |
-| `trade ledger` | 查询交易账户的资金流水（手续费、资金费、已实现盈亏、划转） |
+| `trade bills` | 查询交易账户的资金流水（手续费、资金费、已实现盈亏、划转） |
 | `trade logical add-member` | 把交易账户加进组合，或修改已有成员：每次整条覆盖，--enabled 与 --priority 都要给（默认只预览，--yes 才执行） |
 | `trade logical create` | 新建逻辑账户（默认只预览，--yes 才执行） |
 | `trade logical flatten` | 清仓整个组合（默认只预览，--yes 才执行） |

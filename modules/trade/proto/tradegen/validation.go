@@ -300,10 +300,10 @@ func (r *FlattenTradingAccountReq) Validate() error {
 	return nil
 }
 
-// maxLedgerWindow 是资金流水一次查询的最长时间窗（OKX 归档账单只保留 3 个月）。
-const maxLedgerWindow = 90 * 24 * 60 * 60 * 1000
+// maxBillWindow 是资金流水一次查询的最长时间窗（OKX 归档账单只保留 3 个月）。
+const maxBillWindow = 90 * 24 * 60 * 60 * 1000
 
-func (r *ListAccountLedgerReq) Validate() error {
+func (r *ListAccountBillsReq) Validate() error {
 	if r == nil || strings.TrimSpace(r.TradingAccountId) == "" {
 		return fmt.Errorf("trading_account_id is required")
 	}
@@ -315,7 +315,7 @@ func (r *ListAccountLedgerReq) Validate() error {
 		if end == 0 {
 			end = time.Now().UnixMilli()
 		}
-		if end-r.StartTime > maxLedgerWindow {
+		if end-r.StartTime > maxBillWindow {
 			return fmt.Errorf("时间范围不能超过 90 天")
 		}
 	}
@@ -636,7 +636,7 @@ func (r *SummarizeAccountPnlReq) Validate() error {
 		if end == 0 {
 			end = time.Now().UnixMilli()
 		}
-		if end-r.StartTime > maxLedgerWindow {
+		if end-r.StartTime > maxBillWindow {
 			return fmt.Errorf("时间范围不能超过 90 天")
 		}
 	}

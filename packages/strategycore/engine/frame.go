@@ -95,7 +95,7 @@ type HoldingBatch struct {
 	// 会回填到 offset 对齐的旧序号，不能用它取入场价。
 	Entries map[string]StopEntry `json:"entries,omitempty"`
 
-	// dense 为内存热路径缓存的稠密批次成员（JSON 序列化自动忽略），避免每根重复哈希查 SymbolIndex 与克隆 Entries map。
+	// dense 为内存热路径缓存的定长批次成员（JSON 序列化自动忽略），避免每根重复哈希查 SymbolIndex 与克隆 Entries map。
 	dense      []denseBatchItem
 	denseSyms  *SymbolIndex
 	denseDirty bool
@@ -116,7 +116,7 @@ type RuleState struct {
 	// MissingStreak 是写了 on_missing 的规则里，按缺数冻结保持的持有标的已连续缺数的根数（标的 → 根数）；数据恢复即清零。
 	MissingStreak map[string]int `json:"missing_streak,omitempty"`
 
-	// FastState 模式延迟物化的稠密持仓下标（JSON 序列化自动忽略，MaterializeState 时一次性回写 Held）。
+	// FastState 模式延迟物化的连续持仓下标（JSON 序列化自动忽略，MaterializeState 时一次性回写 Held）。
 	heldSyms    []uint32
 	heldSymsIdx *SymbolIndex
 	heldDirty   bool

@@ -108,7 +108,7 @@ func (s Sets) Instruments() []string {
 // E(r) = 规则级 universe（含解析期改写后的 pool 简写）或策略级 universe 过滤后的 U。
 // 年龄剔除 G(r) 由 ApplyAge 另行计算，以便实时装配先读当期行、再用同一修订号执行年龄探针。
 // barEnd 透传给 members 用于 point-in-time 标签成员查询。
-// 内部基于排序后基础集合 U 的稠密下标与 []uint64 位图完成白名单/黑名单/标签求交，避免逐规则重复构 map 与排序。
+// 内部基于排序后基础集合 U 的连续下标与 []uint64 位图完成白名单/黑名单/标签求交，避免逐规则重复构 map 与排序。
 func BuildSets(ctx context.Context, members Membership, strategy dsl.Strategy, barEnd time.Time, subjects []Subject, eventUniverse []string) (Sets, error) {
 	sets := Sets{
 		Expected: make(map[string][]string, len(strategy.Rules)),
@@ -181,7 +181,7 @@ func BuildSets(ctx context.Context, members Membership, strategy dsl.Strategy, b
 		return union, nil
 	}
 
-	// filtered 返回 universe 过滤后的有序切片（因按 U 稠密下标扫描，天然按字典序排列）。
+	// filtered 返回 universe 过滤后的有序切片（因按 U 连续下标扫描，天然按字典序排列）。
 	filtered := func(u dsl.Universe) ([]string, error) {
 		var whiteBits []uint64
 		if len(u.Tags) > 0 || len(u.Include) > 0 {

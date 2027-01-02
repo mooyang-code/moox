@@ -134,7 +134,7 @@ func TestCollectorPeriodMarkerJetStreamAckE2E(t *testing.T) {
 	require.Equal(t, []string{"BTC-USDT", "ETH-USDT"}, marker.GetUniverseSubjectIds())
 	require.Equal(t, []string{"ETH-USDT"}, marker.GetFailedSubjects())
 	require.Equal(t, expectation.SeriesHash, marker.GetSnapshotRef())
-	require.Equal(t, "ledger", marker.GetSource())
+	require.Equal(t, "tracker", marker.GetSource())
 	require.NoError(t, message.AckSync())
 
 	consumerInfo, err := bus.JetStream().ConsumerInfo(stream, durable)

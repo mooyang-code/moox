@@ -859,22 +859,22 @@ func TestReplayNextOpenLimitDownPairFreezeAndBankruptEvents(t *testing.T) {
 		if _, err := book.Settle(sim.SettleInput{Bar: bar1, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100}, ClosePrices: map[string]float64{"A|spot": 105, "A|swap": 105}}); err != nil {
 			t.Fatal(err)
 		}
-		if book.Ledger().Holdings() != 0 {
-			t.Fatalf("单腿缺开盘价时两条腿都不应建仓：pos=%+v", book.Ledger().Positions)
+		if book.PositionBook().Holdings() != 0 {
+			t.Fatalf("单腿缺开盘价时两条腿都不应建仓：pos=%+v", book.PositionBook().Positions)
 		}
 		// Bar 2: 两条腿开盘均有价（100）建仓；收盘时单腿缺收盘价（A|swap 缺 close），A|spot 收盘 150 → 两条腿在收盘同时冻结在 100（权益保持 1.0），且 raw closePrices 仍记入 sim.PriceLimitTracker！
 		if _, err := book.Settle(sim.SettleInput{Bar: bar2, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 100, "A|swap": 100}, ClosePrices: map[string]float64{"A|spot": 150}}); err != nil {
 			t.Fatal(err)
 		}
-		if book.Ledger().Holdings() != 2 || math.Abs(book.Ledger().Equity()-1.0) > 1e-12 {
-			t.Fatalf("单腿缺收盘价时两条腿应同时冻结在开盘价（权益保持 1.0）：holdings=%d eq=%v", book.Ledger().Holdings(), book.Ledger().Equity())
+		if book.PositionBook().Holdings() != 2 || math.Abs(book.PositionBook().Equity()-1.0) > 1e-12 {
+			t.Fatalf("单腿缺收盘价时两条腿应同时冻结在开盘价（权益保持 1.0）：holdings=%d eq=%v", book.PositionBook().Holdings(), book.PositionBook().Equity())
 		}
 		// Bar 3: 两条腿恢复有价（110），同步结算对冲净盈亏为 0
 		if _, err := book.Settle(sim.SettleInput{Bar: bar3, Decision: decPair, OpenPrices: map[string]float64{"A|spot": 110, "A|swap": 110}, ClosePrices: map[string]float64{"A|spot": 110, "A|swap": 110}}); err != nil {
 			t.Fatal(err)
 		}
-		if math.Abs(book.Ledger().Equity()-1.0) > 1e-12 {
-			t.Fatalf("恢复后对冲净权益应仍为 1.0：got=%v", book.Ledger().Equity())
+		if math.Abs(book.PositionBook().Equity()-1.0) > 1e-12 {
+			t.Fatalf("恢复后对冲净权益应仍为 1.0：got=%v", book.PositionBook().Equity())
 		}
 	})
 

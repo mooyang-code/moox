@@ -21,7 +21,7 @@ const (
 	// 翻页间隔：bills 限 5 次/秒，bills-archive 限 5 次/2 秒（按用户计）。
 	billsPageInterval        = 220 * time.Millisecond
 	billsArchivePageInterval = 420 * time.Millisecond
-	// billsQueryBudget 是一次查询的总时长上限，要小于网关给 ListAccountLedger 的 15 秒。
+	// billsQueryBudget 是一次查询的总时长上限，要小于网关给 ListAccountBills 的 15 秒。
 	billsQueryBudget = 10 * time.Second
 )
 
@@ -40,14 +40,14 @@ type billPayload struct {
 	Ts       string `json:"ts"`
 }
 
-// ListLedger 返回 [Start, End] 内最新的至多 Limit 条账单，按时间倒序。账单接口本身按时间倒序，
+// ListBills 返回 [Start, End] 内最新的至多 Limit 条账单，按时间倒序。账单接口本身按时间倒序，
 // 用 after=<上一页最后一条 billId> 往更早翻页。
-func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
+func (a *Adapter) ListBills(ctx context.Context, query exchange.BillQuery) (exchange.BillPage, error) {
 	if query.Limit <= 0 || query.End.Before(query.Start) {
-		return exchange.LedgerPage{}, exchange.Rejected("invalid ledger query", nil)
+		return exchange.BillPage{}, exchange.Rejected("invalid bill query", nil)
 	}
 	if query.Market != exchange.MarketTypeUnspecified && !a.hasMarket(query.Market) {
-		return exchange.LedgerPage{}, exchange.Rejected("账户没有开通这个市场的资金流水", nil)
+		return exchange.BillPage{}, exchange.Rejected("账户没有开通这个市场的资金流水", nil)
 	}
 	path, interval := "/api/v5/account/bills", billsPageInterval
 	// 留一点余量：默认“近 7 天”在请求发出时已经超过 7 天整几毫秒。
@@ -55,19 +55,19 @@ func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (e
 		path, interval = "/api/v5/account/bills-archive", billsArchivePageInterval
 	}
 	started := time.Now()
-	var entries []exchange.LedgerEntry
+	var entries []exchange.BillEntry
 	after := ""
 	// 请求参数里不带 instType（划转、利息等账单没有 instType，带上就查不到），返回后再在本地按市场过滤。
 	for requests := 0; len(entries) < query.Limit; requests++ {
 		if requests >= billsMaxRequests || (requests > 0 && time.Since(started)+interval > billsQueryBudget) {
-			return partialLedger(entries, query.Limit), nil
+			return partialBills(entries, query.Limit), nil
 		}
 		if requests > 0 {
 			timer := time.NewTimer(interval)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return partialLedger(entries, query.Limit), nil
+				return partialBills(entries, query.Limit), nil
 			case <-timer.C:
 			}
 		}
@@ -83,13 +83,13 @@ func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (e
 		if err != nil {
 			// 翻到一半被限频：已取到的照样返回，标记还有更早的。
 			if requests > 0 && (ctx.Err() != nil || exchange.NotAccepted(err)) {
-				return partialLedger(entries, query.Limit), nil
+				return partialBills(entries, query.Limit), nil
 			}
-			return exchange.LedgerPage{}, err
+			return exchange.BillPage{}, err
 		}
 		var rows []billPayload
 		if err := json.Unmarshal(data, &rows); err != nil {
-			return exchange.LedgerPage{}, exchange.Rejected("decode bills", err)
+			return exchange.BillPage{}, exchange.Rejected("decode bills", err)
 		}
 		for _, row := range rows {
 			// 交易类账单按查询市场（或账户开通的市场）过滤；划转、利息等没有 instType 的账户级账单都留。
@@ -98,7 +98,7 @@ func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (e
 			}
 			rowEntries, err := billEntries(row)
 			if err != nil {
-				return exchange.LedgerPage{}, err
+				return exchange.BillPage{}, err
 			}
 			entryMarket := billMarket(row.InstType)
 			if entryMarket == exchange.MarketTypeUnspecified {
@@ -115,12 +115,12 @@ func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (e
 			entries = append(entries, rowEntries...)
 		}
 		if len(rows) < billsPageLimit || rows[len(rows)-1].BillID == "" || rows[len(rows)-1].BillID == after {
-			exchange.SortLedgerNewestFirst(entries)
-			return exchange.LedgerPage{Entries: trimLedger(entries, query.Limit), HasMore: len(entries) > query.Limit}, nil
+			exchange.SortBillsNewestFirst(entries)
+			return exchange.BillPage{Entries: trimBills(entries, query.Limit), HasMore: len(entries) > query.Limit}, nil
 		}
 		after = rows[len(rows)-1].BillID
 	}
-	return partialLedger(entries, query.Limit), nil
+	return partialBills(entries, query.Limit), nil
 }
 
 func billMarket(instType string) exchange.MarketType {
@@ -145,29 +145,29 @@ func (a *Adapter) billAllowed(requested exchange.MarketType, instType string) bo
 	return a.hasMarket(market)
 }
 
-func partialLedger(entries []exchange.LedgerEntry, limit int) exchange.LedgerPage {
-	exchange.SortLedgerNewestFirst(entries)
-	return exchange.LedgerPage{Entries: trimLedger(entries, limit), HasMore: true}
+func partialBills(entries []exchange.BillEntry, limit int) exchange.BillPage {
+	exchange.SortBillsNewestFirst(entries)
+	return exchange.BillPage{Entries: trimBills(entries, limit), HasMore: true}
 }
 
 // billEntries 把一条账单转成流水。永续、交割的交易账单（type 2）里 balChg 是已实现盈亏和手续费的合计，
 // 拆成手续费和已实现盈亏两条，与币安的口径一致；其他账单记一条余额变动。
-func billEntries(row billPayload) ([]exchange.LedgerEntry, error) {
+func billEntries(row billPayload) ([]exchange.BillEntry, error) {
 	at := millisString(row.Ts)
 	if row.BillID == "" || at.IsZero() {
 		return nil, exchange.Rejected("bill lacks billId or ts", nil)
 	}
-	base := exchange.LedgerEntry{
-		ID: row.BillID, Time: at, Type: billLedgerType(row.Type), ExchangeType: row.Type + "/" + row.SubType,
+	base := exchange.BillEntry{
+		ID: row.BillID, Time: at, Type: billBillType(row.Type), ExchangeType: row.Type + "/" + row.SubType,
 		Asset: row.Ccy, ExchangeSymbol: row.InstID, TradeID: row.TradeID, Info: row.Notes,
 	}
 	if row.Type == "2" && (row.InstType == "SWAP" || row.InstType == "FUTURES") {
-		var out []exchange.LedgerEntry
+		var out []exchange.BillEntry
 		for _, part := range []struct {
 			suffix string
-			kind   exchange.LedgerType
+			kind   exchange.BillType
 			raw    string
-		}{{":pnl", exchange.LedgerRealizedPnL, row.Pnl}, {":fee", exchange.LedgerFee, row.Fee}} {
+		}{{":pnl", exchange.BillRealizedPnL, row.Pnl}, {":fee", exchange.BillFee, row.Fee}} {
 			amount, err := exchange.DecimalOrZero(part.raw)
 			if err != nil {
 				return nil, err
@@ -186,28 +186,28 @@ func billEntries(row billPayload) ([]exchange.LedgerEntry, error) {
 		return nil, err
 	}
 	base.Amount = amount
-	return []exchange.LedgerEntry{base}, nil
+	return []exchange.BillEntry{base}, nil
 }
 
-// billLedgerType 按 OKX 账单类型映射：1 划转、2 交易、5 强平、7 利息、8 资金费、9 ADL。
-func billLedgerType(value string) exchange.LedgerType {
+// billBillType 按 OKX 账单类型映射：1 划转、2 交易、5 强平、7 利息、8 资金费、9 ADL。
+func billBillType(value string) exchange.BillType {
 	switch value {
 	case "1":
-		return exchange.LedgerTransfer
+		return exchange.BillTransfer
 	case "2":
-		return exchange.LedgerTrade
+		return exchange.BillTrade
 	case "5", "9":
-		return exchange.LedgerLiquidation
+		return exchange.BillLiquidation
 	case "7":
-		return exchange.LedgerInterest
+		return exchange.BillInterest
 	case "8":
-		return exchange.LedgerFundingFee
+		return exchange.BillFundingFee
 	default:
-		return exchange.LedgerOther
+		return exchange.BillOther
 	}
 }
 
-func trimLedger(entries []exchange.LedgerEntry, limit int) []exchange.LedgerEntry {
+func trimBills(entries []exchange.BillEntry, limit int) []exchange.BillEntry {
 	if len(entries) > limit {
 		return entries[:limit]
 	}

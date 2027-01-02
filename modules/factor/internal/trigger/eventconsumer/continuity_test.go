@@ -81,7 +81,7 @@ func periodDelivery(t *testing.T, eventID string, period time.Time, universe, fa
 		status = "degraded"
 	}
 	payload := &eventpb.DatasetPeriodCompleted{
-		DatasetId: "bars", Frequency: "1m", PeriodTime: period.Unix(), Status: status, Source: "ledger", SnapshotRef: "scope-1",
+		DatasetId: "bars", Frequency: "1m", PeriodTime: period.Unix(), Status: status, Source: "tracker", SnapshotRef: "scope-1",
 		UniverseSubjectIds: universe, FailedSubjects: failed,
 		CompletedAt: period.Add(time.Minute).UnixMilli(),
 	}

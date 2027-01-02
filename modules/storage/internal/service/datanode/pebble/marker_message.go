@@ -15,8 +15,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// LedgerPeriodCompleted 是序列账本判定出的周期完成结果（source=ledger），由 storage-primary 自己在周期封口时生成。
-type LedgerPeriodCompleted struct {
+// TrackerPeriodCompleted 是周期跟踪器判定出的周期完成结果（source=tracker），由 storage-primary 自己在周期封口时生成。
+type TrackerPeriodCompleted struct {
 	DatasetID          string
 	Frequency          string
 	PeriodTime         int64
@@ -28,25 +28,25 @@ type LedgerPeriodCompleted struct {
 	CompletedAt int64
 }
 
-// BuildLedgerPeriodCompletedMessage 把账本的判定结果构造成 DatasetPeriodCompleted（source=ledger）事件；
+// BuildTrackerPeriodCompletedMessage 把账本的判定结果构造成 DatasetPeriodCompleted（source=tracker）事件；
 // traceID 写进信封（封口这次请求、这一轮的链路号，可以为空），不参与事件 ID。
-func BuildLedgerPeriodCompletedMessage(spaceID, traceID string, completed *LedgerPeriodCompleted) ([]byte, string, error) {
+func BuildTrackerPeriodCompletedMessage(spaceID, traceID string, completed *TrackerPeriodCompleted) ([]byte, string, error) {
 	if completed == nil {
-		return nil, "", invalid("ledger period completion is required")
+		return nil, "", invalid("tracker period completion is required")
 	}
 	payload := &eventpb.DatasetPeriodCompleted{
 		DatasetId: completed.DatasetID, Frequency: completed.Frequency, PeriodTime: completed.PeriodTime,
-		Status: completed.Status, Source: "ledger", SnapshotRef: completed.SnapshotRef,
+		Status: completed.Status, Source: "tracker", SnapshotRef: completed.SnapshotRef,
 		UniverseSubjectIds: normalizedIDs(completed.UniverseSubjectIDs),
 		FailedSubjects:     normalizedIDs(completed.FailedSubjects),
 		CompletedAt:        completed.CompletedAt,
 	}
 	encodedPayload, err := proto.MarshalOptions{Deterministic: true}.Marshal(payload)
 	if err != nil {
-		return nil, "", fmt.Errorf("marshal ledger period completion payload: %w", err)
+		return nil, "", fmt.Errorf("marshal tracker period completion payload: %w", err)
 	}
 	payloadHash := sha256.Sum256(encodedPayload)
-	eventID := stableMarkerID("period-completed", "ledger", spaceID, payload.GetDatasetId(), payload.GetFrequency(), strconv.FormatInt(payload.GetPeriodTime(), 10), hex.EncodeToString(payloadHash[:16]))
+	eventID := stableMarkerID("period-completed", "tracker", spaceID, payload.GetDatasetId(), payload.GetFrequency(), strconv.FormatInt(payload.GetPeriodTime(), 10), hex.EncodeToString(payloadHash[:16]))
 	return buildMarkerMessage(events.DatasetPeriodCompleted, eventID, spaceID, traceID, payload.GetDatasetId(), time.UnixMilli(payload.GetCompletedAt()), payload)
 }
 

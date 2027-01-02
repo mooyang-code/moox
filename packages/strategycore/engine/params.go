@@ -44,7 +44,7 @@ func EvaluateParams(program *dsl.Program, frame Frame, decls map[string][]dsl.Pa
 	return EvaluateParamsDense(program, df, decls, session)
 }
 
-// EvaluateParamsDense 直接在稠密帧上求出下一期的参数快照（复用 session 缓冲，避免构造 map 帧）。
+// EvaluateParamsDense 直接在高速列帧上求出下一期的参数快照（复用 session 缓冲，避免构造 map 帧）。
 func EvaluateParamsDense(program *dsl.Program, df *DenseFrame, decls map[string][]dsl.ParamDecl, session *EvalSession) ParamOutcome {
 	outcome := ParamOutcome{Params: ParamSet{}}
 	if program == nil || len(program.Params) == 0 || df == nil {
@@ -133,7 +133,7 @@ func findDecl(decls []dsl.ParamDecl, name string) (dsl.ParamDecl, bool) {
 	return dsl.ParamDecl{}, false
 }
 
-// evaluateParamDense 使用字节码 VM 与稠密视图求出一个参数的统一值与覆盖。
+// evaluateParamDense 使用字节码 VM 与连续列视图求出一个参数的统一值与覆盖。
 func evaluateParamDense(ctx *denseEvalCtx, view *DenseMarketView, param dsl.CompiledParam, ids []uint32) (ParamValue, string, bool) {
 	value := ParamValue{}
 	constant := len(param.Default.AllColumns()) == 0 && len(param.Default.AllPreviousColumns()) == 0 &&

@@ -13,9 +13,9 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
@@ -595,7 +595,7 @@ func TestExtractReplayEventsEdgeBranches(t *testing.T) {
 
 	// 1. 微小实仓 (< 5e-9) 开仓与平仓不把数量抹成 0
 	tinyQty := 4.9e-9
-	openEvents, err := sim.ExtractInstrumentEvents(barEnd, nil, map[string]*ledger.Position{
+	openEvents, err := sim.ExtractInstrumentEvents(barEnd, nil, map[string]*book.Position{
 		"BTC-USDT|spot": {Quantity: tinyQty, LastPrice: 102000, Value: 0.0005},
 	}, map[string]float64{"BTC-USDT|spot": 102000}, map[string]float64{"BTC-USDT|spot": 102000}, nil)
 	if err != nil || len(openEvents) != 1 || openEvents[0].Action != store.EventOpenLong || openEvents[0].Quantity != tinyQty || openEvents[0].Price != 102000 {
@@ -609,7 +609,7 @@ func TestExtractReplayEventsEdgeBranches(t *testing.T) {
 	}
 
 	// 2. liquidatedKeys 含某键但 prev==0、curr>0 时，DeriveInstrumentAction 判为 open_long，价格与市值必须取当期持仓
-	mixedEvents, err := sim.ExtractInstrumentEvents(barEnd, nil, map[string]*ledger.Position{
+	mixedEvents, err := sim.ExtractInstrumentEvents(barEnd, nil, map[string]*book.Position{
 		"ETH-USDT|swap": {Quantity: 2, LastPrice: 3000, Value: 6000},
 	}, map[string]float64{"ETH-USDT|swap": 3000}, map[string]float64{"ETH-USDT|swap": 3000}, []string{"ETH-USDT|swap"})
 	if err != nil || len(mixedEvents) != 1 || mixedEvents[0].Action != store.EventOpenLong || mixedEvents[0].Price != 3000 || mixedEvents[0].Value != 6000 {
@@ -631,7 +631,7 @@ func TestExtractReplayEventsEdgeBranches(t *testing.T) {
 	}
 
 	// 4. 缺少市场后缀的键必须报错（不回退裸键）
-	if _, err := sim.ExtractInstrumentEvents(barEnd, nil, map[string]*ledger.Position{
+	if _, err := sim.ExtractInstrumentEvents(barEnd, nil, map[string]*book.Position{
 		"BTC-USDT": {Quantity: 1, LastPrice: 100, Value: 100},
 	}, map[string]float64{"BTC-USDT": 100}, map[string]float64{"BTC-USDT": 100}, nil); err == nil {
 		t.Fatal("缺少市场后缀的持仓键应报错")

@@ -390,7 +390,7 @@ func collectorDelivery(t *testing.T, eventID string) *jetstream.Delivery {
 	period := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
 	payload := &eventpb.DatasetPeriodCompleted{
 		DatasetId: "bars", Frequency: "1m", PeriodTime: period.Unix(), Status: "degraded",
-		Source: "ledger", SnapshotRef: "scope-1",
+		Source: "tracker", SnapshotRef: "scope-1",
 		UniverseSubjectIds: []string{"ETH", "BTC"}, FailedSubjects: []string{"ETH"},
 		CompletedAt: period.Add(time.Minute).UnixMilli(),
 	}
@@ -514,7 +514,7 @@ func stockDelivery(t *testing.T, eventID string, period time.Time) *jetstream.De
 	require.NoError(t, err)
 	payload := &eventpb.DatasetPeriodCompleted{
 		DatasetId: "stock_bars", Frequency: "5m", PeriodTime: period.Unix(), Status: "complete",
-		Source: "ledger", SnapshotRef: "scope-1", UniverseSubjectIds: []string{"600000.SH"},
+		Source: "tracker", SnapshotRef: "scope-1", UniverseSubjectIds: []string{"600000.SH"},
 		CompletedAt: period.Add(5 * time.Minute).UnixMilli(),
 	}
 	raw, err := registry.MarshalMessage(events.DatasetPeriodCompleted, payload, events.PublishOptions{

@@ -1,4 +1,4 @@
-package ledger
+package book
 
 // TradeSide 表示单腿成交的方向（现货/股票为买入或卖出；永续按开平仓方向折算）。
 type TradeSide uint8

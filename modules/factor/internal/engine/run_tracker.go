@@ -13,7 +13,7 @@ import (
 )
 
 // runTracker keeps the latest live period per factor task in memory. The period
-// pipeline has no durable ledger by design, so these values are only meant for
+// pipeline has no durable log by design, so these values are only meant for
 // status display and reset on restart.
 type runTracker struct {
 	mu   sync.RWMutex

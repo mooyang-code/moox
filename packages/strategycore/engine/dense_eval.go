@@ -13,7 +13,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
-// EvaluateWithOptions 使用单套稠密化引擎对一帧输入求值；opts.Explain=false 时跳过展示用 Decision.Items，
+// EvaluateWithOptions 使用统一高速引擎对一帧输入求值；opts.Explain=false 时跳过展示用 Decision.Items，
 // opts.Session 非空时复用跨 bar 工作区与缓存。
 func EvaluateWithOptions(program *dsl.Program, frame Frame, previous State, opts EvaluateOptions) (Decision, error) {
 	if program == nil {
@@ -32,7 +32,7 @@ func EvaluateWithOptions(program *dsl.Program, frame Frame, previous State, opts
 	return EvaluateDense(program, df, previous, opts)
 }
 
-// EvaluateDense 直接在稠密帧上执行策略求值（零 map 帧转换），供 MooLab 与回放热路径直接调用。
+// EvaluateDense 直接在高速列帧上执行策略求值（零 map 帧转换），供 MooLab 与回放热路径直接调用。
 func EvaluateDense(program *dsl.Program, df *DenseFrame, previous State, opts EvaluateOptions) (Decision, error) {
 	if program == nil {
 		return Decision{}, errors.New("策略程序为空")
@@ -42,7 +42,7 @@ func EvaluateDense(program *dsl.Program, df *DenseFrame, previous State, opts Ev
 		return Decision{}, errors.New("策略程序没有确定市场模式")
 	}
 	if df == nil {
-		return Decision{}, errors.New("稠密帧为空")
+		return Decision{}, errors.New("高速列帧为空")
 	}
 	session := opts.Session
 	if session == nil || session.Program != program {
@@ -494,7 +494,7 @@ func (c *denseEvalCtx) marketUnavailable(market string) bool {
 	return false
 }
 
-// ---------- 稠密缺失判定与冻结 ----------
+// ---------- 高速缺失判定与冻结 ----------
 
 type denseCauseFlags struct {
 	any       bool
@@ -815,7 +815,7 @@ func (c *denseEvalCtx) denseFrozenSet(previous State, candidates []string, scope
 	return c.denseFrozenSetSyms(previous, syms, scope, view, dstBits)
 }
 
-// ---------- 稠密集合划分（denseRuleSets） ----------
+// ---------- 高速集合划分（denseRuleSets） ----------
 
 type denseRuleSets struct {
 	expected      []uint32
@@ -1727,7 +1727,7 @@ func (c *denseEvalCtx) denseApplyScale(rp *ruleDensePlan, view *DenseMarketView,
 	}
 }
 
-// ---------- 稠密止损追踪器与分组名额 ----------
+// ---------- 高速止损追踪器与分组名额 ----------
 
 type denseStopTracker struct {
 	stop     *dsl.Stop
@@ -1982,7 +1982,7 @@ func (q *denseGroupQuota) admit(sym uint32) string {
 	return ""
 }
 
-// ---------- 配对策略稠密求值 ----------
+// ---------- 配对策略高速求值 ----------
 
 func denseEvaluatePairs(program *dsl.Program, frame Frame, previous State, session *EvalSession, explain bool) Decision {
 	mode := program.Strategy.Market

@@ -107,7 +107,7 @@ func (d FactorDef) Compiled() *factorexpr.Factor { return d.compiled }
 
 // DefinitionHash 是因子完整计算契约的指纹（设计 9.3）：expr 语义版本、规范程序文本与 allow_partial_universe。
 // 只改注释、格式、let 名不会改变它；任何影响结果的改动都会改变它。它在读取时派生、不落库。
-// Spec 编译失败（只在管理端与引擎的 expr 版本不一致时出现）时按原文派生一个稳定、非空的指纹：周期标记与跳过账本
+// Spec 编译失败（只在管理端与引擎的 expr 版本不一致时出现）时按原文派生一个稳定、非空的指纹：周期标记与缺口日志
 // 要求指纹非空，且原文不变时指纹不变；它与任何可编译定义的指纹都不同。没有 Spec 时返回空串。
 func DefinitionHash(def FactorDef) string {
 	compiled, err := CompileDefinition(def)

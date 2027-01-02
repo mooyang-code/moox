@@ -31,7 +31,7 @@ describe("详情页模型", () => {
     expect(tabFromQuery("orders")).toBe("overview");
     expect(tradeKindFromQuery("orders")).toBe("orders");
     expect(tradeKindFromQuery("fills")).toBe("fills");
-    expect(tradeKindFromQuery("ledger")).toBe("ledger");
+    expect(tradeKindFromQuery("bills")).toBe("bills");
     expect(tradeKindFromQuery(undefined)).toBe("orders");
     expect(tradeKindFromQuery("nope")).toBe("orders");
   });

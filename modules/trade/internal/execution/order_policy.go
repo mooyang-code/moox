@@ -70,8 +70,8 @@ type OrderPolicy interface {
 	NeedsExecutableQuote() bool
 	// ResolveExecutableQuote 读取方向可执行价并校验新鲜度。
 	ResolveExecutableQuote(ctx context.Context, key exchange.SymbolKey, side exchange.Side, now time.Time, maxAge time.Duration) (shared.Decimal, time.Time, error)
-	// UsesLocalFundsLedger 报告资金预留检查是否走本地模拟余额账本而非交易所快照。
-	UsesLocalFundsLedger() bool
+	// UsesLocalFundsBook 报告资金预留检查是否走本地模拟余额账本而非交易所快照。
+	UsesLocalFundsBook() bool
 	// ConfirmsCancelLocally 报告撤单成功回执后是否由本地直接确认终态。
 	ConfirmsCancelLocally() bool
 	// NeedsMarginPoolSnapshot 报告该订单预留是否与合约保证金共用模拟盘单一资金池。
@@ -178,7 +178,7 @@ func (p LiveOrderPolicy) ResolveExecutableQuote(ctx context.Context, key exchang
 	return resolveExecutableQuote(ctx, p.Adapter, key, side, now, maxAge)
 }
 
-func (LiveOrderPolicy) UsesLocalFundsLedger() bool  { return false }
+func (LiveOrderPolicy) UsesLocalFundsBook() bool    { return false }
 func (LiveOrderPolicy) ConfirmsCancelLocally() bool { return false }
 func (LiveOrderPolicy) NeedsMarginPoolSnapshot(store.TradingAccountRecord, string, bool) bool {
 	return false
@@ -238,7 +238,7 @@ func (p PaperOrderPolicy) ResolveExecutableQuote(ctx context.Context, key exchan
 	return resolveExecutableQuote(ctx, p.Adapter, key, side, now, maxAge)
 }
 
-func (PaperOrderPolicy) UsesLocalFundsLedger() bool  { return true }
+func (PaperOrderPolicy) UsesLocalFundsBook() bool    { return true }
 func (PaperOrderPolicy) ConfirmsCancelLocally() bool { return true }
 
 func (PaperOrderPolicy) NeedsMarginPoolSnapshot(account store.TradingAccountRecord, reservedAsset string, reduceOnly bool) bool {

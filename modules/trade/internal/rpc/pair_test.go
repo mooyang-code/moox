@@ -43,7 +43,7 @@ func performanceOf(t *testing.T, long, short targetapp.PairLegView, funding acco
 
 // 现货多、永续空：价格涨 10%，两条腿相抵，价差为 0。现货成交没有已实现盈亏，不能靠它算。
 func TestPairPerformanceSpotSwap(t *testing.T) {
-	funding := accountFunding{from: time.UnixMilli(1), entries: []exchange.LedgerEntry{
+	funding := accountFunding{from: time.UnixMilli(1), entries: []exchange.BillEntry{
 		{ExchangeSymbol: "BTCUSDT", Asset: "USDT", Amount: shared.MustDecimal("3"), Time: time.UnixMilli(1500)},
 		{ExchangeSymbol: "BTCUSDT", Asset: "USDT", Amount: shared.MustDecimal("9"), Time: time.UnixMilli(500)}, // 建仓之前，不算
 		{ExchangeSymbol: "ETHUSDT", Asset: "USDT", Amount: shared.MustDecimal("9"), Time: time.UnixMilli(1500)},
@@ -297,19 +297,19 @@ func TestListPairsAcrossAccounts(t *testing.T) {
 
 // incomeAdapter 模拟交易所资金流水：每次返回窗口内最新的一页，days 是哪几天前有资金费；endless 时永远翻不完。
 type incomeAdapter struct {
-	ledgerAdapter
+	billAdapter
 	days    []int
 	endless bool
 }
 
-func (a *incomeAdapter) ListLedger(_ context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
+func (a *incomeAdapter) ListBills(_ context.Context, query exchange.BillQuery) (exchange.BillPage, error) {
 	for _, day := range a.days {
 		if at := daysAgo(day); at.Before(query.End) && !at.Before(query.Start) {
-			return exchange.LedgerPage{HasMore: a.endless || day != a.days[len(a.days)-1], Entries: []exchange.LedgerEntry{{
-				ID: fmt.Sprint(day), Time: at, Type: exchange.LedgerFundingFee, Asset: "USDT", Amount: shared.MustDecimal("1"), ExchangeSymbol: "ANTUSDT"}}}, nil
+			return exchange.BillPage{HasMore: a.endless || day != a.days[len(a.days)-1], Entries: []exchange.BillEntry{{
+				ID: fmt.Sprint(day), Time: at, Type: exchange.BillFundingFee, Asset: "USDT", Amount: shared.MustDecimal("1"), ExchangeSymbol: "ANTUSDT"}}}, nil
 		}
 	}
-	return exchange.LedgerPage{}, nil
+	return exchange.BillPage{}, nil
 }
 
 // 实盘资金费翻交易所流水：没翻完、或早于 90 天的那一段记进 from，由每一对按自己的起点判断；会话不在时写明原因。
@@ -326,7 +326,7 @@ func TestPairFundingFromExchange(t *testing.T) {
 		return funding["account-a"]
 	}
 	income := func(endless bool, days ...int) adapterMap {
-		return adapterMap{"account-a": &incomeAdapter{ledgerAdapter: ledgerAdapter{supported: true}, days: days, endless: endless}}
+		return adapterMap{"account-a": &incomeAdapter{billAdapter: billAdapter{supported: true}, days: days, endless: endless}}
 	}
 	complete := fetch(income(false, 1, 2, 3), 10)
 	require.Empty(t, complete.note)
@@ -343,8 +343,8 @@ func TestPairFundingFromExchange(t *testing.T) {
 
 // 资金费只看成交过这一对的账户；成交不完整时按整对判断，只有一个永续账户才算得出来。
 func TestPairFundingByAccount(t *testing.T) {
-	entry := func(symbol string, at int64) exchange.LedgerEntry {
-		return exchange.LedgerEntry{ExchangeSymbol: symbol, Amount: shared.MustDecimal("1"), Time: time.UnixMilli(at)}
+	entry := func(symbol string, at int64) exchange.BillEntry {
+		return exchange.BillEntry{ExchangeSymbol: symbol, Amount: shared.MustDecimal("1"), Time: time.UnixMilli(at)}
 	}
 	fill := func(accountID, instrumentID, side, quantity string, at int64) store.FillRecord {
 		record := pairFill(instrumentID, side, quantity, "1", "0", "USDT", at)
@@ -372,20 +372,20 @@ func TestPairFundingByAccount(t *testing.T) {
 	// 已在旧账户上平仓：新成员取不到流水、在别处收过同一个合约的资金费，都不影响它。
 	closed := []store.FillRecord{fill("old", btc, "BUY", "1", 1000), fill("old", eth, "SELL", "1", 1000), fill("old", btc, "SELL", "1", 3000), fill("old", eth, "BUY", "1", 3000)}
 	funding := map[string]accountFunding{
-		"old": {from: from, entries: []exchange.LedgerEntry{entry("BTCUSDT", 2000)}},
-		"new": {from: from, note: "账户 new 的资金费没有取到", entries: []exchange.LedgerEntry{entry("BTCUSDT", 2000)}},
+		"old": {from: from, entries: []exchange.BillEntry{entry("BTCUSDT", 2000)}},
+		"new": {from: from, note: "账户 new 的资金费没有取到", entries: []exchange.BillEntry{entry("BTCUSDT", 2000)}},
 	}
 	pair := run(leg(btc, "0"), leg(eth, "0"), funding, closed...)
 	require.Equal(t, "1", pair.GetFunding())
 	require.Empty(t, pair.GetNote())
 	// 换到新账户重新建仓：各算各的起点，新账户的流水只要盖住自己的起点就够。
-	funding["new"] = accountFunding{from: time.UnixMilli(3500), entries: []exchange.LedgerEntry{entry("BTCUSDT", 3600), entry("BTCUSDT", 5000)}}
+	funding["new"] = accountFunding{from: time.UnixMilli(3500), entries: []exchange.BillEntry{entry("BTCUSDT", 3600), entry("BTCUSDT", 5000)}}
 	pair = run(leg(btc, "1", "new"), leg(eth, "-1", "new"), funding, append(closed, fill("new", btc, "BUY", "1", 4000), fill("new", eth, "SELL", "1", 4000))...)
 	require.Equal(t, "2", pair.GetFunding())
 	require.Empty(t, pair.GetNote())
 
 	// 现货、永续分在两个账户，永续较早的成交已清理：只有一个永续账户，从这一对的起点算，不能从它留下的第一笔算。
-	funding = map[string]accountFunding{"swap": {from: from, entries: []exchange.LedgerEntry{entry("BTCUSDT", 2000), entry("BTCUSDT", 7000)}}}
+	funding = map[string]accountFunding{"swap": {from: from, entries: []exchange.BillEntry{entry("BTCUSDT", 2000), entry("BTCUSDT", 7000)}}}
 	pair = run(leg(spot, "9", "spot"), leg(btc, "-9", "swap"), funding, fill("spot", spot, "BUY", "9", 1000), fill("swap", btc, "SELL", "1", 6000))
 	require.Equal(t, "2", pair.GetFunding())
 

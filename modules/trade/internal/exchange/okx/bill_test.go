@@ -12,7 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 )
 
-func TestBillsLedgerPaginatesAndMapsTypes(t *testing.T) {
+func TestBillsBillsPaginatesAndMapsTypes(t *testing.T) {
 	var paths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		paths = append(paths, request.URL.Path)
@@ -35,7 +35,7 @@ func TestBillsLedgerPaginatesAndMapsTypes(t *testing.T) {
 	}))
 	defer server.Close()
 	now := time.Now()
-	page, err := swapAdapter(server.URL).ListLedger(context.Background(), exchange.LedgerQuery{Start: now.Add(-time.Hour), End: now, Limit: 120})
+	page, err := swapAdapter(server.URL).ListBills(context.Background(), exchange.BillQuery{Start: now.Add(-time.Hour), End: now, Limit: 120})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,14 +46,14 @@ func TestBillsLedgerPaginatesAndMapsTypes(t *testing.T) {
 		t.Fatalf("paths = %v", paths)
 	}
 	for _, entry := range page.Entries[:3] {
-		want := map[string]exchange.LedgerType{"7": exchange.LedgerInterest, "8": exchange.LedgerFundingFee, "1": exchange.LedgerTransfer}[strings.Split(entry.ExchangeType, "/")[0]]
+		want := map[string]exchange.BillType{"7": exchange.BillInterest, "8": exchange.BillFundingFee, "1": exchange.BillTransfer}[strings.Split(entry.ExchangeType, "/")[0]]
 		if entry.Type != want || entry.Amount.String() != "-0.5" || entry.Asset != "USDT" {
 			t.Fatalf("entry = %+v", entry)
 		}
 	}
 }
 
-func TestBillsLedgerUsesArchiveForOlderWindow(t *testing.T) {
+func TestBillsBillsUsesArchiveForOlderWindow(t *testing.T) {
 	var path string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		path = request.URL.Path
@@ -61,7 +61,7 @@ func TestBillsLedgerUsesArchiveForOlderWindow(t *testing.T) {
 	}))
 	defer server.Close()
 	now := time.Now()
-	page, err := swapAdapter(server.URL).ListLedger(context.Background(), exchange.LedgerQuery{Start: now.Add(-30 * 24 * time.Hour), End: now, Limit: 10})
+	page, err := swapAdapter(server.URL).ListBills(context.Background(), exchange.BillQuery{Start: now.Add(-30 * 24 * time.Hour), End: now, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,17 +76,17 @@ func TestSwapTradeBillSplitsFeeAndPnl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 || entries[0].Type != exchange.LedgerRealizedPnL || entries[0].Amount.String() != "1.5" ||
-		entries[1].Type != exchange.LedgerFee || entries[1].Amount.String() != "-0.02" || entries[0].ID == entries[1].ID {
+	if len(entries) != 2 || entries[0].Type != exchange.BillRealizedPnL || entries[0].Amount.String() != "1.5" ||
+		entries[1].Type != exchange.BillFee || entries[1].Amount.String() != "-0.02" || entries[0].ID == entries[1].ID {
 		t.Fatalf("entries = %+v", entries)
 	}
 	spot, err := billEntries(billPayload{BillID: "10", InstType: "SPOT", Type: "2", Ccy: "BTC", BalChg: "0.01", Ts: "1700000000000"})
-	if err != nil || len(spot) != 1 || spot[0].Type != exchange.LedgerTrade || spot[0].Amount.String() != "0.01" {
+	if err != nil || len(spot) != 1 || spot[0].Type != exchange.BillTrade || spot[0].Amount.String() != "0.01" {
 		t.Fatalf("spot = %+v, %v", spot, err)
 	}
 }
 
-func TestBillsLedgerReturnsPartialWhenRateLimited(t *testing.T) {
+func TestBillsBillsReturnsPartialWhenRateLimited(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		calls++
@@ -102,7 +102,7 @@ func TestBillsLedgerReturnsPartialWhenRateLimited(t *testing.T) {
 	}))
 	defer server.Close()
 	now := time.Now()
-	page, err := swapAdapter(server.URL).ListLedger(context.Background(), exchange.LedgerQuery{Start: now.Add(-time.Hour), End: now, Limit: 500})
+	page, err := swapAdapter(server.URL).ListBills(context.Background(), exchange.BillQuery{Start: now.Add(-time.Hour), End: now, Limit: 500})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestBillsLedgerReturnsPartialWhenRateLimited(t *testing.T) {
 	}
 }
 
-func TestBillsLedgerKeepsOnlyOwnMarketTradeBills(t *testing.T) {
+func TestBillsBillsKeepsOnlyOwnMarketTradeBills(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		ok(w, `[{"billId":"3","instType":"SPOT","type":"2","ccy":"BTC","balChg":"0.1","ts":"1700000000003"},
 			{"billId":"2","instType":"SWAP","type":"8","ccy":"USDT","balChg":"-0.2","ts":"1700000000002"},
@@ -119,16 +119,16 @@ func TestBillsLedgerKeepsOnlyOwnMarketTradeBills(t *testing.T) {
 	}))
 	defer server.Close()
 	now := time.Now()
-	page, err := swapAdapter(server.URL).ListLedger(context.Background(), exchange.LedgerQuery{Start: now.Add(-time.Hour), End: now, Limit: 10})
+	page, err := swapAdapter(server.URL).ListBills(context.Background(), exchange.BillQuery{Start: now.Add(-time.Hour), End: now, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Entries) != 2 || page.Entries[0].ID != "2" || page.Entries[1].Type != exchange.LedgerTransfer {
+	if len(page.Entries) != 2 || page.Entries[0].ID != "2" || page.Entries[1].Type != exchange.BillTransfer {
 		t.Fatalf("entries = %+v", page.Entries)
 	}
 }
 
-func TestDualMarketBillsLedgerFiltersByQueryMarketAndStampsMarket(t *testing.T) {
+func TestDualMarketBillsBillsFiltersByQueryMarketAndStampsMarket(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		ok(w, `[{"billId":"4","instType":"OPTION","type":"2","ccy":"USDT","balChg":"-1","ts":"1700000000004"},
 			{"billId":"3","instType":"SPOT","type":"2","ccy":"BTC","balChg":"0.1","ts":"1700000000003"},
@@ -140,22 +140,22 @@ func TestDualMarketBillsLedgerFiltersByQueryMarketAndStampsMarket(t *testing.T) 
 	adapter := wholeAccountAdapter(server.URL)
 
 	// 不指定 Market：返回 SPOT + SWAP + 账户级划转，过滤掉 OPTION。
-	all, err := adapter.ListLedger(context.Background(), exchange.LedgerQuery{Start: now.Add(-time.Hour), End: now, Limit: 10})
+	all, err := adapter.ListBills(context.Background(), exchange.BillQuery{Start: now.Add(-time.Hour), End: now, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(all.Entries) != 3 || all.Entries[0].ID != "3" || all.Entries[0].Market != exchange.MarketTypeSpot ||
 		all.Entries[1].ID != "2" || all.Entries[1].Market != exchange.MarketTypeSwap ||
-		all.Entries[2].Type != exchange.LedgerTransfer {
+		all.Entries[2].Type != exchange.BillTransfer {
 		t.Fatalf("all entries = %+v", all.Entries)
 	}
 
 	// 指定 Market=swap：保留 SWAP + 账户级划转，过滤 SPOT。
-	onlySwap, err := adapter.ListLedger(context.Background(), exchange.LedgerQuery{Market: exchange.MarketTypeSwap, Start: now.Add(-time.Hour), End: now, Limit: 10})
+	onlySwap, err := adapter.ListBills(context.Background(), exchange.BillQuery{Market: exchange.MarketTypeSwap, Start: now.Add(-time.Hour), End: now, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(onlySwap.Entries) != 2 || onlySwap.Entries[0].ID != "2" || onlySwap.Entries[1].Type != exchange.LedgerTransfer {
+	if len(onlySwap.Entries) != 2 || onlySwap.Entries[0].ID != "2" || onlySwap.Entries[1].Type != exchange.BillTransfer {
 		t.Fatalf("swap entries = %+v", onlySwap.Entries)
 	}
 }

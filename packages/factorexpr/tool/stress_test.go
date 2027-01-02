@@ -215,7 +215,7 @@ func TestStressDeMagnitudeCatchesSingleExtremeOutlier(t *testing.T) {
 	}
 }
 
-func TestStressParamScanSubUniverseNeutralizationAndTrialLedgerOverfit(t *testing.T) {
+func TestStressParamScanSubUniverseNeutralizationAndTrialLogOverfit(t *testing.T) {
 	// 构造含 20 标的 × 80 天的数据集，覆盖：
 	// 1) 参数 ±20% 邻域扫描（window=20 -> [16,18,20,22,24] 与 --param window=30 -> [24,27,30,33,36]）；
 	// 2) Sub-universe 流动性收缩（仅低成交额微盘股有预测力，高流动性 Top 50%/30% 崩塌触发告警）；
@@ -303,13 +303,13 @@ func TestStressParamScanSubUniverseNeutralizationAndTrialLedgerOverfit(t *testin
 	require.NoError(t, os.WriteFile(libPath, []byte(libYAML), 0o600))
 
 	// A. 预置 50 条历史试验记录，第 51 次运行必须触发 >50 次过拟合红线告警。
-	ledgerPath := filepath.Join(dir, "trials.jsonl")
-	var ledgerBuf strings.Builder
+	logPath := filepath.Join(dir, "trials.jsonl")
+	var logBuf strings.Builder
 	for i := 0; i < 50; i++ {
-		fmt.Fprintf(&ledgerBuf, `{"timestamp":"2026-01-01T00:00:00Z","idea_id":"micro_idea","factor_id":"micro_alpha","output_name":"micro_alpha","horizon":1,"sample_size":50}`+"\n")
+		fmt.Fprintf(&logBuf, `{"timestamp":"2026-01-01T00:00:00Z","idea_id":"micro_idea","factor_id":"micro_alpha","output_name":"micro_alpha","horizon":1,"sample_size":50}`+"\n")
 	}
-	fmt.Fprintf(&ledgerBuf, `{"timestamp":"2026-01-01T00:00:00Z","idea_id":"other_idea","factor_id":"x","output_name":"x","horizon":1,"sample_size":50}`+"\n")
-	require.NoError(t, os.WriteFile(ledgerPath, []byte(ledgerBuf.String()), 0o600))
+	fmt.Fprintf(&logBuf, `{"timestamp":"2026-01-01T00:00:00Z","idea_id":"other_idea","factor_id":"x","output_name":"x","horizon":1,"sample_size":50}`+"\n")
+	require.NoError(t, os.WriteFile(logPath, []byte(logBuf.String()), 0o600))
 
 	resMicro, err := ComputeStress(StressOptions{
 		Library:      libPath,
@@ -320,7 +320,7 @@ func TestStressParamScanSubUniverseNeutralizationAndTrialLedgerOverfit(t *testin
 		Quantiles:    4,
 		GroupCol:     "sw_l1",
 		IdeaID:       "micro_idea",
-		TrialLogPath: ledgerPath,
+		TrialLogPath: logPath,
 	})
 	require.NoError(t, err)
 	require.Len(t, resMicro.Factors, 1)
@@ -334,7 +334,7 @@ func TestStressParamScanSubUniverseNeutralizationAndTrialLedgerOverfit(t *testin
 	require.InDelta(t, 6.0, fMicro.SubUniverse.Tiers[2].AvgUniverseSize, 1e-9)
 	require.True(t, fMicro.SubUniverse.Triggered, "仅微盘有效的因子在 Top 50%/30% 收缩下必须触发红线告警")
 
-	// 验证试验账本与 50 次红线告警。
+	// 验证试验日志与 50 次红线告警。
 	require.Equal(t, "micro_idea", fMicro.TrialDSR.IdeaID)
 	require.Equal(t, 50, fMicro.TrialDSR.PriorTrials)
 	require.Equal(t, 51, fMicro.TrialDSR.TotalTrials)
@@ -345,9 +345,9 @@ func TestStressParamScanSubUniverseNeutralizationAndTrialLedgerOverfit(t *testin
 	require.Contains(t, resMicro.Warnings[0], "已超 50 次调参过拟合警戒线")
 
 	// 验证账本追加落盘正确（原 51 行 + 新增 1 行 = 52 行）。
-	rawLedger, err := os.ReadFile(ledgerPath)
+	rawLog, err := os.ReadFile(logPath)
 	require.NoError(t, err)
-	lines := strings.Split(strings.TrimSpace(string(rawLedger)), "\n")
+	lines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
 	require.Len(t, lines, 52)
 
 	// 验证 DSR 与 ZScore 随显式 --trials 严格单调下降（在中等夏普的 ma_param 上，DSR 未饱和至 1.0）。
@@ -438,18 +438,18 @@ func TestStressParamScanSubUniverseNeutralizationAndTrialLedgerOverfit(t *testin
 	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &parsed))
 	require.Equal(t, 51, parsed.Factors[0].TrialDSR.TotalTrials)
 
-	badLedger := filepath.Join(dir, "bad.jsonl")
-	require.NoError(t, os.WriteFile(badLedger, []byte("{bad json\n"), 0o600))
+	badLog := filepath.Join(dir, "bad.jsonl")
+	require.NoError(t, os.WriteFile(badLog, []byte("{bad json\n"), 0o600))
 	_, err = ComputeStress(StressOptions{
 		Library:      libPath,
 		FactorIDs:    []string{"micro_alpha"},
 		Input:        csvPath,
 		Freq:         "1d",
 		Quantiles:    4,
-		TrialLogPath: badLedger,
+		TrialLogPath: badLog,
 	})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "解析试验账本")
+	require.Contains(t, err.Error(), "解析试验日志")
 }
 
 func TestStressNoLookaheadInTrailingLiquidity(t *testing.T) {
@@ -734,13 +734,13 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 		require.NoError(t, os.WriteFile(libPath, []byte(libYAML), 0o600))
 
 		// 4a) 账本无末尾换行追加 + 同批 2 个因子共享 --idea-id 合并计入 M = 2 + 再次相同运行去重不翻倍。
-		ledgerPath := filepath.Join(dir, "no_nl.jsonl")
+		logPath := filepath.Join(dir, "no_nl.jsonl")
 		// 故意省略末尾 \n，验证追加前自动补换行且第二次读取成功。
 		seedLine := `{"timestamp":"2026-01-01T00:00:00Z","idea_id":"batch_idea","factor_id":"old","output_name":"old","horizon":1,"sample_size":10}`
-		require.NoError(t, os.WriteFile(ledgerPath, []byte(seedLine), 0o600))
+		require.NoError(t, os.WriteFile(logPath, []byte(seedLine), 0o600))
 
 		resBatch, err := ComputeStress(StressOptions{
-			Library: libPath, Input: csvPath, Freq: "1d", Quantiles: 4, IdeaID: "batch_idea", TrialLogPath: ledgerPath,
+			Library: libPath, Input: csvPath, Freq: "1d", Quantiles: 4, IdeaID: "batch_idea", TrialLogPath: logPath,
 		})
 		require.NoError(t, err)
 		require.Len(t, resBatch.Factors, 2)
@@ -764,7 +764,7 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 
 		// 4b) 完全相同配置重跑（例如换 format）：去重不累加，TotalTrials 仍为 3 且 DuplicateSkipped == true。
 		resDup, err := ComputeStress(StressOptions{
-			Library: libPath, Input: csvPath, Freq: "1d", Quantiles: 4, IdeaID: "batch_idea", TrialLogPath: ledgerPath,
+			Library: libPath, Input: csvPath, Freq: "1d", Quantiles: 4, IdeaID: "batch_idea", TrialLogPath: logPath,
 		})
 		require.NoError(t, err)
 		require.Equal(t, 3, resDup.Factors[0].TrialDSR.TotalTrials)
@@ -774,7 +774,7 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 		// 4c) 改参后重跑：指纹变化，正常累加为 4。
 		resChanged, err := ComputeStress(StressOptions{
 			Library: libPath, FactorIDs: []string{"small_w"}, Input: csvPath, Freq: "1d", Quantiles: 4,
-			Params: []string{"small_w.w=5"}, IdeaID: "batch_idea", TrialLogPath: ledgerPath,
+			Params: []string{"small_w.w=5"}, IdeaID: "batch_idea", TrialLogPath: logPath,
 		})
 		require.NoError(t, err)
 		require.Equal(t, 4, resChanged.Factors[0].TrialDSR.TotalTrials)
@@ -799,7 +799,7 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 			Params: []string{"small_w.w=4"}, IdeaID: "edge_idea", TrialLogPath: exact50, Trials: 1,
 		})
 		require.NoError(t, err)
-		require.Equal(t, 51, r51Override.Factors[0].TrialDSR.LedgerTrials)
+		require.Equal(t, 51, r51Override.Factors[0].TrialDSR.LoggedTrials)
 		require.Equal(t, 1, r51Override.Factors[0].TrialDSR.TotalTrials)
 		require.True(t, r51Override.Factors[0].TrialDSR.OverfitTriggered, "--trials 1 不得掩盖账本已超 50 次的过拟合红线")
 		var md51 bytes.Buffer
@@ -821,7 +821,7 @@ func TestStressRound2RegressionsAndMutationGuards(t *testing.T) {
 		for _, badLine := range []string{"{}\n", "null\n", `{"factor_id":"x"}` + "\n"} {
 			badPath := filepath.Join(dir, "bad_entry.jsonl")
 			require.NoError(t, os.WriteFile(badPath, []byte(badLine), 0o600))
-			_, err := readTrialLedgerState(badPath)
+			_, err := readTrialLogState(badPath)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "第 1 行")
 		}
@@ -1222,13 +1222,13 @@ func TestStressRound3MutationKillsAndDeadZoneFixes(t *testing.T) {
 		csvB := filepath.Join(dir, "b.csv")
 		libA := filepath.Join(dir, "libA.yaml")
 		libB := filepath.Join(dir, "libB.yaml")
-		ledger := filepath.Join(dir, "cfg_trials.jsonl")
+		logPath := filepath.Join(dir, "cfg_trials.jsonl")
 		require.NoError(t, os.WriteFile(csvA, []byte(sb.String()), 0o600))
 		require.NoError(t, os.WriteFile(csvB, []byte(sb.String()), 0o600))
 		require.NoError(t, os.WriteFile(libA, []byte("- factor_id: f\n  name: f\n  spec: \"output: ts_mean(close, 3)\\n\"\n"), 0o600))
 		require.NoError(t, os.WriteFile(libB, []byte("- factor_id: f\n  name: f\n  spec: \"output: ts_mean(close, 4)\\n\"\n"), 0o600))
 
-		baseOpts := StressOptions{Library: libA, Input: csvA, Freq: "1d", Horizon: 1, Quantiles: 3, IdeaID: "cfg_idea", TrialLogPath: ledger}
+		baseOpts := StressOptions{Library: libA, Input: csvA, Freq: "1d", Horizon: 1, Quantiles: 3, IdeaID: "cfg_idea", TrialLogPath: logPath}
 		r1, err := ComputeStress(baseOpts)
 		require.NoError(t, err)
 		require.Equal(t, 1, r1.Factors[0].TrialDSR.TotalTrials)

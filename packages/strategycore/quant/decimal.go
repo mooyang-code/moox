@@ -612,7 +612,7 @@ func DivideProportional(total Decimal, orderedKeys []string, parts []int64) map[
 }
 
 // DivideProportionalSlice 是 DivideProportional 的无 map 切片版本（栈上 256 位中间算术），
-// dst 容量足够时原地复用，适合稠密权重配权热路径。
+// dst 容量足够时原地复用，适合高速权重配权热路径。
 func DivideProportionalSlice(total Decimal, parts []int64, dst []Decimal) []Decimal {
 	n := len(parts)
 	if n == 0 {

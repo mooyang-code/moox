@@ -143,7 +143,7 @@ func goldenNormalize(value any) any {
 	}
 }
 
-func TestSpotReplayMatchesPreMarketLedgerGolden(t *testing.T) {
+func TestSpotReplayMatchesPreMarketBookGolden(t *testing.T) {
 	path := filepath.Join("testdata", "spot_golden.json")
 	got := map[string]any{}
 	for _, scenario := range goldenScenarios() {

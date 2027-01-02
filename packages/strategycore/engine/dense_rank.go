@@ -14,7 +14,7 @@ import (
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
-// denseEvaluateRank 在稠密帧上执行 rank 规则求值（含 hold、holding、buffer、stop、group、then、column/signal/equal/rank 配权）。
+// denseEvaluateRank 在高速列帧上执行 rank 规则求值（含 hold、holding、buffer、stop、group、then、column/signal/equal/rank 配权）。
 func (c *denseEvalCtx) denseEvaluateRank(ruleIdx int, sets *denseRuleSets, previous RuleState, tolerance quant.Decimal) (ruleResult, error) {
 	rp := &c.schema.RulePlans[ruleIdx]
 	rule := rp.rule
@@ -1218,7 +1218,7 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 		return quant.Zero()
 	}
 
-	// 使用会话稠密缓冲与位图按槽位汇总各批次权重（位图扫描天然按 sym 升序，消除 200+ 标的的 pdqsort）。
+	// 使用会话连续缓冲与位图按槽位汇总各批次权重（位图扫描天然按 sym 升序，消除 200+ 标的的 pdqsort）。
 	s := c.session
 	if cap(s.batchWeights) < numSyms {
 		s.batchWeights = make([]quant.Decimal, numSyms)
@@ -1317,7 +1317,7 @@ func (c *denseEvalCtx) denseEvaluateHolding(
 	return outcome, nil
 }
 
-// ---------- 稠密 hold 规则求值（保留全部状态字段：TruncatedZero / WeightValues / Groups） ----------
+// ---------- 高速 hold 规则求值（保留全部状态字段：TruncatedZero / WeightValues / Groups） ----------
 
 func (c *denseEvalCtx) denseEvaluateHold(ruleIdx int, sets *denseRuleSets, previous RuleState, tolerance quant.Decimal) (ruleResult, error) {
 	rp := &c.schema.RulePlans[ruleIdx]
@@ -2032,7 +2032,7 @@ func denseHoldCanEnter(rp *ruleDensePlan, view *DenseMarketView, entryBind, exit
 	return true, nil
 }
 
-// ---------- 稠密选币、then、配权辅助 ----------
+// ---------- 高速选币、then、配权辅助 ----------
 
 func denseWithoutFrozenBatches(rebuild []int, previous RuleState, frozenBits []uint64, syms *SymbolIndex) []int {
 	if len(frozenBits) == 0 || len(rebuild) == 0 {

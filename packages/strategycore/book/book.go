@@ -1,5 +1,5 @@
-// Package ledger 是理论账本：按收盘价模拟现货与永续的成交、手续费与逐期结算，研究回放与策略池的成员净值共用。
-package ledger
+// Package book 是持仓簿（Position Book）：按收盘价模拟现货与永续的成交、手续费与逐期结算，研究回放与策略池的成员净值共用。
+package book
 
 import (
 	"encoding/json"
@@ -32,7 +32,7 @@ type Position struct {
 	MissingBars   int     `json:"missing_bars,omitempty"`
 }
 
-// Ledger 是理论账本：现金与持仓数量，不读 Trade。持仓键是 engine.TargetKey（标的 + 市场），同一个币的现货与永续是两个持仓，
+// Book 是持仓簿：现金与持仓数量，不读 Trade。持仓键是 engine.TargetKey（标的 + 市场），同一个币的现货与永续是两个持仓，
 // 不互相抵消；没有市场后缀的键按现货类处理。
 //
 // 现货按现金成交，权益里计入市值。永续不占用现金，按收盘价逐期结算：每期有价时把 Quantity × (收盘价 − 上期价) 记入现金，
@@ -50,7 +50,7 @@ type Position struct {
 // 启用 SetDenseMode(true) 时可跳过每期 map 同步并在 SyncPositions / MarshalJSON 时按需物化。
 //
 // 每根依次调用 Mark（估值与结算）和 Rebalance（清算与调仓）；Step / StepDense 是两者的合写。
-type Ledger struct {
+type Book struct {
 	Cash      float64              `json:"cash"`
 	Positions map[string]*Position `json:"positions"`
 	// SpotFeeRate 是现货类（现货、股票）的单边手续费率，SwapFeeRate 是永续的。
@@ -71,11 +71,11 @@ type Ledger struct {
 	CostModel CostModel `json:"-"`
 	// marked 为真表示本根已经估值、还没有调仓：同一根不能重复估值。
 	marked bool
-	dense  *denseLedger
+	dense  *denseBook
 }
 
-// ledgerJSON 保持与历史序列化结构逐字节一致的字段顺序、名称与 omitempty 标记。
-type ledgerJSON struct {
+// bookJSON 保持与历史序列化结构逐字节一致的字段顺序、名称与 omitempty 标记。
+type bookJSON struct {
 	Cash               float64              `json:"cash"`
 	Positions          map[string]*Position `json:"positions"`
 	SpotFeeRate        float64              `json:"spot_fee_rate"`
@@ -87,8 +87,8 @@ type ledgerJSON struct {
 	FundingBasis       map[string]float64   `json:"funding_basis,omitempty"`
 }
 
-// MarshalJSON 输出与历史格式逐字节兼容的 JSON；即使处于稠密跳过 map 同步模式，也能无副作用地从槽位数组完整物化全部持仓与资金费快照。
-func (l Ledger) MarshalJSON() ([]byte, error) {
+// MarshalJSON 输出与历史格式逐字节兼容的 JSON；即使处于高速跳过 map 同步模式，也能无副作用地从槽位数组完整物化全部持仓与资金费快照。
+func (l Book) MarshalJSON() ([]byte, error) {
 	positions := l.Positions
 	fundingBasis := l.FundingBasis
 	if d := l.dense; d != nil {
@@ -111,7 +111,7 @@ func (l Ledger) MarshalJSON() ([]byte, error) {
 			}
 		}
 	}
-	return json.Marshal(ledgerJSON{
+	return json.Marshal(bookJSON{
 		Cash:               l.Cash,
 		Positions:          positions,
 		SpotFeeRate:        l.SpotFeeRate,
@@ -125,8 +125,8 @@ func (l Ledger) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON 反序列化账本并重建内部槽位状态（处理状态里存在、当前帧尚未出现的历史标的）。
-func (l *Ledger) UnmarshalJSON(data []byte) error {
-	var raw ledgerJSON
+func (l *Book) UnmarshalJSON(data []byte) error {
+	var raw bookJSON
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (l *Ledger) UnmarshalJSON(data []byte) error {
 	if l.dense != nil {
 		table = l.dense.table
 	}
-	*l = Ledger{
+	*l = Book{
 		Cash:               raw.Cash,
 		Positions:          raw.Positions,
 		SpotFeeRate:        raw.SpotFeeRate,
@@ -146,38 +146,38 @@ func (l *Ledger) UnmarshalJSON(data []byte) error {
 		Bankrupt:           raw.Bankrupt,
 		FundingBasis:       raw.FundingBasis,
 		CostModel:          costModel,
-		dense:              newDenseLedger(table),
+		dense:              newDenseBook(table),
 	}
 	l.syncFromPublicMapsIfNeeded()
 	return nil
 }
 
-// NewLedger 用初始现金构造账本；spotFeeBps 与 swapFeeBps 是现货类与永续的单边手续费（基点）。
-func NewLedger(initialCash, spotFeeBps, swapFeeBps float64, liquidateAfter int) *Ledger {
-	return NewLedgerWithSlots(initialCash, spotFeeBps, swapFeeBps, liquidateAfter, nil)
+// NewBook 用初始现金构造账本；spotFeeBps 与 swapFeeBps 是现货类与永续的单边手续费（基点）。
+func NewBook(initialCash, spotFeeBps, swapFeeBps float64, liquidateAfter int) *Book {
+	return NewBookWithSlots(initialCash, spotFeeBps, swapFeeBps, liquidateAfter, nil)
 }
 
-// NewLedgerWithSlots 使用指定槽位表构造账本（table 为 nil 时创建独立槽位表）。
-func NewLedgerWithSlots(initialCash, spotFeeBps, swapFeeBps float64, liquidateAfter int, table *SlotTable) *Ledger {
-	return &Ledger{
+// NewBookWithSlots 使用指定槽位表构造账本（table 为 nil 时创建独立槽位表）。
+func NewBookWithSlots(initialCash, spotFeeBps, swapFeeBps float64, liquidateAfter int, table *SlotTable) *Book {
+	return &Book{
 		Cash:           initialCash,
 		Positions:      map[string]*Position{},
 		SpotFeeRate:    spotFeeBps / 10000,
 		SwapFeeRate:    swapFeeBps / 10000,
 		LiquidateAfter: liquidateAfter,
-		dense:          newDenseLedger(table),
+		dense:          newDenseBook(table),
 	}
 }
 
 // SlotTable 返回账本内部使用的槽位表（供调用方登记/复用槽位下标）。
-func (l *Ledger) SlotTable() *SlotTable {
+func (l *Book) SlotTable() *SlotTable {
 	return l.ensureDense().table
 }
 
-// SetDenseMode 开关稠密免 map 同步模式：
+// SetDenseMode 开关高速免 map 同步模式：
 //   - enabled=true 时先将现有 Positions / FundingBasis 同步入槽位，随后热路径跳过 map 维护，实现零 map 分配；
 //   - enabled=false 时立即调用 SyncPositions 物化 Positions / FundingBasis 供外部直接读写。
-func (l *Ledger) SetDenseMode(enabled bool) {
+func (l *Book) SetDenseMode(enabled bool) {
 	d := l.ensureDense()
 	if enabled {
 		if !d.skipMapSync {
@@ -190,8 +190,8 @@ func (l *Ledger) SetDenseMode(enabled bool) {
 	l.SyncPositions()
 }
 
-// SyncPositions 将稠密槽位中的当前持仓与资金费快照物化回 Positions 与 FundingBasis map。
-func (l *Ledger) SyncPositions() {
+// SyncPositions 将连续槽位中的当前持仓与资金费快照物化回 Positions 与 FundingBasis map。
+func (l *Book) SyncPositions() {
 	d := l.ensureDense()
 	if !d.positionsStale && !d.fundingStale {
 		return
@@ -219,8 +219,8 @@ func (l *Ledger) SyncPositions() {
 	}
 }
 
-// FrozenCount 返回当前处于冻结状态的持仓数量（直接扫描稠密活跃槽位，零分配）。
-func (l *Ledger) FrozenCount() int {
+// FrozenCount 返回当前处于冻结状态的持仓数量（直接扫描连续活跃槽位，零分配）。
+func (l *Book) FrozenCount() int {
 	l.syncFromPublicMapsIfNeeded()
 	d := l.dense
 	d.ensureActiveSorted()
@@ -300,13 +300,13 @@ func isSwapKey(key string) bool {
 }
 
 // Equity 返回当前估值下的总权益（含冻结持仓）：现金加现货市值，永续的盈亏已经结算进现金。
-func (l *Ledger) Equity() float64 {
+func (l *Book) Equity() float64 {
 	l.syncFromPublicMapsIfNeeded()
 	return l.equityDense()
 }
 
 // Holdings 返回非零持仓的数量。
-func (l *Ledger) Holdings() int {
+func (l *Book) Holdings() int {
 	l.syncFromPublicMapsIfNeeded()
 	return l.dense.activeCount
 }
@@ -329,7 +329,7 @@ func splitSwapTradeNotional(oldVal, delta float64) (longNotional, shortNotional 
 
 // Step 推进一期：ClosePrices 为 nil 时等于依次调用 Mark 与 Rebalance（不能与它们混用）；
 // ClosePrices 非 nil 时按“次根开盘成交（next_open）”两段推进：开盘价估值/除权/资金费 → 开盘价调仓 → 收盘价估值并更新资金费快照。
-func (l *Ledger) Step(step Step) Outcome {
+func (l *Book) Step(step Step) Outcome {
 	l.syncFromPublicMapsIfNeeded()
 	l.loadFullMapInputs(step)
 	if step.ClosePrices != nil {
@@ -340,7 +340,7 @@ func (l *Ledger) Step(step Step) Outcome {
 }
 
 // StepDense 使用预登记的槽位下标直接推进一期（零 map 分配，与 Step 逐位等价）。
-func (l *Ledger) StepDense(step DenseStep) Outcome {
+func (l *Book) StepDense(step DenseStep) Outcome {
 	l.syncFromPublicMapsIfNeeded()
 	l.loadDenseInputs(step, true)
 	if step.HasClose {
@@ -352,12 +352,12 @@ func (l *Ledger) StepDense(step DenseStep) Outcome {
 
 // Mark 是一期的估值：永续按价差结算进现金，无价持仓冻结并累计缺价期数，按上一根的快照结算资金费，判定爆仓。
 // 同一根重复调用报错；之后必须调用 Rebalance（skipped 期也要调用，只做收尾）。
-func (l *Ledger) Mark(prices, funding map[string]float64) (Outcome, error) {
+func (l *Book) Mark(prices, funding map[string]float64) (Outcome, error) {
 	return l.MarkWithSuspended(prices, funding, nil)
 }
 
 // MarkWithSuspended 与 Mark 相同，但对 suspended 中的停牌键仅冻结不递增 MissingBars。
-func (l *Ledger) MarkWithSuspended(prices, funding map[string]float64, suspended map[string]bool) (Outcome, error) {
+func (l *Book) MarkWithSuspended(prices, funding map[string]float64, suspended map[string]bool) (Outcome, error) {
 	if l.marked {
 		return Outcome{}, errors.New("账本本根已经估值，同一根不能重复调用 Mark")
 	}
@@ -369,7 +369,7 @@ func (l *Ledger) MarkWithSuspended(prices, funding map[string]float64, suspended
 }
 
 // MarkDense 是两阶段 Mark 的槽位级版本，与 MarkWithSuspended 逐位等价。
-func (l *Ledger) MarkDense(step DenseStep) (Outcome, error) {
+func (l *Book) MarkDense(step DenseStep) (Outcome, error) {
 	if l.marked {
 		return Outcome{}, errors.New("账本本根已经估值，同一根不能重复调用 Mark")
 	}
@@ -382,7 +382,7 @@ func (l *Ledger) MarkDense(step DenseStep) (Outcome, error) {
 
 // Rebalance 是一期的调仓，outcome 是本根 Mark 的结果。ok 期依次：清算缺价达到阈值的冻结持仓 → 按总权益迭代扣费后的目标金额 →
 // 先卖现货、再调永续、最后买现货（现货买入受现金约束，按比例缩减；永续不占用现金，不缩减）；skipped 期只做收尾。
-func (l *Ledger) Rebalance(outcome Outcome, step Step) (Outcome, error) {
+func (l *Book) Rebalance(outcome Outcome, step Step) (Outcome, error) {
 	if !l.marked {
 		return Outcome{}, errors.New("账本本根还没有估值，调仓前必须先调用 Mark")
 	}
@@ -393,7 +393,7 @@ func (l *Ledger) Rebalance(outcome Outcome, step Step) (Outcome, error) {
 }
 
 // RebalanceDense 是两阶段 Rebalance 的槽位级版本，与 Rebalance 逐位等价。
-func (l *Ledger) RebalanceDense(outcome Outcome, step DenseStep) (Outcome, error) {
+func (l *Book) RebalanceDense(outcome Outcome, step DenseStep) (Outcome, error) {
 	if !l.marked {
 		return Outcome{}, errors.New("账本本根还没有估值，调仓前必须先调用 Mark")
 	}
@@ -421,7 +421,7 @@ func applyPositionAdjFactor(position *Position, adj float64) {
 }
 
 // FundingKeys 返回下一根结算资金费要读费率的永续键（上一根估值后的快照，含之后平掉的仓位）。
-func (l *Ledger) FundingKeys() []string {
+func (l *Book) FundingKeys() []string {
 	l.syncFromPublicMapsIfNeeded()
 	d := l.dense
 	if len(d.fundingSlots) == 0 {

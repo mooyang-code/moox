@@ -488,7 +488,7 @@ rules:
 - [ ] **零幻觉核对**：全部算子与输入列均来自 `factor local functions` 与 `collector data-type list` / `metadata dataset columns`，并完成 `factor local inspect`（JSON 全字段）体检。
 - [ ] **频率对齐**：表达式滚动窗口与字段真实更新周期（`inferred_frequency`）匹配，A 股已用 `adj_factor` 复权并在离线工具启用 `--observed-grid`。
 - [ ] **防前视验证**：`factor local stress` 的 `delay_plus1` 与 `next_open` 均已**实际完成判定**（基线显著且 `open` 列有效）且无红线告警。
-- [ ] **总试验次数与 DSR**：`--idea-id` 账本累计 `<N_ledger>` + 未入账的 `report` 与回放选参次数 `<N_extra>` = 总试验 `M = <N>`（**评审从严门槛：`M < 50`**，较工具代码 `> 50` 告警更严）；按总次数 `M` 折减后的 Deflated Sharpe Ratio = `<DSR>`（参考目标 `≥ 0.95`）；基线确认达显著性门槛后，参数 `±20%` 邻域无爆仓、无变号、无尖峰塌陷（未声明 `params` 的无参数因子此项填「不适用」）。
+- [ ] **总试验次数与 DSR**：`--idea-id` 试验日志累计 `<N_logged>` + 未入账的 `report` 与回放选参次数 `<N_extra>` = 总试验 `M = <N>`（**评审从严门槛：`M < 50`**，较工具代码 `> 50` 告警更严）；按总次数 `M` 折减后的 Deflated Sharpe Ratio = `<DSR>`（参考目标 `≥ 0.95`）；基线确认达显著性门槛后，参数 `±20%` 邻域无爆仓、无变号、无尖峰塌陷（未声明 `params` 的无参数因子此项填「不适用」）。
 - [ ] **流动性验证**：`sub_universe`（Top 50% / Top 30%）已实际判定且未触发红线，收益非微盘幻觉。
 
 ## 三、成本安全垫与跨期稳定性（防纸面盈利与 Alpha 老化）

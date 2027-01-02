@@ -92,13 +92,13 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			IsCompute:          opts.IsCompute,
 		}))
 	}
-	book := NewBook(req.Resolved, duration, opts)
+	simBook := NewBook(req.Resolved, duration, opts)
 	var session *engine.EvalSession
 	var denseRunner *simDenseRunner
 	if req.EvaluateBarFn == nil {
 		session = engine.NewEvalSession(req.Program)
 		if !req.Program.Strategy.HasPairs() {
-			denseRunner = newSimDenseRunner(req.Program, req.Resolved, req.Markets, req.Members, opts, session, book)
+			denseRunner = newSimDenseRunner(req.Program, req.Resolved, req.Markets, req.Members, opts, session, simBook)
 		}
 	}
 	evalOpts := engine.EvaluateOptions{Explain: opts.Explain, Session: session}
@@ -139,7 +139,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 		if session != nil {
 			session.MaterializeState(&state)
 		}
-		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, runErr
+		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, runErr
 	}
 
 	var next engine.ParamSet
@@ -172,7 +172,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			}
 		}
 		if start == 0 && len(segment) > 0 {
-			book.SeedPreviousDay(segment[0], req.Markets, segments)
+			simBook.SeedPreviousDay(segment[0], req.Markets, segments)
 		}
 		if denseRunner != nil {
 			denseRunner.onNewChunk()
@@ -233,7 +233,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 					amounts = filterValuesWithTradable(tradable, BarAmounts(req.Markets, segments, key))
 				}
 				funding := filterValuesWithTradable(tradable, BarFunding(req.Markets, segments, key, opts.FundingColumn))
-				settled, err = book.Settle(SettleInput{
+				settled, err = simBook.Settle(SettleInput{
 					Bar:           bar,
 					Decision:      decision,
 					ClosePrices:   closePrices,
@@ -267,7 +267,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 						if session != nil {
 							session.MaterializeState(&state)
 						}
-						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, err
+						return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, err
 					}
 				}
 			}
@@ -291,7 +291,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 						Metrics:      acc.Finish(),
 						Bars:         recorded,
 						FinalState:   state,
-						FinalLedger:  book.Ledger(),
+						FinalBook:    simBook.PositionBook(),
 						StoppedEarly: true,
 					}, nil
 				}
@@ -301,16 +301,16 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			if session != nil {
 				session.MaterializeState(&state)
 			}
-			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalLedger: book.Ledger()}, err
+			return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: simBook.PositionBook()}, err
 		}
 	}
 	if session != nil {
 		session.MaterializeState(&state)
 	}
 	return Result{
-		Metrics:     acc.Finish(),
-		Bars:        recorded,
-		FinalState:  state,
-		FinalLedger: book.Ledger(),
+		Metrics:    acc.Finish(),
+		Bars:       recorded,
+		FinalState: state,
+		FinalBook:  simBook.PositionBook(),
 	}, nil
 }

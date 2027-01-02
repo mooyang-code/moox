@@ -93,12 +93,12 @@ func TestEngineConfigComputeSection(t *testing.T) {
 }
 
 // 账本的默认值与目录按配置根目录解析；本地存储、窗口、内存、同步的默认值与校验。
-func TestEngineConfigLedgerAndSeriesStoreDefaults(t *testing.T) {
+func TestEngineConfigGapLogAndSeriesStoreDefaults(t *testing.T) {
 	path := writeEngineConfig(t, minimalEngineConfig)
 	root := filepath.Dir(filepath.Dir(path))
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	require.Equal(t, filepath.Join(root, "data/gap"), cfg.Gap.LedgerDir)
+	require.Equal(t, filepath.Join(root, "data/gap"), cfg.Gap.LogDir)
 	require.Equal(t, 5*time.Minute, cfg.Gap.SweepInterval)
 	require.Equal(t, 6*time.Hour, cfg.Gap.GiveUpAfter)
 	require.Equal(t, 20, cfg.Gap.MaxGroupsPerSweep)

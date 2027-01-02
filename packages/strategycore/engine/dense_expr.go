@@ -435,7 +435,7 @@ func denseSelectTopK(live []uint32, scores []float64, bottom bool, k int, sessio
 	return dst
 }
 
-// ---------- 稠密字节码绑定与表达式求值 ----------
+// ---------- 高速字节码绑定与表达式求值 ----------
 
 func bindExprView(view *DenseMarketView, plan *exprPlan, normCols [][]float64, out *dsl.DenseBindings) {
 	out.RowPresent = nil

@@ -88,7 +88,7 @@ func TestDelistRequestsAreValidated(t *testing.T) {
 	require.Equal(t, tradepb.ErrorCode_INVALID_PARAM, listed.GetRetInfo().GetCode())
 }
 
-func liveLedgerServer(t *testing.T, adapters adapterMap) *ConsoleServer {
+func liveBillServer(t *testing.T, adapters adapterMap) *ConsoleServer {
 	t.Helper()
 	tradeStore, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
 	require.NoError(t, err)
@@ -102,13 +102,13 @@ func liveLedgerServer(t *testing.T, adapters adapterMap) *ConsoleServer {
 	return &ConsoleServer{Store: tradeStore, Adapters: adapters}
 }
 
-type pnlLedgerAdapter struct {
+type pnlBillAdapter struct {
 	execution.ExecutionAdapter
-	pages []exchange.LedgerPage
-	calls []exchange.LedgerQuery
+	pages []exchange.BillPage
+	calls []exchange.BillQuery
 }
 
-func (a *pnlLedgerAdapter) ListLedger(_ context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
+func (a *pnlBillAdapter) ListBills(_ context.Context, query exchange.BillQuery) (exchange.BillPage, error) {
 	a.calls = append(a.calls, query)
 	page := a.pages[0]
 	if len(a.pages) > 1 {
@@ -117,16 +117,16 @@ func (a *pnlLedgerAdapter) ListLedger(_ context.Context, query exchange.LedgerQu
 	return page, nil
 }
 
-func funding(id string, at int64, amount string) exchange.LedgerEntry {
-	return exchange.LedgerEntry{ID: id, Time: time.UnixMilli(at), Type: exchange.LedgerFundingFee, Asset: "USDT", Amount: shared.MustDecimal(amount)}
+func funding(id string, at int64, amount string) exchange.BillEntry {
+	return exchange.BillEntry{ID: id, Time: time.UnixMilli(at), Type: exchange.BillFundingFee, Asset: "USDT", Amount: shared.MustDecimal(amount)}
 }
 
 func TestSummarizeAccountPnlFundingPagesAndMarksTruncation(t *testing.T) {
-	server := liveLedgerServer(t, nil)
+	server := liveBillServer(t, nil)
 	end := time.Now().UTC()
-	adapter := &pnlLedgerAdapter{pages: []exchange.LedgerPage{
-		{HasMore: true, Entries: []exchange.LedgerEntry{funding("1", end.Add(-time.Hour).UnixMilli(), "-0.3"), {ID: "2", Time: end.Add(-2 * time.Hour), Type: exchange.LedgerTrade, Asset: "USDT", Amount: shared.MustDecimal("5")}}},
-		{HasMore: false, Entries: []exchange.LedgerEntry{funding("1", end.Add(-time.Hour).UnixMilli(), "-0.3"), funding("3", end.Add(-3*time.Hour).UnixMilli(), "0.1")}},
+	adapter := &pnlBillAdapter{pages: []exchange.BillPage{
+		{HasMore: true, Entries: []exchange.BillEntry{funding("1", end.Add(-time.Hour).UnixMilli(), "-0.3"), {ID: "2", Time: end.Add(-2 * time.Hour), Type: exchange.BillTrade, Asset: "USDT", Amount: shared.MustDecimal("5")}}},
+		{HasMore: false, Entries: []exchange.BillEntry{funding("1", end.Add(-time.Hour).UnixMilli(), "-0.3"), funding("3", end.Add(-3*time.Hour).UnixMilli(), "0.1")}},
 	}}
 	server.Adapters = adapterMap{"account-1": adapter}
 	ctx := spacecontext.WithSpaceID(context.Background(), "space-1")
@@ -145,10 +145,10 @@ func TestSummarizeAccountPnlFundingPagesAndMarksTruncation(t *testing.T) {
 
 // 翻页挪不动、没取完：标明截断并写明说明。
 func TestSummarizeAccountPnlTruncatesIncompletePages(t *testing.T) {
-	server := liveLedgerServer(t, nil)
+	server := liveBillServer(t, nil)
 	end := time.Now().UTC()
-	stuck := exchange.LedgerPage{HasMore: true, Entries: []exchange.LedgerEntry{funding("1", end.Add(-time.Hour).UnixMilli(), "1")}}
-	adapter := &pnlLedgerAdapter{pages: []exchange.LedgerPage{stuck}}
+	stuck := exchange.BillPage{HasMore: true, Entries: []exchange.BillEntry{funding("1", end.Add(-time.Hour).UnixMilli(), "1")}}
+	adapter := &pnlBillAdapter{pages: []exchange.BillPage{stuck}}
 	server.Adapters = adapterMap{"account-1": adapter}
 	ctx := spacecontext.WithSpaceID(context.Background(), "space-1")
 
@@ -164,7 +164,7 @@ func TestSummarizeAccountPnlTruncatesIncompletePages(t *testing.T) {
 
 // 多个账户都没取完时，统计起点取各账户已取到的最老时间里最晚的一个（这之后所有账户才都取全了），不是最早的。
 func TestSummarizeAccountPnlFundingFromIsTheLatestOfTheOldestTimes(t *testing.T) {
-	server := liveLedgerServer(t, nil)
+	server := liveBillServer(t, nil)
 	require.NoError(t, server.Store.Transaction(context.Background(), func(tx *store.Tx) error {
 		return tx.CreateTradingAccount(store.TradingAccountRecord{
 			SpaceID: "space-1", TradingAccountID: "account-2", Name: "live-2", Exchange: "binance", Markets: []string{"swap"},
@@ -190,8 +190,8 @@ func TestSummarizeAccountPnlFundingFromIsTheLatestOfTheOldestTimes(t *testing.T)
 	end := time.Now().UTC()
 	older, newer := end.Add(-10*time.Hour).UnixMilli(), end.Add(-2*time.Hour).UnixMilli()
 	server.Adapters = adapterMap{
-		"account-1": &pnlLedgerAdapter{pages: []exchange.LedgerPage{{HasMore: true, Entries: []exchange.LedgerEntry{funding("a", older, "1")}}}},
-		"account-2": &pnlLedgerAdapter{pages: []exchange.LedgerPage{{HasMore: true, Entries: []exchange.LedgerEntry{funding("b", newer, "1")}}}},
+		"account-1": &pnlBillAdapter{pages: []exchange.BillPage{{HasMore: true, Entries: []exchange.BillEntry{funding("a", older, "1")}}}},
+		"account-2": &pnlBillAdapter{pages: []exchange.BillPage{{HasMore: true, Entries: []exchange.BillEntry{funding("b", newer, "1")}}}},
 	}
 	ctx := spacecontext.WithSpaceID(context.Background(), "space-1")
 
@@ -207,8 +207,8 @@ func TestSummarizeAccountPnlFundingFromIsTheLatestOfTheOldestTimes(t *testing.T)
 	require.Equal(t, "1", rsp.GetFundingFees()[0].GetAmount())
 }
 
-func TestSummarizeAccountPnlWithoutLedgerExplainsWhy(t *testing.T) {
-	server := liveLedgerServer(t, adapterMap{})
+func TestSummarizeAccountPnlWithoutBillsExplainsWhy(t *testing.T) {
+	server := liveBillServer(t, adapterMap{})
 	ctx := spacecontext.WithSpaceID(context.Background(), "space-1")
 	rsp, err := server.SummarizeAccountPnl(ctx, &tradepb.SummarizeAccountPnlReq{TradingAccountId: "account-1"})
 	require.NoError(t, err)

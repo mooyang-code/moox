@@ -12,7 +12,7 @@ import (
 )
 
 // 超过保留期后，账本与完成标记随行一起按同一截止时间清理；截止时间及之后的周期保留。
-func TestCleanupExpiredBucketsRemovesLedgerAndMarkersBeforeCutoff(t *testing.T) {
+func TestCleanupExpiredBucketsRemovesTrackerAndMarkersBeforeCutoff(t *testing.T) {
 	ctx := context.Background()
 	oldPeriod := goldenPeriod
 	keptPeriod := goldenPeriod.Add(24 * time.Hour)
@@ -55,8 +55,8 @@ func TestCleanupExpiredBucketsRemovesLedgerAndMarkersBeforeCutoff(t *testing.T) 
 		_, found, err := store.GetDatasetPeriodCompletedMarker(ctx, goldenSpace, goldenDataset, "source-ready", item.period.Unix())
 		require.NoError(t, err)
 		require.Equal(t, item.want, found, "producer marker at %s", item.period)
-		_, err = store.readPeriodValue(ledgerMarkerKey(goldenSpace, goldenDataset, goldenFreq, item.period.Unix()))
-		require.Equal(t, item.want, err == nil, "ledger marker at %s", item.period)
+		_, err = store.readPeriodValue(trackerMarkerKey(goldenSpace, goldenDataset, goldenFreq, item.period.Unix()))
+		require.Equal(t, item.want, err == nil, "tracker marker at %s", item.period)
 	}
 }
 

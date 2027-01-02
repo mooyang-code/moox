@@ -753,7 +753,7 @@ export interface ReplayBarDetail {
   fee: number;
   /** 本期滑点成本（未计滑点时为 0）。 */
   slippage: number;
-  /** 本期账本资金费（支出为正、收入为负，与 ledger.Outcome.Funding 同号）。 */
+  /** 本期持仓簿资金费（支出为正、收入为负，与 book.Outcome.Funding 同号）。 */
   funding: number;
   unfilled: string[];
   liquidated: string[];
@@ -782,9 +782,9 @@ function unfilledReasonLabel(reason: string): string {
 export function parseBarDetail(bar: ReplayBar): ReplayBarDetail {
   const positions = parseObject(bar.positions_json);
   const summary = parseObject(bar.summary_json);
-  const ledger = summary.ledger && typeof summary.ledger === "object" ? summary.ledger : {};
+  const book = summary.book && typeof summary.book === "object" ? summary.book : {};
   const unfilledReasons: Record<string, string> =
-    ledger.unfilled_reasons && typeof ledger.unfilled_reasons === "object" ? ledger.unfilled_reasons : {};
+    book.unfilled_reasons && typeof book.unfilled_reasons === "object" ? book.unfilled_reasons : {};
   const equity = bar.equity > 0 ? bar.equity : 0;
   const items: ReplayPosition[] = Object.entries(
     positions.positions && typeof positions.positions === "object" ? positions.positions : {}
@@ -815,16 +815,16 @@ export function parseBarDetail(bar: ReplayBar): ReplayBarDetail {
     cash: Number(positions.cash ?? 0) / cashDenom,
     positions: items,
     maxWeightScale,
-    traded: Number(ledger.traded ?? 0),
-    fee: Number(ledger.fee ?? 0),
-    slippage: Number(ledger.slippage ?? 0),
-    funding: Number(ledger.funding ?? 0),
-    unfilled: list(ledger.unfilled).map(id => {
+    traded: Number(book.traded ?? 0),
+    fee: Number(book.fee ?? 0),
+    slippage: Number(book.slippage ?? 0),
+    funding: Number(book.funding ?? 0),
+    unfilled: list(book.unfilled).map(id => {
       const reason = unfilledReasons[id];
       return reason ? `${positionLabel(id)}（${unfilledReasonLabel(reason)}）` : positionLabel(id);
     }),
-    liquidated: list(ledger.liquidated).map(positionLabel),
-    buyScale: ledger.buy_scale === undefined || ledger.buy_scale === null ? null : Number(ledger.buy_scale),
+    liquidated: list(book.liquidated).map(positionLabel),
+    buyScale: book.buy_scale === undefined || book.buy_scale === null ? null : Number(book.buy_scale),
     notes: list(summary.decision?.notes),
     params: replayBarParams(bar.params_json)
   };

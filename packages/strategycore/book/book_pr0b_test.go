@@ -1,4 +1,4 @@
-package ledger
+package book
 
 import (
 	"encoding/json"
@@ -15,7 +15,7 @@ func TestAdjFactorSplitAndDividendContinuity(t *testing.T) {
 	t.Run("split_10_for_10_close_and_next_open", func(t *testing.T) {
 		for _, mode := range []string{"close", "next_open"} {
 			t.Run(mode, func(t *testing.T) {
-				book := NewLedger(100, 0, 0, 3)
+				book := NewBook(100, 0, 0, 3)
 				if mode == "close" {
 					// 第 1 日买入 A（价 20，adj=1.0），持 5 股市值 100
 					out1 := book.Step(Step{
@@ -82,7 +82,7 @@ func TestAdjFactorSplitAndDividendContinuity(t *testing.T) {
 	})
 
 	t.Run("cash_dividend_reinvestment_continuity", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		book.Step(Step{
 			Prices:     map[string]float64{"A|equity": 20},
 			AdjFactors: map[string]float64{"A|equity": 1.0},
@@ -113,7 +113,7 @@ func TestAdjFactorSplitAndDividendContinuity(t *testing.T) {
 	})
 
 	t.Run("suspended_across_split_and_json_roundtrip", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 0)
+		book := NewBook(100, 0, 0, 0)
 		book.Step(Step{
 			Prices:     map[string]float64{"A|equity": 20},
 			AdjFactors: map[string]float64{"A|equity": 1.0},
@@ -126,7 +126,7 @@ func TestAdjFactorSplitAndDividendContinuity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var restored Ledger
+		var restored Book
 		if err := json.Unmarshal(raw, &restored); err != nil {
 			t.Fatal(err)
 		}
@@ -146,7 +146,7 @@ func TestAdjFactorSplitAndDividendContinuity(t *testing.T) {
 	})
 
 	t.Run("missing_and_late_appearing_adj_factor_no_bogus_scale", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		// 建仓时没有 adj_factor
 		book.Step(Step{Prices: map[string]float64{"A|equity": 20}, Targets: map[string]float64{"A|equity": 1.0}, OK: true})
 		// 下一期突然首次出现 adj_factor=2.0，且价格仍为 20：不应误乘 2
@@ -175,7 +175,7 @@ func TestAdjFactorSplitAndDividendContinuity(t *testing.T) {
 // TestPriceLimitsNoBuyAndNoSell 验证涨停不可买（可卖）、跌停不可卖（可买）、跌停锁仓触发 BuyScale 以及调仓阈值优先于涨跌停告警。
 func TestPriceLimitsNoBuyAndNoSell(t *testing.T) {
 	t.Run("limit_up_blocks_buy_and_add_but_allows_sell", func(t *testing.T) {
-		book := NewLedger(100, 10, 0, 3)
+		book := NewBook(100, 10, 0, 3)
 		// 新买 A 被涨停阻断，B 正常买入 50%
 		out1 := book.Step(Step{
 			Prices:  map[string]float64{"A|equity": 11, "B|equity": 10},
@@ -216,7 +216,7 @@ func TestPriceLimitsNoBuyAndNoSell(t *testing.T) {
 	})
 
 	t.Run("limit_down_blocks_sell_and_triggers_buy_scale_but_allows_buy", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		// 先满仓 A
 		book.Step(Step{
 			Prices:  map[string]float64{"A|equity": 10, "B|equity": 10},
@@ -240,7 +240,7 @@ func TestPriceLimitsNoBuyAndNoSell(t *testing.T) {
 			t.Fatalf("应记录 limit_down 与 BuyScale=0：unfilled=%v reasons=%v buyScale=%v", out.Unfilled, out.UnfilledReasons, out.BuyScale)
 		}
 		// 单独现金账户在跌停时允许买入
-		cashBook := NewLedger(100, 0, 0, 3)
+		cashBook := NewBook(100, 0, 0, 3)
 		outBuy := cashBook.Step(Step{
 			Prices:  map[string]float64{"A|equity": 9},
 			NoSell:  map[string]bool{"A|equity": true},
@@ -253,7 +253,7 @@ func TestPriceLimitsNoBuyAndNoSell(t *testing.T) {
 	})
 
 	t.Run("rebalance_threshold_suppresses_spurious_limit_up_reason", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		book.RebalanceThreshold = 0.05
 		book.Step(Step{
 			Prices:  map[string]float64{"A|equity": 10},
@@ -276,7 +276,7 @@ func TestPriceLimitsNoBuyAndNoSell(t *testing.T) {
 // TestNextOpenMultiBarExactAccountingAndMargin 验证 next_open 两段步进的精确价差恒等式、资金费快照、缺价计数与开收盘爆仓处理。
 func TestNextOpenMultiBarExactAccountingAndMargin(t *testing.T) {
 	t.Run("exact_spread_identity_with_spot_swap_slippage_funding", func(t *testing.T) {
-		book := NewLedger(1.0, 5, 4, 3)
+		book := NewBook(1.0, 5, 4, 3)
 		book.SlippageRate = 0.0002 // 2 bps
 
 		steps := []Step{
@@ -353,7 +353,7 @@ func TestNextOpenMultiBarExactAccountingAndMargin(t *testing.T) {
 	})
 
 	t.Run("missing_bars_not_double_counted_and_open_missing_adjusts_once_at_close", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 2)
+		book := NewBook(100, 0, 0, 2)
 		book.Step(Step{
 			Prices:      map[string]float64{"A|equity": 20},
 			ClosePrices: map[string]float64{"A|equity": 20},
@@ -385,7 +385,7 @@ func TestNextOpenMultiBarExactAccountingAndMargin(t *testing.T) {
 	})
 
 	t.Run("bankrupt_at_open_when_skipped_never_resurrects_at_close", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		// 5x 永续多头
 		book.Step(Step{
 			Prices:      map[string]float64{"BTC|swap": 100},
@@ -405,8 +405,8 @@ func TestNextOpenMultiBarExactAccountingAndMargin(t *testing.T) {
 	})
 
 	t.Run("bankrupt_intraday_at_close_flattens_with_costs", func(t *testing.T) {
-		book := NewLedger(100, 0, 10, 3) // 10 bps swap fee
-		book.SlippageRate = 0.0005       // 5 bps slippage
+		book := NewBook(100, 0, 10, 3) // 10 bps swap fee
+		book.SlippageRate = 0.0005     // 5 bps slippage
 		book.Step(Step{
 			Prices:      map[string]float64{"BTC|swap": 100},
 			ClosePrices: map[string]float64{"BTC|swap": 100},
@@ -442,7 +442,7 @@ func TestNextOpenMultiBarExactAccountingAndMargin(t *testing.T) {
 // TestBankruptClearsPriceLimitsConsistently 验证爆仓强平在 close 与 next_open 下均不受 NoSell 拦截，不遗留持仓也不误报 limit_down。
 func TestBankruptClearsPriceLimitsConsistently(t *testing.T) {
 	t.Run("close_mode_bankrupt_ignores_no_sell", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		book.Step(Step{
 			Prices:  map[string]float64{"A|spot": 10, "BTC|swap": 100},
 			Targets: map[string]float64{"A|spot": 0.5, "BTC|swap": 5.0},
@@ -461,7 +461,7 @@ func TestBankruptClearsPriceLimitsConsistently(t *testing.T) {
 	})
 
 	t.Run("next_open_open_bankrupt_ok_true_flattens_at_open_ignoring_no_sell", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		book.Step(Step{
 			Prices:      map[string]float64{"A|spot": 10, "BTC|swap": 100},
 			ClosePrices: map[string]float64{"A|spot": 10, "BTC|swap": 100},
@@ -489,7 +489,7 @@ func TestBankruptClearsPriceLimitsConsistently(t *testing.T) {
 // TestNextOpenCloseFlattenedTracking 验证 CloseFlattened 精确标记在收盘阶段爆仓强平的持仓，不含同根开盘正常平掉的持仓。
 func TestNextOpenCloseFlattenedTracking(t *testing.T) {
 	t.Run("same_bar_normal_open_close_and_intraday_close_bankrupt", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		book.Step(Step{
 			Prices:      map[string]float64{"A|spot": 10, "BTC|swap": 100},
 			ClosePrices: map[string]float64{"A|spot": 10, "BTC|swap": 100},
@@ -509,7 +509,7 @@ func TestNextOpenCloseFlattenedTracking(t *testing.T) {
 	})
 
 	t.Run("open_bankrupt_missing_open_flattened_at_close_and_prior_bankrupt_resume", func(t *testing.T) {
-		book := NewLedger(100, 0, 0, 3)
+		book := NewBook(100, 0, 0, 3)
 		book.Step(Step{
 			Prices:      map[string]float64{"A|spot": 10, "B|spot": 10, "BTC|swap": 100},
 			ClosePrices: map[string]float64{"A|spot": 10, "B|spot": 10, "BTC|swap": 100},

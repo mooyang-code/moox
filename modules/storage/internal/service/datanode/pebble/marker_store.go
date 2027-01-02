@@ -15,12 +15,12 @@ import (
 )
 
 // 周期完成标记：键为 __marker/{空间}/{数据集}/{频率}/{周期}/{来源}/{触发事件哈希}，前四段与账本相同；
-// 账本判定的标记（source=ledger）触发事件部分为空，每期一条；写入方上报的标记（source=producer）按触发事件区分，
+// 账本判定的标记（source=tracker）触发事件部分为空，每期一条；写入方上报的标记（source=producer）按触发事件区分，
 // 仅实时路径上报（补算与空洞回填不写完成标记）。标记随数据集保留期与账本一起清理。
 const markerPrefix = "__marker/"
 
 const (
-	markerSourceLedger   = "ledger"
+	markerSourceTracker  = "tracker"
 	markerSourceProducer = "producer"
 )
 
@@ -42,8 +42,8 @@ func markerKey(spaceID, datasetID, frequency string, periodTime int64, source, c
 	return markerKeyIn(markerPrefix+snapshotScope(spaceID, datasetID, frequency), periodTime, source, causeEventID)
 }
 
-func ledgerMarkerKey(spaceID, datasetID, frequency string, periodTime int64) []byte {
-	return markerKey(spaceID, datasetID, frequency, periodTime, markerSourceLedger, "")
+func trackerMarkerKey(spaceID, datasetID, frequency string, periodTime int64) []byte {
+	return markerKey(spaceID, datasetID, frequency, periodTime, markerSourceTracker, "")
 }
 
 // AppendDatasetMarker 追加一条写入方上报的周期完成标记：标记记录与变更日志条目同批提交。

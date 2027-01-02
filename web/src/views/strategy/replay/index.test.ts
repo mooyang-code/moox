@@ -620,7 +620,7 @@ describe("strategy replay page", () => {
     api.listReplayBars.mockResolvedValue({
       items: [
         {
-          ...bar('{"ledger":{"traded":0.5,"fee":0.001}}'),
+          ...bar('{"book":{"traded":0.5,"fee":0.001}}'),
           positions_json:
             '{"cash":0.5,"positions":{"A|spot":{"quantity":1,"last_price":10,"value":10},"B|swap":{"quantity":-5,"last_price":20,"value":-100}}}',
           spot_value: 10,
@@ -695,7 +695,7 @@ describe("strategy replay page", () => {
           drift: { phase: "start" }
         }
       },
-      ledger: {}
+      book: {}
     };
     api.listReplayBars.mockResolvedValue({
       items: [{ ...bar(JSON.stringify(summary)), spot_value: 0, swap_value: -1 }],
@@ -742,7 +742,7 @@ describe("strategy replay page", () => {
     api.listReplays.mockResolvedValue({ items: [replay("r1", "succeeded")], page: { total: 1 } });
     api.getReplay.mockResolvedValue(replay("r1", "succeeded", '{"bars":1,"ok_bars":1,"limitations":[]}'));
     api.listReplayBars.mockResolvedValue({
-      items: [bar('{"ledger":{"traded":0.5,"fee":0.001,"buy_scale":0.5}}')],
+      items: [bar('{"book":{"traded":0.5,"fee":0.001,"buy_scale":0.5}}')],
       page: { total: 1 }
     });
     const wrapper = mountPage();
@@ -2224,7 +2224,7 @@ describe("strategy replay page URL state and create drawer", () => {
           status: "ok",
           targets: [],
           positions_json: "{}",
-          summary_json: JSON.stringify({ ledger: { traded: 0.2, fee: 0.0002 } }),
+          summary_json: JSON.stringify({ book: { traded: 0.2, fee: 0.0002 } }),
           params_json: "{}",
           bar_return: 0.01,
           equity: 1.01,
@@ -2300,7 +2300,7 @@ describe("strategy replay page URL state and create drawer", () => {
           status: "ok",
           targets: [{ instrument_id: "BTC-USDT", target_weight: "1", market: "swap", hold: false }],
           positions_json: JSON.stringify({ cash: 1, positions: {} }),
-          summary_json: JSON.stringify({ ledger: { traded: 0, fee: 0 } }),
+          summary_json: JSON.stringify({ book: { traded: 0, fee: 0 } }),
           params_json: "{}",
           bar_return: 0,
           equity: 1,

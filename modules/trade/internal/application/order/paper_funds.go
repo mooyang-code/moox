@@ -112,7 +112,7 @@ func reusedSnapshot(ctx context.Context, accountID string, load func(context.Con
 	return snapshot, nil
 }
 
-func checkLocalLedgerFunds(tx *store.Tx, validation Validation, marginAdjustment, required shared.Decimal, oldAsset, oldQuantity string, now time.Time) error {
+func checkLocalBookFunds(tx *store.Tx, validation Validation, marginAdjustment, required shared.Decimal, oldAsset, oldQuantity string, now time.Time) error {
 	if oldAsset == "" && oldQuantity == "" {
 		available, err := availableReservationFunds(tx, validation, marginAdjustment, now)
 		if err != nil {

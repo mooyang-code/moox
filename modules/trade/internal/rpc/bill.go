@@ -15,17 +15,17 @@ import (
 )
 
 const (
-	defaultLedgerWindow = 7 * 24 * time.Hour
-	defaultLedgerLimit  = 200
-	// ledgerQueryTimeout 要明显小于网关（15 秒）和服务端的超时：到点时适配器返回已取到的部分，而不是被网关截断。
-	ledgerQueryTimeout = 11 * time.Second
+	defaultBillWindow = 7 * 24 * time.Hour
+	defaultBillLimit  = 200
+	// billQueryTimeout 要明显小于网关（15 秒）和服务端的超时：到点时适配器返回已取到的部分，而不是被网关截断。
+	billQueryTimeout = 11 * time.Second
 )
 
 var (
-	// errLedgerUnsupported：交易所没有统一流水接口（例如币安现货）。
-	errLedgerUnsupported = errors.New("该账户不支持资金流水")
-	// errLedgerUnavailable：账户会话还没建立（停用、凭证有问题或刚启动）。
-	errLedgerUnavailable = errors.New("账户会话未就绪，暂时查不了资金流水")
+	// errBillUnsupported：交易所没有统一流水接口（例如币安现货）。
+	errBillUnsupported = errors.New("该账户不支持资金流水")
+	// errBillUnavailable：账户会话还没建立（停用、凭证有问题或刚启动）。
+	errBillUnavailable = errors.New("账户会话未就绪，暂时查不了资金流水")
 )
 
 // AdapterSource 按执行账户取当前会话的交易所适配器。
@@ -36,84 +36,84 @@ type AdapterSource interface {
 // FlattenTradingAccountFunc 只平组合账户里的一个执行账户。
 type FlattenTradingAccountFunc func(ctx context.Context, spaceID, actionID, tradingAccountID, reason string) (store.OperatorActionRecord, error)
 
-func (s *ConsoleServer) ledgerSource(tradingAccountID string) (execution.LedgerSource, error) {
+func (s *ConsoleServer) billSource(tradingAccountID string) (execution.BillSource, error) {
 	if s.Adapters == nil {
 		return nil, errServiceUnavailable
 	}
 	adapter, err := s.Adapters.Adapter(tradingAccountID)
 	if err != nil {
-		return nil, errLedgerUnavailable
+		return nil, errBillUnavailable
 	}
-	source := execution.LedgerOf(adapter)
+	source := execution.BillsOf(adapter)
 	if source == nil {
-		return nil, errLedgerUnsupported
+		return nil, errBillUnsupported
 	}
 	return source, nil
 }
 
-// ledgerCapability 把取流水来源的结果换成“能否查流水”：只有交易所确实没有流水接口才是 false。
-// 会话还没建立等暂时性原因不算不支持，页面照常查询，由 ListAccountLedger 说明“会话未就绪”。
-func ledgerCapability(sourceErr error) bool {
-	return !errors.Is(sourceErr, errLedgerUnsupported)
+// billCapability 把取流水来源的结果换成“能否查流水”：只有交易所确实没有流水接口才是 false。
+// 会话还没建立等暂时性原因不算不支持，页面照常查询，由 ListAccountBills 说明“会话未就绪”。
+func billCapability(sourceErr error) bool {
+	return !errors.Is(sourceErr, errBillUnsupported)
 }
 
-// ListAccountLedger 从交易所即查资金流水（手续费、资金费、已实现盈亏、划转等），按时间倒序。
-func (s *ConsoleServer) ListAccountLedger(
+// ListAccountBills 从交易所即查资金流水（手续费、资金费、已实现盈亏、划转等），按时间倒序。
+func (s *ConsoleServer) ListAccountBills(
 	ctx context.Context,
-	req *tradepb.ListAccountLedgerReq,
-) (*tradepb.ListAccountLedgerRsp, error) {
+	req *tradepb.ListAccountBillsReq,
+) (*tradepb.ListAccountBillsRsp, error) {
 	spaceID, err := requiredSpace(ctx)
 	if err == nil {
 		err = validatePB(req)
 	}
 	if err != nil {
-		return &tradepb.ListAccountLedgerRsp{RetInfo: invalidOrErrorInfo(err)}, nil
+		return &tradepb.ListAccountBillsRsp{RetInfo: invalidOrErrorInfo(err)}, nil
 	}
 	if s.Store == nil {
-		return &tradepb.ListAccountLedgerRsp{RetInfo: errorInfo(errServiceUnavailable)}, nil
+		return &tradepb.ListAccountBillsRsp{RetInfo: errorInfo(errServiceUnavailable)}, nil
 	}
 	st := s.Store.ReadOnly()
 	// 先按空间读一次账户，保证只能查自己空间的账户。
 	account, err := st.GetTradingAccount(ctx, spaceID, req.GetTradingAccountId())
 	if err != nil {
-		return &tradepb.ListAccountLedgerRsp{RetInfo: errorInfo(err)}, nil
+		return &tradepb.ListAccountBillsRsp{RetInfo: errorInfo(err)}, nil
 	}
 	market := exchange.MarketType(req.GetMarketType())
 	if market != exchange.MarketTypeUnspecified && !account.SupportsMarket(string(market)) {
-		return &tradepb.ListAccountLedgerRsp{RetInfo: invalidInfo(fmt.Errorf("账户没有开通市场 %s", market))}, nil
+		return &tradepb.ListAccountBillsRsp{RetInfo: invalidInfo(fmt.Errorf("账户没有开通市场 %s", market))}, nil
 	}
 	if market == exchange.MarketTypeUnspecified && len(account.Markets) == 1 {
 		market = exchange.MarketType(account.Markets[0])
 	}
-	source, err := s.ledgerSource(req.GetTradingAccountId())
+	source, err := s.billSource(req.GetTradingAccountId())
 	if err != nil {
-		return &tradepb.ListAccountLedgerRsp{RetInfo: errorInfo(err)}, nil
+		return &tradepb.ListAccountBillsRsp{RetInfo: errorInfo(err)}, nil
 	}
 	end := time.Now().UTC()
 	if req.GetEndTime() > 0 {
 		end = time.UnixMilli(req.GetEndTime()).UTC()
 	}
-	start := end.Add(-defaultLedgerWindow)
+	start := end.Add(-defaultBillWindow)
 	if req.GetStartTime() > 0 {
 		start = time.UnixMilli(req.GetStartTime()).UTC()
 	}
 	limit := int(req.GetLimit())
 	if limit <= 0 {
-		limit = defaultLedgerLimit
+		limit = defaultBillLimit
 	}
-	queryCtx, cancel := context.WithTimeout(ctx, ledgerQueryTimeout)
+	queryCtx, cancel := context.WithTimeout(ctx, billQueryTimeout)
 	defer cancel()
-	page, err := source.ListLedger(queryCtx, exchange.LedgerQuery{Market: market, Start: start, End: end, Limit: limit})
+	page, err := source.ListBills(queryCtx, exchange.BillQuery{Market: market, Start: start, End: end, Limit: limit})
 	if err != nil {
-		return &tradepb.ListAccountLedgerRsp{RetInfo: errorInfo(err)}, nil
+		return &tradepb.ListAccountBillsRsp{RetInfo: errorInfo(err)}, nil
 	}
 	// 普通账户的钱包划转记在本地划转表里，合并进流水（流水本身仍然即查、不落库）。
 	transfers, err := st.ListWalletTransfersByAccount(ctx, spaceID, req.GetTradingAccountId(), start.UnixMilli(), end.UnixMilli())
 	if err != nil {
-		return &tradepb.ListAccountLedgerRsp{RetInfo: errorInfo(err)}, nil
+		return &tradepb.ListAccountBillsRsp{RetInfo: errorInfo(err)}, nil
 	}
 	page.Entries, page.HasMore = mergeTransferEntries(page.Entries, transfers, limit, page.HasMore)
-	rsp := &tradepb.ListAccountLedgerRsp{RetInfo: success(), HasMore: page.HasMore}
+	rsp := &tradepb.ListAccountBillsRsp{RetInfo: success(), HasMore: page.HasMore}
 	for _, entry := range page.Entries {
 		// 流水所属市场只给按市场区分的类型；划转、利息等账户级流水不属于某个市场，留空。
 		entryMarket := ""
@@ -122,7 +122,7 @@ func (s *ConsoleServer) ListAccountLedger(
 		} else if entry.Type.MarketScoped() {
 			entryMarket = string(market)
 		}
-		rsp.Entries = append(rsp.Entries, &tradepb.LedgerEntry{
+		rsp.Entries = append(rsp.Entries, &tradepb.BillEntry{
 			Id: entry.ID, Time: entry.Time.UnixMilli(), Type: string(entry.Type), ExchangeType: entry.ExchangeType,
 			Asset: entry.Asset, Amount: entry.Amount.String(), ExchangeSymbol: entry.ExchangeSymbol,
 			TradeId: entry.TradeID, Info: entry.Info, MarketType: entryMarket,
@@ -133,13 +133,13 @@ func (s *ConsoleServer) ListAccountLedger(
 
 // mergeTransferEntries 把已完成的钱包划转合并进流水，按时间倒序取最新的 limit 条；
 // 划转是账户级流水，不属于某个市场；方向写在说明里。多出来的部分标记还有更多。
-func mergeTransferEntries(entries []exchange.LedgerEntry, transfers []store.WalletTransferRecord, limit int, hasMore bool) ([]exchange.LedgerEntry, bool) {
-	merged := append([]exchange.LedgerEntry(nil), entries...)
+func mergeTransferEntries(entries []exchange.BillEntry, transfers []store.WalletTransferRecord, limit int, hasMore bool) ([]exchange.BillEntry, bool) {
+	merged := append([]exchange.BillEntry(nil), entries...)
 	// 合约的收益流水（/fapi/v1/income）本来就带 TRANSFER 类型，流水号是划转的 tranId（ID 形如 “tranId:TRANSFER”）：
 	// 交易所流水里已经有的划转不再合并本地记录，否则同一笔划转出现两次、正负号还不一样。
 	seen := map[string]bool{}
 	for _, entry := range entries {
-		if entry.Type == exchange.LedgerTransfer {
+		if entry.Type == exchange.BillTransfer {
 			id, _, _ := strings.Cut(entry.ID, ":")
 			seen[id] = true
 		}
@@ -160,12 +160,12 @@ func mergeTransferEntries(entries []exchange.LedgerEntry, transfers []store.Wall
 		if transfer.Direction == store.TransferToFutures {
 			info = "现货钱包 → 合约钱包（归集）"
 		}
-		merged = append(merged, exchange.LedgerEntry{
-			ID: "transfer:" + transfer.TransferID, Time: time.UnixMilli(at).UTC(), Type: exchange.LedgerTransfer,
+		merged = append(merged, exchange.BillEntry{
+			ID: "transfer:" + transfer.TransferID, Time: time.UnixMilli(at).UTC(), Type: exchange.BillTransfer,
 			ExchangeType: "WALLET_TRANSFER_" + transfer.Direction, Asset: transfer.Asset, Amount: amount, Info: info,
 		})
 	}
-	exchange.SortLedgerNewestFirst(merged)
+	exchange.SortBillsNewestFirst(merged)
 	if limit > 0 && len(merged) > limit {
 		merged, hasMore = merged[:limit], true
 	}

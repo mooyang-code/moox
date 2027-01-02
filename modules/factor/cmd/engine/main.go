@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/engine"
-	"github.com/mooyang-code/moox/modules/factor/internal/gapledger"
+	"github.com/mooyang-code/moox/modules/factor/internal/gaplog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
 	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
 	_ "github.com/mooyang-code/moox/packages/logship"
@@ -52,8 +52,8 @@ func run(args []string, out io.Writer) error {
 		return serve(context.Background(), args)
 	case "health":
 		return health(args, out)
-	case "reset-gap-ledger":
-		return resetGapLedger(args, out)
+	case "reset-gap-log":
+		return resetGapLog(args, out)
 	case "reset-local-state":
 		return resetLocalState(args, out)
 	case "reconcile":
@@ -66,7 +66,7 @@ func run(args []string, out io.Writer) error {
 		_, err := fmt.Fprintf(out, "moox-factor-engine %s %s %s\n", Version, GitCommit, BuildTime)
 		return err
 	default:
-		return fmt.Errorf("unknown command %q (serve, health, reset-gap-ledger, reset-local-state, reconcile, backfill, tune, version)", command)
+		return fmt.Errorf("unknown command %q (serve, health, reset-gap-log, reset-local-state, reconcile, backfill, tune, version)", command)
 	}
 }
 
@@ -141,13 +141,13 @@ func health(args []string, out io.Writer) error {
 	return nil
 }
 
-// resetGapLedger 删除空洞账本。数据被整体清空之后账本里的待恢复项指向已不存在的数据，必须在引擎停止后执行：
+// resetGapLog 删除缺口日志。数据被整体清空之后账本里的待恢复项指向已不存在的数据，必须在引擎停止后执行：
 // 引擎持有打开的账本文件，并在内存里维护待恢复任务。
-func resetGapLedger(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("reset-gap-ledger", flag.ContinueOnError)
+func resetGapLog(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("reset-gap-log", flag.ContinueOnError)
 	app := fs.String("config", "config/engine.yaml", "factor engine config")
 	healthAddr := fs.String("health-addr", "127.0.0.1:11417", "引擎健康检查地址；能连上说明引擎还在运行，拒绝执行")
-	yes := fs.Bool("yes", false, "确认删除全部空洞账本")
+	yes := fs.Bool("yes", false, "确认删除全部缺口日志")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -160,22 +160,22 @@ func resetGapLedger(args []string, out io.Writer) error {
 		return fmt.Errorf("因子引擎仍在运行（%s 可以连上）：先停止引擎再重置账本", *healthAddr)
 	}
 	if !*yes {
-		return errors.New("该命令会删除全部空洞账本（含待恢复记录与审计历史）；确认后加 --yes 重新执行")
+		return errors.New("该命令会删除全部缺口日志（含待恢复记录与审计历史）；确认后加 --yes 重新执行")
 	}
-	removed, err := gapledger.Reset(cfg.Gap.LedgerDir)
+	removed, err := gaplog.Reset(cfg.Gap.LogDir)
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(map[string]any{"status": "ok", "ledger_dir": cfg.Gap.LedgerDir, "files_removed": removed})
+	return json.NewEncoder(out).Encode(map[string]any{"status": "ok", "log_dir": cfg.Gap.LogDir, "files_removed": removed})
 }
 
-// resetLocalState 清空因子机全部本地数据状态（seriesstore 时序库与变更日志游标、连续水位 watermarks.json、参数缓存 param_cache.json 与空洞账本），
+// resetLocalState 清空因子机全部本地数据状态（seriesstore 时序库与变更日志游标、连续水位 watermarks.json、参数缓存 param_cache.json 与缺口日志），
 // 保留目录缓存 catalog.json、自定义算子 udf/ 与模块暂停状态 lifecycle.json。用于 Storage 行数据被整体清空重建之后（此时 Storage store_id 已变）。
 func resetLocalState(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("reset-local-state", flag.ContinueOnError)
 	app := fs.String("config", "config/engine.yaml", "factor engine config")
 	healthAddr := fs.String("health-addr", "127.0.0.1:11417", "引擎健康检查地址；能连上说明引擎还在运行，拒绝执行")
-	yes := fs.Bool("yes", false, "确认删除因子机全部本地时序缓存、水位、参数缓存与空洞账本")
+	yes := fs.Bool("yes", false, "确认删除因子机全部本地时序缓存、水位、参数缓存与缺口日志")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -188,7 +188,7 @@ func resetLocalState(args []string, out io.Writer) error {
 		return fmt.Errorf("因子引擎仍在运行（%s 可以连上）：先停止引擎再重置本地状态", *healthAddr)
 	}
 	if !*yes {
-		return errors.New("该命令会删除因子机全部本地时序库（含变更游标）、连续水位、参数缓存与空洞账本；确认后加 --yes 重新执行")
+		return errors.New("该命令会删除因子机全部本地时序库（含变更游标）、连续水位、参数缓存与缺口日志；确认后加 --yes 重新执行")
 	}
 	seriesDir := strings.TrimSpace(cfg.SeriesStore.Dir)
 	if seriesDir == "" {
@@ -228,7 +228,7 @@ func resetLocalState(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	gapRemoved, err := gapledger.Reset(cfg.Gap.LedgerDir)
+	gapRemoved, err := gaplog.Reset(cfg.Gap.LogDir)
 	if err != nil {
 		return err
 	}
@@ -240,7 +240,7 @@ func resetLocalState(args []string, out io.Writer) error {
 		"watermark_removed":   watermarkRemoved,
 		"param_cache_file":    cfg.Params.CacheFile,
 		"param_cache_removed": paramCacheRemoved,
-		"ledger_dir":          cfg.Gap.LedgerDir,
+		"log_dir":             cfg.Gap.LogDir,
 		"gap_files_removed":   gapRemoved,
 	})
 }

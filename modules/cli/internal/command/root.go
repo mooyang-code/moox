@@ -182,7 +182,7 @@ func mountCommands(root *cobra.Command) {
 		factorEngine.AddCommand(
 			newFactorEngineTuneCommand(),
 			newFactorEngineReconcileCommand(),
-			newFactorEngineResetGapLedgerCommand(),
+			newFactorEngineResetGapLogCommand(),
 			newFactorEngineResetLocalStateCommand(),
 			newFactorEngineBackfillCommand(),
 		)

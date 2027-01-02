@@ -14,7 +14,7 @@ TARGETS=(
     ./packages/strategycore/dsl
     ./packages/strategycore/engine
     ./packages/strategycore/frame
-    ./packages/strategycore/ledger
+    ./packages/strategycore/book
     ./packages/strategycore/period
     ./packages/strategycore/pool
     ./packages/strategycore/quant

@@ -8,10 +8,10 @@ import (
 	"math/bits"
 	"strings"
 
+	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
 	"github.com/mooyang-code/moox/packages/strategycore/frame"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
@@ -53,7 +53,7 @@ type denseRuleAge struct {
 	scopeMktIdx int // -1 表示全部市场，-2 表示未绑定市场
 }
 
-// simDenseRunner 是 sim.Run 单策略（非配对、无自定义 EvaluateBarFn）专用的跨 bar 稠密装配与单遍结算提取器。
+// simDenseRunner 是 sim.Run 单策略（非配对、无自定义 EvaluateBarFn）专用的跨 bar 高速帧装配与单遍结算提取器。
 // 单次 Run 独享，无跨 goroutine 共享状态。
 type simDenseRunner struct {
 	program         *dsl.Program
@@ -62,7 +62,7 @@ type simDenseRunner struct {
 	members         frame.Membership
 	opts            Options
 	session         *engine.EvalSession
-	book            *Book
+	simBook         *Book
 	evalOpts        engine.EvaluateOptions
 	manyMarkets     bool
 	hasHoldingClock bool
@@ -90,8 +90,8 @@ type simDenseRunner struct {
 	minAgeLvl       int // resolved.MinAgeBars 在 ageLevels 中的下标（-1 表示无）
 	ruleAges        []denseRuleAge
 
-	// 槽位映射：symToLedgerSlot[reqMktPos][sym] = ledger slot + 1（0 表示未填充）
-	symToLedgerSlot [][]uint32
+	// 槽位映射：symToBookSlot[reqMktPos][sym] = book slot + 1（0 表示未填充）
+	symToBookSlot [][]uint32
 
 	// 每根复用的位图与切片缓冲（零每 bar map 分配）
 	barSubjects   [][]frame.Subject
@@ -119,18 +119,18 @@ type simDenseRunner struct {
 	ageSyncPending [][]bool
 	ageJudged      [][]bool
 
-	// 单遍结算提取的稠密切片缓冲
+	// 单遍结算提取的连续切片缓冲
 	curRows        [][]denseBarRow
-	densePrices    []ledger.DenseEntry
-	denseAdj       []ledger.DenseEntry
-	denseFunding   []ledger.DenseEntry
+	densePrices    []book.DenseEntry
+	denseAdj       []book.DenseEntry
+	denseFunding   []book.DenseEntry
 	denseSuspended []uint32
-	denseTargets   []ledger.DenseTarget
+	denseTargets   []book.DenseTarget
 	btcSpotPrice   float64
 	btcSwapPrice   float64
 }
 
-func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, opts Options, session *engine.EvalSession, book *Book) *simDenseRunner {
+func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, opts Options, session *engine.EvalSession, simBook *Book) *simDenseRunner {
 	syms := session.Symbols
 	schema := session.Schema
 	numMkts := len(markets)
@@ -143,16 +143,16 @@ func newSimDenseRunner(program *dsl.Program, resolved frame.Resolved, markets []
 		members:     members,
 		opts:        opts,
 		session:     session,
-		book:        book,
+		simBook:     simBook,
 		evalOpts:    engine.EvaluateOptions{Explain: opts.Explain, Session: session, FastState: !opts.RecordBars && opts.OnBar == nil && !opts.Explain},
 		manyMarkets: numMkts > 1,
-		useDenseSettle: !book.recordEvents && !book.recordPositions && book.limits == nil &&
+		useDenseSettle: !simBook.recordEvents && !simBook.recordPositions && simBook.limits == nil &&
 			opts.OnBar == nil && !opts.HasAmount && opts.fillMode() == FillClose && !period.SessionCalendar(resolved.Calendar),
 		reqMktIdx:       make([]int, numMkts),
 		staticActive:    make([][]uint64, numMkts),
 		staticAllActive: make([]bool, numMkts),
 		sources:         make([][]denseSourceCache, numMkts),
-		symToLedgerSlot: make([][]uint32, numMkts),
+		symToBookSlot:   make([][]uint32, numMkts),
 		barSubjects:     make([][]frame.Subject, numMkts),
 		activeBits:      make([][]uint64, numMkts),
 		suspBits:        make([][]uint64, numMkts),
@@ -378,8 +378,8 @@ func (r *simDenseRunner) onNewChunk() {
 	}
 }
 
-func (r *simDenseRunner) ledgerSlot(reqMktPos int, sym uint32) uint32 {
-	slots := r.symToLedgerSlot[reqMktPos]
+func (r *simDenseRunner) bookSlot(reqMktPos int, sym uint32) uint32 {
+	slots := r.symToBookSlot[reqMktPos]
 	if int(sym) >= len(slots) {
 		n := r.session.Symbols.Len()
 		if cap(slots) < n {
@@ -389,7 +389,7 @@ func (r *simDenseRunner) ledgerSlot(reqMktPos int, sym uint32) uint32 {
 		} else {
 			slots = slots[:n]
 		}
-		r.symToLedgerSlot[reqMktPos] = slots
+		r.symToBookSlot[reqMktPos] = slots
 	}
 	if s := slots[sym]; s != 0 {
 		return s - 1
@@ -400,7 +400,7 @@ func (r *simDenseRunner) ledgerSlot(reqMktPos int, sym uint32) uint32 {
 	} else {
 		key = engine.TargetKey(r.session.Symbols.ID(sym), r.markets[reqMktPos].Market)
 	}
-	ls := r.book.ledger.SlotTable().Intern(key)
+	ls := r.simBook.posBook.SlotTable().Intern(key)
 	slots[sym] = ls + 1
 	return ls
 }
@@ -454,7 +454,7 @@ func denseAppendBits(dst []uint32, bs []uint64) []uint32 {
 	return dst
 }
 
-// evaluateAndExtract 在单遍扫描中完成帧装配、引擎求值与（适用时）稠密账本价格提取。
+// evaluateAndExtract 在单遍扫描中完成帧装配、引擎求值与（适用时）持仓簿价格提取。
 // 返回的 usedDenseSettle=true 表示已填充 densePrices/denseAdj/denseFunding/denseSuspended/denseTargets，可直接走 book.settleDenseClose。
 func (r *simDenseRunner) evaluateAndExtract(
 	ctx context.Context,
@@ -595,7 +595,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 			}
 			if sub.Suspended {
 				if r.useDenseSettle && m.SubjectsAt != nil {
-					r.denseSuspended = append(r.denseSuspended, r.ledgerSlot(mi, s))
+					r.denseSuspended = append(r.denseSuspended, r.bookSlot(mi, s))
 				}
 				if !r.session.IsTargetHeld(state, m.Market, s) {
 					continue
@@ -948,7 +948,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 		}
 	}
 
-	// 8. 准备 DenseFrame 并单遍填充主行情列、上一根列、参数、停牌失败证据与稠密账本价格
+	// 8. 准备 DenseFrame 并单遍填充主行情列、上一根列、参数、停牌失败证据与持仓簿价格
 	df = r.session.PrepareDenseFrame(bar.BarEnd, bar.BarIndex, holdings)
 	numParams := len(schema.ParamRefs)
 	r.densePrices = r.densePrices[:0]
@@ -1058,7 +1058,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 					closeVal, hasClose = vals["close"]
 				}
 				if hasClose && closeVal > 0 && !math.IsNaN(closeVal) && !math.IsInf(closeVal, 0) {
-					r.densePrices = append(r.densePrices, ledger.DenseEntry{Slot: r.ledgerSlot(mi, s), Value: closeVal})
+					r.densePrices = append(r.densePrices, book.DenseEntry{Slot: r.bookSlot(mi, s), Value: closeVal})
 					if id == "BTC-USDT" {
 						if m.Market == dsl.MarketSpot {
 							btcSpotPrice = closeVal
@@ -1069,18 +1069,18 @@ func (r *simDenseRunner) evaluateAndExtract(
 				}
 				if r.opts.HasAdjFactor {
 					if adj, hasAdj := vals["adj_factor"]; hasAdj && adj > 0 && !math.IsNaN(adj) && !math.IsInf(adj, 0) {
-						r.denseAdj = append(r.denseAdj, ledger.DenseEntry{Slot: r.ledgerSlot(mi, s), Value: adj})
+						r.denseAdj = append(r.denseAdj, book.DenseEntry{Slot: r.bookSlot(mi, s), Value: adj})
 					}
 				}
 				if fundingCol != "" && isSwapMkt {
 					if rate, hasRate := vals[fundingCol]; hasRate && !math.IsNaN(rate) && !math.IsInf(rate, 0) {
-						r.denseFunding = append(r.denseFunding, ledger.DenseEntry{Slot: r.ledgerSlot(mi, s), Value: rate})
+						r.denseFunding = append(r.denseFunding, book.DenseEntry{Slot: r.bookSlot(mi, s), Value: rate})
 					}
 				}
 			}
 		}
 
-		// 9. 合并附加来源（如 daily：段内按 as-of 时刻缓存稠密列，23/24 根直接切片拷贝）
+		// 9. 合并附加来源（如 daily：段内按 as-of 时刻缓存连续列，23/24 根直接切片拷贝）
 		if view != nil && len(r.sources[mi]) > 0 {
 			segSources := segments[m.Market].Sources
 			for si := range r.sources[mi] {
@@ -1189,7 +1189,7 @@ func (r *simDenseRunner) evaluateAndExtract(
 
 func (r *simDenseRunner) settleDirect(bar period.PeriodBoundaries, decision engine.Decision, params engine.ParamSet) SettleResult {
 	syms := r.session.Symbols
-	tbl := r.book.ledger.SlotTable()
+	tbl := r.simBook.posBook.SlotTable()
 	r.denseTargets = r.denseTargets[:0]
 	mktPosByName := func(market string) int {
 		for mi, m := range r.markets {
@@ -1203,20 +1203,20 @@ func (r *simDenseRunner) settleDirect(bar period.PeriodBoundaries, decision engi
 		var slot uint32
 		if s, ok := syms.Lookup(tgt.InstrumentID); ok {
 			if mi := mktPosByName(tgt.Market); mi >= 0 {
-				slot = r.ledgerSlot(mi, s)
+				slot = r.bookSlot(mi, s)
 			} else {
 				slot = tbl.Intern(engine.TargetKey(tgt.InstrumentID, tgt.Market))
 			}
 		} else {
 			slot = tbl.Intern(engine.TargetKey(tgt.InstrumentID, tgt.Market))
 		}
-		r.denseTargets = append(r.denseTargets, ledger.DenseTarget{
+		r.denseTargets = append(r.denseTargets, book.DenseTarget{
 			Slot:   slot,
 			Weight: tgt.Weight.Float64(),
 			Hold:   tgt.Hold,
 		})
 	}
-	return r.book.settleDenseClose(
+	return r.simBook.settleDenseClose(
 		bar,
 		decision,
 		r.densePrices,

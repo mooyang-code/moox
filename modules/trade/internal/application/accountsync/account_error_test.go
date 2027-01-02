@@ -140,7 +140,7 @@ func TestSyncAccountFailureRetainsReadinessWriteFailure(t *testing.T) {
 func TestSyncAccountPaperStorageErrorIsNotAccountDependency(t *testing.T) {
 	db := openSyncStore(t)
 	seedSyncAccount(t, db)
-	cause := errors.New("paper ledger read failed")
+	cause := errors.New("paper bills read failed")
 	s := &Service{Store: db, Fills: &fillreduce.Reducer{Store: db}, Adapters: syncAdapterSource{adapter: boundarySyncAdapter{
 		syncAdapter: &syncAdapter{}, stage: "snapshot", cause: execution.InfrastructureError{Err: cause},
 	}}}

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/perfmetrics"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
+	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/period"
 )
 
@@ -131,7 +131,7 @@ type BarContext struct {
 	ClosePrices map[string]float64
 	AdjFactors  map[string]float64
 	Amounts     map[string]float64
-	// btcSpotPrice / btcSwapPrice 供加密稠密快路径直喂 BTC-USDT 基准价，跳过构造全量 ClosePrices map。
+	// btcSpotPrice / btcSwapPrice 供加密统一高速引擎快路径直喂 BTC-USDT 基准价，跳过构造全量 ClosePrices map。
 	btcSpotPrice float64
 	btcSwapPrice float64
 }
@@ -142,7 +142,7 @@ type PendingMetric struct {
 	OK           bool
 	Executed     bool
 	SkipReason   string
-	Outcome      ledger.Outcome
+	Outcome      book.Outcome
 	Holdings     int
 	ClosePrices  map[string]float64
 	AdjFactors   map[string]float64
@@ -497,7 +497,7 @@ func MinAnnualizedBars(calendar, bar string, duration time.Duration) int {
 }
 
 // Add 累计一期不带行情上下文的绩效。
-func (a *Accumulator) Add(barEnd time.Time, ok bool, reason string, outcome ledger.Outcome, holdings int) {
+func (a *Accumulator) Add(barEnd time.Time, ok bool, reason string, outcome book.Outcome, holdings int) {
 	a.AddDetailed(barEnd, ok, ok, reason, outcome, holdings, BarContext{})
 }
 
@@ -516,7 +516,7 @@ func (a *Accumulator) AddPending(item PendingMetric) {
 const capacityMinDeltaWeight = 1e-6
 
 // AddDetailed 累计一期带行情上下文的完整绩效。
-func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason string, outcome ledger.Outcome, holdings int, ctx BarContext) {
+func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason string, outcome book.Outcome, holdings int, ctx BarContext) {
 	m := &a.metrics
 	if m.Bars == 0 {
 		m.FirstBarEnd = barEnd

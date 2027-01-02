@@ -83,7 +83,7 @@ type hashedMember struct {
 
 // CatalogHash 把已启用任务与管理端库中当前存在的全部任务 ID 一并计入目录指纹（忽略时间戳，避免无语义写入触发重同步）：
 // 即使任务先停用再删除（启用任务集合未变），existingTaskIDs 缩短也会改变目录指纹，
-// 使引擎在下一次同步时及时清理已删除任务的本地 watermark 与 gapledger。
+// 使引擎在下一次同步时及时清理已删除任务的本地 watermark 与 gaplog。
 func CatalogHash(sets []domain.EngineTask, existingTaskIDs []string) (string, error) {
 	hashed := make([]hashedSet, 0, len(sets))
 	for _, set := range sets {

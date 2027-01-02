@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mooyang-code/moox/packages/strategycore/book"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
-	"github.com/mooyang-code/moox/packages/strategycore/ledger"
 	"github.com/mooyang-code/moox/packages/strategycore/quant"
 )
 
@@ -73,13 +73,13 @@ func NewConfig(strategy dsl.Strategy, mode dsl.Market, members map[string]dsl.St
 	return Config{Spec: *strategy.Pool, Portfolio: strategy.Portfolio, Mode: mode, Sides: sides, Clock: clock}, nil
 }
 
-// newLedger 构造一个成员的模拟账本：股票池的费率用 fees.equity_bps，停牌（缺价）时按最后价格保持持仓、不清算；
+// newBook 构造一个成员的模拟账本：股票池的费率用 fees.equity_bps，停牌（缺价）时按最后价格保持持仓、不清算；
 // 加密池缺价 LiquidateBars 期后清算。
-func (c Config) newLedger() *ledger.Ledger {
+func (c Config) newBook() *book.Book {
 	if c.Mode.Select == dsl.MarketEquity {
-		return ledger.NewLedger(InitialEquity, c.Spec.Fees.EquityBps, c.Spec.Fees.SwapBps, 0)
+		return book.NewBook(InitialEquity, c.Spec.Fees.EquityBps, c.Spec.Fees.SwapBps, 0)
 	}
-	return ledger.NewLedger(InitialEquity, c.Spec.Fees.SpotBps, c.Spec.Fees.SwapBps, LiquidateBars)
+	return book.NewBook(InitialEquity, c.Spec.Fees.SpotBps, c.Spec.Fees.SwapBps, LiquidateBars)
 }
 
 // MemberIDs 返回成员 id（按池里的顺序）。
@@ -97,8 +97,8 @@ type State struct {
 	Drift *DriftState `json:"drift,omitempty"`
 	// Series 是各成员模拟账本的净值序列，最后一个值是最后推进那一期的期末净值，只保留最长窗口所需的长度。
 	Series map[string][]float64 `json:"series,omitempty"`
-	// Ledgers 是各成员的模拟账本（全精度）。
-	Ledgers map[string]*ledger.Ledger `json:"ledgers,omitempty"`
+	// Books 是各成员的模拟账本（全精度）。
+	Books map[string]*book.Book `json:"books,omitempty"`
 }
 
 // DecodeState 解析 engine.State.Pool；空值是尚未开始的池。
@@ -195,12 +195,12 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 	// 爆仓标记取估值之前的：本根估值时才爆仓的成员下一根起比例为 0。
 	bankrupt := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if book := state.Ledgers[id]; book != nil {
-			bankrupt[id] = book.Bankrupt
+		if mb := state.Books[id]; mb != nil {
+			bankrupt[id] = mb.Bankrupt
 		}
 	}
-	if state.Ledgers == nil {
-		state.Ledgers = make(map[string]*ledger.Ledger, len(ids))
+	if state.Books == nil {
+		state.Books = make(map[string]*book.Book, len(ids))
 	}
 	if state.Series == nil {
 		state.Series = make(map[string][]float64, len(ids))
@@ -218,17 +218,17 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 	if drift {
 		returns = make(map[string]memberReturn, len(ids))
 	}
-	marks := make(map[string]ledger.Outcome, len(ids))
+	marks := make(map[string]book.Outcome, len(ids))
 	for _, id := range ids {
-		book := state.Ledgers[id]
-		if book == nil {
-			book = cfg.newLedger()
-			state.Ledgers[id] = book
+		mb := state.Books[id]
+		if mb == nil {
+			mb = cfg.newBook()
+			state.Books[id] = mb
 		}
 		if drift {
-			returns[id] = valuationReturn(book, in.Prices)
+			returns[id] = valuationReturn(mb, in.Prices)
 		}
-		if marks[id], err = book.MarkWithSuspended(in.Prices, funding, in.Suspended); err != nil {
+		if marks[id], err = mb.MarkWithSuspended(in.Prices, funding, in.Suspended); err != nil {
 			return engine.Decision{}, fmt.Errorf("成员 %s：%w", id, err)
 		}
 	}
@@ -293,7 +293,7 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 	}
 	// 第 10 步：成员账本按成员目标调仓（没通过的成员只做收尾），追加本期净值。
 	for _, id := range ids {
-		outcome, err := state.Ledgers[id].Rebalance(marks[id], ledger.Step{Prices: in.Prices, Targets: floatTargets(results[id]), Hold: heldKeys(results[id]), Suspended: in.Suspended, OK: results[id].passed(), Funding: funding})
+		outcome, err := state.Books[id].Rebalance(marks[id], book.Step{Prices: in.Prices, Targets: floatTargets(results[id]), Hold: heldKeys(results[id]), Suspended: in.Suspended, OK: results[id].passed(), Funding: funding})
 		if err != nil {
 			return engine.Decision{}, fmt.Errorf("成员 %s：%w", id, err)
 		}
@@ -506,8 +506,8 @@ func summary(cfg Config, ids []string, results map[string]MemberResult, state St
 		} else {
 			member.Equity = InitialEquity
 		}
-		if book := state.Ledgers[id]; book != nil {
-			member.Bankrupt = book.Bankrupt
+		if mb := state.Books[id]; mb != nil {
+			member.Bankrupt = mb.Bankrupt
 		}
 		ratio := state.Ratios[id]
 		if state.Drift != nil {
@@ -570,8 +570,8 @@ func PriceKeys(previous engine.State, members []MemberResult) ([]string, error) 
 		return nil, err
 	}
 	seen := map[string]struct{}{}
-	for _, book := range state.Ledgers {
-		for key := range book.Positions {
+	for _, mb := range state.Books {
+		for key := range mb.Positions {
 			seen[key] = struct{}{}
 		}
 	}
@@ -598,8 +598,8 @@ func PriceKeys(previous engine.State, members []MemberResult) ([]string, error) 
 // 没写 fees.funding_column 时账本不记快照，返回空。
 func FundingKeys(state State) []string {
 	seen := map[string]struct{}{}
-	for _, book := range state.Ledgers {
-		for _, key := range book.FundingKeys() {
+	for _, mb := range state.Books {
+		for _, key := range mb.FundingKeys() {
 			seen[key] = struct{}{}
 		}
 	}

@@ -78,7 +78,7 @@ func (m *syncMetaFake) SetDatasetSubjectTags(_ context.Context, spaceID, dataset
 }
 
 // 端到端验证 DeleteFactorTask（先停用再删除）与 DeleteBoundTask 都会刷新 SyncEngineCatalog 的 catalog_hash
-// 与 existing_task_ids，确保因子引擎及时发现任务被删除并清理本地 watermark 与 gapledger。
+// 与 existing_task_ids，确保因子引擎及时发现任务被删除并清理本地 watermark 与 gaplog。
 func TestDeleteTaskAndDeleteBoundTaskPropagateToSyncEngineCatalog(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "factor.db")})

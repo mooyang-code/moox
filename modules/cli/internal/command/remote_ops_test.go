@@ -242,17 +242,17 @@ func TestFactorEngineRemoteOpsPreviewAndExecute(t *testing.T) {
 		"--task", "ft_1", "--subject", "BTC-USDT", "--subject", "ETH-USDT",
 	}, fake.ran[0])
 
-	// reset-gap-ledger：无 --yes 预览；--yes 传递 --yes 给远端
+	// reset-gap-log：无 --yes 预览；--yes 传递 --yes 给远端
 	fake.ran = nil
-	out, _, err = execCobra(newFactorEngineResetGapLedgerCommand())
+	out, _, err = execCobra(newFactorEngineResetGapLogCommand())
 	require.NoError(t, err)
 	assert.Empty(t, fake.ran)
-	assert.Equal(t, "factor_engine_reset_gap_ledger", parsePreview(t, out)["action"])
+	assert.Equal(t, "factor_engine_reset_gap_log", parsePreview(t, out)["action"])
 
-	_, _, err = execCobra(newFactorEngineResetGapLedgerCommand(), "--yes")
+	_, _, err = execCobra(newFactorEngineResetGapLogCommand(), "--yes")
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"/data/moox/bin/moox-factor-engine", "reset-gap-ledger",
+		"/data/moox/bin/moox-factor-engine", "reset-gap-log",
 		"--config", "/data/moox/config/factor-engine/engine.yaml",
 		"--yes",
 	}, fake.ran[0])

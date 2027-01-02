@@ -116,9 +116,9 @@ type bytecode struct {
 	fastKB  float64
 }
 
-// DenseBindings 是字节码 VM 在稠密列数组上的零分配输入视图：
+// DenseBindings 是字节码 VM 在连续列数组上的零分配输入视图：
 // 各切片下标与 Expression.Columns / PreviousColumns / Normalizers / ParamRefs 一一对应，
-// 每条内部切片按标的稠密下标 symIdx 寻址。
+// 每条内部切片按标的连续下标 symIdx 寻址。
 type DenseBindings struct {
 	CurCols   [][]float64
 	PrevCols  [][]float64
@@ -643,7 +643,7 @@ func extractRegexp(node ast.Node) (*regexp.Regexp, error) {
 	return nil, errors.New("matches 右边只能是静态正则表达式")
 }
 
-// EvalFloatAt 在稠密列视图的 symIdx 位置上执行数值表达式（零堆分配）。
+// EvalFloatAt 在连续列视图的 symIdx 位置上执行数值表达式（零堆分配）。
 func (e *Expression) EvalFloatAt(b *DenseBindings, symIdx uint32, id string, score float64) (float64, error) {
 	if e == nil || e.code == nil {
 		return 0, errExprNotCompiled
@@ -675,7 +675,7 @@ func (e *Expression) EvalFloatAt(b *DenseBindings, symIdx uint32, id string, sco
 	return f, nil
 }
 
-// EvalBoolAt 在稠密列视图的 symIdx 位置上执行布尔表达式（零堆分配）。
+// EvalBoolAt 在连续列视图的 symIdx 位置上执行布尔表达式（零堆分配）。
 func (e *Expression) EvalBoolAt(b *DenseBindings, symIdx uint32, id string, score float64) (bool, error) {
 	if e == nil || e.code == nil {
 		return false, errExprNotCompiled

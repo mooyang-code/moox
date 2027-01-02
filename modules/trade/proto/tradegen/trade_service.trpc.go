@@ -86,7 +86,7 @@ type TradeConsoleServiceService interface {
 
 	GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq) (*GetInstrumentQuoteRsp, error)
 
-	ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq) (*ListAccountLedgerRsp, error)
+	ListAccountBills(ctx context.Context, req *ListAccountBillsReq) (*ListAccountBillsRsp, error)
 
 	FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq) (*FlattenTradingAccountRsp, error)
 
@@ -755,14 +755,14 @@ func TradeConsoleServiceService_GetInstrumentQuote_Handler(svr interface{}, ctx 
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_ListAccountLedger_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
-	req := &ListAccountLedgerReq{}
+func TradeConsoleServiceService_ListAccountBills_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListAccountBillsReq{}
 	filters, err := f(req)
 	if err != nil {
 		return nil, err
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).ListAccountLedger(ctx, reqbody.(*ListAccountLedgerReq))
+		return svr.(TradeConsoleServiceService).ListAccountBills(ctx, reqbody.(*ListAccountBillsReq))
 	}
 
 	var rsp interface{}
@@ -1559,8 +1559,8 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_GetInstrumentQuote_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/ListAccountLedger",
-			Func: TradeConsoleServiceService_ListAccountLedger_Handler,
+			Name: "/trpc.moox.trade.TradeConsoleService/ListAccountBills",
+			Func: TradeConsoleServiceService_ListAccountBills_Handler,
 		},
 		{
 			Name: "/trpc.moox.trade.TradeConsoleService/FlattenTradingAccount",
@@ -1819,8 +1819,8 @@ func (s *UnimplementedTradeConsoleService) ListTradableInstruments(ctx context.C
 func (s *UnimplementedTradeConsoleService) GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq) (*GetInstrumentQuoteRsp, error) {
 	return nil, errors.New("rpc GetInstrumentQuote of service TradeConsoleService is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq) (*ListAccountLedgerRsp, error) {
-	return nil, errors.New("rpc ListAccountLedger of service TradeConsoleService is not implemented")
+func (s *UnimplementedTradeConsoleService) ListAccountBills(ctx context.Context, req *ListAccountBillsReq) (*ListAccountBillsRsp, error) {
+	return nil, errors.New("rpc ListAccountBills of service TradeConsoleService is not implemented")
 }
 func (s *UnimplementedTradeConsoleService) FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq) (*FlattenTradingAccountRsp, error) {
 	return nil, errors.New("rpc FlattenTradingAccount of service TradeConsoleService is not implemented")
@@ -2019,7 +2019,7 @@ type TradeConsoleServiceClientProxy interface {
 
 	GetInstrumentQuote(ctx context.Context, req *GetInstrumentQuoteReq, opts ...client.Option) (rsp *GetInstrumentQuoteRsp, err error)
 
-	ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq, opts ...client.Option) (rsp *ListAccountLedgerRsp, err error)
+	ListAccountBills(ctx context.Context, req *ListAccountBillsReq, opts ...client.Option) (rsp *ListAccountBillsRsp, err error)
 
 	FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq, opts ...client.Option) (rsp *FlattenTradingAccountRsp, err error)
 
@@ -2763,20 +2763,20 @@ func (c *TradeConsoleServiceClientProxyImpl) GetInstrumentQuote(ctx context.Cont
 	return rsp, nil
 }
 
-func (c *TradeConsoleServiceClientProxyImpl) ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq, opts ...client.Option) (*ListAccountLedgerRsp, error) {
+func (c *TradeConsoleServiceClientProxyImpl) ListAccountBills(ctx context.Context, req *ListAccountBillsReq, opts ...client.Option) (*ListAccountBillsRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListAccountLedger")
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListAccountBills")
 	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
 	msg.WithCalleeApp("moox")
 	msg.WithCalleeServer("trade")
 	msg.WithCalleeService("TradeConsoleService")
-	msg.WithCalleeMethod("ListAccountLedger")
+	msg.WithCalleeMethod("ListAccountBills")
 	msg.WithSerializationType(codec.SerializationTypePB)
 	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
-	rsp := &ListAccountLedgerRsp{}
+	rsp := &ListAccountBillsRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

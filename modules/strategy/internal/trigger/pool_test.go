@@ -183,7 +183,7 @@ func TestPoolEvaluatesEveryMemberAndAllocates(t *testing.T) {
 		t.Fatalf("状态要带成员状态与池状态：%+v", state)
 	}
 	poolState, err := pool.DecodeState(state.Pool)
-	if err != nil || !poolState.Started || len(poolState.Ledgers) != 2 || poolState.Ratios["a"] != "0.6" {
+	if err != nil || !poolState.Started || len(poolState.Books) != 2 || poolState.Ratios["a"] != "0.6" {
 		t.Fatalf("池状态不符：%+v %v", poolState, err)
 	}
 	summary := h.summary(result)

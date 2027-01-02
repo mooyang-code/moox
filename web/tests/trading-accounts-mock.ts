@@ -522,7 +522,7 @@ async function gateway(route: Route) {
       });
     case "GetOrder":
       return route.fulfill({ json: ok({ order: orders[0] }) });
-    case "ListAccountLedger":
+    case "ListAccountBills":
       return route.fulfill({
         json: ok({
           entries: [
@@ -610,7 +610,7 @@ async function gateway(route: Route) {
             fill_policies: [1, 2, 3],
             can_close_paper_account: true,
             // 生产账户的交易所没有流水接口，用来测“不支持”的展示
-            ledger: body.trading_account_id !== "ta-prod-1"
+            bills: body.trading_account_id !== "ta-prod-1"
           }
         })
       });

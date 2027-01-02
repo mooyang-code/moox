@@ -24,11 +24,11 @@ const FileName = "data-format"
 // 对应本地落盘格式有破坏性变更时把对应常量加一。
 const (
 	// StoragePebbleLayoutVersion 是 storage-primary Pebble 库的键与行布局版本（与 storage_layout_version 文件一致）。
-	StoragePebbleLayoutVersion = 6
+	StoragePebbleLayoutVersion = 7
 	// StorageViewIndexVersion 是 storage-view 索引（DuckDB / Bleve）的格式版本。
 	StorageViewIndexVersion = 1
-	// FactorEngineStateVersion 是 factor-engine 本地状态（seriesstore、watermark、gapledger、param_cache.json）的格式版本。
-	FactorEngineStateVersion = 2
+	// FactorEngineStateVersion 是 factor-engine 本地状态（seriesstore、watermark、gaplog、param_cache.json）的格式版本。
+	FactorEngineStateVersion = 3
 	// LifecycleStateVersion 是 packages/lifecycle 持久化文件 lifecycle.json 的结构版本。
 	LifecycleStateVersion = 1
 	// LogCenterStorageVersion 是 logcenter 日志存储（分区目录与 part 文件）的格式版本，也写在每个 part 的 meta.json 里。

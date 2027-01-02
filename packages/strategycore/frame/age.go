@@ -140,7 +140,7 @@ func (s *Sets) ApplyAgePassed(resolved Resolved, listed AgeListed, passed AgePas
 	if s.AgedOutReasons == nil {
 		s.AgedOutReasons = map[string]map[string]string{}
 	}
-	// 为所有涉及标的建立稠密下标，并预构建各市场与各 (N, market) 的位图，避免内层多重 map 查找。
+	// 为所有涉及标的建立连续下标，并预构建各市场与各 (N, market) 的位图，避免内层多重 map 查找。
 	idToIdx := make(map[string]int, len(s.Universe))
 	for _, ids := range s.Expected {
 		for _, id := range ids {

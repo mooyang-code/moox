@@ -396,7 +396,7 @@ Collector 每 10 分钟检测币安/OKX 下架计划并广播事件，Trade 收�
 # 只有 live 为 true 的是实盘成交；live 为 false 的是模拟盘或测试网，不能用来估算实盘
 
 # 账户资金流水（多市场且都支持流水时须填 --market-type spot|swap）
-./bin/moox-cli trade ledger --space-id crypto --account-id <执行账户ID> --market-type swap
+./bin/moox-cli trade bills --space-id crypto --account-id <执行账户ID> --market-type swap
 ```
 
 ### 8.2 现金流管理（防止出入金失真净值）

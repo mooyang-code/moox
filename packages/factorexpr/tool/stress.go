@@ -59,8 +59,8 @@ type StressOptions struct {
 	ObservedGrid    bool
 	NoFillGaps      bool
 	IdeaID          string // 研究思路 ID（用于跨改名/改参聚合同一思路的累计试验次数）
-	TrialLogPath    string // JSONL 试验账本路径（默认 ./.moox-research-trials.jsonl）
-	NoTrialLog      bool   // 为真时不读写本地试验账本（适用于 CI、只读复核或临时试跑）
+	TrialLogPath    string // JSONL 试验日志路径（默认 ./.moox-research-trials.jsonl）
+	NoTrialLog      bool   // 为真时不读写本地试验日志（适用于 CI、只读复核或临时试跑）
 	Trials          int    // 显式覆盖 DSR 计算用试验次数 M（> 0 时生效；但不会关闭本地账本已超 50 次的过拟合红线）
 	Format          string // markdown | json
 	Output          string
@@ -218,7 +218,7 @@ type NeutralizationStress struct {
 type TrialDSRStress struct {
 	IdeaID           string                          `json:"idea_id"`
 	PriorTrials      int                             `json:"prior_trials"`
-	LedgerTrials     int                             `json:"ledger_trials,omitempty"`
+	LoggedTrials     int                             `json:"logged_trials,omitempty"`
 	TotalTrials      int                             `json:"total_trials"`
 	TrialLogPath     string                          `json:"trial_log_path,omitempty"`
 	TrialLogWritten  bool                            `json:"trial_log_written"`
@@ -229,7 +229,7 @@ type TrialDSRStress struct {
 	Message          string                          `json:"message,omitempty"`
 }
 
-// TrialRecord 是写入本地 JSONL 试验账本（./.moox-research-trials.jsonl）的单条记录。
+// TrialRecord 是写入本地 JSONL 试验日志（./.moox-research-trials.jsonl）的单条记录。
 type TrialRecord struct {
 	Timestamp        string             `json:"timestamp"`
 	IdeaID           string             `json:"idea_id"`
@@ -524,15 +524,15 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		}
 	}
 
-	// 先读取已有试验账本（放在数据加载与计算之前，若账本文件损坏立即报错，不浪费算力）。
-	var ledgerState trialLedgerState
+	// 先读取已有试验日志（放在数据加载与计算之前，若账本文件损坏立即报错，不浪费算力）。
+	var logState trialLogState
 	if !opts.NoTrialLog && trialLogPath != "" {
-		ledgerState, err = readTrialLedgerState(trialLogPath)
+		logState, err = readTrialLogState(trialLogPath)
 		if err != nil {
 			return StressResult{}, err
 		}
 	} else {
-		ledgerState = trialLedgerState{counts: map[string]int{}, fingerprints: map[string]bool{}}
+		logState = trialLogState{counts: map[string]int{}, fingerprints: map[string]bool{}}
 	}
 
 	program, err := factorexpr.NewProgram(inputs)
@@ -861,7 +861,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		ideaIDForCol[c] = id
 		batchAllCounts[id]++
 		fp := trialFingerprint(id, colMeta.FactorID, colMeta.Name, colHashes[c], cfgHash, baseParams[colMeta.FactorID], opts.Input, bar.String(), h)
-		if !opts.NoTrialLog && (ledgerState.fingerprints[fp] || seenInBatch[fp]) {
+		if !opts.NoTrialLog && (logState.fingerprints[fp] || seenInBatch[fp]) {
 			colIsDup[c] = true
 		} else {
 			seenInBatch[fp] = true
@@ -956,12 +956,12 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 
 		// 维度 6：试验次数账本 & Deflated Sharpe Ratio（DSR）
 		ideaID := ideaIDForCol[c]
-		prior := ledgerState.counts[ideaID]
-		ledgerTotal := prior + batchNewCounts[ideaID]
-		totalTrials := ledgerTotal
+		prior := logState.counts[ideaID]
+		loggedTotal := prior + batchNewCounts[ideaID]
+		totalTrials := loggedTotal
 		if opts.NoTrialLog {
 			prior = 0
-			ledgerTotal = 0
+			loggedTotal = 0
 			totalTrials = batchAllCounts[ideaID]
 		}
 		if opts.Trials > 0 {
@@ -992,7 +992,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		}
 
 		// 过拟合红线取 DSR 用 M 与账本累计次数中的较大值，确保 --trials 1 无法掩盖账本超 50 次红线。
-		overfitCount := max(totalTrials, ledgerTotal)
+		overfitCount := max(totalTrials, loggedTotal)
 		overfitTriggered := overfitCount > TrialOverfitWarningThreshold
 		if overfitTriggered {
 			overfitMsg := fmt.Sprintf("研究思路 %q 累计试验 %d 次，已超 %d 次调参过拟合警戒线（Deflated Sharpe 已按 M=%d 折减）",
@@ -1004,7 +1004,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 		trialDSR := TrialDSRStress{
 			IdeaID:           ideaID,
 			PriorTrials:      prior,
-			LedgerTrials:     ledgerTotal,
+			LoggedTrials:     loggedTotal,
 			TotalTrials:      totalTrials,
 			DuplicateSkipped: colIsDup[c],
 			OverfitThreshold: TrialOverfitWarningThreshold,
@@ -1110,7 +1110,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 	warnings = append(topWarnings, warnings...)
 
 	if !opts.NoTrialLog && trialLogPath != "" && len(newTrialRecords) > 0 {
-		if err := appendTrialLedgerRecords(trialLogPath, newTrialRecords); err != nil {
+		if err := appendTrialLogRecords(trialLogPath, newTrialRecords); err != nil {
 			return StressResult{}, err
 		}
 	}
@@ -2814,9 +2814,9 @@ func evaluateNeutralizationStress(
 	}
 }
 
-// ---------------------------------------------------------------- 维度 6：本地 JSONL 试验账本读写
+// ---------------------------------------------------------------- 维度 6：本地 JSONL 试验日志读写
 
-type trialLedgerState struct {
+type trialLogState struct {
 	counts       map[string]int
 	fingerprints map[string]bool
 }
@@ -2861,8 +2861,8 @@ func trialFingerprint(ideaID, factorID, outputName, defHash, configHash string, 
 	}, "\x00")
 }
 
-func readTrialLedgerState(path string) (trialLedgerState, error) {
-	state := trialLedgerState{
+func readTrialLogState(path string) (trialLogState, error) {
+	state := trialLogState{
 		counts:       make(map[string]int),
 		fingerprints: make(map[string]bool),
 	}
@@ -2871,7 +2871,7 @@ func readTrialLedgerState(path string) (trialLedgerState, error) {
 		return state, nil
 	}
 	if err != nil {
-		return trialLedgerState{}, fmt.Errorf("打开试验账本 %s 失败：%w", path, err)
+		return trialLogState{}, fmt.Errorf("打开试验日志 %s 失败：%w", path, err)
 	}
 	defer file.Close()
 
@@ -2885,32 +2885,32 @@ func readTrialLedgerState(path string) (trialLedgerState, error) {
 			continue
 		}
 		if line == "null" || !strings.HasPrefix(line, "{") {
-			return trialLedgerState{}, fmt.Errorf("解析试验账本 %s 第 %d 行失败：必须为 JSON 对象", path, lineNo)
+			return trialLogState{}, fmt.Errorf("解析试验日志 %s 第 %d 行失败：必须为 JSON 对象", path, lineNo)
 		}
 		var rec TrialRecord
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			return trialLedgerState{}, fmt.Errorf("解析试验账本 %s 第 %d 行失败：%w", path, lineNo, err)
+			return trialLogState{}, fmt.Errorf("解析试验日志 %s 第 %d 行失败：%w", path, lineNo, err)
 		}
 		if strings.TrimSpace(rec.IdeaID) == "" {
-			return trialLedgerState{}, fmt.Errorf("解析试验账本 %s 第 %d 行失败：缺少有效的 idea_id 字段", path, lineNo)
+			return trialLogState{}, fmt.Errorf("解析试验日志 %s 第 %d 行失败：缺少有效的 idea_id 字段", path, lineNo)
 		}
 		state.counts[rec.IdeaID]++
 		fp := trialFingerprint(rec.IdeaID, rec.FactorID, rec.OutputName, rec.DefinitionHash, rec.ConfigHash, rec.Params, rec.Input, rec.Freq, rec.Horizon)
 		state.fingerprints[fp] = true
 	}
 	if err := scanner.Err(); err != nil {
-		return trialLedgerState{}, fmt.Errorf("读取试验账本 %s 失败：%w", path, err)
+		return trialLogState{}, fmt.Errorf("读取试验日志 %s 失败：%w", path, err)
 	}
 	return state, nil
 }
 
-func appendTrialLedgerRecords(path string, records []TrialRecord) (retErr error) {
+func appendTrialLogRecords(path string, records []TrialRecord) (retErr error) {
 	if len(records) == 0 {
 		return nil
 	}
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("创建试验账本目录失败：%w", err)
+			return fmt.Errorf("创建试验日志目录失败：%w", err)
 		}
 	}
 
@@ -2919,13 +2919,13 @@ func appendTrialLedgerRecords(path string, records []TrialRecord) (retErr error)
 	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
 		rf, err := os.Open(path)
 		if err != nil {
-			return fmt.Errorf("检查试验账本 %s 末尾换行失败：%w", path, err)
+			return fmt.Errorf("检查试验日志 %s 末尾换行失败：%w", path, err)
 		}
 		var last [1]byte
 		_, seekErr := rf.ReadAt(last[:], st.Size()-1)
 		_ = rf.Close()
 		if seekErr != nil {
-			return fmt.Errorf("检查试验账本 %s 末尾字节失败：%w", path, seekErr)
+			return fmt.Errorf("检查试验日志 %s 末尾字节失败：%w", path, seekErr)
 		}
 		if last[0] != '\n' {
 			needLeadingNewline = true
@@ -2934,16 +2934,16 @@ func appendTrialLedgerRecords(path string, records []TrialRecord) (retErr error)
 
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return fmt.Errorf("写入试验账本 %s 失败：%w", path, err)
+		return fmt.Errorf("写入试验日志 %s 失败：%w", path, err)
 	}
 	defer func() {
 		if closeErr := file.Close(); retErr == nil && closeErr != nil {
-			retErr = fmt.Errorf("关闭试验账本 %s 失败：%w", path, closeErr)
+			retErr = fmt.Errorf("关闭试验日志 %s 失败：%w", path, closeErr)
 		}
 	}()
 	if needLeadingNewline {
 		if _, err := file.Write([]byte{'\n'}); err != nil {
-			return fmt.Errorf("补齐试验账本 %s 末尾换行失败：%w", path, err)
+			return fmt.Errorf("补齐试验日志 %s 末尾换行失败：%w", path, err)
 		}
 	}
 	for _, rec := range records {
@@ -2953,7 +2953,7 @@ func appendTrialLedgerRecords(path string, records []TrialRecord) (retErr error)
 		}
 		raw = append(raw, '\n')
 		if _, err := file.Write(raw); err != nil {
-			return fmt.Errorf("追加试验账本 %s 失败：%w", path, err)
+			return fmt.Errorf("追加试验日志 %s 失败：%w", path, err)
 		}
 	}
 	return nil
