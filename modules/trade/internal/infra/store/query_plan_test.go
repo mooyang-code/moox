@@ -55,6 +55,8 @@ func TestHotQueriesUseIntendedIndexes(t *testing.T) {
 			"USING INDEX idx_trade_orders_account_finished (c_space_id=? AND c_trading_account_id=? AND c_finished_at>? AND c_finished_at<?)"},
 		{"历史订单清理删成交", execDeleteFillsOfOrders, []any{"space-1", `["order-1"]`}, "idx_order_fills_order_time (c_space_id=? AND c_order_id=?)"},
 		{"历史订单清理删订单", execDeleteOrdersByID, []any{"space-1", `["order-1"]`}, "sqlite_autoindex_t_trade_orders_1 (c_space_id=? AND c_order_id=?)"},
+		{"按交易所 cloid 反查订单", queryOrderByExchangeCloid, []any{"space-1", "account-1", "0x0123456789abcdef0123456789abcdef"},
+			"USING INDEX ux_t_trade_orders_exchange_cloid (c_space_id=? AND c_trading_account_id=? AND c_exchange_cloid=?)"},
 	} {
 		plan := queryPlan(t, s, c.query, c.args...)
 		require.Contains(t, plan, c.want, c.name)

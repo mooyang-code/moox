@@ -8,7 +8,7 @@ option go_package = "github.com/mooyang-code/moox/modules/trade/proto/tradegen;t
 
 // Decimal values are encoded as strings. Timestamps are Unix milliseconds.
 
-// 交易所字段（exchange）是小写文本：binance、okx、ashare（A 股）、hkex（港股，只有模拟盘）、usstock（美股，只有模拟盘）。
+// 交易所字段（exchange）是小写文本：binance、okx、hyperliquid、ashare（A 股）、hkex（港股，只有模拟盘）、usstock（美股，只有模拟盘）。
 // 市场类型字段（market_type、markets）是小写文本：spot 现货、swap 永续、equity 股票。
 // 标的 ID 后缀（BTC-USDT-SPOT、BTC-USDT-SWAP）与交易所代码（exchange_symbol）是原文，不随市场类型的写法变。
 
@@ -176,7 +176,7 @@ message LogicalAccount {
   // 只读：组合是否处于风控限制开仓（有未解除、动作不是只告警的触发记录），以及一句话原因。
   bool risk_restricted = 39;
   string risk_restricted_reason = 40;
-  // 只读：限制里是否包含全部组合风控（同一空间、同一环境合计）的触发记录；这类记录不在本组合的触发记录里，要到风控管理页解除。
+  // 只读：限制里是否包含全部组合风控（同一空间、同一环境、同一结算币合计）的触发记录；这类记录不在本组合的触发记录里，要到风控管理页解除。
   bool risk_total_restricted = 41;
 }
 
@@ -1024,7 +1024,7 @@ message RiskStatus {
   // 保证金率风控对这个组合是否生效：实盘组合，且有启用成员是生产实盘、已启用、开通永续的币安普通账户、
   // 币安统一账户或 OKX 统一账户。
   bool margin_applicable = 14;
-  // 本空间该环境全部组合风控限制开仓的原因；没有时为空。
+  // 本空间该环境同结算币全部组合风控限制开仓的原因；没有时为空。
   string total_restriction = 15;
 }
 
@@ -1060,16 +1060,18 @@ message ReleaseRiskEventsRsp {
   common.RetInfo ret_info = 1;
 }
 
-// 全部组合风控：同一空间、同一环境的组合合计，金额按空间交易所的计价币，只有当日亏损比例与金额两条规则；
+// 全部组合风控：同一空间、同一环境、同一结算币的组合合计，只有当日亏损比例与金额两条规则；
 // “当日”、交易时段和单个组合一样。接口按请求的空间。
 message TotalRiskSettings {
   AccountEnvironment environment = 1;
-  // 固定两条：当日亏损比例、当日亏损金额（空间的计价币）；没开启的规则可以不填上限与动作。
-  repeated RiskRule rules = 2;
+  string settlement_asset = 2;
+  // 固定两条：当日亏损比例、当日亏损金额（该分桶的结算币）；没开启的规则可以不填上限与动作。
+  repeated RiskRule rules = 3;
 }
 
 message GetTotalRiskSettingsReq {
   AccountEnvironment environment = 1;
+  string settlement_asset = 2;
 }
 message GetTotalRiskSettingsRsp {
   common.RetInfo ret_info = 1;
@@ -1078,8 +1080,9 @@ message GetTotalRiskSettingsRsp {
 
 message UpdateTotalRiskSettingsReq {
   AccountEnvironment environment = 1;
+  string settlement_asset = 2;
   // 整份替换：没列出的规则表示关闭。
-  repeated RiskRule rules = 2;
+  repeated RiskRule rules = 3;
 }
 message UpdateTotalRiskSettingsRsp {
   common.RetInfo ret_info = 1;
@@ -1088,18 +1091,19 @@ message UpdateTotalRiskSettingsRsp {
 
 message TotalRiskEvent {
   AccountEnvironment environment = 1;
-  // logical_account_id 为空；金额单位是空间的计价币；flatten_status 是各组合清仓进度的汇总。
-  RiskEvent event = 2;
+  string settlement_asset = 2;
+  // logical_account_id 为空；金额单位是该分桶的结算币；flatten_status 是同分桶各组合清仓进度的汇总。
+  RiskEvent event = 3;
   // 清仓部分完成或失败的组合名。
-  repeated string flatten_incomplete = 3;
+  repeated string flatten_incomplete = 4;
 }
 
 message TotalRiskStatus {
   AccountEnvironment environment = 1;
   bool restricted = 2;
-  // 合计与上限金额的计价币，按空间：USDT、CNY、HKD 或 USD。
-  string currency = 3;
-  // 数值单位是 currency；没开启的规则也给当前值。
+  // 该分桶的结算币（也是合计与上限金额的单位）：如 USDT、USDC、CNY、HKD 或 USD。
+  string settlement_asset = 3;
+  // 数值单位是 settlement_asset；没开启的规则也给当前值。
   repeated RiskRuleStatus rules = 4;
   repeated TotalRiskEvent active_events = 5;
   // 最近一次合计的权益与时刻；没有数据时为空和 0。
@@ -1108,15 +1112,16 @@ message TotalRiskStatus {
   bool degraded = 8;
   // 计入合计的组合数。
   int32 account_count = 9;
-  // 按别的币种结算、没有计入合计的组合，超过 10 分钟没有新权益数据的组合。
-  repeated string excluded_accounts = 10;
-  repeated string stale_accounts = 11;
-  string settings_error = 12;
+  // 超过 10 分钟没有新权益数据的组合。
+  repeated string stale_accounts = 10;
+  string settings_error = 11;
 }
 
 message ListTotalRiskStatusReq {
   // 不填为三个环境。
   AccountEnvironment environment = 1;
+  // 不填为该空间该环境下全部结算币分桶。
+  string settlement_asset = 2;
 }
 message ListTotalRiskStatusRsp {
   common.RetInfo ret_info = 1;
@@ -1126,8 +1131,10 @@ message ListTotalRiskStatusRsp {
 message ListTotalRiskEventsReq {
   // 不填为全部环境。
   AccountEnvironment environment = 1;
-  bool active_only = 2;
-  common.Page page = 3;
+  // 不填为全部结算币。
+  string settlement_asset = 2;
+  bool active_only = 3;
+  common.Page page = 4;
 }
 message ListTotalRiskEventsRsp {
   common.RetInfo ret_info = 1;
@@ -1137,8 +1144,9 @@ message ListTotalRiskEventsRsp {
 
 message ReleaseTotalRiskEventsReq {
   AccountEnvironment environment = 1;
-  repeated string event_ids = 2;
-  string note = 3;
+  string settlement_asset = 2;
+  repeated string event_ids = 3;
+  string note = 4;
 }
 message ReleaseTotalRiskEventsRsp {
   common.RetInfo ret_info = 1;

@@ -80,12 +80,12 @@ func TestCreatePaperAccountFormatBoundaries(t *testing.T) {
 
 // 交易所与市场只收小写：大写或旧枚举名都被拒；列表过滤的空串表示不过滤。
 func TestExchangeAndMarketAreLowercaseWhitelists(t *testing.T) {
-	for _, value := range []string{"binance", "okx", "ashare", "hkex", "usstock"} {
+	for _, value := range []string{"binance", "okx", "hyperliquid", "ashare", "hkex", "usstock"} {
 		if !validExchange(value) {
 			t.Errorf("交易所 %q 应被接受", value)
 		}
 	}
-	for _, value := range []string{"", "BINANCE", "Okx", "nyse"} {
+	for _, value := range []string{"", "BINANCE", "Okx", "Hyperliquid", "nyse"} {
 		if validExchange(value) {
 			t.Errorf("交易所 %q 应被拒绝", value)
 		}
@@ -108,5 +108,26 @@ func TestExchangeAndMarketAreLowercaseWhitelists(t *testing.T) {
 	}
 	if err := (&ListTradingAccountsReq{MarketType: "SWAP"}).Validate(); err == nil {
 		t.Error("大写市场应被拒绝")
+	}
+}
+
+func TestUpdateTradingAccountValidateSettlementAsset(t *testing.T) {
+	for name, req := range map[string]*UpdateTradingAccountReq{
+		"留空表示不修改": {TradingAccountId: "acc-1"},
+		"合法USDT":  {TradingAccountId: "acc-1", SettlementAsset: "USDT"},
+		"合法USDC":  {TradingAccountId: "acc-1", SettlementAsset: "usdc"},
+	} {
+		if err := req.Validate(); err != nil {
+			t.Errorf("%s 应通过：%v", name, err)
+		}
+	}
+	for name, req := range map[string]*UpdateTradingAccountReq{
+		"纯空白结算币": {TradingAccountId: "acc-1", SettlementAsset: "   "},
+		"含非法字符":  {TradingAccountId: "acc-1", SettlementAsset: "USD$"},
+		"超长结算币":  {TradingAccountId: "acc-1", SettlementAsset: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+	} {
+		if err := req.Validate(); err == nil {
+			t.Errorf("%s 应被拒绝", name)
+		}
 	}
 }

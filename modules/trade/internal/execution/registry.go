@@ -253,5 +253,5 @@ func validateBinding(config exchange.AccountConfig) error {
 	if config.MarginMode != exchange.MarginModeCross {
 		return fmt.Errorf("execution: SWAP account requires CROSS margin mode")
 	}
-	return tradingaccount.ValidateSwapSettlementAsset(true, config.SettlementAsset)
+	return tradingaccount.ValidateSwapSettlementAsset(config.Exchange, true, config.SettlementAsset)
 }

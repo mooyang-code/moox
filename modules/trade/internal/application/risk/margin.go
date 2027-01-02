@@ -171,7 +171,7 @@ func activeEvent(active []store.RiskEventRecord, rule risksettings.Rule) (store.
 	return active[index], true
 }
 
-// hasFlattenRecord 报告组合有没有未解除的清仓记录：自己任一规则的，或所在空间、环境全部组合的。
+// hasFlattenRecord 报告组合有没有未解除的清仓记录：自己任一规则的，或所在空间、环境、结算币分桶全部组合的。
 func (s *Service) hasFlattenRecord(ctx context.Context, logical store.LogicalAccountRecord, active []store.RiskEventRecord) (bool, error) {
 	if slices.ContainsFunc(active, func(event store.RiskEventRecord) bool {
 		return event.Action == string(risksettings.ActionPauseFlatten)
@@ -179,7 +179,7 @@ func (s *Service) hasFlattenRecord(ctx context.Context, logical store.LogicalAcc
 		return true, nil
 	}
 	totals, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
-		SpaceID: logical.SpaceID, Environment: logical.Environment, ActiveOnly: true,
+		SpaceID: logical.SpaceID, Environment: logical.Environment, SettlementAsset: logical.SettlementAsset, ActiveOnly: true,
 	})
 	if err != nil {
 		return false, err

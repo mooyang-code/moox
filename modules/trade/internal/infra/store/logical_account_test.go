@@ -270,3 +270,111 @@ func TestLogicalAccountUpdatedAtFollowsAutomationChange(t *testing.T) {
 	// 换手告警靠它判断 1 小时内是否暂停或恢复过。
 	require.WithinDuration(t, time.Now(), record.UpdatedAt, time.Minute)
 }
+
+// Binance/OKX（USDT）与 Hyperliquid（USDC）账户混绑至同一逻辑组合时明确拒绝；独立 USDC 组合可正常创建、绑定、估值与记账。
+func TestLogicalAccountIsolatesUSDTAndUSDCPortfolios(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	binance := TradingAccountRecord{
+		SpaceID: "crypto", TradingAccountID: "bn-swap", Name: "币安永续",
+		Exchange: "binance", Markets: []string{"swap"}, ExecutionMode: "LIVE",
+		Environment: "PRODUCTION", CredentialSecretID: "sec-bn",
+		SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED", Ready: true,
+	}
+	okx := TradingAccountRecord{
+		SpaceID: "crypto", TradingAccountID: "okx-swap", Name: "OKX永续",
+		Exchange: "okx", Markets: []string{"swap"}, ExecutionMode: "LIVE",
+		Environment: "PRODUCTION", CredentialSecretID: "sec-okx",
+		SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED", Ready: true,
+	}
+	hyperliquid := TradingAccountRecord{
+		SpaceID: "crypto", TradingAccountID: "hl-swap", Name: "Hyperliquid永续",
+		Exchange: "hyperliquid", Markets: []string{"swap"}, ExecutionMode: "LIVE",
+		Environment: "PRODUCTION", CredentialSecretID: "sec-hl",
+		SettlementAsset: "USDC", MarginMode: "CROSS", Status: "ENABLED", Ready: true,
+	}
+
+	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
+		for _, acct := range []TradingAccountRecord{binance, okx, hyperliquid} {
+			if err := tx.CreateTradingAccount(acct); err != nil {
+				return err
+			}
+		}
+		if err := tx.CreateLogicalAccount(LogicalAccountRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-usdt", Name: "USDT组合",
+			Environment: "PRODUCTION", SettlementAsset: "USDT", PauseReason: "configure",
+		}); err != nil {
+			return err
+		}
+		if err := tx.CreateLogicalAccount(LogicalAccountRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-usdc", Name: "USDC组合",
+			Environment: "PRODUCTION", SettlementAsset: "USDC", PauseReason: "configure",
+		}); err != nil {
+			return err
+		}
+		if err := tx.PutLogicalAccountMember(LogicalAccountMemberRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-usdt", TradingAccountID: "bn-swap", Enabled: true, Priority: 1,
+		}); err != nil {
+			return err
+		}
+		return tx.PutLogicalAccountMember(LogicalAccountMemberRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-usdt", TradingAccountID: "okx-swap", Enabled: true, Priority: 2,
+		})
+	}))
+
+	// Hyperliquid（USDC）混绑进 USDT 组合必须拒绝。
+	err := s.Transaction(ctx, func(tx *Tx) error {
+		return tx.PutLogicalAccountMember(LogicalAccountMemberRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-usdt", TradingAccountID: "hl-swap", Enabled: true, Priority: 3,
+		})
+	})
+	require.ErrorIs(t, err, ErrInvalidRecord)
+	require.Contains(t, err.Error(), "结算资产")
+
+	// Binance/OKX（USDT）混绑进 USDC 组合同样必须拒绝。
+	bn2 := binance
+	bn2.TradingAccountID, bn2.Name, bn2.CredentialSecretID = "bn-swap-2", "币安永续2", "sec-bn-2"
+	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
+		return tx.CreateTradingAccount(bn2)
+	}))
+	err = s.Transaction(ctx, func(tx *Tx) error {
+		return tx.PutLogicalAccountMember(LogicalAccountMemberRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-usdc", TradingAccountID: "bn-swap-2", Enabled: true, Priority: 1,
+		})
+	})
+	require.ErrorIs(t, err, ErrInvalidRecord)
+	require.Contains(t, err.Error(), "结算资产")
+
+	// 独立 USDC 组合正常绑定 Hyperliquid、写入权益点与现金流记账。
+	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
+		if err := tx.PutLogicalAccountMember(LogicalAccountMemberRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-usdc", TradingAccountID: "hl-swap", Enabled: true, Priority: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.UpsertLogicalAccountEquityPoint(EquityPointRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-usdc", BucketTime: 60_000,
+			Equity: "5000", AvailableFunds: "4200", UsedMargin: "800", SourceTime: 60_000,
+		}); err != nil {
+			return err
+		}
+		return tx.InsertCashflow(CashflowRecord{
+			SpaceID: "crypto", CashflowID: "cf-usdc-1", LogicalAccountID: "la-usdc",
+			TradingAccountID: "hl-swap", Source: CashflowSourceManual,
+			Asset: "USDC", Amount: "5000", Value: "5000", ValuationSource: ValuationManualInput,
+			OccurredAt: 60_000, Status: CashflowStatusConfirmed,
+		})
+	}))
+
+	usdcLogical, err := s.GetLogicalAccount(ctx, "crypto", "la-usdc")
+	require.NoError(t, err)
+	require.Equal(t, "USDC", usdcLogical.SettlementAsset)
+	markets, err := s.LogicalAccountMarkets(ctx, "crypto", "la-usdc")
+	require.NoError(t, err)
+	require.Equal(t, []string{"swap"}, markets)
+	points, err := s.ListLogicalAccountEquityPoints(ctx, "crypto", "la-usdc", 0, 120_000)
+	require.NoError(t, err)
+	require.Len(t, points, 1)
+	require.Equal(t, "5000", points[0].Equity)
+}

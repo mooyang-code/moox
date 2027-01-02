@@ -405,13 +405,25 @@ func TestMarginDoesNotReduceWhileAnotherRecordRequiresFlatten(t *testing.T) {
 	f = newMarginFixture(t, "", "400")
 	require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
 		return tx.InsertRiskTotalEvent(store.RiskTotalEventRecord{
-			EventID: "total-1", SpaceID: marginSpace, Environment: "PRODUCTION", Rule: "daily_loss_ratio",
+			EventID: "total-1", SpaceID: marginSpace, Environment: "PRODUCTION", SettlementAsset: "USDT", Rule: "daily_loss_ratio",
 			Action: "PAUSE_FLATTEN", Limit: "0.05", Observed: "0.06", TriggeredAt: time.Now().UnixMilli(),
 		})
 	}))
 	f.run()
 	require.Empty(t, f.reduces)
 	require.Equal(t, []string{"risk-total-1-logical-1|logical-1|风控清仓：全部组合当日亏损比例"}, f.flattened)
+
+	// 不同结算币（USDC）的全部组合清仓记录不抑制 USDT 组合的保证金减仓。
+	f = newMarginFixture(t, "", "400")
+	require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertRiskTotalEvent(store.RiskTotalEventRecord{
+			EventID: "total-usdc", SpaceID: marginSpace, Environment: "PRODUCTION", SettlementAsset: "USDC", Rule: "daily_loss_ratio",
+			Action: "PAUSE_FLATTEN", Limit: "0.05", Observed: "0.06", TriggeredAt: time.Now().UnixMilli(),
+		})
+	}))
+	f.run()
+	require.Len(t, f.reduces, 1, "USDC 全部组合清仓记录不得覆盖 USDT 组合的保证金减仓")
+	require.Empty(t, f.flattened)
 }
 
 // 模拟盘、测试网、账户类型未知的账户不监控。

@@ -65,6 +65,7 @@ import type {
   RiskStatus,
   UpdateRiskSettingsReq,
   ListTotalRiskEventsReq,
+  ListTotalRiskStatusReq,
   ReleaseTotalRiskEventsReq,
   TotalRiskEvent,
   TotalRiskSettings,
@@ -296,14 +297,13 @@ export function releaseRiskEvents(req: ReleaseRiskEventsReq) {
   return call<ReleaseRiskEventsReq, { ret_info: RetInfo }>("trade", "ReleaseRiskEvents", req);
 }
 
-// ===== 全部组合风控（按当前空间） =====
+// ===== 全部组合风控（按当前空间、环境与结算币分桶） =====
 
-export function getTotalRiskSettings(environment: TotalRiskSettings["environment"]) {
-  return call<{ environment: TotalRiskSettings["environment"] }, { ret_info: RetInfo; settings?: TotalRiskSettings }>(
-    "trade",
-    "GetTotalRiskSettings",
-    { environment }
-  );
+export function getTotalRiskSettings(environment: TotalRiskSettings["environment"], settlement_asset: string) {
+  return call<
+    { environment: TotalRiskSettings["environment"]; settlement_asset: string },
+    { ret_info: RetInfo; settings?: TotalRiskSettings }
+  >("trade", "GetTotalRiskSettings", { environment, settlement_asset });
 }
 
 export function updateTotalRiskSettings(req: UpdateTotalRiskSettingsReq) {
@@ -314,8 +314,8 @@ export function updateTotalRiskSettings(req: UpdateTotalRiskSettingsReq) {
   );
 }
 
-export function listTotalRiskStatus() {
-  return call<Record<string, never>, { ret_info: RetInfo; statuses?: TotalRiskStatus[] }>("trade", "ListTotalRiskStatus", {});
+export function listTotalRiskStatus(req: ListTotalRiskStatusReq = {}) {
+  return call<ListTotalRiskStatusReq, { ret_info: RetInfo; statuses?: TotalRiskStatus[] }>("trade", "ListTotalRiskStatus", req);
 }
 
 export function listTotalRiskEvents(req: ListTotalRiskEventsReq = {}) {
@@ -508,6 +508,7 @@ export const valuationSourceLabels: Record<string, string> = {
 export const exchangeLabels: Record<string, string> = {
   binance: "币安",
   okx: "OKX",
+  hyperliquid: "Hyperliquid",
   ashare: "A 股",
   hkex: "港股",
   usstock: "美股"

@@ -47,6 +47,8 @@ egress_proxy:
     - '*.binance.com'
     - data-api.binance.vision
     - openapi.okx.com
+    - api.hyperliquid.xyz
+    - api.hyperliquid-testnet.xyz
 # 下架检测：安装时按拓扑渲染，没有出口代理（没配交易机）时为 false，只接受手工登记（collector delist register）。
 delist:
   auto_detect: true

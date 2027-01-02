@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -19,9 +20,9 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 全部组合风控：同一空间、同一环境的组合合计，只看当日亏损；当日起点、时区和交易时段和单个组合一样，金额按空间
-// 交易所的计价币。每个组合按单组合口径各算起点和亏损再相加：当天新建的组合只计它自己的盈亏，带进来的本金不会
-// 掩盖别的组合的亏损。
+// 全部组合风控：按（空间，环境，结算币）分桶合计，只看当日亏损；当日起点、时区和交易时段和单个组合一样，
+// 金额与上限单位是该分桶的结算币。每个组合按单组合口径各算起点和亏损再相加：当天新建的组合只计它自己的盈亏，
+// 带进来的本金不会掩盖别的组合的亏损；触发后仅暂停并限制同分桶（同空间、同环境、同结算币）的组合。
 
 // totalScope 是全部组合规则在告警和限制原因里的前缀。
 const totalScope = "全部组合"
@@ -42,11 +43,30 @@ func validTotalEnvironment(environment string) error {
 	return nil
 }
 
-func validTotalScope(spaceID, environment string) error {
-	if strings.TrimSpace(spaceID) == "" {
-		return fmt.Errorf("%w: 缺少空间", store.ErrInvalidRecord)
+var totalSettlementAssetPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
+
+func normalizeTotalSettlementAsset(settlementAsset string) (string, error) {
+	if len([]rune(settlementAsset)) > 32 {
+		return "", fmt.Errorf("%w: 结算币 %q 长度超限", store.ErrInvalidRecord, settlementAsset)
 	}
-	return validTotalEnvironment(environment)
+	asset := strings.ToUpper(strings.TrimSpace(settlementAsset))
+	if asset == "" {
+		return "", fmt.Errorf("%w: 缺少结算币", store.ErrInvalidRecord)
+	}
+	if !totalSettlementAssetPattern.MatchString(asset) {
+		return "", fmt.Errorf("%w: 结算币 %q 格式无效", store.ErrInvalidRecord, settlementAsset)
+	}
+	return asset, nil
+}
+
+func validTotalScope(spaceID, environment, settlementAsset string) (string, error) {
+	if strings.TrimSpace(spaceID) == "" {
+		return "", fmt.Errorf("%w: 缺少空间", store.ErrInvalidRecord)
+	}
+	if err := validTotalEnvironment(environment); err != nil {
+		return "", err
+	}
+	return normalizeTotalSettlementAsset(settlementAsset)
 }
 
 func environmentLabel(environment string) string {
@@ -60,8 +80,8 @@ func environmentLabel(environment string) string {
 	}
 }
 
-// totalMarket 返回一个空间在全部组合风控里的名称和计价币。合计与上限金额按计价币，按别的币种结算的组合不计入合计。
-func totalMarket(spaceID string) (label, currency string) {
+// totalMarket 返回一个空间在全部组合风控里的展示名称和默认结算币（空空间默认展示用）。
+func totalMarket(spaceID string) (label, defaultAsset string) {
 	switch spaceID {
 	case "crypto":
 		return "加密", "USDT"
@@ -76,10 +96,10 @@ func totalMarket(spaceID string) (label, currency string) {
 	}
 }
 
-// totalScopeLabel 是告警和日志里的范围名，例如“全部组合（A 股模拟盘）”。
-func totalScopeLabel(spaceID, environment string) string {
+// totalScopeLabel 是告警和日志里的分桶名，例如“全部组合（加密模拟盘 USDC）”或“全部组合（A 股模拟盘 CNY）”。
+func totalScopeLabel(spaceID, environment, settlementAsset string) string {
 	label, _ := totalMarket(spaceID)
-	return totalScope + "（" + label + environmentLabel(environment) + "）"
+	return totalScope + "（" + label + environmentLabel(environment) + " " + settlementAsset + "）"
 }
 
 // totalFlattenActionID 是全部组合记录对某个组合清仓的动作号。
@@ -87,16 +107,16 @@ func totalFlattenActionID(eventID, logicalAccountID string) string {
 	return flattenActionPrefix + eventID + "-" + logicalAccountID
 }
 
-// totalSettings 是一个空间、环境读出来的全部组合设置及其原文。
+// totalSettings 是一个（空间，环境，结算币）分桶读出来的全部组合设置及其原文。
 type totalSettings struct {
 	row       store.RiskTotalSettingsRecord
 	effective []risksettings.Effective
 }
 
-type totalSettingsReader func(spaceID, environment string) (store.RiskTotalSettingsRecord, bool, error)
+type totalSettingsReader func(spaceID, environment, settlementAsset string) (store.RiskTotalSettingsRecord, bool, error)
 
-func readTotalSettings(read totalSettingsReader, spaceID, environment string) (totalSettings, error) {
-	row, _, err := read(spaceID, environment)
+func readTotalSettings(read totalSettingsReader, spaceID, environment, settlementAsset string) (totalSettings, error) {
+	row, _, err := read(spaceID, environment, settlementAsset)
 	if err != nil {
 		return totalSettings{}, err
 	}
@@ -107,10 +127,10 @@ func readTotalSettings(read totalSettingsReader, spaceID, environment string) (t
 	return totalSettings{row: row, effective: risksettings.TotalEffective(settings)}, nil
 }
 
-func (s *Service) totalSettings(ctx context.Context, spaceID, environment string) (totalSettings, error) {
-	return readTotalSettings(func(space, env string) (store.RiskTotalSettingsRecord, bool, error) {
-		return s.reads().GetRiskTotalSettings(ctx, space, env)
-	}, spaceID, environment)
+func (s *Service) totalSettings(ctx context.Context, spaceID, environment, settlementAsset string) (totalSettings, error) {
+	return readTotalSettings(func(space, env, asset string) (store.RiskTotalSettingsRecord, bool, error) {
+		return s.reads().GetRiskTotalSettings(ctx, space, env, asset)
+	}, spaceID, environment, settlementAsset)
 }
 
 // totalMember 是一个计入合计的组合。
@@ -119,32 +139,27 @@ type totalMember struct {
 	flows flowIndex
 }
 
-// totalData 是一个空间、环境一次合计用的数据。
+// totalData 是一个（空间，环境，结算币）分桶一次合计用的数据。
 type totalData struct {
 	location *time.Location
 	members  []totalMember
-	// excluded 是按别的币种结算、没有计入的组合（带结算币）；stale 是超过 10 分钟没有新权益数据的组合。
-	excluded, stale []string
+	// stale 是超过 10 分钟没有新权益数据的组合。
+	stale []string
 	// inSession 报告现在有没有计入的组合在交易时段内（全天交易的组合恒为真）。
 	inSession bool
 }
 
-// loadTotal 读出一个空间、环境全部组合当日的权益点与现金流。
-func (s *Service) loadTotal(ctx context.Context, logicals []store.LogicalAccountRecord, spaceID, environment string,
+// loadTotal 读出一个（空间，环境，结算币）分桶内全部组合当日的权益点与现金流。
+func (s *Service) loadTotal(ctx context.Context, logicals []store.LogicalAccountRecord, spaceID, environment, settlementAsset string,
 	now time.Time,
 ) (totalData, error) {
 	location, err := dayLocation(spaceID)
 	if err != nil {
 		return totalData{}, err
 	}
-	_, currency := totalMarket(spaceID)
 	data := totalData{location: location}
 	for _, logical := range logicals {
-		if logical.SpaceID != spaceID || logical.Environment != environment {
-			continue
-		}
-		if logical.SettlementAsset != currency {
-			data.excluded = append(data.excluded, logical.Name+"（"+logical.SettlementAsset+"）")
+		if logical.SpaceID != spaceID || logical.Environment != environment || logical.SettlementAsset != settlementAsset {
 			continue
 		}
 		accounts, err := s.enabledAccounts(ctx, logical)
@@ -263,40 +278,51 @@ func (d totalData) evaluate(rule risksettings.Rule, releasedAt int64, now time.T
 	return result
 }
 
-// totalKey 是全部组合风控的范围：一个空间、一个环境。
-type totalKey struct{ spaceID, environment string }
+// totalKey 是全部组合风控的分桶范围：空间、环境、结算币。
+type totalKey struct{ spaceID, environment, settlementAsset string }
 
-// totalKeys 按空间、环境列出有组合账户的范围。
-func totalKeys(logicals []store.LogicalAccountRecord) []totalKey {
+// totalKeys 按（空间，环境，结算币）列出有组合账户或未解除全部组合记录的分桶。
+func totalKeys(logicals []store.LogicalAccountRecord, activeEvents []store.RiskTotalEventRecord) []totalKey {
 	var keys []totalKey
 	for _, logical := range logicals {
-		if key := (totalKey{logical.SpaceID, logical.Environment}); !slices.Contains(keys, key) {
+		if key := (totalKey{logical.SpaceID, logical.Environment, logical.SettlementAsset}); !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	for _, event := range activeEvents {
+		if key := (totalKey{event.SpaceID, event.Environment, event.SettlementAsset}); !slices.Contains(keys, key) {
 			keys = append(keys, key)
 		}
 	}
 	return keys
 }
 
-// checkTotals 按空间、环境判断全部组合规则：结束前一天的只告警记录，超限就写记录并暂停这个空间、环境里仍在自动
-// 执行的策略组合。单个范围出错不影响其他范围。
+// checkTotals 按（空间，环境，结算币）分桶判断全部组合规则：结束前一天的只告警记录，
+// 超限就写记录并仅暂停同一（空间，环境，结算币）分桶内仍在自动执行的策略组合。单个分桶出错不影响其他分桶。
 func (s *Service) checkTotals(ctx context.Context, logicals []store.LogicalAccountRecord) error {
+	activeEvents, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{ActiveOnly: true})
+	if err != nil {
+		return err
+	}
 	var errs []error
-	for _, key := range totalKeys(logicals) {
-		if err := s.checkTotal(ctx, logicals, key.spaceID, key.environment); err != nil {
-			errs = append(errs, fmt.Errorf("%s：%w", totalScopeLabel(key.spaceID, key.environment), err))
+	for _, key := range totalKeys(logicals, activeEvents) {
+		if err := s.checkTotal(ctx, logicals, key.spaceID, key.environment, key.settlementAsset); err != nil {
+			errs = append(errs, fmt.Errorf("%s：%w", totalScopeLabel(key.spaceID, key.environment, key.settlementAsset), err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Service) checkTotal(ctx context.Context, logicals []store.LogicalAccountRecord, spaceID, environment string) error {
+func (s *Service) checkTotal(ctx context.Context, logicals []store.LogicalAccountRecord, spaceID, environment, settlementAsset string) error {
 	now := s.now()
-	active, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{SpaceID: spaceID, Environment: environment, ActiveOnly: true})
+	active, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
+		SpaceID: spaceID, Environment: environment, SettlementAsset: settlementAsset, ActiveOnly: true,
+	})
 	if err != nil {
 		return err
 	}
-	active, rollErr := s.rollTotalDay(ctx, spaceID, environment, active, now)
-	settings, err := s.totalSettings(ctx, spaceID, environment)
+	active, rollErr := s.rollTotalDay(ctx, spaceID, environment, settlementAsset, active, now)
+	settings, err := s.totalSettings(ctx, spaceID, environment, settlementAsset)
 	if err != nil {
 		return errors.Join(rollErr, err)
 	}
@@ -309,15 +335,15 @@ func (s *Service) checkTotal(ctx context.Context, logicals []store.LogicalAccoun
 	if len(pending) == 0 {
 		return rollErr
 	}
-	released, err := s.reads().LastRiskTotalReleaseTimes(ctx, spaceID, environment)
+	released, err := s.reads().LastRiskTotalReleaseTimes(ctx, spaceID, environment, settlementAsset)
 	if err != nil {
 		return errors.Join(rollErr, err)
 	}
-	manualAt, err := s.reads().LatestManualCashflowAtByEnvironment(ctx, spaceID, environment)
+	manualAt, err := s.reads().LatestManualCashflowAtByBucket(ctx, spaceID, environment, settlementAsset)
 	if err != nil {
 		return errors.Join(rollErr, err)
 	}
-	data, err := s.loadTotal(ctx, logicals, spaceID, environment, now)
+	data, err := s.loadTotal(ctx, logicals, spaceID, environment, settlementAsset, now)
 	if err != nil {
 		return errors.Join(rollErr, err)
 	}
@@ -332,13 +358,13 @@ func (s *Service) checkTotal(ctx context.Context, logicals []store.LogicalAccoun
 		if !evaluation.Breached(item.Setting.Limit, now) {
 			continue
 		}
-		errs = append(errs, s.triggerTotal(ctx, spaceID, environment, item, evaluation, seen, now))
+		errs = append(errs, s.triggerTotal(ctx, spaceID, environment, settlementAsset, item, evaluation, seen, now))
 	}
 	return errors.Join(errs...)
 }
 
 // rollTotalDay 结束前一天留下的全部组合只告警记录，返回仍未解除的记录。
-func (s *Service) rollTotalDay(ctx context.Context, spaceID, environment string, active []store.RiskTotalEventRecord,
+func (s *Service) rollTotalDay(ctx context.Context, spaceID, environment, settlementAsset string, active []store.RiskTotalEventRecord,
 	now time.Time,
 ) ([]store.RiskTotalEventRecord, error) {
 	location, err := dayLocation(spaceID)
@@ -359,7 +385,7 @@ func (s *Service) rollTotalDay(ctx context.Context, spaceID, environment string,
 		return active, nil
 	}
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		_, err := tx.ReleaseRiskTotalEvents(spaceID, environment, ids, store.RiskReleaseDayRoll, "跨日自动结束", now.UnixMilli())
+		_, err := tx.ReleaseRiskTotalEvents(spaceID, environment, settlementAsset, ids, store.RiskReleaseDayRoll, "跨日自动结束", now.UnixMilli())
 		return err
 	}); err != nil {
 		return active, err
@@ -374,16 +400,16 @@ type totalBasis struct {
 	manualAt int64
 }
 
-func (b totalBasis) unchanged(tx *store.Tx, spaceID, environment string) (bool, error) {
-	row, _, err := tx.GetRiskTotalSettings(spaceID, environment)
+func (b totalBasis) unchanged(tx *store.Tx, spaceID, environment, settlementAsset string) (bool, error) {
+	row, _, err := tx.GetRiskTotalSettings(spaceID, environment, settlementAsset)
 	if err != nil {
 		return false, err
 	}
-	released, err := tx.LastRiskTotalReleaseTimes(spaceID, environment)
+	released, err := tx.LastRiskTotalReleaseTimes(spaceID, environment, settlementAsset)
 	if err != nil {
 		return false, err
 	}
-	manualAt, err := tx.LatestManualCashflowAtByEnvironment(spaceID, environment)
+	manualAt, err := tx.LatestManualCashflowAtByBucket(spaceID, environment, settlementAsset)
 	if err != nil {
 		return false, err
 	}
@@ -399,8 +425,8 @@ func (b totalBasis) unchanged(tx *store.Tx, spaceID, environment string) (bool, 
 	return true, nil
 }
 
-// triggerTotal 写一条全部组合触发记录；动作限制开仓时同时暂停这个空间、环境里仍在自动执行的策略组合。
-func (s *Service) triggerTotal(ctx context.Context, spaceID, environment string,
+// triggerTotal 写一条全部组合触发记录；动作限制开仓时仅暂停同一（空间，环境，结算币）分桶里仍在自动执行的策略组合。
+func (s *Service) triggerTotal(ctx context.Context, spaceID, environment, settlementAsset string,
 	item risksettings.Effective, evaluation totalRule, seen totalBasis, now time.Time,
 ) error {
 	action := item.Setting.Action
@@ -410,14 +436,15 @@ func (s *Service) triggerTotal(ctx context.Context, spaceID, environment string,
 	}
 	reading := *evaluation.Current
 	event := store.RiskTotalEventRecord{
-		EventID: xid.New().String(), SpaceID: spaceID, Environment: environment, Rule: string(item.Rule), Action: string(action),
+		EventID: xid.New().String(), SpaceID: spaceID, Environment: environment, SettlementAsset: settlementAsset,
+		Rule: string(item.Rule), Action: string(action),
 		Limit: item.Setting.Limit.String(), Observed: reading.Value.String(),
 		BaseTime: reading.BaseTime, BaseEquity: reading.BaseEquity.String(),
 		NetCashflow: reading.NetCashflow.String(), Equity: reading.Equity.String(),
 		Degraded: evaluation.degraded, TriggeredAt: now.UnixMilli(),
 	}
 	err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		ok, err := seen.unchanged(tx, spaceID, environment)
+		ok, err := seen.unchanged(tx, spaceID, environment, settlementAsset)
 		if err != nil {
 			return err
 		}
@@ -430,8 +457,8 @@ func (s *Service) triggerTotal(ctx context.Context, spaceID, environment string,
 		if !action.Restricts() {
 			return nil
 		}
-		// 在事务里整批暂停：本轮开始之后才建好、恢复的策略组合也要停下（策略目标单只靠暂停挡住）。
-		return tx.PauseActiveStrategyLogicalAccounts(spaceID, environment,
+		// 在事务里仅暂停本分桶（空间、环境、结算币）的策略组合，绝不误停另一结算币组合。
+		return tx.PauseActiveStrategyLogicalAccounts(spaceID, environment, settlementAsset,
 			store.RiskPause(totalScope+item.Rule.Label()+item.Rule.Breach()))
 	})
 	if errors.Is(err, errBasisChanged) || errors.Is(err, store.ErrConflict) {
@@ -440,9 +467,8 @@ func (s *Service) triggerTotal(ctx context.Context, spaceID, environment string,
 	if err != nil {
 		return err
 	}
-	_, currency := totalMarket(spaceID)
 	log.WarnContextf(ctx, "风控触发：%s%s 当前值 %s（上限 %s），起点权益 %s、净流入 %s、当前权益 %s %s，动作 %s",
-		totalScopeLabel(spaceID, environment), item.Rule.Label(), event.Observed, event.Limit,
-		event.BaseEquity, event.NetCashflow, event.Equity, currency, event.Action)
+		totalScopeLabel(spaceID, environment, settlementAsset), item.Rule.Label(), event.Observed, event.Limit,
+		event.BaseEquity, event.NetCashflow, event.Equity, settlementAsset, event.Action)
 	return nil
 }

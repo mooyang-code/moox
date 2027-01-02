@@ -70,19 +70,26 @@ func TestValidatePaperParamsAndLeverageRules(t *testing.T) {
 func TestValidateSwapSettlementAsset(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		exchange    exchange.Exchange
 		hasLeverage bool
 		asset       string
 		wantErr     bool
 	}{
-		{"永续加 USDT 通过", true, "USDT", false},
-		{"永续加小写 usdt 通过", true, "usdt", false},
-		{"永续加带空白的 USDT 通过", true, " Usdt ", false},
-		{"永续加 USDC 拒绝", true, "USDC", true},
-		{"永续加空结算资产拒绝", true, "", true},
-		{"只有现货的 USDC 不受限", false, "USDC", false},
-		{"股票的 CNY 不受限", false, "CNY", false},
+		{"币安永续加 USDT 通过", exchange.ExchangeBinance, true, "USDT", false},
+		{"币安永续加小写 usdt 通过", exchange.ExchangeBinance, true, "usdt", false},
+		{"币安永续加带空白的 USDT 通过", exchange.ExchangeBinance, true, " Usdt ", false},
+		{"币安永续加 USDC 拒绝", exchange.ExchangeBinance, true, "USDC", true},
+		{"OKX 永续加 USDT 通过", exchange.ExchangeOKX, true, "USDT", false},
+		{"OKX 永续加 USDC 拒绝", exchange.ExchangeOKX, true, "USDC", true},
+		{"Hyperliquid 永续加 USDC 通过", exchange.ExchangeHyperliquid, true, "USDC", false},
+		{"Hyperliquid 永续加小写 usdc 通过", exchange.ExchangeHyperliquid, true, "usdc", false},
+		{"Hyperliquid 永续加 USDT 拒绝", exchange.ExchangeHyperliquid, true, "USDT", true},
+		{"永续加空结算资产拒绝", exchange.ExchangeBinance, true, "", true},
+		{"币安只有现货的 USDC 不受限", exchange.ExchangeBinance, false, "USDC", false},
+		{"OKX 只有现货的 USDC 不受限", exchange.ExchangeOKX, false, "USDC", false},
+		{"股票的 CNY 不受限", exchange.ExchangeAShare, false, "CNY", false},
 	} {
-		err := ValidateSwapSettlementAsset(tc.hasLeverage, tc.asset)
+		err := ValidateSwapSettlementAsset(tc.exchange, tc.hasLeverage, tc.asset)
 		if tc.wantErr != errors.Is(err, ErrInvalidAccount) {
 			t.Errorf("%s: err = %v，wantErr = %v", tc.name, err, tc.wantErr)
 		}

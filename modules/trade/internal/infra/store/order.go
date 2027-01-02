@@ -19,6 +19,7 @@ type OrderRecord struct {
 	OrderID          string
 	TradingAccountID string
 	ClientOrderID    string
+	ExchangeCloid    string
 	ExchangeOrderID  string
 	Exchange         string
 	MarketType       string
@@ -63,6 +64,7 @@ type orderRow struct {
 	OrderID                   string  `gorm:"column:c_order_id"`
 	TradingAccountID          string  `gorm:"column:c_trading_account_id"`
 	ClientOrderID             string  `gorm:"column:c_client_order_id"`
+	ExchangeCloid             string  `gorm:"column:c_exchange_cloid"`
 	ExchangeOrderID           string  `gorm:"column:c_exchange_order_id"`
 	Exchange                  string  `gorm:"column:c_exchange"`
 	MarketType                string  `gorm:"column:c_market_type"`
@@ -141,6 +143,13 @@ func (tx *Tx) CreateOrder(record OrderRecord) error {
 	if err := canonicalizeOrder(&record); err != nil {
 		return err
 	}
+	if record.ExchangeCloid != "" {
+		normalized, ok := exchange.NormalizeCloid(record.ExchangeCloid)
+		if !ok {
+			return fmt.Errorf("%w: invalid exchange cloid", ErrInvalidRecord)
+		}
+		record.ExchangeCloid = normalized
+	}
 	if record.Version == 0 {
 		record.Version = 1
 	}
@@ -153,7 +162,7 @@ func (tx *Tx) CreateOrder(record OrderRecord) error {
 		updatedAtMS = record.UpdatedAt.UTC().UnixMilli()
 	}
 	return writeError(tx.db.Exec(execInsertOrder,
-		record.SpaceID, record.OrderID, record.TradingAccountID, record.ClientOrderID,
+		record.SpaceID, record.OrderID, record.TradingAccountID, record.ClientOrderID, record.ExchangeCloid,
 		record.ExchangeOrderID, record.Exchange, record.MarketType, record.InstrumentID, record.ExchangeSymbol,
 		record.OrderType, record.TimeInForce, record.Side, record.PositionSide,
 		record.Quantity, record.LimitPrice, record.ReferencePrice, record.ReferencePriceAt,
@@ -242,6 +251,38 @@ func (s *Store) GetOrderByClientID(
 			clientOrderID,
 		).
 		Take(&row).Error
+	return orderRecordFromRow(row), err
+}
+
+// GetOrderByExchangeCloid 按 Hyperliquid 128-bit cloid 反向查回本地订单（忽略大小写，走 ux_t_trade_orders_exchange_cloid 部分唯一索引）。
+// 用于重启恢复及 ErrorTransportUnknown 后按 cloid 对账。
+func (s *Store) GetOrderByExchangeCloid(
+	ctx context.Context,
+	spaceID string,
+	tradingAccountID string,
+	exchangeCloid string,
+) (OrderRecord, error) {
+	normalized, ok := exchange.NormalizeCloid(exchangeCloid)
+	if !ok {
+		return OrderRecord{}, fmt.Errorf("%w: invalid exchange cloid", ErrInvalidRecord)
+	}
+	var row orderRow
+	err := s.db.WithContext(ctx).Raw(queryOrderByExchangeCloid, spaceID, tradingAccountID, normalized).Take(&row).Error
+	return orderRecordFromRow(row), err
+}
+
+// GetOrderByExchangeCloid 在事务内按 Hyperliquid cloid 反向查回订单。
+func (tx *Tx) GetOrderByExchangeCloid(
+	spaceID string,
+	tradingAccountID string,
+	exchangeCloid string,
+) (OrderRecord, error) {
+	normalized, ok := exchange.NormalizeCloid(exchangeCloid)
+	if !ok {
+		return OrderRecord{}, fmt.Errorf("%w: invalid exchange cloid", ErrInvalidRecord)
+	}
+	var row orderRow
+	err := tx.db.Raw(queryOrderByExchangeCloid, spaceID, tradingAccountID, normalized).Take(&row).Error
 	return orderRecordFromRow(row), err
 }
 
@@ -667,11 +708,28 @@ func (tx *Tx) FindOrderForFill(
 		(clientOrderID == "" && exchangeOrderID == "") {
 		return OrderRecord{}, fmt.Errorf("%w: incomplete Fill order identity", ErrInvalidRecord)
 	}
+	normalizedCloid, isCloid := exchange.NormalizeCloid(clientOrderID)
+	if isCloid {
+		// 优先按部分唯一索引 ux_t_trade_orders_exchange_cloid 点查，保持 O(log N) 查询计划。
+		rec, err := tx.GetOrderByExchangeCloid(spaceID, tradingAccountID, normalizedCloid)
+		if err == nil {
+			if rec.MarketType == string(key.Market) && rec.ExchangeSymbol == key.Symbol {
+				if exchangeOrderID != "" && rec.ExchangeOrderID != "" &&
+					rec.ExchangeOrderID != exchangeOrderID {
+					return OrderRecord{}, fmt.Errorf("%w: conflicting Fill Exchange order ID", ErrConflict)
+				}
+				return rec, nil
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return OrderRecord{}, err
+		}
+	}
 	var row orderRow
 	query, args := queryOrderForFillByExchangeID, []any{spaceID, tradingAccountID, key.Market, key.Symbol, exchangeOrderID}
-	if clientOrderID != "" && exchangeOrderID != "" {
+	switch {
+	case clientOrderID != "" && exchangeOrderID != "":
 		query, args = queryOrderForFillByEither, []any{spaceID, tradingAccountID, key.Market, key.Symbol, clientOrderID, exchangeOrderID}
-	} else if clientOrderID != "" {
+	case clientOrderID != "":
 		query, args = queryOrderForFillByClientID, []any{spaceID, tradingAccountID, key.Market, key.Symbol, clientOrderID}
 	}
 	result := tx.db.Raw(query, args...).Scan(&row)
@@ -681,7 +739,8 @@ func (tx *Tx) FindOrderForFill(
 	if result.RowsAffected != 1 {
 		return OrderRecord{}, fmt.Errorf("%w: Fill order not found", ErrInvalidRecord)
 	}
-	if clientOrderID != "" && row.ClientOrderID != clientOrderID {
+	if clientOrderID != "" && row.ClientOrderID != clientOrderID &&
+		!(isCloid && row.ExchangeCloid == normalizedCloid) {
 		return OrderRecord{}, fmt.Errorf("%w: conflicting Fill client order ID", ErrConflict)
 	}
 	if exchangeOrderID != "" && row.ExchangeOrderID != "" &&
@@ -691,7 +750,7 @@ func (tx *Tx) FindOrderForFill(
 	return orderRecordFromRow(row), nil
 }
 
-// 成交找订单：按客户端订单号、交易所订单号或两者之一匹配，三条整句常量。
+// 成交找订单：按客户端订单号、交易所订单号或组合匹配，整句常量。
 const (
 	queryOrderForFillByEither = `SELECT * FROM t_trade_orders
 		WHERE c_space_id = ? AND c_trading_account_id = ? AND c_market_type = ? AND c_exchange_symbol = ?
@@ -757,18 +816,27 @@ func (tx *Tx) UpdateOrder(record OrderRecord, expectedVersion uint64) error {
 	if filled.Cmp(quantity) > 0 || remaining.Cmp(reserved) > 0 {
 		return fmt.Errorf("%w: inconsistent order quantities", ErrInvalidRecord)
 	}
+	if record.ExchangeCloid != "" {
+		normalized, ok := exchange.NormalizeCloid(record.ExchangeCloid)
+		if !ok {
+			return fmt.Errorf("%w: invalid exchange cloid", ErrInvalidRecord)
+		}
+		record.ExchangeCloid = normalized
+	}
 	result := tx.db.Exec(execUpdateOrderVersioned,
 		record.ExchangeOrderID, record.State, record.Attempt, record.Quantity, record.FilledQuantity,
 		record.AveragePrice, record.ReduceOnly, record.ReservedAsset,
 		record.ReservedQuantity, record.RemainingReservedQuantity,
 		record.RejectCode, record.RejectReason, record.ExchangeUpdatedAt, record.Version,
-		record.SubmittedAt, record.FinishedAt, record.SpaceID, record.OrderID, expectedVersion,
+		record.SubmittedAt, record.FinishedAt, record.ExchangeCloid,
+		record.SpaceID, record.OrderID, expectedVersion,
+		record.ExchangeCloid, record.ExchangeCloid,
 	)
 	if result.Error != nil {
 		return writeError(result.Error)
 	}
 	if result.RowsAffected != 1 {
-		return fmt.Errorf("%w: stale order version", ErrConflict)
+		return fmt.Errorf("%w: stale order version or conflicting exchange cloid", ErrConflict)
 	}
 	return nil
 }
@@ -777,7 +845,7 @@ func orderRecordFromRow(row orderRow) OrderRecord {
 	return OrderRecord{
 		SpaceID: row.SpaceID, OrderID: row.OrderID,
 		TradingAccountID: row.TradingAccountID, ClientOrderID: row.ClientOrderID,
-		ExchangeOrderID: row.ExchangeOrderID, Exchange: row.Exchange,
+		ExchangeCloid: row.ExchangeCloid, ExchangeOrderID: row.ExchangeOrderID, Exchange: row.Exchange,
 		MarketType: row.MarketType, InstrumentID: row.InstrumentID, ExchangeSymbol: row.ExchangeSymbol, OrderType: row.OrderType,
 		TimeInForce: row.TimeInForce, Side: row.Side, PositionSide: row.PositionSide,
 		Quantity: row.Quantity, LimitPrice: row.LimitPrice,
@@ -849,7 +917,7 @@ func canonicalizeOrder(record *OrderRecord) error {
 const (
 	// 新建订单。
 	execInsertOrder = `INSERT INTO t_trade_orders (
-			c_space_id, c_order_id, c_trading_account_id, c_client_order_id,
+			c_space_id, c_order_id, c_trading_account_id, c_client_order_id, c_exchange_cloid,
 			c_exchange_order_id, c_exchange, c_market_type, c_instrument_id, c_exchange_symbol, c_order_type,
 			c_time_in_force, c_side, c_position_side, c_quantity, c_limit_price,
 			c_reference_price, c_reference_price_at, c_reduce_only, c_owner_type,
@@ -858,19 +926,24 @@ const (
 			c_reserved_asset, c_reserved_quantity, c_remaining_reserved_quantity,
 			c_paper_execution_price, c_first_match_pending, c_reject_code, c_reject_reason,
 			c_exchange_updated_at, c_version, c_submitted_at, c_finished_at, c_ctime, c_mtime
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	// 按版本号更新订单。
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	// 按版本号更新订单；已落库的 c_exchange_cloid 不可被清空或覆写成不同值（传入空串保留原值，空列允许回填，传入不同非空值返回冲突）。
 	execUpdateOrderVersioned = `UPDATE t_trade_orders
 		SET c_exchange_order_id = ?, c_state = ?, c_attempt = ?, c_quantity = ?, c_filled_quantity = ?,
 			c_average_price = ?, c_reduce_only = ?, c_reserved_asset = ?,
 			c_reserved_quantity = ?, c_remaining_reserved_quantity = ?,
 			c_reject_code = ?, c_reject_reason = ?, c_exchange_updated_at = ?, c_version = ?,
-			c_submitted_at = ?, c_finished_at = ?, c_mtime = ` + sqlUnixMilliNow + `
-		WHERE c_space_id = ? AND c_order_id = ? AND c_version = ?`
+			c_submitted_at = ?, c_finished_at = ?,
+			c_exchange_cloid = CASE WHEN c_exchange_cloid = '' THEN ? ELSE c_exchange_cloid END,
+			c_mtime = ` + sqlUnixMilliNow + `
+		WHERE c_space_id = ? AND c_order_id = ? AND c_version = ?
+			AND (? = '' OR c_exchange_cloid = '' OR c_exchange_cloid = ?)`
 	queryCountLogicalMember = `SELECT COUNT(*) FROM t_logical_account_members
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_trading_account_id = ?`
 	queryOrderByID = `SELECT * FROM t_trade_orders
 		WHERE c_space_id = ? AND c_order_id = ?`
+	queryOrderByExchangeCloid = `SELECT * FROM t_trade_orders
+		WHERE c_space_id = ? AND c_trading_account_id = ? AND c_exchange_cloid = ? AND c_exchange_cloid <> ''`
 	execUpdatePendingOrderReference = `UPDATE t_trade_orders SET c_reference_price = ?, c_reference_price_at = ?, c_paper_execution_price = ?
 		WHERE c_space_id = ? AND c_order_id = ? AND c_version = ? AND c_state = 'PENDING' AND c_submitted_at = 0`
 	queryOrderIdentity = `SELECT c_trading_account_id, c_exchange_order_id, c_exchange, c_market_type,

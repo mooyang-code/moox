@@ -2,9 +2,9 @@
   <div class="total">
     <div class="list-toolbar">
       <span class="list-count">
-        本空间同一环境下的组合合计<template v-if="currency">（{{ currency }}）</template>
+        本空间按（环境，结算币）分桶的组合合计
         <InfoTip
-          text="只看当日亏损，当日起点和单个组合一样。每个组合按自己的口径算起点和亏损再相加，金额按本空间的计价币；按别的币种结算的组合不计入。触发后限制本空间该环境全部组合开仓，策略组合要在解除记录后分别恢复。"
+          text="只看当日亏损，当日起点和单个组合一样。按（环境，结算币）分别汇总同结算币组合的权益与盈亏（如 USDT 与 USDC 各自独立）。触发后只暂停并限制同环境同结算币的组合开仓，不影响另一结算币组合；策略组合要在解除记录后分别恢复。"
         />
       </span>
       <span class="spacer" />
@@ -17,16 +17,19 @@
     <a-table
       :bordered="{ cell: true }"
       size="small"
-      row-key="environment"
-      :data="statuses"
+      row-key="row_key"
+      :data="tableRows"
       :loading="statusLoading && !statuses.length"
       :pagination="false"
-      :scroll="{ x: 1100 }"
+      :scroll="{ x: 1120 }"
     >
       <template #columns>
-        <a-table-column title="环境" :width="120">
+        <a-table-column title="环境 / 结算币" :width="150">
           <template #cell="{ record }">
-            {{ labelOf(record.environment) }}
+            <a-space size="mini">
+              <span>{{ labelOf(record.environment) }}</span>
+              <a-tag size="small">{{ record.settlement_asset }}</a-tag>
+            </a-space>
             <div class="tx-muted sub">计入 {{ record.account_count || 0 }} 个组合</div>
           </template>
         </a-table-column>
@@ -37,14 +40,16 @@
           :width="rule === 'daily_loss_amount' ? 180 : 140"
         >
           <template #cell="{ record }">
-            <span class="tx-num tx-nowrap">{{ fmtRiskValue(rule, ruleOf(record, rule)?.current, record.currency || "") }}</span>
+            <span class="tx-num tx-nowrap">{{
+              fmtRiskValue(rule, ruleOf(record, rule)?.current, record.settlement_asset || "")
+            }}</span>
             <div class="tx-muted tx-num sub">{{ limitText(record, rule) }}</div>
           </template>
         </a-table-column>
         <a-table-column title="合计权益" :width="160">
           <template #cell="{ record }">
             <span class="tx-num">{{
-              record.latest_equity ? `${fmtMoney(record.latest_equity)} ${record.currency || ""}` : "—"
+              record.latest_equity ? `${fmtMoney(record.latest_equity)} ${record.settlement_asset || ""}` : "—"
             }}</span>
             <div v-if="record.degraded" class="tx-muted sub">有持仓取不到价</div>
           </template>
@@ -88,7 +93,7 @@
       :loading="eventsLoading"
       :scopes="scopes"
       :notes="notes"
-      :asset="currency"
+      :event-assets="eventAssets"
       :acknowledging="acknowledging"
       @ack="acknowledge"
     />
@@ -104,25 +109,32 @@
     <TotalSettingsDialog
       v-model:visible="settingsVisible"
       :environment="settingsEnvironment"
-      :currency="currency"
+      :settlement-asset="settingsAsset"
       :restricted="settingsRestricted"
       @saved="reload"
     />
 
     <ConfirmDialog
       v-model:visible="releaseVisible"
-      :title="`解除全部组合限制（${labelOf(releasing?.environment)}）`"
+      :title="`解除全部组合限制（${labelOf(releasing?.environment)} · ${releasing?.settlement_asset || ''}）`"
       :env="releaseEnv"
-      combo-name="全部组合"
+      :combo-name="`全部组合（${releasing?.settlement_asset || ''}）`"
       name-label="范围"
       confirm-text="解除限制"
       reason-placeholder="解除原因（记进触发记录）"
       :submit="submitRelease"
     >
       <ul class="release-list">
-        <li v-for="event in releasingEvents" :key="event.event_id">{{ riskEventSummary(event, currency) }}</li>
+        <li v-for="event in releasingEvents" :key="event.event_id">
+          {{ riskEventSummary(event, releasing?.settlement_asset || "") }}
+        </li>
       </ul>
-      <p class="dialog-text">解除后当日亏损从现在起重新计算。本环境的策略组合不会自动恢复，要在各组合详情里分别恢复自动执行。</p>
+      <p class="dialog-text">
+        解除后该分桶（{{ labelOf(releasing?.environment) }} ·
+        {{
+          releasing?.settlement_asset || ""
+        }}）的当日亏损从现在起重新计算。策略组合不会自动恢复，要在各组合详情里分别恢复自动执行。
+      </p>
     </ConfirmDialog>
   </div>
 </template>
@@ -169,8 +181,16 @@ function labelOf(environment: AccountEnvironment | undefined) {
   return environment ? environmentLabel(logicalEnvironment({ environment })) : "";
 }
 
-// ---- 三个环境的合计数值 ----
+type TotalRiskRow = TotalRiskStatus & { row_key: string };
+
+// ---- 各（环境，结算币）分桶的合计数值 ----
 const statuses = ref<TotalRiskStatus[]>([]);
+const tableRows = computed<TotalRiskRow[]>(() =>
+  statuses.value.map(item => ({
+    ...item,
+    row_key: `${item.environment}:${item.settlement_asset}`
+  }))
+);
 const statusLoading = ref(false);
 const statusError = ref("");
 const statusRequests = createLatestRequestGuard();
@@ -189,15 +209,12 @@ async function loadStatuses() {
   }
 }
 
-// 本页只看当前空间，三个环境的计价币相同。
-const currency = computed(() => statuses.value[0]?.currency || "");
-
 function ruleOf(status: TotalRiskStatus, rule: string): RiskRuleStatus | undefined {
   return status.rules?.find(item => item.setting.rule === rule);
 }
 function limitText(status: TotalRiskStatus, rule: string): string {
   const setting = ruleOf(status, rule)?.setting;
-  return setting?.enabled ? `上限 ${fmtRiskLimit(rule, setting.limit, status.currency || "")}` : "未开启";
+  return setting?.enabled ? `上限 ${fmtRiskLimit(rule, setting.limit, status.settlement_asset || "")}` : "未开启";
 }
 function restrictingOf(status: TotalRiskStatus): RiskEvent[] {
   return (status.active_events || []).map(item => item.event).filter(isRestricting);
@@ -209,11 +226,16 @@ function releaseBlocked(status: TotalRiskStatus): string {
 // ---- 设置 ----
 const settingsVisible = ref(false);
 const settingsEnvironment = ref<AccountEnvironment>(AccountEnvironment.PAPER);
+const settingsAsset = ref("");
 const settingsRestricted = computed(() =>
-  statuses.value.some(status => status.environment === settingsEnvironment.value && status.restricted)
+  statuses.value.some(
+    status =>
+      status.environment === settingsEnvironment.value && status.settlement_asset === settingsAsset.value && status.restricted
+  )
 );
 function openSettings(status: TotalRiskStatus) {
   settingsEnvironment.value = status.environment;
+  settingsAsset.value = status.settlement_asset;
   settingsVisible.value = true;
 }
 
@@ -230,6 +252,7 @@ function openRelease(status: TotalRiskStatus) {
 async function submitRelease(note: string) {
   await releaseTotalRiskEvents({
     environment: releasing.value!.environment,
+    settlement_asset: releasing.value!.settlement_asset,
     event_ids: releasingEvents.value.map(event => event.event_id),
     note
   });
@@ -263,7 +286,12 @@ async function loadEvents() {
 }
 const rows = computed(() => entries.value.map(entry => entry.event));
 const scopes = computed(() =>
-  Object.fromEntries(entries.value.map(entry => [entry.event.event_id, `全部组合（${labelOf(entry.environment)}）`]))
+  Object.fromEntries(
+    entries.value.map(entry => [entry.event.event_id, `全部组合（${labelOf(entry.environment)} · ${entry.settlement_asset}）`])
+  )
+);
+const eventAssets = computed(() =>
+  Object.fromEntries(entries.value.map(entry => [entry.event.event_id, entry.settlement_asset]))
 );
 const notes = computed(() =>
   Object.fromEntries(
@@ -283,7 +311,12 @@ async function acknowledge(event: RiskEvent) {
   if (!entry) return;
   acknowledging.value = event.event_id;
   try {
-    await releaseTotalRiskEvents({ environment: entry.environment, event_ids: [event.event_id], note: "已知晓" });
+    await releaseTotalRiskEvents({
+      environment: entry.environment,
+      settlement_asset: entry.settlement_asset,
+      event_ids: [event.event_id],
+      note: "已知晓"
+    });
     await reload();
   } catch (cause) {
     Message.error(cause instanceof Error ? cause.message : "操作失败");

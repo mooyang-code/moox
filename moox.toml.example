@@ -250,7 +250,7 @@ factor = ["factor-engine", "archive-worker"]
 # factor = ["archive-worker"]
 
 [egress_proxy]
-http_domains = ["*.binance.com", "data-api.binance.vision", "openapi.okx.com"]
+http_domains = ["*.binance.com", "data-api.binance.vision", "openapi.okx.com", "api.hyperliquid.xyz", "api.hyperliquid-testnet.xyz"]
 
 # 手工调过的组件配置：[overrides."<组件>"."<配置文件名>"] 下每行“键路径 = 值”，部署渲染组件配置之后逐项覆盖，
 # 键路径不存在就报错；重新部署不会丢。值只能是字符串、整数、小数或布尔，不支持删键和数组元素。

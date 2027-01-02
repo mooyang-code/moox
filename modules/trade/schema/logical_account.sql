@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS t_logical_accounts (
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_control_mode IN ('STRATEGY', 'MANUAL')),
     CHECK (c_environment IN ('PAPER', 'TESTNET', 'PRODUCTION')),
+    CHECK (c_settlement_asset <> '' AND c_settlement_asset = upper(trim(c_settlement_asset))),
     CHECK (json_valid(c_order_settings_json)),
     CHECK (json_type(c_order_settings_json) = 'object'),
     CHECK (json_valid(c_fund_settings_json)),

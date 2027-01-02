@@ -92,7 +92,7 @@ func (s *Service) Statuses(ctx context.Context, query StatusQuery) ([]Status, er
 		if err != nil {
 			return nil, err
 		}
-		if reason := RestrictionReason(nil, TotalEventsOf(totals, logical.SpaceID, logical.Environment)); reason != "" {
+		if reason := RestrictionReason(nil, TotalEventsOf(totals, logical.SpaceID, logical.Environment, logical.SettlementAsset)); reason != "" {
 			status.Restricted, status.TotalRestriction = true, reason
 		}
 		statuses = append(statuses, status)
@@ -201,11 +201,11 @@ func (s *Service) EventStatus(ctx context.Context, event store.RiskEventRecord) 
 	return entry, nil
 }
 
-// TotalEventsOf 返回一个空间、环境的全部组合记录。
-func TotalEventsOf(events []store.RiskTotalEventRecord, spaceID, environment string) []store.RiskTotalEventRecord {
+// TotalEventsOf 返回一个（空间，环境，结算币）分桶的全部组合记录。
+func TotalEventsOf(events []store.RiskTotalEventRecord, spaceID, environment, settlementAsset string) []store.RiskTotalEventRecord {
 	var result []store.RiskTotalEventRecord
 	for _, event := range events {
-		if event.SpaceID == spaceID && event.Environment == environment {
+		if event.SpaceID == spaceID && event.Environment == environment && event.SettlementAsset == settlementAsset {
 			result = append(result, event)
 		}
 	}

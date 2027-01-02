@@ -146,7 +146,7 @@ export function totalImmediateTriggers(status: TotalRiskStatus | undefined, rule
       current: item.current,
       limit: next.limit,
       action: next.action || "",
-      asset: status?.currency || ""
+      asset: status?.settlement_asset || ""
     });
   }
   return triggers;
@@ -378,10 +378,9 @@ export function totalRiskState(status: TotalRiskStatus): { text: string; tone: "
   return { text: "正常", tone: "ok" };
 }
 
-/** 状态下面的补充说明：币种不同没计入、数据停更、清仓没做完的组合。 */
+/** 状态下面的补充说明：数据停更、清仓没做完的组合。 */
 export function totalRiskNotes(status: TotalRiskStatus): string[] {
   const notes: string[] = [];
-  if (status.excluded_accounts?.length) notes.push(`结算币不同、不计入合计：${status.excluded_accounts.join("、")}`);
   if (status.stale_accounts?.length) notes.push(`超过 10 分钟没有新数据（按最后一个点计）：${status.stale_accounts.join("、")}`);
   const incomplete = (status.active_events || []).flatMap(item => item.flatten_incomplete || []);
   if (incomplete.length) notes.push(`清仓未完成：${[...new Set(incomplete)].join("、")}`);
