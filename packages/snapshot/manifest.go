@@ -335,16 +335,34 @@ func WriteManifest(path string, m Manifest, perm os.FileMode) error {
 	return nil
 }
 
-// ReadManifest 从快照目录读取并解析 manifest.json。
+// ReadManifest 从快照目录读取并解析 manifest.json（拒绝符号链接、非普通文件与超限文件）。
 func ReadManifest(dir string) (Manifest, error) {
+	m, _, err := readManifestRaw(dir)
+	return m, err
+}
+
+func readManifestRaw(dir string) (Manifest, []byte, error) {
 	path := filepath.Join(dir, ManifestFileName)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Manifest{}, nil, fmt.Errorf("访问 %s 失败：%w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return Manifest{}, nil, fmt.Errorf("%s 是非法符号链接，拒绝读取", path)
+	}
+	if !info.Mode().IsRegular() {
+		return Manifest{}, nil, fmt.Errorf("%s 不是普通文件，拒绝读取", path)
+	}
+	if info.Size() > maxFinalEnvelopeBytes {
+		return Manifest{}, nil, fmt.Errorf("%s 文件过大（%d 字节，上限 %d 字节）", path, info.Size(), maxFinalEnvelopeBytes)
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("读取 %s 失败：%w", path, err)
+		return Manifest{}, nil, fmt.Errorf("读取 %s 失败：%w", path, err)
 	}
 	m, err := ParseManifest(raw)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("解析 %s 失败：%w", path, err)
+		return Manifest{}, nil, fmt.Errorf("解析 %s 失败：%w", path, err)
 	}
-	return m, nil
+	return m, raw, nil
 }

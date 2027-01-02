@@ -70,6 +70,19 @@ func LoadDatasetPanel(snapshotDir, datasetID, bar string, opts PanelLoadOptions)
 	if err != nil {
 		return nil, err
 	}
+	return loadDatasetPanelWithManifest(snapshotDir, manifest, datasetID, bar, opts, func(fileName string, reqCols []string, onRow func(BarRow) error) error {
+		_, err := ReadBars(filepath.Join(snapshotDir, fileName), reqCols, onRow)
+		return err
+	})
+}
+
+func loadDatasetPanelWithManifest(
+	sourceLabel string,
+	manifest Manifest,
+	datasetID, bar string,
+	opts PanelLoadOptions,
+	readBars func(fileName string, reqCols []string, onRow func(BarRow) error) error,
+) (*LoadedPanel, error) {
 	var ds *DatasetManifest
 	for i := range manifest.Datasets {
 		if manifest.Datasets[i].DatasetID == datasetID && manifest.Datasets[i].Bar == bar {
@@ -78,7 +91,7 @@ func LoadDatasetPanel(snapshotDir, datasetID, bar string, opts PanelLoadOptions)
 		}
 	}
 	if ds == nil {
-		return nil, fmt.Errorf("快照 %s 中不存在数据集 (%s, %s)", snapshotDir, datasetID, bar)
+		return nil, fmt.Errorf("快照 %s 中不存在数据集 (%s, %s)", sourceLabel, datasetID, bar)
 	}
 	if ds.File == "" || ds.File == "." || ds.File == ".." || filepath.Base(ds.File) != ds.File || strings.ContainsAny(ds.File, `/\`) {
 		return nil, fmt.Errorf("快照数据集 (%s, %s) 文件名非法：%q", datasetID, bar, ds.File)
@@ -150,9 +163,8 @@ func LoadDatasetPanel(snapshotDir, datasetID, bar string, opts PanelLoadOptions)
 	var rows []rawObs
 	keySet := make(map[exec.SeriesKey]bool)
 	var keys []exec.SeriesKey
-	barsPath := filepath.Join(snapshotDir, ds.File)
 
-	_, err = ReadBars(barsPath, reqCols, func(row BarRow) error {
+	err = readBars(ds.File, reqCols, func(row BarRow) error {
 		if hasFrom && row.BarStart < fromMS {
 			return nil
 		}
@@ -300,6 +312,17 @@ func LoadDatasetPanel(snapshotDir, datasetID, bar string, opts PanelLoadOptions)
 	return &LoadedPanel{
 		Built:   builder.Build(),
 		Times:   times,
-		Dataset: *ds,
+		Dataset: cloneDatasetManifest(*ds),
 	}, nil
+}
+
+func cloneDatasetManifest(ds DatasetManifest) DatasetManifest {
+	cp := ds
+	if ds.SubjectTags != nil {
+		cp.SubjectTags = append([]string(nil), ds.SubjectTags...)
+	}
+	if ds.Columns != nil {
+		cp.Columns = append([]ColumnSchema(nil), ds.Columns...)
+	}
+	return cp
 }
