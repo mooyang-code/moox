@@ -204,9 +204,15 @@ func newSetupDeployCommand(deps setupDeps) *cobra.Command {
 			if err := checkSetupRegistry(cmd.Context(), deps, cmd.ErrOrStderr(), source.operatorDir, file, snapshot, acceptRegistry, host); err != nil {
 				return err
 			}
+			var preDeployWarnings []string
+			if warning := checkSetupDeployStockUSRouteSwitch(cmd.Context(), deps, snapshot, host, components); warning != "" {
+				preDeployWarnings = append(preDeployWarnings, warning)
+				fmt.Fprintf(cmd.ErrOrStderr(), "警告：%s\n", warning)
+			}
 			options := source.deployOptions(cmd, snapshot, file, host, components)
 			options.RotateHostKey = rotateHostKey
 			result, err := deps.deployHost(cmd.Context(), options)
+			result.Warnings = append(preDeployWarnings, result.Warnings...)
 			if len(result.Components) != 0 || len(result.Warnings) != 0 {
 				if writeErr := writeSetupJSON(cmd, result); writeErr != nil {
 					return writeErr
@@ -519,6 +525,9 @@ func setupDeploymentStatus(ctx context.Context, deps setupDeps, snapshot *setupS
 		if report.DiskFreeKB >= 0 && report.DiskFreeKB < minDeployDiskKB {
 			status.Warnings = append(status.Warnings, fmt.Sprintf("主机 %s 的部署盘只剩 %.1f GB，部署至少要 %d GB", report.Host, float64(report.DiskFreeKB)/(1<<20), minDeployDiskKB>>20))
 		}
+		if warning := stockUSRouteSwitchWarning(snapshot.Manifest, report); warning != "" {
+			status.Warnings = append(status.Warnings, warning)
+		}
 	}
 	if status.Route == deployscan.RouteFresh {
 		if !formatReport.CanKeep {
@@ -550,6 +559,58 @@ func setupDeploymentStatus(ctx context.Context, deps setupDeps, snapshot *setupS
 			"单独卸载（删除全部数据，不可恢复）：moox-cli setup wipe（先不带 --yes 看预览）")
 	}
 	return status, nil
+}
+
+// checkSetupDeployStockUSRouteSwitch 在 setup deploy 部署 collector 或 collector-stream 前只读探测一次目标主机，
+// 若检测到美股路由源即将翻转（CNBC <-> 新浪美股），立即输出风险警告；若用户仅通过 --component 单独部署其中之一，
+// 同时提醒须同步部署另一个组件以防 collector 与 collector-stream 美股路由不一致；若远端探测失败则输出“未能检测”提示。
+func checkSetupDeployStockUSRouteSwitch(ctx context.Context, deps setupDeps, snapshot *setupSnapshot, host string, components []string) string {
+	if snapshot == nil || snapshot.Manifest == nil || deps.scanDeployment == nil {
+		return ""
+	}
+	collectorHost := snapshot.Manifest.ComponentHost("collector")
+	streamHost := snapshot.Manifest.ComponentHost("collector-stream")
+	touchesCollector := collectorHost != "" && host == collectorHost && (len(components) == 0 || slices.Contains(components, "collector"))
+	touchesStream := streamHost != "" && host == streamHost && (len(components) == 0 || slices.Contains(components, "collector-stream"))
+	if !touchesCollector && !touchesStream {
+		return ""
+	}
+	reports, err := deps.scanDeployment(ctx, snapshot, deployscan.Options{Host: host})
+	if err != nil {
+		return fmt.Sprintf("未能检测主机 %s 上的美股（stockus）路由是否翻转（%v）；若此次调整了 express_mode，请先确认旧美股数据集的 source_id 锁定兼容性", host, err)
+	}
+	for _, report := range reports {
+		if warning := stockUSRouteSwitchWarning(snapshot.Manifest, report); warning != "" {
+			if len(components) != 0 && touchesCollector != touchesStream && collectorHost != "" && streamHost != "" {
+				warning += "；注意：仅单独部署 collector 或 collector-stream 会导致两组件美股路由不一致，请同时部署两者"
+			}
+			return warning
+		}
+	}
+	return ""
+}
+
+// stockUSRouteSwitchWarning 在已装过 collector 或 collector-stream 的主机上检测美股 K 线路由源是否因 express_mode 变更而发生翻转（CNBC <-> 新浪美股），
+// 提前在预检与保留数据更新时向用户给出明确提示，避免静默切换后撞上 Storage 数据集锁 source_id 冲突。
+func stockUSRouteSwitchWarning(manifest *topology.Config, report deployscan.HostReport) string {
+	if manifest == nil || !report.Installed {
+		return ""
+	}
+	collectorHost := manifest.ComponentHost("collector")
+	streamHost := manifest.ComponentHost("collector-stream")
+	if report.Host != collectorHost && report.Host != streamHost {
+		return ""
+	}
+	wantExpress := manifest.IsExpress()
+	if report.ExpressStockUSRoute == wantExpress {
+		return ""
+	}
+	fromSrc, toSrc := "CNBC（stockus_cnbc_http）", "新浪美股（stockus_sina_http）"
+	if report.ExpressStockUSRoute {
+		fromSrc, toSrc = toSrc, fromSrc
+	}
+	return fmt.Sprintf("主机 %s 上的美股（stockus）K 线路由将从 %s 切换为 %s：美股结果数据集已持久化锁定首次写入的 source_id（防止成交量口径混写断层），保留数据更新（--keep）后已有美股数据的旧数据集会拒绝新数据源写入；若需切换美股数据源，请删除重建美股采集任务/结果数据集或改用 --wipe 重装",
+		report.Host, fromSrc, toSrc)
 }
 
 // deploymentHasResidualData 判断目标机是否存在残留的部署根条目、用户服务、进程或有数据的组件目录。

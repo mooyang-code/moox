@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // 暂停恢复后的追赶（设计 2.2）：对暂停区间 [since, 现在) 补采全部数据集。
@@ -48,6 +50,11 @@ func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time
 	if to.IsZero() {
 		to = b.now()
 	}
+	datasetFrom, effectiveSince, err := b.catchupDatasetStarts(ctx, spaceID, since)
+	if err != nil {
+		return CatchupState{}, fmt.Errorf("计算暂停区间有界回看起点：%w", err)
+	}
+	since = effectiveSince
 	if !since.Before(to) {
 		return CatchupState{}, nil
 	}
@@ -74,7 +81,7 @@ func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time
 		}
 		// 只有首段（起点为 since）需要 IncludeOpenBar：后续子窗口以精确的上一窗口终点衔接，不会漏也不会重算。
 		includeOpen := cursor.Equal(since)
-		result, actualEnd, err := b.checkCatchupWindow(ctx, spaceID, cursor, winEnd, includeOpen)
+		result, actualEnd, err := b.checkCatchupWindow(ctx, spaceID, cursor, winEnd, includeOpen, datasetFrom)
 		if err != nil {
 			return state, fmt.Errorf("检查暂停区间的缺口：%w", err)
 		}
@@ -94,7 +101,7 @@ func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time
 		if catchupActive > 0 {
 			return state, nil
 		}
-		jobID, checkedEnd, err := b.submitCatchupWindow(ctx, spaceID, cursor, actualEnd, includeOpen, result)
+		jobID, checkedEnd, err := b.submitCatchupWindow(ctx, spaceID, cursor, actualEnd, includeOpen, datasetFrom, result)
 		if err != nil {
 			return state, fmt.Errorf("提交暂停区间的补采作业：%w", err)
 		}
@@ -105,6 +112,67 @@ func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time
 		cursor = checkedEnd
 	}
 	return state, nil
+}
+
+// catchupDatasetStarts 按空间内时间线非空且仍有采集任务的数据集 (dataset_id, frequency) 独立计算有界回看起点：
+//   - 与 Checker.Check（会通过 extendEarliestSegments 将最早一段前移至检查起点，并按 hasTask 过滤未删任务）保持同一覆盖口径，
+//     既避免“已停采但任务未删”的有界数据集漏掉回看裁剪，也避免首段晚于追赶目标才生效的数据集在被 Check 纳入时漏裁或漏补；
+//   - 每个数据集仅查询一次 BackfillRoute 并直接复用其 plan.Market 计算回看起点，同时返回 DatasetFrom 回调按数据集独立抬高起点；
+//   - 若全部参与追赶的数据集均为有界回看，同时将游标起点 since 推进到它们之中的最早可取起点，免去扫描全空的越界前缀窗口。
+func (b *Backfiller) catchupDatasetStarts(ctx context.Context, spaceID string, since time.Time) (func(context.Context, string, string) (time.Time, bool), time.Time, error) {
+	if b == nil || b.Seed.Lookback == nil || b.Routes == nil || b.Checker == nil || b.Checker.Timeline == nil {
+		return nil, since, nil
+	}
+	timeline, err := b.loadTimeline(ctx, spaceID)
+	if err != nil {
+		return nil, since, err
+	}
+	if len(timeline) == 0 {
+		return nil, since, nil
+	}
+	floors := make(map[string]time.Time)
+	var minFloor time.Time
+	allBounded := true
+	hasCandidate := false
+	for key, segments := range timeline {
+		if len(segments) == 0 {
+			continue
+		}
+		datasetID, frequencyName, _ := strings.Cut(key, "|")
+		plan, exists, err := b.Routes.BackfillRoute(ctx, spaceID, datasetID, frequencyName)
+		if err != nil {
+			// 查询路由瞬时出错时不可跳过（否则无界数据集被漏掉会导致 allBounded 误判为真而跳掉历史缺口），留给下一轮重试。
+			return nil, since, err
+		}
+		if !exists {
+			continue
+		}
+		hasCandidate = true
+		earliest, bounded := b.lookbackWindowStart(ctx, plan.Market, frequencyName, autoLookbackMargin)
+		if !bounded {
+			allBounded = false
+			continue
+		}
+		floors[key] = earliest
+		if since.Before(earliest) {
+			log.WarnContextf(ctx, "collector catchup clamped beyond lookback space=%s dataset=%s skipped_from=%s clamped_to=%s",
+				spaceID, key, since.UTC().Format(time.RFC3339), earliest.UTC().Format(time.RFC3339))
+		}
+		if minFloor.IsZero() || earliest.Before(minFloor) {
+			minFloor = earliest
+		}
+	}
+	var datasetFrom func(context.Context, string, string) (time.Time, bool)
+	if len(floors) > 0 {
+		datasetFrom = func(_ context.Context, datasetID, frequency string) (time.Time, bool) {
+			floor, ok := floors[DatasetKey(datasetID, frequency)]
+			return floor, ok
+		}
+	}
+	if hasCandidate && allBounded && since.Before(minFloor) {
+		since = minFloor
+	}
+	return datasetFrom, since, nil
 }
 
 // hasTask 报告数据集是否仍有采集任务（补采的来源、参数取当前任务，任务删除后不能补采）。
@@ -120,10 +188,10 @@ func (b *Backfiller) hasTask(spaceID string) func(ctx context.Context, datasetID
 }
 
 // checkCatchupWindow 检查子窗口 [from, to)；超过 MaxCheckPoints 或缺口被截断时二分缩小右端点，返回实际检查完成的右端点。
-func (b *Backfiller) checkCatchupWindow(ctx context.Context, spaceID string, from, to time.Time, includeOpen bool) (*Result, time.Time, error) {
+func (b *Backfiller) checkCatchupWindow(ctx context.Context, spaceID string, from, to time.Time, includeOpen bool, datasetFrom func(context.Context, string, string) (time.Time, bool)) (*Result, time.Time, error) {
 	end := to
 	for {
-		result, err := b.Checker.Check(ctx, Request{SpaceID: spaceID, From: from, To: end, IncludeOpenBar: includeOpen, Include: b.hasTask(spaceID), MaxGapBars: MaxChunkBars})
+		result, err := b.Checker.Check(ctx, Request{SpaceID: spaceID, From: from, To: end, IncludeOpenBar: includeOpen, Include: b.hasTask(spaceID), DatasetFrom: datasetFrom, MaxGapBars: MaxChunkBars})
 		if errors.Is(err, errTooManyChunks) {
 			if span := end.Sub(from); span > time.Second {
 				if next := from.Add(span / 2); next.After(from) {
@@ -150,7 +218,7 @@ func (b *Backfiller) checkCatchupWindow(ctx context.Context, spaceID string, fro
 
 // submitCatchupWindow 为已检出缺口的子窗口 [from, to) 创建追赶补采作业；分块数超过 MaxChunksPerJob 时二分缩窗重查后提交。
 // 返回新建作业 ID（若区间内缺口均无可补采任务则为空）以及本次实际覆盖的右端点。
-func (b *Backfiller) submitCatchupWindow(ctx context.Context, spaceID string, from, to time.Time, includeOpen bool, result *Result) (string, time.Time, error) {
+func (b *Backfiller) submitCatchupWindow(ctx context.Context, spaceID string, from, to time.Time, includeOpen bool, datasetFrom func(context.Context, string, string) (time.Time, bool), result *Result) (string, time.Time, error) {
 	end := to
 	current := result
 	for {
@@ -171,7 +239,7 @@ func (b *Backfiller) submitCatchupWindow(ctx context.Context, spaceID string, fr
 			}
 			end = from.Add(half)
 			var checkErr error
-			current, end, checkErr = b.checkCatchupWindow(ctx, spaceID, from, end, includeOpen)
+			current, end, checkErr = b.checkCatchupWindow(ctx, spaceID, from, end, includeOpen, datasetFrom)
 			if checkErr != nil {
 				return "", end, checkErr
 			}

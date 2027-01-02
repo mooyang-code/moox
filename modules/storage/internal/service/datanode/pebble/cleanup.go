@@ -234,11 +234,12 @@ func (s *Store) DeleteDatasetRows(ctx context.Context, spaceID, datasetID string
 		}
 		ranges = append(ranges, [2][]byte{prefix, upper})
 	}
-	// 周期记录、完成标记、序列快照与生效表按数据集前缀整段删除，重建同名数据集后从头登记快照。
+	// 周期记录、完成标记、序列快照、生效表与序列数据源锁按数据集前缀整段删除，重建同名数据集后从头登记快照并重新锁源。
 	// 变更日志里这个数据集还没转发的完成标记条目不用删：转发前会确认标记本体还在，见 MarkerPublishable。
 	for _, prefix := range []string{
 		periodDatasetPrefix(spaceID, datasetID), markerDatasetPrefix(spaceID, datasetID),
 		seriesSnapshotPrefix + datasetScope(spaceID, datasetID), seriesEffectivePrefix + datasetScope(spaceID, datasetID),
+		seriesSourceDatasetPrefix(spaceID, datasetID),
 	} {
 		lower, upper := []byte(prefix), nextPrefix([]byte(prefix))
 		if err := batch.DeleteRange(lower, upper, s.writeOptions); err != nil {

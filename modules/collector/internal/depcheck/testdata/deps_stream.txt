@@ -62,6 +62,7 @@ github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/cnbc
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/exchangelist
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/datahub
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/nasdaq
+github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/sina
 github.com/mooyang-code/moox/modules/collector/internal/sources/catalog
 github.com/mooyang-code/moox/modules/collector/internal/tagattr
 github.com/mooyang-code/moox/modules/collector/internal/subjectsync

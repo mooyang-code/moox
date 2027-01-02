@@ -617,3 +617,31 @@ func TestDefaultIngestFollowsSCFPlan(t *testing.T) {
 	require.Equal(t, "scf", with.DefaultIngest("stockhk"), "开了云函数时漏配的空间不改成本机拉取")
 	require.Equal(t, "stream", with.DefaultIngest("crypto"))
 }
+
+// 极速体验下关闭 scf_markets 仅渲染 scf_plan.spaces.stockus：
+// bootstrap.Load 必须通过校验，DefaultIngest("stockus") 保持 local，
+// 同时 stockus 实时超时取 10s、写入超时 4s、沿用内置 5s not_before_ms、拉取默认允许迟到 90s。
+func TestExpressStockUSPlanOverrideWithoutSCFMarkets(t *testing.T) {
+	extra := `scf_plan:
+  spaces:
+    stockus:
+      fetch:
+        request_timeout_ms: 10000
+        storage_timeout_ms: 4000
+      markets:
+        equity:
+          lateness_s: 90
+`
+	cfg, err := Load(writeCollectorConfig(t, extra))
+	require.NoError(t, err)
+	require.Empty(t, cfg.SCFMarkets)
+	require.Equal(t, "local", cfg.DefaultIngest("stockus"))
+	fetch := cfg.SCFPlan.fetchFor("stockus", "equity")
+	require.Equal(t, 10000, fetch.RequestTimeoutMS)
+	require.Equal(t, 4000, fetch.StorageTimeoutMS)
+	require.Equal(t, 5000, fetch.NotBeforeMS, "未覆盖的 not_before_ms 须从内嵌 stockus/market.yaml 补回")
+	require.Equal(t, map[string]int{"equity": 90}, cfg.SCFPlan.marketLateness("stockus"))
+	require.Equal(t, 800, cfg.SCFPlan.fetchFor("stockcn", "equity").NotBeforeMS, "stockcn 内嵌默认延迟不受 stockus 覆盖影响")
+	require.Equal(t, 3000, cfg.SCFPlan.fetchFor("stockcn", "equity").RequestTimeoutMS, "stockcn 超时不继承 stockus 的 10s 覆盖")
+	require.Equal(t, 20, cfg.SCFPlan.marketLateness("crypto")["binance-swap"], "crypto 市场默认迟到不受影响")
+}

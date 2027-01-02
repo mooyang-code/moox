@@ -644,6 +644,11 @@ func executeKeepInstall(
 	if len(status.ManualSteps) != 0 {
 		return fmt.Errorf("manual_steps_required: 先做完这些再重跑：%s", strings.Join(status.ManualSteps, "；"))
 	}
+	for _, report := range status.Hosts {
+		if warning := stockUSRouteSwitchWarning(snapshot.Manifest, report); warning != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), "提示：", warning)
+		}
+	}
 	// 保留数据的两条路都会按 moox.toml 覆盖线上登记，动手前先比对；全部主机都会重新部署，证书随之重签。
 	var hosts []string
 	for _, host := range snapshot.Manifest.Hosts() {

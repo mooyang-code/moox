@@ -54,6 +54,9 @@ func Render(ctx context.Context, request *Request, env Environment) (Rendered, e
 	if err != nil {
 		return Rendered{}, err
 	}
+	if request.Mode == ModeExpress {
+		lines = putTopKey(lines, "express_mode", "true")
+	}
 	if plan != nil {
 		if lines, err = setKey(lines, "scf_plan", "enabled", "true"); err != nil {
 			return Rendered{}, err

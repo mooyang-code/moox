@@ -3,7 +3,8 @@
 market_id: stockus
 # 成交额的计价币种：K 线行的 amount_unit 写它的小写，标的属性 currency 写原值。
 currency: USD
-# K 线任务的默认采集方式：scf 是云函数定时拉取，补采也走云函数。
+# K 线任务的默认采集方式：标准部署下 scf 是云函数定时拉取（默认路由走 CNBC），补采也走云函数；
+# 单机「极速体验」（express_mode = true）部署时显式渲染 ingest: local 并经 MOOX_MARKET_CONFIG_DIR 覆盖路由走新浪美股 5m。
 ingest: scf
 # 结果数据集的允许迟到时间默认值（秒），任务没写时用它。美股实时 K 线收线后 6～7 秒就写完；CNBC 对没有成交的 5 分钟
 # 不出那一根，低流动性或停牌的标的几乎每期都有，一期要等到截止才算收齐、因子才开始算。取 30 秒，比港股、A 股的 90 秒短
@@ -11,6 +12,9 @@ ingest: scf
 allowed_lateness_seconds: 30
 # 固定的序列标签；不写表示按数据源生成。
 series_tag: default
+# 同一（数据集，序列标签）首次写入后由 Storage 主库持久化锁定首个 source_id（stockus_cnbc_http 或 stockus_sina_http），
+# 严禁 CNBC（约全市场八成量、估算额）与新浪美股（含碎股全量、原生真实成交额）跨源混写造成成交量口径断层。
+lock_series_source: true
 # 实时批次不限标的数（每函数标的数由采集计划按容量校验）。
 realtime_batch_no_cap: true
 # 标的同步（指数成分）的请求直连。

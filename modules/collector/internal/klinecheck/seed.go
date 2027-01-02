@@ -37,8 +37,11 @@ const (
 	// seedLookbackMargin 是补齐深度比行情源回看上限少留的余量：上限按函数执行时刻往回算，补齐要跑一阵子
 	// （失败分块还要在全部结束后重试一次），目标起点正好压在上限上，每个标的最早的一块到执行时都已越界。
 	seedLookbackMargin = 24 * time.Hour
-	// seedWindowMargin 是补齐分块执行前按回看上限截掉起点时多留的时间：覆盖限速排队、调用与函数内重试。
+	// seedWindowMargin 是补齐与自动补采分块执行前按回看上限动态截掉起点时多留的时间：覆盖限速排队、调用与函数内重试。
 	seedWindowMargin = 5 * time.Minute
+	// autoLookbackMargin 是自动巡检（AutoScan）与恢复追赶（Catchup）在建作业时相对回看上限预留的排队与复查余量（1 小时）：
+	// 覆盖 500+ 标的并发排队及 3 分钟缺失复查等待（missingRecheckDelay），避免建作业时临界入窗的分块在排队或复查后越界失败。
+	autoLookbackMargin = time.Hour
 )
 
 // SeedOptions 是历史补齐的参数与回调。
@@ -113,6 +116,10 @@ func (b *Backfiller) seedRegions(provider FunctionProvider, spaceID, marketType 
 // seedWindowStart 返回补齐分块此刻还能取到的最早 K 线开始时间（此刻 − 行情源回看上限 + seedWindowMargin，向上对齐）；
 // 来源不限或查不到回看能力时 ok 为假。
 func (b *Backfiller) seedWindowStart(ctx context.Context, market marketfetch.PlanMarket, frequencyName string) (time.Time, bool) {
+	return b.lookbackWindowStart(ctx, market, frequencyName, seedWindowMargin)
+}
+
+func (b *Backfiller) lookbackWindowStart(ctx context.Context, market marketfetch.PlanMarket, frequencyName string, margin time.Duration) (time.Time, bool) {
 	if b.Seed.Lookback == nil {
 		return time.Time{}, false
 	}
@@ -125,10 +132,27 @@ func (b *Backfiller) seedWindowStart(ctx context.Context, market marketfetch.Pla
 		log.WarnContextf(ctx, "collector history seed lookback unavailable market=%s frequency=%s: %v", market.MarketID, frequencyName, err)
 		return time.Time{}, false
 	}
-	if !bounded {
+	if !bounded || lookback <= margin {
 		return time.Time{}, false
 	}
-	return alignUp(market.MarketID, frequency, b.now().Add(-lookback+seedWindowMargin)), true
+	return alignUp(market.MarketID, frequency, b.now().Add(-lookback+margin)), true
+}
+
+// datasetLookbackStart 返回数据集补采来源按给定余量 margin 算出的最早可取 K 线开始时间；
+// 来源支持任意区间、没有对应采集任务或未配置回看能力查询时 ok 为假。
+func (b *Backfiller) datasetLookbackStart(ctx context.Context, spaceID, datasetID, frequencyName string, margin time.Duration) (time.Time, bool) {
+	if b == nil || b.Seed.Lookback == nil || b.Routes == nil {
+		return time.Time{}, false
+	}
+	plan, found, err := b.Routes.BackfillRoute(ctx, spaceID, datasetID, frequencyName)
+	if err != nil {
+		log.WarnContextf(ctx, "collector backfill lookback route unavailable space=%s dataset=%s|%s: %v", spaceID, datasetID, frequencyName, err)
+		return time.Time{}, false
+	}
+	if !found {
+		return time.Time{}, false
+	}
+	return b.lookbackWindowStart(ctx, plan.Market, frequencyName, margin)
 }
 
 // seedSlots 是补齐分块在空间里的认领上限（调用补采函数前另按函数占名额，见 runChunk）。

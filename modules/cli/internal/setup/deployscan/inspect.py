@@ -88,6 +88,7 @@ data_layouts = request.get("data_layouts") or []
 if not valid_root(root):
     fail("deploy root must be a clean absolute path other than /")
 report = {"root": root, "root_exists": os.path.isdir(root), "entries": [], "installed": False, "install_complete": False, "version_text": "",
+          "express_stockus_route": False,
           "units": [], "active": [], "disabled": [], "processes": 0, "archive_kb": -1, "disk_free_kb": -1,
           "linger": False, "journald": os.path.isdir("/var/log/journal"), "data_formats": {}}
 if report["root_exists"]:
@@ -99,6 +100,10 @@ if report["root_exists"]:
             raw = handle.read(64 << 10)
         report["version_text"] = raw.decode("utf-8", "replace")
     report["install_complete"] = exists_regular(os.path.join(root, "install-complete.json"))
+    report["express_stockus_route"] = (
+        exists_regular(os.path.join(root, "config", "collector", "markets", "stockus", "route.yaml"))
+        or exists_regular(os.path.join(root, "config", "collector-stream", "markets", "stockus", "route.yaml"))
+    )
     if sizes:
         report["archive_kb"] = size_kb(os.path.join(root, "archive"))
     report["data_formats"] = inspect_data_formats(root, data_layouts)

@@ -53,6 +53,8 @@ type DatasetPeriodExpectation struct {
 	SeriesSnapshot []DatasetPeriodSeries
 	// AllowedLatenessSeconds 只在周期不存在、由提交自动建立时使用，决定新周期的截止时间。
 	AllowedLatenessSeconds int64
+	// LockSeriesSource 为真时，按（数据集，序列标签）持久化校验并锁定首个写入的 source_id。
+	LockSeriesSource bool
 }
 
 type TimeSeriesBatchItem struct {
@@ -200,6 +202,12 @@ func (s *Store) CommitTimeSeriesBatch(ctx context.Context, exp DatasetPeriodExpe
 	if err != nil {
 		return DatasetPeriodResult{}, err
 	}
+	var seriesSources map[string]string
+	if exp.LockSeriesSource {
+		if seriesSources, err = extractSeriesSources(exp.DatasetID, normalizedRows); err != nil {
+			return DatasetPeriodResult{}, err
+		}
+	}
 	key := periodKey(exp.SpaceID, exp.DatasetID, exp.Frequency, exp.PeriodTime)
 	s.datasetWriteMu.RLock()
 	defer s.datasetWriteMu.RUnlock()
@@ -208,6 +216,11 @@ func (s *Store) CommitTimeSeriesBatch(ctx context.Context, exp DatasetPeriodExpe
 	}
 	s.periodMu.Lock()
 	defer s.periodMu.Unlock()
+	if len(seriesSources) > 0 {
+		if err := s.checkSeriesSourceLocks(exp.SpaceID, exp.DatasetID, seriesSources); err != nil {
+			return DatasetPeriodResult{}, err
+		}
+	}
 	record, found, err := s.readPeriodRecord(key)
 	if err != nil {
 		return DatasetPeriodResult{}, err
@@ -261,6 +274,7 @@ func (s *Store) CommitTimeSeriesBatch(ctx context.Context, exp DatasetPeriodExpe
 	if err != nil {
 		return DatasetPeriodResult{}, err
 	}
+	write.seriesSources = seriesSources
 	defer write.batch.Close()
 	s.changeMu.Lock()
 	err = s.commitRowsWriteLocked(ctx, write, func(batch *cpebble.Batch) error {

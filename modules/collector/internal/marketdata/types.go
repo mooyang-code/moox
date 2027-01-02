@@ -236,15 +236,19 @@ func (c KlineHistoryCapability) ValidateCoverage(rows []NormalizedKline, start t
 		return fmt.Errorf("%w: provider returned no rows to prove bounded history coverage", ErrHistoryCoverage)
 	}
 	oldest, newest := rows[0].BarStart, rows[0].BarStart
+	oldestExhausted := rows[0].HistoryExhausted
 	for _, row := range rows[1:] {
 		if row.BarStart.Before(oldest) {
 			oldest = row.BarStart
+			oldestExhausted = row.HistoryExhausted
+		} else if row.BarStart.Equal(oldest) && row.HistoryExhausted {
+			oldestExhausted = true
 		}
 		if row.BarStart.After(newest) {
 			newest = row.BarStart
 		}
 	}
-	if oldest.After(start) || newest.Before(start) {
+	if (oldest.After(start) && !oldestExhausted) || newest.Before(start) {
 		return fmt.Errorf("%w: provider response does not prove coverage at %s (range %s..%s)", ErrHistoryCoverage, start.UTC().Format(time.RFC3339Nano), oldest.UTC().Format(time.RFC3339Nano), newest.UTC().Format(time.RFC3339Nano))
 	}
 	return nil

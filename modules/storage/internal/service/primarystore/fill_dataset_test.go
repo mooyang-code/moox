@@ -95,6 +95,13 @@ func (s *hookStore) UpsertFields(ctx context.Context, spaceID, datasetID string,
 	return s.Store.UpsertFields(ctx, spaceID, datasetID, rows)
 }
 
+func (s *hookStore) UpsertFieldsWithSourceLock(ctx context.Context, spaceID, datasetID string, rows []*pb.Row, lockSeriesSource bool) error {
+	if s.upsert != nil {
+		return s.upsert(ctx, spaceID, datasetID, rows)
+	}
+	return s.Store.UpsertFieldsWithSourceLock(ctx, spaceID, datasetID, rows, lockSeriesSource)
+}
+
 func (s *hookStore) ReadRows(ctx context.Context, keys []*pb.RowKey, columns []string) ([]*pb.Row, error) {
 	if s.readRows != nil {
 		return s.readRows(ctx, keys, columns)

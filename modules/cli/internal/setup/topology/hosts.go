@@ -172,6 +172,11 @@ func (c *Config) NeedsTencentCloud() bool {
 	return slices.ContainsFunc(c.Hosts(), func(host Host) bool { return host.Enabled && host.IsTencent() })
 }
 
+// IsExpress 报告当前部署是否显式声明为「极速体验」模式（moox.toml 顶层 express_mode = true）。
+func (c *Config) IsExpress() bool {
+	return c != nil && c.ExpressMode
+}
+
 // CloudRegion 是腾讯云接口的默认地域：取控制机的 region，没写时用 ap-guangzhou。
 func (c *Config) CloudRegion() string {
 	if region := c.ControlHost().Region; region != "" {

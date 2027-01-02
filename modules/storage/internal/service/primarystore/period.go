@@ -82,6 +82,7 @@ func (s *Service) CommitTimeSeriesBatch(ctx context.Context, req *pb.PrimaryComm
 	}
 	commitExp := periodExpectation(exp)
 	commitExp.AllowedLatenessSeconds = datasetAllowedLateness(ctx, dataset)
+	commitExp.LockSeriesSource = datasetLocksSeriesSource(dataset)
 	result, err := s.store.CommitTimeSeriesBatch(ctx, commitExp, items)
 	if err != nil {
 		s.observeTimeSeriesRows(ctx, rows, "error", false)

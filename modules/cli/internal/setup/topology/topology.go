@@ -46,6 +46,9 @@ type EventBus struct {
 
 // Config 是 moox.toml 的内容。字段都是拓扑与部署时渲染的参数，没有秘密。
 type Config struct {
+	// ExpressMode 显式标识「极速体验」部署模式（由 config init 极速体验向导写入）：
+	// 开启后为 collector 与 collector-stream 渲染 MOOX_MARKET_CONFIG_DIR 美股新浪覆盖路由（stockus_sina_http）与 ingest=local。
+	ExpressMode bool                      `toml:"express_mode,omitempty"`
 	Paths       Paths                     `toml:"paths"`
 	EventBus    EventBus                  `toml:"eventbus"`
 	HostCatalog map[string]HostDefinition `toml:"hosts"`
@@ -247,6 +250,9 @@ func (c *Config) validate() error {
 	}
 	if err := c.Overrides.validate(); err != nil {
 		return err
+	}
+	if c.ExpressMode && c.SCFEnabled() {
+		return errors.New("config_invalid: express_mode = true（极速体验本地采集）不能与 [scf_plan] enabled = true 同时开启；切换美股采集模式前需注意美股数据集已锁定 source_id")
 	}
 	return c.CheckSCFPlan()
 }

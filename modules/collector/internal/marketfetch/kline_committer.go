@@ -10,6 +10,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"google.golang.org/protobuf/proto"
 )
@@ -177,6 +178,12 @@ func sortRows(rows []*storagepb.Row) {
 func expandTargetRows(req Request, item domain.CollectionItem, itemRows []*storagepb.Row, extra map[string]marketdata.FieldValue, failed map[string]error) (rows []*storagepb.Row, missingTargets, failedTargets []domain.TargetResult) {
 	for _, target := range itemTargets(req, item) {
 		fields := targetOutputFields(item, target)
+		if len(fields) > 0 {
+			marketID := firstNonEmptyString(req.MarketID, req.SpaceID)
+			if marketCfg, err := markets.ConfigFor(marketID); err == nil && marketCfg.LockSeriesSource && !domain.HasOutputField(fields, "source_id") {
+				fields = append(append([]string(nil), fields...), "source_id")
+			}
+		}
 		if fieldID, cause := failedField(fields, failed); cause != nil {
 			failedTargets = append(failedTargets, domain.TargetResult{WriteTargetID: target.ID, DatasetID: target.DatasetID, Status: "failed", ErrorSummary: fmt.Sprintf("附加字段 %s 取数失败", fieldID)})
 			continue

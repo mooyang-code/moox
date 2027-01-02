@@ -22,6 +22,7 @@ import (
 // Store 是 PrimaryStore 读写的事实存储，即同进程的 Pebble 库。
 type Store interface {
 	UpsertFields(ctx context.Context, spaceID, datasetID string, rows []*pb.Row) error
+	UpsertFieldsWithSourceLock(ctx context.Context, spaceID, datasetID string, rows []*pb.Row, lockSeriesSource bool) error
 	ReadRows(ctx context.Context, keys []*pb.RowKey, columns []string) ([]*pb.Row, error)
 	ReadTimeSeriesRows(ctx context.Context, req *pb.ReadTimeSeriesRowsReq) (*pb.ReadTimeSeriesRowsRsp, error)
 	CountTimeSeriesRows(ctx context.Context, req *pb.CountTimeSeriesRowsReq) ([]*pb.SubjectRowCount, error)
@@ -30,6 +31,12 @@ type Store interface {
 	CommitTimeSeriesBatch(ctx context.Context, exp pebble.DatasetPeriodExpectation, items []pebble.TimeSeriesBatchItem) (pebble.DatasetPeriodResult, error)
 	AppendDatasetMarker(ctx context.Context, raw []byte) (string, error)
 	GetDatasetPeriodCompletedMarker(ctx context.Context, spaceID, datasetID, causeEventID string, periodTime int64) (*eventpb.EventMessage, bool, error)
+}
+
+const attrLockSeriesSource = "lock_series_source"
+
+func datasetLocksSeriesSource(dataset *pb.Dataset) bool {
+	return dataset != nil && strings.EqualFold(strings.TrimSpace(dataset.GetAttributes()[attrLockSeriesSource]), "true")
 }
 
 type routeKey struct{ spaceID, datasetID string }
@@ -94,9 +101,15 @@ func (s *Service) UpsertFields(ctx context.Context, req *pb.PrimaryUpsertFieldsR
 	if err := validateRowsSchema(snapshot, dataset, rows); err != nil {
 		return &pb.PrimaryUpsertFieldsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, err)}, nil
 	}
-	if err := s.store.UpsertFields(ctx, spaceID, datasetID, rows); err != nil {
+	var upsertErr error
+	if datasetLocksSeriesSource(dataset) {
+		upsertErr = s.store.UpsertFieldsWithSourceLock(ctx, spaceID, datasetID, rows, true)
+	} else {
+		upsertErr = s.store.UpsertFields(ctx, spaceID, datasetID, rows)
+	}
+	if upsertErr != nil {
 		s.observeTimeSeriesRows(ctx, rows, "error", false)
-		return &pb.PrimaryUpsertFieldsRsp{RetInfo: retinfo.FromError(err)}, nil
+		return &pb.PrimaryUpsertFieldsRsp{RetInfo: retinfo.FromError(upsertErr)}, nil
 	}
 	keys := make([]*pb.RowKey, 0, len(rows))
 	for _, row := range rows {

@@ -96,6 +96,43 @@ func setKey(lines []string, section, key, value string) ([]string, error) {
 	return putKey(lines, section, key, value), nil
 }
 
+// putTopKey 在首个 [段] 标题之前写入或更新顶层标量键 key = value：
+// 若已存在同名键（或带注释的 `# key = ...` 占位行）则原地替换；否则回退到紧贴首个 [段] 之前的连续注释块上方插入，避免拆散段头注释。
+func putTopKey(lines []string, key, value string) []string {
+	out := append([]string(nil), lines...)
+	firstHeader := len(out)
+	for i, line := range out {
+		if _, _, ok := tableHeader(line); ok {
+			firstHeader = i
+			break
+		}
+	}
+	pattern := keyPattern(key)
+	for i := 0; i < firstHeader; i++ {
+		if pattern.MatchString(out[i]) {
+			out[i] = key + " = " + value
+			return out
+		}
+	}
+	commented := regexp.MustCompile(`^\s*#\s*` + regexp.QuoteMeta(key) + `\s*=`)
+	for i := 0; i < firstHeader; i++ {
+		if commented.MatchString(out[i]) {
+			out[i] = key + " = " + value
+			return out
+		}
+	}
+	insert := firstHeader
+	// 先越过紧贴段标题之前的连续注释块，避免把顶层键插进下一个 [段] 的注释与标题之间。
+	for insert > 0 && strings.HasPrefix(strings.TrimSpace(out[insert-1]), "#") {
+		insert--
+	}
+	for insert > 0 && strings.TrimSpace(out[insert-1]) == "" {
+		insert--
+	}
+	injected := []string{"", "# 极速体验单机模式：美股 K 线经本机覆盖路由走新浪美股 5m（stockus_sina_http，ingest = local）。", key + " = " + value}
+	return append(out[:insert], append(injected, out[insert:]...)...)
+}
+
 var (
 	headerPattern = regexp.MustCompile(`^\s*(\[\[?)\s*([^\[\]]+?)\s*(\]\]?)\s*(#.*)?$`)
 	keyPattern2   = regexp.MustCompile(`^\s*([A-Za-z0-9_-]+|"[^"]*")\s*=\s*(.*)$`)

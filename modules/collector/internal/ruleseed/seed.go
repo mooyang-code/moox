@@ -28,6 +28,7 @@ type taskSeedItem struct {
 	TaskName    string   `yaml:"task_name"`
 	Description string   `yaml:"description"`
 	DataType    string   `yaml:"data_type"`
+	Ingest      string   `yaml:"ingest,omitempty"`
 	TagIDs      []string `yaml:"tag_ids"`
 	Enabled     bool     `yaml:"enabled"`
 	// Start 只给 moox-cli setup start-space 用：manual 表示不随空间启动自动启用。不进任务表。
@@ -181,6 +182,15 @@ func validateTaskSeedItem(item taskSeedItem) (domain.CollectionTask, error) {
 	if spaceID == "" || taskID == "" || dataType == "" {
 		return domain.CollectionTask{}, fmt.Errorf("space_id, task_id and data_type are required")
 	}
+	ingest := strings.ToLower(strings.TrimSpace(item.Ingest))
+	if ingest != "" {
+		if dataType != domain.DataTypeKline {
+			return domain.CollectionTask{}, fmt.Errorf("ingest is only valid for kline tasks")
+		}
+		if err := domain.ValidateIngest(ingest); err != nil {
+			return domain.CollectionTask{}, fmt.Errorf("ingest: %w", err)
+		}
+	}
 	if start := strings.TrimSpace(item.Start); start != "" && start != "manual" {
 		return domain.CollectionTask{}, fmt.Errorf("start must be empty or manual")
 	}
@@ -207,6 +217,7 @@ func validateTaskSeedItem(item taskSeedItem) (domain.CollectionTask, error) {
 		if err := params.ValidateKline(); err != nil {
 			return domain.CollectionTask{}, fmt.Errorf("collect_params: %w", err)
 		}
+		params.OutputFields = taskresult.NormalizeOutputFields(spaceID, dataType, params.OutputFields)
 	}
 	canonical, err := json.Marshal(params)
 	if err != nil {
@@ -224,6 +235,7 @@ func validateTaskSeedItem(item taskSeedItem) (domain.CollectionTask, error) {
 		TaskName:        taskName,
 		Description:     strings.TrimSpace(item.Description),
 		DataType:        dataType,
+		Ingest:          ingest,
 		TagIDs:          tagIDs,
 		CollectParams:   string(canonical),
 		Enabled:         item.Enabled,

@@ -29,6 +29,36 @@ const UnitTemplatePath = "deploy/systemd/user/moox-component.service.tmpl"
 // objectStoreEnvFile 是归档 worker 使用外部对象存储时在 secrets/ 下存放的凭据文件名。
 const objectStoreEnvFile = "archive-object-store.env"
 
+// expressStockUSRouteYAML 是单机「极速体验」下通过 MOOX_MARKET_CONFIG_DIR 覆盖的美股 K 线路由：
+// 标准云函数部署保持内置 config/markets/stockus/route.yaml 中 CNBC 单源不动，单机本地拉取走新浪美股 5m。
+const expressStockUSRouteYAML = `# 单机「极速体验」美股 K 线覆盖路由（部署时按拓扑渲染，经 MOOX_MARKET_CONFIG_DIR 生效）。
+market_id: stockus
+instrument_type: equity
+settle_delay_ms: 5000
+klines:
+  - frequency: 5m
+    providers:
+      - {id: sina, source_id: stockus_sina_http, weight: 1, role: primary}
+`
+
+// expressStockUSSinaSourceYAML 是单机「极速体验」下新浪美股 5m 数据源运行参数与限速配置。
+const expressStockUSSinaSourceYAML = `provider:
+  id: sina
+  market: stockus
+  enabled_feeds: [kline]
+  hosts: [stock.finance.sina.com.cn]
+  kline:
+    endpoint: /usstock/api/jsonp_v2.php/var%20moox_mink=/US_MinKService.getMinK
+    max_bars_per_request: 1023
+  rate_limit:
+    scope: egress_ip
+    requests_per_second: 50
+    burst: 20
+    max_concurrent: 16
+    cooldown: 1s
+    request_timeout: 10s
+`
+
 // streamSpaces 是 collector-stream 服务的空间（同一空间只部署一个实例）：开了云函数采集时只有 crypto 走它（推送）；
 // 没开云函数时股票空间也由它在本机定时拉取，各市场空间都交给它，没启动的空间拉到的是空计划。
 func streamSpaces(cfg *topology.Config) string {
@@ -324,6 +354,19 @@ func (r *renderer) configFile(component servicecatalog.Component, name string, r
 	if err != nil {
 		return nil, err
 	}
+	if id == "collector" && name == "collection-tasks.yaml" && r.Config.IsExpress() {
+		if len(document.Content) > 0 {
+			if tasks := member(document.Content[0], "tasks"); tasks != nil && tasks.Kind == yaml.SequenceNode {
+				for _, task := range tasks.Content {
+					spaceNode, typeNode := member(task, "space_id"), member(task, "data_type")
+					if spaceNode != nil && spaceNode.Value == "stockus" && typeNode != nil && typeNode.Value == "kline" {
+						err = errors.Join(err, setPath(task, "ingest", "local", true))
+						err = errors.Join(err, setPath(task, "collect_params.allowed_lateness_seconds", 90, true))
+					}
+				}
+			}
+		}
+	}
 	set := func(keyPath string, value any) {
 		err = errors.Join(err, setPath(document, keyPath, value, true))
 	}
@@ -499,6 +542,12 @@ func (r *renderer) generated(component servicecatalog.Component, environment map
 			r.put(id, "secrets/"+objectStoreEnvFile, bytes.Clone(r.ObjectStoreEnv), 0o600)
 		} else if r.Config.ArchiveObjectStore != nil {
 			return errors.New("配了 [archive_object_store]，但没有取到它的密钥")
+		}
+	case "collector", "collector-stream":
+		if r.Config.IsExpress() {
+			r.put(id, path.Join("config", id, "markets/stockus/route.yaml"), []byte(expressStockUSRouteYAML), 0o600)
+			r.put(id, path.Join("config", id, "markets/stockus/sources/sina.yaml"), []byte(expressStockUSSinaSourceYAML), 0o600)
+			environment["MOOX_MARKET_CONFIG_DIR"] = path.Join(layout.Config(id), "markets")
 		}
 	}
 	return nil

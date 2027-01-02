@@ -160,7 +160,7 @@ func TestGapChunkRequeuesWhenTheFunctionIsFull(t *testing.T) {
 	}
 
 	chunk := claimOne(t, b, jobID)
-	require.False(t, b.runChunk(ctx, "crypto", chunk, false, false), "退回不触发补位")
+	require.False(t, b.runChunk(ctx, "crypto", chunk, false, false, true), "退回不触发补位")
 	require.Empty(t, invoker.events)
 	_, rows, err := b.Store.GetJob(ctx, jobID)
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestFunctionSlotIsReleasedHoweverTheChunkEnds(t *testing.T) {
 			var recovered any
 			func() {
 				defer func() { recovered = recover() }()
-				b.runChunk(ctx, "crypto", chunk, false, tc.seed)
+				b.runChunk(ctx, "crypto", chunk, false, tc.seed, true)
 			}()
 			require.Equal(t, tc.panics, recovered != nil)
 			require.Equal(t, []int{1}, functions.busy, "调用补采函数前占了名额")

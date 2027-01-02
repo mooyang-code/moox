@@ -18,6 +18,11 @@ const writeLogThreshold = 50 * time.Millisecond
 
 // UpsertFields 写入一个数据集的行：字段、属性、行索引与变更日志在同一个 Pebble 批次里提交。不去重，同一行重复写入时后写覆盖先写。
 func (s *Store) UpsertFields(ctx context.Context, spaceID, datasetID string, rows []*pb.Row) error {
+	return s.UpsertFieldsWithSourceLock(ctx, spaceID, datasetID, rows, false)
+}
+
+// UpsertFieldsWithSourceLock 写入一个数据集的行；lockSeriesSource 为真时，对时序行按（数据集，序列标签）校验并原子锁定首个 source_id。
+func (s *Store) UpsertFieldsWithSourceLock(ctx context.Context, spaceID, datasetID string, rows []*pb.Row, lockSeriesSource bool) error {
 	if strings.TrimSpace(spaceID) == "" || strings.TrimSpace(datasetID) == "" {
 		return invalid("space_id and dataset_id are required")
 	}
@@ -41,6 +46,12 @@ func (s *Store) UpsertFields(ctx context.Context, spaceID, datasetID string, row
 			return invalid("row dataset identity does not match request")
 		}
 	}
+	var seriesSources map[string]string
+	if lockSeriesSource {
+		if seriesSources, err = extractSeriesSources(datasetID, normalized); err != nil {
+			return err
+		}
+	}
 	normalizedAt = time.Now()
 
 	s.datasetWriteMu.RLock()
@@ -53,6 +64,7 @@ func (s *Store) UpsertFields(ctx context.Context, spaceID, datasetID string, row
 	if err != nil {
 		return err
 	}
+	write.seriesSources = seriesSources
 	defer write.batch.Close()
 	preparedAt = time.Now()
 	s.changeMu.Lock()
@@ -93,11 +105,12 @@ func (s *Store) normalizeWriteRows(ctx context.Context, rows []*pb.Row) ([]*pb.R
 
 // preparedRowsWrite 是一次写入在锁外准备好的部分：已写入字段、属性与行索引 KV 的 batch，以及变更日志的时间范围与记录键。
 type preparedRowsWrite struct {
-	batch     *cpebble.Batch
-	spaceID   string
-	datasetID string
-	ranges    []*pb.DatasetChangeRange
-	records   []*pb.RecordRowKey
+	batch         *cpebble.Batch
+	spaceID       string
+	datasetID     string
+	ranges        []*pb.DatasetChangeRange
+	records       []*pb.RecordRowKey
+	seriesSources map[string]string
 }
 
 // prepareRowsWrite 只读 Store 的静态配置，不读写变更序号，可以在 changeMu 之外并发执行。
@@ -158,6 +171,9 @@ func (s *Store) commitRowsWriteLocked(ctx context.Context, prepared *preparedRow
 		return err
 	}
 	batch := prepared.batch
+	if err := s.stageSeriesSourceLocksLocked(batch, prepared.spaceID, prepared.datasetID, prepared.seriesSources); err != nil {
+		return err
+	}
 	if err := s.stageRowsChangeLocked(batch, prepared.spaceID, prepared.datasetID, prepared.ranges, prepared.records); err != nil {
 		return err
 	}
