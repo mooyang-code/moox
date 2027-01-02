@@ -271,11 +271,14 @@ type readBarsOptions struct {
 	filter           timeFilter
 }
 
-// readBarsInput 读取单个 CSV/.csv.gz 文件或归档分区目录，按需要解析数值列与字符串列，支持时间过滤与多文件去重校验。
+// readBarsInput 读取单个 CSV / .csv.gz / .parquet 文件或归档分区目录，按需要解析数值列与字符串列，支持时间过滤与多文件去重校验。
 func readBarsInput(inputPath string, opts readBarsOptions) (loadedBarData, error) {
 	files, err := discoverInputFiles(inputPath, opts.filter)
 	if err != nil {
 		return loadedBarData{}, err
+	}
+	if len(files) == 1 && strings.HasSuffix(strings.ToLower(files[0]), ".parquet") {
+		return readParquetBarsFile(files[0], opts)
 	}
 	meta, err := loadArchiveMeta(inputPath)
 	if err != nil {

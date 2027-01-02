@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/mooyang-code/moox/packages/factorexpr/panel"
+	"github.com/mooyang-code/moox/packages/snapshot"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -124,6 +128,98 @@ func TestFactorLocalFunctionsCheckAndEval(t *testing.T) {
 	_, err = run("stress", "--library", libPath, "--input", repCSV, "--freq", "1d", "--format", "csv", "--no-trial-log")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--format")
+
+	// 兼容研究快照目录与单 Parquet 文件（含 --dataset-id / --bar 及终审目录拒绝）。
+	snapDir := filepath.Join(dir, "research_snapshot")
+	require.NoError(t, os.MkdirAll(snapDir, 0o755))
+	cols := []snapshot.ColumnSchema{
+		{Name: "adj_factor", Type: snapshot.ColumnTypeDouble, Fill: panel.FillPrev},
+		{Name: "close", Type: snapshot.ColumnTypeDouble, Fill: panel.FillPrevClose},
+		{Name: "sw_l1", Type: snapshot.ColumnTypeString, Fill: panel.FillPrev},
+	}
+	baseT := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	var files []snapshot.FileDigest
+	var dsList []snapshot.DatasetManifest
+	for _, dsID := range []string{"ds_a", "ds_b"} {
+		fName, err := snapshot.BarsFileName(dsID, "1d")
+		require.NoError(t, err)
+		bw, err := snapshot.NewBarsWriter(filepath.Join(snapDir, fName), cols, 0o644)
+		require.NoError(t, err)
+		for d := 0; d < 10; d++ {
+			ms := baseT.Add(time.Duration(d) * 24 * time.Hour).UnixMilli()
+			for s := 1; s <= 5; s++ {
+				px := float64(10*s) * (1 + 0.02*float64(d)*float64(s))
+				require.NoError(t, bw.WriteRow(snapshot.BarRow{
+					BarStart:  ms,
+					SubjectID: fmt.Sprintf("S%d", s),
+					Values:    []snapshot.BarValue{{Float: 1.0}, {Float: px}, {Str: "G1"}},
+				}))
+			}
+		}
+		dig, err := bw.Close()
+		require.NoError(t, err)
+		files = append(files, dig)
+		dsList = append(dsList, snapshot.DatasetManifest{
+			DatasetID:      dsID,
+			Bar:            "1d",
+			File:           fName,
+			HasCloseColumn: true,
+			Columns:        bw.Columns(),
+			Rows:           dig.Rows,
+			FirstBarStart:  baseT.Format(time.RFC3339),
+			LastBarStart:   baseT.Add(9 * 24 * time.Hour).Format(time.RFC3339),
+		})
+	}
+	ud, err := snapshot.WriteUniverse(filepath.Join(snapDir, snapshot.UniverseFileName), nil, 0o644)
+	require.NoError(t, err)
+	td, err := snapshot.WriteTradable(filepath.Join(snapDir, snapshot.TradableFileName), nil, 0o644)
+	require.NoError(t, err)
+	pd, err := snapshot.WriteTagsPIT(filepath.Join(snapDir, snapshot.TagsPITFileName), nil, 0o644)
+	require.NoError(t, err)
+	files = append(files, ud, td, pd)
+	require.NoError(t, snapshot.WriteManifest(filepath.Join(snapDir, snapshot.ManifestFileName), snapshot.Manifest{
+		SchemaVersion: snapshot.SchemaVersion,
+		SpaceID:       "test",
+		From:          baseT.Format(time.RFC3339),
+		To:            baseT.Add(10 * 24 * time.Hour).Format(time.RFC3339),
+		Datasets:      dsList,
+		Files:         files,
+		ContentSHA256: snapshot.ComputeContentSHA256(files),
+	}, 0o644))
+
+	// 多数据集快照缺少 --dataset-id 时报错；指定 --dataset-id 与 --bar 后 eval/inspect/report/stress 均正常执行且无需重复传 --freq。
+	_, err = run("report", "--library", libPath, "--input", snapDir, "--format", "json")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "多个数据集")
+
+	out, err = run("eval", "--library", libPath, "--factor-id", "ma", "--input", snapDir, "--dataset-id", "ds_a", "--bar", "1d")
+	require.NoError(t, err)
+	assert.Contains(t, out, "data_time,subject_id,series_tag,ma")
+
+	out, err = run("inspect", "--input", snapDir, "--dataset-id", "ds_a", "--bar", "1d", "--columns", "close,sw_l1", "--format", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"column": "sw_l1"`)
+
+	out, err = run("report", "--library", libPath, "--factor-id", "ma", "--input", snapDir, "--dataset-id", "ds_a", "--bar", "1d",
+		"--horizons", "1,2", "--quantiles", "5", "--adj-col", "adj_factor", "--group-col", "sw_l1", "--format", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"factor_id": "ma"`)
+
+	out, err = run("stress", "--library", libPath, "--factor-id", "ma", "--input", snapDir, "--dataset-id", "ds_a", "--bar", "1d",
+		"--horizon", "1", "--quantiles", "5", "--adj-col", "adj_factor", "--group-col", "sw_l1", "--no-trial-log", "--format", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"de_magnitude"`)
+
+	// 单 Parquet 文件仍 100% 兼容。
+	out, err = run("report", "--library", libPath, "--factor-id", "ma", "--input", filepath.Join(snapDir, "bars_ds_a_1d.parquet"), "--freq", "1d",
+		"--horizons", "1", "--quantiles", "5", "--format", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"factor_id": "ma"`)
+
+	// 非快照 CSV 输入缺少 --freq 仍明确报错。
+	_, err = run("report", "--library", libPath, "--input", repCSV, "--format", "json")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--freq")
 }
 
 func TestFactorEngineSeriesInspectionRPCs(t *testing.T) {

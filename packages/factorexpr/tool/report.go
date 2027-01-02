@@ -32,6 +32,8 @@ type ReportOptions struct {
 	Library      string
 	FactorIDs    []string // 为空时评估因子库内全部因子
 	Input        string
+	DatasetID    string
+	Bar          string
 	Freq         string
 	From         string
 	To           string
@@ -190,8 +192,10 @@ func ParsePositiveIntList(raw, flagName string) ([]int, error) {
 func RunReportArgs(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	library := fs.String("library", "", "YAML 因子库文件（必填）")
-	input := fs.String("input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
-	freq := fs.String("freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，必填）")
+	input := fs.String("input", "", "K 线 CSV / .csv.gz / .parquet 文件、归档分区目录或研究快照目录（必填）")
+	datasetID := fs.String("dataset-id", "", "研究快照数据集 ID（--input 为多数据集快照目录时必填）")
+	bar := fs.String("bar", "", "研究快照频率（--input 为多频率快照目录时必填，可替代 --freq）")
+	freq := fs.String("freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移；非快照输入必填）")
 	from := fs.String("from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
 	to := fs.String("to", "", "结束输入数据时间（不含，RFC3339 或 UTC 日期）")
 	horizonsText := fs.String("horizons", "1,5,20", "前瞻期数列表（逗号分隔正整数，默认 1,5,20）")
@@ -237,6 +241,8 @@ func RunReportArgs(args []string, out io.Writer) error {
 		Library:      *library,
 		FactorIDs:    ids,
 		Input:        *input,
+		DatasetID:    *datasetID,
+		Bar:          *bar,
 		Freq:         *freq,
 		From:         *from,
 		To:           *to,
@@ -272,6 +278,12 @@ func RunReport(opts ReportOptions, out io.Writer) error {
 
 // ComputeReport 计算完整的离线因子信号评估报告（供 CLI、单测与后续 PR 2b 压测复用）。
 func ComputeReport(opts ReportOptions) (ReportResult, error) {
+	if isSnapshotDir(opts.Input) {
+		return computeReportOnSnapshotDir(opts)
+	}
+	if strings.TrimSpace(opts.DatasetID) != "" || strings.TrimSpace(opts.Bar) != "" {
+		return ReportResult{}, errors.New("--dataset-id 与 --bar 仅在 --input 为研究快照目录时有效")
+	}
 	if strings.TrimSpace(opts.Library) == "" || strings.TrimSpace(opts.Input) == "" || strings.TrimSpace(opts.Freq) == "" {
 		return ReportResult{}, errors.New("--library、--input、--freq 必填")
 	}

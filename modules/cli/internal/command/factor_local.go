@@ -26,7 +26,7 @@ func newFactorLocalCommand() *cobra.Command {
 		Use:   "local",
 		Short: "因子表达式离线工具（纯本机执行，不读 moox.toml、不连网、零 Go 依赖）",
 		Long: "内置与因子引擎同源的编译器与执行器，用于在本地离线列出可用函数、校验 YAML 因子定义、\n" +
-			"对 CSV / 归档 .csv.gz 目录做 6 Tips 数据体检、试算输出、单/多因子信号研究报告与六维鲁棒性压力测试，\n" +
+			"对 CSV / Parquet / 归档 .csv.gz 目录或研究快照目录做 6 Tips 数据体检、试算输出、单/多因子信号研究报告与六维鲁棒性压力测试，\n" +
 			"无需安装 Go 工具链，也不依赖服务端连接。",
 	}
 	localCmd.AddCommand(
@@ -78,13 +78,13 @@ func newFactorLocalCheckCommand() *cobra.Command {
 }
 
 func newFactorLocalEvalCommand() *cobra.Command {
-	var library, input, output, freq, from, to string
+	var library, input, datasetID, bar, output, freq, from, to string
 	var workers int
 	var observedGrid, fillGaps, noFillGaps bool
 	var factorIDs, params []string
 	cmd := &cobra.Command{
 		Use:          "eval",
-		Short:        "离线在本地 K 线 CSV 或归档 .csv.gz 目录上试算因子表达式并输出 CSV",
+		Short:        "离线在本地 K 线 CSV/Parquet、归档目录或研究快照目录上试算因子表达式并输出 CSV",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -94,6 +94,8 @@ func newFactorLocalEvalCommand() *cobra.Command {
 			return tool.RunEval(tool.EvalOptions{
 				Library:      library,
 				Input:        input,
+				DatasetID:    datasetID,
+				Bar:          bar,
 				Output:       output,
 				Freq:         freq,
 				From:         from,
@@ -108,10 +110,12 @@ func newFactorLocalEvalCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&library, "library", "", "YAML 因子库文件（必填）")
 	cmd.Flags().StringArrayVar(&factorIDs, "factor-id", nil, "要试算的因子 ID（可重复或逗号分隔，必填）")
-	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
-	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d，必填）")
+	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz / .parquet 文件、归档分区目录或研究快照目录（必填）")
+	cmd.Flags().StringVar(&datasetID, "dataset-id", "", "研究快照数据集 ID（--input 为多数据集快照目录时必填）")
+	cmd.Flags().StringVar(&bar, "bar", "", "研究快照频率（--input 为多频率快照目录时必填，可替代 --freq）")
+	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d；非快照输入必填）")
 	cmd.Flags().StringVar(&from, "from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
-	cmd.Flags().StringVar(&to, "to", "", "结束输入数据时间（不含，RFC3339 或 UTC 日期）")
+	cmd.Flags().StringVar(&to, "to", "", "结束数据时间（不含，RFC3339 或 UTC 日期）")
 	cmd.Flags().StringArrayVar(&params, "param", nil, "参数取值 因子ID.参数名=值（可重复或逗号分隔）")
 	cmd.Flags().IntVar(&workers, "workers", 4, "本地计算并行度")
 	cmd.Flags().BoolVar(&observedGrid, "observed-grid", false, "按输入数据实际出现的交易时刻建网格（适用于含周末/休市跳空的股票序列）")
@@ -121,12 +125,11 @@ func newFactorLocalEvalCommand() *cobra.Command {
 	_ = cmd.MarkFlagRequired("library")
 	_ = cmd.MarkFlagRequired("factor-id")
 	_ = cmd.MarkFlagRequired("input")
-	_ = cmd.MarkFlagRequired("freq")
 	return cmd
 }
 
 func newFactorLocalInspectCommand() *cobra.Command {
-	var input, from, to, freq, format, output string
+	var input, datasetID, bar, from, to, freq, format, output string
 	var columns []string
 	cmd := &cobra.Command{
 		Use:          "inspect",
@@ -135,21 +138,25 @@ func newFactorLocalInspectCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return tool.RunInspect(tool.InspectOptions{
-				Input:   input,
-				Columns: splitCSVFlags(columns),
-				From:    from,
-				To:      to,
-				Freq:    freq,
-				Format:  format,
-				Output:  output,
+				Input:     input,
+				DatasetID: datasetID,
+				Bar:       bar,
+				Columns:   splitCSVFlags(columns),
+				From:      from,
+				To:        to,
+				Freq:      freq,
+				Format:    format,
+				Output:    output,
 			}, cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
+	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz / .parquet 文件、归档分区目录或研究快照目录（必填）")
+	cmd.Flags().StringVar(&datasetID, "dataset-id", "", "研究快照数据集 ID（--input 为多数据集快照目录时必填）")
+	cmd.Flags().StringVar(&bar, "bar", "", "研究快照频率（--input 为多频率快照目录时必填）")
 	cmd.Flags().StringArrayVar(&columns, "columns", nil, "待体检的列名（可重复或逗号分隔；留空体检全部非系统列）")
 	cmd.Flags().StringVar(&from, "from", "", "起始数据时间（含，RFC3339 或 UTC 日期）")
 	cmd.Flags().StringVar(&to, "to", "", "结束数据时间（不含，RFC3339 或 UTC 日期）")
-	cmd.Flags().StringVar(&freq, "freq", "", "数据频率标签（可选，不传时尝试从 dataset.json 读取）")
+	cmd.Flags().StringVar(&freq, "freq", "", "数据频率标签（可选，不传时尝试从 dataset.json 或快照清单读取）")
 	cmd.Flags().StringVar(&format, "format", "markdown", "输出格式：markdown | json | csv")
 	cmd.Flags().StringVar(&output, "output", "", "输出文件路径（留空打印到标准输出）")
 	_ = cmd.MarkFlagRequired("input")
@@ -157,7 +164,7 @@ func newFactorLocalInspectCommand() *cobra.Command {
 }
 
 func newFactorLocalReportCommand() *cobra.Command {
-	var library, input, freq, from, to, horizonsText, decayText, priceCol, adjCol, groupCol, seriesTag, format, output string
+	var library, input, datasetID, bar, freq, from, to, horizonsText, decayText, priceCol, adjCol, groupCol, seriesTag, format, output string
 	var workers, quantiles int
 	var observedGrid, fillGaps, noFillGaps bool
 	var factorIDs, params []string
@@ -185,6 +192,8 @@ func newFactorLocalReportCommand() *cobra.Command {
 				Library:      library,
 				FactorIDs:    splitCSVFlags(factorIDs),
 				Input:        input,
+				DatasetID:    datasetID,
+				Bar:          bar,
 				Freq:         freq,
 				From:         from,
 				To:           to,
@@ -206,10 +215,12 @@ func newFactorLocalReportCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&library, "library", "", "YAML 因子库文件（必填）")
 	cmd.Flags().StringArrayVar(&factorIDs, "factor-id", nil, "要评估的因子 ID（可重复或逗号分隔；留空评估库内全部因子）")
-	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
-	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，必填）")
+	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz / .parquet 文件、归档分区目录或研究快照目录（必填）")
+	cmd.Flags().StringVar(&datasetID, "dataset-id", "", "研究快照数据集 ID（--input 为多数据集快照目录时必填）")
+	cmd.Flags().StringVar(&bar, "bar", "", "研究快照频率（--input 为多频率快照目录时必填，可替代 --freq）")
+	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移；非快照输入必填）")
 	cmd.Flags().StringVar(&from, "from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
-	cmd.Flags().StringVar(&to, "to", "", "结束输入数据时间（不含，RFC3339 或 UTC 日期）")
+	cmd.Flags().StringVar(&to, "to", "", "结束数据时间（不含，RFC3339 或 UTC 日期）")
 	cmd.Flags().StringVar(&horizonsText, "horizons", "1,5,20", "前瞻期数列表（逗号分隔正整数，默认 1,5,20）")
 	cmd.Flags().StringVar(&decayText, "decay-lags", "1,2,3,5,10", "信号自相关与增量前瞻衰减滞后期（默认 1,2,3,5,10）")
 	cmd.Flags().IntVar(&quantiles, "quantiles", 5, "分层组数（2～20，默认 5）")
@@ -226,12 +237,11 @@ func newFactorLocalReportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&output, "output", "", "输出文件路径（留空打印到标准输出）")
 	_ = cmd.MarkFlagRequired("library")
 	_ = cmd.MarkFlagRequired("input")
-	_ = cmd.MarkFlagRequired("freq")
 	return cmd
 }
 
 func newFactorLocalStressCommand() *cobra.Command {
-	var library, input, freq, from, to, priceCol, openCol, adjCol, groupCol, liquidityCol, capCol, seriesTag, ideaID, trialLog, format, output string
+	var library, input, datasetID, bar, freq, from, to, priceCol, openCol, adjCol, groupCol, liquidityCol, capCol, seriesTag, ideaID, trialLog, format, output string
 	var horizon, quantiles, liquidityWindow, workers, trials int
 	var observedGrid, fillGaps, noFillGaps, noTrialLog bool
 	var factorIDs, params []string
@@ -260,6 +270,8 @@ func newFactorLocalStressCommand() *cobra.Command {
 				Library:         library,
 				FactorIDs:       splitCSVFlags(factorIDs),
 				Input:           input,
+				DatasetID:       datasetID,
+				Bar:             bar,
 				Freq:            freq,
 				From:            from,
 				To:              to,
@@ -288,10 +300,12 @@ func newFactorLocalStressCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&library, "library", "", "YAML 因子库文件（必填）")
 	cmd.Flags().StringArrayVar(&factorIDs, "factor-id", nil, "要压测的因子 ID（可重复或逗号分隔；留空压测库内全部因子）")
-	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
-	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，必填）")
+	cmd.Flags().StringVar(&input, "input", "", "K 线 CSV / .csv.gz / .parquet 文件、归档分区目录或研究快照目录（必填）")
+	cmd.Flags().StringVar(&datasetID, "dataset-id", "", "研究快照数据集 ID（--input 为多数据集快照目录时必填）")
+	cmd.Flags().StringVar(&bar, "bar", "", "研究快照频率（--input 为多频率快照目录时必填，可替代 --freq）")
+	cmd.Flags().StringVar(&freq, "freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移；非快照输入必填）")
 	cmd.Flags().StringVar(&from, "from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
-	cmd.Flags().StringVar(&to, "to", "", "结束输入数据时间（不含，RFC3339 或 UTC 日期）")
+	cmd.Flags().StringVar(&to, "to", "", "结束数据时间（不含，RFC3339 或 UTC 日期）")
 	cmd.Flags().IntVar(&horizon, "horizon", 1, "主评估前瞻期（正整数，默认 1）")
 	cmd.Flags().IntVar(&quantiles, "quantiles", 5, "分层组数（2～20，默认 5）")
 	cmd.Flags().StringVar(&priceCol, "price-col", "close", "用于计算前瞻收益的价格列名（默认 close）")
@@ -315,6 +329,5 @@ func newFactorLocalStressCommand() *cobra.Command {
 	cmd.Flags().StringVar(&output, "output", "", "输出文件路径（留空打印到标准输出）")
 	_ = cmd.MarkFlagRequired("library")
 	_ = cmd.MarkFlagRequired("input")
-	_ = cmd.MarkFlagRequired("freq")
 	return cmd
 }
