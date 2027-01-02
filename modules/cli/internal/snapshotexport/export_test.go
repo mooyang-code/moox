@@ -54,7 +54,7 @@ func snapshotDirHashes(t *testing.T, dir string) map[string]string {
 	return out
 }
 
-func buildTestMetadataDB(t *testing.T, dbPath string, tStart, tOldDelist, tSusp, tSeal, tPost time.Time) {
+func buildTestMetadataDB(t *testing.T, dbPath string, tStart, tOldDelist, tSusp, tFinal, tPost time.Time) {
 	t.Helper()
 	db, err := sqlitedb.OpenSQL(sqlitedb.Options{Path: dbPath})
 	require.NoError(t, err)
@@ -137,13 +137,13 @@ func buildTestMetadataDB(t *testing.T, dbPath string, tStart, tOldDelist, tSusp,
 		tPost.UnixMilli(),
 		tPost.UnixMilli())
 	require.NoError(t, err)
-	_ = tSeal
+	_ = tFinal
 }
 
 func buildTestArchiveRoot(t *testing.T, root string) {
 	t.Helper()
 
-	// 1h 数据集：横跨 2024-12-31（研究段）与 2025-01-01（封存段），故意乱序写入检验外部归并排序。
+	// 1h 数据集：横跨 2024-12-31（研究段）与 2025-01-01（终审段），故意乱序写入检验外部归并排序。
 	ds1hDir := filepath.Join(root, "crypto", "collect", "kline-swap-1h")
 	require.NoError(t, os.MkdirAll(ds1hDir, 0o755))
 	ds1hMeta := `{
@@ -176,7 +176,7 @@ func buildTestArchiveRoot(t *testing.T, root string) {
 			"2024-12-31T01:00:00Z,LUNA-USDT,swap,20.5,21.5,20.0,21.0,90.0,-0.0002,0\n"+
 			"2024-12-31T23:00:00Z,BTC-USDT,swap,105.0,106.0,104.0,105.5,300.0,0.0003,1\n")
 
-	// 分区 2（2025-01-01 封存段，含封存后新上市的 NEW-USDT 与 BTC-USDT）
+	// 分区 2（2025-01-01 终审段，含终审后新上市的 NEW-USDT 与 BTC-USDT）
 	writeGzipFile(t, filepath.Join(ds1hDir, "2025", "20250101.csv.gz"),
 		"data_time,subject_id,series_tag,open,high,low,close,volume,funding_rate,funding_count\n"+
 			"2025-01-01T00:00:00Z,BTC-USDT,swap,105.5,107.0,105.0,106.5,250.0,0.0001,0\n"+
@@ -216,10 +216,10 @@ func TestExportDeterministicRepeatAndSpillMerge(t *testing.T) {
 	tStart := time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)
 	tOldDelist := time.Date(2024, 12, 31, 1, 0, 0, 0, time.UTC)
 	tSusp := time.Date(2024, 12, 31, 2, 0, 0, 0, time.UTC)
-	tSeal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	tFinal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	tPost := time.Date(2025, 1, 1, 2, 0, 0, 0, time.UTC)
 	dbPath := filepath.Join(tmp, "storage_metadata.db")
-	buildTestMetadataDB(t, dbPath, tStart, tOldDelist, tSusp, tSeal, tPost)
+	buildTestMetadataDB(t, dbPath, tStart, tOldDelist, tSusp, tFinal, tPost)
 
 	out1 := filepath.Join(tmp, "snap1")
 	out2 := filepath.Join(tmp, "snap2")
@@ -279,7 +279,7 @@ func TestExportDeterministicRepeatAndSpillMerge(t *testing.T) {
 	require.Equal(t, panel.FillPrev, fillByCol["funding_rate"])
 }
 
-func TestExportSealFromZeroLeakagePermissionsAndDeterminism(t *testing.T) {
+func TestExportFinalFromZeroLeakagePermissionsAndDeterminism(t *testing.T) {
 	tmp := t.TempDir()
 	archiveRoot := filepath.Join(tmp, "archive")
 	buildTestArchiveRoot(t, archiveRoot)
@@ -287,28 +287,28 @@ func TestExportSealFromZeroLeakagePermissionsAndDeterminism(t *testing.T) {
 	tStart := time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)
 	tOldDelist := time.Date(2024, 12, 31, 1, 0, 0, 0, time.UTC)
 	tSusp := time.Date(2024, 12, 31, 2, 0, 0, 0, time.UTC)
-	tSeal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	tFinal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	tPost := time.Date(2025, 1, 1, 2, 0, 0, 0, time.UTC)
 	dbPath := filepath.Join(tmp, "storage_metadata.db")
-	buildTestMetadataDB(t, dbPath, tStart, tOldDelist, tSusp, tSeal, tPost)
+	buildTestMetadataDB(t, dbPath, tStart, tOldDelist, tSusp, tFinal, tPost)
 
 	research1 := filepath.Join(tmp, "research_parent_1", "snap")
-	sealed1 := filepath.Join(tmp, "sealed_parent_1", "snap")
+	final1 := filepath.Join(tmp, "final_parent_1", "snap")
 	research2 := filepath.Join(tmp, "research_parent_2", "snap")
-	sealed2 := filepath.Join(tmp, "sealed_parent_2", "snap")
+	final2 := filepath.Join(tmp, "final_parent_2", "snap")
 
-	runSplit := func(rDir, sDir string) Result {
+	runSplit := func(rDir, fDir string) Result {
 		res, err := Export(context.Background(), Options{
 			SpaceID:       "crypto",
 			MooXTag:       "v1.2.3",
 			MooXCommitSHA: "deadbeef",
 			ArchiveDir:    archiveRoot,
 			MetadataDB:    dbPath,
-			SealFrom:      &tSeal,
+			FinalFrom:     &tFinal,
 			ResearchDir:   rDir,
-			SealedDir:     sDir,
+			FinalDir:      fDir,
 			Unrecoverable: []snapshot.UnrecoverableGap{
-				// 横跨封存点的不可恢复区间：研究段必须严格截断到 tSeal。
+				// 横跨终审起点的不可恢复区间：研究段必须严格截断到 tFinal。
 				{
 					DatasetID: "kline_swap_1h",
 					SubjectID: "BTC-USDT",
@@ -321,107 +321,107 @@ func TestExportSealFromZeroLeakagePermissionsAndDeterminism(t *testing.T) {
 		return res
 	}
 
-	res1 := runSplit(research1, sealed1)
-	res2 := runSplit(research2, sealed2)
-	require.Equal(t, "sealed_split", res1.Mode)
-	require.Equal(t, res1.Sealed.SealID, res2.Sealed.SealID, "确定性 seal_id 必须一致")
-	require.NotEmpty(t, res1.Sealed.SealID)
-	require.Empty(t, res1.Research.SealID, "研究段不得携带封存段的 seal_id")
+	res1 := runSplit(research1, final1)
+	res2 := runSplit(research2, final2)
+	require.Equal(t, "final_split", res1.Mode)
+	require.Equal(t, res1.Final.FinalID, res2.Final.FinalID, "确定性 final_id 必须一致")
+	require.NotEmpty(t, res1.Final.FinalID)
+	require.Empty(t, res1.Research.FinalID, "研究段不得携带终审段的 final_id")
 
-	// 两次切分导出研究目录与封存目录的全部文件 SHA-256 严格一致。
+	// 两次切分导出研究目录与终审目录的全部文件 SHA-256 严格一致。
 	require.Equal(t, snapshotDirHashes(t, research1), snapshotDirHashes(t, research2))
-	require.Equal(t, snapshotDirHashes(t, sealed1), snapshotDirHashes(t, sealed2))
+	require.Equal(t, snapshotDirHashes(t, final1), snapshotDirHashes(t, final2))
 
-	// 检查封存目录与文件权限收紧至 0700 / 0600（Windows 不支持 POSIX 目录/文件权限位）。
+	// 检查终审目录与文件权限收紧至 0700 / 0600（Windows 不支持 POSIX 目录/文件权限位）。
 	if runtime.GOOS != "windows" {
-		sInfo, err := os.Stat(sealed1)
+		sInfo, err := os.Stat(final1)
 		require.NoError(t, err)
 		require.Equal(t, os.FileMode(0o700), sInfo.Mode().Perm())
-		mInfo, err := os.Stat(filepath.Join(sealed1, snapshot.ManifestFileName))
+		mInfo, err := os.Stat(filepath.Join(final1, snapshot.ManifestFileName))
 		require.NoError(t, err)
 		require.Equal(t, os.FileMode(0o600), mInfo.Mode().Perm())
 	}
 
-	// 严格防泄漏检查（研究目录不得含任何 >= tSeal 的行情、标的、退市时间、停牌终点或标签事件）。
+	// 严格防泄漏检查（研究目录不得含任何 >= tFinal 的行情、标的、退市时间、停牌终点或标签事件）。
 	rManifest, err := snapshot.ReadManifest(research1)
 	require.NoError(t, err)
-	require.False(t, rManifest.Sealed)
-	require.Equal(t, tSeal.Format(time.RFC3339), rManifest.To)
+	require.False(t, rManifest.Final)
+	require.Equal(t, tFinal.Format(time.RFC3339), rManifest.To)
 	require.Len(t, rManifest.GapsSummary.Unrecoverable, 1)
-	require.Equal(t, tSeal.Format(time.RFC3339), rManifest.GapsSummary.Unrecoverable[0].EndTime)
+	require.Equal(t, tFinal.Format(time.RFC3339), rManifest.GapsSummary.Unrecoverable[0].EndTime)
 
-	// 1. 行情：所有 bar_start < tSeal，不含 NEW-USDT。
+	// 1. 行情：所有 bar_start < tFinal，不含 NEW-USDT。
 	for _, ds := range rManifest.Datasets {
 		_, err := snapshot.ReadBars(filepath.Join(research1, ds.File), nil, func(row snapshot.BarRow) error {
-			require.Less(t, row.BarStart, tSeal.UnixMilli(), "研究段行情泄漏 >= seal-from: %s", ds.File)
+			require.Less(t, row.BarStart, tFinal.UnixMilli(), "研究段行情泄漏 >= final-from: %s", ds.File)
 			require.NotEqual(t, "NEW-USDT", row.SubjectID)
 			return nil
 		})
 		require.NoError(t, err)
 	}
 
-	// 2. universe.parquet：排除 NEW-USDT；保留 OLD-USDT 的封存前退市时间；LUNA-USDT 的封存后退市时间必须置空！
+	// 2. universe.parquet：排除 NEW-USDT；保留 OLD-USDT 的终审前退市时间；LUNA-USDT 的终审后退市时间必须置空！
 	rUni, err := snapshot.ReadUniverse(filepath.Join(research1, snapshot.UniverseFileName))
 	require.NoError(t, err)
 	uniBySubj := map[string]snapshot.UniverseRow{}
 	for _, u := range rUni {
 		uniBySubj[u.SubjectID] = u
 		if u.ListedAt != nil {
-			require.Less(t, *u.ListedAt, tSeal.UnixMilli())
+			require.Less(t, *u.ListedAt, tFinal.UnixMilli())
 		}
 		if u.DelistedAt != nil {
-			require.Less(t, *u.DelistedAt, tSeal.UnixMilli())
+			require.Less(t, *u.DelistedAt, tFinal.UnixMilli())
 		}
 		if u.FirstBarStart != nil {
-			require.Less(t, *u.FirstBarStart, tSeal.UnixMilli())
+			require.Less(t, *u.FirstBarStart, tFinal.UnixMilli())
 		}
 	}
-	require.NotContains(t, uniBySubj, "NEW-USDT", "晚于 seal-from 上市的标的必须排除")
+	require.NotContains(t, uniBySubj, "NEW-USDT", "晚于 final-from 上市的标的必须排除")
 	require.Contains(t, uniBySubj, "BTC-USDT")
 	require.Contains(t, uniBySubj, "OLD-USDT")
 	require.NotNil(t, uniBySubj["OLD-USDT"].DelistedAt)
 	require.Equal(t, tOldDelist.UnixMilli(), *uniBySubj["OLD-USDT"].DelistedAt)
 	require.Contains(t, uniBySubj, "LUNA-USDT")
-	require.Nil(t, uniBySubj["LUNA-USDT"].DelistedAt, "delisted_at >= seal-from 必须置空")
+	require.Nil(t, uniBySubj["LUNA-USDT"].DelistedAt, "delisted_at >= final-from 必须置空")
 
-	// 3. tradable.parquet：不含 NEW-USDT，不含 >= seal-from 的起点，跨越 seal-from 的区间终点必须为 nil。
+	// 3. tradable.parquet：不含 NEW-USDT，不含 >= final-from 的起点，跨越 final-from 的区间终点必须为 nil。
 	rTrad, err := snapshot.ReadTradable(filepath.Join(research1, snapshot.TradableFileName))
 	require.NoError(t, err)
 	for _, tr := range rTrad {
 		require.NotEqual(t, "NEW-USDT", tr.SubjectID)
-		require.Less(t, tr.EffectiveFrom, tSeal.UnixMilli())
+		require.Less(t, tr.EffectiveFrom, tFinal.UnixMilli())
 		if tr.EffectiveTo != nil {
-			require.Less(t, *tr.EffectiveTo, tSeal.UnixMilli())
+			require.Less(t, *tr.EffectiveTo, tFinal.UnixMilli())
 		}
 		if tr.SubjectID == "LUNA-USDT" && tr.TradingStatus == "suspended" {
 			require.Nil(t, tr.EffectiveTo)
 		}
 	}
 
-	// 4. tags_pit.parquet：所有事件严格 < tSeal。
+	// 4. tags_pit.parquet：所有事件严格 < tFinal。
 	rPIT, err := snapshot.ReadTagsPIT(filepath.Join(research1, snapshot.TagsPITFileName))
 	require.NoError(t, err)
 	for _, ev := range rPIT {
-		require.Less(t, ev.EffectiveAt, tSeal.UnixMilli())
+		require.Less(t, ev.EffectiveAt, tFinal.UnixMilli())
 		require.NotEqual(t, "NEW-USDT", ev.SubjectID)
 	}
 
-	// 5. 封存段检查：包含 >= tSeal 的行情、NEW-USDT 与 LUNA-USDT 的退市时间。
-	sManifest, err := snapshot.ReadManifest(sealed1)
+	// 5. 终审段检查：包含 >= tFinal 的行情、NEW-USDT 与 LUNA-USDT 的退市时间。
+	sManifest, err := snapshot.ReadManifest(final1)
 	require.NoError(t, err)
-	require.True(t, sManifest.Sealed)
-	require.Equal(t, tSeal.Format(time.RFC3339), sManifest.From)
+	require.True(t, sManifest.Final)
+	require.Equal(t, tFinal.Format(time.RFC3339), sManifest.From)
 	for _, ds := range sManifest.Datasets {
 		var count int
-		_, err := snapshot.ReadBars(filepath.Join(sealed1, ds.File), nil, func(row snapshot.BarRow) error {
-			require.GreaterOrEqual(t, row.BarStart, tSeal.UnixMilli())
+		_, err := snapshot.ReadBars(filepath.Join(final1, ds.File), nil, func(row snapshot.BarRow) error {
+			require.GreaterOrEqual(t, row.BarStart, tFinal.UnixMilli())
 			count++
 			return nil
 		})
 		require.NoError(t, err)
 		require.Greater(t, count, 0)
 	}
-	sUni, err := snapshot.ReadUniverse(filepath.Join(sealed1, snapshot.UniverseFileName))
+	sUni, err := snapshot.ReadUniverse(filepath.Join(final1, snapshot.UniverseFileName))
 	require.NoError(t, err)
 	sUniMap := map[string]snapshot.UniverseRow{}
 	for _, u := range sUni {
@@ -436,18 +436,18 @@ func TestExportPathIsolationAndTagHistoryJSONL(t *testing.T) {
 	tmp := t.TempDir()
 	archiveRoot := filepath.Join(tmp, "archive")
 	buildTestArchiveRoot(t, archiveRoot)
-	tSeal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	tFinal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	// 同目录或嵌套目录必须拒绝。
 	sameDir := filepath.Join(tmp, "same")
 	_, err := Export(context.Background(), Options{
-		SpaceID: "crypto", ArchiveDir: archiveRoot, SealFrom: &tSeal, ResearchDir: sameDir, SealedDir: sameDir,
+		SpaceID: "crypto", ArchiveDir: archiveRoot, FinalFrom: &tFinal, ResearchDir: sameDir, FinalDir: sameDir,
 	})
 	require.ErrorContains(t, err, "同一个目录")
 
 	_, err = Export(context.Background(), Options{
-		SpaceID: "crypto", ArchiveDir: archiveRoot, SealFrom: &tSeal,
-		ResearchDir: sameDir, SealedDir: filepath.Join(sameDir, "nested"),
+		SpaceID: "crypto", ArchiveDir: archiveRoot, FinalFrom: &tFinal,
+		ResearchDir: sameDir, FinalDir: filepath.Join(sameDir, "nested"),
 	})
 	require.ErrorContains(t, err, "互相包含")
 
@@ -482,8 +482,8 @@ func jsonInt(v int64) string {
 	return string(raw)
 }
 
-func TestExportSealFromRejectsStraddlingBars(t *testing.T) {
-	t.Run("offset_1h@15m_unaligned_seal", func(t *testing.T) {
+func TestExportFinalFromRejectsStraddlingBars(t *testing.T) {
+	t.Run("offset_1h@15m_unaligned_final", func(t *testing.T) {
 		tmp := t.TempDir()
 		dsDir := filepath.Join(tmp, "arch", "crypto", "collect", "swap-1h15")
 		require.NoError(t, os.MkdirAll(dsDir, 0o755))
@@ -498,15 +498,15 @@ func TestExportSealFromRejectsStraddlingBars(t *testing.T) {
 				"2024-12-31T22:15:00Z,BTC,100\n"+
 				"2024-12-31T23:15:00Z,BTC,101\n"+
 				"2025-01-01T00:15:00Z,BTC,102\n")
-		seal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+		finalAt := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 		_, err := Export(context.Background(), Options{
 			SpaceID: "crypto", ArchiveDir: filepath.Join(tmp, "arch"),
-			SealFrom: &seal, ResearchDir: filepath.Join(tmp, "r"), SealedDir: filepath.Join(tmp, "s"),
+			FinalFrom: &finalAt, ResearchDir: filepath.Join(tmp, "r"), FinalDir: filepath.Join(tmp, "f"),
 		})
 		require.ErrorContains(t, err, "不对齐")
 	})
 
-	t.Run("daily_intraday_seal", func(t *testing.T) {
+	t.Run("daily_intraday_final", func(t *testing.T) {
 		tmp := t.TempDir()
 		dsDir := filepath.Join(tmp, "arch", "crypto", "collect", "swap-1d")
 		require.NoError(t, os.MkdirAll(dsDir, 0o755))
@@ -518,15 +518,15 @@ func TestExportSealFromRejectsStraddlingBars(t *testing.T) {
 		}`), 0o644))
 		writeGzipFile(t, filepath.Join(dsDir, "2025", "202501.csv.gz"),
 			"data_time,subject_id,close\n2025-01-01T00:00:00Z,BTC,100\n2025-01-02T00:00:00Z,BTC,102\n2025-01-03T00:00:00Z,BTC,103\n")
-		seal := time.Date(2025, 1, 2, 12, 0, 0, 0, time.UTC)
+		finalAt := time.Date(2025, 1, 2, 12, 0, 0, 0, time.UTC)
 		_, err := Export(context.Background(), Options{
 			SpaceID: "crypto", ArchiveDir: filepath.Join(tmp, "arch"),
-			SealFrom: &seal, ResearchDir: filepath.Join(tmp, "r"), SealedDir: filepath.Join(tmp, "s"),
+			FinalFrom: &finalAt, ResearchDir: filepath.Join(tmp, "r"), FinalDir: filepath.Join(tmp, "f"),
 		})
 		require.ErrorContains(t, err, "不对齐")
 	})
 
-	t.Run("weekly_midweek_seal", func(t *testing.T) {
+	t.Run("weekly_midweek_final", func(t *testing.T) {
 		tmp := t.TempDir()
 		dsDir := filepath.Join(tmp, "arch", "crypto", "collect", "swap-1w")
 		require.NoError(t, os.MkdirAll(dsDir, 0o755))
@@ -538,15 +538,15 @@ func TestExportSealFromRejectsStraddlingBars(t *testing.T) {
 		}`), 0o644))
 		writeGzipFile(t, filepath.Join(dsDir, "2024", "202412.csv.gz"),
 			"data_time,subject_id,close\n2024-12-30T00:00:00Z,BTC,100\n2025-01-06T00:00:00Z,BTC,105\n")
-		seal := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC) // 周四
+		finalAt := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC) // 周四
 		_, err := Export(context.Background(), Options{
 			SpaceID: "crypto", ArchiveDir: filepath.Join(tmp, "arch"),
-			SealFrom: &seal, ResearchDir: filepath.Join(tmp, "r"), SealedDir: filepath.Join(tmp, "s"),
+			FinalFrom: &finalAt, ResearchDir: filepath.Join(tmp, "r"), FinalDir: filepath.Join(tmp, "f"),
 		})
 		require.ErrorContains(t, err, "不对齐")
 	})
 
-	t.Run("session_daily_non_midnight_seal", func(t *testing.T) {
+	t.Run("session_daily_non_midnight_final", func(t *testing.T) {
 		tmp := t.TempDir()
 		dsDir := filepath.Join(tmp, "arch", "stockus", "collect", "us-1d")
 		require.NoError(t, os.MkdirAll(dsDir, 0o755))
@@ -558,10 +558,10 @@ func TestExportSealFromRejectsStraddlingBars(t *testing.T) {
 		}`), 0o644))
 		writeGzipFile(t, filepath.Join(dsDir, "2025", "202501.csv.gz"),
 			"data_time,subject_id,close\n2025-01-02T00:00:00Z,AAPL,200\n2025-01-03T00:00:00Z,AAPL,205\n")
-		seal := time.Date(2025, 1, 2, 5, 0, 0, 0, time.UTC)
+		finalAt := time.Date(2025, 1, 2, 5, 0, 0, 0, time.UTC)
 		_, err := Export(context.Background(), Options{
 			SpaceID: "stockus", ArchiveDir: filepath.Join(tmp, "arch"),
-			SealFrom: &seal, ResearchDir: filepath.Join(tmp, "r"), SealedDir: filepath.Join(tmp, "s"),
+			FinalFrom: &finalAt, ResearchDir: filepath.Join(tmp, "r"), FinalDir: filepath.Join(tmp, "f"),
 		})
 		require.ErrorContains(t, err, "不对齐")
 	})
@@ -578,19 +578,19 @@ func TestExportSealFromRejectsStraddlingBars(t *testing.T) {
 		}`), 0o644))
 		writeGzipFile(t, filepath.Join(dsDir, "2025", "20250102.csv.gz"),
 			"data_time,subject_id,close\n2025-01-02T01:30:00Z,600519.XSHG,1500\n2025-01-02T01:35:00Z,600519.XSHG,1505\n")
-		seal := time.Date(2025, 1, 2, 1, 32, 0, 0, time.UTC)
+		finalAt := time.Date(2025, 1, 2, 1, 32, 0, 0, time.UTC)
 		_, err := Export(context.Background(), Options{
 			SpaceID: "stockcn", ArchiveDir: filepath.Join(tmp, "arch"),
-			SealFrom: &seal, ResearchDir: filepath.Join(tmp, "r"), SealedDir: filepath.Join(tmp, "s"),
+			FinalFrom: &finalAt, ResearchDir: filepath.Join(tmp, "r"), FinalDir: filepath.Join(tmp, "f"),
 		})
-		require.ErrorContains(t, err, "跨越封存边界")
+		require.ErrorContains(t, err, "跨越终审边界")
 	})
 }
 
-func TestExportSealFromZeroLeakageFutureTagsMembersRelistedAndStableSealID(t *testing.T) {
+func TestExportFinalFromZeroLeakageFutureTagsMembersRelistedAndStableFinalID(t *testing.T) {
 	tmp := t.TempDir()
 	archiveRoot := filepath.Join(tmp, "archive")
-	// 构造 spot（封存前+封存后）与 swap（仅封存后新增 BTC-USDT swap 行情）两个数据集。
+	// 构造 spot（终审前+终审后）与 swap（仅终审后新增 BTC-USDT swap 行情）两个数据集。
 	spotDir := filepath.Join(archiveRoot, "crypto", "collect", "spot-1h")
 	require.NoError(t, os.MkdirAll(spotDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(spotDir, "dataset.json"), []byte(`{
@@ -615,7 +615,7 @@ func TestExportSealFromZeroLeakageFutureTagsMembersRelistedAndStableSealID(t *te
 
 	tOldListed := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	tPre := time.Date(2024, 12, 31, 22, 0, 0, 0, time.UTC)
-	tSeal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	tFinal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	tPost := time.Date(2025, 1, 1, 2, 0, 0, 0, time.UTC)
 
 	dbPath := filepath.Join(tmp, "meta.db")
@@ -629,13 +629,13 @@ func TestExportSealFromZeroLeakageFutureTagsMembersRelistedAndStableSealID(t *te
 	_, err = db.Exec(`INSERT INTO t_tags (c_space_id, c_tag_id, c_tag_name, c_mode, c_ctime, c_item_json) VALUES
 		('crypto', 'binance_spot', '现货', 'auto', ?, '{"attributes":{"market_type":"spot"}}'),
 		('crypto', 'binance_swap', '永续', 'auto', ?, '{"attributes":{"market_type":"swap"}}'),
-		('crypto', 'future_tag', '封存后新建标签', 'manual', ?, '{"attributes":{"market_type":"spot"}}')`,
+		('crypto', 'future_tag', '终审后新建标签', 'manual', ?, '{"attributes":{"market_type":"spot"}}')`,
 		tPre.UnixMilli(), tPost.UnixMilli(), tPost.UnixMilli())
 	require.NoError(t, err)
 	_, err = db.Exec(`DELETE FROM t_subject_tag_history`)
 	require.NoError(t, err)
 
-	// RELIST-USDT 在封存后重上市导致 listed_at >= sealFrom；OLD-LATE-ADD 早已上市（2020）但封存后才被纳入标签。
+	// RELIST-USDT 在终审后重上市导致 listed_at >= finalFrom；OLD-LATE-ADD 早已上市（2020）但终审后才被纳入标签。
 	relistAttr, _ := json.Marshal(map[string]any{"attributes": map[string]string{"listed_at": tPost.Format(time.RFC3339)}})
 	oldLateAttr, _ := json.Marshal(map[string]any{"attributes": map[string]string{"listed_at": tOldListed.Format(time.RFC3339)}})
 	_, err = db.Exec(`INSERT INTO t_subjects (c_space_id, c_subject_id, c_name, c_item_json) VALUES
@@ -668,32 +668,32 @@ func TestExportSealFromZeroLeakageFutureTagsMembersRelistedAndStableSealID(t *te
 	toB := time.Date(2025, 1, 1, 3, 0, 0, 0, time.UTC)
 	resA, err := Export(context.Background(), Options{
 		SpaceID: "crypto", ArchiveDir: archiveRoot, MetadataDB: dbPath,
-		To: &toA, SealFrom: &tSeal,
-		ResearchDir: filepath.Join(tmp, "rA", "snap"), SealedDir: filepath.Join(tmp, "sA", "snap"),
+		To: &toA, FinalFrom: &tFinal,
+		ResearchDir: filepath.Join(tmp, "rA", "snap"), FinalDir: filepath.Join(tmp, "fA", "snap"),
 	})
 	require.NoError(t, err)
 	resB, err := Export(context.Background(), Options{
 		SpaceID: "crypto", ArchiveDir: archiveRoot, MetadataDB: dbPath,
-		To: &toB, SealFrom: &tSeal,
-		ResearchDir: filepath.Join(tmp, "rB", "snap"), SealedDir: filepath.Join(tmp, "sB", "snap"),
+		To: &toB, FinalFrom: &tFinal,
+		ResearchDir: filepath.Join(tmp, "rB", "snap"), FinalDir: filepath.Join(tmp, "fB", "snap"),
 	})
 	require.NoError(t, err)
 
-	// 1. seal_id 不随 --to 变化而飘移，但 content_sha256 区分不同内容。
-	require.Equal(t, resA.Sealed.SealID, resB.Sealed.SealID, "不同 --to 下同一封存点的 seal_id 必须恒定")
-	require.NotEqual(t, resA.Sealed.ContentSHA256, resB.Sealed.ContentSHA256)
+	// 1. final_id 不随 --to 变化而飘移，但 content_sha256 区分不同内容。
+	require.Equal(t, resA.Final.FinalID, resB.Final.FinalID, "不同 --to 下同一终审起点的 final_id 必须恒定")
+	require.NotEqual(t, resA.Final.ContentSHA256, resB.Final.ContentSHA256)
 
-	// 2. 研究段 manifest.tag_pit_status 不得暴露封存后新建的 future_tag 或 binance_swap。
+	// 2. 研究段 manifest.tag_pit_status 不得暴露终审后新建的 future_tag 或 binance_swap。
 	rm, err := snapshot.ReadManifest(filepath.Join(tmp, "rB", "snap"))
 	require.NoError(t, err)
 	require.Contains(t, rm.TagPITStatus, "binance_spot")
-	require.NotContains(t, rm.TagPITStatus, "future_tag", "封存后新建标签不得泄漏到研究段 manifest")
-	require.NotContains(t, rm.TagPITStatus, "binance_swap", "封存后新建市场标签不得泄漏到研究段 manifest")
+	require.NotContains(t, rm.TagPITStatus, "future_tag", "终审后新建标签不得泄漏到研究段 manifest")
+	require.NotContains(t, rm.TagPITStatus, "binance_swap", "终审后新建市场标签不得泄漏到研究段 manifest")
 
 	// 3. 研究段 universe：
-	//    - 不含 OLD-LATE-ADD（虽然 listed_at=2020，但封存前无行情也无 PIT 事件）
-	//    - 不含 ("swap", "BTC-USDT")（封存后才加入 swap）
-	//    - 保留 RELIST-USDT 且 listed_at 回退到封存前首根行情 tPre！
+	//    - 不含 OLD-LATE-ADD（虽然 listed_at=2020，但终审前无行情也无 PIT 事件）
+	//    - 不含 ("swap", "BTC-USDT")（终审后才加入 swap）
+	//    - 保留 RELIST-USDT 且 listed_at 回退到终审前首根行情 tPre！
 	rUni, err := snapshot.ReadUniverse(filepath.Join(tmp, "rB", "snap", snapshot.UniverseFileName))
 	require.NoError(t, err)
 	gotKeys := map[snapshot.MarketSubject]snapshot.UniverseRow{}
@@ -955,7 +955,7 @@ func TestExportRejectsSymlinkAndEndToEndLoadDatasetPanel(t *testing.T) {
 	subSec := time.Date(2025, 1, 1, 0, 0, 0, 500_000_000, time.UTC)
 	_, err = Export(context.Background(), Options{
 		SpaceID: "crypto", ArchiveDir: archiveRoot,
-		SealFrom: &subSec, ResearchDir: filepath.Join(tmp, "rs"), SealedDir: filepath.Join(tmp, "ss"),
+		FinalFrom: &subSec, ResearchDir: filepath.Join(tmp, "rs"), FinalDir: filepath.Join(tmp, "fs"),
 	})
 	require.ErrorContains(t, err, "亚秒精度")
 
@@ -1123,13 +1123,13 @@ func TestExportDelistedAtMatchesTradableAllFourScenarios(t *testing.T) {
 		"S4_BASE_ONLY_INACTIVE_AT":          &marMS,
 	})
 
-	// 2. 封存切分（seal = 06-01）：研究段 S1 与 S4 均应得到 03-01（与全量一致）；
-	//    若封存点早于 03-01（seal = 02-01），S4 的 03-01 不得泄漏到研究段！
+	// 2. 终审切分（final = 06-01）：研究段 S1 与 S4 均应得到 03-01（与全量一致）；
+	//    若终审起点早于 03-01（final = 02-01），S4 的 03-01 不得泄漏到研究段！
 	rJun := filepath.Join(tmp, "r_jun", "snap")
-	sJun := filepath.Join(tmp, "s_jun", "snap")
+	fJun := filepath.Join(tmp, "f_jun", "snap")
 	_, err = Export(context.Background(), Options{
 		SpaceID: "crypto", ArchiveDir: archiveRoot, MetadataDB: dbPath,
-		From: &tJan01, To: &tEnd, SealFrom: &tJun01, ResearchDir: rJun, SealedDir: sJun,
+		From: &tJan01, To: &tEnd, FinalFrom: &tJun01, ResearchDir: rJun, FinalDir: fJun,
 	})
 	require.NoError(t, err)
 	assertDir(rJun, map[string]*int64{
@@ -1139,10 +1139,10 @@ func TestExportDelistedAtMatchesTradableAllFourScenarios(t *testing.T) {
 	})
 
 	rFeb := filepath.Join(tmp, "r_feb", "snap")
-	sFeb := filepath.Join(tmp, "s_feb", "snap")
+	fFeb := filepath.Join(tmp, "f_feb", "snap")
 	_, err = Export(context.Background(), Options{
 		SpaceID: "crypto", ArchiveDir: archiveRoot, MetadataDB: dbPath,
-		From: &tJan01, To: &tEnd, SealFrom: &tFeb01, ResearchDir: rFeb, SealedDir: sFeb,
+		From: &tJan01, To: &tEnd, FinalFrom: &tFeb01, ResearchDir: rFeb, FinalDir: fFeb,
 	})
 	require.NoError(t, err)
 	assertDir(rFeb, map[string]*int64{
@@ -1150,10 +1150,10 @@ func TestExportDelistedAtMatchesTradableAllFourScenarios(t *testing.T) {
 	})
 }
 
-func TestExportCrypto24x7PerMarketBoundTagsSealAutoTagAndPostSealColumn(t *testing.T) {
+func TestExportCrypto24x7PerMarketBoundTagsFinalAutoTagAndPostFinalColumn(t *testing.T) {
 	tmp := t.TempDir()
 	arch := filepath.Join(tmp, "arch")
-	// spot 绑定 binance_spot 且带 calendar=crypto_24x7（不写 alignment），封存后分区新增列 future_col；
+	// spot 绑定 binance_spot 且带 calendar=crypto_24x7（不写 alignment），终审后分区新增列 future_col；
 	// swap 不写 subject_tags，验证 spot 的绑定不会误杀 swap 的权威标签！
 	spotDir := filepath.Join(arch, "crypto", "collect", "spot-1h")
 	require.NoError(t, os.MkdirAll(spotDir, 0o755))
@@ -1174,7 +1174,7 @@ func TestExportCrypto24x7PerMarketBoundTagsSealAutoTagAndPostSealColumn(t *testi
 	writeGzipFile(t, filepath.Join(spotDir, "2025", "20250101.csv.gz"),
 		"data_time,subject_id,close,future_col\n2025-01-01T00:00:00Z,BTC,102,9.9\n")
 
-	// swap 绑定了封存后才新建的 auto_swap_post，验证研究段不仅不会泄漏 auto_swap_post，也不会用它排除封存前有效的 manual_swap！
+	// swap 绑定了终审后才新建的 auto_swap_post，验证研究段不仅不会泄漏 auto_swap_post，也不会用它排除终审前有效的 manual_swap！
 	swapDir := filepath.Join(arch, "crypto", "collect", "swap-1h")
 	require.NoError(t, os.MkdirAll(swapDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(swapDir, "dataset.json"), []byte(`{
@@ -1191,7 +1191,7 @@ func TestExportCrypto24x7PerMarketBoundTagsSealAutoTagAndPostSealColumn(t *testi
 
 	tPre := time.Date(2024, 12, 31, 22, 0, 0, 0, time.UTC)
 	tDelist := time.Date(2024, 12, 31, 23, 0, 0, 0, time.UTC)
-	tSeal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	tFinal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	tPost := time.Date(2025, 1, 1, 1, 0, 0, 0, time.UTC)
 
 	dbPath := filepath.Join(tmp, "meta.db")
@@ -1200,11 +1200,11 @@ func TestExportCrypto24x7PerMarketBoundTagsSealAutoTagAndPostSealColumn(t *testi
 	require.NoError(t, sqlitedb.ApplySchemaSQL(context.Background(), db, "storage-primary", storageschema.AllSQL()))
 	_, err = db.Exec(`INSERT INTO t_spaces (c_space_id, c_name, c_item_json) VALUES ('crypto', '加密', '{"space_id":"crypto","market":"crypto"}')`)
 	require.NoError(t, err)
-	// swap 市场研究期仅有 manual_swap（记录 LUNA 封存前退市），封存后新建 auto_swap_post（c_ctime >= tSeal）不得反向抹除研究段 manual_swap！
+	// swap 市场研究期仅有 manual_swap（记录 LUNA 终审前退市），终审后新建 auto_swap_post（c_ctime >= tFinal）不得反向抹除研究段 manual_swap！
 	_, err = db.Exec(`INSERT INTO t_tags (c_space_id, c_tag_id, c_tag_name, c_mode, c_ctime, c_item_json) VALUES
 		('crypto', 'binance_spot', '现货', 'auto', ?, '{"attributes":{"market_type":"spot"}}'),
 		('crypto', 'manual_swap', '研究期永续', 'manual', ?, '{"attributes":{"market_type":"swap"}}'),
-		('crypto', 'auto_swap_post', '封存后自动永续', 'auto', ?, '{"attributes":{"market_type":"swap"}}')`,
+		('crypto', 'auto_swap_post', '终审后自动永续', 'auto', ?, '{"attributes":{"market_type":"swap"}}')`,
 		tPre.UnixMilli(), tPre.UnixMilli(), tPost.UnixMilli())
 	require.NoError(t, err)
 	_, err = db.Exec(`DELETE FROM t_subject_tag_history`)
@@ -1224,25 +1224,25 @@ func TestExportCrypto24x7PerMarketBoundTagsSealAutoTagAndPostSealColumn(t *testi
 	require.NoError(t, db.Close())
 
 	rDir := filepath.Join(tmp, "res", "snap")
-	sDir := filepath.Join(tmp, "seal", "snap")
+	fDir := filepath.Join(tmp, "final", "snap")
 	_, err = Export(context.Background(), Options{
 		SpaceID: "crypto", ArchiveDir: arch, MetadataDB: dbPath,
-		SealFrom: &tSeal, ResearchDir: rDir, SealedDir: sDir,
+		FinalFrom: &tFinal, ResearchDir: rDir, FinalDir: fDir,
 	})
 	require.NoError(t, err)
 
 	rm, err := snapshot.ReadManifest(rDir)
 	require.NoError(t, err)
-	sm, err := snapshot.ReadManifest(sDir)
+	fm, err := snapshot.ReadManifest(fDir)
 	require.NoError(t, err)
 
 	// 1. crypto_24x7 必须识别为 epoch_utc 且启用缺口统计（GapCheckSkipped=false）。
 	for _, ds := range rm.Datasets {
 		if ds.DatasetID == "kline_spot_1h" {
 			require.Equal(t, "epoch_utc", ds.Alignment)
-			// 2. 封存后新增的 future_col 不得出现在研究段 manifest 列清单里！
+			// 2. 终审后新增的 future_col 不得出现在研究段 manifest 列清单里！
 			for _, col := range ds.Columns {
-				require.NotEqual(t, "future_col", col.Name, "封存后新增列名不得泄漏到研究段")
+				require.NotEqual(t, "future_col", col.Name, "终审后新增列名不得泄漏到研究段")
 			}
 		}
 	}
@@ -1251,9 +1251,9 @@ func TestExportCrypto24x7PerMarketBoundTagsSealAutoTagAndPostSealColumn(t *testi
 			require.False(t, g.GapCheckSkipped)
 		}
 	}
-	// 封存段应保留 future_col。
+	// 终审段应保留 future_col。
 	foundFutureCol := false
-	for _, ds := range sm.Datasets {
+	for _, ds := range fm.Datasets {
 		if ds.DatasetID == "kline_spot_1h" {
 			for _, col := range ds.Columns {
 				if col.Name == "future_col" {
@@ -1264,8 +1264,8 @@ func TestExportCrypto24x7PerMarketBoundTagsSealAutoTagAndPostSealColumn(t *testi
 	}
 	require.True(t, foundFutureCol)
 
-	// 3. 研究段 swap 市场（数据集绑定了封存后新建的 auto_swap_post）必须不泄漏 auto_swap_post，并仍保留 manual_swap 的 LUNA 退市状态！
-	require.NotContains(t, rm.TagPITStatus, "auto_swap_post", "封存后新建标签即使后来被绑定数据集，也不得泄漏到研究段 manifest")
+	// 3. 研究段 swap 市场（数据集绑定了终审后新建的 auto_swap_post）必须不泄漏 auto_swap_post，并仍保留 manual_swap 的 LUNA 退市状态！
+	require.NotContains(t, rm.TagPITStatus, "auto_swap_post", "终审后新建标签即使后来被绑定数据集，也不得泄漏到研究段 manifest")
 	rUni, err := snapshot.ReadUniverse(filepath.Join(rDir, snapshot.UniverseFileName))
 	require.NoError(t, err)
 	var lunaSwap *snapshot.UniverseRow
@@ -1275,6 +1275,6 @@ func TestExportCrypto24x7PerMarketBoundTagsSealAutoTagAndPostSealColumn(t *testi
 		}
 	}
 	require.NotNil(t, lunaSwap)
-	require.NotNil(t, lunaSwap.DelistedAt, "未绑定市场的标签与封存前 manual 标签在研究段不得被误杀")
+	require.NotNil(t, lunaSwap.DelistedAt, "未绑定市场的标签与终审前 manual 标签在研究段不得被误杀")
 	require.Equal(t, tDelist.UnixMilli(), *lunaSwap.DelistedAt)
 }

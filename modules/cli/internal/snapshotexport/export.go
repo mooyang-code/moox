@@ -14,7 +14,7 @@ import (
 	"github.com/mooyang-code/moox/packages/snapshot"
 )
 
-// Options 控制一次不可变多频率研究快照导出（支持普通目录或 --seal-from 物理双目录切分）。
+// Options 控制一次不可变多频率研究快照导出（支持普通目录或 --final-from 物理双目录切分）。
 type Options struct {
 	SpaceID       string
 	MooXTag       string
@@ -42,25 +42,25 @@ type Options struct {
 	From *time.Time
 	To   *time.Time
 
-	// 普通模式：输出至 OutputDir（与 SealFrom/ResearchDir/SealedDir 互斥）。
+	// 普通模式：输出至 OutputDir（与 FinalFrom/ResearchDir/FinalDir 互斥）。
 	OutputDir string
 
-	// 物理封存切分模式：将 [From, SealFrom) 写入 ResearchDir，[SealFrom, To) 写入 SealedDir（0700 权限）。
-	// seal_id 始终仅由 (space_id, seal_from) 确定性推导，不允许外部覆写。
-	SealFrom    *time.Time
+	// 物理终审切分模式：将 [From, FinalFrom) 写入 ResearchDir，[FinalFrom, To) 写入 FinalDir（0700 权限）。
+	// final_id 始终仅由 (space_id, final_from) 确定性推导，不允许外部覆写。
+	FinalFrom   *time.Time
 	ResearchDir string
-	SealedDir   string
-	// SealEncrypt 为真时对封存目录启用纯 Go scrypt + AES-256-GCM 流式加密
-	// （导出阶段的外排临时分片、远端临时下载分区与封存输出均零明文落盘；本地 --archive-dir/--dataset-dir 源归档保持原有磁盘形态）。
+	FinalDir    string
+	// FinalEncrypt 为真时对终审目录启用纯 Go scrypt + AES-256-GCM 流式加密
+	// （导出阶段的外排临时分片、远端临时下载分区与终审输出均零明文落盘；本地 --archive-dir/--dataset-dir 源归档保持原有磁盘形态）。
 	// CLI 仅允许通过交互式终端输入口令；严禁经命令行参数或环境变量传入。
-	SealEncrypt    bool
-	SealPassphrase []byte
+	FinalEncrypt    bool
+	FinalPassphrase []byte
 
 	// MaxChunkRows 控制流式外排的内存分片行数上限（0 取默认值 200,000）。
 	MaxChunkRows int
 	// MaxMergeFanIn 控制多趟归并的单趟最大打开分片数（0 取默认值 64）。
 	MaxMergeFanIn int
-	// Warn 接收非阻断提示信息（如 research-dir 与 sealed-dir 位于同一父目录）。
+	// Warn 接收非阻断提示信息（如 research-dir 与 final-dir 位于同一父目录）。
 	Warn func(msg string)
 }
 
@@ -71,11 +71,11 @@ type SnapshotSummary struct {
 	SpaceID          string                           `json:"space_id"`
 	From             string                           `json:"from"`
 	To               string                           `json:"to"`
-	Sealed           bool                             `json:"sealed"`
+	Final            bool                             `json:"final"`
 	Encrypted        bool                             `json:"encrypted,omitempty"`
 	EnvelopeID       string                           `json:"envelope_id,omitempty"`
-	SealID           string                           `json:"seal_id,omitempty"`
-	SealFrom         string                           `json:"seal_from,omitempty"`
+	FinalID          string                           `json:"final_id,omitempty"`
+	FinalFrom        string                           `json:"final_from,omitempty"`
 	ContentSHA256    string                           `json:"content_sha256,omitempty"`
 	CiphertextSHA256 string                           `json:"ciphertext_sha256,omitempty"`
 	Datasets         int                              `json:"datasets"`
@@ -87,10 +87,10 @@ type SnapshotSummary struct {
 
 // Result 是 Export 的顶层输出结构。
 type Result struct {
-	Mode     string           `json:"mode"` // "single" 或 "sealed_split"
+	Mode     string           `json:"mode"` // "single" 或 "final_split"
 	Output   *SnapshotSummary `json:"output,omitempty"`
 	Research *SnapshotSummary `json:"research,omitempty"`
-	Sealed   *SnapshotSummary `json:"sealed,omitempty"`
+	Final    *SnapshotSummary `json:"final,omitempty"`
 }
 
 // ValidateOptions 在执行任何本地扫描或远端分区下载前完成参数与目标目录预检。
@@ -104,8 +104,8 @@ func ValidateOptions(opts Options) error {
 	if opts.To != nil && opts.To.Nanosecond() != 0 {
 		return fmt.Errorf("--to 不支持亚秒精度（%s），请使用整秒 RFC3339 或日期", opts.To.UTC().Format(time.RFC3339Nano))
 	}
-	if opts.SealFrom != nil && opts.SealFrom.Nanosecond() != 0 {
-		return fmt.Errorf("--seal-from 不支持亚秒精度（%s），请使用整秒 RFC3339 或日期", opts.SealFrom.UTC().Format(time.RFC3339Nano))
+	if opts.FinalFrom != nil && opts.FinalFrom.Nanosecond() != 0 {
+		return fmt.Errorf("--final-from 不支持亚秒精度（%s），请使用整秒 RFC3339 或日期", opts.FinalFrom.UTC().Format(time.RFC3339Nano))
 	}
 	if opts.From != nil && opts.To != nil && !opts.To.After(*opts.From) {
 		return errors.New("--to 必须晚于 --from")
@@ -123,38 +123,38 @@ func ValidateOptions(opts Options) error {
 			return err
 		}
 	}
-	sealedSplit := isSealedSplit(opts)
-	if sealedSplit {
-		if opts.SealFrom == nil || strings.TrimSpace(opts.ResearchDir) == "" || strings.TrimSpace(opts.SealedDir) == "" {
-			return errors.New("封存切分模式必须同时指定 --seal-from、--research-dir 与 --sealed-dir")
+	finalSplit := isFinalSplit(opts)
+	if finalSplit {
+		if opts.FinalFrom == nil || strings.TrimSpace(opts.ResearchDir) == "" || strings.TrimSpace(opts.FinalDir) == "" {
+			return errors.New("终审切分模式必须同时指定 --final-from、--research-dir 与 --final-dir")
 		}
 		if strings.TrimSpace(opts.OutputDir) != "" {
-			return errors.New("--output 与 --seal-from/--research-dir/--sealed-dir 互斥")
+			return errors.New("--output 与 --final-from/--research-dir/--final-dir 互斥")
 		}
-		if opts.From != nil && !opts.SealFrom.After(*opts.From) {
-			return errors.New("--seal-from 必须晚于 --from")
+		if opts.From != nil && !opts.FinalFrom.After(*opts.From) {
+			return errors.New("--final-from 必须晚于 --from")
 		}
-		if opts.To != nil && !opts.To.After(*opts.SealFrom) {
-			return errors.New("--seal-from 必须早于 --to")
+		if opts.To != nil && !opts.To.After(*opts.FinalFrom) {
+			return errors.New("--final-from 必须早于 --to")
 		}
-		if err := validateSealedSplitDirs(opts.ResearchDir, opts.SealedDir, nil); err != nil {
+		if err := validateFinalSplitDirs(opts.ResearchDir, opts.FinalDir, nil); err != nil {
 			return err
 		}
 		if err := ensureTargetDirReady(opts.ResearchDir); err != nil {
 			return err
 		}
-		if err := ensureTargetDirReady(opts.SealedDir); err != nil {
+		if err := ensureTargetDirReady(opts.FinalDir); err != nil {
 			return err
 		}
-		if opts.SealEncrypt && len(opts.SealPassphrase) == 0 {
-			return errors.New("启用 --seal-encrypt 时封存口令不能为空")
+		if opts.FinalEncrypt && len(opts.FinalPassphrase) == 0 {
+			return errors.New("启用 --final-encrypt 时终审口令不能为空")
 		}
 	} else {
-		if opts.SealEncrypt {
-			return errors.New("--seal-encrypt 仅支持配合 --seal-from/--research-dir/--sealed-dir 封存切分模式使用")
+		if opts.FinalEncrypt {
+			return errors.New("--final-encrypt 仅支持配合 --final-from/--research-dir/--final-dir 终审切分模式使用")
 		}
 		if strings.TrimSpace(opts.OutputDir) == "" {
-			return errors.New("必须指定 --output（或同时指定 --seal-from、--research-dir 与 --sealed-dir）")
+			return errors.New("必须指定 --output（或同时指定 --final-from、--research-dir 与 --final-dir）")
 		}
 		if err := ensureTargetDirReady(opts.OutputDir); err != nil {
 			return err
@@ -163,8 +163,8 @@ func ValidateOptions(opts Options) error {
 	return nil
 }
 
-func isSealedSplit(opts Options) bool {
-	return opts.SealFrom != nil || strings.TrimSpace(opts.ResearchDir) != "" || strings.TrimSpace(opts.SealedDir) != ""
+func isFinalSplit(opts Options) bool {
+	return opts.FinalFrom != nil || strings.TrimSpace(opts.ResearchDir) != "" || strings.TrimSpace(opts.FinalDir) != ""
 }
 
 // Export 执行不可变多频率研究快照导出并自动完成 SHA-256 自检，全部通过后原子落盘。
@@ -176,10 +176,10 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 	spaceID := strings.TrimSpace(opts.SpaceID)
-	sealedSplit := isSealedSplit(opts)
-	if sealedSplit {
+	finalSplit := isFinalSplit(opts)
+	if finalSplit {
 		// 发出同父目录非阻断告警（ValidateOptions 中不重复触发告警）。
-		_ = validateSealedSplitDirs(opts.ResearchDir, opts.SealedDir, opts.Warn)
+		_ = validateFinalSplitDirs(opts.ResearchDir, opts.FinalDir, opts.Warn)
 	}
 
 	meta, err := resolveMetadataBundle(ctx, spaceID, opts)
@@ -210,9 +210,9 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		}
 	}
 
-	// 封存切分前先检查 --seal-from 对全部数据集周期边界的对齐性，杜绝跨封存边界 K 线泄漏未来 OHLCV。
-	if sealedSplit {
-		sealUTC := opts.SealFrom.UTC()
+	// 终审切分前先检查 --final-from 对全部数据集周期边界的对齐性，杜绝跨终审边界 K 线泄漏未来 OHLCV。
+	if finalSplit {
+		finalUTC := opts.FinalFrom.UTC()
 		for _, src := range sources {
 			parsedBar, err := frequency.ParseBar(src.Bar)
 			if err != nil {
@@ -221,19 +221,19 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 			if src.Alignment == "session" {
 				switch parsedBar.Base {
 				case frequency.Day1, frequency.Week1, frequency.Month1:
-					if !parsedBar.Aligned(sealUTC) {
-						return Result{}, fmt.Errorf("数据集 %s(%s, alignment=session) 的周期边界与 --seal-from(%s) 不对齐，拒绝切分防跨边界 K 线泄漏未来行情",
-							src.DatasetID, src.Bar, sealUTC.Format(time.RFC3339))
+					if !parsedBar.Aligned(finalUTC) {
+						return Result{}, fmt.Errorf("数据集 %s(%s, alignment=session) 的周期边界与 --final-from(%s) 不对齐，拒绝切分防跨边界 K 线泄漏未来行情",
+							src.DatasetID, src.Bar, finalUTC.Format(time.RFC3339))
 					}
 				}
-			} else if !parsedBar.Aligned(sealUTC) {
-				return Result{}, fmt.Errorf("数据集 %s(%s) 的周期边界与 --seal-from(%s) 不对齐，拒绝切分防跨边界 K 线泄漏未来行情",
-					src.DatasetID, src.Bar, sealUTC.Format(time.RFC3339))
+			} else if !parsedBar.Aligned(finalUTC) {
+				return Result{}, fmt.Errorf("数据集 %s(%s) 的周期边界与 --final-from(%s) 不对齐，拒绝切分防跨边界 K 线泄漏未来行情",
+					src.DatasetID, src.Bar, finalUTC.Format(time.RFC3339))
 			}
 		}
 	}
 
-	var fromMSPtr, toMSPtr, sealFromMSPtr *int64
+	var fromMSPtr, toMSPtr, finalFromMSPtr *int64
 	if opts.From != nil {
 		v := opts.From.UTC().UnixMilli()
 		fromMSPtr = &v
@@ -242,9 +242,9 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		v := opts.To.UTC().UnixMilli()
 		toMSPtr = &v
 	}
-	if opts.SealFrom != nil {
-		v := opts.SealFrom.UTC().UnixMilli()
-		sealFromMSPtr = &v
+	if opts.FinalFrom != nil {
+		v := opts.FinalFrom.UTC().UnixMilli()
+		finalFromMSPtr = &v
 	}
 
 	mooxTag := strings.TrimSpace(opts.MooXTag)
@@ -256,11 +256,11 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		mooxCommit = "dev"
 	}
 
-	primaryFinal := opts.OutputDir
-	if sealedSplit {
-		primaryFinal = opts.ResearchDir
+	primaryTarget := opts.OutputDir
+	if finalSplit {
+		primaryTarget = opts.ResearchDir
 	}
-	primaryStage, err := createStageDir(primaryFinal, 0o755)
+	primaryStage, err := createStageDir(primaryTarget, 0o755)
 	if err != nil {
 		return Result{}, err
 	}
@@ -271,27 +271,27 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		}
 	}()
 
-	var sealedStage string
-	var sealEnc *sealedEncryptSink
-	sealedCommitted := false
-	if sealedSplit {
-		sealedStage, err = createStageDir(opts.SealedDir, 0o700)
+	var finalStage string
+	var finalEnc *finalEncryptSink
+	finalCommitted := false
+	if finalSplit {
+		finalStage, err = createStageDir(opts.FinalDir, 0o700)
 		if err != nil {
 			return Result{}, err
 		}
 		defer func() {
-			if !sealedCommitted {
-				_ = os.RemoveAll(sealedStage)
+			if !finalCommitted {
+				_ = os.RemoveAll(finalStage)
 			}
 		}()
-		if opts.SealEncrypt {
-			sealRFC := opts.SealFrom.UTC().Format(time.RFC3339)
-			sealID := snapshot.ComputeSealID(spaceID, sealRFC)
-			sealEnc, err = newSealedEncryptSink(sealedStage, sealID, opts.SealPassphrase)
+		if opts.FinalEncrypt {
+			finalRFC := opts.FinalFrom.UTC().Format(time.RFC3339)
+			finalID := snapshot.ComputeFinalID(spaceID, finalRFC)
+			finalEnc, err = newFinalEncryptSink(finalStage, finalID, opts.FinalPassphrase)
 			if err != nil {
 				return Result{}, err
 			}
-			defer sealEnc.close()
+			defer finalEnc.close()
 		}
 	}
 
@@ -300,9 +300,9 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 	primaryGaps := make([]snapshot.DatasetGapSummary, 0, len(sources))
 	primaryBarFirst := make(map[snapshot.MarketSubject]int64)
 
-	var sealedDatasets []snapshot.DatasetManifest
-	var sealedFiles []snapshot.FileDigest
-	var sealedGaps []snapshot.DatasetGapSummary
+	var finalDatasets []snapshot.DatasetManifest
+	var finalFiles []snapshot.FileDigest
+	var finalGaps []snapshot.DatasetGapSummary
 	fullBarFirst := make(map[snapshot.MarketSubject]int64)
 
 	var minBarMS, maxBarEndMS int64
@@ -349,16 +349,16 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 			return Result{}, err
 		}
 		primaryPath := filepath.Join(primaryStage, fileName)
-		var sealedPath string
-		if sealedSplit {
-			sealedPath = filepath.Join(sealedStage, fileName)
+		var finalPath string
+		if finalSplit {
+			finalPath = filepath.Join(finalStage, fileName)
 		}
 		out, err := streamDatasetToParquet(
 			ctx,
 			src,
 			primaryPath, 0o644,
-			sealFromMSPtr, sealedPath, 0o600,
-			sealEnc, fileName,
+			finalFromMSPtr, finalPath, 0o600,
+			finalEnc, fileName,
 			fromMSPtr, toMSPtr,
 			opts.MaxChunkRows,
 			opts.MaxMergeFanIn,
@@ -384,11 +384,11 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 				fullBarFirst[key] = ms
 			}
 		}
-		if out.Sealed != nil {
-			sealedDatasets = append(sealedDatasets, out.Sealed.Dataset)
-			sealedFiles = append(sealedFiles, out.Sealed.Digest)
-			sealedGaps = append(sealedGaps, out.Sealed.Gap)
-			if err := updateRange(out.Sealed.Dataset); err != nil {
+		if out.Final != nil {
+			finalDatasets = append(finalDatasets, out.Final.Dataset)
+			finalFiles = append(finalFiles, out.Final.Digest)
+			finalGaps = append(finalGaps, out.Final.Gap)
+			if err := updateRange(out.Final.Dataset); err != nil {
 				return Result{}, err
 			}
 		}
@@ -411,10 +411,10 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 			time.UnixMilli(effectiveToMS).UTC().Format(time.RFC3339),
 			time.UnixMilli(effectiveFromMS).UTC().Format(time.RFC3339))
 	}
-	if sealedSplit {
-		if *sealFromMSPtr <= effectiveFromMS || *sealFromMSPtr >= effectiveToMS {
-			return Result{}, fmt.Errorf("--seal-from(%s) 必须严格落在快照范围 (%s, %s) 之内",
-				time.UnixMilli(*sealFromMSPtr).UTC().Format(time.RFC3339),
+	if finalSplit {
+		if *finalFromMSPtr <= effectiveFromMS || *finalFromMSPtr >= effectiveToMS {
+			return Result{}, fmt.Errorf("--final-from(%s) 必须严格落在快照范围 (%s, %s) 之内",
+				time.UnixMilli(*finalFromMSPtr).UTC().Format(time.RFC3339),
 				time.UnixMilli(effectiveFromMS).UTC().Format(time.RFC3339),
 				time.UnixMilli(effectiveToMS).UTC().Format(time.RFC3339))
 		}
@@ -430,7 +430,7 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		}
 	}
 
-	if !sealedSplit {
+	if !finalSplit {
 		knownTags := collectKnownTagIDs(meta, sources, fullTagsPIT, effectiveToMS, opts.To != nil)
 		authTagMarkets := buildAuthoritativeTradableTagMarkets(meta, sources, allTagMarkets, knownTags, opts.To != nil)
 		memberDelistedAt := collectMemberDelistedFallback(meta, authTagMarkets, effectiveToMS)
@@ -444,7 +444,7 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 
 		summary, err := finalizeSnapshotDir(finalizeInput{
 			stageDir:      primaryStage,
-			finalDir:      opts.OutputDir,
+			targetDir:     opts.OutputDir,
 			dirPerm:       0o755,
 			filePerm:      0o644,
 			spaceID:       spaceID,
@@ -452,7 +452,7 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 			mooxCommit:    mooxCommit,
 			fromMS:        effectiveFromMS,
 			toMS:          effectiveToMS,
-			sealed:        false,
+			isFinal:       false,
 			lotSizeSource: lotSource,
 			lotSizeAsOf:   lotAsOf,
 			datasets:      primaryDatasets,
@@ -472,47 +472,47 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		return Result{Mode: "single", Output: &summary}, nil
 	}
 
-	sealMS := *sealFromMSPtr
-	sealRFC3339 := time.UnixMilli(sealMS).UTC().Format(time.RFC3339)
+	finalMS := *finalFromMSPtr
+	finalRFC3339 := time.UnixMilli(finalMS).UTC().Format(time.RFC3339)
 
-	// 1. 研究段：严格按 sealFromMS 截断，零封存段信息泄漏（包含仅基于封存前可见标签计算权威标签集，防封存后新建 auto 标签反向改变研究段）。
-	researchTagsPIT := snapshot.ClipTagsPITForResearch(fullTagsPIT, sealMS)
-	researchTagIDs := collectKnownTagIDs(meta, sources, researchTagsPIT, sealMS, true)
+	// 1. 研究段：严格按 finalFromMS 截断，零终审段信息泄漏（包含仅基于终审前可见标签计算权威标签集，防终审后新建 auto 标签反向改变研究段）。
+	researchTagsPIT := snapshot.ClipTagsPITForResearch(fullTagsPIT, finalMS)
+	researchTagIDs := collectKnownTagIDs(meta, sources, researchTagsPIT, finalMS, true)
 	researchAuthTagMarkets := buildAuthoritativeTradableTagMarkets(meta, sources, allTagMarkets, researchTagIDs, true)
-	researchMemberDelisted := collectMemberDelistedFallback(meta, researchAuthTagMarkets, sealMS)
+	researchMemberDelisted := collectMemberDelistedFallback(meta, researchAuthTagMarkets, finalMS)
 	researchTrad := snapshot.BuildTradableIntervals(researchAuthTagMarkets, researchTagsPIT, primaryBarFirst)
-	researchTrad = snapshot.ApplyMemberDelistedFallback(researchTrad, researchMemberDelisted, researchTagsPIT, researchAuthTagMarkets, sealMS)
-	researchTrad = snapshot.ClipTradableForResearch(researchTrad, sealMS)
-	researchUni := buildUniverseRows(meta, extLots, researchTagsPIT, primaryBarFirst, allTagMarkets, researchAuthTagMarkets, researchTrad, sealMS, true)
-	researchUni = snapshot.ClipUniverseForResearch(researchUni, sealMS, primaryBarFirst, researchTagsPIT, allTagMarkets)
+	researchTrad = snapshot.ApplyMemberDelistedFallback(researchTrad, researchMemberDelisted, researchTagsPIT, researchAuthTagMarkets, finalMS)
+	researchTrad = snapshot.ClipTradableForResearch(researchTrad, finalMS)
+	researchUni := buildUniverseRows(meta, extLots, researchTagsPIT, primaryBarFirst, allTagMarkets, researchAuthTagMarkets, researchTrad, finalMS, true)
+	researchUni = snapshot.ClipUniverseForResearch(researchUni, finalMS, primaryBarFirst, researchTagsPIT, allTagMarkets)
 	researchLotSource, researchLotAsOf := summarizeUniverseLotSizes(researchUni, meta, extLots, extLotsAsOf)
 	researchTagStatus := snapshot.EvaluateTagPITStatus(researchTagIDs, researchTagsPIT, effectiveFromMS, meta.HasHistorySource)
-	researchUnrec := clipUnrecoverable(opts.Unrecoverable, effectiveFromMS, sealMS)
+	researchUnrec := clipUnrecoverable(opts.Unrecoverable, effectiveFromMS, finalMS)
 
-	// 2. 封存段：[sealFrom, to) 行情 + 完整截至 toMS 的 universe/tradable/tags_pit（供 snapshot decrypt / MooLab 开封无缝暖机还原）。
-	sealedTagIDs := collectKnownTagIDs(meta, sources, fullTagsPIT, effectiveToMS, opts.To != nil)
-	sealedAuthTagMarkets := buildAuthoritativeTradableTagMarkets(meta, sources, allTagMarkets, sealedTagIDs, opts.To != nil)
-	sealedMemberDelisted := collectMemberDelistedFallback(meta, sealedAuthTagMarkets, effectiveToMS)
-	sealedTrad := snapshot.BuildTradableIntervals(sealedAuthTagMarkets, fullTagsPIT, fullBarFirst)
-	sealedTrad = snapshot.ApplyMemberDelistedFallback(sealedTrad, sealedMemberDelisted, fullTagsPIT, sealedAuthTagMarkets, effectiveToMS)
-	sealedTrad = clipTradableEnd(sealedTrad, effectiveToMS)
-	sealedUni := buildUniverseRows(meta, extLots, fullTagsPIT, fullBarFirst, allTagMarkets, sealedAuthTagMarkets, sealedTrad, effectiveToMS, false)
-	sealedLotSource, sealedLotAsOf := summarizeUniverseLotSizes(sealedUni, meta, extLots, extLotsAsOf)
-	sealedTagStatus := snapshot.EvaluateTagPITStatus(sealedTagIDs, fullTagsPIT, sealMS, meta.HasHistorySource)
-	sealedUnrec := clipUnrecoverable(opts.Unrecoverable, sealMS, effectiveToMS)
+	// 2. 终审段：[finalFrom, to) 行情 + 完整截至 toMS 的 universe/tradable/tags_pit（供 snapshot decrypt / MooLab 终审无缝暖机还原）。
+	finalTagIDs := collectKnownTagIDs(meta, sources, fullTagsPIT, effectiveToMS, opts.To != nil)
+	finalAuthTagMarkets := buildAuthoritativeTradableTagMarkets(meta, sources, allTagMarkets, finalTagIDs, opts.To != nil)
+	finalMemberDelisted := collectMemberDelistedFallback(meta, finalAuthTagMarkets, effectiveToMS)
+	finalTrad := snapshot.BuildTradableIntervals(finalAuthTagMarkets, fullTagsPIT, fullBarFirst)
+	finalTrad = snapshot.ApplyMemberDelistedFallback(finalTrad, finalMemberDelisted, fullTagsPIT, finalAuthTagMarkets, effectiveToMS)
+	finalTrad = clipTradableEnd(finalTrad, effectiveToMS)
+	finalUni := buildUniverseRows(meta, extLots, fullTagsPIT, fullBarFirst, allTagMarkets, finalAuthTagMarkets, finalTrad, effectiveToMS, false)
+	finalLotSource, finalLotAsOf := summarizeUniverseLotSizes(finalUni, meta, extLots, extLotsAsOf)
+	finalTagStatus := snapshot.EvaluateTagPITStatus(finalTagIDs, fullTagsPIT, finalMS, meta.HasHistorySource)
+	finalUnrec := clipUnrecoverable(opts.Unrecoverable, finalMS, effectiveToMS)
 
 	researchSummary, err := finalizeSnapshotStage(finalizeInput{
 		stageDir:      primaryStage,
-		finalDir:      opts.ResearchDir,
+		targetDir:     opts.ResearchDir,
 		dirPerm:       0o755,
 		filePerm:      0o644,
 		spaceID:       spaceID,
 		mooxTag:       mooxTag,
 		mooxCommit:    mooxCommit,
 		fromMS:        effectiveFromMS,
-		toMS:          sealMS,
-		sealed:        false,
-		sealFrom:      sealRFC3339,
+		toMS:          finalMS,
+		isFinal:       false,
+		finalFrom:     finalRFC3339,
 		lotSizeSource: researchLotSource,
 		lotSizeAsOf:   researchLotAsOf,
 		datasets:      primaryDatasets,
@@ -529,86 +529,86 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	sealedSummary, err := finalizeSnapshotStage(finalizeInput{
-		stageDir:       sealedStage,
-		finalDir:       opts.SealedDir,
-		dirPerm:        0o700,
-		filePerm:       0o600,
-		spaceID:        spaceID,
-		mooxTag:        mooxTag,
-		mooxCommit:     mooxCommit,
-		fromMS:         sealMS,
-		toMS:           effectiveToMS,
-		sealed:         true,
-		sealFrom:       sealRFC3339,
-		lotSizeSource:  sealedLotSource,
-		lotSizeAsOf:    sealedLotAsOf,
-		sealEnc:        sealEnc,
-		sealPassphrase: opts.SealPassphrase,
-		datasets:       sealedDatasets,
-		barFiles:       sealedFiles,
-		gaps:           sealedGaps,
-		unrecoverable:  sealedUnrec,
-		taskBindings:   opts.TaskBindings,
-		tagStatus:      sealedTagStatus,
-		universe:       sealedUni,
-		tradable:       sealedTrad,
-		tagsPIT:        fullTagsPIT,
+	finalSummary, err := finalizeSnapshotStage(finalizeInput{
+		stageDir:        finalStage,
+		targetDir:       opts.FinalDir,
+		dirPerm:         0o700,
+		filePerm:        0o600,
+		spaceID:         spaceID,
+		mooxTag:         mooxTag,
+		mooxCommit:      mooxCommit,
+		fromMS:          finalMS,
+		toMS:            effectiveToMS,
+		isFinal:         true,
+		finalFrom:       finalRFC3339,
+		lotSizeSource:   finalLotSource,
+		lotSizeAsOf:     finalLotAsOf,
+		finalEnc:        finalEnc,
+		finalPassphrase: opts.FinalPassphrase,
+		datasets:        finalDatasets,
+		barFiles:        finalFiles,
+		gaps:            finalGaps,
+		unrecoverable:   finalUnrec,
+		taskBindings:    opts.TaskBindings,
+		tagStatus:       finalTagStatus,
+		universe:        finalUni,
+		tradable:        finalTrad,
+		tagsPIT:         fullTagsPIT,
 	})
 	if err != nil {
 		return Result{}, err
 	}
 
-	// 双目录提交：若封存目录提交失败，立即回滚刚刚提交的研究目录，避免留下半成品阻断重跑。
+	// 双目录提交：若终审目录提交失败，立即回滚刚刚提交的研究目录，避免留下半成品阻断重跑。
 	researchPreExistedEmpty := dirExistsEmpty(opts.ResearchDir)
 	if err := commitStageDir(primaryStage, opts.ResearchDir, 0o755); err != nil {
 		return Result{}, err
 	}
 	primaryCommitted = true
-	if err := commitStageDir(sealedStage, opts.SealedDir, 0o700); err != nil {
+	if err := commitStageDir(finalStage, opts.FinalDir, 0o700); err != nil {
 		rollbackErr := os.RemoveAll(opts.ResearchDir)
 		if rollbackErr == nil && researchPreExistedEmpty {
 			_ = os.MkdirAll(opts.ResearchDir, 0o755)
 		}
 		if rollbackErr != nil {
-			return Result{}, fmt.Errorf("提交封存目录失败（%w），且回滚研究目录 %s 失败（%v）", err, opts.ResearchDir, rollbackErr)
+			return Result{}, fmt.Errorf("提交终审目录失败（%w），且回滚研究目录 %s 失败（%v）", err, opts.ResearchDir, rollbackErr)
 		}
-		return Result{}, fmt.Errorf("提交封存目录失败（已回滚研究目录 %s）：%w", opts.ResearchDir, err)
+		return Result{}, fmt.Errorf("提交终审目录失败（已回滚研究目录 %s）：%w", opts.ResearchDir, err)
 	}
-	sealedCommitted = true
+	finalCommitted = true
 
 	return Result{
-		Mode:     "sealed_split",
+		Mode:     "final_split",
 		Research: &researchSummary,
-		Sealed:   &sealedSummary,
+		Final:    &finalSummary,
 	}, nil
 }
 
 type finalizeInput struct {
-	stageDir       string
-	finalDir       string
-	dirPerm        os.FileMode
-	filePerm       os.FileMode
-	spaceID        string
-	mooxTag        string
-	mooxCommit     string
-	fromMS         int64
-	toMS           int64
-	sealed         bool
-	sealFrom       string
-	lotSizeSource  string
-	lotSizeAsOf    string
-	sealEnc        *sealedEncryptSink
-	sealPassphrase []byte
-	datasets       []snapshot.DatasetManifest
-	barFiles       []snapshot.FileDigest
-	gaps           []snapshot.DatasetGapSummary
-	unrecoverable  []snapshot.UnrecoverableGap
-	taskBindings   []snapshot.TaskBinding
-	tagStatus      map[string]snapshot.TagPITStatus
-	universe       []snapshot.UniverseRow
-	tradable       []snapshot.TradableRow
-	tagsPIT        []snapshot.TagPITRow
+	stageDir        string
+	targetDir       string
+	dirPerm         os.FileMode
+	filePerm        os.FileMode
+	spaceID         string
+	mooxTag         string
+	mooxCommit      string
+	fromMS          int64
+	toMS            int64
+	isFinal         bool
+	finalFrom       string
+	lotSizeSource   string
+	lotSizeAsOf     string
+	finalEnc        *finalEncryptSink
+	finalPassphrase []byte
+	datasets        []snapshot.DatasetManifest
+	barFiles        []snapshot.FileDigest
+	gaps            []snapshot.DatasetGapSummary
+	unrecoverable   []snapshot.UnrecoverableGap
+	taskBindings    []snapshot.TaskBinding
+	tagStatus       map[string]snapshot.TagPITStatus
+	universe        []snapshot.UniverseRow
+	tradable        []snapshot.TradableRow
+	tagsPIT         []snapshot.TagPITRow
 }
 
 func finalizeSnapshotDir(in finalizeInput) (SnapshotSummary, error) {
@@ -616,15 +616,15 @@ func finalizeSnapshotDir(in finalizeInput) (SnapshotSummary, error) {
 	if err != nil {
 		return SnapshotSummary{}, err
 	}
-	if err := commitStageDir(in.stageDir, in.finalDir, in.dirPerm); err != nil {
+	if err := commitStageDir(in.stageDir, in.targetDir, in.dirPerm); err != nil {
 		return SnapshotSummary{}, err
 	}
 	return summary, nil
 }
 
 func finalizeSnapshotStage(in finalizeInput) (SnapshotSummary, error) {
-	if in.sealEnc != nil {
-		return finalizeEncryptedSealedStage(in)
+	if in.finalEnc != nil {
+		return finalizeEncryptedFinalStage(in)
 	}
 	uniDigest, err := snapshot.WriteUniverse(filepath.Join(in.stageDir, snapshot.UniverseFileName), in.universe, in.filePerm)
 	if err != nil {
@@ -643,9 +643,9 @@ func finalizeSnapshotStage(in finalizeInput) (SnapshotSummary, error) {
 	files = append(files, in.barFiles...)
 	files = append(files, uniDigest, tradDigest, pitDigest)
 
-	sealID := ""
-	if in.sealed {
-		sealID = snapshot.ComputeSealID(in.spaceID, in.sealFrom)
+	finalID := ""
+	if in.isFinal {
+		finalID = snapshot.ComputeFinalID(in.spaceID, in.finalFrom)
 	}
 	contentSHA := snapshot.ComputeContentSHA256(files)
 
@@ -654,9 +654,9 @@ func finalizeSnapshotStage(in finalizeInput) (SnapshotSummary, error) {
 		MooXTag:       in.mooxTag,
 		MooXCommitSHA: in.mooxCommit,
 		SpaceID:       in.spaceID,
-		Sealed:        in.sealed,
-		SealID:        sealID,
-		SealFrom:      in.sealFrom,
+		Final:         in.isFinal,
+		FinalID:       finalID,
+		FinalFrom:     in.finalFrom,
 		ContentSHA256: contentSHA,
 		LotSizeSource: in.lotSizeSource,
 		LotSizeAsOf:   in.lotSizeAsOf,
@@ -682,14 +682,14 @@ func finalizeSnapshotStage(in finalizeInput) (SnapshotSummary, error) {
 		return SnapshotSummary{}, fmt.Errorf("快照落盘前自检失败：%w", err)
 	}
 	return SnapshotSummary{
-		Dir:           in.finalDir,
-		ManifestPath:  filepath.Join(in.finalDir, snapshot.ManifestFileName),
+		Dir:           in.targetDir,
+		ManifestPath:  filepath.Join(in.targetDir, snapshot.ManifestFileName),
 		SpaceID:       in.spaceID,
 		From:          m.From,
 		To:            m.To,
-		Sealed:        m.Sealed,
-		SealID:        m.SealID,
-		SealFrom:      m.SealFrom,
+		Final:         m.Final,
+		FinalID:       m.FinalID,
+		FinalFrom:     m.FinalFrom,
 		ContentSHA256: m.ContentSHA256,
 		Datasets:      len(m.Datasets),
 		FilesVerified: verified.FilesVerified,
@@ -699,9 +699,9 @@ func finalizeSnapshotStage(in finalizeInput) (SnapshotSummary, error) {
 	}, nil
 }
 
-func finalizeEncryptedSealedStage(in finalizeInput) (SnapshotSummary, error) {
+func finalizeEncryptedFinalStage(in finalizeInput) (SnapshotSummary, error) {
 	writeEncryptedParquet := func(logicalName string, fn func(w *snapshot.EncryptedBlobWriter) (snapshot.FileDigest, error)) (snapshot.FileDigest, error) {
-		_, bw, err := in.sealEnc.openBlob(logicalName)
+		_, bw, err := in.finalEnc.openBlob(logicalName)
 		if err != nil {
 			return snapshot.FileDigest{}, err
 		}
@@ -714,7 +714,7 @@ func finalizeEncryptedSealedStage(in finalizeInput) (SnapshotSummary, error) {
 		if err != nil {
 			return snapshot.FileDigest{}, err
 		}
-		in.sealEnc.recordBlob(logicalName, sum)
+		in.finalEnc.recordBlob(logicalName, sum)
 		return digest, nil
 	}
 
@@ -741,16 +741,16 @@ func finalizeEncryptedSealedStage(in finalizeInput) (SnapshotSummary, error) {
 	files = append(files, in.barFiles...)
 	files = append(files, uniDigest, tradDigest, pitDigest)
 
-	sealID := snapshot.ComputeSealID(in.spaceID, in.sealFrom)
+	finalID := snapshot.ComputeFinalID(in.spaceID, in.finalFrom)
 	contentSHA := snapshot.ComputeContentSHA256(files)
 	m := snapshot.Manifest{
 		SchemaVersion: snapshot.SchemaVersion,
 		MooXTag:       in.mooxTag,
 		MooXCommitSHA: in.mooxCommit,
 		SpaceID:       in.spaceID,
-		Sealed:        true,
-		SealID:        sealID,
-		SealFrom:      in.sealFrom,
+		Final:         true,
+		FinalID:       finalID,
+		FinalFrom:     in.finalFrom,
 		ContentSHA256: contentSHA,
 		LotSizeSource: in.lotSizeSource,
 		LotSizeAsOf:   in.lotSizeAsOf,
@@ -770,32 +770,32 @@ func finalizeEncryptedSealedStage(in finalizeInput) (SnapshotSummary, error) {
 		return SnapshotSummary{}, err
 	}
 	defer snapshot.ZeroBytes(mRaw)
-	if err := in.sealEnc.writeBytes(snapshot.ManifestFileName, mRaw); err != nil {
+	if err := in.finalEnc.writeBytes(snapshot.ManifestFileName, mRaw); err != nil {
 		return SnapshotSummary{}, err
 	}
-	env, err := in.sealEnc.finalizeEnvelope()
+	env, err := in.finalEnc.finalizeEnvelope()
 	if err != nil {
 		return SnapshotSummary{}, err
 	}
 	if err := os.Chmod(in.stageDir, in.dirPerm); err != nil {
-		return SnapshotSummary{}, fmt.Errorf("设置加密封存目录权限失败：%w", err)
+		return SnapshotSummary{}, fmt.Errorf("设置加密终审目录权限失败：%w", err)
 	}
 	// 纯内存验证密文完整性与全部文件明文 SHA-256，绝不在磁盘留下任何明文临时文件。
-	verified, err := snapshot.VerifyEncryptedSealedDir(in.stageDir, in.sealPassphrase)
+	verified, err := snapshot.VerifyEncryptedFinalDir(in.stageDir, in.finalPassphrase)
 	if err != nil {
-		return SnapshotSummary{}, fmt.Errorf("加密封存落盘前自检失败：%w", err)
+		return SnapshotSummary{}, fmt.Errorf("加密终审落盘前自检失败：%w", err)
 	}
 	return SnapshotSummary{
-		Dir:              in.finalDir,
-		ManifestPath:     filepath.Join(in.finalDir, snapshot.SealEnvelopeFileName),
+		Dir:              in.targetDir,
+		ManifestPath:     filepath.Join(in.targetDir, snapshot.FinalEnvelopeFileName),
 		SpaceID:          in.spaceID,
 		From:             m.From,
 		To:               m.To,
-		Sealed:           true,
+		Final:            true,
 		Encrypted:        true,
 		EnvelopeID:       env.EnvelopeID,
-		SealID:           m.SealID,
-		SealFrom:         m.SealFrom,
+		FinalID:          m.FinalID,
+		FinalFrom:        m.FinalFrom,
 		ContentSHA256:    m.ContentSHA256,
 		CiphertextSHA256: env.CiphertextSHA256,
 		Datasets:         len(m.Datasets),
@@ -940,8 +940,8 @@ func buildAllTagMarkets(meta *MetadataBundle, sources []DatasetSource) map[strin
 }
 
 // buildAuthoritativeTradableTagMarkets 按市场维度与可见标签集合（visibleTags）选出驱动 tradable.parquet 与退市判定的权威标签：
-//   - 当 restrictToVisible 为真（研究段或显式 --to 截断）时，严格只从 visibleTags 内选候选（含过滤掉封存后才新建的已绑定标签），
-//     确保封存后新建的自动标签（无论是否绑定数据集）都不会反向改变研究段；
+//   - 当 restrictToVisible 为真（研究段或显式 --to 截断）时，严格只从 visibleTags 内选候选（含过滤掉终审后才新建的已绑定标签），
+//     确保终审后新建的自动标签（无论是否绑定数据集）都不会反向改变研究段；
 //   - 按市场维度判断：若该市场存在已绑定且可见的标签，则该市场只采信这些已绑定标签，不影响其他未绑定 subject_tags 的市场；
 //   - 同一市场同时存在自动标签（auto）与手工标签（manual）时，排除手工标签（tradingstatus 检测只更新自动标签，手工标签会永久停留在 trading）。
 func buildAuthoritativeTradableTagMarkets(
@@ -1055,7 +1055,7 @@ func collectMemberDelistedFallback(meta *MetadataBundle, authTagMarkets map[stri
 
 // collectKnownTagIDs 按时间边界收集应出现在 tag_pit_status 中的标签：
 // 截断模式下只包含在 windowEndMS 之前存在历史事件的标签、创建时间 < windowEndMS 的标签，以及未明确创建于
-// windowEndMS 之后的导出数据集绑定标签，绝不暴露封存点之后才新建的标签名称（即使后来被绑定到数据集）。
+// windowEndMS 之后的导出数据集绑定标签，绝不暴露终审起点之后才新建的标签名称（即使后来被绑定到数据集）。
 func collectKnownTagIDs(
 	meta *MetadataBundle,
 	sources []DatasetSource,
@@ -1101,7 +1101,7 @@ func collectKnownTagIDs(
 }
 
 // buildUniverseRows 组合元数据标的、PIT 历史、实际行情首根与已生成的 tradable 区间构造 universe.parquet：
-//   - researchClip 为真时，候选标的严格来自「封存前行情 ∪ 封存前 PIT 事件」，绝不从当前实时 t_subject_tags 新增标的；
+//   - researchClip 为真时，候选标的严格来自「终审前行情 ∪ 终审前 PIT 事件」，绝不从当前实时 t_subject_tags 新增标的；
 //   - 非研究模式下也严格按 windowEndMS 过滤晚于窗口终点上市的标的；
 //   - listed_at 取市场维度 PIT 首次 active、首根行情与同市场显式 listed_at 中所有 < windowEndMS 证据的最早值（绝不晚于 first_bar_start）；
 //   - delisted_at 与 tradable.parquet 严格同源：取该标的最后一段可交易状态，若当前处于连续退市段（trading_status=="delisted"）
@@ -1385,23 +1385,23 @@ func clipUnrecoverable(gaps []snapshot.UnrecoverableGap, fromMS, toMS int64) []s
 	return out
 }
 
-func validateSealedSplitDirs(researchDir, sealedDir string, warn func(string)) error {
+func validateFinalSplitDirs(researchDir, finalDir string, warn func(string)) error {
 	rAbs, err := canonicalPath(researchDir)
 	if err != nil {
 		return fmt.Errorf("解析 --research-dir 失败：%w", err)
 	}
-	sAbs, err := canonicalPath(sealedDir)
+	fAbs, err := canonicalPath(finalDir)
 	if err != nil {
-		return fmt.Errorf("解析 --sealed-dir 失败：%w", err)
+		return fmt.Errorf("解析 --final-dir 失败：%w", err)
 	}
-	if rAbs == sAbs {
-		return errors.New("--research-dir 与 --sealed-dir 不能指向同一个目录")
+	if rAbs == fAbs {
+		return errors.New("--research-dir 与 --final-dir 不能指向同一个目录")
 	}
-	if isSubPath(rAbs, sAbs) || isSubPath(sAbs, rAbs) {
-		return fmt.Errorf("--research-dir(%s) 与 --sealed-dir(%s) 不能互相包含，请使用两个独立路径", rAbs, sAbs)
+	if isSubPath(rAbs, fAbs) || isSubPath(fAbs, rAbs) {
+		return fmt.Errorf("--research-dir(%s) 与 --final-dir(%s) 不能互相包含，请使用两个独立路径", rAbs, fAbs)
 	}
-	if filepath.Dir(rAbs) == filepath.Dir(sAbs) && warn != nil {
-		warn("提示：--research-dir 与 --sealed-dir 位于同一父目录，建议分置于不同父目录并单独隔离封存目录权限")
+	if filepath.Dir(rAbs) == filepath.Dir(fAbs) && warn != nil {
+		warn("提示：--research-dir 与 --final-dir 位于同一父目录，建议分置于不同父目录并单独隔离终审目录权限")
 	}
 	return nil
 }
@@ -1473,8 +1473,8 @@ func dirExistsEmpty(dir string) bool {
 	return err == nil && len(entries) == 0
 }
 
-func createStageDir(finalDir string, perm os.FileMode) (string, error) {
-	parent := filepath.Dir(filepath.Clean(strings.TrimSpace(finalDir)))
+func createStageDir(targetDir string, perm os.FileMode) (string, error) {
+	parent := filepath.Dir(filepath.Clean(strings.TrimSpace(targetDir)))
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", fmt.Errorf("创建父目录 %s 失败：%w", parent, err)
 	}
@@ -1489,23 +1489,23 @@ func createStageDir(finalDir string, perm os.FileMode) (string, error) {
 	return stage, nil
 }
 
-func commitStageDir(stageDir, finalDir string, dirPerm os.FileMode) error {
-	cleanFinal := filepath.Clean(strings.TrimSpace(finalDir))
-	if info, err := os.Lstat(cleanFinal); err == nil {
+func commitStageDir(stageDir, targetDir string, dirPerm os.FileMode) error {
+	cleanTarget := filepath.Clean(strings.TrimSpace(targetDir))
+	if info, err := os.Lstat(cleanTarget); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("目标路径 %s 不能是符号链接", finalDir)
+			return fmt.Errorf("目标路径 %s 不能是符号链接", targetDir)
 		}
 		if info.IsDir() {
-			if err := os.Remove(cleanFinal); err != nil {
-				return fmt.Errorf("替换空目标目录 %s 失败：%w", finalDir, err)
+			if err := os.Remove(cleanTarget); err != nil {
+				return fmt.Errorf("替换空目标目录 %s 失败：%w", targetDir, err)
 			}
 		}
 	}
-	if err := os.Rename(stageDir, cleanFinal); err != nil {
-		return fmt.Errorf("原子落盘快照目录 %s 失败：%w", finalDir, err)
+	if err := os.Rename(stageDir, cleanTarget); err != nil {
+		return fmt.Errorf("原子落盘快照目录 %s 失败：%w", targetDir, err)
 	}
-	if err := os.Chmod(cleanFinal, dirPerm); err != nil {
-		return fmt.Errorf("设置目标快照目录 %s 权限失败：%w", finalDir, err)
+	if err := os.Chmod(cleanTarget, dirPerm); err != nil {
+		return fmt.Errorf("设置目标快照目录 %s 权限失败：%w", targetDir, err)
 	}
 	return nil
 }

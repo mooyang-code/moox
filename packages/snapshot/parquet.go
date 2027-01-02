@@ -83,7 +83,7 @@ func WriteUniverse(path string, rows []UniverseRow, perm os.FileMode) (FileDiges
 	return writeGenericParquet(path, sorted, perm)
 }
 
-// WriteUniverseTo 将确定性排序后的 universe.parquet 流式写入任意 io.Writer（供加密封存零明文落盘路径使用）。
+// WriteUniverseTo 将确定性排序后的 universe.parquet 流式写入任意 io.Writer（供加密终审零明文落盘路径使用）。
 func WriteUniverseTo(w io.Writer, rows []UniverseRow) (FileDigest, error) {
 	sorted, err := sortUniverseRows(rows)
 	if err != nil {

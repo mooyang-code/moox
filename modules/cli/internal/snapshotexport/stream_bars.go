@@ -39,7 +39,7 @@ type DatasetSource struct {
 	Columns            []snapshot.ColumnSchema
 	DisabledColumns    map[string]bool
 	Files              []string
-	SourceDecryptKey   []byte // 非空时按分块 AES-256-GCM 流式解密输入分区文件（供远端 --seal-encrypt 零明文下载使用）
+	SourceDecryptKey   []byte // 非空时按分块 AES-256-GCM 流式解密输入分区文件（供远端 --final-encrypt 零明文下载使用）
 	SourceDecryptScope string
 }
 
@@ -574,7 +574,7 @@ func parseCSVCell(colType snapshot.ColumnType, f csvField) (snapshot.BarValue, e
 type streamTarget struct {
 	writer          *snapshot.BarsWriter
 	encBlob         *snapshot.EncryptedBlobWriter
-	encSink         *sealedEncryptSink
+	encSink         *finalEncryptSink
 	logicalName     string
 	gapTracker      *gapTracker
 	firstBySubject  map[string]int64
@@ -595,7 +595,7 @@ func newStreamTarget(path string, cols []snapshot.ColumnSchema, perm os.FileMode
 	}, nil
 }
 
-func newEncryptedStreamTarget(sink *sealedEncryptSink, logicalName string, cols []snapshot.ColumnSchema, datasetID, bar, alignment string, stepMS int64) (*streamTarget, error) {
+func newEncryptedStreamTarget(sink *finalEncryptSink, logicalName string, cols []snapshot.ColumnSchema, datasetID, bar, alignment string, stepMS int64) (*streamTarget, error) {
 	_, encBlob, err := sink.openBlob(logicalName)
 	if err != nil {
 		return nil, err
@@ -886,12 +886,12 @@ func (h *spillMinHeap) Pop() any {
 
 type streamExportOutcome struct {
 	Primary streamTargetSummary
-	Sealed  *streamTargetSummary
-	// FullFirstBySubject 记录 [from, to) 全范围内每个标的在本数据集里的首根行情时刻（供 sealed universe 复用）。
+	Final   *streamTargetSummary
+	// FullFirstBySubject 记录 [from, to) 全范围内每个标的在本数据集里的首根行情时刻（供终审段 universe 复用）。
 	FullFirstBySubject map[string]int64
 }
 
-// barEndMillis 返回一根以 barStartMS 开始的 K 线的收盘上界时刻（UTC 毫秒），用于精确拦截跨封存边界的 K 线与计算快照终点。
+// barEndMillis 返回一根以 barStartMS 开始的 K 线的收盘上界时刻（UTC 毫秒），用于精确拦截跨终审边界的 K 线与计算快照终点。
 func barEndMillis(parsedBar frequency.Bar, alignment string, barStartMS int64) int64 {
 	start := time.UnixMilli(barStartMS).UTC()
 	if alignment == "session" && parsedBar.Base == frequency.Day1 {
@@ -901,17 +901,17 @@ func barEndMillis(parsedBar frequency.Bar, alignment string, barStartMS int64) i
 }
 
 // streamDatasetToParquet 流式读取源 CSV/.csv.gz 分区文件，采用受限内存与受限文件句柄的多趟 k 路外排归并，
-// 确保严格按 (bar_start, subject_id, series_tag) 排序并去重校验，写出单份 Parquet（或按 sealFrom 切分为 research/sealed 两份）。
+// 确保严格按 (bar_start, subject_id, series_tag) 排序并去重校验，写出单份 Parquet（或按 finalFrom 切分为 research/final 两份）。
 func streamDatasetToParquet(
 	ctx context.Context,
 	src DatasetSource,
 	primaryPath string,
 	primaryPerm os.FileMode,
-	sealFromMS *int64,
-	sealedPath string,
-	sealedPerm os.FileMode,
-	sealEnc *sealedEncryptSink,
-	sealedLogicalName string,
+	finalFromMS *int64,
+	finalPath string,
+	finalPerm os.FileMode,
+	finalEnc *finalEncryptSink,
+	finalLogicalName string,
 	fromMS, toMS *int64,
 	maxChunkRows int,
 	maxMergeFanIn int,
@@ -934,7 +934,7 @@ func streamDatasetToParquet(
 	}
 
 	var spillKey []byte
-	if sealEnc != nil {
+	if finalEnc != nil {
 		spillKey, err = snapshot.NewRandomKey()
 		if err != nil {
 			return streamExportOutcome{}, err
@@ -1013,7 +1013,7 @@ func streamDatasetToParquet(
 		return c
 	}
 
-	preSealHeaderCols := make(map[string]bool)
+	preFinalHeaderCols := make(map[string]bool)
 
 	for _, filePath := range src.Files {
 		if err := ctx.Err(); err != nil {
@@ -1059,7 +1059,7 @@ func streamDatasetToParquet(
 				}
 			}
 
-			fileHasPreSealRow := false
+			fileHasPreFinalRow := false
 			rowCounter := 0
 			for {
 				rowCounter++
@@ -1088,8 +1088,8 @@ func streamDatasetToParquet(
 				if toMS != nil && barStartMS >= *toMS {
 					continue
 				}
-				if sealFromMS != nil && barStartMS < *sealFromMS {
-					fileHasPreSealRow = true
+				if finalFromMS != nil && barStartMS < *finalFromMS {
+					fileHasPreFinalRow = true
 				}
 				subjectID := "S"
 				if hasSubj && subjCol < len(rec) {
@@ -1122,9 +1122,9 @@ func streamDatasetToParquet(
 					}
 				}
 			}
-			if fileHasPreSealRow {
+			if fileHasPreFinalRow {
 				for _, b := range binds {
-					preSealHeaderCols[b.colName] = true
+					preFinalHeaderCols[b.colName] = true
 				}
 			}
 			return nil
@@ -1138,14 +1138,14 @@ func streamDatasetToParquet(
 		}
 	}
 
-	// 封存切分模式下，研究段仅保留在封存前分区表头中出现过的列，避免封存后新增列名泄漏到研究段 manifest/Parquet。
+	// 终审切分模式下，研究段仅保留在终审前分区表头中出现过的列，避免终审后新增列名泄漏到研究段 manifest/Parquet。
 	primaryCols := orderedCols
 	var primaryColSlots []int
-	if sealFromMS != nil && len(preSealHeaderCols) > 0 {
+	if finalFromMS != nil && len(preFinalHeaderCols) > 0 {
 		filtered := make([]snapshot.ColumnSchema, 0, len(orderedCols))
 		slots := make([]int, 0, len(orderedCols))
 		for idx, c := range orderedCols {
-			if preSealHeaderCols[c.Name] {
+			if preFinalHeaderCols[c.Name] {
 				filtered = append(filtered, c)
 				slots = append(slots, idx)
 			}
@@ -1160,12 +1160,12 @@ func streamDatasetToParquet(
 	if err != nil {
 		return streamExportOutcome{}, err
 	}
-	var sealedTarget *streamTarget
-	if sealFromMS != nil {
-		if sealEnc != nil {
-			sealedTarget, err = newEncryptedStreamTarget(sealEnc, sealedLogicalName, orderedCols, src.DatasetID, src.Bar, src.Alignment, stepMS)
+	var finalTarget *streamTarget
+	if finalFromMS != nil {
+		if finalEnc != nil {
+			finalTarget, err = newEncryptedStreamTarget(finalEnc, finalLogicalName, orderedCols, src.DatasetID, src.Bar, src.Alignment, stepMS)
 		} else {
-			sealedTarget, err = newStreamTarget(sealedPath, orderedCols, sealedPerm, src.DatasetID, src.Bar, src.Alignment, stepMS)
+			finalTarget, err = newStreamTarget(finalPath, orderedCols, finalPerm, src.DatasetID, src.Bar, src.Alignment, stepMS)
 		}
 		if err != nil {
 			primaryTarget.abort()
@@ -1174,7 +1174,7 @@ func streamDatasetToParquet(
 	}
 	abortTargets := func() {
 		primaryTarget.abort()
-		sealedTarget.abort()
+		finalTarget.abort()
 	}
 
 	fullFirstBySubject := make(map[string]int64)
@@ -1197,17 +1197,17 @@ func streamDatasetToParquet(
 		if prev, ok := fullFirstBySubject[row.SubjectID]; !ok || row.BarStart < prev {
 			fullFirstBySubject[row.SubjectID] = row.BarStart
 		}
-		if sealFromMS != nil {
+		if finalFromMS != nil {
 			barEndMS := barEndMillis(parsedBar, src.Alignment, row.BarStart)
-			if row.BarStart < *sealFromMS && barEndMS > *sealFromMS {
-				return fmt.Errorf("数据集 %s(%s) 在 %s 的 K 线（收盘 %s）跨越封存边界 %s，拒绝写入研究目录防未来信息泄漏",
+			if row.BarStart < *finalFromMS && barEndMS > *finalFromMS {
+				return fmt.Errorf("数据集 %s(%s) 在 %s 的 K 线（收盘 %s）跨越终审边界 %s，拒绝写入研究目录防未来信息泄漏",
 					src.DatasetID, src.Bar,
 					time.UnixMilli(row.BarStart).UTC().Format(time.RFC3339),
 					time.UnixMilli(barEndMS).UTC().Format(time.RFC3339),
-					time.UnixMilli(*sealFromMS).UTC().Format(time.RFC3339))
+					time.UnixMilli(*finalFromMS).UTC().Format(time.RFC3339))
 			}
-			if row.BarStart >= *sealFromMS {
-				return sealedTarget.writeRow(row)
+			if row.BarStart >= *finalFromMS {
+				return finalTarget.writeRow(row)
 			}
 		}
 		if len(primaryColSlots) > 0 {
@@ -1314,19 +1314,19 @@ func streamDatasetToParquet(
 
 	primarySummary, err := primaryTarget.finish(src, primaryCols)
 	if err != nil {
-		sealedTarget.abort()
+		finalTarget.abort()
 		return streamExportOutcome{}, err
 	}
 	outcome := streamExportOutcome{
 		Primary:            primarySummary,
 		FullFirstBySubject: fullFirstBySubject,
 	}
-	if sealedTarget != nil {
-		sealedSummary, err := sealedTarget.finish(src, orderedCols)
+	if finalTarget != nil {
+		finalSummary, err := finalTarget.finish(src, orderedCols)
 		if err != nil {
 			return streamExportOutcome{}, err
 		}
-		outcome.Sealed = &sealedSummary
+		outcome.Final = &finalSummary
 	}
 	return outcome, nil
 }

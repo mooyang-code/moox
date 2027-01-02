@@ -154,10 +154,10 @@ func TestBarsWriterRejectsUnsortedAndDuplicate(t *testing.T) {
 	require.ErrorContains(t, bw.WriteRow(BarRow{BarStart: 1000, SubjectID: "A", Values: []BarValue{{Float: 2}}}), "升序")
 }
 
-func TestPITStatusReconstructTradableAndSealClip(t *testing.T) {
+func TestPITStatusReconstructTradableAndFinalClip(t *testing.T) {
 	t0 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	t1 := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	seal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	finalAt := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	tPost := time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 
 	events := []TagPITRow{
@@ -166,7 +166,7 @@ func TestPITStatusReconstructTradableAndSealClip(t *testing.T) {
 		{CID: 2, TagID: "binance_swap", SubjectID: "BTC-USDT", EffectiveAt: t0, EventType: "active", TradingStatus: "trading", Source: "derived", EvidenceHash: "sha256:aaa"},
 		{CID: 3, TagID: "binance_swap", SubjectID: "LUNA-USDT", EffectiveAt: t0, EventType: "active", TradingStatus: "trading", Source: "derived", EvidenceHash: "sha256:aaa"},
 		{CID: 4, TagID: "binance_swap", SubjectID: "LUNA-USDT", EffectiveAt: t1, EventType: "active", TradingStatus: "suspended", Source: "live_trigger"},
-		// 封存点之后发生的退市与新币上市。
+		// 终审起点之后发生的退市与新币上市。
 		{CID: 5, TagID: "binance_swap", SubjectID: "LUNA-USDT", EffectiveAt: tPost, EventType: "inactive", TradingStatus: "delisted", Source: "live_trigger"},
 		{CID: 6, TagID: "binance_swap", SubjectID: "NEW-USDT", EffectiveAt: tPost, EventType: "active", TradingStatus: "trading", Source: "live_trigger"},
 		// 另一个手动标签的锚点晚于 t0：不应污染 binance_swap 的 PIT 结论。
@@ -196,18 +196,18 @@ func TestPITStatusReconstructTradableAndSealClip(t *testing.T) {
 	tradableFull := BuildTradableIntervals(tagMarkets, events, map[MarketSubject]int64{
 		{Market: "swap", SubjectID: "BTC-USDT"}: t0,
 	})
-	tradableResearch := ClipTradableForResearch(tradableFull, seal)
+	tradableResearch := ClipTradableForResearch(tradableFull, finalAt)
 	for _, r := range tradableResearch {
-		require.Less(t, r.EffectiveFrom, seal)
+		require.Less(t, r.EffectiveFrom, finalAt)
 		require.NotEqual(t, "NEW-USDT", r.SubjectID)
 		if r.SubjectID == "LUNA-USDT" && r.TradingStatus == "suspended" {
-			require.Nil(t, r.EffectiveTo, "跨越封存点的区间终点必须置空，避免泄漏封存期退市时间")
+			require.Nil(t, r.EffectiveTo, "跨越终审起点的区间终点必须置空，避免泄漏终审期退市时间")
 		}
 	}
 
-	tagsResearch := ClipTagsPITForResearch(events, seal)
+	tagsResearch := ClipTagsPITForResearch(events, finalAt)
 	for _, ev := range tagsResearch {
-		require.Less(t, ev.EffectiveAt, seal)
+		require.Less(t, ev.EffectiveAt, finalAt)
 	}
 
 	uniFull := []UniverseRow{
@@ -215,14 +215,14 @@ func TestPITStatusReconstructTradableAndSealClip(t *testing.T) {
 		{SubjectID: "LUNA-USDT", Market: "swap", ListedAt: ptrInt64(t0), DelistedAt: ptrInt64(tPost), FirstBarStart: ptrInt64(t0)},
 		{SubjectID: "NEW-USDT", Market: "swap", ListedAt: ptrInt64(tPost), FirstBarStart: ptrInt64(tPost)},
 	}
-	uniResearch := ClipUniverseForResearch(uniFull, seal, map[MarketSubject]int64{
+	uniResearch := ClipUniverseForResearch(uniFull, finalAt, map[MarketSubject]int64{
 		{Market: "swap", SubjectID: "BTC-USDT"}:  t0,
 		{Market: "swap", SubjectID: "LUNA-USDT"}: t0,
 	}, tagsResearch, tagMarkets)
 	require.Len(t, uniResearch, 2)
 	require.Equal(t, "BTC-USDT", uniResearch[0].SubjectID)
 	require.Equal(t, "LUNA-USDT", uniResearch[1].SubjectID)
-	require.Nil(t, uniResearch[1].DelistedAt, "delisted_at >= seal-from 必须置空")
+	require.Nil(t, uniResearch[1].DelistedAt, "delisted_at >= final-from 必须置空")
 }
 
 func TestVerifyDirDetectsTampering(t *testing.T) {
@@ -280,17 +280,17 @@ func TestVerifyDirDetectsTampering(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestVerifyDirSealIDAndContentSHA256Invariants(t *testing.T) {
+func TestVerifyDirFinalIDAndContentSHA256Invariants(t *testing.T) {
 	t0 := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	t1 := t0.Add(time.Hour)
-	sealFrom := t0.Format(time.RFC3339)
+	finalFrom := t0.Format(time.RFC3339)
 
-	// ComputeSealID 仅依赖 (space_id, seal_from)，不随文件内容或 --to 漂移。
-	id1 := ComputeSealID("crypto", sealFrom)
-	id2 := ComputeSealID("crypto", sealFrom)
+	// ComputeFinalID 仅依赖 (space_id, final_from)，不随文件内容或 --to 漂移。
+	id1 := ComputeFinalID("crypto", finalFrom)
+	id2 := ComputeFinalID("crypto", finalFrom)
 	require.Equal(t, id1, id2)
-	require.NotEqual(t, id1, ComputeSealID("stockcn", sealFrom))
-	require.NotEqual(t, id1, ComputeSealID("crypto", t1.Format(time.RFC3339)))
+	require.NotEqual(t, id1, ComputeFinalID("stockcn", finalFrom))
+	require.NotEqual(t, id1, ComputeFinalID("crypto", t1.Format(time.RFC3339)))
 
 	makeDir := func(mutate func(*Manifest)) string {
 		dir := t.TempDir()
@@ -331,20 +331,20 @@ func TestVerifyDirSealIDAndContentSHA256Invariants(t *testing.T) {
 		return dir
 	}
 
-	// 非封存快照不得携带 seal_id。
+	// 非终审快照不得携带 final_id。
 	_, err := VerifyDir(makeDir(func(m *Manifest) {
-		m.Sealed = false
-		m.SealID = id1
+		m.Final = false
+		m.FinalID = id1
 	}))
-	require.ErrorContains(t, err, "不得携带 seal_id")
+	require.ErrorContains(t, err, "不得携带 final_id")
 
-	// 封存快照篡改 seal_id 必须报错。
+	// 终审快照篡改 final_id 必须报错。
 	_, err = VerifyDir(makeDir(func(m *Manifest) {
-		m.Sealed = true
-		m.SealFrom = sealFrom
-		m.SealID = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+		m.Final = true
+		m.FinalFrom = finalFrom
+		m.FinalID = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	}))
-	require.ErrorContains(t, err, "seal_id 不匹配")
+	require.ErrorContains(t, err, "final_id 不匹配")
 
 	// 篡改 content_sha256 或删除 content_sha256 必须报错。
 	_, err = VerifyDir(makeDir(func(m *Manifest) {
@@ -357,23 +357,23 @@ func TestVerifyDirSealIDAndContentSHA256Invariants(t *testing.T) {
 	}))
 	require.ErrorContains(t, err, "缺少 content_sha256")
 
-	// 非规范 UTC seal_from（如 +00:00）必须报错。
+	// 非规范 UTC final_from（如 +00:00）必须报错。
 	_, err = VerifyDir(makeDir(func(m *Manifest) {
-		m.Sealed = true
-		m.SealFrom = "2025-01-01T00:00:00+00:00"
-		m.SealID = ComputeSealID("crypto", m.SealFrom)
+		m.Final = true
+		m.FinalFrom = "2025-01-01T00:00:00+00:00"
+		m.FinalID = ComputeFinalID("crypto", m.FinalFrom)
 	}))
 	require.ErrorContains(t, err, "规范 UTC RFC3339")
 
-	// 合法封存快照通过。
+	// 合法终审快照通过。
 	res, err := VerifyDir(makeDir(func(m *Manifest) {
-		m.Sealed = true
-		m.SealFrom = sealFrom
-		m.SealID = id1
+		m.Final = true
+		m.FinalFrom = finalFrom
+		m.FinalID = id1
 	}))
 	require.NoError(t, err)
-	require.True(t, res.Sealed)
-	require.Equal(t, id1, res.SealID)
+	require.True(t, res.Final)
+	require.Equal(t, id1, res.FinalID)
 }
 
 func TestBuildTradablePreBaselinePrefixTagRemovalVsDelistedAndClipRelist(t *testing.T) {
@@ -381,7 +381,7 @@ func TestBuildTradablePreBaselinePrefixTagRemovalVsDelistedAndClipRelist(t *test
 	tBase := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	tDrop := time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	tDelist := time.Date(2024, 8, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	tSeal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	tFinal := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	tPost := time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 
 	tagMarkets := map[string]string{"idx": "equity"}
@@ -422,13 +422,13 @@ func TestBuildTradablePreBaselinePrefixTagRemovalVsDelistedAndClipRelist(t *test
 	require.Equal(t, "delisted", bySubj["B"][2].TradingStatus)
 
 	// ClipUniverseForResearch：
-	//  - OLD_ADDED 虽 listed_at < tSeal 但封存前既无行情也无 PIT 事件 -> 必须排除；
-	//  - RELIST 封存前有行情但重上市后 listed_at >= tSeal -> 必须保留且 listed_at 回退到封存前首根行情。
+	//  - OLD_ADDED 虽 listed_at < tFinal 但终审前既无行情也无 PIT 事件 -> 必须排除；
+	//  - RELIST 终审前有行情但重上市后 listed_at >= tFinal -> 必须保留且 listed_at 回退到终审前首根行情。
 	uniFull := []UniverseRow{
 		{SubjectID: "OLD_ADDED", Market: "equity", ListedAt: ptrInt64(t0)},
 		{SubjectID: "RELIST", Market: "equity", ListedAt: ptrInt64(tPost), FirstBarStart: ptrInt64(t0)},
 	}
-	clipped := ClipUniverseForResearch(uniFull, tSeal, map[MarketSubject]int64{
+	clipped := ClipUniverseForResearch(uniFull, tFinal, map[MarketSubject]int64{
 		{Market: "equity", SubjectID: "RELIST"}: t0,
 	}, nil, tagMarkets)
 	require.Len(t, clipped, 1)

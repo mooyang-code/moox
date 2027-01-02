@@ -1,5 +1,5 @@
 // Package snapshot 定义 MooX 不可变多频率研究快照的格式契约、确定性纯 Go Parquet 读写器、
-// 点时（PIT）标签状态计算、物理封存切分裁剪与 SHA-256 完整性校验，供 moox-cli 与外部离线研究平台共用。
+// 点时（PIT）标签状态计算、物理终审切分裁剪与 SHA-256 完整性校验，供 moox-cli 与外部离线研究平台共用。
 package snapshot
 
 import (
@@ -118,7 +118,7 @@ type UnrecoverableGap struct {
 	EndTime   string `json:"end_time"`
 }
 
-// DatasetGapSummary 汇总单份行情文件内部的缺口统计（研究段仅基于 < seal_from 统计，防泄漏）。
+// DatasetGapSummary 汇总单份行情文件内部的缺口统计（研究段仅基于 < final_from 统计，防泄漏）。
 type DatasetGapSummary struct {
 	DatasetID         string `json:"dataset_id"`
 	Bar               string `json:"bar"`
@@ -153,9 +153,9 @@ type Manifest struct {
 	MooXTag       string `json:"moox_tag"`
 	MooXCommitSHA string `json:"moox_commit_sha"`
 	SpaceID       string `json:"space_id"`
-	Sealed        bool   `json:"sealed"`
-	SealID        string `json:"seal_id,omitempty"`
-	SealFrom      string `json:"seal_from,omitempty"`
+	Final         bool   `json:"final"`
+	FinalID       string `json:"final_id,omitempty"`
+	FinalFrom     string `json:"final_from,omitempty"`
 	ContentSHA256 string `json:"content_sha256,omitempty"`
 	// LotSizeSource 记录股票每手股数元数据来源：storage_metadata / external_file / storage_metadata+external_file。
 	LotSizeSource string                  `json:"lot_size_source,omitempty"`
@@ -190,12 +190,12 @@ func checkSafeFileToken(label, val string) error {
 	return nil
 }
 
-// ComputeSealID 仅基于稳定身份（空间 + 封存起点）计算确定性 seal_id：
-// 同一封存边界无论如何微调 --to、增减数据集或升级 Parquet 编码都得到相同 seal_id，
-// 防止通过重新导出更换 seal_id 绕过 L3 的全局开封次数上限。
-func ComputeSealID(spaceID, sealFrom string) string {
+// ComputeFinalID 仅基于稳定身份（空间 + 终审起点）计算确定性 final_id：
+// 同一终审边界无论如何微调 --to、增减数据集或升级 Parquet 编码都得到相同 final_id，
+// 防止通过重新导出更换 final_id 绕过 L3 的全局终审次数上限。
+func ComputeFinalID(spaceID, finalFrom string) string {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "moox-seal-v1\nspace=%s\nseal_from=%s\n", strings.TrimSpace(spaceID), strings.TrimSpace(sealFrom))
+	_, _ = fmt.Fprintf(h, "moox-final-v1\nspace=%s\nfinal_from=%s\n", strings.TrimSpace(spaceID), strings.TrimSpace(finalFrom))
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 

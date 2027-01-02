@@ -326,32 +326,32 @@ func TestSnapshotCommandRemoteValidationStockNormalizationAndRetry(t *testing.T)
 }
 
 func TestSnapshotEncryptCLIGuardsAndVerifyEncryptedDir(t *testing.T) {
-	// 1. --seal-encrypt 单独使用（无 --seal-from）必须在预检阶段被拒绝。
+	// 1. --final-encrypt 单独使用（无 --final-from）必须在预检阶段被拒绝。
 	cmd1 := newSnapshotExportCommand()
 	cmd1.SetArgs([]string{
 		"--space-id", "crypto",
 		"--archive-dir", t.TempDir(),
 		"--output", filepath.Join(t.TempDir(), "out"),
-		"--seal-encrypt",
+		"--final-encrypt",
 	})
-	require.ErrorContains(t, cmd1.Execute(), "--seal-encrypt 仅支持配合")
+	require.ErrorContains(t, cmd1.Execute(), "--final-encrypt 仅支持配合")
 
-	// 2. --seal-encrypt 在非交互终端（单元测试标准输入非 TTY）下必须拒绝执行，不接受命令行参数或环境变量口令。
+	// 2. --final-encrypt 在非交互终端（单元测试标准输入非 TTY）下必须拒绝执行，不接受命令行参数或环境变量口令。
 	cmd2 := newSnapshotExportCommand()
 	cmd2.SetArgs([]string{
 		"--space-id", "crypto",
 		"--archive-dir", t.TempDir(),
-		"--seal-from", "2025-01-02T00:00:00Z",
+		"--final-from", "2025-01-02T00:00:00Z",
 		"--research-dir", filepath.Join(t.TempDir(), "res"),
-		"--sealed-dir", filepath.Join(t.TempDir(), "seal"),
-		"--seal-encrypt",
+		"--final-dir", filepath.Join(t.TempDir(), "final"),
+		"--final-encrypt",
 	})
 	require.ErrorContains(t, cmd2.Execute(), "仅支持在交互式终端输入")
-	// 确认不提供任何 --passphrase / --seal-passphrase 命令行参数。
+	// 确认不提供任何 --passphrase / --final-passphrase 命令行参数。
 	require.Nil(t, cmd2.Flags().Lookup("passphrase"))
-	require.Nil(t, cmd2.Flags().Lookup("seal-passphrase"))
+	require.Nil(t, cmd2.Flags().Lookup("final-passphrase"))
 
-	// 3. snapshot verify 命令可直接免口令校验加密封存目录，返回 encrypted=true 与 seal_id。
+	// 3. snapshot verify 命令可直接免口令校验加密终审目录，返回 encrypted=true 与随机 envelope_id（不泄露 final_id）。
 	archRoot := t.TempDir()
 	dsDir := filepath.Join(archRoot, "crypto", "bars", "swap_1h")
 	require.NoError(t, os.MkdirAll(filepath.Join(dsDir, "2025"), 0o755))
@@ -366,57 +366,57 @@ func TestSnapshotEncryptCLIGuardsAndVerifyEncryptedDir(t *testing.T) {
 		"2025-01-02T00:00:00Z,BTC-USDT,swap,50100\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dsDir, "2025", "202501.csv"), []byte(csvText), 0o644))
 
-	sealFrom := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	finalFrom := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
 	resDir := filepath.Join(t.TempDir(), "res")
-	sealDir := filepath.Join(t.TempDir(), "seal")
+	finalDir := filepath.Join(t.TempDir(), "final")
 	_, err := snapshotexport.Export(context.Background(), snapshotexport.Options{
-		SpaceID:        "crypto",
-		ArchiveDir:     archRoot,
-		SealFrom:       &sealFrom,
-		ResearchDir:    resDir,
-		SealedDir:      sealDir,
-		SealEncrypt:    true,
-		SealPassphrase: []byte("cli-verify-pass"),
+		SpaceID:         "crypto",
+		ArchiveDir:      archRoot,
+		FinalFrom:       &finalFrom,
+		ResearchDir:     resDir,
+		FinalDir:        finalDir,
+		FinalEncrypt:    true,
+		FinalPassphrase: []byte("cli-verify-pass"),
 	})
 	require.NoError(t, err)
 
 	vCmd := newSnapshotVerifyCommand()
 	var stdout bytes.Buffer
 	vCmd.SetOut(&stdout)
-	vCmd.SetArgs([]string{"--dir", sealDir})
+	vCmd.SetArgs([]string{"--dir", finalDir})
 	require.NoError(t, vCmd.Execute())
 	var vRes snapshot.VerifyResult
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &vRes))
-	require.True(t, vRes.Sealed)
+	require.True(t, vRes.Final)
 	require.True(t, vRes.Encrypted)
 	require.NotEmpty(t, vRes.EnvelopeID)
-	require.Empty(t, vRes.SealID, "免口令外层校验不得泄露确定性 seal_id")
+	require.Empty(t, vRes.FinalID, "免口令外层校验不得泄露确定性 final_id")
 
 	// 4. 远端模式缺少 --dataset 必须在提示输入口令前就失败。
 	cmdNoDS := newSnapshotExportCommand()
 	cmdNoDS.SetArgs([]string{
 		"--space-id", "crypto",
-		"--seal-from", "2025-01-02T00:00:00Z",
+		"--final-from", "2025-01-02T00:00:00Z",
 		"--research-dir", filepath.Join(t.TempDir(), "res_nods"),
-		"--sealed-dir", filepath.Join(t.TempDir(), "seal_nods"),
-		"--seal-encrypt",
+		"--final-dir", filepath.Join(t.TempDir(), "final_nods"),
+		"--final-encrypt",
 	})
 	require.ErrorContains(t, cmdNoDS.Execute(), "远端归档模式必须通过 --dataset")
 
 	// 5. snapshot decrypt 命令拒绝非加密目录与非交互终端，且不提供口令命令行参数。
 	uCmd1 := newSnapshotDecryptCommand()
 	require.Nil(t, uCmd1.Flags().Lookup("passphrase"))
-	require.Nil(t, uCmd1.Flags().Lookup("seal-passphrase"))
-	uCmd1.SetArgs([]string{"--dir", resDir, "--output", filepath.Join(t.TempDir(), "unseal_bad")})
-	require.ErrorContains(t, uCmd1.Execute(), "不是加密封存快照目录")
+	require.Nil(t, uCmd1.Flags().Lookup("final-passphrase"))
+	uCmd1.SetArgs([]string{"--dir", resDir, "--output", filepath.Join(t.TempDir(), "decrypt_bad")})
+	require.ErrorContains(t, uCmd1.Execute(), "不是加密终审快照目录")
 
 	uCmd2 := newSnapshotDecryptCommand()
-	uCmd2.SetArgs([]string{"--dir", sealDir, "--output", filepath.Join(t.TempDir(), "unseal_tty")})
+	uCmd2.SetArgs([]string{"--dir", finalDir, "--output", filepath.Join(t.TempDir(), "decrypt_tty")})
 	require.ErrorContains(t, uCmd2.Execute(), "仅支持在交互式终端输入")
 }
 
-// TestRemoteArchiveDownloadEncryptedZeroPlaintext 回归 B1：远端 --seal-encrypt 下载分区时，
-// 临时下载目录仅落盘 AES-256-GCM 密文（.enc）且仍能流式解密完整导出加密封存快照。
+// TestRemoteArchiveDownloadEncryptedZeroPlaintext 回归 B1：远端 --final-encrypt 下载分区时，
+// 临时下载目录仅落盘 AES-256-GCM 密文（.enc）且仍能流式解密完整导出加密终审快照。
 func TestRemoteArchiveDownloadEncryptedZeroPlaintext(t *testing.T) {
 	origOpen := openCommandGateway
 	origHost := archiveImportWorkerHost
@@ -429,7 +429,7 @@ func TestRemoteArchiveDownloadEncryptedZeroPlaintext(t *testing.T) {
 
 	csvPlain := "data_time,subject_id,series_tag,close\n" +
 		"2025-01-01T23:00:00Z,BTC-USDT,swap,50000\n" +
-		"2025-01-02T00:00:00Z,SECRET-REMOTE-SEALED,swap,99999\n"
+		"2025-01-02T00:00:00Z,SECRET-REMOTE-FINAL,swap,99999\n"
 	var gzBuf bytes.Buffer
 	gzw := gzip.NewWriter(&gzBuf)
 	_, err := gzw.Write([]byte(csvPlain))
@@ -481,38 +481,38 @@ func TestRemoteArchiveDownloadEncryptedZeroPlaintext(t *testing.T) {
 	onDisk, err := os.ReadFile(sources[0].Files[0])
 	require.NoError(t, err)
 	require.True(t, bytes.HasPrefix(onDisk, []byte("MOOXENC1")), "远端临时下载分区必须加密落盘")
-	require.NotContains(t, string(onDisk), "SECRET-REMOTE-SEALED")
+	require.NotContains(t, string(onDisk), "SECRET-REMOTE-FINAL")
 
-	// 将加密临时源直接送入 snapshotexport.Export，验证端到端加密封存与还原一致。
-	sealFrom := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
-	pass := []byte("remote-seal-pass-1234")
+	// 将加密临时源直接送入 snapshotexport.Export，验证端到端加密终审与还原一致。
+	finalFrom := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	pass := []byte("remote-final-pass-1234")
 	resDir := filepath.Join(t.TempDir(), "res")
-	sealDir := filepath.Join(t.TempDir(), "seal")
+	finalDir := filepath.Join(t.TempDir(), "final")
 	res, err := snapshotexport.Export(context.Background(), snapshotexport.Options{
 		SpaceID:         "crypto",
 		ExplicitSources: sources,
 		Metadata:        remoteMeta,
 		Unrecoverable:   unrec,
-		SealFrom:        &sealFrom,
+		FinalFrom:       &finalFrom,
 		ResearchDir:     resDir,
-		SealedDir:       sealDir,
-		SealEncrypt:     true,
-		SealPassphrase:  pass,
+		FinalDir:        finalDir,
+		FinalEncrypt:    true,
+		FinalPassphrase: pass,
 	})
 	require.NoError(t, err)
-	require.True(t, res.Sealed.Encrypted)
+	require.True(t, res.Final.Encrypted)
 	mRes, err := snapshot.ReadManifest(resDir)
 	require.NoError(t, err)
 	require.Len(t, mRes.Datasets, 1)
 	require.Equal(t, int64(1), mRes.Datasets[0].Rows)
 
-	unsealedDir := filepath.Join(t.TempDir(), "unsealed")
-	vDec, err := snapshot.DecryptSealedDir(sealDir, pass, unsealedDir)
+	decryptedDir := filepath.Join(t.TempDir(), "decrypted")
+	vDec, err := snapshot.DecryptFinalDir(finalDir, pass, decryptedDir)
 	require.NoError(t, err)
-	require.Equal(t, res.Sealed.SealID, vDec.SealID)
-	require.Equal(t, res.Sealed.TotalRows, vDec.TotalRows)
-	mUnsealed, err := snapshot.ReadManifest(unsealedDir)
+	require.Equal(t, res.Final.FinalID, vDec.FinalID)
+	require.Equal(t, res.Final.TotalRows, vDec.TotalRows)
+	mDecrypted, err := snapshot.ReadManifest(decryptedDir)
 	require.NoError(t, err)
-	require.Len(t, mUnsealed.Datasets, 1)
-	require.Equal(t, int64(1), mUnsealed.Datasets[0].Rows)
+	require.Len(t, mDecrypted.Datasets, 1)
+	require.Equal(t, int64(1), mDecrypted.Datasets[0].Rows)
 }

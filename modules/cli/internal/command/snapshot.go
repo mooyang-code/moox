@@ -39,9 +39,9 @@ var snapshotCmd = &cobra.Command{
 	Aliases: []string{"快照"},
 	Short:   "研究快照：不可变多频率 Parquet 快照导出与完整性校验",
 	Long: "离线研究快照工具（纯 Go Parquet，无 DuckDB/CGO 依赖）：\n" +
-		"  - snapshot export：从本地归档目录或远端归档分区流式转写为不可变多频率 Parquet 快照，支持 --seal-from 物理切分与 --seal-encrypt 加密封存；\n" +
-		"  - snapshot verify：逐文件校验 manifest.json、SHA-256 与 Parquet 行数（支持加密封存目录免口令或 --decrypt-verify 核验）；\n" +
-		"  - snapshot decrypt：在交互式终端输入口令，流式解密加密封存目录并完成明文快照自检。",
+		"  - snapshot export：从本地归档目录或远端归档分区流式转写为不可变多频率 Parquet 快照，支持 --final-from 物理切分与 --final-encrypt 加密终审；\n" +
+		"  - snapshot verify：逐文件校验 manifest.json、SHA-256 与 Parquet 行数（支持加密终审目录免口令或 --decrypt-verify 核验）；\n" +
+		"  - snapshot decrypt：在交互式终端输入口令，流式解密加密终审目录并完成明文快照自检。",
 	Run: func(cmd *cobra.Command, _ []string) {
 		_ = cmd.Help()
 	},
@@ -69,19 +69,19 @@ func newSnapshotExportCommand() *cobra.Command {
 		lotSizesFile                        string
 		fromRaw, toRaw                      string
 		outputDir                           string
-		sealFromRaw, researchDir, sealedDir string
-		sealEncrypt                         bool
+		finalFromRaw, researchDir, finalDir string
+		finalEncrypt                        bool
 		mooxTag, mooxCommit                 string
 	)
 	cmd := &cobra.Command{
 		Use:   "export",
-		Short: "将本地归档或远端归档分区流式导出为不可变多频率 Parquet 研究快照（支持 --seal-from 物理封存切分）",
+		Short: "将本地归档或远端归档分区流式导出为不可变多频率 Parquet 研究快照（支持 --final-from 物理终审切分）",
 		Long: "以纯 Go 确定性写入（固定排序、固定行组与 Zstd 级别）生成研究快照目录（manifest.json、bars_<dataset>_<bar>.parquet、universe.parquet、tradable.parquet、tags_pit.parquet）。\n" +
 			"数据来源二选一：\n" +
 			"  1) 本地归档模式：指定 --archive-dir 或 --dataset-dir <dataset_id>=<目录>，无需连网；\n" +
 			"  2) 远端归档模式：不传本地归档路径，经 --file（moox.toml）调用 ArchiveMgr 与 archive-worker 批量下载已校验分区。\n" +
 			"元数据补齐：--metadata-db 以只读模式打开 storage_metadata.db，--tag-history 读取 export-tag-history JSONL；远端模式还会通过 Storage Metadata 接口补齐数据集与标的信息。\n" +
-			"物理封存切分：指定 --seal-from <RFC3339> --research-dir <dirA> --sealed-dir <dirB> 时，研究目录严格截断至 < seal-from（要求封存点与全部数据集周期边界对齐——若同空间下存在相位不兼容的周期如 1d 与 1h@15m 请通过 --dataset 分开导出；排除封存后新建标签、封存后独立分区新增列（跨封存边界共享同一表头的月/年分区除外）与封存后上市/纳入标的，delisted_at >= seal-from 置空），封存目录收紧至 0700 权限并写入由 (space_id, seal_from) 唯一确定的 seal_id。",
+			"物理终审切分：指定 --final-from <RFC3339> --research-dir <dirA> --final-dir <dirB> 时，研究目录严格截断至 < final-from（要求终审起点与全部数据集周期边界对齐——若同空间下存在相位不兼容的周期如 1d 与 1h@15m 请通过 --dataset 分开导出；排除终审后新建标签、终审后独立分区新增列（跨终审边界共享同一表头的月/年分区除外）与终审后上市/纳入标的，delisted_at >= final-from 置空），终审目录收紧至 0700 权限并写入由 (space_id, final_from) 唯一确定的 final_id。",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -105,7 +105,7 @@ func newSnapshotExportCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			sealFromTime, err := parseOptionalSnapshotTime("--seal-from", sealFromRaw)
+			finalFromTime, err := parseOptionalSnapshotTime("--final-from", finalFromRaw)
 			if err != nil {
 				return err
 			}
@@ -147,34 +147,34 @@ func newSnapshotExportCommand() *cobra.Command {
 				From:           fromTime,
 				To:             toTime,
 				OutputDir:      strings.TrimSpace(outputDir),
-				SealFrom:       sealFromTime,
+				FinalFrom:      finalFromTime,
 				ResearchDir:    strings.TrimSpace(researchDir),
-				SealedDir:      strings.TrimSpace(sealedDir),
-				SealEncrypt:    sealEncrypt,
+				FinalDir:       strings.TrimSpace(finalDir),
+				FinalEncrypt:   finalEncrypt,
 				Warn:           warnFn,
 			}
 
-			// 先做无需口令的基础参数预检（含 --seal-encrypt 与 --seal-from 组合检查以及远端模式 --dataset 必填检查）。
-			if sealEncrypt {
-				opts.SealPassphrase = []byte("placeholder-for-precheck")
+			// 先做无需口令的基础参数预检（含 --final-encrypt 与 --final-from 组合检查以及远端模式 --dataset 必填检查）。
+			if finalEncrypt {
+				opts.FinalPassphrase = []byte("placeholder-for-precheck")
 			}
 			if err := snapshotexport.ValidateOptions(opts); err != nil {
-				opts.SealPassphrase = nil
+				opts.FinalPassphrase = nil
 				return err
 			}
 			remoteMode := opts.ArchiveDir == "" && len(opts.DatasetDirs) == 0
 			if remoteMode && len(dsList) == 0 {
-				opts.SealPassphrase = nil
+				opts.FinalPassphrase = nil
 				return errors.New("远端归档模式必须通过 --dataset 指定至少一个数据集 ID（或通过 --archive-dir / --dataset-dir 指定本地归档目录）")
 			}
-			if sealEncrypt {
-				pass, err := readInteractiveSealPassphrase(cmd.ErrOrStderr(), true)
+			if finalEncrypt {
+				pass, err := readInteractiveFinalPassphrase(cmd.ErrOrStderr(), true)
 				if err != nil {
-					opts.SealPassphrase = nil
+					opts.FinalPassphrase = nil
 					return err
 				}
 				defer snapshot.ZeroBytes(pass)
-				opts.SealPassphrase = pass
+				opts.FinalPassphrase = pass
 			}
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -192,8 +192,8 @@ func newSnapshotExportCommand() *cobra.Command {
 				}
 
 				var remoteEncKey []byte
-				if sealEncrypt {
-					// 远端 --seal-encrypt 模式下，下载分区使用随机会话密钥流式加密落盘，避免任何封存段明文进入 /tmp。
+				if finalEncrypt {
+					// 远端 --final-encrypt 模式下，下载分区使用随机会话密钥流式加密落盘，避免任何终审段明文进入 /tmp。
 					remoteEncKey, err = snapshot.NewRandomKey()
 					if err != nil {
 						return err
@@ -232,11 +232,11 @@ func newSnapshotExportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&lotSizesFile, "lot-sizes-file", "", "可选标的每手股数文件（JSON 或 CSV：subject_id,lot_size[,as_of]，用于补充或覆写港股每手股数）")
 	cmd.Flags().StringVar(&fromRaw, "from", "", "导出起点（含，RFC3339 或 UTC YYYY-MM-DD；留空取数据最早时刻）")
 	cmd.Flags().StringVar(&toRaw, "to", "", "导出终点（不含，RFC3339 或 UTC YYYY-MM-DD；留空取数据最晚时刻后一周期）")
-	cmd.Flags().StringVar(&outputDir, "output", "", "输出快照目录（普通模式，与 --seal-from 互斥）")
-	cmd.Flags().StringVar(&sealFromRaw, "seal-from", "", "物理封存切分时刻（RFC3339 或 UTC YYYY-MM-DD，需同时指定 --research-dir 与 --sealed-dir）")
-	cmd.Flags().StringVar(&researchDir, "research-dir", "", "研究段输出目录（严格 < seal-from）")
-	cmd.Flags().StringVar(&sealedDir, "sealed-dir", "", "封存段输出目录（[seal-from, to)，自动收紧至 0700 权限）")
-	cmd.Flags().BoolVar(&sealEncrypt, "seal-encrypt", false, "对封存目录启用纯 Go scrypt + AES-256-GCM 流式加密（口令仅通过终端交互输入；封存输出、外排及远端下载均零明文落盘，本地源归档不受影响）")
+	cmd.Flags().StringVar(&outputDir, "output", "", "输出快照目录（普通模式，与 --final-from 互斥）")
+	cmd.Flags().StringVar(&finalFromRaw, "final-from", "", "物理终审切分时刻（RFC3339 或 UTC YYYY-MM-DD，需同时指定 --research-dir 与 --final-dir）")
+	cmd.Flags().StringVar(&researchDir, "research-dir", "", "研究段输出目录（严格 < final-from）")
+	cmd.Flags().StringVar(&finalDir, "final-dir", "", "终审段输出目录（[final-from, to)，自动收紧至 0700 权限）")
+	cmd.Flags().BoolVar(&finalEncrypt, "final-encrypt", false, "对终审目录启用纯 Go scrypt + AES-256-GCM 流式加密（口令仅通过终端交互输入；终审输出、外排及远端下载均零明文落盘，本地源归档不受影响）")
 	cmd.Flags().StringVar(&mooxTag, "moox-tag", "", "写入 manifest.json 的 moox_tag（默认取二进制构建版本）")
 	cmd.Flags().StringVar(&mooxCommit, "moox-commit", "", "写入 manifest.json 的 moox_commit_sha（默认取构建提交号）")
 	_ = cmd.MarkFlagRequired("space-id")
@@ -250,7 +250,7 @@ func newSnapshotVerifyCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:          "verify",
-		Short:        "校验快照目录的 manifest.json、逐文件 SHA-256 与 Parquet 行数（纯本地只读，支持加密封存目录）",
+		Short:        "校验快照目录的 manifest.json、逐文件 SHA-256 与 Parquet 行数（纯本地只读，支持加密终审目录）",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -259,15 +259,15 @@ func newSnapshotVerifyCommand() *cobra.Command {
 				return errors.New("--dir 必填")
 			}
 			if decryptVerify {
-				if !snapshot.IsEncryptedSealedDir(dir) {
-					return errors.New("--decrypt-verify 仅适用于加密封存快照目录（未找到 seal_envelope.json）")
+				if !snapshot.IsEncryptedFinalDir(dir) {
+					return errors.New("--decrypt-verify 仅适用于加密终审快照目录（未找到 final_envelope.json）")
 				}
-				pass, err := readInteractiveSealPassphrase(cmd.ErrOrStderr(), false)
+				pass, err := readInteractiveFinalPassphrase(cmd.ErrOrStderr(), false)
 				if err != nil {
 					return err
 				}
 				defer snapshot.ZeroBytes(pass)
-				res, err := snapshot.VerifyEncryptedSealedDir(dir, pass)
+				res, err := snapshot.VerifyEncryptedFinalDir(dir, pass)
 				if err != nil {
 					return err
 				}
@@ -281,7 +281,7 @@ func newSnapshotVerifyCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&dir, "dir", "", "快照目录路径（必填）")
-	cmd.Flags().BoolVar(&decryptVerify, "decrypt-verify", false, "对加密封存目录交互输入口令并在内存中解密核验内层明文摘要（不落盘明文）")
+	cmd.Flags().BoolVar(&decryptVerify, "decrypt-verify", false, "对加密终审目录交互输入口令并在内存中解密核验内层明文摘要（不落盘明文）")
 	_ = cmd.MarkFlagRequired("dir")
 	return cmd
 }
@@ -293,7 +293,7 @@ func newSnapshotDecryptCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:          "decrypt",
-		Short:        "在交互式终端输入口令，流式解密加密封存快照目录至指定空目录并完成完整性自检",
+		Short:        "在交互式终端输入口令，流式解密加密终审快照目录至指定空目录并完成完整性自检",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -305,55 +305,55 @@ func newSnapshotDecryptCommand() *cobra.Command {
 			if outputDir == "" {
 				return errors.New("--output 必填")
 			}
-			if !snapshot.IsEncryptedSealedDir(dir) {
-				return errors.New("--dir 不是加密封存快照目录（未找到 seal_envelope.json）")
+			if !snapshot.IsEncryptedFinalDir(dir) {
+				return errors.New("--dir 不是加密终审快照目录（未找到 final_envelope.json）")
 			}
-			pass, err := readInteractiveSealPassphrase(cmd.ErrOrStderr(), false)
+			pass, err := readInteractiveFinalPassphrase(cmd.ErrOrStderr(), false)
 			if err != nil {
 				return err
 			}
 			defer snapshot.ZeroBytes(pass)
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			res, err := snapshot.DecryptSealedDirContext(ctx, dir, pass, outputDir)
+			res, err := snapshot.DecryptFinalDirContext(ctx, dir, pass, outputDir)
 			if err != nil {
 				return err
 			}
 			return printJSON(cmd.OutOrStdout(), res)
 		},
 	}
-	cmd.Flags().StringVar(&dir, "dir", "", "加密封存快照目录路径（必填）")
+	cmd.Flags().StringVar(&dir, "dir", "", "加密终审快照目录路径（必填）")
 	cmd.Flags().StringVar(&outputDir, "output", "", "解密后的明文快照输出目录（须不存在或为空目录，0700 权限，必填）")
 	_ = cmd.MarkFlagRequired("dir")
 	_ = cmd.MarkFlagRequired("output")
 	return cmd
 }
 
-const minSealPassphraseLen = 8
+const minFinalPassphraseLen = 8
 
-// readInteractiveSealPassphrase 仅允许从交互式终端读取封存口令，拒绝命令行参数、环境变量或管道重定向。
-func readInteractiveSealPassphrase(promptOut io.Writer, confirm bool) ([]byte, error) {
+// readInteractiveFinalPassphrase 仅允许从交互式终端读取终审口令，拒绝命令行参数、环境变量或管道重定向。
+func readInteractiveFinalPassphrase(promptOut io.Writer, confirm bool) ([]byte, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		return nil, errors.New("封存口令仅支持在交互式终端输入，不接受非交互输入、命令行参数或环境变量")
+		return nil, errors.New("终审口令仅支持在交互式终端输入，不接受非交互输入、命令行参数或环境变量")
 	}
-	fmt.Fprint(promptOut, "请输入封存口令：")
+	fmt.Fprint(promptOut, "请输入终审口令：")
 	pass, err := term.ReadPassword(fd)
 	fmt.Fprintln(promptOut)
 	if err != nil {
 		snapshot.ZeroBytes(pass)
-		return nil, fmt.Errorf("读取封存口令失败：%w", err)
+		return nil, fmt.Errorf("读取终审口令失败：%w", err)
 	}
 	if len(pass) == 0 {
 		snapshot.ZeroBytes(pass)
-		return nil, errors.New("封存口令不能为空")
+		return nil, errors.New("终审口令不能为空")
 	}
-	if confirm && utf8.RuneCount(pass) < minSealPassphraseLen {
+	if confirm && utf8.RuneCount(pass) < minFinalPassphraseLen {
 		snapshot.ZeroBytes(pass)
-		return nil, fmt.Errorf("封存口令长度不能少于 %d 个字符", minSealPassphraseLen)
+		return nil, fmt.Errorf("终审口令长度不能少于 %d 个字符", minFinalPassphraseLen)
 	}
 	if confirm {
-		fmt.Fprint(promptOut, "请再次确认封存口令：")
+		fmt.Fprint(promptOut, "请再次确认终审口令：")
 		again, err := term.ReadPassword(fd)
 		fmt.Fprintln(promptOut)
 		if err != nil {
@@ -365,7 +365,7 @@ func readInteractiveSealPassphrase(promptOut io.Writer, confirm bool) ([]byte, e
 		snapshot.ZeroBytes(again)
 		if !same {
 			snapshot.ZeroBytes(pass)
-			return nil, errors.New("两次输入的封存口令不一致")
+			return nil, errors.New("两次输入的终审口令不一致")
 		}
 	}
 	return pass, nil
@@ -691,7 +691,7 @@ func downloadVerifiedPartition(ctx context.Context, client *http.Client, spaceID
 	hasher := sha256.New()
 	var written int64
 	if len(encryptKey) > 0 {
-		encW, err := snapshot.CreateEncryptedBlobFile(dstPath, encryptKey, remoteDownloadDecryptScope, filepath.Base(dstPath), snapshot.DefaultSealChunkBytes, 0o600)
+		encW, err := snapshot.CreateEncryptedBlobFile(dstPath, encryptKey, remoteDownloadDecryptScope, filepath.Base(dstPath), snapshot.DefaultFinalChunkBytes, 0o600)
 		if err != nil {
 			return false, err
 		}

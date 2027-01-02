@@ -31,7 +31,7 @@ func TestEncryptedBlobWriterReaderRoundTripAndFailClosed(t *testing.T) {
 	}{
 		{name: "empty", plain: []byte{}},
 		{name: "exact_chunk", plain: bytes.Repeat([]byte("A"), 4096)},
-		{name: "multi_chunk", plain: bytes.Repeat([]byte("MOOX-SEALED-DATA-0123456789ABCDEF"), 4000)},
+		{name: "multi_chunk", plain: bytes.Repeat([]byte("MOOX-FINAL-DATA-0123456789ABCDEF!"), 4000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var wire1, wire2 bytes.Buffer
@@ -64,7 +64,7 @@ func TestEncryptedBlobWriterReaderRoundTripAndFailClosed(t *testing.T) {
 	}
 
 	// 多分块密文做完整攻击矩阵验证。
-	plain := bytes.Repeat([]byte("MOOX-SEALED-DATA-0123456789ABCDEF"), 4000)
+	plain := bytes.Repeat([]byte("MOOX-FINAL-DATA-0123456789ABCDEF!"), 4000)
 	var wireBuf bytes.Buffer
 	w, err := NewEncryptedBlobWriter(&wireBuf, key, envID, "blob_0001.enc", 4096)
 	require.NoError(t, err)
@@ -84,15 +84,15 @@ func TestEncryptedBlobWriterReaderRoundTripAndFailClosed(t *testing.T) {
 
 	// 2. 篡改文件头中的 chunkBytes 字段（完整 24 字节头已绑定进 AAD） -> fail-closed。
 	hdrTampered := append([]byte(nil), wire...)
-	binary.BigEndian.PutUint32(hdrTampered[len(sealBlobMagic):len(sealBlobMagic)+4], 8192)
+	binary.BigEndian.PutUint32(hdrTampered[len(finalBlobMagic):len(finalBlobMagic)+4], 8192)
 	rdHdr, err := NewEncryptedBlobReader(bytes.NewReader(hdrTampered), key, envID, "blob_0001.enc")
 	require.NoError(t, err)
 	_, err = io.ReadAll(rdHdr)
 	require.Error(t, err)
 
 	// 3. 在精确分块边界处截断 -> 必须返回 io.ErrUnexpectedEOF 且绝不能匹配 io.EOF（回归 I1）！
-	firstChunkCTLen := int(binary.BigEndian.Uint32(wire[sealHeaderLen+1 : sealHeaderLen+5]))
-	chunkBoundaryOffset := sealHeaderLen + 5 + firstChunkCTLen
+	firstChunkCTLen := int(binary.BigEndian.Uint32(wire[finalHeaderLen+1 : finalHeaderLen+5]))
+	chunkBoundaryOffset := finalHeaderLen + 5 + firstChunkCTLen
 	chunkTruncated := wire[:chunkBoundaryOffset]
 	rdChunkTrunc, err := NewEncryptedBlobReader(bytes.NewReader(chunkTruncated), key, envID, "blob_0001.enc")
 	require.NoError(t, err)
@@ -105,9 +105,9 @@ func TestEncryptedBlobWriterReaderRoundTripAndFailClosed(t *testing.T) {
 	secondStart := chunkBoundaryOffset
 	secondCTLen := int(binary.BigEndian.Uint32(wire[secondStart+1 : secondStart+5]))
 	secondEnd := secondStart + 5 + secondCTLen
-	swapped := append([]byte(nil), wire[:sealHeaderLen]...)
+	swapped := append([]byte(nil), wire[:finalHeaderLen]...)
 	swapped = append(swapped, wire[secondStart:secondEnd]...)
-	swapped = append(swapped, wire[sealHeaderLen:chunkBoundaryOffset]...)
+	swapped = append(swapped, wire[finalHeaderLen:chunkBoundaryOffset]...)
 	swapped = append(swapped, wire[secondEnd:]...)
 	rdSwapChunks, err := NewEncryptedBlobReader(bytes.NewReader(swapped), key, envID, "blob_0001.enc")
 	require.NoError(t, err)
@@ -115,7 +115,7 @@ func TestEncryptedBlobWriterReaderRoundTripAndFailClosed(t *testing.T) {
 	require.Error(t, err)
 
 	duplicated := append([]byte(nil), wire[:chunkBoundaryOffset]...)
-	duplicated = append(duplicated, wire[sealHeaderLen:chunkBoundaryOffset]...)
+	duplicated = append(duplicated, wire[finalHeaderLen:chunkBoundaryOffset]...)
 	duplicated = append(duplicated, wire[secondStart:]...)
 	rdDupChunks, err := NewEncryptedBlobReader(bytes.NewReader(duplicated), key, envID, "blob_0001.enc")
 	require.NoError(t, err)
@@ -166,80 +166,80 @@ func (f *failingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestReadSealEnvelopeRejectsLeakTamperTrailingAndSymlink(t *testing.T) {
+func TestReadFinalEnvelopeRejectsLeakTamperTrailingAndSymlink(t *testing.T) {
 	dir := t.TempDir()
 	envID, err := NewRandomEnvelopeID()
 	require.NoError(t, err)
 	salt, err := NewRandomSalt()
 	require.NoError(t, err)
-	env := SealEnvelope{
+	env := FinalEnvelope{
 		SchemaVersion: SchemaVersion,
-		Format:        SealEncryptedFormat,
+		Format:        FinalEncryptedFormat,
 		EnvelopeID:    envID,
-		KDF: SealKDFParams{
-			Name:    SealKDFName,
+		KDF: FinalKDFParams{
+			Name:    FinalKDFName,
 			N:       DefaultScryptN,
 			R:       DefaultScryptR,
 			P:       DefaultScryptP,
 			SaltB64: base64.StdEncoding.EncodeToString(salt),
 		},
-		Cipher:     SealCipherName,
-		ChunkBytes: DefaultSealChunkBytes,
+		Cipher:     FinalCipherName,
+		ChunkBytes: DefaultFinalChunkBytes,
 		Blobs: []EncryptedBlobDigest{
-			{Name: SealBlobIndexName, SHA256: strings.Repeat("a", 64), Bytes: 100},
+			{Name: FinalBlobIndexName, SHA256: strings.Repeat("a", 64), Bytes: 100},
 		},
 	}
-	envPath := filepath.Join(dir, SealEnvelopeFileName)
-	require.NoError(t, WriteSealEnvelope(envPath, env, 0o600))
+	envPath := filepath.Join(dir, FinalEnvelopeFileName)
+	require.NoError(t, WriteFinalEnvelope(envPath, env, 0o600))
 	raw, err := os.ReadFile(envPath)
 	require.NoError(t, err)
-	// 外层信封 JSON 键集合严格受控，不含行情、标的、时间范围或可枚举的确定性 seal_id。
+	// 外层信封 JSON 键集合严格受控，不含行情、标的、时间范围或可枚举的确定性 final_id。
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(raw, &m))
-	for _, forbidden := range []string{"space_id", "seal_id", "seal_from", "from", "to", "datasets", "files", "tag_pit_status"} {
+	for _, forbidden := range []string{"space_id", "final_id", "final_from", "from", "to", "datasets", "files", "tag_pit_status"} {
 		_, exists := m[forbidden]
 		require.False(t, exists, "外层信封不得泄露 %s", forbidden)
 	}
-	parsed, err := ReadSealEnvelope(dir)
+	parsed, err := ReadFinalEnvelope(dir)
 	require.NoError(t, err)
 	require.Equal(t, envID, parsed.EnvelopeID)
 
 	// 1. 拒绝尾部追加 JSON 内容。
 	require.NoError(t, os.WriteFile(envPath, append(append([]byte(nil), raw...), []byte("\n{\"extra\":1}\n")...), 0o600))
-	_, err = ReadSealEnvelope(dir)
+	_, err = ReadFinalEnvelope(dir)
 	require.ErrorContains(t, err, "非法附加内容")
 
-	// 2. 拒绝超过内存上限的 scrypt 参数（即使仅调用 ReadSealEnvelope）。
+	// 2. 拒绝超过内存上限的 scrypt 参数（即使仅调用 ReadFinalEnvelope）。
 	badEnv := env
 	badEnv.KDF.N = 1 << 20
 	badEnv.KDF.R = 64 // 8 GiB > 512 MiB
-	require.NoError(t, WriteSealEnvelope(envPath, badEnv, 0o600))
-	_, err = ReadSealEnvelope(dir)
+	require.NoError(t, WriteFinalEnvelope(envPath, badEnv, 0o600))
+	_, err = ReadFinalEnvelope(dir)
 	require.ErrorContains(t, err, "超出安全上限")
 
-	// 3. 拒绝加密目录中混入符号链接（包含 seal_envelope.json 自身为符号链接与 blob 为符号链接两种情况）。
-	require.NoError(t, WriteSealEnvelope(envPath, env, 0o600))
+	// 3. 拒绝加密目录中混入符号链接（包含 final_envelope.json 自身为符号链接与 blob 为符号链接两种情况）。
+	require.NoError(t, WriteFinalEnvelope(envPath, env, 0o600))
 	outsideFile := filepath.Join(t.TempDir(), "secret.txt")
 	require.NoError(t, os.WriteFile(outsideFile, []byte("outside"), 0o600))
-	require.NoError(t, os.Symlink(outsideFile, filepath.Join(dir, SealBlobIndexName)))
+	require.NoError(t, os.Symlink(outsideFile, filepath.Join(dir, FinalBlobIndexName)))
 	_, err = VerifyDir(dir)
 	require.ErrorContains(t, err, "符号链接")
 
 	symEnvDir := t.TempDir()
-	require.NoError(t, os.Symlink(envPath, filepath.Join(symEnvDir, SealEnvelopeFileName)))
-	_, err = ReadSealEnvelope(symEnvDir)
+	require.NoError(t, os.Symlink(envPath, filepath.Join(symEnvDir, FinalEnvelopeFileName)))
+	_, err = ReadFinalEnvelope(symEnvDir)
 	require.ErrorContains(t, err, "符号链接")
 
-	// 4. DecryptSealedDirContext 拒绝输出目录位于源目录内部，且在已取消 ctx 下零明文残留。
-	_, err = DecryptSealedDir(dir, []byte("passphrase-1234"), filepath.Join(dir, "nested_out"))
+	// 4. DecryptFinalDirContext 拒绝输出目录位于源目录内部，且在已取消 ctx 下零明文残留。
+	_, err = DecryptFinalDir(dir, []byte("passphrase-1234"), filepath.Join(dir, "nested_out"))
 	require.ErrorContains(t, err, "位于其内部")
 
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	outParent := t.TempDir()
-	_, err = DecryptSealedDirContext(cancelCtx, dir, []byte("passphrase-1234"), filepath.Join(outParent, "out"))
+	_, err = DecryptFinalDirContext(cancelCtx, dir, []byte("passphrase-1234"), filepath.Join(outParent, "out"))
 	require.ErrorIs(t, err, context.Canceled)
 	leftovers, readErr := os.ReadDir(outParent)
 	require.NoError(t, readErr)
-	require.Empty(t, leftovers, "取消解密不得残留 .moox-unseal-stage-* 明文目录")
+	require.Empty(t, leftovers, "取消解密不得残留 .moox-decrypt-stage-* 明文目录")
 }
