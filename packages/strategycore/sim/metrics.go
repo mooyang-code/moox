@@ -612,8 +612,12 @@ func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason st
 				a.grossExposureBars++
 			}
 		}
-		if outcome.EquityBefore > 0 && len(outcome.TradedByKey) > 0 && len(ctx.Amounts) > 0 {
-			if capSample, hasCap := BarCapacitySample(outcome.EquityBefore, outcome.TradedByKey, ctx.Amounts); hasCap {
+		capTraded := outcome.TradedByKey
+		if len(outcome.RawTradedByKey) > 0 {
+			capTraded = outcome.RawTradedByKey
+		}
+		if outcome.EquityBefore > 0 && len(capTraded) > 0 && len(ctx.Amounts) > 0 {
+			if capSample, hasCap := BarCapacitySample(outcome.EquityBefore, capTraded, ctx.Amounts); hasCap {
 				a.capacitySamples = append(a.capacitySamples, capSample)
 			}
 		}
@@ -953,19 +957,23 @@ func PeriodsPerYear(calendar, bar string, duration time.Duration) float64 {
 
 // LimitationOptions 控制报告局限说明列表的生成。
 type LimitationOptions struct {
-	LiquidateAfter     int
-	UsesTags           bool
-	UsesSwap           bool
-	HasEquity          bool
-	Calendar           string
-	FundingColumn      string
-	SlippageBps        float64
-	RebalanceThreshold float64
-	FillMode           string
-	HasAdjFactor       bool
-	HasLimitPct        bool
-	CompactBars        bool
-	IsCompute          bool
+	LiquidateAfter       int
+	UsesTags             bool
+	UsesSwap             bool
+	HasEquity            bool
+	Calendar             string
+	FundingColumn        string
+	SlippageBps          float64
+	RebalanceThreshold   float64
+	FillMode             string
+	HasAdjFactor         bool
+	HasLimitPct          bool
+	CompactBars          bool
+	IsCompute            bool
+	StockMarket          string
+	ImpactCoeff          float64
+	MaxImpactBps         float64
+	MaxParticipationRate float64
 }
 
 func attributionLimitation(opts LimitationOptions) string {
@@ -997,6 +1005,17 @@ func Limitations(opts LimitationOptions) []string {
 		fill = "研究回放：按当期 close 加减滑点成交的理想化假设，与实盘在 bar_end 之后成交不同"
 		cost = "成交价按当期 close 加减 " + strconv.FormatFloat(opts.SlippageBps, 'f', -1, 64) + " bps 滑点（买入上浮、卖出下浮），手续费按收盘价的成交额计；手续费不含滑点成本，滑点从权益扣除并单列 total_slippage；不含盘口冲击"
 	}
+	if opts.ImpactCoeff > 0 {
+		if opts.SlippageBps > 0 {
+			cost = strings.TrimSuffix(cost, "；不含盘口冲击") + "；另叠加平方根盘口冲击成本"
+		} else {
+			cost = "手续费按实际成交额计；基础固定滑点为 0，启用平方根盘口冲击成本并从权益扣除单列 total_slippage"
+		}
+	}
+	if opts.StockMarket != "" {
+		cost = strings.Replace(cost, "手续费只按实际成交额计", "手续费按股票市场整手规则、最低佣金与法定税费精确核算", 1)
+		cost = strings.Replace(cost, "手续费按实际成交额计", "手续费按股票市场整手规则、最低佣金与法定税费精确核算", 1)
+	}
 	rebalance := ExactRebalanceLimitation
 	if opts.RebalanceThreshold > 0 {
 		rebalance = "差额不超过目标金额的 " + strconv.FormatFloat(RoundPlaces(opts.RebalanceThreshold*100, 4), 'f', -1, 64) + "% 时不调仓（开仓、清仓与反向照常成交）"
@@ -1025,9 +1044,45 @@ func Limitations(opts LimitationOptions) []string {
 		}
 	}
 	if opts.HasLimitPct {
-		notes = append(notes, "回放按涨跌幅限制列（limit_pct）与前收盘价复权折算校验涨跌停不可成交（涨停不可买、跌停不可卖），未模拟 T+1、整手与印花税；不识别新股上市初期无涨跌幅限制，不还原 2026-07-06 前主板 ST 的 5%，且首根仅向前预读 1 根（首根前一日停牌标的或日内盘中起跑首日不校验）")
+		if opts.StockMarket == "ashare" {
+			notes = append(notes, "回放按涨跌幅限制列（limit_pct）与前收盘价复权折算校验涨跌停不可成交（涨停不可买、跌停不可卖），并已启用 A 股整手（含科创板 200+1、北交所 100+1）、T+1 次交易日解锁、最低佣金、过户费与卖方印花税（除权碎股按理论除权价折现计入现金）；不识别新股上市初期无涨跌幅限制，不还原 2026-07-06 前主板 ST 的 5%，且首根仅向前预读 1 根（首根前一日停牌标的或日内盘中起跑首日不校验）")
+		} else {
+			notes = append(notes, "回放按涨跌幅限制列（limit_pct）与前收盘价复权折算校验涨跌停不可成交（涨停不可买、跌停不可卖），未模拟 T+1、整手与印花税；不识别新股上市初期无涨跌幅限制，不还原 2026-07-06 前主板 ST 的 5%，且首根仅向前预读 1 根（首根前一日停牌标的或日内盘中起跑首日不校验）")
+		}
 	} else if opts.Calendar == "cn_stock" {
-		notes = append(notes, "A 股数据集不含涨跌幅限制列（limit_pct），回放未校验涨跌停不可成交")
+		if opts.StockMarket == "ashare" {
+			notes = append(notes, "A 股数据集不含涨跌幅限制列（limit_pct），回放未校验涨跌停不可成交；已启用 A 股整手（含科创板 200+1、北交所 100+1）、T+1 次交易日解锁、最低佣金、过户费与卖方印花税")
+		} else {
+			notes = append(notes, "A 股数据集不含涨跌幅限制列（limit_pct），回放未校验涨跌停不可成交")
+		}
+	}
+	switch opts.StockMarket {
+	case "hkex":
+		notes = append(notes, "港股整手与税费规则：每手股数（lot_size）按快照静态元数据校验，未对历史改手（Board Lot Change）做逐日时点还原；持仓簿按历史 K 线原价与名义比例扣滑点冲击、不做二次价位（tick）取整，双边计印花税（向上取整至 1 HKD，最低 1 HKD）与四项法定征费")
+	case "usstock":
+		notes = append(notes, "美股整股与税费规则：按 1 股整股记账（不支持碎股买卖，除权碎股按理论除权价折现计入现金），卖方计 SEC Section 31 规费（向上取整至 0.01 USD），未单独扣按股收取的 FINRA TAF 微小规费")
+	}
+	if opts.ImpactCoeff > 0 || opts.MaxParticipationRate > 0 {
+		impactNote := "市场冲击与流动性约束："
+		if opts.ImpactCoeff > 0 {
+			maxBps := opts.MaxImpactBps
+			if maxBps <= 0 {
+				maxBps = position.DefaultMaxImpactBps
+			}
+			impactNote += "启用平方根市场冲击 k=" + strconv.FormatFloat(opts.ImpactCoeff, 'f', -1, 64) +
+				"（封顶 " + strconv.FormatFloat(maxBps, 'f', -1, 64) + " bps）"
+		}
+		if opts.MaxParticipationRate > 0 {
+			if opts.ImpactCoeff > 0 {
+				impactNote += "，"
+			}
+			impactNote += "单根最大成交参与率 p_max=" + strconv.FormatFloat(RoundPlaces(opts.MaxParticipationRate*100, 4), 'f', -1, 64) + "%"
+		}
+		impactNote += "；成交额 <= 0 时开仓/加仓拒单，减仓/平仓/清算按封顶冲击率或基础滑点放行"
+		if opts.FillMode == FillNextOpen {
+			impactNote += "；next_open 模式下按执行根（t+1）整根事后实现成交额 BarAmount 核算流动性（研究执行假设，不跨出截断点 bar_end）"
+		}
+		notes = append(notes, impactNote)
 	}
 	switch {
 	case opts.UsesSwap && opts.FundingColumn != "" && opts.FillMode == FillNextOpen:

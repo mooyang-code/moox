@@ -385,10 +385,13 @@ func (s *Service) syncAccountLocked(
 	orders := append([]exchange.Order(nil), openOrders...)
 	// 外部订单可能没有客户端订单号，挂单要同时按交易所订单号比对。
 	// 订单号是各市场各自的序列，现货和合约可能撞号，所以都带上市场。
-	openByClient := make(map[string]struct{}, len(openOrders))
+	openByClient := make(map[string]struct{}, len(openOrders)*2)
 	openByExchange := make(map[string]struct{}, len(openOrders))
 	for _, current := range openOrders {
 		openByClient[orderIdentityKey(current.Market, current.ClientOrderID)] = struct{}{}
+		if cloid, ok := exchange.NormalizeCloid(current.ClientOrderID); ok {
+			openByClient[orderIdentityKey(current.Market, cloid)] = struct{}{}
+		}
 		openByExchange[orderIdentityKey(current.Market, current.ExchangeOrderID)] = struct{}{}
 	}
 	var missing, gone []store.OrderRecord
@@ -399,6 +402,11 @@ func (s *Service) syncAccountLocked(
 		localMarket := exchange.MarketType(local.MarketType)
 		if _, found := openByClient[orderIdentityKey(localMarket, local.ClientOrderID)]; found {
 			continue
+		}
+		if local.ExchangeCloid != "" {
+			if _, found := openByClient[orderIdentityKey(localMarket, strings.ToLower(local.ExchangeCloid))]; found {
+				continue
+			}
 		}
 		if _, found := openByExchange[orderIdentityKey(localMarket, local.ExchangeOrderID)]; found && local.ExchangeOrderID != "" {
 			continue
@@ -1293,7 +1301,7 @@ func (s *Service) ensureOrderForFill(
 		}
 	}
 	if fill.ClientOrderID != "" {
-		if record, err := s.Store.GetOrderByClientID(
+		if record, err := s.lookupOrderByClientOrCloid(
 			ctx,
 			account.SpaceID,
 			account.TradingAccountID,
@@ -1339,6 +1347,50 @@ func (s *Service) ensureOrderForFill(
 	// with a stale one); never let that collapse fills from two instruments.
 	current.ExchangeSymbol = fill.ExchangeSymbol
 	current.Market = fill.Market
+	// 成交本身只带 oid（如 Hyperliquid WsFill 不含 cloid）且本地单尚未回填 oid 时，
+	// 先拿交易所回查出的 ClientOrderID / cloid 反查本地订单并绑定 oid，避免把自家单误导成 EXTERNAL 外部单并误停组合。
+	if !synthetic && strings.TrimSpace(current.ClientOrderID) != "" {
+		if record, err := s.lookupOrderByClientOrCloid(
+			ctx,
+			account.SpaceID,
+			account.TradingAccountID,
+			current.Market,
+			current.ClientOrderID,
+		); err == nil {
+			if record.ExchangeSymbol != fill.ExchangeSymbol {
+				return false, fmt.Errorf(
+					"trade account sync: fill symbol %q conflicts with local order symbol %q",
+					fill.ExchangeSymbol,
+					record.ExchangeSymbol,
+				)
+			}
+			exchangeOrderID := fill.ExchangeOrderID
+			if exchangeOrderID == "" {
+				exchangeOrderID = current.ExchangeOrderID
+			}
+			if exchangeOrderID != "" {
+				if record.ExchangeOrderID != "" && record.ExchangeOrderID != exchangeOrderID {
+					return false, fmt.Errorf("trade account sync: conflicting Exchange order ID")
+				}
+				if record.ExchangeOrderID == "" {
+					expected := record.Version
+					record.ExchangeOrderID = exchangeOrderID
+					record.Version++
+					if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
+						return tx.UpdateOrder(record, expected)
+					}); err != nil {
+						return false, err
+					}
+				}
+			}
+			if err := s.observeOrderFills(ctx, account, record, current); err != nil {
+				return false, err
+			}
+			return record.OwnerType == string(orderdomain.OwnerExternal), nil
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, err
+		}
+	}
 	batchFilled := syntheticQuantity
 	if batchFilled.Cmp(shared.Zero()) <= 0 {
 		batchFilled = fill.Quantity
@@ -1350,7 +1402,7 @@ func (s *Service) ensureOrderForFill(
 	if err := s.observeOrderFills(ctx, account, imported, current); err != nil {
 		return false, err
 	}
-	return true, nil
+	return imported.OwnerType == string(orderdomain.OwnerExternal), nil
 }
 
 func fillBatchKey(fill exchange.Fill) string {
@@ -1363,6 +1415,34 @@ func fillBatchKey(fill exchange.Fill) string {
 	return ""
 }
 
+// lookupOrderByClientOrCloid 先按 client_order_id 精确查找本地订单；未命中且标识为合法 128-bit cloid 时，
+// 回退按 c_exchange_cloid 反向查找并核对市场类型，防止 Hyperliquid 仅回传 cloid 时误判为 EXTERNAL 外部单。
+func (s *Service) lookupOrderByClientOrCloid(
+	ctx context.Context,
+	spaceID string,
+	tradingAccountID string,
+	market exchange.MarketType,
+	clientOrderID string,
+) (store.OrderRecord, error) {
+	record, err := s.Store.GetOrderByClientID(ctx, spaceID, tradingAccountID, market, clientOrderID)
+	if err == nil || !errors.Is(err, gorm.ErrRecordNotFound) {
+		return record, err
+	}
+	if cloid, ok := exchange.NormalizeCloid(clientOrderID); ok {
+		record, cloidErr := s.Store.GetOrderByExchangeCloid(ctx, spaceID, tradingAccountID, cloid)
+		if cloidErr == nil {
+			if exchange.MarketType(record.MarketType) == market {
+				return record, nil
+			}
+			return store.OrderRecord{}, gorm.ErrRecordNotFound
+		}
+		if !errors.Is(cloidErr, gorm.ErrRecordNotFound) {
+			return store.OrderRecord{}, cloidErr
+		}
+	}
+	return store.OrderRecord{}, gorm.ErrRecordNotFound
+}
+
 func (s *Service) applyOrder(
 	ctx context.Context,
 	account store.TradingAccountRecord,
@@ -1372,7 +1452,7 @@ func (s *Service) applyOrder(
 	var err error
 	switch {
 	case current.ClientOrderID != "":
-		record, err = s.Store.GetOrderByClientID(
+		record, err = s.lookupOrderByClientOrCloid(
 			ctx,
 			account.SpaceID,
 			account.TradingAccountID,
@@ -1403,7 +1483,7 @@ func (s *Service) applyOrder(
 		if observeErr := s.observeOrderFills(ctx, account, record, current); observeErr != nil {
 			return false, false, "", observeErr
 		}
-		return true, true, "", s.applyOrderState(ctx, record, current)
+		return true, record.OwnerType == string(orderdomain.OwnerExternal), "", s.applyOrderState(ctx, record, current)
 	}
 	if err != nil {
 		return false, false, "", err
@@ -1576,8 +1656,8 @@ func (s *Service) importExternalOrder(
 		current.Quantity.Cmp(shared.Zero()) <= 0 {
 		return store.OrderRecord{}, fmt.Errorf("trade account sync: incomplete external order")
 	}
-	clientOrderID := current.ClientOrderID
-	if strings.TrimSpace(clientOrderID) == "" {
+	clientOrderID := strings.TrimSpace(current.ClientOrderID)
+	if clientOrderID == "" {
 		clientOrderID = "external-" + string(current.Market) + "-" + current.ExchangeSymbol + "-" + current.ExchangeOrderID
 	}
 	environment := account.Environment
@@ -1652,12 +1732,18 @@ func (s *Service) importExternalOrder(
 	if synthetic {
 		orderIDPrefix = orderdomain.SyntheticOrderIDPrefix
 	}
+	exchangeCloid := ""
+	if exchange.Exchange(account.Exchange) == exchange.ExchangeHyperliquid {
+		if normalizedCloid, ok := exchange.NormalizeCloid(current.ClientOrderID); ok {
+			exchangeCloid = normalizedCloid
+		}
+	}
 	record := store.OrderRecord{
 		SpaceID: account.SpaceID,
 		OrderID: orderIDPrefix + account.TradingAccountID + ":" + string(current.Market) + ":" +
 			current.ExchangeSymbol + ":" + current.ExchangeOrderID,
 		TradingAccountID: account.TradingAccountID,
-		ClientOrderID:    clientOrderID, ExchangeOrderID: current.ExchangeOrderID,
+		ClientOrderID:    clientOrderID, ExchangeCloid: exchangeCloid, ExchangeOrderID: current.ExchangeOrderID,
 		Exchange: account.Exchange, MarketType: string(current.Market),
 		ExchangeSymbol: current.ExchangeSymbol, OrderType: string(orderType),
 		TimeInForce: string(tif), Side: string(current.Side),
@@ -1675,13 +1761,27 @@ func (s *Service) importExternalOrder(
 		return tx.CreateOrder(record)
 	})
 	if errors.Is(err, store.ErrConflict) {
-		return s.Store.GetOrderByClientID(
+		if existing, lookupErr := s.lookupOrderByClientOrCloid(
 			ctx,
 			account.SpaceID,
 			account.TradingAccountID,
 			current.Market,
 			clientOrderID,
-		)
+		); lookupErr == nil {
+			return existing, nil
+		} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			return store.OrderRecord{}, lookupErr
+		}
+		if current.ExchangeOrderID != "" {
+			return s.Store.GetOrderByExchangeID(
+				ctx,
+				account.SpaceID,
+				account.TradingAccountID,
+				exchange.SymbolKey{Market: current.Market, Symbol: current.ExchangeSymbol},
+				current.ExchangeOrderID,
+			)
+		}
+		return store.OrderRecord{}, gorm.ErrRecordNotFound
 	}
 	return record, err
 }

@@ -1,6 +1,7 @@
 package risk
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func (c venueSessions) Descriptor(name exchange.Exchange) (execution.ExchangeDes
 func (f *riskFixture) addPortfolio(spaceID, logicalID, accountID, name, exchangeName, asset string) {
 	f.t.Helper()
 	markets := []string{"equity"}
-	if exchangeName == "binance" {
+	if exchangeName == "binance" || exchangeName == "okx" || exchangeName == "hyperliquid" {
 		markets = []string{"swap"}
 	}
 	f.tx(func(tx *store.Tx) error {
@@ -86,14 +87,29 @@ func (f *riskFixture) withSecondPortfolio() {
 	f.pointsAt(testSpace, secondLogical, "2026-12-21 09:58", "126", "126")
 }
 
+func (f *riskFixture) bucketRules(spaceID, asset string, document risksettings.Document) {
+	f.t.Helper()
+	require.NoError(f.t, f.service.UpdateTotalSettings(f.ctx, spaceID, "PAPER", asset, document))
+}
+
 func (f *riskFixture) spaceRules(spaceID string, document risksettings.Document) {
 	f.t.Helper()
-	require.NoError(f.t, f.service.UpdateTotalSettings(f.ctx, spaceID, "PAPER", document))
+	_, asset := totalMarket(spaceID)
+	f.bucketRules(spaceID, asset, document)
 }
 
 func (f *riskFixture) totalRules(document risksettings.Document) {
 	f.t.Helper()
-	f.spaceRules(testSpace, document)
+	f.bucketRules(testSpace, "USDT", document)
+}
+
+func (f *riskFixture) bucketEvents(spaceID, asset string, activeOnly bool) []store.RiskTotalEventRecord {
+	f.t.Helper()
+	events, err := f.store.ListRiskTotalEvents(f.ctx, store.RiskTotalEventQuery{
+		SpaceID: spaceID, Environment: "PAPER", SettlementAsset: asset, ActiveOnly: activeOnly,
+	})
+	require.NoError(f.t, err)
+	return events
 }
 
 func (f *riskFixture) spaceEvents(spaceID string, activeOnly bool) []store.RiskTotalEventRecord {
@@ -105,20 +121,26 @@ func (f *riskFixture) spaceEvents(spaceID string, activeOnly bool) []store.RiskT
 
 func (f *riskFixture) totalEvents(activeOnly bool) []store.RiskTotalEventRecord {
 	f.t.Helper()
-	return f.spaceEvents(testSpace, activeOnly)
+	return f.bucketEvents(testSpace, "USDT", activeOnly)
 }
 
-func (f *riskFixture) spaceStatus(spaceID string) TotalStatus {
+func (f *riskFixture) bucketStatus(spaceID, asset string) TotalStatus {
 	f.t.Helper()
-	statuses, err := f.service.TotalStatuses(f.ctx, spaceID, "PAPER")
+	statuses, err := f.service.TotalStatuses(f.ctx, spaceID, "PAPER", asset)
 	require.NoError(f.t, err)
 	require.Len(f.t, statuses, 1)
 	return statuses[0]
 }
 
+func (f *riskFixture) spaceStatus(spaceID string) TotalStatus {
+	f.t.Helper()
+	_, asset := totalMarket(spaceID)
+	return f.bucketStatus(spaceID, asset)
+}
+
 func (f *riskFixture) totalStatusNow() TotalStatus {
 	f.t.Helper()
-	return f.spaceStatus(testSpace)
+	return f.bucketStatus(testSpace, "USDT")
 }
 
 func amountRule(limit string, action risksettings.Action) risksettings.Document {
@@ -138,6 +160,7 @@ func TestTotalTriggersAcrossPortfoliosAndRestricts(t *testing.T) {
 	require.Len(t, events, 1)
 	event := events[0]
 	require.Equal(t, testSpace, event.SpaceID)
+	require.Equal(t, "USDT", event.SettlementAsset)
 	require.Equal(t, "daily_loss_ratio", event.Rule)
 	require.Equal(t, "PAUSE_FLATTEN", event.Action)
 	require.Equal(t, "0.1", event.Observed)
@@ -170,7 +193,7 @@ func TestTotalTriggersAcrossPortfoliosAndRestricts(t *testing.T) {
 
 	status := f.totalStatusNow()
 	require.True(t, status.Restricted)
-	require.Equal(t, "USDT", status.Currency)
+	require.Equal(t, "USDT", status.SettlementAsset)
 	require.Equal(t, 2, status.Accounts)
 	require.Equal(t, "0.1", status.Rules[0].Readings.Current.Value.String())
 	require.Equal(t, "24", status.Rules[1].Readings.Current.Value.String(), "没开启的金额规则也给当前值")
@@ -185,7 +208,7 @@ func TestTotalTriggersAcrossPortfoliosAndRestricts(t *testing.T) {
 
 	breached, _, err := f.service.Attention(f.ctx, f.now)
 	require.NoError(t, err)
-	require.Contains(t, breached, "全部组合（space-1模拟盘）：当日亏损比例达到上限（已限制开仓，等待清仓）")
+	require.Contains(t, breached, "全部组合（space-1模拟盘 USDT）：当日亏损比例达到上限（已限制开仓，等待清仓）")
 
 	// 有未解除记录时不重复触发。
 	f.run()
@@ -217,14 +240,14 @@ func TestTotalFlattenStatusAndRelease(t *testing.T) {
 	save := func(logicalID, status string) {
 		saveAction(logicalID, totalFlattenActionID(event.EventID, logicalID), store.ActionFlatten, store.ActionSourceRisk, status)
 	}
-	release := func(spaceID, environment string, ids []string, note string) error {
-		return f.service.ReleaseTotal(f.ctx, spaceID, environment, ids, note)
+	release := func(spaceID, environment, asset string, ids []string, note string) error {
+		return f.service.ReleaseTotal(f.ctx, spaceID, environment, asset, ids, note)
 	}
 	save(testLogical, store.ActionStatusCompleted)
 	require.Empty(t, f.totalStatusNow().Events[0].FlattenStatus, "另一个组合还没开始")
 	save(secondLogical, store.ActionStatusRunning)
 	require.Equal(t, store.ActionStatusRunning, f.totalStatusNow().Events[0].FlattenStatus)
-	require.ErrorIs(t, release(testSpace, "PAPER", []string{event.EventID}, "解除"), ErrReleaseRejected, "清仓进行中不能解除")
+	require.ErrorIs(t, release(testSpace, "PAPER", "USDT", []string{event.EventID}, "解除"), ErrReleaseRejected, "清仓进行中不能解除")
 	save(secondLogical, store.ActionStatusPartial)
 	entry := f.totalStatusNow().Events[0]
 	require.Equal(t, store.ActionStatusPartial, entry.FlattenStatus)
@@ -232,15 +255,16 @@ func TestTotalFlattenStatusAndRelease(t *testing.T) {
 
 	// 组合在做别的清仓类动作（减仓、下架清仓）时同样不能解除限制。
 	saveAction(testLogical, "reduce-1", store.ActionReduce, store.ActionSourceMargin, store.ActionStatusRunning)
-	require.ErrorIs(t, release(testSpace, "PAPER", []string{event.EventID}, "解除"), ErrReleaseRejected, "减仓进行中不能解除")
+	require.ErrorIs(t, release(testSpace, "PAPER", "USDT", []string{event.EventID}, "解除"), ErrReleaseRejected, "减仓进行中不能解除")
 	saveAction(testLogical, "reduce-1", store.ActionReduce, store.ActionSourceMargin, store.ActionStatusCompleted)
 
-	require.ErrorIs(t, release(testSpace, "PAPER", []string{event.EventID, "missing"}, "解除"), ErrReleaseRejected)
-	require.ErrorIs(t, release(testSpace, "PAPER", []string{event.EventID}, " "), store.ErrInvalidRecord)
-	require.ErrorIs(t, release(testSpace, "PRODUCTION", []string{event.EventID}, "解除"), ErrReleaseRejected, "只能按记录所在环境解除")
-	require.ErrorIs(t, release(cnSpace, "PAPER", []string{event.EventID}, "解除"), ErrReleaseRejected, "只能按记录所在空间解除")
-	require.ErrorIs(t, release("", "PAPER", []string{event.EventID}, "解除"), store.ErrInvalidRecord)
-	require.NoError(t, release(testSpace, "PAPER", []string{event.EventID}, "已核对"))
+	require.ErrorIs(t, release(testSpace, "PAPER", "USDT", []string{event.EventID, "missing"}, "解除"), ErrReleaseRejected)
+	require.ErrorIs(t, release(testSpace, "PAPER", "USDT", []string{event.EventID}, " "), store.ErrInvalidRecord)
+	require.ErrorIs(t, release(testSpace, "PAPER", "USDC", []string{event.EventID}, "解除"), ErrReleaseRejected, "只能按记录所在结算币解除")
+	require.ErrorIs(t, release(testSpace, "PRODUCTION", "USDT", []string{event.EventID}, "解除"), ErrReleaseRejected, "只能按记录所在环境解除")
+	require.ErrorIs(t, release(cnSpace, "PAPER", "CNY", []string{event.EventID}, "解除"), ErrReleaseRejected, "只能按记录所在空间解除")
+	require.ErrorIs(t, release("", "PAPER", "USDT", []string{event.EventID}, "解除"), store.ErrInvalidRecord)
+	require.NoError(t, release(testSpace, "PAPER", "USDT", []string{event.EventID}, "已核对"))
 	require.Empty(t, f.totalEvents(true))
 	require.Equal(t, store.RiskReleaseUser, f.totalEvents(false)[0].ReleaseSource)
 	restricted, err := f.store.HasRiskRestriction(f.ctx, testSpace, testLogical)
@@ -279,36 +303,91 @@ func TestTotalNewPortfolioDoesNotMaskLoss(t *testing.T) {
 	require.Equal(t, "10", events[0].Observed)
 }
 
-// 按别的币种结算的组合不计入合计（不做汇率换算），但触发后和其他组合一样限制开仓。
-func TestTotalCountsOnlySpaceCurrency(t *testing.T) {
+// 同一空间同一环境下，USDC 与 USDT 分桶完全隔离：
+// USDC 总风控触发只暂停/清仓 USDC 逻辑组合，USDT 逻辑组合保持活跃不受影响；反之亦然；解除、设置、现金流与查询均按分桶独立。
+func TestTotalBucketsIsolateUSDTAndUSDC(t *testing.T) {
 	f := newRiskFixture(t, store.ControlStrategy)
-	f.addPortfolio(testSpace, secondLogical, secondAccount, "USDC组合", "binance", "USDC")
+	f.addPortfolio(testSpace, secondLogical, secondAccount, "USDC组合", "hyperliquid", "USDC")
 	f.pointsAt(testSpace, secondLogical, "2026-12-21 00:00", "1000", "1000")
-	f.pointsAt(testSpace, secondLogical, "2026-12-21 09:58", "500", "500")
-	f.lossPoints()
-	f.totalRules(amountRule("20", risksettings.ActionPause))
+	f.pointsAt(testSpace, secondLogical, "2026-12-21 09:58", "800", "800") // USDC 亏 200（20%）
+	f.lossPoints()                                                         // USDT 亏 10（10%）
+
+	// 第一步：只开启 USDC 分桶风控（阈值 100 USDC，暂停并清仓），USDT 阈值为 50 USDT（未超限）。
+	f.bucketRules(testSpace, "USDC", amountRule("100", risksettings.ActionPauseFlatten))
+	f.bucketRules(testSpace, "USDT", amountRule("50", risksettings.ActionPauseFlatten))
 
 	f.run()
-	require.Empty(t, f.totalEvents(false), "只计 USDT 组合的 10")
-	status := f.totalStatusNow()
-	require.Equal(t, 1, status.Accounts)
-	require.Equal(t, []string{"USDC组合（USDC）"}, status.ExcludedAccounts)
-	_, unreadable, err := f.service.Attention(f.ctx, f.now)
-	require.NoError(t, err)
-	require.Empty(t, unreadable)
 
-	f.totalRules(amountRule("9", risksettings.ActionPause))
+	// USDC 分桶触发，且仅暂停并清仓 USDC 组合；同空间同环境的 USDT 组合保持正常活跃与未受限。
+	usdcEvents := f.bucketEvents(testSpace, "USDC", true)
+	require.Len(t, usdcEvents, 1)
+	require.Equal(t, "USDC", usdcEvents[0].SettlementAsset)
+	require.Equal(t, "200", usdcEvents[0].Observed)
+	require.Empty(t, f.bucketEvents(testSpace, "USDT", false), "USDT 未超限不得触发")
+
+	usdcLogical, err := f.store.GetLogicalAccount(f.ctx, testSpace, secondLogical)
+	require.NoError(t, err)
+	require.NotEmpty(t, usdcLogical.PauseReason, "USDC 组合应被暂停")
+	require.True(t, f.logical().IsActive(), "USDC 总风控不得误停同空间同环境的 USDT 组合")
+	require.Empty(t, f.logical().PauseReason)
+
+	usdcRestricted, err := f.store.HasRiskRestriction(f.ctx, testSpace, secondLogical)
+	require.NoError(t, err)
+	require.True(t, usdcRestricted)
+	usdtRestricted, err := f.store.HasRiskRestriction(f.ctx, testSpace, testLogical)
+	require.NoError(t, err)
+	require.False(t, usdtRestricted, "USDT 组合不得被 USDC 总风控限制开仓")
+
+	require.Equal(t, []string{
+		"risk-" + usdcEvents[0].EventID + "-" + secondLogical + "|" + secondLogical + "|" + usdcEvents[0].EventID + "|风控清仓：全部组合当日亏损金额",
+	}, f.flattened, "只清仓 USDC 组合，不清仓 USDT 组合")
+
+	// 全量查询 TotalStatuses 同时列出 USDT 与 USDC 两个分桶，状态各自准确。
+	allStatuses, err := f.service.TotalStatuses(f.ctx, testSpace, "PAPER", "")
+	require.NoError(t, err)
+	require.Len(t, allStatuses, 2)
+	require.Equal(t, "USDT", allStatuses[0].SettlementAsset)
+	require.False(t, allStatuses[0].Restricted)
+	require.Equal(t, 1, allStatuses[0].Accounts)
+	require.Equal(t, "10", allStatuses[0].Rules[1].Readings.Current.Value.String())
+	require.Equal(t, "USDC", allStatuses[1].SettlementAsset)
+	require.True(t, allStatuses[1].Restricted)
+	require.Equal(t, 1, allStatuses[1].Accounts)
+	require.Equal(t, "200", allStatuses[1].Rules[1].Readings.Current.Value.String())
+
+	// 单个组合 Statuses 中仅 USDC 组合展示 TotalRestriction，USDT 组合不受影响。
+	portfolioStatuses, err := f.service.Statuses(f.ctx, StatusQuery{SpaceID: testSpace})
+	require.NoError(t, err)
+	byID := map[string]Status{}
+	for _, st := range portfolioStatuses {
+		byID[st.Logical.LogicalAccountID] = st
+	}
+	require.False(t, byID[testLogical].Restricted)
+	require.Empty(t, byID[testLogical].TotalRestriction)
+	require.True(t, byID[secondLogical].Restricted)
+	require.NotEmpty(t, byID[secondLogical].TotalRestriction)
+
+	// 第二步：解除 USDC 分桶事件并恢复 USDC 组合，然后把 USDT 阈值调到 9（触发 PAUSE），验证反向隔离（只停 USDT 不停 USDC）。
+	require.NoError(t, f.service.ReleaseTotal(f.ctx, testSpace, "PAPER", "USDC", []string{usdcEvents[0].EventID}, "已核对"))
+	f.tx(func(tx *store.Tx) error { return tx.ResumeLogicalAccount(testSpace, secondLogical) })
+	f.bucketRules(testSpace, "USDT", amountRule("9", risksettings.ActionPause))
+
 	f.run()
-	require.Len(t, f.totalEvents(true), 1)
-	second, err := f.store.GetLogicalAccount(f.ctx, testSpace, secondLogical)
+	require.Len(t, f.bucketEvents(testSpace, "USDT", true), 1)
+	require.Empty(t, f.bucketEvents(testSpace, "USDC", true))
+	require.False(t, f.logical().IsActive(), "USDT 组合应被暂停")
+	usdcLogical, err = f.store.GetLogicalAccount(f.ctx, testSpace, secondLogical)
 	require.NoError(t, err)
-	require.NotEmpty(t, second.PauseReason)
+	require.True(t, usdcLogical.IsActive(), "USDT 总风控不得误停 USDC 组合")
 
-	// 规则全部关掉时删掉设置行。
-	f.totalRules(risksettings.Document{})
-	_, found, err := f.store.GetRiskTotalSettings(f.ctx, testSpace, "PAPER")
+	// 规则全部关掉时只删掉对应结算币的设置行，不影响另一结算币分桶。
+	f.bucketRules(testSpace, "USDT", risksettings.Document{})
+	_, foundUSDT, err := f.store.GetRiskTotalSettings(f.ctx, testSpace, "PAPER", "USDT")
 	require.NoError(t, err)
-	require.False(t, found)
+	require.False(t, foundUSDT)
+	_, foundUSDC, err := f.store.GetRiskTotalSettings(f.ctx, testSpace, "PAPER", "USDC")
+	require.NoError(t, err)
+	require.True(t, foundUSDC)
 }
 
 // 股票空间按人民币合计，只在交易时段内判断；设置和记录都按空间分开。
@@ -319,7 +398,7 @@ func TestTotalStockSpaceJudgesOnlyInSession(t *testing.T) {
 	f.pointsAt(cnSpace, cnLogical, "2026-12-21 09:58", "900", "900")
 	f.lossPoints()
 	f.spaceRules(cnSpace, amountRule("30", risksettings.ActionPause))
-	view, err := f.service.TotalSettings(f.ctx, testSpace, "PAPER")
+	view, err := f.service.TotalSettings(f.ctx, testSpace, "PAPER", "USDT")
 	require.NoError(t, err)
 	require.Empty(t, risksettings.Enabled(view.Effective), "别的空间没有设置")
 
@@ -333,10 +412,10 @@ func TestTotalStockSpaceJudgesOnlyInSession(t *testing.T) {
 	require.Len(t, events, 1)
 	require.Equal(t, "100", events[0].Observed)
 	require.Empty(t, f.totalEvents(false))
-	require.Equal(t, "CNY", f.spaceStatus(cnSpace).Currency)
+	require.Equal(t, "CNY", f.spaceStatus(cnSpace).SettlementAsset)
 	breached, _, err := f.service.Attention(f.ctx, f.now)
 	require.NoError(t, err)
-	require.Equal(t, []string{"全部组合（A 股模拟盘）：当日亏损金额达到上限（已限制开仓）"}, breached)
+	require.Equal(t, []string{"全部组合（A 股模拟盘 CNY）：当日亏损金额达到上限（已限制开仓）"}, breached)
 }
 
 // 某个组合一次异常值之后没有新点时，其他组合继续写点也不能把它算两次；它连续两个点都异常才触发。
@@ -401,4 +480,16 @@ func TestTotalAlertsEndNextDayOrOnSettingsChange(t *testing.T) {
 	f.run()
 	require.Empty(t, f.totalEvents(true))
 	require.Equal(t, store.RiskReleaseDayRoll, f.totalEvents(false)[0].ReleaseSource)
+}
+
+func TestTotalStatusesRejectsWhitespaceAndInvalidSettlementAsset(t *testing.T) {
+	f := newRiskFixture(t, store.ControlStrategy)
+	for _, bad := range []string{"   ", "\t", "USD$", "USDT;DROP", "中文", "A B"} {
+		_, err := f.service.TotalStatuses(context.Background(), testSpace, "PAPER", bad)
+		require.ErrorIs(t, err, store.ErrInvalidRecord, "settlementAsset=%q 应被拒绝", bad)
+	}
+	// 空串仍表示不过滤，返回默认及活跃分桶。
+	statuses, err := f.service.TotalStatuses(context.Background(), testSpace, "PAPER", "")
+	require.NoError(t, err)
+	require.NotEmpty(t, statuses)
 }

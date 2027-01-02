@@ -77,31 +77,16 @@ func (s *Service) ImportSecrets(ctx context.Context, req *pb.ImportSecretsReq) (
 			rsp.Failed = append(rsp.Failed, label+"："+reason)
 			continue
 		}
-		existing, err := s.store.FindByID(ctx, record.SecretID)
-		switch {
-		case err == nil && !req.GetOverwrite():
+		action, reason := s.importOneSecret(ctx, record, req.GetOverwrite(), actor)
+		switch action {
+		case "skipped":
 			rsp.Skipped = append(rsp.Skipped, label)
-		case err == nil:
-			existing.Name, existing.Description, existing.Category, existing.Provider = record.Name, record.Description, record.Category, record.Provider
-			existing.SecretType, existing.KeyID, existing.SecretValue = record.SecretType, record.KeyID, record.SecretValue
-			existing.ExtraConfig, existing.Status = record.ExtraConfig, record.Status
-			if err := s.store.Update(ctx, existing); err != nil {
-				log.ErrorContextf(ctx, "[Secret] ImportSecrets update %s failed: %v", record.SecretID, err)
-				rsp.Failed = append(rsp.Failed, label+"：覆盖失败")
-				continue
-			}
+		case "updated":
 			rsp.Updated++
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			record.Creator = actor
-			if err := s.store.Create(ctx, record); err != nil {
-				log.ErrorContextf(ctx, "[Secret] ImportSecrets create %s failed: %v", record.SecretID, err)
-				rsp.Failed = append(rsp.Failed, label+"：创建失败")
-				continue
-			}
+		case "created":
 			rsp.Created++
 		default:
-			log.ErrorContextf(ctx, "[Secret] ImportSecrets lookup %s failed: %v", record.SecretID, err)
-			rsp.Failed = append(rsp.Failed, label+"：查询失败")
+			rsp.Failed = append(rsp.Failed, label+"："+reason)
 		}
 	}
 	log.InfoContextf(ctx, "[Secret] ImportSecrets actor=%s total=%d created=%d updated=%d skipped=%d failed=%d overwrite=%t",
@@ -169,4 +154,53 @@ func importRecord(item bundleSecret) (*model.Secret, string) {
 		record.SecretID = dao.GenerateSecretID()
 	}
 	return record, ""
+}
+
+// importOneSecret 在单次持锁周期内完成查询、Hyperliquid 唯一性校验与写入（Create/Update），杜绝查重到落库间的 TOCTOU 竞态。
+func (s *Service) importOneSecret(ctx context.Context, record *model.Secret, overwrite bool, actor string) (string, string) {
+	s.hyperliquidMu.Lock()
+	defer s.hyperliquidMu.Unlock()
+
+	existing, err := s.store.FindByID(ctx, record.SecretID)
+	switch {
+	case err == nil && !overwrite:
+		return "skipped", ""
+	case err == nil:
+		if isHyperliquidSecret(record) && record.Status == "active" {
+			identity, ok := extractHyperliquidIdentity(record.ExtraConfig)
+			if !ok {
+				return "failed", "Hyperliquid 密钥配置无效"
+			}
+			if err := s.checkHyperliquidUniqueness(ctx, identity, record.SecretValue, existing.SecretID); err != nil {
+				return "failed", err.Error()
+			}
+		}
+		existing.Name, existing.Description, existing.Category, existing.Provider = record.Name, record.Description, record.Category, record.Provider
+		existing.SecretType, existing.KeyID, existing.SecretValue = record.SecretType, record.KeyID, record.SecretValue
+		existing.ExtraConfig, existing.Status = record.ExtraConfig, record.Status
+		if err := s.store.Update(ctx, existing); err != nil {
+			log.ErrorContextf(ctx, "[Secret] ImportSecrets update %s failed: %v", record.SecretID, err)
+			return "failed", "覆盖失败"
+		}
+		return "updated", ""
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		if isHyperliquidSecret(record) && record.Status == "active" {
+			identity, ok := extractHyperliquidIdentity(record.ExtraConfig)
+			if !ok {
+				return "failed", "Hyperliquid 密钥配置无效"
+			}
+			if err := s.checkHyperliquidUniqueness(ctx, identity, record.SecretValue, ""); err != nil {
+				return "failed", err.Error()
+			}
+		}
+		record.Creator = actor
+		if err := s.store.Create(ctx, record); err != nil {
+			log.ErrorContextf(ctx, "[Secret] ImportSecrets create %s failed: %v", record.SecretID, err)
+			return "failed", "创建失败"
+		}
+		return "created", ""
+	default:
+		log.ErrorContextf(ctx, "[Secret] ImportSecrets lookup %s failed: %v", record.SecretID, err)
+		return "failed", "查询失败"
+	}
 }

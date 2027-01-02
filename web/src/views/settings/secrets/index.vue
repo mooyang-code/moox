@@ -126,16 +126,23 @@
             <a-input v-model="form.name" placeholder="例如：交易所-生产环境" />
           </a-form-item>
           <a-form-item field="category" label="分类" required>
-            <a-select v-model="form.category" placeholder="选择分类" @change="onCategoryChange">
+            <a-select v-model="form.category" :disabled="editingHyperliquid" placeholder="选择分类" @change="onCategoryChange">
               <a-option v-for="item in categoryOptions" :key="item.value" :value="item.value">{{ item.label }}</a-option>
             </a-select>
           </a-form-item>
           <a-form-item field="provider" :label="isExchangeCategory ? '交易所' : '提供方'" :required="isExchangeCategory">
-            <a-select v-if="isExchangeCategory" v-model="form.provider" allow-create placeholder="选择交易所">
+            <a-select
+              v-if="isExchangeCategory"
+              v-model="form.provider"
+              :disabled="editingHyperliquid"
+              allow-create
+              placeholder="选择交易所"
+            >
               <a-option value="binance">币安 (binance)</a-option>
               <a-option value="okx">OKX (okx)</a-option>
+              <a-option value="hyperliquid">Hyperliquid (hyperliquid)</a-option>
             </a-select>
-            <a-input v-else v-model="form.provider" placeholder="例如：tencent / s3 / mysql" />
+            <a-input v-else v-model="form.provider" :disabled="editingHyperliquid" placeholder="例如：tencent / s3 / mysql" />
           </a-form-item>
           <a-form-item v-if="isExchangeCategory" field="environment" label="环境" required>
             <a-radio-group v-model="exchangeExtra.environment">
@@ -161,22 +168,69 @@
           </a-form-item>
           <a-form-item
             field="key_id"
-            :label="isExchangeCategory ? 'API Key' : '标识 (Key ID)'"
-            :required="isExchangeCategory"
+            :label="isHyperliquidProvider ? 'Agent Wallet 地址（可选）' : isExchangeCategory ? 'API Key' : '标识 (Key ID)'"
+            :required="isExchangeCategory && !isHyperliquidProvider"
             :help="editing ? '密钥材料创建后不可修改。要更换：新建一条，把用它的地方改过去，再删掉旧的' : undefined"
           >
             <a-input
               v-model="form.key_id"
               :disabled="editing"
-              :placeholder="isExchangeCategory ? '输入交易所 API Key' : '公开标识，如 SecretId / 用户名 / API Key'"
+              :placeholder="
+                isHyperliquidProvider
+                  ? '可选：Agent Wallet 公钥地址（0x...）'
+                  : isExchangeCategory
+                    ? '输入交易所 API Key'
+                    : '公开标识，如 SecretId / 用户名 / API Key'
+              "
             />
           </a-form-item>
-          <a-form-item field="secret_value" :label="isExchangeCategory ? 'Secret Key' : '密钥值'" :required="!editing">
+          <a-form-item
+            field="secret_value"
+            :label="isHyperliquidProvider ? 'Agent Wallet 私钥' : isExchangeCategory ? 'Secret Key' : '密钥值'"
+            :required="!editing"
+          >
             <a-input-password
               v-model="form.secret_value"
               :disabled="editing"
-              :placeholder="editing ? '创建后不可修改' : isExchangeCategory ? '输入交易所 Secret Key' : '输入密钥值'"
+              :placeholder="
+                editing
+                  ? '创建后不可修改'
+                  : isHyperliquidProvider
+                    ? '输入 Hyperliquid Agent Wallet 私钥（加密存储，不回显）'
+                    : isExchangeCategory
+                      ? '输入交易所 Secret Key'
+                      : '输入密钥值'
+              "
               allow-clear
+            />
+          </a-form-item>
+          <a-form-item
+            v-if="isExchangeCategory && isHyperliquidProvider"
+            field="main_wallet_address"
+            label="主钱包地址"
+            required
+            :help="
+              editing
+                ? '主钱包地址创建后不可修改'
+                : '必填 0x 开头的 42 位 EVM 主钱包地址；同一环境下有效交易账户（主账户/Vault 地址）与 Agent Wallet 私钥均不可重复绑定'
+            "
+          >
+            <a-input v-model="exchangeExtra.mainWalletAddress" :disabled="editing" placeholder="输入 0x 开头的 42 位主钱包地址" />
+          </a-form-item>
+          <a-form-item
+            v-if="isExchangeCategory && isHyperliquidProvider"
+            field="vault_address"
+            label="Vault 地址（可选）"
+            :help="
+              editing
+                ? 'Vault 地址创建后不可修改'
+                : '可选 0x 开头的 42 位 EVM Vault 地址（不能与主钱包地址相同）；主账户与 Vault 独立共存时须分别使用不同的 Agent Wallet 私钥'
+            "
+          >
+            <a-input
+              v-model="exchangeExtra.vaultAddress"
+              :disabled="editing"
+              placeholder="可选：输入 0x 开头的 42 位 Vault 地址"
             />
           </a-form-item>
           <a-form-item v-if="isExchangeCategory && isOkxProvider" field="passphrase" label="Passphrase" :required="!editing">
@@ -305,7 +359,14 @@ import InspectionTestDialog from "@/components/trade-inspection/inspection-test-
 import { canTestConnection, isReadonlySecret } from "@/components/trade-inspection/inspection-request";
 import { defaultPagination } from "@/views/data/shared/metadata-utils";
 import { formatInstant } from "@/utils/time-zone";
-import { buildExchangeExtra, exchangeEnvironmentDisplay, parseExchangeExtra, type ExchangeExtraState } from "./exchange-extra";
+import {
+  buildExchangeExtra,
+  exchangeEnvironmentDisplay,
+  normalizeEvmAddress,
+  normalizeHexPrivateKey,
+  parseExchangeExtra,
+  type ExchangeExtraState
+} from "./exchange-extra";
 import { extraConfigError } from "./extra-config";
 import { secretDeleteText, secretToggleText } from "./secret-actions";
 import { MIN_PASSPHRASE_LENGTH, exportFileName, importSummary, passphraseError, saveTextFile } from "./secret-transfer";
@@ -316,6 +377,7 @@ const rows = ref<Secret[]>([]);
 const loading = ref(false);
 const visible = ref(false);
 const editing = ref(false);
+const editingHyperliquid = ref(false);
 const pagination = reactive(defaultPagination());
 
 const filters = reactive({
@@ -361,11 +423,14 @@ const exchangeExtra = reactive<ExchangeExtraState>({
   readonly: false,
   passphrase: "",
   hasPassphrase: false,
+  mainWalletAddress: "",
+  vaultAddress: "",
   other: {}
 });
 
 const isExchangeCategory = computed(() => form.category === "exchange");
-const isOkxProvider = computed(() => form.provider.trim().toLowerCase() === "okx");
+const isOkxProvider = computed(() => isExchangeCategory.value && form.provider.trim().toLowerCase() === "okx");
+const isHyperliquidProvider = computed(() => isExchangeCategory.value && form.provider.trim().toLowerCase() === "hyperliquid");
 
 const testVisible = ref(false);
 const testSecret = reactive({ secretId: "", name: "", provider: "", extraConfig: "" });
@@ -428,12 +493,14 @@ function onCategoryChange() {
 
 function openCreate() {
   editing.value = false;
+  editingHyperliquid.value = false;
   resetForm();
   visible.value = true;
 }
 
 function openEdit(record: Secret) {
   editing.value = true;
+  editingHyperliquid.value = record.category === "exchange" && (record.provider || "").trim().toLowerCase() === "hyperliquid";
   Object.assign(form, {
     secret_id: record.secret_id || "",
     name: record.name || "",
@@ -465,6 +532,8 @@ async function submit(): Promise<boolean> {
   let provider = form.provider.trim();
   let secretType = form.secret_type;
   let extraConfig = form.extra_config;
+  let keyId = form.key_id.trim();
+  let secretValue = form.secret_value;
   if (isExchangeCategory.value) {
     provider = provider.toLowerCase();
     if (!provider) {
@@ -475,7 +544,35 @@ async function submit(): Promise<boolean> {
       Message.warning("请选择交易所密钥所属环境（生产环境或测试网）");
       return false;
     }
-    if (!form.key_id.trim()) {
+    if (provider === "hyperliquid") {
+      if (keyId) {
+        const normalizedKeyId = normalizeEvmAddress(keyId);
+        if (!normalizedKeyId) {
+          Message.warning(
+            "Hyperliquid Agent Wallet 地址（key_id）格式无效，须留空或填写 0x 开头的 42 位 EVM 地址，切勿将私钥填入此项"
+          );
+          return false;
+        }
+        const normalizedMain = normalizeEvmAddress(exchangeExtra.mainWalletAddress);
+        if (normalizedMain && normalizedKeyId === normalizedMain) {
+          Message.warning("Hyperliquid Agent Wallet 地址（key_id）不能与主钱包地址相同，请使用独立的 API Agent Wallet");
+          return false;
+        }
+        const normalizedVault = exchangeExtra.vaultAddress.trim() ? normalizeEvmAddress(exchangeExtra.vaultAddress) : null;
+        if (normalizedVault && normalizedKeyId === normalizedVault) {
+          Message.warning("Hyperliquid Agent Wallet 地址（key_id）不能与 Vault 地址相同，请使用独立的 API Agent Wallet");
+          return false;
+        }
+        keyId = normalizedKeyId;
+      }
+      if (!editing.value) {
+        if (!normalizeHexPrivateKey(secretValue)) {
+          Message.warning("Hyperliquid Agent Wallet 私钥格式无效，须为 32 字节非全零十六进制私钥（64 位 hex，可选 0x 前缀）");
+          return false;
+        }
+        secretValue = secretValue.trim();
+      }
+    } else if (!keyId) {
       Message.warning("请输入 API Key");
       return false;
     }
@@ -486,14 +583,21 @@ async function submit(): Promise<boolean> {
       return false;
     }
     secretType = "api_key";
-    extraConfig = buildExchangeExtra({
-      provider,
-      environment: exchangeExtra.environment,
-      readonly: exchangeExtra.readonly,
-      passphrase: exchangeExtra.passphrase,
-      hasPassphrase: exchangeExtra.hasPassphrase,
-      other: exchangeExtra.other
-    });
+    try {
+      extraConfig = buildExchangeExtra({
+        provider,
+        environment: exchangeExtra.environment,
+        readonly: exchangeExtra.readonly,
+        passphrase: exchangeExtra.passphrase,
+        hasPassphrase: exchangeExtra.hasPassphrase,
+        mainWalletAddress: exchangeExtra.mainWalletAddress,
+        vaultAddress: exchangeExtra.vaultAddress,
+        other: exchangeExtra.other
+      });
+    } catch (error) {
+      Message.warning(error instanceof Error ? error.message : "交易所额外配置无效");
+      return false;
+    }
   } else {
     // 非交易所类别：额外配置留空或是 JSON 对象
     const problem = extraConfigError(extraConfig);
@@ -509,8 +613,8 @@ async function submit(): Promise<boolean> {
         secret_id: form.secret_id,
         name: form.name,
         description: form.description,
-        key_id: form.key_id.trim(),
-        secret_value: form.secret_value || undefined,
+        key_id: keyId,
+        secret_value: secretValue || undefined,
         extra_config: extraConfig,
         category: form.category,
         provider,
@@ -524,8 +628,8 @@ async function submit(): Promise<boolean> {
         category: form.category,
         provider,
         secret_type: secretType,
-        key_id: form.key_id.trim(),
-        secret_value: form.secret_value,
+        key_id: keyId,
+        secret_value: secretValue,
         extra_config: extraConfig
       });
       Message.success("密钥已创建");

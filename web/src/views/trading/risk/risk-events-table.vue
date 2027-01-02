@@ -86,9 +86,10 @@ const props = defineProps<{
   /** 多个组合的列表要显示组合名 */
   showName?: boolean;
   names?: Record<string, string>;
-  /** 组合结算币：单组合页传 asset，多组合页传 assets */
+  /** 组合结算币：单组合页传 asset，多组合页传 assets，按事件分桶页传 eventAssets */
   asset?: string;
   assets?: Record<string, string>;
+  eventAssets?: Record<string, string>;
   acknowledging?: string;
   /** 全部组合记录没有单个组合，按记录 ID 给出“范围”列的文字 */
   scopes?: Record<string, string>;
@@ -104,7 +105,10 @@ function wallClock(value: string | undefined) {
   return Number.isFinite(ms) && ms > 0 ? msToWallClock(ms, displayZone.value) : "—";
 }
 function partsOf(event: RiskEvent) {
-  return riskEventParts(event, props.asset || props.assets?.[event.logical_account_id] || "");
+  return riskEventParts(
+    event,
+    props.eventAssets?.[event.event_id] || props.asset || props.assets?.[event.logical_account_id] || ""
+  );
 }
 </script>
 

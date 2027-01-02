@@ -110,7 +110,7 @@ func TestRenderedRuntimeConfigFromShippedTemplates(t *testing.T) {
 	require.Contains(t, string(egress), "data-api.binance.vision")
 	var parsed map[string]any
 	require.NoError(t, yaml.Unmarshal(collector, &parsed))
-	require.Equal(t, map[string]any{"domains": []any{"*.binance.com", "data-api.binance.vision", "openapi.okx.com"}}, parsed["egress_proxy"])
+	require.Equal(t, map[string]any{"domains": []any{"*.binance.com", "data-api.binance.vision", "openapi.okx.com", "api.hyperliquid.xyz", "api.hyperliquid-testnet.xyz"}}, parsed["egress_proxy"])
 	forbidden := regexp.MustCompile(`(?m)(^|[^A-Za-z0-9_])(dns|target|node_id|dns_resolver|secret_id|secret_key):`)
 	for _, rendered := range []string{string(egress), string(collector)} {
 		require.Empty(t, forbidden.FindAllString(rendered, -1))
