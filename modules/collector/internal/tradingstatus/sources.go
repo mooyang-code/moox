@@ -34,7 +34,17 @@ type TencentSource struct {
 }
 
 func (s TencentSource) Check(ctx context.Context, subjects []string) (map[string]string, error) {
+	out, _, err := s.CheckWithLotSizes(ctx, subjects)
+	return out, err
+}
+
+// CheckWithLotSizes 在判定股票交易状态的同时，对港股额外返回实时快照解析到的正整数每手股数（LotSize <= 0 的空行不写入）。
+func (s TencentSource) CheckWithLotSizes(ctx context.Context, subjects []string) (map[string]string, map[string]int64, error) {
 	out := make(map[string]string, len(subjects))
+	var lots map[string]int64
+	if s.Market == MarketHK {
+		lots = make(map[string]int64, len(subjects))
+	}
 	var failures error
 	for start := 0; start < len(subjects); start += stockquote.TencentBatchLimit {
 		batch := subjects[start:min(start+stockquote.TencentBatchLimit, len(subjects))]
@@ -48,7 +58,7 @@ func (s TencentSource) Check(ctx context.Context, subjects []string) (map[string
 		case MarketUS:
 			quotes, err = s.Client.StatusUS(ctx, batch)
 		default:
-			return nil, fmt.Errorf("unknown tencent market %q", s.Market)
+			return nil, nil, fmt.Errorf("unknown tencent market %q", s.Market)
 		}
 		if err != nil {
 			failures = errors.Join(failures, fmt.Errorf("tencent %s batch at %d: %w", s.Market, start, err))
@@ -67,9 +77,12 @@ func (s TencentSource) Check(ctx context.Context, subjects []string) (map[string
 			default:
 				out[id] = Trading
 			}
+			if lots != nil && quote.LotSize > 0 {
+				lots[id] = quote.LotSize
+			}
 		}
 	}
-	return out, failures
+	return out, lots, failures
 }
 
 // InstrumentLister 取交易所的交易对列表（带原始交易状态），由标的同步的 lister 提供。

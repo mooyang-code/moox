@@ -500,6 +500,103 @@ func (d Decimal) TruncateTo(places int) Decimal {
 	return fromMag(d.IsNegative(), resHi, resLo)
 }
 
+// CeilTo 向正无穷方向取整到 places 位小数（0 到 scaleDigits）：非负数存在被舍弃的非零尾数时进一（用于港元印花税向上取整到元、
+// 美股 SEC 规费向上取整到美分），负数向零截断。
+func (d Decimal) CeilTo(places int) Decimal {
+	if places < 0 || places >= scaleDigits || d.IsZero() {
+		return d
+	}
+	step := pow10U64[scaleDigits-places]
+	hi, lo := d.mag()
+	_, _, rem := div128By64(hi, lo, step)
+	if rem == 0 {
+		return d
+	}
+	if d.IsNegative() {
+		resLo, b := bits.Sub64(lo, rem, 0)
+		resHi := hi - b
+		return fromMag(true, resHi, resLo)
+	}
+	add := step - rem
+	resLo, c := bits.Add64(lo, add, 0)
+	resHi, c2 := bits.Add64(hi, 0, c)
+	if c2 != 0 || resHi&signBit != 0 {
+		panic("quant: 定点数向上取整溢出")
+	}
+	return fromMag(false, resHi, resLo)
+}
+
+// FromFloat64 按 IEEE-754 最短精确十进制表示（Ryu 算法）将有限 float64 无分配地转换为定点数（超出 18 位小数的极小尾数向零截断，
+// 绝对值须小于 10^18）：例如 0.07 精确转为十进制 0.07，避免二进制浮点近似值直接乘股数引起边界向上取整多算 1 港元/1 美分。
+func FromFloat64(v float64) (Decimal, error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return Decimal{}, ErrInvalidDecimal
+	}
+	if v == 0 {
+		return Decimal{}, nil
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	var buf [64]byte
+	raw := strconv.AppendFloat(buf[:0], v, 'e', -1, 64)
+	eIdx := bytes.IndexByte(raw, 'e')
+	if eIdx <= 0 {
+		return Decimal{}, ErrInvalidDecimal
+	}
+	var digits [32]byte
+	nDigits := 0
+	fracDigits := 0
+	sawDot := false
+	for i := 0; i < eIdx; i++ {
+		c := raw[i]
+		if c == '.' {
+			sawDot = true
+			continue
+		}
+		if c < '0' || c > '9' || nDigits >= len(digits) {
+			return Decimal{}, ErrInvalidDecimal
+		}
+		digits[nDigits] = c
+		nDigits++
+		if sawDot {
+			fracDigits++
+		}
+	}
+	exp, err := strconv.Atoi(unsafe.String(unsafe.SliceData(raw[eIdx+1:]), len(raw)-eIdx-1))
+	if err != nil {
+		return Decimal{}, ErrInvalidDecimal
+	}
+	// 值 = digits[0..nDigits) * 10^(exp - fracDigits)，整数位数 = exp + 1。
+	if exp+1 > maxParseIntegerDigits {
+		return Decimal{}, fmt.Errorf("%w：绝对值必须小于 10^%d", ErrInvalidDecimal, maxParseIntegerDigits)
+	}
+	shift := exp - fracDigits + scaleDigits
+	keep := nDigits
+	if shift < 0 {
+		drop := -shift
+		if drop >= keep {
+			return Decimal{}, nil
+		}
+		keep -= drop
+		shift = 0
+	}
+	var hi, lo uint64
+	for i := 0; i < keep; i++ {
+		hi, lo = mulAddU128By10(hi, lo, uint64(digits[i]-'0'))
+	}
+	for shift > 0 {
+		step := shift
+		if step > scaleDigits {
+			step = scaleDigits
+		}
+		hi, lo = mulU128By64Exact(hi, lo, pow10U64[step])
+		shift -= step
+	}
+	return fromMag(neg, hi, lo), nil
+}
+
 // RoundTo 四舍五入（远离零）到 places 位小数，用于不参与约束的展示量（例如换手）。
 func (d Decimal) RoundTo(places int) Decimal {
 	if places < 0 || places >= scaleDigits || d.IsZero() {

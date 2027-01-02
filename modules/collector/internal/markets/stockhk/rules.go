@@ -3,6 +3,7 @@ package stockhk
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -53,11 +54,18 @@ func isCode(code string) bool {
 	return true
 }
 
-// SubjectAttributes：交易所固定是 XHKG，币种取 market.yaml。
-func (Rules) SubjectAttributes(marketdata.Instrument) map[string]string {
+// SubjectAttributes：交易所固定是 XHKG，币种取 market.yaml；若抓取阶段已补齐正整数每手股数则一并写入属性。
+func (Rules) SubjectAttributes(ins marketdata.Instrument) map[string]string {
 	currency := ""
 	if config, err := markets.ConfigFor(MarketID); err == nil {
 		currency = config.Currency
 	}
-	return map[string]string{"subject_type": "stock", "market": Exchange, "currency": currency, "exchange": Exchange}
+	attrs := map[string]string{"subject_type": "stock", "market": Exchange, "currency": currency, "exchange": Exchange}
+	if ins.LotSize > 0 {
+		attrs["lot_size"] = strconv.FormatInt(ins.LotSize, 10)
+		if asOf := strings.TrimSpace(ins.LotSizeAsOf); asOf != "" {
+			attrs["lot_size_as_of"] = asOf
+		}
+	}
+	return attrs
 }

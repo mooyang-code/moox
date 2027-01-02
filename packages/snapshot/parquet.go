@@ -45,6 +45,7 @@ type UniverseRow struct {
 	ListedAt      *int64 `parquet:"listed_at,optional"`
 	DelistedAt    *int64 `parquet:"delisted_at,optional"`
 	FirstBarStart *int64 `parquet:"first_bar_start,optional"`
+	LotSize       *int64 `parquet:"lot_size,optional"`
 }
 
 // TradableRow 表示 tradable.parquet 中的一条区间段可交易/停牌/市场可用记录。

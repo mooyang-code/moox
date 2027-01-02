@@ -149,14 +149,17 @@ type FileDigest struct {
 // Manifest 是快照根目录 manifest.json 的顶层结构。
 // 为保证重复导出字节完全一致，结构中不包含导出墙钟时间等非确定性字段。
 type Manifest struct {
-	SchemaVersion int                     `json:"schema_version"`
-	MooXTag       string                  `json:"moox_tag"`
-	MooXCommitSHA string                  `json:"moox_commit_sha"`
-	SpaceID       string                  `json:"space_id"`
-	Sealed        bool                    `json:"sealed"`
-	SealID        string                  `json:"seal_id,omitempty"`
-	SealFrom      string                  `json:"seal_from,omitempty"`
-	ContentSHA256 string                  `json:"content_sha256,omitempty"`
+	SchemaVersion int    `json:"schema_version"`
+	MooXTag       string `json:"moox_tag"`
+	MooXCommitSHA string `json:"moox_commit_sha"`
+	SpaceID       string `json:"space_id"`
+	Sealed        bool   `json:"sealed"`
+	SealID        string `json:"seal_id,omitempty"`
+	SealFrom      string `json:"seal_from,omitempty"`
+	ContentSHA256 string `json:"content_sha256,omitempty"`
+	// LotSizeSource 记录股票每手股数元数据来源：storage_metadata / external_file / storage_metadata+external_file。
+	LotSizeSource string                  `json:"lot_size_source,omitempty"`
+	LotSizeAsOf   string                  `json:"lot_size_as_of,omitempty"`
 	From          string                  `json:"from"`
 	To            string                  `json:"to"`
 	Datasets      []DatasetManifest       `json:"datasets"`
