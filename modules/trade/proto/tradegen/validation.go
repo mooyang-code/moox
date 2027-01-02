@@ -20,6 +20,9 @@ var (
 	canonicalSignedDecimalPattern = regexp.MustCompile(
 		`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`,
 	)
+	settlementAssetPattern = regexp.MustCompile(
+		`^[A-Za-z0-9._-]{1,32}$`,
+	)
 )
 
 func (r *CreateTradingAccountReq) Validate() error {
@@ -37,10 +40,13 @@ func (r *CreateTradingAccountReq) Validate() error {
 			strings.TrimSpace(r.Live.GetCredentialSecretId()) == "" {
 			return fmt.Errorf("live environment and credential_secret_id are required")
 		}
-		return nil
+		return optionalSettlementAsset(r.SettlementAsset)
 	}
 	if strings.TrimSpace(r.SettlementAsset) == "" {
 		return fmt.Errorf("settlement_asset is required for paper account")
+	}
+	if len([]rune(r.SettlementAsset)) > maxCashflowAssetLen || !settlementAssetPattern.MatchString(strings.TrimSpace(r.SettlementAsset)) {
+		return fmt.Errorf("settlement_asset is invalid")
 	}
 	if !isCanonicalPositiveDecimal(r.Paper.InitialBalance) ||
 		!isOptionalCanonicalUnsignedDecimal(r.Paper.MakerFeeRate) ||
@@ -52,12 +58,15 @@ func (r *CreateTradingAccountReq) Validate() error {
 }
 
 func (r *UpdateTradingAccountReq) Validate() error {
-	return requireID(r != nil, value(func() string {
+	if err := requireID(r != nil, value(func() string {
 		if r == nil {
 			return ""
 		}
 		return r.TradingAccountId
-	}), "trading_account_id")
+	}), "trading_account_id"); err != nil {
+		return err
+	}
+	return optionalSettlementAsset(r.SettlementAsset)
 }
 
 func (r *GetTradingAccountReq) Validate() error {
@@ -170,6 +179,9 @@ func (r *CreateLogicalAccountReq) Validate() error {
 		return fmt.Errorf(
 			"name, environment and settlement_asset are required",
 		)
+	}
+	if len([]rune(r.SettlementAsset)) > maxCashflowAssetLen || !settlementAssetPattern.MatchString(strings.TrimSpace(r.SettlementAsset)) {
+		return fmt.Errorf("settlement_asset is invalid")
 	}
 	if !validCreationControlMode(r.ControlMode) {
 		return fmt.Errorf("control_mode is invalid")
@@ -474,10 +486,10 @@ const (
 	marketEquity = "equity"
 )
 
-// validExchange 只收 binance、okx、ashare、hkex、usstock 五个小写值。
+// validExchange 只收 binance、okx、hyperliquid、ashare、hkex、usstock 六个小写值。
 func validExchange(value string) bool {
 	switch value {
-	case "binance", "okx", "ashare", "hkex", "usstock":
+	case "binance", "okx", "hyperliquid", "ashare", "hkex", "usstock":
 		return true
 	default:
 		return false
@@ -845,10 +857,7 @@ func (r *QueryCrossAccountExposureReq) Validate() error {
 	if hasEnv && !validLogicalEnvironment(r.Environment) {
 		return fmt.Errorf("environment is invalid")
 	}
-	if len([]rune(r.SettlementAsset)) > maxCashflowAssetLen {
-		return fmt.Errorf("settlement_asset is too long")
-	}
-	return nil
+	return optionalSettlementAsset(r.SettlementAsset)
 }
 
 const (
@@ -874,10 +883,7 @@ func validateThreeWayPortfolioScope(logicalID, tagID string, env AccountEnvironm
 	if hasEnv && !validLogicalEnvironment(env) {
 		return fmt.Errorf("environment is invalid")
 	}
-	if len([]rune(settlementAsset)) > maxCashflowAssetLen {
-		return fmt.Errorf("settlement_asset is too long")
-	}
-	return nil
+	return optionalSettlementAsset(settlementAsset)
 }
 
 func (r *QueryPositionPnlLeadersReq) Validate() error {
@@ -1078,11 +1084,42 @@ func optionalEnvironment(value AccountEnvironment) error {
 	return nil
 }
 
+func requireSettlementAsset(value string) error {
+	if len([]rune(value)) > maxCashflowAssetLen {
+		return fmt.Errorf("settlement_asset is too long")
+	}
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return fmt.Errorf("settlement_asset is required")
+	}
+	if !settlementAssetPattern.MatchString(trimmed) {
+		return fmt.Errorf("settlement_asset is invalid")
+	}
+	return nil
+}
+
+func optionalSettlementAsset(value string) error {
+	if value == "" {
+		return nil
+	}
+	if len([]rune(value)) > maxCashflowAssetLen {
+		return fmt.Errorf("settlement_asset is too long")
+	}
+	trimmed := strings.TrimSpace(value)
+	if !settlementAssetPattern.MatchString(trimmed) {
+		return fmt.Errorf("settlement_asset is invalid")
+	}
+	return nil
+}
+
 func (r *GetTotalRiskSettingsReq) Validate() error {
 	if r == nil {
 		return fmt.Errorf("request is required")
 	}
-	return requireEnvironment(r.Environment)
+	if err := requireEnvironment(r.Environment); err != nil {
+		return err
+	}
+	return requireSettlementAsset(r.SettlementAsset)
 }
 
 func (r *UpdateTotalRiskSettingsReq) Validate() error {
@@ -1090,6 +1127,9 @@ func (r *UpdateTotalRiskSettingsReq) Validate() error {
 		return fmt.Errorf("request is required")
 	}
 	if err := requireEnvironment(r.Environment); err != nil {
+		return err
+	}
+	if err := requireSettlementAsset(r.SettlementAsset); err != nil {
 		return err
 	}
 	seen := make(map[string]struct{}, len(r.Rules))
@@ -1109,7 +1149,10 @@ func (r *ListTotalRiskStatusReq) Validate() error {
 	if r == nil {
 		return fmt.Errorf("request is required")
 	}
-	return optionalEnvironment(r.Environment)
+	if err := optionalEnvironment(r.Environment); err != nil {
+		return err
+	}
+	return optionalSettlementAsset(r.SettlementAsset)
 }
 
 func (r *ListTotalRiskEventsReq) Validate() error {
@@ -1117,6 +1160,9 @@ func (r *ListTotalRiskEventsReq) Validate() error {
 		return fmt.Errorf("request is required")
 	}
 	if err := optionalEnvironment(r.Environment); err != nil {
+		return err
+	}
+	if err := optionalSettlementAsset(r.SettlementAsset); err != nil {
 		return err
 	}
 	return validatePage(r.Page)
@@ -1127,6 +1173,9 @@ func (r *ReleaseTotalRiskEventsReq) Validate() error {
 		return fmt.Errorf("request is required")
 	}
 	if err := requireEnvironment(r.Environment); err != nil {
+		return err
+	}
+	if err := requireSettlementAsset(r.SettlementAsset); err != nil {
 		return err
 	}
 	if len(r.EventIds) == 0 {

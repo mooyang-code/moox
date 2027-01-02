@@ -334,7 +334,7 @@ func totalRiskEventActive(tx *store.Tx, spaceID, logicalAccountID, eventID strin
 	if err != nil {
 		return err
 	}
-	if event.Environment != logical.Environment || !event.Active() {
+	if event.Environment != logical.Environment || event.SettlementAsset != logical.SettlementAsset || !event.Active() {
 		return ErrRiskEventReleased
 	}
 	return nil

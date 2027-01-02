@@ -86,13 +86,13 @@ func TestRiskSettingsSetMergesRulesAndLimits(t *testing.T) {
 
 func TestTotalRiskSettingsSetMergesRules(t *testing.T) {
 	gateway := &rpcFakeGateway{responses: map[string]string{
-		"GetTotalRiskSettings": `{"ret_info":{"code":0},"settings":{"environment":"ACCOUNT_ENVIRONMENT_PAPER",
+		"GetTotalRiskSettings": `{"ret_info":{"code":0},"settings":{"environment":"ACCOUNT_ENVIRONMENT_PAPER","settlement_asset":"USDC",
 			"rules":[{"rule":"daily_loss_ratio","enabled":true,"limit":"0.05","action":"PAUSE"},{"rule":"daily_loss_amount"}]}}`,
 		"UpdateTotalRiskSettings": `{"ret_info":{"code":0}}`,
 	}}
 	useRPCGateway(t, gateway)
 	spec := specByPath(t, "trade", "risk", "total", "settings", "set")
-	args := []string{"--space-id", "stockcn", "--environment", "ACCOUNT_ENVIRONMENT_PAPER",
+	args := []string{"--space-id", "crypto", "--environment", "ACCOUNT_ENVIRONMENT_PAPER", "--settlement-asset", "USDC",
 		"--rules", `[{"rule":"daily_loss_amount","enabled":true,"limit":"1000","action":"PAUSE_FLATTEN"}]`}
 	preview, _, err := runSpecCommand(t, spec, args...)
 	require.NoError(t, err)
@@ -101,24 +101,27 @@ func TestTotalRiskSettingsSetMergesRules(t *testing.T) {
 
 	_, _, err = runSpecCommand(t, spec, append(args, "--yes")...)
 	require.NoError(t, err)
-	assert.Equal(t, "stockcn", gateway.spaceID, "全部组合按空间")
+	assert.Equal(t, "crypto", gateway.spaceID, "全部组合按空间")
 	var get map[string]any
 	require.NoError(t, json.Unmarshal(gateway.bodies["GetTotalRiskSettings"], &get))
 	assert.Equal(t, "ACCOUNT_ENVIRONMENT_PAPER", get["environment"])
+	assert.Equal(t, "USDC", get["settlement_asset"])
 	var request struct {
-		Environment string           `json:"environment"`
-		Rules       []map[string]any `json:"rules"`
+		Environment     string           `json:"environment"`
+		SettlementAsset string           `json:"settlement_asset"`
+		Rules           []map[string]any `json:"rules"`
 	}
 	require.NoError(t, json.Unmarshal(gateway.bodies["UpdateTotalRiskSettings"], &request))
 	assert.Equal(t, "ACCOUNT_ENVIRONMENT_PAPER", request.Environment)
+	assert.Equal(t, "USDC", request.SettlementAsset)
 	assert.Equal(t, []map[string]any{
 		{"rule": "daily_loss_ratio", "enabled": true, "limit": "0.05", "action": "PAUSE"},
 		{"rule": "daily_loss_amount", "enabled": true, "limit": "1000", "action": "PAUSE_FLATTEN"},
 	}, request.Rules, "没给的规则原样带回")
 
-	_, _, err = runSpecCommand(t, spec, "--space-id", "stockcn", "--environment", "ACCOUNT_ENVIRONMENT_PAPER")
+	_, _, err = runSpecCommand(t, spec, "--space-id", "crypto", "--environment", "ACCOUNT_ENVIRONMENT_PAPER", "--settlement-asset", "USDC")
 	require.ErrorContains(t, err, "--rules")
-	_, _, err = runSpecCommand(t, spec, "--space-id", "stockcn", "--environment", "ACCOUNT_ENVIRONMENT_PAPER",
+	_, _, err = runSpecCommand(t, spec, "--space-id", "crypto", "--environment", "ACCOUNT_ENVIRONMENT_PAPER", "--settlement-asset", "USDC",
 		"--rules", `[{"rule":"drawdown"}]`)
 	require.ErrorContains(t, err, "不认识的规则")
 }

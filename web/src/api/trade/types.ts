@@ -4,8 +4,8 @@ import type { FundSettings, OrderSettings } from "./settings";
 
 export type { Page, PageResult, RetInfo };
 
-/** 交易所：binance 币安、okx OKX、ashare A 股、hkex 港股、usstock 美股（接口里的小写文本） */
-export type Exchange = "binance" | "okx" | "ashare" | "hkex" | "usstock";
+/** 交易所：binance 币安、okx OKX、hyperliquid Hyperliquid、ashare A 股、hkex 港股、usstock 美股（接口里的小写文本） */
+export type Exchange = "binance" | "okx" | "hyperliquid" | "ashare" | "hkex" | "usstock";
 /** 市场：spot 现货、swap 永续、equity 股票（接口里的小写文本） */
 export type MarketType = "spot" | "swap" | "equity";
 
@@ -1153,22 +1153,25 @@ export interface RiskStatus {
   total_restriction?: string;
 }
 
-/** 全部组合风控：本空间同一环境下的组合合计，只看当日亏损；金额按空间的计价币。 */
+/** 全部组合风控：本空间同一环境、同一结算币分桶下的组合合计，只看当日亏损。 */
 export interface TotalRiskSettings {
   environment: AccountEnvironment;
-  /** 固定两条：当日亏损比例、当日亏损金额（空间计价币） */
+  settlement_asset: string;
+  /** 固定两条：当日亏损比例、当日亏损金额（该分桶的结算币） */
   rules?: RiskRule[];
 }
 
 export interface UpdateTotalRiskSettingsReq {
   environment: AccountEnvironment;
+  settlement_asset: string;
   /** 整份替换 */
   rules: RiskRule[];
 }
 
 export interface TotalRiskEvent {
   environment: AccountEnvironment;
-  /** logical_account_id 为空，金额单位是空间计价币；flatten_status 是各组合清仓进度的汇总 */
+  settlement_asset: string;
+  /** logical_account_id 为空，金额单位是该分桶的结算币；flatten_status 是同分桶各组合清仓进度的汇总 */
   event: RiskEvent;
   /** 清仓部分完成或失败的组合名 */
   flatten_incomplete?: string[];
@@ -1177,28 +1180,33 @@ export interface TotalRiskEvent {
 export interface TotalRiskStatus {
   environment: AccountEnvironment;
   restricted?: boolean;
-  /** 合计与上限金额的计价币 */
-  currency?: string;
+  /** 该分桶的结算币（也是合计与上限金额的单位） */
+  settlement_asset: string;
   rules?: RiskRuleStatus[];
   active_events?: TotalRiskEvent[];
   latest_equity?: string;
   latest_time?: string;
   degraded?: boolean;
   account_count?: number;
-  /** 按别的币种结算、不计入合计的组合 */
-  excluded_accounts?: string[];
   stale_accounts?: string[];
   settings_error?: string;
 }
 
+export interface ListTotalRiskStatusReq {
+  environment?: AccountEnvironment;
+  settlement_asset?: string;
+}
+
 export interface ListTotalRiskEventsReq {
   environment?: AccountEnvironment;
+  settlement_asset?: string;
   active_only?: boolean;
   page?: Page;
 }
 
 export interface ReleaseTotalRiskEventsReq {
   environment: AccountEnvironment;
+  settlement_asset: string;
   event_ids: string[];
   note: string;
 }

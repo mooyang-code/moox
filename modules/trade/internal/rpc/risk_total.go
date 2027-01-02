@@ -10,7 +10,7 @@ import (
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 )
 
-// 全部组合风控接口：按请求的空间。
+// 全部组合风控接口：按请求的空间、环境与结算币分桶。
 
 func (s *ConsoleServer) GetTotalRiskSettings(ctx context.Context, req *tradepb.GetTotalRiskSettingsReq) (*tradepb.GetTotalRiskSettingsRsp, error) {
 	spaceID, err := requiredSpace(ctx)
@@ -24,7 +24,7 @@ func (s *ConsoleServer) GetTotalRiskSettings(ctx context.Context, req *tradepb.G
 	if err != nil {
 		return &tradepb.GetTotalRiskSettingsRsp{RetInfo: errorInfo(err)}, nil
 	}
-	view, err := reader.TotalSettings(ctx, spaceID, string(environmentFromPB(req.GetEnvironment())))
+	view, err := reader.TotalSettings(ctx, spaceID, string(environmentFromPB(req.GetEnvironment())), req.GetSettlementAsset())
 	if err != nil {
 		return &tradepb.GetTotalRiskSettingsRsp{RetInfo: errorInfo(err)}, nil
 	}
@@ -50,10 +50,11 @@ func (s *ConsoleServer) UpdateTotalRiskSettings(ctx context.Context, req *tradep
 		}
 	}
 	environment := string(environmentFromPB(req.GetEnvironment()))
-	if err := s.Risk.UpdateTotalSettings(ctx, spaceID, environment, document); err != nil {
+	settlementAsset := req.GetSettlementAsset()
+	if err := s.Risk.UpdateTotalSettings(ctx, spaceID, environment, settlementAsset, document); err != nil {
 		return &tradepb.UpdateTotalRiskSettingsRsp{RetInfo: errorInfo(err)}, nil
 	}
-	view, err := s.Risk.TotalSettings(ctx, spaceID, environment)
+	view, err := s.Risk.TotalSettings(ctx, spaceID, environment, settlementAsset)
 	if err != nil {
 		return &tradepb.UpdateTotalRiskSettingsRsp{RetInfo: errorInfo(err)}, nil
 	}
@@ -72,7 +73,7 @@ func (s *ConsoleServer) ListTotalRiskStatus(ctx context.Context, req *tradepb.Li
 	if err != nil {
 		return &tradepb.ListTotalRiskStatusRsp{RetInfo: errorInfo(err)}, nil
 	}
-	statuses, err := reader.TotalStatuses(ctx, spaceID, string(environmentFromPB(req.GetEnvironment())))
+	statuses, err := reader.TotalStatuses(ctx, spaceID, string(environmentFromPB(req.GetEnvironment())), req.GetSettlementAsset())
 	if err != nil {
 		return &tradepb.ListTotalRiskStatusRsp{RetInfo: errorInfo(err)}, nil
 	}
@@ -97,8 +98,10 @@ func (s *ConsoleServer) ListTotalRiskEvents(ctx context.Context, req *tradepb.Li
 	}
 	page := pageFromPB(req.GetPage())
 	query := store.RiskTotalEventQuery{
-		SpaceID: spaceID, Environment: string(environmentFromPB(req.GetEnvironment())), ActiveOnly: req.GetActiveOnly(),
-		Limit: page.size, Offset: page.offset,
+		SpaceID: spaceID, Environment: string(environmentFromPB(req.GetEnvironment())),
+		SettlementAsset: strings.ToUpper(strings.TrimSpace(req.GetSettlementAsset())),
+		ActiveOnly:      req.GetActiveOnly(),
+		Limit:           page.size, Offset: page.offset,
 	}
 	total, err := reader.Store.CountRiskTotalEvents(ctx, query)
 	if err != nil {
@@ -134,7 +137,7 @@ func (s *ConsoleServer) ReleaseTotalRiskEvents(ctx context.Context, req *tradepb
 	if s.Risk == nil {
 		return &tradepb.ReleaseTotalRiskEventsRsp{RetInfo: errorInfo(errServiceUnavailable)}, nil
 	}
-	err = s.Risk.ReleaseTotal(ctx, spaceID, string(environmentFromPB(req.GetEnvironment())), req.GetEventIds(), req.GetNote())
+	err = s.Risk.ReleaseTotal(ctx, spaceID, string(environmentFromPB(req.GetEnvironment())), req.GetSettlementAsset(), req.GetEventIds(), req.GetNote())
 	return &tradepb.ReleaseTotalRiskEventsRsp{RetInfo: errorInfo(err)}, nil
 }
 
@@ -143,12 +146,14 @@ func totalRiskSettingsToPB(view riskapp.TotalSettingsView) *tradepb.TotalRiskSet
 	for _, item := range view.Effective {
 		rules = append(rules, riskRuleToPB(item.Rule, item.Setting, false))
 	}
-	return &tradepb.TotalRiskSettings{Environment: environmentToPB(view.Environment), Rules: rules}
+	return &tradepb.TotalRiskSettings{
+		Environment: environmentToPB(view.Environment), SettlementAsset: view.SettlementAsset, Rules: rules,
+	}
 }
 
 func totalRiskEventToPB(entry riskapp.TotalEventStatus) *tradepb.TotalRiskEvent {
 	return &tradepb.TotalRiskEvent{
-		Environment: environmentToPB(entry.Environment),
+		Environment: environmentToPB(entry.Environment), SettlementAsset: entry.SettlementAsset,
 		Event: &tradepb.RiskEvent{
 			EventId: entry.EventID, Rule: entry.Rule, Action: entry.Action, Limit: entry.Limit, Observed: entry.Observed,
 			BaseTime: entry.BaseTime, BaseEquity: entry.BaseEquity, NetCashflow: entry.NetCashflow, Equity: entry.Equity,
@@ -161,8 +166,8 @@ func totalRiskEventToPB(entry riskapp.TotalEventStatus) *tradepb.TotalRiskEvent 
 
 func totalRiskStatusToPB(status riskapp.TotalStatus) *tradepb.TotalRiskStatus {
 	value := &tradepb.TotalRiskStatus{
-		Environment: environmentToPB(status.Environment), Currency: status.Currency, Restricted: status.Restricted,
-		AccountCount: int32(status.Accounts), ExcludedAccounts: status.ExcludedAccounts, StaleAccounts: status.StaleAccounts,
+		Environment: environmentToPB(status.Environment), SettlementAsset: status.SettlementAsset, Restricted: status.Restricted,
+		AccountCount: int32(status.Accounts), StaleAccounts: status.StaleAccounts,
 		SettingsError: status.SettingsError,
 	}
 	if status.Latest != nil {

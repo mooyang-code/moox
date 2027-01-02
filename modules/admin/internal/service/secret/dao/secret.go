@@ -203,7 +203,7 @@ func (d *SecretDAO) applyFilters(db *gorm.DB, f *SecretFilters) *gorm.DB {
 		db = db.Where("c_category = ?", f.Category)
 	}
 	if f.Provider != "" {
-		db = db.Where("c_provider = ?", f.Provider)
+		db = db.Where("lower(c_provider) = lower(?)", f.Provider)
 	}
 	if f.Status != "" {
 		db = db.Where("c_status = ?", f.Status)

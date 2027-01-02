@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -199,6 +200,7 @@ func (logicalAccountMemberRow) TableName() string {
 }
 
 func (tx *Tx) CreateLogicalAccount(record LogicalAccountRecord) error {
+	record.SettlementAsset = strings.ToUpper(strings.TrimSpace(record.SettlementAsset))
 	if record.ControlMode == "" {
 		record.ControlMode = string(ControlStrategy)
 	}
@@ -375,13 +377,14 @@ func (tx *Tx) PauseLogicalAccountIf(spaceID, logicalAccountID string, expected, 
 	return result.RowsAffected == 1, nil
 }
 
-// PauseActiveStrategyLogicalAccounts 暂停一个空间、环境里仍在自动执行的全部策略组合。已经暂停的保持原来的原因。
-func (tx *Tx) PauseActiveStrategyLogicalAccounts(spaceID, environment string, pause Pause) error {
-	if blank(spaceID) || blank(environment) || !validPause(pause) {
-		return fmt.Errorf("%w: 整批暂停缺少空间、环境或原因", ErrInvalidRecord)
+// PauseActiveStrategyLogicalAccounts 暂停一个空间、环境、结算币分桶里仍在自动执行的全部策略组合。已经暂停的保持原来的原因。
+func (tx *Tx) PauseActiveStrategyLogicalAccounts(spaceID, environment, settlementAsset string, pause Pause) error {
+	asset := strings.ToUpper(strings.TrimSpace(settlementAsset))
+	if blank(spaceID) || blank(environment) || asset == "" || !validPause(pause) {
+		return fmt.Errorf("%w: 整批暂停缺少空间、环境、结算币或原因", ErrInvalidRecord)
 	}
 	return writeError(tx.db.Exec(execPauseActiveStrategyLogicalAccounts,
-		pause.Reason, string(pause.Source), string(pause.MarginReduce), spaceID, environment,
+		pause.Reason, string(pause.Source), string(pause.MarginReduce), spaceID, environment, asset,
 	).Error)
 }
 
@@ -645,7 +648,8 @@ const (
 	execPauseActiveStrategyLogicalAccounts = `UPDATE t_logical_accounts
 		SET c_pause_reason = ?, c_pause_source = ?, c_margin_reduce_state = ?,
 			c_mtime = ` + sqlUnixMilliNow + `
-		WHERE c_space_id = ? AND c_environment = ? AND c_control_mode = 'STRATEGY'
+		WHERE c_space_id = ? AND c_environment = ? AND c_settlement_asset = ?
+			AND c_control_mode = 'STRATEGY'
 			AND c_pause_source = '' AND c_margin_reduce_state = ''`
 	queryLogicalAccountMemberMarkets = `SELECT a.c_markets
 		FROM t_logical_account_members AS m

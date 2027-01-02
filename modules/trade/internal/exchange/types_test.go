@@ -102,3 +102,29 @@ func TestInstrumentMinNotionalAt(t *testing.T) {
 		t.Errorf("价格为 0 时没有下限：%s", got)
 	}
 }
+
+func TestSwapSettlementAsset(t *testing.T) {
+	tests := []struct {
+		exchange string
+		want     string
+		ok       bool
+	}{
+		{"binance", "USDT", true},
+		{" BINANCE ", "USDT", true},
+		{"okx", "USDT", true},
+		{"OKX", "USDT", true},
+		{"hyperliquid", "USDC", true},
+		{" Hyperliquid ", "USDC", true},
+		{"ashare", "", false},
+		{"hkex", "", false},
+		{"usstock", "", false},
+		{"", "", false},
+		{"unknown", "", false},
+	}
+	for _, tc := range tests {
+		got, ok := SwapSettlementAsset(tc.exchange)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("SwapSettlementAsset(%q) = (%q, %v), want (%q, %v)", tc.exchange, got, ok, tc.want, tc.ok)
+		}
+	}
+}

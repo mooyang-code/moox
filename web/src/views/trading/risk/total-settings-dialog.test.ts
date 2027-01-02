@@ -31,9 +31,9 @@ beforeEach(() => {
   mocks.updateTotalRiskSettings.mockReset().mockResolvedValue({});
 });
 
-function open() {
+function open(settlementAsset = "USDC") {
   return mount(TotalSettingsDialog, {
-    props: { visible: true, environment: AccountEnvironment.PAPER, currency: "CNY" },
+    props: { visible: true, environment: AccountEnvironment.PAPER, settlementAsset },
     global: { plugins: [ArcoVue], stubs: { teleport: true } },
     attachTo: document.body
   });
@@ -47,15 +47,17 @@ async function click(wrapper: ReturnType<typeof open>, text: string) {
   await flushPromises();
 }
 
-// 接口整份替换：保存时要带上全部规则。
+// 接口整份替换：保存时要带上结算币分桶与全部规则。
 describe("全部组合设置", () => {
-  it("金额按空间计价币，保存时带上两条规则", async () => {
-    const wrapper = open();
+  it("金额按分桶结算币，加载与保存均携带 settlement_asset", async () => {
+    const wrapper = open("USDC");
     await flushPromises();
-    expect(wrapper.text()).toContain("CNY");
+    expect(mocks.getTotalRiskSettings).toHaveBeenCalledWith(AccountEnvironment.PAPER, "USDC");
+    expect(wrapper.text()).toContain("USDC");
     await click(wrapper, "保存");
     expect(mocks.updateTotalRiskSettings).toHaveBeenCalledWith({
       environment: AccountEnvironment.PAPER,
+      settlement_asset: "USDC",
       rules: [
         { rule: "daily_loss_ratio", enabled: true, limit: "0.05", action: "PAUSE" },
         { rule: "daily_loss_amount", enabled: false }
@@ -69,14 +71,15 @@ describe("全部组合设置", () => {
       statuses: [
         {
           environment: AccountEnvironment.PAPER,
-          currency: "CNY",
+          settlement_asset: "CNY",
           rules: [{ setting: { rule: "daily_loss_ratio" }, current: "0.08" }]
         }
       ]
     });
-    const wrapper = open();
+    const wrapper = open("CNY");
     await flushPromises();
     await click(wrapper, "保存");
+    expect(mocks.listTotalRiskStatus).toHaveBeenCalledWith({ environment: AccountEnvironment.PAPER, settlement_asset: "CNY" });
     expect(mocks.updateTotalRiskSettings).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain("保存后下一轮检查就会触发");
     await click(wrapper, "仍然保存");

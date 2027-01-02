@@ -3,3 +3,5 @@ domains:
   - '*.binance.com'
   - data-api.binance.vision
   - openapi.okx.com
+  - api.hyperliquid.xyz
+  - api.hyperliquid-testnet.xyz

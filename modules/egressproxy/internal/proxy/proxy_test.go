@@ -272,3 +272,42 @@ func TestPublicDialChecksAddressesOnceAndNeverDialsPrivateIPs(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 16, attempts)
 }
+
+func TestAllowsHyperliquidMainnetAndTestnetHosts(t *testing.T) {
+	var seenHosts []string
+	p, err := New(Options{
+		Domains: []string{"*.binance.com", "data-api.binance.vision", "openapi.okx.com", "api.hyperliquid.xyz", "api.hyperliquid-testnet.xyz"},
+		HTTPClient: &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+			seenHosts = append(seenHosts, r.Host)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+			}, nil
+		})},
+	})
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+
+	for _, host := range []string{"api.hyperliquid.xyz", "api.hyperliquid-testnet.xyz"} {
+		rsp, err := p.Do(context.Background(), &egresspb.DoReq{
+			Method: "POST", Host: host, Path: "/info",
+			Headers: map[string]string{"Content-Type": "application/json"},
+			Body:    []byte(`{"type":"meta"}`), TimeoutMs: 1000,
+		})
+		require.NoError(t, err, host)
+		require.Equal(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), host)
+		require.Equal(t, int32(http.StatusOK), rsp.Status)
+	}
+	require.Equal(t, []string{"api.hyperliquid.xyz", "api.hyperliquid-testnet.xyz"}, seenHosts)
+
+	// 非白名单 Hyperliquid 子域名必须拒绝且不发出上游请求。
+	for _, blocked := range []string{"evil.hyperliquid.xyz", "hyperliquid.xyz", "api.hyperliquid.xyz.evil"} {
+		rsp, err := p.Do(context.Background(), &egresspb.DoReq{
+			Method: "POST", Host: blocked, Path: "/info", TimeoutMs: 1000,
+		})
+		require.NoError(t, err, blocked)
+		require.NotEqual(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), blocked)
+	}
+	require.Len(t, seenHosts, 2)
+}

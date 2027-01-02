@@ -19,12 +19,12 @@ func init() {
 	rpcGroupShort["trade transfer"] = "钱包划转人工处理"
 	rpcGroupShort["trade risk"] = "风控：亏损、回撤、保证金率与下单前上限的设置、当前值和触发记录"
 	rpcGroupShort["trade risk settings"] = "风控设置：空间默认与组合单独设置"
-	rpcGroupShort["trade risk total"] = "全部组合风控：本空间同一环境合计的当日总亏损"
-	rpcGroupShort["trade risk total settings"] = "全部组合风控设置：按环境分别保存的规则"
+	rpcGroupShort["trade risk total"] = "全部组合风控：本空间同一环境同结算币合计的当日总亏损"
+	rpcGroupShort["trade risk total settings"] = "全部组合风控设置：按环境与结算币分别保存的规则"
 
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"trade", "account", "list"}, Short: "列出交易账户", Service: tradeMgrSvc, Method: "ListTradingAccounts", Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("exchange", "exchange", "按交易所过滤（binance、okx、ashare、hkex 或 usstock）"), strFlag("market-type", "market_type", "按已开通的市场过滤（spot、swap 或 equity）"), strFlag("execution-mode", "execution_mode", "按执行模式过滤（EXECUTION_MODE_PAPER 或 EXECUTION_MODE_LIVE）"), strFlag("status", "status", "按状态过滤（ENABLED、DISABLED 或 ERROR）")}},
+			Flags: []rpcFlag{strFlag("exchange", "exchange", "按交易所过滤（binance、okx、hyperliquid、ashare、hkex 或 usstock）"), strFlag("market-type", "market_type", "按已开通的市场过滤（spot、swap 或 equity）"), strFlag("execution-mode", "execution_mode", "按执行模式过滤（EXECUTION_MODE_PAPER 或 EXECUTION_MODE_LIVE）"), strFlag("status", "status", "按状态过滤（ENABLED、DISABLED 或 ERROR）")}},
 		rpcSpec{Path: []string{"trade", "account", "show"}, Short: "查看交易账户", Service: tradeMgrSvc, Method: "GetTradingAccount",
 			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID")}},
 		rpcSpec{Path: []string{"trade", "inspect-credential"}, Short: "检测一把交易所密钥的账户类型和权限（只读，不落库，不下单）", Service: tradeMgrSvc, Method: "InspectExchangeCredential", NoSpace: true,
@@ -92,12 +92,12 @@ func init() {
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "只看这个组合"), boolFlag("active-only", "active_only", "只列未解除的记录")}},
 		rpcSpec{Path: []string{"trade", "risk", "settings", "show"}, Short: "查看风控设置：不给组合时是空间默认，给组合时还有单独设置与最终生效值", Service: tradeMgrSvc, Method: "GetRiskSettings",
 			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID")}},
-		rpcSpec{Path: []string{"trade", "risk", "total", "status"}, Short: "查看本空间全部组合（同一环境合计，空间计价币）的当日亏损、上限与未解除记录", Service: tradeMgrSvc, Method: "ListTotalRiskStatus",
-			Flags: []rpcFlag{strFlag("environment", "environment", "只看一个环境（"+totalRiskEnvironments+"；不给时三个都看）")}},
+		rpcSpec{Path: []string{"trade", "risk", "total", "status"}, Short: "查看本空间全部组合（按环境与结算币分桶合计）的当日亏损、上限与未解除记录", Service: tradeMgrSvc, Method: "ListTotalRiskStatus",
+			Flags: []rpcFlag{strFlag("environment", "environment", "只看一个环境（"+totalRiskEnvironments+"；不给时三个都看）"), strFlag("settlement-asset", "settlement_asset", "只看一个结算币分桶（如 USDT、USDC、CNY；不给时看全部已有分桶）")}},
 		rpcSpec{Path: []string{"trade", "risk", "total", "events"}, Short: "列出本空间全部组合的风控触发记录（从新到旧）", Service: tradeMgrSvc, Method: "ListTotalRiskEvents", Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("environment", "environment", "只看一个环境（"+totalRiskEnvironments+"）"), boolFlag("active-only", "active_only", "只列未解除的记录")}},
-		rpcSpec{Path: []string{"trade", "risk", "total", "settings", "show"}, Short: "查看本空间一个环境全部组合的风控设置", Service: tradeMgrSvc, Method: "GetTotalRiskSettings",
-			Flags: []rpcFlag{reqFlag("environment", "environment", "账户环境（"+totalRiskEnvironments+"）")}},
+			Flags: []rpcFlag{strFlag("environment", "environment", "只看一个环境（"+totalRiskEnvironments+"）"), strFlag("settlement-asset", "settlement_asset", "只看一个结算币分桶（如 USDT、USDC、CNY）"), boolFlag("active-only", "active_only", "只列未解除的记录")}},
+		rpcSpec{Path: []string{"trade", "risk", "total", "settings", "show"}, Short: "查看本空间一个环境指定结算币分桶全部组合的风控设置", Service: tradeMgrSvc, Method: "GetTotalRiskSettings",
+			Flags: []rpcFlag{reqFlag("environment", "environment", "账户环境（"+totalRiskEnvironments+"）"), reqFlag("settlement-asset", "settlement_asset", "结算币（如 USDT、USDC、CNY、HKD 或 USD）")}},
 		rpcSpec{Path: []string{"trade", "exposure"}, Short: "查询某环境或标签下跨组合的净敞口与集中度占比", Service: tradeMgrSvc, Method: "QueryCrossAccountExposure",
 			Flags: []rpcFlag{strFlag("environment", "environment", "账户环境（ACCOUNT_ENVIRONMENT_PAPER/TESTNET/PRODUCTION，与 --tag-id 二选一）"),
 				strFlag("tag-id", "tag_id", "标签 ID（与 --environment 二选一）"),

@@ -59,23 +59,27 @@ func (s *Service) Attention(ctx context.Context, now time.Time) (breached, unrea
 			staleReported[logical.SpaceID+"\x00"+logical.LogicalAccountID] = problem == staleEquityText
 		}
 	}
-	for _, key := range totalKeys(logicals) {
+	activeTotals, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{ActiveOnly: true})
+	if err != nil {
+		return breached, unreadable, errors.Join(append(errs, err)...)
+	}
+	for _, key := range totalKeys(logicals, activeTotals) {
 		totalBreached, totalUnreadable, err := s.totalAttention(ctx, logicals, key, staleReported, now)
 		breached, unreadable = append(breached, totalBreached...), append(unreadable, totalUnreadable...)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s：%w", totalScopeLabel(key.spaceID, key.environment), err))
+			errs = append(errs, fmt.Errorf("%s：%w", totalScopeLabel(key.spaceID, key.environment, key.settlementAsset), err))
 		}
 	}
 	return breached, unreadable, errors.Join(errs...)
 }
 
-// totalAttention 是一个空间、环境全部组合风控的告警明细；组合自己已经报过停更的不重复报。
+// totalAttention 是一个（空间，环境，结算币）分桶全部组合风控的告警明细；组合自己已经报过停更的不重复报。
 func (s *Service) totalAttention(ctx context.Context, logicals []store.LogicalAccountRecord, key totalKey,
 	staleReported map[string]bool, now time.Time,
 ) (breached, unreadable []string, err error) {
-	prefix := totalScopeLabel(key.spaceID, key.environment) + "："
+	prefix := totalScopeLabel(key.spaceID, key.environment, key.settlementAsset) + "："
 	events, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
-		SpaceID: key.spaceID, Environment: key.environment, ActiveOnly: true,
+		SpaceID: key.spaceID, Environment: key.environment, SettlementAsset: key.settlementAsset, ActiveOnly: true,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -89,7 +93,7 @@ func (s *Service) totalAttention(ctx context.Context, logicals []store.LogicalAc
 		rule := risksettings.Rule(event.Rule)
 		breached = append(breached, prefix+rule.Label()+rule.Breach()+"（"+status+"）")
 	}
-	settings, err := s.totalSettings(ctx, key.spaceID, key.environment)
+	settings, err := s.totalSettings(ctx, key.spaceID, key.environment, key.settlementAsset)
 	if errors.Is(err, ErrSettingsUnreadable) {
 		return breached, []string{prefix + "风控设置读不出来"}, errors.Join(errs...)
 	}
@@ -99,9 +103,8 @@ func (s *Service) totalAttention(ctx context.Context, logicals []store.LogicalAc
 	if len(risksettings.Enabled(settings.effective)) == 0 {
 		return breached, nil, errors.Join(errs...)
 	}
-	_, currency := totalMarket(key.spaceID)
 	for _, logical := range logicals {
-		if logical.SpaceID != key.spaceID || logical.Environment != key.environment || logical.SettlementAsset != currency {
+		if logical.SpaceID != key.spaceID || logical.Environment != key.environment || logical.SettlementAsset != key.settlementAsset {
 			continue
 		}
 		if staleReported[logical.SpaceID+"\x00"+logical.LogicalAccountID] {

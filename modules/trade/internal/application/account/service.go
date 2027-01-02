@@ -88,6 +88,7 @@ func (s *Service) Create(
 	if s == nil || s.Store == nil {
 		return store.TradingAccountRecord{}, ErrServiceNotConfigured
 	}
+	value.SettlementAsset = strings.ToUpper(strings.TrimSpace(value.SettlementAsset))
 	// 场所校验在前：A 股实盘先报“QMT 执行端尚未接入”，不让用户先碰到凭据、检测之类的错误。
 	if err := execution.ValidateAccount(
 		s.Exchanges,
@@ -520,7 +521,7 @@ func applyUpdate(value *store.TradingAccountRecord, command UpdateCommand) {
 		value.CredentialSecretID = *command.CredentialSecretID
 	}
 	if command.SettlementAsset != nil {
-		value.SettlementAsset = *command.SettlementAsset
+		value.SettlementAsset = strings.ToUpper(strings.TrimSpace(*command.SettlementAsset))
 	}
 	if command.Status != nil {
 		value.Status = string(*command.Status)

@@ -113,14 +113,19 @@ func ValidateLeverageRules(hasLeverage bool, marginMode exchange.MarginMode, lev
 	return nil
 }
 
-// SwapSettlementAsset 是开通 SWAP 的账户唯一支持的结算资产：币安、OKX 的适配器只加载 USDT 本位永续。
-const SwapSettlementAsset = "USDT"
-
-// ValidateSwapSettlementAsset 校验开通 SWAP 的账户结算资产必须是 USDT（不区分大小写，忽略首尾空白）；
+// ValidateSwapSettlementAsset 校验开通 SWAP 的账户结算资产必须与交易所永续合约结算币一致
+// （binance/okx 为 USDT，hyperliquid 为 USDC，不区分大小写，忽略首尾空白）；
 // 没有开通 SWAP 的账户不受限，结算资产由场所自己的规则校验。
-func ValidateSwapSettlementAsset(hasLeverage bool, settlementAsset string) error {
-	if hasLeverage && !strings.EqualFold(strings.TrimSpace(settlementAsset), SwapSettlementAsset) {
-		return InvalidAccount("SWAP 账户结算资产必须为 USDT")
+func ValidateSwapSettlementAsset(exch exchange.Exchange, hasLeverage bool, settlementAsset string) error {
+	if !hasLeverage {
+		return nil
+	}
+	expected, ok := exchange.SwapSettlementAsset(string(exch))
+	if !ok {
+		return InvalidAccount(fmt.Sprintf("场所 %s 不支持开通 SWAP 市场", exch))
+	}
+	if !strings.EqualFold(strings.TrimSpace(settlementAsset), expected) {
+		return InvalidAccount(fmt.Sprintf("SWAP 账户结算资产必须为 %s（场所 %s）", expected, exch))
 	}
 	return nil
 }

@@ -235,6 +235,7 @@ describe("risk-model", () => {
     );
     const total = {
       environment: AccountEnvironment.PAPER,
+      settlement_asset: "CNY",
       rules: [
         { setting: { rule: "daily_loss_ratio" }, current: "0.04" },
         { setting: { rule: "daily_loss_amount", enabled: true, limit: "500", action: "PAUSE" }, current: "600" }
@@ -244,11 +245,10 @@ describe("risk-model", () => {
       { rule: "daily_loss_ratio", enabled: true, limit: "0.03", action: "PAUSE_FLATTEN" },
       { rule: "daily_loss_amount", enabled: true, limit: "500", action: "PAUSE" }
     ];
-    expect(totalImmediateTriggers({ ...total, currency: "CNY" }, rules).map(item => [item.rule, item.asset])).toEqual([
-      ["daily_loss_ratio", "CNY"]
-    ]);
+    expect(totalImmediateTriggers(total, rules).map(item => [item.rule, item.asset])).toEqual([["daily_loss_ratio", "CNY"]]);
     const active = {
       environment: AccountEnvironment.PAPER,
+      settlement_asset: "CNY",
       event: {
         event_id: "e1",
         logical_account_id: "",
@@ -262,7 +262,7 @@ describe("risk-model", () => {
     expect(totalImmediateTriggers({ ...total, active_events: [active] }, rules)).toEqual([]);
   });
 
-  it("summarizes a whole-environment state", () => {
+  it("summarizes a whole-environment bucket state", () => {
     const rules = [{ setting: { rule: "daily_loss_ratio", enabled: true, limit: "0.05", action: "PAUSE_FLATTEN" } }];
     const event = {
       event_id: "e1",
@@ -274,17 +274,15 @@ describe("risk-model", () => {
       triggered_at: "1",
       flatten_status: "PARTIAL"
     };
-    const total = { environment: AccountEnvironment.PRODUCTION, rules };
-    expect(totalRiskState({ environment: AccountEnvironment.PAPER }).text).toBe("未开启");
+    const total = { environment: AccountEnvironment.PRODUCTION, settlement_asset: "USDC", rules };
+    expect(totalRiskState({ environment: AccountEnvironment.PAPER, settlement_asset: "USDT" }).text).toBe("未开启");
     expect(totalRiskState(total).text).toBe("正常");
-    // 按别的币种结算的组合只作说明，不算异常；停更的要留意。
-    const excluded = { ...total, excluded_accounts: ["甲（USDC）"] };
-    expect(totalRiskState(excluded).text).toBe("正常");
-    expect(totalRiskNotes(excluded)).toEqual(["结算币不同、不计入合计：甲（USDC）"]);
     expect(totalRiskState({ ...total, stale_accounts: ["组合乙"] }).tone).toBe("warn");
     const restricted = {
       ...total,
-      active_events: [{ environment: AccountEnvironment.PRODUCTION, event, flatten_incomplete: ["组合甲"] }],
+      active_events: [
+        { environment: AccountEnvironment.PRODUCTION, settlement_asset: "USDC", event, flatten_incomplete: ["组合甲"] }
+      ],
       stale_accounts: ["组合乙"]
     };
     expect(totalRiskState(restricted).text).toBe("清仓未完成，需要人工处理");

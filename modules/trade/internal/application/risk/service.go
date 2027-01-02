@@ -466,7 +466,7 @@ func (s *Service) enforce(ctx context.Context, logical store.LogicalAccountRecor
 		return err
 	}
 	totals, err := s.reads().ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
-		SpaceID: logical.SpaceID, Environment: logical.Environment, ActiveOnly: true,
+		SpaceID: logical.SpaceID, Environment: logical.Environment, SettlementAsset: logical.SettlementAsset, ActiveOnly: true,
 	})
 	if err != nil {
 		return err

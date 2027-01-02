@@ -1,7 +1,7 @@
 <template>
   <a-modal
     :visible="visible"
-    :title="`全部组合设置（${label}）`"
+    :title="`全部组合设置（${label} · ${settlementAsset}）`"
     :width="760"
     :ok-text="triggers.length ? '仍然保存' : '保存'"
     :ok-loading="saving"
@@ -14,11 +14,12 @@
       <template #action><a-button size="mini" @click="load">重试</a-button></template>
     </a-alert>
     <a-spin :loading="loading" class="body">
-      <RuleSettingsForm v-model:drafts="drafts" :asset="currency" :disabled="saving || Boolean(loadError)" />
+      <RuleSettingsForm v-model:drafts="drafts" :asset="settlementAsset" :disabled="saving || Boolean(loadError)" />
     </a-spin>
     <a-alert v-if="warnTransfer" type="warning" :show-icon="false" class="block">{{ transferWarning }}</a-alert>
     <a-alert v-if="restricted" type="info" :show-icon="false" class="block">
-      这个环境正在限制开仓：改设置不会解除限制，也不会升级已触发记录的动作；需要清仓请手动操作。
+      这个分桶（{{ label }} ·
+      {{ settlementAsset }}）正在限制开仓：改设置不会解除限制，也不会升级已触发记录的动作；需要清仓请手动操作。
     </a-alert>
     <a-alert v-if="triggers.length" type="warning" :show-icon="false" class="block">
       现在就已经达到新上限，保存后下一轮检查就会触发：
@@ -56,7 +57,7 @@ import {
   type RuleDraft
 } from "./risk-model";
 
-const props = defineProps<{ visible: boolean; environment: AccountEnvironment; currency: string; restricted?: boolean }>();
+const props = defineProps<{ visible: boolean; environment: AccountEnvironment; settlementAsset: string; restricted?: boolean }>();
 const emit = defineEmits<{ "update:visible": [value: boolean]; saved: [] }>();
 
 const label = computed(() => environmentLabel(logicalEnvironment({ environment: props.environment })));
@@ -68,11 +69,12 @@ const loadError = ref("");
 const requests = createLatestRequestGuard();
 
 async function load() {
+  if (!props.settlementAsset) return;
   const request = requests.begin();
   loading.value = true;
   loadError.value = "";
   try {
-    const rsp = await getTotalRiskSettings(props.environment);
+    const rsp = await getTotalRiskSettings(props.environment, props.settlementAsset);
     if (!request.isLatest()) return;
     drafts.value = totalDraftsOf(rsp.settings?.rules);
   } catch (cause) {
@@ -83,7 +85,7 @@ async function load() {
 }
 
 watch(
-  () => [props.visible, props.environment] as const,
+  () => [props.visible, props.environment, props.settlementAsset] as const,
   ([visible]) => {
     resetConfirm();
     if (visible) void load();
@@ -115,7 +117,11 @@ async function save(): Promise<boolean> {
   saving.value = true;
   try {
     if (!triggers.value.length && (await needsConfirm(rules))) return false;
-    await updateTotalRiskSettings({ environment: props.environment, rules });
+    await updateTotalRiskSettings({
+      environment: props.environment,
+      settlement_asset: props.settlementAsset,
+      rules
+    });
     Message.success("全部组合风控设置已保存");
     emit("saved");
     close();
@@ -130,8 +136,10 @@ async function save(): Promise<boolean> {
 
 /** 按保存前最新的值判断会不会马上触发；会时先提示，再点一次保存。 */
 async function needsConfirm(rules: RiskRule[]): Promise<boolean> {
-  const rsp = await listTotalRiskStatus();
-  const status = (rsp.statuses || []).find(item => item.environment === props.environment);
+  const rsp = await listTotalRiskStatus({ environment: props.environment, settlement_asset: props.settlementAsset });
+  const status = (rsp.statuses || []).find(
+    item => item.environment === props.environment && item.settlement_asset === props.settlementAsset
+  );
   triggers.value = totalImmediateTriggers(status, rules);
   return triggers.value.length > 0;
 }

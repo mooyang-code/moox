@@ -12,6 +12,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/secret/dao"
@@ -63,10 +64,15 @@ func normalizeSecret(record *model.Secret) error {
 	}
 	if strings.TrimSpace(record.ExtraConfig) == "" {
 		record.ExtraConfig = "{}"
-		return nil
+	} else if _, err := decodeExtraConfig(record.ExtraConfig); err != nil {
+		return err
 	}
-	_, err := decodeExtraConfig(record.ExtraConfig)
-	return err
+	if isHyperliquidSecret(record) {
+		if _, err := validateAndNormalizeHyperliquidSecret(record); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // secretStore 由 *dao.SecretDAO 直接实现。
@@ -82,7 +88,8 @@ type secretStore interface {
 // Service 实现 pb.SecretMgrService，承载密钥管理 API 的业务逻辑。
 type Service struct {
 	pb.UnimplementedSecretMgr
-	store secretStore
+	store         secretStore
+	hyperliquidMu sync.Mutex
 }
 
 // NewService 创建 SecretMgr RPC 实现。
@@ -202,8 +209,8 @@ func (s *Service) GetExchangeCredential(ctx context.Context, req *pb.GetExchange
 // extra_config 是密文，不能用 SQL 过滤：先按类别与厂商列出并解密，再在内存判断。
 func (s *Service) GetReadonlyExchangeKey(ctx context.Context, req *pb.GetReadonlyExchangeKeyReq) (*pb.GetReadonlyExchangeKeyRsp, error) {
 	exchange := req.GetExchange()
-	if exchange != "binance" && exchange != "okx" {
-		return &pb.GetReadonlyExchangeKeyRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "exchange 只能是 binance 或 okx")}, nil
+	if exchange != "binance" && exchange != "okx" && exchange != providerHyperliquid {
+		return &pb.GetReadonlyExchangeKeyRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "exchange 只能是 binance、okx 或 hyperliquid")}, nil
 	}
 	for offset := 0; ; offset += exportPageSize {
 		records, total, err := s.store.List(ctx, offset, exportPageSize, &dao.SecretFilters{
@@ -291,6 +298,11 @@ func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitial
 		secretRecord.Creator = "setup"
 	}
 
+	if isHyperliquidSecret(secretRecord) {
+		s.hyperliquidMu.Lock()
+		defer s.hyperliquidMu.Unlock()
+	}
+
 	if existing, err := s.store.FindByID(ctx, secretRecord.SecretID); err == nil {
 		return &pb.EnsureInitialSecretRsp{
 			RetInfo:  retOK(),
@@ -300,6 +312,16 @@ func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitial
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		log.ErrorContextf(ctx, "[Secret] EnsureInitialSecret lookup failed: %v", err)
 		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询初始密钥失败")}, nil
+	}
+
+	if isHyperliquidSecret(secretRecord) && secretRecord.Status == "active" {
+		identity, ok := extractHyperliquidIdentity(secretRecord.ExtraConfig)
+		if !ok {
+			return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "Hyperliquid 密钥配置无效")}, nil
+		}
+		if err := s.checkHyperliquidUniqueness(ctx, identity, secretRecord.SecretValue, ""); err != nil {
+			return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		}
 	}
 
 	if err := s.store.Create(ctx, secretRecord); err != nil {
@@ -379,6 +401,19 @@ func (s *Service) CreateSecret(ctx context.Context, req *pb.CreateSecretReq) (*p
 	} else if userID != "" {
 		secretRecord.Creator = userID
 	}
+	if isHyperliquidSecret(secretRecord) {
+		s.hyperliquidMu.Lock()
+		defer s.hyperliquidMu.Unlock()
+		if secretRecord.Status == "active" {
+			identity, ok := extractHyperliquidIdentity(secretRecord.ExtraConfig)
+			if !ok {
+				return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "Hyperliquid 密钥配置无效")}, nil
+			}
+			if err := s.checkHyperliquidUniqueness(ctx, identity, secretRecord.SecretValue, ""); err != nil {
+				return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+			}
+		}
+	}
 	secretRecord.SecretID = dao.GenerateSecretID()
 	if err := s.store.Create(ctx, secretRecord); err != nil {
 		log.ErrorContextf(ctx, "[Secret] CreateSecret failed: %v", err)
@@ -405,6 +440,11 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
 	}
 
+	// 从读取 existing 起至写库完成全程持有 s.hyperliquidMu，确保与 ToggleSecretStatus / CreateSecret / ImportSecrets 严格互斥，
+	// 消除 inactive 密钥修改环境后并发启用造成的 TOCTOU 窗口与陈旧状态回写。
+	s.hyperliquidMu.Lock()
+	defer s.hyperliquidMu.Unlock()
+
 	// 先查出现有记录
 	existing, err := s.store.FindByID(ctx, req.GetSecretId())
 	if err != nil {
@@ -419,21 +459,21 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 	next.Name, next.Description, next.KeyID = req.GetName(), req.GetDescription(), req.GetKeyId()
 	next.Category, next.Provider, next.SecretType = req.GetCategory(), req.GetProvider(), req.GetSecretType()
 	next.ExtraConfig = req.GetExtraConfig()
+
+	// secret_value 为空表示不修改密钥值；非空时先拒绝脱敏值，再交由 normalizeSecret 做格式校验（如 Hyperliquid 32 字节 hex 私钥）。
+	if secretValue := req.GetSecretValue(); secretValue != "" {
+		if isMaskedSecret(secretValue) {
+			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值疑似脱敏后的值，请重新输入明文")}, nil
+		}
+		next.SecretValue = secretValue
+	}
+
 	if err := normalizeSecret(&next); err != nil {
 		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
 	// 响应里敏感项（如 OKX passphrase）是脱敏占位，原样提交回来表示保持原值。
 	if next.ExtraConfig, err = mergeExtraConfig(existing.ExtraConfig, next.ExtraConfig); err != nil {
 		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
-	}
-
-	// secret_value 为空表示不修改密钥值
-	if secretValue := req.GetSecretValue(); secretValue != "" {
-		// 拒绝脱敏值，防止脱敏串被当明文重新加密入库
-		if isMaskedSecret(secretValue) {
-			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "密钥值疑似脱敏后的值，请重新输入明文")}, nil
-		}
-		next.SecretValue = secretValue
 	}
 
 	// 密钥材料创建后不可修改：key_id、secret_value 原样提交回来（或脱敏占位符被还原成原值），
@@ -443,6 +483,19 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 		sensitiveExtraFieldsChanged(existing.ExtraConfig, next.ExtraConfig) {
 		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM,
 			"密钥材料（Key ID、密钥值、passphrase 等敏感字段）创建后不可修改，如需更换请新建一条密钥并把引用方改过去，再删除旧的")}, nil
+	}
+	if isHyperliquidSecret(existing) && (!isHyperliquidSecret(&next) || hyperliquidWalletFieldsChanged(existing.ExtraConfig, next.ExtraConfig)) {
+		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM,
+			"Hyperliquid 密钥的交易所归属、主钱包地址和 Vault 地址创建后不可修改，如需更换请新建一条密钥并把引用方改过去，再删除旧的")}, nil
+	}
+	if isHyperliquidSecret(&next) && (next.Status == "" || next.Status == "active") {
+		identity, ok := extractHyperliquidIdentity(next.ExtraConfig)
+		if !ok {
+			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "Hyperliquid 密钥配置无效")}, nil
+		}
+		if err := s.checkHyperliquidUniqueness(ctx, identity, next.SecretValue, existing.SecretID); err != nil {
+			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		}
 	}
 
 	if err := s.store.Update(ctx, &next); err != nil {
@@ -481,6 +534,27 @@ func (s *Service) ToggleSecretStatus(ctx context.Context, req *pb.ToggleSecretSt
 	status := req.GetStatus()
 	if status != "active" && status != "inactive" {
 		return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "状态值无效，仅支持 active/inactive")}, nil
+	}
+	s.hyperliquidMu.Lock()
+	defer s.hyperliquidMu.Unlock()
+	if status == "active" {
+		existing, err := s.store.FindByID(ctx, req.GetSecretId())
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "密钥不存在或已被删除")}, nil
+			}
+			log.ErrorContextf(ctx, "[Secret] ToggleSecretStatus lookup failed: %v", err)
+			return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询密钥失败")}, nil
+		}
+		if isHyperliquidSecret(existing) {
+			identity, ok := extractHyperliquidIdentity(existing.ExtraConfig)
+			if !ok {
+				return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "Hyperliquid 密钥配置无效，请检查主钱包地址和环境")}, nil
+			}
+			if err := s.checkHyperliquidUniqueness(ctx, identity, existing.SecretValue, existing.SecretID); err != nil {
+				return &pb.ToggleSecretStatusRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+			}
+		}
 	}
 	if err := s.store.UpdateStatus(ctx, req.GetSecretId(), status); err != nil {
 		log.ErrorContextf(ctx, "[Secret] ToggleSecretStatus failed: %v", err)

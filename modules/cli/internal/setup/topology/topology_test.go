@@ -70,7 +70,7 @@ func TestParseDefaultsAndHostProjection(t *testing.T) {
 	require.Len(t, host.IdentityFiles(), 1)
 	assert.True(t, strings.HasSuffix(host.IdentityFiles()[0], filepath.Join(".ssh", "moox_ed25519")))
 	assert.False(t, strings.HasPrefix(host.IdentityFiles()[0], "~"))
-	assert.Equal(t, []string{"*.binance.com", "data-api.binance.vision", "openapi.okx.com"}, cfg.EgressProxy.HTTPDomains)
+	assert.Equal(t, []string{"*.binance.com", "data-api.binance.vision", "openapi.okx.com", "api.hyperliquid.xyz", "api.hyperliquid-testnet.xyz"}, cfg.EgressProxy.HTTPDomains)
 	assert.Equal(t, "1m", cfg.CollectorRetention.MaintenanceInterval)
 	assert.NotEmpty(t, cfg.StorageRetention.Defaults)
 

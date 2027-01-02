@@ -265,7 +265,7 @@ func getRiskEvent(db *gorm.DB, spaceID, eventID string) (RiskEventRecord, error)
 	return riskEventRecord(row), nil
 }
 
-// HasRiskRestriction 报告组合当前是否处于风控限制开仓：组合自己的记录或本环境全部组合的记录。
+// HasRiskRestriction 报告组合当前是否处于风控限制开仓：组合自己的记录或本空间同环境同结算币分桶的全部组合记录。
 func (s *Store) HasRiskRestriction(ctx context.Context, spaceID, logicalAccountID string) (bool, error) {
 	return hasRiskRestriction(s.db.WithContext(ctx), spaceID, logicalAccountID)
 }
@@ -395,7 +395,10 @@ const (
 			WHERE c_space_id = ? AND c_logical_account_id = ? AND c_released_at IS NULL AND c_action <> ?
 		) + (
 			SELECT COUNT(*) FROM t_risk_total_events e
-			JOIN t_logical_accounts a ON a.c_space_id = e.c_space_id AND a.c_environment = e.c_environment
+			JOIN t_logical_accounts a
+				ON a.c_space_id = e.c_space_id
+				AND a.c_environment = e.c_environment
+				AND a.c_settlement_asset = e.c_settlement_asset
 			WHERE a.c_space_id = ? AND a.c_logical_account_id = ? AND e.c_released_at IS NULL AND e.c_action <> ?
 		)`
 	queryLastRiskReleaseTimes = `SELECT c_rule, MAX(c_released_at) AS released_at FROM t_risk_events

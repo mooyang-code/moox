@@ -30,6 +30,7 @@ type Fill struct {
 type Order struct {
 	ID               shared.OrderID
 	Spec             OrderSpec
+	ExchangeCloid    string
 	ExchangeOrderID  string
 	FilledQuantity   shared.Decimal
 	AverageFillPrice shared.Decimal

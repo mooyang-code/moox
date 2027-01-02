@@ -1365,7 +1365,7 @@ type GetReadonlyExchangeKeyReq struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	Exchange string `protobuf:"bytes,1,opt,name=exchange,proto3" json:"exchange,omitempty"` // 小写交易所代码：binance、okx
+	Exchange string `protobuf:"bytes,1,opt,name=exchange,proto3" json:"exchange,omitempty"` // 小写交易所代码：binance、okx、hyperliquid
 }
 
 func (x *GetReadonlyExchangeKeyReq) Reset() {

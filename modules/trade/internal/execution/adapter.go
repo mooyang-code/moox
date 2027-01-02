@@ -17,6 +17,9 @@ type ExecutionAdapter interface {
 	ListPositionSnapshots(context.Context) ([]exchange.Position, error)
 	ListOpenOrders(context.Context) ([]exchange.Order, error)
 	ListRecentFills(context.Context, exchange.SymbolKey, string) ([]exchange.Fill, string, error)
+	// GetOrder 按客户端订单标识查单：调用方可能传入 MooX 原始 client_order_id（如下单对账）
+	// 或交易所回传的 128-bit cloid（如成交/订单同步）。使用 cloid 协议的适配器（如 Hyperliquid）
+	// 须通过 exchange.ResolveCloid 幂等解析，不得对已是合法 cloid 的入参二次哈希。
 	GetOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error)
 	PlaceOrder(context.Context, exchange.OrderRequest) (exchange.Order, error)
 	CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error)

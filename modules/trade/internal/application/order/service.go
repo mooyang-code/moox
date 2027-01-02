@@ -1026,7 +1026,8 @@ func (s *Service) resolveUnknown(
 	}
 	exchangeOrderID := ""
 	for _, fill := range fills {
-		if fill.ClientOrderID == record.ClientOrderID {
+		if fill.ClientOrderID == record.ClientOrderID ||
+			(record.ExchangeCloid != "" && strings.EqualFold(strings.TrimSpace(fill.ClientOrderID), record.ExchangeCloid)) {
 			if fill.ExchangeOrderID == "" {
 				continue
 			}
@@ -1619,10 +1620,15 @@ func orderRecord(validation Validation, value orderdomain.Order) store.OrderReco
 		raw := validation.ExecutionPrice.String()
 		paperExecutionPrice = &raw
 	}
+	exchangeCloid := value.ExchangeCloid
+	if exchangeCloid == "" && exchange.Exchange(validation.Account.Exchange) == exchange.ExchangeHyperliquid {
+		exchangeCloid = exchange.DeriveCloid(value.Spec.ClientOrderID)
+	}
 	record := store.OrderRecord{
 		SpaceID: validation.Account.SpaceID, OrderID: string(value.ID),
 		TradingAccountID: value.Spec.TradingAccountID,
 		ClientOrderID:    value.Spec.ClientOrderID,
+		ExchangeCloid:    exchangeCloid,
 		Exchange:         string(validation.Account.Exchange),
 		MarketType:       string(validation.Instrument.MarketType),
 		InstrumentID:     instrumentID,
@@ -1703,6 +1709,7 @@ func domainOrder(record store.OrderRecord) (orderdomain.Order, error) {
 			Attempt:        record.Attempt,
 		},
 		ExchangeOrderID: record.ExchangeOrderID,
+		ExchangeCloid:   record.ExchangeCloid,
 		FilledQuantity:  filled, AverageFillPrice: average,
 		AppliedFills: make(map[shared.FillID]shared.Decimal),
 		State:        orderdomain.State(record.State), Version: record.Version,
@@ -1711,6 +1718,9 @@ func domainOrder(record store.OrderRecord) (orderdomain.Order, error) {
 
 func applyAggregate(record *store.OrderRecord, aggregate orderdomain.Order) {
 	record.ExchangeOrderID = aggregate.ExchangeOrderID
+	if aggregate.ExchangeCloid != "" {
+		record.ExchangeCloid = aggregate.ExchangeCloid
+	}
 	record.State = string(aggregate.State)
 	record.FilledQuantity = aggregate.FilledQuantity.String()
 	record.AveragePrice = aggregate.AverageFillPrice.String()

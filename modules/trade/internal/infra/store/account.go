@@ -486,7 +486,7 @@ func (r TradingAccountRecord) Validate() error {
 			return err
 		}
 	}
-	if err := tradingaccount.ValidateSwapSettlementAsset(r.HasLeverageMarket(), r.SettlementAsset); err != nil {
+	if err := tradingaccount.ValidateSwapSettlementAsset(exch, r.HasLeverageMarket(), r.SettlementAsset); err != nil {
 		return err
 	}
 	return tradingaccount.ValidateLeverageRules(r.HasLeverageMarket(), exchange.MarginMode(r.MarginMode), r.LeverageSettings)
@@ -569,6 +569,7 @@ func (tx *Tx) CreateTradingAccount(record TradingAccountRecord) error {
 	if tx.store != nil {
 		tx.store.identities.Invalidate()
 	}
+	record.SettlementAsset = strings.ToUpper(strings.TrimSpace(record.SettlementAsset))
 	if record.SpaceID == "" || record.TradingAccountID == "" || record.Name == "" ||
 		record.Exchange == "" || len(record.Markets) == 0 || record.ExecutionMode == "" ||
 		record.SettlementAsset == "" || record.Status == "" ||
@@ -652,6 +653,7 @@ func (tx *Tx) UpdateTradingAccountConfiguration(
 	tradingAccountID string,
 	config TradingAccountConfiguration,
 ) error {
+	config.SettlementAsset = strings.ToUpper(strings.TrimSpace(config.SettlementAsset))
 	if blank(spaceID) || blank(tradingAccountID) || blank(config.Name) ||
 		blank(config.SettlementAsset) || blank(config.Status) {
 		return fmt.Errorf("%w: incomplete Exchange account configuration", ErrInvalidRecord)
