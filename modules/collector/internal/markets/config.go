@@ -45,6 +45,8 @@ type Config struct {
 	Ingest string `yaml:"ingest"`
 	// SeriesTag 是固定的序列标签；不写表示按数据源生成。
 	SeriesTag string `yaml:"series_tag"`
+	// LockSeriesSource 为真时，结果数据集在首次成功写入后按（数据集，序列标签）持久化锁定 source_id，拒绝其他数据源跨源混写。
+	LockSeriesSource bool `yaml:"lock_series_source"`
 	// RealtimeBatchNoCap 为真时实时批次不限标的数。
 	RealtimeBatchNoCap bool `yaml:"realtime_batch_no_cap"`
 	// EgressProbe 是云函数出口探测的方式：public_ip，或数据源名；不写就不探测。
@@ -94,7 +96,8 @@ var missingOverrides sync.Map
 
 // ReadFile 读一个市场的数据文件（name 形如 route.yaml、sources/tdx.yaml）：
 // market.yaml 始终读编进二进制的内容，不在目录覆盖范围内；
-// 其余文件优先读环境变量 MOOX_MARKET_CONFIG_DIR 指定的覆盖目录，没有时回退到编进二进制的内容并按路径记录一次警告。
+// 其余文件优先读环境变量 MOOX_MARKET_CONFIG_DIR 指定的覆盖目录，没有时回退到编进二进制的内容；
+// 仅当覆盖目录下存在该市场的子目录（<目录>/<市场>/）却缺少对应文件时按路径记录一次警告，局部按市场覆盖时不刷无意义警告。
 func ReadFile(marketID, name string) ([]byte, error) {
 	id := normalizeID(marketID)
 	if id == "" || strings.TrimSpace(name) == "" {
@@ -104,20 +107,30 @@ func ReadFile(marketID, name string) ([]byte, error) {
 		return marketfiles.FS.ReadFile(id + "/" + name)
 	}
 	override := ""
+	marketOverrideDir := ""
 	if dir := strings.TrimSpace(os.Getenv(ConfigDirEnv)); dir != "" {
-		override = filepath.Join(dir, id, filepath.FromSlash(name))
+		marketOverrideDir = filepath.Join(dir, id)
+		override = filepath.Join(marketOverrideDir, filepath.FromSlash(name))
 		raw, err := os.ReadFile(override)
 		if err == nil || !errors.Is(err, fs.ErrNotExist) {
 			return raw, err
 		}
 	}
 	raw, err := marketfiles.FS.ReadFile(id + "/" + name)
-	if err == nil && override != "" {
+	if err == nil && override != "" && dirExists(marketOverrideDir) {
 		if _, warned := missingOverrides.LoadOrStore(override, struct{}{}); !warned {
 			log.Warnf("环境变量 %s 指定的目录里没有 %s，改用编进二进制的 %s/%s", ConfigDirEnv, override, id, name)
 		}
 	}
 	return raw, err
+}
+
+func dirExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // configs 缓存解析好的 market.yaml：内容编在二进制里，进程内不会变。

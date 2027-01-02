@@ -57,14 +57,18 @@ type expressMarket struct {
 }
 
 // expressMarkets 按页面顺序列出四个市场。加密货币要币安与 OKX 都能连上（采集与交易都直连）；
-// 股票市场主源和备源任一可用即可（A 股东方财富或通达信、港股东方财富或腾讯、美股 CNBC）。
+// A 股（东方财富或通达信）和港股（东方财富或腾讯）主备源任一可用即可；
+// 极速体验美股 K 线走新浪美股，且启动空间同步标普 500（us_spx）硬性依赖 jsDelivr CSV 与东方财富美股列表，三者全通才可勾选。
 var expressMarkets = []expressMarket{
 	{space: "stockcn", title: "A 股（沪深 300 · 5 分钟线）", groups: [][]string{{"eastmoney"}, {"tdx_cn"}},
 		unreachable: "这台机器连不上东方财富和通达信"},
 	{space: "stockhk", title: "港股", groups: [][]string{{"eastmoney"}, {"tencent"}},
 		unreachable: "这台机器连不上东方财富和腾讯行情"},
-	{space: "stockus", title: "美股", groups: [][]string{{"cnbc"}},
-		unreachable: "这台机器连不上 CNBC 行情"},
+	{space: "stockus", title: "美股", groups: [][]string{
+		{"sina_us", "jsdelivr_spx", "eastmoney_list"},
+		{"sina_us", "jsdelivr_spx", "eastmoney_list_backup"},
+	},
+		unreachable: "这台机器连不上新浪美股行情，或连不上标普 500 成分同步所需的 jsDelivr / 东方财富美股列表"},
 	{space: "crypto", title: "加密货币", groups: [][]string{{"binance", "okx"}},
 		unreachable: "这台机器连不上币安或 OKX，加密货币需要中国大陆以外的网络"},
 }
@@ -96,15 +100,22 @@ echo "disk_kb=$(df -Pk "$d" | awk 'NR==2{print $4}')"
 http() {
   if command -v python3 >/dev/null 2>&1; then
     python3 -c 'import sys,urllib.request,urllib.error
-req = urllib.request.Request(sys.argv[1], headers={"User-Agent": "Mozilla/5.0"})
+headers = {"User-Agent": "Mozilla/5.0"}
+if len(sys.argv) > 2 and sys.argv[2]:
+    headers["Referer"] = sys.argv[2]
+req = urllib.request.Request(sys.argv[1], headers=headers)
 try:
     print(urllib.request.urlopen(req, timeout=8).status)
 except urllib.error.HTTPError as e:
     print(e.code)
 except Exception:
-    print(0)' "$1"
+    print(0)' "$1" "${2:-}"
   elif command -v curl >/dev/null 2>&1; then
-    curl -s -o /dev/null -m 8 -A Mozilla/5.0 -w '%{http_code}' "$1"; echo
+    if [ -n "${2:-}" ]; then
+      curl -s -o /dev/null -m 8 -A Mozilla/5.0 -e "$2" -w '%{http_code}' "$1"; echo
+    else
+      curl -s -o /dev/null -m 8 -A Mozilla/5.0 -w '%{http_code}' "$1"; echo
+    fi
   else
     echo none
   fi
@@ -125,9 +136,12 @@ except Exception:
 echo "src_binance=$(http https://fapi.binance.com/fapi/v1/ping)" &
 echo "src_okx=$(http https://openapi.okx.com/api/v5/public/time)" &
 echo "src_eastmoney=$(http 'https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.600519&klt=101&fqt=1&lmt=1&end=20500101&fields1=f1&fields2=f51')" &
+echo "src_eastmoney_list=$(http 'https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=1&po=1&np=1&fltt=2&invt=2&fid=f3&fs=m:105&fields=f12')" &
+echo "src_eastmoney_list_backup=$(http 'https://push2test.eastmoney.com/api/qt/clist/get?pn=1&pz=1&po=1&np=1&fltt=2&invt=2&fid=f3&fs=m:105&fields=f12')" &
 echo "src_tdx_cn=$(tcp shtdx.gtjas.com 7709)" &
 echo "src_tencent=$(http 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=hk00700,day,,,1,qfq')" &
-echo "src_cnbc=$(http https://ts-api.cnbc.com/)" &
+echo "src_sina_us=$(http 'https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20moox_mink=/US_MinKService.getMinK?symbol=AAPL&type=5' 'https://finance.sina.com.cn')" &
+echo "src_jsdelivr_spx=$(http 'https://cdn.jsdelivr.net/gh/datasets/s-and-p-500-companies@main/data/constituents.csv')" &
 wait
 true`
 

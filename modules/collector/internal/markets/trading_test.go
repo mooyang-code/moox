@@ -1,6 +1,8 @@
 package markets
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -219,4 +221,36 @@ func TestSessionIntradayAlignAndBounds(t *testing.T) {
 	halfDayBars, err := SessionIntradayBars(hkClock, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.Len(t, halfDayBars, 30)
+}
+
+// 局部按市场覆盖（如极速体验 MOOX_MARKET_CONFIG_DIR 仅含 stockus/ 子目录）时，
+// 未创建子目录的市场（如 stockcn、stockhk、crypto）静默回退内置文件，不记入 missingOverrides 刷 WARN；
+// 仅当覆盖目录下存在该市场的子目录却缺少对应文件时记录一次提示。
+func TestReadFilePartialMarketOverrideSuppressesSpuriousWarnings(t *testing.T) {
+	overrideDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(overrideDir, "stockus"), 0o755))
+	customRoute := []byte("market_id: stockus\ninstrument_type: equity\nklines: []\n")
+	require.NoError(t, os.WriteFile(filepath.Join(overrideDir, "stockus", "route.yaml"), customRoute, 0o600))
+	t.Setenv(ConfigDirEnv, overrideDir)
+
+	// 1. 已覆盖的 stockus/route.yaml 命中覆盖文件。
+	gotRoute, err := ReadFile("stockus", "route.yaml")
+	require.NoError(t, err)
+	require.Equal(t, customRoute, gotRoute)
+
+	// 2. 未创建子目录的 stockcn 回退内置文件，且不记 missingOverrides。
+	cnOverridePath := filepath.Join(overrideDir, "stockcn", "route.yaml")
+	cnRaw, err := ReadFile("stockcn", "route.yaml")
+	require.NoError(t, err)
+	require.NotEmpty(t, cnRaw)
+	_, warnedCN := missingOverrides.Load(cnOverridePath)
+	require.False(t, warnedCN, "局部按市场覆盖时未创建子目录的市场不应触发缺失警告")
+
+	// 3. 已创建 stockus/ 子目录但缺少 sources/cnbc.yaml 时回退内置文件，并记录一次 missingOverrides。
+	usMissingSource := filepath.Join(overrideDir, "stockus", "sources", "cnbc.yaml")
+	usSourceRaw, err := ReadFile("stockus", "sources/cnbc.yaml")
+	require.NoError(t, err)
+	require.NotEmpty(t, usSourceRaw)
+	_, warnedUS := missingOverrides.Load(usMissingSource)
+	require.True(t, warnedUS, "已创建市场覆盖子目录却缺少预期文件时应记录一次警告")
 }

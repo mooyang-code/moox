@@ -3,6 +3,11 @@
 # 两份文件都由 moox-cli config init 生成；拓扑直接编辑这份文件，改完重新部署对应主机生效。
 # 业务初值不在配置文件里：默认因子任务在 config/setup/factor-tasks.yaml（setup start-space 导入），自己的任务用 moox-cli factor task apply --file 导入。
 
+# 单机「极速体验」模式开关（默认 false，与 [scf_plan] enabled = true 互斥）：
+# 设为 true 时由部署渲染器为 collector / collector-stream 注入 MOOX_MARKET_CONFIG_DIR（美股改走新浪 5m 本地拉取、90s 截止与 10s 超时）；
+# 已有美股数据的集群切换此开关会触发数据集 source_id 锁冲突，切源前须删除重建美股任务/数据集或使用 --wipe 重装。
+# express_mode = false
+
 # 每台主机的部署根，放在挂载到 /data 的云盘上。
 [paths]
 deploy_root = "/data/moox"

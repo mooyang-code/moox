@@ -35,7 +35,7 @@ func TestRunChunkUsesChunkIDAsTraceID(t *testing.T) {
 
 	// 成功的一块：调用带块 ID，请求的 request_id 也是块 ID（函数那边按它设号）。
 	chunk := claimOne(t, b, jobID)
-	require.True(t, b.runChunk(round, "crypto", chunk, false, false))
+	require.True(t, b.runChunk(round, "crypto", chunk, false, false, true))
 	require.Equal(t, []string{chunk.ChunkID}, invoker.traces)
 	require.Equal(t, chunk.ChunkID, healing.events[0]["request_id"])
 
@@ -47,7 +47,7 @@ func TestRunChunkUsesChunkIDAsTraceID(t *testing.T) {
 		require.True(t, b.acquireFunction(key, DefaultMaxInFlight))
 	}
 	requeued := claimOne(t, b, retry)
-	require.False(t, b.runChunk(round, "crypto", requeued, false, false))
+	require.False(t, b.runChunk(round, "crypto", requeued, false, false, true))
 	var found bool
 	for _, entry := range logs.FilterMessageSnippet("executor is not ready").All() {
 		found = true

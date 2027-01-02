@@ -63,6 +63,9 @@ type HostReport struct {
 	Installed bool `json:"installed"`
 	// InstallComplete 表示部署根下有 install-complete.json（仅控制机在 setup install 全部验收通过后写出）。
 	InstallComplete bool `json:"install_complete"`
+	// ExpressStockUSRoute 表示该主机已部署过极速体验的美股新浪覆盖路由
+	// （config/collector/markets/stockus/route.yaml 或 config/collector-stream/markets/stockus/route.yaml）。
+	ExpressStockUSRoute bool `json:"express_stockus_route,omitempty"`
 	// Version 是 version.json 的原文（不超过 64 KiB）；没有或不是合法 JSON 时为空。
 	Version json.RawMessage `json:"version,omitempty"`
 	// Units 是 ~/.config/systemd/user 下的 moox-*.service（排序）。
@@ -100,21 +103,22 @@ type Dial func(context.Context, topology.Host) (setupssh.Client, error)
 
 // inspectResult 是 inspect.py 的输出：version.json 以文本带回，由这里判断是不是合法 JSON，保留原文字节。
 type inspectResult struct {
-	Root            string                         `json:"root"`
-	RootExists      bool                           `json:"root_exists"`
-	Entries         []string                       `json:"entries"`
-	Installed       bool                           `json:"installed"`
-	InstallComplete bool                           `json:"install_complete"`
-	VersionText     string                         `json:"version_text"`
-	Units           []string                       `json:"units"`
-	Active          []string                       `json:"active"`
-	Disabled        []string                       `json:"disabled"`
-	Processes       int                            `json:"processes"`
-	ArchiveKB       int64                          `json:"archive_kb"`
-	DiskFreeKB      int64                          `json:"disk_free_kb"`
-	Linger          bool                           `json:"linger"`
-	Journald        bool                           `json:"journald"`
-	DataFormats     map[string]ComponentDataFormat `json:"data_formats"`
+	Root                string                         `json:"root"`
+	RootExists          bool                           `json:"root_exists"`
+	Entries             []string                       `json:"entries"`
+	Installed           bool                           `json:"installed"`
+	InstallComplete     bool                           `json:"install_complete"`
+	ExpressStockUSRoute bool                           `json:"express_stockus_route"`
+	VersionText         string                         `json:"version_text"`
+	Units               []string                       `json:"units"`
+	Active              []string                       `json:"active"`
+	Disabled            []string                       `json:"disabled"`
+	Processes           int                            `json:"processes"`
+	ArchiveKB           int64                          `json:"archive_kb"`
+	DiskFreeKB          int64                          `json:"disk_free_kb"`
+	Linger              bool                           `json:"linger"`
+	Journald            bool                           `json:"journald"`
+	DataFormats         map[string]ComponentDataFormat `json:"data_formats"`
 }
 
 // Scan 只读检测全部启用的主机（并行），结果按 cfg.Hosts() 的顺序。moox.toml 里停用的主机不检测：
@@ -182,6 +186,7 @@ func inspect(ctx context.Context, dial Dial, host topology.Host, root string, si
 		return report, fmt.Errorf("deployment_inspection_failed: 主机 %s 的检测结果无法解析", host.Name)
 	}
 	report.RootExists, report.Entries, report.Installed, report.InstallComplete = result.RootExists, nonNil(result.Entries), result.Installed, result.InstallComplete
+	report.ExpressStockUSRoute = result.ExpressStockUSRoute
 	if text := []byte(result.VersionText); result.Installed && json.Valid(text) {
 		report.Version = json.RawMessage(text)
 	}

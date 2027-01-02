@@ -67,7 +67,8 @@ tasks:
   creator: moox-setup
   collect_params:
     frequency: 5m
-# 美股只支持 5m（CNBC），默认绑标普 500，要纳斯达克 100 建任务时用 --tag-id us_ndx；不写 output_fields，与 A 股 5m 一样输出股票行的全部字段。
+# 美股只支持 5m（标准云函数部署走默认路由 CNBC，单机极速体验经 MOOX_MARKET_CONFIG_DIR 覆盖走新浪美股并显式渲染 ingest: local；两源由数据集锁 source_id 隔离），
+# 默认绑标普 500，要纳斯达克 100 建任务时用 --tag-id us_ndx；不写 output_fields，与 A 股 5m 一样输出股票行的全部字段。
 - space_id: stockus
   task_id: dasftksvjhj2jom4vhl0
   task_name: 美股 K 线 5m

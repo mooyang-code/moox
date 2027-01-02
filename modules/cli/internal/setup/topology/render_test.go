@@ -116,3 +116,39 @@ func TestRenderedRuntimeConfigFromShippedTemplates(t *testing.T) {
 		require.Empty(t, forbidden.FindAllString(rendered, -1))
 	}
 }
+
+// 极速体验（ExpressMode=true）且未配置 SCF 云函数时，Collector 运行配置仅保留 scf_plan.spaces.stockus（10s/4s/90s）
+// 供新浪美股本机拉取，同时不写 scf_markets；非极速体验且未配置 SCF 时整段移除 scf_plan。
+func TestRenderCollectorRuntimeConfigExpressMode(t *testing.T) {
+	collectorTemplate, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "collector", "config", "app.yaml"))
+	require.NoError(t, err)
+
+	expressRaw, err := RenderCollectorRuntimeConfig(&Config{
+		ExpressMode: true,
+		Deployments: map[string][]string{"local": {"collector", "collector-stream"}},
+	}, collectorTemplate)
+	require.NoError(t, err)
+	var expressGot map[string]any
+	require.NoError(t, yaml.Unmarshal(expressRaw, &expressGot))
+	require.NotContains(t, expressGot, "scf_markets")
+	scfPlan, ok := expressGot["scf_plan"].(map[string]any)
+	require.True(t, ok, "极速体验须渲染 scf_plan.spaces.stockus")
+	spaces := scfPlan["spaces"].(map[string]any)
+	require.Len(t, spaces, 1)
+	stockus := spaces["stockus"].(map[string]any)
+	fetch := stockus["fetch"].(map[string]any)
+	require.Equal(t, 10000, fetch["request_timeout_ms"])
+	require.Equal(t, 4000, fetch["storage_timeout_ms"])
+	markets := stockus["markets"].(map[string]any)
+	require.Equal(t, 90, markets["equity"].(map[string]any)["lateness_s"])
+
+	standardRaw, err := RenderCollectorRuntimeConfig(&Config{
+		ExpressMode: false,
+		Deployments: map[string][]string{"control": {"collector", "collector-stream"}},
+	}, collectorTemplate)
+	require.NoError(t, err)
+	var standardGot map[string]any
+	require.NoError(t, yaml.Unmarshal(standardRaw, &standardGot))
+	require.NotContains(t, standardGot, "scf_plan")
+	require.NotContains(t, standardGot, "scf_markets")
+}

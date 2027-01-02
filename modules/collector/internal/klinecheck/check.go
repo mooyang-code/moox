@@ -100,6 +100,9 @@ type Request struct {
 	// Include 非空时只检查它返回 true 的数据集，其余数据集整个跳过（不读行，也不计入应有、缺失根数）。
 	// 恢复追赶用它跳过采集任务已删除的数据集：时间线里它们停采之前的历史段仍在，缺口却没有任务可补。
 	Include func(ctx context.Context, datasetID, frequency string) (bool, error)
+	// DatasetFrom 非空时可按（数据集，频率）独立抬高检查起点（返回晚于 From 的时刻则按该时刻裁剪，不早于 To 时整个跳过该数据集）。
+	// 恢复追赶用它按各活跃数据集自身的有界回看上限独立收敛起点，同空间并存无界日线数据集时互不干扰。
+	DatasetFrom func(ctx context.Context, datasetID, frequency string) (time.Time, bool)
 }
 
 // Gap 是一段连续缺失的 K 线：[From, To) 内按频率共缺 Missing 根。
@@ -175,6 +178,15 @@ func (c *Checker) Check(ctx context.Context, request Request) (*Result, error) {
 				continue
 			}
 		}
+		var minFrom time.Time
+		if request.DatasetFrom != nil {
+			if floor, ok := request.DatasetFrom(ctx, datasetID, frequency); ok {
+				minFrom = floor.UTC()
+				if !minFrom.Before(request.To.UTC()) {
+					continue
+				}
+			}
+		}
 		for _, segment := range timeline[key] {
 			var selected []string
 			for _, subject := range segment.Subjects {
@@ -187,7 +199,7 @@ func (c *Checker) Check(ctx context.Context, request Request) (*Result, error) {
 				selected = append(selected, subject)
 			}
 			for from := 0; from < len(selected); from += batch {
-				jobs = append(jobs, checkJob{key: key, segment: segment, subjects: selected[from:min(from+batch, len(selected))]})
+				jobs = append(jobs, checkJob{key: key, segment: segment, subjects: selected[from:min(from+batch, len(selected))], minFrom: minFrom})
 			}
 		}
 	}
@@ -209,7 +221,7 @@ func (c *Checker) Check(ctx context.Context, request Request) (*Result, error) {
 			defer wg.Done()
 			defer func() { <-slots }()
 			datasetID, frequency, _ := strings.Cut(item.key, "|")
-			gaps, expected, absent, err := c.checkSubjects(ctx, request, datasetID, frequency, item.subjects, item.segment)
+			gaps, expected, absent, err := c.checkSubjects(ctx, request, datasetID, frequency, item.subjects, item.segment, item.minFrom)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -252,6 +264,7 @@ type checkJob struct {
 	key      string
 	segment  Segment
 	subjects []string
+	minFrom  time.Time
 }
 
 // checkPoints 是检查的预检：展开的（标的 × 应有 K 线）总数不能超过 MaxCheckPoints。先按墙上时间估，超了再按交易日历数
@@ -273,6 +286,9 @@ func (c *Checker) checkPoints(request Request, jobs []checkJob) error {
 		from, to := request.From.UTC(), request.To.UTC()
 		if request.IncludeOpenBar {
 			from = alignDown(request.SpaceID, frequency, from)
+		}
+		if !item.minFrom.IsZero() && from.Before(item.minFrom) {
+			from = item.minFrom
 		}
 		if from.Unix() < item.segment.From {
 			from = time.Unix(item.segment.From, 0).UTC()
@@ -481,7 +497,7 @@ func (c *Checker) eachTradingBar(spaceID string, frequency marketdata.Frequency,
 
 // checkSubjects 检查同一数据集、同一计划段内的一批标的：应有的 K 线对它们相同，只读一次 Storage，再逐标的求缺口。
 // 返回缺口、应有根数与扣除的已确认缺失根数。
-func (c *Checker) checkSubjects(ctx context.Context, request Request, datasetID, frequencyName string, subjects []string, segment Segment) ([]Gap, int, int, error) {
+func (c *Checker) checkSubjects(ctx context.Context, request Request, datasetID, frequencyName string, subjects []string, segment Segment, minFrom time.Time) ([]Gap, int, int, error) {
 	frequency, err := marketdata.ParseFrequency(frequencyName)
 	if err != nil {
 		return nil, 0, 0, err
@@ -489,6 +505,9 @@ func (c *Checker) checkSubjects(ctx context.Context, request Request, datasetID,
 	from, to := request.From.UTC(), request.To.UTC()
 	if request.IncludeOpenBar {
 		from = alignDown(request.SpaceID, frequency, from)
+	}
+	if !minFrom.IsZero() && from.Before(minFrom) {
+		from = minFrom
 	}
 	if from.Unix() < segment.From {
 		from = time.Unix(segment.From, 0).UTC()

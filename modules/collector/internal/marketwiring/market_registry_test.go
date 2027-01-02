@@ -72,10 +72,10 @@ func TestDefaultSourceIDComesFromCatalog(t *testing.T) {
 		// 美股的纳斯达克、datahub 只取指数成分，登记的 source_id 与港股腾讯相同。
 		{"stockus", "nasdaq", "equity", "index_constituent_http"},
 		{"stockus", "datahub", "equity", "index_constituent_http"},
-		// 美股的 K 线只有 CNBC；东方财富只做标的同步的交易所对照，不是 K 线来源，目录里没有它的登记。
+		// 美股 K 线默认路由为 CNBC，目录同时登记新浪美股供单机覆盖路由使用；东方财富只做标的同步的交易所对照，不在目录里。
 		{"stockus", "cnbc", "equity", "stockus_cnbc_http"},
+		{"stockus", "sina", "equity", "stockus_sina_http"},
 		{"stockus", "eastmoney", "equity", ""},
-		{"stockus", "sina", "equity", ""},
 		{"stockcn", "unknown", "equity", ""},
 	} {
 		require.Equal(t, tc.want, DefaultSourceID(tc.market, tc.provider, tc.instrument), "%s/%s/%s", tc.market, tc.provider, tc.instrument)

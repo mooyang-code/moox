@@ -716,6 +716,7 @@ func (b *Backfiller) claimChunksFromJob(ctx context.Context, job store.BackfillJ
 // launchChunks 为认领到的分块启动异步执行协程。
 func (b *Backfiller) launchChunks(spaceID string, job store.BackfillJob, claimed []store.BackfillChunk, isSeed bool) {
 	force := job.Kind == store.BackfillKindForce
+	clipLookback := isSeed || (!force && (job.Source == store.BackfillSourceAuto || job.Source == store.BackfillSourceCatchup))
 	for _, chunk := range claimed {
 		b.workers.Add(1)
 		go func() {
@@ -723,7 +724,7 @@ func (b *Backfiller) launchChunks(spaceID string, job store.BackfillJob, claimed
 			// 分块执行完（成功或失败）后立刻补位认领下一块，不等下一次定时调度：
 			// 否则吞吐被限制为每次调度一批（每分钟约 5 块），大窗口要排很久。
 			// 退回名额、结果不明的分块不触发补位，避免函数未就绪时空转。
-			if b.runChunk(b.baseContext(), spaceID, chunk, force, isSeed) && b.Refill {
+			if b.runChunk(b.baseContext(), spaceID, chunk, force, isSeed, clipLookback) && b.Refill {
 				if err := b.Tick(b.baseContext(), spaceID); err != nil {
 					log.WarnContextf(b.baseContext(), "collector backfill refill failed space=%s: %v", spaceID, err)
 				}
@@ -969,8 +970,9 @@ func chunkRequest(spaceID, functionName string, plan *marketfetch.Plan, chunk st
 
 // runChunk 调用补采函数执行一个分块，随后复查该块的缺口。force 表示分块属于强制重拉作业，seed 表示分块属于历史补齐作业：
 // 这两种分块在函数报失败时退回重试（见下文），而不是直接记失败；补齐分块还按地域轮流派发、按根数限速，在补采函数上少占一个并发。
+// clipLookback 为真时（seed / auto / catchup），执行前按实时回看窗口动态裁剪已滑出有界回看范围的头部。
 // 每一块用块 ID 作链路号：这里的日志与对补采函数的调用都带它，函数那边也用块 ID（请求的 request_id），一块在两边的日志按一个号查。
-func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.BackfillChunk, force, seed bool) (finished bool) {
+func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.BackfillChunk, force, seed, clipLookback bool) (finished bool) {
 	ctx = tracecontext.Start(ctx, chunk.ChunkID)
 	fail := func(err error) {
 		finished = true
@@ -1001,10 +1003,11 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 		fail(err)
 		return
 	}
-	// 历史补齐的分块：行情源的回看上限按执行时刻往回算，早于“此刻 − 回看上限”的部分已经取不到（补齐跑得久，
-	// 失败分块在全部结束后才重试），截掉不补；整块都早于它时按成功结束、不调用执行端，不算失败。
+	// 有界回看源的自动收敛分块（首次补历史 seed、自动巡检 auto、恢复追赶 catchup）：行情源的回看上限按实际执行时刻往回算，
+	// 早于“此刻 − 回看上限 + seedWindowMargin”的部分在排队或复查等待期间滑出回看窗口后已取不到，动态截掉不补；
+	// 整块都早于它时按成功结束、不调用执行端，不算失败，避免因 ErrHistoryOutOfRange 阻塞水位或追赶放行。
 	// 不记行情源缺失：来源本来有这些数据，只是回看够不着了，记了以后手动补采也会把它们扣掉。
-	if seed {
+	if clipLookback {
 		if start, ok := b.seedWindowStart(ctx, plan.Market, chunk.Frequency); ok && chunk.From.Before(start) {
 			if !start.Before(chunk.To) {
 				note := fmt.Sprintf("早于行情源回看范围（%s 之前），不补", start.Format(time.RFC3339))
@@ -1433,6 +1436,13 @@ func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
 		from := time.Unix(segments[0].From, 0).UTC()
 		if !watermark.IsZero() {
 			from = watermark.Add(-autoScanOverlap)
+		}
+		// 有界回看数据源（如单机新浪美股 5m 的 16 天回看上限）：停机或落后超过回看上限时，早于此刻可取窗口的历史已不可达，
+		// 自动巡检起点收敛至预留排队与复查余量（autoLookbackMargin）后的可取窗口起点并记 WARN 日志，避免反复生成必败的越界补采作业导致水位死循环停滞。
+		if earliest, bounded := b.datasetLookbackStart(ctx, spaceID, datasetID, frequencyName, autoLookbackMargin); bounded && from.Before(earliest) {
+			log.WarnContextf(ctx, "collector auto backfill clamped beyond lookback space=%s dataset=%s skipped_from=%s clamped_to=%s",
+				spaceID, key, from.UTC().Format(time.RFC3339), earliest.UTC().Format(time.RFC3339))
+			from = earliest
 		}
 		// 扫到“现在 - 允许迟到”向下对齐（不含）：窗口里的根都已收盘并过了允许迟到，检查不会因还没到期而跳过其中任何一根，
 		// “窗口内没有缺口就推进水位”不会越过没检查的根。实时采集失败的根在收盘加允许迟到之后的下一轮扫描就会被发现。

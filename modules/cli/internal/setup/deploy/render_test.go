@@ -480,3 +480,123 @@ func TestStreamSpacesFollowSCFPlan(t *testing.T) {
 	cfg.SCFPlan.Enabled = true
 	require.Equal(t, "crypto", streamSpaces(cfg))
 }
+
+// 显式声明 express_mode = true 的「极速体验」拓扑为 collector 与 collector-stream 渲染 MOOX_MARKET_CONFIG_DIR 覆盖目录（美股仅含 stockus_sina_http），
+// 并在内置采集任务种子中为美股 K 线任务显式写入 ingest: local；
+// 未写 express_mode = true 的自定义单机不隐式改成新浪美股，扩容第 2 台机器但保留 express_mode = true 时也不翻转美股路由。
+func TestExpressRenderIsolatesStockUSSinaRouteAndLocalIngest(t *testing.T) {
+	baseSingleHostTOML := `[paths]
+deploy_root = "/data/moox"
+
+[eventbus]
+port = 4222
+
+[hosts.control]
+label = "一体机"
+address = "192.168.1.20"
+[hosts.control.ssh]
+port = 22
+username = "moox"
+
+[deployments]
+control = ["admin", "eventbus", "storage-primary", "storage-view", "collector", "collector-stream", "egress-proxy", "factor-mgr", "factor-engine", "strategy", "trade", "monitor", "logcenter", "archive-mgr", "archive-worker"]
+
+[scf_plan]
+enabled = false
+`
+	expressTOML := "express_mode = true\n\n" + baseSingleHostTOML
+	parsed, err := topology.Parse([]byte(expressTOML))
+	require.NoError(t, err)
+	require.True(t, parsed.IsExpress())
+	require.NoError(t, PreflightRender(&parsed, repositoryRoot))
+
+	output, _ := renderHost(t, &parsed, "control")
+	for _, component := range []string{"collector", "collector-stream"} {
+		envRaw := string(output.Files[path.Join("secrets", "env", component+".env")].Data)
+		require.Contains(t, envRaw, `MOOX_MARKET_CONFIG_DIR="/data/moox/config/`+component+`/markets"`)
+
+		routeFile, ok := output.Files[path.Join("config", component, "markets/stockus/route.yaml")]
+		require.True(t, ok, component)
+		require.Contains(t, string(routeFile.Data), "source_id: stockus_sina_http")
+		require.NotContains(t, string(routeFile.Data), "stockus_cnbc_http")
+
+		sourceFile, ok := output.Files[path.Join("config", component, "markets/stockus/sources/sina.yaml")]
+		require.True(t, ok, component)
+		require.Contains(t, string(sourceFile.Data), "stock.finance.sina.com.cn")
+		require.Contains(t, string(sourceFile.Data), "max_bars_per_request: 1023")
+	}
+
+	tasksDoc, err := parseYAML(output.Files["config/collector/collection-tasks.yaml"].Data)
+	require.NoError(t, err)
+	tasksSeq := member(tasksDoc.Content[0], "tasks")
+	require.NotNil(t, tasksSeq)
+	foundUS := false
+	for _, item := range tasksSeq.Content {
+		if space := member(item, "space_id"); space != nil && space.Value == "stockus" {
+			foundUS = true
+			ingest := member(item, "ingest")
+			require.NotNil(t, ingest, "极速体验美股采集任务应显式渲染 ingest: local")
+			require.Equal(t, "local", ingest.Value)
+			params := member(item, "collect_params")
+			require.NotNil(t, params)
+			lateness := member(params, "allowed_lateness_seconds")
+			require.NotNil(t, lateness, "极速体验美股采集任务应显式渲染 90s 允许迟到窗口")
+			require.Equal(t, "90", lateness.Value)
+		}
+	}
+	require.True(t, foundUS)
+
+	collectorApp := string(output.Files["config/collector/app.yaml"].Data)
+	require.NotContains(t, collectorApp, "scf_markets:")
+	require.NotContains(t, collectorApp, "scf_regions:")
+	require.Contains(t, collectorApp, "request_timeout_ms: 10000")
+	require.Contains(t, collectorApp, "storage_timeout_ms: 4000")
+	require.Contains(t, collectorApp, "lateness_s: 90")
+
+	// 1. 未写 express_mode = true 的境外自定义单机拓扑（即使只有 1 台主机且 scf_plan.enabled = false）不隐式注入新浪覆盖路由。
+	customSingle, err := topology.Parse([]byte(baseSingleHostTOML))
+	require.NoError(t, err)
+	require.False(t, customSingle.IsExpress(), "未显式写 express_mode = true 的单机不得被猜测为极速体验")
+	customSingleOut, _ := renderHost(t, &customSingle, "control")
+	require.NotContains(t, string(customSingleOut.Files["secrets/env/collector.env"].Data), "MOOX_MARKET_CONFIG_DIR")
+	require.NotContains(t, customSingleOut.Files, "config/collector/markets/stockus/route.yaml")
+	require.NotContains(t, string(customSingleOut.Files["config/collector/app.yaml"].Data), "scf_plan:")
+
+	// 2. 极速体验用户后续扩容第 2 台因子机（保留 express_mode = true 且未开云函数）：美股新浪路由保持不变，不静默翻转为 CNBC。
+	scaledExpressTOML := `express_mode = true
+
+[paths]
+deploy_root = "/data/moox"
+
+[hosts.control]
+address = "192.168.1.20"
+ssh = { port = 22, username = "moox" }
+
+[hosts.factor]
+address = "192.168.1.21"
+ssh = { port = 22, username = "moox" }
+
+[deployments]
+control = ["admin", "eventbus", "storage-primary", "storage-view", "collector", "collector-stream", "egress-proxy", "factor-mgr", "strategy", "trade", "monitor", "logcenter", "archive-mgr"]
+factor = ["factor-engine", "archive-worker"]
+
+[scf_plan]
+enabled = false
+`
+	scaledExpress, err := topology.Parse([]byte(scaledExpressTOML))
+	require.NoError(t, err)
+	require.True(t, scaledExpress.IsExpress(), "扩容第 2 台机器但保留 express_mode = true 时仍保持极速体验新浪美股路由")
+	scaledOut, _ := renderHost(t, &scaledExpress, "control")
+	require.Contains(t, string(scaledOut.Files["secrets/env/collector.env"].Data), `MOOX_MARKET_CONFIG_DIR="/data/moox/config/collector/markets"`)
+
+	// 3. express_mode = true 与 [scf_plan] enabled = true 互斥。
+	_, err = topology.Parse([]byte("express_mode = true\n\n" + strings.Replace(baseSingleHostTOML, "enabled = false", "enabled = true", 1)))
+	require.ErrorContains(t, err, "express_mode")
+
+	// 4. 标准四主机模板不是极速体验，不写 MOOX_MARKET_CONFIG_DIR 覆盖文件。
+	standardCfg := exampleConfig(t, "")
+	require.False(t, standardCfg.IsExpress())
+	standardOut, _ := renderHost(t, standardCfg, "control")
+	require.NotContains(t, string(standardOut.Files["secrets/env/collector.env"].Data), "MOOX_MARKET_CONFIG_DIR")
+	require.NotContains(t, standardOut.Files, "config/collector/markets/stockus/route.yaml")
+}

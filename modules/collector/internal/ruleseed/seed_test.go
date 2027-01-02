@@ -259,3 +259,35 @@ func TestLoadTaskSeedResampleTags(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "不一致")
 }
+
+func TestLoadTaskSeedSupportsExplicitKlineIngest(t *testing.T) {
+	raw := `tasks:
+  - space_id: stockus
+    task_id: us-local-5m
+    task_name: 美股 K 线 5m
+    data_type: kline
+    ingest: local
+    tag_ids: [us_spx]
+    enabled: false
+    creator: moox-setup
+    collect_params:
+      frequency: 5m
+`
+	tasks, err := Load(strings.NewReader(raw))
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, domain.IngestLocal, tasks[0].Ingest)
+
+	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db"), DefaultIngest: markets.DefaultIngest})
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.ApplySchema(schema.AllSQL()))
+	_, err = SeedIfEmpty(context.Background(), db.Tasks(), tasks)
+	require.NoError(t, err)
+	persisted, err := db.Tasks().GetByTaskID(context.Background(), "stockus", "us-local-5m")
+	require.NoError(t, err)
+	assert.Equal(t, domain.IngestLocal, persisted.Ingest, "显式指定的 ingest=local 应覆盖市场默认的 scf")
+
+	_, err = Load(strings.NewReader(strings.Replace(raw, "ingest: local", "ingest: bad_mode", 1)))
+	require.Error(t, err)
+}

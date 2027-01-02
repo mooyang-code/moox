@@ -395,6 +395,10 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 	if err != nil {
 		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
+	params.OutputFields = taskresult.NormalizeOutputFields(task.SpaceID, task.DataType, params.OutputFields)
+	if normalizedParams, normErr := params.CanonicalJSON(); normErr == nil {
+		task.CollectParams = normalizedParams
+	}
 	// 采集方式在准备结果数据集之前定下：不填用市场默认值（任务仓库是唯一入口），取值不对在这里就拒绝。
 	if task.Ingest, err = s.taskRepo.ResolveIngest(task); err != nil {
 		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
@@ -564,6 +568,10 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	requestedParams, err := domain.ParseCollectParams(task.CollectParams, task.DataType)
 	if err != nil {
 		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+	}
+	requestedParams.OutputFields = taskresult.NormalizeOutputFields(task.SpaceID, task.DataType, requestedParams.OutputFields)
+	if normalizedParams, normErr := requestedParams.CanonicalJSON(); normErr == nil {
+		task.CollectParams = normalizedParams
 	}
 	subjectTags, err := s.resolveSubjectTags(ctx, task, requestedParams, existing.ResultDatasetID)
 	if err != nil {

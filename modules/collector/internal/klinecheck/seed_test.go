@@ -889,3 +889,350 @@ func TestSeedChunkRequeuedOnTransientFunctionFailure(t *testing.T) {
 	require.False(t, seed.Retried, "分块自己重试成功，不需要整体重试")
 	require.Empty(t, seed.Note)
 }
+
+// 验证 SupportsArbitraryRange=false + MaxLookback=16d（新浪美股 5m 口径）下：
+//   - 首次历史回填 SeedTick 自动把 365 天保留期深度收敛至 15 天（16d - 24h）；
+//   - AutoScan 与 Catchup 在停机/暂停超过 16 天（如 25 天前）后自动把扫描与追赶起点收敛至可取窗口（留出 autoLookbackMargin 排队与复查余量）；
+//   - 已建好的 auto / catchup 分块在排队或复查期间滑出回看窗口后，runChunk 动态裁剪头部或整块无通知成功结束，绝不死循环报 ErrHistoryOutOfRange；
+//   - 同空间并存有界日内数据集、无界日线数据集与已停用历史数据集时，Catchup 按活跃 (dataset_id, frequency) 独立裁剪起点，互不干扰。
+func TestBounded16DayLookbackConvergesSeedAutoScanAndCatchup(t *testing.T) {
+	ctx := context.Background()
+	const lookback16d = 16 * 24 * time.Hour
+
+	// 1. SeedTick 深度收敛至 15 天（16d - seedLookbackMargin）。
+	bSeed, _, _, effective := seedFixture(t, 30*time.Minute)
+	bSeed.Seed.Depth = func(context.Context, string, string, string) (time.Duration, error) {
+		return 365 * 24 * time.Hour, nil
+	}
+	bSeed.Seed.Lookback = func(marketfetch.PlanMarket, string) (time.Duration, bool, error) {
+		return lookback16d, true, nil
+	}
+	require.NoError(t, bSeed.SeedTick(ctx, "crypto"))
+	bSeed.Wait()
+	seed := seedOf(t, bSeed)
+	wantTarget := alignUp("crypto", mustFrequency(t, "1m"), effective.Add(-(lookback16d - seedLookbackMargin)))
+	require.Equal(t, wantTarget, seed.TargetFrom, "首次补历史深度应自动收敛至 16d - 1d = 15d")
+
+	// 2. AutoScan 与 Catchup 在落后 25 天时自动收敛起点至 16d 可取窗口（含 autoLookbackMargin），不产生早于 16d 的越界分块。
+	bLag, invokerLag, rowsLag, baseLag := newBackfillFixtureAged(t, "", 25*24*time.Hour)
+	now := baseLag.Add(25*24*time.Hour + 3*time.Minute) // 落在 5m 槽 +180s（>= autoScanOffset 150s）
+	bLag.Now = func() time.Time { return now }
+	bLag.Seed.Lookback = func(marketfetch.PlanMarket, string) (time.Duration, bool, error) {
+		return lookback16d, true, nil
+	}
+	earliest, ok := bLag.datasetLookbackStart(ctx, "crypto", "ds", "1m", autoLookbackMargin)
+	require.True(t, ok)
+
+	// 在 24 天前（不可达历史）和可取窗口起点各制造一个缺口：AutoScan 应跳过 24 天前，直接从可取窗口起点建作业。
+	rowsLag.mu.Lock()
+	rowsLag.missing["BTC-USDT"] = map[int64]bool{
+		now.Add(-24 * 24 * time.Hour).Truncate(time.Minute).Unix(): true,
+		earliest.Add(10 * time.Minute).Unix():                      true,
+	}
+	rowsLag.mu.Unlock()
+
+	require.NoError(t, bLag.Store.SetWatermark(ctx, "crypto", "ds", "1m", now.Add(-24*24*time.Hour).Truncate(time.Minute)))
+	require.NoError(t, bLag.AutoScan(ctx, "crypto"))
+	activeJobs, err := bLag.Store.ActiveJobs(ctx, "crypto")
+	require.NoError(t, err)
+	require.Len(t, activeJobs, 1)
+	require.False(t, activeJobs[0].From.Before(earliest), "AutoScan 起点必须收敛至 16 天回看窗口（含排队余量）内：%s < %s", activeJobs[0].From, earliest)
+
+	// 3. 验证 auto 与 catchup 分块在排队/复查延迟后滑出回看窗口时的动态裁剪（[P0-3] 回归）：
+	// 推进时钟使刚才建好的 auto 分块 [earliest+10m, earliest+11m) 整块滑出实时 seedWindowStart，执行 Tick 应直接成功放行且不调执行端。
+	require.NoError(t, bLag.Cancel(ctx, activeJobs[0].JobID))
+	slideFrom := earliest.Add(10 * time.Minute)
+	straddleFrom := earliest.Add(30 * time.Minute)
+	rowsLag.mu.Lock()
+	rowsLag.missing["BTC-USDT"][straddleFrom.Unix()] = true
+	rowsLag.missing["BTC-USDT"][straddleFrom.Add(time.Minute).Unix()] = true
+	rowsLag.missing["BTC-USDT"][straddleFrom.Add(2*time.Minute).Unix()] = true
+	rowsLag.mu.Unlock()
+	require.NoError(t, bLag.Store.CreateJob(ctx, store.BackfillJob{
+		JobID: "auto-slide-job", SpaceID: "crypto", Source: store.BackfillSourceAuto, Kind: store.BackfillKindGap,
+		DatasetID: "ds", Frequency: "1m", From: slideFrom, To: straddleFrom.Add(3 * time.Minute), AdvanceWatermark: true,
+	}, []store.BackfillChunk{
+		{DatasetID: "ds", Frequency: "1m", SubjectID: "BTC-USDT", From: slideFrom, To: slideFrom.Add(time.Minute), ChunkID: "auto-slide-out"},
+		{DatasetID: "ds", Frequency: "1m", SubjectID: "BTC-USDT", From: straddleFrom, To: straddleFrom.Add(3 * time.Minute), ChunkID: "auto-straddle"},
+	}))
+	// 将实时窗口起点推到 straddleFrom + 1m（使第 1 块整块越界，第 2 块前半段 1m 越界、后半段 2m 在窗口内）。
+	targetWindow := straddleFrom.Add(time.Minute)
+	agedNow := targetWindow.Add(lookback16d - seedWindowMargin)
+	bLag.Now = func() time.Time { return agedNow }
+	invokerLag.mu.Lock()
+	invokerLag.events = nil
+	invokerLag.mu.Unlock()
+
+	require.NoError(t, bLag.Tick(ctx, "crypto"))
+	bLag.Wait()
+	require.NoError(t, bLag.Tick(ctx, "crypto"))
+	slideStatus, err := bLag.Status(ctx, "auto-slide-job")
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillSucceeded, slideStatus.Job.Status)
+	require.Equal(t, 2, slideStatus.Counts[store.BackfillSucceeded])
+	require.Len(t, invokerLag.events, 1, "整块滑出回看窗口的 auto 分块不调用执行端，跨边界分块裁剪后正常补写")
+	calledItem := invokerLag.events[0]["data"].(map[string]any)["items"].([]any)[0].(map[string]any)
+	require.Equal(t, targetWindow.Format(time.RFC3339), calledItem["start_time"].(string))
+
+	// 4. Catchup 在全空间有界且可取 16 天窗口内无缺口时，即使更早历史有不可达缺口也直接判定追平。
+	bLag.Now = func() time.Time { return now }
+	rowsLag.mu.Lock()
+	rowsLag.missing["BTC-USDT"] = map[int64]bool{
+		now.Add(-24 * 24 * time.Hour).Truncate(time.Minute).Unix(): true,
+	}
+	rowsLag.mu.Unlock()
+	state, err := bLag.Catchup(ctx, "crypto", now.Add(-25*24*time.Hour), now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, state.CaughtUp(), "可取 16 天窗口内无缺口时，即使 24 天前有不可达缺口也应直接判定追平")
+	require.Zero(t, state.Missing)
+}
+
+// 同一空间混合并存「活跃有界日内数据集（ds_5m）」「活跃无界日线/小时线数据集（ds_1h）」与「已停采非活跃数据集（ds_stopped）」时，
+// Catchup 按活跃 (dataset_id, frequency) 各自的有界回看上限独立裁剪检查起点（[P1-1] 回归）：
+//   - 有界 ds_5m 跳过回看窗口外的旧缺口、只追赶窗口内缺口；
+//   - 无界 ds_1h 不受 ds_5m 影响、也不会反过来令 ds_5m 的有界裁剪失效，照常追赶更早缺口；
+//   - 已停采的 ds_stopped 不参与追赶起点计算。
+func TestCatchupMixedBoundedUnboundedAndStoppedDatasetsClipIndependently(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db")})
+	require.NoError(t, err)
+	require.NoError(t, db.ApplySchema(schema.AllSQL()))
+	t.Cleanup(func() { _ = db.Close() })
+
+	now := time.Now().UTC().Add(time.Hour).Truncate(time.Hour).Add(30 * time.Minute)
+	base := now.Add(-12 * time.Hour)
+	options := fetchplan.PlanOptions{SpaceID: "crypto", Markets: map[string][]string{"spot": {"ap-nanjing"}}, DefaultLatenessS: 15, Fetch: marketfetch.PlanFetch{Concurrency: 5}}
+	desired, err := fetchplan.BuildDesiredState(options, []fetchplan.TaskGroup{
+		{Provider: "binance", SourceID: "binance", MarketType: "spot", MarketID: "crypto", InstrumentType: "spot", DatasetID: "ds_5m", Frequency: "5m", Subjects: []string{"SUB-5M"}},
+		{Provider: "binance", SourceID: "binance", MarketType: "spot", MarketID: "crypto", InstrumentType: "spot", DatasetID: "ds_1h", Frequency: "1h", Subjects: []string{"SUB-1H"}},
+		{Provider: "binance", SourceID: "binance", MarketType: "spot", MarketID: "crypto", InstrumentType: "spot", DatasetID: "ds_stopped", Frequency: "5m", Subjects: []string{"SUB-STOP"}},
+	}, nil)
+	require.NoError(t, err)
+	content, _, _, err := fetchplan.BuildPlanContent(nil, nil, desired, fetchplan.PlanTiming{Now: base})
+	require.NoError(t, err)
+	raw, err := json.Marshal(content)
+	require.NoError(t, err)
+	record, err := db.FetchPlans().Create(ctx, "crypto", string(raw), "{}")
+	require.NoError(t, err)
+	timelineEntries := appliedTimeline("crypto", string(raw))
+	// 为 ds_stopped 追加一条停采时间线记录（EffectiveFrom = now - 8h，空 Series 表示停采）。
+	timelineEntries = append(timelineEntries, store.SeriesTimelineEntry{
+		SpaceID: "crypto", DatasetID: "ds_stopped", Frequency: "5m", EffectiveFrom: now.Add(-8 * time.Hour).Unix(),
+	})
+	require.NoError(t, db.FetchPlans().Update(ctx, record.ID, store.FetchPlanApplied, "{}", "", timelineEntries...))
+
+	// ds_5m 回看上限 4 小时（扣掉 autoLookbackMargin=1h 后从 now-3h 起可取）：
+	//   - now - 10h 的缺口在 ds_5m 可取窗口外，必须被裁掉；
+	//   - now - 2h 的缺口在 ds_5m 可取窗口内，必须被检出；
+	// ds_1h 无回看上限：
+	//   - now - 10h（对齐整点）的缺口必须照常被检出！
+	oldHour := now.Add(-10 * time.Hour).Truncate(time.Hour)
+	recent5m := now.Add(-2 * time.Hour).Truncate(5 * time.Minute)
+	rows := &fakeRows{missing: map[string]map[int64]bool{
+		"SUB-5M":   {oldHour.Unix(): true, recent5m.Unix(): true},
+		"SUB-1H":   {oldHour.Unix(): true},
+		"SUB-STOP": {oldHour.Unix(): true},
+	}}
+	checker := &Checker{Timeline: db.SeriesTimeline(), Rows: rows, Absences: db.Backfill(), Now: func() time.Time { return now }}
+	b := &Backfiller{
+		Checker: checker, Store: db.Backfill(), Routes: fakeRoutes{gone: map[string]bool{"ds_stopped": true}},
+		Invoker: &healingInvoker{rows: rows}, BaseCtx: ctx, Now: func() time.Time { return now },
+		Functions: func(string) FunctionProvider { return fakeFunctions{} },
+		Seed: SeedOptions{
+			Lookback: func(_ marketfetch.PlanMarket, frequency string) (time.Duration, bool, error) {
+				if frequency == "5m" {
+					return 4 * time.Hour, true, nil
+				}
+				return 0, false, nil
+			},
+		},
+	}
+
+	state, err := b.Catchup(ctx, "crypto", now.Add(-11*time.Hour), now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, 2, state.Missing, "应只包含 ds_5m 窗口内 1 根 + ds_1h 较早 1 根，共 2 根")
+	require.NotEmpty(t, state.JobID)
+	_, chunks, err := b.Store.GetJob(ctx, state.JobID)
+	require.NoError(t, err)
+	require.Len(t, chunks, 2)
+	gotByDataset := map[string]time.Time{}
+	for _, chunk := range chunks {
+		gotByDataset[chunk.DatasetID] = chunk.From.UTC()
+	}
+	require.Equal(t, recent5m, gotByDataset["ds_5m"], "有界 ds_5m 必须跳过 10 小时前的越界缺口，仅补 2 小时前缺口")
+	require.Equal(t, oldHour, gotByDataset["ds_1h"], "无界 ds_1h 必须照常补 10 小时前的缺口")
+
+	// 若某个无界数据集查询路由瞬时报错，Catchup 必须返回错误，绝不能误判 allBounded=true 跳过无界数据集的历史缺口。
+	errRoute := errors.New("transient route db error")
+	b.Routes = errOnDatasetRoutes{inner: b.Routes, failDataset: "ds_1h", err: errRoute}
+	_, err = b.Catchup(ctx, "crypto", now.Add(-11*time.Hour), now.Add(-time.Hour))
+	require.ErrorIs(t, err, errRoute)
+
+	// 停采但任务尚未删除（仍存在 BackfillRoute、只是时间线在 now-8h 截断与 [now-11h, now-1h) 有交集）的数据集：
+	//   - 若为有界 5m，必须被 catchupDatasetStarts 裁剪到回看窗口内，绝不因 !timeline.Active 跳过裁剪而卡死追赶；
+	//   - 若全空间只有有界活跃 ds_5m + 无界但已停采未删任务的数据集，不得把 since 盲目推进到 ds_5m 的回看起点而漏补该数据集历史缺口。
+	require.NoError(t, b.Cancel(ctx, state.JobID))
+	t.Run("stopped_not_deleted_dataset_respects_overlap_and_lookback", func(t *testing.T) {
+		// 1) 空间中 ds_stopped（5m 有界）已停采但任务未删除，且仅在 10 小时前（回看窗口外）有缺口：
+		//    必须裁剪掉越界缺口，直接判定追平（绝不无限提交越界作业）。
+		rowsStoppedBounded := &fakeRows{missing: map[string]map[int64]bool{
+			"SUB-STOP": {oldHour.Unix(): true},
+		}}
+		bBounded := &Backfiller{
+			Checker: &Checker{Timeline: db.SeriesTimeline(), Rows: rowsStoppedBounded, Absences: db.Backfill(), Now: func() time.Time { return now }},
+			Store:   db.Backfill(),
+			Routes:  fakeRoutes{gone: map[string]bool{"ds_5m": true, "ds_1h": true}},
+			Invoker: &healingInvoker{rows: rowsStoppedBounded}, BaseCtx: ctx, Now: func() time.Time { return now },
+			Functions: func(string) FunctionProvider { return fakeFunctions{} },
+			Seed: SeedOptions{
+				Lookback: func(_ marketfetch.PlanMarket, frequency string) (time.Duration, bool, error) {
+					if frequency == "5m" {
+						return 4 * time.Hour, true, nil
+					}
+					return 0, false, nil
+				},
+			},
+		}
+		stBounded, err := bBounded.Catchup(ctx, "crypto", now.Add(-11*time.Hour), now.Add(-time.Hour))
+		require.NoError(t, err)
+		require.True(t, stBounded.CaughtUp(), "已停采但任务未删的有界数据集越界缺口必须被裁剪，不得陷入追赶死循环")
+		require.Zero(t, stBounded.Missing)
+
+		// 2) 若 ds_stopped 属于无界源，而活跃的 ds_5m 为有界源，Catchup 不得把全局 since 推进到 ds_5m 起点而漏掉 ds_stopped 历史段缺口。
+		rowsStoppedUnbounded := &fakeRows{missing: map[string]map[int64]bool{
+			"SUB-STOP": {oldHour.Unix(): true},
+		}}
+		bUnbounded := &Backfiller{
+			Checker: &Checker{Timeline: db.SeriesTimeline(), Rows: rowsStoppedUnbounded, Absences: db.Backfill(), Now: func() time.Time { return now }},
+			Store:   db.Backfill(),
+			Routes: perDatasetMarketRoutes{
+				markets: map[string]marketfetch.PlanMarket{
+					"ds_5m":      {MarketID: "stockus", Provider: "sina", SourceID: "stockus_sina_http", MarketType: "equity"},
+					"ds_stopped": {MarketID: "crypto", Provider: "binance", SourceID: "binance", MarketType: "spot"},
+				},
+			},
+			Invoker:   &healingInvoker{rows: rowsStoppedUnbounded},
+			BaseCtx:   ctx,
+			Now:       func() time.Time { return now },
+			Functions: func(string) FunctionProvider { return fakeFunctions{} },
+			Seed: SeedOptions{
+				Lookback: func(m marketfetch.PlanMarket, _ string) (time.Duration, bool, error) {
+					if m.Provider == "sina" {
+						return 4 * time.Hour, true, nil
+					}
+					return 0, false, nil
+				},
+			},
+		}
+		stUnbounded, err := bUnbounded.Catchup(ctx, "crypto", now.Add(-11*time.Hour), now.Add(-time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, 1, stUnbounded.Missing, "已停采但任务未删的无界数据集历史段缺口不得被活跃有界数据集跳掉")
+	})
+
+	// 首段生效时间晚于追赶终点 to 的数据集：Checker.Check 会通过 extendEarliestSegments 前移最早段检查已有历史，
+	// catchupDatasetStarts 必须同样纳入（按 len(segments) > 0 而不是原始区间重叠过滤），避免有界数据集漏裁或无界数据集被跳过。
+	t.Run("first_segment_after_catchup_to_matches_extendEarliestSegments", func(t *testing.T) {
+		dbAfter, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector-after.db")})
+		require.NoError(t, err)
+		require.NoError(t, dbAfter.ApplySchema(schema.AllSQL()))
+		t.Cleanup(func() { _ = dbAfter.Close() })
+
+		// 两个数据集的首段生效时间均为 now - 30m，晚于追赶终点 to = now - 1h。
+		lateBase := now.Add(-35 * time.Minute)
+		lateDesired, err := fetchplan.BuildDesiredState(options, []fetchplan.TaskGroup{
+			{Provider: "binance", SourceID: "binance", MarketType: "spot", MarketID: "crypto", InstrumentType: "spot", DatasetID: "ds_late_5m", Frequency: "5m", Subjects: []string{"SUB-LATE-5M"}},
+			{Provider: "binance", SourceID: "binance", MarketType: "spot", MarketID: "crypto", InstrumentType: "spot", DatasetID: "ds_late_1h", Frequency: "1h", Subjects: []string{"SUB-LATE-1H"}},
+		}, nil)
+		require.NoError(t, err)
+		lateContent, _, _, err := fetchplan.BuildPlanContent(nil, nil, lateDesired, fetchplan.PlanTiming{Now: lateBase})
+		require.NoError(t, err)
+		lateRaw, err := json.Marshal(lateContent)
+		require.NoError(t, err)
+		recAfter, err := dbAfter.FetchPlans().Create(ctx, "crypto", string(lateRaw), "{}")
+		require.NoError(t, err)
+		lateEntries := appliedTimeline("crypto", string(lateRaw))
+		for i := range lateEntries {
+			require.Greater(t, lateEntries[i].EffectiveFrom, now.Add(-time.Hour).Unix(), "测试夹具首段生效点须晚于追赶终点 to")
+		}
+		require.NoError(t, dbAfter.FetchPlans().Update(ctx, recAfter.ID, store.FetchPlanApplied, "{}", "", lateEntries...))
+
+		// 1) 有界 ds_late_5m 在窗口外（10h 前）有旧缺口且更早已有数据让 extendEarliestSegments 生效：必须被裁剪判追平。
+		rowsLateBounded := &fakeRows{
+			missing: map[string]map[int64]bool{"SUB-LATE-5M": {oldHour.Unix(): true}},
+		}
+		bLateBounded := &Backfiller{
+			Checker: &Checker{Timeline: dbAfter.SeriesTimeline(), Rows: rowsLateBounded, Absences: dbAfter.Backfill(), Now: func() time.Time { return now }},
+			Store:   dbAfter.Backfill(),
+			Routes:  fakeRoutes{gone: map[string]bool{"ds_late_1h": true}},
+			Invoker: &healingInvoker{rows: rowsLateBounded}, BaseCtx: ctx, Now: func() time.Time { return now },
+			Functions: func(string) FunctionProvider { return fakeFunctions{} },
+			Seed: SeedOptions{
+				Lookback: func(_ marketfetch.PlanMarket, frequency string) (time.Duration, bool, error) {
+					if frequency == "5m" {
+						return 4 * time.Hour, true, nil
+					}
+					return 0, false, nil
+				},
+			},
+		}
+		stLateBounded, err := bLateBounded.Catchup(ctx, "crypto", now.Add(-11*time.Hour), now.Add(-time.Hour))
+		require.NoError(t, err)
+		require.True(t, stLateBounded.CaughtUp(), "首段晚于 to 的有界数据集同样必须被裁剪，不得反复提交越界作业")
+
+		// 2) 同时存在有界 ds_late_5m 与无界 ds_late_1h：无界 ds_late_1h 的 10h 前缺口不得被漏掉。
+		rowsLateMixed := &fakeRows{
+			missing: map[string]map[int64]bool{
+				"SUB-LATE-5M": {oldHour.Unix(): true},
+				"SUB-LATE-1H": {oldHour.Unix(): true},
+			},
+		}
+		bLateMixed := &Backfiller{
+			Checker: &Checker{Timeline: dbAfter.SeriesTimeline(), Rows: rowsLateMixed, Absences: dbAfter.Backfill(), Now: func() time.Time { return now }},
+			Store:   dbAfter.Backfill(),
+			Routes:  fakeRoutes{},
+			Invoker: &healingInvoker{rows: rowsLateMixed}, BaseCtx: ctx, Now: func() time.Time { return now },
+			Functions: func(string) FunctionProvider { return fakeFunctions{} },
+			Seed: SeedOptions{
+				Lookback: func(_ marketfetch.PlanMarket, frequency string) (time.Duration, bool, error) {
+					if frequency == "5m" {
+						return 4 * time.Hour, true, nil
+					}
+					return 0, false, nil
+				},
+			},
+		}
+		stLateMixed, err := bLateMixed.Catchup(ctx, "crypto", now.Add(-11*time.Hour), now.Add(-time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, 1, stLateMixed.Missing, "首段晚于 to 的无界数据集旧缺口不得被同空间有界数据集跳掉")
+	})
+}
+
+type perDatasetMarketRoutes struct {
+	markets map[string]marketfetch.PlanMarket
+}
+
+func (r perDatasetMarketRoutes) BackfillRoute(_ context.Context, _, datasetID, frequency string) (*marketfetch.Plan, bool, error) {
+	m, ok := r.markets[datasetID]
+	if !ok {
+		return nil, false, nil
+	}
+	return &marketfetch.Plan{
+		V:        1,
+		Fetch:    marketfetch.PlanFetch{Concurrency: 1},
+		Market:   m,
+		Datasets: []marketfetch.PlanDataset{{DatasetID: datasetID, Frequency: frequency}},
+	}, true, nil
+}
+
+type errOnDatasetRoutes struct {
+	inner       RouteSource
+	failDataset string
+	err         error
+}
+
+func (r errOnDatasetRoutes) BackfillRoute(ctx context.Context, spaceID, datasetID, frequency string) (*marketfetch.Plan, bool, error) {
+	if datasetID == r.failDataset {
+		return nil, false, r.err
+	}
+	return r.inner.BackfillRoute(ctx, spaceID, datasetID, frequency)
+}

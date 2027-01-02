@@ -1555,3 +1555,72 @@ func (c *spaceRecordingStartClient) Tasks(ctx context.Context, spaceID string) (
 	}
 	return c.fakeStartClient.Tasks(ctx, spaceID)
 }
+
+// 已装过 collector 的主机在切换 express_mode 导致美股路由源翻转（新浪美股 <-> CNBC）时，
+// 预检与 --keep 保留更新必须给出明确的 source_id 锁冲突风险提示。
+func TestStockUSRouteSwitchWarning(t *testing.T) {
+	standard := fourHostSnapshot(t).Manifest
+	require.False(t, standard.IsExpress())
+
+	// 1. 路由未变（标准拓扑 + 目标机无极速体验覆盖文件）：无警告。
+	require.Empty(t, stockUSRouteSwitchWarning(standard, deployscan.HostReport{
+		Host: "control", Installed: true, ExpressStockUSRoute: false,
+	}))
+
+	// 2. 目标机原先装的是极速体验（新浪美股），现改成标准拓扑（CNBC）执行保留更新：提示从新浪美股切换为 CNBC。
+	warnToCNBC := stockUSRouteSwitchWarning(standard, deployscan.HostReport{
+		Host: "control", Installed: true, ExpressStockUSRoute: true,
+	})
+	require.Contains(t, warnToCNBC, "从 新浪美股（stockus_sina_http） 切换为 CNBC（stockus_cnbc_http）")
+	require.Contains(t, warnToCNBC, "source_id")
+
+	// 3. 非 collector 所在主机或未装过的新主机不报。
+	require.Empty(t, stockUSRouteSwitchWarning(standard, deployscan.HostReport{
+		Host: "storage", Installed: true, ExpressStockUSRoute: true,
+	}))
+	require.Empty(t, stockUSRouteSwitchWarning(standard, deployscan.HostReport{
+		Host: "control", Installed: false, ExpressStockUSRoute: true,
+	}))
+
+	// 4. 目标机原先是标准 CNBC，现打开 express_mode = true：提示从 CNBC 切换为新浪美股。
+	expressCfg := *standard
+	expressCfg.ExpressMode = true
+	expressCfg.SCFPlan.Enabled = false
+	warnToSina := stockUSRouteSwitchWarning(&expressCfg, deployscan.HostReport{
+		Host: "control", Installed: true, ExpressStockUSRoute: false,
+	})
+	require.Contains(t, warnToSina, "从 CNBC（stockus_cnbc_http） 切换为 新浪美股（stockus_sina_http）")
+
+	// 5. setup deploy 仅部署 collector 时也必须触发路由翻转警告并提醒同步部署 collector-stream。
+	expressSnap := &setupSnapshot{Manifest: &expressCfg}
+	deps := setupDeps{
+		scanDeployment: func(context.Context, *setupSnapshot, deployscan.Options) ([]deployscan.HostReport, error) {
+			return []deployscan.HostReport{{Host: "control", Installed: true, ExpressStockUSRoute: false}}, nil
+		},
+	}
+	partialWarn := checkSetupDeployStockUSRouteSwitch(context.Background(), deps, expressSnap, "control", []string{"collector"})
+	require.Contains(t, partialWarn, "从 CNBC（stockus_cnbc_http） 切换为 新浪美股（stockus_sina_http）")
+	require.Contains(t, partialWarn, "collector-stream")
+	// 仅部署无关组件（如 monitor）时不误报。
+	require.Empty(t, checkSetupDeployStockUSRouteSwitch(context.Background(), deps, expressSnap, "control", []string{"monitor"}))
+
+	// 6. 跨主机部署 collector-stream（如 trading 主机）时也能检测美股路由翻转，且探测失败时明确输出“未能检测”。
+	streamHost := expressCfg.ComponentHost("collector-stream")
+	if streamHost != "" && streamHost != "control" {
+		streamDeps := setupDeps{
+			scanDeployment: func(context.Context, *setupSnapshot, deployscan.Options) ([]deployscan.HostReport, error) {
+				return []deployscan.HostReport{{Host: streamHost, Installed: true, ExpressStockUSRoute: false}}, nil
+			},
+		}
+		streamWarn := checkSetupDeployStockUSRouteSwitch(context.Background(), streamDeps, expressSnap, streamHost, []string{"collector-stream"})
+		require.Contains(t, streamWarn, "从 CNBC（stockus_cnbc_http） 切换为 新浪美股（stockus_sina_http）")
+	}
+	errDeps := setupDeps{
+		scanDeployment: func(context.Context, *setupSnapshot, deployscan.Options) ([]deployscan.HostReport, error) {
+			return nil, fmt.Errorf("ssh timeout")
+		},
+	}
+	failWarn := checkSetupDeployStockUSRouteSwitch(context.Background(), errDeps, expressSnap, "control", []string{"collector"})
+	require.Contains(t, failWarn, "未能检测")
+	require.Contains(t, failWarn, "ssh timeout")
+}

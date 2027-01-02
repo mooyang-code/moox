@@ -41,6 +41,9 @@ func TestRenderExpressPutsEverythingOnOneHost(t *testing.T) {
 	require.False(t, host.ExternalEntry)
 	require.False(t, manifest.NeedsTencentCloud())
 	require.False(t, manifest.SCFEnabled())
+	require.True(t, manifest.ExpressMode, "极速体验向导必须显式写入 express_mode = true")
+	require.True(t, manifest.IsExpress())
+	require.Contains(t, string(rendered.Config), "express_mode = true")
 	require.Empty(t, manifest.TencentCloud.SecretID)
 	for _, id := range []string{"admin", "collector", "storage-primary", "eventbus", "trade", "collector-stream", "factor-engine", "archive-worker"} {
 		require.Contains(t, manifest.Deployments["control"], id)
@@ -112,22 +115,54 @@ func TestEvaluateExpress(t *testing.T) {
 	require.False(t, evaluateExpress(cloneFacts(healthy, map[string]string{"systemd": "0"}), false).OK)
 }
 
-// 大陆机器：币安 451 时加密货币不能勾；A 股东方财富断开但通达信能连时仍可勾；没有检测工具时提醒。
+// 大陆机器：币安 451 时加密货币不能勾；A 股东方财富断开但通达信能连时仍可勾；
+// 美股需新浪美股 + 标普 500 成分同步依赖（jsDelivr CSV + 东方财富美股列表 push2/push2test 任一可用）全通才可勾；没有检测工具时提醒。
 func TestEvaluateExpressMarkets(t *testing.T) {
+	require.Contains(t, expressProbe, "US_MinKService.getMinK?symbol=AAPL&type=5")
+	require.Contains(t, expressProbe, "https://finance.sina.com.cn")
+	require.Contains(t, expressProbe, "https://cdn.jsdelivr.net/gh/datasets/s-and-p-500-companies@main/data/constituents.csv")
+	require.Contains(t, expressProbe, "https://push2.eastmoney.com/api/qt/clist/get")
+	require.Contains(t, expressProbe, "https://push2test.eastmoney.com/api/qt/clist/get")
+
 	base := facts{"os": "Linux", "arch": "x86_64", "systemd": "1", "linger": "yes", "root_ok": "1", "user": "moox"}
-	sources := cloneFacts(base, map[string]string{"src_binance": "451", "src_okx": "200", "src_eastmoney": "0",
-		"src_tdx_cn": "1", "src_tencent": "200", "src_cnbc": "404"})
+	sources := cloneFacts(base, map[string]string{"src_binance": "451", "src_okx": "200", "src_eastmoney": "200",
+		"src_eastmoney_list": "200", "src_eastmoney_list_backup": "0",
+		"src_tdx_cn": "1", "src_tencent": "200", "src_sina_us": "200", "src_jsdelivr_spx": "200", "src_cnbc": "0"})
 	report := evaluateExpress(sources, true)
 	require.True(t, report.OK)
 	ok := map[string]bool{}
 	for _, market := range report.Markets {
 		ok[market.Space] = market.OK
 	}
-	require.Equal(t, map[string]bool{"stockcn": true, "stockhk": true, "stockus": true, "crypto": false}, ok)
+	require.Equal(t, map[string]bool{"stockcn": true, "stockhk": true, "stockus": true, "crypto": false}, ok,
+		"本机能连通新浪美股及 us_spx 标签同步依赖（jsDelivr + 东方财富美股列表）时，即使 CNBC 不可达也应在极速体验中启用美股采集")
 	require.Contains(t, report.Markets[3].Detail, "中国大陆以外")
 
+	// push2his 断开但 push2 正常时，美股 us_spx 成分同步仍可用；A 股靠通达信仍可勾。
+	klineHostDown := cloneFacts(sources, map[string]string{"src_eastmoney": "0"})
+	klineDownReport := evaluateExpress(klineHostDown, true)
+	require.True(t, klineDownReport.Markets[0].OK, "A 股有通达信兜底仍可勾")
+	require.True(t, klineDownReport.Markets[2].OK, "美股 us_spx 依赖 push2 而非 push2his，push2 可达时仍可勾")
+
+	// push2 断开但备用 push2test 可达时，美股仍可勾；两者都断开时不可勾。
+	backupOnly := cloneFacts(sources, map[string]string{"src_eastmoney_list": "0", "src_eastmoney_list_backup": "200"})
+	require.True(t, evaluateExpress(backupOnly, true).Markets[2].OK, "push2 不可达但备用 push2test 可达时美股仍可勾")
+	listDown := cloneFacts(sources, map[string]string{"src_eastmoney_list": "0", "src_eastmoney_list_backup": "0"})
+	require.False(t, evaluateExpress(listDown, true).Markets[2].OK, "美股 us_spx 同步依赖东方财富 push2/push2test，双双断开时不可勾")
+
+	// jsDelivr 不可达时：美股不可勾。
+	jsdelivrDown := cloneFacts(sources, map[string]string{"src_jsdelivr_spx": "0"})
+	require.False(t, evaluateExpress(jsdelivrDown, true).Markets[2].OK, "美股 us_spx 同步依赖 jsDelivr CSV，断开时不可勾")
+
+	// 新浪美股 403 时：美股不可勾。
+	sinaBlocked := cloneFacts(sources, map[string]string{"src_sina_us": "403"})
+	blockedReport := evaluateExpress(sinaBlocked, true)
+	require.False(t, blockedReport.Markets[2].OK)
+	require.Contains(t, blockedReport.Markets[2].Detail, "新浪美股")
+
 	noTools := cloneFacts(base, map[string]string{"src_binance": "none", "src_okx": "none", "src_eastmoney": "none",
-		"src_tdx_cn": "none", "src_tencent": "none", "src_cnbc": "none"})
+		"src_eastmoney_list": "none", "src_eastmoney_list_backup": "none",
+		"src_tdx_cn": "none", "src_tencent": "none", "src_sina_us": "none", "src_jsdelivr_spx": "none"})
 	report = evaluateExpress(noTools, true)
 	require.Equal(t, 1, countStatus(report, CheckWarn))
 	require.Contains(t, itemDetails(report), "python3")

@@ -482,11 +482,11 @@ func TestEnsureColumnsCreatesExtraFieldFromSpecOnlyWhenSelected(t *testing.T) {
 	manager := NewManagerWithAPI(fake)
 	spec := marketdata.FieldSpec{ID: "funding_rate", Name: "资金费率", Group: marketdata.GroupDerivatives, Type: marketdata.FieldTypeDouble, Fill: "zero", Frequencies: []string{"1h", "1d"}}
 	manager.SetFieldOffers(marketdata.FieldOffers{{MarketID: "crypto", Instrument: "swap", ProviderID: "binance", Spec: spec}})
-	require.NoError(t, manager.ensureColumns(context.Background(), "crypto", "dataset", nil))
+	require.NoError(t, manager.ensureColumns(context.Background(), "crypto", "dataset", "kline", nil))
 	require.NotContains(t, fake.columnNames, "funding_rate", "默认字段不含资金费率")
 
 	fake.columnNames, fake.columns = nil, nil
-	require.NoError(t, manager.ensureColumns(context.Background(), "crypto", "dataset", []string{"close", "funding_rate"}))
+	require.NoError(t, manager.ensureColumns(context.Background(), "crypto", "dataset", "kline", []string{"close", "funding_rate"}))
 	require.Equal(t, []string{"close", "funding_rate"}, fake.columnNames)
 	funding := fake.columns[1]
 	require.Equal(t, storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, funding.GetValueType())
@@ -557,4 +557,47 @@ func TestInspectCoverageComesFromBuiltViewIndex(t *testing.T) {
 	fake.viewStates[ids.DatasetID] = &storagepb.GetViewStateRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_NO_PERMISSION, Msg: "无权限"}}
 	_, err = manager.Inspect(context.Background(), "crypto", "task-coverage")
 	require.ErrorIs(t, err, ErrResultContract)
+}
+
+// 美股 market.yaml 声明 lock_series_source=true 时，直采结果数据集带上 lock_series_source=true 属性且始终包含 source_id 列；
+// A 股、港股、加密货币多源主备切换数据集及合成数据集不写该属性。
+func TestEnsurePropagatesLockSeriesSourceOnlyForLockedMarkets(t *testing.T) {
+	fake := newResultMetadataFake()
+	manager := NewManagerWithAPI(fake)
+
+	usIDs, err := manager.Ensure(context.Background(), "stockus", "task-us-5m", "kline", "equity", Config{
+		Frequency:    "5m",
+		SubjectTags:  []string{"us_spx"},
+		OutputFields: []string{"open", "close"},
+	})
+	require.NoError(t, err)
+	usDataset := fake.datasets[usIDs.DatasetID]
+	require.Equal(t, "true", usDataset.GetAttributes()[AttrLockSeriesSource])
+	require.Contains(t, fake.columnNames, "source_id", "开启锁源的市场即使自定义输出字段也必须保留 source_id 列供主库校验")
+
+	for _, space := range []string{"stockcn", "stockhk", "crypto"} {
+		marketType := "equity"
+		if space == "crypto" {
+			marketType = "spot"
+		}
+		ids, ensureErr := manager.Ensure(context.Background(), space, "task-"+space+"-5m", "kline", marketType, Config{Frequency: "5m"})
+		require.NoError(t, ensureErr)
+		require.Empty(t, fake.datasets[ids.DatasetID].GetAttributes()[AttrLockSeriesSource], "%s 不得误开启锁源", space)
+	}
+
+	resampleIDs, err := manager.Ensure(context.Background(), "stockus", "task-us-resample-15m", "kline_resample", "equity", Config{
+		Frequency:    "15m",
+		OutputFields: []string{"open", "close"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, fake.datasets[resampleIDs.DatasetID].GetAttributes()[AttrLockSeriesSource], "合成结果数据集不写直采锁源属性")
+
+	// 验证合成任务（kline_resample）自定义 output_fields 时不被强加 source_id 列，且 NormalizeOutputFields 三端口径一致。
+	resampleCols, err := manager.resultDatasetColumns("stockus", "kline_resample", []string{"open", "close"})
+	require.NoError(t, err)
+	require.Len(t, resampleCols, 2)
+	require.Equal(t, []string{"close", "open", "source_id"}, NormalizeOutputFields("stockus", "kline", []string{"open", "close"}))
+	require.Equal(t, []string{"open", "close"}, NormalizeOutputFields("stockus", "kline_resample", []string{"open", "close"}))
+	require.Equal(t, []string{"open", "close"}, NormalizeOutputFields("stockcn", "kline", []string{"open", "close"}))
+	require.Nil(t, NormalizeOutputFields("stockus", "kline", nil))
 }

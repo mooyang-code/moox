@@ -18,6 +18,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	uscnbc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/cnbc"
+	ussina "github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/sina"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/stretchr/testify/require"
 )
@@ -555,4 +556,284 @@ func TestStockUSSuspendedDayBackfillReportsNoClosedBar(t *testing.T) {
 			require.Empty(t, storage.rows)
 		})
 	}
+}
+
+// 验证单机「极速体验」MOOX_MARKET_CONFIG_DIR 覆盖路由隔离：
+//   - 默认内置 config/markets 仍命中 CNBC（stockus_cnbc_http，回看无上限）；
+//   - 设置 MOOX_MARKET_CONFIG_DIR 覆盖 stockus/route.yaml 与 stockus/sources/sina.yaml 后，
+//     流水线与回看上限切换为新浪美股 5m（stockus_sina_http，16 天回看，1023 根，原生真实成交额 amount_quality=reported）。
+func TestStockUSExpressMarketConfigOverrideRoutesToSina(t *testing.T) {
+	// 1. 未设覆盖目录时，默认路由仍是 CNBC。
+	defaultLookback, defaultBounded, err := KlineLookback(marketfetch.PlanMarket{MarketID: "stockus", InstrumentType: "equity", MarketType: "equity"}, "5m")
+	require.NoError(t, err)
+	require.False(t, defaultBounded)
+	require.Zero(t, defaultLookback)
+
+	defaultPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, "5m", "", nil, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"cnbc"}, defaultPipeline.CandidateChain)
+
+	// 2. 写入极速体验覆盖目录并设置 MOOX_MARKET_CONFIG_DIR。
+	overrideDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(overrideDir, "stockus", "sources"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(overrideDir, "stockus", "route.yaml"), []byte(`market_id: stockus
+instrument_type: equity
+settle_delay_ms: 5000
+klines:
+  - frequency: 5m
+    providers:
+      - {id: sina, source_id: stockus_sina_http, weight: 1, role: primary}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(overrideDir, "stockus", "sources", "sina.yaml"), []byte(`provider:
+  id: sina
+  market: stockus
+  enabled_feeds: [kline]
+  hosts: [stock.finance.sina.com.cn]
+  kline:
+    endpoint: /usstock/api/jsonp_v2.php/var%20moox_mink=/US_MinKService.getMinK
+    max_bars_per_request: 1023
+  rate_limit:
+    scope: egress_ip
+    requests_per_second: 50
+    burst: 20
+    max_concurrent: 16
+    cooldown: 1s
+    request_timeout: 10s
+`), 0o600))
+	t.Setenv(marketfetch.MarketConfigDirEnv, overrideDir)
+
+	lookback, bounded, err := KlineLookback(marketfetch.PlanMarket{MarketID: "stockus", InstrumentType: "equity", MarketType: "equity"}, "5m")
+	require.NoError(t, err)
+	require.True(t, bounded)
+	require.Equal(t, 16*24*time.Hour, lookback)
+
+	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, "5m", "", nil, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"sina"}, pipeline.CandidateChain)
+	provider, err := pipeline.Router.Provider("sina")
+	require.NoError(t, err)
+	require.IsType(t, &ussina.Provider{}, provider)
+	require.Equal(t, "sina/stockus_sina_http", provider.Descriptor().SourceKey().String())
+	spec, err := pipeline.Router.NewSession().KlineSpec("sina")
+	require.NoError(t, err)
+	require.Equal(t, 1023, spec.MaxBarsPerRequest)
+	require.False(t, spec.History.SupportsArbitraryRange)
+	require.Equal(t, 16*24*time.Hour, spec.History.MaxLookback)
+
+	// 3. 通过覆盖后的完整流水线执行录制样本（常规日 AAPL、带点号 BRK.B、平安夜半日市 NWSA、未满页次新股 IPO）。
+	aaplFixture, err := os.ReadFile(filepath.Join("..", "sources", "stockus", "sina", "testdata", "aapl_5m_20261222_20261223.jsonp"))
+	require.NoError(t, err)
+	nwsaFixture, err := os.ReadFile(filepath.Join("..", "sources", "stockus", "sina", "testdata", "nwsa_5m_20261223_20261224.jsonp"))
+	require.NoError(t, err)
+
+	// 构造次新股 IPO 仅返回 2026-12-23 10:30 EST 起的 66 根（< 1023），测试流水线补采跨上市首根与上市前区间。
+	var ipoBars []map[string]string
+	for at := nyTime("2026-12-23 10:35"); !at.After(nyTime("2026-12-23 16:00")); at = at.Add(5 * time.Minute) {
+		ipoBars = append(ipoBars, map[string]string{
+			"d": at.In(usNewYork).Format("2006-01-02 15:04:05"),
+			"o": "50.0000", "h": "50.5000", "l": "49.8000", "c": "50.2500", "v": "10000", "a": "502500",
+		})
+	}
+	ipoJSON, err := json.Marshal(ipoBars)
+	require.NoError(t, err)
+	ipoFixture := []byte("var moox_mink=(" + string(ipoJSON) + ");")
+
+	var seenSymbols []string
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Referer") != "https://finance.sina.com.cn" {
+			http.Error(w, "missing referer", http.StatusForbidden)
+			return
+		}
+		sym := r.URL.Query().Get("symbol")
+		mu.Lock()
+		seenSymbols = append(seenSymbols, sym)
+		mu.Unlock()
+		switch sym {
+		case "NWSA":
+			_, _ = w.Write(nwsaFixture)
+		case "IPO":
+			_, _ = w.Write(ipoFixture)
+		default:
+			_, _ = w.Write(aaplFixture)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	buildSinaPipeline := func(storage marketfetch.Storage, now time.Time) *marketfetch.KlinePipeline {
+		p, buildErr := NewKlinePipeline(storage, "stockus", marketdata.InstrumentEquity, "5m", "", nil, false)
+		require.NoError(t, buildErr)
+		clock := func() time.Time { return now }
+		reg := marketdata.NewRegistry()
+		require.NoError(t, reg.Register(ussina.New(ussina.Config{
+			BaseURL: server.URL, SourceID: ussina.DefaultSourceID, HTTPClient: server.Client(), Now: clock, RateLimit: spec.RateLimit,
+		})))
+		router, routerErr := marketdata.NewRouter(reg, p.Router.BreakerThreshold(), nil, nil)
+		require.NoError(t, routerErr)
+		p.Router, p.Now = router, clock
+		return p
+	}
+
+	// 实时单根（BRK.B.XNYS 保留点号请求 symbol=BRK.B，原生真实成交额 amount_quality=reported）。
+	rtStorage := &capturedStorage{}
+	target := nyTime("2026-12-23 09:30")
+	rtPipeline := buildSinaPipeline(rtStorage, target.Add(5*time.Minute+6*time.Second))
+	rtPayload, err := rtPipeline.Execute(context.Background(), usRealtimeRequest("BRK.B.XNYS", target))
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", rtPayload.Status, rtPayload.ErrorSummary)
+	require.Contains(t, seenSymbols, "BRK.B")
+	require.Len(t, rtStorage.committed, 1)
+	rtFields := rowFields(rtStorage.committed[0].GetRow())
+	require.Equal(t, "sina", rtFields["provider_id"].GetStringValue())
+	require.Equal(t, "stockus_sina_http", rtFields["source_id"].GetStringValue())
+	require.Equal(t, "reported", rtFields["amount_quality"].GetStringValue(), "新浪美股原生自带真实美元成交额")
+	require.Equal(t, float64(327604000), rtFields["amount"].GetDoubleValue())
+	require.Equal(t, "BRK.B", rtFields["provider_symbol"].GetStringValue())
+	require.Equal(t, "default", rtStorage.committed[0].GetRow().GetKey().GetTimeSeries().GetSeriesTag())
+
+	// 补采平安夜半日市（2026-12-24 00:00..2026-12-25 00:00 美东）：有界回看覆盖校验通过（含前一日 12-23 数据），且 13:05 脏尾过滤后严格写入 42 根。
+	bfStorage := &capturedStorage{}
+	bfPipeline := buildSinaPipeline(bfStorage, nyTime("2026-12-24 16:00"))
+	bfPayload, err := bfPipeline.Execute(context.Background(), usBackfillRequest("NWSA.XNAS", nyTime("2026-12-24 00:00"), nyTime("2026-12-25 00:00")))
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", bfPayload.Status, bfPayload.ErrorSummary)
+	require.Len(t, bfStorage.rows, 42)
+	require.Equal(t, "2026-12-24T14:30:00Z", bfStorage.rows[0].GetKey().GetTimeSeries().GetDataTime())
+	require.Equal(t, "2026-12-24T17:55:00Z", bfStorage.rows[41].GetKey().GetTimeSeries().GetDataTime())
+
+	// 补采次新股 IPO（未满 1023 根，2026-12-23 10:30 EST 首笔上市）：跨上市首根全天补采写入 66 根，上市前整天报 no closed bar（不卡覆盖错误）。
+	ipoStorage := &capturedStorage{}
+	ipoPipeline := buildSinaPipeline(ipoStorage, nyTime("2026-12-24 16:00"))
+	ipoCrossPayload, err := ipoPipeline.Execute(context.Background(), usBackfillRequest("IPO.XNAS", nyTime("2026-12-23 00:00"), nyTime("2026-12-24 00:00")))
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", ipoCrossPayload.Status, ipoCrossPayload.ErrorSummary)
+	require.Len(t, ipoStorage.rows, 66)
+	require.Equal(t, "2026-12-23T15:30:00Z", ipoStorage.rows[0].GetKey().GetTimeSeries().GetDataTime())
+
+	ipoPrePayload, err := ipoPipeline.Execute(context.Background(), usBackfillRequest("IPO.XNAS", nyTime("2026-12-21 00:00"), nyTime("2026-12-22 00:00")))
+	require.NoError(t, err)
+	require.Equal(t, "failed", ipoPrePayload.Status)
+	require.Contains(t, ipoPrePayload.ErrorSummary, "no closed bar")
+	require.NotContains(t, ipoPrePayload.ErrorSummary, "coverage")
+}
+
+// lockingFakeStorage 模拟 Storage PrimaryStore 对开启了 lock_series_source 的市场按（数据集，序列标签）持久化锁定首个 source_id。
+type lockingFakeStorage struct {
+	capturedStorage
+	locked map[string]string
+}
+
+func (s *lockingFakeStorage) checkAndLock(rows []*storagepb.Row) error {
+	if s.locked == nil {
+		s.locked = map[string]string{}
+	}
+	for _, row := range rows {
+		ts := row.GetKey().GetTimeSeries()
+		if ts == nil {
+			continue
+		}
+		sourceID := rowFields(row)["source_id"].GetStringValue()
+		if sourceID == "" {
+			return fmt.Errorf("数据集 %s 已开启数据源锁定，写入时序行必须携带非空 source_id", row.GetKey().GetDatasetId())
+		}
+		key := row.GetKey().GetDatasetId() + "|" + ts.GetSeriesTag()
+		if prev, ok := s.locked[key]; ok && prev != sourceID {
+			return fmt.Errorf("数据集 %s（序列 %s）已锁定数据源 %q，拒绝混写另一数据源 %q；若需切换数据源，请新建独立数据集或清空重建该数据集",
+				row.GetKey().GetDatasetId(), ts.GetSeriesTag(), prev, sourceID)
+		}
+		s.locked[key] = sourceID
+	}
+	return nil
+}
+
+func (s *lockingFakeStorage) UpsertFields(ctx context.Context, rows []*storagepb.Row) error {
+	if err := s.checkAndLock(rows); err != nil {
+		return err
+	}
+	return s.capturedStorage.UpsertFields(ctx, rows)
+}
+
+func (s *lockingFakeStorage) CommitTimeSeriesBatch(ctx context.Context, exp *storagepb.DatasetPeriodExpectation, items []*storagepb.TimeSeriesBatchRow) error {
+	rows := make([]*storagepb.Row, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, item.GetRow())
+	}
+	if err := s.checkAndLock(rows); err != nil {
+		return err
+	}
+	return s.capturedStorage.CommitTimeSeriesBatch(ctx, exp, items)
+}
+
+// 验证美股流水线在自定义 output_fields 未显式列 source_id 时仍自动携带 source_id 供主库锁源，
+// 且先写 CNBC 再切新浪覆盖路由写同一数据集时，流水线准确透传主库的中文拒绝错误。
+func TestStockUSPipelinePreservesSourceIDAndRejectsCrossSourceSwitch(t *testing.T) {
+	store := &lockingFakeStorage{}
+	target := nyTime("2026-12-23 09:30")
+
+	// 1. 默认 CNBC 路由（自定义 output_fields 只选 open、close）：自动保留 source_id 并锁定 stockus_cnbc_http。
+	cnbcServer := newUSCNBCServer(t, usSameMinutes(usSessionMinutes(usDay{"2026-12-23", "16:00"})))
+	cnbcPipeline := stockUSPipeline(t, store, target.Add(5*time.Minute+6*time.Second), nil, cnbcServer)
+	req := usBackfillRequest("AAPL.XNAS", nyTime("2026-12-23 09:30"), nyTime("2026-12-23 09:35"))
+	req.Targets[0].OutputFields = `["open","close"]`
+	firstPayload, err := cnbcPipeline.Execute(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", firstPayload.Status, firstPayload.ErrorSummary)
+	require.Equal(t, "stockus_cnbc_http", store.locked[usDataset+"|default"])
+	require.Equal(t, "stockus_cnbc_http", rowFields(store.rows[0])["source_id"].GetStringValue())
+
+	// 2. 切换路由到新浪（stockus_sina_http）试图续写同一数据集：被拒绝并返回清晰中文报错。
+	overrideDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(overrideDir, "stockus", "sources"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(overrideDir, "stockus", "route.yaml"), []byte(`market_id: stockus
+instrument_type: equity
+settle_delay_ms: 5000
+klines:
+  - frequency: 5m
+    providers:
+      - {id: sina, source_id: stockus_sina_http, weight: 1, role: primary}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(overrideDir, "stockus", "sources", "sina.yaml"), []byte(`provider:
+  id: sina
+  market: stockus
+  enabled_feeds: [kline]
+  hosts: [stock.finance.sina.com.cn]
+  kline:
+    endpoint: /usstock/api/jsonp_v2.php/var%20moox_mink=/US_MinKService.getMinK
+    max_bars_per_request: 1023
+  rate_limit:
+    scope: egress_ip
+    requests_per_second: 50
+    burst: 20
+    max_concurrent: 16
+    cooldown: 1s
+    request_timeout: 10s
+`), 0o600))
+	t.Setenv(marketfetch.MarketConfigDirEnv, overrideDir)
+
+	aaplFixture, err := os.ReadFile(filepath.Join("..", "sources", "stockus", "sina", "testdata", "aapl_5m_20261222_20261223.jsonp"))
+	require.NoError(t, err)
+	sinaHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(aaplFixture)
+	}))
+	t.Cleanup(sinaHTTP.Close)
+
+	sinaPipeline, err := NewKlinePipeline(store, "stockus", marketdata.InstrumentEquity, "5m", "", nil, false)
+	require.NoError(t, err)
+	now := nyTime("2026-12-23 16:30")
+	clock := func() time.Time { return now }
+	reg := marketdata.NewRegistry()
+	require.NoError(t, reg.Register(ussina.New(ussina.Config{
+		BaseURL: sinaHTTP.URL, SourceID: ussina.DefaultSourceID, HTTPClient: sinaHTTP.Client(), Now: clock,
+	})))
+	router, err := marketdata.NewRouter(reg, sinaPipeline.Router.BreakerThreshold(), nil, nil)
+	require.NoError(t, err)
+	sinaPipeline.Router, sinaPipeline.Now = router, clock
+
+	nextReq := usBackfillRequest("AAPL.XNAS", nyTime("2026-12-23 09:35"), nyTime("2026-12-23 09:40"))
+	secondPayload, err := sinaPipeline.Execute(context.Background(), nextReq)
+	require.NoError(t, err)
+	require.Equal(t, "failed", secondPayload.Status)
+	require.Contains(t, secondPayload.ErrorSummary, `已锁定数据源 "stockus_cnbc_http"`)
+	require.Contains(t, secondPayload.ErrorSummary, `拒绝混写另一数据源 "stockus_sina_http"`)
+	require.Len(t, store.rows, 1, "跨源混写被拒绝，不得追加第二行")
 }

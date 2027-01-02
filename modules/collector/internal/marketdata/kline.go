@@ -29,6 +29,9 @@ type NormalizedKline struct {
 	// TradeCountMissing 标记来源不提供成交笔数（OKX）：现货、永续的行不写 trade_num（不写 0，免得被当成真实值）。
 	// 为假时不进 JSON，各数据源记录的 K 线基线保持原样。
 	TradeCountMissing bool `json:",omitempty"`
+	// HistoryExhausted 标记这根是该标的在数据源里的最旧一根（如返回条数严格小于单页上限，再往前属于上市前无历史，而非被分页截断）：
+	// 有界回看源在补采区间跨过上市首根时，ValidateCoverage 据此放行后半段真实 K 线落库；为假时不进 JSON。
+	HistoryExhausted  bool `json:",omitempty"`
 	ProviderTimestamp time.Time
 	FetchedAt         time.Time
 	RequestID         string

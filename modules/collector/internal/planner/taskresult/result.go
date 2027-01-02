@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/tagattr"
 	"trpc.group/trpc-go/trpc-go/client"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -28,6 +29,9 @@ var (
 	ErrResultConflict = errors.New("结果数据集与已有的重复")
 	ErrResultContract = errors.New("task result ownership or metadata contract violation")
 )
+
+// AttrLockSeriesSource 标记结果数据集启用（数据集，序列标签）级的 source_id 持久化锁定，由 Storage 主库在写入边界强制校验。
+const AttrLockSeriesSource = "lock_series_source"
 
 // IDs 是一个任务结果在 Storage 的稳定身份：结果数据集 ID 只由任务 ID 推出。
 // 每个数据集恰好有一个查询索引（View），由 Storage 随数据集建删，这里不再单独登记。
@@ -445,6 +449,11 @@ func (m *Manager) Ensure(ctx context.Context, spaceID, taskID, dataType, marketT
 	if marketType != "" {
 		derived["market_type"] = marketType
 	}
+	if !strings.EqualFold(strings.TrimSpace(dataType), "kline_resample") {
+		if marketCfg, cfgErr := markets.ConfigFor(spaceID); cfgErr == nil && marketCfg.LockSeriesSource {
+			derived[AttrLockSeriesSource] = "true"
+		}
+	}
 	for key, value := range derived {
 		attrs[key] = value
 	}
@@ -460,7 +469,7 @@ func (m *Manager) Ensure(ctx context.Context, spaceID, taskID, dataType, marketT
 		if freqErr != nil {
 			return IDs{}, freqErr
 		}
-		columns, columnsErr := m.resultDatasetColumns(spaceID, cfg.OutputFields)
+		columns, columnsErr := m.resultDatasetColumns(spaceID, dataType, cfg.OutputFields)
 		if columnsErr != nil {
 			return IDs{}, columnsErr
 		}
@@ -517,7 +526,7 @@ func (m *Manager) Ensure(ctx context.Context, spaceID, taskID, dataType, marketT
 			}
 		}
 		// 已有的结果数据集按同一份列定义补齐：上一轮建数据集时缓存没发布成功，这里也会让 Storage 重新发布。
-		if err := m.ensureColumns(ctx, spaceID, ids.DatasetID, cfg.OutputFields); err != nil {
+		if err := m.ensureColumns(ctx, spaceID, ids.DatasetID, dataType, cfg.OutputFields); err != nil {
 			return IDs{}, err
 		}
 	}
@@ -581,7 +590,7 @@ func (m *Manager) EnsureOutputFields(ctx context.Context, spaceID, taskID, datas
 	if !datasetExists {
 		return fmt.Errorf("task result Dataset is unavailable")
 	}
-	return m.ensureColumns(ctx, spaceID, ids.DatasetID, outputFields)
+	return m.ensureColumns(ctx, spaceID, ids.DatasetID, dataType, outputFields)
 }
 
 // EnsureWithCleanup provisions a raw result and returns a compensating action
@@ -643,8 +652,8 @@ func (m *Manager) resultDatasetExists(ctx context.Context, spaceID, taskID strin
 }
 
 // ensureColumns 把结果数据集的列逐个补齐（已有的列按同一定义覆盖）。
-func (m *Manager) ensureColumns(ctx context.Context, spaceID, datasetID string, outputFields []string) error {
-	columns, err := m.resultDatasetColumns(spaceID, outputFields)
+func (m *Manager) ensureColumns(ctx context.Context, spaceID, datasetID, dataType string, outputFields []string) error {
+	columns, err := m.resultDatasetColumns(spaceID, dataType, outputFields)
 	if err != nil {
 		return err
 	}
@@ -656,6 +665,28 @@ func (m *Manager) ensureColumns(ctx context.Context, spaceID, datasetID string, 
 		}
 	}
 	return nil
+}
+
+// NormalizeOutputFields 在开启了 lock_series_source 的市场下，为显式声明了自定义输出字段的直采任务自动补齐 source_id，
+// 保持任务参数声明、写入投影与 Storage 数据集列三端一致；合成任务（kline_resample）或默认全字段（空切片）原样返回。
+func NormalizeOutputFields(spaceID, dataType string, outputFields []string) []string {
+	if len(outputFields) == 0 || strings.EqualFold(strings.TrimSpace(dataType), "kline_resample") {
+		return outputFields
+	}
+	marketCfg, err := markets.ConfigFor(spaceID)
+	if err != nil || !marketCfg.LockSeriesSource {
+		return outputFields
+	}
+	for _, name := range outputFields {
+		if strings.EqualFold(strings.TrimSpace(name), "source_id") {
+			return outputFields
+		}
+	}
+	out := make([]string, 0, len(outputFields)+1)
+	out = append(out, outputFields...)
+	out = append(out, "source_id")
+	sort.Strings(out)
+	return out
 }
 
 // OutputField 是结果数据集能建的一列：字段名、值类型、中文显示名与分组。
@@ -728,7 +759,8 @@ func KlineOutputField(name string) (OutputField, bool) {
 }
 
 // resultDatasetColumns 返回结果数据集的列定义：默认取全部基础 K 线字段；指定了输出字段时只取选中的那些，并校验字段都受支持。
-func (m *Manager) resultDatasetColumns(spaceID string, outputFields []string) ([]*storagepb.DatasetColumn, error) {
+// 开启 lock_series_source 的直采任务始终包含 source_id 列，合成任务（kline_resample）不受直采锁源规则强加。
+func (m *Manager) resultDatasetColumns(spaceID, dataType string, outputFields []string) ([]*storagepb.DatasetColumn, error) {
 	fields := append([]OutputField(nil), KlineOutputFields...)
 	extra := map[string]marketdata.FieldSpec{}
 	if len(outputFields) > 0 {
@@ -739,11 +771,16 @@ func (m *Manager) resultDatasetColumns(spaceID string, outputFields []string) ([
 		}
 	}
 	if len(outputFields) > 0 {
-		selected := make(map[string]struct{}, len(outputFields))
+		selected := make(map[string]struct{}, len(outputFields)+1)
 		for _, name := range outputFields {
 			name = strings.ToLower(strings.TrimSpace(name))
 			if name != "" {
 				selected[name] = struct{}{}
+			}
+		}
+		if len(selected) > 0 && !strings.EqualFold(strings.TrimSpace(dataType), "kline_resample") {
+			if marketCfg, cfgErr := markets.ConfigFor(spaceID); cfgErr == nil && marketCfg.LockSeriesSource {
+				selected["source_id"] = struct{}{}
 			}
 		}
 		filtered := fields[:0]

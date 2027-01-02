@@ -86,12 +86,33 @@ func renderSCFPlanBlocks(cfg *Config, rendered []byte) ([]byte, error) {
 	plan := cfg.SCFPlan
 	var err error
 	if !plan.Enabled {
-		for _, key := range []string{"scf_regions", "scf_markets", "scf_plan"} {
+		for _, key := range []string{"scf_regions", "scf_markets"} {
 			if rendered, err = replaceYAMLMapping(rendered, key, nil); err != nil {
 				return nil, err
 			}
 		}
-		return rendered, nil
+		if cfg.IsExpress() {
+			// 单机「极速体验」美股走新浪 5m 本地拉取（16 路并发拉 ~503 只标的，单页约 118KB）：
+			// 单独覆盖 stockus 的实时请求超时（10s，与 sina.yaml 对齐）与拉取默认允许迟到（90s，与 A 股同量级），
+			// 避免沿用内嵌 stockus/market.yaml 为 CNBC 云函数设定的 3s 超时与 30s 截止导致每期大面积降级。
+			expressPlan := orderedMapping(
+				mappingField{"spaces", orderedMapping(
+					mappingField{"stockus", orderedMapping(
+						mappingField{"fetch", orderedMapping(
+							mappingField{"request_timeout_ms", 10000},
+							mappingField{"storage_timeout_ms", 4000},
+						)},
+						mappingField{"markets", orderedMapping(
+							mappingField{"equity", orderedMapping(
+								mappingField{"lateness_s", 90},
+							)},
+						)},
+					)},
+				)},
+			)
+			return replaceYAMLMapping(rendered, "scf_plan", expressPlan)
+		}
+		return replaceYAMLMapping(rendered, "scf_plan", nil)
 	}
 	regions := map[string]map[string]string{}
 	entries := map[string]map[string]string{}
