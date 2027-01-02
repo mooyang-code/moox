@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -62,8 +64,14 @@ func (c *CatalogCache) Load() (bool, error) {
 		return false, fmt.Errorf("read engine catalog: %w", err)
 	}
 	var state catalogState
-	if err := json.Unmarshal(raw, &state); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&state); err != nil {
 		return false, fmt.Errorf("decode engine catalog %s: %w", c.stateFile, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("decode engine catalog %s: trailing JSON tokens", c.stateFile)
 	}
 	existing := append([]string(nil), state.ExistingTaskIDs...)
 	sort.Strings(existing)
@@ -85,7 +93,7 @@ func (c *CatalogCache) Apply(snapshot CatalogSnapshot) (bool, error) {
 		c.mu.Unlock()
 		return false, nil
 	}
-	sets := sortTasks(snapshot.Sets)
+	sets := sortTasks(snapshot.Tasks)
 	existing := append([]string(nil), snapshot.ExistingTaskIDs...)
 	sort.Strings(existing)
 	if err := c.persist(catalogState{
@@ -129,7 +137,7 @@ type CatalogStatus struct {
 	SyncedAt       time.Time
 	SyncErrorSince time.Time
 	SyncError      string
-	Sets           int
+	Tasks          int
 }
 
 func (c *CatalogCache) Status() CatalogStatus {
@@ -137,12 +145,12 @@ func (c *CatalogCache) Status() CatalogStatus {
 	defer c.mu.RUnlock()
 	return CatalogStatus{
 		Loaded: c.loaded, Hash: c.hash, SyncedAt: c.syncedAt,
-		SyncErrorSince: c.syncErrorSince, SyncError: c.syncError, Sets: len(c.sets),
+		SyncErrorSince: c.syncErrorSince, SyncError: c.syncError, Tasks: len(c.sets),
 	}
 }
 
-// Sets 返回快照里全部任务（成员是副本）。
-func (c *CatalogCache) Sets() []domain.EngineTask {
+// Tasks 返回快照里全部任务（成员是副本）。
+func (c *CatalogCache) Tasks() []domain.EngineTask {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	out := make([]domain.EngineTask, 0, len(c.sets))
@@ -333,7 +341,7 @@ func sameTaskIDs(left, right []domain.EngineTask) bool {
 
 var _ trigger.TaskLocator = (*CatalogCache)(nil)
 
-// Set returns one set of the snapshot.
+// Task returns one task of the snapshot.
 func (c *CatalogCache) Task(taskID string) (domain.EngineTask, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

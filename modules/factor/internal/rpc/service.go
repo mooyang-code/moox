@@ -107,7 +107,7 @@ func (s *Service) CreateFactorTask(ctx context.Context, req *factorpb.CreateFact
 	if req == nil || req.GetFactorTask() == nil {
 		return &factorpb.CreateFactorTaskRsp{RetInfo: invalid(fmt.Errorf("缺少 factor_task"))}, nil
 	}
-	in, err := factorwire.SetFromPB(req.GetFactorTask())
+	in, err := factorwire.TaskFromPB(req.GetFactorTask())
 	if err != nil {
 		return &factorpb.CreateFactorTaskRsp{RetInfo: invalid(err)}, nil
 	}
@@ -121,7 +121,7 @@ func (s *Service) CreateFactorTask(ctx context.Context, req *factorpb.CreateFact
 	if err != nil {
 		return &factorpb.CreateFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
-	return &factorpb.CreateFactorTaskRsp{RetInfo: success(), FactorTask: factorwire.SetToPB(set)}, nil
+	return &factorpb.CreateFactorTaskRsp{RetInfo: success(), FactorTask: factorwire.TaskToPB(set)}, nil
 }
 
 func (s *Service) SetFactorTaskStatus(ctx context.Context, req *factorpb.SetFactorTaskStatusReq) (*factorpb.SetFactorTaskStatusRsp, error) {
@@ -139,7 +139,7 @@ func (s *Service) SetFactorTaskStatus(ctx context.Context, req *factorpb.SetFact
 	if err != nil {
 		return &factorpb.SetFactorTaskStatusRsp{RetInfo: mapErr(err)}, nil
 	}
-	return &factorpb.SetFactorTaskStatusRsp{RetInfo: success(), FactorTask: factorwire.SetToPB(set)}, nil
+	return &factorpb.SetFactorTaskStatusRsp{RetInfo: success(), FactorTask: factorwire.TaskToPB(set)}, nil
 }
 
 func (s *Service) BindFactorTask(ctx context.Context, req *factorpb.BindFactorTaskReq) (*factorpb.BindFactorTaskRsp, error) {
@@ -153,7 +153,7 @@ func (s *Service) BindFactorTask(ctx context.Context, req *factorpb.BindFactorTa
 	if err != nil {
 		return &factorpb.BindFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
-	return &factorpb.BindFactorTaskRsp{RetInfo: success(), FactorTask: factorwire.SetToPB(task)}, nil
+	return &factorpb.BindFactorTaskRsp{RetInfo: success(), FactorTask: factorwire.TaskToPB(task)}, nil
 }
 
 func (s *Service) DeleteFactorTask(ctx context.Context, req *factorpb.DeleteFactorTaskReq) (*factorpb.DeleteFactorTaskRsp, error) {
@@ -213,7 +213,7 @@ func (s *Service) GetFactorTask(ctx context.Context, req *factorpb.GetFactorTask
 	}
 	summary := s.latestRun(set.TaskID)
 	return &factorpb.GetFactorTaskRsp{
-		RetInfo: success(), FactorTask: factorwire.SetToPB(set), Members: membersToPB(members), LastRun: taskRunSummaryToPBIfPresent(summary),
+		RetInfo: success(), FactorTask: factorwire.TaskToPB(set), Members: membersToPB(members), LastRun: taskRunSummaryToPBIfPresent(summary),
 	}, nil
 }
 
@@ -255,7 +255,7 @@ func (s *Service) ListFactorTasks(ctx context.Context, req *factorpb.ListFactorT
 			return &factorpb.ListFactorTasksRsp{RetInfo: mapErr(err)}, nil
 		}
 		summary := s.latestRun(set.TaskID)
-		infos = append(infos, &factorpb.FactorTaskInfo{FactorTask: factorwire.SetToPB(set), Members: membersToPB(members), LastRun: taskRunSummaryToPBIfPresent(summary)})
+		infos = append(infos, &factorpb.FactorTaskInfo{FactorTask: factorwire.TaskToPB(set), Members: membersToPB(members), LastRun: taskRunSummaryToPBIfPresent(summary)})
 	}
 	return &factorpb.ListFactorTasksRsp{RetInfo: success(), FactorTasks: infos, PageResult: pageResult(page, size, total)}, nil
 }

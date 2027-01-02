@@ -66,7 +66,7 @@ func newReplayManagerWithTask(t *testing.T, set domain.EngineTask) (*replayManag
 	write("B", 20)
 	write("GONE", 8) // 数据到不了回放的最后一期：被排除
 	runner := pipeline.NewRunner(nil, nil, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1})
-	return newReplayManager(ReplayDeps{Sets: replayTasks{set: set}, Source: replaySource{}, Store: store, Runner: runner}), set
+	return newReplayManager(ReplayDeps{Tasks: replayTasks{set: set}, Source: replaySource{}, Store: store, Runner: runner}), set
 }
 
 func replayMinute(minute int) string {
@@ -286,7 +286,7 @@ func TestReplayOpenPinsModulesAndRejectsAConcurrentVersionSwitch(t *testing.T) {
 	switched := set
 	switched.Members = append([]domain.MemberDef(nil), set.Members...)
 	switched.Members[0].Factor.UDFs = map[string]factorexpr.UDF{"x": {Name: "x", Hash: "ab"}}
-	m.deps.Sets = &switchingTasks{first: set, then: switched}
+	m.deps.Tasks = &switchingTasks{first: set, then: switched}
 	require.Equal(t, commonpb.ErrorCode_CONFLICT, openReplay(t, m, replayOpenReq("rp2", 5, 10, 1, "bias")).GetRetInfo().GetCode())
 	require.Equal(t, 2, pins)
 	require.Equal(t, 2, releases)

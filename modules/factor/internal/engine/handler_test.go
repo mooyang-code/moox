@@ -66,7 +66,7 @@ func newCatalogHandler(t *testing.T, cache *CatalogCache, runner *planRecorder) 
 
 func TestHandlerRetriesWhenTaskNotResultReady(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", false, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", false, "bias")}})
 	require.NoError(t, err)
 	runner := &planRecorder{out: pipeline.Outcome{Status: "complete"}}
 
@@ -78,7 +78,7 @@ func TestHandlerRetriesWhenTaskNotResultReady(t *testing.T) {
 
 func TestHandlerComputesReadyTask(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 	runner := &planRecorder{out: pipeline.Outcome{Status: "complete"}}
 
@@ -91,7 +91,7 @@ func TestHandlerComputesReadyTask(t *testing.T) {
 
 func TestHandlerAcksWhenTaskRemovedFromSnapshot(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 	_, err = cache.Apply(CatalogSnapshot{Hash: "hash-2"})
 	require.NoError(t, err)

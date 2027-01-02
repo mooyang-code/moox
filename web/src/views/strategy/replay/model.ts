@@ -743,7 +743,7 @@ export interface ReplayPosition {
   missing_bars: number;
 }
 
-/** 一期的持仓持仓簿与摘要：现金占期末权益的比例、持仓、成交、未达成与清算的标的、求值说明。 */
+/** 一期的持仓簿与摘要：现金占期末权益的比例、持仓、成交、未达成与清算的标的、求值说明。 */
 export interface ReplayBarDetail {
   cash: number;
   positions: ReplayPosition[];
@@ -753,7 +753,7 @@ export interface ReplayBarDetail {
   fee: number;
   /** 本期滑点成本（未计滑点时为 0）。 */
   slippage: number;
-  /** 本期持仓簿资金费（支出为正、收入为负，与 book.Outcome.Funding 同号）。 */
+  /** 本期持仓簿资金费（支出为正、收入为负，与 position.Outcome.Funding 同号）。 */
   funding: number;
   unfilled: string[];
   liquidated: string[];

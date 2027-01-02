@@ -17,7 +17,7 @@ import (
 // 别的数据集或别的空间的事件不影响任何任务。
 func TestOnBackfilledMarksPeriodsFilledAndKicksTasksOfTheDataset(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "h", Sets: []domain.EngineTask{
+	_, err := cache.Apply(CatalogSnapshot{Hash: "h", Tasks: []domain.EngineTask{
 		uncompiled(engineTask("ftask_a", "dataset_a", true, "bias")),
 		uncompiled(engineTask("ftask_b", "dataset_b", true, "bias")),
 	}})
@@ -54,7 +54,7 @@ func TestOnBackfilledMarksPeriodsFilledAndKicksTasksOfTheDataset(t *testing.T) {
 // 没有水位记录的任务不建立记录。
 func TestOnBackfilledRaisesTheCatchupTargetUpToTheLatestClosedBar(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "h", Sets: []domain.EngineTask{
+	_, err := cache.Apply(CatalogSnapshot{Hash: "h", Tasks: []domain.EngineTask{
 		uncompiled(engineTask("ftask_a", "dataset_a", true, "bias")),
 		uncompiled(engineTask("ftask_b", "dataset_a", true, "bias")),
 	}})

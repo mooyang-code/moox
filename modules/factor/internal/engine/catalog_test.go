@@ -55,7 +55,7 @@ func TestCatalogApplyCompilesAndPersists(t *testing.T) {
 	set := uncompiled(engineTask("ftask_a", "dataset_a", true, "bias"))
 	require.Nil(t, set.Members[0].Factor.Compiled())
 
-	changed, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{set}})
+	changed, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{set}})
 
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -69,12 +69,12 @@ func TestCatalogApplyCompilesAndPersists(t *testing.T) {
 	status := cache.Status()
 	require.True(t, status.Loaded)
 	require.Equal(t, "hash-1", status.Hash)
-	require.Equal(t, 1, status.Sets)
+	require.Equal(t, 1, status.Tasks)
 }
 
 func TestCatalogLoadFromStateFile(t *testing.T) {
 	cache, stateFile := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 
 	restarted, err := NewCatalogCache(stateFile)
@@ -100,7 +100,7 @@ func TestCatalogRederivesFieldsAndKeepsUncompilableDefinitions(t *testing.T) {
 	set := uncompiled(engineTask("ftask_a", "dataset_a", true, "bias", "cci"))
 	set.Members[0].Factor.LookbackPeriods, set.Members[0].Factor.Outputs = 999, []string{"forged"}
 	set.Members[1].Factor.Spec = "output: future_function(close)\n"
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{set}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{set}})
 	require.NoError(t, err)
 	got, _ := cache.TaskByID("ftask_a")
 	require.Equal(t, 2, got.Members[0].Factor.LookbackPeriods)
@@ -121,14 +121,14 @@ func TestCatalogLoadWithoutStateFile(t *testing.T) {
 
 func TestCatalogApplyFailureKeepsPreviousSnapshot(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 	// 快照写盘失败：新快照不生效。
 	blocker := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
 	cache.stateFile = filepath.Join(blocker, "catalog.json")
 
-	_, err = cache.Apply(CatalogSnapshot{Hash: "hash-2", Sets: []domain.EngineTask{engineTask("ftask_b", "dataset_b", true, "cci")}})
+	_, err = cache.Apply(CatalogSnapshot{Hash: "hash-2", Tasks: []domain.EngineTask{engineTask("ftask_b", "dataset_b", true, "cci")}})
 
 	require.Error(t, err)
 	require.Equal(t, "hash-1", cache.Status().Hash)
@@ -139,19 +139,19 @@ func TestCatalogApplyFailureKeepsPreviousSnapshot(t *testing.T) {
 
 func TestCatalogNotModifiedKeepsTasks(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 
 	changed, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", NotModified: true})
 
 	require.NoError(t, err)
 	require.False(t, changed)
-	require.Equal(t, 1, cache.Status().Sets)
+	require.Equal(t, 1, cache.Status().Tasks)
 }
 
 func TestCatalogSyncFailureKeepsServing(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 
 	cache.MarkSyncFailed(errors.New("manager unreachable"))
@@ -170,7 +170,7 @@ func TestCatalogSyncFailureKeepsServing(t *testing.T) {
 
 func TestCatalogNotReadyTaskReturnsInfraError(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", false, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", false, "bias")}})
 	require.NoError(t, err)
 
 	sets, err := cache.EnabledTasksByDataset(context.Background(), "crypto", "dataset_a", "1m")
@@ -185,7 +185,7 @@ func TestCatalogNotReadyTaskReturnsInfraError(t *testing.T) {
 // 同一源数据集上的多个任务（各策略实例的私有任务）都返回。
 func TestCatalogReturnsEverySetOverDataset(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{
 		engineTask("ftask_a", "dataset_a", true, "bias"), engineTask("ftask_i_x", "dataset_a", true, "cci"), engineTask("ftask_b", "dataset_b", true, "bias"),
 	}})
 	require.NoError(t, err)
@@ -200,7 +200,7 @@ func TestCatalogReturnsEverySetOverDataset(t *testing.T) {
 
 func TestCatalogUnknownDatasetNotFound(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 
 	sets, err := cache.EnabledTasksByDataset(context.Background(), "crypto", "dataset_other", "1m")
@@ -211,7 +211,7 @@ func TestCatalogUnknownDatasetNotFound(t *testing.T) {
 
 func TestCatalogFilterSubjects(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{
 		engineTask("ftask_b", "dataset_b", true, "bias"), engineTask("ftask_a", "dataset_a", true, "bias"),
 	}})
 	require.NoError(t, err)
@@ -232,14 +232,14 @@ func TestCatalogFilterSubjects(t *testing.T) {
 
 func TestCatalogApplyReportsTaskChanges(t *testing.T) {
 	cache, _ := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 
-	changed, err := cache.Apply(CatalogSnapshot{Hash: "hash-2", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias", "cci")}})
+	changed, err := cache.Apply(CatalogSnapshot{Hash: "hash-2", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias", "cci")}})
 	require.NoError(t, err)
 	require.False(t, changed, "a member change keeps the same subscriptions")
 
-	changed, err = cache.Apply(CatalogSnapshot{Hash: "hash-3", Sets: []domain.EngineTask{
+	changed, err = cache.Apply(CatalogSnapshot{Hash: "hash-3", Tasks: []domain.EngineTask{
 		engineTask("ftask_a", "dataset_a", true, "bias"), engineTask("ftask_b", "dataset_b", true, "bias"),
 	}})
 	require.NoError(t, err)
@@ -278,7 +278,7 @@ func (f *catalogClientFake) SyncCatalog(_ context.Context, knownHash string) (Ca
 func TestSyncerSendsKnownHashAndNotifiesChanges(t *testing.T) {
 	cache, _ := newTestCache(t)
 	client := &catalogClientFake{snapshots: []CatalogSnapshot{
-		{Hash: "hash-1", Sets: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}},
+		{Hash: "hash-1", Tasks: []domain.EngineTask{engineTask("ftask_a", "dataset_a", true, "bias")}},
 		{Hash: "hash-1", NotModified: true},
 	}}
 	changes := 0
@@ -298,4 +298,18 @@ func TestSyncerFailureMarksCache(t *testing.T) {
 	require.Error(t, syncer.SyncOnce(context.Background()))
 
 	require.Equal(t, "dial tcp: timeout", cache.Status().SyncError)
+}
+
+func TestCatalogLoadRejectsLegacySetsField(t *testing.T) {
+	cache, stateFile := newTestCache(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(stateFile), 0o750))
+	require.NoError(t, os.WriteFile(stateFile, []byte(`{"hash":"legacy-1","sets":[]}`), 0o600))
+
+	loaded, err := cache.Load()
+	require.Error(t, err)
+	require.False(t, loaded)
+	require.False(t, cache.Status().Loaded)
+	require.Empty(t, cache.Status().Hash)
+	_, err = cache.EnabledTasksByDataset(context.Background(), "crypto", "dataset_a", "1m")
+	require.ErrorIs(t, err, storageio.ErrInfra)
 }

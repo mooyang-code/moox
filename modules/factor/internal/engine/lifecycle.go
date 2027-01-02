@@ -176,7 +176,7 @@ func (r *Runtime) catchupMembers() []domain.EngineTask {
 		return nil
 	}
 	var members []domain.EngineTask
-	for _, set := range r.catalog.Sets() {
+	for _, set := range r.catalog.Tasks() {
 		checks, _ := r.checks.get(set.Task.TaskID)
 		if failsBeyondWindow(checks) || r.modulesFailed(set) || r.taskError(set) != nil {
 			continue

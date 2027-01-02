@@ -42,7 +42,7 @@ func TestSourceSeedingTaskIsGatedUntilReleased(t *testing.T) {
 	require.Len(t, fake.prepared, 1)
 
 	// 补齐结束：目录里 SourceSeeding 变假，预载循环重新预载，完成后立即重查通过。
-	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h2", Sets: []domain.EngineTask{uncompiled(seedingTask("ftask_a", false))}})
+	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h2", Tasks: []domain.EngineTask{uncompiled(seedingTask("ftask_a", false))}})
 	require.NoError(t, err)
 	r.preload.once(ctx)
 	require.Equal(t, []string{"ftask_a", "ftask_a"}, fake.prepared, "翻转后重新预载")
@@ -61,7 +61,7 @@ func TestSourceSeedingStartingDoesNotRepreload(t *testing.T) {
 	require.Equal(t, domain.TaskCheckPass, checkStatus(checks, seedingCheckName))
 	require.True(t, r.gate("ftask_a"))
 
-	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h2", Sets: []domain.EngineTask{uncompiled(seedingTask("ftask_a", true))}})
+	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h2", Tasks: []domain.EngineTask{uncompiled(seedingTask("ftask_a", true))}})
 	require.NoError(t, err)
 	r.preload.once(ctx)
 	require.Len(t, fake.prepared, 1)

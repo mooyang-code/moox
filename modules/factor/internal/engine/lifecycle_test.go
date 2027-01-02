@@ -78,7 +78,7 @@ func newLifecycleRuntimeAt(t *testing.T, stateFile string, tasks ...domain.Engin
 	for _, task := range tasks {
 		sets = append(sets, uncompiled(task))
 	}
-	_, err := cache.Apply(CatalogSnapshot{Hash: "h", Sets: sets})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "h", Tasks: sets})
 	require.NoError(t, err)
 	fake := new(preloadDataFake)
 	data := localdata.New(localdata.Config{})
@@ -128,7 +128,7 @@ func TestTaskGateWaitsForTheWindowThenStartsAutomatically(t *testing.T) {
 	// 目录变化触发重新预载：窗口一失效就不计算，不等下一轮重查。
 	r.preload.unmark("ftask_a")
 	require.False(t, r.gate("ftask_a"))
-	require.NoError(t, r.preload.PrepareSet(ctx, "ftask_a"))
+	require.NoError(t, r.preload.PrepareTask(ctx, "ftask_a"))
 	require.True(t, r.gate("ftask_a"))
 
 	_, err := r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
@@ -140,13 +140,13 @@ func TestTaskGateWaitsForTheWindowThenStartsAutomatically(t *testing.T) {
 func TestTaskWithoutMembersIsNotComputed(t *testing.T) {
 	ctx := context.Background()
 	r, _ := newLifecycleRuntime(t, engineTask("ftask_empty", "dataset_a", true))
-	require.NoError(t, r.preload.PrepareSet(ctx, "ftask_empty"))
+	require.NoError(t, r.preload.PrepareTask(ctx, "ftask_empty"))
 	r.refreshTaskChecks(ctx)
 	checks, _ := r.checks.get("ftask_empty")
 	require.Equal(t, domain.TaskCheckFail, checkStatus(checks, "启用成员"))
 	require.False(t, r.gate("ftask_empty"))
 
-	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h2", Sets: []domain.EngineTask{uncompiled(engineTask("ftask_a", "dataset_a", true, "bias"))}})
+	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h2", Tasks: []domain.EngineTask{uncompiled(engineTask("ftask_a", "dataset_a", true, "bias"))}})
 	require.NoError(t, err)
 	r.refreshTaskChecks(ctx)
 	_, ok := r.checks.get("ftask_empty")
@@ -173,7 +173,7 @@ func TestRecalcIsNotLeasedBeforeTheCatalogIsLoaded(t *testing.T) {
 	require.False(t, found)
 	require.Zero(t, client.pulled, "目录未载入时不向管理端领取作业")
 
-	_, err = cache.Apply(CatalogSnapshot{Hash: "h", Sets: []domain.EngineTask{uncompiled(engineTask("ftask_a", "dataset_a", true, "bias"))}})
+	_, err = cache.Apply(CatalogSnapshot{Hash: "h", Tasks: []domain.EngineTask{uncompiled(engineTask("ftask_a", "dataset_a", true, "bias"))}})
 	require.NoError(t, err)
 	require.True(t, r.pullAllowed(), "目录载入后领取")
 	_, err = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
@@ -207,12 +207,12 @@ func TestPreloaderIsBlockedWhileTheModuleIsHalted(t *testing.T) {
 }
 
 // 已预载且回看够长的任务再次预载不重复做。
-func TestPrepareSetSkipsWhenAlreadyPrepared(t *testing.T) {
+func TestPrepareTaskSkipsWhenAlreadyPrepared(t *testing.T) {
 	r, fake := newLifecycleRuntime(t)
-	require.NoError(t, r.preload.PrepareSet(context.Background(), "ftask_a"))
-	require.NoError(t, r.preload.PrepareSet(context.Background(), "ftask_a"))
+	require.NoError(t, r.preload.PrepareTask(context.Background(), "ftask_a"))
+	require.NoError(t, r.preload.PrepareTask(context.Background(), "ftask_a"))
 	require.Len(t, fake.prepared, 1)
-	require.Error(t, r.preload.PrepareSet(context.Background(), "missing"))
+	require.Error(t, r.preload.PrepareTask(context.Background(), "missing"))
 }
 
 // 心跳里的任务：暂停标记跟着模块（暂停、放行前的恢复追赶），检查不通过的任务不标暂停；检查结果随心跳上报。
@@ -225,7 +225,7 @@ func TestMarkRunnersFollowsTheModuleAndCarriesChecks(t *testing.T) {
 	require.False(t, runners[0].Paused, "检查不通过不算暂停：照常做新鲜度检查")
 	require.Equal(t, domain.TaskCheckFail, checkStatus(runners[0].Checks, "本地窗口"))
 
-	require.NoError(t, r.preload.PrepareSet(ctx, "ftask_a"))
+	require.NoError(t, r.preload.PrepareTask(ctx, "ftask_a"))
 	// 恢复追赶的本地同步在后台进行；让它停在“同步中”，否则同步抢先完成时模块会直接追平放行。
 	fake.hold = make(chan struct{})
 	t.Cleanup(func() { close(fake.hold) })

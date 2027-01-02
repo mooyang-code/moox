@@ -69,19 +69,19 @@ func TestFailedRepreparationClearsPreparedState(t *testing.T) {
 	set := domain.EngineTask{Task: domain.FactorTask{TaskID: "s1"}}
 	data := &flakyPrepare{}
 	p := newPreloader(oneTask{set}, includeSubjects{}, data, nil, nil)
-	require.NoError(t, p.PrepareSet(context.Background(), "s1"))
+	require.NoError(t, p.PrepareTask(context.Background(), "s1"))
 	require.True(t, p.Ready("s1"))
 
 	set.Task.SourceDatasetID = "dataset_b" // 改绑数据源，需要重新预载
 	p.sets = oneTask{set}
 	data.fail = true
-	require.Error(t, p.PrepareSet(context.Background(), "s1"))
+	require.Error(t, p.PrepareTask(context.Background(), "s1"))
 	require.False(t, p.Ready("s1"), "预载失败，任务不再就绪")
 
 	set.Task.SourceDatasetID = "" // 回到原来的数据源
 	p.sets = oneTask{set}
 	data.fail = false
-	require.NoError(t, p.PrepareSet(context.Background(), "s1"))
+	require.NoError(t, p.PrepareTask(context.Background(), "s1"))
 	require.True(t, p.Ready("s1"), "回到原列表也要重新预载成功")
 }
 

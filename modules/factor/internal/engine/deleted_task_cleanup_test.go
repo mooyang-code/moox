@@ -194,7 +194,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 	fakeClient := &cleanupCatalogFake{
 		snapshot: CatalogSnapshot{
 			Hash:            "hash-all-enabled",
-			Sets:            allTasks,
+			Tasks:           allTasks,
 			ExistingTaskIDs: []string{"ftask_solo", "ftask_shared_a", "ftask_shared_b"},
 		},
 	}
@@ -212,7 +212,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 	// 应释放其独占源数据集 dataset_solo 的窗口，但保留其 watermark、gaplog 与 param_cache。
 	fakeClient.snapshot = CatalogSnapshot{
 		Hash:            "hash-solo-disabled",
-		Sets:            []domain.EngineTask{sharedA, sharedB},
+		Tasks:           []domain.EngineTask{sharedA, sharedB},
 		ExistingTaskIDs: []string{"ftask_solo", "ftask_shared_a", "ftask_shared_b"},
 	}
 	require.NoError(t, syncer.SyncOnce(ctx))
@@ -229,7 +229,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 	// 步骤 2：删除已停用的 ftask_solo（从 existing_task_ids 消失）。
 	fakeClient.snapshot = CatalogSnapshot{
 		Hash:            "hash-solo-deleted",
-		Sets:            []domain.EngineTask{sharedA, sharedB},
+		Tasks:           []domain.EngineTask{sharedA, sharedB},
 		ExistingTaskIDs: []string{"ftask_shared_a", "ftask_shared_b"},
 	}
 	require.NoError(t, syncer.SyncOnce(ctx))
@@ -271,7 +271,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 	// 必须清理 ftask_shared_b 的本地状态，但绝对不能释放仍在被 ftask_shared_a 使用的 dataset_shared。
 	fakeClient.snapshot = CatalogSnapshot{
 		Hash:            "hash-shared-b-deleted",
-		Sets:            []domain.EngineTask{sharedA},
+		Tasks:           []domain.EngineTask{sharedA},
 		ExistingTaskIDs: []string{"ftask_shared_a"},
 	}
 	require.NoError(t, syncer.SyncOnce(ctx))
@@ -289,7 +289,7 @@ func TestDeletedTaskSyncCleansWatermarkGapLogAndUnreferencedLocalData(t *testing
 	// 步骤 4：删除最后一个任务 ftask_shared_a 后，dataset_shared 也被彻底释放，全部本地状态清空。
 	fakeClient.snapshot = CatalogSnapshot{
 		Hash:            "hash-all-deleted",
-		Sets:            nil,
+		Tasks:           nil,
 		ExistingTaskIDs: []string{},
 	}
 	require.NoError(t, syncer.SyncOnce(ctx))

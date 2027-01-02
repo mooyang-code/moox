@@ -7223,7 +7223,7 @@ type SyncEngineCatalogRsp struct {
 	NotModified bool              `protobuf:"varint,3,opt,name=not_modified,json=notModified,proto3" json:"not_modified,omitempty"`
 	Tasks       []*EngineTask     `protobuf:"bytes,4,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	// existing_task_ids 是管理端库中当前存在的全部因子任务 ID（含停用与待创建任务），
-	// 引擎据此区分“停用”与“已删除”，并清理已删除任务的本地水位、跳过缺口日志与参数缓存。
+	// 引擎据此区分“停用”与“已删除”，并清理已删除任务的本地水位、缺口日志与参数缓存。
 	ExistingTaskIds []string `protobuf:"bytes,5,rep,name=existing_task_ids,json=existingTaskIds,proto3" json:"existing_task_ids,omitempty"`
 }
 

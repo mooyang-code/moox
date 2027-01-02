@@ -17,7 +17,7 @@ import (
 func startRunningModule(t *testing.T, r *Runtime) {
 	t.Helper()
 	r.writes = newInflight()
-	require.NoError(t, r.preload.PrepareSet(context.Background(), "ftask_a"))
+	require.NoError(t, r.preload.PrepareTask(context.Background(), "ftask_a"))
 	require.True(t, r.gate("ftask_a"))
 }
 

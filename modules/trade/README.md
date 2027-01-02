@@ -17,4 +17,4 @@ go test -count=1 ./modules/trade/...
 
 交易所密钥按 ID 经进程共享的签名网关客户端读取，caller 固定为 `trade`；`gateway_client` 配置使用本机的主机签名私钥（`secrets/host.key`，本机组件共用）。配置文件必须存在，并严格拒绝未知字段、重复键及额外 YAML 文档。工作循环退出后释放客户端和数据库。本模块无需 CGO，只有服务一个二进制（没有模块自己的 CLI，操作走 `moox-cli trade`），在本机编译或交叉编译；`cmd/testnet-smoke` 是测试网冒烟工具，用 `scripts/testnet-smoke.sh` 运行，会向测试网下真实订单。
 
-TradeConsole 使用 loopback 原生 tRPC 11200（健康端口 11210），空间标识来自网关透传的原生元数据。控制台和 Strategy 使用同一规范服务名，服务目录按方法的调用名单隔离账户授权与交易操作。
+TradeMgr 使用 loopback 原生 tRPC 11200（健康端口 11210），空间标识来自网关透传的原生元数据。控制台和 Strategy 使用同一规范服务名，服务目录按方法的调用名单隔离账户授权与交易操作。

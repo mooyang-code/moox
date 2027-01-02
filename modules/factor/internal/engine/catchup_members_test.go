@@ -22,7 +22,7 @@ func TestPendingModuleKeepsTaskInCatchup(t *testing.T) {
 	r, _ := newLifecycleRuntime(t)
 	startRunningModule(t, r)
 	r.udf = newModules(t, f)
-	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h-udf", Sets: []domain.EngineTask{task}})
+	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h-udf", Tasks: []domain.EngineTask{task}})
 	require.NoError(t, err)
 	ctx := context.Background()
 	r.refreshTaskChecks(ctx)

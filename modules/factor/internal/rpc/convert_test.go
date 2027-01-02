@@ -112,7 +112,7 @@ func TestConvertFactorTaskRoundTrip(t *testing.T) {
 		UpdatedAt:       createdAt.Add(time.Minute),
 	}
 
-	got, err := factorwire.SetFromPB(factorwire.SetToPB(want))
+	got, err := factorwire.TaskFromPB(factorwire.TaskToPB(want))
 
 	require.NoError(t, err)
 	require.Equal(t, want, got)

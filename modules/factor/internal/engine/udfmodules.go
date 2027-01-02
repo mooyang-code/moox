@@ -321,7 +321,7 @@ func (r *Runtime) prepareSnapshot(ctx context.Context, snapshot CatalogSnapshot)
 	if r.udf == nil {
 		return nil
 	}
-	refs := refsOfTasks(snapshot.Sets)
+	refs := refsOfTasks(snapshot.Tasks)
 	if len(refs) == 0 {
 		return nil
 	}
@@ -349,7 +349,7 @@ func (r *Runtime) reclaimModules() {
 	}
 	r.udf.Retain(context.Background(), func() map[string]bool {
 		keep := map[string]bool{}
-		for _, ref := range refsOfTasks(r.catalog.Sets()) {
+		for _, ref := range refsOfTasks(r.catalog.Tasks()) {
 			keep[ref.hash] = true
 		}
 		for hash := range r.replays.udfHashes() {
@@ -390,7 +390,7 @@ func (r *Runtime) loadModulesAtStart(ctx context.Context) {
 	}
 	backoff := moduleRetryMin
 	for ctx.Err() == nil {
-		refs := refsOfTasks(r.catalog.Sets())
+		refs := refsOfTasks(r.catalog.Tasks())
 		if len(refs) == 0 {
 			return
 		}

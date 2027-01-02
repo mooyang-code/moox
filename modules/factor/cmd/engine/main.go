@@ -240,7 +240,7 @@ func resetLocalState(args []string, out io.Writer) error {
 		"watermark_removed":   watermarkRemoved,
 		"param_cache_file":    cfg.Params.CacheFile,
 		"param_cache_removed": paramCacheRemoved,
-		"log_dir":             cfg.Gap.LogDir,
+		"gap_log_dir":         cfg.Gap.LogDir,
 		"gap_files_removed":   gapRemoved,
 	})
 }

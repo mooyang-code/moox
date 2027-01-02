@@ -291,3 +291,13 @@ func TestLogCancelTaskPersistsAcrossReopen(t *testing.T) {
 	require.Equal(t, 1, reopened.PendingCount())
 	require.Equal(t, "ftask_keep", reopened.Pending()[0].TaskID)
 }
+
+func TestLogIgnoresLegacySetIDLineWithoutTaskID(t *testing.T) {
+	dir, c := t.TempDir(), &clock{now: t0}
+	path := filepath.Join(dir, "factor-gap-202610.jsonl")
+	legacy := `{"event":"skip","at":"2026-10-14T06:00:00Z","set_id":"fset_legacy","subject":"BTC","period":"2026-10-14T06:00:00Z","factors":[{"id":"a","hash":"h-a"}],"skip_id":"legacy-1","reason":"upstream_failed"}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(legacy), 0o640))
+
+	gl, _ := open(t, dir, c, 0)
+	require.Zero(t, gl.PendingCount(), "缺少 task_id 的旧格式记录不得静默落入空任务待办")
+}

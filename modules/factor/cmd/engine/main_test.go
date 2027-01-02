@@ -99,5 +99,6 @@ func TestResetLocalStateClearsSeriesStoreWatermarksParamCacheAndGapLog(t *testin
 	require.Contains(t, out.String(), `"seriesstore_removed":true`)
 	require.Contains(t, out.String(), `"watermark_removed":true`)
 	require.Contains(t, out.String(), `"param_cache_removed":true`)
+	require.Contains(t, out.String(), `"gap_log_dir":`)
 	require.Contains(t, out.String(), `"gap_files_removed":1`)
 }
