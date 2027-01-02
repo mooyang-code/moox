@@ -464,7 +464,7 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 	researchTagStatus := snapshot.EvaluateTagPITStatus(researchTagIDs, researchTagsPIT, effectiveFromMS, meta.HasHistorySource)
 	researchUnrec := clipUnrecoverable(opts.Unrecoverable, effectiveFromMS, sealMS)
 
-	// 2. 封存段：[sealFrom, to) 行情 + 完整截至 toMS 的 universe/tradable/tags_pit（供 unseal 无缝暖机还原）。
+	// 2. 封存段：[sealFrom, to) 行情 + 完整截至 toMS 的 universe/tradable/tags_pit（供 snapshot decrypt / MooLab 开封无缝暖机还原）。
 	sealedTagIDs := collectKnownTagIDs(meta, sources, fullTagsPIT, effectiveToMS, opts.To != nil)
 	sealedAuthTagMarkets := buildAuthoritativeTradableTagMarkets(meta, sources, allTagMarkets, sealedTagIDs, opts.To != nil)
 	sealedMemberDelisted := collectMemberDelistedFallback(meta, sealedAuthTagMarkets, effectiveToMS)

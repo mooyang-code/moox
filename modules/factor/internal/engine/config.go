@@ -59,9 +59,9 @@ type UDFConfig struct {
 type WatermarkConfig struct {
 	// StateFile 保存各任务的水位与阻塞状态。
 	StateFile string `yaml:"state_file"`
-	// MaxMissingRatio 是缺失阈值（未确认缺失的失败标的 ÷ 期望标的），超过的周期阻塞水位；SetRatios 按任务 ID 覆盖。
+	// MaxMissingRatio 是缺失阈值（未确认缺失的失败标的 ÷ 期望标的），超过的周期阻塞水位；TaskRatios 按任务 ID 覆盖。
 	MaxMissingRatio float64            `yaml:"max_missing_ratio"`
-	SetRatios       map[string]float64 `yaml:"task_ratios"`
+	TaskRatios      map[string]float64 `yaml:"task_ratios"`
 	// PollInterval 是阻塞或落后时按读回 Storage 继续推进的间隔（保底）；MaxPeriods 是一次推进最多处理的周期数。
 	PollInterval time.Duration `yaml:"poll_interval"`
 	MaxPeriods   int           `yaml:"max_periods"`
@@ -400,7 +400,7 @@ func (c *Config) Validate() error {
 	}
 	require(c.Watermark.MaxMissingRatio > 0 && c.Watermark.MaxMissingRatio < 1 && c.Watermark.PollInterval > 0 && c.Watermark.MaxPeriods > 0,
 		"watermark.max_missing_ratio must be within (0, 1), poll_interval and max_periods must be positive")
-	for taskID, ratio := range c.Watermark.SetRatios {
+	for taskID, ratio := range c.Watermark.TaskRatios {
 		require(ratio > 0 && ratio < 1, "watermark.task_ratios["+taskID+"] must be within (0, 1)")
 	}
 	if len(problems) > 0 {

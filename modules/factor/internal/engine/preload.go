@@ -193,8 +193,8 @@ func (p *preloader) subjectsChanged(ctx context.Context, set domain.EngineTask) 
 	return ok && state.subjects != "" && state.subjects != subjectsSig(subjects)
 }
 
-// PrepareSet 立刻为一个任务预载（生命周期的 init 动作）；已经预载且回看够长时直接返回。
-func (p *preloader) PrepareSet(ctx context.Context, taskID string) error {
+// PrepareTask 立刻为一个任务预载（生命周期的 init 动作）；已经预载且回看够长时直接返回。
+func (p *preloader) PrepareTask(ctx context.Context, taskID string) error {
 	set, lookup := p.sets.TaskByID(taskID)
 	if lookup != TaskFound {
 		return fmt.Errorf("因子任务 %s 不在目录里", taskID)

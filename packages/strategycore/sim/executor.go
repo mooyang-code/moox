@@ -97,7 +97,7 @@ func NewExecutor(resolved frame.Resolved, duration time.Duration, opts Options) 
 	}
 }
 
-// PositionBook 返回底层持仓簿（供只读检查或序列化快照；若处于高速跳过 map 同步模式则先物化 Positions 与 FundingBasis）。
+// Book 返回底层持仓簿（供只读检查或序列化快照；若处于高速跳过 map 同步模式则先物化 Positions 与 FundingBasis）。
 func (e *Executor) Book() *position.Book {
 	e.posBook.SyncPositions()
 	return e.posBook

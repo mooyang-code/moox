@@ -31,9 +31,9 @@ type ContinuityConfig struct {
 	Store *watermark.Store
 	Local LocalRows
 	// MaxMissingRatio 是缺失阈值：未确认缺失的失败标的 ÷ 期望标的超过它的周期视为无效，阻塞水位（默认 10%）；
-	// SetRatios 按任务 ID 覆盖。
+	// TaskRatios 按任务 ID 覆盖。
 	MaxMissingRatio float64
-	SetRatios       map[string]float64
+	TaskRatios      map[string]float64
 	// MaxPeriods 是一次推进最多处理的周期数，剩下的交给追赶循环。
 	MaxPeriods int
 	Now        func() time.Time
@@ -137,7 +137,7 @@ func (c *Continuity) absentAt(taskID string, period time.Time) map[string]struct
 }
 
 func (c *Continuity) ratioFor(taskID string) float64 {
-	if ratio, ok := c.cfg.SetRatios[taskID]; ok && ratio > 0 {
+	if ratio, ok := c.cfg.TaskRatios[taskID]; ok && ratio > 0 {
 		return ratio
 	}
 	return c.cfg.MaxMissingRatio

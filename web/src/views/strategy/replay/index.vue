@@ -852,7 +852,7 @@ const awaitingShown = computed(() => {
 });
 const detailCache = new WeakMap<ReplayBar, ReturnType<typeof parseBarDetail>>();
 
-/** 一期的持仓持仓簿与摘要（完整记录才有），按记录缓存解析结果。 */
+/** 一期的持仓簿与摘要（完整记录才有），按记录缓存解析结果。 */
 function barDetail(bar: ReplayBar) {
   let detail = detailCache.get(bar);
   if (!detail) {

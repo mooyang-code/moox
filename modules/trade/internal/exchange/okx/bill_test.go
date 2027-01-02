@@ -12,7 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 )
 
-func TestBillsBillsPaginatesAndMapsTypes(t *testing.T) {
+func TestBillsPaginatesAndMapsTypes(t *testing.T) {
 	var paths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		paths = append(paths, request.URL.Path)
@@ -53,7 +53,7 @@ func TestBillsBillsPaginatesAndMapsTypes(t *testing.T) {
 	}
 }
 
-func TestBillsBillsUsesArchiveForOlderWindow(t *testing.T) {
+func TestBillsUsesArchiveForOlderWindow(t *testing.T) {
 	var path string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		path = request.URL.Path
@@ -86,7 +86,7 @@ func TestSwapTradeBillSplitsFeeAndPnl(t *testing.T) {
 	}
 }
 
-func TestBillsBillsReturnsPartialWhenRateLimited(t *testing.T) {
+func TestBillsReturnsPartialWhenRateLimited(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		calls++
@@ -111,7 +111,7 @@ func TestBillsBillsReturnsPartialWhenRateLimited(t *testing.T) {
 	}
 }
 
-func TestBillsBillsKeepsOnlyOwnMarketTradeBills(t *testing.T) {
+func TestBillsKeepsOnlyOwnMarketTradeBills(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		ok(w, `[{"billId":"3","instType":"SPOT","type":"2","ccy":"BTC","balChg":"0.1","ts":"1700000000003"},
 			{"billId":"2","instType":"SWAP","type":"8","ccy":"USDT","balChg":"-0.2","ts":"1700000000002"},
@@ -128,7 +128,7 @@ func TestBillsBillsKeepsOnlyOwnMarketTradeBills(t *testing.T) {
 	}
 }
 
-func TestDualMarketBillsBillsFiltersByQueryMarketAndStampsMarket(t *testing.T) {
+func TestDualMarketBillsFiltersByQueryMarketAndStampsMarket(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		ok(w, `[{"billId":"4","instType":"OPTION","type":"2","ccy":"USDT","balChg":"-1","ts":"1700000000004"},
 			{"billId":"3","instType":"SPOT","type":"2","ccy":"BTC","balChg":"0.1","ts":"1700000000003"},

@@ -215,7 +215,7 @@ func TestObservedSharedSourceIndependentOfOrder(t *testing.T) {
 	// 回放走真实路径：本地存储与数据层的登记。
 	obs, _ := sharedTasks()
 	runner := pipeline.NewRunner(nil, nil, periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1})
-	m := newReplayManager(ReplayDeps{Sets: replayTasks{set: obs}, Source: sharedReplaySource{}, Store: replayStore,
+	m := newReplayManager(ReplayDeps{Tasks: replayTasks{set: obs}, Source: sharedReplaySource{}, Store: replayStore,
 		Synced: sharedSynced().Subjects, Runner: runner})
 	open := replayOpenReq("shared", 10, 11, 0, "obs")
 	open.TaskId = obs.Task.TaskID

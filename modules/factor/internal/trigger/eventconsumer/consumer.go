@@ -269,9 +269,9 @@ func (c *Consumer) RefreshFilters(ctx context.Context) error {
 	return nil
 }
 
-// SetsChanged implements catalog.Notifier. The family subscription remains
+// TasksChanged implements catalog.Notifier. The family subscription remains
 // stable while the exact set list is refreshed for status and routing state.
-func (c *Consumer) SetsChanged() {
+func (c *Consumer) TasksChanged() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := c.RefreshFilters(ctx); err != nil {

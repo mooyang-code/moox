@@ -336,7 +336,7 @@ func TestFilterSubjectsFollowEnabledTasks(t *testing.T) {
 	sets.sets = append(sets.sets, domain.FactorTask{
 		SpaceID: "crypto", SourceDatasetID: "quotes", Freq: "5m", Status: domain.TaskStatusEnabled,
 	})
-	consumer.SetsChanged()
+	consumer.TasksChanged()
 
 	require.True(t, slices.Equal(want, consumer.CurrentFilterSubjects()))
 	require.Equal(t, want, consumer.CurrentFilterSubjects())

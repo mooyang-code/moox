@@ -45,7 +45,7 @@ const (
 
 // ReplayDeps 是回放会话用到的引擎能力。
 type ReplayDeps struct {
-	Sets interface {
+	Tasks interface {
 		TaskByID(string) (domain.EngineTask, TaskLookup)
 	}
 	Source SourceDataset
@@ -231,7 +231,7 @@ func (m *replayManager) Open(ctx context.Context, req ReplayOpenRequest) (Replay
 	if err != nil {
 		return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_INVALID_PARAM, "to：%w", err)
 	}
-	set, lookup := m.deps.Sets.TaskByID(req.TaskID)
+	set, lookup := m.deps.Tasks.TaskByID(req.TaskID)
 	if lookup != TaskFound {
 		return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_NOT_FOUND, "因子任务 %s 不在引擎目录里（未启用或结果数据集未就绪）", req.TaskID)
 	}
@@ -240,7 +240,7 @@ func (m *replayManager) Open(ctx context.Context, req ReplayOpenRequest) (Replay
 		release := m.deps.Pin(set)
 		defer release() // 会话登记之后由会话表保留它引用的版本（udfHashes）
 		// 固定之前目录可能已经切换了版本：以固定之后的目录为准，不一致就让调用方重试。
-		if current, lookup := m.deps.Sets.TaskByID(req.TaskID); lookup != TaskFound || taskUDFKey(current) != taskUDFKey(set) {
+		if current, lookup := m.deps.Tasks.TaskByID(req.TaskID); lookup != TaskFound || taskUDFKey(current) != taskUDFKey(set) {
 			return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_CONFLICT, "目录刚刚发生变化（任务引用的自定义算子版本切换或任务离开目录），请重试")
 		}
 	}

@@ -40,7 +40,7 @@ func NewManagerClient(gateway gatewayclient.Invoker, timeout time.Duration, iden
 type CatalogSnapshot struct {
 	Hash            string
 	NotModified     bool
-	Sets            []domain.EngineTask
+	Tasks           []domain.EngineTask
 	ExistingTaskIDs []string
 }
 
@@ -60,14 +60,14 @@ func (c *ManagerClient) SyncCatalog(ctx context.Context, knownHash string) (Cata
 		if err != nil {
 			return CatalogSnapshot{}, fmt.Errorf("decode factor task %s: %w", raw.GetFactorTask().GetTaskId(), err)
 		}
-		snapshot.Sets = append(snapshot.Sets, set)
+		snapshot.Tasks = append(snapshot.Tasks, set)
 	}
 	if !snapshot.NotModified {
 		existing := make(map[string]struct{}, len(snapshot.ExistingTaskIDs))
 		for _, id := range snapshot.ExistingTaskIDs {
 			existing[id] = struct{}{}
 		}
-		for _, set := range snapshot.Sets {
+		for _, set := range snapshot.Tasks {
 			if _, ok := existing[set.Task.TaskID]; !ok {
 				return CatalogSnapshot{}, fmt.Errorf("目录快照不一致：启用任务 %s 不在 existing_task_ids 中（catalog_hash=%s）", set.Task.TaskID, snapshot.Hash)
 			}

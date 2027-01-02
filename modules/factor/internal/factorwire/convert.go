@@ -16,7 +16,7 @@ import (
 	"github.com/mooyang-code/moox/packages/lifecycle"
 )
 
-func SetToPB(set domain.FactorTask) *factorpb.FactorTask {
+func TaskToPB(set domain.FactorTask) *factorpb.FactorTask {
 	return &factorpb.FactorTask{
 		TaskId:          set.TaskID,
 		SpaceId:         set.SpaceID,
@@ -31,7 +31,7 @@ func SetToPB(set domain.FactorTask) *factorpb.FactorTask {
 	}
 }
 
-func SetFromPB(pb *factorpb.FactorTask) (domain.FactorTask, error) {
+func TaskFromPB(pb *factorpb.FactorTask) (domain.FactorTask, error) {
 	if pb == nil {
 		return domain.FactorTask{}, fmt.Errorf("factor_task is required")
 	}
@@ -358,11 +358,11 @@ func EngineTaskToPB(set domain.EngineTask) *factorpb.EngineTask {
 	for _, member := range set.Members {
 		members = append(members, &factorpb.EngineMember{MemberKey: member.Key, Factor: DefToPB(member.Factor), Kind: member.Kind, Params: CloneParams(member.Params)})
 	}
-	return &factorpb.EngineTask{FactorTask: SetToPB(set.Task), Members: members, ResultReady: set.ResultReady, SourceSeeding: set.SourceSeeding}
+	return &factorpb.EngineTask{FactorTask: TaskToPB(set.Task), Members: members, ResultReady: set.ResultReady, SourceSeeding: set.SourceSeeding}
 }
 
 func EngineTaskFromPB(pb *factorpb.EngineTask) (domain.EngineTask, error) {
-	set, err := SetFromPB(pb.GetFactorTask())
+	set, err := TaskFromPB(pb.GetFactorTask())
 	if err != nil {
 		return domain.EngineTask{}, err
 	}

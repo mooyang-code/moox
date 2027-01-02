@@ -203,7 +203,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 	}
 	r.watermarks = watermarks
 	if r.continuity, err = eventconsumer.NewContinuity(eventconsumer.ContinuityConfig{
-		Store: watermarks, Local: r.data, MaxMissingRatio: cfg.Watermark.MaxMissingRatio, SetRatios: cfg.Watermark.SetRatios, MaxPeriods: cfg.Watermark.MaxPeriods,
+		Store: watermarks, Local: r.data, MaxMissingRatio: cfg.Watermark.MaxMissingRatio, TaskRatios: cfg.Watermark.TaskRatios, MaxPeriods: cfg.Watermark.MaxPeriods,
 	}); err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 	r.goRun(appCtx, r.preload.Run)
 	r.goRun(appCtx, follower.Run)
 	r.replays = newReplayManager(ReplayDeps{
-		Sets: r.catalog, Source: r.storage, Store: r.series, Runner: r.pipeline, Admit: r.admit,
+		Tasks: r.catalog, Source: r.storage, Store: r.series, Runner: r.pipeline, Admit: r.admit,
 		ComputeReserve: int64(cfg.Compute.MaxMemory),
 		Pin:            r.pinTaskModules, Synced: synced.Subjects,
 	})
@@ -515,7 +515,7 @@ func (r *Runtime) reconcileConsumer(ctx context.Context) {
 		}
 		log.WarnContextf(ctx, "factor_engine_consumer_stopped lease_conflict=%t", r.lease.Conflict())
 	case current != nil:
-		current.SetsChanged()
+		current.TasksChanged()
 	}
 }
 
@@ -641,7 +641,7 @@ func (r *Runtime) healthSnapshot(context.Context) healthz.Response {
 	}
 	details := map[string]any{
 		"reasons": check.Reasons, "engine_id": r.identity.EngineID, "boot_id": r.identity.BootID,
-		"catalog_hash": catalog.Hash, "catalog_tasks": catalog.Sets, "consumer_ready": consumerReady,
+		"catalog_hash": catalog.Hash, "catalog_tasks": catalog.Tasks, "consumer_ready": consumerReady,
 		"lease_conflict": lease.Conflict,
 	}
 	details["gap_pending"] = r.gap.PendingCount()

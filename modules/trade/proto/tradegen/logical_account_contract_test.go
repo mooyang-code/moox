@@ -7,7 +7,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-func TestTradeConsoleIsOnlyBusinessHTTPService(t *testing.T) {
+func TestTradeMgrIsOnlyBusinessHTTPService(t *testing.T) {
 	services := File_trade_service_proto.Services()
 	require.NotNil(t, services.ByName("TradeMgr"))
 	require.Nil(t, services.ByName("Exchange"+"AccountService"))

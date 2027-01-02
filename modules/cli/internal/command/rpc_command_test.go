@@ -337,7 +337,7 @@ func TestSpecAutoIDsNumberMapAndTimeValidation(t *testing.T) {
 func TestSpecInstantFlagWritesMillis(t *testing.T) {
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
 	useRPCGateway(t, gateway)
-	spec := rpcSpec{Path: []string{"x", "orders"}, Short: "t", Service: "trpc.moox.trade.TradeConsole", Method: "ListOrders", NoSpace: true,
+	spec := rpcSpec{Path: []string{"x", "orders"}, Short: "t", Service: "trpc.moox.trade.TradeMgr", Method: "ListOrders", NoSpace: true,
 		Flags: []rpcFlag{instantFlag("start-time", "start_time", "起点", false), instantFlag("end-time", "end_time", "终点", false)}}
 
 	_, _, err := runSpecCommand(t, spec, "--start-time", "2026-10-01T00:00:00Z", "--end-time", "2026-10-01T08:00:00.5+08:00")

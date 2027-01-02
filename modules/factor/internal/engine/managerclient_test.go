@@ -130,10 +130,10 @@ func TestManagerClientCallsLocalManagerDirectlyWithoutSignature(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "hash-1", snapshot.Hash)
 	require.Equal(t, []string{"ftask_a", "ftask_disabled"}, snapshot.ExistingTaskIDs)
-	require.Len(t, snapshot.Sets, 1)
-	require.True(t, snapshot.Sets[0].ResultReady)
-	require.Equal(t, "output: close\n", snapshot.Sets[0].Members[0].Factor.Spec)
-	require.Equal(t, []string{"bias"}, snapshot.Sets[0].Members[0].Factor.Outputs, "接收方编译得到派生字段")
+	require.Len(t, snapshot.Tasks, 1)
+	require.True(t, snapshot.Tasks[0].ResultReady)
+	require.Equal(t, "output: close\n", snapshot.Tasks[0].Members[0].Factor.Spec)
+	require.Equal(t, []string{"bias"}, snapshot.Tasks[0].Members[0].Factor.Outputs, "接收方编译得到派生字段")
 }
 
 // 同步目录一致性校验：
@@ -156,7 +156,7 @@ func TestManagerClientSyncCatalogExistingTaskIDsGuard(t *testing.T) {
 		})
 		snapshot, err := client.SyncCatalog(t.Context(), "")
 		require.NoError(t, err)
-		require.Empty(t, snapshot.Sets)
+		require.Empty(t, snapshot.Tasks)
 		require.Empty(t, snapshot.ExistingTaskIDs)
 	})
 

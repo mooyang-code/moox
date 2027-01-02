@@ -156,7 +156,7 @@ func TestSnapshotIsNotAppliedUntilModulesAreReady(t *testing.T) {
 	r := &Runtime{udf: newModules(t, f)}
 	cache, _ := newTestCache(t)
 	r.catalog = cache
-	client := &catalogClientFake{snapshots: []CatalogSnapshot{{Hash: "h1", Sets: []domain.EngineTask{task}}, {Hash: "h1", Sets: []domain.EngineTask{task}}}}
+	client := &catalogClientFake{snapshots: []CatalogSnapshot{{Hash: "h1", Tasks: []domain.EngineTask{task}}, {Hash: "h1", Tasks: []domain.EngineTask{task}}}}
 	syncer := &catalogSyncer{client: client, cache: cache, prepare: r.prepareSnapshot, applied: r.retainModules}
 
 	require.Error(t, syncer.SyncOnce(context.Background()))
@@ -207,7 +207,7 @@ func TestCatchupWaitsForModules(t *testing.T) {
 	r, _ := newLifecycleRuntime(t)
 	startRunningModule(t, r)
 	r.udf = newModules(t, f)
-	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h-udf", Sets: []domain.EngineTask{task, engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h-udf", Tasks: []domain.EngineTask{task, engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 	ctx := context.Background()
 
@@ -247,7 +247,7 @@ func TestExcludedTaskWithFailedModuleDoesNotBlockRelease(t *testing.T) {
 	r, _ := newLifecycleRuntime(t)
 	startRunningModule(t, r)
 	r.udf = newModules(t, f)
-	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h-udf", Sets: []domain.EngineTask{task, engineTask("ftask_a", "dataset_a", true, "bias")}})
+	_, err := r.catalog.Apply(CatalogSnapshot{Hash: "h-udf", Tasks: []domain.EngineTask{task, engineTask("ftask_a", "dataset_a", true, "bias")}})
 	require.NoError(t, err)
 	ctx := context.Background()
 	require.Error(t, r.udf.Ensure(ctx, hash, "ts_mean_udf"), "模块拉取失败")
@@ -300,7 +300,7 @@ func TestCatalogRestoresUdfBindingsAfterRestart(t *testing.T) {
 	wasm := exampleWasm(t, "ts_mean")
 	task, _ := udfTask(t, wasm)
 	cache, stateFile := newTestCache(t)
-	_, err := cache.Apply(CatalogSnapshot{Hash: "h", Sets: []domain.EngineTask{task}})
+	_, err := cache.Apply(CatalogSnapshot{Hash: "h", Tasks: []domain.EngineTask{task}})
 	require.NoError(t, err)
 
 	reopened, err := NewCatalogCache(stateFile)
@@ -347,7 +347,7 @@ func TestSyncPreparedModulesSurviveAReclaimBeforeTheCatalogIsApplied(t *testing.
 	r.udf.reclaim = r.reclaimModules
 	ctx := context.Background()
 
-	snapshot := CatalogSnapshot{Hash: "h-udf", Sets: []domain.EngineTask{task}}
+	snapshot := CatalogSnapshot{Hash: "h-udf", Tasks: []domain.EngineTask{task}}
 	require.NoError(t, r.prepareSnapshot(ctx, snapshot))
 	require.True(t, r.udf.host.Has(hash))
 
@@ -363,7 +363,7 @@ func TestSyncPreparedModulesSurviveAReclaimBeforeTheCatalogIsApplied(t *testing.
 	require.Nil(t, r.udf.syncPin, "应用之后同步登记已释放")
 
 	// 目录不再引用：下一次应用之后卸载。
-	_, err = r.catalog.Apply(CatalogSnapshot{Hash: "h-empty", Sets: nil})
+	_, err = r.catalog.Apply(CatalogSnapshot{Hash: "h-empty", Tasks: nil})
 	require.NoError(t, err)
 	r.retainModules()
 	require.False(t, r.udf.host.Has(hash))
@@ -380,7 +380,7 @@ func TestStaleSyncPinIsReleasedWhenTheNextSyncIsNotModified(t *testing.T) {
 	ctx := context.Background()
 
 	// 准备目录 B 之后没有应用（应用失败或管理端撤销了变更）：登记遗留。
-	require.NoError(t, r.prepareSnapshot(ctx, CatalogSnapshot{Hash: "h-b", Sets: []domain.EngineTask{task}}))
+	require.NoError(t, r.prepareSnapshot(ctx, CatalogSnapshot{Hash: "h-b", Tasks: []domain.EngineTask{task}}))
 	require.True(t, r.udf.host.Has(hash))
 	require.NotNil(t, r.udf.syncPin)
 

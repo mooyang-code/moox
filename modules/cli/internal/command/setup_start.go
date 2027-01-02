@@ -1120,7 +1120,7 @@ func (c gatewayStartClient) DatasetReady(ctx context.Context, spaceID, datasetID
 
 func (c gatewayStartClient) TradingAccounts(ctx context.Context, spaceID string) ([]*tradepb.TradingAccount, error) {
 	rsp := &tradepb.ListTradingAccountsRsp{}
-	err := c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "ListTradingAccounts", &tradepb.ListTradingAccountsReq{
+	err := c.admin(spaceID).InvokeChecked(ctx, tradeMgrSvc, "ListTradingAccounts", &tradepb.ListTradingAccountsReq{
 		Page: &commonpb.Page{Page: 1, Size: 200},
 	}, rsp)
 	return rsp.GetAccounts(), err
@@ -1144,7 +1144,7 @@ func (c gatewayStartClient) CreatePaperAccount(ctx context.Context, spaceID stri
 		req.MarginMode = "CROSS" // 只有永续要保证金模式
 	}
 	rsp := &tradepb.CreateTradingAccountRsp{}
-	err := c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "CreateTradingAccount", req, rsp)
+	err := c.admin(spaceID).InvokeChecked(ctx, tradeMgrSvc, "CreateTradingAccount", req, rsp)
 	id := rsp.GetAccount().GetTradingAccountId()
 	if err == nil && id == "" {
 		err = errors.New("CreateTradingAccount 没有返回账户 ID")
@@ -1154,7 +1154,7 @@ func (c gatewayStartClient) CreatePaperAccount(ctx context.Context, spaceID stri
 
 func (c gatewayStartClient) LogicalAccounts(ctx context.Context, spaceID string) ([]*tradepb.LogicalAccount, error) {
 	rsp := &tradepb.ListLogicalAccountsRsp{}
-	err := c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "ListLogicalAccounts", &tradepb.ListLogicalAccountsReq{
+	err := c.admin(spaceID).InvokeChecked(ctx, tradeMgrSvc, "ListLogicalAccounts", &tradepb.ListLogicalAccountsReq{
 		Page: &commonpb.Page{Page: 1, Size: 200},
 	}, rsp)
 	return rsp.GetLogicalAccounts(), err
@@ -1162,7 +1162,7 @@ func (c gatewayStartClient) LogicalAccounts(ctx context.Context, spaceID string)
 
 func (c gatewayStartClient) CreatePaperLogical(ctx context.Context, spaceID, name, settlementAsset string) (string, error) {
 	rsp := &tradepb.CreateLogicalAccountRsp{}
-	err := c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "CreateLogicalAccount", &tradepb.CreateLogicalAccountReq{
+	err := c.admin(spaceID).InvokeChecked(ctx, tradeMgrSvc, "CreateLogicalAccount", &tradepb.CreateLogicalAccountReq{
 		Name:            name,
 		Environment:     tradepb.AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER,
 		SettlementAsset: settlementAsset,
@@ -1176,7 +1176,7 @@ func (c gatewayStartClient) CreatePaperLogical(ctx context.Context, spaceID, nam
 }
 
 func (c gatewayStartClient) AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string, priority int32) error {
-	return c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "AddLogicalAccountMember", &tradepb.AddLogicalAccountMemberReq{
+	return c.admin(spaceID).InvokeChecked(ctx, tradeMgrSvc, "AddLogicalAccountMember", &tradepb.AddLogicalAccountMemberReq{
 		LogicalAccountId: logicalID,
 		TradingAccountId: accountID,
 		Enabled:          true,
@@ -1191,7 +1191,7 @@ func (c gatewayStartClient) ConfirmInstance(ctx context.Context, spaceID, instan
 }
 
 func (c gatewayStartClient) ResumeLogical(ctx context.Context, spaceID, logicalID string) error {
-	return c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "ResumeLogicalAccount", &tradepb.ResumeLogicalAccountReq{
+	return c.admin(spaceID).InvokeChecked(ctx, tradeMgrSvc, "ResumeLogicalAccount", &tradepb.ResumeLogicalAccountReq{
 		LogicalAccountId: logicalID,
 	}, &tradepb.ResumeLogicalAccountRsp{})
 }
@@ -1199,7 +1199,7 @@ func (c gatewayStartClient) ResumeLogical(ctx context.Context, spaceID, logicalI
 // SetReserveRatio 只改资金预留比例：接口整体替换资金设置，先取回已有设置再合并。
 func (c gatewayStartClient) SetReserveRatio(ctx context.Context, spaceID, logicalID, ratio string) error {
 	rsp := &tradepb.GetLogicalAccountRsp{}
-	if err := c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "GetLogicalAccount", &tradepb.GetLogicalAccountReq{
+	if err := c.admin(spaceID).InvokeChecked(ctx, tradeMgrSvc, "GetLogicalAccount", &tradepb.GetLogicalAccountReq{
 		LogicalAccountId: logicalID,
 	}, rsp); err != nil {
 		return err
@@ -1213,7 +1213,7 @@ func (c gatewayStartClient) SetReserveRatio(ctx context.Context, spaceID, logica
 		settings = proto.Clone(existing).(*tradepb.FundSettings)
 	}
 	settings.ReserveRatio = ratio
-	return c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "UpdateLogicalAccountFundSettings", &tradepb.UpdateLogicalAccountFundSettingsReq{
+	return c.admin(spaceID).InvokeChecked(ctx, tradeMgrSvc, "UpdateLogicalAccountFundSettings", &tradepb.UpdateLogicalAccountFundSettingsReq{
 		LogicalAccountId: logicalID,
 		Settings:         settings,
 	}, &tradepb.UpdateLogicalAccountFundSettingsRsp{})

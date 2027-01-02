@@ -187,7 +187,7 @@ func (l *Log) replay() error {
 			// 末尾没有换行的是崩溃留下的半行，只有以换行结尾的完整行才有效。
 			if len(raw) > 0 && raw[len(raw)-1] == '\n' {
 				var entry line
-				if json.Unmarshal(raw, &entry) != nil {
+				if json.Unmarshal(raw, &entry) != nil || strings.TrimSpace(entry.TaskID) == "" || strings.TrimSpace(entry.Subject) == "" {
 					l.ignored++
 				} else {
 					l.apply(entry)

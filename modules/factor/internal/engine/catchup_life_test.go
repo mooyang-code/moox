@@ -143,7 +143,7 @@ func TestCatchupSyncFailureIsReportedAndRetried(t *testing.T) {
 func TestEngineResumeCatchesUpThroughLifecycle(t *testing.T) {
 	r, _ := newCatchupRuntime(t)
 	ctx := context.Background()
-	require.NoError(t, r.preload.PrepareSet(ctx, "ftask_a"))
+	require.NoError(t, r.preload.PrepareTask(ctx, "ftask_a"))
 	require.True(t, r.gate("ftask_a"))
 	_, err := r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
 	require.NoError(t, err)
@@ -240,7 +240,7 @@ func TestRestartDuringSystemPauseLoadsWindowsBeforeRelease(t *testing.T) {
 	ctx := context.Background()
 	stateFile := filepath.Join(t.TempDir(), "lifecycle.json")
 	before, _ := newLifecycleRuntimeAt(t, stateFile)
-	require.NoError(t, before.preload.PrepareSet(ctx, "ftask_a"))
+	require.NoError(t, before.preload.PrepareTask(ctx, "ftask_a"))
 	require.True(t, before.gate("ftask_a"))
 	_, err := before.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause, PauseKind: lifecycle.PauseSystem})
 	require.NoError(t, err)
