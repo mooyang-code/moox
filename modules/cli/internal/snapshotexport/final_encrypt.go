@@ -15,13 +15,13 @@ import (
 	"github.com/mooyang-code/moox/packages/snapshot"
 )
 
-// sealedEncryptSink 管理一次封存导出期间的流式加密输出（零明文落盘）：
-// 每次导出生成全新 32 字节随机盐与派生密钥，所有封存文件均直接通过分块 AES-256-GCM 写入
-// <stageDir>/blob_XXXX.enc，外层仅写出不含行情与标的名的 seal_envelope.json。
-type sealedEncryptSink struct {
+// finalEncryptSink 管理一次终审导出期间的流式加密输出（零明文落盘）：
+// 每次导出生成全新 32 字节随机盐与派生密钥，所有终审文件均直接通过分块 AES-256-GCM 写入
+// <stageDir>/blob_XXXX.enc，外层仅写出不含行情与标的名的 final_envelope.json。
+type finalEncryptSink struct {
 	stageDir   string
 	envelopeID string
-	sealID     string
+	finalID    string
 	key        []byte
 	saltB64    string
 	scryptN    int
@@ -33,7 +33,7 @@ type sealedEncryptSink struct {
 	entries    []snapshot.EncryptedBlobEntry
 }
 
-func newSealedEncryptSink(stageDir, sealID string, passphrase []byte) (*sealedEncryptSink, error) {
+func newFinalEncryptSink(stageDir, finalID string, passphrase []byte) (*finalEncryptSink, error) {
 	envelopeID, err := snapshot.NewRandomEnvelopeID()
 	if err != nil {
 		return nil, err
@@ -42,31 +42,31 @@ func newSealedEncryptSink(stageDir, sealID string, passphrase []byte) (*sealedEn
 	if err != nil {
 		return nil, err
 	}
-	key, err := snapshot.DeriveSealKey(passphrase, salt, snapshot.DefaultScryptN, snapshot.DefaultScryptR, snapshot.DefaultScryptP)
+	key, err := snapshot.DeriveFinalKey(passphrase, salt, snapshot.DefaultScryptN, snapshot.DefaultScryptR, snapshot.DefaultScryptP)
 	if err != nil {
 		return nil, err
 	}
-	return &sealedEncryptSink{
+	return &finalEncryptSink{
 		stageDir:   stageDir,
 		envelopeID: envelopeID,
-		sealID:     sealID,
+		finalID:    finalID,
 		key:        key,
 		saltB64:    base64.StdEncoding.EncodeToString(salt),
 		scryptN:    snapshot.DefaultScryptN,
 		scryptR:    snapshot.DefaultScryptR,
 		scryptP:    snapshot.DefaultScryptP,
-		chunkBytes: snapshot.DefaultSealChunkBytes,
+		chunkBytes: snapshot.DefaultFinalChunkBytes,
 		nextBlob:   1, // blob_0000.enc 保留给内部加密索引
 	}, nil
 }
 
-func (s *sealedEncryptSink) close() {
+func (s *finalEncryptSink) close() {
 	if s != nil {
 		snapshot.ZeroBytes(s.key)
 	}
 }
 
-func (s *sealedEncryptSink) openBlob(logicalPath string) (blobName string, w *snapshot.EncryptedBlobWriter, err error) {
+func (s *finalEncryptSink) openBlob(logicalPath string) (blobName string, w *snapshot.EncryptedBlobWriter, err error) {
 	blobName = fmt.Sprintf("blob_%04d.enc", s.nextBlob)
 	s.nextBlob++
 	fullPath := filepath.Join(s.stageDir, blobName)
@@ -77,7 +77,7 @@ func (s *sealedEncryptSink) openBlob(logicalPath string) (blobName string, w *sn
 	return blobName, w, nil
 }
 
-func (s *sealedEncryptSink) recordBlob(logicalPath string, sum snapshot.EncryptedBlobSummary) {
+func (s *finalEncryptSink) recordBlob(logicalPath string, sum snapshot.EncryptedBlobSummary) {
 	s.blobs = append(s.blobs, snapshot.EncryptedBlobDigest{
 		Name:   sum.BlobName,
 		SHA256: sum.CipherSHA256,
@@ -91,7 +91,7 @@ func (s *sealedEncryptSink) recordBlob(logicalPath string, sum snapshot.Encrypte
 	})
 }
 
-func (s *sealedEncryptSink) writeBytes(logicalPath string, data []byte) error {
+func (s *finalEncryptSink) writeBytes(logicalPath string, data []byte) error {
 	_, bw, err := s.openBlob(logicalPath)
 	if err != nil {
 		return err
@@ -108,30 +108,30 @@ func (s *sealedEncryptSink) writeBytes(logicalPath string, data []byte) error {
 	return nil
 }
 
-func (s *sealedEncryptSink) finalizeEnvelope() (snapshot.SealEnvelope, error) {
+func (s *finalEncryptSink) finalizeEnvelope() (snapshot.FinalEnvelope, error) {
 	idx := snapshot.EncryptedBlobIndex{
 		SchemaVersion: snapshot.SchemaVersion,
 		EnvelopeID:    s.envelopeID,
-		SealID:        s.sealID,
+		FinalID:       s.finalID,
 		Entries:       s.entries,
 	}
 	idxRaw, err := json.Marshal(idx)
 	if err != nil {
-		return snapshot.SealEnvelope{}, fmt.Errorf("编码加密封存索引失败：%w", err)
+		return snapshot.FinalEnvelope{}, fmt.Errorf("编码加密终审索引失败：%w", err)
 	}
 	defer snapshot.ZeroBytes(idxRaw)
-	idxPath := filepath.Join(s.stageDir, snapshot.SealBlobIndexName)
-	bw, err := snapshot.CreateEncryptedBlobFile(idxPath, s.key, s.envelopeID, snapshot.SealBlobIndexName, s.chunkBytes, 0o600)
+	idxPath := filepath.Join(s.stageDir, snapshot.FinalBlobIndexName)
+	bw, err := snapshot.CreateEncryptedBlobFile(idxPath, s.key, s.envelopeID, snapshot.FinalBlobIndexName, s.chunkBytes, 0o600)
 	if err != nil {
-		return snapshot.SealEnvelope{}, err
+		return snapshot.FinalEnvelope{}, err
 	}
 	if _, err := bw.Write(idxRaw); err != nil {
 		bw.Abort()
-		return snapshot.SealEnvelope{}, err
+		return snapshot.FinalEnvelope{}, err
 	}
 	idxSum, err := bw.Close()
 	if err != nil {
-		return snapshot.SealEnvelope{}, err
+		return snapshot.FinalEnvelope{}, err
 	}
 
 	allBlobs := make([]snapshot.EncryptedBlobDigest, 0, len(s.blobs)+1)
@@ -142,29 +142,29 @@ func (s *sealedEncryptSink) finalizeEnvelope() (snapshot.SealEnvelope, error) {
 	})
 	allBlobs = append(allBlobs, s.blobs...)
 
-	env := snapshot.SealEnvelope{
+	env := snapshot.FinalEnvelope{
 		SchemaVersion: snapshot.SchemaVersion,
-		Format:        snapshot.SealEncryptedFormat,
+		Format:        snapshot.FinalEncryptedFormat,
 		EnvelopeID:    s.envelopeID,
-		KDF: snapshot.SealKDFParams{
-			Name:    snapshot.SealKDFName,
+		KDF: snapshot.FinalKDFParams{
+			Name:    snapshot.FinalKDFName,
 			N:       s.scryptN,
 			R:       s.scryptR,
 			P:       s.scryptP,
 			SaltB64: s.saltB64,
 		},
-		Cipher:     snapshot.SealCipherName,
+		Cipher:     snapshot.FinalCipherName,
 		ChunkBytes: s.chunkBytes,
 		Blobs:      allBlobs,
 	}
 	env.CiphertextSHA256 = snapshot.ComputeCiphertextSHA256(env.Blobs)
-	if err := snapshot.WriteSealEnvelope(filepath.Join(s.stageDir, snapshot.SealEnvelopeFileName), env, 0o600); err != nil {
-		return snapshot.SealEnvelope{}, err
+	if err := snapshot.WriteFinalEnvelope(filepath.Join(s.stageDir, snapshot.FinalEnvelopeFileName), env, 0o600); err != nil {
+		return snapshot.FinalEnvelope{}, err
 	}
 	return env, nil
 }
 
-// ---------------------------------------------------------------- 外排加密临时分片（保证 --seal-encrypt 期间连临时目录也零明文落盘）
+// ---------------------------------------------------------------- 外排加密临时分片（保证 --final-encrypt 期间连临时目录也零明文落盘）
 
 type encryptedSpillWriter struct {
 	cols []snapshot.ColumnSchema
@@ -174,7 +174,7 @@ type encryptedSpillWriter struct {
 }
 
 func createEncryptedSpillWriter(path string, key []byte, blobName string, cols []snapshot.ColumnSchema) (*encryptedSpillWriter, error) {
-	bw, err := snapshot.CreateEncryptedBlobFile(path, key, "ephemeral-spill", blobName, snapshot.DefaultSealChunkBytes, 0o600)
+	bw, err := snapshot.CreateEncryptedBlobFile(path, key, "ephemeral-spill", blobName, snapshot.DefaultFinalChunkBytes, 0o600)
 	if err != nil {
 		return nil, err
 	}

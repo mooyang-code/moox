@@ -462,7 +462,7 @@ func sortTradableRows(rows []TradableRow) {
 
 // ApplyMemberDelistedFallback 在仅有迁移基线（无历史派生退市事件）的过渡期内，使用成员表登记的
 // c_inactive_at（严格 < windowEndMS）回推已退市标的的退市起点并截断过长的 bars_inferred 前导区间，
-// 确保 tradable.parquet 与 universe.parquet 的退市时刻完全一致且绝不引入窗口外或封存后成员。
+// 确保 tradable.parquet 与 universe.parquet 的退市时刻完全一致且绝不引入窗口外或终审后成员。
 func ApplyMemberDelistedFallback(
 	rows []TradableRow,
 	memberDelistedAt map[MarketSubject]int64,
@@ -518,7 +518,7 @@ func ApplyMemberDelistedFallback(
 			continue
 		}
 
-		// 情况 A：仅有 bars_inferred 前导区间（例如封存点早于迁移基线）-> 截断至 inactiveAt 并追加 delisted 区间。
+		// 情况 A：仅有 bars_inferred 前导区间（例如终审起点早于迁移基线）-> 截断至 inactiveAt 并追加 delisted 区间。
 		if len(seq) == 1 && seq[0].Source == "bars_inferred" {
 			r := seq[0]
 			if r.EffectiveFrom < inactiveAt {
@@ -574,26 +574,26 @@ func ApplyMemberDelistedFallback(
 	return out
 }
 
-// ClipTagsPITForResearch 按 sealFromMS 严格截断标签历史，仅保留 effective_at < sealFromMS 的事件。
-func ClipTagsPITForResearch(rows []TagPITRow, sealFromMS int64) []TagPITRow {
+// ClipTagsPITForResearch 按 finalFromMS 严格截断标签历史，仅保留 effective_at < finalFromMS 的事件。
+func ClipTagsPITForResearch(rows []TagPITRow, finalFromMS int64) []TagPITRow {
 	out := make([]TagPITRow, 0, len(rows))
 	for _, ev := range rows {
-		if ev.EffectiveAt < sealFromMS {
+		if ev.EffectiveAt < finalFromMS {
 			out = append(out, ev)
 		}
 	}
 	return out
 }
 
-// ClipTradableForResearch 按 sealFromMS 严格截断可交易区间，防止研究段看到 >= sealFromMS 的停牌/退市状态变化。
-func ClipTradableForResearch(rows []TradableRow, sealFromMS int64) []TradableRow {
+// ClipTradableForResearch 按 finalFromMS 严格截断可交易区间，防止研究段看到 >= finalFromMS 的停牌/退市状态变化。
+func ClipTradableForResearch(rows []TradableRow, finalFromMS int64) []TradableRow {
 	out := make([]TradableRow, 0, len(rows))
 	for _, row := range rows {
-		if row.EffectiveFrom >= sealFromMS {
+		if row.EffectiveFrom >= finalFromMS {
 			continue
 		}
 		copied := row
-		if copied.EffectiveTo != nil && *copied.EffectiveTo >= sealFromMS {
+		if copied.EffectiveTo != nil && *copied.EffectiveTo >= finalFromMS {
 			copied.EffectiveTo = nil
 		}
 		out = append(out, copied)
@@ -601,15 +601,15 @@ func ClipTradableForResearch(rows []TradableRow, sealFromMS int64) []TradableRow
 	return out
 }
 
-// ClipUniverseForResearch 按 sealFromMS 严格裁剪研究段 universe：
-//   - 仅保留存在封存前行情或封存前 PIT 事件的标的（绝不凭封存后才加入当前成员表的旧上市标的放行）；
-//   - 若标的在封存前已有行情或事件、但在封存点后退市又重新上市（导致属性 listed_at >= sealFromMS），
-//     保留该行并将 listed_at 改用封存前最早证据（行情首根 / PIT 首次 active 较早者），避免与 bars/tradable 不一致或泄漏未来重上市；
-//   - 若 delisted_at >= sealFromMS，将其置空（nil）；
-//   - first_bar_start 替换为研究段内的首根行情时刻（严格 < sealFromMS）。
+// ClipUniverseForResearch 按 finalFromMS 严格裁剪研究段 universe：
+//   - 仅保留存在终审前行情或终审前 PIT 事件的标的（绝不凭终审后才加入当前成员表的旧上市标的放行）；
+//   - 若标的在终审前已有行情或事件、但在终审起点后退市又重新上市（导致属性 listed_at >= finalFromMS），
+//     保留该行并将 listed_at 改用终审前最早证据（行情首根 / PIT 首次 active 较早者），避免与 bars/tradable 不一致或泄漏未来重上市；
+//   - 若 delisted_at >= finalFromMS，将其置空（nil）；
+//   - first_bar_start 替换为研究段内的首根行情时刻（严格 < finalFromMS）。
 func ClipUniverseForResearch(
 	rows []UniverseRow,
-	sealFromMS int64,
+	finalFromMS int64,
 	researchBarFirst map[MarketSubject]int64,
 	researchTagsPIT []TagPITRow,
 	tagMarkets map[string]string,
@@ -617,7 +617,7 @@ func ClipUniverseForResearch(
 	pitPresent := make(map[MarketSubject]bool)
 	pitActiveEarliest := make(map[MarketSubject]int64)
 	for _, ev := range researchTagsPIT {
-		if ev.EffectiveAt >= sealFromMS || ev.SubjectID == "" {
+		if ev.EffectiveAt >= finalFromMS || ev.SubjectID == "" {
 			continue
 		}
 		market := strings.TrimSpace(tagMarkets[ev.TagID])
@@ -646,7 +646,7 @@ func ClipUniverseForResearch(
 		}
 		var bestListed *int64
 		consider := func(ms int64) {
-			if ms >= sealFromMS {
+			if ms >= finalFromMS {
 				return
 			}
 			if bestListed == nil || ms < *bestListed {
@@ -664,7 +664,7 @@ func ClipUniverseForResearch(
 			consider(pitFirst)
 		}
 		copied.ListedAt = bestListed
-		if row.DelistedAt != nil && *row.DelistedAt < sealFromMS {
+		if row.DelistedAt != nil && *row.DelistedAt < finalFromMS {
 			v := *row.DelistedAt
 			copied.DelistedAt = &v
 		}

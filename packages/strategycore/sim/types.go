@@ -67,7 +67,7 @@ type BarRecord struct {
 	Events    []InstrumentEvent
 }
 
-// EarlyStopInfo 是传给 EarlyStop 回调的当期状态摘要（仅用于参数搜索阶段的早停，不得在最终验收或封存验证中启用）。
+// EarlyStopInfo 是传给 EarlyStop 回调的当期状态摘要（仅用于参数搜索阶段的早停，不得在最终验收或终审验证中启用）。
 type EarlyStopInfo struct {
 	BarIndex    int
 	TotalBars   int

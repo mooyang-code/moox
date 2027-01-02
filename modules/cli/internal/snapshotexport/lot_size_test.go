@@ -107,9 +107,9 @@ func TestExportHKLotSizeUniverseAndManifestDeterminism(t *testing.T) {
 	lotFile := filepath.Join(tmp, "hk_lots.json")
 	require.NoError(t, os.WriteFile(lotFile, []byte(`{"as_of":"2026-12-01","lot_sizes":{"00005.xhkg":400}}`), 0o644))
 
-	tSeal := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	tFinal := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	rDir1 := filepath.Join(tmp, "r1", "research")
-	sDir1 := filepath.Join(tmp, "s1", "sealed")
+	fDir1 := filepath.Join(tmp, "f1", "final")
 	res1, err := Export(ctx, Options{
 		SpaceID:       "stockhk",
 		MooXTag:       "v1.3.0",
@@ -117,9 +117,9 @@ func TestExportHKLotSizeUniverseAndManifestDeterminism(t *testing.T) {
 		DatasetDirs:   map[string]string{"hk_kline_1d": dsDir},
 		MetadataDB:    dbPath,
 		LotSizesFile:  lotFile,
-		SealFrom:      &tSeal,
+		FinalFrom:     &tFinal,
 		ResearchDir:   rDir1,
-		SealedDir:     sDir1,
+		FinalDir:      fDir1,
 	})
 	require.NoError(t, err)
 
@@ -151,32 +151,32 @@ func TestExportHKLotSizeUniverseAndManifestDeterminism(t *testing.T) {
 	require.NotNil(t, u700.ListedAt)
 	require.Equal(t, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), *u700.ListedAt)
 
-	// 重复导出验证 ContentSHA256 严格一致，并同时测试加密封存路径保留 LotSizeSource / LotSizeAsOf
+	// 重复导出验证 ContentSHA256 严格一致，并同时测试加密终审路径保留 LotSizeSource / LotSizeAsOf
 	rDir2 := filepath.Join(tmp, "r2", "research")
-	sDir2 := filepath.Join(tmp, "s2", "sealed")
+	fDir2 := filepath.Join(tmp, "f2", "final")
 	pass := []byte("correct-horse-battery-staple")
 	res2, err := Export(ctx, Options{
-		SpaceID:        "stockhk",
-		MooXTag:        "v1.3.0",
-		MooXCommitSHA:  "abc1234",
-		DatasetDirs:    map[string]string{"hk_kline_1d": dsDir},
-		MetadataDB:     dbPath,
-		LotSizesFile:   lotFile,
-		SealFrom:       &tSeal,
-		ResearchDir:    rDir2,
-		SealedDir:      sDir2,
-		SealEncrypt:    true,
-		SealPassphrase: pass,
+		SpaceID:         "stockhk",
+		MooXTag:         "v1.3.0",
+		MooXCommitSHA:   "abc1234",
+		DatasetDirs:     map[string]string{"hk_kline_1d": dsDir},
+		MetadataDB:      dbPath,
+		LotSizesFile:    lotFile,
+		FinalFrom:       &tFinal,
+		ResearchDir:     rDir2,
+		FinalDir:        fDir2,
+		FinalEncrypt:    true,
+		FinalPassphrase: pass,
 	})
 	require.NoError(t, err)
 	require.Equal(t, res1.Research.ContentSHA256, res2.Research.ContentSHA256)
-	require.Equal(t, res1.Sealed.ContentSHA256, res2.Sealed.ContentSHA256)
+	require.Equal(t, res1.Final.ContentSHA256, res2.Final.ContentSHA256)
 
-	decDir := filepath.Join(tmp, "decrypted_sealed")
-	_, err = snapshot.DecryptSealedDir(sDir2, pass, decDir)
+	decDir := filepath.Join(tmp, "decrypted_final")
+	_, err = snapshot.DecryptFinalDir(fDir2, pass, decDir)
 	require.NoError(t, err)
 
-	for _, dir := range []string{rDir1, sDir1, decDir} {
+	for _, dir := range []string{rDir1, fDir1, decDir} {
 		m, err := snapshot.ReadManifest(dir)
 		require.NoError(t, err)
 		require.Equal(t, "storage_metadata+external_file", m.LotSizeSource)

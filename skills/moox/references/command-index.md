@@ -319,9 +319,9 @@
 
 | 命令 | 说明 |
 | --- | --- |
-| `snapshot decrypt` | 在交互式终端输入口令，流式解密加密封存快照目录至指定空目录并完成完整性自检 |
-| `snapshot export` | 将本地归档或远端归档分区流式导出为不可变多频率 Parquet 研究快照（支持 --seal-from 物理封存切分） |
-| `snapshot verify` | 校验快照目录的 manifest.json、逐文件 SHA-256 与 Parquet 行数（纯本地只读，支持加密封存目录） |
+| `snapshot decrypt` | 在交互式终端输入口令，流式解密加密终审快照目录至指定空目录并完成完整性自检 |
+| `snapshot export` | 将本地归档或远端归档分区流式导出为不可变多频率 Parquet 研究快照（支持 --final-from 物理终审切分） |
+| `snapshot verify` | 校验快照目录的 manifest.json、逐文件 SHA-256 与 Parquet 行数（纯本地只读，支持加密终审目录） |
 
 ## space：空间：一组相互隔离的业务数据（只登记在 Storage）
 

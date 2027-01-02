@@ -19,10 +19,10 @@ type VerifyResult struct {
 	Dir              string `json:"dir"`
 	SchemaVersion    int    `json:"schema_version"`
 	SpaceID          string `json:"space_id,omitempty"`
-	Sealed           bool   `json:"sealed"`
+	Final            bool   `json:"final"`
 	Encrypted        bool   `json:"encrypted,omitempty"`
 	EnvelopeID       string `json:"envelope_id,omitempty"`
-	SealID           string `json:"seal_id,omitempty"`
+	FinalID          string `json:"final_id,omitempty"`
 	CiphertextSHA256 string `json:"ciphertext_sha256,omitempty"`
 	From             string `json:"from,omitempty"`
 	To               string `json:"to,omitempty"`
@@ -38,8 +38,8 @@ func isSafeFlatFileName(name string) bool {
 	return filepath.Base(name) == name && !strings.ContainsAny(name, `/\`)
 }
 
-// validateManifestSemantics 校验 manifest.json 的时间区间、封存身份、摘要、文件列表与数据集行数一致性，
-// 供明文快照 VerifyDir 与加密封存内层自检 VerifyEncryptedSealedDir 共同调用。
+// validateManifestSemantics 校验 manifest.json 的时间区间、终审身份、摘要、文件列表与数据集行数一致性，
+// 供明文快照 VerifyDir 与加密终审内层自检 VerifyEncryptedFinalDir 共同调用。
 func validateManifestSemantics(manifest Manifest) (map[string]FileDigest, error) {
 	fromT, err := time.Parse(time.RFC3339, manifest.From)
 	if err != nil {
@@ -52,38 +52,38 @@ func validateManifestSemantics(manifest Manifest) (map[string]FileDigest, error)
 	if !toT.After(fromT) {
 		return nil, fmt.Errorf("manifest.json 的 to(%s) 必须晚于 from(%s)", manifest.To, manifest.From)
 	}
-	if manifest.Sealed {
-		if strings.TrimSpace(manifest.SealFrom) == "" {
-			return nil, errors.New("封存快照 manifest.json 缺少 seal_from")
+	if manifest.Final {
+		if strings.TrimSpace(manifest.FinalFrom) == "" {
+			return nil, errors.New("终审快照 manifest.json 缺少 final_from")
 		}
-		sealT, err := time.Parse(time.RFC3339, manifest.SealFrom)
+		finalT, err := time.Parse(time.RFC3339, manifest.FinalFrom)
 		if err != nil {
-			return nil, fmt.Errorf("封存快照 manifest.json 的 seal_from %q 无效：%w", manifest.SealFrom, err)
+			return nil, fmt.Errorf("终审快照 manifest.json 的 final_from %q 无效：%w", manifest.FinalFrom, err)
 		}
-		if sealT.UTC().Format(time.RFC3339) != manifest.SealFrom {
-			return nil, fmt.Errorf("封存快照 manifest.json 的 seal_from %q 须为规范 UTC RFC3339 格式", manifest.SealFrom)
+		if finalT.UTC().Format(time.RFC3339) != manifest.FinalFrom {
+			return nil, fmt.Errorf("终审快照 manifest.json 的 final_from %q 须为规范 UTC RFC3339 格式", manifest.FinalFrom)
 		}
-		if manifest.SealFrom != manifest.From {
-			return nil, fmt.Errorf("封存快照 manifest.json 的 seal_from(%s) 须与 from(%s) 一致", manifest.SealFrom, manifest.From)
+		if manifest.FinalFrom != manifest.From {
+			return nil, fmt.Errorf("终审快照 manifest.json 的 final_from(%s) 须与 from(%s) 一致", manifest.FinalFrom, manifest.From)
 		}
-		if strings.TrimSpace(manifest.SealID) == "" {
-			return nil, errors.New("封存快照 manifest.json 缺少 seal_id")
+		if strings.TrimSpace(manifest.FinalID) == "" {
+			return nil, errors.New("终审快照 manifest.json 缺少 final_id")
 		}
-		wantSealID := ComputeSealID(manifest.SpaceID, manifest.SealFrom)
-		if manifest.SealID != wantSealID {
-			return nil, fmt.Errorf("封存快照 seal_id 不匹配：期望 %s，实际 %s", wantSealID, manifest.SealID)
+		wantFinalID := ComputeFinalID(manifest.SpaceID, manifest.FinalFrom)
+		if manifest.FinalID != wantFinalID {
+			return nil, fmt.Errorf("终审快照 final_id 不匹配：期望 %s，实际 %s", wantFinalID, manifest.FinalID)
 		}
 	} else {
-		if strings.TrimSpace(manifest.SealID) != "" {
-			return nil, fmt.Errorf("非封存快照 manifest.json 不得携带 seal_id（实际 %q）", manifest.SealID)
+		if strings.TrimSpace(manifest.FinalID) != "" {
+			return nil, fmt.Errorf("非终审快照 manifest.json 不得携带 final_id（实际 %q）", manifest.FinalID)
 		}
-		if strings.TrimSpace(manifest.SealFrom) != "" {
-			sealT, err := time.Parse(time.RFC3339, manifest.SealFrom)
-			if err != nil || sealT.UTC().Format(time.RFC3339) != manifest.SealFrom {
-				return nil, fmt.Errorf("manifest.json 的 seal_from %q 须为规范 UTC RFC3339 格式", manifest.SealFrom)
+		if strings.TrimSpace(manifest.FinalFrom) != "" {
+			finalT, err := time.Parse(time.RFC3339, manifest.FinalFrom)
+			if err != nil || finalT.UTC().Format(time.RFC3339) != manifest.FinalFrom {
+				return nil, fmt.Errorf("manifest.json 的 final_from %q 须为规范 UTC RFC3339 格式", manifest.FinalFrom)
 			}
-			if manifest.SealFrom != manifest.To {
-				return nil, fmt.Errorf("研究快照 manifest.json 的 seal_from(%s) 须与 to(%s) 一致", manifest.SealFrom, manifest.To)
+			if manifest.FinalFrom != manifest.To {
+				return nil, fmt.Errorf("研究快照 manifest.json 的 final_from(%s) 须与 to(%s) 一致", manifest.FinalFrom, manifest.To)
 			}
 		}
 	}
@@ -97,7 +97,7 @@ func validateManifestSemantics(manifest Manifest) (map[string]FileDigest, error)
 
 	listed := make(map[string]FileDigest, len(manifest.Files))
 	for _, f := range manifest.Files {
-		if !isSafeFlatFileName(f.Path) || f.Path == ManifestFileName || f.Path == SealEnvelopeFileName {
+		if !isSafeFlatFileName(f.Path) || f.Path == ManifestFileName || f.Path == FinalEnvelopeFileName {
 			return nil, fmt.Errorf("manifest.json 包含非法文件路径 %q", f.Path)
 		}
 		if _, dup := listed[f.Path]; dup {
@@ -124,9 +124,9 @@ func validateManifestSemantics(manifest Manifest) (map[string]FileDigest, error)
 
 // VerifyDir 校验快照目录的完整性：
 //   - 明文快照：校验 manifest.json、核心文件集合、逐文件 SHA-256、字节数与 Parquet 行数；
-//   - 加密封存快照（存在 seal_envelope.json）：免口令校验外层信封、全部密文块 SHA-256 与字节数，并拒绝任何明文或未登记文件混入。
+//   - 加密终审快照（存在 final_envelope.json）：免口令校验外层信封、全部密文块 SHA-256 与字节数，并拒绝任何明文或未登记文件混入。
 func VerifyDir(dir string) (VerifyResult, error) {
-	if IsEncryptedSealedDir(dir) {
+	if IsEncryptedFinalDir(dir) {
 		_, res, err := verifyEncryptedEnvelope(dir)
 		return res, err
 	}
@@ -179,8 +179,8 @@ func VerifyDir(dir string) (VerifyResult, error) {
 		Dir:           dir,
 		SchemaVersion: manifest.SchemaVersion,
 		SpaceID:       manifest.SpaceID,
-		Sealed:        manifest.Sealed,
-		SealID:        manifest.SealID,
+		Final:         manifest.Final,
+		FinalID:       manifest.FinalID,
 		From:          manifest.From,
 		To:            manifest.To,
 		FilesVerified: len(manifest.Files),
