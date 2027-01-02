@@ -15,23 +15,25 @@ import (
 var ErrResampleSourceIncomplete = errors.New("resample source window incomplete")
 
 const (
-	fieldOpen               = "open"
-	fieldHigh               = "high"
-	fieldLow                = "low"
-	fieldClose              = "close"
-	fieldVolume             = "volume"
-	fieldQuoteVolume        = "quote_volume"
-	fieldTradeNum           = "trade_num"
-	fieldAmount             = "amount"
-	fieldFundingRate        = domain.FieldFundingRate
-	fieldFundingCount       = domain.FieldFundingCount
-	fieldPremiumIndex       = domain.FieldPremiumIndex
-	fieldMarkBasis          = domain.FieldMarkBasis
-	fieldOpenInterest       = domain.FieldOpenInterest
-	fieldOIValue            = domain.FieldOIValue
-	fieldLSAccountRatio     = domain.FieldLSAccountRatio
-	fieldTopLSAccountRatio  = domain.FieldTopLSAccountRatio
-	fieldTopLSPositionRatio = domain.FieldTopLSPositionRatio
+	fieldOpen                = "open"
+	fieldHigh                = "high"
+	fieldLow                 = "low"
+	fieldClose               = "close"
+	fieldVolume              = "volume"
+	fieldQuoteVolume         = "quote_volume"
+	fieldTradeNum            = "trade_num"
+	fieldAmount              = "amount"
+	fieldFundingRate         = domain.FieldFundingRate
+	fieldFundingCount        = domain.FieldFundingCount
+	fieldPremiumIndex        = domain.FieldPremiumIndex
+	fieldMarkBasis           = domain.FieldMarkBasis
+	fieldOpenInterest        = domain.FieldOpenInterest
+	fieldOIValue             = domain.FieldOIValue
+	fieldLSAccountRatio      = domain.FieldLSAccountRatio
+	fieldTopLSAccountRatio   = domain.FieldTopLSAccountRatio
+	fieldTopLSPositionRatio  = domain.FieldTopLSPositionRatio
+	fieldTakerBuyVolume      = domain.FieldTakerBuyVolume
+	fieldTakerBuyQuoteVolume = domain.FieldTakerBuyQuoteVolume
 )
 
 // sourceFields 按列规则表返回需要从源数据集读取的列名。

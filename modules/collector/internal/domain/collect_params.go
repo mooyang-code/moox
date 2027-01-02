@@ -192,6 +192,10 @@ const (
 	FieldTopLSAccountRatio = "top_ls_account_ratio"
 	// FieldTopLSPositionRatio 是可选输出字段“大户多空持仓比”：大户多头持仓量 / 空头持仓量（非负），取本根收盘快照，fill=prev。
 	FieldTopLSPositionRatio = "top_ls_position_ratio"
+	// FieldTakerBuyVolume 是币安专属可选输出字段“主动买入成交量”：基础币数量（非负），随 K 线 REST/WS 内联返回，fill=zero。
+	FieldTakerBuyVolume = "taker_buy_volume"
+	// FieldTakerBuyQuoteVolume 是币安专属可选输出字段“主动买入成交额”：计价币金额（非负），随 K 线 REST/WS 内联返回，fill=zero。
+	FieldTakerBuyQuoteVolume = "taker_buy_quote_volume"
 )
 
 // HasOutputField 判断输出字段里是否显式选了 field。

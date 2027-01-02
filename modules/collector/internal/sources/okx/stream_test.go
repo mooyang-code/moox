@@ -141,6 +141,7 @@ func TestStreamDecodeMatchesRESTNormalization(t *testing.T) {
 		require.InDelta(t, test.amount, kline.Amount, 1e-6, test.file)
 		require.Equal(t, test.close, kline.Close, test.file)
 		require.True(t, kline.TradeCountMissing, test.file)
+		require.False(t, kline.HasTakerBuy, test.file)
 		require.Equal(t, source.Key().SourceID, kline.SourceID, test.file)
 		require.Equal(t, received, kline.FetchedAt, test.file)
 

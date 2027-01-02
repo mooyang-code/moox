@@ -3,6 +3,7 @@ package binance
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -263,24 +264,31 @@ func (s *streamSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event,
 	return []stream.Event{{Kind: kind, Symbol: symbol, Kline: kline, EventAt: eventAt}}, nil
 }
 
-// normalize 与 REST 适配器的字段含义一致：Volume=v、Amount=q、TradeCount=n、ProviderTimestamp=收盘时间 T。
+// normalize 与 REST 适配器的字段含义一致：Volume=v、Amount=q、TradeCount=n、TakerBuyVolume=V、TakerBuyQuoteVolume=Q、ProviderTimestamp=收盘时间 T。
 func (s *streamSource) normalize(k *streamKline, receivedAt time.Time) (marketdata.NormalizedKline, error) {
 	frequency, err := marketdata.ParseFrequency(k.Interval)
 	if err != nil {
 		return marketdata.NormalizedKline{}, err
 	}
-	values := make([]float64, 6)
-	for index, text := range []string{k.Open, k.High, k.Low, k.Close, k.Volume, k.QuoteVolume} {
+	values := make([]float64, 8)
+	for index, text := range []string{k.Open, k.High, k.Low, k.Close, k.Volume, k.QuoteVolume, k.TakerBuyVolume, k.TakerBuyQuote} {
 		value, parseErr := strconv.ParseFloat(text, 64)
 		if parseErr != nil {
 			return marketdata.NormalizedKline{}, fmt.Errorf("%w: %v", marketdata.ErrProtocol, parseErr)
 		}
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return marketdata.NormalizedKline{}, fmt.Errorf("%w: non-finite kline value %q", marketdata.ErrProtocol, text)
+		}
 		values[index] = value
+	}
+	if values[6] < 0 || values[7] < 0 {
+		return marketdata.NormalizedKline{}, fmt.Errorf("%w: negative taker buy volume/quote", marketdata.ErrProtocol)
 	}
 	start := normalizeBarStart(time.UnixMilli(k.Start).UTC(), frequency)
 	return marketdata.NormalizedKline{
 		ProviderID: "binance", SourceID: s.Key().SourceID, Frequency: string(frequency), BarStart: start, BarEnd: frequency.BarEnd(start),
 		Open: values[0], High: values[1], Low: values[2], Close: values[3], Volume: values[4], Amount: values[5], TradeCount: k.Trades,
+		HasTakerBuy: true, TakerBuyVolume: values[6], TakerBuyQuoteVolume: values[7],
 		ProviderTimestamp: time.UnixMilli(k.End).UTC(), FetchedAt: receivedAt.UTC(),
 	}, nil
 }

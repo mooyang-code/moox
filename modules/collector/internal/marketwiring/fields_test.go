@@ -58,6 +58,21 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	_, ok = offers.Find("stockcn", "equity", "eastmoney-equity", "funding_rate")
 	require.False(t, ok)
 
+	for _, takerID := range []string{"taker_buy_volume", "taker_buy_quote_volume"} {
+		for _, inst := range []string{"spot", "swap"} {
+			bnTaker, ok := offers.Find("crypto", inst, "binance", takerID)
+			require.True(t, ok, "币安 %s 应提供 %s", inst, takerID)
+			require.Equal(t, "binance", bnTaker.ProviderID)
+			require.Equal(t, marketdata.FieldTypeDouble, bnTaker.Spec.Type)
+			require.Equal(t, "zero", bnTaker.Spec.Fill)
+
+			_, ok = offers.Find("crypto", inst, "okx", takerID)
+			require.False(t, ok, "OKX %s 不提供币安专属字段 %s", inst, takerID)
+		}
+		_, ok = offers.Find("stockcn", "equity", "eastmoney-equity", takerID)
+		require.False(t, ok, "股票市场不提供 %s", takerID)
+	}
+
 	swapMarket := marketfetch.PlanMarket{MarketID: "crypto", InstrumentType: "swap", Provider: "binance", SourceID: "swap_http", MarketType: "swap"}
 	swap := FundingCacheForMarket(swapMarket)
 	require.NotNil(t, swap)
@@ -66,6 +81,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Nil(t, FundingCacheForMarket(marketfetch.PlanMarket{MarketID: "crypto", InstrumentType: "spot", Provider: "binance", SourceID: "spot_http", MarketType: "spot"}))
 
 	wantCryptoExtras := []string{
+		"taker_buy_volume", "taker_buy_quote_volume",
 		"funding_rate", "funding_count", "premium_index", "mark_basis",
 		"open_interest", "oi_value", "ls_account_ratio", "top_ls_account_ratio", "top_ls_position_ratio",
 	}
@@ -115,8 +131,12 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 
 	spotPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSpot, "1m", "binance", nil, false)
 	require.NoError(t, err)
-	require.Empty(t, spotPipeline.Fields)
-	require.Equal(t, wantCryptoExtras, spotPipeline.ExtraFieldIDs, "现货管线没有来源，选了合约附加字段按配置错误处理")
+	require.Len(t, spotPipeline.Fields, 1, "币安现货管线挂接内联主动买入量/额字段声明")
+	_, ok = marketdata.FindFieldSource(spotPipeline.Fields, "taker_buy_volume")
+	require.True(t, ok)
+	_, ok = marketdata.FindFieldSource(spotPipeline.Fields, "funding_rate")
+	require.False(t, ok)
+	require.Equal(t, wantCryptoExtras, spotPipeline.ExtraFieldIDs, "现货管线没有合约指标来源，选了合约附加字段按配置错误处理")
 }
 
 // A 股股票的附加字段来自九个只提供字段的来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币、个股资金流、公司公告），除 adj_factor 同时适用于 1d 与 1h 外其余只适用于日线；它们的运行参数能从数据源配置文件加载。

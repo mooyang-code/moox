@@ -55,12 +55,14 @@ func collectLeafEntries(cmd *cobra.Command, rootPrefix string) []commandIndexEnt
 	var walk func(*cobra.Command)
 	walk = func(c *cobra.Command) {
 		children := visibleChildren(c)
-		if len(children) == 0 {
+		if len(children) == 0 || c.RunE != nil {
 			out = append(out, commandIndexEntry{
 				Path:  strings.TrimPrefix(c.CommandPath(), rootPrefix),
 				Short: c.Short,
 			})
-			return
+			if len(children) == 0 {
+				return
+			}
 		}
 		for _, child := range children {
 			walk(child)

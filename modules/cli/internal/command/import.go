@@ -98,11 +98,17 @@ func init() {
 	f.IntVar(&importFlags.MinRows, "min-rows", 0, "预检要求每个文件至少这么多行（该数据源的回看数量，保证因子窗口凑得满）")
 }
 
+var importNow = func() time.Time { return time.Now().UTC() }
+
 func runImportCommand(ctx context.Context, opts importOptions) error {
+	wantStorage, wantFactor, wantArchive, err := importTargets(opts.Targets)
+	if err != nil {
+		return err
+	}
+	archiveOnly := wantArchive && !wantStorage && !wantFactor
 	var pack *importPack
 	if opts.Pack != "" {
-		var err error
-		if pack, err = applyImportPack(&opts); err != nil {
+		if pack, err = applyImportPack(&opts, archiveOnly); err != nil {
 			return err
 		}
 	}
@@ -110,11 +116,6 @@ func runImportCommand(ctx context.Context, opts importOptions) error {
 	if err != nil {
 		return err
 	}
-	wantStorage, wantFactor, wantArchive, err := importTargets(opts.Targets)
-	if err != nil {
-		return err
-	}
-	archiveOnly := wantArchive && !wantStorage && !wantFactor
 	gateway, err := openCommandGateway(ctx, opts.Manifest, nil)
 	if err != nil {
 		return err
@@ -202,7 +203,11 @@ func runImportCommand(ctx context.Context, opts importOptions) error {
 		targets = append(targets, newFactorTarget(engine))
 	}
 	retention, retentionKnown := loadImportRetention(opts.Manifest, opts.Space, opts.Freq)
-	limits := importPackLimits{Now: time.Now().UTC(), Retention: retention, RetentionKnown: retentionKnown, MinRows: opts.MinRows}
+	now := importNow()
+	limits := importPackLimits{
+		Now: now, Retention: retention, RetentionKnown: retentionKnown,
+		MinRows: opts.MinRows, ArchiveOnly: archiveOnly,
+	}
 	request := runner.Request{
 		Space: opts.Space, Dataset: opts.Dataset, Freq: opts.Freq, Paths: opts.Paths, Subject: opts.Subject,
 		SubjectColumn: archiveOnly && opts.Subject == "" && pack == nil, RequireSeriesTag: wantArchive,
@@ -261,7 +266,8 @@ func writeImportSummary(summary runner.Summary) error {
 }
 
 // applyImportPack 从导入包清单补全空间、数据集、频率、series_tag（文件可单独指定）与文件清单；命令行同时给了不一致的值就拒绝。
-func applyImportPack(opts *importOptions) (*importPack, error) {
+// archiveOnly 为真（仅写归档，不写线上 Storage 与因子本地存储）时不强制要求 --min-rows，允许导入短期上市或已退市合约历史。
+func applyImportPack(opts *importOptions, archiveOnly bool) (*importPack, error) {
 	pack, err := loadImportPack(opts.Pack)
 	if err != nil {
 		return nil, err
@@ -283,7 +289,10 @@ func applyImportPack(opts *importOptions) (*importPack, error) {
 	if len(opts.Paths) > 0 || opts.Subject != "" {
 		return nil, errors.New("用了 --pack 就不要再指定 --path 或 --subject：文件清单取自导入包")
 	}
-	if opts.MinRows <= 0 {
+	if opts.MinRows < 0 {
+		return nil, errors.New("--min-rows 不能为负数")
+	}
+	if !archiveOnly && opts.MinRows <= 0 {
 		return nil, errors.New("用了 --pack 必须同时给 --min-rows（该数据源的回看数量，见因子引擎 engine.yaml：7×24 市场 window.lookback，有交易时段的市场 window.session_lookback，有 lookback_overrides 时取覆盖值）：行数不够时因子窗口凑不满，这是预检的硬约束")
 	}
 	opts.Paths = pack.paths()

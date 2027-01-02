@@ -308,6 +308,12 @@ func (p *KlineCommitter) rowFor(bar marketdata.NormalizedKline, req Request, rou
 		if !bar.TradeCountMissing {
 			fields = append(fields, intValue("trade_num", bar.TradeCount))
 		}
+		if bar.HasTakerBuy && requestWantsTakerBuy(req) {
+			fields = append(fields,
+				doubleValue(domain.FieldTakerBuyVolume, bar.TakerBuyVolume),
+				doubleValue(domain.FieldTakerBuyQuoteVolume, bar.TakerBuyQuoteVolume),
+			)
+		}
 	} else {
 		fields = append(fields, doubleValue("amount", bar.Amount))
 	}

@@ -133,3 +133,58 @@ func TestKlineCommitterSkipsTradeNumWhenTheSourceHasNone(t *testing.T) {
 	require.Contains(t, fieldsOf["ETH-USDT"], "quote_volume")
 	require.NotContains(t, fieldsOf["ETH-USDT"], "trade_num")
 }
+
+// 币安（HasTakerBuy=true）选中 taker_buy_volume / taker_buy_quote_volume 时完整写入（含真实 0 值）；
+// 默认零值（HasTakerBuy=false，如 OKX 及未来新增未显式声明该字段的数据源）绝不能静默写成 0，必须留空缺失；未选中时默认不写出。
+func TestKlineCommitterWritesTakerBuyOnlyWhenPresentAndSelected(t *testing.T) {
+	period := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+	plan := swapTestPlan(period)
+	plan.Datasets[0].OutputFields = []string{
+		"open", "close", "volume", "quote_volume", "trade_num",
+		"taker_buy_volume", "taker_buy_quote_volume",
+	}
+	storage := &capturingPeriodStorage{}
+	committer := NewKlineCommitter(storage, plan.Market)
+
+	bnBar := testSwapBar("BTC-USDT", "", period, 101)
+	bnBar.HasTakerBuy = true
+	bnBar.TakerBuyVolume = 6.25
+	bnBar.TakerBuyQuoteVolume = 631.25
+
+	bnZeroBar := testSwapBar("XRP-USDT", "", period, 0.5)
+	bnZeroBar.HasTakerBuy = true
+	bnZeroBar.TakerBuyVolume = 0
+	bnZeroBar.TakerBuyQuoteVolume = 0
+
+	// 不设任何 TakerBuy 标志位（正逻辑默认零值 HasTakerBuy=false）：确保默认安全不写 0！
+	defaultNoTakerBar := testSwapBar("ETH-USDT", "", period, 11)
+	defaultNoTakerBar.TradeCountMissing = true
+
+	_, err := committer.CommitPeriod(context.Background(), KlineBatch{
+		SpaceID: "crypto", BatchID: "b-taker", Market: plan.Market, Dataset: plan.Datasets[0], Period: period,
+		Bars: []marketdata.NormalizedKline{bnBar, bnZeroBar, defaultNoTakerBar},
+	})
+	require.NoError(t, err)
+	require.Len(t, storage.rows, 1)
+
+	valuesOf := map[string]map[string]float64{}
+	for _, row := range storage.rows[0] {
+		subject := plan.Datasets[0].Copies[0].Subjects[row.GetSeriesIndex()].ID
+		valuesOf[subject] = map[string]float64{}
+		for _, field := range row.GetRow().GetFields() {
+			valuesOf[subject][field.GetFieldId()] = field.GetValue().GetDoubleValue()
+		}
+	}
+	require.InDelta(t, 6.25, valuesOf["BTC-USDT"]["taker_buy_volume"], 1e-12)
+	require.InDelta(t, 631.25, valuesOf["BTC-USDT"]["taker_buy_quote_volume"], 1e-12)
+
+	// 币安真实主动买入为 0（HasTakerBuy=true）应如实写 0
+	_, hasZeroV := valuesOf["XRP-USDT"]["taker_buy_volume"]
+	_, hasZeroQ := valuesOf["XRP-USDT"]["taker_buy_quote_volume"]
+	require.True(t, hasZeroV && hasZeroQ, "币安真实 0 值应写入")
+	require.Equal(t, 0.0, valuesOf["XRP-USDT"]["taker_buy_volume"])
+
+	// 默认零值 HasTakerBuy=false 的非币安源绝不写 0！
+	require.NotContains(t, valuesOf["ETH-USDT"], "taker_buy_volume", "HasTakerBuy 为假时绝不能写 0")
+	require.NotContains(t, valuesOf["ETH-USDT"], "taker_buy_quote_volume", "HasTakerBuy 为假时绝不能写 0")
+}

@@ -55,6 +55,8 @@ type importPackFile struct {
 	FirstUTC  string `json:"first_utc"`
 	LastUTC   string `json:"last_utc"`
 	SHA256    string `json:"sha256"`
+	// TrimmedTrailingZeroBars 记录打包阶段自动截断的退市尾部连续零成交僵尸 K 线根数（可选诊断元数据）。
+	TrimmedTrailingZeroBars int `json:"trimmed_trailing_zero_bars,omitempty"`
 }
 
 // loadImportPack 读取并检查 manifest.json 本身（结构、文件是否存在、sha256）；与文件内容的比对在 checkImportPack。
@@ -235,8 +237,12 @@ type importPackLimits struct {
 	// Retention 是目标数据集（空间 × 频率）在 Storage 的保留期；RetentionKnown 为假（例如在没有 moox.toml 的因子机上）时跳过与保留期有关的检查。
 	Retention      storagepolicy.Period
 	RetentionKnown bool
-	// MinRows 大于 0 时要求每个文件至少这么多行（该数据源的回看数量 N，保证因子窗口凑得满）。
+	// MinRows 大于 0 时要求每个文件至少这么多行（该数据源的回看数量 N，保证因子窗口凑得满）；
+	// 纯归档目标下允许不传（为 0 时跳过），但若用户显式传入了 MinRows > 0 则照常执行检查。
 	MinRows int
+	// ArchiveOnly 为真（仅 --target archive，不写线上 Storage 与因子机本地）时，
+	// 跳过 30 天/保留期缺口上限（且在 applyImportPack 阶段允许省略 --min-rows），但完整保留 48 小时已定稿下限与显式传入的 MinRows。
+	ArchiveOnly bool
 }
 
 // maxGap 是文件最后一根距现在的上限：30 天，但不超过保留期减 1 天——补采段必须整段留在 Storage 里，
@@ -309,7 +315,7 @@ func checkImportPack(pack *importPack, validEntries map[int]bool, summary runner
 		switch {
 		case age < importPackMinAge:
 			problems = append(problems, fmt.Sprintf("%s：最后一根 %s 距现在不足 %s（历史段只能含已定稿的数据，且不能和实时写入重叠）", entry.File, got.Last, importPackMinAge))
-		case age > maxGap:
+		case !limits.ArchiveOnly && age > maxGap:
 			problems = append(problems, fmt.Sprintf("%s：最后一根 %s 距现在 %s，超过缺口上限 %s（这段要靠 REST 补采，且必须整段留在 Storage 保留期内）", entry.File, got.Last, age.Round(time.Hour), maxGap))
 		}
 	}

@@ -28,7 +28,12 @@ type NormalizedKline struct {
 	TradeCount      int64
 	// TradeCountMissing 标记来源不提供成交笔数（OKX）：现货、永续的行不写 trade_num（不写 0，免得被当成真实值）。
 	// 为假时不进 JSON，各数据源记录的 K 线基线保持原样。
-	TradeCountMissing bool `json:",omitempty"`
+	TradeCountMissing   bool    `json:",omitempty"`
+	TakerBuyVolume      float64 `json:",omitempty"`
+	TakerBuyQuoteVolume float64 `json:",omitempty"`
+	// HasTakerBuy 显式标记来源提供主动买入成交量/成交额（目前仅币安现货与永续）：
+	// 默认零值为 false（安全默认缺失），确保 OKX、股票及未来新增数据源不会因忘设布尔值而把缺失静默写成 0。
+	HasTakerBuy       bool `json:",omitempty"`
 	ProviderTimestamp time.Time
 	FetchedAt         time.Time
 	RequestID         string
@@ -89,6 +94,22 @@ func ValidateNormalizedKline(kline NormalizedKline) error {
 	}
 	if kline.TradeCount < 0 {
 		return fmt.Errorf("trade_count must be non-negative")
+	}
+	if kline.HasTakerBuy {
+		for _, field := range []struct {
+			name  string
+			value float64
+		}{
+			{name: "taker_buy_volume", value: kline.TakerBuyVolume},
+			{name: "taker_buy_quote_volume", value: kline.TakerBuyQuoteVolume},
+		} {
+			if !isFinite(field.value) {
+				return fmt.Errorf("%s must be finite", field.name)
+			}
+			if field.value < 0 {
+				return fmt.Errorf("%s must be non-negative", field.name)
+			}
+		}
 	}
 	if kline.High < maxFloat(kline.Open, kline.Close, kline.Low) {
 		return fmt.Errorf("high must be >= open/close/low")
