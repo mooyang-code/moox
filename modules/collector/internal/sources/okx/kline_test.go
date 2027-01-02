@@ -181,6 +181,7 @@ func TestFetchKlinesNormalizesSpotAndSwap(t *testing.T) {
 		require.Equal(t, test.volume, kline.Volume, string(test.instrument))
 		require.Equal(t, 3.0, kline.Amount)
 		require.True(t, kline.TradeCountMissing)
+		require.False(t, kline.HasTakerBuy)
 		require.Equal(t, "okx", kline.ProviderID)
 		require.Equal(t, test.sourceID, kline.SourceID)
 		require.Equal(t, "BTC-USDT", kline.SubjectID)

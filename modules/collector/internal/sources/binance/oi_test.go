@@ -16,6 +16,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	binanceapi "github.com/mooyang-code/moox/modules/collector/internal/sources/binance/client"
+	"github.com/mooyang-code/moox/packages/binancevision"
 	"github.com/stretchr/testify/require"
 )
 
@@ -763,4 +764,28 @@ func TestBinanceFuturesDataLimiterGuardsAndPostWaitBan(t *testing.T) {
 	banClock.advance(banLim, time.Second)
 	require.ErrorIs(t, <-banDone, marketdata.ErrRateLimited, "排队期间触发 418 封禁后必须在发请求前拦截")
 	require.Empty(t, banSrv.requests, "418 封禁复核拦截时不得发出 HTTP 请求")
+}
+
+// TestFuturesDataAlignParityWithBinanceVision 守护线上采集 alignFuturesDataBarEnd 与离线 Vision metrics 对齐规则 100% 等价。
+func TestFuturesDataAlignParityWithBinanceVision(t *testing.T) {
+	steps := []time.Duration{0, -time.Minute, time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 4 * time.Hour, 24 * time.Hour}
+	base := time.Date(2026, 12, 31, 0, 5, 0, 0, time.UTC)
+	offsets := []time.Duration{
+		-150 * time.Second, -10001 * time.Millisecond, -10 * time.Second, -5 * time.Millisecond,
+		0, 5 * time.Millisecond, 10 * time.Second, 10001 * time.Millisecond, 150 * time.Second,
+	}
+	for _, step := range steps {
+		require.Equal(t, binancevision.FuturesDataMaxJitterMS(step), futuresDataMaxJitterMS(step), "step=%s", step)
+		for _, off := range offsets {
+			ts := base.Add(off)
+			gotEnd, gotOK := alignFuturesDataBarEnd(ts, step)
+			wantEnd, wantOK := binancevision.AlignFuturesDataBarEnd(ts, step)
+			require.Equal(t, wantOK, gotOK, "step=%s off=%s", step, off)
+			require.Equal(t, wantEnd, gotEnd, "step=%s off=%s", step, off)
+		}
+		gotZero, gotZeroOK := alignFuturesDataBarEnd(time.UnixMilli(0), step)
+		wantZero, wantZeroOK := binancevision.AlignFuturesDataBarEnd(time.UnixMilli(0), step)
+		require.Equal(t, wantZeroOK, gotZeroOK)
+		require.Equal(t, wantZero, gotZero)
+	}
 }

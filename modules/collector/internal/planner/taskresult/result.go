@@ -701,6 +701,8 @@ var KlineOutputFields = []OutputField{
 // resampleExtraOutputFields 登记允许进入 K 线合成的可选附加字段的显示元信息：
 // 它们不加入直采默认基础字段表 KlineOutputFields，但通过 KlineOutputField 供合成任务（GetDataTypeConfigs、预览与建列）统一读取。
 var resampleExtraOutputFields = []OutputField{
+	{"taker_buy_volume", typeDouble, "主动买入成交量", GroupTrading},
+	{"taker_buy_quote_volume", typeDouble, "主动买入成交额", GroupTrading},
 	{"funding_rate", typeDouble, "资金费率", marketdata.GroupDerivatives},
 	{"funding_count", typeInt, "资金费结算次数", marketdata.GroupDerivatives},
 	{"premium_index", typeDouble, "永续溢价指数", marketdata.GroupDerivatives},

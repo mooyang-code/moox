@@ -237,10 +237,13 @@ func TestGetDataTypeConfigsListsFrequencyAndFields(t *testing.T) {
 		resampleIDs = append(resampleIDs, field.GetFieldId())
 	}
 	require.Equal(t, []string{
-		"open", "high", "low", "close", "volume", "quote_volume", "trade_num", "amount",
+		"open", "high", "low", "close", "volume", "quote_volume", "trade_num",
+		"taker_buy_volume", "taker_buy_quote_volume", "amount",
 		"funding_rate", "funding_count", "premium_index", "mark_basis",
 		"open_interest", "oi_value", "ls_account_ratio", "top_ls_account_ratio", "top_ls_position_ratio",
 	}, resampleIDs)
+	require.NotContains(t, ids, "taker_buy_volume", "币安专属附加字段绝不加进全市场通用的 KlineOutputFields")
+	require.NotContains(t, ids, "taker_buy_quote_volume", "币安专属附加字段绝不加进全市场通用的 KlineOutputFields")
 	require.NotContains(t, resampleIDs, "close_time", "重采样基础字段不含原始采集元信息列")
 	require.NotContains(t, resampleIDs, "amount_quality")
 	byID := map[string]*pb.OutputFieldOption{}

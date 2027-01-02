@@ -87,11 +87,21 @@ var fundingBase = time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 func TestFundingRatesOnlySwapSupportsIt(t *testing.T) {
 	spot := NewMarketDataAdapter(AdapterConfig{InstrumentType: marketdata.InstrumentSpot})
 	require.False(t, spot.SupportsFundingRates(), "现货没有资金费")
-	require.Empty(t, spot.FieldSpecs(), "现货实例不提供附加字段")
+	require.Len(t, spot.FieldSpecs(), 2, "现货实例仅提供内联的 taker_buy_volume / taker_buy_quote_volume")
+	require.Equal(t, "taker_buy_volume", spot.FieldSpecs()[0].ID)
+	require.Equal(t, "zero", spot.FieldSpecs()[0].Fill)
+	require.Equal(t, "taker_buy_quote_volume", spot.FieldSpecs()[1].ID)
+	require.Equal(t, "zero", spot.FieldSpecs()[1].Fill)
+	spotInline, err := spot.FetchFields(context.Background(), marketdata.FieldRequest{Fields: []string{"taker_buy_volume", "taker_buy_quote_volume"}})
+	require.NoError(t, err)
+	require.Empty(t, spotInline)
+	_, err = spot.FetchFields(context.Background(), marketdata.FieldRequest{Fields: []string{"funding_rate"}})
+	require.ErrorIs(t, err, marketdata.ErrInvalidRequest)
 	require.Nil(t, spot.FundingCache())
+
 	swap := NewMarketDataAdapter(AdapterConfig{InstrumentType: marketdata.InstrumentSwap})
 	require.True(t, swap.SupportsFundingRates())
-	require.Len(t, swap.FieldSpecs(), 9)
+	require.Len(t, swap.FieldSpecs(), 11)
 	require.Equal(t, "funding_rate", swap.FieldSpecs()[0].ID)
 	require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, swap.FieldSpecs()[0].Frequencies)
 	require.Equal(t, "funding_count", swap.FieldSpecs()[1].ID)
@@ -112,6 +122,16 @@ func TestFundingRatesOnlySwapSupportsIt(t *testing.T) {
 		require.Equal(t, "prev", spec.Fill)
 		require.Equal(t, []string{"5m", "15m", "30m", "1h", "1d"}, spec.Frequencies)
 	}
+	for i, id := range []string{"taker_buy_volume", "taker_buy_quote_volume"} {
+		spec := swap.FieldSpecs()[9+i]
+		require.Equal(t, id, spec.ID)
+		require.Equal(t, marketdata.FieldTypeDouble, spec.Type)
+		require.Equal(t, "zero", spec.Fill)
+		require.Equal(t, swap.KlineSpec().Frequencies, spec.Frequencies)
+	}
+	swapInline, err := swap.FetchFields(context.Background(), marketdata.FieldRequest{Fields: []string{"taker_buy_volume"}})
+	require.NoError(t, err)
+	require.Empty(t, swapInline)
 	require.NotNil(t, swap.FundingCache())
 	require.Equal(t, "binance-swap", swap.FundingCache().Market())
 }

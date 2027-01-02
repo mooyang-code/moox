@@ -341,14 +341,14 @@ func TestImportPackRejectsBrokenManifestsAndNameMismatch(t *testing.T) {
 func TestApplyImportPackFillsOptionsAndRejectsConflicts(t *testing.T) {
 	dir := writePack(t, map[string]int{"BTC-USDT": 60}, 3*24*time.Hour)
 	opts := importOptions{Pack: dir, MinRows: 50}
-	if _, err := applyImportPack(&opts); err != nil {
+	if _, err := applyImportPack(&opts, false); err != nil {
 		t.Fatal(err)
 	}
 	if opts.Space != "crypto" || opts.Dataset != "dataset_x" || opts.Freq != "5m" || opts.SeriesTag == "" || len(opts.Paths) != 1 {
 		t.Fatalf("没有从清单补全：%+v", opts)
 	}
 	for _, conflict := range []importOptions{{Pack: dir, MinRows: 50, Freq: "1h"}, {Pack: dir, MinRows: 50, Dataset: "other"}, {Pack: dir, MinRows: 50, Paths: []string{"x.csv"}}, {Pack: dir, MinRows: 50, Subject: "A"}} {
-		if _, err := applyImportPack(&conflict); err == nil {
+		if _, err := applyImportPack(&conflict, false); err == nil {
 			t.Fatalf("%+v 应报冲突", conflict)
 		}
 	}
@@ -367,11 +367,45 @@ func TestImportPackTailCutoffUsesRetentionWithMargin(t *testing.T) {
 	}
 }
 
-// 导入包预检的最少行数是硬约束：不给 --min-rows 就拒绝，而不是悄悄不检查。
-func TestApplyImportPackRequiresMinRows(t *testing.T) {
+// 导入包预检的最少行数是硬约束：非纯归档目标下不给 --min-rows 就拒绝，而不是悄悄不检查；
+// 纯归档目标（archiveOnly=true）则放行无 --min-rows、两年前退市缺口与少量行，但仍保留 48h 已定稿下限。
+func TestApplyImportPackRequiresMinRowsUnlessArchiveOnly(t *testing.T) {
 	dir := writePack(t, map[string]int{"BTC-USDT": 60}, 3*24*time.Hour)
 	opts := importOptions{Pack: dir}
-	if _, err := applyImportPack(&opts); err == nil || !strings.Contains(err.Error(), "--min-rows") {
-		t.Fatalf("没给 --min-rows 应拒绝：%v", err)
+	if _, err := applyImportPack(&opts, false); err == nil || !strings.Contains(err.Error(), "--min-rows") {
+		t.Fatalf("非纯归档目标没给 --min-rows 应拒绝：%v", err)
+	}
+	archiveOpts := importOptions{Pack: dir}
+	if _, err := applyImportPack(&archiveOpts, true); err != nil {
+		t.Fatalf("纯归档目标（archiveOnly=true）不给 --min-rows 应放行：%v", err)
+	}
+
+	// 两年前已退市且仅 12 行的合约：纯归档目标未传 --min-rows（0）时默认放行；若显式传 --min-rows 100 则照常拦截最小行数。
+	delistedDir := writePack(t, map[string]int{"LUNA-USDT": 12}, 2*365*24*time.Hour)
+	if problems := preflight(t, delistedDir, importPackLimits{
+		Now: packNow, Retention: thirtyDay(), RetentionKnown: true, MinRows: 0, ArchiveOnly: true,
+	}); len(problems) != 0 {
+		t.Fatalf("纯归档目标未传 --min-rows 时应放行两年前已退市短期合约：%v", problems)
+	}
+	explicitMinProblems := strings.Join(preflight(t, delistedDir, importPackLimits{
+		Now: packNow, Retention: thirtyDay(), RetentionKnown: true, MinRows: 100, ArchiveOnly: true,
+	}), "\n")
+	if !strings.Contains(explicitMinProblems, "回看数量") || strings.Contains(explicitMinProblems, "缺口上限") {
+		t.Fatalf("纯归档目标显式传 --min-rows 100 时应仅按最小行数拦截（仍跳过 30 天缺口）：%s", explicitMinProblems)
+	}
+	primaryProblems := strings.Join(preflight(t, delistedDir, importPackLimits{
+		Now: packNow, Retention: thirtyDay(), RetentionKnown: true, MinRows: 5000, ArchiveOnly: false,
+	}), "\n")
+	if !strings.Contains(primaryProblems, "缺口上限") || !strings.Contains(primaryProblems, "回看数量") {
+		t.Fatalf("含线上目标时必须同时保留缺口上限与最小行数保护：%s", primaryProblems)
+	}
+
+	// 即使在纯归档目标下，距今不足 48h 的未定稿近期数据仍必须被拦截。
+	tooFreshDir := writePack(t, map[string]int{"BTC-USDT": 12}, 12*time.Hour)
+	freshProblems := strings.Join(preflight(t, tooFreshDir, importPackLimits{
+		Now: packNow, Retention: thirtyDay(), RetentionKnown: true, ArchiveOnly: true,
+	}), "\n")
+	if !strings.Contains(freshProblems, "不足") {
+		t.Fatalf("纯归档目标仍必须拦截不足 48h 的未定稿数据：%s", freshProblems)
 	}
 }

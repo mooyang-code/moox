@@ -54,12 +54,12 @@ func TestStreamNamesAndLimits(t *testing.T) {
 func TestStreamDecodeMatchesRESTNormalization(t *testing.T) {
 	received := time.Date(2025, 10, 21, 8, 0, 0, 231e6, time.UTC)
 	for _, test := range []struct {
-		market, file, symbol, sourceID     string
-		open, high, low, close, vol, quote float64
-		trades                             int64
+		market, file, symbol, sourceID                     string
+		open, high, low, close, vol, quote, takerV, takerQ float64
+		trades                                             int64
 	}{
-		{"spot", "spot_kline_final.json", "BTCUSDT", "spot_http", 108012.34, 108077.0, 107990.1, 108050.01, 12.34567, 1333777.1234567, 1207},
-		{"swap", "swap_continuous_final.json", "BTCUSDT", "swap_http", 107980.1, 108040.0, 107950.0, 108020.5, 321.456, 34712345.6789, 1455},
+		{"spot", "spot_kline_final.json", "BTCUSDT", "spot_http", 108012.34, 108077.0, 107990.1, 108050.01, 12.34567, 1333777.1234567, 6.1, 659123.45, 1207},
+		{"swap", "swap_continuous_final.json", "BTCUSDT", "swap_http", 107980.1, 108040.0, 107950.0, 108020.5, 321.456, 34712345.6789, 160.001, 17280000.12, 1455},
 	} {
 		events, err := testStreamSource(t, test.market).Decode(fixture(t, test.file), received)
 		require.NoError(t, err)
@@ -70,7 +70,8 @@ func TestStreamDecodeMatchesRESTNormalization(t *testing.T) {
 
 		restKline := &binanceapi.Kline{OpenTime: time.UnixMilli(1761033540000), CloseTime: time.UnixMilli(1761033599999),
 			Open: test.open, High: test.high, Low: test.low, Close: test.close,
-			Volume: test.vol, QuoteVolume: test.quote, TradeCount: test.trades}
+			Volume: test.vol, QuoteVolume: test.quote, TradeCount: test.trades,
+			TakerBuyVolume: test.takerV, TakerBuyQuoteVolume: test.takerQ}
 		instrument := marketdata.InstrumentSpot
 		if test.market == "swap" {
 			instrument = marketdata.InstrumentSwap
@@ -91,10 +92,18 @@ func TestStreamDecodeKeepsCaseSensitiveKeysApart(t *testing.T) {
 	require.Equal(t, stream.EventKlineUpdate, events[0].Kind)
 	require.Equal(t, 100.5, kline.Volume, "v 不能被 V（50.25）覆盖")
 	require.Equal(t, 392000.1, kline.Amount, "q 不能被 Q 覆盖")
+	require.Equal(t, 50.25, kline.TakerBuyVolume, "V 是主动买入成交量")
+	require.Equal(t, 196000.05, kline.TakerBuyQuoteVolume, "Q 是主动买入成交额")
+	require.True(t, kline.HasTakerBuy)
 	require.Equal(t, 3899.5, kline.Low, "l 不能被 L（成交 ID）覆盖")
 	require.Equal(t, time.UnixMilli(1761033540000).UTC(), kline.BarStart, "t 是开盘时间")
 	require.Equal(t, time.UnixMilli(1761033599999).UTC(), kline.ProviderTimestamp, "T 是收盘时间")
 	require.Equal(t, time.UnixMilli(1761033575000).UTC(), events[0].EventAt, "E 是事件时间")
+
+	// NaN / Inf 必须返回明确的 ErrProtocol 信息，不能格式化成 "<nil>"。
+	_, nanErr := testStreamSource(t, "spot").Decode([]byte(`{"stream":"btcusdt@kline_1m","data":{"e":"kline","E":1761033575000,"s":"BTCUSDT","k":{"t":1761033540000,"T":1761033599999,"s":"BTCUSDT","i":"1m","o":"100","c":"101","h":"102","l":"99","v":"10","n":5,"x":true,"q":"1000","V":"NaN","Q":"500"}}}`), time.Now())
+	require.ErrorIs(t, nanErr, marketdata.ErrProtocol)
+	require.NotContains(t, nanErr.Error(), "<nil>")
 }
 
 func TestStreamDecodeControlAndStatusMessages(t *testing.T) {

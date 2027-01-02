@@ -215,6 +215,7 @@
 | 命令 | 说明 |
 | --- | --- |
 | `import` | 导入历史时序数据（写 Storage、因子机本地存储与归档） |
+| `import binance-vision` | 从 Binance Vision 本地目录或官方历史站生成标准 import-pack（支持合并 5m metrics 与月度 fundingRate） |
 
 ## lifecycle：查看和控制模块的生命周期（运行、暂停、恢复追赶）
 

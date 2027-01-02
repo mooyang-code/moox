@@ -42,23 +42,39 @@ func (a *MarketDataAdapter) FundingCache() *marketfetch.FundingCache {
 	return swapFundingCache
 }
 
-// FieldSpecs 按实例返回附加字段：永续提供资金费率、资金费结算次数、永续溢价指数、标记基差与持仓量/多空比，现货没有。
+// FieldSpecs 按实例返回附加字段：现货与永续均提供主动买入成交量/成交额（随 K 线内联返回）；
+// 永续另提供资金费率、资金费结算次数、永续溢价指数、标记基差与持仓量/多空比。
 func (a *MarketDataAdapter) FieldSpecs() []marketdata.FieldSpec {
+	takerSpecs := marketfetch.TakerBuyFieldSpecs(a.KlineSpec().Frequencies)
 	if !a.SupportsFundingRates() {
-		return nil
+		return takerSpecs
 	}
 	specs := marketfetch.FundingFieldSpecs()
 	specs = append(specs, marketfetch.BasisFieldSpecs()...)
-	return append(specs, marketfetch.OIFieldSpecs()...)
+	specs = append(specs, marketfetch.OIFieldSpecs()...)
+	return append(specs, takerSpecs...)
 }
 
-// FetchFields 按 req.Fields 精确分派币安永续附加字段取数：
+// FetchFields 按 req.Fields 精确分派币安附加字段取数：
+//   - 主动买入成交量/成交额（taker_buy_volume / taker_buy_quote_volume）已由 K 线 REST/WS 内联解析，此处无需额外发包；
 //   - 资金费字段（funding_rate / funding_count，或 req.Fields 为空时的默认行为）走进程级资金费缓存；
 //   - 永续溢价指数（premium_index）查 /fapi/v1/premiumIndexKlines；
 //   - 标记基差的派生输入（__mark_close）查 /fapi/v1/markPriceKlines，随后由 DeriveField 逐根算出 mark_basis；
 //   - 持仓量与多空比（open_interest / oi_value / ls_account_ratio / top_ls_account_ratio / top_ls_position_ratio）
 //     查 /futures/data/* 统计接口（近 30 天保留期，进程级共享限速）。
 func (a *MarketDataAdapter) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
+	if len(req.Fields) > 0 {
+		remaining := make([]string, 0, len(req.Fields))
+		for _, f := range req.Fields {
+			if !marketfetch.IsTakerBuyField(f) {
+				remaining = append(remaining, f)
+			}
+		}
+		if len(remaining) == 0 {
+			return map[time.Time]map[string]marketdata.FieldValue{}, nil
+		}
+		req.Fields = remaining
+	}
 	if !a.SupportsFundingRates() {
 		return nil, fmt.Errorf("%w: 币安 %s 没有永续附加字段", marketdata.ErrInvalidRequest, a.defaultInstrumentType)
 	}

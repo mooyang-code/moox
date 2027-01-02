@@ -25,15 +25,17 @@ type KlineRequest struct {
 
 // Kline 是币安返回的单根原始 K 线（数值已解析为 float64）。
 type Kline struct {
-	OpenTime    time.Time
-	CloseTime   time.Time
-	Open        float64
-	High        float64
-	Low         float64
-	Close       float64
-	Volume      float64
-	QuoteVolume float64
-	TradeCount  int64
+	OpenTime            time.Time
+	CloseTime           time.Time
+	Open                float64
+	High                float64
+	Low                 float64
+	Close               float64
+	Volume              float64
+	QuoteVolume         float64
+	TradeCount          int64
+	TakerBuyVolume      float64
+	TakerBuyQuoteVolume float64
 }
 
 // SymbolInfo 是币安 exchangeInfo 解码出的交易对元数据。
@@ -82,15 +84,17 @@ const (
 // CandleStick 币安K线原始数据
 // 币安返回的是数组格式：[openTime, open, high, low, close, volume, closeTime, quoteVolume, tradeCount, takerBuyVolume, takerBuyQuoteVolume, ignore]
 type CandleStick struct {
-	OpenTime    int64  // 开盘时间（毫秒）
-	Open        string // 开盘价
-	High        string // 最高价
-	Low         string // 最低价
-	Close       string // 收盘价
-	Volume      string // 成交量
-	CloseTime   int64  // 收盘时间（毫秒）
-	QuoteVolume string // 成交额
-	TradeCount  int64  // 成交笔数
+	OpenTime            int64  // 开盘时间（毫秒）
+	Open                string // 开盘价
+	High                string // 最高价
+	Low                 string // 最低价
+	Close               string // 收盘价
+	Volume              string // 成交量
+	CloseTime           int64  // 收盘时间（毫秒）
+	QuoteVolume         string // 成交额
+	TradeCount          int64  // 成交笔数
+	TakerBuyVolume      string // 主动买入成交量（第 9 列）
+	TakerBuyQuoteVolume string // 主动买入成交额（第 10 列）
 }
 
 // UnmarshalJSON 自定义 JSON 解析（处理数组格式）
@@ -100,8 +104,8 @@ func (c *CandleStick) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("解析K线数组失败: %w", err)
 	}
 
-	if len(raw) < 9 {
-		return fmt.Errorf("K线数据字段不足，期望至少9个，实际%d个", len(raw))
+	if len(raw) < 11 {
+		return fmt.Errorf("K线数据字段不足，期望至少11个，实际%d个", len(raw))
 	}
 
 	if err := json.Unmarshal(raw[0], &c.OpenTime); err != nil {
@@ -143,6 +147,15 @@ func (c *CandleStick) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("转换 tradeCount 失败: %w", err)
 		}
 		c.TradeCount = tc
+	default:
+		return fmt.Errorf("未知的 tradeCount 类型: %T", tradeCount)
+	}
+
+	if err := json.Unmarshal(raw[9], &c.TakerBuyVolume); err != nil {
+		return fmt.Errorf("解析 takerBuyVolume 失败: %w", err)
+	}
+	if err := json.Unmarshal(raw[10], &c.TakerBuyQuoteVolume); err != nil {
+		return fmt.Errorf("解析 takerBuyQuoteVolume 失败: %w", err)
 	}
 
 	return nil
@@ -174,16 +187,26 @@ func (c *CandleStick) ToKline() (*Kline, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解析 quoteVolume 数值失败: %w", err)
 	}
+	takerBuyVolume, err := parseNonNegativeFloat("takerBuyVolume", c.TakerBuyVolume)
+	if err != nil {
+		return nil, fmt.Errorf("解析 takerBuyVolume 数值失败: %w", err)
+	}
+	takerBuyQuoteVolume, err := parseNonNegativeFloat("takerBuyQuoteVolume", c.TakerBuyQuoteVolume)
+	if err != nil {
+		return nil, fmt.Errorf("解析 takerBuyQuoteVolume 数值失败: %w", err)
+	}
 	return &Kline{
-		OpenTime:    time.UnixMilli(c.OpenTime),
-		CloseTime:   time.UnixMilli(c.CloseTime),
-		Open:        open,
-		High:        high,
-		Low:         low,
-		Close:       closePrice,
-		Volume:      volume,
-		QuoteVolume: quoteVolume,
-		TradeCount:  c.TradeCount,
+		OpenTime:            time.UnixMilli(c.OpenTime),
+		CloseTime:           time.UnixMilli(c.CloseTime),
+		Open:                open,
+		High:                high,
+		Low:                 low,
+		Close:               closePrice,
+		Volume:              volume,
+		QuoteVolume:         quoteVolume,
+		TradeCount:          c.TradeCount,
+		TakerBuyVolume:      takerBuyVolume,
+		TakerBuyQuoteVolume: takerBuyQuoteVolume,
 	}, nil
 }
 

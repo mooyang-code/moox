@@ -291,9 +291,9 @@ func futuresDataMaxJitterMS(step time.Duration) int64 {
 }
 
 // alignFuturesDataBarEnd 将币安 /futures/data/* 的采样时间戳对齐到最近的周期收盘边界 barEnd：
-// 币安统计快照在整点时刻采样（实测 sumOpenInterestValue/sumOpenInterest 与该时刻价格误差 < 1 bps），
-// 因此 timestamp 对应 [barEnd - step, barEnd) 的收盘快照；允许极小系统时钟抖动（min(step/10, 10s)），
-// 超出抖动范围返回 false 以便上层按协议异常拦截，防止中途采样错挂到相邻根。
+//   - 统计快照在周期收盘时刻采样，对应 [barEnd - step, barEnd) 的收盘状态；
+//   - 允许极小系统时钟抖动（min(step/10, 10s)），超出容差视为偏离网格的数据异常；
+//   - 与 packages/binancevision.AlignFuturesDataBarEnd 保持完全一致（由 oi_test.go 对偶校验守护）。
 func alignFuturesDataBarEnd(ts time.Time, step time.Duration) (time.Time, bool) {
 	stepMS := step.Milliseconds()
 	if stepMS <= 0 {

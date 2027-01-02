@@ -529,17 +529,19 @@ func fetchKlinesFromChain(ctx context.Context, session *marketdata.RouterSession
 }
 
 // selectOutputFields 按规范的字段顺序保留任务选中的字段。选择为空时保留全部默认字段；
-// extra 里的附加字段只在显式选中时写入。
+// extra 里的附加字段及随 K 线内联返回的附加字段（taker_buy_*）只在显式选中时写入。
 func selectOutputFields(fields []*storagepb.FieldValue, selected []string, extra map[string]marketdata.FieldValue) []*storagepb.FieldValue {
 	if len(selected) == 0 {
-		if len(extra) == 0 {
-			return fields
-		}
 		kept := make([]*storagepb.FieldValue, 0, len(fields))
 		for _, field := range fields {
-			if _, isExtra := extra[field.GetFieldId()]; !isExtra {
-				kept = append(kept, field)
+			if field == nil {
+				continue
 			}
+			id := field.GetFieldId()
+			if _, isExtra := extra[id]; isExtra || IsTakerBuyField(id) {
+				continue
+			}
+			kept = append(kept, field)
 		}
 		return kept
 	}

@@ -62,6 +62,13 @@ func TestCandleStick_UnmarshalJSON_ArrayPayload_ShouldParseFields(t *testing.T) 
 	assert.Equal(t, int64(1499040000000), candle.OpenTime)
 	assert.Equal(t, "0.01634790", candle.Open)
 	assert.Equal(t, int64(308), candle.TradeCount)
+	assert.Equal(t, "1756.87402397", candle.TakerBuyVolume)
+	assert.Equal(t, "28.46694368", candle.TakerBuyQuoteVolume)
+
+	kline, err := candle.ToKline()
+	require.NoError(t, err)
+	assert.InDelta(t, 1756.87402397, kline.TakerBuyVolume, 1e-12)
+	assert.InDelta(t, 28.46694368, kline.TakerBuyQuoteVolume, 1e-12)
 }
 
 func TestCandleStick_UnmarshalJSON_InvalidPayload_ShouldReturnError(t *testing.T) {
