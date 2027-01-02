@@ -37,7 +37,7 @@ func TestFromFloat64ExactShortestDecimalAndZeroAllocs(t *testing.T) {
 		want string
 	}{
 		{0, "0"},
-		{-0.0, "0"},
+		{math.Copysign(0, -1), "0"},
 		{0.07, "0.07"},
 		{0.1, "0.1"},
 		{0.25, "0.25"},
