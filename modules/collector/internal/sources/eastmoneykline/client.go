@@ -66,11 +66,12 @@ func DefaultRateLimit() marketdata.RateLimitPolicy {
 	return marketdata.RateLimitPolicy{RequestsPerSecond: 5, Burst: 2, MaxConcurrent: 1, Cooldown: time.Second, RequestTimeout: 5 * time.Second}
 }
 
-// Config 的前一半来自数据源配置（地址、source_id、单次根数），后一半是市场自己的部分。
+// Config 的前一半来自数据源配置（地址、source_id、单次根数、可选独立限流器），后一半是市场自己的部分。
 type Config struct {
 	// BaseURL、Endpoint 为空时用 push2his 的 K 线接口，并在网络错误时轮换编号子域名（见 defaultHosts）；
-	// 配了 BaseURL 就只用它。
+	// 配了 BaseURL 就只用它；BaseURL 为空且 BaseURLs 非空时在 BaseURLs 之间轮换与按主机隔离冷却。
 	BaseURL  string
+	BaseURLs []string
 	Endpoint string
 	// ProviderID、SourceID 写进归一化后的每一根。
 	ProviderID string
@@ -79,6 +80,9 @@ type Config struct {
 	Now        func() time.Time
 	// MaxBarsPerRequest 是按区间取时请求的根数（上游带 beg 时忽略它，返回区间内全部根）。
 	MaxBarsPerRequest int
+	// Limiter 非空时（如 collector-stream 常驻 local 模式或显式注入），每次请求经过独立的令牌桶、并发控制与按目标主机隔离冷却；
+	// 为空时（如 SCF 无状态模式）保持无状态，仅由外层单次调用的 FeedGuard 控制。
+	Limiter *Limiter
 
 	// Frequencies 是这个市场支持的周期，其余的不发请求直接拒绝。
 	Frequencies []string
@@ -104,12 +108,20 @@ type Client struct {
 
 func New(cfg Config) *Client {
 	var baseURLs []string
-	if cfg.BaseURL == "" {
+	switch {
+	case strings.TrimSpace(cfg.BaseURL) != "":
+		baseURLs = []string{strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")}
+	case len(cfg.BaseURLs) > 0:
+		for _, item := range cfg.BaseURLs {
+			if trimmed := strings.TrimRight(strings.TrimSpace(item), "/"); trimmed != "" {
+				baseURLs = append(baseURLs, trimmed)
+			}
+		}
+	}
+	if len(baseURLs) == 0 {
 		for _, host := range defaultHosts {
 			baseURLs = append(baseURLs, "https://"+host)
 		}
-	} else {
-		baseURLs = []string{strings.TrimRight(cfg.BaseURL, "/")}
 	}
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = defaultEndpoint
@@ -123,6 +135,9 @@ func New(cfg Config) *Client {
 	}
 	return &Client{cfg: cfg, baseURLs: baseURLs}
 }
+
+// Limiter 返回客户端绑定的独立限流器（无状态模式下为 nil）。
+func (c *Client) Limiter() *Limiter { return c.cfg.Limiter }
 
 // SourceID 返回规范化后的 source_id。
 func (c *Client) SourceID() string { return c.cfg.SourceID }
@@ -201,9 +216,59 @@ func (c *Client) FetchKlines(ctx context.Context, req marketdata.KlineRequest) (
 
 // get 向当前地址发一次请求并读回响应体。请求记进上下文里的 Trace（阶段耗时、新建还是复用连接、对端地址）；
 // 网络错误计入当前地址的连续失败（见 networkFailure），收到响应（含状态码错误，说明连接是通的）清零。
+// 绑定了独立 Limiter 时，按目标主机隔离冷却：当前主机冷却中则尝试其余未冷却候选地址，全部冷却中则不发网络请求、立即返回可回落分类错误。
 func (c *Client) get(ctx context.Context, pathAndQuery string) ([]byte, error) {
-	index := c.current.Load()
-	baseURL := c.baseURLs[int(index)%len(c.baseURLs)]
+	if c.cfg.Limiter == nil {
+		index := c.current.Load()
+		baseURL := c.baseURLs[int(index)%len(c.baseURLs)]
+		return c.doFetch(ctx, index, baseURL, pathAndQuery)
+	}
+
+	startIdx := c.current.Load()
+	var firstCoolingErr error
+	for step := 0; step < len(c.baseURLs); step++ {
+		index := startIdx + uint32(step)
+		baseURL := c.baseURLs[int(index)%len(c.baseURLs)]
+		release, err := c.cfg.Limiter.Acquire(ctx, hostOfBaseURL(baseURL))
+		if err != nil {
+			if errors.Is(err, ErrCoolingDown) {
+				if firstCoolingErr == nil {
+					firstCoolingErr = err
+				}
+				continue
+			}
+			if errors.Is(err, marketdata.ErrRateLimited) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
+		}
+		if step > 0 {
+			if c.current.CompareAndSwap(startIdx, index) {
+				c.failures.Store(0)
+			}
+		}
+		outcome := Outcome{Kind: OutcomeNeutral}
+		defer func() { release(outcome) }()
+		// 单次网络请求超时仅从 Acquire 拿到并发槽与令牌之后开始计时，避免将本地限流排队耗时算入 3 秒单次超时。
+		reqCtx := ctx
+		var cancel context.CancelFunc
+		reqTimeout, hasReqTimeout := marketdata.SelfManagedRequestTimeoutFromContext(ctx)
+		if hasReqTimeout && reqTimeout > 0 {
+			reqCtx, cancel = context.WithTimeout(ctx, reqTimeout)
+			defer cancel()
+		}
+		callStart := time.Now()
+		body, fetchErr := c.doFetch(reqCtx, index, baseURL, pathAndQuery)
+		if hasReqTimeout && errors.Is(fetchErr, context.DeadlineExceeded) && ctx.Err() == nil {
+			fetchErr = fmt.Errorf("%w: request timeout after %s", marketdata.ErrTimeout, reqTimeout)
+		}
+		outcome = classifyLimiterOutcome(reqCtx, time.Since(callStart), fetchErr)
+		return body, fetchErr
+	}
+	return nil, firstCoolingErr
+}
+
+func (c *Client) doFetch(ctx context.Context, index uint32, baseURL, pathAndQuery string) ([]byte, error) {
 	body, err := marketdata.FetchBody(ctx, c.cfg.HTTPClient, httpclient.Request{
 		URL: baseURL + pathAndQuery, MaxBody: 4 << 20,
 		Headers: map[string]string{"User-Agent": stockquote.BrowserUserAgent, "Accept": "*/*", "Referer": "https://quote.eastmoney.com/"},
@@ -219,6 +284,34 @@ func (c *Client) get(ctx context.Context, pathAndQuery string) ([]byte, error) {
 	}
 	c.failures.Store(0)
 	return body, nil
+}
+
+func classifyLimiterOutcome(ctx context.Context, elapsed time.Duration, err error) Outcome {
+	if err == nil {
+		return Outcome{Kind: OutcomeSuccess}
+	}
+	var statusErr *httpclient.StatusError
+	if errors.As(err, &statusErr) {
+		switch {
+		case statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode == http.StatusForbidden:
+			return Outcome{Kind: OutcomeThrottled, Status: statusErr.StatusCode, RetryAfter: statusErr.RetryAfter}
+		case statusErr.StatusCode >= 500:
+			return Outcome{Kind: OutcomeNeutral, Status: statusErr.StatusCode}
+		default:
+			return Outcome{Kind: OutcomeSuccess, Status: statusErr.StatusCode}
+		}
+	}
+	if errors.Is(err, httpclient.ErrBodyTooLarge) {
+		return Outcome{Kind: OutcomeSuccess}
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return Outcome{Kind: OutcomeNeutral}
+	}
+	// 调用方批次预算在极短时间内（< minProbeBudget）即告耗尽，不代表东财主机卡死，按中性处理以免误把探测主机推入翻倍冷却。
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && elapsed < minProbeBudget {
+		return Outcome{Kind: OutcomeNeutral}
+	}
+	return Outcome{Kind: OutcomeTransportFailure}
 }
 
 // networkFailure 记一次网络错误（超时也算：后端卡住时留在原地址只会一直卡住）。调用方取消不算；出错时用的已经不是

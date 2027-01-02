@@ -20,13 +20,18 @@ type Config struct {
 	// BaseURL 是标的列表（clist）的地址；KlineBaseURL 是 K 线的地址。两者不同：5m K 线只在 push2his 有数据。
 	BaseURL                  string
 	KlineBaseURL             string
+	KlineBaseURLs            []string
 	KlineEndpoint            string
 	SourceID                 string
 	HTTPClient               *http.Client
 	Now                      func() time.Time
 	InstrumentRequestTimeout time.Duration
 	RateLimit                marketdata.RateLimitPolicy
+	LocalRateLimit           *marketdata.LocalRateLimitPolicy
+	Local                    *marketdata.LocalState
 	MaxBarsPerRequest        int
+	// KlineLimiter 是可选的独立 K 线限流与按主机冷却器（collector-stream 常驻 local 模式注入，与 stockquote 标的同步限流器隔离）。
+	KlineLimiter *eastmoneykline.Limiter
 }
 
 type Provider struct {
@@ -40,6 +45,14 @@ type Provider struct {
 }
 
 func New(cfg Config) *Provider {
+	provider, err := NewProvider(cfg)
+	if err != nil {
+		panic(err)
+	}
+	return provider
+}
+
+func NewProvider(cfg Config) (*Provider, error) {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = stockquote.EastMoneyPushBase
 	}
@@ -49,11 +62,33 @@ func New(cfg Config) *Provider {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.InstrumentRequestTimeout <= 0 {
+		cfg.InstrumentRequestTimeout = 15 * time.Second
+	}
+	if cfg.KlineLimiter == nil && cfg.Local != nil {
+		limiter, sharedClient, err := eastmoneykline.LocalResources(cfg.Local, cfg.LocalRateLimit, cfg.InstrumentRequestTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("初始化东方财富 local 限流器失败：%w", err)
+		}
+		cfg.KlineLimiter = limiter
+		if cfg.HTTPClient == nil {
+			cfg.HTTPClient = sharedClient
+		}
+	}
 	if cfg.RateLimit.RequestsPerSecond <= 0 {
 		cfg.RateLimit = eastmoneykline.DefaultRateLimit()
 	}
-	if cfg.InstrumentRequestTimeout <= 0 {
-		cfg.InstrumentRequestTimeout = 15 * time.Second
+	if cfg.KlineLimiter != nil {
+		limCfg := cfg.KlineLimiter.Config()
+		cfg.RateLimit.RequestsPerSecond = limCfg.RequestsPerSecond
+		cfg.RateLimit.Burst = limCfg.Burst
+		cfg.RateLimit.MaxConcurrent = limCfg.MaxConcurrent
+		if cfg.RateLimit.Cooldown <= 0 {
+			cfg.RateLimit.Cooldown = limCfg.CooldownInitial
+		}
+		if cfg.RateLimit.RequestTimeout <= 0 {
+			cfg.RateLimit.RequestTimeout = 5 * time.Second
+		}
 	}
 	if cfg.HTTPClient == nil {
 		// Keep the HTTP transport at least as patient as the instrument page
@@ -63,12 +98,12 @@ func New(cfg Config) *Provider {
 	instrumentRateLimit := cfg.RateLimit
 	instrumentRateLimit.RequestTimeout = cfg.InstrumentRequestTimeout
 	klines := eastmoneykline.New(eastmoneykline.Config{
-		BaseURL: cfg.KlineBaseURL, Endpoint: cfg.KlineEndpoint, ProviderID: providerID, SourceID: cfg.SourceID,
-		HTTPClient: cfg.HTTPClient, Now: cfg.Now, MaxBarsPerRequest: cfg.MaxBarsPerRequest,
+		BaseURL: cfg.KlineBaseURL, BaseURLs: cfg.KlineBaseURLs, Endpoint: cfg.KlineEndpoint, ProviderID: providerID, SourceID: cfg.SourceID,
+		HTTPClient: cfg.HTTPClient, Now: cfg.Now, MaxBarsPerRequest: cfg.MaxBarsPerRequest, Limiter: cfg.KlineLimiter,
 		Frequencies: klineFrequencies, SecID: func(req marketdata.KlineRequest) (string, error) { return commonsrc.EastMoneySecID(req.SubjectID) }, VolumeMultiplier: volumeMultiplier,
 		Location: klineLocation, DailyClose: 15 * time.Hour,
 	})
-	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), client: cfg.HTTPClient, now: cfg.Now, klines: klines, rateLimit: cfg.RateLimit, instrumentRateLimit: instrumentRateLimit}
+	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), client: cfg.HTTPClient, now: cfg.Now, klines: klines, rateLimit: cfg.RateLimit, instrumentRateLimit: instrumentRateLimit}, nil
 }
 
 func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
@@ -96,9 +131,13 @@ func (p *Provider) KlineSpec() marketdata.KlineSpec {
 			"1h": {MaxLookback: 30 * 24 * time.Hour},
 			"1d": {SupportsArbitraryRange: true},
 		},
-		RateLimit: p.rateLimit,
+		RateLimit:           p.rateLimit,
+		SelfManagedCooldown: p.klines.Limiter() != nil,
 	}
 }
+
+// KlineLimiter 返回绑定的独立 K 线限流器（无状态模式下为 nil）。
+func (p *Provider) KlineLimiter() *eastmoneykline.Limiter { return p.klines.Limiter() }
 
 func (p *Provider) InstrumentSpec() marketdata.InstrumentSpec {
 	return marketdata.InstrumentSpec{

@@ -24,9 +24,10 @@ func (realClock) Now() time.Time {
 }
 
 type FeedGuard struct {
-	policy RateLimitPolicy
-	clock  Clock
-	sleep  SleepFunc
+	policy              RateLimitPolicy
+	clock               Clock
+	sleep               SleepFunc
+	selfManagedCooldown bool
 
 	sem chan struct{}
 
@@ -56,28 +57,53 @@ func NewFeedGuard(policy RateLimitPolicy, clock Clock, sleep SleepFunc) (*FeedGu
 }
 
 func (g *FeedGuard) Do(ctx context.Context, fn func(context.Context) error) error {
-	select {
-	case g.sem <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() {
-		<-g.sem
-	}()
-	if err := g.wait(ctx); err != nil {
+	// 数据源自带独立限流与按主机冷却器（如 local 模式下的东财 K 线源）时，并发槽与令牌桶由内层在完成内存冷却快拒检查之后执行，
+	// 外层不再重复排队睡眠，避免冷却期内大批请求在进入内层快拒前先在 FeedGuard.wait 中干等令牌。
+	if !g.selfManagedCooldown {
+		select {
+		case g.sem <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		defer func() {
+			<-g.sem
+		}()
+		if err := g.wait(ctx); err != nil {
+			return err
+		}
+	} else if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	requestCtx, cancel := context.WithTimeout(ctx, g.policy.RequestTimeout)
-	defer cancel()
+	baseCtx := ctx
+	var (
+		requestCtx = baseCtx
+		cancel     context.CancelFunc
+	)
+	if g.selfManagedCooldown {
+		// 自管限流与冷却的数据源会在内层 Acquire 排队完成后才按单次网络超时派生子 ctx，
+		// 避免几十路并发在本地排队等待 4 个并发槽时，把排队耗时算进 3 秒单次请求超时导致成片误超时与误冷却。
+		if g.adaptive != nil {
+			baseCtx = WithAdaptiveRateCap(baseCtx, g.adaptive.Rate())
+		}
+		if g.policy.RequestTimeout > 0 {
+			baseCtx = WithSelfManagedRequestTimeout(baseCtx, g.policy.RequestTimeout)
+		}
+		requestCtx = baseCtx
+	} else {
+		requestCtx, cancel = context.WithTimeout(baseCtx, g.policy.RequestTimeout)
+		defer cancel()
+	}
 	err := fn(requestCtx)
-	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+	if !g.selfManagedCooldown && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		err = fmt.Errorf("%w: request timeout after %s", ErrTimeout, g.policy.RequestTimeout)
 	}
-	if errors.Is(err, ErrRateLimited) {
+	if errors.Is(err, ErrRateLimited) && !g.selfManagedCooldown {
 		g.setCooldown()
 	}
-	if g.adaptive != nil {
+	// 未实际发出网络请求的内存冷却快拒（ErrCoolingDown）与本地排队预算不足快拒（ErrLocalWaitBudget）
+	// 均不反馈给 AdaptiveRate，防止未发包的本地拒绝把进程级自适应速率误砸穿。
+	if g.adaptive != nil && !errors.Is(err, ErrCoolingDown) && !errors.Is(err, ErrLocalWaitBudget) {
 		g.adaptive.Observe(err)
 	}
 	return err
@@ -408,7 +434,7 @@ func (s *RouterSession) FetchKlines(ctx context.Context, req KlineRequest, candi
 			lastErr = err
 			continue
 		}
-		guard, err := s.router.feedGuard(providerID, spec.RateLimit, req.Adaptive)
+		guard, err := s.router.feedGuardWithOptions(providerID, spec.RateLimit, req.Adaptive, spec.SelfManagedCooldown)
 		if err != nil {
 			s.breaker.Observe(ctx, providerID, err)
 			return nil, err
@@ -454,10 +480,14 @@ func (s *RouterSession) KlineSpec(providerID string) (KlineSpec, error) {
 }
 
 func (r *Router) feedGuard(providerID string, policy RateLimitPolicy, adaptive bool) (*FeedGuard, error) {
+	return r.feedGuardWithOptions(providerID, policy, adaptive, false)
+}
+
+func (r *Router) feedGuardWithOptions(providerID string, policy RateLimitPolicy, adaptive, selfManagedCooldown bool) (*FeedGuard, error) {
 	r.guardsMu.Lock()
 	defer r.guardsMu.Unlock()
 
-	guardKey := providerID + "\x00" + strconv.FormatBool(adaptive)
+	guardKey := providerID + "\x00" + strconv.FormatBool(adaptive) + "\x00" + strconv.FormatBool(selfManagedCooldown)
 	guard, ok := r.feedGuardsByID[guardKey]
 	if ok {
 		return guard, nil
@@ -466,6 +496,7 @@ func (r *Router) feedGuard(providerID string, policy RateLimitPolicy, adaptive b
 	if err != nil {
 		return nil, err
 	}
+	created.selfManagedCooldown = selfManagedCooldown
 	if adaptive {
 		created.adaptive = sharedAdaptiveRate(providerID, policy.RequestsPerSecond, r.clock)
 	}

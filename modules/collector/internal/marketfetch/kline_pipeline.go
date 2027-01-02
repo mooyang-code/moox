@@ -520,6 +520,10 @@ func fetchKlinesFromChain(ctx context.Context, session *marketdata.RouterSession
 				return nil, provider, (startIndex + attempts) % len(chain), attempts, err
 			}
 			lastErr = err
+			if errors.Is(err, marketdata.ErrCoolingDown) {
+				// 目标主机处于内存冷却快拒期（0 网络请求），已计入批次熔断失败，不再对当前来源空转重试剩余次数，直接切往下一备源。
+				break
+			}
 		}
 	}
 	if lastErr == nil {

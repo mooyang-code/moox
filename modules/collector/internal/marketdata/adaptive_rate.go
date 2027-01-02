@@ -1,6 +1,7 @@
 package marketdata
 
 import (
+	"context"
 	"errors"
 	"math"
 	"sync"
@@ -85,11 +86,13 @@ const (
 )
 
 // pressureOf 把一次请求的结果归为压力信号：限流、繁忙是强信号；超时、断连、HTTP 状态异常是弱信号；
-// 其余错误（还没出这根 K 线、标的不支持、解析失败）与速率无关，不参与调节。
+// 未实际发出网络请求的内存冷却快拒（ErrCoolingDown）、本地限流排队预算不足快拒（ErrLocalWaitBudget）及其他错误与速率无关，不参与调节。
 func pressureOf(err error) (signal pressure, counted bool) {
 	switch {
 	case err == nil:
 		return pressureNone, true
+	case errors.Is(err, ErrCoolingDown), errors.Is(err, ErrLocalWaitBudget):
+		return pressureNone, false
 	case errors.Is(err, ErrRateLimited), errors.Is(err, ErrRemoteBusy):
 		return pressureStrong, true
 	case errors.Is(err, ErrTimeout), errors.Is(err, ErrTCP), errors.Is(err, ErrHTTPStatus):
@@ -190,4 +193,58 @@ func sharedAdaptiveRate(provider string, max float64, clock Clock) *AdaptiveRate
 	}
 	created, _ := adaptiveRates.LoadOrStore(provider, newAdaptiveRate(provider, max, clock))
 	return created.(*AdaptiveRate)
+}
+
+// SharedAdaptiveRateSnapshot 返回进程内某个行情源当前已初始化的自适应速率值（未初始化时返回 0, false）。
+func SharedAdaptiveRateSnapshot(provider string) (float64, bool) {
+	existing, ok := adaptiveRates.Load(provider)
+	if !ok {
+		return 0, false
+	}
+	return existing.(*AdaptiveRate).Rate(), true
+}
+
+// ResetSharedAdaptiveRate 移除进程内某个行情源的自适应速率实例，仅供隔离单测使用。
+func ResetSharedAdaptiveRate(provider string) {
+	adaptiveRates.Delete(provider)
+}
+
+type (
+	adaptiveRateCapKey           struct{}
+	selfManagedRequestTimeoutKey struct{}
+)
+
+// WithAdaptiveRateCap 在上下文中注入外层自适应调速器的当前每秒请求上限（供内置独立限流器按需收紧速率）。
+func WithAdaptiveRateCap(ctx context.Context, rps float64) context.Context {
+	if ctx == nil || !(rps > 0) || math.IsNaN(rps) || math.IsInf(rps, 0) {
+		return ctx
+	}
+	return context.WithValue(ctx, adaptiveRateCapKey{}, rps)
+}
+
+// AdaptiveRateCapFromContext 读取外层自适应调速器注入的当前每秒请求上限（供内置独立限流器按需收紧速率）。
+func AdaptiveRateCapFromContext(ctx context.Context) (float64, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	rps, ok := ctx.Value(adaptiveRateCapKey{}).(float64)
+	return rps, ok && rps > 0
+}
+
+// WithSelfManagedRequestTimeout 在上下文中注入单次网络请求超时（供自管限流与冷却的数据源在 Acquire 排队完成后启用，
+// 避免将排队等槽耗时算进单次网络请求超时）。
+func WithSelfManagedRequestTimeout(ctx context.Context, timeout time.Duration) context.Context {
+	if ctx == nil || timeout <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, selfManagedRequestTimeoutKey{}, timeout)
+}
+
+// SelfManagedRequestTimeoutFromContext 读取由 FeedGuard 为自管冷却源注入的单次网络请求超时。
+func SelfManagedRequestTimeoutFromContext(ctx context.Context) (time.Duration, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	timeout, ok := ctx.Value(selfManagedRequestTimeoutKey{}).(time.Duration)
+	return timeout, ok && timeout > 0
 }

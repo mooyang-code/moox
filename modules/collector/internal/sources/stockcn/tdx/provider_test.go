@@ -584,3 +584,47 @@ func TestFetchKlinesIntradayNoRefetchWhenFormingBarMissing(t *testing.T) {
 	require.Len(t, server.requests, 1, "%v", server.requests)
 	require.Equal(t, cst("2026-11-04", "09:55").UTC(), rows[len(rows)-1].BarStart)
 }
+
+// 多段分散长停牌端到端测试：A 股 Provider 每页对应 1 次 TCP 建连，验证 3 次线性平移未命中后走有界二分兜底（探针 <= 5、总建连 <= 9）完整命中目标窗口。
+func TestFetchKlinesIntradayMultiSegmentSuspensionsBinaryFallback(t *testing.T) {
+	now := cst("2026-12-03", "16:00")
+	clock, err := markets.Clock("stockcn", "5m")
+	require.NoError(t, err)
+	buckets, err := clock.Between(cst("2026-01-05", "09:30").UTC(), now.UTC(), 50000)
+	require.NoError(t, err)
+
+	server := &fakeServer{category: tdxwire.Category5Min}
+	for i, b := range buckets {
+		day := b.Start.In(shanghai).Format(time.DateOnly)
+		if (day >= "2026-02-09" && day <= "2026-03-04") ||
+			(day >= "2026-04-20" && day <= "2026-05-22") ||
+			(day >= "2026-07-06" && day <= "2026-08-21") ||
+			(day >= "2026-09-21" && day <= "2026-11-13") {
+			continue
+		}
+		price := 50 + float64(i%50)*0.1
+		server.bars = append(server.bars, tdxwire.Bar{
+			Time: b.End.In(shanghai), Open: price, High: price + 1, Low: price - 1, Close: price + 0.2, Volume: 1000, Amount: 100000,
+		})
+	}
+
+	provider := New(Config{Now: func() time.Time { return now }, MaxBarsPerRequest: 800})
+	provider.fetchPage = server.page
+	start, end := cst("2026-06-15", "09:30").UTC(), cst("2026-06-16", "00:00").UTC()
+	rows, err := provider.FetchKlines(context.Background(), marketdata.KlineRequest{
+		SubjectID: "600519.XSHG", ProviderSymbol: "sh600519", ExchangeID: "XSHG", Frequency: "5m", RequestID: "multi-suspension",
+		Limit: 48, StartTime: start, EndTime: end,
+	})
+	require.NoError(t, err)
+	require.Greater(t, len(server.requests), 4, "3 次线性 windowShift 必须未命中并进入二分兜底：%v", server.requests)
+	require.LessOrEqual(t, len(server.requests)-4, 5, "二分探针次数必须严格 <= 5：%v", server.requests)
+	require.LessOrEqual(t, len(server.requests), 9, "总建连/请求数必须严格 <= 9：%v", server.requests)
+
+	inRange := 0
+	for _, row := range rows {
+		if !row.BarStart.Before(start) && row.BarStart.Before(end) {
+			inRange++
+		}
+	}
+	require.Equal(t, 48, inRange, "2026-06-15 全天 48 根 5m 必须完整返回")
+}

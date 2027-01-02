@@ -19,3 +19,11 @@ provider:
     max_concurrent: 4
     cooldown: 1s
     request_timeout: 5s
+  local_rate_limit:
+    requests_per_second: 12
+    burst: 8
+    max_concurrent: 4
+    cooldown_failures: 6
+    cooldown_initial: 30s
+    cooldown_max: 10m
+    request_timeout: 5s

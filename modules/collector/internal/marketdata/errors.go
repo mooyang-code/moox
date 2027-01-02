@@ -15,6 +15,8 @@ var (
 	ErrTimeout                   = errors.New("timeout")
 	ErrTCP                       = errors.New("tcp error")
 	ErrRateLimited               = errors.New("rate limited")
+	ErrCoolingDown               = errors.New("provider host cooling down")
+	ErrLocalWaitBudget           = errors.New("local rate limit wait exceeds request deadline")
 	ErrRemoteBusy                = errors.New("remote busy")
 	ErrHTTPStatus                = errors.New("http status")
 	ErrProtocol                  = errors.New("protocol error")

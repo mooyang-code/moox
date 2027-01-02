@@ -56,8 +56,9 @@ func New(cfg *Config, version string, registerer prometheus.Registerer) (*App, e
 	newStorage := func() (marketfetch.Storage, error) {
 		return marketfetch.NewMarketStorage(gateway)
 	}
+	localRuntime := marketwiring.NewLocalRuntime()
 	app.Executor = localexec.New(cfg.SpaceIDs, cfg.LocalExecutor.Concurrency, func() *marketfetch.Handler {
-		handler := marketwiring.NewHandler()
+		handler := localRuntime.NewHandler()
 		handler.NewStorage = newStorage
 		return handler
 	})
