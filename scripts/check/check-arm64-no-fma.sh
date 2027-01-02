@@ -11,6 +11,7 @@ cd "$ROOT_DIR"
 MODULE_PREFIX="github.com/mooyang-code/moox"
 
 TARGETS=(
+    ./packages/stockrule
     ./packages/strategycore/dsl
     ./packages/strategycore/engine
     ./packages/strategycore/frame

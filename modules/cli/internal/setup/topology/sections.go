@@ -112,7 +112,7 @@ func (r *CollectorRetention) Validate() error {
 
 // DefaultEgressHTTPDomains 是没写 [egress_proxy] http_domains 时出口代理的 HTTP 白名单。
 func DefaultEgressHTTPDomains() []string {
-	return []string{"*.binance.com", "data-api.binance.vision", "openapi.okx.com"}
+	return []string{"*.binance.com", "data-api.binance.vision", "openapi.okx.com", "api.hyperliquid.xyz", "api.hyperliquid-testnet.xyz"}
 }
 
 // EgressProxy 是 [egress_proxy]：出口代理允许访问的上游域名。

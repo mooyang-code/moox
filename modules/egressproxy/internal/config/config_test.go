@@ -27,6 +27,8 @@ func TestStrictConfiguration(t *testing.T) {
 }
 
 func TestShippedConfiguration(t *testing.T) {
-	_, err := Load("../../config/app.yaml")
+	cfg, err := Load("../../config/app.yaml")
 	require.NoError(t, err)
+	require.Contains(t, cfg.Domains, "api.hyperliquid.xyz")
+	require.Contains(t, cfg.Domains, "api.hyperliquid-testnet.xyz")
 }

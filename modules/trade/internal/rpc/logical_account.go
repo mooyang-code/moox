@@ -180,7 +180,7 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 			readiness = readinessByLogical[record.LogicalAccountID]
 		}
 		pb := logicalAccountToPB(record, members, markets, readiness)
-		applyRiskRestriction(pb, restrictionsByLogical[record.LogicalAccountID], riskapp.TotalEventsOf(totalRestrictions, record.SpaceID, record.Environment))
+		applyRiskRestriction(pb, restrictionsByLogical[record.LogicalAccountID], riskapp.TotalEventsOf(totalRestrictions, record.SpaceID, record.Environment, record.SettlementAsset))
 		pb.PositionCount = counts[record.LogicalAccountID]
 		pb.TotalEquity = h.totalEquity(ctx, spaceID, record.LogicalAccountID)
 		applyLogicalAccountPerformance(pb, perfSummaries[record.LogicalAccountID])
@@ -427,7 +427,7 @@ func (h *LogicalAccountServer) logicalAccount(
 		log.WarnContextf(ctx, "组合 %s 的风控记录读取失败：%v", record.LogicalAccountID, err)
 	}
 	totals, err := st.ListRiskTotalEvents(ctx, store.RiskTotalEventQuery{
-		SpaceID: record.SpaceID, Environment: record.Environment, ActiveOnly: true,
+		SpaceID: record.SpaceID, Environment: record.Environment, SettlementAsset: record.SettlementAsset, ActiveOnly: true,
 	})
 	if err != nil {
 		log.WarnContextf(ctx, "组合 %s 的全部组合风控记录读取失败：%v", record.LogicalAccountID, err)

@@ -394,7 +394,7 @@ func (l *RequestLimiter) waitToken(ctx context.Context) error {
 	l.mu.Lock()
 	now := l.now()
 	if elapsed := now.Sub(l.last); elapsed > 0 {
-		l.tokens = math.Min(float64(l.cfg.Burst), l.tokens+elapsed.Seconds()*l.cfg.RequestsPerSecond)
+		l.tokens = math.Min(float64(l.cfg.Burst), l.tokens+float64(elapsed.Seconds()*l.cfg.RequestsPerSecond))
 		l.last = now
 	}
 	l.tokens--

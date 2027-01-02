@@ -150,6 +150,7 @@ func TestAllSQLDefinesApprovedIdentityScopes(t *testing.T) {
 		{"t_trade_instruments", []string{"c_exchange", "c_environment", "c_market_type", "c_exchange_symbol"}},
 		{"t_trade_orders", []string{"c_space_id", "c_order_id"}},
 		{"t_trade_orders", []string{"c_space_id", "c_trading_account_id", "c_market_type", "c_client_order_id"}},
+		{"t_trade_orders", []string{"c_space_id", "c_trading_account_id", "c_exchange_cloid"}},
 		{"t_order_fills", []string{"c_space_id", "c_trading_account_id", "c_market_type", "c_exchange_symbol", "c_exchange_trade_id"}},
 		{"t_trading_positions", []string{"c_space_id", "c_trading_account_id", "c_market_type", "c_exchange_symbol", "c_position_side"}},
 		{"t_trading_position_tombstones", []string{"c_space_id", "c_trading_account_id", "c_market_type", "c_exchange_symbol", "c_position_side"}},
@@ -420,7 +421,8 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 			'ux_t_risk_events_active',
 			'idx_t_risk_events_account',
 			'ux_t_risk_total_events_active',
-			'idx_t_risk_total_events_scope'
+			'idx_t_risk_total_events_scope',
+			'ux_t_trade_orders_exchange_cloid'
 		)
 		ORDER BY name
 	`).Scan(&indexes).Error)
@@ -434,6 +436,7 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 		"uk_cashflows_exchange_ref",
 		"ux_t_risk_events_active",
 		"ux_t_risk_total_events_active",
+		"ux_t_trade_orders_exchange_cloid",
 	}, indexes)
 
 	sql := AllSQL()
@@ -617,4 +620,89 @@ func TestRiskSchemaConstraints(t *testing.T) {
 	`).Error, "组合必须存在")
 	require.Error(t, db.Exec(`INSERT INTO t_risk_settings (c_space_id, c_rules_json) VALUES ('crypto', '[]')`).Error)
 	require.NoError(t, db.Exec(`INSERT INTO t_risk_settings (c_space_id, c_rules_json) VALUES ('crypto', '{}')`).Error)
+
+	// 全部组合风控设置与触发记录按（空间，环境，结算币）分桶独立。
+	require.NoError(t, db.Exec(`
+		INSERT INTO t_risk_total_settings (c_space_id, c_environment, c_settlement_asset, c_rules_json)
+		VALUES ('crypto', 'PRODUCTION', 'USDT', '{}'), ('crypto', 'PRODUCTION', 'USDC', '{}')
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_risk_total_settings (c_space_id, c_environment, c_settlement_asset, c_rules_json)
+		VALUES ('crypto', 'PRODUCTION', '', '{}')
+	`).Error, "结算币不能为空")
+	require.Error(t, db.Exec(`
+		INSERT INTO t_risk_total_settings (c_space_id, c_environment, c_settlement_asset, c_rules_json)
+		VALUES ('crypto', 'PRODUCTION', 'usdc', '{}')
+	`).Error, "结算币必须大写规范化")
+	require.Error(t, db.Exec(`
+		INSERT INTO t_risk_total_settings (c_space_id, c_environment, c_settlement_asset, c_rules_json)
+		VALUES ('crypto', 'PRODUCTION', ' USDC ', '{}')
+	`).Error, "结算币不能包含首尾空白")
+
+	insertTotal := func(id, asset, rule string) error {
+		return db.Exec(`
+			INSERT INTO t_risk_total_events (
+				c_space_id, c_event_id, c_environment, c_settlement_asset, c_rule, c_action,
+				c_limit, c_observed, c_base_time, c_base_equity, c_net_cashflow, c_equity, c_triggered_at
+			) VALUES ('crypto', ?, 'PRODUCTION', ?, ?, 'PAUSE', '0.05', '0.06', 1, '100', '0', '94', 2)
+		`, id, asset, rule).Error
+	}
+	require.NoError(t, insertTotal("te-usdt", "USDT", "daily_loss_ratio"))
+	require.NoError(t, insertTotal("te-usdc", "USDC", "daily_loss_ratio"), "不同结算币分桶同规则可并存")
+	require.Error(t, insertTotal("te-usdt-dup", "USDT", "daily_loss_ratio"), "同一结算币分桶同规则最多一条未解除记录")
+	require.Error(t, insertTotal("te-empty", "", "daily_loss_ratio"), "结算币不能为空")
+	require.Error(t, insertTotal("te-lower", "usdt", "daily_loss_ratio"), "总风控事件结算币必须大写规范化")
+	require.Error(t, insertTotal("te-padded", " USDT ", "daily_loss_ratio"), "总风控事件结算币不能含首尾空白")
+
+	// t_trading_accounts 与 t_logical_accounts 同样约束 c_settlement_asset 大写且无首尾空白。
+	require.Error(t, db.Exec(`
+		INSERT INTO t_logical_accounts (c_space_id, c_logical_account_id, c_name, c_environment, c_settlement_asset)
+		VALUES ('crypto', 'la-lower', '小写组合', 'PAPER', 'usdc')
+	`).Error, "组合表结算币必须大写")
+	require.Error(t, db.Exec(`
+		INSERT INTO t_logical_accounts (c_space_id, c_logical_account_id, c_name, c_environment, c_settlement_asset)
+		VALUES ('crypto', 'la-padded', '空白组合', 'PAPER', ' USDC ')
+	`).Error, "组合表结算币不能含空白")
+	require.Error(t, db.Exec(`
+		INSERT INTO t_trading_accounts (
+			c_space_id, c_trading_account_id, c_name, c_exchange, c_markets,
+			c_execution_mode, c_live_environment, c_credential_secret_id,
+			c_settlement_asset, c_status
+		) VALUES ('crypto', 'ta-lower', '小写账户', 'hyperliquid', 'swap', 'PAPER', '', '', 'usdc', 'ENABLED')
+	`).Error, "交易账户表结算币必须大写")
+	require.Error(t, db.Exec(`
+		INSERT INTO t_trading_accounts (
+			c_space_id, c_trading_account_id, c_name, c_exchange, c_markets,
+			c_execution_mode, c_live_environment, c_credential_secret_id,
+			c_settlement_asset, c_status
+		) VALUES ('crypto', 'ta-padded', '空白账户', 'hyperliquid', 'swap', 'PAPER', '', '', ' USDC ', 'ENABLED')
+	`).Error, "交易账户表结算币不能含空白")
+}
+
+func TestExecutionSchemaCloidConstraints(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(AllSQL()).Error)
+	require.NoError(t, db.Exec(`PRAGMA foreign_keys = OFF`).Error)
+
+	insertOrder := func(orderID, clientID, cloid string) error {
+		return db.Exec(`
+			INSERT INTO t_trade_orders (
+				c_space_id, c_order_id, c_trading_account_id, c_client_order_id, c_exchange_cloid,
+				c_exchange, c_market_type, c_instrument_id, c_exchange_symbol, c_order_type, c_side,
+				c_quantity, c_reference_price, c_reference_price_at, c_owner_type, c_owner_id, c_state
+			) VALUES ('crypto', ?, 'hl-1', ?, ?, 'hyperliquid', 'swap', 'BTC-USDC-SWAP', 'BTC', 'LIMIT', 'BUY',
+				'1', '100000', 1, 'EXTERNAL', 'x', 'OPEN')
+		`, orderID, clientID, cloid).Error
+	}
+	validCloid := "0x0123456789abcdef0123456789abcdef"
+	require.NoError(t, insertOrder("o1", "c1", validCloid))
+	require.Error(t, insertOrder("o2", "c2", validCloid), "同账户相同非空 cloid 必须被唯一索引拦截")
+	require.NoError(t, insertOrder("o3", "c3", ""), "空 cloid 允许共存")
+	require.NoError(t, insertOrder("o4", "c4", ""), "多条空 cloid 允许共存")
+	require.Error(t, insertOrder("o5", "c5", "0x0123456789ABCDEF0123456789ABCDEF"), "大写十六进制必须拒绝")
+	require.Error(t, insertOrder("o5b", "c5b", "0xA123456789abcdef0123456789abcdef"), "单个大写十六进制字符必须拒绝")
+	require.Error(t, insertOrder("o5c", "c5c", "0xzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"), "非十六进制小写字符必须拒绝")
+	require.Error(t, insertOrder("o6", "c6", "0x1234"), "非 34 字符必须拒绝")
+	require.Error(t, insertOrder("o7", "c7", "110123456789abcdef0123456789abcdef"), "非 0x 前缀必须拒绝")
 }

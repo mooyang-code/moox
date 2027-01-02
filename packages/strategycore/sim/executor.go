@@ -50,6 +50,7 @@ type Executor struct {
 	recordEvents    bool
 	recordPositions bool
 	trackCapacity   bool
+	dayKeyFn        func(time.Time) string
 	limits          *PriceLimitTracker
 	hasPending      bool
 	pendingDec      engine.Decision
@@ -58,14 +59,17 @@ type Executor struct {
 	previousEquity  float64
 
 	// 槽位级持仓簿步进复用缓冲（避免每根构造 DecisionTargets / HeldKeys 等中间映射与切片）。
-	slotPrices    []position.SlotEntry
-	slotClose     []position.SlotEntry
-	slotAdj       []position.SlotEntry
-	slotFunding   []position.SlotEntry
-	slotTargets   []position.SlotTarget
-	slotNoBuy     []uint32
-	slotNoSell    []uint32
-	slotSuspended []uint32
+	slotPrices     []position.SlotEntry
+	slotClose      []position.SlotEntry
+	slotAdj        []position.SlotEntry
+	slotAmounts    []position.SlotEntry
+	slotFunding    []position.SlotEntry
+	slotTargets    []position.SlotTarget
+	slotNoBuy      []uint32
+	slotNoSell     []uint32
+	slotSuspended  []uint32
+	slotPairGroups [][2]uint32
+	pairIDBuf      []string
 }
 
 // NewExecutor 构造纯内存仿真逐期执行器。
@@ -74,6 +78,7 @@ func NewExecutor(resolved frame.Resolved, duration time.Duration, opts Options) 
 	pb := position.NewBook(initialEquity, opts.SpotFeeBps, opts.SwapFeeBps, opts.liquidateAfter())
 	pb.SlippageRate = opts.SlippageBps / 10000
 	pb.RebalanceThreshold = opts.RebalanceThreshold
+	pb.CostModel = opts.CostModel
 	recordEvents := opts.RecordBars || opts.RecordEvents || opts.OnBar != nil
 	recordPositions := (opts.RecordBars || opts.OnBar != nil) && !opts.CompactBars
 	if !recordEvents && !recordPositions {
@@ -90,7 +95,8 @@ func NewExecutor(resolved frame.Resolved, duration time.Duration, opts Options) 
 		hasAdjFactor:    opts.HasAdjFactor,
 		recordEvents:    recordEvents,
 		recordPositions: recordPositions,
-		trackCapacity:   opts.HasAmount || recordEvents || recordPositions,
+		trackCapacity:   opts.trackCapacity(recordEvents, recordPositions),
+		dayKeyFn:        PeriodDayKey(resolved.Calendar, resolved.Bar, duration),
 		limits:          limits,
 		pairs:           map[string][]string{},
 		previousEquity:  initialEquity,
@@ -126,7 +132,13 @@ func (e *Executor) SeedPreviousDay(firstBar period.PeriodBoundaries, markets []M
 }
 
 // stepBookMaps 将当期已过滤的 map 行情与目标装载到 Book 复用的槽位缓冲并执行 Book.StepSlots。
-func (e *Executor) stepBookMaps(prices, closePrices, adjFactors, funding map[string]float64, noBuy, noSell, suspended map[string]bool, decision engine.Decision, okBar bool) position.Outcome {
+func (e *Executor) stepBookMaps(
+	prices, closePrices, adjFactors, amounts, funding map[string]float64,
+	noBuy, noSell, suspended map[string]bool,
+	decision engine.Decision,
+	okBar bool,
+	tradingDay string,
+) position.Outcome {
 	tbl := e.posBook.SlotTable()
 	e.slotPrices = e.slotPrices[:0]
 	for k, p := range prices {
@@ -147,6 +159,23 @@ func (e *Executor) stepBookMaps(prices, closePrices, adjFactors, funding map[str
 	for k, a := range adjFactors {
 		if a > 0 {
 			e.slotAdj = append(e.slotAdj, position.SlotEntry{Slot: tbl.Intern(k), Value: a})
+		}
+	}
+	e.slotTargets = e.slotTargets[:0]
+	for _, target := range decision.Targets {
+		s := tbl.Intern(engine.TargetKey(target.InstrumentID, target.Market))
+		e.slotTargets = append(e.slotTargets, position.SlotTarget{
+			Slot:   s,
+			Weight: target.Weight.Float64(),
+			Hold:   target.Hold,
+		})
+	}
+	e.slotAmounts = e.slotAmounts[:0]
+	for k, amt := range amounts {
+		if amt >= 0 {
+			if s, ok := tbl.Lookup(k); ok {
+				e.slotAmounts = append(e.slotAmounts, position.SlotEntry{Slot: s, Value: amt})
+			}
 		}
 	}
 	hasFunding := funding != nil
@@ -182,20 +211,13 @@ func (e *Executor) stepBookMaps(prices, closePrices, adjFactors, funding map[str
 			}
 		}
 	}
-	e.slotTargets = e.slotTargets[:0]
-	for _, target := range decision.Targets {
-		s := tbl.Intern(engine.TargetKey(target.InstrumentID, target.Market))
-		e.slotTargets = append(e.slotTargets, position.SlotTarget{
-			Slot:   s,
-			Weight: target.Weight.Float64(),
-			Hold:   target.Hold,
-		})
-	}
+	e.slotPairGroups = e.buildSlotPairGroups(tbl, decision, okBar)
 	return e.posBook.StepSlots(position.SlotStep{
 		Prices:        e.slotPrices,
 		ClosePrices:   e.slotClose,
 		HasClose:      hasClose,
 		AdjFactors:    e.slotAdj,
+		Amounts:       e.slotAmounts,
 		NoBuySlots:    e.slotNoBuy,
 		NoSellSlots:   e.slotNoSell,
 		Targets:       e.slotTargets,
@@ -204,7 +226,62 @@ func (e *Executor) stepBookMaps(prices, closePrices, adjFactors, funding map[str
 		HasFunding:    hasFunding,
 		OK:            okBar,
 		TrackCapacity: e.trackCapacity,
+		TradingDay:    tradingDay,
+		PairGroups:    e.slotPairGroups,
 	})
+}
+
+// buildSlotPairGroups 汇总当期新建仓、在持调仓以及目标消失正在平仓的配对双腿槽位组（按 pairID 排序，确定性无冲突）。
+func (e *Executor) buildSlotPairGroups(tbl *position.SlotTable, decision engine.Decision, okBar bool) [][2]uint32 {
+	e.slotPairGroups = e.slotPairGroups[:0]
+	if !okBar || len(e.pairs) == 0 {
+		return nil
+	}
+	var activePairIDs map[string]bool
+	var claimedSlots map[uint32]bool
+	if decision.Status == engine.StatusOK {
+		for _, tgt := range decision.Targets {
+			if tgt.PairID == "" {
+				continue
+			}
+			if activePairIDs == nil {
+				activePairIDs = make(map[string]bool)
+				claimedSlots = make(map[uint32]bool)
+			}
+			activePairIDs[tgt.PairID] = true
+			if s, ok := tbl.Lookup(engine.TargetKey(tgt.InstrumentID, tgt.Market)); ok {
+				claimedSlots[s] = true
+			}
+		}
+	}
+	e.pairIDBuf = e.pairIDBuf[:0]
+	for pid := range e.pairs {
+		e.pairIDBuf = append(e.pairIDBuf, pid)
+	}
+	sort.Strings(e.pairIDBuf)
+	for _, pid := range e.pairIDBuf {
+		legs := e.pairs[pid]
+		if len(legs) != 2 {
+			continue
+		}
+		s0, ok0 := tbl.Lookup(legs[0])
+		s1, ok1 := tbl.Lookup(legs[1])
+		if !ok0 || !ok1 || s0 == s1 {
+			continue
+		}
+		if activePairIDs[pid] {
+			e.slotPairGroups = append(e.slotPairGroups, [2]uint32{s0, s1})
+			continue
+		}
+		// 目标已消失的配对：仅当至少一条腿仍在持仓中且两腿均未被新配对认领时加入同步平仓组。
+		if claimedSlots[s0] || claimedSlots[s1] {
+			continue
+		}
+		if e.posBook.HasHoldingSlot(s0) || e.posBook.HasHoldingSlot(s1) {
+			e.slotPairGroups = append(e.slotPairGroups, [2]uint32{s0, s1})
+		}
+	}
+	return e.slotPairGroups
 }
 
 // stripSuspended 返回去掉停牌标的键的价格映射；没有需要删除的键时直接原样返回（零分配）。
@@ -243,6 +320,11 @@ func (e *Executor) Settle(in SettleInput) (SettleResult, error) {
 		eventFillPrices map[string]float64
 		closeFillPrices map[string]float64
 	)
+	tradingDay := ""
+	if e.dayKeyFn != nil {
+		tradingDay = e.dayKeyFn(in.Bar.BarEnd)
+	}
+	amountsForBook := stripSuspended(in.Amounts, in.SuspendedKeys)
 	rawCloseForLimits := stripSuspended(in.ClosePrices, in.SuspendedKeys)
 	if e.fillMode == FillNextOpen {
 		execDec := engine.Decision{Status: engine.StatusSkipped}
@@ -265,7 +347,10 @@ func (e *Executor) Settle(in SettleInput) (SettleResult, error) {
 		closeForBook := e.FreezeHalfPricedPairs(execDec, closeNoSusp)
 		stepSuspended := pairSuspendedKeys(e.pairs, closeNoSusp, in.SuspendedKeys)
 		noBuy, noSell := e.limits.LimitsFor(in.Bar.BarEnd, openForBook, in.AdjFactors, in.LimitPcts)
-		outcome = e.stepBookMaps(openForBook, closeForBook, in.AdjFactors, in.Funding, noBuy, noSell, stepSuspended, execDec, execOK)
+		outcome = e.stepBookMaps(openForBook, closeForBook, in.AdjFactors, amountsForBook, in.Funding, noBuy, noSell, stepSuspended, execDec, execOK, tradingDay)
+		if outcome.Err != nil {
+			return SettleResult{}, outcome.Err
+		}
 		executed = execOK || (outcome.Bankrupt && outcome.Turnover > 0)
 		// RecordClose 使用未受配对冻结删键影响的收盘价，确保配对存活腿的前收仍准确更新。
 		e.limits.RecordClose(rawCloseForLimits, in.AdjFactors)
@@ -295,7 +380,10 @@ func (e *Executor) Settle(in SettleInput) (SettleResult, error) {
 		closeForBook := e.FreezeHalfPricedPairs(in.Decision, closeNoSusp)
 		stepSuspended := pairSuspendedKeys(e.pairs, closeNoSusp, in.SuspendedKeys)
 		noBuy, noSell := e.limits.LimitsFor(in.Bar.BarEnd, closeForBook, in.AdjFactors, in.LimitPcts)
-		outcome = e.stepBookMaps(closeForBook, nil, in.AdjFactors, in.Funding, noBuy, noSell, stepSuspended, in.Decision, ok)
+		outcome = e.stepBookMaps(closeForBook, nil, in.AdjFactors, amountsForBook, in.Funding, noBuy, noSell, stepSuspended, in.Decision, ok, tradingDay)
+		if outcome.Err != nil {
+			return SettleResult{}, outcome.Err
+		}
 		executed = ok
 		e.limits.RecordClose(rawCloseForLimits, in.AdjFactors)
 		eventFillPrices = closeForBook
@@ -364,8 +452,12 @@ func (e *Executor) settleSlotClose(
 	btcSpotPrice float64,
 	btcSwapPrice float64,
 	params engine.ParamSet,
-) SettleResult {
+) (SettleResult, error) {
 	ok := decision.Status == engine.StatusOK
+	tradingDay := ""
+	if e.dayKeyFn != nil {
+		tradingDay = e.dayKeyFn(bar.BarEnd)
+	}
 	outcome := e.posBook.StepSlots(position.SlotStep{
 		Prices:        prices,
 		AdjFactors:    adjFactors,
@@ -375,7 +467,11 @@ func (e *Executor) settleSlotClose(
 		HasFunding:    hasFunding,
 		OK:            ok,
 		TrackCapacity: e.trackCapacity,
+		TradingDay:    tradingDay,
 	})
+	if outcome.Err != nil {
+		return SettleResult{}, outcome.Err
+	}
 	barReturn := 0.0
 	if e.previousEquity > 0 {
 		barReturn = outcome.EquityAfter/e.previousEquity - 1
@@ -404,7 +500,7 @@ func (e *Executor) settleSlotClose(
 			btcSpotPrice: btcSpotPrice,
 			btcSwapPrice: btcSwapPrice,
 		},
-	}
+	}, nil
 }
 
 // pairSuspendedKeys 在停牌集合的基础上，把因配对另一条腿停牌而被伴随冻结的有价腿也纳入停牌集合，

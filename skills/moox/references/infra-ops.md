@@ -9,7 +9,7 @@
 `moox-egress-proxy` 部署在境外交易机（`trading`），仅监听回环 `11440`（健康端口 `11441`），是 Collector 访问受限外部行情接口（Binance、OKX）的唯一代理出口。
 
 - **默认域名白名单**：未在 `moox.toml` 写 `[egress_proxy] http_domains` 时，默认放行：
-  `["*.binance.com", "data-api.binance.vision", "openapi.okx.com"]`
+  `["*.binance.com", "data-api.binance.vision", "openapi.okx.com", "api.hyperliquid.xyz", "api.hyperliquid-testnet.xyz"]`
 - **匹配与安全规则**：
   - 支持精确域名和 `*.` 子域后缀（**`*.` 不匹配根域**）；不跟随 HTTP 重定向；不读系统代理变量；响应解压上限 32 MiB，单请求预算 60s。
   - 请求头仅放行 `Accept`、`Accept-Language`、`Content-Type`、`User-Agent`；另外**仅对 `api.binance.com`** 放行 `X-MBX-APIKEY`（供币安下架计划只读 Key 使用），其余头与 Cookie/Authorization 一律丢弃。

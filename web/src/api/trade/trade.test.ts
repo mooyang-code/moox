@@ -313,6 +313,7 @@ describe("交易所中文名", () => {
   it("按小写键取值，未知值得到 -", () => {
     expect(trade.exchangeLabel("binance")).toBe("币安");
     expect(trade.exchangeLabel("okx")).toBe("OKX");
+    expect(trade.exchangeLabel("hyperliquid")).toBe("Hyperliquid");
     expect(trade.exchangeLabel("ashare")).toBe("A 股");
     expect(trade.exchangeLabel("hkex")).toBe("港股");
     expect(trade.exchangeLabel("usstock")).toBe("美股");

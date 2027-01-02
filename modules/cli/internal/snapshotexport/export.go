@@ -33,6 +33,10 @@ type Options struct {
 	Metadata       *MetadataBundle
 	TaskBindings   []snapshot.TaskBinding
 	Unrecoverable  []snapshot.UnrecoverableGap
+	// 可选外部手数表（--lot-sizes-file JSON/CSV 或内存映射）：用于为纯本地归档或历史退市港股补充/覆写正整数每手股数。
+	LotSizesFile string
+	LotSizes     map[string]int64
+	LotSizesAsOf string
 
 	// 导出时间范围 [From, To)；为空时按实际导出行情自动推导。
 	From *time.Time
@@ -106,6 +110,19 @@ func ValidateOptions(opts Options) error {
 	if opts.From != nil && opts.To != nil && !opts.To.After(*opts.From) {
 		return errors.New("--to 必须晚于 --from")
 	}
+	for subj, lot := range opts.LotSizes {
+		if strings.TrimSpace(subj) == "" || lot <= 0 {
+			return fmt.Errorf("外部手数表包含非法条目 %q=%d（subject_id 不能为空且 lot_size 须为正整数）", subj, lot)
+		}
+	}
+	if _, err := normalizeLotSizeAsOfDate(opts.LotSizesAsOf); err != nil {
+		return err
+	}
+	if strings.TrimSpace(opts.LotSizesFile) != "" {
+		if _, _, err := LoadLotSizesFile(opts.LotSizesFile); err != nil {
+			return err
+		}
+	}
 	sealedSplit := isSealedSplit(opts)
 	if sealedSplit {
 		if opts.SealFrom == nil || strings.TrimSpace(opts.ResearchDir) == "" || strings.TrimSpace(opts.SealedDir) == "" {
@@ -166,6 +183,10 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	meta, err := resolveMetadataBundle(ctx, spaceID, opts)
+	if err != nil {
+		return Result{}, err
+	}
+	extLots, extLotsAsOf, err := resolveExternalLotSizes(opts)
 	if err != nil {
 		return Result{}, err
 	}
@@ -416,7 +437,8 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		tradRows := snapshot.BuildTradableIntervals(authTagMarkets, fullTagsPIT, fullBarFirst)
 		tradRows = snapshot.ApplyMemberDelistedFallback(tradRows, memberDelistedAt, fullTagsPIT, authTagMarkets, effectiveToMS)
 		tradRows = clipTradableEnd(tradRows, effectiveToMS)
-		uniRows := buildUniverseRows(meta, fullTagsPIT, fullBarFirst, allTagMarkets, authTagMarkets, tradRows, effectiveToMS, false)
+		uniRows := buildUniverseRows(meta, extLots, fullTagsPIT, fullBarFirst, allTagMarkets, authTagMarkets, tradRows, effectiveToMS, false)
+		lotSource, lotAsOf := summarizeUniverseLotSizes(uniRows, meta, extLots, extLotsAsOf)
 		tagStatus := snapshot.EvaluateTagPITStatus(knownTags, fullTagsPIT, effectiveFromMS, meta.HasHistorySource)
 		unrec := clipUnrecoverable(opts.Unrecoverable, effectiveFromMS, effectiveToMS)
 
@@ -431,6 +453,8 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 			fromMS:        effectiveFromMS,
 			toMS:          effectiveToMS,
 			sealed:        false,
+			lotSizeSource: lotSource,
+			lotSizeAsOf:   lotAsOf,
 			datasets:      primaryDatasets,
 			barFiles:      primaryFiles,
 			gaps:          primaryGaps,
@@ -459,8 +483,9 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 	researchTrad := snapshot.BuildTradableIntervals(researchAuthTagMarkets, researchTagsPIT, primaryBarFirst)
 	researchTrad = snapshot.ApplyMemberDelistedFallback(researchTrad, researchMemberDelisted, researchTagsPIT, researchAuthTagMarkets, sealMS)
 	researchTrad = snapshot.ClipTradableForResearch(researchTrad, sealMS)
-	researchUni := buildUniverseRows(meta, researchTagsPIT, primaryBarFirst, allTagMarkets, researchAuthTagMarkets, researchTrad, sealMS, true)
+	researchUni := buildUniverseRows(meta, extLots, researchTagsPIT, primaryBarFirst, allTagMarkets, researchAuthTagMarkets, researchTrad, sealMS, true)
 	researchUni = snapshot.ClipUniverseForResearch(researchUni, sealMS, primaryBarFirst, researchTagsPIT, allTagMarkets)
+	researchLotSource, researchLotAsOf := summarizeUniverseLotSizes(researchUni, meta, extLots, extLotsAsOf)
 	researchTagStatus := snapshot.EvaluateTagPITStatus(researchTagIDs, researchTagsPIT, effectiveFromMS, meta.HasHistorySource)
 	researchUnrec := clipUnrecoverable(opts.Unrecoverable, effectiveFromMS, sealMS)
 
@@ -471,7 +496,8 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 	sealedTrad := snapshot.BuildTradableIntervals(sealedAuthTagMarkets, fullTagsPIT, fullBarFirst)
 	sealedTrad = snapshot.ApplyMemberDelistedFallback(sealedTrad, sealedMemberDelisted, fullTagsPIT, sealedAuthTagMarkets, effectiveToMS)
 	sealedTrad = clipTradableEnd(sealedTrad, effectiveToMS)
-	sealedUni := buildUniverseRows(meta, fullTagsPIT, fullBarFirst, allTagMarkets, sealedAuthTagMarkets, sealedTrad, effectiveToMS, false)
+	sealedUni := buildUniverseRows(meta, extLots, fullTagsPIT, fullBarFirst, allTagMarkets, sealedAuthTagMarkets, sealedTrad, effectiveToMS, false)
+	sealedLotSource, sealedLotAsOf := summarizeUniverseLotSizes(sealedUni, meta, extLots, extLotsAsOf)
 	sealedTagStatus := snapshot.EvaluateTagPITStatus(sealedTagIDs, fullTagsPIT, sealMS, meta.HasHistorySource)
 	sealedUnrec := clipUnrecoverable(opts.Unrecoverable, sealMS, effectiveToMS)
 
@@ -487,6 +513,8 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		toMS:          sealMS,
 		sealed:        false,
 		sealFrom:      sealRFC3339,
+		lotSizeSource: researchLotSource,
+		lotSizeAsOf:   researchLotAsOf,
 		datasets:      primaryDatasets,
 		barFiles:      primaryFiles,
 		gaps:          primaryGaps,
@@ -513,6 +541,8 @@ func Export(ctx context.Context, opts Options) (Result, error) {
 		toMS:           effectiveToMS,
 		sealed:         true,
 		sealFrom:       sealRFC3339,
+		lotSizeSource:  sealedLotSource,
+		lotSizeAsOf:    sealedLotAsOf,
 		sealEnc:        sealEnc,
 		sealPassphrase: opts.SealPassphrase,
 		datasets:       sealedDatasets,
@@ -566,6 +596,8 @@ type finalizeInput struct {
 	toMS           int64
 	sealed         bool
 	sealFrom       string
+	lotSizeSource  string
+	lotSizeAsOf    string
 	sealEnc        *sealedEncryptSink
 	sealPassphrase []byte
 	datasets       []snapshot.DatasetManifest
@@ -626,6 +658,8 @@ func finalizeSnapshotStage(in finalizeInput) (SnapshotSummary, error) {
 		SealID:        sealID,
 		SealFrom:      in.sealFrom,
 		ContentSHA256: contentSHA,
+		LotSizeSource: in.lotSizeSource,
+		LotSizeAsOf:   in.lotSizeAsOf,
 		From:          time.UnixMilli(in.fromMS).UTC().Format(time.RFC3339),
 		To:            time.UnixMilli(in.toMS).UTC().Format(time.RFC3339),
 		Datasets:      in.datasets,
@@ -718,6 +752,8 @@ func finalizeEncryptedSealedStage(in finalizeInput) (SnapshotSummary, error) {
 		SealID:        sealID,
 		SealFrom:      in.sealFrom,
 		ContentSHA256: contentSHA,
+		LotSizeSource: in.lotSizeSource,
+		LotSizeAsOf:   in.lotSizeAsOf,
 		From:          time.UnixMilli(in.fromMS).UTC().Format(time.RFC3339),
 		To:            time.UnixMilli(in.toMS).UTC().Format(time.RFC3339),
 		Datasets:      in.datasets,
@@ -793,6 +829,72 @@ func resolveMetadataBundle(ctx context.Context, spaceID string, opts Options) (*
 		bundle.HasHistorySource = true
 	}
 	return bundle, nil
+}
+
+func resolveExternalLotSizes(opts Options) (map[string]int64, string, error) {
+	if len(opts.LotSizes) == 0 && strings.TrimSpace(opts.LotSizesFile) == "" {
+		return nil, "", nil
+	}
+	merged := make(map[string]int64, len(opts.LotSizes))
+	asOf, err := normalizeLotSizeAsOfDate(opts.LotSizesAsOf)
+	if err != nil {
+		return nil, "", err
+	}
+	if strings.TrimSpace(opts.LotSizesFile) != "" {
+		fromFile, fileAsOf, err := LoadLotSizesFile(opts.LotSizesFile)
+		if err != nil {
+			return nil, "", err
+		}
+		for k, v := range fromFile {
+			merged[strings.ToUpper(strings.TrimSpace(k))] = v
+		}
+		if asOf == "" {
+			asOf = fileAsOf
+		}
+	}
+	for k, v := range opts.LotSizes {
+		merged[strings.ToUpper(strings.TrimSpace(k))] = v
+	}
+	return merged, asOf, nil
+}
+
+func summarizeUniverseLotSizes(
+	rows []snapshot.UniverseRow,
+	meta *MetadataBundle,
+	extLots map[string]int64,
+	extAsOf string,
+) (source, asOf string) {
+	var usedMeta, usedExternal bool
+	for _, r := range rows {
+		if r.LotSize == nil || *r.LotSize <= 0 {
+			continue
+		}
+		normID := strings.ToUpper(strings.TrimSpace(r.SubjectID))
+		if len(extLots) > 0 && extLots[normID] > 0 {
+			usedExternal = true
+			if extAsOf != "" && extAsOf > asOf {
+				asOf = extAsOf
+			}
+			continue
+		}
+		usedMeta = true
+		if meta != nil {
+			if sub, ok := meta.Subjects[r.SubjectID]; ok && sub.LotSizeAsOf != "" && sub.LotSizeAsOf > asOf {
+				asOf = sub.LotSizeAsOf
+			}
+		}
+	}
+	switch {
+	case usedMeta && usedExternal:
+		source = "storage_metadata+external_file"
+	case usedMeta:
+		source = "storage_metadata"
+	case usedExternal:
+		source = "external_file"
+	default:
+		return "", ""
+	}
+	return source, asOf
 }
 
 // buildAllTagMarkets 仅为具备明确 market_type 属性或已绑定导出数据集的标签建立市场映射；
@@ -1006,6 +1108,7 @@ func collectKnownTagIDs(
 //     则取该退市段的起点 EffectiveFrom（而非最晚一条退市事件，且重上市后再非退市移出时置空）；无权威历史段时回退到同市场显式属性。
 func buildUniverseRows(
 	meta *MetadataBundle,
+	extLots map[string]int64,
 	pitRows []snapshot.TagPITRow,
 	barFirst map[snapshot.MarketSubject]int64,
 	allTagMarkets map[string]string,
@@ -1131,7 +1234,7 @@ func buildUniverseRows(
 		if meta != nil {
 			sub, hasSub = meta.Subjects[key.SubjectID]
 		}
-		subMatchesMarket := hasSub && (sub.Market == "" || strings.EqualFold(sub.Market, key.Market))
+		subMatchesMarket := hasSub && subjectMatchesUniverseMarket(sub, key.Market)
 		ps := pitByMS[key]
 		firstBar, hasBar := barFirst[key]
 
@@ -1185,15 +1288,51 @@ func buildUniverseRows(
 			firstBarPtr = &v
 		}
 
+		var lotSizePtr *int64
+		normID := strings.ToUpper(strings.TrimSpace(key.SubjectID))
+		if len(extLots) > 0 && extLots[normID] > 0 {
+			v := extLots[normID]
+			lotSizePtr = &v
+		} else if subMatchesMarket && sub.LotSize != nil && *sub.LotSize > 0 {
+			v := *sub.LotSize
+			lotSizePtr = &v
+		}
+
 		rows = append(rows, snapshot.UniverseRow{
 			SubjectID:     key.SubjectID,
 			Market:        key.Market,
 			ListedAt:      listedAt,
 			DelistedAt:    delistedAt,
 			FirstBarStart: firstBarPtr,
+			LotSize:       lotSizePtr,
 		})
 	}
 	return rows
+}
+
+// subjectMatchesUniverseMarket 判断 t_subjects 标的属性归属的市场是否与快照 universe 行市场匹配：
+//   - Crypto 空间下严格区分 "spot" 与 "swap"，杜绝跨市场属性串用；
+//   - 股票空间下 Collector 写入的 attributes["market"] 为交易所 MIC（如 "XHKG"、"XSHG"、"XSHE"、"XBSE"、"XNAS"、"XNYS"、"XASE"）
+//     且 subject_type="stock"，与快照规范市场 "equity" 同属股票现货市场。
+func subjectMatchesUniverseMarket(sub MetadataSubject, universeMarket string) bool {
+	m := strings.ToUpper(strings.TrimSpace(sub.Market))
+	u := strings.ToUpper(strings.TrimSpace(universeMarket))
+	if m == "" || m == u {
+		return true
+	}
+	if u == "EQUITY" {
+		if m == "SPOT" || m == "SWAP" {
+			return false
+		}
+		if sub.SubjectType == "stock" || sub.SubjectType == "equity" {
+			return true
+		}
+		switch m {
+		case "XHKG", "XSHG", "XSHE", "XBSE", "XNAS", "XNYS", "XASE", "ARCX", "BATS", "IEXG", "CN", "HK", "US":
+			return true
+		}
+	}
+	return false
 }
 
 func clipTradableEnd(rows []snapshot.TradableRow, toMS int64) []snapshot.TradableRow {

@@ -80,17 +80,19 @@ BEGIN
     WHERE c_space_id = OLD.c_space_id AND c_event_id = OLD.c_event_id;
 END;
 
--- 全部组合风控：同一空间、同一环境的组合合计，按空间交易所的计价币，只有当日亏损比例与金额两条规则
+-- 全部组合风控：同一空间、同一环境、同一结算币的组合分桶合计，只有当日亏损比例与金额两条规则
 CREATE TABLE IF NOT EXISTS t_risk_total_settings (
     c_space_id TEXT NOT NULL,
     c_environment TEXT NOT NULL,
+    c_settlement_asset TEXT NOT NULL,
     c_rules_json TEXT NOT NULL DEFAULT '{}',
     c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_environment IN ('PAPER', 'TESTNET', 'PRODUCTION')),
+    CHECK (c_settlement_asset <> '' AND c_settlement_asset = upper(trim(c_settlement_asset))),
     CHECK (json_valid(c_rules_json)),
     CHECK (json_type(c_rules_json) = 'object'),
-    PRIMARY KEY (c_space_id, c_environment)
+    PRIMARY KEY (c_space_id, c_environment, c_settlement_asset)
 );
 
 CREATE TRIGGER IF NOT EXISTS trg_t_risk_total_settings_mtime
@@ -100,20 +102,23 @@ WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_risk_total_settings
     SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
-    WHERE c_space_id = OLD.c_space_id AND c_environment = OLD.c_environment;
+    WHERE c_space_id = OLD.c_space_id
+        AND c_environment = OLD.c_environment
+        AND c_settlement_asset = OLD.c_settlement_asset;
 END;
 
--- 全部组合的触发记录：未解除且动作不是 ALERT 的记录让同一空间、环境的全部组合限制开仓
+-- 全部组合的触发记录：未解除且动作不是 ALERT 的记录让同一空间、环境、结算币的全部组合限制开仓
 CREATE TABLE IF NOT EXISTS t_risk_total_events (
     c_space_id TEXT NOT NULL,
     c_event_id TEXT NOT NULL,
     c_environment TEXT NOT NULL,
+    c_settlement_asset TEXT NOT NULL,
     c_rule TEXT NOT NULL,
     -- 实际采取的动作；估值降级时 PAUSE_FLATTEN 会记成 PAUSE
     c_action TEXT NOT NULL,
     c_limit TEXT NOT NULL,
     c_observed TEXT NOT NULL,
-    -- 起算时刻（当日零点或解除时刻）、起点权益合计、其后的净流入、触发时权益合计，单位是空间的计价币
+    -- 起算时刻（当日零点或解除时刻）、起点权益合计、其后的净流入、触发时权益合计，单位是该分桶的结算币
     c_base_time INTEGER NOT NULL,
     c_base_equity TEXT NOT NULL,
     c_net_cashflow TEXT NOT NULL,
@@ -126,6 +131,7 @@ CREATE TABLE IF NOT EXISTS t_risk_total_events (
     c_release_note TEXT NOT NULL DEFAULT '',
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_environment IN ('PAPER', 'TESTNET', 'PRODUCTION')),
+    CHECK (c_settlement_asset <> '' AND c_settlement_asset = upper(trim(c_settlement_asset))),
     CHECK (c_rule IN ('daily_loss_ratio', 'daily_loss_amount')),
     CHECK (c_action IN ('ALERT', 'PAUSE', 'PAUSE_FLATTEN')),
     CHECK (c_degraded IN (0, 1)),
@@ -136,12 +142,12 @@ CREATE TABLE IF NOT EXISTS t_risk_total_events (
     PRIMARY KEY (c_space_id, c_event_id)
 );
 
--- 同一空间、环境、规则最多一条未解除的记录
+-- 同一空间、环境、结算币、规则最多一条未解除的记录
 CREATE UNIQUE INDEX IF NOT EXISTS ux_t_risk_total_events_active
-ON t_risk_total_events (c_space_id, c_environment, c_rule)
+ON t_risk_total_events (c_space_id, c_environment, c_settlement_asset, c_rule)
 WHERE c_released_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_t_risk_total_events_scope
-ON t_risk_total_events (c_space_id, c_environment, c_triggered_at);
+ON t_risk_total_events (c_space_id, c_environment, c_settlement_asset, c_triggered_at);
 
 CREATE TRIGGER IF NOT EXISTS trg_t_risk_total_events_mtime
 AFTER UPDATE ON t_risk_total_events

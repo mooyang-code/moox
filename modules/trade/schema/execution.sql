@@ -3,6 +3,8 @@ CREATE TABLE IF NOT EXISTS t_trade_orders (
     c_order_id TEXT NOT NULL,
     c_trading_account_id TEXT NOT NULL,
     c_client_order_id TEXT NOT NULL,
+    -- Hyperliquid 128-bit cloid（0x + 32 位小写十六进制，严格 34 字符）；未使用的交易所为空串
+    c_exchange_cloid TEXT NOT NULL DEFAULT '',
     c_exchange_order_id TEXT NOT NULL DEFAULT '',
     c_exchange TEXT NOT NULL,
     c_market_type TEXT NOT NULL,
@@ -47,6 +49,7 @@ CREATE TABLE IF NOT EXISTS t_trade_orders (
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_first_match_pending IN (0, 1)),
     CHECK (c_attempt >= 0),
+    CHECK (c_exchange_cloid = '' OR (length(c_exchange_cloid) = 34 AND substr(c_exchange_cloid, 1, 2) = '0x' AND substr(c_exchange_cloid, 3) NOT GLOB '*[^0-9a-f]*')),
     CHECK (c_owner_type IN ('TARGET', 'OPERATOR', 'EXTERNAL', 'SYSTEM')),
     CHECK (c_owner_id <> ''),
     CHECK (
@@ -104,6 +107,9 @@ CREATE TABLE IF NOT EXISTS t_trade_orders (
     UNIQUE (c_space_id, c_trading_account_id, c_market_type, c_client_order_id)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS ux_t_trade_orders_exchange_cloid
+ON t_trade_orders (c_space_id, c_trading_account_id, c_exchange_cloid)
+WHERE c_exchange_cloid <> '';
 CREATE UNIQUE INDEX IF NOT EXISTS uk_trade_orders_exchange_order
 ON t_trade_orders (c_space_id, c_trading_account_id, c_market_type, c_exchange_symbol, c_exchange_order_id)
 WHERE c_exchange_order_id <> '';

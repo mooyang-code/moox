@@ -147,7 +147,7 @@ func newSimFastRunner(program *dsl.Program, resolved frame.Resolved, markets []M
 		evalOpts:    engine.EvaluateOptions{Explain: opts.Explain, Session: session, FastState: !opts.RecordBars && opts.OnBar == nil && !opts.Explain},
 		manyMarkets: numMkts > 1,
 		useSlotSettle: !exec.recordEvents && !exec.recordPositions && exec.limits == nil &&
-			opts.OnBar == nil && !opts.HasAmount && opts.fillMode() == FillClose && !period.SessionCalendar(resolved.Calendar),
+			opts.OnBar == nil && !opts.needsAmountsMap() && opts.fillMode() == FillClose && !period.SessionCalendar(resolved.Calendar),
 		reqMktIdx:       make([]int, numMkts),
 		staticActive:    make([][]uint64, numMkts),
 		staticAllActive: make([]bool, numMkts),
@@ -1187,7 +1187,7 @@ func (r *simFastRunner) evaluateAndExtract(
 	return decision, cf, err
 }
 
-func (r *simFastRunner) settleDirect(bar period.PeriodBoundaries, decision engine.Decision, params engine.ParamSet) SettleResult {
+func (r *simFastRunner) settleDirect(bar period.PeriodBoundaries, decision engine.Decision, params engine.ParamSet) (SettleResult, error) {
 	syms := r.session.Symbols
 	tbl := r.exec.posBook.SlotTable()
 	r.slotTargets = r.slotTargets[:0]

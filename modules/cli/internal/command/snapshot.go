@@ -66,6 +66,7 @@ func newSnapshotExportCommand() *cobra.Command {
 		metadataDB                          string
 		tagHistoryPath                      string
 		taskBindingsPath                    string
+		lotSizesFile                        string
 		fromRaw, toRaw                      string
 		outputDir                           string
 		sealFromRaw, researchDir, sealedDir string
@@ -142,6 +143,7 @@ func newSnapshotExportCommand() *cobra.Command {
 				MetadataDB:     strings.TrimSpace(metadataDB),
 				TagHistoryPath: strings.TrimSpace(tagHistoryPath),
 				TaskBindings:   bindings,
+				LotSizesFile:   strings.TrimSpace(lotSizesFile),
 				From:           fromTime,
 				To:             toTime,
 				OutputDir:      strings.TrimSpace(outputDir),
@@ -227,6 +229,7 @@ func newSnapshotExportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&metadataDB, "metadata-db", "", "只读 Storage 元数据库路径（storage_metadata.db，补齐标的、列 fill 属性与标签历史）")
 	cmd.Flags().StringVar(&tagHistoryPath, "tag-history", "", "标签历史 JSONL 文件路径（moox-cli storage export-tag-history 导出结果）")
 	cmd.Flags().StringVar(&taskBindingsPath, "task-bindings", "", "可选因子任务绑定 JSON 文件路径")
+	cmd.Flags().StringVar(&lotSizesFile, "lot-sizes-file", "", "可选标的每手股数文件（JSON 或 CSV：subject_id,lot_size[,as_of]，用于补充或覆写港股每手股数）")
 	cmd.Flags().StringVar(&fromRaw, "from", "", "导出起点（含，RFC3339 或 UTC YYYY-MM-DD；留空取数据最早时刻）")
 	cmd.Flags().StringVar(&toRaw, "to", "", "导出终点（不含，RFC3339 或 UTC YYYY-MM-DD；留空取数据最晚时刻后一周期）")
 	cmd.Flags().StringVar(&outputDir, "output", "", "输出快照目录（普通模式，与 --seal-from 互斥）")

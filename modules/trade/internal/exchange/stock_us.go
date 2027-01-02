@@ -1,6 +1,9 @@
 package exchange
 
-import "github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+import (
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/packages/stockrule"
+)
 
 // 美股费用，模拟盘口径（不是任何券商的实际收费）。全部常量集中在这里，费率调整时只改这一处：
 //   - 佣金：成交额 × 账户配置的费率（模拟账户复用 taker 费率字段，建账户页面默认 0.0001），每笔最低 1 美元；
@@ -11,9 +14,9 @@ import "github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 //
 // 汇率不换算：账户以 USD 计价和结算。
 var (
-	usMinCommission = shared.MustDecimal("1")
-	usSECFeeRate    = shared.MustDecimal("0.0000206")
-	usCent          = shared.MustDecimal("0.01")
+	usMinCommission = shared.MustDecimal(stockrule.USMinCommission)
+	usSECFeeRate    = shared.MustDecimal(stockrule.USSECFeeRate)
+	usCent          = shared.MustDecimal(stockrule.USPriceTick)
 )
 
 // USFee 是一笔美股成交（或预留）的全部费用。下单预留、下单容量、成交扣费三处都经 ExchangeRule.Fee 调它。

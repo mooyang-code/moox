@@ -5,8 +5,8 @@ import (
 	"slices"
 )
 
-// 全部组合风控：同一空间、同一环境的组合合计，只看当日亏损，当日起点和单个组合一样。设置按空间和环境分别存，
-// 没有默认与覆盖两级，没写的规则就是关闭。金额按空间交易所的计价币。
+// 全部组合风控：同一空间、同一环境、同一结算币的组合分别分桶合计，只看当日亏损，当日起点和单个组合一样。
+// 设置按 (space_id, environment, settlement_asset) 分别存，没有默认与覆盖两级，没写的规则就是关闭。金额按该分桶的结算币计价。
 
 // TotalRules 返回全部组合支持的规则。
 func TotalRules() []Rule { return []Rule{RuleDailyLossRatio, RuleDailyLossAmount} }

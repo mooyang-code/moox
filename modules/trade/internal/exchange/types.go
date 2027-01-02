@@ -92,6 +92,8 @@ const (
 	ExchangeUnspecified Exchange = ""
 	ExchangeBinance     Exchange = "binance"
 	ExchangeOKX         Exchange = "okx"
+	// ExchangeHyperliquid 是 Hyperliquid 永续合约交易所，结算资产为 USDC。
+	ExchangeHyperliquid Exchange = "hyperliquid"
 	// ExchangeAShare 是 A 股（沪深北三所），按市场命名，不按券商命名：模拟盘走 Trade 内的撮合，实盘走 QMT 执行端。
 	ExchangeAShare Exchange = "ashare"
 	// ExchangeHKEX 是港股（香港交易所主板与创业板），同样按市场命名：只有模拟盘，走 Trade 内的撮合，没有实盘通道。
@@ -99,6 +101,20 @@ const (
 	// ExchangeUSStock 是美股（纽交所、纳斯达克等），按市场命名、不按某一家交易所：只有模拟盘，走 Trade 内的撮合，没有实盘通道。
 	ExchangeUSStock Exchange = "usstock"
 )
+
+// SwapSettlementAsset 返回交易所永续合约（SWAP）唯一支持的结算资产：
+// binance / okx 为 USDT，hyperliquid 为 USDC；其他场所返回 ("", false)。
+// 放在 exchange 包内作为无循环依赖的纯函数，供 domain/tradingaccount、execution 与 infra/store 共用。
+func SwapSettlementAsset(exchangeName string) (string, bool) {
+	switch Exchange(strings.ToLower(strings.TrimSpace(exchangeName))) {
+	case ExchangeBinance, ExchangeOKX:
+		return "USDT", true
+	case ExchangeHyperliquid:
+		return "USDC", true
+	default:
+		return "", false
+	}
+}
 
 // Valid 只检查非空。是否支持由 execution.Registry 判断，新增场所不用改这里。
 func (e Exchange) Valid() bool {

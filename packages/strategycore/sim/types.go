@@ -97,9 +97,18 @@ type Options struct {
 	HasAdjFactor              bool
 	HasLimitPct               bool
 	HasAmount                 bool
-	CompactBars               bool
-	IsCompute                 bool
-	ChunkBars                 int
+	// CostModel 可选自定义交易成本与下单规则模型（如三地股票 StockMarketCostModel 或带冲击 DefaultCostModel）；
+	// 为 nil 时沿用 SpotFeeBps / SwapFeeBps / SlippageBps 默认固定比例模型。
+	CostModel position.CostModel
+	// NeedsBarAmount 显式指示结算层向持仓簿加载传递当根成交额 Amounts（供平方根冲击与最大参与率模型使用）；
+	// HasAmount 为 true 或 CostModel 启用冲击/参与率时自动生效。
+	NeedsBarAmount bool
+	// TrackCapacity 显式指示持仓簿按期记录单标的成交额并汇总低分位资金容量 CapacityP10；
+	// 解耦大规模参数搜索中的冲击成本计算（NeedsBarAmount=true, TrackCapacity=false 零每期容量 map 分配）与最终评估的容量统计。
+	TrackCapacity bool
+	CompactBars   bool
+	IsCompute     bool
+	ChunkBars     int
 	// RecordBars 为 true 时在 Result.Bars 中保留逐期 BarRecord、持仓快照与仓位变化事件；
 	// 为 false 时跳过结果切片分配，降低批量参数优化开销。
 	RecordBars bool
@@ -127,6 +136,54 @@ func (o Options) fillMode() string {
 		return FillClose
 	}
 	return o.FillMode
+}
+
+func (o Options) impactParams() position.ImpactConfig {
+	if o.CostModel == nil {
+		return position.ImpactConfig{}
+	}
+	if ic, ok := o.CostModel.(position.ImpactCostModel); ok {
+		return ic.ImpactParams()
+	}
+	return position.ImpactConfig{}
+}
+
+func (o Options) stockMarket() string {
+	if o.CostModel == nil {
+		return ""
+	}
+	if sm, ok := o.CostModel.(position.StockCostModel); ok {
+		return sm.StockMarket()
+	}
+	return ""
+}
+
+func (o Options) effectiveSlippageBps() float64 {
+	switch cm := o.CostModel.(type) {
+	case *position.StockMarketCostModel:
+		return cm.SlippageBps()
+	case position.DefaultCostModel:
+		return float64(cm.SlippageRate * 10000)
+	case *position.DefaultCostModel:
+		return float64(cm.SlippageRate * 10000)
+	default:
+		return o.SlippageBps
+	}
+}
+
+func (o Options) needsBarAmount() bool {
+	if o.NeedsBarAmount || o.HasAmount {
+		return true
+	}
+	return o.impactParams().Enabled()
+}
+
+func (o Options) needsAmountsMap() bool {
+	return o.needsBarAmount() || o.TrackCapacity
+}
+
+func (o Options) trackCapacity(recordEvents, recordPositions bool) bool {
+	return o.TrackCapacity || o.HasAmount || recordEvents || recordPositions
 }
 
 func (o Options) chunkBars() int {

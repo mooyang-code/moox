@@ -76,20 +76,25 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 		for _, m := range req.Markets {
 			marketNames = append(marketNames, m.Market)
 		}
+		impactParams := opts.impactParams()
 		acc.SetLimitations(Limitations(LimitationOptions{
-			LiquidateAfter:     opts.MissingPriceLiquidateBars,
-			UsesTags:           UsesTags(req.Program.Strategy),
-			UsesSwap:           slices.Contains(marketNames, dsl.MarketSwap),
-			HasEquity:          slices.Contains(marketNames, dsl.MarketEquity),
-			Calendar:           req.Resolved.Calendar,
-			FundingColumn:      opts.FundingColumn,
-			SlippageBps:        opts.SlippageBps,
-			RebalanceThreshold: opts.RebalanceThreshold,
-			FillMode:           opts.fillMode(),
-			HasAdjFactor:       opts.HasAdjFactor,
-			HasLimitPct:        opts.HasLimitPct,
-			CompactBars:        opts.CompactBars,
-			IsCompute:          opts.IsCompute,
+			LiquidateAfter:       opts.MissingPriceLiquidateBars,
+			UsesTags:             UsesTags(req.Program.Strategy),
+			UsesSwap:             slices.Contains(marketNames, dsl.MarketSwap),
+			HasEquity:            slices.Contains(marketNames, dsl.MarketEquity),
+			Calendar:             req.Resolved.Calendar,
+			FundingColumn:        opts.FundingColumn,
+			SlippageBps:          opts.effectiveSlippageBps(),
+			RebalanceThreshold:   opts.RebalanceThreshold,
+			FillMode:             opts.fillMode(),
+			HasAdjFactor:         opts.HasAdjFactor,
+			HasLimitPct:          opts.HasLimitPct,
+			CompactBars:          opts.CompactBars,
+			IsCompute:            opts.IsCompute,
+			StockMarket:          opts.stockMarket(),
+			ImpactCoeff:          impactParams.ImpactCoeff,
+			MaxImpactBps:         impactParams.MaxImpactBps,
+			MaxParticipationRate: impactParams.MaxParticipationRate,
 		}))
 	}
 	exec := NewExecutor(req.Resolved, duration, opts)
@@ -215,7 +220,10 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			}
 			var settled SettleResult
 			if fastRunner != nil && fastRunner.useSlotSettle && cf != nil {
-				settled = fastRunner.settleDirect(bar, decision, req.Source.Applied(key))
+				settled, err = fastRunner.settleDirect(bar, decision, req.Source.Applied(key))
+				if err != nil {
+					return exitWith(err)
+				}
 			} else {
 				tradable, suspended := dynamicMarketState(req.Markets, bar.BarEnd)
 				closePrices := filterValuesWithTradable(tradable, BarPrices(req.Markets, segments, key))
@@ -229,7 +237,7 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 				if opts.HasLimitPct {
 					limitPcts = filterValuesWithTradable(tradable, BarColumn(req.Markets, segments, key, "limit_pct"))
 				}
-				if opts.HasAmount {
+				if opts.needsAmountsMap() {
 					amounts = filterValuesWithTradable(tradable, BarAmounts(req.Markets, segments, key))
 				}
 				funding := filterValuesWithTradable(tradable, BarFunding(req.Markets, segments, key, opts.FundingColumn))

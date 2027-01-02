@@ -144,10 +144,36 @@ func TestGetReadonlyExchangeKeyNotFoundWhenNoMatchingRecord(t *testing.T) {
 
 func TestGetReadonlyExchangeKeyRejectsUnknownExchange(t *testing.T) {
 	fake := &readonlyKeyFake{listRecords: []model.Secret{}}
-	for _, exchange := range []string{"", "BINANCE", "kraken", "binance-production", "../x"} {
+	for _, exchange := range []string{"", "BINANCE", "HYPERLIQUID", "kraken", "binance-production", "../x"} {
 		rsp, err := NewService(fake).GetReadonlyExchangeKey(context.Background(), &pb.GetReadonlyExchangeKeyReq{Exchange: exchange})
 		require.NoError(t, err)
 		require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), exchange)
 	}
 	require.Empty(t, fake.listFilters, "非法交易所不能走到存储")
+}
+
+func TestGetReadonlyExchangeKeySupportsHyperliquidWithoutLeakingPrivateKey(t *testing.T) {
+	hlPrivateKey := "0x1111111111111111111111111111111111111111111111111111111111111111"
+	hlMainWallet := "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	fake := &readonlyKeyFake{
+		listRecords: []model.Secret{
+			{
+				SecretID:    "hl-ro-1",
+				Name:        "Hyperliquid 只读",
+				Category:    "exchange",
+				Provider:    "hyperliquid",
+				SecretType:  "api_key",
+				KeyID:       "0x2222222222222222222222222222222222222222",
+				SecretValue: hlPrivateKey,
+				ExtraConfig: `{"environment":"production","main_wallet_address":"` + hlMainWallet + `","readonly":"true"}`,
+				Status:      "active",
+			},
+		},
+	}
+	rsp, err := NewService(fake).GetReadonlyExchangeKey(context.Background(), &pb.GetReadonlyExchangeKeyReq{Exchange: "hyperliquid"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
+	require.Equal(t, "0x2222222222222222222222222222222222222222", rsp.GetKeyId())
+	require.NotContains(t, rsp.String(), hlPrivateKey)
+	require.NotContains(t, rsp.String(), hlMainWallet)
 }
