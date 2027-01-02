@@ -2,6 +2,7 @@ package frame
 
 import (
 	"maps"
+	"math/bits"
 
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
@@ -242,6 +243,12 @@ func AssembleColumnFrame(session *engine.EvalSession, in Assembly, previous engi
 
 // MergeColumnSource 将附加来源的列直接写入列式数据帧（ColumnFrame）指定市场的连续列数组（零行级 map 克隆，仅写入当期已有行的标的）。
 func MergeColumnSource(cf *engine.ColumnFrame, market, name string, source map[string]Row) {
+	MergeColumnSourceWithSubject(cf, market, name, "", source)
+}
+
+// MergeColumnSourceWithSubject 将附加来源的列写入列式数据帧指定市场；当 broadcastSubject 非空时，
+// 仅读取 source[broadcastSubject] 并将有效列值向当期全部有行标的固定广播。
+func MergeColumnSourceWithSubject(cf *engine.ColumnFrame, market, name, broadcastSubject string, source map[string]Row) {
 	if cf == nil || cf.Symbols == nil || cf.Schema == nil || len(source) == 0 {
 		return
 	}
@@ -250,7 +257,6 @@ func MergeColumnSource(cf *engine.ColumnFrame, market, name string, source map[s
 		return
 	}
 	view := &cf.Markets[mIdx]
-	// 预先过滤出属于该来源且在 Schema 中被引用的列，避免每行拼接字符串
 	type colMap struct {
 		field string
 		cIdx  int32
@@ -266,6 +272,20 @@ func MergeColumnSource(cf *engine.ColumnFrame, market, name string, source map[s
 		}
 	}
 	if len(mapped) == 0 {
+		return
+	}
+	if broadcastSubject != "" {
+		got, ok := source[broadcastSubject]
+		if !ok || len(got.Values) == 0 {
+			return
+		}
+		for _, cm := range mapped {
+			val, exists := got.Values[cm.field]
+			if !exists {
+				continue
+			}
+			BroadcastColumnValue(view, cm.cIdx, val)
+		}
 		return
 	}
 	for id, got := range source {
@@ -287,8 +307,53 @@ func MergeColumnSource(cf *engine.ColumnFrame, market, name string, source map[s
 	}
 }
 
+// BroadcastColumnValue 将单参考标的标量值广播写入 view 中所有当期有行（RowPresent=1）的标的槽位。
+func BroadcastColumnValue(view *engine.MarketColumns, cIdx int32, val float64) {
+	if view == nil || cIdx < 0 || int(cIdx) >= len(view.ColValues) {
+		return
+	}
+	dstPres := view.ColPresent[cIdx]
+	dstVals := view.ColValues[cIdx]
+	for w, mask := range view.RowPresent {
+		if mask == 0 {
+			continue
+		}
+		dstPres[w] |= mask
+		for mask != 0 {
+			bit := bits.TrailingZeros64(mask)
+			s := (w << 6) + bit
+			dstVals[s] = val
+			mask &= mask - 1
+		}
+	}
+}
+
 // MergeSourceRows 把一个来源的行并进帧里一个市场的行：列名加上 来源名. 前缀；行的列映射复制一份再改，不改动读回的原始行。
 func MergeSourceRows(rows map[string]engine.Row, name string, source map[string]Row) {
+	MergeSourceRowsWithSubject(rows, name, "", source)
+}
+
+// MergeSourceRowsWithSubject 把一个来源的行并进帧里一个市场的行；当 broadcastSubject 非空时，
+// 仅读取 source[broadcastSubject] 并将有效列值广播到该市场当期全部已有行。
+func MergeSourceRowsWithSubject(rows map[string]engine.Row, name, broadcastSubject string, source map[string]Row) {
+	if broadcastSubject != "" {
+		got, ok := source[broadcastSubject]
+		if !ok || len(got.Values) == 0 {
+			return
+		}
+		for id, row := range rows {
+			values := maps.Clone(row.Values)
+			if values == nil {
+				values = make(map[string]float64, len(got.Values))
+			}
+			for column, value := range got.Values {
+				values[dsl.SourceColumn(name, column)] = value
+			}
+			row.Values = values
+			rows[id] = row
+		}
+		return
+	}
 	for id, row := range rows {
 		got, ok := source[id]
 		if !ok || len(got.Values) == 0 {

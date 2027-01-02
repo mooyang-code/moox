@@ -26,6 +26,7 @@ TARGETS=(
     ./packages/factorexpr/panel
     ./packages/factorexpr/tool
     ./packages/perfmetrics
+    ./packages/snapshot
 )
 
 TMP_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/moox-arm64-fma-cache.XXXXXX")"

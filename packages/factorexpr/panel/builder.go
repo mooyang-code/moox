@@ -165,6 +165,14 @@ func (b *Builder) Series() []exec.SeriesKey { return b.panel.Series() }
 // SeriesIndex 返回序列键在面板中的下标。
 func (b *Builder) SeriesIndex(key exec.SeriesKey) (int, bool) { return b.panel.SeriesIndex(key) }
 
+// HasReal 报告序列 seriesIdx 在网格时刻 timeIdx（0 <= timeIdx < Times）是否已写入真实观测行。
+func (b *Builder) HasReal(seriesIdx, timeIdx int) bool {
+	if b == nil || seriesIdx < 0 || seriesIdx >= len(b.realPresent) || timeIdx < 0 || timeIdx >= b.times {
+		return false
+	}
+	return b.realPresent[seriesIdx][timeIdx]
+}
+
 // Columns 返回面板列顺序副本。
 func (b *Builder) Columns() []string { return append([]string(nil), b.columns...) }
 

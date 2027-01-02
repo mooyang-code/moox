@@ -24,9 +24,12 @@ type RunRequest struct {
 	Markets  []Market
 	Bars     []period.PeriodBoundaries
 	Source   BarSource
-	Members  frame.Membership
-	State    engine.State
-	Options  Options
+	// ColumnarSource 非空时（或 Source 自身实现 ColumnarBarSource 时），非配对策略全程走零 RangeRows 列式高速通路；
+	// 配对策略（HasPairs）或注入了自定义 EvaluateBarFn 时自动回退 BarSource 路径。
+	ColumnarSource ColumnarBarSource
+	Members        frame.Membership
+	State          engine.State
+	Options        Options
 	// Accumulator 非空时复用调用方构造好的累计器（例如线上回放预置了截短说明与因子指纹）；为空时自动构造。
 	Accumulator *Accumulator
 	// Abort 在每段读取完成后调用，返回非空错误时提前退出（用于取消）。
@@ -43,16 +46,33 @@ type RunRequest struct {
 	EvaluateBarFn EvaluateBarFunc
 }
 
-// Run 执行纯内存单策略仿真循环：按段读取 BarSource → EvaluateBar → Executor.Settle → Accumulator → 可选 RecordBars/EarlyStop。
+// Run 执行纯内存单策略仿真循环：优先通过 ColumnarBarSource 直喂 ColumnFrame 与槽位结算器（覆盖 FillClose 与 FillNextOpen），
+// 配对策略或传统 BarSource 走按段读取路径。
 func Run(ctx context.Context, req RunRequest) (Result, error) {
 	if req.Program == nil {
 		return Result{}, errors.New("仿真缺少已编译的策略程序")
 	}
-	if req.Source == nil {
+	colSrc := req.ColumnarSource
+	if colSrc == nil && req.Source != nil {
+		if cs, ok := req.Source.(ColumnarBarSource); ok {
+			colSrc = cs
+		}
+	}
+	if req.Source == nil && colSrc == nil {
 		return Result{}, errors.New("仿真缺少 BarSource")
 	}
-	if ms, ok := req.Source.(*MemorySource); ok {
-		req.Source = ms.Fork()
+	useColumnar := colSrc != nil && !req.Program.Strategy.HasPairs() && req.EvaluateBarFn == nil
+	if useColumnar {
+		if fk, ok := colSrc.(ForkableColumnarSource); ok {
+			colSrc = fk.ForkColumnar()
+		}
+	} else {
+		if req.Source == nil && colSrc != nil {
+			req.Source = NewBarSourceAdapter(colSrc)
+		}
+		if ms, ok := req.Source.(*MemorySource); ok {
+			req.Source = ms.Fork()
+		}
 	}
 	if len(req.Bars) == 0 {
 		return Result{}, errors.New("回放区间内没有完整的 bar")
@@ -145,6 +165,128 @@ func Run(ctx context.Context, req RunRequest) (Result, error) {
 			session.MaterializeState(&state)
 		}
 		return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, runErr
+	}
+
+	if useColumnar {
+		var next engine.ParamSet
+		for start := 0; start < len(bars); start += chunk {
+			segment := bars[start:min(start+chunk, len(bars))]
+			colMarkets, lerr := colSrc.LoadColumnar(ctx, segment, next)
+			if lerr != nil {
+				return exitWith(lerr)
+			}
+			if req.Abort != nil {
+				if aerr := req.Abort(ctx); aerr != nil {
+					return exitWith(aerr)
+				}
+			}
+			next = nil
+			if end := colSrc.End(); !end.IsZero() {
+				if cut := sort.Search(len(bars), func(i int) bool { return !bars[i].StorageStart.Before(end) }); cut < len(bars) {
+					if cut == 0 {
+						return exitWith(errors.New("View 索引截短后回放区间内没有完整的 bar"))
+					}
+					if cut < start {
+						return exitWith(errors.New("View 索引截短后终点早于已回放进度"))
+					}
+					bars = bars[:cut]
+					acc.SetNote(NoteTruncated, fmt.Sprintf("回放过程中 View 重建了索引，回放区间的终点按新索引截短：区间内最后一根 K 线结束于 %s", period.BarEndLabel(req.Resolved.Calendar, req.Resolved.Bar, bars[cut-1].BarEnd)))
+					if cut == start {
+						break
+					}
+					segment = bars[start:min(start+chunk, len(bars))]
+				}
+			}
+			if start == 0 && len(segment) > 0 {
+				exec.SeedPreviousDayColumnar(segment[0], req.Markets, colMarkets)
+			}
+			fastRunner.bindColumnarChunk(colMarkets)
+			for idx, bar := range segment {
+				decision, cf, eerr := fastRunner.evaluateAndExtractColumnar(ctx, colMarkets, bar, state, true)
+				if eerr != nil {
+					return exitWith(eerr)
+				}
+				if tuned && decision.Status == engine.StatusOK && cf != nil {
+					outcome := engine.EvaluateParamsColumns(req.Program, cf, req.Resolved.FactorParams, session)
+					if len(outcome.Params) > 0 {
+						next = outcome.Params
+					}
+					decision.Summary.Notes = append(decision.Summary.Notes, outcome.Notes...)
+				}
+				key := bar.StorageStart.Unix()
+				if rejected := colSrc.Rejected(key); len(rejected) > 0 {
+					decision.Summary.Notes = append(decision.Summary.Notes, rejected...)
+					if req.OnRejected != nil {
+						req.OnRejected(bar, rejected)
+					}
+				}
+				settled, serr := fastRunner.settleColumnar(bar, decision, colSrc.Applied(key), start+idx == len(bars)-1, req.OnSegmentFlush != nil)
+				if serr != nil {
+					return exitWith(serr)
+				}
+				if decision.Status == engine.StatusOK {
+					state = decision.State
+				}
+				if req.OnSegmentFlush != nil {
+					if opts.OnBar != nil {
+						if berr := opts.OnBar(settled.Bar, settled.Metric); berr != nil {
+							return exitWith(berr)
+						}
+					}
+					pendingMetrics = append(pendingMetrics, settled.Metric)
+				} else {
+					addMetric(settled.Metric)
+					if opts.OnBar != nil {
+						if berr := opts.OnBar(settled.Bar, settled.Metric); berr != nil {
+							if session != nil {
+								session.MaterializeState(&state)
+							}
+							return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, berr
+						}
+					}
+				}
+				if opts.RecordBars {
+					recorded = append(recorded, settled.Bar)
+				}
+				if opts.EarlyStop != nil {
+					info := EarlyStopInfo{
+						BarIndex:    start + idx,
+						TotalBars:   len(bars),
+						BarEnd:      bar.BarEnd,
+						Equity:      settled.Metric.Outcome.EquityAfter,
+						MaxDrawdown: acc.DrawdownStats().MaxDrawdown,
+						Bankrupt:    settled.Metric.Outcome.Bankrupt,
+					}
+					if opts.EarlyStop(info) {
+						if session != nil {
+							session.MaterializeState(&state)
+						}
+						return Result{
+							Metrics:      acc.Finish(),
+							Bars:         recorded,
+							FinalState:   state,
+							FinalBook:    exec.Book(),
+							StoppedEarly: true,
+						}, nil
+					}
+				}
+			}
+			if ferr := flushSegment(ctx); ferr != nil {
+				if session != nil {
+					session.MaterializeState(&state)
+				}
+				return Result{Metrics: acc.Finish(), Bars: recorded, FinalState: state, FinalBook: exec.Book()}, ferr
+			}
+		}
+		if session != nil {
+			session.MaterializeState(&state)
+		}
+		return Result{
+			Metrics:    acc.Finish(),
+			Bars:       recorded,
+			FinalState: state,
+			FinalBook:  exec.Book(),
+		}, nil
 	}
 
 	var next engine.ParamSet

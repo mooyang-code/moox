@@ -70,6 +70,13 @@ type Executor struct {
 	slotSuspended  []uint32
 	slotPairGroups [][2]uint32
 	pairIDBuf      []string
+
+	// SettleSlots 停牌槽位对称剥离复用缓冲（绝不原地篡改调用方入参切片）。
+	suspEpoch    []uint32
+	curSuspEp    uint32
+	cleanClose   []position.SlotEntry
+	cleanOpen    []position.SlotEntry
+	cleanAmounts []position.SlotEntry
 }
 
 // NewExecutor 构造纯内存仿真逐期执行器。
@@ -129,6 +136,85 @@ func (e *Executor) SeedPreviousDay(firstBar period.PeriodBoundaries, markets []M
 		adjs = filterValuesWithTradable(tradable, BarColumn(markets, segments, prevKey, "adj_factor"))
 	}
 	e.limits.Seed(prevBar.BarEnd, firstBar.BarEnd, closes, adjs)
+}
+
+// SeedPreviousDayColumnar 直接从列式行情源读取首根前一日收盘价与复权因子预热涨跌停追踪器（零 RangeRows 分配）。
+func (e *Executor) SeedPreviousDayColumnar(firstBar period.PeriodBoundaries, markets []Market, colMarkets map[string]ColumnarMarketSource) {
+	if e.limits == nil || firstBar.PreviousStart.IsZero() {
+		return
+	}
+	prevBar, err := period.FromStorageStart(e.resolved.Calendar, e.resolved.Bar, firstBar.PreviousStart)
+	if err != nil {
+		return
+	}
+	prevKey := firstBar.PreviousStart.Unix()
+	tbl := e.posBook.SlotTable()
+	e.slotClose = e.slotClose[:0]
+	e.slotAdj = e.slotAdj[:0]
+	for _, m := range markets {
+		cm := colMarkets[m.Market]
+		if cm == nil {
+			continue
+		}
+		tIdx, ok := cm.FindBar(prevKey)
+		if !ok {
+			continue
+		}
+		var allowed map[string]struct{}
+		if m.SubjectsAt != nil {
+			subs := m.SubjectsAt(prevBar.BarEnd)
+			allowed = make(map[string]struct{}, len(subs))
+			for _, sub := range subs {
+				if sub.Active && !sub.Suspended && sub.SubjectID != "" {
+					allowed[sub.SubjectID] = struct{}{}
+				}
+			}
+		}
+		settle := cm.SettlementAt(tIdx, "")
+		amb := cm.AmbiguousAt(tIdx)
+		var seen map[string]struct{}
+		numS := cm.NumSeries()
+		for slot := 0; slot < numS; slot++ {
+			if len(settle.RealPresent) <= slot || !settle.RealPresent[slot] {
+				continue
+			}
+			subj := cm.SeriesSubject(slot)
+			if subj == "" {
+				continue
+			}
+			if allowed != nil {
+				if _, isTrad := allowed[subj]; !isTrad {
+					continue
+				}
+			}
+			if len(amb) > 0 {
+				if _, isAmb := amb[subj]; isAmb {
+					continue
+				}
+			}
+			if seen != nil {
+				if _, dup := seen[subj]; dup {
+					continue
+				}
+				seen[subj] = struct{}{}
+			} else if len(amb) > 0 {
+				seen = map[string]struct{}{subj: {}}
+			}
+			if cp, ok := settlementPositiveAt(settle.Close, settle.ClosePresent, slot); ok {
+				bs := tbl.Intern(engine.TargetKey(subj, m.Market))
+				e.slotClose = append(e.slotClose, position.SlotEntry{Slot: bs, Value: cp})
+				if e.hasAdjFactor {
+					if adj, okAdj := settlementPositiveAt(settle.AdjFactor, settle.AdjFactorPresent, slot); okAdj {
+						e.slotAdj = append(e.slotAdj, position.SlotEntry{Slot: bs, Value: adj})
+					}
+				}
+			}
+		}
+	}
+	if len(e.slotClose) == 0 {
+		return
+	}
+	e.limits.SeedSlots(prevBar.BarEnd, firstBar.BarEnd, e.slotClose, e.slotAdj)
 }
 
 // stepBookMaps 将当期已过滤的 map 行情与目标装载到 Book 复用的槽位缓冲并执行 Book.StepSlots。
@@ -437,6 +523,360 @@ func (e *Executor) Settle(in SettleInput) (SettleResult, error) {
 			Amounts:     in.Amounts,
 		},
 	}, nil
+}
+
+// SlotSettleInput 是非配对策略与策略池的槽位级全场景结算输入（同时覆盖 FillClose、FillNextOpen、涨跌停、复权、资金费、成交额容量、股票整手/T+1/平方根冲击与事件记录，零全市场 map 分配）。
+type SlotSettleInput struct {
+	Bar              period.PeriodBoundaries
+	Decision         engine.Decision
+	ClosePrices      []position.SlotEntry
+	OpenPrices       []position.SlotEntry
+	AdjFactors       []position.SlotEntry
+	LimitPcts        []position.SlotEntry
+	Amounts          []position.SlotEntry
+	Funding          []position.SlotEntry
+	HasFunding       bool
+	SuspendedSlots   []uint32
+	Targets          []position.SlotTarget // 可选：仅在 FillClose 且调用方已预映射 Targets 时直接使用
+	BTCSpotPrice     float64
+	BTCSwapPrice     float64
+	Params           engine.ParamSet
+	IsLastBar        bool
+	SessionCalendar  bool
+	CloneMetricSlots bool
+}
+
+func (e *Executor) stripSuspendedSlotSlice(src []position.SlotEntry, ep uint32, dst *[]position.SlotEntry) ([]position.SlotEntry, bool) {
+	if len(src) == 0 {
+		return src, false
+	}
+	hasSusp := false
+	for _, entry := range src {
+		if int(entry.Slot) < len(e.suspEpoch) && e.suspEpoch[entry.Slot] == ep {
+			hasSusp = true
+			break
+		}
+	}
+	if !hasSusp {
+		return src, false
+	}
+	buf := (*dst)[:0]
+	for _, entry := range src {
+		if int(entry.Slot) < len(e.suspEpoch) && e.suspEpoch[entry.Slot] == ep {
+			continue
+		}
+		buf = append(buf, entry)
+	}
+	*dst = buf
+	return buf, true
+}
+
+func (e *Executor) stripSuspendedForSettleSlots(
+	suspended []uint32,
+	closeIn, openIn, amtIn []position.SlotEntry,
+) (closeOut, openOut, amtOut []position.SlotEntry, closeStripped bool) {
+	if len(suspended) == 0 {
+		return closeIn, openIn, amtIn, false
+	}
+	maxSlot := 0
+	for _, s := range suspended {
+		if int(s) >= maxSlot {
+			maxSlot = int(s) + 1
+		}
+	}
+	e.suspEpoch = growLimitSlice(e.suspEpoch, maxSlot)
+	e.curSuspEp++
+	if e.curSuspEp == 0 {
+		clear(e.suspEpoch)
+		e.curSuspEp = 1
+	}
+	ep := e.curSuspEp
+	for _, s := range suspended {
+		e.suspEpoch[s] = ep
+	}
+	closeOut, closeStripped = e.stripSuspendedSlotSlice(closeIn, ep, &e.cleanClose)
+	openOut, _ = e.stripSuspendedSlotSlice(openIn, ep, &e.cleanOpen)
+	amtOut, _ = e.stripSuspendedSlotSlice(amtIn, ep, &e.cleanAmounts)
+	return closeOut, openOut, amtOut, closeStripped
+}
+
+// SettleSlots 在槽位数组上执行完整单期结算（覆盖 FillClose 与 FillNextOpen 及 v1.3.0 股票/冲击规则），与 Settle 逐位一致且零全市场 map 分配。
+func (e *Executor) SettleSlots(in SlotSettleInput) (SettleResult, error) {
+	ok := in.Decision.Status == engine.StatusOK
+	var prevPositions map[string]PrevPosition
+	if e.recordEvents {
+		e.posBook.SyncPositions()
+		prevPositions = make(map[string]PrevPosition, len(e.posBook.Positions))
+		for key, pos := range e.posBook.Positions {
+			prevPositions[key] = PrevPosition{Quantity: pos.Quantity, LastPrice: pos.LastPrice}
+		}
+	}
+
+	tradingDay := ""
+	if e.dayKeyFn != nil {
+		tradingDay = e.dayKeyFn(in.Bar.BarEnd)
+	}
+	closeNoSusp, openNoSusp, amountsForBook, closeStripped := e.stripSuspendedForSettleSlots(
+		in.SuspendedSlots, in.ClosePrices, in.OpenPrices, in.Amounts,
+	)
+	tbl := e.posBook.SlotTable()
+	var (
+		outcome  position.Outcome
+		executed bool
+	)
+	if e.fillMode == FillNextOpen {
+		execDec := engine.Decision{Status: engine.StatusSkipped}
+		if e.hasPending {
+			execDec = e.pendingDec
+		}
+		execOK := execDec.Status == engine.StatusOK
+		noBuy, noSell := e.limits.LimitsForSlots(in.Bar.BarEnd, openNoSusp, in.AdjFactors, in.LimitPcts, e.slotNoBuy, e.slotNoSell)
+		e.slotNoBuy, e.slotNoSell = noBuy, noSell
+		e.slotTargets = e.slotTargets[:0]
+		for _, target := range execDec.Targets {
+			s := tbl.Intern(engine.TargetKey(target.InstrumentID, target.Market))
+			e.slotTargets = append(e.slotTargets, position.SlotTarget{
+				Slot:   s,
+				Weight: target.Weight.Float64(),
+				Hold:   target.Hold,
+			})
+		}
+		outcome = e.posBook.StepSlots(position.SlotStep{
+			Prices:        openNoSusp,
+			ClosePrices:   closeNoSusp,
+			HasClose:      true,
+			AdjFactors:    in.AdjFactors,
+			NoBuySlots:    noBuy,
+			NoSellSlots:   noSell,
+			Targets:       e.slotTargets,
+			Suspended:     in.SuspendedSlots,
+			Funding:       in.Funding,
+			HasFunding:    in.HasFunding,
+			Amounts:       amountsForBook,
+			OK:            execOK,
+			TrackCapacity: e.trackCapacity,
+			TradingDay:    tradingDay,
+		})
+		if outcome.Err != nil {
+			return SettleResult{}, outcome.Err
+		}
+		executed = execOK || (outcome.Bankrupt && outcome.Turnover > 0)
+		e.limits.RecordCloseSlots(closeNoSusp, in.AdjFactors)
+		e.pendingTargets = append(e.pendingTargets[:0], in.Decision.Targets...)
+		e.pendingDec = engine.Decision{
+			Status:     in.Decision.Status,
+			SkipReason: in.Decision.SkipReason,
+			Targets:    e.pendingTargets,
+		}
+		e.hasPending = true
+		if in.IsLastBar && ok {
+			in.Decision.Summary.Notes = append(slices.Clone(in.Decision.Summary.Notes), "次根开盘成交（next_open）：本根为回放区间最后一根，目标权重因无次根开盘价未执行")
+		}
+	} else {
+		noBuy, noSell := e.limits.LimitsForSlots(in.Bar.BarEnd, closeNoSusp, in.AdjFactors, in.LimitPcts, e.slotNoBuy, e.slotNoSell)
+		e.slotNoBuy, e.slotNoSell = noBuy, noSell
+		targets := in.Targets
+		if targets == nil {
+			e.slotTargets = e.slotTargets[:0]
+			for _, target := range in.Decision.Targets {
+				s := tbl.Intern(engine.TargetKey(target.InstrumentID, target.Market))
+				e.slotTargets = append(e.slotTargets, position.SlotTarget{
+					Slot:   s,
+					Weight: target.Weight.Float64(),
+					Hold:   target.Hold,
+				})
+			}
+			targets = e.slotTargets
+		}
+		outcome = e.posBook.StepSlots(position.SlotStep{
+			Prices:        closeNoSusp,
+			AdjFactors:    in.AdjFactors,
+			NoBuySlots:    noBuy,
+			NoSellSlots:   noSell,
+			Targets:       targets,
+			Suspended:     in.SuspendedSlots,
+			Funding:       in.Funding,
+			HasFunding:    in.HasFunding,
+			Amounts:       amountsForBook,
+			OK:            ok,
+			TrackCapacity: e.trackCapacity,
+			TradingDay:    tradingDay,
+		})
+		if outcome.Err != nil {
+			return SettleResult{}, outcome.Err
+		}
+		executed = ok
+		e.limits.RecordCloseSlots(closeNoSusp, in.AdjFactors)
+	}
+
+	barReturn := 0.0
+	if e.previousEquity > 0 {
+		barReturn = outcome.EquityAfter/e.previousEquity - 1
+	}
+	e.previousEquity = outcome.EquityAfter
+
+	var events []InstrumentEvent
+	if e.recordEvents {
+		e.posBook.SyncPositions()
+		var err error
+		events, err = ExtractInstrumentEventsFromBook(in.Bar.BarEnd, prevPositions, e.posBook, outcome.CloseFlattened, outcome.Liquidated)
+		if err != nil {
+			return SettleResult{}, err
+		}
+	}
+	var positions map[string]position.Holding
+	if e.recordPositions {
+		e.posBook.SyncPositions()
+		positions = make(map[string]position.Holding, len(e.posBook.Positions))
+		for key, pos := range e.posBook.Positions {
+			positions[key] = *pos
+		}
+	}
+	frozen := e.posBook.FrozenCount()
+	holdings := e.posBook.Holdings()
+
+	var (
+		capSample float64
+		hasCap    bool
+	)
+	capTraded := outcome.TradedByKey
+	if len(outcome.RawTradedByKey) > 0 {
+		capTraded = outcome.RawTradedByKey
+	}
+	if outcome.EquityBefore > 0 && len(capTraded) > 0 && len(amountsForBook) > 0 {
+		capSample, hasCap = BarCapacitySampleFromBook(outcome.EquityBefore, capTraded, e.posBook, true)
+	}
+
+	pm := PendingMetric{
+		BarEnd:       in.Bar.BarEnd,
+		OK:           ok,
+		Executed:     executed,
+		SkipReason:   in.Decision.SkipReason,
+		Outcome:      outcome,
+		Holdings:     holdings,
+		btcSpotPrice: in.BTCSpotPrice,
+		btcSwapPrice: in.BTCSwapPrice,
+		capSample:    capSample,
+		hasCapSample: hasCap,
+	}
+	if in.SessionCalendar {
+		closeSlots := closeNoSusp
+		adjSlots := in.AdjFactors
+		if in.CloneMetricSlots || closeStripped {
+			closeSlots = slices.Clone(closeSlots)
+		}
+		if in.CloneMetricSlots {
+			adjSlots = slices.Clone(adjSlots)
+		}
+		pm.slotTable = tbl
+		pm.closeSlots = closeSlots
+		pm.adjSlots = adjSlots
+	}
+
+	return SettleResult{
+		Bar: BarRecord{
+			Bar:       in.Bar,
+			Decision:  in.Decision,
+			Outcome:   outcome,
+			Cash:      e.posBook.Cash,
+			BarReturn: barReturn,
+			Holdings:  holdings,
+			Frozen:    frozen,
+			Params:    in.Params,
+			Positions: positions,
+			Events:    events,
+		},
+		Metric: pm,
+	}, nil
+}
+
+// ExtractInstrumentEventsFromBook 直接从持仓簿当期槽位价格缓存提取仓位变化事件（零全市场价格 map 分配，与 ExtractInstrumentEvents 逐位一致）。
+func ExtractInstrumentEventsFromBook(
+	barEnd time.Time,
+	prev map[string]PrevPosition,
+	book *position.Book,
+	closeFlattenedKeys []string,
+	liquidatedKeys []string,
+) ([]InstrumentEvent, error) {
+	curr := book.Positions
+	keySet := make(map[string]struct{}, len(prev)+len(curr)+len(liquidatedKeys))
+	for key := range prev {
+		keySet[key] = struct{}{}
+	}
+	for key := range curr {
+		keySet[key] = struct{}{}
+	}
+	liquidated := make(map[string]struct{}, len(liquidatedKeys))
+	for _, key := range liquidatedKeys {
+		liquidated[key] = struct{}{}
+		keySet[key] = struct{}{}
+	}
+	if len(keySet) == 0 {
+		return nil, nil
+	}
+	var flattened map[string]struct{}
+	if len(closeFlattenedKeys) > 0 {
+		flattened = make(map[string]struct{}, len(closeFlattenedKeys))
+		for _, k := range closeFlattenedKeys {
+			flattened[k] = struct{}{}
+		}
+	}
+	keys := make([]string, 0, len(keySet))
+	for key := range keySet {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	events := make([]InstrumentEvent, 0)
+	for _, key := range keys {
+		prevPos := prev[key]
+		currPos := curr[key]
+		prevRawQty := prevPos.Quantity
+		var currRawQty float64
+		if currPos != nil {
+			currRawQty = currPos.Quantity
+		}
+		_, isLiquidated := liquidated[key]
+		action := DeriveInstrumentAction(prevRawQty, currRawQty, isLiquidated)
+		if action == "" {
+			continue
+		}
+		instrumentID, market := engine.SplitTargetKey(key)
+		if instrumentID == "" || market == "" {
+			return nil, fmt.Errorf("回放持仓键 %q 缺少市场后缀", key)
+		}
+		_, isFlattened := flattened[key]
+		fillP, closeFillP := book.ExecPricesOfKey(key, isFlattened)
+		var price, value float64
+		switch action {
+		case EventLiquidated:
+			price = prevPos.LastPrice
+		case EventOpenLong, EventOpenShort, EventReverseLongToShort, EventReverseShortToLong:
+			if fillP > 0 {
+				price = fillP
+				value = Round8(currPos.Quantity * fillP)
+			} else {
+				price = currPos.LastPrice
+				value = Round8(currPos.Value)
+			}
+		case EventCloseLong, EventCloseShort:
+			if closeFillP > 0 {
+				price = closeFillP
+			} else {
+				price = prevPos.LastPrice
+			}
+		}
+		events = append(events, InstrumentEvent{
+			Market:       market,
+			InstrumentID: instrumentID,
+			BarEndTime:   barEnd,
+			Action:       action,
+			PrevQuantity: FormatEventQuantity(prevRawQty),
+			Quantity:     FormatEventQuantity(currRawQty),
+			Price:        price,
+			Value:        value,
+		})
+	}
+	return events, nil
 }
 
 // settleSlotClose 是单段收盘成交且无需事件/快照/涨跌停/成交额/配对时的零 map 分配结算快路径。

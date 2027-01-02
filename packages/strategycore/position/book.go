@@ -178,6 +178,43 @@ func (b *Book) SlotTable() *SlotTable {
 	return b.ensureSlots().table
 }
 
+// BarAmountOfKey 查询当期（最近一次 StepSlots 所在 epoch）指定持仓键登记的计价币成交额。
+// 返回 (_, false) 表示该标的当期缺失有效成交额（与显式 0 成交额严格区分）。
+func (b *Book) BarAmountOfKey(key string) (float64, bool) {
+	d := b.slots
+	if d == nil {
+		return 0, false
+	}
+	s, ok := d.table.Lookup(key)
+	if !ok || int(s) >= len(d.barAmountEpoch) || d.barAmountEpoch[s] != d.epoch {
+		return 0, false
+	}
+	return d.slotBarAmount[s], true
+}
+
+// ExecPricesOfKey 查询当期（最近一次 StepSlots 所在 epoch）指定持仓键的开仓与平仓记录成交价，
+// 供 ExtractInstrumentEvents 在零全市场价格 map 分配下还原仓位变动事件价格。
+func (b *Book) ExecPricesOfKey(key string, closeAtBarClose bool) (fillPrice, closeFillPrice float64) {
+	d := b.slots
+	if d == nil {
+		return 0, 0
+	}
+	s, ok := d.table.Lookup(key)
+	if !ok {
+		return 0, 0
+	}
+	if p, hasP := d.priceOf(s); hasP {
+		fillPrice = p
+		closeFillPrice = p
+	}
+	if closeAtBarClose {
+		if cp, hasCP := d.closePriceOf(s); hasCP {
+			closeFillPrice = cp
+		}
+	}
+	return fillPrice, closeFillPrice
+}
+
 // SetLazyMaps 开关高速免 map 同步模式：
 //   - enabled=true 时先将现有 Positions / FundingBasis 同步入槽位，随后热路径跳过 map 维护，实现零 map 分配；
 //   - enabled=false 时立即调用 SyncPositions 物化 Positions / FundingBasis 供外部直接读写。

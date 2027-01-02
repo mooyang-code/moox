@@ -120,14 +120,34 @@ type simFastRunner struct {
 	ageJudged      [][]bool
 
 	// 单遍结算提取的连续切片缓冲
-	curRows       [][]fastBarRow
-	slotPrices    []position.SlotEntry
-	slotAdj       []position.SlotEntry
-	slotFunding   []position.SlotEntry
-	slotSuspended []uint32
-	slotTargets   []position.SlotTarget
-	btcSpotPrice  float64
-	btcSwapPrice  float64
+	curRows        [][]fastBarRow
+	slotPrices     []position.SlotEntry
+	slotOpenPrices []position.SlotEntry
+	slotAdj        []position.SlotEntry
+	slotLimitPcts  []position.SlotEntry
+	slotAmounts    []position.SlotEntry
+	slotFunding    []position.SlotEntry
+	slotSuspended  []uint32
+	slotTargets    []position.SlotTarget
+	btcSpotPrice   float64
+	btcSwapPrice   float64
+	isSessionCal   bool
+
+	// ColumnarBarSource 跨 bar 绑定的槽位与列索引缓冲
+	colBoundSrc     []ColumnarMarketSource
+	colSlotToSym    [][]uint32
+	colSlotValid    [][]bool
+	colSlotBookSlot [][]uint32 // 0 表示未绑定，>0 为 bookSlot+1
+	colHasDupSubj   []bool
+	colMainColIDs   [][]int
+	colPrevColIDs   [][]int
+	colCurTIdx      []int
+	colHasCurT      []bool
+	colSeenSymEpoch []uint32
+	colSeenCurEpoch uint32
+	colPrevSlotSym  []uint32
+	colPrevSlotEp   []uint32
+	colPrevCurEp    uint32
 }
 
 func newSimFastRunner(program *dsl.Program, resolved frame.Resolved, markets []Market, members frame.Membership, opts Options, session *engine.EvalSession, exec *Executor) *simFastRunner {
@@ -136,18 +156,24 @@ func newSimFastRunner(program *dsl.Program, resolved frame.Resolved, markets []M
 	numMkts := len(markets)
 	numRules := len(program.Rules)
 
+	var execSlotUse bool
+	if exec != nil {
+		execSlotUse = !exec.recordEvents && !exec.recordPositions && exec.limits == nil &&
+			opts.OnBar == nil && !opts.needsAmountsMap() && opts.fillMode() == FillClose && !period.SessionCalendar(resolved.Calendar)
+	}
+
 	r := &simFastRunner{
-		program:     program,
-		resolved:    resolved,
-		markets:     markets,
-		members:     members,
-		opts:        opts,
-		session:     session,
-		exec:        exec,
-		evalOpts:    engine.EvaluateOptions{Explain: opts.Explain, Session: session, FastState: !opts.RecordBars && opts.OnBar == nil && !opts.Explain},
-		manyMarkets: numMkts > 1,
-		useSlotSettle: !exec.recordEvents && !exec.recordPositions && exec.limits == nil &&
-			opts.OnBar == nil && !opts.needsAmountsMap() && opts.fillMode() == FillClose && !period.SessionCalendar(resolved.Calendar),
+		program:         program,
+		resolved:        resolved,
+		markets:         markets,
+		members:         members,
+		opts:            opts,
+		session:         session,
+		exec:            exec,
+		evalOpts:        engine.EvaluateOptions{Explain: opts.Explain, Session: session, FastState: exec != nil && !opts.RecordBars && opts.OnBar == nil && !opts.Explain},
+		manyMarkets:     numMkts > 1,
+		useSlotSettle:   execSlotUse,
+		isSessionCal:    period.SessionCalendar(resolved.Calendar),
 		reqMktIdx:       make([]int, numMkts),
 		staticActive:    make([][]uint64, numMkts),
 		staticAllActive: make([]bool, numMkts),
@@ -162,6 +188,15 @@ func newSimFastRunner(program *dsl.Program, resolved frame.Resolved, markets []M
 		ruleExpBits:     make([][]uint64, numRules),
 		ruleAgedBits:    make([][]uint64, numRules),
 		curRows:         make([][]fastBarRow, numMkts),
+		colBoundSrc:     make([]ColumnarMarketSource, numMkts),
+		colSlotToSym:    make([][]uint32, numMkts),
+		colSlotValid:    make([][]bool, numMkts),
+		colSlotBookSlot: make([][]uint32, numMkts),
+		colHasDupSubj:   make([]bool, numMkts),
+		colMainColIDs:   make([][]int, numMkts),
+		colPrevColIDs:   make([][]int, numMkts),
+		colCurTIdx:      make([]int, numMkts),
+		colHasCurT:      make([]bool, numMkts),
 	}
 
 	for _, rule := range program.Strategy.Rules {
@@ -1117,23 +1152,40 @@ func (r *simFastRunner) evaluateAndExtract(
 					}
 					barRows := srcRows.Bars[at]
 					srcAmb := srcRows.Ambiguous[at]
-					for id, srow := range barRows {
-						if len(srcAmb) > 0 {
-							if _, isAmb := srcAmb[id]; isAmb {
-								continue
+					if bcast := sc.binding.Subject; bcast != "" {
+						if _, isAmb := srcAmb[bcast]; !isAmb {
+							if srow, hasRef := barRows[bcast]; hasRef && len(srow.Values) > 0 {
+								for k, cm := range sc.cols {
+									if val, has := srow.Values[cm.name]; has {
+										for s := 0; s < numSyms; s++ {
+											sc.colVals[k][s] = val
+										}
+										for w := 0; w < words; w++ {
+											sc.colPres[k][w] = ^uint64(0)
+										}
+									}
+								}
 							}
 						}
-						if len(srow.Values) == 0 {
-							continue
-						}
-						s, ok := syms.Lookup(id)
-						if !ok {
-							continue
-						}
-						for k, cm := range sc.cols {
-							if val, has := srow.Values[cm.name]; has {
-								sc.colVals[k][s] = val
-								colSetBit(sc.colPres[k], s)
+					} else {
+						for id, srow := range barRows {
+							if len(srcAmb) > 0 {
+								if _, isAmb := srcAmb[id]; isAmb {
+									continue
+								}
+							}
+							if len(srow.Values) == 0 {
+								continue
+							}
+							s, ok := syms.Lookup(id)
+							if !ok {
+								continue
+							}
+							for k, cm := range sc.cols {
+								if val, has := srow.Values[cm.name]; has {
+									sc.colVals[k][s] = val
+									colSetBit(sc.colPres[k], s)
+								}
 							}
 						}
 					}
