@@ -724,21 +724,27 @@ func OpenBarsReader(path string, requestedCols []string) (*BarsReader, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("解析行情 Parquet 文件 %s 失败：%w", path, err)
 	}
+	rd, err := openBarsReaderFromParquetFile(pf, file, path, requestedCols)
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return rd, nil
+}
+
+func openBarsReaderFromParquetFile(pf *parquet.File, file *os.File, label string, requestedCols []string) (*BarsReader, error) {
 	schema := pf.Schema()
 	barStartLeaf, ok := schema.Lookup("bar_start")
 	if !ok {
-		_ = file.Close()
-		return nil, fmt.Errorf("%s 缺少 bar_start 列", path)
+		return nil, fmt.Errorf("%s 缺少 bar_start 列", label)
 	}
 	subjectLeaf, ok := schema.Lookup("subject_id")
 	if !ok {
-		_ = file.Close()
-		return nil, fmt.Errorf("%s 缺少 subject_id 列", path)
+		return nil, fmt.Errorf("%s 缺少 subject_id 列", label)
 	}
 	tagLeaf, ok := schema.Lookup("series_tag")
 	if !ok {
-		_ = file.Close()
-		return nil, fmt.Errorf("%s 缺少 series_tag 列", path)
+		return nil, fmt.Errorf("%s 缺少 series_tag 列", label)
 	}
 
 	allCols := decodeBarsColumnsMeta(pf, schema)
@@ -755,8 +761,7 @@ func OpenBarsReader(path string, requestedCols []string) (*BarsReader, error) {
 		for _, name := range requestedCols {
 			col, ok := byName[name]
 			if !ok {
-				_ = file.Close()
-				return nil, fmt.Errorf("%s 缺少请求的列 %s", path, name)
+				return nil, fmt.Errorf("%s 缺少请求的列 %s", label, name)
 			}
 			selected = append(selected, col)
 		}
@@ -766,8 +771,7 @@ func OpenBarsReader(path string, requestedCols []string) (*BarsReader, error) {
 	for i, col := range selected {
 		leaf, ok := schema.Lookup(col.Name)
 		if !ok {
-			_ = file.Close()
-			return nil, fmt.Errorf("%s schema 缺少列 %s", path, col.Name)
+			return nil, fmt.Errorf("%s schema 缺少列 %s", label, col.Name)
 		}
 		valCols[i] = leaf.ColumnIndex
 	}
@@ -878,7 +882,10 @@ func (r *BarsReader) Close() error {
 		return nil
 	}
 	err1 := r.reader.Close()
-	err2 := r.file.Close()
+	var err2 error
+	if r.file != nil {
+		err2 = r.file.Close()
+	}
 	if err1 != nil {
 		return err1
 	}
@@ -892,6 +899,19 @@ func ReadBars(path string, requestedCols []string, onRow func(BarRow) error) ([]
 		return nil, err
 	}
 	defer reader.Close()
+	return iterateBarsReader(reader, path, onRow)
+}
+
+func readBarsFromParquetFile(pf *parquet.File, label string, requestedCols []string, onRow func(BarRow) error) ([]ColumnSchema, error) {
+	reader, err := openBarsReaderFromParquetFile(pf, nil, label, requestedCols)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return iterateBarsReader(reader, label, onRow)
+}
+
+func iterateBarsReader(reader *BarsReader, label string, onRow func(BarRow) error) ([]ColumnSchema, error) {
 	cols := reader.Columns()
 	for {
 		row, err := reader.Next()
@@ -899,7 +919,7 @@ func ReadBars(path string, requestedCols []string, onRow func(BarRow) error) ([]
 			return cols, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("读取行情 Parquet %s 失败：%w", path, err)
+			return nil, fmt.Errorf("读取行情 Parquet %s 失败：%w", label, err)
 		}
 		if err := onRow(row); err != nil {
 			return nil, err
