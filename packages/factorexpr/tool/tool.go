@@ -497,6 +497,8 @@ func gapMask(panel *exec.Panel, lookbacks map[string]int, pad, length int) map[s
 type EvalOptions struct {
 	Library      string
 	Input        string
+	DatasetID    string
+	Bar          string
 	Output       string
 	Freq         string
 	From         string
@@ -512,9 +514,11 @@ type EvalOptions struct {
 func RunEvalArgs(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	library := fs.String("library", "", "YAML 因子库文件")
-	input := fs.String("input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（data_time、可选 subject_id 与 series_tag、各输入列）")
+	input := fs.String("input", "", "K 线 CSV / .csv.gz / .parquet 文件、归档分区目录或研究快照目录")
+	datasetID := fs.String("dataset-id", "", "研究快照数据集 ID（--input 为多数据集快照目录时必填）")
+	bar := fs.String("bar", "", "研究快照频率（--input 为多频率快照目录时必填，可替代 --freq）")
 	output := fs.String("output", "", "输出 CSV（默认标准输出）")
-	freqText := fs.String("freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d，必填）")
+	freqText := fs.String("freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，如 1m、5m、15m、30m、45m、1h、1h@15m、4h、1d；非快照输入必填）")
 	from := fs.String("from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
 	to := fs.String("to", "", "结束数据时间（不含，RFC3339 或 UTC 日期）")
 	workers := fs.Int("workers", 4, "并行度")
@@ -539,6 +543,8 @@ func RunEvalArgs(args []string, out io.Writer) error {
 	return RunEval(EvalOptions{
 		Library:      *library,
 		Input:        *input,
+		DatasetID:    *datasetID,
+		Bar:          *bar,
 		Output:       *output,
 		Freq:         *freqText,
 		From:         *from,
@@ -573,6 +579,12 @@ func presentOnlyUniverses(inputs []factorexpr.ProgramInput) map[string]bool {
 }
 
 func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
+	if isSnapshotDir(opts.Input) {
+		return runEvalOnSnapshotDir(opts, out)
+	}
+	if strings.TrimSpace(opts.DatasetID) != "" || strings.TrimSpace(opts.Bar) != "" {
+		return errors.New("--dataset-id 与 --bar 仅在 --input 为研究快照目录时有效")
+	}
 	if strings.TrimSpace(opts.Library) == "" || strings.TrimSpace(opts.Input) == "" || len(opts.FactorIDs) == 0 || strings.TrimSpace(opts.Freq) == "" {
 		return errors.New("--library、--input、--factor-id、--freq 必填")
 	}
@@ -676,14 +688,26 @@ func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
 	if !fillGaps {
 		masked = gapMask(panel, lookbacks, pad, len(times))
 	}
+	return writeEvalCSV(result, times, pad, built.realPresent, masked, opts.Output, out)
+}
+
+func writeEvalCSV(
+	result *exec.Result,
+	times []time.Time,
+	pad int,
+	realPresent [][]bool,
+	masked map[string]map[exec.SeriesKey]map[int]bool,
+	outputPath string,
+	out io.Writer,
+) (retErr error) {
 	writer := out
-	if opts.Output != "" {
-		file, err := os.Create(opts.Output)
+	if outputPath != "" {
+		file, err := os.Create(outputPath)
 		if err != nil {
 			return err
 		}
 		defer func() {
-			if closeErr := closeOutputFile(file, opts.Output); retErr == nil && closeErr != nil {
+			if closeErr := closeOutputFile(file, outputPath); retErr == nil && closeErr != nil {
 				retErr = closeErr
 			}
 		}()
@@ -700,7 +724,7 @@ func RunEval(opts EvalOptions, out io.Writer) (retErr error) {
 	for s, key := range result.Series {
 		for t := result.Start; t <= result.End; t++ {
 			// 与生产实时/回放口径一致：填充行仅参与窗口计算，不作为独立输出行写出。
-			if !result.Present(s, t) || !built.realPresent[s][t-pad] {
+			if !result.Present(s, t) || !realPresent[s][t-pad] {
 				continue
 			}
 			record := []string{times[t-pad].Format(time.RFC3339), key.Subject, key.Tag}

@@ -41,6 +41,8 @@ type StressOptions struct {
 	Library         string
 	FactorIDs       []string // 为空时压测因子库内全部因子
 	Input           string
+	DatasetID       string
+	Bar             string
 	Freq            string
 	From            string
 	To              string
@@ -148,12 +150,13 @@ type ParamScanPoint struct {
 type ParamNeighborhoodResult struct {
 	ParamName           string           `json:"param_name"`
 	BaseValue           float64          `json:"base_value"`
-	Points              []ParamScanPoint `json:"points"`
+	Points              []ParamScanPoint `json:"points,omitempty"`
 	FilteredCount       int              `json:"filtered_count,omitempty"`
 	SharpeMin           *float64         `json:"sharpe_min,omitempty"`
 	SharpeMean          *float64         `json:"sharpe_mean,omitempty"`
 	SharpeMax           *float64         `json:"sharpe_max,omitempty"`
 	SharpeSpread        *float64         `json:"sharpe_spread,omitempty"`
+	MaxSharpeDropPct    *float64         `json:"max_sharpe_drop_pct,omitempty"`
 	RankICMin           *float64         `json:"rank_ic_min,omitempty"`
 	RankICMean          *float64         `json:"rank_ic_mean,omitempty"`
 	RankICMax           *float64         `json:"rank_ic_max,omitempty"`
@@ -308,8 +311,10 @@ func normalizeStressFormat(raw string) (string, error) {
 func RunStressArgs(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("stress", flag.ContinueOnError)
 	library := fs.String("library", "", "YAML 因子库文件（必填）")
-	input := fs.String("input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
-	freq := fs.String("freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移，必填）")
+	input := fs.String("input", "", "K 线 CSV / .csv.gz / .parquet 文件、归档分区目录或研究快照目录（必填）")
+	datasetID := fs.String("dataset-id", "", "研究快照数据集 ID（--input 为多数据集快照目录时必填）")
+	bar := fs.String("bar", "", "研究快照频率（--input 为多频率快照目录时必填，可替代 --freq）")
+	freq := fs.String("freq", "", "源数据频率（1m～1d 规范周期，支持日内偏移；非快照输入必填）")
 	from := fs.String("from", "", "起始输入数据时间（含，RFC3339 或 UTC 日期；按原始行过滤，需自行预留回看期）")
 	to := fs.String("to", "", "结束输入数据时间（不含，RFC3339 或 UTC 日期）")
 	horizon := fs.Int("horizon", 1, "主评估前瞻期（正整数，默认 1）")
@@ -363,6 +368,8 @@ func RunStressArgs(args []string, out io.Writer) error {
 		Library:         *library,
 		FactorIDs:       ids,
 		Input:           *input,
+		DatasetID:       *datasetID,
+		Bar:             *bar,
 		Freq:            *freq,
 		From:            *from,
 		To:              *to,
@@ -431,6 +438,12 @@ func hasPositiveNumericProduct(loaded *loadedBarData, colA, colB string) bool {
 
 // ComputeStress 计算完整的离线因子六维鲁棒性压测报告并按配置更新本地试验日志。
 func ComputeStress(opts StressOptions) (StressResult, error) {
+	if isSnapshotDir(opts.Input) {
+		return computeStressOnSnapshotDir(opts)
+	}
+	if strings.TrimSpace(opts.DatasetID) != "" || strings.TrimSpace(opts.Bar) != "" {
+		return StressResult{}, errors.New("--dataset-id 与 --bar 仅在 --input 为研究快照目录时有效")
+	}
 	if strings.TrimSpace(opts.Library) == "" || strings.TrimSpace(opts.Input) == "" || strings.TrimSpace(opts.Freq) == "" {
 		return StressResult{}, errors.New("--library、--input、--freq 必填")
 	}
@@ -851,8 +864,7 @@ func ComputeStress(opts StressOptions) (StressResult, error) {
 
 	for c, colMeta := range execRes.Columns {
 		if f := factors[colMeta.FactorID]; f != nil {
-			sum := sha256.Sum256([]byte(factorexpr.ExprVersion + "\n" + f.CanonicalText()))
-			colHashes[c] = fmt.Sprintf("%x", sum[:8])
+			colHashes[c] = factorDefinitionHashShort(f)
 		}
 		id := explicitIdeaID
 		if id == "" {
@@ -2248,6 +2260,32 @@ func summarizeParamNeighborhood(
 		out.RankICMean = perfmetrics.FinitePtr(sum / float64(len(rankICs)))
 	}
 
+	if baseSharpe != nil && isFiniteFloat(*baseSharpe) && math.Abs(*baseSharpe) >= minBaselineAbsSharpe {
+		maxDrop := 0.0
+		hasNeighborDrop := false
+		for _, pt := range pts {
+			if pt.IsBase {
+				continue
+			}
+			if pt.Bankrupt && baseLS != nil && !baseLS.Bankrupt {
+				hasNeighborDrop = true
+				if 1.0 > maxDrop {
+					maxDrop = 1.0
+				}
+				continue
+			}
+			if drop := relativeMetricDrop(baseSharpe, pt.LongShortSharpe, minBaselineAbsSharpe); drop != nil {
+				hasNeighborDrop = true
+				if *drop > maxDrop {
+					maxDrop = *drop
+				}
+			}
+		}
+		if hasNeighborDrop {
+			out.MaxSharpeDropPct = perfmetrics.FinitePtr(maxDrop)
+		}
+	}
+
 	var reasons []string
 	baseSharpeSig := baseLS != nil && !baseLS.Bankrupt && isSharpeBaselineSignificant(baseSharpe, baseLS.ElapsedPeriods, horizonAnnual)
 	baseRankICSig := isRankICBaselineSignificant(baseIC)
@@ -2821,6 +2859,11 @@ type trialLogState struct {
 	fingerprints map[string]bool
 }
 
+func factorDefinitionHashShort(f *factorexpr.Factor) string {
+	sum := sha256.Sum256([]byte(factorexpr.ExprVersion + "\n" + f.CanonicalText()))
+	return fmt.Sprintf("%x", sum[:8])
+}
+
 func stressConfigHash(from, to string, quantiles int, seriesTag, priceCol, adjCol string, observedGrid, fillGaps bool) string {
 	payload := strings.Join([]string{
 		strings.TrimSpace(from),
@@ -3138,6 +3181,21 @@ func writeStressMarkdown(res StressResult, out io.Writer) error {
 			}
 		} else {
 			for _, pr := range f.ParamScan.Params {
+				if len(pr.Points) == 0 {
+					if _, err := fmt.Fprintf(out, "- **参数 `%s`**（基线 `%g`）：尖峰告警 `%v` · 最大夏普回落 `%s` · 夏普变号 `%d` 次 · 爆仓 `%d` 次（邻域各点明文已隐去）\n",
+						pr.ParamName, pr.BaseValue, pr.Triggered, fmtPctFixedPtr(pr.MaxSharpeDropPct, 1), pr.SignFlipCount, pr.BankruptCount); err != nil {
+						return err
+					}
+					if pr.Message != "" {
+						if _, err := fmt.Fprintf(out, "\n> %s\n", pr.Message); err != nil {
+							return err
+						}
+					}
+					if _, err := fmt.Fprintln(out); err != nil {
+						return err
+					}
+					continue
+				}
 				if _, err := fmt.Fprintf(out, "- **参数 `%s`**（基线 `%g`）：邻域夏普 最小 `%s` · 均值 `%s` · 最大 `%s` · 极差 `%s` · 夏普变号 `%d` 次 · 爆仓 `%d` 次\n\n",
 					pr.ParamName, pr.BaseValue,
 					fmtFixedPtr(pr.SharpeMin, 2), fmtFixedPtr(pr.SharpeMean, 2), fmtFixedPtr(pr.SharpeMax, 2), fmtFixedPtr(pr.SharpeSpread, 2),

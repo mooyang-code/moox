@@ -20,13 +20,15 @@ import (
 
 // InspectOptions 是离线数据 6 Tips 体检（factor local inspect）的参数。
 type InspectOptions struct {
-	Input   string
-	Columns []string
-	From    string
-	To      string
-	Freq    string
-	Format  string
-	Output  string
+	Input     string
+	DatasetID string
+	Bar       string
+	Columns   []string
+	From      string
+	To        string
+	Freq      string
+	Format    string
+	Output    string
 }
 
 // ColumnInspect 是单个字段的 BRAIN 6 Tips 体检摘要：全池截面覆盖度、行内非空率、时间范围、真实更新频率探测、零值/符号比例与分位数分布。
@@ -88,10 +90,12 @@ var inspectWindows = []int{1, 5, 22, 66, 252}
 // RunInspectArgs 解析命令行参数并执行离线数据体检。
 func RunInspectArgs(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
-	input := fs.String("input", "", "K 线 CSV / .csv.gz 文件或归档分区目录（必填）")
+	input := fs.String("input", "", "K 线 CSV / .csv.gz / .parquet 文件、归档分区目录或研究快照目录（必填）")
+	datasetID := fs.String("dataset-id", "", "研究快照数据集 ID（--input 为多数据集快照目录时必填）")
+	bar := fs.String("bar", "", "研究快照频率（--input 为多频率快照目录时必填）")
 	from := fs.String("from", "", "起始数据时间（含，RFC3339 或 UTC 日期）")
 	to := fs.String("to", "", "结束数据时间（不含，RFC3339 或 UTC 日期）")
-	freq := fs.String("freq", "", "数据频率标签（可选，不传时尝试从 dataset.json 读取）")
+	freq := fs.String("freq", "", "数据频率标签（可选，不传时尝试从 dataset.json 或快照清单读取）")
 	format := fs.String("format", "markdown", "输出格式：markdown | json | csv")
 	output := fs.String("output", "", "输出文件路径（留空打印到标准输出）")
 	var cols listFlag
@@ -100,13 +104,15 @@ func RunInspectArgs(args []string, out io.Writer) error {
 		return err
 	}
 	return RunInspect(InspectOptions{
-		Input:   *input,
-		Columns: cols,
-		From:    *from,
-		To:      *to,
-		Freq:    *freq,
-		Format:  *format,
-		Output:  *output,
+		Input:     *input,
+		DatasetID: *datasetID,
+		Bar:       *bar,
+		Columns:   cols,
+		From:      *from,
+		To:        *to,
+		Freq:      *freq,
+		Format:    *format,
+		Output:    *output,
 	}, out)
 }
 
@@ -118,6 +124,12 @@ func RunInspect(opts InspectOptions, out io.Writer) error {
 	format, err := normalizeReportFormat(opts.Format)
 	if err != nil {
 		return err
+	}
+	if isSnapshotDir(opts.Input) {
+		return runInspectOnSnapshotDir(opts, format, out)
+	}
+	if strings.TrimSpace(opts.DatasetID) != "" || strings.TrimSpace(opts.Bar) != "" {
+		return errors.New("--dataset-id 与 --bar 仅在 --input 为研究快照目录时有效")
 	}
 	filter, err := parseTimeFilter(opts.From, opts.To)
 	if err != nil {
