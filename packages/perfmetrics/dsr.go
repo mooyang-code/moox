@@ -85,6 +85,43 @@ func ComputeDeflatedSharpe(returns []float64, periodsPerYear float64, trials int
 	return DeflatedSharpeFromMoments(periodSR, skew, kurt, n, trials, periodsPerYear, trialSRVariance)
 }
 
+// ComputeDeflatedSharpeConservative 在 ComputeDeflatedSharpe 之上施加零假设理论方差下限保护：
+// 将同阶段同成本口径历史试验的年化夏普样本方差 annualizedSRVariance 折算至单期尺度
+// v = annualizedSRVariance / periodsPerYear（对负数、NaN、Inf、除法溢出或非正 periodsPerYear 安全回退为 0），
+// 并与零假设理论方差下限 1/(T-1) 取大：effectiveVar = max(v, 1/(T-1))。
+//
+// 注意：当 periodsPerYear <= 0 或非有限时无法将年化方差折算至单期尺度，本函数会回退至理论零假设下限 1/(T-1)
+// （并同 ComputeDeflatedSharpe 省略年化夏普展示）；若需使用历史年化经验方差，调用方须传入合法正有限 periodsPerYear。
+//
+// 该下限可防止在试验池中大量堆叠微调窗口的近似变体把经验方差压向 0，从而虚增 DSR；
+// 当 v >= 1/(T-1) 时与 ComputeDeflatedSharpe(returns, periodsPerYear, trials, v) 逐位一致；
+// 当有效有限样本量 T <= 1 时返回与 ComputeDeflatedSharpe 一致的零值统计。
+func ComputeDeflatedSharpeConservative(returns []float64, periodsPerYear float64, trials int, annualizedSRVariance float64) DeflatedSharpeStats {
+	n := 0
+	for _, r := range returns {
+		if isFinite(r) {
+			n++
+		}
+	}
+	if n < 2 {
+		return ComputeDeflatedSharpe(returns, periodsPerYear, trials, 0)
+	}
+
+	periodVar := 0.0
+	if isPositiveFinite(annualizedSRVariance) && isPositiveFinite(periodsPerYear) {
+		if v := annualizedSRVariance / periodsPerYear; isPositiveFinite(v) {
+			periodVar = v
+		}
+	}
+
+	nullFloor := 1.0 / float64(n-1)
+	if periodVar >= nullFloor {
+		return ComputeDeflatedSharpe(returns, periodsPerYear, trials, periodVar)
+	}
+	// 当经验单期方差低于理论零假设下限时，交由 ComputeDeflatedSharpe 使用 1/(T-1) 理论下限并标记 theoretical_null。
+	return ComputeDeflatedSharpe(returns, periodsPerYear, trials, 0)
+}
+
 // DeflatedSharpeFromMoments 由单期夏普、偏度 γ3、原始（Pearson）峰度 γ4（正态分布为 3）、样本量 T 与试验次数 M
 // 直接计算 Bailey & López de Prado (2014) 折减夏普比率（DSR）与单次试验概率夏普（PSR）。
 func DeflatedSharpeFromMoments(

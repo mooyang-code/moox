@@ -174,3 +174,88 @@ func TestDeflatedSharpeMonotonicityInTrialsAndNonNormality(t *testing.T) {
 	badKurt := DeflatedSharpeFromMoments(0.1, 0, 0.5, 100, 5, 252, 0)
 	require.Nil(t, badKurt.DSR)
 }
+
+func TestComputeDeflatedSharpeConservativeFloorAndMonotonicity(t *testing.T) {
+	const periodsPerYear = 252.0
+	rets := make([]float64, 240)
+	for i := range rets {
+		rets[i] = 0.0018 + 0.011*math.Sin(float64(i)*0.65) + 0.004*math.Cos(float64(i)*1.3)
+	}
+
+	// 模拟刷 300 次微调窗口近似变体：历史年化夏普方差被压到趋近 0（1e-10）。
+	// 朴素经验方差 DSR 会因 sqrt(v) -> 0 而虚增至接近 PSR；保守 DSR 必须被 1/(T-1) 下限封顶。
+	const tinyAnnVar = 1e-10
+	floorRef := ComputeDeflatedSharpe(rets, periodsPerYear, 300, 0)
+	naive := ComputeDeflatedSharpe(rets, periodsPerYear, 300, tinyAnnVar/periodsPerYear)
+	conservative := ComputeDeflatedSharpeConservative(rets, periodsPerYear, 300, tinyAnnVar)
+
+	require.NotNil(t, floorRef.DSR)
+	require.NotNil(t, naive.DSR)
+	require.NotNil(t, conservative.DSR)
+	require.Greater(t, *naive.DSR, *floorRef.DSR, "极小经验方差下朴素 DSR 会虚增超过理论下限")
+	require.Equal(t, "theoretical_null", conservative.TrialVarianceSource)
+	require.Equal(t, math.Float64bits(*floorRef.DSR), math.Float64bits(*conservative.DSR))
+	require.LessOrEqual(t, *conservative.DSR, *floorRef.DSR)
+
+	// 在极小方差（趋近 0）下，保守 DSR 必须随试验次数 trials 增大单调不升。
+	prevDSR := 1.0
+	prevZ := math.Inf(1)
+	for _, m := range []int{1, 2, 10, 50, 100, 300, 1000} {
+		cur := ComputeDeflatedSharpeConservative(rets, periodsPerYear, m, tinyAnnVar)
+		require.NotNil(t, cur.DSR)
+		require.NotNil(t, cur.ZScore)
+		require.LessOrEqual(t, *cur.DSR, prevDSR, "trials=%d 时保守 DSR 不得上升", m)
+		require.LessOrEqual(t, *cur.ZScore, prevZ, "trials=%d 时保守 ZScore 不得上升", m)
+		prevDSR = *cur.DSR
+		prevZ = *cur.ZScore
+	}
+
+	// 当单期折算方差 v >= 1/(T-1) 时（含边界 == 与严格 >），必须与 ComputeDeflatedSharpe 逐位一致。
+	nullFloor := 1.0 / float64(len(rets)-1)
+	for _, annVar := range []float64{nullFloor * periodsPerYear, nullFloor * periodsPerYear * 2.5} {
+		want := ComputeDeflatedSharpe(rets, periodsPerYear, 80, annVar/periodsPerYear)
+		got := ComputeDeflatedSharpeConservative(rets, periodsPerYear, 80, annVar)
+		require.Equal(t, "empirical", got.TrialVarianceSource)
+		require.Equal(t, want.TrialVarianceSource, got.TrialVarianceSource)
+		require.Equal(t, math.Float64bits(*want.DSR), math.Float64bits(*got.DSR))
+		require.Equal(t, math.Float64bits(*want.PSR), math.Float64bits(*got.PSR))
+		require.Equal(t, math.Float64bits(*want.ZScore), math.Float64bits(*got.ZScore))
+		require.Equal(t, math.Float64bits(*want.PeriodExpectedMax), math.Float64bits(*got.PeriodExpectedMax))
+		require.Equal(t, math.Float64bits(*want.ExpectedMaxSharpe), math.Float64bits(*got.ExpectedMaxSharpe))
+		require.Equal(t, math.Float64bits(*want.ObservedSharpe), math.Float64bits(*got.ObservedSharpe))
+	}
+
+	// 负数 / NaN / ±Inf 方差与溢出折算必须安全回退至理论零假设下限。
+	for _, badVar := range []float64{-1.5, 0, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		got := ComputeDeflatedSharpeConservative(rets, periodsPerYear, 300, badVar)
+		require.NotNil(t, got.DSR)
+		require.Equal(t, "theoretical_null", got.TrialVarianceSource)
+		require.Equal(t, math.Float64bits(*floorRef.DSR), math.Float64bits(*got.DSR))
+	}
+	// periodsPerYear 非正或导致折算溢出时安全回退至理论下限。
+	overflowGot := ComputeDeflatedSharpeConservative(rets, 1e-300, 300, 1e300)
+	overflowWant := ComputeDeflatedSharpe(rets, 1e-300, 300, 0)
+	require.Equal(t, "theoretical_null", overflowGot.TrialVarianceSource)
+	require.Equal(t, math.Float64bits(*overflowWant.DSR), math.Float64bits(*overflowGot.DSR))
+
+	zeroPeriodGot := ComputeDeflatedSharpeConservative(rets, 0, 300, 5.0)
+	zeroPeriodWant := ComputeDeflatedSharpe(rets, 0, 300, 0)
+	require.Equal(t, "theoretical_null", zeroPeriodGot.TrialVarianceSource)
+	require.Nil(t, zeroPeriodGot.ObservedSharpe)
+	require.Equal(t, math.Float64bits(*zeroPeriodWant.DSR), math.Float64bits(*zeroPeriodGot.DSR))
+
+	// T <= 1（含夹杂 NaN 后有效点 <= 1）返回与 ComputeDeflatedSharpe 完全一致的零值结构。
+	for _, short := range [][]float64{nil, {}, {0.01}, {0.01, math.NaN(), math.Inf(1)}} {
+		want := ComputeDeflatedSharpe(short, periodsPerYear, 0, 0)
+		got := ComputeDeflatedSharpeConservative(short, periodsPerYear, 0, 2.0)
+		require.Equal(t, want, got)
+	}
+
+	// 含 NaN 时按有限样本数 T 计算 1/(T-1) 下限，而不是 len(returns)。
+	withNaN := append([]float64{math.NaN(), math.Inf(-1)}, rets[:10]...)
+	wantWithNaN := ComputeDeflatedSharpe(withNaN, periodsPerYear, 20, 0)
+	gotWithNaN := ComputeDeflatedSharpeConservative(withNaN, periodsPerYear, 20, (1.0/11.0)*periodsPerYear)
+	// T = 10 -> 1/(T-1) = 1/9 > 1/11，必须走理论下限而非错误采用 1/11。
+	require.Equal(t, "theoretical_null", gotWithNaN.TrialVarianceSource)
+	require.Equal(t, math.Float64bits(*wantWithNaN.DSR), math.Float64bits(*gotWithNaN.DSR))
+}
