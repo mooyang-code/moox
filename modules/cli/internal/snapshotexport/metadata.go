@@ -2,13 +2,16 @@ package snapshotexport
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,12 +41,15 @@ type MetadataDataset struct {
 
 // MetadataSubject 描述元数据中登记的一个标的及其属性。
 type MetadataSubject struct {
-	SubjectID  string
-	Status     string
-	CreatedAt  int64
-	Market     string
-	ListedAt   *int64
-	DelistedAt *int64
+	SubjectID   string
+	Status      string
+	CreatedAt   int64
+	Market      string
+	SubjectType string
+	ListedAt    *int64
+	DelistedAt  *int64
+	LotSize     *int64
+	LotSizeAsOf string
 }
 
 // MetadataTag 描述元数据中登记的一个标签。
@@ -425,10 +431,11 @@ func ParseMetadataSubject(subjectID, status string, createdAt int64, attrs map[s
 
 func parseMetadataSubject(subjectID, status string, createdAt int64, attrs map[string]string) MetadataSubject {
 	sub := MetadataSubject{
-		SubjectID: subjectID,
-		Status:    status,
-		CreatedAt: createdAt,
-		Market:    strings.TrimSpace(attrs["market"]),
+		SubjectID:   subjectID,
+		Status:      status,
+		CreatedAt:   createdAt,
+		Market:      strings.TrimSpace(attrs["market"]),
+		SubjectType: strings.ToLower(strings.TrimSpace(attrs["subject_type"])),
 	}
 	for _, key := range []string{"listed_at", "list_date"} {
 		if raw := strings.TrimSpace(attrs[key]); raw != "" {
@@ -446,7 +453,190 @@ func parseMetadataSubject(subjectID, status string, createdAt int64, attrs map[s
 			}
 		}
 	}
+	if raw := strings.TrimSpace(attrs["lot_size"]); raw != "" {
+		if lot, err := strconv.ParseInt(raw, 10, 64); err == nil && lot > 0 {
+			sub.LotSize = &lot
+		}
+	}
+	if raw := strings.TrimSpace(attrs["lot_size_as_of"]); raw != "" {
+		if norm, err := normalizeLotSizeAsOfDate(raw); err == nil {
+			sub.LotSizeAsOf = norm
+		}
+	}
 	return sub
+}
+
+func normalizeLotSizeAsOfDate(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if t, err := time.Parse("2006-01-02", raw); err == nil && t.Format("2006-01-02") == raw {
+		return raw, nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.UTC().Format("2006-01-02"), nil
+		}
+	}
+	return "", fmt.Errorf("as_of 日期 %q 格式非法（须为 YYYY-MM-DD）", raw)
+}
+
+// LoadLotSizesFile 从 JSON 或 CSV 文件读取标的每手股数映射表（subject_id -> 正整数 lot_size）与可选取值日期 as_of。
+// 支持三种输入形式：
+//  1. 扁平 JSON 对象：{"00700.XHKG": 100, "00005.XHKG": 400}
+//  2. 带取值日期的 JSON 对象：{"as_of": "2026-12-31", "lot_sizes": {"00700.XHKG": 100}}
+//  3. CSV 文件：首行可选表头 subject_id,lot_size[,as_of]，数据行为 00700.XHKG,100[,2026-12-31]
+func LoadLotSizesFile(path string) (map[string]int64, string, error) {
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		return nil, "", errors.New("lot-sizes-file 路径不能为空")
+	}
+	raw, err := os.ReadFile(cleanPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("读取 lot-sizes-file %s 失败：%w", cleanPath, err)
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, "", fmt.Errorf("lot-sizes-file %s 内容为空", cleanPath)
+	}
+	ext := strings.ToLower(filepath.Ext(cleanPath))
+	if ext == ".json" || trimmed[0] == '{' || trimmed[0] == '[' {
+		return parseLotSizesJSON(cleanPath, trimmed)
+	}
+	return parseLotSizesCSV(cleanPath, trimmed)
+}
+
+func parseLotSizesJSON(path string, raw []byte) (map[string]int64, string, error) {
+	var top map[string]json.RawMessage
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&top); err != nil {
+		return nil, "", fmt.Errorf("解析 lot-sizes-file %s JSON 失败：%w", path, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, "", fmt.Errorf("lot-sizes-file %s JSON 末尾存在多余内容", path)
+	}
+	if _, hasWrapped := top["lot_sizes"]; hasWrapped {
+		for k := range top {
+			if k != "lot_sizes" && k != "as_of" {
+				return nil, "", fmt.Errorf("lot-sizes-file %s 包含未知顶层字段 %q", path, k)
+			}
+		}
+		var asOf string
+		if rawAsOf, ok := top["as_of"]; ok {
+			if err := json.Unmarshal(rawAsOf, &asOf); err != nil {
+				return nil, "", fmt.Errorf("lot-sizes-file %s 的 as_of 须为字符串：%w", path, err)
+			}
+			normAsOf, err := normalizeLotSizeAsOfDate(asOf)
+			if err != nil {
+				return nil, "", fmt.Errorf("lot-sizes-file %s：%w", path, err)
+			}
+			asOf = normAsOf
+		}
+		var inner map[string]json.RawMessage
+		if err := json.Unmarshal(top["lot_sizes"], &inner); err != nil {
+			return nil, "", fmt.Errorf("lot-sizes-file %s 的 lot_sizes 须为对象：%w", path, err)
+		}
+		lots, err := decodeLotSizeRawMap(path, inner)
+		if err != nil {
+			return nil, "", err
+		}
+		return lots, asOf, nil
+	}
+	lots, err := decodeLotSizeRawMap(path, top)
+	if err != nil {
+		return nil, "", err
+	}
+	return lots, "", nil
+}
+
+func decodeLotSizeRawMap(path string, entries map[string]json.RawMessage) (map[string]int64, error) {
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("lot-sizes-file %s 未包含任何标的每手股数", path)
+	}
+	out := make(map[string]int64, len(entries))
+	for rawKey, rawVal := range entries {
+		subj := strings.ToUpper(strings.TrimSpace(rawKey))
+		if subj == "" {
+			return nil, fmt.Errorf("lot-sizes-file %s 存在空 subject_id", path)
+		}
+		if _, dup := out[subj]; dup {
+			return nil, fmt.Errorf("lot-sizes-file %s 存在重复标的 %q", path, subj)
+		}
+		var num json.Number
+		dec := json.NewDecoder(bytes.NewReader(rawVal))
+		dec.UseNumber()
+		if err := dec.Decode(&num); err != nil {
+			return nil, fmt.Errorf("lot-sizes-file %s 标的 %s 的 lot_size 须为正整数：%w", path, subj, err)
+		}
+		lot, err := strconv.ParseInt(num.String(), 10, 64)
+		if err != nil || lot <= 0 {
+			return nil, fmt.Errorf("lot-sizes-file %s 标的 %s 的 lot_size=%s 非法（须为正整数）", path, subj, num.String())
+		}
+		out[subj] = lot
+	}
+	return out, nil
+}
+
+func parseLotSizesCSV(path string, raw []byte) (map[string]int64, string, error) {
+	reader := csv.NewReader(bytes.NewReader(raw))
+	reader.FieldsPerRecord = -1
+	reader.TrimLeadingSpace = true
+
+	out := make(map[string]int64)
+	var maxAsOf string
+	lineNo := 0
+	for {
+		rec, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		lineNo++
+		if err != nil {
+			return nil, "", fmt.Errorf("lot-sizes-file %s 第 %d 行 CSV 解析失败：%w", path, lineNo, err)
+		}
+		if len(rec) == 0 || (len(rec) == 1 && strings.TrimSpace(rec[0]) == "") {
+			continue
+		}
+		first := strings.TrimSpace(rec[0])
+		if strings.HasPrefix(first, "#") {
+			continue
+		}
+		if len(rec) < 2 || len(rec) > 3 {
+			return nil, "", fmt.Errorf("lot-sizes-file %s 第 %d 行列数须为 2 或 3（subject_id,lot_size[,as_of]），实际=%d", path, lineNo, len(rec))
+		}
+		second := strings.TrimSpace(rec[1])
+		if len(out) == 0 && strings.EqualFold(first, "subject_id") && strings.EqualFold(second, "lot_size") {
+			continue
+		}
+		if first == "" {
+			return nil, "", fmt.Errorf("lot-sizes-file %s 第 %d 行缺少 subject_id", path, lineNo)
+		}
+		subj := strings.ToUpper(first)
+		if _, dup := out[subj]; dup {
+			return nil, "", fmt.Errorf("lot-sizes-file %s 第 %d 行存在重复标的 %q", path, lineNo, subj)
+		}
+		lot, err := strconv.ParseInt(second, 10, 64)
+		if err != nil || lot <= 0 {
+			return nil, "", fmt.Errorf("lot-sizes-file %s 第 %d 行标的 %s 的 lot_size=%q 非法（须为正整数）", path, lineNo, subj, second)
+		}
+		out[subj] = lot
+		if len(rec) == 3 {
+			normAsOf, err := normalizeLotSizeAsOfDate(rec[2])
+			if err != nil {
+				return nil, "", fmt.Errorf("lot-sizes-file %s 第 %d 行：%w", path, lineNo, err)
+			}
+			if normAsOf != "" && normAsOf > maxAsOf {
+				maxAsOf = normAsOf
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, "", fmt.Errorf("lot-sizes-file %s 未包含任何标的每手股数", path)
+	}
+	return out, maxAsOf, nil
 }
 
 func parseOptionalMillis(raw string) (int64, bool) {

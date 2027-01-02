@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +43,9 @@ type TagRunner struct {
 	// IndexListers 用于带 sync.index 的标签：同步指数成分股。
 	IndexListers IndexListers
 	// Categories 按数据源（sync.source）给出基础币的产品分类，用于带 sync.exclude_categories 的标签。
-	Categories   CategoryListers
+	Categories CategoryListers
+	// HKQuotes 可选按标的 ID 批量拉取港股实时快照（提取第 60 字段每手股数 LotSize 持久化至 Storage 属性）；为空时跳过。
+	HKQuotes     func(ctx context.Context, ids []string) (map[string]stockquote.Quote, error)
 	FetchTimeout time.Duration
 	Now          func() time.Time
 	Metrics      *Metrics
@@ -62,6 +65,10 @@ type TagRunner struct {
 	// failures 是各标签连续失败的次数，决定隔多久再试；只在内存里，重启后从头算。
 	failuresMu sync.Mutex
 	failures   map[string]int
+
+	// knownLot 缓存已确认写入 Storage 的港股每手股数，避免每日同步手数未变时重复改写 lot_size_as_of 递增 subjects_revision。
+	lotMu    sync.Mutex
+	knownLot map[string]int64
 }
 
 // 同步失败后隔多久再试：第一次 10 分钟，之后翻倍，最长 30 分钟；到了 cron 的时间照常运行。
@@ -322,21 +329,98 @@ func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (i
 	if err == nil {
 		instruments, err = r.keepTradable(ctx, tag, instruments)
 	}
+	if err == nil && strings.EqualFold(tag.GetSpaceId(), "stockhk") && r.HKQuotes != nil && len(instruments) > 0 {
+		hkIDs := make([]string, 0, len(instruments))
+		for _, inst := range instruments {
+			if inst.SubjectID != "" {
+				hkIDs = append(hkIDs, inst.SubjectID)
+			}
+		}
+		quoteCtx, qCancel := context.WithTimeout(ctx, timeout)
+		quotes, qErr := r.HKQuotes(quoteCtx, hkIDs)
+		qCancel()
+		if qErr != nil {
+			log.WarnContextf(ctx, "tag %s/%s fetch hk lot_size quotes failed (continuing constituent sync): %v", tag.GetSpaceId(), tag.GetTagId(), qErr)
+		}
+		if len(quotes) > 0 {
+			asOf := runAt.UTC().Format("2006-01-02")
+			for i := range instruments {
+				if q, ok := quotes[instruments[i].SubjectID]; ok && q.LotSize > 0 {
+					instruments[i].LotSize = q.LotSize
+					instruments[i].LotSizeAsOf = asOf
+				}
+			}
+		}
+	}
 	if err == nil {
 		items, err = snapshotItems(tag, instruments)
+	}
+	var existingLots map[string]int64
+	if err == nil && strings.EqualFold(tag.GetSpaceId(), "stockhk") {
+		if existingMembers, lErr := r.Store.ListTagMembers(ctx, tag.GetSpaceId(), tag.GetTagId(), "active"); lErr == nil {
+			existingLots = make(map[string]int64, len(existingMembers))
+			for _, m := range existingMembers {
+				id := m.GetSubject().GetSubjectId()
+				if rawLot := strings.TrimSpace(m.GetSubject().GetAttributes()["lot_size"]); rawLot != "" {
+					if v, perr := strconv.ParseInt(rawLot, 10, 64); perr == nil && v > 0 {
+						existingLots[id] = v
+					}
+				}
+			}
+		}
 	}
 	if err == nil {
 		log.InfoContextf(ctx, "tag %s/%s applying snapshot subjects=%d", tag.GetSpaceId(), tag.GetTagId(), len(items))
 		err = r.Store.ApplyTagSnapshot(ctx, tag.GetSpaceId(), tag.GetTagId(), items)
 		subjects = len(items)
 	}
-	if err == nil && tagattr.ContractType(tag) == tagattr.ContractTradFi {
-		// 快照只给新标的写属性。股票类永续的推送要按属性 pair 订阅，标的早已存在（如同名旧币）时也要写上，否则收不到推送。
+	if err == nil && (tagattr.ContractType(tag) == tagattr.ContractTradFi || strings.EqualFold(tag.GetSpaceId(), "stockhk")) {
+		// 快照只给新建标的写初始属性：股票类永续的 pair 与港股已有标的的 lot_size 都需合并更新到既有标的上；
+		// 停牌空行无 lot_size 时跳过（不覆盖旧值），手数与库内现值相同时亦跳过（不因日期刷新无谓递增 subjects_revision）。
+		isHK := strings.EqualFold(tag.GetSpaceId(), "stockhk")
 		attributes := make([]*pb.SubjectAttributes, 0, len(items))
 		for _, item := range items {
-			attributes = append(attributes, &pb.SubjectAttributes{SubjectId: item.GetSubjectId(), Attributes: item.GetAttributes()})
+			attrs := item.GetAttributes()
+			if isHK {
+				rawLot := strings.TrimSpace(attrs["lot_size"])
+				if rawLot == "" {
+					continue
+				}
+				lot, perr := strconv.ParseInt(rawLot, 10, 64)
+				if perr != nil || lot <= 0 {
+					continue
+				}
+				cacheKey := tag.GetSpaceId() + "/" + item.GetSubjectId()
+				r.lotMu.Lock()
+				cached := r.knownLot[cacheKey]
+				r.lotMu.Unlock()
+				if cached == lot || (existingLots != nil && existingLots[item.GetSubjectId()] == lot) {
+					r.lotMu.Lock()
+					if r.knownLot == nil {
+						r.knownLot = make(map[string]int64)
+					}
+					r.knownLot[cacheKey] = lot
+					r.lotMu.Unlock()
+					continue
+				}
+			}
+			attributes = append(attributes, &pb.SubjectAttributes{SubjectId: item.GetSubjectId(), Attributes: attrs})
 		}
-		_, _, err = r.Store.UpdateSubjectAttributes(ctx, tag.GetSpaceId(), attributes)
+		if len(attributes) > 0 {
+			_, _, err = r.Store.UpdateSubjectAttributes(ctx, tag.GetSpaceId(), attributes)
+			if err == nil && isHK {
+				r.lotMu.Lock()
+				if r.knownLot == nil {
+					r.knownLot = make(map[string]int64, len(attributes))
+				}
+				for _, attrItem := range attributes {
+					if lot, perr := strconv.ParseInt(attrItem.GetAttributes()["lot_size"], 10, 64); perr == nil && lot > 0 {
+						r.knownLot[tag.GetSpaceId()+"/"+attrItem.GetSubjectId()] = lot
+					}
+				}
+				r.lotMu.Unlock()
+			}
+		}
 	}
 	if err != nil {
 		log.WarnContextf(ctx, "tag %s/%s run failed: %v", tag.GetSpaceId(), tag.GetTagId(), err)

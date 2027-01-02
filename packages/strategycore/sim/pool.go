@@ -152,20 +152,25 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 				tags = tags || UsesTags(member.Program.Strategy)
 			}
 		}
+		impactParams := opts.impactParams()
 		acc.SetLimitations(append(Limitations(LimitationOptions{
-			LiquidateAfter:     opts.liquidateAfter(),
-			UsesTags:           tags,
-			UsesSwap:           req.Resolved.Market.Has(dsl.MarketSwap),
-			HasEquity:          req.Resolved.Market.Has(dsl.MarketEquity),
-			Calendar:           req.Resolved.Calendar,
-			FundingColumn:      opts.FundingColumn,
-			SlippageBps:        opts.SlippageBps,
-			RebalanceThreshold: opts.RebalanceThreshold,
-			FillMode:           opts.fillMode(),
-			HasAdjFactor:       opts.HasAdjFactor,
-			HasLimitPct:        opts.HasLimitPct,
-			CompactBars:        opts.CompactBars,
-		}), PoolLimitationNote(opts.SlippageBps, opts.RebalanceThreshold, opts.fillMode(), opts.HasAdjFactor, opts.HasLimitPct)))
+			LiquidateAfter:       opts.liquidateAfter(),
+			UsesTags:             tags,
+			UsesSwap:             req.Resolved.Market.Has(dsl.MarketSwap),
+			HasEquity:            req.Resolved.Market.Has(dsl.MarketEquity),
+			Calendar:             req.Resolved.Calendar,
+			FundingColumn:        opts.FundingColumn,
+			SlippageBps:          opts.effectiveSlippageBps(),
+			RebalanceThreshold:   opts.RebalanceThreshold,
+			FillMode:             opts.fillMode(),
+			HasAdjFactor:         opts.HasAdjFactor,
+			HasLimitPct:          opts.HasLimitPct,
+			CompactBars:          opts.CompactBars,
+			StockMarket:          opts.stockMarket(),
+			ImpactCoeff:          impactParams.ImpactCoeff,
+			MaxImpactBps:         impactParams.MaxImpactBps,
+			MaxParticipationRate: impactParams.MaxParticipationRate,
+		}), PoolLimitationNote(opts.effectiveSlippageBps(), opts.RebalanceThreshold, opts.fillMode(), opts.HasAdjFactor, opts.HasLimitPct)))
 	}
 
 	exec := NewExecutor(req.Resolved, duration, opts)
@@ -329,7 +334,7 @@ func RunPool(ctx context.Context, req PoolRunRequest) (Result, error) {
 			if opts.HasLimitPct {
 				limitPcts = filterValuesWithTradable(tradable, BarColumn(req.PricesMarkets, poolSegments, key, "limit_pct"))
 			}
-			if opts.HasAmount {
+			if opts.needsAmountsMap() {
 				amounts = filterValuesWithTradable(tradable, BarAmounts(req.PricesMarkets, poolSegments, key))
 			}
 			settled, err := exec.Settle(SettleInput{

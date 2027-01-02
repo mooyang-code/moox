@@ -419,6 +419,10 @@ type Instrument struct {
 	TradingStatus string
 	// TradFi 为真表示股票类永续（币安 TRADIFI_PERPETUAL，标的是股票、ETF、商品等）。自动标签默认不收它们，见标签属性 sync.contract_type。
 	TradFi bool
+	// LotSize 是可选的每手股数（港股逐只不同，如 100/200/400/500，取自实时快照；<= 0 表示未提供）。
+	LotSize int64
+	// LotSizeAsOf 记录采集到 LotSize 的 UTC 日期（YYYY-MM-DD），随标的属性落库以便快照标注静态取值时间。
+	LotSizeAsOf string
 }
 
 // InstrumentTrading 是标的快照里“正常交易”的统一状态值（Instrument.TradingStatus）：币安的原始值就是它，

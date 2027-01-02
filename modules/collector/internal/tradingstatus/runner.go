@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/tagattr"
@@ -71,11 +73,24 @@ func (j Job) coversTag(tag *pb.Tag) bool {
 		(j.TagSource == "" || strings.EqualFold(tagattr.Source(tag), j.TagSource))
 }
 
-// Runner 按 cron 运行各市场的检测，也可以立即运行某个市场。写 Storage 只在状态有变化时发生。
+// AttributeUpdater 是可选的标的属性合并写入接口（StorageClient 已实现）：港股交易状态检测顺带落库正整数 lot_size。
+type AttributeUpdater interface {
+	UpdateSubjectAttributes(ctx context.Context, spaceID string, items []*pb.SubjectAttributes) (int, int, error)
+}
+
+// lotSizeSource 是能顺带返回每手股数的检测源（如港股 TencentSource）。
+type lotSizeSource interface {
+	CheckWithLotSizes(ctx context.Context, subjects []string) (map[string]string, map[string]int64, error)
+}
+
+// Runner 按 cron 运行各市场的检测，也可以立即运行某个市场。写 Storage 只在状态或新增/变更的每手股数有变化时发生。
 type Runner struct {
 	Store Store
 	Jobs  []Job
 	Now   func() time.Time
+
+	lotMu    sync.Mutex
+	knownLot map[string]int64
 }
 
 // Current 返回调度判断用的当前时间。
@@ -164,6 +179,19 @@ func (r *Runner) runJob(ctx context.Context, job Job) error {
 			id := member.GetSubject().GetSubjectId()
 			statuses[id] = normalize(member.GetTradingStatus())
 			subjects[id] = true
+			if rawLot := strings.TrimSpace(member.GetSubject().GetAttributes()["lot_size"]); rawLot != "" {
+				if v, perr := strconv.ParseInt(rawLot, 10, 64); perr == nil && v > 0 {
+					r.lotMu.Lock()
+					if r.knownLot == nil {
+						r.knownLot = make(map[string]int64)
+					}
+					cacheKey := job.SpaceID + "/" + id
+					if _, exists := r.knownLot[cacheKey]; !exists {
+						r.knownLot[cacheKey] = v
+					}
+					r.lotMu.Unlock()
+				}
+			}
 		}
 		current[tag.GetTagId()] = statuses
 	}
@@ -175,7 +203,16 @@ func (r *Runner) runJob(ctx context.Context, job Job) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	found, checkErr := job.Source.Check(ctx, ids)
+	var (
+		found    map[string]string
+		lotSizes map[string]int64
+		checkErr error
+	)
+	if ls, ok := job.Source.(lotSizeSource); ok {
+		found, lotSizes, checkErr = ls.CheckWithLotSizes(ctx, ids)
+	} else {
+		found, checkErr = job.Source.Check(ctx, ids)
+	}
 	if checkErr != nil {
 		log.WarnContextf(ctx, "trading status %s: source check: %v", job.name(), checkErr)
 	}
@@ -185,6 +222,45 @@ func (r *Runner) runJob(ctx context.Context, job Job) error {
 	if reason := maintenance(current, found); reason != "" {
 		log.WarnContextf(ctx, "trading status %s: %s, this round writes nothing", job.name(), reason)
 		return checkErr
+	}
+	if updater, ok := r.Store.(AttributeUpdater); ok && len(lotSizes) > 0 {
+		asOf := r.Current().Format("2006-01-02")
+		var attrItems []*pb.SubjectAttributes
+		r.lotMu.Lock()
+		if r.knownLot == nil {
+			r.knownLot = make(map[string]int64, len(lotSizes))
+		}
+		for _, id := range ids {
+			lot := lotSizes[id]
+			if lot <= 0 {
+				continue
+			}
+			cacheKey := job.SpaceID + "/" + id
+			if r.knownLot[cacheKey] == lot {
+				continue
+			}
+			attrItems = append(attrItems, &pb.SubjectAttributes{
+				SubjectId: id,
+				Attributes: map[string]string{
+					"lot_size":       strconv.FormatInt(lot, 10),
+					"lot_size_as_of": asOf,
+				},
+			})
+		}
+		r.lotMu.Unlock()
+		if len(attrItems) > 0 {
+			if _, _, attrErr := updater.UpdateSubjectAttributes(ctx, job.SpaceID, attrItems); attrErr != nil {
+				log.WarnContextf(ctx, "trading status %s: update lot_size attributes: %v", job.name(), attrErr)
+			} else {
+				r.lotMu.Lock()
+				for _, item := range attrItems {
+					if v, perr := strconv.ParseInt(item.GetAttributes()["lot_size"], 10, 64); perr == nil && v > 0 {
+						r.knownLot[job.SpaceID+"/"+item.GetSubjectId()] = v
+					}
+				}
+				r.lotMu.Unlock()
+			}
+		}
 	}
 	tagIDs := make([]string, 0, len(current))
 	for tagID := range current {

@@ -672,6 +672,10 @@ func ClipUniverseForResearch(
 			v := barFirst
 			copied.FirstBarStart = &v
 		}
+		if row.LotSize != nil && *row.LotSize > 0 {
+			v := *row.LotSize
+			copied.LotSize = &v
+		}
 		out = append(out, copied)
 	}
 	return out

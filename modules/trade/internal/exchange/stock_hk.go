@@ -1,6 +1,9 @@
 package exchange
 
-import "github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+import (
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/packages/stockrule"
+)
 
 // 港股费用，按 2026 年公开费率，模拟盘口径（不是任何券商的实际收费，也不保证与交易所最新公告一致）。
 // 全部常量集中在这里，费率调整时只改这一处：
@@ -13,13 +16,13 @@ import "github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 //
 // 除印花税外各项不取整到分，误差在分以下。汇率不换算：账户以 HKD 计价和结算。
 var (
-	hkStampDutyRate     = shared.MustDecimal("0.001")
-	hkStampDutyMinimum  = shared.MustDecimal("1")
-	hkTradingFeeRate    = shared.MustDecimal("0.0000565")
-	hkSFCLevyRate       = shared.MustDecimal("0.000027")
-	hkAFRCLevyRate      = shared.MustDecimal("0.0000015")
-	hkSettlementFeeRate = shared.MustDecimal("0.000042")
-	hkMinCommission     = shared.MustDecimal("3")
+	hkStampDutyRate     = shared.MustDecimal(stockrule.HKStampDutyRate)
+	hkStampDutyMinimum  = shared.MustDecimal(stockrule.HKStampDutyMinimum)
+	hkTradingFeeRate    = shared.MustDecimal(stockrule.HKTradingFeeRate)
+	hkSFCLevyRate       = shared.MustDecimal(stockrule.HKSFCLevyRate)
+	hkAFRCLevyRate      = shared.MustDecimal(stockrule.HKAFRCLevyRate)
+	hkSettlementFeeRate = shared.MustDecimal(stockrule.HKSettlementFeeRate)
+	hkMinCommission     = shared.MustDecimal(stockrule.HKMinCommission)
 )
 
 // HKFee 是一笔港股成交（或预留）的全部费用，买卖相同。下单预留、下单容量、成交扣费三处都经 ExchangeRule.Fee 调它。
@@ -58,26 +61,23 @@ func hkStampDuty(notional shared.Decimal) shared.Decimal {
 // （第一阶段 2025-08-04 生效：10～20 港元 0.01、20～50 港元 0.02；第二阶段 2026-08-03 生效：0.5～10 港元 0.005）。
 // 各档是按 2026-11-17 腾讯实时报价里的真实价格反推核对的（1.005、8.395、18.81、29.08、68.85、138.5、376.0 等都落在对应档位上），
 // 没有对照交易所公告原文；交易所再调整时只改这张表。模拟盘口径。
-var hkTickBands = []struct{ upTo, tick shared.Decimal }{
-	{shared.MustDecimal("0.25"), shared.MustDecimal("0.001")},
-	{shared.MustDecimal("0.5"), shared.MustDecimal("0.005")},
-	{shared.MustDecimal("10"), shared.MustDecimal("0.005")},
-	{shared.MustDecimal("20"), shared.MustDecimal("0.01")},
-	{shared.MustDecimal("50"), shared.MustDecimal("0.02")},
-	{shared.MustDecimal("100"), shared.MustDecimal("0.05")},
-	{shared.MustDecimal("200"), shared.MustDecimal("0.1")},
-	{shared.MustDecimal("500"), shared.MustDecimal("0.2")},
-	{shared.MustDecimal("1000"), shared.MustDecimal("0.5")},
-	{shared.MustDecimal("2000"), shared.MustDecimal("1")},
-	{shared.MustDecimal("5000"), shared.MustDecimal("2")},
-}
+var hkTickBands = func() []struct{ upTo, tick shared.Decimal } {
+	out := make([]struct{ upTo, tick shared.Decimal }, len(stockrule.HKTickBandTable))
+	for i, b := range stockrule.HKTickBandTable {
+		out[i] = struct{ upTo, tick shared.Decimal }{
+			upTo: shared.MustDecimal(b.UpTo),
+			tick: shared.MustDecimal(b.Tick),
+		}
+	}
+	return out
+}()
 
 // hkTopTick 是 5000 港元以上的最小价位。
-var hkTopTick = shared.MustDecimal("5")
+var hkTopTick = shared.MustDecimal(stockrule.HKTopPriceTick)
 
 // HKMinPriceTick 是港股价位表里最小的一档，标的表里的价格步长存它（成交均价的小数位数按它取）；
 // 下单限价按 HKPriceTick 对齐到价格所在档位。
-const HKMinPriceTick = "0.001"
+const HKMinPriceTick = stockrule.HKMinPriceTick
 
 // HKPriceTick 返回价格所在档位的最小价位：价格正好在档位边界上时属于较低的一档（“0.25 以上至 0.50”）。
 func HKPriceTick(price shared.Decimal) shared.Decimal {

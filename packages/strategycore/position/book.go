@@ -28,8 +28,12 @@ type Holding struct {
 	Value float64 `json:"value"`
 	// LastAdjFactor 是上次估值或建仓时记录的后复权因子；未提供复权因子时为 0（省略）。
 	LastAdjFactor float64 `json:"last_adj_factor,omitempty"`
-	Frozen        bool    `json:"frozen,omitempty"`
-	MissingBars   int     `json:"missing_bars,omitempty"`
+	// LockedQty 是 T+1 股票市场当日买入、次交易日方可卖出的锁定整股数量；非 T+1 或已跨日解锁时为 0（省略）。
+	LockedQty float64 `json:"locked_qty,omitempty"`
+	// LockedDay 是 LockedQty 所属的市场当地交易日键（YYYY-MM-DD）；解锁后为空（省略）。
+	LockedDay   string `json:"locked_day,omitempty"`
+	Frozen      bool   `json:"frozen,omitempty"`
+	MissingBars int    `json:"missing_bars,omitempty"`
 }
 
 // Book 是持仓簿：现金与持仓数量，不读 Trade。持仓键是 engine.TargetKey（标的 + 市场），同一个币的现货与永续是两个持仓，
@@ -245,6 +249,7 @@ type Step struct {
 	Prices      map[string]float64
 	ClosePrices map[string]float64
 	AdjFactors  map[string]float64
+	Amounts     map[string]float64
 	NoBuy       map[string]bool
 	NoSell      map[string]bool
 	Targets     map[string]float64
@@ -252,6 +257,10 @@ type Step struct {
 	Suspended   map[string]bool
 	OK          bool
 	Funding     map[string]float64
+	// TradingDay 是本执行根所属的市场当地交易日键（YYYY-MM-DD，供 A 股 T+1 跨日解锁与当日买入锁仓使用）。
+	TradingDay string
+	// PairGroups 是当期建仓、调仓及目标消失正在平仓的配对双腿持仓键组（供参与率/流动性限流两腿同步缩放）。
+	PairGroups [][2]string
 }
 
 // Outcome 是一期持仓簿变化。
@@ -266,7 +275,8 @@ type Outcome struct {
 	// Funding 是本根结算的资金费（正数为支出、负数为收入），已经计入 EquityBefore。
 	Funding  float64  `json:"funding,omitempty"`
 	Unfilled []string `json:"unfilled,omitempty"`
-	// UnfilledReasons 记录因涨跌停等显式原因未达成的标的键 → 原因码（"limit_up" | "limit_down"）；没有时省略。
+	// UnfilledReasons 记录因涨跌停、T+1、流动性缺失、参与率封顶或整手现金不足未达成的标的键 → 原因码
+	// （"limit_up" | "limit_down" | "t_plus_1" | "no_liquidity" | "participation_cap" | "pair_liquidity_sync" | "lot_or_cash"）；没有时省略。
 	UnfilledReasons map[string]string `json:"unfilled_reasons,omitempty"`
 	// CloseFlattened 记录 next_open 收盘阶段爆仓强平的持仓键（仅内部供事件提取按收盘价记价，不落入 JSON）。
 	CloseFlattened []string `json:"-"`
@@ -292,6 +302,10 @@ type Outcome struct {
 	LongGrossValue  float64            `json:"-"`
 	ShortGrossValue float64            `json:"-"`
 	TradedByKey     map[string]float64 `json:"-"`
+	// RawTradedByKey 记录开启参与率上限或流动性守卫前按市场规则折算的原始目标调仓金额，供 CapacityP10 防截断虚高核算。
+	RawTradedByKey map[string]float64 `json:"-"`
+	// Err 记录股票规则校验（如港股缺 lot_size、卖空或非法市场键）在步进中的 fail-closed 错误。
+	Err error `json:"-"`
 }
 
 func isSwapKey(key string) bool {
@@ -309,6 +323,12 @@ func (b *Book) Equity() float64 {
 func (b *Book) Holdings() int {
 	b.syncFromPublicMapsIfNeeded()
 	return b.slots.activeCount
+}
+
+// HasHoldingSlot 报告指定槽位当前是否持有非零活跃仓位（支持 SetLazyMaps 高速模式，零分配）。
+func (b *Book) HasHoldingSlot(slot uint32) bool {
+	b.syncFromPublicMapsIfNeeded()
+	return b.slots.isActive(slot)
 }
 
 // splitSwapTradeNotional 把永续持仓从 oldVal 调仓 delta 到 oldVal+delta 的名义成交额拆分为多头腿与空头腿部分；
@@ -339,6 +359,12 @@ func (b *Book) Step(step Step) Outcome {
 	return b.rebalanceSlots(outcome, step.OK, true)
 }
 
+// StepChecked 与 Step 等价，但显式返回股票规则校验等 fail-closed 错误。
+func (b *Book) StepChecked(step Step) (Outcome, error) {
+	out := b.Step(step)
+	return out, out.Err
+}
+
 // StepSlots 使用预登记的槽位下标直接推进一期（零 map 分配，与 Step 逐位等价）。
 func (b *Book) StepSlots(step SlotStep) Outcome {
 	b.syncFromPublicMapsIfNeeded()
@@ -348,6 +374,12 @@ func (b *Book) StepSlots(step SlotStep) Outcome {
 	}
 	outcome := b.markSlots(step.HasFunding)
 	return b.rebalanceSlots(outcome, step.OK, step.TrackCapacity)
+}
+
+// StepSlotsChecked 与 StepSlots 等价，但显式返回股票规则校验等 fail-closed 错误。
+func (b *Book) StepSlotsChecked(step SlotStep) (Outcome, error) {
+	out := b.StepSlots(step)
+	return out, out.Err
 }
 
 // Mark 是一期的估值：永续按价差结算进现金，无价持仓冻结并累计缺价期数，按上一根的快照结算资金费，判定爆仓。
@@ -364,6 +396,9 @@ func (b *Book) MarkWithSuspended(prices, funding map[string]float64, suspended m
 	b.syncFromPublicMapsIfNeeded()
 	b.loadMarkMapInputs(prices, funding, nil, suspended)
 	outcome := b.markSlots(funding != nil)
+	if outcome.Err != nil {
+		return outcome, outcome.Err
+	}
 	b.marked = true
 	return outcome, nil
 }
@@ -376,6 +411,9 @@ func (b *Book) MarkSlots(step SlotStep) (Outcome, error) {
 	b.syncFromPublicMapsIfNeeded()
 	b.loadSlotInputs(step, false)
 	outcome := b.markSlots(step.HasFunding)
+	if outcome.Err != nil {
+		return outcome, outcome.Err
+	}
 	b.marked = true
 	return outcome, nil
 }
@@ -389,7 +427,8 @@ func (b *Book) Rebalance(outcome Outcome, step Step) (Outcome, error) {
 	b.marked = false
 	b.syncFromPublicMapsIfNeeded()
 	b.loadRebalanceMapInputs(step)
-	return b.rebalanceSlots(outcome, step.OK, true), nil
+	out := b.rebalanceSlots(outcome, step.OK, true)
+	return out, out.Err
 }
 
 // RebalanceSlots 是两阶段 Rebalance 的槽位级版本，与 Rebalance 逐位等价。
@@ -400,7 +439,8 @@ func (b *Book) RebalanceSlots(outcome Outcome, step SlotStep) (Outcome, error) {
 	b.marked = false
 	b.syncFromPublicMapsIfNeeded()
 	b.loadSlotInputs(step, true)
-	return b.rebalanceSlots(outcome, step.OK, step.TrackCapacity), nil
+	out := b.rebalanceSlots(outcome, step.OK, step.TrackCapacity)
+	return out, out.Err
 }
 
 // applyPositionAdjFactor 在除权除息日按后复权因子比值 r = adj_t / adj_{t-1} 同步调整持仓数量与参考价（红利再投资口径），

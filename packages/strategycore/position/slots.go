@@ -1,10 +1,12 @@
 package position
 
 import (
+	"errors"
 	"math"
 	"math/bits"
 	"slices"
 
+	"github.com/mooyang-code/moox/packages/stockrule"
 	"github.com/mooyang-code/moox/packages/strategycore/dsl"
 	"github.com/mooyang-code/moox/packages/strategycore/engine"
 )
@@ -215,6 +217,10 @@ type SlotStep struct {
 	Amounts       []SlotEntry
 	OK            bool
 	TrackCapacity bool
+	// TradingDay 是本执行根所属的市场当地交易日键（YYYY-MM-DD，供 A 股 T+1 跨日解锁与当日买入锁仓使用）。
+	TradingDay string
+	// PairGroups 是当期建仓、调仓及目标消失正在平仓的配对双腿槽位组（供参与率/流动性限流两腿同步缩放）。
+	PairGroups [][2]uint32
 }
 
 const (
@@ -264,7 +270,15 @@ type slotBook struct {
 	barAmountEpoch   []uint32
 	slotBarAmount    []float64
 	slotDesired      []float64
+	slotStartVal     []float64
 	slotBuys         []float64
+	slotDeltaShares  []int64
+	slotOrigDelta    []float64
+	slotRawTraded    []float64
+	slotReasonCode   []uint8
+
+	tradingDay string
+	pairGroups [][2]uint32
 
 	targetSlots     []uint32
 	tradableSlots   []uint32
@@ -272,6 +286,7 @@ type slotBook struct {
 	unfilledSlots   []uint32
 	liquidatedSlots []uint32
 	flattenedSlots  []uint32
+	zeroedSlots     []uint32
 }
 
 func newSlotBook(table *SlotTable) *slotBook {
@@ -344,7 +359,12 @@ func (d *slotBook) ensureCap(need int, publicPositions map[string]*Holding) {
 	d.barAmountEpoch = growSlice(d.barAmountEpoch, need)
 	d.slotBarAmount = growSlice(d.slotBarAmount, need)
 	d.slotDesired = growSlice(d.slotDesired, need)
+	d.slotStartVal = growSlice(d.slotStartVal, need)
 	d.slotBuys = growSlice(d.slotBuys, need)
+	d.slotDeltaShares = growSlice(d.slotDeltaShares, need)
+	d.slotOrigDelta = growSlice(d.slotOrigDelta, need)
+	d.slotRawTraded = growSlice(d.slotRawTraded, need)
+	d.slotReasonCode = growSlice(d.slotReasonCode, need)
 
 	if cap(d.slots) != oldCap && publicPositions != nil && !d.skipMapSync && !d.positionsStale && d.activeCount > 0 {
 		for w, mask := range d.activeBits {
@@ -625,6 +645,8 @@ func (b *Book) loadMarkMapInputs(prices, funding, adjFactors map[string]float64,
 	d := b.slots
 	d.ensureCap(d.table.Len(), b.Positions)
 	d.nextEpoch()
+	d.tradingDay = ""
+	d.pairGroups = d.pairGroups[:0]
 	for key, p := range prices {
 		if p <= 0 {
 			continue
@@ -661,6 +683,8 @@ func (b *Book) loadRebalanceMapInputs(step Step) {
 	d.ensureCap(d.table.Len(), b.Positions)
 	d.nextEpoch()
 	d.targetSlots = d.targetSlots[:0]
+	d.tradingDay = step.TradingDay
+	d.pairGroups = d.pairGroups[:0]
 	for key, p := range step.Prices {
 		if p <= 0 {
 			continue
@@ -677,6 +701,14 @@ func (b *Book) loadRebalanceMapInputs(step Step) {
 		d.ensureCap(d.table.Len(), b.Positions)
 		d.setAdj(s, adj)
 	}
+	for key, amt := range step.Amounts {
+		if amt < 0 || math.IsNaN(amt) || math.IsInf(amt, 0) {
+			continue
+		}
+		s := d.table.Intern(key)
+		d.ensureCap(d.table.Len(), b.Positions)
+		d.setBarAmount(s, amt)
+	}
 	for key, susp := range step.Suspended {
 		if !susp {
 			continue
@@ -690,6 +722,15 @@ func (b *Book) loadRebalanceMapInputs(step Step) {
 			s := d.table.Intern(key)
 			d.ensureCap(d.table.Len(), b.Positions)
 			d.setTarget(s, w)
+		}
+		for _, pair := range step.PairGroups {
+			if pair[0] == "" || pair[1] == "" {
+				continue
+			}
+			s0 := d.table.Intern(pair[0])
+			s1 := d.table.Intern(pair[1])
+			d.ensureCap(d.table.Len(), b.Positions)
+			d.pairGroups = append(d.pairGroups, [2]uint32{s0, s1})
 		}
 		for _, key := range step.Hold {
 			if s, ok := d.table.Lookup(key); ok {
@@ -720,6 +761,8 @@ func (b *Book) loadFullMapInputs(step Step) {
 	d.ensureCap(d.table.Len(), b.Positions)
 	d.nextEpoch()
 	d.targetSlots = d.targetSlots[:0]
+	d.tradingDay = step.TradingDay
+	d.pairGroups = d.pairGroups[:0]
 	for key, p := range step.Prices {
 		if p <= 0 {
 			continue
@@ -744,6 +787,14 @@ func (b *Book) loadFullMapInputs(step Step) {
 		d.ensureCap(d.table.Len(), b.Positions)
 		d.setAdj(s, adj)
 	}
+	for key, amt := range step.Amounts {
+		if amt < 0 || math.IsNaN(amt) || math.IsInf(amt, 0) {
+			continue
+		}
+		s := d.table.Intern(key)
+		d.ensureCap(d.table.Len(), b.Positions)
+		d.setBarAmount(s, amt)
+	}
 	for key, susp := range step.Suspended {
 		if !susp {
 			continue
@@ -762,6 +813,15 @@ func (b *Book) loadFullMapInputs(step Step) {
 			s := d.table.Intern(key)
 			d.ensureCap(d.table.Len(), b.Positions)
 			d.setTarget(s, w)
+		}
+		for _, pair := range step.PairGroups {
+			if pair[0] == "" || pair[1] == "" {
+				continue
+			}
+			s0 := d.table.Intern(pair[0])
+			s1 := d.table.Intern(pair[1])
+			d.ensureCap(d.table.Len(), b.Positions)
+			d.pairGroups = append(d.pairGroups, [2]uint32{s0, s1})
 		}
 		for _, key := range step.Hold {
 			if s, ok := d.table.Lookup(key); ok {
@@ -792,6 +852,8 @@ func (b *Book) loadSlotInputs(step SlotStep, loadTargets bool) {
 	d.ensureCap(d.table.Len(), b.Positions)
 	d.nextEpoch()
 	d.targetSlots = d.targetSlots[:0]
+	d.tradingDay = step.TradingDay
+	d.pairGroups = d.pairGroups[:0]
 	for _, e := range step.Prices {
 		if e.Value > 0 {
 			d.setPrice(e.Slot, e.Value)
@@ -838,6 +900,9 @@ func (b *Book) loadSlotInputs(step SlotStep, loadTargets bool) {
 		for _, s := range step.NoSellSlots {
 			d.setFlag(s, flagNoSell)
 		}
+		if len(step.PairGroups) > 0 {
+			d.pairGroups = append(d.pairGroups[:0], step.PairGroups...)
+		}
 	}
 }
 
@@ -849,14 +914,62 @@ func (b *Book) defaultCostModel() DefaultCostModel {
 	}
 }
 
+func (b *Book) stockCostModel() StockCostModel {
+	if b.CostModel == nil {
+		return nil
+	}
+	sm, _ := b.CostModel.(StockCostModel)
+	return sm
+}
+
+func (b *Book) impactConfig() ImpactConfig {
+	if b.CostModel == nil {
+		return ImpactConfig{}
+	}
+	if ic, ok := b.CostModel.(ImpactCostModel); ok {
+		return ic.ImpactParams()
+	}
+	return ImpactConfig{}
+}
+
 func (b *Book) tradeCost(req TradeRequest) TradeCost {
-	if req.Notional <= 0 {
+	if req.Notional <= 0 && (req.Shares <= 0 || req.Price <= 0) {
 		return TradeCost{}
 	}
 	if b.CostModel != nil {
 		return b.CostModel.TradeCost(req)
 	}
 	return b.defaultCostModel().TradeCost(req)
+}
+
+// clampSpotSellCost 保证全部现货/股票平仓与卖出路径（常规卖出、缺价清算、爆仓平仓）满足：
+//   - 当 fee + slip <= sellNotional 时，原样返回费用与净现金增量 sellNotional - slip - fee（与一期逐位恒等）；
+//   - 当微小零股卖单出现 fee + slip > sellNotional 时，将 fee 与 slip 按原比例同步封顶至 sellNotional，净现金增量为 0，
+//     既防止零股卖出扣出负现金，又严格保持 EquityAfter - prevEquity + Fee + Slippage + Funding == PricePnL 拆账恒等式。
+func clampSpotSellCost(sellNotional, fee, slip float64) (clampedFee, clampedSlip, netCash float64) {
+	if sellNotional <= 0 {
+		return 0, 0, 0
+	}
+	totalCost := float64(fee + slip)
+	if totalCost <= sellNotional {
+		net := float64(float64(sellNotional-slip) - fee)
+		if net < 0 {
+			net = 0
+		}
+		return fee, slip, net
+	}
+	if totalCost <= 0 {
+		return 0, 0, sellNotional
+	}
+	clampedFee = float64(sellNotional * float64(fee/totalCost))
+	if clampedFee > sellNotional {
+		clampedFee = sellNotional
+	}
+	if clampedFee < 0 {
+		clampedFee = 0
+	}
+	clampedSlip = float64(sellNotional - clampedFee)
+	return clampedFee, clampedSlip, 0
 }
 
 func (b *Book) estimateRebalanceCost(spotTotal, spotBuy, spotSell, swapTotal float64) float64 {
@@ -887,30 +1000,53 @@ func (b *Book) recordMarkPricePnLSlot(outcome *Outcome, s uint32, quantity, oldP
 }
 
 func (b *Book) recordLegTradeSlot(outcome *Outcome, s uint32, longNotional, shortNotional float64, longSide, shortSide TradeSide, price float64, trackCapacity bool) (fee, slip float64) {
+	return b.recordLegTradeSlotExt(outcome, s, longNotional, shortNotional, longSide, shortSide, price, 0, 0, false, false, trackCapacity)
+}
+
+func (b *Book) recordLegTradeSlotExt(
+	outcome *Outcome,
+	s uint32,
+	longNotional, shortNotional float64,
+	longSide, shortSide TradeSide,
+	price float64,
+	shares int64,
+	impactNotional float64,
+	isExiting bool,
+	clampSpotSell bool,
+	trackCapacity bool,
+) (fee, slip float64) {
 	isSwap := b.slots.table.isSwap[s]
 	barAmt := b.slots.barAmountOf(s)
 	var longCost, shortCost TradeCost
 	if longNotional > 0 {
 		longCost = b.tradeCost(TradeRequest{
-			IsSwap:    isSwap,
-			Side:      longSide,
-			Notional:  longNotional,
-			Price:     price,
-			BarAmount: barAmt,
+			IsSwap:         isSwap,
+			Side:           longSide,
+			Notional:       longNotional,
+			Price:          price,
+			BarAmount:      barAmt,
+			Shares:         shares,
+			ImpactNotional: impactNotional,
+			IsExiting:      isExiting,
 		})
+		if clampSpotSell && !isSwap && longSide == TradeSell {
+			longCost.Fee, longCost.Slippage, _ = clampSpotSellCost(longNotional, longCost.Fee, longCost.Slippage)
+		}
 	}
 	if shortNotional > 0 {
 		shortCost = b.tradeCost(TradeRequest{
-			IsSwap:    isSwap,
-			Side:      shortSide,
-			Notional:  shortNotional,
-			Price:     price,
-			BarAmount: barAmt,
+			IsSwap:         isSwap,
+			Side:           shortSide,
+			Notional:       shortNotional,
+			Price:          price,
+			BarAmount:      barAmt,
+			ImpactNotional: impactNotional,
+			IsExiting:      isExiting,
 		})
 	}
-	notional := longNotional + shortNotional
-	fee = longCost.Fee + shortCost.Fee
-	slip = longCost.Slippage + shortCost.Slippage
+	notional := float64(longNotional + shortNotional)
+	fee = float64(longCost.Fee + shortCost.Fee)
+	slip = float64(longCost.Slippage + shortCost.Slippage)
 	outcome.Traded += notional
 	outcome.Fee += fee
 	outcome.Slippage += slip
@@ -1031,31 +1167,147 @@ func (b *Book) snapshotFundingBasisSlots() {
 	d.fundingStale = false
 }
 
-func (b *Book) markSlots(hasFunding bool) Outcome {
+func (b *Book) unlockT1Slots() {
+	d := b.slots
+	if d.tradingDay == "" || d.activeCount == 0 {
+		return
+	}
+	d.ensureActiveSorted()
+	for _, s := range d.activeSlots {
+		pos := &d.slots[s]
+		if pos.LockedDay != "" && pos.LockedDay != d.tradingDay {
+			pos.LockedQty = 0
+			pos.LockedDay = ""
+		}
+	}
+}
+
+func (b *Book) validateStockStep(stockModel StockCostModel, checkTargets bool) error {
+	if stockModel == nil {
+		return nil
+	}
 	d := b.slots
 	d.ensureActiveSorted()
+	hasTargets := checkTargets && len(d.targetSlots) > 0
+	if stockModel.IsT1() && d.tradingDay == "" && (d.activeCount > 0 || hasTargets) {
+		return errors.New("A 股 T+1 持仓簿步进缺少交易日标识 TradingDay")
+	}
+	for _, s := range d.activeSlots {
+		if err := stockModel.ValidateKey(d.table.keys[s], d.table.isSwap[s], 0); err != nil {
+			return err
+		}
+	}
+	if checkTargets {
+		for _, s := range d.targetSlots {
+			w := d.slotTargets[s]
+			if w == 0 {
+				continue
+			}
+			if err := stockModel.ValidateKey(d.table.keys[s], d.table.isSwap[s], w); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (b *Book) markActiveSlotWithPrice(outcome *Outcome, s uint32, price, adj float64, isStock bool) (zeroed bool) {
+	d := b.slots
+	position := &d.slots[s]
+	if !isStock {
+		applyPositionAdjFactor(position, adj)
+		b.recordMarkPricePnLSlot(outcome, s, position.Quantity, position.LastPrice, price)
+		if d.table.isSwap[s] {
+			b.Cash += float64(position.Quantity * (price - position.LastPrice))
+		}
+		position.LastPrice = price
+		position.Frozen = false
+		position.MissingBars = 0
+		position.Value = position.Quantity * position.LastPrice
+		return false
+	}
+
+	oldValue := position.Value
+	cashInLieu := 0.0
+	if adj > 0 && !math.IsNaN(adj) && !math.IsInf(adj, 0) {
+		if position.LastAdjFactor > 0 && adj != position.LastAdjFactor {
+			ratio := float64(adj / position.LastAdjFactor)
+			if ratio > 0 && !math.IsNaN(ratio) && !math.IsInf(ratio, 0) {
+				exPrice := float64(position.LastPrice / ratio)
+				exactQty := float64(position.Quantity * ratio)
+				newQty := float64(FloorToStockShares(exactQty))
+				remShares := math.Max(0, float64(exactQty-newQty))
+				cashInLieu = float64(remShares * exPrice)
+				b.Cash = float64(b.Cash + cashInLieu)
+				position.Quantity = newQty
+				if position.LockedQty > 0 {
+					scaledLocked := float64(FloorToStockShares(float64(position.LockedQty * ratio)))
+					position.LockedQty = math.Max(0, math.Min(newQty, scaledLocked))
+				}
+				position.LastPrice = exPrice
+			}
+		}
+		position.LastAdjFactor = adj
+	}
+	position.LastPrice = price
+	position.Frozen = false
+	position.MissingBars = 0
+	position.Value = float64(position.Quantity * price)
+	pnl := float64(float64(position.Value+cashInLieu) - oldValue)
+	outcome.LongPricePnL = float64(outcome.LongPricePnL + pnl)
+	return position.Quantity <= 0
+}
+
+func (b *Book) clearZeroedSlots() {
+	d := b.slots
+	if len(d.zeroedSlots) == 0 {
+		return
+	}
+	for _, s := range d.zeroedSlots {
+		d.clearActive(s)
+		if !d.skipMapSync && b.Positions != nil {
+			delete(b.Positions, d.table.keys[s])
+		} else if d.skipMapSync {
+			d.positionsStale = true
+		}
+	}
+	d.zeroedSlots = d.zeroedSlots[:0]
+}
+
+func (b *Book) markSlots(hasFunding bool) Outcome {
+	d := b.slots
+	stockModel := b.stockCostModel()
+	if err := b.validateStockStep(stockModel, false); err != nil {
+		eq := b.equitySlots()
+		out := Outcome{EquityBefore: eq, EquityAfter: eq, Err: err}
+		out.SpotValue, out.SwapValue, out.SwapGrossValue, out.LongGrossValue, out.ShortGrossValue = b.valuesSlots()
+		return out
+	}
+	b.unlockT1Slots()
+	d.ensureActiveSorted()
+	d.zeroedSlots = d.zeroedSlots[:0]
 	outcome := Outcome{}
-	isSwap := d.table.isSwap
+	isStock := stockModel != nil
 	slots := d.slots
 	for _, s := range d.activeSlots {
 		position := &slots[s]
 		if price, ok := d.priceOf(s); ok {
-			applyPositionAdjFactor(position, d.adjOf(s))
-			b.recordMarkPricePnLSlot(&outcome, s, position.Quantity, position.LastPrice, price)
-			if isSwap[s] {
-				b.Cash += float64(position.Quantity * (price - position.LastPrice))
+			if b.markActiveSlotWithPrice(&outcome, s, price, d.adjOf(s), isStock) {
+				d.zeroedSlots = append(d.zeroedSlots, s)
 			}
-			position.LastPrice = price
-			position.Frozen = false
-			position.MissingBars = 0
 		} else {
 			position.Frozen = true
 			if !d.hasFlag(s, flagSuspended) {
 				position.MissingBars++
 			}
+			if isStock {
+				position.Value = float64(position.Quantity * position.LastPrice)
+			} else {
+				position.Value = position.Quantity * position.LastPrice
+			}
 		}
-		position.Value = position.Quantity * position.LastPrice
 	}
+	b.clearZeroedSlots()
 	if hasFunding {
 		outcome.Funding = b.payFundingSlots(&outcome)
 		b.snapshotFundingBasisSlots()
@@ -1074,6 +1326,7 @@ func (b *Book) flattenBankruptSlots(useClose bool, outcome *Outcome) []string {
 	d := b.slots
 	d.ensureActiveSorted()
 	d.flattenedSlots = d.flattenedSlots[:0]
+	stockModel := b.stockCostModel()
 	isSwap := d.table.isSwap
 	keep := 0
 	for _, s := range d.activeSlots {
@@ -1098,11 +1351,16 @@ func (b *Book) flattenBankruptSlots(useClose bool, outcome *Outcome) []string {
 		if isSwap[s] && position.Quantity < 0 {
 			longNotional, shortNotional = 0, notional
 		}
-		fee, slip := b.recordLegTradeSlot(outcome, s, longNotional, shortNotional, longSide, shortSide, price, false)
+		var shares int64
+		if stockModel != nil && !isSwap[s] {
+			shares = int64(math.Round(position.Quantity))
+		}
+		fee, slip := b.recordLegTradeSlotExt(outcome, s, longNotional, shortNotional, longSide, shortSide, price, shares, notional, true, !isSwap[s], false)
 		if isSwap[s] {
 			b.Cash -= fee + slip
 		} else {
-			b.Cash += position.Value - slip - fee
+			_, _, netCash := clampSpotSellCost(position.Value, fee, slip)
+			b.Cash = float64(b.Cash + netCash)
 		}
 		d.activeBits[s>>6] &^= uint64(1) << (s & 63)
 		d.slots[s] = Holding{}
@@ -1130,21 +1388,25 @@ func (b *Book) flattenBankruptSlots(useClose bool, outcome *Outcome) []string {
 
 func (b *Book) stepNextOpenSlots(okBar, hasFunding, trackCapacity bool) Outcome {
 	d := b.slots
+	stockModel := b.stockCostModel()
+	if err := b.validateStockStep(stockModel, okBar); err != nil {
+		eq := b.equitySlots()
+		out := Outcome{EquityBefore: eq, EquityAfter: eq, Err: err}
+		out.SpotValue, out.SwapValue, out.SwapGrossValue, out.LongGrossValue, out.ShortGrossValue = b.valuesSlots()
+		return out
+	}
+	b.unlockT1Slots()
 	d.ensureActiveSorted()
+	d.zeroedSlots = d.zeroedSlots[:0]
 	outcome := Outcome{}
-	isSwap := d.table.isSwap
+	isStock := stockModel != nil
 	slots := d.slots
 	for _, s := range d.activeSlots {
 		position := &slots[s]
 		if openPrice, ok := d.priceOf(s); ok {
-			applyPositionAdjFactor(position, d.adjOf(s))
-			b.recordMarkPricePnLSlot(&outcome, s, position.Quantity, position.LastPrice, openPrice)
-			if isSwap[s] {
-				b.Cash += float64(position.Quantity * (openPrice - position.LastPrice))
+			if b.markActiveSlotWithPrice(&outcome, s, openPrice, d.adjOf(s), isStock) {
+				d.zeroedSlots = append(d.zeroedSlots, s)
 			}
-			position.LastPrice = openPrice
-			position.Frozen = false
-			position.MissingBars = 0
 		} else {
 			position.Frozen = true
 			if !d.hasFlag(s, flagSuspended) {
@@ -1152,9 +1414,14 @@ func (b *Book) stepNextOpenSlots(okBar, hasFunding, trackCapacity bool) Outcome 
 					position.MissingBars++
 				}
 			}
+			if isStock {
+				position.Value = float64(position.Quantity * position.LastPrice)
+			} else {
+				position.Value = position.Quantity * position.LastPrice
+			}
 		}
-		position.Value = position.Quantity * position.LastPrice
 	}
+	b.clearZeroedSlots()
 	if hasFunding {
 		outcome.Funding = b.payFundingSlots(&outcome)
 	}
@@ -1166,25 +1433,29 @@ func (b *Book) stepNextOpenSlots(okBar, hasFunding, trackCapacity bool) Outcome 
 		b.flattenBankruptSlots(false, &outcome)
 	}
 	outcome = b.rebalanceSlots(outcome, okBar, trackCapacity)
+	if outcome.Err != nil {
+		return outcome
+	}
 
 	d.ensureActiveSorted()
+	d.zeroedSlots = d.zeroedSlots[:0]
 	slots = d.slots
 	for _, s := range d.activeSlots {
 		position := &slots[s]
 		if closePrice, ok := d.closePriceOf(s); ok {
-			applyPositionAdjFactor(position, d.adjOf(s))
-			b.recordMarkPricePnLSlot(&outcome, s, position.Quantity, position.LastPrice, closePrice)
-			if isSwap[s] {
-				b.Cash += float64(position.Quantity * (closePrice - position.LastPrice))
+			if b.markActiveSlotWithPrice(&outcome, s, closePrice, d.adjOf(s), isStock) {
+				d.zeroedSlots = append(d.zeroedSlots, s)
 			}
-			position.LastPrice = closePrice
-			position.Frozen = false
-			position.MissingBars = 0
 		} else {
 			position.Frozen = true
+			if isStock {
+				position.Value = float64(position.Quantity * position.LastPrice)
+			} else {
+				position.Value = position.Quantity * position.LastPrice
+			}
 		}
-		position.Value = position.Quantity * position.LastPrice
 	}
+	b.clearZeroedSlots()
 	if !b.Bankrupt && b.equitySlots() <= 0 && (d.activeCount > 0 || b.Cash < 0) {
 		b.Bankrupt, outcome.Bankrupt = true, true
 	}
@@ -1203,9 +1474,20 @@ func (b *Book) stepNextOpenSlots(okBar, hasFunding, trackCapacity bool) Outcome 
 }
 
 func (b *Book) rebalanceSlots(outcome Outcome, okBar, trackCapacity bool) Outcome {
+	if outcome.Err != nil {
+		return outcome
+	}
 	d := b.slots
 	dust := float64(dustRatio * math.Max(outcome.EquityBefore, 1))
 	if !okBar {
+		outcome.EquityAfter = outcome.EquityBefore
+		outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = b.valuesSlots()
+		return outcome
+	}
+
+	stockModel := b.stockCostModel()
+	if err := b.validateStockStep(stockModel, true); err != nil {
+		outcome.Err = err
 		outcome.EquityAfter = outcome.EquityBefore
 		outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = b.valuesSlots()
 		return outcome
@@ -1225,11 +1507,16 @@ func (b *Book) rebalanceSlots(outcome Outcome, okBar, trackCapacity bool) Outcom
 			if isSwap[s] && position.Quantity < 0 {
 				longNotional, shortNotional = 0, notional
 			}
-			fee, slip := b.recordLegTradeSlot(&outcome, s, longNotional, shortNotional, longSide, shortSide, position.LastPrice, false)
+			var shares int64
+			if stockModel != nil && !isSwap[s] {
+				shares = int64(math.Round(position.Quantity))
+			}
+			fee, slip := b.recordLegTradeSlotExt(&outcome, s, longNotional, shortNotional, longSide, shortSide, position.LastPrice, shares, notional, true, !isSwap[s], false)
 			if isSwap[s] {
 				b.Cash -= fee + slip
 			} else {
-				b.Cash += position.Value - slip - fee
+				_, _, netCash := clampSpotSellCost(position.Value, fee, slip)
+				b.Cash = float64(b.Cash + netCash)
 			}
 			d.liquidatedSlots = append(d.liquidatedSlots, s)
 			d.activeBits[s>>6] &^= uint64(1) << (s & 63)
@@ -1316,6 +1603,12 @@ func (b *Book) rebalanceSlots(outcome Outcome, okBar, trackCapacity bool) Outcom
 				d.setFlag(s, flagHold)
 			}
 		}
+	}
+
+	trackCap := trackCapacity && !bankrupt
+	impactCfg := b.impactConfig()
+	if stockModel != nil || impactCfg.Enabled() {
+		return b.rebalanceExtendedSlots(outcome, equity, dust, trackCap, stockModel, impactCfg)
 	}
 
 	hasCustomCost := b.CostModel != nil
@@ -1405,9 +1698,7 @@ func (b *Book) rebalanceSlots(outcome Outcome, okBar, trackCapacity bool) Outcom
 		}
 	}
 
-	trackCap := trackCapacity && !bankrupt
-
-	// 6. 先卖现货释放现金。
+	// 6. 先卖现货释放现金（费用超过极小卖单名义金额时同步封顶，杜绝卖单扣出负现金）。
 	for _, s := range d.tradableSlots {
 		if isSwap[s] {
 			continue
@@ -1417,8 +1708,9 @@ func (b *Book) rebalanceSlots(outcome Outcome, okBar, trackCapacity bool) Outcom
 			continue
 		}
 		sell := current - d.slotDesired[s]
-		fee, slip := b.recordLegTradeSlot(&outcome, s, sell, 0, TradeSell, TradeBuy, d.slotPrices[s], trackCap)
-		b.Cash += sell - slip - fee
+		fee, slip := b.recordLegTradeSlotExt(&outcome, s, sell, 0, TradeSell, TradeBuy, d.slotPrices[s], 0, sell, true, true, trackCap)
+		_, _, netCash := clampSpotSellCost(sell, fee, slip)
+		b.Cash += netCash
 		b.adjustSlot(s, -sell, d.slotPrices[s], d.adjOf(s), dust)
 	}
 
@@ -1499,6 +1791,903 @@ func (b *Book) rebalanceSlots(outcome Outcome, okBar, trackCapacity bool) Outcom
 		d.positionsStale = true
 	}
 	return outcome
+}
+
+const (
+	unfilledReasonNone uint8 = iota
+	unfilledReasonLimitUp
+	unfilledReasonLimitDown
+	unfilledReasonTPlus1
+	unfilledReasonNoLiquidity
+	unfilledReasonParticipationCap
+	unfilledReasonPairSync
+	unfilledReasonLotOrCash
+)
+
+func unfilledReasonString(code uint8) string {
+	switch code {
+	case unfilledReasonLimitUp:
+		return "limit_up"
+	case unfilledReasonLimitDown:
+		return "limit_down"
+	case unfilledReasonTPlus1:
+		return "t_plus_1"
+	case unfilledReasonNoLiquidity:
+		return "no_liquidity"
+	case unfilledReasonParticipationCap:
+		return "participation_cap"
+	case unfilledReasonPairSync:
+		return "pair_liquidity_sync"
+	case unfilledReasonLotOrCash:
+		return "lot_or_cash"
+	default:
+		return ""
+	}
+}
+
+func (b *Book) lockedSharesOf(s uint32, stockModel StockCostModel) int64 {
+	if stockModel == nil || !stockModel.IsT1() {
+		return 0
+	}
+	d := b.slots
+	if !d.isActive(s) {
+		return 0
+	}
+	pos := &d.slots[s]
+	if pos.LockedDay == d.tradingDay && pos.LockedQty > 0 {
+		return int64(math.Round(pos.LockedQty))
+	}
+	return 0
+}
+
+// rebalanceExtendedSlots 执行三地股票整股规则、T+1 锁仓、平方根市场冲击、单根参与率封顶、配对同步缩放与防震荡现金夹紧调仓。
+func (b *Book) rebalanceExtendedSlots(
+	outcome Outcome,
+	equity, dust float64,
+	trackCap bool,
+	stockModel StockCostModel,
+	impactCfg ImpactConfig,
+) Outcome {
+	d := b.slots
+	bankrupt := b.Bankrupt
+	isSwap := d.table.isSwap
+	hasCustomCost := b.CostModel != nil
+	hasImpactOrPart := impactCfg.Enabled()
+	pMax := impactCfg.MaxParticipationRate
+
+	// syncPairGroups 将配对双腿按 min(alpha_A, alpha_B) 同步缩放到同一达成比例（覆盖流动性/参与率截断、单腿缺价及期现换仓现金缩减）。
+	syncPairGroups := func(adjusted float64, setReason func(s uint32, reason string)) {
+		if bankrupt || len(d.pairGroups) == 0 {
+			return
+		}
+		for _, pair := range d.pairGroups {
+			sA, sB := pair[0], pair[1]
+			tradA := d.hasFlag(sA, flagTradable)
+			tradB := d.hasFlag(sB, flagTradable)
+			if !tradA && !tradB {
+				continue
+			}
+			alphaA, alphaB := 1.0, 1.0
+			var startA, startB, origA, origB float64
+			if tradA {
+				startA = d.slotStartVal[sA]
+				origA = d.slotOrigDelta[sA]
+				curA := float64(d.slotDesired[sA] - startA)
+				if math.Abs(origA) > dust {
+					alphaA = math.Min(1.0, float64(math.Abs(curA)/math.Abs(origA)))
+				}
+			} else if !d.hasFlag(sA, flagHold) && math.Abs(float64(float64(d.targetOf(sA)*adjusted)-d.posValue(sA))) > dust {
+				alphaA = 0
+			}
+			if tradB {
+				startB = d.slotStartVal[sB]
+				origB = d.slotOrigDelta[sB]
+				curB := float64(d.slotDesired[sB] - startB)
+				if math.Abs(origB) > dust {
+					alphaB = math.Min(1.0, float64(math.Abs(curB)/math.Abs(origB)))
+				}
+			} else if !d.hasFlag(sB, flagHold) && math.Abs(float64(float64(d.targetOf(sB)*adjusted)-d.posValue(sB))) > dust {
+				alphaB = 0
+			}
+			alpha := math.Min(alphaA, alphaB)
+			if alpha >= 1.0-1e-12 {
+				continue
+			}
+			scaleLeg := func(s uint32, trad bool, startVal, orig, curAlpha float64) {
+				if !trad || math.Abs(orig) <= dust || curAlpha <= alpha+1e-12 {
+					return
+				}
+				// 第 6 步已执行完毕的现货/股票卖单禁止在第 6.5 步回改目标值。
+				if setReason != nil && !isSwap[s] && float64(d.slotDesired[s]-startVal) < -dust {
+					return
+				}
+				scaled := float64(orig * alpha)
+				if math.Abs(scaled) <= dust {
+					scaled = 0
+				}
+				if stockModel != nil && !isSwap[s] {
+					lot, _ := stockModel.LotRuleForKey(d.table.keys[s])
+					price := d.slotPrices[s]
+					if scaled > 0 {
+						want := FloorToStockShares(float64(scaled / price))
+						sh := stockrule.BuyShares(want, lot)
+						d.slotDeltaShares[s] = sh
+						scaled = float64(float64(sh) * price)
+					} else if scaled < 0 {
+						curShares := FloorToStockShares(d.posQty(s))
+						sellable := max(int64(0), curShares-b.lockedSharesOf(s, stockModel))
+						want := FloorToStockShares(float64((-scaled) / price))
+						sh, _ := stockrule.SellShares(min(-d.slotDeltaShares[s], want), sellable, lot)
+						d.slotDeltaShares[s] = -sh
+						scaled = -float64(float64(sh) * price)
+					} else {
+						d.slotDeltaShares[s] = 0
+					}
+				}
+				d.slotDesired[s] = float64(startVal + scaled)
+				if setReason != nil {
+					setReason(s, "pair_liquidity_sync")
+				} else if d.slotReasonCode[s] == unfilledReasonNone {
+					d.slotReasonCode[s] = unfilledReasonPairSync
+				}
+			}
+			scaleLeg(sA, tradA, startA, origA, alphaA)
+			scaleLeg(sB, tradB, startB, origB, alphaB)
+		}
+	}
+
+	// planAt 给定候选目标基数 adjusted，计算各 tradableSlots 的预计目标值、整股变动、原始未截断成交额与未达成原因码。
+	planAt := func(adjusted float64) {
+		for _, s := range d.tradableSlots {
+			d.slotDeltaShares[s] = 0
+			d.slotOrigDelta[s] = 0
+			d.slotRawTraded[s] = 0
+			d.slotReasonCode[s] = unfilledReasonNone
+
+			price := d.slotPrices[s]
+			currentVal := d.posValue(s)
+			d.slotStartVal[s] = currentVal
+			if bankrupt {
+				d.slotDesired[s] = 0
+				if stockModel != nil && !isSwap[s] {
+					d.slotDeltaShares[s] = -FloorToStockShares(d.posQty(s))
+				}
+				continue
+			}
+			if d.hasFlag(s, flagHold) {
+				d.slotDesired[s] = currentVal
+				continue
+			}
+
+			rawTarget := float64(d.targetOf(s) * adjusted)
+			if rawTarget < 0 && !isSwap[s] {
+				rawTarget = 0
+			}
+			if d.hasFlag(s, flagNoBuy) && rawTarget > currentVal+dust {
+				d.slotDesired[s] = currentVal
+				d.slotReasonCode[s] = unfilledReasonLimitUp
+				continue
+			}
+			if d.hasFlag(s, flagNoSell) && rawTarget < currentVal-dust {
+				d.slotDesired[s] = currentVal
+				d.slotReasonCode[s] = unfilledReasonLimitDown
+				continue
+			}
+
+			var deltaVal float64
+			var deltaShares int64
+			if stockModel != nil && !isSwap[s] {
+				lot, _ := stockModel.LotRuleForKey(d.table.keys[s])
+				curShares := FloorToStockShares(d.posQty(s))
+				sellable := max(int64(0), curShares-b.lockedSharesOf(s, stockModel))
+				if rawTarget > currentVal+dust {
+					wantBuy := FloorToStockShares(float64(float64(rawTarget-currentVal) / price))
+					buyShares := stockrule.BuyShares(wantBuy, lot)
+					deltaShares = buyShares
+					deltaVal = float64(float64(buyShares) * price)
+					if curShares == 0 && buyShares == 0 {
+						d.slotReasonCode[s] = unfilledReasonLotOrCash
+					}
+				} else if rawTarget < currentVal-dust {
+					var wantSell int64
+					if rawTarget <= dust {
+						wantSell = curShares
+					} else {
+						wantSell = min(curShares, FloorToStockShares(float64(float64(currentVal-rawTarget)/price)))
+					}
+					fullSell, _ := stockrule.SellShares(wantSell, curShares, lot)
+					sellShares, _ := stockrule.SellShares(wantSell, sellable, lot)
+					if sellShares < fullSell {
+						d.slotReasonCode[s] = unfilledReasonTPlus1
+					}
+					deltaShares = -sellShares
+					deltaVal = -float64(float64(sellShares) * price)
+				}
+			} else {
+				deltaVal = float64(rawTarget - currentVal)
+				if !isSwap[s] && hasCustomCost {
+					adjDelta := b.CostModel.AdjustSpotOrder(d.table.keys[s], d.posQty(s), deltaVal, price, dust)
+					if float64(currentVal+adjDelta) < 0 {
+						adjDelta = -currentVal
+					}
+					deltaVal = adjDelta
+				}
+				if math.Abs(deltaVal) <= dust {
+					deltaVal = 0
+				}
+			}
+
+			d.slotOrigDelta[s] = deltaVal
+			d.slotRawTraded[s] = math.Abs(deltaVal)
+
+			// 流动性守卫（V_bar <= 0）与单根最大成交参与率（p_max > 0）截断。
+			if hasImpactOrPart && math.Abs(deltaVal) > dust {
+				vBar := d.barAmountOf(s)
+				wantVal := float64(currentVal + deltaVal)
+				if vBar <= 0 {
+					if !isSwap[s] {
+						if deltaVal > 0 {
+							deltaVal = 0
+							deltaShares = 0
+							d.slotReasonCode[s] = unfilledReasonNoLiquidity
+						}
+					} else {
+						switch {
+						case (currentVal >= 0 && deltaVal > 0) || (currentVal <= 0 && deltaVal < 0):
+							// 纯开仓或同向加仓：无流动性直接拒单。
+							deltaVal = 0
+							d.slotReasonCode[s] = unfilledReasonNoLiquidity
+						case (currentVal > 0 && wantVal < -dust) || (currentVal < 0 && wantVal > dust):
+							// 永续跨零反手：允许平掉既有仓位，拒绝反向新开仓。
+							deltaVal = -currentVal
+							d.slotReasonCode[s] = unfilledReasonNoLiquidity
+						}
+					}
+				} else if pMax > 0 {
+					qCap := float64(pMax * vBar)
+					if math.Abs(deltaVal) > qCap+dust {
+						if stockModel != nil && !isSwap[s] {
+							lot, _ := stockModel.LotRuleForKey(d.table.keys[s])
+							maxShares := FloorToStockShares(float64(qCap / price))
+							if deltaShares > 0 {
+								capped := stockrule.BuyShares(min(deltaShares, maxShares), lot)
+								deltaShares = capped
+								deltaVal = float64(float64(capped) * price)
+							} else if deltaShares < 0 {
+								curShares := FloorToStockShares(d.posQty(s))
+								sellable := max(int64(0), curShares-b.lockedSharesOf(s, stockModel))
+								capped, _ := stockrule.SellShares(min(-deltaShares, maxShares), sellable, lot)
+								deltaShares = -capped
+								deltaVal = -float64(float64(capped) * price)
+							}
+						} else {
+							// 永续跨零反手时平旧仓与开新仓共享同一根 Q_cap，按 delta 方向截断自动优先平旧仓。
+							deltaVal = math.Copysign(qCap, deltaVal)
+						}
+						d.slotReasonCode[s] = unfilledReasonParticipationCap
+					}
+				}
+			}
+
+			d.slotDeltaShares[s] = deltaShares
+			d.slotDesired[s] = float64(currentVal + deltaVal)
+		}
+
+		if !bankrupt && len(d.pairGroups) > 0 {
+			syncPairGroups(adjusted, nil)
+		}
+	}
+
+	estimatePlannedCost := func() float64 {
+		est := 0.0
+		for _, s := range d.tradableSlots {
+			currentVal := d.posValue(s)
+			delta := float64(d.slotDesired[s] - currentVal)
+			if math.Abs(delta) <= dust {
+				continue
+			}
+			price := d.slotPrices[s]
+			barAmt := d.barAmountOf(s)
+			if !isSwap[s] {
+				notional := math.Abs(delta)
+				shares := d.slotDeltaShares[s]
+				if shares < 0 {
+					shares = -shares
+				}
+				side := TradeBuy
+				isExit := false
+				if delta < 0 {
+					side = TradeSell
+					isExit = true
+				}
+				c := b.tradeCost(TradeRequest{
+					IsSwap:    false,
+					Side:      side,
+					Notional:  notional,
+					Price:     price,
+					BarAmount: barAmt,
+					Shares:    shares,
+					IsExiting: isExit,
+				})
+				if side == TradeSell {
+					cf, cs, _ := clampSpotSellCost(notional, c.Fee, c.Slippage)
+					est = float64(est + float64(cf+cs))
+				} else {
+					est = float64(est + float64(c.Fee+c.Slippage))
+				}
+				continue
+			}
+			longN, shortN := splitSwapTradeNotional(currentVal, delta)
+			combined := float64(longN + shortN)
+			longSide, shortSide := swapLegSides(delta)
+			if longN > 0 {
+				c := b.tradeCost(TradeRequest{
+					IsSwap:         true,
+					Side:           longSide,
+					Notional:       longN,
+					Price:          price,
+					BarAmount:      barAmt,
+					ImpactNotional: combined,
+					IsExiting:      currentVal > 0 && delta < 0,
+				})
+				est = float64(est + float64(c.Fee+c.Slippage))
+			}
+			if shortN > 0 {
+				c := b.tradeCost(TradeRequest{
+					IsSwap:         true,
+					Side:           shortSide,
+					Notional:       shortN,
+					Price:          price,
+					BarAmount:      barAmt,
+					ImpactNotional: combined,
+					IsExiting:      currentVal < 0 && delta > 0,
+				})
+				est = float64(est + float64(c.Fee+c.Slippage))
+			}
+		}
+		return est
+	}
+
+	// 4. 逐槽位精确费用迭代与阶梯防震荡单调收敛（相邻两轮方向反转时取 min(next, adjusted) 单调上界）。
+	adjusted := math.Max(equity, 0)
+	prevAdjusted := adjusted
+	oscCeil := math.Inf(1)
+	convTol := float64(convergenceTolerance * math.Max(math.Abs(equity), 1))
+	for iteration := 0; iteration < maxIterations; iteration++ {
+		planAt(adjusted)
+		next := math.Max(0, float64(equity-estimatePlannedCost()))
+		if next > oscCeil {
+			next = oscCeil
+		}
+		if math.Abs(float64(next-adjusted)) <= convTol {
+			adjusted = next
+			break
+		}
+		if iteration > 0 {
+			d1 := float64(next - adjusted)
+			d0 := float64(adjusted - prevAdjusted)
+			// 区分离散整手/最低佣金阶梯往复跳变（|d1| 不收缩）与连续成本模型的正常阻尼交替逼近（|d1| << |d0|）。
+			if float64(d1*d0) < 0 && (stockModel != nil || math.Abs(d1) >= float64(0.5*math.Abs(d0)) || iteration >= 6) {
+				oscCeil = math.Min(next, adjusted)
+				next = oscCeil
+			}
+		}
+		prevAdjusted = adjusted
+		adjusted = next
+	}
+	adjusted = math.Max(adjusted, 0)
+	planAt(adjusted)
+
+	var unfilledReasons map[string]string
+	setUnfilledReason := func(s uint32, reason string) {
+		if reason == "" {
+			return
+		}
+		d.markUnfilled(s)
+		if unfilledReasons == nil {
+			unfilledReasons = make(map[string]string)
+		}
+		if _, exists := unfilledReasons[d.table.keys[s]]; !exists {
+			unfilledReasons[d.table.keys[s]] = reason
+		}
+	}
+	for _, s := range d.tradableSlots {
+		if !bankrupt && d.slotReasonCode[s] != unfilledReasonNone {
+			setUnfilledReason(s, unfilledReasonString(d.slotReasonCode[s]))
+		}
+		if trackCap && hasImpactOrPart && d.slotRawTraded[s] > dust {
+			if outcome.RawTradedByKey == nil {
+				outcome.RawTradedByKey = make(map[string]float64)
+			}
+			outcome.RawTradedByKey[d.table.keys[s]] = float64(outcome.RawTradedByKey[d.table.keys[s]] + d.slotRawTraded[s])
+		}
+	}
+
+	// 6. 先卖现货/股票释放现金（三路径统一费用封顶保净现金 >= 0）。
+	for _, s := range d.tradableSlots {
+		if isSwap[s] {
+			continue
+		}
+		if stockModel != nil {
+			if d.slotDeltaShares[s] >= 0 {
+				continue
+			}
+			sellShares := -d.slotDeltaShares[s]
+			price := d.slotPrices[s]
+			sellNotional := float64(float64(sellShares) * price)
+			fee, slip := b.recordLegTradeSlotExt(&outcome, s, sellNotional, 0, TradeSell, TradeBuy, price, sellShares, sellNotional, true, true, trackCap)
+			_, _, netCash := clampSpotSellCost(sellNotional, fee, slip)
+			b.Cash = float64(b.Cash + netCash)
+			b.adjustStockSlot(s, -sellShares, price, d.adjOf(s), false)
+			continue
+		}
+		current := d.posValue(s)
+		if d.slotDesired[s] >= current-dust {
+			continue
+		}
+		sell := float64(current - d.slotDesired[s])
+		fee, slip := b.recordLegTradeSlotExt(&outcome, s, sell, 0, TradeSell, TradeBuy, d.slotPrices[s], 0, sell, true, true, trackCap)
+		_, _, netCash := clampSpotSellCost(sell, fee, slip)
+		b.Cash = float64(b.Cash + netCash)
+		b.adjustSlot(s, -sell, d.slotPrices[s], d.adjOf(s), dust)
+	}
+
+	// 6.5 现货卖出后、永续执行前：按实际可用现金预核算现货/股票买单规模（含股票整手按 sortKeys 顺序贪心回补），
+	// 并对期现配对（spot_swap PairGroups）将现金缩减比例同步传导至永续对向腿，杜绝旧配对卖出受参与率截断导致新配对永续单腿裸露。
+	d.buySlots = d.buySlots[:0]
+	if stockModel != nil {
+		stockBuyNeed := func(s uint32, shares int64) float64 {
+			if shares <= 0 {
+				return 0
+			}
+			price := d.slotPrices[s]
+			buyNotional := float64(float64(shares) * price)
+			cost := b.tradeCost(TradeRequest{
+				IsSwap:    false,
+				Side:      TradeBuy,
+				Notional:  buyNotional,
+				Price:     price,
+				BarAmount: d.barAmountOf(s),
+				Shares:    shares,
+			})
+			return float64(buyNotional + float64(cost.Fee+cost.Slippage))
+		}
+		totalNeed := 0.0
+		for _, s := range d.tradableSlots {
+			if isSwap[s] || d.slotDeltaShares[s] <= 0 {
+				continue
+			}
+			d.slotBuys[s] = float64(d.slotDeltaShares[s])
+			totalNeed = float64(totalNeed + stockBuyNeed(s, d.slotDeltaShares[s]))
+			d.buySlots = append(d.buySlots, s)
+		}
+		if len(d.buySlots) > 0 && totalNeed > b.Cash {
+			scale0 := 0.0
+			if b.Cash > 0 && totalNeed > 0 {
+				scale0 = math.Min(1.0, float64(b.Cash/totalNeed))
+			}
+			if float64(totalNeed-b.Cash) > dust {
+				reported := scale0
+				outcome.BuyScale = &reported
+			}
+			evalStockScale := func(sc float64) float64 {
+				if sc <= 0 {
+					return 0
+				}
+				need := 0.0
+				for _, s := range d.buySlots {
+					origShares := int64(d.slotBuys[s])
+					lot, _ := stockModel.LotRuleForKey(d.table.keys[s])
+					scaledWant := FloorToStockShares(float64(float64(origShares) * sc))
+					if scaledWant > origShares {
+						scaledWant = origShares
+					}
+					sh := stockrule.BuyShares(scaledWant, lot)
+					need = float64(need + stockBuyNeed(s, sh))
+				}
+				return need
+			}
+			// 第一阶段：对比例因子在 [scale0, 1.0]（或 [0, scale0]）二分精化 24 轮，
+			// 将平方根冲击在缩量后省出的非线性现金余量按原目标权重等比例回补到全部买单（消除跨板块 Step=100 与 Step=1 比例失真）。
+			scale := 0.0
+			if b.Cash > 0 && scale0 > 0 {
+				var lo, hi float64
+				if evalStockScale(scale0) <= b.Cash {
+					lo, hi = scale0, 1.0
+				} else {
+					lo, hi = 0.0, scale0
+				}
+				for iter := 0; iter < 24; iter++ {
+					mid := float64(0.5 * float64(lo+hi))
+					if evalStockScale(mid) <= b.Cash {
+						lo = mid
+					} else {
+						hi = mid
+					}
+				}
+				scale = lo
+			}
+			runningNeed := 0.0
+			for _, s := range d.buySlots {
+				origShares := int64(d.slotBuys[s])
+				lot, _ := stockModel.LotRuleForKey(d.table.keys[s])
+				scaledWant := FloorToStockShares(float64(float64(origShares) * scale))
+				if scaledWant > origShares {
+					scaledWant = origShares
+				}
+				newShares := stockrule.BuyShares(scaledWant, lot)
+				d.slotDeltaShares[s] = newShares
+				runningNeed = float64(runningNeed + stockBuyNeed(s, newShares))
+			}
+			// 第二阶段：按 sortKeys 顺序单趟逐槽位对合法整手步数二分回补（O(M log(MaxSafeStockShares))），
+			// 既消除单手买单因微小现金缺口集体归零，又杜绝 lot.Step==1（美股/科创板/北交所）+ 冲击成本下的逐股线性循环。
+			for _, s := range d.buySlots {
+				if runningNeed >= b.Cash {
+					break
+				}
+				origShares := int64(d.slotBuys[s])
+				cur := d.slotDeltaShares[s]
+				if cur >= origShares {
+					continue
+				}
+				lot, _ := stockModel.LotRuleForKey(d.table.keys[s])
+				if lot.Minimum <= 0 || lot.Step <= 0 {
+					continue
+				}
+				stepToShares := func(k int64) int64 {
+					if k <= 0 {
+						return cur
+					}
+					if cur == 0 {
+						return lot.Minimum + (k-1)*lot.Step
+					}
+					return cur + k*lot.Step
+				}
+				var maxK int64
+				if cur == 0 {
+					if origShares < lot.Minimum {
+						continue
+					}
+					maxK = 1 + (origShares-lot.Minimum)/lot.Step
+				} else {
+					maxK = (origShares - cur) / lot.Step
+				}
+				if maxK < 1 {
+					continue
+				}
+				curNeed := stockBuyNeed(s, cur)
+				need1 := stockBuyNeed(s, stepToShares(1))
+				if float64(runningNeed+float64(need1-curNeed)) > b.Cash {
+					continue
+				}
+				loK, hiK := int64(1), maxK
+				for loK < hiK {
+					midK := loK + (hiK-loK+1)/2
+					midNeed := stockBuyNeed(s, stepToShares(midK))
+					if float64(runningNeed+float64(midNeed-curNeed)) <= b.Cash {
+						loK = midK
+					} else {
+						hiK = midK - 1
+					}
+				}
+				bestShares := stepToShares(loK)
+				bestNeed := stockBuyNeed(s, bestShares)
+				d.slotDeltaShares[s] = bestShares
+				runningNeed = float64(runningNeed + float64(bestNeed-curNeed))
+			}
+			for _, s := range d.buySlots {
+				origShares := int64(d.slotBuys[s])
+				if d.slotDeltaShares[s] < origShares {
+					setUnfilledReason(s, "lot_or_cash")
+				}
+				d.slotDesired[s] = float64(d.posValue(s) + float64(float64(d.slotDeltaShares[s])*d.slotPrices[s]))
+			}
+			if !bankrupt && len(d.pairGroups) > 0 {
+				syncPairGroups(adjusted, setUnfilledReason)
+			}
+		}
+	} else {
+		totalSpotNeed := 0.0
+		for _, s := range d.tradableSlots {
+			if isSwap[s] {
+				continue
+			}
+			if amount := float64(d.slotDesired[s] - d.posValue(s)); amount > dust {
+				d.slotBuys[s] = amount
+				d.buySlots = append(d.buySlots, s)
+				cost := b.tradeCost(TradeRequest{
+					IsSwap:    false,
+					Side:      TradeBuy,
+					Notional:  amount,
+					Price:     d.slotPrices[s],
+					BarAmount: d.barAmountOf(s),
+				})
+				totalSpotNeed = float64(totalSpotNeed + float64(amount+float64(cost.Fee+cost.Slippage)))
+			}
+		}
+		if len(d.buySlots) > 0 {
+			var pairedSwap map[uint32]bool
+			if !bankrupt && len(d.pairGroups) > 0 {
+				for _, pair := range d.pairGroups {
+					sA, sB := pair[0], pair[1]
+					if !isSwap[sA] && isSwap[sB] && float64(d.slotDesired[sA]-d.posValue(sA)) > dust {
+						if pairedSwap == nil {
+							pairedSwap = make(map[uint32]bool)
+						}
+						pairedSwap[sB] = true
+					} else if !isSwap[sB] && isSwap[sA] && float64(d.slotDesired[sB]-d.posValue(sB)) > dust {
+						if pairedSwap == nil {
+							pairedSwap = make(map[uint32]bool)
+						}
+						pairedSwap[sA] = true
+					}
+				}
+			}
+			fixedSwapCost, pairedSwapCost := 0.0, 0.0
+			for _, s := range d.tradableSlots {
+				if !isSwap[s] {
+					continue
+				}
+				oldVal := d.posValue(s)
+				delta := float64(d.slotDesired[s] - oldVal)
+				if math.Abs(delta) <= dust {
+					continue
+				}
+				longN, shortN := splitSwapTradeNotional(oldVal, delta)
+				combined := float64(longN + shortN)
+				longSide, shortSide := swapLegSides(delta)
+				price := d.slotPrices[s]
+				barAmt := d.barAmountOf(s)
+				swapCost := 0.0
+				if longN > 0 {
+					c := b.tradeCost(TradeRequest{
+						IsSwap:         true,
+						Side:           longSide,
+						Notional:       longN,
+						Price:          price,
+						BarAmount:      barAmt,
+						ImpactNotional: combined,
+						IsExiting:      oldVal > 0 && delta < 0,
+					})
+					swapCost = float64(swapCost + float64(c.Fee+c.Slippage))
+				}
+				if shortN > 0 {
+					c := b.tradeCost(TradeRequest{
+						IsSwap:         true,
+						Side:           shortSide,
+						Notional:       shortN,
+						Price:          price,
+						BarAmount:      barAmt,
+						ImpactNotional: combined,
+						IsExiting:      oldVal < 0 && delta > 0,
+					})
+					swapCost = float64(swapCost + float64(c.Fee+c.Slippage))
+				}
+				if pairedSwap != nil && pairedSwap[s] {
+					pairedSwapCost = float64(pairedSwapCost + swapCost)
+				} else {
+					fixedSwapCost = float64(fixedSwapCost + swapCost)
+				}
+			}
+			availCash := math.Max(0, float64(b.Cash-fixedSwapCost))
+			totalNeed := float64(totalSpotNeed + pairedSwapCost)
+			if totalNeed > availCash {
+				scale := 0.0
+				if availCash > 0 && totalNeed > 0 {
+					scale = float64(availCash / totalNeed)
+				}
+				if float64(totalNeed-availCash) > dust {
+					reported := scale
+					outcome.BuyScale = &reported
+				}
+				for _, s := range d.buySlots {
+					origBuy := d.slotBuys[s]
+					buy := float64(origBuy * scale)
+					if hasCustomCost && scale < 1 {
+						if adjBuy := b.CostModel.AdjustSpotOrder(d.table.keys[s], d.posQty(s), buy, d.slotPrices[s], dust); adjBuy != buy {
+							buy = adjBuy
+						}
+					}
+					if buy <= dust {
+						buy = 0
+					}
+					if buy < origBuy-dust {
+						setUnfilledReason(s, "lot_or_cash")
+					} else if outcome.BuyScale != nil {
+						d.markUnfilled(s)
+					}
+					d.slotBuys[s] = buy
+					d.slotDesired[s] = float64(d.posValue(s) + buy)
+				}
+				if !bankrupt && len(d.pairGroups) > 0 {
+					syncPairGroups(adjusted, setUnfilledReason)
+					for _, s := range d.buySlots {
+						d.slotBuys[s] = math.Max(0, float64(d.slotDesired[s]-d.posValue(s)))
+					}
+				}
+			}
+		}
+	}
+
+	// 7. 再调永续（跨零反手按两腿合并名义金额计算平方根冲击率）。
+	for _, s := range d.tradableSlots {
+		if !isSwap[s] {
+			continue
+		}
+		oldVal := d.posValue(s)
+		if delta := float64(d.slotDesired[s] - oldVal); math.Abs(delta) > dust {
+			longNotional, shortNotional := splitSwapTradeNotional(oldVal, delta)
+			combined := float64(longNotional + shortNotional)
+			longSide, shortSide := swapLegSides(delta)
+			isExit := (oldVal > 0 && delta < 0) || (oldVal < 0 && delta > 0)
+			fee, slip := b.recordLegTradeSlotExt(&outcome, s, longNotional, shortNotional, longSide, shortSide, d.slotPrices[s], 0, combined, isExit, false, trackCap)
+			b.tradeSwapSlot(s, delta, d.slotPrices[s], d.adjOf(s), dust, fee, slip)
+		}
+	}
+
+	// 8. 最后买现货/股票：逐笔核验含费含冲击总现金，严格保证非永续账户 b.Cash >= 0 且拆账恒等式无残差。
+	if stockModel != nil {
+		if len(d.buySlots) > 0 {
+			lockT1 := stockModel.IsT1()
+			for _, s := range d.buySlots {
+				origShares := int64(d.slotBuys[s])
+				shares := d.slotDeltaShares[s]
+				if shares <= 0 {
+					continue
+				}
+				lot, _ := stockModel.LotRuleForKey(d.table.keys[s])
+				price := d.slotPrices[s]
+				barAmt := d.barAmountOf(s)
+				for shares > 0 {
+					buyNotional := float64(float64(shares) * price)
+					cost := b.tradeCost(TradeRequest{
+						IsSwap:    false,
+						Side:      TradeBuy,
+						Notional:  buyNotional,
+						Price:     price,
+						BarAmount: barAmt,
+						Shares:    shares,
+					})
+					needCash := float64(buyNotional + float64(cost.Fee+cost.Slippage))
+					if needCash <= b.Cash {
+						break
+					}
+					if b.Cash <= 0 {
+						shares = 0
+						break
+					}
+					aff := FloorToStockShares(float64(b.Cash / price))
+					if aff < shares-lot.Step {
+						shares = stockrule.BuyShares(aff, lot)
+					} else {
+						shares -= lot.Step
+						if shares < lot.Minimum {
+							shares = 0
+						}
+					}
+				}
+				if shares < origShares {
+					setUnfilledReason(s, "lot_or_cash")
+				}
+				if shares <= 0 {
+					continue
+				}
+				buyNotional := float64(float64(shares) * price)
+				fee, slip := b.recordLegTradeSlotExt(&outcome, s, buyNotional, 0, TradeBuy, TradeSell, price, shares, buyNotional, false, false, trackCap)
+				spent := float64(buyNotional + float64(fee+slip))
+				b.Cash = math.Max(0, float64(b.Cash-spent))
+				b.adjustStockSlot(s, shares, price, d.adjOf(s), lockT1)
+			}
+		}
+	} else if len(d.buySlots) > 0 {
+		for _, s := range d.buySlots {
+			buy := d.slotBuys[s]
+			if buy <= dust || b.Cash <= 0 {
+				continue
+			}
+			price := d.slotPrices[s]
+			barAmt := d.barAmountOf(s)
+			cost := b.tradeCost(TradeRequest{
+				IsSwap:    false,
+				Side:      TradeBuy,
+				Notional:  buy,
+				Price:     price,
+				BarAmount: barAmt,
+			})
+			if need := float64(buy + float64(cost.Fee+cost.Slippage)); need > b.Cash {
+				shrink := float64(b.Cash / need)
+				buy = float64(buy * shrink)
+				if hasCustomCost {
+					buy = b.CostModel.AdjustSpotOrder(d.table.keys[s], d.posQty(s), buy, price, dust)
+				}
+				if buy <= dust {
+					setUnfilledReason(s, "lot_or_cash")
+					continue
+				}
+				recheck := b.tradeCost(TradeRequest{
+					IsSwap:    false,
+					Side:      TradeBuy,
+					Notional:  buy,
+					Price:     price,
+					BarAmount: barAmt,
+				})
+				if float64(buy+float64(recheck.Fee+recheck.Slippage)) > float64(b.Cash+dust) {
+					setUnfilledReason(s, "lot_or_cash")
+					continue
+				}
+			}
+			fee, slip := b.recordLegTradeSlotExt(&outcome, s, buy, 0, TradeBuy, TradeSell, price, 0, buy, false, false, trackCap)
+			spent := float64(buy + float64(fee+slip))
+			b.Cash = math.Max(0, float64(b.Cash-spent))
+			b.adjustSlot(s, buy, price, d.adjOf(s), dust)
+		}
+	}
+
+	if len(d.unfilledSlots) > 0 {
+		d.table.SortSlots(d.unfilledSlots)
+		outcome.Unfilled = make([]string, len(d.unfilledSlots))
+		for i, s := range d.unfilledSlots {
+			outcome.Unfilled[i] = d.table.keys[s]
+		}
+	}
+	outcome.UnfilledReasons = unfilledReasons
+	outcome.EquityAfter = b.equitySlots()
+	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue, outcome.LongGrossValue, outcome.ShortGrossValue = b.valuesSlots()
+	if outcome.EquityBefore > 0 {
+		outcome.Turnover = outcome.Traded / 2 / outcome.EquityBefore
+	}
+	if d.skipMapSync {
+		d.positionsStale = true
+	}
+	return outcome
+}
+
+// adjustStockSlot 以精确整数股数更新股票持仓（杜绝 amount/price 往返浮点截断丢股），并在 T+1 买入时记录当日锁仓。
+func (b *Book) adjustStockSlot(s uint32, deltaShares int64, price, adjFactor float64, lockT1Buy bool) {
+	if deltaShares == 0 {
+		return
+	}
+	d := b.slots
+	wasActive := d.isActive(s)
+	if !wasActive {
+		if deltaShares < 0 {
+			return
+		}
+		d.slots[s] = Holding{LastPrice: price}
+		d.setActive(s)
+		if !d.skipMapSync {
+			if b.Positions == nil {
+				b.Positions = make(map[string]*Holding)
+			}
+			b.Positions[d.table.keys[s]] = &d.slots[s]
+		}
+	}
+	pos := &d.slots[s]
+	pos.LastPrice = price
+	if adjFactor > 0 && !math.IsNaN(adjFactor) && !math.IsInf(adjFactor, 0) {
+		pos.LastAdjFactor = adjFactor
+	}
+	newShares := int64(math.Round(pos.Quantity)) + deltaShares
+	if newShares <= 0 {
+		d.clearActive(s)
+		if !d.skipMapSync && b.Positions != nil {
+			delete(b.Positions, d.table.keys[s])
+		}
+		return
+	}
+	pos.Quantity = float64(newShares)
+	pos.Value = float64(pos.Quantity * price)
+	if lockT1Buy && deltaShares > 0 {
+		if pos.LockedDay != d.tradingDay {
+			pos.LockedQty = float64(deltaShares)
+			pos.LockedDay = d.tradingDay
+		} else {
+			pos.LockedQty = float64(int64(math.Round(pos.LockedQty)) + deltaShares)
+		}
+	}
+	if pos.LockedQty > pos.Quantity {
+		pos.LockedQty = pos.Quantity
+	}
 }
 
 func swapLegSides(delta float64) (longSide, shortSide TradeSide) {
