@@ -87,8 +87,11 @@ func ComputeDeflatedSharpe(returns []float64, periodsPerYear float64, trials int
 
 // ComputeDeflatedSharpeConservative 在 ComputeDeflatedSharpe 之上施加零假设理论方差下限保护：
 // 将同阶段同成本口径历史试验的年化夏普样本方差 annualizedSRVariance 折算至单期尺度
-// v = annualizedSRVariance / periodsPerYear（对负数、NaN、Inf 或非正 periodsPerYear 安全回退为 0），
+// v = annualizedSRVariance / periodsPerYear（对负数、NaN、Inf、除法溢出或非正 periodsPerYear 安全回退为 0），
 // 并与零假设理论方差下限 1/(T-1) 取大：effectiveVar = max(v, 1/(T-1))。
+//
+// 注意：当 periodsPerYear <= 0 或非有限时无法将年化方差折算至单期尺度，本函数会回退至理论零假设下限 1/(T-1)
+// （并同 ComputeDeflatedSharpe 省略年化夏普展示）；若需使用历史年化经验方差，调用方须传入合法正有限 periodsPerYear。
 //
 // 该下限可防止在试验池中大量堆叠微调窗口的近似变体把经验方差压向 0，从而虚增 DSR；
 // 当 v >= 1/(T-1) 时与 ComputeDeflatedSharpe(returns, periodsPerYear, trials, v) 逐位一致；

@@ -1,9 +1,11 @@
 package perfmetrics
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -66,10 +68,14 @@ type SegmentEvalSummary struct {
 	ValidSegments       int              `json:"valid_segments"`
 	PositiveReturnRatio float64          `json:"positive_return_ratio"`
 	PositiveSharpeRatio float64          `json:"positive_sharpe_ratio"`
-	MedianSharpe        *float64         `json:"median_sharpe,omitempty"`
-	WorstSharpe         *float64         `json:"worst_sharpe,omitempty"`
-	WorstMaxDrawdown    float64          `json:"worst_max_drawdown"`
-	AnyBankrupt         bool             `json:"any_bankrupt"`
+	// MedianSharpe 仅基于有效分段（Valid == true）计算中位数夏普，不包含爆仓段与零波动段；
+	// 若策略在后段爆仓而前段为正，该值仍可能为正，门控调用方必须先检查 AnyBankrupt 与 ValidSegments。
+	MedianSharpe *float64 `json:"median_sharpe,omitempty"`
+	// WorstSharpe 仅基于有效分段（Valid == true）取最差夏普，不包含爆仓段与零波动段；
+	// 门控调用方必须先检查 AnyBankrupt 与 ValidSegments，避免被前段正夏普掩盖后段爆仓。
+	WorstSharpe      *float64 `json:"worst_sharpe,omitempty"`
+	WorstMaxDrawdown float64  `json:"worst_max_drawdown"`
+	AnyBankrupt      bool     `json:"any_bankrupt"`
 }
 
 // EvaluateSegments 将带时间戳的单期收益率序列按时间排序校验后切分为等长（余数均匀分配到前段）连续分段，
@@ -255,16 +261,22 @@ func EvaluateSegments(series []TimedReturn, opts SegmentEvalOptions) (SegmentEva
 // 口径说明：
 //   - slices 必须为 [2, 16] 区间内的偶数（传 0 时默认使用 DefaultCSCVSlices = 8）；
 //   - 要求所有试验曲线等长且全为有限值，剔除有效区段内零方差（标准差 <= ZeroStdEps）退化曲线后至少需保留 2 条有效试验；
-//   - 将时间轴尾部对齐切分为 slices 个等长连续子块，枚举全部 C(slices, slices/2) 种对称样本内/样本外划分；
-//   - 样本内夏普并列胜出（差值 <= ZeroStdEps）时对全部并列胜出者等权平均其样本外排名，避免小下标偏置；
-//   - 按样本外相对中位数排名 ω = rank / (N+1) 判定过拟合（等价于 logit = ln(ω/(1-ω)) <= 0，即 ω <= 0.5），
-//     并列样本外夏普取平均名次。
-func ComputeCSCVOverfitProb(trialDailyReturns [][]float64, slices int) (float64, error) {
-	if slices == 0 {
-		slices = DefaultCSCVSlices
+//   - 将时间轴尾部对齐切分为 slices 个等长连续子块，预计算各块自身均值 μ_b 与块内中心化平方和 M_{2,b}，
+//     在枚举全部 C(slices, slices/2) 种对称样本内/样本外划分时采用 Chan 无减法并块方差公式
+//     M_2 = Σ M_{2,b} + L · Σ (μ_b - μ̄)^2，彻底避免单块极端值引发跨块方差灾难性抵消；
+//   - 半样本内出现零方差退化（std <= ZeroStdEps）时，在 IS 与 OOS 按均值符号对称处理：
+//     mean > ReturnFlatEps 记为 +Inf，mean < -ReturnFlatEps 记为 -Inf，|mean| <= ReturnFlatEps 记为 0；
+//     若某划分中全部试验在 IS 上均为全零空仓，则视为退化划分跳过；
+//   - 每次划分对 OOS 夏普单次 O(N log N) 排序求平均名次（差值 <= ZeroStdEps 视为并列），
+//     IS 并列胜出者按等权平均 OOS 过拟合指示；
+//   - 按 Bailey et al. (2015) 规范定义过拟合为样本外相对中位数排名 ω = rank / (N+1) <= 0.5（等价于 logit <= 0，
+//     含精确中位数 ω == 0.5 边界，因此全部试验严格等价/等比例缩放并列时 ω == 0.5 对应 PBO = 1.0）。
+func ComputeCSCVOverfitProb(trialDailyReturns [][]float64, slicesCount int) (float64, error) {
+	if slicesCount == 0 {
+		slicesCount = DefaultCSCVSlices
 	}
-	if slices < MinCSCVSlices || slices > MaxCSCVSlices || slices%2 != 0 {
-		return 0, fmt.Errorf("CSCV 切片数 %d 非法，必须为 [%d, %d] 区间内的偶数（或 0 使用默认值 %d）", slices, MinCSCVSlices, MaxCSCVSlices, DefaultCSCVSlices)
+	if slicesCount < MinCSCVSlices || slicesCount > MaxCSCVSlices || slicesCount%2 != 0 {
+		return 0, fmt.Errorf("CSCV 切片数 %d 非法，必须为 [%d, %d] 区间内的偶数（或 0 使用默认值 %d）", slicesCount, MinCSCVSlices, MaxCSCVSlices, DefaultCSCVSlices)
 	}
 	if len(trialDailyReturns) < 2 {
 		return 0, fmt.Errorf("CSCV 至少需要 2 条试验日收益曲线，当前仅有 %d 条", len(trialDailyReturns))
@@ -285,19 +297,18 @@ func ComputeCSCVOverfitProb(trialDailyReturns [][]float64, slices int) (float64,
 		}
 	}
 
-	blockLen := tLen / slices
-	halfS := slices / 2
+	blockLen := tLen / slicesCount
+	halfS := slicesCount / 2
 	halfDays := blockLen * halfS
 	if blockLen < 1 || halfDays < 2 {
-		return 0, fmt.Errorf("样本天数 %d 不足以切分为 %d 个有效 CSCV 切片（半样本至少需要 2 天）", tLen, slices)
+		return 0, fmt.Errorf("样本天数 %d 不足以切分为 %d 个有效 CSCV 切片（半样本至少需要 2 天）", tLen, slicesCount)
 	}
 
-	usedT := blockLen * slices
+	usedT := blockLen * slicesCount
 	offset := tLen - usedT
 
 	// 剔除有效切分区段内零方差（如空仓/无交易）退化曲线，避免扭曲样本外排名分布。
 	filtered := make([][]float64, 0, len(trialDailyReturns))
-	shifts := make([]float64, 0, len(trialDailyReturns))
 	usedTF := float64(usedT)
 	usedDenom := float64(usedT - 1)
 	for _, row := range trialDailyReturns {
@@ -317,7 +328,6 @@ func ComputeCSCVOverfitProb(trialDailyReturns [][]float64, slices int) (float64,
 			continue
 		}
 		filtered = append(filtered, row)
-		shifts = append(shifts, mean)
 	}
 
 	nTrials := len(filtered)
@@ -325,36 +335,43 @@ func ComputeCSCVOverfitProb(trialDailyReturns [][]float64, slices int) (float64,
 		return 0, fmt.Errorf("剔除零方差退化曲线后仅剩 %d 条有效试验曲线（至少需要 2 条），无法计算 PBO", nTrials)
 	}
 
-	// 预计算每个试验在每个子块上相对于全段均值的偏移一阶/二阶矩，使全部对称组合枚举保持毫秒级。
-	blockSum := make([][]float64, nTrials)
-	blockSq := make([][]float64, nTrials)
-
+	// 按子块预计算块均值 μ_b 与块内中心化平方和 M_{2,b}，配合 Chan 无减法公式实现高精度 O(slices) 并块。
+	blockLenF := float64(blockLen)
+	blockMean := make([][]float64, nTrials)
+	blockM2 := make([][]float64, nTrials)
 	for i := 0; i < nTrials; i++ {
-		shift := shifts[i]
-		bs := make([]float64, slices)
-		bsq := make([]float64, slices)
-		for b := 0; b < slices; b++ {
+		bm := make([]float64, slicesCount)
+		bm2 := make([]float64, slicesCount)
+		for b := 0; b < slicesCount; b++ {
 			start := offset + b*blockLen
-			s1, s2 := 0.0, 0.0
+			mu := 0.0
 			for t := start; t < start+blockLen; t++ {
-				d := filtered[i][t] - shift
-				s1 += d
-				s2 += float64(d * d)
+				mu += filtered[i][t]
 			}
-			bs[b] = s1
-			bsq[b] = s2
+			mu /= blockLenF
+
+			m2 := 0.0
+			for t := start; t < start+blockLen; t++ {
+				d := filtered[i][t] - mu
+				m2 += float64(d * d)
+			}
+			bm[b] = mu
+			bm2[b] = m2
 		}
-		blockSum[i] = bs
-		blockSq[i] = bsq
+		blockMean[i] = bm
+		blockM2[i] = bm2
 	}
 
-	nHalfDays := float64(halfDays)
-	denomVar := nHalfDays - 1.0
+	halfSF := float64(halfS)
+	denomVar := float64(halfDays - 1)
+	rankDenom := float64(nTrials + 1)
 
 	isSharpe := make([]float64, nTrials)
 	oosSharpe := make([]float64, nTrials)
+	oosOrder := make([]int, nTrials)
+	oosRank := make([]float64, nTrials)
 	tiedWinners := make([]int, 0, 8)
-	inIS := make([]bool, slices)
+	inIS := make([]bool, slicesCount)
 
 	validPartitions := 0
 	overfitSum := 0.0
@@ -363,65 +380,88 @@ func ComputeCSCVOverfitProb(trialDailyReturns [][]float64, slices int) (float64,
 	dfs = func(start, depth int) {
 		if depth == halfS {
 			bestIS := math.Inf(-1)
-			hasValidIS := false
+			hasBestIS := false
+			hasActiveIS := false
+
 			for i := 0; i < nTrials; i++ {
-				sumIS, sqIS := 0.0, 0.0
-				sumOOS, sqOOS := 0.0, 0.0
-				for b := 0; b < slices; b++ {
+				bm := blockMean[i]
+				bm2 := blockM2[i]
+
+				meanIS, withinIS := 0.0, 0.0
+				meanOOS, withinOOS := 0.0, 0.0
+				for b := 0; b < slicesCount; b++ {
 					if inIS[b] {
-						sumIS += blockSum[i][b]
-						sqIS += blockSq[i][b]
+						meanIS += bm[b]
+						withinIS += bm2[b]
 					} else {
-						sumOOS += blockSum[i][b]
-						sqOOS += blockSq[i][b]
+						meanOOS += bm[b]
+						withinOOS += bm2[b]
 					}
+				}
+				meanIS /= halfSF
+				meanOOS /= halfSF
+
+				betweenIS, betweenOOS := 0.0, 0.0
+				for b := 0; b < slicesCount; b++ {
+					if inIS[b] {
+						d := bm[b] - meanIS
+						betweenIS += float64(d * d)
+					} else {
+						d := bm[b] - meanOOS
+						betweenOOS += float64(d * d)
+					}
+				}
+				m2IS := withinIS + float64(blockLenF*betweenIS)
+				m2OOS := withinOOS + float64(blockLenF*betweenOOS)
+
+				srIS, activeIS := cscvChanSharpe(meanIS, m2IS, denomVar)
+				if activeIS {
+					hasActiveIS = true
+				}
+				isSharpe[i] = srIS
+				if !hasBestIS || srIS > bestIS {
+					bestIS = srIS
+					hasBestIS = true
 				}
 
-				if srIS, okIS := cscvShiftedSharpe(sumIS, sqIS, shifts[i], nHalfDays, denomVar); okIS {
-					hasValidIS = true
-					isSharpe[i] = srIS
-					if srIS > bestIS {
-						bestIS = srIS
-					}
-				} else {
-					isSharpe[i] = math.Inf(-1)
-				}
-				if srOOS, okOOS := cscvShiftedSharpe(sumOOS, sqOOS, shifts[i], nHalfDays, denomVar); okOOS {
-					oosSharpe[i] = srOOS
-				} else {
-					oosSharpe[i] = 0.0
-				}
+				srOOS, _ := cscvChanSharpe(meanOOS, m2OOS, denomVar)
+				oosSharpe[i] = srOOS
 			}
-			if !hasValidIS || math.IsInf(bestIS, -1) {
+			if !hasActiveIS || !hasBestIS {
 				return
 			}
 			validPartitions++
 
+			// 单次 O(N log N) 排序计算全部试验的 OOS 平均名次，避免并列簇导致 O(N²) 退化。
+			for i := 0; i < nTrials; i++ {
+				oosOrder[i] = i
+			}
+			slices.SortFunc(oosOrder, func(a, b int) int {
+				return cmp.Compare(oosSharpe[a], oosSharpe[b])
+			})
+			for gStart := 0; gStart < nTrials; {
+				gEnd := gStart + 1
+				baseVal := oosSharpe[oosOrder[gStart]]
+				for gEnd < nTrials && cscvSharpeEqual(baseVal, oosSharpe[oosOrder[gEnd]]) {
+					gEnd++
+				}
+				avgRank := 0.5 * float64((gStart+1)+gEnd)
+				for k := gStart; k < gEnd; k++ {
+					oosRank[oosOrder[k]] = avgRank
+				}
+				gStart = gEnd
+			}
+
 			tiedWinners = tiedWinners[:0]
 			for i := 0; i < nTrials; i++ {
-				if !math.IsInf(isSharpe[i], -1) && math.Abs(isSharpe[i]-bestIS) <= ZeroStdEps {
+				if cscvSharpeEqual(isSharpe[i], bestIS) {
 					tiedWinners = append(tiedWinners, i)
 				}
 			}
 
 			overfitFrac := 0.0
 			for _, winIdx := range tiedWinners {
-				winOOS := oosSharpe[winIdx]
-				lessCnt := 0
-				eqOtherCnt := 0
-				for i := 0; i < nTrials; i++ {
-					if i == winIdx {
-						continue
-					}
-					diff := oosSharpe[i] - winOOS
-					if math.Abs(diff) <= ZeroStdEps {
-						eqOtherCnt++
-					} else if diff < 0 {
-						lessCnt++
-					}
-				}
-				rank := 1.0 + float64(lessCnt) + float64(0.5*float64(eqOtherCnt))
-				omega := rank / float64(nTrials+1)
+				omega := oosRank[winIdx] / rankDenom
 				// logit = ln(omega / (1 - omega)) <= 0 当且仅当 omega <= 0.5。
 				if omega <= 0.5 {
 					overfitFrac += 1.0
@@ -430,7 +470,7 @@ func ComputeCSCVOverfitProb(trialDailyReturns [][]float64, slices int) (float64,
 			overfitSum += overfitFrac / float64(len(tiedWinners))
 			return
 		}
-		limit := slices - (halfS - depth)
+		limit := slicesCount - (halfS - depth)
 		for b := start; b <= limit; b++ {
 			inIS[b] = true
 			dfs(b+1, depth+1)
@@ -451,20 +491,34 @@ func ComputeCSCVOverfitProb(trialDailyReturns [][]float64, slices int) (float64,
 	return pbo, nil
 }
 
-// cscvShiftedSharpe 由中心化后的一阶和与二阶平方和计算单期非年化夏普比率。
-func cscvShiftedSharpe(sumShifted, sqShifted, shift, n, denomVar float64) (float64, bool) {
-	meanShifted := sumShifted / n
-	varNum := sqShifted - float64(n*float64(meanShifted*meanShifted))
-	if varNum <= 0 {
-		return 0, false
+// cscvChanSharpe 由 Chan 并块合并后的半样本均值与中心化平方和计算单期非年化夏普。
+// 当半样本波动率退化（<= ZeroStdEps）时，按均值符号对称返回 +Inf / -Inf / 0；
+// 第二个返回值报告该半样本是否存在有效非零波动或非零收益（非全零空仓）。
+func cscvChanSharpe(mean, m2, denomVar float64) (float64, bool) {
+	if m2 > 0 {
+		std := math.Sqrt(m2 / denomVar)
+		if isPositiveFinite(std) && std > ZeroStdEps {
+			if sr := mean / std; isFinite(sr) {
+				return sr, true
+			}
+		}
 	}
-	std := math.Sqrt(varNum / denomVar)
-	if !isPositiveFinite(std) || std <= ZeroStdEps {
-		return 0, false
+	switch {
+	case mean > ReturnFlatEps:
+		return math.Inf(1), true
+	case mean < -ReturnFlatEps:
+		return math.Inf(-1), true
+	default:
+		return 0.0, false
 	}
-	sr := (meanShifted + shift) / std
-	if !isFinite(sr) {
-		return 0, false
+}
+
+func cscvSharpeEqual(a, b float64) bool {
+	if a == b {
+		return true
 	}
-	return sr, true
+	if math.IsInf(a, 0) || math.IsInf(b, 0) {
+		return false
+	}
+	return math.Abs(a-b) <= ZeroStdEps
 }

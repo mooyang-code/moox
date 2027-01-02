@@ -188,6 +188,34 @@ func TestEvaluateSegmentsBankruptcyZeroStdAndShortSegments(t *testing.T) {
 		resRem.Segments[2].Observations,
 		resRem.Segments[3].Observations,
 	})
+
+	// 5. 首段即爆仓（全爆仓）：全部段均无效，MedianSharpe 与 WorstSharpe 必须为 nil，WorstMaxDrawdown = 1.0。
+	firstBankrupt := make([]TimedReturn, 120)
+	for i := range firstBankrupt {
+		r := 0.002 + 0.005*math.Sin(float64(i))
+		if i == 5 {
+			r = -1.0
+		}
+		firstBankrupt[i] = TimedReturn{Time: base.AddDate(0, 0, i), Return: r}
+	}
+	resAllB, err := EvaluateSegments(firstBankrupt, SegmentEvalOptions{
+		Segments:       4,
+		PeriodsPerYear: 365,
+		MinSegmentObs:  30,
+	})
+	require.NoError(t, err)
+	require.True(t, resAllB.AnyBankrupt)
+	require.Equal(t, 0, resAllB.ValidSegments)
+	require.Nil(t, resAllB.MedianSharpe)
+	require.Nil(t, resAllB.WorstSharpe)
+	require.Zero(t, resAllB.PositiveReturnRatio)
+	require.Zero(t, resAllB.PositiveSharpeRatio)
+	require.InDelta(t, 1.0, resAllB.WorstMaxDrawdown, 1e-12)
+	for _, seg := range resAllB.Segments {
+		require.True(t, seg.Bankrupt)
+		require.False(t, seg.Valid)
+		require.Nil(t, seg.SharpeRatio)
+	}
 }
 
 func TestEvaluateSegmentsInvalidInputs(t *testing.T) {
@@ -356,4 +384,66 @@ func TestComputeCSCVOverfitProbInvalidInputs(t *testing.T) {
 	flat := make([]float64, 8)
 	_, err = ComputeCSCVOverfitProb([][]float64{valid[0], flat, flat}, 4)
 	require.Error(t, err)
+}
+
+func TestComputeCSCVOverfitProbZeroVarSymmetryChanStabilityAndTieSpeed(t *testing.T) {
+	// 1. 半段恒亏反例：试验 0 前半段高正夏普、后半段每天恒定亏损 -0.02（零方差）；
+	// 试验 1 前半段小亏、后半段微亏（有限负夏普约 -0.05）。
+	// 当 IS = 块 0、OOS = 块 1 时，试验 0 在 IS 胜出，其 OOS 恒亏必须判为 -Inf（落后于试验 1 的 -0.05），
+	// 而不是被错置为 0.0 反超微亏策略；对称划分 IS = 块 1 时试验 1 胜出且在 OOS = 块 0 落后于试验 0，
+	// 两种对称划分均过拟合 => PBO 必须精确为 1.0（旧实现因 OOS 零方差置 0 会误得 0.5）。
+	trial0 := make([]float64, 20)
+	trial1 := make([]float64, 20)
+	for d := 0; d < 10; d++ {
+		trial0[d] = 0.02 + 0.002*math.Sin(float64(d+1)*1.1)
+		trial1[d] = -0.01 + 0.005*math.Cos(float64(d+1)*1.3)
+	}
+	for d := 10; d < 20; d++ {
+		trial0[d] = -0.02 // 恒定亏损，半样本零方差
+		sign := 1.0
+		if d%2 == 0 {
+			sign = -1.0
+		}
+		trial1[d] = -0.0005 + 0.01*sign // 微亏，有限负夏普约 -0.05
+	}
+	pboConstLoss, err := ComputeCSCVOverfitProb([][]float64{trial0, trial1}, 2)
+	require.NoError(t, err)
+	require.InDelta(t, 1.0, pboConstLoss, 1e-12)
+
+	// 2. 单块 1e7 极端异常值防灾难性抵消（Chan 无减法并块）：
+	// 试验 0 第 0 天为 1e7，第 2 块（d=10..19）为正常负均值小波动日收益（std ≈ 1.5e-3，负夏普）；
+	// 试验 1 全程温和正收益（正夏普）。
+	// 块 0 做 IS 时，试验 0 在 IS 胜出、在 OOS（块 1）正常算出负夏普并落后于试验 1；
+	// 块 1 做 IS 时，试验 1 在 IS 胜出、在 OOS（块 0）落后于带 1e7 的试验 0 => 两划分均过拟合，PBO = 1.0。
+	// 若用全段 shift 做 sq - n*mean^2，块 1 方差会因 2.5e12 抵消归零被误判退化。
+	extreme0 := make([]float64, 20)
+	normal1 := make([]float64, 20)
+	extreme0[0] = 1e7
+	for d := 1; d < 10; d++ {
+		extreme0[d] = 0.001 * float64(d)
+	}
+	for d := 10; d < 20; d++ {
+		extreme0[d] = -0.003 + 0.0015*math.Sin(float64(d)*1.7)
+	}
+	for d := 0; d < 20; d++ {
+		normal1[d] = 0.0002 + 0.002*math.Cos(float64(d+1)*0.9)
+	}
+	pboExtreme, err := ComputeCSCVOverfitProb([][]float64{extreme0, normal1}, 2)
+	require.NoError(t, err)
+	require.InDelta(t, 1.0, pboExtreme, 1e-12)
+
+	// 3. 400 条完全并列曲线在 S=16（12870 划分）下验证 O(N log N) 排名无 O(N²) 退化且结果准确。
+	base := make([]float64, 32)
+	for d := range base {
+		base[d] = 0.001 + 0.01*math.Sin(float64(d+1)*0.8)
+	}
+	tied400 := make([][]float64, 400)
+	for i := range tied400 {
+		tied400[i] = base
+	}
+	start := time.Now()
+	pboTied400, err := ComputeCSCVOverfitProb(tied400, 16)
+	require.NoError(t, err)
+	require.InDelta(t, 1.0, pboTied400, 1e-12)
+	require.Less(t, time.Since(start), 5*time.Second, "400 条并列曲线 S=16 应在秒级完成")
 }
