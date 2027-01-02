@@ -54,13 +54,24 @@ const (
 	// maxFinalEnvelopeBytes 限制外层明文信封文件大小上限（16 MiB），防恶意超大文件触发 OOM。
 	maxFinalEnvelopeBytes int64 = 16 * 1024 * 1024
 
-	finalKeyLen        = 32
-	finalSaltLen       = 32
-	finalEnvelopeIDLen = 16
-	finalBaseNonceLen  = 12
-	finalBlobMagic     = "MOOXENC1"
-	finalHeaderLen     = len(finalBlobMagic) + 4 + finalBaseNonceLen
+	finalKeyLen           = 32
+	finalSaltLen          = 32
+	finalEnvelopeIDLen    = 16
+	finalBaseNonceLen     = 12
+	finalBlobMagic        = "MOOXENC1"
+	finalHeaderLen        = len(finalBlobMagic) + 4 + finalBaseNonceLen
+	minEncryptedBlobBytes = int64(finalHeaderLen) + 5 + 16
 )
+
+var errFinalReaderClosed = errors.New("加密终审读取器已关闭，禁止继续读取")
+
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
 
 // FinalKDFParams 记录外层信封中的 scrypt 派生参数（每次加密生成全新的随机盐）。
 type FinalKDFParams struct {
@@ -665,6 +676,19 @@ func (r *EncryptedBlobReader) Read(p []byte) (int, error) {
 	}
 }
 
+// Close 原地擦除解密读取器内部残留的明文与密文分块缓冲（幂等安全，防止提前退出时残留未清零明文）。
+func (r *EncryptedBlobReader) Close() error {
+	if r == nil {
+		return nil
+	}
+	ZeroBytes(r.plain[:cap(r.plain)])
+	r.plain = nil
+	ZeroBytes(r.ctBuf[:cap(r.ctBuf)])
+	r.ctBuf = nil
+	r.pos = 0
+	return nil
+}
+
 func verifyEncryptedEnvelope(dir string) (FinalEnvelope, VerifyResult, error) {
 	env, _, err := validateEncryptedEnvelopeDir(dir)
 	if err != nil {
@@ -730,6 +754,7 @@ func decryptBlobToBytes(path string, key []byte, scopeID, blobName string) ([]by
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = rd.Close() }()
 	return io.ReadAll(rd)
 }
 
@@ -1131,7 +1156,9 @@ func DecryptFinalDirContext(ctx context.Context, srcDir string, passphrase []byt
 
 // FinalArchiveReader 提供加密终审快照的零明文落盘纯内存只读访问。
 // 打开时验证外层信封并在内存中完成 scrypt + AES-256-GCM 全量认证解密（绝不在磁盘创建任何明文文件）；
-// 调用方结束使用后须调用 Close() 原地清零所有内存明文缓冲。
+// 注意：全部解密后的明文文件将常驻进程内存（大体积高频终审包请结合宿主内存容量评估），
+// 调用方结束使用后须调用 Close() 原地清零内部明文缓冲（受 Go GC 限制属尽力清理；
+// 调用方经 ReadFile 获取的独立拷贝与已解码至 LoadedPanel 的浮点数组不在 Close() 清零范围内）。
 type FinalArchiveReader struct {
 	mu       sync.RWMutex
 	closed   bool
@@ -1139,6 +1166,37 @@ type FinalArchiveReader struct {
 	manifest Manifest
 	parquet  map[string]FileDigest // manifest.Files 中登记的 Parquet 文件索引
 	files    map[string][]byte     // logical_path -> 解密后的内存明文缓冲（含 manifest.json 及全部数据文件）
+}
+
+type lockedArchiveReaderAt struct {
+	r    *FinalArchiveReader
+	name string
+}
+
+func (l *lockedArchiveReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, fmt.Errorf("内存 Parquet %s 读取偏移量非法：%d", l.name, off)
+	}
+	l.r.mu.RLock()
+	defer l.r.mu.RUnlock()
+	if l.r.closed {
+		return 0, errFinalReaderClosed
+	}
+	raw, ok := l.r.files[l.name]
+	if !ok {
+		return 0, fmt.Errorf("终审快照内存缓冲缺少文件 %q", l.name)
+	}
+	if off >= int64(len(raw)) {
+		if len(p) == 0 {
+			return 0, nil
+		}
+		return 0, io.EOF
+	}
+	n := copy(p, raw[off:])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
 }
 
 type countingHashReader struct {
@@ -1165,6 +1223,12 @@ func validateEncryptedEnvelopeDir(dir string) (FinalEnvelope, map[string]Encrypt
 	for _, b := range env.Blobs {
 		if !isSafeFlatFileName(b.Name) || !strings.HasSuffix(b.Name, ".enc") {
 			return FinalEnvelope{}, nil, fmt.Errorf("加密终审信封包含非法密文块名 %q", b.Name)
+		}
+		if b.Bytes < minEncryptedBlobBytes {
+			return FinalEnvelope{}, nil, fmt.Errorf("加密终审信封密文块 %s 长度非法：%d（最小 %d 字节）", b.Name, b.Bytes, minEncryptedBlobBytes)
+		}
+		if !isValidSHA256Hex(b.SHA256) {
+			return FinalEnvelope{}, nil, fmt.Errorf("加密终审信封密文块 %s 的 SHA-256 格式非法：%q", b.Name, b.SHA256)
 		}
 		if _, dup := listed[b.Name]; dup {
 			return FinalEnvelope{}, nil, fmt.Errorf("加密终审信封重复列出密文块 %q", b.Name)
@@ -1201,7 +1265,7 @@ func validateEncryptedEnvelopeDir(dir string) (FinalEnvelope, map[string]Encrypt
 }
 
 // decryptVerifiedBlobToMemory 单遍完成密文文件类型校验、密文字节数与 SHA-256 核验及 AES-256-GCM 解密至内存。
-// 当 expectedPlainBytes >= 0 时预分配定长切片，避免扩容残留未清零的旧明文拷贝。
+// 无论明文长度已知或未知（按密文长度上界单次预分配），均避免切片扩容在堆上残留未清零的旧明文拷贝。
 func decryptVerifiedBlobToMemory(
 	blobPath string,
 	key []byte,
@@ -1211,6 +1275,9 @@ func decryptVerifiedBlobToMemory(
 	expectedPlainBytes int64,
 	maxUnknownPlainBytes int64,
 ) ([]byte, error) {
+	if expectedCipherBytes < minEncryptedBlobBytes {
+		return nil, fmt.Errorf("密文块 %s 声明大小非法：%d", blobName, expectedCipherBytes)
+	}
 	info, err := os.Lstat(blobPath)
 	if err != nil {
 		return nil, fmt.Errorf("访问密文块 %s 失败：%w", blobName, err)
@@ -1229,6 +1296,13 @@ func decryptVerifiedBlobToMemory(
 		return nil, fmt.Errorf("打开密文块 %s 失败：%w", blobName, err)
 	}
 	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("读取密文块 %s 文件信息失败：%w", blobName, err)
+	}
+	if !os.SameFile(info, finfo) {
+		return nil, fmt.Errorf("密文块 %s 在校验期间被替换", blobName)
+	}
 
 	hasher := sha256.New()
 	cr := &countingHashReader{r: f, h: hasher}
@@ -1236,6 +1310,7 @@ func decryptVerifiedBlobToMemory(
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = rd.Close() }()
 
 	var plain []byte
 	if expectedPlainBytes >= 0 {
@@ -1256,19 +1331,35 @@ func decryptVerifiedBlobToMemory(
 			return nil, fmt.Errorf("密文块 %s 明文长度超出索引声明的 %d 字节", blobName, expectedPlainBytes)
 		}
 	} else {
-		var src io.Reader = rd
-		if maxUnknownPlainBytes > 0 {
-			src = io.LimitReader(rd, maxUnknownPlainBytes+1)
+		limit := expectedCipherBytes - minEncryptedBlobBytes
+		if maxUnknownPlainBytes > 0 && limit > maxUnknownPlainBytes {
+			limit = maxUnknownPlainBytes
 		}
-		plain, err = io.ReadAll(src)
-		if err != nil {
-			ZeroBytes(plain[:cap(plain)])
-			return nil, fmt.Errorf("解密密文块 %s 失败：%w", blobName, err)
+		plain = make([]byte, limit)
+		filled := 0
+		for filled < len(plain) {
+			n, rerr := rd.Read(plain[filled:])
+			filled += n
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			if rerr != nil {
+				ZeroBytes(plain[:cap(plain)])
+				return nil, fmt.Errorf("解密密文块 %s 失败：%w", blobName, rerr)
+			}
 		}
-		if maxUnknownPlainBytes > 0 && int64(len(plain)) > maxUnknownPlainBytes {
-			ZeroBytes(plain[:cap(plain)])
-			return nil, fmt.Errorf("密文块 %s 明文大小超出上限 %d 字节", blobName, maxUnknownPlainBytes)
+		if filled == len(plain) {
+			var extra [1]byte
+			n, rerr := rd.Read(extra[:])
+			if n != 0 || !errors.Is(rerr, io.EOF) {
+				ZeroBytes(plain[:cap(plain)])
+				if rerr != nil && !errors.Is(rerr, io.EOF) {
+					return nil, fmt.Errorf("解密密文块 %s 失败：%w", blobName, rerr)
+				}
+				return nil, fmt.Errorf("密文块 %s 明文大小超出上限 %d 字节", blobName, limit)
+			}
 		}
+		plain = plain[:filled]
 	}
 
 	if _, err := io.Copy(io.Discard, cr); err != nil {
@@ -1342,11 +1433,50 @@ func OpenEncryptedFinalReader(finalDir string, passphrase []byte) (*FinalArchive
 	if idx.EnvelopeID != env.EnvelopeID {
 		return nil, fmt.Errorf("加密索引 envelope_id(%s) 与外层信封(%s) 不一致", idx.EnvelopeID, env.EnvelopeID)
 	}
-	if !strings.HasPrefix(idx.FinalID, "sha256:") || len(idx.FinalID) != len("sha256:")+64 {
+	if !strings.HasPrefix(idx.FinalID, "sha256:") || !isValidSHA256Hex(strings.TrimPrefix(idx.FinalID, "sha256:")) {
 		return nil, fmt.Errorf("加密索引 final_id 格式非法：%q", idx.FinalID)
 	}
-	if _, err := hex.DecodeString(strings.TrimPrefix(idx.FinalID, "sha256:")); err != nil {
-		return nil, fmt.Errorf("加密索引 final_id 格式非法：%q", idx.FinalID)
+
+	// 先全量校验索引条目合法性、密文块双射关系并定位 manifest.json，避免非法归档预先解密大体积数据块。
+	seenBlobs := map[string]bool{FinalBlobIndexName: true}
+	entryByLogical := make(map[string]EncryptedBlobEntry, len(idx.Entries))
+	var manifestEntry *EncryptedBlobEntry
+	for i := range idx.Entries {
+		entry := idx.Entries[i]
+		bDigest, ok := blobMap[entry.BlobName]
+		if !isSafeFlatFileName(entry.BlobName) || !ok {
+			return nil, fmt.Errorf("加密索引引用了不存在或非法的密文块 %q", entry.BlobName)
+		}
+		if seenBlobs[entry.BlobName] {
+			return nil, fmt.Errorf("加密索引重复引用密文块 %q", entry.BlobName)
+		}
+		if !isSafeFlatFileName(entry.LogicalPath) || entry.LogicalPath == FinalEnvelopeFileName {
+			return nil, fmt.Errorf("加密索引包含非法逻辑文件名 %q", entry.LogicalPath)
+		}
+		maxPlainBytes := bDigest.Bytes - minEncryptedBlobBytes
+		if entry.PlainBytes < 0 || entry.PlainBytes > maxPlainBytes {
+			return nil, fmt.Errorf("加密索引文件 %s 声明长度非法：%d（密文长度 %d）", entry.LogicalPath, entry.PlainBytes, bDigest.Bytes)
+		}
+		if !isValidSHA256Hex(entry.PlainSHA256) {
+			return nil, fmt.Errorf("加密索引文件 %s 明文 SHA-256 格式非法：%q", entry.LogicalPath, entry.PlainSHA256)
+		}
+		if _, dup := entryByLogical[entry.LogicalPath]; dup {
+			return nil, fmt.Errorf("加密索引包含重复逻辑文件名 %q", entry.LogicalPath)
+		}
+		seenBlobs[entry.BlobName] = true
+		entryByLogical[entry.LogicalPath] = entry
+		if entry.LogicalPath == ManifestFileName {
+			manifestEntry = &idx.Entries[i]
+		}
+	}
+	if len(seenBlobs) != len(blobMap) {
+		return nil, errors.New("加密终审目录存在未登记在内部索引中的孤立密文块")
+	}
+	if manifestEntry == nil {
+		return nil, errors.New("加密终审索引缺少 manifest.json")
+	}
+	if manifestEntry.PlainBytes > maxFinalEnvelopeBytes {
+		return nil, fmt.Errorf("内层 manifest.json 声明大小过大（%d 字节，上限 %d 字节）", manifestEntry.PlainBytes, maxFinalEnvelopeBytes)
 	}
 
 	memFiles := make(map[string][]byte, len(idx.Entries))
@@ -1357,58 +1487,21 @@ func OpenEncryptedFinalReader(finalDir string, passphrase []byte) (*FinalArchive
 		}
 	}
 
-	seenBlobs := map[string]bool{FinalBlobIndexName: true}
-	for _, entry := range idx.Entries {
-		bDigest, ok := blobMap[entry.BlobName]
-		if !isSafeFlatFileName(entry.BlobName) || !ok {
-			cleanup()
-			return nil, fmt.Errorf("加密索引引用了不存在或非法的密文块 %q", entry.BlobName)
-		}
-		if seenBlobs[entry.BlobName] {
-			cleanup()
-			return nil, fmt.Errorf("加密索引重复引用密文块 %q", entry.BlobName)
-		}
-		if !isSafeFlatFileName(entry.LogicalPath) || entry.LogicalPath == FinalEnvelopeFileName {
-			cleanup()
-			return nil, fmt.Errorf("加密索引包含非法逻辑文件名 %q", entry.LogicalPath)
-		}
-		maxPlainBytes := bDigest.Bytes - int64(finalHeaderLen) - 5 - 16
-		if entry.PlainBytes < 0 || maxPlainBytes < 0 || entry.PlainBytes > maxPlainBytes {
-			cleanup()
-			return nil, fmt.Errorf("加密索引文件 %s 声明长度非法：%d（密文长度 %d）", entry.LogicalPath, entry.PlainBytes, bDigest.Bytes)
-		}
-		if _, dup := memFiles[entry.LogicalPath]; dup {
-			cleanup()
-			return nil, fmt.Errorf("加密索引包含重复逻辑文件名 %q", entry.LogicalPath)
-		}
-		seenBlobs[entry.BlobName] = true
-
-		plain, derr := decryptVerifiedBlobToMemory(
-			filepath.Join(finalDir, entry.BlobName),
-			key, env.EnvelopeID, entry.BlobName,
-			bDigest.SHA256, bDigest.Bytes, entry.PlainBytes, 0,
-		)
-		if derr != nil {
-			cleanup()
-			return nil, derr
-		}
-		sum := sha256.Sum256(plain)
-		if int64(len(plain)) != entry.PlainBytes || !strings.EqualFold(hex.EncodeToString(sum[:]), entry.PlainSHA256) {
-			ZeroBytes(plain[:cap(plain)])
-			cleanup()
-			return nil, fmt.Errorf("密文块 %s 对应的 %s 明文 SHA-256 或字节数不匹配", entry.BlobName, entry.LogicalPath)
-		}
-		memFiles[entry.LogicalPath] = plain
+	// 优先解密并校验内层 manifest.json 与索引/清单一致性，再解密其余数据文件。
+	mBlob := blobMap[manifestEntry.BlobName]
+	mRaw, err := decryptVerifiedBlobToMemory(
+		filepath.Join(finalDir, manifestEntry.BlobName),
+		key, env.EnvelopeID, manifestEntry.BlobName,
+		mBlob.SHA256, mBlob.Bytes, manifestEntry.PlainBytes, 0,
+	)
+	if err != nil {
+		return nil, err
 	}
-	if len(seenBlobs) != len(blobMap) {
+	memFiles[ManifestFileName] = mRaw
+	mSum := sha256.Sum256(mRaw)
+	if int64(len(mRaw)) != manifestEntry.PlainBytes || !strings.EqualFold(hex.EncodeToString(mSum[:]), manifestEntry.PlainSHA256) {
 		cleanup()
-		return nil, errors.New("加密终审目录存在未登记在内部索引中的孤立密文块")
-	}
-
-	mRaw, ok := memFiles[ManifestFileName]
-	if !ok {
-		cleanup()
-		return nil, errors.New("加密终审索引缺少 manifest.json")
+		return nil, errors.New("内层 manifest.json 明文摘要校验失败")
 	}
 	manifest, err := ParseManifest(mRaw)
 	if err != nil {
@@ -1428,13 +1521,31 @@ func OpenEncryptedFinalReader(finalDir string, passphrase []byte) (*FinalArchive
 		cleanup()
 		return nil, fmt.Errorf("加密终审文件数(%d)与内层 manifest.files(%d) 不一致", len(idx.Entries)-1, len(listed))
 	}
-
 	for _, fd := range manifest.Files {
-		raw, exists := memFiles[fd.Path]
-		if !exists {
+		entry, ok := entryByLogical[fd.Path]
+		if !ok {
 			cleanup()
 			return nil, fmt.Errorf("加密终审缺少内层 manifest 声明的文件 %s", fd.Path)
 		}
+		if entry.PlainBytes != fd.Bytes || !strings.EqualFold(entry.PlainSHA256, fd.SHA256) {
+			cleanup()
+			return nil, fmt.Errorf("加密索引文件 %s 摘要或大小与内层 manifest.json 不一致", fd.Path)
+		}
+	}
+
+	for _, fd := range manifest.Files {
+		entry := entryByLogical[fd.Path]
+		bDigest := blobMap[entry.BlobName]
+		raw, derr := decryptVerifiedBlobToMemory(
+			filepath.Join(finalDir, entry.BlobName),
+			key, env.EnvelopeID, entry.BlobName,
+			bDigest.SHA256, bDigest.Bytes, entry.PlainBytes, 0,
+		)
+		if derr != nil {
+			cleanup()
+			return nil, derr
+		}
+		memFiles[fd.Path] = raw
 		sum := sha256.Sum256(raw)
 		if int64(len(raw)) != fd.Bytes || !strings.EqualFold(hex.EncodeToString(sum[:]), fd.SHA256) {
 			cleanup()
@@ -1502,16 +1613,39 @@ func cloneManifest(m Manifest) Manifest {
 }
 
 // OpenParquet 基于内存字节缓冲直接打开清单内指定的 Parquet 文件，返回 *parquet.File 及其明文字节长度。
+// 返回的 *parquet.File 通过受锁包装器读取内存缓冲：与 Close() 并发调用无数据竞争，Close() 后继续读页将明确返回已关闭错误。
 func (r *FinalArchiveReader) OpenParquet(name string) (*parquet.File, int64, error) {
 	if r == nil {
 		return nil, 0, errors.New("加密终审读取器不能为空")
 	}
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	if r.closed {
-		return nil, 0, errors.New("加密终审读取器已关闭")
+		r.mu.RUnlock()
+		return nil, 0, errFinalReaderClosed
 	}
-	return r.openParquetLocked(name)
+	if !isSafeFlatFileName(name) || !strings.HasSuffix(strings.ToLower(name), ".parquet") {
+		r.mu.RUnlock()
+		return nil, 0, fmt.Errorf("非法 Parquet 文件名 %q", name)
+	}
+	if _, ok := r.parquet[name]; !ok {
+		r.mu.RUnlock()
+		return nil, 0, fmt.Errorf("终审快照清单中不存在 Parquet 文件 %q", name)
+	}
+	raw, ok := r.files[name]
+	if !ok {
+		r.mu.RUnlock()
+		return nil, 0, fmt.Errorf("终审快照内存缓冲缺少文件 %q", name)
+	}
+	size := int64(len(raw))
+	r.mu.RUnlock()
+
+	// 先释放 RLock 再由 parquet.OpenFile 通过 lockedArchiveReaderAt 每次按需加读锁，
+	// 避免同协程重入 RLock 与写锁排队发生死锁。
+	pf, err := parquet.OpenFile(&lockedArchiveReaderAt{r: r, name: name}, size)
+	if err != nil {
+		return nil, 0, fmt.Errorf("打开内存 Parquet %s 失败：%w", name, err)
+	}
+	return pf, size, nil
 }
 
 func (r *FinalArchiveReader) openParquetLocked(name string) (*parquet.File, int64, error) {
@@ -1540,7 +1674,7 @@ func (r *FinalArchiveReader) LoadDatasetPanel(datasetID, bar string, opts PanelL
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.closed {
-		return nil, errors.New("加密终审读取器已关闭")
+		return nil, errFinalReaderClosed
 	}
 	return loadDatasetPanelWithManifest(r.envelope.EnvelopeID, r.manifest, datasetID, bar, opts, func(fileName string, reqCols []string, onRow func(BarRow) error) error {
 		pf, _, err := r.openParquetLocked(fileName)
@@ -1560,7 +1694,7 @@ func (r *FinalArchiveReader) ReadFile(name string) ([]byte, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.closed {
-		return nil, errors.New("加密终审读取器已关闭")
+		return nil, errFinalReaderClosed
 	}
 	if !isSafeFlatFileName(name) {
 		return nil, fmt.Errorf("终审快照文件名非法：%q", name)

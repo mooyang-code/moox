@@ -343,9 +343,14 @@ func readGenericParquet[T any](path string) ([]T, error) {
 	}
 	reader := parquet.NewGenericReader[T](pf)
 	defer reader.Close()
-	total := int(pf.NumRows())
-	out := make([]T, 0, total)
-	buf := make([]T, min(max(total, 1), 4096))
+	numRows := pf.NumRows()
+	if numRows < 0 {
+		return nil, fmt.Errorf("Parquet 文件 %s 行数非法：%d", path, numRows)
+	}
+	const maxInitialCap = 65536
+	initCap := int(min(numRows, maxInitialCap))
+	out := make([]T, 0, initCap)
+	buf := make([]T, min(max(initCap, 1), 4096))
 	for {
 		n, err := reader.Read(buf)
 		if n > 0 {

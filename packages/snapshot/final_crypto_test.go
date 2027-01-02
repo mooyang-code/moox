@@ -515,7 +515,12 @@ func TestFinalArchiveReaderZeroPlaintextDiskIOPanelParityAndCloseZeroing(t *test
 	require.NoError(t, err)
 	require.Empty(t, tmpEntries, "内存终审读取不得在磁盘创建任何临时文件")
 
-	// 6. Close 原地清零全部内存明文缓冲，且幂等安全；关闭后所有读取均拒绝。
+	// 6. Close 原地清零全部内存明文缓冲，且幂等安全；关闭后所有读取（含已打开的 *parquet.File 懒读页）均返回已关闭错误。
+	pfAfterClose, _, err := reader.OpenParquet(UniverseFileName)
+	require.NoError(t, err)
+	pfBarsAfterClose, _, err := reader.OpenParquet("bars_swap_1h.parquet")
+	require.NoError(t, err)
+
 	captured := make([][]byte, 0, len(reader.files))
 	for _, buf := range reader.files {
 		captured = append(captured, buf)
@@ -536,6 +541,83 @@ func TestFinalArchiveReaderZeroPlaintextDiskIOPanelParityAndCloseZeroing(t *test
 	require.ErrorContains(t, err, "已关闭")
 	_, err = reader.LoadDatasetPanel("swap", "1h", opts)
 	require.ErrorContains(t, err, "已关闭")
+
+	// P0-1 回归：关闭后继续读取先前 OpenParquet 返回的 *parquet.File 必须明确报已关闭，绝不能读出清零字节。
+	closedUniReader := parquet.NewGenericReader[UniverseRow](pfAfterClose)
+	_, err = closedUniReader.Read(make([]UniverseRow, 2))
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errFinalReaderClosed) || strings.Contains(err.Error(), "已关闭"), "实际错误：%v", err)
+	_ = closedUniReader.Close()
+
+	_, err = readBarsFromParquetFile(pfBarsAfterClose, "bars_swap_1h.parquet", nil, func(BarRow) error { return nil })
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errFinalReaderClosed) || strings.Contains(err.Error(), "已关闭"), "实际错误：%v", err)
+}
+
+func TestFinalArchiveReaderOpenParquetConcurrentWithCloseNoRace(t *testing.T) {
+	passphrase := []byte("concurrent-close-race-passphrase")
+	encDir, _, _ := buildEncryptedFinalFixture(t, passphrase)
+
+	for round := 0; round < 5; round++ {
+		reader, err := OpenEncryptedFinalReader(encDir, passphrase)
+		require.NoError(t, err)
+
+		pfBars, _, err := reader.OpenParquet("bars_swap_1h.parquet")
+		require.NoError(t, err)
+		pfUni, _, err := reader.OpenParquet(UniverseFileName)
+		require.NoError(t, err)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < 4; i++ {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				<-start
+				for iter := 0; iter < 30; iter++ {
+					if id%2 == 0 {
+						var rows int
+						_, rerr := readBarsFromParquetFile(pfBars, "bars_swap_1h.parquet", []string{"close"}, func(BarRow) error {
+							rows++
+							return nil
+						})
+						if rerr == nil {
+							require.Equal(t, 4, rows)
+						} else {
+							require.True(t, errors.Is(rerr, errFinalReaderClosed) || strings.Contains(rerr.Error(), "已关闭"), "非预期错误：%v", rerr)
+						}
+					} else {
+						if pf, _, oerr := reader.OpenParquet(UniverseFileName); oerr == nil {
+							gr := parquet.NewGenericReader[UniverseRow](pf)
+							buf := make([]UniverseRow, 2)
+							n, rerr := gr.Read(buf)
+							_ = gr.Close()
+							if rerr == nil || errors.Is(rerr, io.EOF) {
+								require.Equal(t, 2, n)
+							} else {
+								require.True(t, errors.Is(rerr, errFinalReaderClosed) || strings.Contains(rerr.Error(), "已关闭"), "非预期错误：%v", rerr)
+							}
+						} else {
+							require.True(t, errors.Is(oerr, errFinalReaderClosed) || strings.Contains(oerr.Error(), "已关闭"), "非预期错误：%v", oerr)
+						}
+						gr2 := parquet.NewGenericReader[UniverseRow](pfUni)
+						buf2 := make([]UniverseRow, 2)
+						n2, rerr2 := gr2.Read(buf2)
+						_ = gr2.Close()
+						if rerr2 == nil || errors.Is(rerr2, io.EOF) {
+							require.Equal(t, 2, n2)
+						} else {
+							require.True(t, errors.Is(rerr2, errFinalReaderClosed) || strings.Contains(rerr2.Error(), "已关闭"), "非预期错误：%v", rerr2)
+						}
+					}
+				}
+			}(i)
+		}
+
+		close(start)
+		reader.Close()
+		wg.Wait()
+	}
 }
 
 func TestOpenEncryptedFinalReaderFailClosedAndNilReceiver(t *testing.T) {
@@ -638,6 +720,25 @@ func TestOpenEncryptedFinalReaderFailClosedAndNilReceiver(t *testing.T) {
 	}, 0o600))
 	_, err = OpenEncryptedFinalReader(badIdxDir, passphrase)
 	require.ErrorContains(t, err, "声明长度非法")
+
+	// 6.6 EncryptedBlobReader.Close 提前退出时必须原地清零已解密的内部缓冲。
+	var partialWire bytes.Buffer
+	ewPart, err := NewEncryptedBlobWriter(&partialWire, key, envID, "blob_partial.enc", 1024)
+	require.NoError(t, err)
+	_, err = ewPart.Write(bytes.Repeat([]byte("SENSITIVE-PLAIN"), 200))
+	require.NoError(t, err)
+	_, err = ewPart.Close()
+	require.NoError(t, err)
+	rdPart, err := NewEncryptedBlobReader(bytes.NewReader(partialWire.Bytes()), key, envID, "blob_partial.enc")
+	require.NoError(t, err)
+	head := make([]byte, 8)
+	_, err = io.ReadFull(rdPart, head)
+	require.NoError(t, err)
+	plainCap := rdPart.plain[:cap(rdPart.plain)]
+	require.NoError(t, rdPart.Close())
+	for i, b := range plainCap {
+		require.Zero(t, b, "EncryptedBlobReader.Close 后内部明文缓冲偏移 %d 未清零", i)
+	}
 
 	// 7. nil 接收者安全防护。
 	var nilReader *FinalArchiveReader

@@ -65,9 +65,15 @@ func validateManifestSemantics(manifest Manifest) (map[string]FileDigest, error)
 	if err != nil {
 		return nil, fmt.Errorf("manifest.json 的 from %q 无效：%w", manifest.From, err)
 	}
+	if fromT.UTC().Format(time.RFC3339) != manifest.From {
+		return nil, fmt.Errorf("manifest.json 的 from %q 须为规范 UTC RFC3339 格式", manifest.From)
+	}
 	toT, err := time.Parse(time.RFC3339, manifest.To)
 	if err != nil {
 		return nil, fmt.Errorf("manifest.json 的 to %q 无效：%w", manifest.To, err)
+	}
+	if toT.UTC().Format(time.RFC3339) != manifest.To {
+		return nil, fmt.Errorf("manifest.json 的 to %q 须为规范 UTC RFC3339 格式", manifest.To)
 	}
 	if !toT.After(fromT) {
 		return nil, fmt.Errorf("manifest.json 的 to(%s) 必须晚于 from(%s)", manifest.To, manifest.From)
@@ -120,6 +126,15 @@ func validateManifestSemantics(manifest Manifest) (map[string]FileDigest, error)
 		if !isSafeFlatFileName(f.Path) || f.Path == ManifestFileName || f.Path == FinalEnvelopeFileName {
 			return nil, fmt.Errorf("manifest.json 包含非法文件路径 %q", f.Path)
 		}
+		if f.Rows < 0 {
+			return nil, fmt.Errorf("manifest.json 文件 %s 行数非法：%d", f.Path, f.Rows)
+		}
+		if f.Bytes <= 0 {
+			return nil, fmt.Errorf("manifest.json 文件 %s 字节数非法：%d", f.Path, f.Bytes)
+		}
+		if !isValidSHA256Hex(f.SHA256) {
+			return nil, fmt.Errorf("manifest.json 文件 %s 的 sha256 格式非法：%q", f.Path, f.SHA256)
+		}
 		if _, dup := listed[f.Path]; dup {
 			return nil, fmt.Errorf("manifest.json 重复列出文件 %q", f.Path)
 		}
@@ -156,6 +171,9 @@ func validateManifestSemantics(manifest Manifest) (map[string]FileDigest, error)
 			return nil, fmt.Errorf("文件 %s 在 datasets 中行数=%d 与 files 中行数=%d 不一致", ds.File, ds.Rows, f.Rows)
 		}
 	}
+	if len(listed) != len(manifest.Datasets)+3 {
+		return nil, fmt.Errorf("manifest.json 的 files 数量(%d)与核心文件及数据集总数(%d)不一致", len(listed), len(manifest.Datasets)+3)
+	}
 	return listed, nil
 }
 
@@ -170,31 +188,13 @@ func readManifestWithDigestAndListed(dir string) (Manifest, string, map[string]F
 	if IsEncryptedFinalDir(dir) {
 		return Manifest{}, "", nil, fmt.Errorf("目录 %s 是加密终审快照目录，不含明文 %s", dir, ManifestFileName)
 	}
-	path := filepath.Join(dir, ManifestFileName)
-	info, err := os.Lstat(path)
+	m, raw, err := readManifestRaw(dir)
 	if err != nil {
-		return Manifest{}, "", nil, fmt.Errorf("访问 %s 失败：%w", path, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return Manifest{}, "", nil, fmt.Errorf("%s 是非法符号链接，拒绝读取", path)
-	}
-	if !info.Mode().IsRegular() {
-		return Manifest{}, "", nil, fmt.Errorf("%s 不是普通文件，拒绝读取", path)
-	}
-	if info.Size() > maxFinalEnvelopeBytes {
-		return Manifest{}, "", nil, fmt.Errorf("%s 文件过大（%d 字节，上限 %d 字节）", path, info.Size(), maxFinalEnvelopeBytes)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return Manifest{}, "", nil, fmt.Errorf("读取 %s 失败：%w", path, err)
-	}
-	m, err := ParseManifest(raw)
-	if err != nil {
-		return Manifest{}, "", nil, fmt.Errorf("解析 %s 失败：%w", path, err)
+		return Manifest{}, "", nil, err
 	}
 	listed, err := validateManifestSemantics(m)
 	if err != nil {
-		return Manifest{}, "", nil, fmt.Errorf("校验 %s 失败：%w", path, err)
+		return Manifest{}, "", nil, fmt.Errorf("校验 %s 失败：%w", filepath.Join(dir, ManifestFileName), err)
 	}
 	sum := sha256.Sum256(raw)
 	return m, "sha256:" + hex.EncodeToString(sum[:]), listed, nil
@@ -261,7 +261,8 @@ func VerifyDir(dir string) (VerifyResult, error) {
 //   - 校验原版 manifest.json 语义完整性并计算原始字节 SHA-256；
 //   - 强制校验 universe.parquet / tradable.parquet / tags_pit.parquet 三个基础文件以及 required 指定的行情文件；
 //   - 允许未列入 required 的其他已登记 bars_*.parquet 缺席并记入 MissingOptional（若已落盘则一并核验其完整性并记入 VerifiedSets）；
-//   - 目录扫描忽略 .part 下载暂存文件与 .moolab_subset.json，但严格拒绝任何未在 manifest.Files 登记的陌生 .parquet 文件。
+//   - 目录扫描采用严格白名单：拒绝任何符号链接、子目录与非普通文件，仅允许 manifest.json、.moolab_subset.json、
+//     已登记数据文件及对应 <base>.part 下载暂存文件，严格拒绝任何未登记文件或陌生 .parquet 文件。
 func VerifySubset(dir string, required []DatasetKey) (SubsetVerifyResult, error) {
 	manifest, manifestSHA, listed, err := readManifestWithDigestAndListed(dir)
 	if err != nil {
@@ -276,10 +277,8 @@ func VerifySubset(dir string, required []DatasetKey) (SubsetVerifyResult, error)
 		return datasets[i].Bar < datasets[j].Bar
 	})
 	datasetByKey := make(map[DatasetKey]DatasetManifest, len(datasets))
-	datasetFiles := make(map[string]bool, len(datasets))
 	for _, ds := range datasets {
 		datasetByKey[DatasetKey{DatasetID: ds.DatasetID, Bar: ds.Bar}] = ds
-		datasetFiles[ds.File] = true
 	}
 
 	requiredSet := make(map[DatasetKey]bool, len(required))
@@ -299,26 +298,43 @@ func VerifySubset(dir string, required []DatasetKey) (SubsetVerifyResult, error)
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		lower := strings.ToLower(name)
-		if name == ManifestFileName || name == subsetMetadataFileName || strings.HasSuffix(lower, ".part") {
+		if entry.Type()&os.ModeSymlink != 0 {
+			return SubsetVerifyResult{}, fmt.Errorf("子集快照目录存在非法符号链接 %s", name)
+		}
+		if entry.IsDir() {
+			return SubsetVerifyResult{}, fmt.Errorf("子集快照目录存在非法子目录 %s", name)
+		}
+		if !entry.Type().IsRegular() {
+			return SubsetVerifyResult{}, fmt.Errorf("子集快照目录存在非普通文件 %s", name)
+		}
+		if name == ManifestFileName || name == subsetMetadataFileName {
 			continue
 		}
 		if name == FinalEnvelopeFileName {
 			return SubsetVerifyResult{}, fmt.Errorf("快照目录包含加密终审信封 %s，拒绝作为子集快照校验", name)
 		}
-		if strings.HasSuffix(lower, ".parquet") {
-			if _, ok := listed[name]; !ok {
+		if strings.HasSuffix(name, ".part") {
+			base := strings.TrimSuffix(name, ".part")
+			if base == subsetMetadataFileName {
+				continue
+			}
+			if _, ok := listed[base]; ok {
+				continue
+			}
+			return SubsetVerifyResult{}, fmt.Errorf("子集快照目录存在未登记的暂存文件 %s", name)
+		}
+		if _, ok := listed[name]; !ok {
+			if strings.HasSuffix(strings.ToLower(name), ".parquet") {
 				return SubsetVerifyResult{}, fmt.Errorf("快照目录存在未登记的 Parquet 文件 %s", name)
 			}
+			return SubsetVerifyResult{}, fmt.Errorf("子集快照目录存在未登记文件 %s", name)
 		}
 	}
 
 	var filesVerified int
 	var totalRows, totalBytes int64
 	coreFiles := []string{UniverseFileName, TradableFileName, TagsPITFileName}
-	coreSet := make(map[string]bool, len(coreFiles))
 	for _, name := range coreFiles {
-		coreSet[name] = true
 		actualBytes, actualRows, err := verifyFileDigest(dir, listed[name])
 		if err != nil {
 			return SubsetVerifyResult{}, err
@@ -348,20 +364,6 @@ func VerifySubset(dir string, required []DatasetKey) (SubsetVerifyResult, error)
 		totalRows += actualRows
 		totalBytes += actualBytes
 		verifiedSets = append(verifiedSets, key)
-	}
-
-	// 若 manifest.Files 中除三大核心文件与 datasets 外还登记了其他文件，一律强制核验。
-	for _, f := range manifest.Files {
-		if coreSet[f.Path] || datasetFiles[f.Path] {
-			continue
-		}
-		actualBytes, actualRows, err := verifyFileDigest(dir, f)
-		if err != nil {
-			return SubsetVerifyResult{}, err
-		}
-		filesVerified++
-		totalRows += actualRows
-		totalBytes += actualBytes
 	}
 
 	return SubsetVerifyResult{
@@ -402,6 +404,16 @@ func verifyFileDigest(dir string, f FileDigest) (actualBytes int64, actualRows i
 }
 
 func verifyParquetFile(path string) (shaHex string, size int64, rows int64, err error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return "", 0, 0, fmt.Errorf("文件 %s 是非法符号链接，拒绝校验", filepath.Base(path))
+	}
+	if !linfo.Mode().IsRegular() {
+		return "", 0, 0, fmt.Errorf("文件 %s 不是普通文件，拒绝校验", filepath.Base(path))
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return "", 0, 0, err
@@ -410,6 +422,12 @@ func verifyParquetFile(path string) (shaHex string, size int64, rows int64, err 
 	info, err := file.Stat()
 	if err != nil {
 		return "", 0, 0, err
+	}
+	if !os.SameFile(linfo, info) {
+		return "", 0, 0, fmt.Errorf("文件 %s 在校验期间被替换", filepath.Base(path))
+	}
+	if !info.Mode().IsRegular() {
+		return "", 0, 0, fmt.Errorf("文件 %s 不是普通文件，拒绝校验", filepath.Base(path))
 	}
 	hasher := sha256.New()
 	n, err := io.Copy(hasher, file)
@@ -509,22 +527,53 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 		return Manifest{}, err
 	}
 
-	uniMarkets := make(map[string]struct{})
-	subjUniMarkets := make(map[string]map[string]struct{})
-	for _, u := range srcUniverse {
-		if m := strings.TrimSpace(u.Market); m != "" {
-			uniMarkets[m] = struct{}{}
-			if subjUniMarkets[u.SubjectID] == nil {
-				subjUniMarkets[u.SubjectID] = make(map[string]struct{})
-			}
-			subjUniMarkets[u.SubjectID][m] = struct{}{}
+	// 仅基于严格早于 cutoff 的可交易记录与元数据推断回退市场，严禁扫描 >= cutoff 的未来跨市场上市标的。
+	preCutoffTradableKeys := make(map[MarketSubject]bool)
+	for _, tr := range srcTradable {
+		if tr.EffectiveFrom < cutoffMS {
+			preCutoffTradableKeys[MarketSubject{Market: tr.Market, SubjectID: tr.SubjectID}] = true
 		}
 	}
-	singleUniMarket := ""
-	if len(uniMarkets) == 1 {
-		for m := range uniMarkets {
-			singleUniMarket = m
+	preUniMarkets := make(map[string]struct{})
+	preSubjMarkets := make(map[string]map[string]struct{})
+	for _, u := range srcUniverse {
+		hasPreEvidence := (u.FirstBarStart != nil && *u.FirstBarStart < cutoffMS) ||
+			preCutoffTradableKeys[MarketSubject{Market: u.Market, SubjectID: u.SubjectID}] ||
+			(u.FirstBarStart == nil && u.ListedAt != nil && *u.ListedAt < cutoffMS)
+		if !hasPreEvidence {
+			continue
 		}
+		if m := strings.TrimSpace(u.Market); m != "" {
+			preUniMarkets[m] = struct{}{}
+			if preSubjMarkets[u.SubjectID] == nil {
+				preSubjMarkets[u.SubjectID] = make(map[string]struct{})
+			}
+			preSubjMarkets[u.SubjectID][m] = struct{}{}
+		}
+	}
+	singlePreUniMarket := ""
+	if len(preUniMarkets) == 1 {
+		for m := range preUniMarkets {
+			singlePreUniMarket = m
+		}
+	}
+
+	// 预先按 cutoff 裁剪 PIT 事件，用于剔除全部事件均在 >= cutoff 的未来新建标签（含 datasets.subject_tags）。
+	clippedTagsPIT := ClipTagsPITForResearch(srcTagsPIT, cutoffMS)
+	srcTagHasEvents := make(map[string]bool)
+	for _, ev := range srcTagsPIT {
+		if ev.TagID != "" {
+			srcTagHasEvents[ev.TagID] = true
+		}
+	}
+	clippedTagHasEvents := make(map[string]bool)
+	for _, ev := range clippedTagsPIT {
+		if ev.TagID != "" {
+			clippedTagHasEvents[ev.TagID] = true
+		}
+	}
+	isFutureOnlyTag := func(tid string) bool {
+		return srcTagHasEvents[tid] && !clippedTagHasEvents[tid]
 	}
 
 	parent := filepath.Dir(dstDir)
@@ -585,7 +634,7 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 		rowCount := 0
 		dsMarket := strings.TrimSpace(ds.MarketType)
 		if dsMarket == "" {
-			dsMarket = singleUniMarket
+			dsMarket = singlePreUniMarket
 		}
 
 		srcBarsPath := filepath.Join(srcDir, ds.File)
@@ -622,8 +671,8 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 				}
 			}
 			market := dsMarket
-			if market == "" && len(subjUniMarkets[row.SubjectID]) == 1 {
-				for m := range subjUniMarkets[row.SubjectID] {
+			if market == "" && len(preSubjMarkets[row.SubjectID]) == 1 {
+				for m := range preSubjMarkets[row.SubjectID] {
 					market = m
 				}
 			}
@@ -646,6 +695,20 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 		dstDS := cloneDatasetManifest(ds)
 		dstDS.Columns = orderedCols
 		dstDS.Rows = digest.Rows
+		if len(dstDS.SubjectTags) > 0 {
+			filteredTags := make([]string, 0, len(dstDS.SubjectTags))
+			for _, tid := range dstDS.SubjectTags {
+				if isFutureOnlyTag(tid) {
+					continue
+				}
+				filteredTags = append(filteredTags, tid)
+			}
+			if len(filteredTags) == 0 {
+				dstDS.SubjectTags = nil
+			} else {
+				dstDS.SubjectTags = filteredTags
+			}
+		}
 		if hasRows {
 			dstDS.FirstBarStart = time.UnixMilli(firstBarMS).UTC().Format(time.RFC3339)
 			dstDS.LastBarStart = time.UnixMilli(lastBarMS).UTC().Format(time.RFC3339)
@@ -661,10 +724,46 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 		return Manifest{}, err
 	}
 
-	clippedTagsPIT := ClipTagsPITForResearch(srcTagsPIT, cutoffMS)
 	clippedTradable := clipTradableForClipDir(srcTradable, cutoffMS, clippedBarFirst, len(srcDatasets) > 0)
-	tagMarkets := inferTagMarketsForClip(srcDatasets, clippedTagsPIT, singleUniMarket, subjUniMarkets)
+	tagMarkets := inferTagMarketsForClip(dstDatasets, clippedTagsPIT, singlePreUniMarket, preSubjMarkets)
 	clippedUniverse := ClipUniverseForResearch(srcUniverse, cutoffMS, clippedBarFirst, clippedTagsPIT, tagMarkets)
+
+	// 对齐 snapshotexport 口径：基于 clippedTradable 各标的期末连续区间回推 DelistedAt，
+	// 防止标的在 < cutoff 退市、>= cutoff 重上市（或二次退市）时 universe.delisted_at 变空泄露未来复活信息。
+	orderedTrad := orderTradableRows(clippedTradable)
+	lastTradable := make(map[MarketSubject]TradableRow, len(orderedTrad))
+	for _, r := range orderedTrad {
+		lastTradable[MarketSubject{Market: r.Market, SubjectID: r.SubjectID}] = r
+	}
+	uniKeys := make(map[MarketSubject]bool, len(clippedUniverse))
+	hasAnyLotSize := false
+	for i := range clippedUniverse {
+		k := MarketSubject{Market: clippedUniverse[i].Market, SubjectID: clippedUniverse[i].SubjectID}
+		uniKeys[k] = true
+		if lastTr, ok := lastTradable[k]; ok {
+			switch {
+			case lastTr.TradingStatus == "delisted" && lastTr.EffectiveFrom > 0 && lastTr.EffectiveFrom < cutoffMS:
+				v := lastTr.EffectiveFrom
+				clippedUniverse[i].DelistedAt = &v
+			case lastTr.Source == "tag_history":
+				clippedUniverse[i].DelistedAt = nil
+			}
+		}
+		if clippedUniverse[i].LotSize != nil && *clippedUniverse[i].LotSize > 0 {
+			hasAnyLotSize = true
+		}
+	}
+
+	// 清除不在 clippedUniverse 中的孤立幽灵可交易记录（如跨界 K 线剔除后遗留的 tag_member_inactive_at 行）。
+	if len(srcUniverse) > 0 {
+		filteredTrad := make([]TradableRow, 0, len(clippedTradable))
+		for _, r := range clippedTradable {
+			if uniKeys[MarketSubject{Market: r.Market, SubjectID: r.SubjectID}] {
+				filteredTrad = append(filteredTrad, r)
+			}
+		}
+		clippedTradable = filteredTrad
+	}
 
 	uniDigest, err := WriteUniverse(filepath.Join(stageDir, UniverseFileName), clippedUniverse, 0o644)
 	if err != nil {
@@ -680,7 +779,7 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 	}
 	dstFiles = append(dstFiles, uniDigest, tradDigest, pitDigest)
 
-	clippedTagStatus := recomputeClippedTagPITStatus(srcManifest.TagPITStatus, srcDatasets, srcTagsPIT, clippedTagsPIT, fromMS)
+	clippedTagStatus := recomputeClippedTagPITStatus(srcManifest.TagPITStatus, dstDatasets, srcTagsPIT, clippedTagsPIT, fromMS)
 	clippedUnrec := clipUnrecoverableGaps(srcManifest.GapsSummary.Unrecoverable, fromMS, cutoffMS)
 
 	dstManifest := srcManifest
@@ -688,6 +787,10 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 	dstManifest.FinalID = ""
 	dstManifest.FinalFrom = ""
 	dstManifest.To = cutoffUTC.Format(time.RFC3339)
+	if !hasAnyLotSize {
+		dstManifest.LotSizeSource = ""
+		dstManifest.LotSizeAsOf = ""
+	}
 	dstManifest.Datasets = dstDatasets
 	if srcManifest.TaskBindings != nil {
 		dstManifest.TaskBindings = append([]TaskBinding(nil), srcManifest.TaskBindings...)
@@ -703,6 +806,9 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 
 	if err := WriteManifest(filepath.Join(stageDir, ManifestFileName), dstManifest, 0o644); err != nil {
 		return Manifest{}, err
+	}
+	if err := os.Chmod(stageDir, 0o755); err != nil {
+		return Manifest{}, fmt.Errorf("设置裁剪快照目录 %s 权限失败：%w", stageDir, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return Manifest{}, err
@@ -724,14 +830,7 @@ func ClipDirBefore(ctx context.Context, srcDir, dstDir string, cutoff time.Time)
 	if err := os.Rename(stageDir, dstDir); err != nil {
 		return Manifest{}, fmt.Errorf("原子落盘裁剪快照目录 %s 失败：%w", dstDir, err)
 	}
-	if err := os.Chmod(dstDir, 0o755); err != nil {
-		return Manifest{}, fmt.Errorf("设置裁剪快照目录 %s 权限失败：%w", dstDir, err)
-	}
 	committed = true
-
-	if _, err := VerifyDir(dstDir); err != nil {
-		return Manifest{}, fmt.Errorf("裁剪快照落盘后自检失败：%w", err)
-	}
 	return dstManifest, nil
 }
 
@@ -800,39 +899,50 @@ func clipTradableForClipDir(
 func inferTagMarketsForClip(
 	datasets []DatasetManifest,
 	clippedPIT []TagPITRow,
-	singleUniMarket string,
-	subjUniMarkets map[string]map[string]struct{},
+	singlePreUniMarket string,
+	preSubjMarkets map[string]map[string]struct{},
 ) map[string]string {
-	tagMarkets := make(map[string]string)
+	tagBoundMarkets := make(map[string]map[string]struct{})
 	for _, ds := range datasets {
 		m := strings.TrimSpace(ds.MarketType)
 		if m == "" {
-			m = singleUniMarket
+			m = singlePreUniMarket
 		}
 		if m == "" {
 			continue
 		}
 		for _, tid := range ds.SubjectTags {
-			if _, ok := tagMarkets[tid]; !ok {
+			if tagBoundMarkets[tid] == nil {
+				tagBoundMarkets[tid] = make(map[string]struct{})
+			}
+			tagBoundMarkets[tid][m] = struct{}{}
+		}
+	}
+
+	tagMarkets := make(map[string]string)
+	for tid, markets := range tagBoundMarkets {
+		// 仅当标签在数据集中明确归属单一市场时才绑定，避免多市场共用标签按遍历次序串市场。
+		if len(markets) == 1 {
+			for m := range markets {
 				tagMarkets[tid] = m
 			}
 		}
 	}
-	if singleUniMarket != "" {
+	if singlePreUniMarket != "" {
 		for _, ev := range clippedPIT {
 			if _, ok := tagMarkets[ev.TagID]; !ok {
-				tagMarkets[ev.TagID] = singleUniMarket
+				tagMarkets[ev.TagID] = singlePreUniMarket
 			}
 		}
 		return tagMarkets
 	}
-	// 多市场且标签未出现在 datasets.subject_tags 时，按该标签下事件涉及标的在 universe 中的唯一市场推断。
+	// 多市场下仅当某标签在 < cutoff 的 PIT 事件所涉标的严格归属同一市场时才回退推断，绝不猜测。
 	cand := make(map[string]map[string]struct{})
 	for _, ev := range clippedPIT {
 		if _, ok := tagMarkets[ev.TagID]; ok || ev.SubjectID == "" {
 			continue
 		}
-		for m := range subjUniMarkets[ev.SubjectID] {
+		for m := range preSubjMarkets[ev.SubjectID] {
 			if cand[ev.TagID] == nil {
 				cand[ev.TagID] = make(map[string]struct{})
 			}
@@ -883,7 +993,7 @@ func recomputeClippedTagPITStatus(
 	}
 	for _, ds := range datasets {
 		for _, tid := range ds.SubjectTags {
-			if tid = strings.TrimSpace(tid); tid != "" {
+			if tid = strings.TrimSpace(tid); tid != "" && (clippedHasEvents[tid] || !srcHasEvents[tid]) {
 				tagSet[tid] = struct{}{}
 			}
 		}

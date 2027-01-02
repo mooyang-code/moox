@@ -694,12 +694,70 @@ func TestVerifySubsetPartialOptionalStagingAndRejections(t *testing.T) {
 	require.Error(t, err)
 	require.NoError(t, os.WriteFile(barPath, origBar, 0o644))
 
-	// 4.5 可选行情位置若是悬空符号链接，必须报错（不得误判为 MissingOptional）。
+	// 4.5 目录白名单与符号链接防护（P1-3 回归）：
+	// - 悬空符号链接拒绝；
 	brokenLink := filepath.Join(dir, "bars_spot_5m.parquet")
 	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "nonexistent.parquet"), brokenLink))
 	_, err = VerifySubset(dir, []DatasetKey{{DatasetID: "swap", Bar: "1h"}})
-	require.Error(t, err)
+	require.ErrorContains(t, err, "符号链接")
 	require.NoError(t, os.Remove(brokenLink))
+
+	// - 指向目录外合法文件的符号链接（即使哈希一致）必须被 VerifySubset 与 VerifyDir 拒绝；
+	outsideCopy := filepath.Join(t.TempDir(), "outside_swap_1h.parquet")
+	require.NoError(t, os.WriteFile(outsideCopy, origBar, 0o644))
+	require.NoError(t, os.Remove(barPath))
+	require.NoError(t, os.Symlink(outsideCopy, barPath))
+	_, err = VerifySubset(dir, []DatasetKey{{DatasetID: "swap", Bar: "1h"}})
+	require.ErrorContains(t, err, "符号链接")
+	require.NoError(t, os.Remove(barPath))
+	require.NoError(t, os.WriteFile(barPath, origBar, 0o644))
+
+	fullSymDir := t.TempDir()
+	buildMultiDatasetPlainSnapshot(t, fullSymDir)
+	fullSwapPath := filepath.Join(fullSymDir, "bars_swap_1h.parquet")
+	fullSwapRaw, err := os.ReadFile(fullSwapPath)
+	require.NoError(t, err)
+	fullOutside := filepath.Join(t.TempDir(), "outside_full_swap.parquet")
+	require.NoError(t, os.WriteFile(fullOutside, fullSwapRaw, 0o644))
+	require.NoError(t, os.Remove(fullSwapPath))
+	require.NoError(t, os.Symlink(fullOutside, fullSwapPath))
+	_, err = VerifyDir(fullSymDir)
+	require.ErrorContains(t, err, "符号链接")
+
+	// - 指向目录外的 .part 符号链接必须拒绝；
+	symPart := filepath.Join(dir, "bars_spot_5m.parquet.part")
+	require.NoError(t, os.Remove(symPart))
+	require.NoError(t, os.Symlink(outsideCopy, symPart))
+	_, err = VerifySubset(dir, []DatasetKey{{DatasetID: "swap", Bar: "1h"}})
+	require.ErrorContains(t, err, "符号链接")
+	require.NoError(t, os.Remove(symPart))
+	require.NoError(t, os.WriteFile(symPart, []byte("downloading"), 0o644))
+
+	// - 子目录、未知非 .parquet 文件、未登记的 .part 均必须拒绝；
+	subDir := filepath.Join(dir, "nested")
+	require.NoError(t, os.Mkdir(subDir, 0o755))
+	_, err = VerifySubset(dir, []DatasetKey{{DatasetID: "swap", Bar: "1h"}})
+	require.ErrorContains(t, err, "子目录")
+	require.NoError(t, os.Remove(subDir))
+
+	unknownFile := filepath.Join(dir, "leak.csv")
+	require.NoError(t, os.WriteFile(unknownFile, []byte("x"), 0o644))
+	_, err = VerifySubset(dir, []DatasetKey{{DatasetID: "swap", Bar: "1h"}})
+	require.ErrorContains(t, err, "未登记文件")
+	require.NoError(t, os.Remove(unknownFile))
+
+	unknownPart := filepath.Join(dir, "rogue.part")
+	require.NoError(t, os.WriteFile(unknownPart, []byte("x"), 0o644))
+	_, err = VerifySubset(dir, []DatasetKey{{DatasetID: "swap", Bar: "1h"}})
+	require.ErrorContains(t, err, "未登记的暂存文件")
+	require.NoError(t, os.Remove(unknownPart))
+
+	// - 合法的 .moolab_subset.json.part 暂存文件允许通过；
+	subPart := filepath.Join(dir, ".moolab_subset.json.part")
+	require.NoError(t, os.WriteFile(subPart, []byte("{}"), 0o644))
+	_, err = VerifySubset(dir, []DatasetKey{{DatasetID: "swap", Bar: "1h"}})
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(subPart))
 
 	// 5. 核心元数据文件缺失 -> 失败。
 	require.NoError(t, os.Remove(filepath.Join(dir, TradableFileName)))
@@ -788,6 +846,12 @@ func TestClipDirBeforeDeterministicZeroLeakAndGuardrails(t *testing.T) {
 		{Market: "swap", SubjectID: "CROSS-ONLY"}: tFrom.Add(24 * time.Hour).UnixMilli(),
 		{Market: "swap", SubjectID: "NEW-COIN"}:   tPost.UnixMilli(),
 	})
+	// 模拟 ApplyMemberDelistedFallback 为跨界标的生成的 tag_member_inactive_at 区间（P1-2 回归）。
+	srcTrad = append(srcTrad, TradableRow{
+		Market: "swap", SubjectID: "CROSS-ONLY",
+		EffectiveFrom: tFrom.Add(30 * time.Hour).UnixMilli(), EffectiveTo: nil,
+		Tradable: false, MarketAvailable: false, TradingStatus: "delisted", Source: "tag_member_inactive_at",
+	})
 
 	srcUni := []UniverseRow{
 		{SubjectID: "BTC-USDT", Market: "swap", ListedAt: ptrInt64(tFrom.UnixMilli()), FirstBarStart: ptrInt64(tFrom.UnixMilli()), LotSize: ptrInt64(100)},
@@ -818,7 +882,7 @@ func TestClipDirBeforeDeterministicZeroLeakAndGuardrails(t *testing.T) {
 		To:            tTo.Format(time.RFC3339),
 		ContentSHA256: ComputeContentSHA256(files),
 		Datasets: []DatasetManifest{
-			{DatasetID: "swap", Bar: "1h", File: d1h.Path, MarketType: "swap", Alignment: "epoch_utc", SubjectTags: []string{"binance_swap"}, HasCloseColumn: true, Columns: cols, Rows: d1h.Rows, FirstBarStart: tFrom.Format(time.RFC3339), LastBarStart: tPost.Format(time.RFC3339)},
+			{DatasetID: "swap", Bar: "1h", File: d1h.Path, MarketType: "swap", Alignment: "epoch_utc", SubjectTags: []string{"binance_swap", "future_only_tag"}, HasCloseColumn: true, Columns: cols, Rows: d1h.Rows, FirstBarStart: tFrom.Format(time.RFC3339), LastBarStart: tPost.Format(time.RFC3339)},
 			{DatasetID: "swap", Bar: "1d", File: d1d.Path, MarketType: "swap", Alignment: "epoch_utc", SubjectTags: []string{"binance_swap"}, HasCloseColumn: true, Columns: cols, Rows: d1d.Rows, FirstBarStart: tFrom.Format(time.RFC3339), LastBarStart: tFrom.Add(48 * time.Hour).Format(time.RFC3339)},
 			{DatasetID: "swap", Bar: "1mo", File: d1mo.Path, MarketType: "swap", Alignment: "epoch_utc", SubjectTags: []string{"binance_swap"}, HasCloseColumn: true, Columns: cols, Rows: d1mo.Rows, FirstBarStart: tFrom.Format(time.RFC3339), LastBarStart: tFrom.Format(time.RFC3339)},
 		},
@@ -941,6 +1005,9 @@ func TestClipDirBeforeDeterministicZeroLeakAndGuardrails(t *testing.T) {
 	require.Contains(t, m1.TagPITStatus, "binance_swap")
 	require.True(t, m1.TagPITStatus["binance_swap"].PointInTimeComplete)
 	require.NotContains(t, m1.TagPITStatus, "future_only_tag")
+	for _, ds := range m1.Datasets {
+		require.NotContains(t, ds.SubjectTags, "future_only_tag", "未来新建标签必须同步从 datasets.subject_tags 剔除")
+	}
 
 	// 不可恢复缺口裁剪到 [from, cutoff)。
 	require.Len(t, m1.GapsSummary.Unrecoverable, 1)
@@ -984,4 +1051,124 @@ func TestClipDirBeforeDeterministicZeroLeakAndGuardrails(t *testing.T) {
 	leftovers, err := os.ReadDir(cancelParent)
 	require.NoError(t, err)
 	require.Empty(t, leftovers)
+}
+
+func TestClipDirBeforeFutureCrossMarketRelistAndEmptyLotSizeRegressions(t *testing.T) {
+	// 回归 P0-2（未来跨市场新上市不得抹除 cutoff 前已交易标的）、
+	// P1-1（cutoff 前退市、cutoff 后重上市或二次退市时 universe.DelistedAt 须与 clippedTradable 严格一致）、
+	// P1-2（裁剪后无任何 LotSize > 0 时清空 LotSizeSource/LotSizeAsOf）。
+	srcDir := t.TempDir()
+	tFrom := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	tDelist1 := time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC)
+	cutoff := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
+	tRelist := time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC)
+	tDelist2 := time.Date(2025, 11, 1, 0, 0, 0, 0, time.UTC)
+	tTo := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	cols := []ColumnSchema{{Name: "close", Type: ColumnTypeDouble, Fill: panel.FillPrevClose}}
+	bw, err := NewBarsWriter(filepath.Join(srcDir, "bars_spot_1d.parquet"), cols, 0o644)
+	require.NoError(t, err)
+	for _, r := range []BarRow{
+		{BarStart: tFrom.UnixMilli(), SubjectID: "BTC-USDT", SeriesTag: "spot", Values: []BarValue{{Float: 100}}},
+		{BarStart: tFrom.UnixMilli(), SubjectID: "TOKEN-A", SeriesTag: "spot", Values: []BarValue{{Float: 10}}},
+		{BarStart: tFrom.UnixMilli(), SubjectID: "TOKEN-B", SeriesTag: "spot", Values: []BarValue{{Float: 20}}},
+		{BarStart: tRelist.UnixMilli(), SubjectID: "BTC-USDT", SeriesTag: "spot", Values: []BarValue{{Float: 150}}},
+		{BarStart: tRelist.UnixMilli(), SubjectID: "TOKEN-A", SeriesTag: "spot", Values: []BarValue{{Float: 15}}},
+		{BarStart: tRelist.UnixMilli(), SubjectID: "TOKEN-B", SeriesTag: "spot", Values: []BarValue{{Float: 25}}},
+	} {
+		require.NoError(t, bw.WriteRow(r))
+	}
+	bd, err := bw.Close()
+	require.NoError(t, err)
+
+	pitRows := []TagPITRow{
+		{CID: 1, TagID: "spot_tag", EffectiveAt: tFrom.UnixMilli(), EventType: "anchor", Source: "derived", EvidenceHash: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+		{CID: 2, TagID: "spot_tag", SubjectID: "BTC-USDT", EffectiveAt: tFrom.UnixMilli(), EventType: "active", TradingStatus: "trading", Source: "derived", EvidenceHash: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+		{CID: 3, TagID: "spot_tag", SubjectID: "TOKEN-A", EffectiveAt: tFrom.UnixMilli(), EventType: "active", TradingStatus: "trading", Source: "derived", EvidenceHash: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+		{CID: 4, TagID: "spot_tag", SubjectID: "TOKEN-B", EffectiveAt: tFrom.UnixMilli(), EventType: "active", TradingStatus: "trading", Source: "derived", EvidenceHash: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+		// TOKEN-A 与 TOKEN-B 均在 cutoff 前退市。
+		{CID: 5, TagID: "spot_tag", SubjectID: "TOKEN-A", EffectiveAt: tDelist1.UnixMilli(), EventType: "inactive", TradingStatus: "delisted", Source: "live_trigger"},
+		{CID: 6, TagID: "spot_tag", SubjectID: "TOKEN-B", EffectiveAt: tDelist1.UnixMilli(), EventType: "inactive", TradingStatus: "delisted", Source: "live_trigger"},
+		// cutoff 之后：TOKEN-A 重上市后保持交易；TOKEN-B 重上市后再次退市。
+		{CID: 7, TagID: "spot_tag", SubjectID: "TOKEN-A", EffectiveAt: tRelist.UnixMilli(), EventType: "active", TradingStatus: "trading", Source: "live_trigger"},
+		{CID: 8, TagID: "spot_tag", SubjectID: "TOKEN-B", EffectiveAt: tRelist.UnixMilli(), EventType: "active", TradingStatus: "trading", Source: "live_trigger"},
+		{CID: 9, TagID: "spot_tag", SubjectID: "TOKEN-B", EffectiveAt: tDelist2.UnixMilli(), EventType: "inactive", TradingStatus: "delisted", Source: "live_trigger"},
+	}
+
+	tradRows := BuildTradableIntervals(map[string]string{"spot_tag": "spot"}, pitRows, map[MarketSubject]int64{
+		{Market: "spot", SubjectID: "BTC-USDT"}: tFrom.UnixMilli(),
+		{Market: "spot", SubjectID: "TOKEN-A"}:  tFrom.UnixMilli(),
+		{Market: "spot", SubjectID: "TOKEN-B"}:  tFrom.UnixMilli(),
+	})
+
+	// 源 universe 含未来（>= cutoff）新上线的 ("swap", "BTC-USDT") 且仅它带 LotSize，而数据集刻意省略 MarketType="" 复现 P0-2！
+	uniRows := []UniverseRow{
+		{SubjectID: "BTC-USDT", Market: "spot", ListedAt: ptrInt64(tFrom.UnixMilli()), FirstBarStart: ptrInt64(tFrom.UnixMilli())},
+		{SubjectID: "BTC-USDT", Market: "swap", ListedAt: ptrInt64(tRelist.UnixMilli()), FirstBarStart: ptrInt64(tRelist.UnixMilli()), LotSize: ptrInt64(100)},
+		{SubjectID: "TOKEN-A", Market: "spot", ListedAt: ptrInt64(tFrom.UnixMilli()), DelistedAt: nil, FirstBarStart: ptrInt64(tFrom.UnixMilli())},
+		{SubjectID: "TOKEN-B", Market: "spot", ListedAt: ptrInt64(tFrom.UnixMilli()), DelistedAt: ptrInt64(tDelist2.UnixMilli()), FirstBarStart: ptrInt64(tFrom.UnixMilli())},
+	}
+
+	ud, err := WriteUniverse(filepath.Join(srcDir, UniverseFileName), uniRows, 0o644)
+	require.NoError(t, err)
+	td, err := WriteTradable(filepath.Join(srcDir, TradableFileName), tradRows, 0o644)
+	require.NoError(t, err)
+	pd, err := WriteTagsPIT(filepath.Join(srcDir, TagsPITFileName), pitRows, 0o644)
+	require.NoError(t, err)
+
+	files := []FileDigest{bd, ud, td, pd}
+	srcManifest := Manifest{
+		SchemaVersion: SchemaVersion,
+		MooXTag:       "v1.3.0",
+		MooXCommitSHA: "abc",
+		SpaceID:       "crypto",
+		LotSizeSource: "external_file",
+		LotSizeAsOf:   "2025-12-31",
+		From:          tFrom.Format(time.RFC3339),
+		To:            tTo.Format(time.RFC3339),
+		ContentSHA256: ComputeContentSHA256(files),
+		Datasets: []DatasetManifest{{
+			DatasetID:      "spot",
+			Bar:            "1d",
+			File:           bd.Path,
+			MarketType:     "", // 刻意留空验证不因未来 swap 市场上市抹除 spot 标的
+			Alignment:      "epoch_utc",
+			SubjectTags:    []string{"spot_tag"},
+			HasCloseColumn: true,
+			Columns:        cols,
+			Rows:           bd.Rows,
+			FirstBarStart:  tFrom.Format(time.RFC3339),
+			LastBarStart:   tRelist.Format(time.RFC3339),
+		}},
+		TagPITStatus: EvaluateTagPITStatus([]string{"spot_tag"}, pitRows, tFrom.UnixMilli(), true),
+		Files:        files,
+	}
+	require.NoError(t, WriteManifest(filepath.Join(srcDir, ManifestFileName), srcManifest, 0o644))
+
+	dstDir := filepath.Join(t.TempDir(), "explore_reg")
+	dstManifest, err := ClipDirBefore(context.Background(), srcDir, dstDir, cutoff)
+	require.NoError(t, err)
+
+	// 裁剪后无任何 LotSize > 0 的标的，LotSizeSource/LotSizeAsOf 必须清空。
+	require.Empty(t, dstManifest.LotSizeSource)
+	require.Empty(t, dstManifest.LotSizeAsOf)
+
+	gotUni, err := ReadUniverse(filepath.Join(dstDir, UniverseFileName))
+	require.NoError(t, err)
+	uniMap := map[MarketSubject]UniverseRow{}
+	for _, u := range gotUni {
+		uniMap[MarketSubject{Market: u.Market, SubjectID: u.SubjectID}] = u
+	}
+	require.Len(t, uniMap, 3)
+	require.Contains(t, uniMap, MarketSubject{Market: "spot", SubjectID: "BTC-USDT"}, "未来 swap 上市不得抹除 cutoff 前的 spot BTC-USDT")
+	require.NotContains(t, uniMap, MarketSubject{Market: "swap", SubjectID: "BTC-USDT"})
+
+	// TOKEN-A 与 TOKEN-B 在 cutoff 时均处于退市段，universe.DelistedAt 必须精确等于 tDelist1。
+	tokenA := uniMap[MarketSubject{Market: "spot", SubjectID: "TOKEN-A"}]
+	require.NotNil(t, tokenA.DelistedAt, "cutoff 前退市、cutoff 后重上市的标的不得令 delisted_at 变 nil 泄露未来复活")
+	require.Equal(t, tDelist1.UnixMilli(), *tokenA.DelistedAt)
+
+	tokenB := uniMap[MarketSubject{Market: "spot", SubjectID: "TOKEN-B"}]
+	require.NotNil(t, tokenB.DelistedAt)
+	require.Equal(t, tDelist1.UnixMilli(), *tokenB.DelistedAt)
 }
