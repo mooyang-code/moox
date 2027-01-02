@@ -15,6 +15,8 @@ type SourceBinding struct {
 	// Bar 与 Calendar 是来源的周期与日历（日历与主帧相同）。
 	Bar      string `json:"bar"`
 	Calendar string `json:"calendar"`
+	// Subject 非空时表示单参考标的固定广播模式：按该参考标的的 as-of 行向当期全部有行标的广播列值（供 P3a-2 等单参考标的来源无缝接入）。
+	Subject string `json:"subject,omitempty"`
 	// ViewColumns 是来源可用的列（排序，不带来源前缀）。
 	ViewColumns []string `json:"view_columns,omitempty"`
 }

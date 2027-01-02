@@ -71,6 +71,17 @@ func (p *Presence) Fork() *Presence {
 	}
 }
 
+// ForkWithResolved 返回共享只读页位图、拥有独立 passed 集合且绑定指定 Resolved 元数据的轻量副本，
+// 允许同一数据集时间网格的只读页位图跨不同年龄阈值策略安全共享复用。
+func (p *Presence) ForkWithResolved(r Resolved) *Presence {
+	if p == nil {
+		return nil
+	}
+	cp := p.Fork()
+	cp.resolved = r
+	return cp
+}
+
 // PassedFor 返回已通过 n 根判定的标的集合（没有时建一个）。
 func (p *Presence) PassedFor(n int) map[string]struct{} {
 	if p.passed[n] == nil {
@@ -119,6 +130,49 @@ func (p *Presence) AddIndex(subjectID string, barIndex int64) {
 	pg, bit := pageBit(barIndex)
 	p.pages[sym][pg] |= bit
 	p.anyPages[pg] |= bit
+}
+
+// InternSubject 预登记标的并返回内部连续下标（空串返回 0, false），供批量列式构建免去逐行字符串哈希查找。
+func (p *Presence) InternSubject(subjectID string) (uint32, bool) {
+	if p.readOnly {
+		panic("frame.Presence: 只读 Fork 副本禁止调用 InternSubject")
+	}
+	if subjectID == "" {
+		return 0, false
+	}
+	return p.intern(subjectID), true
+}
+
+// AddBarPresence 按预登记的槽位下标切片批量登记单根 barIndex 上的真实行存在位图。
+func (p *Presence) AddBarPresence(barIndex int64, slotSyms []uint32, slotValid []bool, realPresent []bool) {
+	if p.readOnly {
+		panic("frame.Presence: 只读 Fork 副本禁止调用 AddBarPresence")
+	}
+	pg, bit := pageBit(barIndex)
+	any := false
+	n := min(len(slotSyms), len(realPresent))
+	for i := 0; i < n; i++ {
+		if !realPresent[i] || (slotValid != nil && !slotValid[i]) {
+			continue
+		}
+		p.pages[slotSyms[i]][pg] |= bit
+		any = true
+	}
+	if any {
+		p.anyPages[pg] |= bit
+	}
+}
+
+// EstimateBytes 估算当前 Presence 页位图与索引占用的堆字节数（供缓存池预算统计使用）。
+func (p *Presence) EstimateBytes() int64 {
+	if p == nil {
+		return 0
+	}
+	total := int64(256 + len(p.subjects)*48 + len(p.anyPages)*24)
+	for _, pm := range p.pages {
+		total += 48 + int64(len(pm))*24
+	}
+	return total
 }
 
 // Add 登记一段读取到的行。不在日历上的行（例如 A 股节假日误写的一行）不能作为年龄依据，跳过而不是让整个回放失败。

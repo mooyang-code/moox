@@ -1,8 +1,11 @@
 package sim
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -134,6 +137,12 @@ type BarContext struct {
 	// btcSpotPrice / btcSwapPrice 供加密统一高速引擎快路径直喂 BTC-USDT 基准价，跳过构造全量 ClosePrices map。
 	btcSpotPrice float64
 	btcSwapPrice float64
+	// 槽位级基准与容量字段供股票/全场景列式快路径零 map 直喂。
+	slotTable    *position.SlotTable
+	closeSlots   []position.SlotEntry
+	adjSlots     []position.SlotEntry
+	capSample    float64
+	hasCapSample bool
 }
 
 // PendingMetric 是单期结算后等待累计进 Accumulator 的指标样本（线上回放按段落盘后再累计）。
@@ -149,6 +158,11 @@ type PendingMetric struct {
 	Amounts      map[string]float64
 	btcSpotPrice float64
 	btcSwapPrice float64
+	slotTable    *position.SlotTable
+	closeSlots   []position.SlotEntry
+	adjSlots     []position.SlotEntry
+	capSample    float64
+	hasCapSample bool
 }
 
 // Accumulator 逐期累计绩效。
@@ -298,6 +312,21 @@ type benchmarkTracker struct {
 	currClose map[string]float64
 	currAdj   map[string]float64
 	ewReturns map[string]ewDailyReturn
+
+	// 股票槽位级零 map 追踪缓冲
+	slotTable       *position.SlotTable
+	prevCloseSlot   []float64
+	prevAdjSlot     []float64
+	prevHasClose    []bool
+	currCloseSlot   []float64
+	currAdjSlot     []float64
+	currMarkedEpoch []uint32
+	currSlots       []uint32
+	currSlotEpoch   uint32
+	barAdjEpoch     []uint32
+	barAdjSlot      []float64
+	barEpoch        uint32
+	usedSlotMode    bool
 }
 
 type ewDailyReturn struct {
@@ -391,16 +420,22 @@ func computeEqualWeightReturn(prevClose, prevAdj, currClose, currAdj map[string]
 	if len(prevClose) == 0 || len(currClose) == 0 {
 		return 0, false
 	}
+	keys := make([]string, 0, len(currClose))
+	for key := range currClose {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
 	sumRet := 0.0
 	count := 0
-	for key, currP := range currClose {
+	for _, key := range keys {
+		currP := currClose[key]
 		prevP, ok := prevClose[key]
 		if !ok || prevP <= 0 || currP <= 0 {
 			continue
 		}
 		r := currP/prevP - 1
 		if pAdj, cAdj := prevAdj[key], currAdj[key]; pAdj > 0 && cAdj > 0 {
-			r = (currP*cAdj)/(prevP*pAdj) - 1
+			r = float64(currP*cAdj)/float64(prevP*pAdj) - 1
 		}
 		if math.IsNaN(r) || math.IsInf(r, 0) {
 			continue
@@ -412,6 +447,131 @@ func computeEqualWeightReturn(prevClose, prevAdj, currClose, currAdj map[string]
 		return 0, false
 	}
 	return sumRet / float64(count), true
+}
+
+func (b *benchmarkTracker) ensureSlotCap(slot uint32) {
+	need := int(slot) + 1
+	if need <= len(b.prevCloseSlot) {
+		return
+	}
+	b.prevCloseSlot = growLimitSlice(b.prevCloseSlot, need)
+	b.prevAdjSlot = growLimitSlice(b.prevAdjSlot, need)
+	b.prevHasClose = growLimitSlice(b.prevHasClose, need)
+	b.currCloseSlot = growLimitSlice(b.currCloseSlot, need)
+	b.currAdjSlot = growLimitSlice(b.currAdjSlot, need)
+	b.currMarkedEpoch = growLimitSlice(b.currMarkedEpoch, need)
+	b.barAdjEpoch = growLimitSlice(b.barAdjEpoch, need)
+	b.barAdjSlot = growLimitSlice(b.barAdjSlot, need)
+}
+
+func (b *benchmarkTracker) computeEqualWeightReturnSlots() (float64, bool) {
+	if b.slotTable == nil || len(b.currSlots) == 0 {
+		return 0, false
+	}
+	slices.SortFunc(b.currSlots, func(a, c uint32) int {
+		return cmp.Compare(b.slotTable.Key(a), b.slotTable.Key(c))
+	})
+	sumRet := 0.0
+	count := 0
+	for _, s := range b.currSlots {
+		if int(s) >= len(b.prevHasClose) || !b.prevHasClose[s] {
+			continue
+		}
+		prevP := b.prevCloseSlot[s]
+		currP := b.currCloseSlot[s]
+		if prevP <= 0 || currP <= 0 {
+			continue
+		}
+		r := currP/prevP - 1
+		if pAdj, cAdj := b.prevAdjSlot[s], b.currAdjSlot[s]; pAdj > 0 && cAdj > 0 {
+			r = float64(currP*cAdj)/float64(prevP*pAdj) - 1
+		}
+		if math.IsNaN(r) || math.IsInf(r, 0) {
+			continue
+		}
+		sumRet += r
+		count++
+	}
+	if count == 0 {
+		return 0, false
+	}
+	return sumRet / float64(count), true
+}
+
+func (b *benchmarkTracker) addSlots(dayKey string, barEnd time.Time, table *position.SlotTable, closePrices, adjFactors []position.SlotEntry) {
+	if b == nil || dayKey == "" || len(closePrices) == 0 || table == nil {
+		return
+	}
+	if !b.equalWeight {
+		var spotP, swapP float64
+		for _, e := range closePrices {
+			if e.Value <= 0 || math.IsNaN(e.Value) || math.IsInf(e.Value, 0) {
+				continue
+			}
+			k := table.Key(e.Slot)
+			if k == "BTC-USDT|spot" {
+				spotP = e.Value
+			} else if k == "BTC-USDT|swap" {
+				swapP = e.Value
+			}
+		}
+		b.addBTC(dayKey, barEnd, spotP, swapP)
+		return
+	}
+	b.usedSlotMode = true
+	b.slotTable = table
+	if b.currSlotEpoch == 0 {
+		b.currSlotEpoch = 1
+	}
+	if b.currDay != "" && dayKey != b.currDay {
+		if ret, ok := b.computeEqualWeightReturnSlots(); ok && b.prevDay != "" {
+			b.ewReturns[b.currDay] = ewDailyReturn{prevDay: b.prevDay, ret: ret}
+		}
+		b.prevDay = b.currDay
+		clear(b.prevHasClose)
+		for _, s := range b.currSlots {
+			b.prevHasClose[s] = true
+			b.prevCloseSlot[s] = b.currCloseSlot[s]
+			b.prevAdjSlot[s] = b.currAdjSlot[s]
+		}
+		b.currSlots = b.currSlots[:0]
+		b.currSlotEpoch++
+		if b.currSlotEpoch == 0 {
+			clear(b.currMarkedEpoch)
+			b.currSlotEpoch = 1
+		}
+	}
+	b.currDay = dayKey
+	b.barEpoch++
+	if b.barEpoch == 0 {
+		clear(b.barAdjEpoch)
+		b.barEpoch = 1
+	}
+	for _, e := range adjFactors {
+		if e.Value > 0 && !math.IsNaN(e.Value) && !math.IsInf(e.Value, 0) {
+			b.ensureSlotCap(e.Slot)
+			b.barAdjEpoch[e.Slot] = b.barEpoch
+			b.barAdjSlot[e.Slot] = e.Value
+		}
+	}
+	for _, e := range closePrices {
+		p := e.Value
+		if p <= 0 || math.IsNaN(p) || math.IsInf(p, 0) {
+			continue
+		}
+		s := e.Slot
+		b.ensureSlotCap(s)
+		if b.currMarkedEpoch[s] != b.currSlotEpoch {
+			b.currMarkedEpoch[s] = b.currSlotEpoch
+			b.currSlots = append(b.currSlots, s)
+		}
+		b.currCloseSlot[s] = p
+		if b.barAdjEpoch[s] == b.barEpoch {
+			b.currAdjSlot[s] = b.barAdjSlot[s]
+		} else {
+			b.currAdjSlot[s] = 0
+		}
+	}
 }
 
 // alignedReturns 将策略日末权益序列与基准日收益严格按相邻交易日区间 [prevDay, currDay] 内连接对齐（无副作用，可重复调用）。
@@ -453,7 +613,16 @@ func (b *benchmarkTracker) alignedReturns(strategyPoints []perfmetrics.DailyKeye
 	var finalRet ewDailyReturn
 	hasFinal := false
 	if b.currDay != "" && b.prevDay != "" {
-		if ret, ok := computeEqualWeightReturn(b.prevClose, b.prevAdj, b.currClose, b.currAdj); ok {
+		var (
+			ret float64
+			ok  bool
+		)
+		if b.usedSlotMode {
+			ret, ok = b.computeEqualWeightReturnSlots()
+		} else {
+			ret, ok = computeEqualWeightReturn(b.prevClose, b.prevAdj, b.currClose, b.currAdj)
+		}
+		if ok {
 			finalDay = b.currDay
 			finalRet = ewDailyReturn{prevDay: b.prevDay, ret: ret}
 			hasFinal = true
@@ -509,6 +678,11 @@ func (a *Accumulator) AddPending(item PendingMetric) {
 		Amounts:      item.Amounts,
 		btcSpotPrice: item.btcSpotPrice,
 		btcSwapPrice: item.btcSwapPrice,
+		slotTable:    item.slotTable,
+		closeSlots:   item.closeSlots,
+		adjSlots:     item.adjSlots,
+		capSample:    item.capSample,
+		hasCapSample: item.hasCapSample,
 	})
 }
 
@@ -598,6 +772,8 @@ func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason st
 			if a.benchmark != nil {
 				if len(ctx.ClosePrices) > 0 {
 					a.benchmark.add(dayKey, barEnd, ctx.ClosePrices, ctx.AdjFactors)
+				} else if len(ctx.closeSlots) > 0 && ctx.slotTable != nil {
+					a.benchmark.addSlots(dayKey, barEnd, ctx.slotTable, ctx.closeSlots, ctx.adjSlots)
 				} else if ctx.btcSpotPrice > 0 || ctx.btcSwapPrice > 0 {
 					a.benchmark.addBTC(dayKey, barEnd, ctx.btcSpotPrice, ctx.btcSwapPrice)
 				}
@@ -612,13 +788,17 @@ func (a *Accumulator) AddDetailed(barEnd time.Time, ok, executed bool, reason st
 				a.grossExposureBars++
 			}
 		}
-		capTraded := outcome.TradedByKey
-		if len(outcome.RawTradedByKey) > 0 {
-			capTraded = outcome.RawTradedByKey
-		}
-		if outcome.EquityBefore > 0 && len(capTraded) > 0 && len(ctx.Amounts) > 0 {
-			if capSample, hasCap := BarCapacitySample(outcome.EquityBefore, capTraded, ctx.Amounts); hasCap {
-				a.capacitySamples = append(a.capacitySamples, capSample)
+		if ctx.hasCapSample {
+			a.capacitySamples = append(a.capacitySamples, ctx.capSample)
+		} else {
+			capTraded := outcome.TradedByKey
+			if len(outcome.RawTradedByKey) > 0 {
+				capTraded = outcome.RawTradedByKey
+			}
+			if outcome.EquityBefore > 0 && len(capTraded) > 0 && len(ctx.Amounts) > 0 {
+				if capSample, hasCap := BarCapacitySample(outcome.EquityBefore, capTraded, ctx.Amounts); hasCap {
+					a.capacitySamples = append(a.capacitySamples, capSample)
+				}
 			}
 		}
 		if outcome.Bankrupt || outcome.EquityAfter <= 0 {
@@ -653,6 +833,37 @@ func BarCapacitySample(equityBefore float64, tradedByKey, amounts map[string]flo
 			return 0, false
 		}
 		capVal := (0.01 * amt) / deltaW
+		if math.IsNaN(capVal) || math.IsInf(capVal, 0) || capVal < 0 {
+			return 0, false
+		}
+		if !found || capVal < minCap {
+			minCap = capVal
+			found = true
+		}
+	}
+	return minCap, found
+}
+
+// BarCapacitySampleFromBook 直接从持仓簿当期 epoch 登记的槽位成交额核算单期资金容量瓶颈（零全市场 map 分配，与 BarCapacitySample 逐位一致）。
+func BarCapacitySampleFromBook(equityBefore float64, tradedByKey map[string]float64, book *position.Book, hasAnyAmount bool) (float64, bool) {
+	if equityBefore <= 0 || len(tradedByKey) == 0 || book == nil || !hasAnyAmount {
+		return 0, false
+	}
+	minCap := math.Inf(1)
+	found := false
+	for key, traded := range tradedByKey {
+		if traded <= 0 {
+			continue
+		}
+		deltaW := traded / equityBefore
+		if deltaW <= capacityMinDeltaWeight || math.IsNaN(deltaW) || math.IsInf(deltaW, 0) {
+			continue
+		}
+		amt, hasAmt := book.BarAmountOfKey(key)
+		if !hasAmt || math.IsNaN(amt) || math.IsInf(amt, 0) || amt < 0 {
+			return 0, false
+		}
+		capVal := float64(0.01*amt) / deltaW
 		if math.IsNaN(capVal) || math.IsInf(capVal, 0) || capVal < 0 {
 			return 0, false
 		}

@@ -73,9 +73,10 @@ func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved 
 			if len(barRows) == 0 {
 				continue
 			}
+			bcast := resolved.Sources[name].Subject
 			amb := rows.Ambiguous[at]
 			if len(amb) == 0 {
-				frame.MergeColumnSource(cf, m.Market, name, barRows)
+				frame.MergeColumnSourceWithSubject(cf, m.Market, name, bcast, barRows)
 				continue
 			}
 			usable := make(map[string]frame.Row, len(barRows))
@@ -84,7 +85,7 @@ func EvaluateBarWithOptions(ctx context.Context, program *dsl.Program, resolved 
 					usable[id] = row
 				}
 			}
-			frame.MergeColumnSource(cf, m.Market, name, usable)
+			frame.MergeColumnSourceWithSubject(cf, m.Market, name, bcast, usable)
 		}
 	}
 	decision, err := engine.EvaluateColumns(program, cf, state, opts)
@@ -109,7 +110,7 @@ func assembleFrameWithSources(assembly frame.Assembly, resolved frame.Resolved, 
 					usable[id] = row
 				}
 			}
-			frame.MergeSourceRows(frameRows, name, usable)
+			frame.MergeSourceRowsWithSubject(frameRows, name, resolved.Sources[name].Subject, usable)
 		}
 	}
 	return assembled, nil
